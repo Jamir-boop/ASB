@@ -98,6 +98,16 @@ class ChatScreenTest {
         assertEquals("Bearer ${"t".repeat(43)}", request.getHeader("Authorization"))
     }
 
+    @Test fun aMemberRowAsksTheSameHomeRoute() = runBlocking {
+        // A member Desktop row goes to the same route with its `m:` id; the home forwards it to the member.
+        server.enqueue(MockResponse().setBody(sample))
+        assertEquals(AsbApi.ChatResult.Shown(parseChat(AsbJson.parseToJsonElement(sample))!!),
+            api().chat("m:aaaaaaaaaaaaaaaa:claude-desktop-code:1", ""))
+        // The colons of an `m:` id stay as they are; the id is one path segment.
+        assertEquals("/phone/v1/threads/m:aaaaaaaaaaaaaaaa:claude-desktop-code:1/chat?limit=30",
+            server.takeRequest().path)
+    }
+
     @Test fun eachReplyMapsToItsChatState() = runBlocking {
         server.enqueue(MockResponse().setBody(sample))
         assertTrue(api().chat("one", "") is AsbApi.ChatResult.Shown)
@@ -126,9 +136,27 @@ class ChatScreenTest {
         // The switch off or absent (an older PC) offers no Chat.
         assertFalse(chatOffered(row, false))
         assertFalse(chatOffered(row, null))
-        // Another provider or a member row offers no Chat.
+        // Another provider offers no Chat.
         assertFalse(chatOffered(row.copy(provider = "codex"), true))
-        assertFalse(chatOffered(row.copy(id = "m:aaaaaaaaaaaaaaaa:claude-desktop-code:1"), true))
+    }
+
+    @Test fun aMemberDesktopRowOffersChatOnlyWhileTheHomeSetsItsFlag() {
+        // A member Desktop row whose home sets chat: true offers Chat while the switch is on.
+        val member = Thread(id = "m:aaaaaaaaaaaaaaaa:claude-desktop-code:1", provider = "claude-desktop-code", chat = true)
+        assertTrue(chatOffered(member, true))
+        assertFalse(chatOffered(member, false))
+        assertFalse(chatOffered(member, null))
+        // A member row without chat (an older home, or the member's chat off) has no Chat button.
+        val older = member.copy(chat = null)
+        assertFalse(chatOffered(older, true))
+        assertFalse(chatOffered(member.copy(chat = false), true))
+        // Another provider on a member row has no Chat button even with the flag.
+        assertFalse(chatOffered(member.copy(provider = "codex"), true))
+        // A local row still needs no flag, and the field parses from a row body.
+        assertTrue(chatOffered(Thread(id = "local_1", provider = "claude-desktop-code"), true))
+        assertEquals(true, AsbJson.decodeFromString<Thread>(
+            """{"id":"m:a:claude-desktop-code:1","provider":"claude-desktop-code","chat":true}""").chat)
+        assertNull(AsbJson.decodeFromString<Thread>("""{"id":"local_1"}""").chat)
     }
 
     @Test fun offDropsTheTurnsAndFailedKeepsThem() {

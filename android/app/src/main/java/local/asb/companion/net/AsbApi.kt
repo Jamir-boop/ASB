@@ -76,11 +76,18 @@ enum class Decision { Allow, Deny }
 /** What the PC did with a message from the phone. Sent is the relay's `submitted` or `unknown`; the turn is the proof. */
 sealed interface MessageReply {
     data object Sent : MessageReply
-    /** A network error, a timeout, a 5xx, or a bad reply: the draft stays and Retry sends it again with its messageId. */
-    data object Failed : MessageReply
+    /**
+     * The send may have reached the session: a network error, a timeout, any 5xx, a 409 `This message is being sent.` (the
+     * local in-flight mark), or a bad reply. The draft and its messageId stay, so Retry sends it once. [message] is the server
+     * `error` when the reply had one, else empty.
+     */
+    data class Failed(val message: String = "") : MessageReply
     /** A 400, 404, 409, 413, or 429: the server `error` text, shown as it is, and the draft stays. */
     data class Refused(val message: String) : MessageReply
 }
+
+/** The 409 text of a send that is already in flight on the PC; the member's own in-flight text is the same. */
+const val MESSAGE_IN_FLIGHT = "This message is being sent."
 
 // The gateway text of a route that the PC switches turned off; every other 404 means the row is gone.
 const val ROUTE_NOT_AVAILABLE = "Route is not available."
@@ -341,7 +348,8 @@ class AsbApi(
 
     /**
      * Sends [text] as a message into the open session [id] on [engine], keyed by [messageId]. A 400, 404, 409, 413, and 429 keep
-     * the server text; every other error is Failed. The text goes only in the request body, never to a log or a file.
+     * the server text, except the 409 in-flight text that means the send may land: that is Failed, as any 5xx and every
+     * network error is. The text goes only in the request body, never to a log or a file.
      */
     suspend fun sendMessage(id: String, messageId: String, text: String, engine: String): MessageReply {
         if (id.isEmpty() || id == "." || id == "..") return MessageReply.Refused("Invalid session ID.")
@@ -350,12 +358,16 @@ class AsbApi(
             request("threads", id, "message", body = body.toString(), only = engine, keepThrottled = true)
             MessageReply.Sent
         } catch (cause: AsbError.Server) {
+            val text = cause.message.orEmpty()
             when (cause.code) {
-                400, 404, 409, 413, 429 -> MessageReply.Refused(cause.message ?: "")
-                else -> MessageReply.Failed
+                400, 404, 413, 429 -> MessageReply.Refused(text)
+                409 -> if (text == MESSAGE_IN_FLIGHT) MessageReply.Failed(text) else MessageReply.Refused(text)
+                // Every 5xx (503 included): the send may have reached the session, so it is Failed, never Refused. Only a
+                // server `error` text travels; the generic line for a reply with none becomes the app's own Failed line.
+                else -> MessageReply.Failed(text.takeUnless { it == "ASB returned HTTP ${cause.code}. Try again." }.orEmpty())
             }
         } catch (_: AsbError) {
-            MessageReply.Failed
+            MessageReply.Failed()
         }
     }
 

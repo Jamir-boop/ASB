@@ -186,6 +186,9 @@ data class Thread(
     // [messageReason]. An older engine sends neither field, and the app shows no composer.
     val canMessage: Boolean? = null,
     val messageReason: String = "",
+    // A member row whose machine offers its chat (the home sets it from the member's phoneMessages flag); an older home sends
+    // none, and the app shows no Chat button for it.
+    val chat: Boolean? = null,
 ) {
     /** The ID that is the same on every engine of a machine group; older PCs send no globalId. */
     val key: String get() = globalId.ifEmpty { id }
