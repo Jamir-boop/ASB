@@ -245,6 +245,8 @@ class ChatMarkdownTest {
         assertFalse(source.contains("RoundedCornerShape"))
         assertTrue(source.contains("Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {})"))
         assertTrue(source.contains("SelectionContainer"))
+        // The weight sits on the Column's direct child, so the list leaves room for the composer.
+        assertTrue(source.contains("SelectionContainer(Modifier.weight(1f))"))
         assertTrue(source.contains("HorizontalDivider"))
         assertTrue(source.contains("ChatMarkdown("))
         // The state lines and the composer stay as they were.

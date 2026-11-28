@@ -145,8 +145,10 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, onBack: ()
                     .semantics { liveRegion = LiveRegionMode.Polite })
             }
             state.reply?.let { reply ->
-                SelectionContainer {
-                    LazyColumn(state = list, modifier = Modifier.weight(1f), contentPadding = PaddingValues(16.dp),
+                // The weight goes on the Column's direct child; on the inner list it would not reach the Column, and the list
+                // would push the composer off the screen.
+                SelectionContainer(Modifier.weight(1f)) {
+                    LazyColumn(state = list, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         if (reply.more) item(key = "more") {
                             Text(CHAT_OLDER, fontSize = 12.sp, color = colors.muted, modifier = Modifier.fillMaxWidth(),
