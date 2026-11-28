@@ -1409,18 +1409,19 @@ export function createSwitchboardServer(options = {}) {
         if (reason) row.messageReason = reason;
       }
       options.machineGroup?.merge(loaded);
-      // A member row keeps only what its own export gave (contract P2b §3): its switch off or an offline member is unsupported here.
+      // A member row keeps only what its own export gave (contract P2b §3): its switch off or an offline member is unsupported here,
+      // and a member's own `false` with its reason never becomes a composer.
       for (const row of loaded.threads) {
         if (!row.remote) continue;
-        const memberMessage = typeof row.canMessage === 'boolean';
-        const memberReason = memberMessage && typeof row.messageReason === 'string' ? row.messageReason : undefined;
+        const memberValue = typeof row.canMessage === 'boolean' ? row.canMessage : null;
+        const memberReason = typeof row.messageReason === 'string' ? row.messageReason : undefined;
         delete row.canMessage;
         delete row.messageReason;
         if (!messageRows) continue;
-        const supported = memberMessage && row.provider === 'claude-desktop-code' && row.surface === 'app';
-        row.canMessage = supported;
+        const supported = memberValue !== null && row.provider === 'claude-desktop-code' && row.surface === 'app';
+        row.canMessage = supported && memberValue === true;
         if (!supported) row.messageReason = 'unsupported';
-        else if (memberReason) row.messageReason = memberReason;
+        else if (!row.canMessage && memberReason) row.messageReason = memberReason;
       }
       if (loaded.threads.some((row) => row[OFFLINE_MEMBER])) Object.defineProperty(loaded, 'nextStatusCheckAtMs',
         { value: Math.min(loaded.nextStatusCheckAtMs || Infinity, Date.now() + 30_000), configurable: true });

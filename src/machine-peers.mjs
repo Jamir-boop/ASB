@@ -133,7 +133,7 @@ export function validExport(value, member) {
     const phoneRequest = checkedPhoneRequest(row.phoneRequest);
     // A bad message field drops only that field.
     return { ...pick(row), ...(BOOLEAN(row.canMessage) ? { canMessage: row.canMessage } : {}),
-      ...(typeof row.messageReason === 'string' && row.messageReason.length <= 4096 ? { messageReason: row.messageReason } : {}),
+      ...(['unsupported', 'not-live', 'relay'].includes(row.messageReason) ? { messageReason: row.messageReason } : {}),
       ...(phoneRequest ? { phoneRequest } : {}) };
   });
   const ids = new Set(rows.map((row) => row.id));

@@ -481,6 +481,23 @@ test('the home maps a member message reply: exact 200, in-flight 409 -> 503, kno
   assert.equal(calls.length, before + 1);
 });
 
+test('validExport accepts a messageReason only from the three P2 values and drops only that field otherwise', () => {
+  const self = { machineId: MEMBER, name: 'member' };
+  const exported = exportLocalSessions({ threads: [desktopRow()], messages: [] }, self, 1_000);
+  const row = (extra) => ({ ...exported.rows[0], canMessage: false, ...extra });
+  // The three values stay.
+  for (const reason of ['unsupported', 'not-live', 'relay']) {
+    assert.deepEqual(validExport({ ...exported, rows: [row({ messageReason: reason })] }, { machineId: MEMBER }).rows[0].messageReason, reason);
+  }
+  // Any other value, or a non-string, drops only the reason; the row and canMessage stay.
+  for (const bad of ['other', '', 'Not-live', 7, null, { x: 1 }]) {
+    const kept = validExport({ ...exported, rows: [row({ messageReason: bad })] }, { machineId: MEMBER }).rows[0];
+    assert.equal(kept.id, exported.rows[0].id, String(bad));
+    assert.equal(kept.canMessage, false, String(bad));
+    assert.equal('messageReason' in kept, false, String(bad));
+  }
+});
+
 test('old homes keep the phoneMessages flag and the new row fields: every row and the export stay with both rule sets', () => {
   const self = { machineId: MEMBER, name: 'member' };
   const exported = exportLocalSessions({ threads: [desktopRow()], messages: [] }, self, 1_000);
@@ -522,6 +539,8 @@ function writeTranscript(root) {
   const project = path.join(projectsDir, 'project-synthetic');
   return (async () => {
     await mkdir(sessions, { recursive: true });
+    // The registry folder beside the projects: the live-inbox read resolves it with realpath, so it must exist.
+    await mkdir(path.join(root, '.claude', 'sessions'), { recursive: true });
     await mkdir(project, { recursive: true });
     const ask = 'Synthetic wrap-up ask: go on?';
     const lines = [
@@ -563,7 +582,7 @@ const fireSessions = async (engine) => {
   await waitFor(() => engine.timers.pending.length > count, 'the next sessions poll');
 };
 
-async function engineFixture(t, name, address) {
+async function engineFixture(t, name, address, options = {}) {
   const home = await mkdtemp(path.join(os.tmpdir(), `asb-p2b-${name}-`));
   t.after(() => rm(home, { recursive: true, force: true }));
   const env = { HOME: home, XDG_CONFIG_HOME: path.join(home, 'config') };
@@ -585,13 +604,14 @@ async function engineFixture(t, name, address) {
   server = createSwitchboardServer({ sourceToken: token, phoneGateway: gateway, claudeQuestions: createClaudeQuestions(),
     answerEnabled: () => gateway.answerReady() === true, messageReady: () => gateway.messageReady() === true,
     machineGroup: group, serviceMode: true, machineIdentity: () => ({ machineId, machineName: group.selfName() }),
-    referenceScopes: () => () => SCOPE, machineRelay: { running: () => true,
+    referenceScopes: () => () => SCOPE, machineRelay: { running: () => options.relay !== false,
       deliverBoundPhone: async (binding, sender, message) => {
         await new Promise((resolve) => setImmediate(resolve));
         frames.push({ binding, sender, message });
         return { outcome: 'submitted' };
       } },
-    readClaudeRegistryFolder: async () => [{ entrypoint: 'claude-desktop', hostSessionId: LOCAL, messagingSocketPath: '/synthetic.sock' }],
+    readClaudeRegistryFolder: async () => options.inbox === false ? []
+      : [{ entrypoint: 'claude-desktop', hostSessionId: LOCAL, messagingSocketPath: '/synthetic.sock' }],
     bindMemberTarget: async () => ({ apiVersion: 1, ok: true, pid: process.pid, binding: { registryHome: path.join(home, '.claude', 'sessions'),
       runtimeSessionId: '22222222-2222-4222-8222-222222222222', pid: 4242, procStart: '100', messagingSocketPath: '/synthetic.sock',
       msgId: '33333333-3333-4333-8333-333333333333', hostSessionId: LOCAL, expiresAtMs: Date.now() + 10_000 } }),
@@ -633,6 +653,67 @@ async function joinBoth(t, a, b) {
 }
 
 const askBody = () => ({ requestId: REQUEST_ID, answers: [{ selected: ['Go on'] }] });
+
+test('a member row keeps its member\'s canMessage false and its reason, and the home refuses the send', async (t) => {
+  // The member row loop of the dashboard scan, over the member export rows with the member's own message state.
+  const { createSwitchboardServer: createBoard } = await import('../src/switchboard.mjs');
+  const base = desktopRow({ remote: true, id: `m:${MEMBER}:claude-desktop-code:${LOCAL}`, machineId: MEMBER, machineName: 'member' });
+  const scan = async (memberRow) => {
+    const server = createBoard({ sourceToken: TOKEN, pendingStatePath: false, palettePath: false, dashboardWatchPaths: [], messageReady: () => true,
+      machineIdentity: () => ({ machineId: MACHINE, machineName: 'home' }), referenceScopes: () => () => SCOPE,
+      readSources: async () => [], readClaudeRegistryFolder: async () => [],
+      machineGroup: { merge: (dashboard) => { dashboard.threads = [memberRow]; return dashboard; }, memberIds: () => [MEMBER] },
+      loadDashboard: async () => ({ providers: [], threads: [] }) });
+    const row = (await server.dashboardForRequest({ force: true })).threads[0];
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+    return row;
+  };
+  // The member sent canMessage false with each reason: the home keeps false and that reason.
+  for (const reason of ['unsupported', 'not-live', 'relay']) {
+    assert.deepEqual(await scan({ ...base, canMessage: false, messageReason: reason }).then((row) => [row.canMessage, row.messageReason]),
+      [false, reason], reason);
+  }
+  // A false with no reason: false, and no reason (the member gave none).
+  assert.deepEqual(await scan({ ...base, canMessage: false }).then((row) => [row.canMessage, row.messageReason]), [false, undefined]);
+  // The member sent true: true with no reason.
+  assert.deepEqual(await scan({ ...base, canMessage: true }).then((row) => [row.canMessage, row.messageReason]), [true, undefined]);
+  // A non-boolean canMessage drops both message fields and keeps the row; the home row is then unsupported.
+  for (const bad of ['yes', 1, null]) {
+    const row = await scan({ ...base, canMessage: bad, messageReason: 'not-live' });
+    assert.deepEqual([row.id, row.canMessage, row.messageReason], [base.id, false, 'unsupported'], String(bad));
+  }
+  // The member sent no field (an older member) or the row is not a Desktop app row: unsupported.
+  assert.deepEqual(await scan({ ...base }).then((row) => [row.canMessage, row.messageReason]), [false, 'unsupported']);
+  const codex = { ...base, id: `m:${MEMBER}:codex:${LOCAL}`, provider: 'codex', canMessage: false, messageReason: 'not-live' };
+  assert.deepEqual(await scan(codex).then((row) => [row.canMessage, row.messageReason]), [false, 'unsupported']);
+  // The message switch off at home: neither field.
+  const off = createBoard({ sourceToken: TOKEN, pendingStatePath: false, palettePath: false, dashboardWatchPaths: [], messageReady: () => false,
+    machineIdentity: () => ({ machineId: MACHINE, machineName: 'home' }), referenceScopes: () => () => SCOPE,
+    readSources: async () => [], readClaudeRegistryFolder: async () => [],
+    machineGroup: { merge: (dashboard) => { dashboard.threads = [{ ...base, canMessage: false, messageReason: 'not-live' }]; return dashboard; },
+      memberIds: () => [MEMBER] },
+    loadDashboard: async () => ({ providers: [], threads: [] }) });
+  const row = (await off.dashboardForRequest({ force: true })).threads[0];
+  off.closeAllConnections();
+  await new Promise((resolve) => off.close(resolve));
+  assert.deepEqual([row.canMessage, row.messageReason], [undefined, undefined]);
+  // The send to the not-live member row: the P2 409 row text at home, and no forward to the member.
+  const forwards = [];
+  const sends = createBoard({ sourceToken: TOKEN, pendingStatePath: false, palettePath: false, dashboardWatchPaths: [], messageReady: () => true,
+    machineIdentity: () => ({ machineId: MACHINE, machineName: 'home' }), referenceScopes: () => () => SCOPE,
+    readSources: async () => [], readClaudeRegistryFolder: async () => [],
+    loadDashboard: async () => ({ providers: [], threads: [{ ...base, canMessage: false, messageReason: 'not-live' }] }),
+    machineGroup: { merge: (dashboard) => dashboard, sendPhoneMessage: async (...args) => { forwards.push(args); return { status: 200, body: { sent: true } }; } } });
+  await new Promise((resolve) => sends.listen(0, '127.0.0.1', resolve));
+  const origin = `http://127.0.0.1:${sends.address().port}`;
+  const refused = await fetch(`${origin}/api/threads/${encodeURIComponent(base.id)}/message`, { method: 'POST',
+    headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify({ messageId: 'a'.repeat(32), text: 'Hello.' }) });
+  assert.deepEqual([refused.status, await refused.json()], [409, { error: 'This session cannot get messages from the phone.' }]);
+  assert.deepEqual(forwards, []);
+  sends.closeAllConnections();
+  await new Promise((resolve) => sends.close(resolve));
+});
 
 tlsTest('two engines: a member answer with the device, the member chat, one message, and the same messageId twice', async (t) => {
   t.after(() => useClaudeQuestionText(false));
@@ -680,6 +761,47 @@ tlsTest('two engines: a member answer with the device, the member chat, one mess
   assert.equal(memberCall[0].maxBytes, 1024);
   assert.deepEqual(await message('Hello from the phone.'), { status: 200, body: { sent: true } });
   assert.equal(b.frames.length, 2, 'the member once list gives the stored 200');
+});
+
+tlsTest('two engines: a not-live or relay member row keeps its reason at home, and the home refuses its send', async (t) => {
+  const a = await engineFixture(t, 'home3', '127.0.0.25');
+  const notLive = await engineFixture(t, 'nolive', '127.0.0.26', { inbox: false });
+  const relay = await engineFixture(t, 'norelay', '127.0.0.27', { relay: false });
+  await pairPhone(a);
+  for (const member of [notLive, relay]) {
+    assert.equal((await a.api('/api/group/invite', { method: 'POST', body: {} })).status, 200);
+    const invite = await a.api('/api/group/invite', { method: 'POST', body: {} });
+    assert.equal((await member.api('/api/group/join', { method: 'POST', body: { link: invite.body.link, name: member.name } })).status, 200);
+  }
+  // Poll all members until both are online with their export (a poll can land while a member has none yet).
+  const ready = async () => {
+    const all = a.group.peerStates();
+    return all.length === 2 && all.every((state) => state.online && state.sessions);
+  };
+  for (let round = 0; round < 12 && !(await ready()); round += 1) {
+    await waitFor(() => a.timers.pending.some((item) => [2_000, 5_000, 10_000, 30_000].includes(item.ms)), 'a sessions timer');
+    for (const handle of a.timers.pending.filter((item) => [2_000, 5_000, 10_000, 30_000].includes(item.ms))) {
+      a.timers.pending.splice(a.timers.pending.indexOf(handle), 1);
+      handle.run();
+    }
+    await waitFor(() => a.timers.pending.some((item) => [2_000, 5_000, 10_000, 30_000].includes(item.ms)), 'the next sessions poll');
+  }
+  assert.equal(await ready(), true, 'both members online with their export');
+  const dashboard = (await a.api('/api/dashboard?force=1')).body;
+  const row = (engine) => dashboard.threads.find((item) => item.id === memberRow(engine.machineId));
+  // The member sent false with its reason: the home keeps false and the reason.
+  assert.deepEqual([row(notLive).canMessage, row(notLive).messageReason], [false, 'not-live']);
+  assert.deepEqual([row(relay).canMessage, row(relay).messageReason], [false, 'relay']);
+  // The send to the not-live member row: the P2 409 row text at home, and no member frame.
+  const header = { origin: `http://127.0.0.1:${a.port}`, 'content-type': 'application/json', 'x-asb-phone-device-id': device.id,
+    'x-asb-phone-device-name': encodeURIComponent(device.name) };
+  const send = (engine, messageId) => a.api(`/api/threads/${encodeURIComponent(memberRow(engine.machineId))}/message`, { method: 'POST', headers: header,
+    body: { messageId, text: 'Hello.' } });
+  const frames = [notLive.frames.length, relay.frames.length];
+  assert.deepEqual(await send(notLive, 'a'.repeat(32)), { status: 409, body: { error: 'This session cannot get messages from the phone.' } });
+  assert.deepEqual(await send(relay, 'b'.repeat(32)), { status: 409, body: { error: 'This session cannot get messages from the phone.' } });
+  assert.deepEqual([notLive.frames.length, relay.frames.length], frames, 'nothing is forwarded');
+  assert.equal(a.sent.some((item) => item.path === '/peer/v1/message'), false);
 });
 
 tlsTest('two engines: the member switch off is unsupported and 404, the member offline is 503, an old member has no flag', async (t) => {
