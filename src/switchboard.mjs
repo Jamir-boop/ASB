@@ -1309,6 +1309,8 @@ export function createSwitchboardServer(options = {}) {
     relayRunning: () => options.machineRelay?.running?.() === true,
     // The phone message switch (contract P2); the engine passes the gateway's `messageReady`.
     messageReady: () => options.messageReady?.() === true,
+    // Contract P2b §2: the home's member-chat gate on the loopback chat route.
+    sendTextReady: () => options.phoneGateway?.sendTextReady?.() === true,
     readSourcesRevision: async () => appSourcesRevision(await registry.read()),
     readSources: async () => registeredLoad ? registry.read() : [],
     claudeHookStatus: async () => registeredLoad ? claudeHookStatus(hookTargets(await registry.read()),
@@ -1390,21 +1392,36 @@ export function createSwitchboardServer(options = {}) {
             : { kind: 'approval', requestId: record.requestId, approval: record.approval };
         } });
       }
-      options.machineGroup?.merge(loaded);
       // The phone message field of P2 (contract, Row field): every row, only while the message switch is ready (an old app shows no
       // composer). Both keys are removed at each scan first: a row can be reused between scans, so an old value must not stay.
-      // `not-live` comes from ONE read of the private registries per scan, not from a binder call per row.
+      // `not-live` comes from ONE read of the private registries per scan, not from a binder call per row. The local rows go before
+      // the merge, so the group export (taken inside it) carries their fields (contract P2b §3).
       const messageRows = options.messageReady?.() === true;
       const inboxes = messageRows ? await liveDesktopInboxes(sources || [], machine) : null;
       const relayReady = messageRows && options.machineRelay?.running?.() === true;
       for (const row of loaded.threads) {
         delete row.canMessage;
         delete row.messageReason;
-        if (!messageRows) continue;
-        const local = !row.remote && row.provider === 'claude-desktop-code' && row.surface === 'app';
+        if (!messageRows || row.remote) continue;
+        const local = row.provider === 'claude-desktop-code' && row.surface === 'app';
         const reason = !local ? 'unsupported' : !inboxes.has(row.externalId) ? 'not-live' : !relayReady ? 'relay' : '';
         row.canMessage = !reason;
         if (reason) row.messageReason = reason;
+      }
+      options.machineGroup?.merge(loaded);
+      // A member row keeps only what its own export gave (contract P2b §3): its switch off or an offline member is unsupported here,
+      // and a member's own `false` with its reason never becomes a composer.
+      for (const row of loaded.threads) {
+        if (!row.remote) continue;
+        const memberValue = typeof row.canMessage === 'boolean' ? row.canMessage : null;
+        const memberReason = typeof row.messageReason === 'string' ? row.messageReason : undefined;
+        delete row.canMessage;
+        delete row.messageReason;
+        if (!messageRows) continue;
+        const supported = memberValue !== null && row.provider === 'claude-desktop-code' && row.surface === 'app';
+        row.canMessage = supported && memberValue === true;
+        if (!supported) row.messageReason = 'unsupported';
+        else if (!row.canMessage && memberReason) row.messageReason = memberReason;
       }
       if (loaded.threads.some((row) => row[OFFLINE_MEMBER])) Object.defineProperty(loaded, 'nextStatusCheckAtMs',
         { value: Math.min(loaded.nextStatusCheckAtMs || Infinity, Date.now() + 30_000), configurable: true });

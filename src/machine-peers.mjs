@@ -35,6 +35,8 @@ const STRING = (value) => typeof value === 'string' && value.length <= 4096;
 const NUMBER = (value) => typeof value === 'number' && Number.isFinite(value);
 const BOOLEAN = (value) => typeof value === 'boolean';
 const POSITIVE_COUNT = (value) => Number.isSafeInteger(value) && value > 0;
+const fields = (value, names) => value !== null && typeof value === 'object' && !Array.isArray(value)
+  && Object.keys(value).sort().join(',') === [...names].sort().join(',');
 export const EXPORT_FIELDS = {
   id: STRING, externalId: STRING, provider: STRING, providerLabel: STRING, surface: (value) => ['app', 'cli'].includes(value),
   inTerminal: (value) => value === true,
@@ -46,8 +48,10 @@ export const EXPORT_FIELDS = {
   sourceId: STRING, sourceLabel: STRING, sourceColor: (value) => value === null || STRING(value), sourceShowMarker: BOOLEAN, sourceCount: NUMBER,
   referenceScope: validScopeTag, referenceUnavailable: STRING,
 };
-// Rows from older engines can carry a lone surrogate, which GTK refuses.
-const pick = (row) => Object.fromEntries(Object.keys(EXPORT_FIELDS).filter((key) => row[key] !== undefined)
+// The phone message row fields of P2b (canMessage/messageReason). validExport reads them separately, so a bad value drops only that
+// field and the row stays; they never go on the plain export, only on the group sessions reply (which reads them from the rows).
+const MESSAGE_FIELDS = new Set(['canMessage', 'messageReason']);
+const pick = (row) => Object.fromEntries(Object.keys(EXPORT_FIELDS).filter((key) => row[key] !== undefined && !MESSAGE_FIELDS.has(key))
   .map((key) => [key, typeof row[key] === 'string' ? row[key].toWellFormed() : row[key]]));
 
 // Plan 9.2: the local rows only, with their native message keys and the incoming messages from senders on other machines.
@@ -124,9 +128,13 @@ export function validExport(value, member) {
   if (!value || typeof value !== 'object' || value.api !== 1 || value.machineId !== member.machineId || !Array.isArray(value.rows)
     || value.rows.length > MAX_EXPORT_ROWS || !value.keys || typeof value.keys !== 'object' || Array.isArray(value.keys) || !Array.isArray(value.incoming)) return null;
   const rows = value.rows.filter((row) => row && typeof row === 'object' && typeof row.id === 'string' && row.id && row.id.length <= 512
-    && Object.keys(EXPORT_FIELDS).every((key) => row[key] === undefined || EXPORT_FIELDS[key](row[key]))).map((row) => {
+    // The message fields are read below: a bad one drops only the field, never the row.
+    && Object.keys(EXPORT_FIELDS).every((key) => MESSAGE_FIELDS.has(key) || row[key] === undefined || EXPORT_FIELDS[key](row[key]))).map((row) => {
     const phoneRequest = checkedPhoneRequest(row.phoneRequest);
-    return phoneRequest ? { ...pick(row), phoneRequest } : pick(row);
+    // A bad message field drops only that field.
+    return { ...pick(row), ...(BOOLEAN(row.canMessage) ? { canMessage: row.canMessage } : {}),
+      ...(['unsupported', 'not-live', 'relay'].includes(row.messageReason) ? { messageReason: row.messageReason } : {}),
+      ...(phoneRequest ? { phoneRequest } : {}) };
   });
   const ids = new Set(rows.map((row) => row.id));
   const keys = Object.fromEntries(Object.entries(value.keys).filter(([id, list]) => ids.has(id) && Array.isArray(list))
@@ -136,8 +144,13 @@ export function validExport(value, member) {
     .map(({ to, from, atMs }) => ({ to, from, atMs }));
   const phoneAnswers = value.phoneAnswers && BOOLEAN(value.phoneAnswers.approve) && BOOLEAN(value.phoneAnswers.recent)
     ? { approve: value.phoneAnswers.approve, recent: value.phoneAnswers.recent } : null;
+  // Contract P2b: the exact phoneMessages shape, else only that flag drops.
+  const messages = value.phoneMessages;
+  const phoneMessages = fields(messages, ['api', 'device', 'chat', 'message']) && messages.api === 1
+    && BOOLEAN(messages.device) && BOOLEAN(messages.chat) && BOOLEAN(messages.message)
+    ? { api: 1, device: messages.device, chat: messages.chat, message: messages.message } : null;
   return { refreshIntervalMs: value.refreshIntervalMs === 2_000 ? 2_000 : 5_000, rows, keys, incoming,
-    ...(phoneAnswers ? { phoneAnswers } : {}) };
+    ...(phoneAnswers ? { phoneAnswers } : {}), ...(phoneMessages ? { phoneMessages } : {}) };
 }
 
 // Plan 13.4.3: add the rows of each member to this engine's dashboard, in place.
@@ -152,7 +165,8 @@ export function mergePeerRows(dashboard, peerStates, self, nowMs = Date.now()) {
     const offline = !peer.online;
     if (offline && nowMs - peer.lastOkAtMs >= OFFLINE_KEEP_MS) continue;
     const rowId = (id) => `m:${member.machineId}:${id}`;
-    for (const { referenceScope, referenceUnavailable, questionAtMs, actionAtMs, phoneRequest, ...row } of sessions.rows) {
+    const flags = offline ? null : sessions.phoneMessages;
+    for (const { referenceScope, referenceUnavailable, questionAtMs, actionAtMs, phoneRequest, canMessage, messageReason, ...row } of sessions.rows) {
       // The machine comes only from the pinned member; a member with no scope tag is an older ASB.
       // A member-sent code only blocks: with no tag, 'ambiguous-source' (a shared CLI row) replaces 'old-peer'.
       const reference = !referenceScope && referenceUnavailable === 'ambiguous-source' ? { referenceUnavailable }
@@ -160,9 +174,15 @@ export function mergePeerRows(dashboard, peerStates, self, nowMs = Date.now()) {
       // A member row has no sourceName, so the host is the provider fallback.
       const sessionReference = shortReference(row);
       // The question and permission times are not row fields: the tracker reads them from QUESTION_AT and ACTION_AT, as for a local row.
+      // Contract P2b: the member's own canMessage/messageReason only while its message flag is on and it is online; its chat flag
+      // marks a Desktop row that the phone can show.
+      const memberMessage = flags?.message === true && typeof canMessage === 'boolean';
+      const memberChat = flags?.chat === true && row.provider === 'claude-desktop-code' && row.surface === 'app';
       peerRows.push(Object.defineProperties({ ...row, ...reference, ...(sessionReference ? { sessionReference } : {}), id: rowId(row.id),
         machineId: member.machineId, machineName: member.name, remote: true, globalId: `${member.machineId}:${row.id}`,
         remoteCache: false, canOpen: false, appDeepLink: '',
+        ...(memberMessage ? { canMessage, ...(typeof messageReason === 'string' ? { messageReason } : {}) } : {}),
+        ...(memberChat ? { chat: true } : {}),
         ...(offline ? { state: 'unknown', reason: `${member.name} is not reachable.`, workingSinceMs: 0, [OFFLINE_MEMBER]: true } : {}) },
       { [QUESTION_AT]: { value: questionAtMs || 0 }, [ACTION_AT]: { value: actionAtMs || 0 },
         [CLAUDE_QUESTION]: { value: offline ? null : phoneRequest } }));

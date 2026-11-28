@@ -291,6 +291,8 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
   // A phone can send a message now (contract P2): phone access, message text, the message switch, and a listener. It does not
   // depend on the answer or approve switch.
   const messageReady = () => settings.enabled && settings.sendText === true && messageOn && listening().length > 0;
+  // Contract P2b §0: the member chat flag and the home's member-chat gate are the gateway's own `enabled && sendText`.
+  const sendTextReady = () => settings.enabled && settings.sendText === true;
 
   function status() {
     return { enabled: settings.enabled, bindAddresses: [...settings.bindAddresses], port: settings.port, sendText: settings.sendText === true,
@@ -481,7 +483,7 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
 
   // The member routes of the machine group; only `join` takes a certificate that is not a member's.
   async function handlePeer(request, response, group, route, reject) {
-    const method = ['join', 'leave', 'deliver', 'answer', 'v2/resolve-session', 'v2/deliver'].includes(route) ? 'POST' : 'GET';
+    const method = ['join', 'leave', 'deliver', 'answer', 'message', 'v2/resolve-session', 'v2/deliver'].includes(route) ? 'POST' : 'GET';
     if (request.method !== method) { response.setHeader('allow', method); reject(405, 'Method not allowed.'); return; }
     const raw = request.socket.getPeerCertificate(true)?.raw;
     const caller = raw ? hash(raw) : '';
@@ -509,6 +511,14 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
       else if (route === 'answer') {
         if (!validAnswer(value?.answer)) { reject(400, 'Invalid answer.'); return; }
         result = await peer.answer(value);
+      } else if (route === 'chat') {
+        // Contract P2b §2: the query is exactly one `threadId`; the member checks its own switch and row.
+        const params = new URL(request.url, 'https://asb').searchParams;
+        if ([...params.keys()].length !== 1 || !params.has('threadId')) { reject(400, 'Invalid query.'); return; }
+        result = await peer.chat(params.get('threadId'));
+      } else if (route === 'message') {
+        // Contract P2b §3: the exact body is the server's check (a body that is not JSON is a non-object value).
+        result = await peer.message(value);
       } else if (route === 'v2/resolve-session') result = await peer.resolveExact(value, caller);
       else if (route === 'v2/deliver') result = await peer.deliverExact(value, caller);
       else if (route === 'sessions' || route === 'activity') {
@@ -560,10 +570,14 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
     catch { reject(400, 'Invalid request URL.'); return; }
     pairRoute = url.pathname === '/phone/v1/pair';
     // The bridge route exists only when the engine gives its function.
-    const peerRoute = peer && url.pathname.match(typeof peer.bridge === 'function' ? /^\/peer\/v1\/(join|hello|group|sessions|leave|peers|deliver|bridge|activity)$/
-      : /^\/peer\/v1\/(join|hello|group|sessions|leave|peers|deliver|activity)$/);
-    // The activity route exists only when the engine gives its function.
-    if (peerRoute && (peerRoute[1] !== 'activity' || typeof peer.activity === 'function')) { await handlePeer(request, response, group, peerRoute[1], reject); return; }
+    const peerRoute = peer && url.pathname.match(typeof peer.bridge === 'function' ? /^\/peer\/v1\/(join|hello|group|sessions|leave|peers|deliver|bridge|activity|chat|message)$/
+      : /^\/peer\/v1\/(join|hello|group|sessions|leave|peers|deliver|activity|chat|message)$/);
+    // The activity, chat, and message routes exist only when the engine gives their function.
+    if (peerRoute && (peerRoute[1] !== 'activity' || typeof peer.activity === 'function')
+      && (peerRoute[1] !== 'chat' || typeof peer.chat === 'function') && (peerRoute[1] !== 'message' || typeof peer.message === 'function')) {
+      await handlePeer(request, response, group, peerRoute[1], reject);
+      return;
+    }
     if (url.pathname === '/peer/v1/answer' && typeof peer?.answer === 'function') {
       await handlePeer(request, response, group, 'answer', reject);
       return;
@@ -650,6 +664,8 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
       } else if (chat) {
         // The switch can go off while the phone waits for its token check.
         if (settings.sendText !== true) { reject(404, 'Route is not available.'); return; }
+        // Contract P2b §2: a member row needs this home's sendText too, and its 404 text is the P2 one.
+        if (chat.startsWith('m:') && !sendTextReady()) { reject(404, 'Route is not available.'); return; }
         const query = chatQuery(url.searchParams);
         if (query === null) { reject(400, 'Invalid query.'); return; }
         proxy(request, response, `/api/threads/${chat}/chat${query}`, body, false, 2 * 1024 * 1024);
@@ -720,6 +736,7 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
     answerReady,
     approveReady,
     messageReady,
+    sendTextReady,
     // The certificate is the machine identity, also while phone access is off: the ID is its first 16 fingerprint characters.
     identity: () => serialize(async () => {
       try { await certificate(); } catch { return ''; }

@@ -11,7 +11,7 @@ import { acceptsGzip, DEFAULT_PUBLIC_DIR, exactKeys, gzipHead, gzipWithTail, par
 import { USAGE_PERIODS } from './usage-aggregation.mjs';
 import { CLAUDE_QUESTION, MUTE_DURATIONS_MS, NEXT_STEP, QUESTION_TEXT } from './switchboard.mjs';
 import { answersFor, checkedDecision, MAX_WAIT_MS, PROVIDERS } from './claude-questions.mjs';
-import { claudeChatFile, readClaudeChat } from './claude-chat.mjs';
+import { claudeChatFile, MAX_REPLY_BYTES as CHAT_MAX_REPLY_BYTES, readClaudeChat, validChatReply } from './claude-chat.mjs';
 import { CLI_SESSION_IDS } from './session-targets.mjs';
 
 const gzipAsync = promisify(gzip);
@@ -126,6 +126,8 @@ export function createAsbServer({
   // and the paired phones decide if a client waits.
   claudeQuestions = null, answerEnabled = () => false, approveEnabled = () => false, phonePaired = async () => false,
   messageReady = () => false,
+  // Contract P2b §2: the home's sendText switch, the gate of a member's chat on the loopback route (the gateway has its own).
+  sendTextReady = () => false,
   phoneSeenWithin = async () => false, claudeHookStatus = null, codexHookStatus = null, answerAgy = null, approveAgy = null, watchAgy = null,
   claudeWaitMs = MAX_WAIT_MS, claudeQuestionTickMs = 5_000, claudeQuestionReloadMs = 30_000, ...snapshotOptions
 } = {}) {
@@ -247,7 +249,8 @@ export function createAsbServer({
     if (typeof raw === 'string') {
       try {
         const text = decodeURIComponent(raw);
-        if (typeof text === 'string') name = text;
+        // Contract P2b §1: at most 256 code points, as the member's peer body accepts.
+        if (typeof text === 'string') name = [...text].slice(0, 256).join('');
       } catch {}
     }
     return { id, name };
@@ -309,7 +312,23 @@ export function createAsbServer({
     while (sentMessages.size > 256) sentMessages.delete(sentMessages.keys().next().value);
     return sentMessages.get(key) ?? null;
   };
-  async function messageThread(threadId, body, headers = {}) {
+  // The sliding 60 s window of one device, pruned to 256 devices.
+  const rateWindow = (deviceId) => {
+    const atMs = now();
+    const times = (messageRate.get(deviceId) ?? []).filter((at) => at > atMs - 60_000);
+    messageRate.set(deviceId, times);
+    while (messageRate.size > 256) messageRate.delete(messageRate.keys().next().value);
+    return times;
+  };
+  // Contract P2b §3: the home's in-flight mark of a member row, only for the call's time (two concurrent POSTs give one forward).
+  const memberInFlight = new Set();
+  const MESSAGE_NOT_CONFIRMED = { status: 503, body: { error: 'Not confirmed. Try again: the session gets it only once.' } };
+  // The P2 error texts that the home keeps from a member's message reply, by status; any other text or shape is a 409.
+  const MEMBER_MESSAGE_TEXTS = new Map([[400, new Set(['Invalid message.'])], [404, new Set(['Route is not available.'])],
+    [409, new Set(['Open the session on the PC to send a message.', 'This session cannot get messages from the phone.',
+      'Cannot send now: the ASB message relay is not running on the PC.', 'Cannot send now. Try again on the PC.'])],
+    [413, new Set(['The message is too long.'])], [429, new Set(['Too many messages. Try again in a minute.'])]]);
+  async function messageThread(threadId, body, headers = {}, givenDevice = null) {
     // 1. Switch: the loopback route checks it too (the gateway already does).
     if (!messageReady()) return { status: 404, body: { error: 'Route is not available.' } };
     // The body: exactly `{ messageId, text }`, 32 lowercase hex, and after trim 1 to 4000 code points with no control character but
@@ -320,9 +339,31 @@ export function createAsbServer({
     const points = [...text].length;
     if (points > 4000) return { status: 413, body: { error: 'The message is too long.' } };
     if (points < 1) return invalidMessage;
-    // 2. Row: a local `claude-desktop-code` row takes a phone message; a member row (`m:`) does not in P2.
+    // 2. Row: a local `claude-desktop-code` row takes a phone message; a member row (`m:`) forwards it (contract P2b §3).
     const thread = threadId === null ? null : await findThreadForAction(threadId);
-    if (!thread || thread.remote || thread.provider !== 'claude-desktop-code' || thread.surface !== 'app') return MESSAGE_NOT_ROW;
+    if (!thread || thread.provider !== 'claude-desktop-code' || thread.surface !== 'app') return MESSAGE_NOT_ROW;
+    const device = givenDevice ?? answerDevice(headers);
+    if (thread.remote) {
+      // The member's own switch and live inbox are its checks; the home keeps no done list, only an in-flight mark.
+      if (thread.canMessage !== true || !machineGroup?.sendPhoneMessage) return MESSAGE_NOT_ROW;
+      const rateTimes = rateWindow(device.id);
+      if (rateTimes.length >= 6) return MESSAGE_RATE;
+      const key = `${thread.id}\0${body.messageId}`;
+      if (memberInFlight.has(key)) return { status: 409, body: { error: 'This message is being sent.' } };
+      memberInFlight.add(key);
+      rateTimes.push(now());
+      messageRate.set(device.id, rateTimes);
+      try {
+        const answer = await machineGroup.sendPhoneMessage(thread, { messageId: body.messageId, text }, device);
+        // Contract P2b §3: 200 only with the exact `{ sent: true }`, else the 503; a member in-flight 409 is the 503 too.
+        if (answer.status === 200) return exactKeys(answer.body, ['sent']) && answer.body.sent === true
+          ? { status: 200, body: { sent: true } } : MESSAGE_NOT_CONFIRMED;
+        if (answer.status === 503 || answer.status >= 500 || answer.body?.error === 'This message is being sent.') return MESSAGE_NOT_CONFIRMED;
+        const texts = MEMBER_MESSAGE_TEXTS.get(answer.status);
+        return texts?.has(answer.body?.error) ? { status: answer.status, body: { error: answer.body.error } }
+          : { status: 409, body: { error: 'Cannot send now. Try again on the PC.' } };
+      } catch { return MESSAGE_NOT_CONFIRMED; } finally { memberInFlight.delete(key); }
+    }
     // 3. Once, keyed by (thread ID, messageId). The mark is set before the next await, so two concurrent POSTs give one relay call;
     // it goes on a check failure or not-sent. The same ID on another row is a new pair.
     const key = `${thread.id}\0${body.messageId}`;
@@ -336,11 +377,7 @@ export function createAsbServer({
       return reply;
     };
     // 4. Rate: at most 6 messages per minute per device ID (sliding 60 s); a message counts when it reaches the relay call.
-    const device = answerDevice(headers);
-    const atMs = now();
-    const times = (messageRate.get(device.id) ?? []).filter((at) => at > atMs - 60_000);
-    messageRate.set(device.id, times);
-    while (messageRate.size > 256) messageRate.delete(messageRate.keys().next().value);
+    const times = rateWindow(device.id);
     if (times.length >= 6) return fail(MESSAGE_RATE);
     const msgId = randomUUID();
     // 5. Live: the row's own binding proves a live inbox now.
@@ -368,7 +405,7 @@ export function createAsbServer({
     }
     return send(200, { sent: true });
   }
-  async function answerThread(threadId, body, localOnly = false, headers = {}) {
+  async function answerThread(threadId, body, localOnly = false, headers = {}, givenDevice = null) {
     // A question body `{ requestId, answers }`, or an approval body `{ requestId, decision, note? }`.
     const kind = exactKeys(body, ['requestId', 'answers']) ? 'question'
       : exactKeys(body, ['requestId', 'decision'], ['note']) ? 'approval' : '';
@@ -384,8 +421,9 @@ export function createAsbServer({
     if (nextStep && nextStep.requestId === body.requestId) {
       const reply = nextStepReply(nextStep.questions, body.answers);
       if (!reply) return invalidAnswer;
-      if (thread.remote) return machineGroup?.answerMember?.(thread, body) ?? closedAnswer;
-      return answerNextStep(thread, nextStep, reply, body.requestId, answerDevice(headers));
+      // Contract P2b §1: the home sends the device only to a member that exports the flag; the member passes it as the headers would.
+      if (thread.remote) return machineGroup?.answerMember?.(thread, body, givenDevice ?? answerDevice(headers)) ?? closedAnswer;
+      return answerNextStep(thread, nextStep, reply, body.requestId, givenDevice ?? answerDevice(headers));
     }
     const open = answerSwitch(kind) ? thread[CLAUDE_QUESTION] : null;
     if (open?.kind !== kind || open.requestId !== body.requestId) return closedAnswer;
@@ -432,6 +470,20 @@ export function createAsbServer({
   };
   // The frame text of one phone message (contract P2, network): one line from the phone, then the text as it is.
   const phoneMessageText = (deviceName, text) => `[Sent from the owner's phone (${phoneDeviceName(deviceName)}) through ASB.]\n${text}`;
+  // The P1 chat reply of one local Desktop Code row, or the P1 404. The member route and the loopback route share it.
+  const threadChat = async (thread, limit = 0) => {
+    const sessionIds = thread?.[CLI_SESSION_IDS];
+    if (thread?.provider !== 'claude-desktop-code' || thread.remote || thread.remoteCache || thread.surface === 'cli' || !sessionIds?.length) {
+      return { status: 404, body: { error: 'No chat for this session.' } };
+    }
+    try {
+      const sources = await readSources();
+      const source = (Array.isArray(sources) ? sources : []).find((item) => item.id === thread.sourceId);
+      const file = await claudeChatFile(source?.projectsDir, sessionIds);
+      if (!file) return { status: 404, body: { error: 'No chat for this session.' } };
+      return { status: 200, body: { api: 1, threadId: thread.id, ...await readClaudeChat(file, limit ? { limit } : {}) } };
+    } catch { return { status: 404, body: { error: 'No chat for this session.' } }; }
+  };
   const server = http.createServer(async (request, response) => {
     let url;
     try { url = new URL(request.url, 'http://127.0.0.1'); }
@@ -1215,17 +1267,20 @@ export function createAsbServer({
       const noChat = () => sendJson(response, 404, { error: 'No chat for this session.' });
       try {
         const thread = await findThreadForAction(threadId);
-        // Only a local Claude Desktop Code chat has a transcript to show. Its profile files the folder, else the default folder.
-        const sessionIds = thread?.[CLI_SESSION_IDS];
-        if (thread?.provider !== 'claude-desktop-code' || thread.remote || thread.remoteCache || thread.surface === 'cli' || !sessionIds?.length) {
-          noChat();
+        // Contract P2b §2: a member row at home only with the home sendText and the member's chat flag, forwarded and checked.
+        if (thread?.remote) {
+          if (!sendTextReady() || thread.chat !== true || !machineGroup?.fetchMember) { noChat(); return; }
+          const memberThreadId = thread.id.slice(`m:${thread.machineId}:`.length);
+          let reply;
+          try { reply = await machineGroup.fetchMember(thread.machineId, `/peer/v1/chat?threadId=${encodeURIComponent(memberThreadId)}`,
+            { timeoutMs: 10_000, maxBytes: CHAT_MAX_REPLY_BYTES }); } catch { reply = null; }
+          const value = reply?.status === 200 ? validChatReply(reply.body) : null;
+          if (!value) { sendJson(response, 503, { error: 'Cannot load the chat. Retrying.' }); return; }
+          sendJson(response, 200, value);
           return;
         }
-        const sources = await readSources();
-        const source = (Array.isArray(sources) ? sources : []).find((item) => item.id === thread.sourceId);
-        const file = await claudeChatFile(source?.projectsDir, sessionIds);
-        if (!file) { noChat(); return; }
-        sendJson(response, 200, { api: 1, threadId: thread.id, ...await readClaudeChat(file, limit.length ? { limit: Number(limit[0]) } : {}) });
+        const value = await threadChat(thread, limit.length ? Number(limit[0]) : 0);
+        sendJson(response, value.status, value.body);
       } catch { noChat(); }
       return;
     }
@@ -1303,7 +1358,17 @@ export function createAsbServer({
   };
   // The machine group reads the dashboard for its export and refreshes it after a member's new rows.
   server.dashboardForRequest = dashboardForRequest;
-  if (claudeQuestions) server.answerLocalThread = (threadId, body) => answerThread(threadId, body, true);
+  if (claudeQuestions) server.answerLocalThread = (threadId, body, device) => answerThread(threadId, body, true, {}, device);
+  // Contract P2b: the member routes of /peer/v1/chat and /peer/v1/message. The member's own switches gate them.
+  server.chatMember = async (threadId) => {
+    const thread = await findThreadForAction(threadId);
+    // The member runs its own chat reader for a LOCAL Desktop row only; any other row is the peer body's 404.
+    if (!thread || thread.remote || thread.remoteCache || thread.provider !== 'claude-desktop-code' || thread.surface === 'cli') {
+      return { status: 404, body: { error: 'Thread not found' } };
+    }
+    return threadChat(thread);
+  };
+  server.messageMember = (threadId, body, device) => messageThread(threadId, body, {}, device);
   server.hasOpenPhoneRequests = () => Boolean(claudeQuestions?.openRecords().length);
   server.phoneApprovalRecentlySeen = phoneApprovalRecentlySeen;
   // The phone text switch change (`phone-text`, from the engine) drops the saved question text list, so no question text stays after it.
