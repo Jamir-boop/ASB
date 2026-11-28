@@ -16,6 +16,7 @@ import local.asb.companion.data.Thread
 import local.asb.companion.data.parseChat
 import local.asb.companion.net.AsbApi
 import local.asb.companion.net.MemoryPaths
+import local.asb.companion.net.MESSAGE_IN_FLIGHT
 import local.asb.companion.net.MessageReply
 import local.asb.companion.net.sha256Hex
 import local.asb.companion.ui.Composer
@@ -101,7 +102,7 @@ class ComposerTest {
         // A typed change while Sending changes nothing.
         assertEquals(sending, sending.type("Changed while sending"))
         // Failed keeps the draft and the ID, so Retry sends the same message once.
-        val failed = sending.replied(MessageReply.Failed)
+        val failed = sending.replied(MessageReply.Failed())
         assertEquals(ComposerStatus.Failed, failed.status)
         assertEquals("Hello", failed.draft)
         assertEquals(messageId, failed.messageId)
@@ -110,15 +111,49 @@ class ComposerTest {
         // Retry sends the same ID.
         assertEquals(messageId, failed.sending().messageId)
         // A refusal shows the server text and keeps the draft.
-        val refused = sending.replied(MessageReply.Refused("This message is being sent."))
+        val refused = sending.replied(MessageReply.Refused("Open the session on the PC to send a message."))
         assertEquals(ComposerStatus.Refused, refused.status)
-        assertEquals("This message is being sent.", refused.note(false))
+        assertEquals("Open the session on the PC to send a message.", refused.note(false))
         assertEquals("Hello", refused.draft)
         // An edit after a refusal is a new draft with a new ID, so the PC never answers it with the old stored reply.
         val edited = refused.type("Hello again")
         assertEquals(ComposerStatus.Ready, edited.status)
         assertNotEquals(messageId, edited.messageId)
         assertNull(edited.note(false))
+    }
+
+    @Test fun anInFlightOrUnconfirmedSendIsFailedAndRetryKeepsDraftAndId() = runBlocking {
+        // A 503 can have reached the session: Failed, never Refused, and Retry sends the same messageId.
+        server.enqueue(reply(503, "Not confirmed. Try again: the session gets it only once."))
+        var state = Composer(draft = "Hello", messageId = messageId).sending()
+        state = state.replied(api().sendMessage("one", state.messageId, state.draft, ""))
+        assertEquals(ComposerStatus.Failed, state.status)
+        assertEquals("Not confirmed. Try again: the session gets it only once.", state.note(false))
+        assertEquals(messageId, state.sending().messageId)
+        // The in-flight 409 is Failed too, with its text, and Retry keeps the same messageId.
+        server.enqueue(reply(409, MESSAGE_IN_FLIGHT))
+        val inFlight = Composer(draft = "Hello", messageId = messageId).sending()
+            .replied(api().sendMessage("one", messageId, "Hello", ""))
+        assertEquals(ComposerStatus.Failed, inFlight.status)
+        assertEquals(MESSAGE_IN_FLIGHT, inFlight.note(false))
+        assertEquals(messageId, inFlight.sending().messageId)
+        // A failure with no server text shows the contract line.
+        assertEquals(MESSAGE_FAILED, Composer(draft = "Hi", status = ComposerStatus.Sending)
+            .replied(MessageReply.Failed()).note(false))
+        // A 5xx with no `error` text shows the same contract line.
+        server.enqueue(MockResponse().setResponseCode(500).setBody("{}"))
+        assertEquals(MessageReply.Failed(), api().sendMessage("one", messageId, "Hi", ""))
+        // A 409 with another text, and a 400, 404, 413, or 429, is Refused: a new edit makes a new messageId.
+        for ((code, text) in listOf(409 to "Cannot send now. Try again on the PC.", 400 to "Invalid message.",
+            404 to "Route is not available.", 413 to "The message is too long.",
+            429 to "Too many messages. Try again in a minute.")) {
+            server.enqueue(reply(code, text))
+            val refused = Composer(draft = "Hello", messageId = messageId).sending()
+                .replied(api().sendMessage("one", messageId, "Hello", ""))
+            assertEquals(ComposerStatus.Refused, refused.status)
+            assertEquals(text, refused.note(false))
+            assertNotEquals(messageId, refused.type("Hello again").messageId)
+        }
     }
 
     @Test fun sentClearsTheFieldAndNamesTheWorkingWait() {
@@ -174,16 +209,30 @@ class ComposerTest {
             assertEquals(MessageReply.Refused(text), api().sendMessage("one", messageId, "Hi", ""))
         }
         // A 5xx is Failed, so Retry keeps the draft.
+        // Every 5xx, 503 included, is Failed with the server text: the send may have reached the session.
         server.enqueue(reply(500, "Cannot send now."))
-        assertEquals(MessageReply.Failed, api().sendMessage("one", messageId, "Hi", ""))
+        assertEquals(MessageReply.Failed("Cannot send now."), api().sendMessage("one", messageId, "Hi", ""))
+        server.enqueue(reply(503, "Not confirmed. Try again: the session gets it only once."))
+        assertEquals(MessageReply.Failed("Not confirmed. Try again: the session gets it only once."),
+            api().sendMessage("one", messageId, "Hi", ""))
         // A bad session ID never reaches the PC.
         assertEquals(MessageReply.Refused("Invalid session ID."), api().sendMessage("..", messageId, "Hi", ""))
+    }
+
+    @Test fun aMemberRowSendGoesToTheSameHomeRoute() = runBlocking {
+        // A member row's message goes to the same route with its `m:` id; the home forwards it to the member once.
+        server.enqueue(MockResponse().setBody("""{"sent":true}"""))
+        val id = "m:aaaaaaaaaaaaaaaa:claude-desktop-code:1"
+        assertEquals(MessageReply.Sent, api().sendMessage(id, messageId, "Hi", ""))
+        val request = server.takeRequest()
+        assertEquals("POST", request.method)
+        assertEquals("/phone/v1/threads/$id/message", request.path)
     }
 
     @Test fun aTimeoutIsFailed() = runBlocking {
         // 192.0.2.1 is TEST-NET-1 and is never routed, so the connect timeout fires as a network error.
         val timeout = AsbApi(MemoryPaths(listOf(Endpoint("lan", "192.0.2.1"))), server.port, fingerprint, "t".repeat(43))
-        assertEquals(MessageReply.Failed, timeout.sendMessage("one", messageId, "Hi", ""))
+        assertEquals(MessageReply.Failed(), timeout.sendMessage("one", messageId, "Hi", ""))
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)

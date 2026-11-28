@@ -51,6 +51,8 @@ fun pinnedClient(fingerprintHex: String): OkHttpClient {
         .connectionPool(pinnedConnections)
         // Short, so a GET can try the next endpoint soon when one does not answer.
         .connectTimeout(3, TimeUnit.SECONDS)
+        // 35 s is above the home's 25 s member call, so the home answers a member send before the phone gives up; a shorter
+        // timeout here would make a slow member send look like a Failed send.
         .readTimeout(35, TimeUnit.SECONDS)
         .build()
 }

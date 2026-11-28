@@ -396,9 +396,13 @@ fun viewOnlyTone(row: Thread): String = when {
     else -> "rest"
 }
 
-/** The row panel shows `Chat` only for a local Claude Desktop Code row while the PC switch for message text is on. */
+/**
+ * The row panel shows `Chat` for a local Claude Desktop Code row, and for a member Desktop row whose home sets `chat: true`
+ * (the member's machine offers its chat), while the PC switch for message text is on.
+ */
 fun chatOffered(row: Thread, sendText: Boolean?): Boolean =
-    sendText == true && row.provider == "claude-desktop-code" && !row.id.startsWith("m:")
+    sendText == true && row.provider == "claude-desktop-code" &&
+        (row.chat == true || !row.id.startsWith("m:"))
 
 /** One row panel control: its state, and the action a change runs, or null when the change is not offered. */
 data class PanelControl(val on: Boolean, val action: String?)

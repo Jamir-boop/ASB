@@ -30,7 +30,7 @@ import kotlinx.coroutines.delay
 const val MESSAGE_LIMIT = 4_000
 const val MESSAGE_SENT = "Sent."
 const val MESSAGE_SENT_WORKING = "Sent. The session reads it during its current work."
-const val MESSAGE_FAILED = "Not sent. Retry."
+const val MESSAGE_FAILED = "Not confirmed. Retry."
 const val MESSAGE_SENDING = "Sending"
 
 /** The line of a row that cannot get a message now, by its code; `unsupported` has none, and a missing field has no composer. */
@@ -80,7 +80,8 @@ data class Composer(
     fun replied(reply: MessageReply?): Composer = when (reply) {
         MessageReply.Sent -> Composer(messageId = newMessageId(), status = ComposerStatus.Sent)
         is MessageReply.Refused -> copy(status = ComposerStatus.Refused, serverText = reply.message)
-        MessageReply.Failed, null -> copy(status = ComposerStatus.Failed)
+        is MessageReply.Failed -> copy(status = ComposerStatus.Failed, serverText = reply.message)
+        null -> copy(status = ComposerStatus.Failed)
     }
 
     fun canSend(): Boolean = !locked && draft.isNotBlank()
@@ -90,7 +91,8 @@ data class Composer(
         ComposerStatus.Ready -> null
         ComposerStatus.Sending -> MESSAGE_SENDING
         ComposerStatus.Sent -> if (working) MESSAGE_SENT_WORKING else MESSAGE_SENT
-        ComposerStatus.Failed -> MESSAGE_FAILED
+        // A failure that may have reached the session shows the server text when it has one.
+        ComposerStatus.Failed -> serverText.ifBlank { MESSAGE_FAILED }
         ComposerStatus.Refused -> serverText
     }
 }
