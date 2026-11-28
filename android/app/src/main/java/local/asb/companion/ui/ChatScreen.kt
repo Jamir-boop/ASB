@@ -123,6 +123,8 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
     var composer by remember(id) { mutableStateOf(Composer()) }
     var field by remember(id) { mutableStateOf(TextFieldValue()) }
     var mention by remember(id) { mutableStateOf(Mention()) }
+    // The tool runs that the user opened, keyed by the `atMs` of their first item; leaving the screen forgets them.
+    var openRuns by remember(id) { mutableStateOf(emptySet<Long>()) }
     // Back closes the mention list first; a second Back leaves the chat.
     BackHandler(enabled = mention.shown) { mention = Mention(pickedToken = mention.pickedToken) }
     BackHandler(enabled = !mention.shown, onBack = onBack)
@@ -136,13 +138,16 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
     val latest = rememberUpdatedState(state)
     LaunchedEffect(api, engine, id, lifecycle, pollKey) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            chatPolls(latest.value) { api.chat(id, engine) }.collect { next ->
+            // An older PC sends no chatTools flag: then the chat asks without `tools=1`.
+            val tools = api.chatTools(engine)
+            chatPolls(latest.value) { api.chat(id, engine, tools = tools) }.collect { next ->
                 state = next
                 val turns = next.reply?.turns
                 if (turns != null && turns.isNotEmpty() && !opened) {
                     opened = true
                     repeat(2) { withFrameNanos {} }
-                    list.scrollToItem(turns.lastIndex + 1)
+                    // The optional `more` line comes first in the list, then one item per entry.
+                    list.scrollToItem((if (next.reply.more) 1 else 0) + chatEntries(turns).lastIndex)
                 }
             }
         }
@@ -172,10 +177,16 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                             Text(CHAT_OLDER, fontSize = 12.sp, color = colors.muted, modifier = Modifier.fillMaxWidth(),
                                 textAlign = TextAlign.Center)
                         }
-                        itemsIndexed(reply.turns, key = { index, _ -> "turn$index" }) { index, turn ->
+                        val entries = chatEntries(reply.turns)
+                        itemsIndexed(entries, key = { index, _ -> "turn$index" }) { index, entry ->
                             if (index > 0) HorizontalDivider(Modifier.padding(bottom = 10.dp), thickness = 1.dp,
                                 color = colors.divider)
-                            ChatTurnRow(turn, colors)
+                            when (entry) {
+                                is ChatEntry.Text -> ChatTurnRow(entry.turn, colors)
+                                is ChatEntry.Tools -> ChatToolRun(entry, entry.key in openRuns, onToggle = {
+                                    openRuns = if (entry.key in openRuns) openRuns - entry.key else openRuns + entry.key
+                                }, colors = colors)
+                            }
                         }
                     }
                 }
@@ -271,5 +282,6 @@ private fun ChatTurnRow(turn: ChatTurn, colors: ActivityColors) {
         Text(chatTurnLabel(turn), fontSize = 11.sp,
             color = if (chatTurnLabelIsYours(turn)) colors.accent else colors.muted)
         ChatMarkdown(if (turn.fromPhone) phoneTurnText(turn.text) else turn.text, colors)
+        if (turn.attachments.isNotEmpty()) AttachmentChips(turn.attachments, colors)
     }
 }

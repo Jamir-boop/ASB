@@ -21,6 +21,7 @@ import kotlinx.serialization.json.JsonTransformingSerializer
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 
 val AsbJson = Json { ignoreUnknownKeys = true }
@@ -360,6 +361,10 @@ data class Hello(
     val engines: List<Engine> = emptyList(),
     /** The PC switch Send messages from phones is ready; an older PC sends none. */
     val message: Boolean = false,
+    /** The chat reply has tool items while the app asks with `tools=1`; an older PC sends none. */
+    val chatTools: Boolean = false,
+    /** The phone can upload files while the files route is available; an older PC sends none. */
+    val files: Boolean = false,
 )
 
 /** Another ASB engine of the paired PC's machine group (hello `engines`); the phone token is the same on all. */
@@ -385,24 +390,54 @@ data class PairReply(
 data class ErrorReply(val error: String = "", val detail: String = "")
 
 /**
- * One turn of the chat view: `user`, `assistant`, or `peer` with the sender [name]. [cut] is true when the engine cut the text; the
- * text then ends with `…` already, and the screen shows it as it is. [fromPhone] marks a peer turn that the owner sent from the
- * phone. The text stays in memory only.
+ * One turn of the chat view: `user`, `assistant`, or `peer` with the sender [name], or `tool` with the tool [name], its one-line
+ * [text] label, and its [state]. [cut] is true when the engine cut the text; the text then ends with `…` already, and the screen
+ * shows it as it is. [fromPhone] marks a peer turn that the owner sent from the phone. [more] is positive only on a tool item that
+ * stands for the rest of a run. [attachments] are the files of a turn that the owner sent from the phone. The text stays in memory
+ * only.
  */
 data class ChatTurn(val role: String, val name: String, val text: String, val atMs: Long, val cut: Boolean,
-                    val fromPhone: Boolean = false)
+                    val fromPhone: Boolean = false, val state: String = "", val more: Int = 0,
+                    val attachments: List<ChatAttachment> = emptyList())
+
+/** One file of a phone turn: its safe name and its size in bytes. The PC path is never in the reply. */
+data class ChatAttachment(val name: String, val size: Long)
 
 /** The newest turns of a session's chat, oldest first; [more] means older turns exist that the reply does not hold. */
 data class ChatReply(val turns: List<ChatTurn>, val more: Boolean)
 
 private val chatRoles = setOf("user", "assistant", "peer")
+private val toolStates = setOf("done", "failed", "running", "stopped")
+
+/** A tool item of the turn list, or null when it breaks a rule; the reply keeps its other turns. */
+private fun parseToolTurn(turn: JsonObject): ChatTurn? {
+    val more = (turn["more"] as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull
+    if (more != null) return ChatTurn("tool", "", "", 0, false, more = more).takeIf { more > 0 }
+    val name = jsonString(turn["name"])?.takeIf { it.isNotEmpty() } ?: return null
+    val label = jsonString(turn["label"]) ?: return null
+    val state = jsonString(turn["state"])?.takeIf { it in toolStates } ?: return null
+    val atMs = (turn["atMs"] as? JsonPrimitive)?.let(::floorMillis) ?: return null
+    return ChatTurn("tool", name, label, atMs, false, state = state)
+}
+
+/** The attachments of a turn (at most 4 kept); an entry that breaks a rule is dropped, not the turn. */
+private fun parseAttachments(value: JsonElement?): List<ChatAttachment> =
+    (value as? JsonArray).orEmpty().mapNotNull { entry ->
+        val item = entry as? JsonObject ?: return@mapNotNull null
+        val name = jsonString(item["name"])?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+        val size = (item["size"] as? JsonPrimitive)?.takeIf { !it.isString }?.longOrNull?.takeIf { it >= 0 }
+            ?: return@mapNotNull null
+        ChatAttachment(name, size)
+    }.take(4)
 
 /** The reply of the chat route; a turn that breaks a rule is dropped, not the reply. */
 internal fun parseChat(value: JsonElement): ChatReply? {
     val root = value as? JsonObject ?: return null
     val turns = (root["turns"] as? JsonArray)?.mapNotNull { entry ->
         val turn = entry as? JsonObject ?: return@mapNotNull null
-        val role = jsonString(turn["role"])?.takeIf { it in chatRoles } ?: return@mapNotNull null
+        val role = jsonString(turn["role"]) ?: return@mapNotNull null
+        if (role == "tool") return@mapNotNull parseToolTurn(turn)
+        if (role !in chatRoles) return@mapNotNull null
         val text = jsonString(turn["text"]) ?: return@mapNotNull null
         val atMs = (turn["atMs"] as? JsonPrimitive)?.let(::floorMillis) ?: return@mapNotNull null
         val cut = (turn["cut"] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull ?: return@mapNotNull null
@@ -410,7 +445,7 @@ internal fun parseChat(value: JsonElement): ChatReply? {
         val name = jsonString(turn["name"]).orEmpty()
         if (role == "peer" && name.isEmpty()) return@mapNotNull null
         val fromPhone = (turn["fromPhone"] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull ?: false
-        ChatTurn(role, name, text, atMs, cut, fromPhone)
+        ChatTurn(role, name, text, atMs, cut, fromPhone, attachments = parseAttachments(turn["attachments"]))
     } ?: return null
     val more = (root["more"] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull ?: return null
     return ChatReply(turns, more)
