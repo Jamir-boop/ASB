@@ -1,7 +1,10 @@
 package local.asb.companion
 
 import local.asb.companion.data.Thread
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import local.asb.companion.ui.Composer
+import local.asb.companion.ui.chatEdit
 import local.asb.companion.ui.ComposerStatus
 import local.asb.companion.ui.MENTION_GIVE_UP
 import local.asb.companion.ui.MENTION_MAX
@@ -199,5 +202,18 @@ class MentionsTest {
         // Back closes the list before it leaves the chat.
         assertTrue(screen.contains("BackHandler(enabled = mention.shown)"))
         assertTrue(screen.contains("mentionAfterEdit("))
+    }
+
+    @Test fun anEditOfTheFieldIsTheDraftThatSendReads() {
+        // 2026-11-28: the field showed the text but the composer kept an empty draft, so Send stayed off.
+        val edit = chatEdit(Composer(), Mention(), TextFieldValue("Hello", TextRange(5)), emptyList())
+        assertEquals("Hello", edit.composer.draft)
+        assertTrue(edit.composer.canSend())
+        assertEquals("Hello", edit.field.text)
+        val long = "x".repeat(MESSAGE_LIMIT + 5)
+        val cut = chatEdit(Composer(), Mention(), TextFieldValue(long, TextRange(long.length)), emptyList())
+        assertEquals(MESSAGE_LIMIT, cut.composer.draft.length)
+        assertEquals(cut.composer.draft, cut.field.text)
+        assertEquals(MESSAGE_LIMIT, cut.field.selection.end)
     }
 }
