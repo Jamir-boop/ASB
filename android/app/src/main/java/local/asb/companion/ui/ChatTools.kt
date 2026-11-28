@@ -1,0 +1,153 @@
+package local.asb.companion.ui
+
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import java.util.Locale
+import kotlin.math.roundToInt
+import local.asb.companion.data.ChatAttachment
+import local.asb.companion.data.ChatTurn
+
+/** One entry of the chat list: a text turn, or a run of consecutive tool items. */
+internal sealed interface ChatEntry {
+    data class Text(val turn: ChatTurn) : ChatEntry
+
+    /**
+     * A run of tool items; [count] is its true size (a `more` item adds its count), [failed] its failed items, and [key] the `atMs`
+     * of its first item, which stays the same while polls add items to the run.
+     */
+    data class Tools(val turns: List<ChatTurn>, val count: Int, val failed: Int, val key: Long) : ChatEntry
+}
+
+/** The turns split into text turns and tool runs, in order. */
+internal fun chatEntries(turns: List<ChatTurn>): List<ChatEntry> {
+    val entries = mutableListOf<ChatEntry>()
+    var index = 0
+    while (index < turns.size) {
+        if (turns[index].role != "tool") {
+            entries += ChatEntry.Text(turns[index])
+            index++
+            continue
+        }
+        val start = index
+        while (index < turns.size && turns[index].role == "tool") index++
+        val run = turns.subList(start, index)
+        entries += ChatEntry.Tools(run, run.sumOf { if (it.more > 0) it.more else 1 }, run.count { it.state == "failed" },
+            run.first().atMs)
+    }
+    return entries
+}
+
+/** `5 tool calls` or `5 tool calls, 1 failed`; a single item says `1 tool call`. */
+internal fun chatRunLabel(count: Int, failed: Int): String =
+    "$count tool call" + (if (count == 1) "" else "s") + if (failed > 0) ", $failed failed" else ""
+
+/** The TalkBack text of the collapsed line: the label and the open state. */
+internal fun chatRunSpeech(count: Int, failed: Int, open: Boolean): String =
+    chatRunLabel(count, failed) + if (open) ", expanded" else ", collapsed"
+
+/** The TalkBack text of one tool row: `<name>, <label>, <state>`, without an empty label. */
+internal fun toolRowSpeech(turn: ChatTurn): String =
+    listOf(turn.name, turn.text, turn.state).filter { it.isNotEmpty() }.joinToString(", ")
+
+/** The line of a `more` item in an open run. */
+internal fun moreText(more: Int): String = "and $more more"
+
+/** A file size for a chip: `800 B`, `2 KB`, or `1.2 MB`. */
+internal fun fileSizeText(size: Long): String = when {
+    size < 1024 -> "$size B"
+    size < 1024 * 1024 -> "${(size / 1024.0).roundToInt()} KB"
+    else -> String.format(Locale.US, "%.1f MB", size / (1024.0 * 1024.0))
+}
+
+/**
+ * A run of tool items: one collapsed line (`5 tool calls`) that a tap opens, or with its items under the line while it is open; a
+ * single item is a row with no line. The line keeps a 48 dp touch target.
+ */
+@Composable
+internal fun ChatToolRun(entry: ChatEntry.Tools, open: Boolean, onToggle: () -> Unit, colors: ActivityColors) {
+    if (entry.count == 1 && entry.turns.first().more == 0) {
+        ToolRow(entry.turns.first(), colors)
+        return
+    }
+    Column(Modifier.fillMaxWidth()) {
+        // The clickable target is the whole 48 dp line; TalkBack reads the line and the open state.
+        Text(chatRunLabel(entry.count, entry.failed), fontSize = 12.sp, color = colors.muted,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                .clickable(interactionSource = null, indication = null, role = Role.Button) { onToggle() }
+                .clearAndSetSemantics {
+                    contentDescription = chatRunSpeech(entry.count, entry.failed, open)
+                    role = Role.Button
+                    onClick { onToggle(); true }
+                }
+                .padding(vertical = 14.dp))
+        if (open) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                for (turn in entry.turns) {
+                    if (turn.more > 0) Text(moreText(turn.more), fontSize = 11.sp, color = colors.muted,
+                        modifier = Modifier.padding(start = 20.dp))
+                    else ToolRow(turn, colors)
+                }
+            }
+        }
+    }
+}
+
+/** One tool item: the state icon (muted; failed in the error color), the name in monospace, and the one-line label. */
+@Composable
+private fun ToolRow(turn: ChatTurn, colors: ActivityColors) {
+    Row(Modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = toolRowSpeech(turn) },
+        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        val icon = when (turn.state) {
+            "done" -> Icons.Default.Check
+            "failed" -> Icons.Default.Warning
+            "running" -> Icons.Default.Refresh
+            else -> Icons.Default.Clear
+        }
+        Icon(icon, contentDescription = null, modifier = Modifier.size(14.dp),
+            tint = if (turn.state == "failed") MaterialTheme.colorScheme.error else colors.muted)
+        Text(turn.name, fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = colors.text, maxLines = 1,
+            overflow = TextOverflow.Ellipsis)
+        if (turn.text.isNotEmpty()) Text(turn.text, fontSize = 12.sp, color = colors.muted, maxLines = 1,
+            overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+    }
+}
+
+/** The chips of the files of a phone turn: the name and the size, never a path. */
+@Composable
+internal fun AttachmentChips(items: List<ChatAttachment>, colors: ActivityColors) {
+    FlowRow(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        for (item in items) Text("${item.name}, ${fileSizeText(item.size)}", fontSize = 11.sp, color = colors.muted,
+            modifier = Modifier.border(1.dp, colors.divider, RoundedCornerShape(4.dp))
+                .padding(horizontal = 8.dp, vertical = 3.dp))
+    }
+}
