@@ -12,7 +12,7 @@ import { createOpenCodeHost, modeFromRules, opencodeBridgeId, uuidV5 } from '../
 import { listSessions, sendMessage, agentLabel } from '../src/tools';
 import { Bridge } from '../src/bridge';
 import { fakeEngine } from './engine-fixture';
-import { opencodeApproval, opencodeQuestion, formAnswer, opencodeService, replyForm, permissionReply, ensureCoordinator, bridgeIdOf, registerSession, unregister, deleteSession, handleEvent, expireIdle, recentInputs, CAP, START_LIMIT, START_WINDOW_MS, IDLE_MS } from '../src/opencode';
+import { opencodeApproval, opencodeQuestion, formAnswer, opencodeService, replyForm, permissionReply, ensureCoordinator, bridgeIdOf, registerSession, unregister, deleteSession, handleEvent, expireIdle, recentInputs, appVersionOk, CAP, START_LIMIT, START_WINDOW_MS, IDLE_MS } from '../src/opencode';
 
 const posix = test.skipIf(process.platform === 'win32');
 // The ASB engine runs on Linux and Windows only: `engineRuntime` gives null on macOS, so no references come back.
@@ -1161,6 +1161,35 @@ posix('host runtime mode comes from the agent of the session and then its own ru
   expect(await mode({ agent: 'build', permissions: [{ action: 'edit', resource: '*', effect: 'ask' }] })).toBe('prompting');
   expect(await mode({ agent: 'missing' })).toBe('unknown');
   expect(await mode({})).toBe('bypass');
+});
+
+posix('the version gate lets a Rune dev version pass and every other version compares as before', () => {
+  expect(appVersionOk('0.0.0-dev-1367')).toBe(true);
+  expect(appVersionOk('2.1.1')).toBe(false);
+  expect(appVersionOk('2.1.2')).toBe(true);
+  expect(appVersionOk('2.4.2')).toBe(true);
+  expect(appVersionOk('0.0.0')).toBe(false);
+  expect(appVersionOk('0.0.0-dev-')).toBe(false);
+  expect(appVersionOk('0.0.0-dev-1a')).toBe(false);
+});
+
+posix('setup starts under a Rune dev version and a dev version with a missing capability still returns early', async () => {
+  const { root, configDir, stateDir } = tempHome();
+  const co = ensureCoordinator(configDir, stateDir);
+  const { default: plugin } = await import('../src/opencode');
+  let cleanup: Awaited<ReturnType<typeof plugin.setup>> = undefined;
+  try {
+    const fake = fakeCtx();
+    fake.ctx.app.version = '0.0.0-dev-1367';
+    cleanup = await plugin.setup(fake.ctx);
+    expect(typeof cleanup).toBe('function');
+    const missing = await plugin.setup({ app: { version: '0.0.0-dev-1367' } });
+    expect(missing).toBeUndefined();
+  } finally {
+    if (typeof cleanup === 'function') await cleanup();
+    await resetCoordinator(co);
+    rmSync(root, { recursive: true });
+  }
 });
 
 posix('setup returns a cleanup function only when the required APIs are available', async () => {

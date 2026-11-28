@@ -616,7 +616,7 @@ export default {
   version,
   async setup(ctx: any) {
     const appVersion = String(ctx.app?.version ?? '0');
-    const missing = !ctx.session?.synthetic || !ctx.tool?.transform || !ctx.event?.subscribe || compareVersion(appVersion, '2.1.2') < 0;
+    const missing = !ctx.session?.synthetic || !ctx.tool?.transform || !ctx.event?.subscribe || !appVersionOk(appVersion);
     if (missing) return;
     const { claudeConfigDir, stateDir } = readPluginConfig();
     const co = ensureCoordinator(claudeConfigDir, stateDir);
@@ -746,6 +746,12 @@ async function ensureToolReceiver(co: Coordinator, openCodeSessionId: string): P
   return rootId;
 }
 
+// OpenCode Rune (dev) reports 0.0.0-dev-<digits>: it has the same plugin API, so the version gate lets exactly that shape pass.
+function appVersionOk(value: string) {
+  if (/^0\.0\.0-dev-\d+$/.test(value)) return true;
+  return compareVersion(value, '2.1.2') >= 0;
+}
+
 function compareVersion(a: string, b: string) {
   const left = a.split('.').map(part => Number(part) || 0);
   const right = b.split('.').map(part => Number(part) || 0);
@@ -756,4 +762,4 @@ function compareVersion(a: string, b: string) {
   return 0;
 }
 
-export { opencodeApproval, opencodeQuestion, formAnswer, opencodeService, replyForm, permissionReply, ensureCoordinator, coordinator, registerSession, unregister, deleteSession, handleEvent, canClose, expireIdle, bridgeIdOf, rootSessionId, recentInputs, CAP, START_LIMIT, START_WINDOW_MS, IDLE_MS };
+export { opencodeApproval, opencodeQuestion, formAnswer, opencodeService, replyForm, permissionReply, ensureCoordinator, coordinator, registerSession, unregister, deleteSession, handleEvent, canClose, expireIdle, bridgeIdOf, rootSessionId, recentInputs, appVersionOk, CAP, START_LIMIT, START_WINDOW_MS, IDLE_MS };
