@@ -99,6 +99,17 @@ internal fun chatPolls(initial: ChatState = ChatState(), load: suspend () -> Asb
     }
 }
 
+/** The composer, the field, and the mention list after an edit of the field. */
+internal data class ChatEdit(val composer: Composer, val field: TextFieldValue, val mention: Mention)
+
+/** An edit of the field: the composer keeps the draft (Send reads it), and the field shows the draft that the limit leaves. */
+internal fun chatEdit(composer: Composer, mention: Mention, value: TextFieldValue, sessions: List<Thread>): ChatEdit {
+    val typed = composer.type(value.text)
+    val field = if (typed.draft == value.text) value else value.copy(text = typed.draft,
+        selection = TextRange(value.selection.end.coerceAtMost(typed.draft.length)))
+    return ChatEdit(typed, field, mentionAfterEdit(mention, typed.draft, minOf(value.selection.end, typed.draft.length), sessions))
+}
+
 /**
  * The chat view of a Claude Desktop Code session: turns oldest first, a poll every [CHAT_POLL_MS] while the screen shows, and the
  * text in screen state only (no saved state, no file, no log). [row] is the dashboard row of the session, which offers the
@@ -172,11 +183,10 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
             val canMessage = row?.canMessage
             when {
                 canMessage == true -> MessageComposer(composer, working, field, mention, onField = {
-                    val typed = composer.type(it.text)
-                    // The field shows the draft that the engine limit leaves, and its cursor stays inside it.
-                    field = if (typed.draft == it.text) it else it.copy(text = typed.draft,
-                        selection = TextRange(it.selection.end.coerceAtMost(typed.draft.length)))
-                    mention = mentionAfterEdit(mention, typed.draft, minOf(it.selection.end, typed.draft.length), sessions)
+                    val edit = chatEdit(composer, mention, it, sessions)
+                    composer = edit.composer
+                    field = edit.field
+                    mention = edit.mention
                 }, onPick = { item ->
                     val next = mentionInsert(field.text, mention, item)
                     if (next == null) mention = Mention(note = MENTION_TOO_LONG)
