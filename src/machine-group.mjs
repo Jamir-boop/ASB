@@ -21,9 +21,11 @@ const controls = /[\x00-\x1f\x7f-\x9f]/;
 const fields = (value, names) => value !== null && typeof value === 'object' && !Array.isArray(value)
   && Object.keys(value).sort().join(',') === [...names].sort().join(',');
 const time = (value) => Number.isSafeInteger(value) && value >= 0;
-// Contract P2b §1: a peer body device, exactly `{ id, name }`, the answerDevice rules and at most 256 code points, or null.
+// Contract P2b §1: a peer body device, exactly `{ id, name }`, the answerDevice rules: a string name of at most 256 code points
+// with no control character, or null.
 const validDevice = (value) => fields(value, ['id', 'name']) && typeof value.id === 'string' && /^[A-Za-z0-9-]{1,64}$/.test(value.id)
-  && Array.from(value.name).length <= 256 ? { id: value.id, name: value.name } : null;
+  && typeof value.name === 'string' && Array.from(value.name).length <= 256 && !controls.test(value.name)
+  ? { id: value.id, name: value.name } : null;
 const unique = (list, key) => new Set(list.map(key)).size === list.length;
 
 export const groupPath = (env = process.env) => path.join(path.dirname(phoneSettingsPath(env)), 'group.json');

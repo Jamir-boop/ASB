@@ -328,7 +328,7 @@ export function createAsbServer({
     [409, new Set(['Open the session on the PC to send a message.', 'This session cannot get messages from the phone.',
       'Cannot send now: the ASB message relay is not running on the PC.', 'Cannot send now. Try again on the PC.'])],
     [413, new Set(['The message is too long.'])], [429, new Set(['Too many messages. Try again in a minute.'])]]);
-  async function messageThread(threadId, body, headers = {}, givenDevice = null) {
+  async function messageThread(threadId, body, headers = {}, givenDevice = null, localOnly = false) {
     // 1. Switch: the loopback route checks it too (the gateway already does).
     if (!messageReady()) return { status: 404, body: { error: 'Route is not available.' } };
     // The body: exactly `{ messageId, text }`, 32 lowercase hex, and after trim 1 to 4000 code points with no control character but
@@ -342,6 +342,8 @@ export function createAsbServer({
     // 2. Row: a local `claude-desktop-code` row takes a phone message; a member row (`m:`) forwards it (contract P2b §3).
     const thread = threadId === null ? null : await findThreadForAction(threadId);
     if (!thread || thread.provider !== 'claude-desktop-code' || thread.surface !== 'app') return MESSAGE_NOT_ROW;
+    // Contract P2b §3: the member route takes a LOCAL row only; its own member row must not forward to a third machine.
+    if (localOnly && thread.remote) return MESSAGE_NOT_ROW;
     const device = givenDevice ?? answerDevice(headers);
     if (thread.remote) {
       // The member's own switch and live inbox are its checks; the home keeps no done list, only an in-flight mark.
@@ -1368,7 +1370,7 @@ export function createAsbServer({
     }
     return threadChat(thread);
   };
-  server.messageMember = (threadId, body, device) => messageThread(threadId, body, {}, device);
+  server.messageMember = (threadId, body, device) => messageThread(threadId, body, {}, device, true);
   server.hasOpenPhoneRequests = () => Boolean(claudeQuestions?.openRecords().length);
   server.phoneApprovalRecentlySeen = phoneApprovalRecentlySeen;
   // The phone text switch change (`phone-text`, from the engine) drops the saved question text list, so no question text stays after it.
