@@ -13,6 +13,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -104,20 +105,27 @@ internal suspend fun refreshAfterSend(refresh: () -> Unit) {
     refresh()
 }
 
-/** The composer at the bottom of the chat: a multi-line field, Send, and the state line. */
+/**
+ * The composer at the bottom of the chat: a multi-line field, the mention list under it, Send, and the state line. [field] is
+ * the field's value with its cursor, which the mention list reads; [onPick] inserts a mention of one item.
+ */
 @Composable
-internal fun MessageComposer(composer: Composer, working: Boolean, onType: (String) -> Unit, onSend: () -> Unit) {
+internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFieldValue, mention: Mention,
+    onField: (TextFieldValue) -> Unit, onPick: (MentionItem) -> Unit, onSend: () -> Unit) {
     val colors = activityColors()
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
         OutlinedTextField(
-            value = composer.draft,
-            onValueChange = onType,
+            value = field,
+            onValueChange = onField,
             enabled = !composer.locked,
             label = { Text("Message") },
             textStyle = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
         )
+        if (mention.shown) MentionList(mention, colors, onPick)
+        if (mention.note.isNotEmpty()) Text(mention.note, fontSize = 11.sp, color = colors.muted,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically) {
             val note = composer.note(working)
