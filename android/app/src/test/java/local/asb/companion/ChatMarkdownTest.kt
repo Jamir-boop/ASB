@@ -1,0 +1,274 @@
+package local.asb.companion
+
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import local.asb.companion.data.Palette
+import local.asb.companion.ui.MdBlock
+import local.asb.companion.ui.MdEntry
+import local.asb.companion.ui.MdKind
+import local.asb.companion.ui.activityColorsOf
+import local.asb.companion.ui.CHAT_TITLE
+import local.asb.companion.ui.chatBarSubtitle
+import local.asb.companion.ui.chatBarTitle
+import local.asb.companion.ui.chatTurnLabel
+import local.asb.companion.ui.chatTurnLabelIsYours
+import local.asb.companion.ui.headingSizeSp
+import local.asb.companion.ui.isThematicBreak
+import local.asb.companion.ui.listEntry
+import local.asb.companion.ui.mdAnnotated
+import local.asb.companion.ui.mdBlocks
+import local.asb.companion.ui.mdInline
+import local.asb.companion.ui.phoneTurnText
+import local.asb.companion.data.ChatTurn
+import local.asb.companion.data.Thread
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+// The chat Markdown subset: every block and inline rule of the brief, and the linear-time promise.
+class ChatMarkdownTest {
+    private val colors = activityColorsOf(Palette(
+        background = "#000000", text = "#ffffff", accent = "#ffb900", muted = "#bcbcbc", divider = "#030303",
+    ))
+
+    private fun plain(text: String) = mdInline(text).text
+
+    /** The text of each inline span of [text] with the given [kind], as written. */
+    private fun runs(text: String, kind: MdKind): List<String> {
+        val inline = mdInline(text)
+        return inline.spans.filter { kind in it.kinds }.map { inline.text.substring(it.start, it.end) }
+    }
+
+    // Blocks.
+
+    @Test fun atxHeadingsOfOneToSixHashesAndTheirSizes() {
+        val blocks = mdBlocks("# One\n## Two\n### Three\n#### Four\n##### Five\n###### Six")
+        assertEquals(listOf(1, 2, 3, 4, 5, 6), blocks.map { (it as MdBlock.Heading).level })
+        assertEquals(listOf(17, 15, 14, 13, 13, 13), (1..6).map(::headingSizeSp))
+        assertEquals("One", (blocks[0] as MdBlock.Heading).text)
+        // Seven hashes, or a hash with no space, is a paragraph.
+        assertTrue(mdBlocks("####### Seven").single() is MdBlock.Paragraph)
+        assertTrue(mdBlocks("#NoSpace").single() is MdBlock.Paragraph)
+        // A closing run of hashes is no content.
+        assertEquals("Title", (mdBlocks("## Title ##").single() as MdBlock.Heading).text)
+    }
+
+    @Test fun paragraphsKeepSoftLineBreaksAndBlankLinesSplit() {
+        assertEquals(listOf(MdBlock.Paragraph("one\ntwo"), MdBlock.Paragraph("three")), mdBlocks("one\ntwo\n\nthree"))
+    }
+
+    @Test fun fencedCodeTakesTheInfoStringAndKeepsTheLines() {
+        val block = mdBlocks("```kotlin\nval a = 1\nval b = 2\n```").single() as MdBlock.Code
+        assertEquals("kotlin", block.info)
+        assertEquals("val a = 1\nval b = 2", block.code)
+        val tilde = mdBlocks("~~~\nx\n~~~").single() as MdBlock.Code
+        assertEquals("", tilde.info)
+        assertEquals("x", tilde.code)
+        // Text after a closed fence is a paragraph again.
+        val after = mdBlocks("```\ncode\n```\ntext")
+        assertEquals(MdBlock.Code("", "code"), after[0])
+        assertEquals(MdBlock.Paragraph("text"), after[1])
+    }
+
+    @Test fun anUnclosedFenceRunsToTheEndOfTheTurnAsCode() {
+        val block = mdBlocks("```\nline 1\nline 2").single() as MdBlock.Code
+        assertEquals("line 1\nline 2", block.code)
+    }
+
+    @Test fun indentedCodeAndPlainTextStayText() {
+        assertEquals(listOf(MdBlock.Paragraph("    four spaces is plain text")), mdBlocks("    four spaces is plain text"))
+    }
+
+    @Test fun bulletAndOrderedListsAndTheirNesting() {
+        val items = mdBlocks("- a\n* b\n+ c\n1. d\n2) e").single() as MdBlock.Items
+        assertEquals(listOf("-", "*", "+", "1.", "2)"), items.entries.map { it.marker })
+        assertEquals(listOf("a", "b", "c", "d", "e"), items.entries.map { it.text })
+        // 2 spaces is one level deeper; 4 levels at most.
+        val nested = mdBlocks("- a\n  - b\n    - c\n        - deep").single() as MdBlock.Items
+        assertEquals(listOf(0, 1, 2, 3), nested.entries.map { it.depth })
+        // No space after the marker is no list line.
+        assertEquals(null, listEntry("-no"))
+        assertEquals(null, listEntry("1.no"))
+    }
+
+    @Test fun taskItemsShowAsBoxes() {
+        val items = mdBlocks("- [ ] todo\n- [x] done\n- [X] Done too").single() as MdBlock.Items
+        assertEquals(listOf(false, true, true), items.entries.map { it.task })
+        assertEquals(listOf("todo", "done", "Done too"), items.entries.map { it.text })
+    }
+
+    @Test fun blockQuotesNest() {
+        val quote = mdBlocks("> outer\n> > inner\n> back").single() as MdBlock.Quote
+        // The nested quote is its own block inside the outer one.
+        assertEquals("outer", (quote.blocks[0] as MdBlock.Paragraph).text)
+        val nested = quote.blocks[1] as MdBlock.Quote
+        assertEquals(MdBlock.Paragraph("inner"), nested.blocks.single())
+        assertEquals("back", (quote.blocks[2] as MdBlock.Paragraph).text)
+    }
+
+    @Test fun thematicBreaksAreRules() {
+        assertEquals(listOf(MdBlock.Rule), mdBlocks("---"))
+        assertEquals(listOf(MdBlock.Rule), mdBlocks("***"))
+        assertEquals(listOf(MdBlock.Rule), mdBlocks("___"))
+        assertTrue(isThematicBreak("- - -"))
+        assertFalse(isThematicBreak("--"))
+    }
+
+    @Test fun tablesWithASeparatorAreShownAsWritten() {
+        val block = mdBlocks("| a | b |\n|---|---|\n| 1 | 2 |").single() as MdBlock.Table
+        assertEquals("| a | b |\n|---|---|\n| 1 | 2 |", block.text)
+    }
+
+    // Inline.
+
+    @Test fun boldItalicAndStrike() {
+        assertEquals("bold", runs("**bold**", MdKind.Bold).single())
+        assertEquals("bold", runs("__bold__", MdKind.Bold).single())
+        assertEquals("it", runs("*it*", MdKind.Italic).single())
+        assertEquals("it", runs("_it_", MdKind.Italic).single())
+        assertEquals("gone", runs("~~gone~~", MdKind.Strike).single())
+        assertEquals("both", runs("***both***", MdKind.Bold).single())
+        assertTrue(MdKind.Italic in mdInline("***both***").spans.single().kinds)
+    }
+
+    @Test fun anUnderscoreInsideAWordIsNoItalic() {
+        assertTrue(runs("a_b_c", MdKind.Italic).isEmpty())
+        assertEquals("a_b_c", plain("a_b_c"))
+        // A lone star pair doubles as italic around a word boundary.
+        assertEquals("word", runs("a *word* b", MdKind.Italic).single())
+    }
+
+    @Test fun codeSpansAreMonospaceAndKeepTheirText() {
+        assertEquals("x = 1", runs("`x = 1`", MdKind.Code).single())
+        // A space on both ends of a code span is padding.
+        assertEquals("x", runs("` x `", MdKind.Code).single())
+    }
+
+    @Test fun linksAndAutolinksShowUnderlinedAndAreNotTappable() {
+        assertEquals("ASB", runs("see [ASB](https://example.com)", MdKind.Link).single())
+        assertEquals("https://example.com", runs("<https://example.com>", MdKind.Link).single())
+        val annotated: AnnotatedString = mdAnnotated(mdInline("[ASB](https://example.com) <https://x.test>"), colors)
+        assertFalse(annotated.hasLinkAnnotations(0, annotated.length))
+        assertTrue(annotated.getLinkAnnotations(0, annotated.length).isEmpty())
+        val link = annotated.spanStyles.first { it.item.textDecoration == TextDecoration.Underline }
+        assertEquals(colors.accent, link.item.color)
+        // The URL is never shown, only the text.
+        assertFalse(annotated.text.contains("(https://example.com)"))
+    }
+
+    @Test fun imagesShowTheirAltTextInBracketsAndNeverLoad() {
+        assertEquals("[the alt]", plain("![the alt](https://example.com/a.png)"))
+        assertTrue(mdInline("![the alt](https://example.com/a.png)").spans.isEmpty())
+    }
+
+    @Test fun backslashEscapesAndHtmlAsText() {
+        assertEquals("*not italic*", plain("\\*not italic\\*"))
+        assertEquals("<b>x</b>", plain("<b>x</b>"))
+        // An escaped bracket is no link.
+        assertTrue(mdInline("\\[x](y)").spans.none { MdKind.Link in it.kinds })
+    }
+
+    @Test fun aBrokenMarkerStaysText() {
+        assertEquals("**no close", plain("**no close"))
+        assertEquals("~ single", plain("~ single"))
+        assertEquals("`open", plain("`open"))
+    }
+
+    @Test fun theStylingMatchesTheKinds() {
+        val styles = mdAnnotated(mdInline("**b** *i* ~~s~~ `c` [l](u)"), colors).spanStyles.map { it.item }
+        assertTrue(styles.any { it.fontWeight == FontWeight.Bold })
+        assertTrue(styles.any { it.fontStyle == FontStyle.Italic })
+        assertTrue(styles.any { it.textDecoration == TextDecoration.LineThrough })
+        assertTrue(styles.any { it.fontFamily == FontFamily.Monospace && it.background == colors.track })
+        assertTrue(styles.any { it.color == colors.accent && it.textDecoration == TextDecoration.Underline })
+    }
+
+    // Safety.
+
+    @Test fun theParserNeverThrows() {
+        for (input in listOf("", "\n", "\u0000", "#", "```", "> ", "- ", "[", "![", "<", "**", "___x", "\"\"\"")) {
+            mdBlocks(input)
+            mdInline(input)
+        }
+    }
+
+    @Test fun deepQuotesAndBracketsStayPlainText() {
+        // 12 levels of quote nesting render; deeper text is not dropped, only flattened.
+        val deep = ">".repeat(12) + " x"
+        val outer = mdBlocks(deep).single() as MdBlock.Quote
+        assertTrue(outer.blocks.all { it is MdBlock.Quote || it is MdBlock.Paragraph })
+        assertEquals("[[x", mdInline("[[x").text)
+    }
+
+    @Test fun aLongLineOfMarkersParsesUnder200Ms() {
+        for (marker in listOf("*", "_", "`", ">", "<", "[", "**", "__", "~~")) {
+            val line = marker.repeat(20_000)
+            val start = System.nanoTime()
+            mdBlocks(line)
+            mdInline(line)
+            val ms = (System.nanoTime() - start) / 1_000_000
+            assertTrue("$marker took $ms ms", ms < 200)
+        }
+    }
+
+    // Labels.
+
+    @Test fun theTurnLabelsFollowTheRole() {
+        assertEquals("You", chatTurnLabel(ChatTurn("user", "", "x", 1, false)))
+        assertEquals("You, from the phone", chatTurnLabel(ChatTurn("peer", "Pixel", "x", 1, false, fromPhone = true)))
+        assertEquals("docs", chatTurnLabel(ChatTurn("peer", "docs", "x", 1, false)))
+        assertEquals("Claude", chatTurnLabel(ChatTurn("assistant", "", "x", 1, false)))
+        assertTrue(chatTurnLabelIsYours(ChatTurn("user", "", "x", 1, false)))
+        assertTrue(chatTurnLabelIsYours(ChatTurn("peer", "Pixel", "x", 1, false, fromPhone = true)))
+        assertFalse(chatTurnLabelIsYours(ChatTurn("assistant", "", "x", 1, false)))
+        assertNotEquals("docs", chatTurnLabel(ChatTurn("peer", "docs", "x", 1, false, fromPhone = true)))
+    }
+
+    @Test fun aPhoneTurnStillDropsItsFirstLine() {
+        assertEquals("Look at the build", phoneTurnText("[Sent from the owner's phone.]\nLook at the build"))
+        assertEquals(MdEntry(0, "-", null, "x"), listEntry("- x"))
+        assertEquals(MdBlock.Paragraph("plain"), mdBlocks("plain").single())
+        assertEquals(Color(0xFF000000), colors.background)
+    }
+
+    // Layout: the chat source itself holds the full-width rule (no Compose UI test runtime is in the project).
+
+    @Test fun theTurnsFillTheWidthWithNoBubbleAndACopyableBody() {
+        val source = java.io.File("src/main/java/local/asb/companion/ui/ChatScreen.kt").readText()
+        assertFalse(source.contains("fillMaxWidth(.82f)"))
+        assertFalse(source.contains("RoundedCornerShape"))
+        assertTrue(source.contains("Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {})"))
+        assertTrue(source.contains("SelectionContainer"))
+        assertTrue(source.contains("HorizontalDivider"))
+        assertTrue(source.contains("ChatMarkdown("))
+        // The state lines and the composer stay as they were.
+        assertTrue(source.contains("CHAT_OLDER"))
+        assertTrue(source.contains("MessageComposer("))
+        assertTrue(source.contains("messageReasonLine("))
+    }
+
+    // The title of the chat top bar; the layout itself is in ChatScreenTest.
+
+    @Test fun theTopBarShowsTheRowTitleOrChat() {
+        assertEquals("Fix the build", chatBarTitle(Thread(title = "  Fix\n the    build ")))
+        assertEquals("Chat", chatBarTitle(Thread(title = "")))
+        assertEquals("Chat", chatBarTitle(Thread(title = " \n\t")))
+        assertEquals("Chat", chatBarTitle(null))
+    }
+
+    @Test fun aMemberRowNamesItsMachineAfterTheTitle() {
+        val member = Thread(title = "Fix", remote = true, machineName = "workLP")
+        assertEquals("Fix", chatBarTitle(member))
+        assertEquals("workLP", chatBarSubtitle(member))
+        assertEquals("another machine", chatBarSubtitle(member.copy(machineName = "")))
+        assertEquals("", chatBarSubtitle(Thread(title = "Fix")))
+        assertEquals("", chatBarSubtitle(null))
+        assertEquals("Chat", CHAT_TITLE)
+    }
+}

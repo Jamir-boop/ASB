@@ -1,0 +1,419 @@
+package local.asb.companion.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+/** A Markdown subset for chat turns: blocks to render and inline spans of the plain text. Nothing throws and nothing is dropped. */
+
+/** An inline style of a run of text. */
+internal enum class MdKind { Bold, Italic, Strike, Code, Link }
+
+/** The [start, end) range of an inline style; ranges may nest. */
+internal data class MdSpan(val start: Int, val end: Int, val kinds: Set<MdKind>)
+
+/** The text of an inline run with its spans, offsets into [text]. */
+internal data class MdInline(val text: String, val spans: List<MdSpan>)
+
+/** One item of a list: its nesting [depth] (0 to 4), its marker as written, a task box state, and its text. */
+internal data class MdEntry(val depth: Int, val marker: String, val task: Boolean?, val text: String)
+
+/** One block of a turn: a heading, a paragraph, a fenced code block, a list, a quote, a rule, or a table. */
+internal sealed interface MdBlock {
+    data class Heading(val level: Int, val text: String) : MdBlock
+    data class Paragraph(val text: String) : MdBlock
+    data class Code(val info: String, val code: String) : MdBlock
+    data class Items(val entries: List<MdEntry>) : MdBlock
+    data class Quote(val blocks: List<MdBlock>) : MdBlock
+    data object Rule : MdBlock
+    data class Table(val text: String) : MdBlock
+}
+
+/** The text size of a heading of [level] 1 to 6. */
+internal fun headingSizeSp(level: Int): Int = listOf(17, 15, 14, 13, 13, 13)[level.coerceIn(1, 6) - 1]
+
+/** The blocks of a turn; a block that breaks no rule is plain text. The parser is linear time. */
+internal fun mdBlocks(text: String): List<MdBlock> = mdBlocksAt(text, 0)
+
+// Quote nesting is capped so a line of many `>` cannot overflow the stack; deeper text stays a paragraph.
+private const val MAX_QUOTE_DEPTH = 8
+
+private fun mdBlocksAt(text: String, quoteDepth: Int): List<MdBlock> {
+    val lines = text.split('\n').map { it.trimEnd('\r') }
+    val out = ArrayList<MdBlock>()
+    val para = ArrayList<String>()
+    fun flush() {
+        if (para.isNotEmpty()) { out += MdBlock.Paragraph(para.joinToString("\n")); para.clear() }
+    }
+    var i = 0
+    while (i < lines.size) {
+        val line = lines[i]
+        val trimmed = line.trim()
+        val fence = fenceOf(line.trimStart())
+        when {
+            fence != null -> {
+                flush()
+                val code = ArrayList<String>()
+                i++
+                while (i < lines.size && !isFenceClose(lines[i].trimStart(), fence)) {
+                    code += lines[i]
+                    i++
+                }
+                // An unclosed fence runs to the end of the turn, as a turn cut by the PC does.
+                if (i < lines.size) i++
+                out += MdBlock.Code(fence.info, code.joinToString("\n"))
+            }
+            trimmed.isEmpty() -> { flush(); i++ }
+            else -> {
+                val heading = atxHeading(line.trimStart())
+                when {
+                    heading != null -> { flush(); out += MdBlock.Heading(heading.first, heading.second); i++ }
+                    isThematicBreak(trimmed) -> { flush(); out += MdBlock.Rule; i++ }
+                    trimmed.startsWith(">") -> {
+                        flush()
+                        val inner = ArrayList<String>()
+                        while (i < lines.size && lines[i].trimStart().startsWith(">")) {
+                            val rest = lines[i].trimStart().substring(1)
+                            inner += if (rest.startsWith(" ")) rest.substring(1) else rest
+                            i++
+                        }
+                        val blocks = if (quoteDepth >= MAX_QUOTE_DEPTH) listOf(MdBlock.Paragraph(inner.joinToString("\n")))
+                            else mdBlocksAt(inner.joinToString("\n"), quoteDepth + 1)
+                        out += MdBlock.Quote(blocks)
+                    }
+                    listEntry(line) != null -> {
+                        flush()
+                        val entries = ArrayList<MdEntry>()
+                        while (i < lines.size) {
+                            entries += listEntry(lines[i]) ?: break
+                            i++
+                        }
+                        out += MdBlock.Items(entries)
+                    }
+                    i + 1 < lines.size && line.contains('|') && isTableSeparator(lines[i + 1]) -> {
+                        flush()
+                        val table = ArrayList<String>()
+                        table += lines[i]; i++
+                        table += lines[i]; i++
+                        while (i < lines.size && lines[i].isNotBlank() && lines[i].contains('|')) {
+                            table += lines[i]; i++
+                        }
+                        out += MdBlock.Table(table.joinToString("\n"))
+                    }
+                    else -> { para += line; i++ }
+                }
+            }
+        }
+    }
+    flush()
+    return out
+}
+
+private class Fence(val char: Char, val length: Int, val info: String)
+
+private fun fenceOf(line: String): Fence? {
+    val char = line.firstOrNull() ?: return null
+    if (char != '`' && char != '~') return null
+    var count = 0
+    while (count < line.length && line[count] == char) count++
+    if (count < 3) return null
+    return Fence(char, count, line.substring(count).trim())
+}
+
+private fun isFenceClose(line: String, fence: Fence): Boolean {
+    var count = 0
+    while (count < line.length && line[count] == fence.char) count++
+    return count >= fence.length && line.substring(count).isBlank()
+}
+
+private fun atxHeading(line: String): Pair<Int, String>? {
+    var count = 0
+    while (count < line.length && line[count] == '#') count++
+    if (count !in 1..6) return null
+    if (count < line.length && line[count] != ' ' && line[count] != '\t') return null
+    var text = line.substring(count).trim()
+    // A closing run of # is no content when a space comes before it.
+    val end = text.trimEnd('#').length
+    if (end < text.length && (end == 0 || text[end - 1] == ' ')) text = text.take(end).trimEnd()
+    return count to text
+}
+
+internal fun isThematicBreak(line: String): Boolean {
+    val compact = line.filter { it != ' ' && it != '\t' }
+    return compact.length >= 3 && compact.all { it == compact[0] } && compact[0] in "-*_"
+}
+
+private fun isTableSeparator(line: String): Boolean {
+    if (!line.contains('|')) return false
+    val cells = line.trim().trim('|').split('|')
+    return cells.all { cell ->
+        val dashes = cell.trim().removePrefix(":").removeSuffix(":")
+        dashes.length >= 1 && dashes.all { it == '-' }
+    }
+}
+
+/** One list item of [line], or null when the line is no list line; 2 or more spaces of indent is one level, at most 4. */
+internal fun listEntry(line: String): MdEntry? {
+    val indent = line.length - line.trimStart().length
+    val text = line.trimStart()
+    if (text.isEmpty()) return null
+    val marker: String
+    var rest: String
+    val first = text[0]
+    if (first == '-' || first == '*' || first == '+') {
+        if (text.length == 1) { marker = first.toString(); rest = "" }
+        else if (text[1] == ' ' || text[1] == '\t') { marker = first.toString(); rest = text.substring(1).trimStart() }
+        else return null
+    } else if (first.isDigit()) {
+        var digits = 0
+        while (digits < text.length && text[digits].isDigit()) digits++
+        if (digits > 9 || digits >= text.length) return null
+        if (text[digits] != '.' && text[digits] != ')') return null
+        if (digits + 1 < text.length && text[digits + 1] != ' ' && text[digits + 1] != '\t') return null
+        marker = text.substring(0, digits + 1)
+        rest = text.substring(digits + 1).trimStart()
+    } else return null
+    var task: Boolean? = null
+    if (rest.length >= 3 && rest[0] == '[' && rest[2] == ']' && (rest[1] == ' ' || rest[1] == 'x' || rest[1] == 'X')) {
+        if (rest.length == 3) { task = rest[1] != ' '; rest = "" }
+        else if (rest[3] == ' ' || rest[3] == '\t') { task = rest[1] != ' '; rest = rest.substring(4).trimStart() }
+    }
+    // 2 or more spaces of indent is the next level; at most 4 levels (0 to 3).
+    return MdEntry((indent / 2).coerceAtMost(3), marker, task, rest)
+}
+
+/** The inline spans of [text]; [depth] caps the nesting of styles (at most 6 levels). */
+internal fun mdInline(text: String, depth: Int = 0): MdInline {
+    val out = StringBuilder(text.length)
+    val spans = ArrayList<MdSpan>()
+    val missing = HashSet<String>()
+    var noAutolinkBefore = 0
+
+    // The next index of [closer] at or after [from]. A miss is final and a found position stays the first one for a later
+    // [from] up to it, so a long line of openers scans once: linear time.
+    val last = HashMap<String, Int>()
+    fun find(from: Int, closer: String): Int {
+        if (closer in missing) return -1
+        val cached = last[closer]
+        if (cached != null && cached >= from) return cached
+        val at = text.indexOf(closer, from)
+        if (at < 0) missing += closer else last[closer] = at
+        return at
+    }
+    fun inner(from: Int, to: Int) {
+        if (from >= to) return
+        if (depth >= 6) { out.append(text, from, to); return }
+        val child = mdInline(text.substring(from, to), depth + 1)
+        val start = out.length
+        out.append(child.text)
+        child.spans.forEach { spans += MdSpan(it.start + start, it.end + start, it.kinds) }
+    }
+    fun styled(from: Int, to: Int, kinds: Set<MdKind>) {
+        val start = out.length
+        inner(from, to)
+        spans += MdSpan(start, out.length, kinds)
+    }
+
+    var i = 0
+    while (i < text.length) {
+        val char = text[i]
+        when {
+            char == '\\' && i + 1 < text.length && isAsciiPunctuation(text[i + 1]) -> {
+                out.append(text[i + 1]); i += 2
+            }
+            char == '`' -> {
+                val close = find(i + 1, "`")
+                if (close <= i + 1) { out.append('`'); i++ } else {
+                    var code = text.substring(i + 1, close)
+                    if (code.length >= 2 && code.first() == ' ' && code.last() == ' ' && code.any { it != ' ' }) {
+                        code = code.substring(1, code.length - 1)
+                    }
+                    val start = out.length
+                    out.append(code)
+                    spans += MdSpan(start, out.length, setOf(MdKind.Code))
+                    i = close + 1
+                }
+            }
+            char == '!' && text.startsWith("![", i) && ")" !in missing -> {
+                // An image shows as its alt text in brackets and is never loaded.
+                val close = find(i + 2, "](")
+                val end = if (close < 0) -1 else find(close + 2, ")")
+                if (close < 0 || end < 0) { out.append('!'); i++ } else {
+                    out.append('['); inner(i + 2, close); out.append(']')
+                    i = end + 1
+                }
+            }
+            char == '[' && ")" !in missing -> {
+                // A link shows its text in the accent color and its URL is never tappable.
+                val close = find(i + 1, "](")
+                val end = if (close < 0) -1 else find(close + 2, ")")
+                if (close < 0 || end < 0) { out.append('['); i++ } else {
+                    styled(i + 1, close, setOf(MdKind.Link))
+                    i = end + 1
+                }
+            }
+            char == '<' && i >= noAutolinkBefore -> {
+                // shortcut: an autolink longer than 2048 characters shows as plain text; raise when a session needs it.
+                // A far `>` is the first one, so no `<` up to that distance can open an autolink: skip the search there.
+                val close = find(i + 1, ">")
+                if (close < 0 || close - i > 2048 || !isAutolink(text.substring(i + 1, close))) {
+                    if (close >= 0 && close - i > 2048) noAutolinkBefore = close - 2048
+                    out.append('<'); i++
+                } else {
+                    val start = out.length
+                    out.append(text, i + 1, close)
+                    spans += MdSpan(start, out.length, setOf(MdKind.Link))
+                    i = close + 1
+                }
+            }
+            text.startsWith("***", i) -> {
+                val close = find(i + 3, "***")
+                if (close <= i + 3) { out.append("***"); i += 3 } else {
+                    styled(i + 3, close, setOf(MdKind.Bold, MdKind.Italic))
+                    i = close + 3
+                }
+            }
+            text.startsWith("**", i) -> {
+                val close = find(i + 2, "**")
+                if (close <= i + 2) { out.append("**"); i += 2 } else {
+                    styled(i + 2, close, setOf(MdKind.Bold))
+                    i = close + 2
+                }
+            }
+            text.startsWith("__", i) -> {
+                val close = find(i + 2, "__")
+                if (close <= i + 2 || isWord(text.getOrNull(i - 1)) || isWord(text.getOrNull(close + 2))) {
+                    out.append("__"); i += 2
+                } else {
+                    styled(i + 2, close, setOf(MdKind.Bold))
+                    i = close + 2
+                }
+            }
+            text.startsWith("~~", i) -> {
+                val close = find(i + 2, "~~")
+                if (close <= i + 2) { out.append("~~"); i += 2 } else {
+                    styled(i + 2, close, setOf(MdKind.Strike))
+                    i = close + 2
+                }
+            }
+            char == '*' -> {
+                val close = find(i + 1, "*")
+                if (close <= i + 1) { out.append('*'); i++ } else {
+                    styled(i + 1, close, setOf(MdKind.Italic))
+                    i = close + 1
+                }
+            }
+            char == '_' -> {
+                // An underscore is no italic marker inside a word.
+                val close = find(i + 1, "_")
+                if (close <= i + 1 || isWord(text.getOrNull(i - 1)) || isWord(text.getOrNull(close + 1))) {
+                    out.append('_'); i++
+                } else {
+                    styled(i + 1, close, setOf(MdKind.Italic))
+                    i = close + 1
+                }
+            }
+            else -> { out.append(char); i++ }
+        }
+    }
+    return MdInline(out.toString(), spans)
+}
+
+private fun isWord(char: Char?): Boolean = char != null && (char.isLetterOrDigit() || char == '_')
+
+private fun isAsciiPunctuation(char: Char): Boolean =
+    char in '!'..'/' || char in ':'..'@' || char in '['..'`' || char in '{'..'~'
+
+/** `<scheme:...>` with a letter first in the scheme and no space or bracket in the body. */
+private fun isAutolink(body: String): Boolean {
+    val colon = body.indexOf(':')
+    if (colon < 1 || colon == body.length - 1) return false
+    val scheme = body.substring(0, colon)
+    if (!scheme[0].isLetter()) return false
+    if (!scheme.all { it.isLetterOrDigit() || it == '+' || it == '.' || it == '-' }) return false
+    return body.none { it == ' ' || it == '<' || it == '>' }
+}
+
+/** [inline] as a text style; a link is underlined in the accent color and carries no click annotation. */
+internal fun mdAnnotated(inline: MdInline, colors: ActivityColors): AnnotatedString = buildAnnotatedString {
+    append(inline.text)
+    for (span in inline.spans) {
+        var style = SpanStyle()
+        if (MdKind.Bold in span.kinds) style = style.copy(fontWeight = FontWeight.Bold)
+        if (MdKind.Italic in span.kinds) style = style.copy(fontStyle = FontStyle.Italic)
+        if (MdKind.Strike in span.kinds) style = style.copy(textDecoration = TextDecoration.LineThrough)
+        if (MdKind.Code in span.kinds) style = style.copy(fontFamily = FontFamily.Monospace, background = colors.track)
+        if (MdKind.Link in span.kinds) style = style.copy(textDecoration = TextDecoration.Underline, color = colors.accent)
+        addStyle(style, span.start, span.end)
+    }
+}
+
+/** One turn's text as Markdown blocks, full width of the screen. */
+@Composable
+internal fun ChatMarkdown(text: String, colors: ActivityColors) {
+    val blocks = remember(text) { mdBlocks(text) }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        blocks.forEach { MdBlockView(it, colors) }
+    }
+}
+
+@Composable
+private fun MdBlockView(block: MdBlock, colors: ActivityColors) {
+    when (block) {
+        is MdBlock.Heading -> Text(mdAnnotated(mdInline(block.text), colors), fontSize = headingSizeSp(block.level).sp,
+            fontWeight = FontWeight.Bold, color = colors.text)
+        is MdBlock.Paragraph -> Text(mdAnnotated(mdInline(block.text), colors), fontSize = 13.sp, color = colors.text)
+        is MdBlock.Code -> Box(Modifier.fillMaxWidth().background(colors.track, RoundedCornerShape(4.dp)).padding(8.dp)) {
+            Column(Modifier.horizontalScroll(rememberScrollState())) {
+                Text(block.code, fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = colors.text, softWrap = false)
+            }
+        }
+        is MdBlock.Items -> Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            block.entries.forEach { MdEntryView(it, colors) }
+        }
+        is MdBlock.Quote -> Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+            Box(Modifier.width(2.dp).fillMaxHeight().background(colors.divider))
+            Column(Modifier.padding(start = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                block.blocks.forEach { MdBlockView(it, colors) }
+            }
+        }
+        MdBlock.Rule -> Box(Modifier.fillMaxWidth().height(1.dp).background(colors.divider))
+        is MdBlock.Table -> Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+            Text(block.text, fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = colors.text, softWrap = false)
+        }
+    }
+}
+
+/** One list item: the marker (or its task box) and the text, hanging under it, indented by its depth. */
+@Composable
+private fun MdEntryView(entry: MdEntry, colors: ActivityColors) {
+    Row(Modifier.fillMaxWidth().padding(start = (entry.depth * 16).dp)) {
+        val marker = entry.task?.let { if (it) "☑" else "☐" } ?: entry.marker
+        Text(marker, fontSize = 13.sp, color = colors.muted, modifier = Modifier.padding(end = 6.dp))
+        Text(mdAnnotated(mdInline(entry.text), colors), fontSize = 13.sp, color = colors.text, modifier = Modifier.weight(1f))
+    }
+}
