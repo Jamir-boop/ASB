@@ -323,13 +323,29 @@ class AsbApi(
     }
 
     /**
-     * The newest [limit] turns of the chat of row [id] on [engine]. 404 `Route is not available.` is the PC switch off; 404
-     * `No chat for this session.` is a row with no chat; every other error is Failed. The reply stays in memory.
+     * Whether the chat reply of [engine] can hold tool items (hello `chatTools`). False from an older PC that has no such flag,
+     * and false on any error, so the chat asks without `tools=1`.
      */
-    suspend fun chat(id: String, engine: String, limit: Int = 30): ChatResult {
+    suspend fun chatTools(engine: String): Boolean = try {
+        validHello(request("hello", only = engine).body)?.chatTools ?: false
+    } catch (_: AsbError) {
+        false
+    }
+
+    /**
+     * The newest [limit] turns of the chat of row [id] on [engine]; [tools] adds `tools=1`, so the reply has the tool items too.
+     * 404 `Route is not available.` is the PC switch off; 404 `No chat for this session.` is a row with no chat; every other error
+     * is Failed. The reply stays in memory.
+     */
+    suspend fun chat(id: String, engine: String, limit: Int = 30, tools: Boolean = false): ChatResult {
         if (id.isEmpty() || id == "." || id == "..") return ChatResult.NoChat
+        // An older PC refuses an unknown query with 400, so `tools=1` goes only while its hello had `chatTools`.
+        val query = buildMap {
+            put("limit", limit.coerceIn(1, 30).toString())
+            if (tools) put("tools", "1")
+        }
         val body = try {
-            request("threads", id, "chat", query = mapOf("limit" to limit.coerceIn(1, 30).toString()), only = engine).body
+            request("threads", id, "chat", query = query, only = engine).body
         } catch (cause: AsbError.Server) {
             return when {
                 cause.code != 404 -> ChatResult.Failed
