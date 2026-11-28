@@ -300,12 +300,43 @@ test('the group answer body has the device only with the member flag; else exact
   assert.deepEqual(await peer({ threadId: `claude-desktop-code:${LOCAL}`, answer: {} }), { status: 200, body: { answered: true } });
   assert.deepEqual(await peer({ threadId: `claude-desktop-code:${LOCAL}`, answer: {}, device }), { status: 200, body: { answered: true } });
   for (const bad of [{ threadId: `claude-desktop-code:${LOCAL}`, answer: {}, device: { id: 'bad id!', name: 'x' } },
-    { threadId: `claude-desktop-code:${LOCAL}`, answer: {}, device: { id: 'a', name: 'x'.repeat(257) } },
     { threadId: `claude-desktop-code:${LOCAL}`, answer: {}, device: { id: 'a' } },
     { threadId: `claude-desktop-code:${LOCAL}`, answer: {}, device: { id: 'a', name: 'x', extra: 1 } },
     { threadId: `claude-desktop-code:${LOCAL}`, answer: {}, extraneous: 1 }]) {
     assert.deepEqual(await peer(bad), { status: 400, body: { error: 'Invalid answer.' } }, JSON.stringify(bad));
   }
+});
+
+test('the answer peer body takes a device only with a string name: a bad name is 400 Invalid answer, never a throw', async (t) => {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'asb-p2b-answer-device-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const calls = [];
+  const gateway = { credentials: async () => ({ key: '', cert: '', fingerprint: 'a'.repeat(64) }), identity: async () => MACHINE,
+    status: async () => ({ running: false }), devices: async () => [] };
+  const server = { answerLocalThread: async (threadId, body, given) => { calls.push({ threadId, body, given }); return { status: 200, body: { answered: true } }; } };
+  await saveGroup(path.join(home, 'group.json'), { schema: 1, groupId: '0123456789abcdef', self: { machineId: MACHINE, name: 'apc' },
+    members: [{ machineId: MACHINE, name: 'apc', certFingerprint: MACHINE + 'f'.repeat(48), addresses: [{ kind: 'lan', address: '192.168.1.10' }],
+      port: 4630, addedBy: MACHINE, addedAtMs: 1 }], removed: [], phones: [], removedPhones: [] });
+  const group = createMachineGroup({ file: path.join(home, 'group.json'), gateway: () => gateway, server: () => server,
+    timers: { setTimeout: () => ({ unref() {} }), clearTimeout: () => {} }, now: () => 1_000, hostName: 'apc', log: () => {},
+    request: async () => ({ status: 503, body: null }) });
+  t.after(() => group.stop());
+  await group.start();
+  const answer = (name) => ({ threadId: `claude-desktop-code:${LOCAL}`, answer: {}, device: { id: 'a', name } });
+  // A good name goes on to the answer route with the device; a name of 256 code points is the limit.
+  assert.deepEqual(await group.peer.answer(answer('Pixel 9')), { status: 200, body: { answered: true } });
+  assert.deepEqual(calls.at(-1).given, { id: 'a', name: 'Pixel 9' });
+  assert.deepEqual(await group.peer.answer(answer('x'.repeat(256))), { status: 200, body: { answered: true } });
+  // A non-string name, a control character, 257 code points, a bad ID, or a key: 400 and nothing reaches the answer route.
+  const count = calls.length;
+  for (const name of [null, 5, {}, ['a'], 'bell\x07', 'x'.repeat(257)]) {
+    assert.deepEqual(await group.peer.answer(answer(name)), { status: 400, body: { error: 'Invalid answer.' } }, JSON.stringify(name));
+  }
+  for (const value of [{ id: 'bad id!', name: 'x' }, { id: 'a' }, { id: 'a', name: 'x', extra: 1 }, null, 'x']) {
+    assert.deepEqual(await group.peer.answer({ threadId: `claude-desktop-code:${LOCAL}`, answer: {}, device: value }),
+      { status: 400, body: { error: 'Invalid answer.' } }, JSON.stringify(value));
+  }
+  assert.equal(calls.length, count);
 });
 
 test('the member chat answers a local Desktop row only; the home forwards the P1 shape and its exact checks', async (t) => {
@@ -365,6 +396,49 @@ test('the home loopback chat route forwards a member row only with the home send
     assert.deepEqual([refused.status, await refused.json()], [404, { error: 'No chat for this session.' }], `${sendText} ${chat}`);
     assert.equal(forwarded.length, count);
   }
+});
+
+test('the message peer body takes the same device rules: a non-string or bad name is 400 Invalid message', async (t) => {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'asb-p2b-msg-device-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const calls = [];
+  const gateway = { credentials: async () => ({ key: '', cert: '', fingerprint: 'a'.repeat(64) }), identity: async () => MACHINE,
+    status: async () => ({ running: false }), devices: async () => [], messageReady: () => true, sendTextReady: () => true };
+  const server = { messageMember: async (threadId, body, given) => { calls.push({ threadId, body, given }); return { status: 200, body: { sent: true } }; } };
+  await saveGroup(path.join(home, 'group.json'), { schema: 1, groupId: '0123456789abcdef', self: { machineId: MACHINE, name: 'apc' },
+    members: [{ machineId: MACHINE, name: 'apc', certFingerprint: MACHINE + 'f'.repeat(48), addresses: [{ kind: 'lan', address: '192.168.1.10' }],
+      port: 4630, addedBy: MACHINE, addedAtMs: 1 }], removed: [], phones: [], removedPhones: [] });
+  const group = createMachineGroup({ file: path.join(home, 'group.json'), gateway: () => gateway, server: () => server,
+    timers: { setTimeout: () => ({ unref() {} }), clearTimeout: () => {} }, now: () => 1_000, hostName: 'apc', log: () => {},
+    request: async () => ({ status: 503, body: null }) });
+  t.after(() => group.stop());
+  await group.start();
+  const body = (deviceValue) => ({ threadId: `claude-desktop-code:${LOCAL}`, messageId: 'a'.repeat(32), text: 'Hello.', device: deviceValue });
+  // A good device goes on to the server method.
+  assert.deepEqual(await group.peer.message(body(device)), { status: 200, body: { sent: true } });
+  assert.deepEqual(calls.at(-1).given, device);
+  // A non-string or bad name, a bad ID, or a missing key: 400 and nothing reaches the server method.
+  const count = calls.length;
+  for (const name of [null, 5, {}, ['a'], 'bell\x07', 'x'.repeat(257)]) {
+    assert.deepEqual(await group.peer.message(body({ id: 'a', name })), { status: 400, body: { error: 'Invalid message.' } }, JSON.stringify(name));
+  }
+  for (const value of [{ id: 'bad id!', name: 'x' }, { id: 'a' }, { id: 'a', name: 'x', extra: 1 }, null, 'x']) {
+    assert.deepEqual(await group.peer.message(body(value)), { status: 400, body: { error: 'Invalid message.' } }, JSON.stringify(value));
+  }
+  assert.equal(calls.length, count);
+});
+
+test('the member message route takes a LOCAL row only: its own member row gives the P2 409 with no forward', async (t) => {
+  // The member's own member row, with canMessage true and a group forwarder: the member path must not reach the third machine.
+  const memberRow = { id: `m:${MEMBER}:claude-desktop-code:${LOCAL}`, machineId: MEMBER, provider: 'claude-desktop-code', surface: 'app',
+    remote: true, canMessage: true, title: 'Member', updatedAtMs: 1 };
+  const forwarded = [];
+  const server = (await import('../src/asb-server.mjs')).createAsbServer({ sourceToken: TOKEN, dashboardWatchPaths: [], messageReady: () => true,
+    loadDashboard: async () => ({ providers: [], threads: [memberRow] }),
+    machineGroup: { merge: (dashboard) => dashboard, sendPhoneMessage: async (...args) => { forwarded.push(args); return { status: 200, body: { sent: true } }; } } });
+  const reply = await server.messageMember(memberRow.id, { messageId: 'a'.repeat(32), text: 'Hello.' }, device);
+  assert.deepEqual(reply, { status: 409, body: { error: 'This session cannot get messages from the phone.' } });
+  assert.deepEqual(forwarded, []);
 });
 
 test('the member composer runs the P2 checks with its own switch, inbox, relay, and once list', async (t) => {
