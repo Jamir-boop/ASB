@@ -12,9 +12,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -25,12 +32,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -55,6 +62,9 @@ const val CHAT_OLDER = "Older turns are not shown."
 
 /** The label of a phone turn on the user side. */
 const val PHONE_TURN_LABEL = "You, from the phone"
+
+/** The title of the chat top bar while the board row has no title or is gone. */
+const val CHAT_TITLE = "Chat"
 
 /** The poll period of the chat screen while it shows. */
 const val CHAT_POLL_MS = 5_000L
@@ -120,7 +130,9 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, onBack: ()
         }
     }
     val working = row?.state == "working"
-    Scaffold(contentWindowInsets = SafeContentInsets, topBar = { ActivityTopBar("Chat", onBack) }) { padding ->
+    Scaffold(contentWindowInsets = SafeContentInsets, topBar = {
+        ChatTopBar(chatBarTitle(row), chatBarSubtitle(row), onBack)
+    }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).background(colors.background)) {
             val notice = when {
                 state.off -> CHAT_OFF
@@ -133,13 +145,21 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, onBack: ()
                     .semantics { liveRegion = LiveRegionMode.Polite })
             }
             state.reply?.let { reply ->
-                LazyColumn(state = list, modifier = Modifier.weight(1f), contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (reply.more) item(key = "more") {
-                        Text(CHAT_OLDER, fontSize = 12.sp, color = colors.muted, modifier = Modifier.fillMaxWidth(),
-                            textAlign = TextAlign.Center)
+                // The weight goes on the Column's direct child; on the inner list it would not reach the Column, and the list
+                // would push the composer off the screen.
+                SelectionContainer(Modifier.weight(1f)) {
+                    LazyColumn(state = list, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (reply.more) item(key = "more") {
+                            Text(CHAT_OLDER, fontSize = 12.sp, color = colors.muted, modifier = Modifier.fillMaxWidth(),
+                                textAlign = TextAlign.Center)
+                        }
+                        itemsIndexed(reply.turns, key = { index, _ -> "turn$index" }) { index, turn ->
+                            if (index > 0) HorizontalDivider(Modifier.padding(bottom = 10.dp), thickness = 1.dp,
+                                color = colors.divider)
+                            ChatTurnRow(turn, colors)
+                        }
                     }
-                    itemsIndexed(reply.turns, key = { index, _ -> "turn$index" }) { _, turn -> ChatTurnRow(turn, colors) }
                 }
             }
             val canMessage = row?.canMessage
@@ -170,18 +190,50 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, onBack: ()
 /** The text of a turn that the owner sent from the phone: without its first line, the `[Sent from the owner's phone ...]` line. */
 internal fun phoneTurnText(text: String): String = text.substringAfter("\n", "")
 
-/** One turn: user on the right, assistant on the left, a peer on the left with its name above its text. A turn that the owner sent from the phone shows on the user side as `You, from the phone`. The engine text of a cut turn ends with … itself. */
+/** The label above a turn: `You` for the owner, `You, from the phone`, the peer's name, or `Claude`. */
+internal fun chatTurnLabel(turn: ChatTurn): String = when {
+    turn.fromPhone -> PHONE_TURN_LABEL
+    turn.role == "peer" -> turn.name
+    turn.role == "assistant" -> "Claude"
+    else -> "You"
+}
+
+/** The owner's own labels take the accent color; a peer and Claude take the muted one. */
+internal fun chatTurnLabelIsYours(turn: ChatTurn): Boolean = turn.fromPhone || turn.role == "user"
+
+/** The title of the chat top bar: the row title on one line, or [CHAT_TITLE] when the row is gone or its title is blank. */
+internal fun chatBarTitle(row: Thread?): String =
+    row?.title?.replace(WHITESPACE, " ")?.trim()?.ifEmpty { null } ?: CHAT_TITLE
+
+/** The machine of a member row after its title, as the list shows it: its name, or `another machine` when the name is empty. */
+internal fun chatBarSubtitle(row: Thread?): String = if (row == null) "" else rowWhere(row).second
+
+private val WHITESPACE = Regex("""[\u0009-\u000D\u001C-\u0020\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]+""")
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ChatTopBar(title: String, subtitle: String, onBack: () -> Unit) {
+    val colors = activityColors()
+    TopAppBar(windowInsets = SafeTopBarInsets, title = {
+        Column {
+            Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (subtitle.isNotEmpty()) Text(subtitle, fontSize = 12.sp, color = colors.muted, maxLines = 1,
+                overflow = TextOverflow.Ellipsis)
+        }
+    }, navigationIcon = {
+        IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
+    })
+}
+
+/**
+ * One turn, full width: the label line, then the Markdown body. A turn that the owner sent from the phone keeps
+ * [PHONE_TURN_LABEL] and its text without the first line. The engine text of a cut turn ends with … itself.
+ */
 @Composable
 private fun ChatTurnRow(turn: ChatTurn, colors: ActivityColors) {
-    val user = turn.role == "user" || turn.fromPhone
-    Column(Modifier.fillMaxWidth(), horizontalAlignment = if (user) Alignment.End else Alignment.Start) {
-        if (turn.fromPhone) Text(PHONE_TURN_LABEL, fontSize = 11.sp, color = colors.muted,
-            modifier = Modifier.padding(end = 4.dp, bottom = 2.dp))
-        else if (turn.role == "peer") Text(turn.name, fontSize = 11.sp, color = colors.muted,
-            modifier = Modifier.padding(start = 4.dp, bottom = 2.dp))
-        Column(Modifier.fillMaxWidth(.82f).background(if (user) colors.track else colors.rule, RoundedCornerShape(10.dp))
-            .padding(horizontal = 12.dp, vertical = 8.dp).semantics(mergeDescendants = true) {}) {
-            Text(if (turn.fromPhone) phoneTurnText(turn.text) else turn.text, fontSize = 13.sp, color = colors.text)
-        }
+    Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}) {
+        Text(chatTurnLabel(turn), fontSize = 11.sp,
+            color = if (chatTurnLabelIsYours(turn)) colors.accent else colors.muted)
+        ChatMarkdown(if (turn.fromPhone) phoneTurnText(turn.text) else turn.text, colors)
     }
 }
