@@ -1,0 +1,203 @@
+package local.asb.companion
+
+import local.asb.companion.data.Thread
+import local.asb.companion.ui.Composer
+import local.asb.companion.ui.ComposerStatus
+import local.asb.companion.ui.MENTION_GIVE_UP
+import local.asb.companion.ui.MENTION_MAX
+import local.asb.companion.ui.MENTION_TOO_LONG
+import local.asb.companion.ui.Mention
+import local.asb.companion.ui.MentionItem
+import local.asb.companion.ui.MESSAGE_LIMIT
+import local.asb.companion.ui.mentionAfterEdit
+import local.asb.companion.ui.mentionCandidates
+import local.asb.companion.ui.mentionInsert
+import local.asb.companion.ui.mentionQuery
+import local.asb.companion.ui.mentionTitle
+import local.asb.companion.ui.mentionToken
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+// The @ mention of the composer (MN): the token, the title cut, the candidates, the order and the cap, the insert, and the rules.
+class MentionsTest {
+    private val fixedId = "0123456789abcdef0123456789abcdef"
+
+    private fun row(id: String, title: String, reference: String, updatedAtMs: Long = 0, provider: String = "claude-desktop-code",
+        providerLabel: String = "Claude Desktop Code", remote: Boolean = false, machine: String = "") =
+        Thread(id = id, title = title, reference = reference, updatedAtMs = updatedAtMs, provider = provider,
+            providerLabel = providerLabel, remote = remote, machineName = machine)
+
+    @Test fun theTitleLosesControlCharactersAndIsCutAtSixtyCodePoints() {
+        assertEquals("AB CD", mentionTitle("A\nB\t CD"))
+        assertEquals("ABCD", mentionTitle("A\u0000B\u0007C\u001fD"))
+        assertEquals("x".repeat(60), mentionTitle("x".repeat(100)))
+        // The cut counts code points, so 60 astral characters stay whole (120 UTF-16 units).
+        val astral = "😀".repeat(70)
+        val cut = mentionTitle(astral)
+        assertEquals(60, cut.codePointCount(0, cut.length))
+        assertEquals(120, cut.length)
+    }
+
+    @Test fun theReferenceIsCopiedExactlyFromTheRow() {
+        val reference = "asb:1/claude-desktop-code/local_abc-123?machine=m1&session=x"
+        val item = mentionCandidates(listOf(row("cl/1", "Fix", reference)), "").single()
+        assertEquals(reference, item.reference)
+        assertEquals("@Fix ($reference)", mentionToken(item))
+        assertEquals("Hi @Fix ($reference) ", mentionInsert("Hi @Fi", Mention(start = 3, end = 6, query = "Fi"), item))
+    }
+
+    @Test fun anAtOpensOnlyAtTheStartOrAfterASpaceOrNewline() {
+        assertEquals(0 to "", mentionQuery("@", 1))
+        assertEquals(0 to "abc", mentionQuery("@abc", 4))
+        assertEquals(3 to "abc", mentionQuery("hi @abc", 7))
+        assertEquals(3 to "", mentionQuery("hi @", 4))
+        assertEquals(3 to "x", mentionQuery("hi\n@x", 5))
+        // Email-like `a@b` never opens the list; neither does an @ after a tab or a comma.
+        assertNull(mentionQuery("a@b", 3))
+        assertNull(mentionQuery("a@", 2))
+        assertNull(mentionQuery("hi\t@x", 5))
+        assertNull(mentionQuery("hi,@x", 5))
+        // The cursor before the @ is outside the token.
+        assertNull(mentionQuery("hi @x", 2))
+    }
+
+    @Test fun theQueryRunsToTheCursorAndMayHoldSpaces() {
+        assertEquals(3 to "my session name", mentionQuery("hi @my session name", 19))
+        // Only up to the cursor: text after it is not the query.
+        assertEquals(3 to "my", mentionQuery("hi @my session name", 6))
+    }
+
+    @Test fun aSpaceRightAfterAPickedOrTypedAtClosesTheListOrKeepsItOpen() {
+        val rows = listOf(row("cl/1", "Alpha", "asb:1/a"))
+        // A typed @ lists every row with a reference.
+        val listed = mentionAfterEdit(Mention(), "@", 1, rows)
+        assertTrue(listed.shown)
+        assertEquals(1, listed.items.size)
+        // A space right after @ with no pick closes the list.
+        assertFalse(mentionAfterEdit(listed, "@ ", 2, rows).open)
+        // A newline in the query closes it too.
+        assertFalse(mentionAfterEdit(Mention(), "@al\npha", 7, rows).open)
+        // A picked token stays plain text, also when the cursor comes back into it.
+        val picked = Mention(pickedToken = "@Alpha (asb:1/a)")
+        val text = "@Alpha (asb:1/a) more words"
+        assertFalse(mentionAfterEdit(picked, text, text.length, rows).open)
+        assertFalse(mentionAfterEdit(picked, text, 5, rows).open)
+        // A new @ after the picked token opens a new list.
+        val second = text + " @Al"
+        assertTrue(mentionAfterEdit(picked, second, second.length, rows).shown)
+        // Deleting the picked token clears the mark, so a retyped @ opens the list again.
+        assertTrue(mentionAfterEdit(picked, "@Al", 3, rows).shown)
+    }
+
+    @Test fun anEmptyMatchClosesAfterThreeMoreCharacters() {
+        val rows = listOf(row("cl/1", "Alpha", "asb:1/a"))
+        // "Al" matches; then a query that matches nothing stays open with no item for 2 more characters.
+        var state = mentionAfterEdit(Mention(), "@Al", 3, rows)
+        assertTrue(state.shown)
+        val twoMore = mentionAfterEdit(state, "@Alzz", 5, rows)
+        assertTrue(twoMore.open)
+        assertFalse(twoMore.shown)
+        assertEquals(2, twoMore.matchedAt)
+        // 3 more characters close it.
+        assertFalse(mentionAfterEdit(state, "@Alzzz", 6, rows).open)
+        assertEquals(3, MENTION_GIVE_UP)
+    }
+
+    @Test fun aRowWithoutAReferenceIsNeverListedAndAMemberMatchesItsMachine() {
+        val rows = listOf(
+            row("cl/1", "Alpha", ""),
+            row("cl/2", "Beta", "asb:1/b", remote = true, machine = "workLP"),
+            row("cl/3", "Gamma", "asb:1/c"),
+        )
+        assertEquals(listOf("Beta", "Gamma"), mentionCandidates(rows, "").map { it.title })
+        // A member row matches its machine name; a local row has no machine to match.
+        assertEquals(listOf("Beta"), mentionCandidates(rows, "worklp").map { it.title })
+        assertTrue(mentionCandidates(rows, "ASB:1/C").isEmpty())
+    }
+
+    @Test fun theMatchIgnoresCaseAndAccents() {
+        val rows = listOf(row("cl/1", "Café résumé", "asb:1/a"), row("cl/2", "Résumé", "asb:1/b"))
+        assertEquals(listOf("Café résumé"), mentionCandidates(rows, "CAFE").map { it.title })
+        // An exact prefix sorts first, then the title that only contains the query.
+        assertEquals(listOf("Résumé", "Café résumé"), mentionCandidates(rows, "resume").map { it.title })
+        // A query with accents matches the same titles.
+        assertEquals(listOf("Résumé", "Café résumé"), mentionCandidates(rows, "résumé").map { it.title })
+    }
+
+    @Test fun anExactPrefixComesFirstThenTheNewestAndAtMostEightShow() {
+        val rows = listOf(
+            row("cl/1", "a fix the build", "asb:1/1", updatedAtMs = 500),
+            row("cl/2", "Fix the tests", "asb:1/2", updatedAtMs = 100),
+            row("cl/3", "Fix the docs", "asb:1/3", updatedAtMs = 300),
+            row("cl/4", "prefix fix", "asb:1/4", updatedAtMs = 900),
+        )
+        // "fix" is a prefix of cl/2 and cl/3 only: those come first, newest first, then the titles that contain it.
+        assertEquals(listOf("Fix the docs", "Fix the tests", "prefix fix", "a fix the build"),
+            mentionCandidates(rows, "fix").map { it.title })
+        // The cap is 8, and the newest of the rest fills it.
+        val many = (1..12).map { row("cl/$it", "Task $it", "asb:1/$it", updatedAtMs = it * 10L) }
+        val listed = mentionCandidates(many, "task")
+        assertEquals(MENTION_MAX, listed.size)
+        assertEquals(8, MENTION_MAX)
+        assertEquals(listOf("Task 12", "Task 11", "Task 10", "Task 9", "Task 8", "Task 7", "Task 6", "Task 5"),
+            listed.map { it.title })
+        // A prefix sorts above a newer title that only contains the query.
+        val mixed = listOf(row("cl/1", "build fix", "asb:1/x", updatedAtMs = 9_000), row("cl/2", "Fix", "asb:1/y", updatedAtMs = 1))
+        assertEquals(listOf("Fix", "build fix"), mentionCandidates(mixed, "fix").map { it.title })
+    }
+
+    @Test fun theInsertReplacesTheAtTokenAndAddsOneTrailingSpace() {
+        val item = mentionCandidates(listOf(row("cl/1", "Fix the\nbuild", "asb:1/a")), "").single()
+        // The shown title is one line with its spaces made one; the text is the message, with no hidden expansion.
+        assertEquals("Fix the build", item.title)
+        assertEquals("Fix the build", mentionTitle(item.title))
+        assertEquals("Look at @Fix the build (asb:1/a) ", mentionInsert("Look at @Fix", Mention(start = 8, end = 12), item))
+        // The draft after the field's text: only the token is replaced, and one space follows.
+        val fix = MentionItem("Fix", "Claude Desktop Code", "", "asb:1/a", 0, false)
+        val mention = mentionAfterEdit(Mention(), "say @fi", 7, listOf(row("cl/1", "Fix", "asb:1/a")))
+        assertEquals("say @Fix (asb:1/a) ", mentionInsert("say @fi", mention, fix))
+    }
+
+    @Test fun anInsertPastTheMessageLimitDoesNotInsert() {
+        val item = MentionItem("Fix", "Claude Desktop Code", "", "asb:1/a", 0, false)
+        val token = mentionToken(item) + " "
+        val room = MESSAGE_LIMIT - token.codePointCount(0, token.length)
+        val text = "x".repeat(room) + "@f"
+        val mention = Mention(start = room, end = room + 2, query = "f")
+        val next = mentionInsert(text, mention, item)
+        assertEquals(MESSAGE_LIMIT, next!!.codePointCount(0, next.length))
+        // One more character of draft passes the limit: no insert, and the caller shows the contract note.
+        val tooLong = mentionInsert("x" + text, mention.copy(start = room + 1, end = room + 3), item)
+        assertNull(tooLong)
+        assertEquals("The message is too long.", MENTION_TOO_LONG)
+        // A closed list inserts nothing.
+        assertNull(mentionInsert(text, Mention(), item))
+    }
+
+    @Test fun aPickIsADraftEditSoANewDraftAfterAFailureGetsANewMessageId() {
+        val item = MentionItem("Fix", "Claude Desktop Code", "", "asb:1/a", 0, false)
+        val inserted = mentionInsert("Hi @F", Mention(start = 3, end = 5), item)!!
+        // While Ready the ID stays, as for any typed edit.
+        assertEquals(fixedId, Composer(draft = "Hi @F", messageId = fixedId).type(inserted).messageId)
+        // After a refusal the pick is a new draft, so its ID is new, as today.
+        val refused = Composer(draft = "Hi @F", messageId = fixedId, status = ComposerStatus.Refused,
+            serverText = "Cannot send now.")
+        assertNotEquals(fixedId, refused.type(inserted).messageId)
+    }
+
+    @Test fun theListItemsAreButtonsWithTheTitleAndTheCountIsSpoken() {
+        // No Compose UI test runtime: the source holds the button role, the title description, and the spoken count.
+        val source = java.io.File("src/main/java/local/asb/companion/ui/Mentions.kt").readText()
+        assertTrue(source.contains("clickable(role = Role.Button)"))
+        assertTrue(source.contains("contentDescription = item.title"))
+        assertTrue(source.contains("plural(mention.items.size, \"session\")"))
+        val screen = java.io.File("src/main/java/local/asb/companion/ui/ChatScreen.kt").readText()
+        // Back closes the list before it leaves the chat.
+        assertTrue(screen.contains("BackHandler(enabled = mention.shown)"))
+        assertTrue(screen.contains("mentionAfterEdit("))
+    }
+}

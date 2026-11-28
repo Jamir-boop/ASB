@@ -36,6 +36,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -100,14 +102,19 @@ internal fun chatPolls(initial: ChatState = ChatState(), load: suspend () -> Asb
 /**
  * The chat view of a Claude Desktop Code session: turns oldest first, a poll every [CHAT_POLL_MS] while the screen shows, and the
  * text in screen state only (no saved state, no file, no log). [row] is the dashboard row of the session, which offers the
- * composer while its `canMessage` is true; a null row (the row left the board) shows no composer.
+ * composer while its `canMessage` is true; a null row (the row left the board) shows no composer. [sessions] is the dashboard's
+ * session list, which gives the `@` mention list its rows.
  */
 @Composable
-fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, onBack: () -> Unit) {
-    BackHandler(onBack = onBack)
+fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: List<Thread>, onBack: () -> Unit) {
     val colors = activityColors()
     var state by remember(id) { mutableStateOf(ChatState()) }
     var composer by remember(id) { mutableStateOf(Composer()) }
+    var field by remember(id) { mutableStateOf(TextFieldValue()) }
+    var mention by remember(id) { mutableStateOf(Mention()) }
+    // Back closes the mention list first; a second Back leaves the chat.
+    BackHandler(enabled = mention.shown) { mention = Mention(pickedToken = mention.pickedToken) }
+    BackHandler(enabled = !mention.shown, onBack = onBack)
     // A send restarts the poll: once at once, and once more after 2 s.
     var pollKey by remember(id) { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
@@ -164,19 +171,38 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, onBack: ()
             }
             val canMessage = row?.canMessage
             when {
-                canMessage == true -> MessageComposer(composer, working, onType = { text -> composer = composer.type(text) },
-                    onSend = {
-                        if (composer.canSend()) {
-                            val attempt = composer
-                            composer = composer.sending()
-                            scope.launch {
-                                val reply = api.sendMessage(id, attempt.messageId, attempt.draft, engine)
-                                composer = composer.replied(reply)
-                                if (reply == MessageReply.Sent) refreshAfterSend { pollKey++ }
-                                // The field and its state line are the composer's; the chat itself reads again.
+                canMessage == true -> MessageComposer(composer, working, field, mention, onField = {
+                    val typed = composer.type(it.text)
+                    // The field shows the draft that the engine limit leaves, and its cursor stays inside it.
+                    field = if (typed.draft == it.text) it else it.copy(text = typed.draft,
+                        selection = TextRange(it.selection.end.coerceAtMost(typed.draft.length)))
+                    mention = mentionAfterEdit(mention, typed.draft, minOf(it.selection.end, typed.draft.length), sessions)
+                }, onPick = { item ->
+                    val next = mentionInsert(field.text, mention, item)
+                    if (next == null) mention = Mention(note = MENTION_TOO_LONG)
+                    else {
+                        val cursor = mention.start + mentionToken(item).length + 1
+                        field = TextFieldValue(next, selection = TextRange(cursor))
+                        composer = composer.type(next)
+                        mention = Mention(pickedToken = mentionToken(item))
+                    }
+                }, onSend = {
+                    if (composer.canSend()) {
+                        val attempt = composer
+                        composer = composer.sending()
+                        mention = Mention()
+                        scope.launch {
+                            val reply = api.sendMessage(id, attempt.messageId, attempt.draft, engine)
+                            composer = composer.replied(reply)
+                            if (reply == MessageReply.Sent) {
+                                field = TextFieldValue()
+                                mention = Mention()
+                                refreshAfterSend { pollKey++ }
                             }
+                            // The field and its state line are the composer's; the chat itself reads again.
                         }
-                    })
+                    }
+                })
                 // An older PC sends no canMessage field: no composer and no line.
                 canMessage == false -> messageReasonLine(row.messageReason)?.let {
                     Text(it, fontSize = 12.sp, color = colors.muted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp)

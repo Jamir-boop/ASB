@@ -254,7 +254,8 @@ private fun PairedApp(
         } else if (screen == Screen.CHAT && chatRow != null) {
             // The dashboard row gives the composer its canMessage and its state; a row that leaves the board drops the composer.
             val chatThread = sessionState.dashboard?.threads?.firstOrNull { it.id == chatRow }
-            ChatScreen(api, engine, chatRow!!, chatThread, onBack = { screen = Screen.SESSIONS })
+            ChatScreen(api, engine, chatRow!!, chatThread, sessionState.dashboard?.threads.orEmpty(),
+                onBack = { screen = Screen.SESSIONS })
         } else if (screen == Screen.USAGE) {
             UsageScreen(api, engine, onBack = { screen = Screen.SESSIONS })
         } else if (screen == Screen.CONNECTION) {
