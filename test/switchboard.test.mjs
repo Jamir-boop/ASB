@@ -2386,7 +2386,8 @@ test('the registered OpenCode source loads from its fixed folder, is watched the
       source: 'opencode-db', title: 'One', lifecycleRunning: false, nativeUnread: true, readStatus: 'unread' }] };
   };
   const procDir = await temp(t);
-  const load = (list) => loadSwitchboardDashboard({ sources: list, nowMs: now, loadOpenCode, procDir,
+  // No Rune handler: the row stays list-only, whatever desktop files this PC has (the Rune test covers the handler case).
+  const load = (list) => loadSwitchboardDashboard({ sources: list, nowMs: now, loadOpenCode, procDir, findRune: async () => '',
     loadCodex: async () => ({ threads: [] }), loadClaude: async () => ({ threads: [] }) });
   const missing = await load(sources);
   assert.equal(calls.length, 0);

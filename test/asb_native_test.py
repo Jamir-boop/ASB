@@ -10047,6 +10047,24 @@ class WidgetCheck(unittest.TestCase):
         window.context_menu.popdown(); self.drain(.1)
         window.opening.discard("opens")
 
+    def test_opencode_rune_row_opens_in_rune_with_its_panel_label_and_caption(self):
+        rune = {"provider": "opencode", "providerLabel": "OpenCode", "opensInRune": True}
+        rows = [self.card_row("rune", **rune), self.card_row("kitty", **{**rune, "opensInKitty": True})]
+        window = self.card_board(rows)
+        for identity in ("rune", "kitty"):
+            with self.subTest(row=identity):
+                card = window.card_for(identity)
+                self.assertTrue(card.get_activatable())
+                window.show_context(card); self.drain(.2)
+                button = window.context_menu.asb_open
+                self.assertEqual(button.asb_label.get_label(), "Open in OpenCode Rune")
+                self.assertEqual(button.asb_caption.get_label(),
+                                 "Opens in kitty." if identity == "kitty" else "Opens in OpenCode Rune.")
+                self.assertTrue(button.get_sensitive())
+                self.assertFalse(button.has_css_class("asb-panel-where"))
+                window.context_menu.popdown(); self.drain(.1)
+        self.assertEqual(asb.tooltip_model({**rows[0]}, NOW, "/home/test")["flags"], "Opens in OpenCode Rune.")
+
     def test_focusable_agy_row_opens_and_says_it_opens_its_kitty_window(self):
         agy = {"provider": "antigravity", "providerLabel": "Antigravity CLI", "surface": "cli"}
         rows = [self.card_row("focus", canFocus=True, **agy), self.card_row("plain", canOpen=False, **agy)]

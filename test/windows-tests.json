@@ -13,6 +13,7 @@
   "test/codex-rollout-scan.test.mjs",
   "test/reader-positions.test.mjs",
   "test/codex-asb-reader.test.mjs",
+  "test/opencode-rune.test.mjs",
   "test/opencode-data.test.mjs",
   "test/insights.test.mjs",
   "test/bridge-windows.test.mjs",

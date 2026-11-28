@@ -361,6 +361,21 @@ test('OpenCode rows show their app label, filter by app, and send no open reques
   assert.deepEqual(h.rows().map((node) => node.dataset.threadId), ['synthetic-1']);
 });
 
+test('an OpenCode row that opens in Rune shows its title and sends the open request', async () => {
+  const initial = board(3);
+  initial.providers.push({ id: 'opencode', label: 'OpenCode' });
+  Object.assign(initial.threads[1], { provider: 'opencode', providerLabel: 'OpenCode', canOpen: true, opensInRune: true, appDeepLink: '' });
+  const h = harness(initial);
+  await settle();
+  const row = h.row('synthetic-1');
+  assert.equal(row.disabled, false);
+  assert.equal(row.title, 'Opens in OpenCode Rune.');
+  h.queue(response({ opened: true, method: 'opencode-rune' }));
+  await row.emit('click');
+  const open = h.requests.find((request) => request.url.endsWith('/api/threads/synthetic-1/open'));
+  assert.deepEqual([open?.method, open?.body], ['POST', '{}']);
+});
+
 test('conditional browser reads skip list work on 304 and refresh relative ages each minute', async () => {
   const initial = board();
   initial.threads[0].updatedAtMs = epoch - 59_000;

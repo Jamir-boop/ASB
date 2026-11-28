@@ -1986,6 +1986,8 @@ def tooltip_model(row, now_ms, home_dir, error="", drawer_view=False, background
             else ". Runs in a terminal. ASB does not open CLI sessions."
     elif row.get("canOpen") and row.get("opensInKitty"):
         flags += (" · " if flags else "") + ("CLI session. " if row.get("inTerminal") else "") + "Opens in kitty."
+    elif row.get("canOpen") and row.get("opensInRune"):
+        flags += (" · " if flags else "") + "Opens in OpenCode Rune."
     elif not row.get("canOpen"):
         flags += (" · " if flags else "") + "No direct link"
         flags += ". " + no_open_title(row)
@@ -5439,7 +5441,7 @@ class AppSourcesEditor(Gtk.Box):
             entry.add_suffix(choose)
             if entry is not self.projects_dir:
                 self.choose_buttons.append(choose)
-        self.launcher_fixed = Adw.ActionRow(title="Open with", subtitle="Not used: OpenCode cannot open one session from a link.")
+        self.launcher_fixed = Adw.ActionRow(title="Open with", subtitle="Not used: an OpenCode session opens in OpenCode Rune when it is installed.")
         self.launcher_fixed.set_subtitle_lines(0)
         for row in (self.data_dir, self.launcher, self.launcher_fixed, self.projects_dir):
             self.files_group.add(row)
@@ -5638,7 +5640,7 @@ class AppSourcesEditor(Gtk.Box):
         if self.fixed_provider:
             self.provider_fixed_name.set_label(APP_NAMES.get(provider, provider))
             self.launcher_fixed.set_subtitle("Not used: ASB does not open CLI sessions." if provider == "antigravity"
-                                             else "Not used: OpenCode cannot open one session from a link.")
+                                             else "Not used: an OpenCode session opens in OpenCode Rune when it is installed.")
         self.provider.set_visible(not self.fixed_provider)
         self.provider_fixed.set_visible(bool(self.fixed_provider))
         self.launcher_fixed.set_visible(bool(self.fixed_provider))
@@ -12604,6 +12606,8 @@ class SwitchboardWindow(Adw.ApplicationWindow):
             open_caption = "CLI session. Opens its kitty window."
         if row.get("opensInKitty") and not open_caption:
             open_caption = ("CLI session. " if row.get("inTerminal") else "") + "Opens in kitty."
+        if row.get("opensInRune") and not open_caption:
+            open_caption = "Opens in OpenCode Rune."
         if not row.get("canOpen") and not open_caption:
             open_caption = f"Open it on {row.get('machineName') or 'another machine'}." if row.get("remote") else \
                 "ASB does not open CLI sessions." if row.get("surface") == "cli" else \
@@ -12637,7 +12641,8 @@ class SwitchboardWindow(Adw.ApplicationWindow):
         else:
             # A row that cannot open has the where look; a row that opens now keeps the GTK insensitive look.
             (panel.asb_open.remove_css_class if row.get("canOpen") else panel.asb_open.add_css_class)("asb-panel-where")
-            set_panel_label(panel.asb_open, ("Open in " if row.get("canOpen") else "Opens only in ") + model["app"])
+            set_panel_label(panel.asb_open, "Open in OpenCode Rune" if row.get("opensInRune")
+                            else ("Open in " if row.get("canOpen") else "Opens only in ") + model["app"])
             panel.asb_open.set_sensitive(bool(row.get("canOpen")) and row["id"] not in self.opening)
         open_icon = provider_icon(row.get("provider"))
         set_icon(panel.asb_open.asb_icon, open_icon)
