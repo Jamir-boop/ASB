@@ -6812,6 +6812,10 @@ class NativeLogicChecks(unittest.TestCase):
         # A local OpenCode row that opens in kitty says so, and keeps the kitty text on a pinned row.
         kitty = {**opencode, "canOpen": True, "opensInKitty": True}
         self.assertEqual(model(kitty, 223_000, "/home/test")["flags"], "Pinned · Opens in kitty.")
+        # A local OpenCode row that opens in OpenCode Rune says so; kitty keeps its text first.
+        rune = {**opencode, "canOpen": True, "opensInRune": True}
+        self.assertEqual(model(rune, 223_000, "/home/test")["flags"], "Pinned · Opens in OpenCode Rune.")
+        self.assertEqual(model({**kitty, "opensInRune": True}, 223_000, "/home/test")["flags"], "Pinned · Opens in kitty.")
         # An OpenCode row that a live TUI shows now adds the CLI words and keeps its open text.
         tui = {**kitty, "inTerminal": True}
         self.assertEqual(model(tui, 223_000, "/home/test")["flags"], "Pinned · CLI session. Opens in kitty.")

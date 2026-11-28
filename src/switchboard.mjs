@@ -20,7 +20,8 @@ import { createClaudeMessages } from './claude-messages.mjs';
 import { createActivityUsage } from './activity-usage.mjs';
 import { createUsageBackup } from './usage-backup.mjs';
 import { createSoundPlayer, createSoundWatcher, SOUND_FILES } from './asb-sounds.mjs';
-import { openThreadInCodex, scopedCommand } from './session-opener.mjs';
+import { openThreadInCodex, openThreadInRune, scopedCommand } from './session-opener.mjs';
+import { cachedOpenCodeRuneHandler, invalidateOpenCodeRune, openCodeRuneLink } from './opencode-rune.mjs';
 import { AppSourceRegistry, appSourcesRevision, numberAppSources, sourceName, validateSourceLauncher } from './app-sources.mjs';
 import { cacheDir, findExecutable, stateDir } from './platform-paths.mjs';
 import { rowReference, shortReference } from './session-references.mjs';
@@ -39,6 +40,16 @@ async function openCodeProgramsFor({ platform = process.platform, env = process.
   if (findPrograms) return findPrograms();
   return (openCodePrograms ??= Promise.all([findExecutable('kitty', { platform, env }), findExecutable('opencode', { platform, env })])
     .then(([kitty, opencode]) => (kitty && opencode ? { kitty, opencode } : null)));
+}
+// The Rune scheme, from the cached desktop-file lookup. `findRune` replaces it in tests; null means no handler.
+async function openCodeRuneScheme({ platform = process.platform, env, homeDir, findRune } = {}) {
+  if (findRune) return (await findRune()) || null;
+  return (await cachedOpenCodeRuneHandler({ platform, ...(env ? { env } : {}), ...(homeDir ? { homeDir } : {}) })) || null;
+}
+// A local OpenCode row that opens in OpenCode Rune: Linux with a Rune handler, not remote, and a session ID that makes a link.
+// Kitty stays first: this rule runs only after the kitty rule fails.
+function openCodeRuneRow(thread, scheme) {
+  return Boolean(scheme) && thread.remote !== true && Boolean(openCodeRuneLink(scheme, String(thread.externalId || '')));
 }
 // A local OpenCode row that opens in a new kitty window: Linux with kitty and opencode on PATH, not remote, not archived,
 // a session ID, and an absolute folder. `programs` is null when the earlier conditions do not hold.
@@ -302,7 +313,8 @@ function rowStatusTimes(thread, row) {
 // times did not pass, is a copy of that row. A kept Working row keeps its `workingStarts` entry, because each scan since its build kept it
 // Working. With no cache, each row is built.
 export function buildSwitchboardDashboard(threads, providers = [], nowMs = Date.now(),
-  machine = { machineId: '', machineName: localMachineName() }, workingStarts = new Map(), rowCache = null, opencodePrograms = null) {
+  machine = { machineId: '', machineName: localMachineName() }, workingStarts = new Map(), rowCache = null, opencodePrograms = null,
+  runeScheme = null) {
   const normalizedThreads = normalizeDashboardThreads(threads);
   const byId = new Map(normalizedThreads.map((thread) => [thread.id, thread]));
   const roots = normalizedThreads.filter(isSwitchboardRoot).map((thread) => codexGroupLifecycle(thread, byId, nowMs));
@@ -320,7 +332,8 @@ export function buildSwitchboardDashboard(threads, providers = [], nowMs = Date.
       // A remote cache row has a clock skew rule with no status time, so it is always built.
       // The copy ends 1 ms before the earliest status time, so a time with a fraction of a millisecond cannot keep a row past a rule change.
       if (kept && thread.source !== 'claude-remote-cache' && nowMs >= kept.builtAtMs && nowMs + 1 < kept.validUntilMs
-        && kept.machineId === machine.machineId && kept.machineName === machine.machineName && sameRowThread(kept.thread, thread)) {
+        && kept.machineId === machine.machineId && kept.machineName === machine.machineName && kept.runeScheme === runeScheme
+        && sameRowThread(kept.thread, thread)) {
         keptRows.set(thread.id, kept);
         statusTimes.set(thread.id, kept.statusTimes);
         return Object.defineProperties({ ...kept.row }, kept.hidden);
@@ -340,6 +353,8 @@ export function buildSwitchboardDashboard(threads, providers = [], nowMs = Date.
       const viewOnly = surface === 'cli' || thread.remote === true;
       const focusable = thread.provider === 'antigravity' && thread.canFocus === true && thread.remote !== true;
       const opensInKitty = thread.provider === 'opencode' && openCodeKittyRow(thread, opencodePrograms);
+      // Kitty stays first: a row that opens in kitty keeps the kitty path; a Rune link opens only the other local rows.
+      const opensInRune = thread.provider === 'opencode' && !opensInKitty && openCodeRuneRow(thread, runeScheme);
       const status = switchboardStatus(thread, nowMs);
       const startedAtMs = Number(thread.lifecycleRunning === true ? thread.agentStartedAtMs
         : thread.provider === 'claude-desktop-code' ? thread.latestUserMessageAtMs : 0);
@@ -392,9 +407,10 @@ export function buildSwitchboardDashboard(threads, providers = [], nowMs = Date.
             Number(thread.latestAgentFinalAtMs || 0))),
         // A live agy row whose kitty passed rule 2 opens by a focus of its kitty window; the kitty data stays in the record.
         // A local OpenCode row on Linux with kitty and opencode on PATH opens in a new kitty window.
-        canOpen: focusable || opensInKitty || !viewOnly && Boolean(appDeepLink) && thread.sourceCanOpen !== false,
+        canOpen: focusable || opensInKitty || opensInRune || !viewOnly && Boolean(appDeepLink) && thread.sourceCanOpen !== false,
         ...(focusable ? { canFocus: true } : {}),
         ...(opensInKitty ? { opensInKitty: true } : {}),
+        ...(opensInRune ? { opensInRune: true } : {}),
         ...(thread.inTerminal === true ? { inTerminal: true } : {}),
         appDeepLink: viewOnly ? '' : appDeepLink,
       };
@@ -431,7 +447,8 @@ export function buildSwitchboardDashboard(threads, providers = [], nowMs = Date.
       statusTimes.set(thread.id, times);
       // The kept row is a copy, so that the engine's in-place changes do not reach it.
       if (rowCache) keptRows.set(thread.id, { thread, row: { ...row }, hidden: hiddenFields(row), statusTimes: times, builtAtMs: nowMs,
-        validUntilMs: Math.min(...times.filter((value) => value > nowMs)), machineId: machine.machineId, machineName: machine.machineName });
+        validUntilMs: Math.min(...times.filter((value) => value > nowMs)), machineId: machine.machineId, machineName: machine.machineName,
+        runeScheme });
       return row;
     }).sort(byRowTime),
   };
@@ -565,7 +582,7 @@ export async function loadSwitchboardDashboard({
   rowCache = null,
   loaderCache = null,
   codexWaits = null, agyWaits = null,
-  findPrograms, platform, procDir, exec,
+  findPrograms, findRune, platform, env, homeDir, procDir, exec,
 } = {}) {
   const inputs = sources ? numberAppSources(sources) : [
     { id: 'codex', provider: 'codex', label: 'Codex', enabled: true },
@@ -669,8 +686,11 @@ export async function loadSwitchboardDashboard({
   });
   const inTerminal = unique.some((thread) => thread.provider === 'opencode')
     ? await openCodeTerminalFor({ platform, procDir, exec, nowMs }) : null;
+  // A desktop-file lookup only when a local OpenCode row can open in Rune; no other scan reads the applications folders.
+  const runeScheme = unique.some((thread) => thread.provider === 'opencode' && thread.remote !== true)
+    ? await openCodeRuneScheme({ findRune, platform, env, homeDir }) : null;
   const board = buildSwitchboardDashboard(markOpenCodeTerminals(unique, inTerminal), providers, nowMs, machine, workingStarts, rowCache,
-    await openCodeProgramsFor({ findPrograms, platform }));
+    await openCodeProgramsFor({ findPrograms, platform }), runeScheme);
   const active = new Set(board.threads.filter((row) => ['working', 'waiting'].includes(row.state) && !row.archived).map((row) => row.id));
   const claudeIds = new Set(unique.filter((thread) => active.has(thread.id)).flatMap((thread) =>
     [thread.cliSessionId, ...(thread.priorCliSessionIds || [])]).filter(Boolean));
@@ -713,6 +733,11 @@ export async function openSwitchboardThread(thread, options = {}) {
         });
         return { opened: true, method: 'opencode-kitty' };
       }
+    }
+    // The row says that it opens in Rune: the same cached handler must still be there, so a profile save that clears it keeps the refusal.
+    if (thread.opensInRune === true) {
+      const scheme = await openCodeRuneScheme({ ...options, platform: options.platform ?? process.platform });
+      if (openCodeRuneRow(thread, scheme)) return openThreadInRune(thread, { ...options, scheme });
     }
     throw new Error('OpenCode cannot open one session from a link.');
   }
@@ -1463,8 +1488,8 @@ export function createSwitchboardServer(options = {}) {
       return reply(result.outcome, result.reason);
     },
     listSources: (dashboard) => registry.report(dashboard),
-    updateSource: async (source, revision) => { const saved = await registry.update(source, revision); retainSourceCaches(await registry.read()); invalidateCodexData(); invalidateClaudeData(); invalidateClaudeRemoteData(); invalidateOpenCodeData(); return saved; },
-    removeSource: async (id, revision) => { const saved = await registry.remove(id, revision); retainSourceCaches(await registry.read()); invalidateCodexData(); invalidateClaudeData(); invalidateClaudeRemoteData(); invalidateOpenCodeData(); return saved; },
+    updateSource: async (source, revision) => { const saved = await registry.update(source, revision); retainSourceCaches(await registry.read()); invalidateCodexData(); invalidateClaudeData(); invalidateClaudeRemoteData(); invalidateOpenCodeData(); invalidateOpenCodeRune(); return saved; },
+    removeSource: async (id, revision) => { const saved = await registry.remove(id, revision); retainSourceCaches(await registry.read()); invalidateCodexData(); invalidateClaudeData(); invalidateClaudeRemoteData(); invalidateOpenCodeData(); invalidateOpenCodeRune(); return saved; },
     markUnreadThread: async (thread) => {
       await tracker.markUnread(thread.id);
       tracker.apply(thread);

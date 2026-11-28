@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { isOpenCodeRuneLink, openCodeRuneLink } from './opencode-rune.mjs';
 
 // cmd parses & | ^ % < > and quotes in its command line, so a Windows link may use only plain URL characters.
 const WINDOWS_SAFE_URL = /^[A-Za-z][A-Za-z0-9+.-]*:[A-Za-z0-9/?=._:~-]*$/;
@@ -26,6 +27,20 @@ export function runOpener(command, args, { timeout }) {
     child.once('error', reject);
     child.once('exit', (code, signal) => (code === 0 ? resolve() : reject(new Error(`${command} failed (${signal || `exit code ${code}`}).`))));
   });
+}
+
+// The only link that a system opener gets from an OpenCode row: the session link of the ID on the found Rune channel scheme.
+export async function openThreadInRune(thread, {
+  scheme,
+  platform = process.platform,
+  runCommand = runOpener,
+} = {}) {
+  const id = String(thread.externalId || '');
+  const link = openCodeRuneLink(scheme, id);
+  if (!isOpenCodeRuneLink(link, id)) throw new Error('OpenCode cannot open one session from a link.');
+  const { command, args } = openCommandForUrl(link, platform);
+  await runCommand(command, args, { timeout: 5000 });
+  return { opened: true, method: 'opencode-rune' };
 }
 
 export async function openThreadInCodex(thread, {
