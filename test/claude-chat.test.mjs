@@ -4,7 +4,7 @@ import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import * as chat from '../src/claude-chat.mjs';
-import { fitChatTurns, parseClaudeChat, readClaudeChat } from '../src/claude-chat.mjs';
+import { fitChatTurns, parseClaudeChat, readClaudeChat, validChatReply } from '../src/claude-chat.mjs';
 
 const at = (second) => `2026-11-01T00:00:${String(second).padStart(2, '0')}.000Z`;
 const atMs = (second) => Date.parse(at(second));
@@ -110,7 +110,7 @@ test('a transcript above 8 MiB reads only its tail and sets more true', async (t
 
 test('the reader caches nothing and the module exports only functions', async (t) => {
   const { file } = await fixture(t);
-  assert.deepEqual(Object.keys(chat).sort(), ['claudeChatFile', 'fitChatTurns', 'parseClaudeChat', 'readClaudeChat']);
+  assert.deepEqual(Object.keys(chat).sort(), ['MAX_REPLY_BYTES', 'claudeChatFile', 'fitChatTurns', 'parseClaudeChat', 'readClaudeChat', 'validChatReply']);
   await writeFile(file, jsonl([{ type: 'user', timestamp: at(1), message: { content: 'First read.' } }]));
   assert.equal((await readClaudeChat(file)).turns[0].text, 'First read.');
   await writeFile(file, jsonl([{ type: 'user', timestamp: at(1), message: { content: 'Second read.' } }]));

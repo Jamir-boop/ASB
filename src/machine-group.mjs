@@ -21,6 +21,9 @@ const controls = /[\x00-\x1f\x7f-\x9f]/;
 const fields = (value, names) => value !== null && typeof value === 'object' && !Array.isArray(value)
   && Object.keys(value).sort().join(',') === [...names].sort().join(',');
 const time = (value) => Number.isSafeInteger(value) && value >= 0;
+// Contract P2b §1: a peer body device, exactly `{ id, name }`, the answerDevice rules and at most 256 code points, or null.
+const validDevice = (value) => fields(value, ['id', 'name']) && typeof value.id === 'string' && /^[A-Za-z0-9-]{1,64}$/.test(value.id)
+  && Array.from(value.name).length <= 256 ? { id: value.id, name: value.name } : null;
 const unique = (list, key) => new Set(list.map(key)).size === list.length;
 
 export const groupPath = (env = process.env) => path.join(path.dirname(phoneSettingsPath(env)), 'group.json');
@@ -364,14 +367,17 @@ export function createMachineGroup({ file = groupPath(), gateway, server = () =>
       return state?.online && now() - state.lastOkAtMs < 10_000 && phone
         && (kind === 'question' || phone.approve) && (!recentlySeen || phone.recent);
     }),
-    answerMember: async (thread, answer) => {
+    answerMember: async (thread, answer, device = null) => {
       const state = pollers.get(thread.machineId)?.state;
       const closed = () => reply(409, { error: 'This question is closed.' });
       if (!state?.online) return closed();
       try {
         const threadId = thread.id.slice(`m:${state.member.machineId}:`.length);
+        // Contract P2b §1: the device goes only to a member that exports the flag; else the body stays exactly `{threadId, answer}`.
+        const withDevice = state.sessions?.phoneMessages?.device === true && device
+          ? { threadId, answer, device: { id: device.id, name: device.name } } : { threadId, answer };
         // A fresh scan or agy typing can take longer than the default peer timeout.
-        const result = await request({ member: state.member, path: '/peer/v1/answer', method: 'POST', body: { threadId, answer },
+        const result = await request({ member: state.member, path: '/peer/v1/answer', method: 'POST', body: withDevice,
           tls: await tls(), lastAddress: state.lastAddress, timeoutMs: 25_000, maxBytes: 1024 });
         if (result.status === 200 && result.body?.answered === true) return reply(200, { answered: true });
         if (result.status === 400) return reply(400, { error: 'Invalid answer.' });
@@ -379,6 +385,17 @@ export function createMachineGroup({ file = groupPath(), gateway, server = () =>
           ? reply(409, { error: result.body.error }) : closed();
       } catch {}
       return reply(503, { error: 'Cannot save the answer on the session machine.' });
+    },
+    // Contract P2b §3: one phone message to a member's own /peer/v1/message; the member runs every P2 check on its side.
+    sendPhoneMessage: async (thread, body, device) => {
+      const state = pollers.get(thread.machineId)?.state;
+      if (!state?.online) return reply(503, { error: 'Not confirmed. Try again: the session gets it only once.' });
+      const threadId = thread.id.slice(`m:${state.member.machineId}:`.length);
+      try {
+        return await request({ member: state.member, path: '/peer/v1/message', method: 'POST',
+          body: { threadId, messageId: body.messageId, text: body.text, device: { id: device.id, name: device.name } },
+          tls: await tls(), lastAddress: state.lastAddress, timeoutMs: 25_000, maxBytes: 1024 });
+      } catch { return reply(503, { error: 'Not confirmed. Try again: the session gets it only once.' }); }
     },
     // Contract 4, the asking side: the activity of each active member, asked in parallel (5 s timeout each), by name.
     activity: async (period) => {
@@ -395,10 +412,11 @@ export function createMachineGroup({ file = groupPath(), gateway, server = () =>
     tls,
     status: () => serialize(currentStatus),
     // One read-only request to an online member, with the request function and address of its poller; the poller state stays.
-    fetchMember: async (machineId, path, { timeoutMs = 4000 } = {}) => {
+    fetchMember: async (machineId, path, { timeoutMs = 4000, maxBytes } = {}) => {
       const state = pollers.get(machineId)?.state;
       if (!state?.online) throw new Error('offline');
-      return request({ member: state.member, path, tls: await tls(), lastAddress: state.lastAddress, timeoutMs });
+      return request({ member: state.member, path, tls: await tls(), lastAddress: state.lastAddress, timeoutMs,
+        ...(maxBytes ? { maxBytes } : {}) });
     },
 
     invite: () => serialize(async () => {
@@ -537,6 +555,10 @@ export function createMachineGroup({ file = groupPath(), gateway, server = () =>
         const approve = gateway().approveReady?.() === true;
         const phoneAnswers = answer && phones.some(({ addedBy }) => addedBy === group.self.machineId)
           ? { approve, recent: approve && recent } : null;
+        // Contract P2b §0: this member's own switches and a paired phone in the group; chat is sendText, message is messageReady.
+        const chat = gateway().sendTextReady?.() === true;
+        const message = gateway().messageReady?.() === true;
+        const phoneMessages = phones.length ? { api: 1, device: true, chat, message } : null;
         const requests = new Map();
         // Open records can change between dashboard scans. Add them only to the peer reply, not the cached export.
         if (answer && phones.length && asb?.hasOpenPhoneRequests?.()) {
@@ -549,23 +571,47 @@ export function createMachineGroup({ file = groupPath(), gateway, server = () =>
         // The row symbols live on the dashboard rows, not on the picked export rows, so the card comes from `localRows`.
         const cards = answer && phones.length
           ? new Map(localRows.filter((row) => row[NEXT_STEP]).map((row) => [row.id, row[NEXT_STEP]])) : new Map();
-        const payload = phoneAnswers ? { ...data, phoneAnswers } : data;
-        const flags = JSON.stringify(phoneAnswers);
+        // Contract P2b §3: the message row fields from the member's own rows, only while its message flag is on.
+        const messageRows = message ? new Map(localRows.filter((row) => !row.remote && row.provider === 'claude-desktop-code' && row.surface === 'app'
+          && typeof row.canMessage === 'boolean').map((row) => [row.id, row])) : new Map();
+        const payload = { ...data, ...(phoneAnswers ? { phoneAnswers } : {}), ...(phoneMessages ? { phoneMessages } : {}) };
+        // The flag is part of the tag base, so a switch change gives a new etag (contract P2b §0).
+        const flags = JSON.stringify([phoneAnswers, phoneMessages]);
         if (exported.flags !== flags) {
           exported.cached = exportBody(payload);
           exported.flags = flags;
         }
-        const current = requests.size || cards.size
-          ? exportBody({ ...payload, rows: data.rows.map((row) => ({ ...row,
-            ...(requests.has(row.id) ? { phoneRequest: requests.get(row.id) } : cards.has(row.id) ? { phoneRequest: cards.get(row.id) } : {}) })) })
-          : exported.cached;
+        const rows = requests.size || cards.size || messageRows.size
+          ? data.rows.map((row) => ({ ...row,
+            ...(requests.has(row.id) ? { phoneRequest: requests.get(row.id) } : cards.has(row.id) ? { phoneRequest: cards.get(row.id) } : {}),
+            ...(messageRows.has(row.id) ? { canMessage: messageRows.get(row.id).canMessage,
+              ...(typeof messageRows.get(row.id).messageReason === 'string' ? { messageReason: messageRows.get(row.id).messageReason } : {}) } : {}) }))
+          : data.rows;
+        const current = rows === data.rows ? exported.cached : exportBody({ ...payload, rows });
         return ifNoneMatch === current.etag ? { status: 304, etag: current.etag, body: '' } : { status: 200, ...current };
       },
       answer: async (value) => {
-        if (!value || !fields(value, ['threadId', 'answer']) || typeof value.threadId !== 'string' || !value.threadId || value.threadId.length > 512) {
-          return reply(400, { error: 'Invalid answer.' });
-        }
-        return server()?.answerLocalThread?.(value.threadId, value.answer) ?? reply(409, { error: 'This question is closed.' });
+        // Contract P2b §1: `{ threadId, answer }` or `{ threadId, answer, device }`; a bad key or device is 400.
+        const valid = value && (fields(value, ['threadId', 'answer']) || fields(value, ['threadId', 'answer', 'device']))
+          && typeof value.threadId === 'string' && value.threadId && value.threadId.length <= 512;
+        const device = value?.device === undefined ? null : validDevice(value.device);
+        if (!valid || (value.device !== undefined && !device)) return reply(400, { error: 'Invalid answer.' });
+        return server()?.answerLocalThread?.(value.threadId, value.answer, device) ?? reply(409, { error: 'This question is closed.' });
+      },
+      // Contract P2b §2: the chat of one local Desktop row, only while this member's sendText is on.
+      chat: async (threadId) => {
+        if (typeof threadId !== 'string' || !threadId || threadId.length > 512) return reply(404, { error: 'Thread not found' });
+        if (gateway().sendTextReady?.() !== true || typeof server()?.chatMember !== 'function') return reply(404, { error: 'Route is not available.' });
+        return server().chatMember(threadId);
+      },
+      // Contract P2b §3: one phone message for a local row; the server runs every P2 check with the device of the body.
+      message: async (value) => {
+        const valid = fields(value, ['threadId', 'messageId', 'text', 'device']) && typeof value.threadId === 'string' && value.threadId
+          && value.threadId.length <= 512;
+        const device = valid ? validDevice(value.device) : null;
+        if (!valid || !device) return reply(400, { error: 'Invalid message.' });
+        if (gateway().messageReady?.() !== true || typeof server()?.messageMember !== 'function') return reply(404, { error: 'Route is not available.' });
+        return server().messageMember(value.threadId, { messageId: value.messageId, text: value.text }, device);
       },
       // GET /peer/v1/activity (contract 4): this machine's local records only, never text.
       activity: async (period) => {

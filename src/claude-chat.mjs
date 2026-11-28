@@ -7,7 +7,7 @@ import { currentClaudeRoot, DEFAULT_CLAUDE_PROJECTS_DIR, DEFAULT_MAX_JSONL_BYTES
 const MAX_TURNS = 30;
 const MAX_TEXT = 2_000;
 const MAX_NAME = 128;
-const MAX_REPLY_BYTES = 256 * 1024;
+export const MAX_REPLY_BYTES = 256 * 1024;
 const PHONE_TARGET = /^Phone(-[0-9a-z]+)?( \[[0-9a-f]+\])?$/;
 const SYSTEM_REMINDER = /<system-reminder>[\s\S]*?<\/system-reminder>/g;
 const NOT_A_PROMPT = /^<(?:task-notification|bash-input|bash-stdout|bash-stderr|scheduled-task|side-sessions-event|command-name|command-message|command-args|local-command-)/;
@@ -102,6 +102,25 @@ export function parseClaudeChat(text = '') {
   });
 }
 
+// A received chat reply: the P1 shape only, or null. The home checks a member's reply with this before it forwards it.
+export function validChatReply(value) {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)
+    || Object.keys(value).sort().join(',') !== 'api,more,threadId,turns' || value.api !== 1
+    || typeof value.threadId !== 'string' || !value.threadId || value.threadId.length > 512
+    || typeof value.more !== 'boolean' || !Array.isArray(value.turns) || value.turns.length > MAX_TURNS) return null;
+  // The P1 turns: user and assistant text, or a peer message; `fromPhone` only as boolean true. Only P1 keys, and the text is cut.
+  const turn = (item) => {
+    if (item === null || typeof item !== 'object' || Array.isArray(item)) return false;
+    const keys = item.role === 'peer' ? ['role', 'name', 'text', 'atMs', 'cut', 'fromPhone']
+      : ['role', 'text', 'atMs', 'cut'];
+    return Object.keys(item).every((key) => keys.includes(key)) && typeof item.text === 'string'
+      && [...item.text].length <= MAX_TEXT && typeof item.atMs === 'number' && Number.isFinite(item.atMs)
+      && typeof item.cut === 'boolean'
+      && (item.role === 'peer' ? typeof item.name === 'string' && (item.fromPhone === undefined || item.fromPhone === true)
+        : ['user', 'assistant'].includes(item.role));
+  };
+  return value.turns.every(turn) && Buffer.byteLength(JSON.stringify(value)) <= MAX_REPLY_BYTES ? value : null;
+}
 // The reply turns that fit 256 KiB of JSON: the oldest turns go first and `more` stays true.
 export function fitChatTurns(turns, more, measure) {
   let kept = turns, flag = more === true;
