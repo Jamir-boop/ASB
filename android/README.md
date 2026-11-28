@@ -220,11 +220,17 @@ body shows six lines; `Show more` shows the rest and `Show less` folds it again.
 TalkBack names each button for its message (`Show more of the message from docs
 at 14:05`). When message text goes off on
 the PC, the open thread hides its text at the next report.
-With `sendText: true`, the panel of a local Claude Desktop Code row (not an `m:`
-row of another machine) has a `Chat` button next to `Show messages`. The chat
-screen loads `/phone/v1/threads/<id>/chat` (30 turns) every 5 seconds while it is
-on screen and stops when it leaves: user turns on the right, assistant and peer
-turns on the left, a peer turn with its name. With `more: true` the top shows
+With `sendText: true`, the panel of a local Claude Desktop Code row (and of an
+`m:` row of another machine when the PC sends `chat: true` for it) has a `Chat`
+button next to `Show messages`. The chat screen loads
+`/phone/v1/threads/<id>/chat` (30 turns) every 5 seconds while it is on screen and
+stops when it leaves. The top bar shows the row title (`Chat` when it has none) and
+the machine of a member row. Each turn uses the full width, with no bubble: a label
+(`You`, `You, from the phone`, the peer's name, or `Claude`) and the text as
+Markdown (headings, bold, italic, strike, inline code and code blocks, lists, task
+items, quotes, rules, and tables as written; an unclosed code block runs to the end
+of the turn). Links show but do not open, images show as their alt text, and HTML
+shows as text. The text can be selected and copied. With `more: true` the top shows
 `Older turns are not shown.` A 404 `Route is not available.` clears the turns and
 shows `Turn on Send message text to phones on the PC to see the chat.`; a 404
 `No chat for this session.` shows `This session has no chat to show.`; another

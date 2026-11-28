@@ -78,7 +78,7 @@ Limits:
 
 ## Approve OpenCode requests from the phone
 
-Use ASB Bridge `0.11.0` with OpenCode 2 on Linux or Windows.
+Use ASB Bridge `0.11.0` or later with OpenCode 2 on Linux or Windows. Under an OpenCode dev build (for example the server that OpenCode Rune starts, version `0.0.0-dev-<n>`) it needs `0.11.1`.
 
 1. Run `asb bridge install --opencode`. OpenCode loads the plugin by itself. In one observation (OpenCode 2.4.0) a session that ran took the new plugin with no restart. If a session shows no card, start OpenCode again.
 2. In Preferences > Phone, turn on **Allow phone access**, **Send message text to phones**, **Answer questions from phones**, and **Approve requests from phones**. Pair a phone with this PC or another machine in its group.
@@ -104,7 +104,7 @@ In Preferences > Phone, turn on **Send messages from phones** (off by default, u
 
 ## See a Claude Desktop Code chat on the phone
 
-With **Send message text to phones** on (Preferences > Phone, off by default), the Android app has a **Chat** button in the panel of a Claude Desktop Code session on the paired PC. It shows the newest 30 turns of that session: the prompts that you typed, the assistant text, and the messages from other sessions, each cut at 2,000 characters. It shows no tool input or output, thinking, system reminders, images, or subagent turns. The screen reads the chat again every 5 seconds while it is open. Sessions of other apps, and sessions on other machines of the group, have no chat view yet. Update the phone app: the Chat button is in the app from this build on.
+With **Send message text to phones** on (Preferences > Phone, off by default), the Android app has a **Chat** button in the panel of a Claude Desktop Code session on the paired PC. It shows the newest 30 turns of that session: the prompts that you typed, the assistant text, and the messages from other sessions, each cut at 2,000 characters. It shows no tool input or output, thinking, system reminders, images, or subagent turns. The screen reads the chat again every 5 seconds while it is open. Sessions on another machine of the group have the same Chat button while that PC also sends message text. Sessions of other apps have no chat view yet. Each turn uses the full width, with Markdown, and the top bar shows the session title. Update the phone app: the Chat button is in the app from this build on.
 
 ## Antigravity CLI
 
