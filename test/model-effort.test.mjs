@@ -172,8 +172,8 @@ test('a Codex row takes the state row model and reasoning effort', async (t) => 
 test('an OpenCode row takes the session model column, and no model when the column is absent', async (t) => {
   const dir = await temp(t, 'model-opencode');
   const base = { directory: '/work/app', time_created: nowMs - 120_000, time_updated: nowMs - 60_000 };
-  const create = (columns) => {
-    const database = new DatabaseSync(path.join(dir, 'opencode.db'));
+  const create = (columns, folder = dir) => {
+    const database = new DatabaseSync(path.join(folder, 'opencode.db'));
     database.exec(`create table session_v2 (${columns.map((name) => `${name} ${name.startsWith('time_') ? 'integer' : 'text'}`).join(', ')})`);
     database.exec('create table session_message (session_id text, type text, time_created integer, data text)');
     return database;
@@ -186,13 +186,14 @@ test('an OpenCode row takes the session model column, and no model when the colu
   database.close();
   let row = buildSwitchboardDashboard((await loadOpenCodeDashboard({ dataDir: dir, nowMs })).threads, [], nowMs).threads[0];
   assert.deepEqual([row.model, 'effort' in row], ['anthropic/claude-sonnet-5-5', false]);
-  // An older OpenCode without the column: the row has no model, and the scan still reads the session.
-  await rm(path.join(dir, 'opencode.db'));
-  database = create(columns);
+  // An older OpenCode without the column: the row has no model, and the scan still reads the session. Its own folder, because the
+  // loader keeps a result per database file stat, and a new file at the same path can have the same size and time.
+  const olderDir = await temp(t, 'model-opencode-older');
+  database = create(columns, olderDir);
   database.prepare('insert into session_v2 (id, directory, title, time_created, time_updated) values (?, ?, ?, ?, ?)')
     .run('ses_old', base.directory, 'Older OpenCode task', base.time_created, base.time_updated);
   database.close();
-  row = buildSwitchboardDashboard((await loadOpenCodeDashboard({ dataDir: dir, nowMs })).threads, [], nowMs).threads[0];
+  row = buildSwitchboardDashboard((await loadOpenCodeDashboard({ dataDir: olderDir, nowMs })).threads, [], nowMs).threads[0];
   assert.deepEqual([row.id, 'model' in row, 'effort' in row], ['ses_old', false, false]);
 });
 
