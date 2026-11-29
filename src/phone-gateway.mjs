@@ -10,6 +10,7 @@ import { promisify } from 'node:util';
 import { createGzip } from 'node:zlib';
 import { acceptsGzip, sendJson } from './local-http.mjs';
 import { configDir } from './platform-paths.mjs';
+import { createPhoneVoice, VOICE_PROXY_TIMEOUT_MS, voicePathNextTo } from './phone-voice.mjs';
 import { scopeInput } from './session-references.mjs';
 import { MUTE_DURATIONS_MS } from './switchboard.mjs';
 import { USAGE_PERIODS } from './usage-aggregation.mjs';
@@ -188,6 +189,8 @@ function readBody(request, limit = 64 * 1024) {
 }
 
 export function createPhoneGateway({ localPort, asbVersion, settingsPath = phoneSettingsPath(), messagePath = settingsPath && path.join(path.dirname(settingsPath), 'phone-message.json'), tlsDir = phoneTlsDir(),
+  // The voice module is one per engine: the gateway gate and the loopback twin share its file, its rate map, and its in-flight set.
+  voicePath = settingsPath && voicePathNextTo(settingsPath), voice = null,
   now = Date.now, openssl = 'openssl', hostName = os.hostname(), listAddresses = listPhoneAddresses,
   peer = null, onPhonePaired = () => {}, onPhoneRevoked = () => {}, onSendText = () => {}, onAnswer = () => {}, onApprove = () => {}, onMessage = () => {},
   platform = process.platform, env = process.env, execFile: run = execFileAsync }) {
@@ -213,6 +216,10 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
   // The message switch of P2 in its own file: true only from `{ schema: 1, message: true }`. A missing, unreadable, or invalid file is
   // off, and it is moved nowhere (there is no .bad rule).
   let messageOn = false;
+  // The voice input of V1 (contract, voice): the settings file next to phone.json is read for the route gate. The loopback twin
+  // owns the limits and the STT call, and the gateway forwards one read body to it.
+  const voiceModule = voice ?? (voicePath ? createPhoneVoice({ settingsPath: voicePath, now }) : null);
+  const voiceReady = () => Boolean(voiceModule) && voiceModule.available() && messageReady();
   const answerChanged = () => {
     const on = settings.enabled && settings.sendText === true && settings.answer === true;
     if (on !== answerSaved) { answerSaved = on; onAnswer(on); }
@@ -262,6 +269,7 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
     }
     loaded = true;
     await loadMessage();
+    await voiceModule?.load();
     onSendText(settings.sendText === true);
     answerChanged();
   }
@@ -439,12 +447,12 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
     if (record.times.length >= 20) record.blockedUntil = time + 60_000;
   }
 
-  // maxBytes: the reply is read whole, and a longer reply is refused with 502.
-  function proxy(request, response, target, body, dashboard, maxBytes = 0, extra = null) {
-    const headers = { host: `127.0.0.1:${localPort}`, ...extra };
+  // maxBytes: the reply is read whole, and a longer reply is refused with 502. `extra` overrides the default headers of a POST.
+  function proxy(request, response, target, body, dashboard, maxBytes = 0, extra = null, timeoutMs = 30_000) {
+    const headers = { host: `127.0.0.1:${localPort}`,
+      ...(request.method === 'POST' ? { origin: `http://127.0.0.1:${localPort}`, 'content-type': 'application/json' } : {}), ...extra };
     const gzipAccepted = dashboard && acceptsGzip(request.headers['accept-encoding']);
     if (gzipAccepted) headers['accept-encoding'] = 'gzip';
-    if (request.method === 'POST') Object.assign(headers, { origin: `http://127.0.0.1:${localPort}`, 'content-type': 'application/json' });
     if (request.headers['if-none-match']) headers['if-none-match'] = request.headers['if-none-match'];
     const unavailable = () => {
       // A refused long reply has ended already; the stopped upstream must not cut it.
@@ -485,7 +493,7 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
     upstreams.add(upstream);
     upstream.on('close', () => upstreams.delete(upstream));
     upstream.on('error', unavailable);
-    upstream.setTimeout(30_000, () => upstream.destroy());
+    upstream.setTimeout(timeoutMs, () => upstream.destroy());
     response.on('close', () => upstream.destroy());
     upstream.end(body);
   }
@@ -610,7 +618,10 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
       : /^\/phone\/v1\/activity\/(messages|usage)$/)?.[1];
     // The chat of one session reads message text, so it has the same switch as the thread, at the match and after the token check.
     const chat = url.pathname.match(settings.sendText === true ? /^\/phone\/v1\/threads\/([^/]{1,512})\/chat$/ : /$^/)?.[1];
-    if (!pairRoute && !hello && !dashboard && !unread && !chat
+    // The voice input route exists only while its URL is set and the message switch is ready (contract, voice V1), at the match and
+    // again after the token check. It is never a member route.
+    const transcribe = url.pathname === '/phone/v1/transcribe';
+    if (!pairRoute && !hello && !dashboard && !unread && !chat && !(transcribe && voiceReady())
       && !(match && (match[2] === 'answer' ? answerReady() : match[2] === 'message' ? messageReady() : true)) && !activity) {
       reject(404, 'Route is not available.'); return;
     }
@@ -640,6 +651,20 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
         if (!device) { reject(401, 'This phone is not paired with ASB.'); return; }
       }
       if (response.destroyed || group !== listeners) return;
+      if (transcribe) {
+        // The URL can go while the phone waits for its token check. The type and the length go before any body byte (contract, voice
+        // V1); the loopback twin reads the body with its own count and limit, and makes the STT call. The proxy timeout covers a slow
+        // upload plus the STT call.
+        if (!voiceReady()) { reject(404, 'Route is not available.'); return; }
+        // The 15 s request timeout of the listener is for JSON actions; this upload can take 60 s.
+        request.socket.requestTimeout = VOICE_PROXY_TIMEOUT_MS;
+        let body;
+        try { body = await voiceModule.readBody(request); }
+        catch (error) { reject(error.statusCode, error.message); return; }
+        proxy(request, response, '/api/transcribe', body.audio, false, 0, { 'content-type': body.type,
+          'x-asb-phone-device-id': device.id, 'x-asb-phone-device-name': encodeURIComponent(device.name) }, VOICE_PROXY_TIMEOUT_MS);
+        return;
+      }
       const body = request.method === 'POST' ? await readBody(request) : null;
       if (pairRoute) {
         let value;
@@ -673,7 +698,7 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
           addresses: listening(), port: settings.port, machineId,
           engines: (peer?.engines() || []).map((engine) => engine.machineId === machineId
             ? { ...engine, addresses: listening(), port: settings.port } : engine), sendText: settings.sendText === true,
-          answer: settings.answer === true, approve: settings.approve === true, message: messageReady(), chatTools: true });
+          answer: settings.answer === true, approve: settings.approve === true, message: messageReady(), chatTools: true, transcribe: voiceReady() });
       } else if (chat) {
         // The switch can go off while the phone waits for its token check.
         if (settings.sendText !== true) { reject(404, 'Route is not available.'); return; }
@@ -750,6 +775,10 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
     approveReady,
     messageReady,
     sendTextReady,
+    // The voice input of V1 (contract, voice): the one module, for the loopback twin, `/api/phone`, and the save. Its status carries
+    // the URL and `hasKey` only; the key goes only into the Bearer header of the STT call.
+    voice: voiceModule,
+    voiceReady,
     // The certificate is the machine identity, also while phone access is off: the ID is its first 16 fingerprint characters.
     identity: () => serialize(async () => {
       try { await certificate(); } catch { return ''; }

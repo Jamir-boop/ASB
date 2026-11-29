@@ -1977,8 +1977,11 @@ class PhoneChecks(unittest.TestCase):
         editor.devices_shown = None
         editor.pairing_uri, editor.expires_at, editor.pair_device_ids, editor.matrix = "", 0, set(), None
         for name in ("settings", "apply", "pair", "retry", "message", "status_label", "fingerprint", "enabled",
-                     "address_list", "address_note", "port", "send_text", "message_row", "answer", "approve", "hook_status", "devices", "empty", "pairing", "qr", "link", "copy", "qr_help"):
+                     "address_list", "address_note", "port", "send_text", "message_row", "answer", "approve", "hook_status", "devices", "empty", "pairing", "qr", "link", "copy", "qr_help",
+                     "voice_url", "voice_key", "voice_saved", "voice_error"):
             setattr(editor, name, Mock())
+        editor.voice_rows, editor.voice_entry = (editor.voice_url, editor.voice_key), Mock(get_text=Mock(return_value=""))
+        editor.voice_supported, editor.form_voice_url = False, None
         editor.message_supported = True
         editor.send_text.get_active.return_value = False
         editor.message_row.get_active.return_value = False
