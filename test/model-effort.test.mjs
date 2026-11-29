@@ -7,7 +7,7 @@ import path from 'node:path';
 import { loadClaudeDesktopCodeThreads } from '../src/claude-data.mjs';
 import { loadClaudeCliThreads } from '../src/claude-cli-data.mjs';
 import { loadCodexDashboard } from '../src/codex-data.mjs';
-import { loadOpenCodeDashboard } from '../src/opencode-data.mjs';
+import { loadOpenCodeDashboard, openCodeModel } from '../src/opencode-data.mjs';
 import { exportBody, exportLocalSessions, validExport } from '../src/machine-peers.mjs';
 import { validScopeTag } from '../src/session-references.mjs';
 import { buildSwitchboardDashboard, createSwitchboardServer, rowEffortValue, rowModelValue } from '../src/switchboard.mjs';
@@ -235,4 +235,15 @@ test('a member row exports its model and effort, the old validator keeps the row
   assert.deepEqual(['model' in bad.rows[0], 'effort' in bad.rows[0]], [false, false]);
   assert.deepEqual([validExport({ ...body, rows: [{ ...body.rows[0], model: '' }] }, B).rows[0].id], [body.rows[0].id]);
   assert.deepEqual([validExport({ ...body, rows: [{ ...body.rows[0], effort: 'MAX' }] }, B).rows[0].id], [body.rows[0].id]);
+});
+
+test('an OpenCode model column in JSON gives its id, a plain string stays, and anything else gives no model', () => {
+  assert.equal(openCodeModel('{"id":"kimi-k3","providerID":"opencode-go","variant":"made-up"}'), 'kimi-k3');
+  assert.equal(openCodeModel('anthropic/claude-sonnet-5-5'), 'anthropic/claude-sonnet-5-5');
+  assert.equal(openCodeModel('{"providerID":"made-up"}'), '');
+  assert.equal(openCodeModel('{"id":42}'), '');
+  assert.equal(openCodeModel('{not json'), '');
+  assert.equal(openCodeModel(null), '');
+  // The row cut still applies to a long id.
+  assert.equal(rowModelValue(openCodeModel(JSON.stringify({ id: 'm'.repeat(65) }))), '');
 });

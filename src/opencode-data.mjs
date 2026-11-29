@@ -60,6 +60,17 @@ async function schemaReady(databasePath, query) {
   };
 }
 
+// The model ID of a session: OpenCode 2 keeps the column as JSON (`{"id":"<model>","providerID":...}`); an older one keeps a plain
+// string. A parse failure or no string `id` gives ''.
+export function openCodeModel(value) {
+  if (typeof value !== 'string' || !value) return '';
+  if (!value.startsWith('{')) return value;
+  try {
+    const id = JSON.parse(value)?.id;
+    return typeof id === 'string' ? id : '';
+  } catch { return ''; }
+}
+
 function openCodeThread(row, subagents, activity, background = {}, quotaStop = false) {
   const idleAt = time(row.time_idle);
   const suspendedAt = time(row.time_suspended);
@@ -71,7 +82,7 @@ function openCodeThread(row, subagents, activity, background = {}, quotaStop = f
     source: 'opencode-db',
     title: row.title || row.slug || '',
     // The model of the session's present turn; OpenCode keeps no effort column that the scan reads.
-    ...(row.model ? { model: row.model } : {}),
+    ...(openCodeModel(row.model) ? { model: openCodeModel(row.model) } : {}),
     cwd: row.directory || '',
     archived: row.time_archived != null,
     createdAtMs: Number(row.time_created || 0),
