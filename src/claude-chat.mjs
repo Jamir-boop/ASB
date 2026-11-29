@@ -123,7 +123,8 @@ export function parseClaudeChat(text = '', { tools = false } = {}) {
   const laterTurn = new Array(records.length);
   for (let index = records.length - 1, seen = false; index >= 0; index -= 1) {
     laterTurn[index] = seen;
-    if (promptOf(records[index])) seen = true;
+    // A queued peer attachment comes in while the session works (a phone message to a busy session): it does not stop a call.
+    if (records[index].type === 'user' && promptOf(records[index])) seen = true;
   }
   const entries = [];
   let group = null;

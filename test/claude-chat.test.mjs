@@ -305,14 +305,28 @@ test('a background Agent call with no result runs while later calls and results 
   assert.deepEqual(await toolStates(file), ['running', 'done']);
 });
 
-test('a tool call with no result is stopped after a peer message turn', async (t) => {
+test('a tool call with no result is stopped after an idle peer message turn', async (t) => {
   const { file } = await fixture(t);
   await writeFile(file, jsonl([
     { type: 'user', timestamp: at(1), message: { content: 'A made-up task.' } },
     { type: 'assistant', timestamp: at(2), message: { id: 'm1', content: [
       { type: 'tool_use', id: 'p1', name: 'Bash', input: { description: 'A made-up call' } }] } },
-    { type: 'attachment', timestamp: at(3), attachment: { type: 'queued_command', origin: { kind: 'peer', name: 'Desk', body: 'A made-up peer body.' } } },
+    { type: 'user', timestamp: at(3), origin: { kind: 'peer', name: 'Desk', body: 'A made-up peer body.' }, message: { content: 'A made-up peer body.' } },
   ]));
+  assert.deepEqual(await toolStates(file), ['stopped']);
+});
+
+test('a queued peer message while the session works leaves the call running; a later typed prompt stops it', async (t) => {
+  const { file } = await fixture(t);
+  const records = [
+    { type: 'user', timestamp: at(1), message: { content: 'A made-up task.' } },
+    { type: 'assistant', timestamp: at(2), message: { id: 'm1', content: [
+      { type: 'tool_use', id: 'q1', name: 'Bash', input: { description: 'A made-up call' } }] } },
+    { type: 'attachment', timestamp: at(3), attachment: { type: 'queued_command', origin: { kind: 'peer', name: 'Phone', body: 'A made-up phone body.' } } },
+  ];
+  await writeFile(file, jsonl(records));
+  assert.deepEqual(await toolStates(file), ['running']);
+  await writeFile(file, jsonl([...records, { type: 'user', timestamp: at(4), message: { content: 'A made-up new prompt.' } }]));
   assert.deepEqual(await toolStates(file), ['stopped']);
 });
 
