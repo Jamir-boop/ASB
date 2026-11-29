@@ -69,4 +69,10 @@ class ModelLabelTest {
         assertEquals("effort max", modelSpoken("", "max"))
         assertEquals("", modelSpoken("", ""))
     }
+
+    @Test fun aDatedClaudeIdNamesTheModelWithoutItsDate() {
+        assertEquals("Sonnet 4.5", local.asb.companion.ui.modelName("claude-sonnet-4-5-20250929"))
+        // Not the Claude shape: shown as given, cut to 24 code points.
+        assertEquals("claude-3-5-sonnet-20241…", local.asb.companion.ui.modelName("claude-3-5-sonnet-20241022"))
+    }
 }

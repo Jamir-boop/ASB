@@ -4,7 +4,8 @@ package local.asb.companion.ui
 private val modelSuffix = Regex("""^(.*?)\[([^\]]+)]$""")
 
 /** A Claude model ID, for example `claude-opus-5-5` -> `Opus 5.5`. */
-private val claudeModel = Regex("""^claude-(.+)-(\d+)-(\d+)$""")
+/** A dated release, for example `claude-sonnet-4-5-20250929`, names the same model without its date. */
+private val claudeModel = Regex("""^claude-([a-z]+)-(\d+)-(\d{1,2})(?:-\d{8})?$""")
 
 /** The name of a model ID: `<Family> <major>.<minor>` for a Claude ID, else the ID as given, cut to 24 code points with `…`. */
 internal fun modelName(id: String): String {
