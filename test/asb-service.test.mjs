@@ -85,11 +85,12 @@ async function fixture(t) {
     const [code, signal] = await child.closed;
     return { code, signal, stdout: child.output, stderr: child.errors };
   };
+  const start = (args, extra, program) => startListen((a, e) => launch(a, e, program), env, args, extra);
   const systemctlCalls = async () => (await readFile(env.ASB_SYSTEMCTL_LOG, 'utf8').catch((error) => {
     if (error.code !== 'ENOENT') throw error;
     return '';
   })).trim().split('\n').filter(Boolean).map(JSON.parse);
-  return { home, env, launch, command, systemctlCalls,
+  return { home, env, launch, start, command, systemctlCalls,
     unit: path.join(env.XDG_CONFIG_HOME, 'systemd/user/asb.service'), runtime: path.join(env.XDG_RUNTIME_DIR, 'asb/service.json') };
 }
 
@@ -104,11 +105,66 @@ async function ready(child, prefix = 'ASB service:') {
   });
 }
 
+// Another test process can take the port between freePort() and the child's listen; such a child starts again on a new port.
+async function startListen(launch, env, args, extra = {}) {
+  for (let tries = 1; ; tries += 1) {
+    const child = launch(args, extra);
+    try { await ready(child); return child; } catch (error) {
+      if (tries === 3 || !child.errors.includes('EADDRINUSE')) throw error;
+      const old = String('PORT' in extra ? extra.PORT : env.PORT);
+      let port = old;
+      while (port === old) port = String(await freePort());
+      if ('PORT' in extra) extra = { ...extra, PORT: port }; else env.PORT = port;
+    }
+  }
+}
+
 async function writeRuntime(f, value, mode = 0o600) {
   await mkdir(path.dirname(f.runtime), { recursive: true, mode: 0o700 });
   await writeFile(f.runtime, JSON.stringify(value), { mode });
   await chmod(f.runtime, mode);
 }
+
+test('the start helper starts a child again on a new port only after EADDRINUSE', async () => {
+  const fake = () => Object.assign(new EventEmitter(), { output: '', errors: '', stdout: new EventEmitter() });
+  // Each launch records the port it sees: the first child closes with EADDRINUSE, the second becomes ready.
+  const run = async (env, extra) => {
+    const seen = [];
+    const launch = (args, more = {}) => {
+      seen.push('PORT' in more ? more.PORT : env.PORT);
+      const value = fake();
+      setImmediate(() => {
+        if (seen.length === 1) { value.errors = 'ASB service: listen EADDRINUSE: address already in use 127.0.0.1:1\n'; value.emit('close', 1, null); }
+        else { value.output = 'ASB service: ready\n'; value.stdout.emit('data', 'ready'); }
+      });
+      return value;
+    };
+    return { seen, child: await startListen(launch, env, ['run'], extra) };
+  };
+  const env = { PORT: '1' };
+  const { seen, child } = await run(env);
+  assert.equal(seen.length, 2);
+  assert.notEqual(seen[1], seen[0]);
+  assert.equal(env.PORT, seen[1]);
+  assert.equal(child.output, 'ASB service: ready\n');
+  // extra.PORT wins over env.PORT, and the new port goes where the launch reads it (extra), not into env.
+  const env2 = { PORT: '9' };
+  const over = await run(env2, { PORT: '5' });
+  assert.deepEqual(over.seen.slice(0, 1), ['5']);
+  assert.notEqual(over.seen[1], '5');
+  assert.equal(env2.PORT, '9');
+  assert.equal(over.child.output, 'ASB service: ready\n');
+  // Another error at close: one launch, then the error.
+  let launches = 0;
+  const failing = () => {
+    launches += 1;
+    const value = fake();
+    setImmediate(() => { value.errors = 'ASB service: Cannot start X\n'; value.emit('close', 1, null); });
+    return value;
+  };
+  await assert.rejects(startListen(failing, { PORT: '1' }, ['run']), /Cannot start X/);
+  assert.equal(launches, 1);
+});
 
 test('service units use validated absolute executables and preserve apps on service stop', async (t) => {
   const f = await fixture(t);
@@ -342,8 +398,7 @@ test('service run without an absolute XDG_RUNTIME_DIR keeps its record in the st
   const f = await fixture(t);
   const run = path.join(f.env.XDG_STATE_HOME, 'asb/run');
   for (const XDG_RUNTIME_DIR of ['', 'relative']) {
-    const child = f.launch([serviceScript, 'run'], { XDG_RUNTIME_DIR });
-    await ready(child);
+    const child = await f.start([serviceScript, 'run'], { XDG_RUNTIME_DIR });
     const runtime = await readServiceRuntime({ ...f.env, XDG_RUNTIME_DIR });
     assert.equal(runtime.pid, child.pid);
     assert.equal((await stat(path.join(run, 'service.json'))).mode & 0o777, 0o600);
@@ -371,8 +426,7 @@ test('service run without an absolute XDG_RUNTIME_DIR keeps its record in the st
 
 for (const signal of ['SIGTERM', 'SIGINT']) test(`service run protects its manifest and removes it on ${signal}`, { timeout: 10_000 }, async (t) => {
   const f = await fixture(t);
-  const child = f.launch([serviceScript, 'run']);
-  await ready(child);
+  const child = await f.start([serviceScript, 'run']);
   const runtime = await readServiceRuntime(f.env);
   assert.equal(runtime.pid, child.pid);
   assert.equal(runtime.port, Number(f.env.PORT));
@@ -390,8 +444,7 @@ for (const signal of ['SIGTERM', 'SIGINT']) test(`service run protects its manif
 
 test('the board launcher attaches to a running engine, and a second engine refuses to start', { timeout: 10_000 }, async (t) => {
   const f = await fixture(t);
-  const service = f.launch([engineScript, 'run']);
-  await ready(service);
+  const service = await f.start([engineScript, 'run']);
   const runtime = await readServiceRuntime(f.env);
   assert.deepEqual(await findRunningService(f.env), runtime);
   const desktop = f.launch([desktopScript]);
@@ -409,8 +462,7 @@ test('the board launcher attaches to a running engine, and a second engine refus
 test('the engine replaces a stale runtime file and removes it on stop', { timeout: 10_000 }, async (t) => {
   const f = await fixture(t);
   await writeRuntime(f, { schema: 1, pid: 2147483647, port: Number(f.env.PORT), sourceToken: 'a'.repeat(64) });
-  const child = f.launch([engineScript, 'run']);
-  await ready(child);
+  const child = await f.start([engineScript, 'run']);
   assert.equal((await readServiceRuntime(f.env)).pid, child.pid);
   child.kill('SIGTERM');
   assert.equal((await child.closed)[0], 0, child.errors);
@@ -480,8 +532,7 @@ test('the service probe checks protected metadata and bounds malformed replies',
 
 test('service shutdown keeps a replacement runtime manifest from another process', async (t) => {
   const f = await fixture(t);
-  const child = f.launch([serviceScript, 'run']);
-  await ready(child);
+  const child = await f.start([serviceScript, 'run']);
   const replacement = { schema: 1, pid: process.pid, port: 12345, sourceToken: 'b'.repeat(64) };
   await writeRuntime(f, replacement);
   child.kill('SIGTERM');
@@ -493,8 +544,7 @@ test('manifest removal failure still closes the service and reports the failed c
   const f = await fixture(t);
   const preload = path.join(f.home, 'fail-removal.mjs');
   await writeFile(preload, `import fs from 'node:fs';\nimport {syncBuiltinESMExports} from 'node:module';\nconst remove=fs.promises.rm;\nfs.promises.rm=async(file,...args)=>{if(String(file).endsWith('/service.json'))throw new Error('Synthetic manifest removal failure');return remove(file,...args);};\nsyncBuiltinESMExports();\n`);
-  const child = f.launch(['--import', preload, serviceScript, 'run']);
-  await ready(child);
+  const child = await f.start(['--import', preload, serviceScript, 'run']);
   child.kill('SIGTERM');
   assert.equal((await child.closed)[0], 1);
   assert.match(child.errors, /Cannot stop ASB service: Synthetic manifest removal failure/);
@@ -506,8 +556,7 @@ test('a cleanup step that never ends stops the service 5 s after the signal and 
   const f = await fixture(t);
   const preload = path.join(f.home, 'hang-removal.mjs');
   await writeFile(preload, `import fs from 'node:fs';\nimport {syncBuiltinESMExports} from 'node:module';\nconst remove=fs.promises.rm;\nfs.promises.rm=(file,...args)=>String(file).endsWith('/service.json')?new Promise(()=>{}):remove(file,...args);\nsyncBuiltinESMExports();\n`);
-  const child = f.launch(['--import', preload, serviceScript, 'run']);
-  await ready(child);
+  const child = await f.start(['--import', preload, serviceScript, 'run']);
   const started = Date.now();
   child.kill('SIGTERM');
   assert.equal((await child.closed)[0], 1);
@@ -521,8 +570,7 @@ test('an unavailable phone gateway does not prevent the headless ASB server from
   await mkdir(path.join(f.env.XDG_CONFIG_HOME, 'asb'), { recursive: true });
   await writeFile(path.join(f.env.XDG_CONFIG_HOME, 'asb/phone.json'), JSON.stringify({ schema: 1, enabled: true,
     bindAddress: '203.0.113.1', port: 4630, devices: [] }));
-  const child = f.launch([serviceScript, 'run']);
-  await ready(child);
+  const child = await f.start([serviceScript, 'run']);
   assert.match(child.errors, /Cannot start ASB phone access: The phone address/);
   assert.ok(await findRunningService(f.env));
 });
@@ -570,8 +618,7 @@ test('service-only polling observes completion with no clients and close cancels
 // The unit runs `<launcher> service run`: the launcher replaces itself with Node (the same PID), so /proc shows what the engine got.
 test('the launcher starts the service engine with the V8 flag and the glibc settings in its start environment', { timeout: 20_000 }, async (t) => {
   const f = await fixture(t);
-  const child = f.launch(['service', 'run'], {}, launcherScript);
-  await ready(child);
+  const child = await f.start(['service', 'run'], {}, launcherScript);
   const words = (file) => readFile(`/proc/${child.pid}/${file}`, 'utf8').then((text) => text.split('\0'));
   const command = await words('cmdline');
   assert.deepEqual(command.slice(1, 3), [...ENGINE_NODE_FLAGS, path.join(path.dirname(launcherScript), 'asb.mjs')]);
@@ -603,8 +650,7 @@ test('the engine runs the last-resort GC after its first scan', { timeout: 20_00
   await writeFile(preload, `import vm from 'node:vm';\nimport { appendFileSync } from 'node:fs';\nconst make = vm.runInNewContext;\n`
     + `vm.runInNewContext = (code, ...rest) => {\n  const value = make.call(vm, code, ...rest);\n`
     + `  return code === 'gc' ? (...args) => { appendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + '\\n'); return value(...args); } : value;\n};\n`);
-  const child = f.launch(['--import', preload, engineScript, 'run']);
-  await ready(child);
+  const child = await f.start(['--import', preload, engineScript, 'run']);
   await fetch(`http://127.0.0.1:${f.env.PORT}/api/dashboard`);
   let text = '';
   // The first trim has no memory level to compare with, so it runs 3 s after the scan end (TRIM_SETTLE_MS).
@@ -748,8 +794,7 @@ logToFile(process.argv[1]); console.log(${JSON.stringify(line)}); setTimeout(() 
 
 test('the engine stop route needs the token, a local POST, and an empty body, then the engine exits 0', { timeout: 15_000 }, async (t) => {
   const f = await fixture(t);
-  const child = f.launch([engineScript, 'run']);
-  await ready(child);
+  const child = await f.start([engineScript, 'run']);
   const runtime = await readServiceRuntime(f.env);
   const base = `http://127.0.0.1:${runtime.port}`;
   const stop = (options = {}) => fetch(`${base}/api/engine/stop`, { method: 'POST', body: '{}',
@@ -781,10 +826,12 @@ test('the engine exits 0 at once after the stop request while a peer request to 
   let connected;
   const seen = new Promise((resolve) => { connected = resolve; });
   const servers = addresses.map(() => net.createServer((socket) => { sockets.add(socket); connected(); }));
-  const port = await freePort();
-  await Promise.all(servers.map((server, index) => new Promise((resolve, reject) => {
+  // The first address takes a free port and keeps it, so no other process can take it before the others listen.
+  await new Promise((resolve, reject) => { servers[0].once('error', reject); servers[0].listen(0, addresses[0], resolve); });
+  const port = servers[0].address().port;
+  await Promise.all(servers.slice(1).map((server, index) => new Promise((resolve, reject) => {
     server.once('error', reject);
-    server.listen(port, addresses[index], resolve);
+    server.listen(port, addresses[index + 1], resolve);
   })));
   t.after(() => { for (const socket of sockets) socket.destroy(); for (const server of servers) server.close(); });
   const member = (hex, name) => ({ machineId: hex.repeat(16), name, certFingerprint: hex.repeat(64),
@@ -793,8 +840,7 @@ test('the engine exits 0 at once after the stop request while a peer request to 
   await mkdir(path.dirname(file), { recursive: true });
   await writeFile(file, JSON.stringify({ schema: 1, groupId: '0123456789abcdef', self: { machineId: 'a'.repeat(16), name: 'self-host' },
     members: [member('a', 'self-host'), member('b', 'offline-peer')], removed: [], phones: [], removedPhones: [] }), { mode: 0o600 });
-  const child = f.launch([engineScript, 'run']);
-  await ready(child);
+  const child = await f.start([engineScript, 'run']);
   await seen;
   const runtime = await readServiceRuntime(f.env);
   const base = `http://127.0.0.1:${runtime.port}`;
@@ -810,8 +856,7 @@ test('the engine exits 0 at once after the stop request while a peer request to 
 
 test('engine status and stop work through the shell launcher with a detached engine', { timeout: 20_000 }, async (t) => {
   const f = await fixture(t);
-  const child = f.launch([engineScript, 'run']);
-  await ready(child);
+  const child = await f.start([engineScript, 'run']);
   const engine = async (args) => {
     const command = f.launch(['engine', ...args], {}, launcherScript);
     const [code] = await command.closed;
@@ -845,7 +890,7 @@ test('a read right after the engine listens gets rows with a machine ID, so the 
     { type: 'user', timestamp: at(-60_000), sessionId: 'first-read', cwd: '/work/cli', entrypoint: 'cli', message: { role: 'user', content: 'Synthetic prompt' } },
     { type: 'assistant', timestamp: at(-50_000), sessionId: 'first-read', message: { role: 'assistant', stop_reason: 'end_turn', content: 'Done.' } },
   ].map((record) => JSON.stringify(record)).join('\n'));
-  const child = f.launch([engineScript, 'run']);
+  const child = await f.start([engineScript, 'run']);
   let dashboard;
   // The first read that the port answers.
   while (!dashboard) {
@@ -855,7 +900,6 @@ test('a read right after the engine listens gets rows with a machine ID, so the 
   const [row] = dashboard.threads;
   assert.match(row.machineId, /^[a-f0-9]{16}$/);
   assert.equal(row.globalId, `${row.machineId}:cli:first-read`);
-  await ready(child);
 });
 
 test('the engine starts the tray with its environment, stops it, and survives a tray failure', { timeout: 20_000 }, async (t) => {
@@ -873,8 +917,7 @@ test('the engine starts the tray with its environment, stops it, and survives a 
     }
     assert.fail('The tray did not start.');
   };
-  const child = f.launch([engineScript, 'run'], extra);
-  await ready(child);
+  const child = await f.start([engineScript, 'run'], extra);
   const values = await recorded();
   assert.deepEqual(values.slice(0, 4), [String(child.pid), `http://127.0.0.1:${f.env.PORT}`, '/opt/asb/bin/asb', '64']);
   assert.ok(values[4].endsWith('/scripts/asb-tray.py'));
@@ -894,8 +937,7 @@ test('the engine starts the tray with its environment, stops it, and survives a 
   for (let tries = 0; tries < 100 && !trayGone(); tries += 1) await new Promise((resolve) => setTimeout(resolve, 50));
   assert.throws(() => process.kill(trayPid, 0), { code: 'ESRCH' });
   await rm(record);
-  const failing = f.launch([engineScript, 'run'], { ...extra, ASB_TRAY_FAIL: '1' });
-  await ready(failing);
+  const failing = await f.start([engineScript, 'run'], { ...extra, ASB_TRAY_FAIL: '1' });
   await recorded();
   for (let tries = 0; tries < 100 && !failing.errors.includes('exit code 3'); tries += 1) await new Promise((resolve) => setTimeout(resolve, 50));
   assert.equal(failing.errors, 'ASB tray icon stopped with exit code 3.\n');
@@ -917,8 +959,7 @@ test('without the board the tray gets ASB_BOARD=0, and without PyGObject no tray
     assert.equal((await child.closed)[0], 0, child.errors);
   };
   // Old GTK with PyGObject: the tray starts without Open ASB.
-  const old = f.launch([engineScript, 'run'], { ...extra, ASB_FAKE_PROBE: probeLine({ gtk: [4, 8, 3], adw: [1, 2, 2] }) });
-  await ready(old);
+  const old = await f.start([engineScript, 'run'], { ...extra, ASB_FAKE_PROBE: probeLine({ gtk: [4, 8, 3], adw: [1, 2, 2] }) });
   let text = null;
   for (let tries = 0; tries < 100 && !text; tries += 1) {
     text = await readFile(record, 'utf8').catch(() => null);
@@ -929,8 +970,7 @@ test('without the board the tray gets ASB_BOARD=0, and without PyGObject no tray
   await stopEngine(old);
   await rm(record);
   // No PyGObject: no tray, one error line, and the engine keeps running.
-  const none = f.launch([engineScript, 'run'], { ...extra, ASB_FAKE_PROBE: probeLine({ gi: null, gtk: null, adw: null, glib: null }) });
-  await ready(none);
+  const none = await f.start([engineScript, 'run'], { ...extra, ASB_FAKE_PROBE: probeLine({ gi: null, gtk: null, adw: null, glib: null }) });
   assert.equal(none.errors, 'ASB cannot start its tray icon: no Python 3 with PyGObject was found.\n');
   assert.equal(none.exitCode, null);
   assert.ok(await findRunningService(f.env));
@@ -1158,8 +1198,7 @@ test('a stale record in the state folder with a live PID that does not answer is
   const file = path.join(f.env.XDG_STATE_HOME, 'asb/run/service.json');
   await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
   await writeFile(file, JSON.stringify({ schema: 1, pid: process.pid, port: await freePort(), sourceToken: 'a'.repeat(64) }), { mode: 0o600 });
-  const child = f.launch([engineScript, 'run'], env);
-  await ready(child);
+  const child = await f.start([engineScript, 'run'], env);
   assert.equal((await readServiceRuntime({ ...f.env, ...env })).pid, child.pid);
   child.kill('SIGTERM');
   assert.equal((await child.closed)[0], 0, child.errors);
@@ -1168,8 +1207,7 @@ test('a stale record in the state folder with a live PID that does not answer is
 
 for (const signal of ['SIGTERM', 'SIGINT']) test(`quit marker is absent after ${signal}`, async (t) => {
   const f = await fixture(t);
-  const child = f.launch([engineScript, 'run']);
-  await ready(child);
+  const child = await f.start([engineScript, 'run']);
   child.kill(signal);
   assert.equal((await child.closed)[0], 0, child.errors);
   await assert.rejects(stat(path.join(path.dirname(f.runtime), 'stopped.json')), { code: 'ENOENT' });
@@ -1178,8 +1216,7 @@ for (const signal of ['SIGTERM', 'SIGINT']) test(`quit marker is absent after ${
 test('the engine stop request publishes its quit marker before runtime removal', async (t) => {
   const { createHash } = await import('node:crypto');
   const f = await fixture(t);
-  const child = f.launch([engineScript, 'run']);
-  await ready(child);
+  const child = await f.start([engineScript, 'run']);
   const runtime = await readServiceRuntime(f.env);
   const source = await readFile(engineScript, 'utf8');
   const callback = source.match(/onStop: (async \(\) => \{[\s\S]*?\n    \})/);
@@ -1217,8 +1254,7 @@ test('the engine keeps a usage ledger in its config folder, starts it after the 
   const atMs = Date.now() - 60 * 60_000;
   await writeFile(path.join(projects, 'usage.jsonl'), `${JSON.stringify({ type: 'assistant', timestamp: new Date(atMs).toISOString(), requestId: 'r-1',
     message: { id: 'm-1', model: 'claude-test-5', content: [], usage: { input_tokens: 10, cache_read_input_tokens: 1000, cache_creation_input_tokens: 50, output_tokens: 7 } } })}\n`);
-  const child = f.launch([engineScript, 'run']);
-  await ready(child);
+  const child = await f.start([engineScript, 'run']);
   const file = path.join(f.home, 'usage-export.json');
   const out = [];
   const err = [];
@@ -1248,8 +1284,7 @@ test('the engine has daily usage backups in its config folder, and asb usage bac
   await mkdir(projects, { recursive: true });
   await writeFile(path.join(projects, 'usage.jsonl'), `${JSON.stringify({ type: 'assistant', timestamp: new Date(Date.now() - 60 * 60_000).toISOString(), requestId: 'r-1',
     message: { id: 'm-1', model: 'claude-test-5', content: [], usage: { input_tokens: 10, cache_read_input_tokens: 1000, cache_creation_input_tokens: 50, output_tokens: 7 } } })}\n`);
-  const child = f.launch([engineScript, 'run']);
-  await ready(child);
+  const child = await f.start([engineScript, 'run']);
   const runtime = await readServiceRuntime(f.env);
   const folder = path.join(f.env.XDG_CONFIG_HOME, 'asb', 'usage', 'backups');
   const response = await fetch(`http://127.0.0.1:${runtime.port}/api/usage/backup`, { headers: { 'X-ASB-Source-Token': runtime.sourceToken } });
@@ -1312,8 +1347,7 @@ test('the engine sends questionText with text=1 only while the phone text switch
   const phone = path.join(f.env.XDG_CONFIG_HOME, 'asb', 'phone.json');
   await mkdir(path.dirname(phone), { recursive: true });
   await writeFile(phone, JSON.stringify({ schema: 2, enabled: false, bindAddresses: [], port: 4630, devices: [], sendText: true }), { mode: 0o600 });
-  const child = f.launch([engineScript, 'run'], { CLAUDE_APP_DIR: '', CLAUDE_CONFIG_DIR: '', CLAUDE_CODE_CONFIG_DIR: '' });
-  await ready(child);
+  const child = await f.start([engineScript, 'run'], { CLAUDE_APP_DIR: '', CLAUDE_CONFIG_DIR: '', CLAUDE_CODE_CONFIG_DIR: '' });
   const runtime = await readServiceRuntime(f.env);
   const base = `http://127.0.0.1:${runtime.port}`;
   const rows = async (query) => (await (await fetch(`${base}/api/dashboard${query}`)).json()).threads;
