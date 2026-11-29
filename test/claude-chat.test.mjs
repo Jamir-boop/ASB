@@ -469,3 +469,32 @@ test('a sidechain tool_use gives no item, and the MCP short name and the name cu
   const text = JSON.stringify(items);
   for (const marker of ['SIDETOOLMARK', 'SIDELABELMARK', 'MCPINPUTMARK', 'IGNOREDMARK', '/a/b.txt']) assert.equal(text.includes(marker), false, marker);
 });
+
+test('the size cut measures the collapsed reply, so a run that fits only after collapse keeps all its items', async (t) => {
+  const { file } = await fixture(t);
+  // 40 tool items in one run with a big label each, plus text turns that fill the rest of the cap: the plain list is over 256 KiB,
+  // the collapsed reply (12 items and one `more`) is not. A measure of the plain list would drop every tool before a text turn.
+  const label = '\u0001'.repeat(120);
+  const tools = Array.from({ length: 40 }, (_, n) => ({ role: 'tool', name: 'Bash', label, state: 'done', atMs: 1 }));
+  const text = '\u0001'.repeat(2_000);
+  const bytes = (turns) => Buffer.byteLength(JSON.stringify({ api: 1, threadId: 'x'.repeat(512), more: true, turns }));
+  const collapsed = [...tools.slice(0, 12), { role: 'tool', more: 28 }];
+  // The most text turns that fit with the collapsed run, and the least that does not fit with the plain run.
+  let count = 0;
+  while (bytes([...Array(count + 1).fill({ role: 'user', text, atMs: 1, cut: false }), ...collapsed]) <= 256 * 1024) count += 1;
+  const textTurns = Array.from({ length: count }, () => ({ role: 'user', timestamp: at(1), message: { content: text } }));
+  assert.ok(bytes([...textTurns.map((turn) => ({ role: 'user', text: turn.message.content, atMs: 1, cut: false })), ...tools]) > 256 * 1024,
+    'the plain list is over the cap');
+  const records = [...Array.from({ length: count }, () => ({ type: 'user', timestamp: at(1), message: { content: text } })),
+    { type: 'assistant', timestamp: at(2), message: { id: 'm-tools', content: tools.map((item, n) =>
+      ({ type: 'tool_use', id: `t${n}`, name: 'Bash', input: { command: 'hidden', description: label } })) } },
+    { type: 'user', timestamp: at(3), message: { content: tools.map((item, n) => ({ type: 'tool_result', tool_use_id: `t${n}`, content: 'ok' })) } }];
+  await writeFile(file, jsonl(records));
+  const reply = await readClaudeChat(file, { tools: true });
+  assert.ok(Buffer.byteLength(JSON.stringify({ api: 1, threadId: 'x'.repeat(512), ...reply })) <= 256 * 1024);
+  // All 40 tools stay (13 items after the collapse), and no text turn was dropped before them.
+  const items = reply.turns.filter((turn) => turn.role === 'tool');
+  assert.equal(items.length, 13);
+  assert.deepEqual(items.at(-1), { role: 'tool', more: 28 });
+  assert.equal(reply.turns.length, count + 13);
+});

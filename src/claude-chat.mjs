@@ -250,16 +250,6 @@ const collapseRuns = (items) => {
   flush();
   return kept;
 };
-// The reply items that fit 256 KiB: tool items go first (the oldest), then the oldest text turns.
-const fitChatItems = (items, more, measure) => {
-  let kept = items, flag = more === true;
-  while (kept.length && measure(kept, flag) > MAX_REPLY_BYTES) {
-    const toolIndex = kept.findIndex((item) => item.role === 'tool');
-    if (toolIndex >= 0) kept = [...kept.slice(0, toolIndex), ...kept.slice(toolIndex + 1)];
-    else { kept = kept.slice(1); flag = true; }
-  }
-  return { turns: kept, more: flag };
-};
 // The bytes of the route reply, `api` and a worst-case threadId included, so the whole reply stays under the cap.
 const replyBytes = (turns, more) => Buffer.byteLength(JSON.stringify({ api: 1, threadId: 'x'.repeat(512), turns, more }));
 
@@ -283,9 +273,16 @@ export async function readClaudeChat(filePath, { limit = MAX_TURNS, tools = fals
     const at = kept.findIndex((item) => item.role === 'tool');
     kept = [...kept.slice(0, at), ...kept.slice(at + 1)];
   }
-  // The size cut drops tool items first and then the oldest text turns; runs collapse last, so a `more` item is never split.
-  const fitted = fitChatItems(kept, textCount > count || stat.size > DEFAULT_MAX_JSONL_BYTES, replyBytes);
-  return { turns: collapseRuns(fitted.turns), more: fitted.more };
+  // The size cut drops tool items first and then the oldest text turns; the measure is of the collapsed form, so the reply that
+  // is sent never exceeds the cap after a run collapses to its `more` item.
+  const more = textCount > count || stat.size > DEFAULT_MAX_JSONL_BYTES;
+  let flag = more;
+  while (kept.length && replyBytes(collapseRuns(kept), flag) > MAX_REPLY_BYTES) {
+    const toolIndex = kept.findIndex((item) => item.role === 'tool');
+    if (toolIndex >= 0) kept = [...kept.slice(0, toolIndex), ...kept.slice(toolIndex + 1)];
+    else { kept = kept.slice(1); flag = true; }
+  }
+  return { turns: collapseRuns(kept), more: flag };
 }
 
 // The current transcript of the first session ID that has one, or ''.
