@@ -110,6 +110,9 @@ data class Thread(
     val sourceShowMarker: Boolean = true,
     val provider: String = "",
     val providerLabel: String = "",
+    // The model and effort of the session (view only); an older engine sends none.
+    val model: String = "",
+    val effort: String = "",
     val title: String = "",
     val cwd: String = "",
     val projectName: String = "",

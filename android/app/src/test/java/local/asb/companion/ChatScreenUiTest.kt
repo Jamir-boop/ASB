@@ -85,8 +85,8 @@ class ChatScreenUiTest {
 
     @After fun stop() = server.shutdown()
 
-    private fun show() = compose.setContent {
-        ChatScreen(api, "", row.id, row, listOf(row, mentionRow), onBack = {})
+    private fun show(shown: Thread = row) = compose.setContent {
+        ChatScreen(api, "", shown.id, shown, listOf(shown, mentionRow), onBack = {})
     }
 
     private fun textShown(text: String) = compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
@@ -128,6 +128,13 @@ class ChatScreenUiTest {
         compose.onNodeWithText("Send").performClick()
         compose.waitUntil(20_000) { messages.isNotEmpty() }
         assertEquals("@Pixel budget (asb:1/claude-desktop-code/made-up) ", requestText(messages[0]))
+    }
+
+    @Test fun theTopBarShowsTheModelAndEffortInTheChatTitle() {
+        chatBody = textChat
+        show(row.copy(model = "claude-opus-5-5[1m]", effort = "max"))
+        compose.waitUntil(20_000) { textShown("Answer one") }
+        compose.onNodeWithText("Opus 5.5 · 1M · max").assertExists()
     }
 
     @Test fun aToolRunOpensWithThreeNamesAndClosesAgain() {
