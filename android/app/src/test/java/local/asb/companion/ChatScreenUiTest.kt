@@ -28,6 +28,7 @@ import local.asb.companion.net.sha256Hex
 import local.asb.companion.net.VoiceReply
 import local.asb.companion.ui.ChatScreen
 import local.asb.companion.ui.DeviceVoiceAudio
+import local.asb.companion.ui.VOICE_NO_SPEECH
 import local.asb.companion.ui.VoiceAudio
 import org.robolectric.Shadows
 import okhttp3.mockwebserver.Dispatcher
@@ -53,8 +54,9 @@ import org.robolectric.annotation.Config
 /** A fake mic: it records nothing and returns one made-up text. */
 private class FakeVoiceAudio(private val text: String) : VoiceAudio {
     var started = false
+    var starts = 0
     @Volatile var transcribed = false
-    override fun start() { started = true }
+    override fun start() { started = true; starts++ }
     override fun stop() {}
     override fun cancel() {}
     override suspend fun transcribe(): VoiceReply {
@@ -169,6 +171,24 @@ class ChatScreenUiTest {
         // The transcript went into the draft only: nothing was sent.
         assertEquals(0, messages.size)
         assertTrue(audio.started)
+    }
+
+    @Test fun afterNoSpeechTheNoteShowsAndTheMicStartsANewRecording() {
+        transcribe = true
+        chatBody = textChat
+        Shadows.shadowOf(ApplicationProvider.getApplicationContext<Application>())
+            .grantPermissions(Manifest.permission.RECORD_AUDIO)
+        val audio = FakeVoiceAudio("")
+        show(audio)
+        compose.waitUntil(20_000) { descriptionShown("Voice input") }
+        compose.onNodeWithContentDescription("Voice input").performClick()
+        compose.waitUntil(20_000) { descriptionShown("Recording") }
+        compose.onNodeWithText("Stop").performClick()
+        compose.waitUntil(20_000) { compose.onAllNodesWithText(VOICE_NO_SPEECH).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("Voice input").performClick()
+        compose.waitUntil(20_000) { descriptionShown("Recording") }
+        assertEquals(2, audio.starts)
+        assertEquals(0, messages.size)
     }
 
     @Test fun aToolRunOpensWithThreeNamesAndClosesAgain() {

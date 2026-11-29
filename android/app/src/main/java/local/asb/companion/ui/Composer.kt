@@ -163,7 +163,8 @@ internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFi
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite })
             else Spacer(Modifier.weight(1f))
-            if (mic && voice.phase == VoicePhase.Idle) TextButton(onClick = onMic, enabled = !composer.locked,
+            // After a note line (no speech, a failure, a denial) the mic stays, so the user can try again.
+            if (mic && (voice.phase == VoicePhase.Idle || voice.phase == VoicePhase.Note)) TextButton(onClick = onMic, enabled = !composer.locked,
                 modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Voice input" }) {
                 Text("Mic", fontSize = 13.sp)
             }
