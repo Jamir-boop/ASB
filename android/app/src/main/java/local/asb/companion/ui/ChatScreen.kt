@@ -34,6 +34,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
@@ -154,7 +155,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
     }
     val working = row?.state == "working"
     Scaffold(contentWindowInsets = SafeContentInsets, topBar = {
-        ChatTopBar(chatBarTitle(row), chatBarSubtitle(row), onBack)
+        ChatTopBar(chatBarTitle(row), chatBarSubtitle(row), chatBarSubtitleSpeech(row), onBack)
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).background(colors.background)) {
             val notice = when {
@@ -252,20 +253,38 @@ internal fun chatTurnLabelIsYours(turn: ChatTurn): Boolean = turn.fromPhone || t
 internal fun chatBarTitle(row: Thread?): String =
     row?.title?.replace(WHITESPACE, " ")?.trim()?.ifEmpty { null } ?: CHAT_TITLE
 
-/** The machine of a member row after its title, as the list shows it: its name, or `another machine` when the name is empty. */
-internal fun chatBarSubtitle(row: Thread?): String = if (row == null) "" else rowWhere(row).second
+/**
+ * The machine of a member row after its title, as the list shows it: its name, or `another machine` when the name is empty,
+ * then ` · ` and the model label when there is one.
+ */
+internal fun chatBarSubtitle(row: Thread?): String {
+    if (row == null) return ""
+    return listOfNotNull(rowWhere(row).second.ifEmpty { null }, modelLabel(row.model, row.effort).ifEmpty { null })
+        .joinToString(" · ")
+}
+
+/** The same subtitle for TalkBack: the machine, then `Model <name>, effort <effort>` when the row holds one. */
+internal fun chatBarSubtitleSpeech(row: Thread?): String {
+    if (row == null) return ""
+    return listOfNotNull(rowWhere(row).second.ifEmpty { null }, modelSpoken(row.model, row.effort).ifEmpty { null })
+        .joinToString(", ")
+}
 
 private val WHITESPACE = Regex("""[\u0009-\u000D\u001C-\u0020\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]+""")
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ChatTopBar(title: String, subtitle: String, onBack: () -> Unit) {
+private fun ChatTopBar(title: String, subtitle: String, subtitleSpeech: String, onBack: () -> Unit) {
     val colors = activityColors()
     TopAppBar(windowInsets = SafeTopBarInsets, title = {
         Column {
             Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (subtitle.isNotEmpty()) Text(subtitle, fontSize = 12.sp, color = colors.muted, maxLines = 1,
-                overflow = TextOverflow.Ellipsis)
+                overflow = TextOverflow.Ellipsis,
+                // TalkBack reads the words above; the text stays for tests and selection.
+                modifier = if (subtitleSpeech == subtitle) Modifier else Modifier.semantics {
+                    contentDescription = subtitleSpeech
+                })
         }
     }, navigationIcon = {
         IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
