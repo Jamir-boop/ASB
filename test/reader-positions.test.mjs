@@ -2109,7 +2109,7 @@ test('E3: Claude record format matches the expected encoding for the current for
     return record ? [[name, strip(record)]] : [];
   }));
   const expectedByVersion = {
-    'claude-2': {
+    'claude-3': {
       big: {
         size: 9851, offset: 9851, guardBytes: 64,
         lifecycle: {
@@ -2122,7 +2122,7 @@ test('E3: Claude record format matches the expected encoding for the current for
         },
       },
     },
-    'claude-tail-2': {
+    'claude-tail-3': {
       plain: {
         size: 537, offset: 537, guardBytes: 64, maxBytes: 4096,
         state: {

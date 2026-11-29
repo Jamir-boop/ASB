@@ -1289,7 +1289,7 @@ function decodeClaudeLifecycle(life) {
 
 // Raise this when the meaning of a saved field or the reader rules that produced it change; a code edit that keeps both does not
 // raise it.
-export const CLAUDE_POSITION_VERSION = 'claude-2';
+export const CLAUDE_POSITION_VERSION = 'claude-3';
 
 // The checks of one saved record at save and at load: numbers, booleans, fixed kinds, and IDs, never text or paths.
 // reader-positions.mjs checks `k`, `guard`, and `atMs`.
@@ -1321,7 +1321,7 @@ export function claudePositionRecords() {
 
 // Raise this when the meaning of a saved field or the reader rules that produced it change; a code edit that keeps both does not
 // raise it.
-export const CLAUDE_TAIL_POSITION_VERSION = 'claude-tail-2';
+export const CLAUDE_TAIL_POSITION_VERSION = 'claude-tail-3';
 
 // The checks of one saved tail result: the state before the last partial line, and the visible result of a full read of the tail.
 // Both hold only the row fields, the times, and the pending tools as IDs, names, and times. reader-positions.mjs checks `k`,
