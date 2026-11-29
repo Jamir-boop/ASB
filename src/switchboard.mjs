@@ -352,8 +352,10 @@ export function buildSwitchboardDashboard(threads, providers = [], nowMs = Date.
       // A CLI session or a session on another machine shows as a card but never opens from ASB.
       const viewOnly = surface === 'cli' || thread.remote === true;
       const focusable = thread.provider === 'antigravity' && thread.canFocus === true && thread.remote !== true;
-      const opensInKitty = thread.provider === 'opencode' && openCodeKittyRow(thread, opencodePrograms);
-      // Kitty stays first: a row that opens in kitty keeps the kitty path; a Rune link opens only the other local rows.
+      const kittyRow = thread.provider === 'opencode' && openCodeKittyRow(thread, opencodePrograms);
+      // A session that runs in a terminal now focuses its kitty window. Every other local row opens in Rune when a handler exists, and a new
+      // kitty window only when Rune cannot open it.
+      const opensInKitty = kittyRow && (thread.inTerminal === true || !openCodeRuneRow(thread, runeScheme));
       const opensInRune = thread.provider === 'opencode' && !opensInKitty && openCodeRuneRow(thread, runeScheme);
       const status = switchboardStatus(thread, nowMs);
       const startedAtMs = Number(thread.lifecycleRunning === true ? thread.agentStartedAtMs

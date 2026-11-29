@@ -78,15 +78,25 @@ test('win32 and darwin never find a handler', async (t) => {
   }
 });
 
-test('the handler is cached and the source checks clear the cache', async (t) => {
+test('the handler is cached for 60 s, the clock expires it, and the source checks clear the cache', async (t) => {
   const root = await temp(t);
   const env = { XDG_DATA_HOME: root };
+  const clock = (nowMs) => cachedOpenCodeRuneHandler({ platform: 'linux', nowMs, env, homeDir: '/made-up/home', readDir, readFile });
   invalidateOpenCodeRune();
-  assert.equal(await cachedOpenCodeRuneHandler({ platform: 'linux', env, homeDir: '/made-up/home', readDir, readFile }), '');
+  assert.equal(await clock(0), '');
   await desktopFile(t, root, 'rune', 'MimeType=x-scheme-handler/opencode-rune-stable;');
-  assert.equal(await cachedOpenCodeRuneHandler({ platform: 'linux', env, homeDir: '/made-up/home', readDir, readFile }), '');
+  // The cached miss holds for the 60 s: the new install shows only after the TTL, with a readdir pass each 60 s at most.
+  assert.equal(await clock(59_999), '');
+  assert.equal(await clock(60_000), 'opencode-rune-stable');
+  // A cached hit also expires: a removed handler shows within a minute.
+  await rm(path.join(root, 'applications'), { recursive: true, force: true });
+  assert.equal(await clock(119_999), 'opencode-rune-stable');
+  assert.equal(await clock(120_000), '');
+  // The source checks clear it at once, whatever the clock.
+  await desktopFile(t, root, 'rune', 'MimeType=x-scheme-handler/opencode-rune-dev;');
+  assert.equal(await clock(120_001), '');
   invalidateOpenCodeRune();
-  assert.equal(await cachedOpenCodeRuneHandler({ platform: 'linux', env, homeDir: '/made-up/home', readDir, readFile }), 'opencode-rune-stable');
+  assert.equal(await clock(120_001), 'opencode-rune-dev');
   invalidateOpenCodeRune();
 });
 
@@ -115,9 +125,9 @@ test('a link needs a Rune scheme, 1 to 256 UTF-8 bytes, no control character, an
 const openCodeThread = (id = 'ses_one', extra = {}) => ({ id, externalId: id, provider: 'opencode', source: 'opencode-db', title: id,
   cwd: '/made-up/work', createdAtMs: now - 60_000, updatedAtMs: now - 1_000, lifecycleRunning: false, ...extra });
 
-test('a local OpenCode row gets canOpen and opensInRune only while a Rune handler is found; kitty stays first', () => {
-  const build = (extra, runeScheme) => buildSwitchboardDashboard([openCodeThread('ses_one', extra)], [], now, undefined, new Map(), null,
-    null, runeScheme).threads[0];
+test('a local OpenCode row opens in Rune, or in kitty only when it runs in a terminal now or Rune cannot open it', () => {
+  const build = (extra, runeScheme, programs = null) => buildSwitchboardDashboard([openCodeThread('ses_one', extra)], [], now, undefined,
+    new Map(), null, programs, runeScheme).threads[0];
   for (const scheme of RUNE_SCHEMES) {
     const row = build({}, scheme);
     // A session that a GUI Rune shows is not a CLI session: no badge change.
@@ -136,14 +146,28 @@ test('a local OpenCode row gets canOpen and opensInRune only while a Rune handle
     const row = build({ externalId }, 'opencode-rune');
     assert.deepEqual([row.canOpen, 'opensInRune' in row], [false, false], externalId);
   }
-  // Kitty first: with kitty and opencode, a row keeps the kitty path and gets no Rune flag.
   const programs = { kitty: '/usr/bin/kitty', opencode: '/usr/bin/opencode' };
-  const kitty = buildSwitchboardDashboard([openCodeThread()], [], now, undefined, new Map(), null, programs, 'opencode-rune').threads[0];
+  // b: a local row that does not run in a terminal now opens in Rune, even with kitty and opencode on PATH.
+  const rune = build({}, 'opencode-rune', programs);
+  assert.deepEqual([rune.canOpen, rune.opensInRune, 'opensInKitty' in rune], [true, true, false]);
+  // a: a row with a live terminal keeps today's kitty path and takes no Rune flag.
+  const terminal = build({ inTerminal: true }, 'opencode-rune', programs);
+  assert.deepEqual([terminal.canOpen, terminal.opensInKitty, 'opensInRune' in terminal], [true, true, false]);
+  // The same row flips from b to a when a live TUI starts.
+  assert.deepEqual([build({}, 'opencode-rune', programs).opensInRune, build({ inTerminal: true }, 'opencode-rune', programs).opensInKitty], [true, true]);
+  // c: with no Rune handler, a local row opens in a new kitty window.
+  const kitty = build({}, null, programs);
   assert.deepEqual([kitty.canOpen, kitty.opensInKitty, 'opensInRune' in kitty], [true, true, false]);
-  // A kitty row without an absolute folder falls back to Rune.
-  const fallback = buildSwitchboardDashboard([openCodeThread('ses_one', { cwd: 'relative' })], [], now, undefined, new Map(), null, programs,
-    'opencode-rune').threads[0];
-  assert.deepEqual([fallback.canOpen, 'opensInKitty' in fallback, fallback.opensInRune], [true, false, true]);
+  // c: with a handler but a relative folder, the row has only the Rune path; without either program it has only Rune too.
+  const noFolder = build({ cwd: 'relative' }, 'opencode-rune', programs);
+  assert.deepEqual([noFolder.canOpen, 'opensInKitty' in noFolder, noFolder.opensInRune], [true, false, true]);
+  const noPrograms = build({}, 'opencode-rune', null);
+  assert.deepEqual([noPrograms.canOpen, 'opensInKitty' in noPrograms, noPrograms.opensInRune], [true, false, true]);
+  // A kitty row with an archive flag falls back to Rune; a terminal row without an absolute folder takes the Rune path too.
+  const archivedTerminal = build({ inTerminal: true, archived: true }, 'opencode-rune', programs);
+  assert.deepEqual([archivedTerminal.opensInRune, 'opensInKitty' in archivedTerminal], [true, false]);
+  const terminalNoFolder = build({ inTerminal: true, cwd: 'relative' }, 'opencode-rune', programs);
+  assert.deepEqual([terminalNoFolder.canOpen, 'opensInKitty' in terminalNoFolder, terminalNoFolder.opensInRune], [true, false, true]);
 });
 
 test('the load gives rows the found scheme only for local OpenCode rows, and a cleared cache sees a new install', async (t) => {
@@ -164,15 +188,14 @@ test('the load gives rows the found scheme only for local OpenCode rows, and a c
   lookups = 0;
   await load({ findRune, loadOpenCode: async () => ({ threads: [] }) });
   assert.equal(lookups, 0);
-  // The engine cache (not the injected lookup) reads once: a new install shows only after a source change clears it.
+  // The engine cache (not the injected lookup) reads once per 60 s: a new install shows after the TTL, not on a source change only.
   invalidateOpenCodeRune();
   const env = { XDG_DATA_HOME: root };
-  const before = await cachedOpenCodeRuneHandler({ platform: 'linux', env, homeDir: '/made-up', readDir, readFile });
-  assert.equal(before, 'opencode-rune-dev');
+  const clock = (nowMs) => cachedOpenCodeRuneHandler({ platform: 'linux', nowMs, env, homeDir: '/made-up', readDir, readFile });
+  assert.equal(await clock(0), 'opencode-rune-dev');
   await desktopFile(t, root, 'stable', 'MimeType=x-scheme-handler/opencode-rune-stable;');
-  assert.equal(await cachedOpenCodeRuneHandler({ platform: 'linux', env, homeDir: '/made-up', readDir, readFile }), 'opencode-rune-dev');
-  invalidateOpenCodeRune();
-  assert.equal(await cachedOpenCodeRuneHandler({ platform: 'linux', env, homeDir: '/made-up', readDir, readFile }), 'opencode-rune-stable');
+  assert.equal(await clock(59_999), 'opencode-rune-dev');
+  assert.equal(await clock(60_000), 'opencode-rune-stable');
   invalidateOpenCodeRune();
 });
 
@@ -211,7 +234,7 @@ test('the open runs xdg-open with exactly the link as one argv item, and refuses
   assert.deepEqual(windows, [['cmd', ['/c', 'start', '', 'opencode-rune://session?id=ses_open'], { timeout: 5000 }]]);
 });
 
-test('openSwitchboardThread opens a Rune row through the handler and keeps the kitty path first', async (t) => {
+test('openSwitchboardThread opens a Rune row through the handler, a terminal row in kitty, and a Rune row in kitty only without a handler', async (t) => {
   const procDir = await temp(t);
   const row = buildSwitchboardDashboard([openCodeThread('ses_open', { cwd: procDir })], [], now, undefined, new Map(), null, null,
     'opencode-rune').threads[0];
@@ -225,21 +248,33 @@ test('openSwitchboardThread opens a Rune row through the handler and keeps the k
   await assert.rejects(openSwitchboardThread(row, { platform: 'linux', procDir, findPrograms: async () => null, findRune: async () => '',
     runCommand: async (...args) => calls.push(args) }), { message: 'OpenCode cannot open one session from a link.' });
   assert.deepEqual(calls, []);
-  // A row that opens in kitty keeps the kitty path, and takes no Rune link.
-  const kittyRow = buildSwitchboardDashboard([openCodeThread('ses_open', { cwd: procDir })], [], now, undefined, new Map(), null,
-    { kitty: '/usr/bin/kitty', opencode: '/usr/bin/opencode' }, 'opencode-rune').threads[0];
   const spawns = [];
   const spawn = (command, args, options) => {
     spawns.push([command, args, options]);
     const child = { once: (event, fn) => { if (event === 'spawn') fn(); return child; }, unref: () => {} };
     return child;
   };
-  const kitty = await openSwitchboardThread(kittyRow, { platform: 'linux', procDir, findPrograms: async () => ({ kitty: '/usr/bin/kitty', opencode: '/usr/bin/opencode' }),
-    findRune: async () => 'opencode-rune', spawn, exec: async () => { throw new Error('no kitty here'); }, runCommand: async (...args) => calls.push(args) });
+  const openOptions = { platform: 'linux', procDir, findPrograms: async () => ({ kitty: '/usr/bin/kitty', opencode: '/usr/bin/opencode' }),
+    findRune: async () => 'opencode-rune', spawn, exec: async () => { throw new Error('no kitty here'); }, runCommand: async (...args) => calls.push(args) };
+  // b: with kitty and opencode on PATH, a row that does not run in a terminal now still opens in Rune.
+  const built = (extra) => buildSwitchboardDashboard([openCodeThread('ses_open', { cwd: procDir, ...extra })], [], now, undefined, new Map(),
+    null, { kitty: '/usr/bin/kitty', opencode: '/usr/bin/opencode' }, 'opencode-rune').threads[0];
+  const rune = await openSwitchboardThread(built({}), openOptions);
+  assert.deepEqual([rune.method, calls.length, spawns.length], ['opencode-rune', 1, 0]);
+  // a: a row with a live terminal keeps today's kitty path, and takes no Rune link.
+  calls.length = 0;
+  const kitty = await openSwitchboardThread(built({ inTerminal: true }), openOptions);
   assert.deepEqual(kitty.method, 'opencode-kitty');
   assert.deepEqual(calls, []);
   assert.deepEqual(spawns, [['/usr/bin/kitty', ['--directory', procDir, '/usr/bin/opencode', '--session', 'ses_open'], { detached: true, stdio: 'ignore' }]]);
+  // c: with no Rune handler, the row opens in a new kitty window.
+  spawns.length = 0;
+  const noHandlerRow = buildSwitchboardDashboard([openCodeThread('ses_open', { cwd: procDir })], [], now, undefined, new Map(), null,
+    { kitty: '/usr/bin/kitty', opencode: '/usr/bin/opencode' }, null).threads[0];
+  const noHandler = await openSwitchboardThread(noHandlerRow, { ...openOptions, findRune: async () => '' });
+  assert.deepEqual([noHandler.method, spawns.length], ['opencode-kitty', 1]);
 });
+
 
 test('a member OpenCode row never gets canOpen or the Rune flag', () => {
   const local = buildSwitchboardDashboard([openCodeThread()], [], now, { machineId: 'a'.repeat(16), machineName: 'engine-a' },

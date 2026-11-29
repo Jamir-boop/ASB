@@ -51,11 +51,16 @@ export async function findOpenCodeRuneHandler({ env = process.env, homeDir = os.
   return RUNE_SCHEMES.find((scheme) => found.has(scheme)) || '';
 }
 
-// One lookup per engine, refreshed with the other source checks (a profile save or a removed profile clears it): not on every scan.
+// One lookup per engine for 60 s, also cleared with the other source checks (a profile save or a removed profile): a Rune install
+// after the engine start shows within a minute, not on every scan.
 const handlers = new Map();
-export function cachedOpenCodeRuneHandler({ platform = process.platform, ...options } = {}) {
-  if (!handlers.has(platform)) handlers.set(platform, findOpenCodeRuneHandler({ platform, ...options }));
-  return handlers.get(platform);
+const HANDLER_TTL_MS = 60_000;
+export function cachedOpenCodeRuneHandler({ platform = process.platform, nowMs = Date.now(), ...options } = {}) {
+  const kept = handlers.get(platform);
+  if (kept && nowMs >= kept.atMs && nowMs - kept.atMs < HANDLER_TTL_MS) return kept.result;
+  const entry = { atMs: nowMs, result: findOpenCodeRuneHandler({ platform, ...options }) };
+  handlers.set(platform, entry);
+  return entry.result;
 }
 
 export function invalidateOpenCodeRune() {
