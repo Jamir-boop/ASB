@@ -141,6 +141,7 @@ export function validExport(value, member) {
     // A bad message field drops only that field.
     return { ...pick(row), ...(BOOLEAN(row.canMessage) ? { canMessage: row.canMessage } : {}),
       ...(['unsupported', 'not-live', 'relay'].includes(row.messageReason) ? { messageReason: row.messageReason } : {}),
+      ...(row.chat === true ? { chat: true } : {}),
       ...(phoneRequest ? { phoneRequest } : {}) };
   });
   const ids = new Set(rows.map((row) => row.id));
@@ -175,7 +176,7 @@ export function mergePeerRows(dashboard, peerStates, self, nowMs = Date.now()) {
     if (offline && nowMs - peer.lastOkAtMs >= OFFLINE_KEEP_MS) continue;
     const rowId = (id) => `m:${member.machineId}:${id}`;
     const flags = offline ? null : sessions.phoneMessages;
-    for (const { referenceScope, referenceUnavailable, questionAtMs, actionAtMs, phoneRequest, canMessage, messageReason, ...row } of sessions.rows) {
+    for (const { referenceScope, referenceUnavailable, questionAtMs, actionAtMs, phoneRequest, canMessage, messageReason, chat, ...row } of sessions.rows) {
       // The machine comes only from the pinned member; a member with no scope tag is an older ASB.
       // A member-sent code only blocks: with no tag, 'ambiguous-source' (a shared CLI row) replaces 'old-peer'.
       const reference = !referenceScope && referenceUnavailable === 'ambiguous-source' ? { referenceUnavailable }
@@ -186,7 +187,9 @@ export function mergePeerRows(dashboard, peerStates, self, nowMs = Date.now()) {
       // Contract P2b: the member's own canMessage/messageReason only while its message flag is on and it is online; its chat flag
       // marks a Desktop row that the phone can show.
       const memberMessage = flags?.message === true && typeof canMessage === 'boolean';
-      const memberChat = flags?.chat === true && row.provider === 'claude-desktop-code' && row.surface === 'app';
+      // Contract H1: a Desktop app row, or a Claude Code CLI row whose member set `chat`.
+      const memberChat = flags?.chat === true && row.provider === 'claude-desktop-code'
+        && (row.surface === 'app' || (row.surface === 'cli' && chat === true));
       peerRows.push(Object.defineProperties({ ...row, ...reference, ...(sessionReference ? { sessionReference } : {}), id: rowId(row.id),
         machineId: member.machineId, machineName: member.name, remote: true, globalId: `${member.machineId}:${row.id}`,
         remoteCache: false, canOpen: false, appDeepLink: '',

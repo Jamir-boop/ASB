@@ -707,7 +707,9 @@ test('the chat route gives the contract body for a local Claude Desktop Code row
   const { CLI_SESSION_IDS } = await import('../src/session-targets.mjs');
   const row = (id, extra) => Object.defineProperty({ id, provider: 'claude-desktop-code', ...extra }, CLI_SESSION_IDS, { value: [sessionId] });
   const threads = [row(`claude-desktop-code:local_${sessionId}`, { externalId: `local_${sessionId}`, sourceId: 'claude-desktop-code' }),
+    // Contract H1: a Claude Code CLI row (`surface 'cli'`) reads the same transcript; a row with no session IDs does not.
     row('cli:other', { externalId: sessionId, sourceId: 'claude-desktop-code', surface: 'cli' }),
+    { id: 'cli:no-ids', provider: 'claude-desktop-code', externalId: sessionId, sourceId: 'claude-desktop-code', surface: 'cli' },
     { id: 'codex:one', provider: 'codex', externalId: 'one', sourceId: 'codex' },
     { id: 'm:0123456789abcdef:one', provider: 'claude-desktop-code', remote: true },
     Object.defineProperty({ id: 'claude-desktop-code:missing', provider: 'claude-desktop-code', externalId: `local_${missingId}`,
@@ -726,7 +728,10 @@ test('the chat route gives the contract body for a local Claude Desktop Code row
   assert.deepEqual(await (await get(id)).json(), { api: 1, threadId: id, more: false, turns: [
     { role: 'user', text: 'Made-up prompt.', atMs: Date.parse('2026-11-01T00:00:01.000Z'), cut: false },
     { role: 'assistant', text: 'Made-up reply.', atMs: Date.parse('2026-11-01T00:00:02.000Z'), cut: false }] });
-  for (const threadId of ['codex:one', 'm:0123456789abcdef:one', 'claude-desktop-code:missing', 'unknown-id', 'cli:other']) {
+  // Contract H1: the CLI row gives the same P1 reply for its own session.
+  const cli = await (await get('cli:other')).json();
+  assert.deepEqual([cli.api, cli.threadId, cli.turns.map((turn) => turn.text)], [1, 'cli:other', ['Made-up prompt.', 'Made-up reply.']]);
+  for (const threadId of ['codex:one', 'm:0123456789abcdef:one', 'claude-desktop-code:missing', 'unknown-id', 'cli:no-ids']) {
     const missing = await get(threadId);
     assert.deepEqual([missing.status, await missing.json()], [404, { error: 'No chat for this session.' }], threadId);
   }

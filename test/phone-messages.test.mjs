@@ -80,6 +80,7 @@ async function fixture(t, options = {}) {
   const inboxIds = options.inboxIds ?? [rows[0]?.externalId].filter(Boolean);
   const liveInboxRead = async () => {
     state.reads += 1;
+    if (options.inboxRecords) return options.inboxRecords;
     return inboxIds.map((hostSessionId) => ({ entrypoint: 'claude-desktop', hostSessionId, messagingSocketPath: `/synthetic/${hostSessionId}.sock` }));
   };
   const singleton = { generatedAtMs: Date.now(), providers: [], threads: rows };
@@ -425,4 +426,41 @@ test('reused rows never keep canMessage or messageReason', async (t) => {
   assert.deepEqual((await f.rowsOf('?force=1')).map((row) => [row.canMessage, row.messageReason]), [[false, 'relay'], [false, 'not-live']]);
   f.state.relay = true;
   assert.deepEqual((await f.rowsOf('?force=1')).map((row) => [row.canMessage, row.messageReason]), [[true, undefined], [false, 'not-live']]);
+});
+
+test('contract H1: a Claude Code CLI row takes a phone message through the same route and one /deliver-bound frame', async (t) => {
+  const cliSessionId = CLI;
+  const cliRow = { id: `cli:${cliSessionId}`, externalId: cliSessionId, provider: 'claude-desktop-code', providerLabel: 'Claude Code CLI',
+    surface: 'cli', state: 'idle', title: 'CLI task', sourceId: 'claude-desktop-code', sourceName: 'claude-code-cli', chat: true,
+    updatedAtMs: 1_000 };
+  // One live `cli` record (sessionId, socket): the row can message, exactly as a Desktop record with hostSessionId does.
+  const f = await fixture(t, { rows: [cliRow], inboxRecords: [{ entrypoint: 'cli', sessionId: cliSessionId, messagingSocketPath: '/synthetic/cli.sock' }] });
+  const row = await f.row();
+  assert.deepEqual([row.chat, row.canMessage, row.messageReason], [true, true, undefined]);
+  f.frames.length = 0;
+  const sent = await f.send(newMessage());
+  assert.deepEqual([sent.status, await sent.json()], [200, { sent: true }]);
+  assert.equal(f.frames.length, 1);
+  assert.equal(f.frames[0].message.text, "[Sent from the owner's phone (phone) through ASB.]\nHello from the phone.");
+  // The other CLI row kind: a Desktop-source row with `surface 'cli'` (`source 'claude-desktop-code'`) sends through the same
+  // route and frame.
+  const desktopCli = { ...cliRow, id: `desktop-cli:${CLI}`, source: 'claude-desktop-code', sourceName: 'claude-desktop-code' };
+  const other = await fixture(t, { rows: [desktopCli],
+    inboxRecords: [{ entrypoint: 'cli', sessionId: cliSessionId, messagingSocketPath: '/synthetic/cli.sock' }] });
+  const otherSent = await other.send(newMessage({ messageId: 'd'.repeat(32), text: 'Second kind.' }));
+  assert.deepEqual([otherSent.status, await otherSent.json()], [200, { sent: true }]);
+  assert.equal(other.frames.length, 1);
+  assert.ok(other.frames[0].message.text.endsWith('\nSecond kind.'));
+  // No live `cli` record: not-live, and the send is the P2 409.
+  const off = await fixture(t, { rows: [cliRow], inboxRecords: [], bind: false });
+  assert.deepEqual(await off.row().then((value) => [value.canMessage, value.messageReason]), [false, 'not-live']);
+  const refused = await off.send(newMessage({ messageId: 'b'.repeat(32) }));
+  assert.deepEqual([refused.status, await refused.json()], [409, { error: 'Open the session on the PC to send a message.' }]);
+  assert.equal(off.frames.length, 0);
+  // A CLI row without a reader (`chat` false, as a shared-source CLI row has): the route's 409, no frame.
+  const target = await fixture(t, { rows: [{ ...cliRow, chat: false }],
+    inboxRecords: [{ entrypoint: 'cli', sessionId: cliSessionId, messagingSocketPath: '/synthetic/cli.sock' }] });
+  const notRow = await target.send(newMessage({ messageId: 'c'.repeat(32) }));
+  assert.deepEqual([notRow.status, await notRow.json()], [409, { error: 'This session cannot get messages from the phone.' }]);
+  assert.equal(target.frames.length, 0);
 });
