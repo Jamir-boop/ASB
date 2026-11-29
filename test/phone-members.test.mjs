@@ -64,7 +64,10 @@ async function transcript(t, name = 'chat') {
   await mkdir(folder, { recursive: true });
   await writeFile(path.join(folder, `${CLI}.jsonl`), `${JSON.stringify({ type: 'user', timestamp: '2026-11-28T00:00:01.000Z',
     message: { content: 'Synthetic prompt.' } })}\n${JSON.stringify({ type: 'assistant', timestamp: '2026-11-28T00:00:02.000Z',
-    message: { id: 'm1', content: [{ type: 'text', text: 'Synthetic reply.' }] } })}\n`);
+    message: { id: 'm1', content: [{ type: 'text', text: 'Synthetic reply.' },
+      { type: 'tool_use', id: 'b1', name: 'Bash', input: { command: 'echo SYNTHETIC', description: 'Synthetic check' } }] } })}\n`
+  + `${JSON.stringify({ type: 'user', timestamp: '2026-11-28T00:00:03.000Z',
+    message: { content: [{ type: 'tool_result', tool_use_id: 'b1', content: 'Synthetic output' }] } })}\n`);
   return { home, projectsDir };
 }
 
@@ -159,6 +162,33 @@ function oldValidExport(value, member, checkedPhoneRequest) {
     ...(phoneAnswers ? { phoneAnswers } : {}) };
 }
 
+// The ab29581 validExport rule set, copied from `git show ab29581:src/machine-peers.mjs` (the p2b-engine merge): it knows
+// canMessage/messageReason, phoneAnswers, and the phoneMessages flag, and no top-level key besides those.
+function validExportAb29581(value, member) {
+  const fields = (item, names) => item !== null && typeof item === 'object' && !Array.isArray(item)
+    && Object.keys(item).sort().join(',') === [...names].sort().join(',');
+  const BOOLEAN = (item) => typeof item === 'boolean';
+  const NUMBER = (item) => typeof item === 'number' && Number.isFinite(item);
+  const pick = (row) => Object.fromEntries(Object.keys(EXPORT_FIELDS).filter((key) => row[key] !== undefined
+    && !['canMessage', 'messageReason'].includes(key)).map((key) => [key, typeof row[key] === 'string' ? row[key].toWellFormed() : row[key]]));
+  if (!value || typeof value !== 'object' || value.api !== 1 || value.machineId !== member.machineId || !Array.isArray(value.rows)
+    || value.rows.length > 5000 || !value.keys || typeof value.keys !== 'object' || Array.isArray(value.keys) || !Array.isArray(value.incoming)) return null;
+  const rows = value.rows.filter((row) => row && typeof row === 'object' && typeof row.id === 'string' && row.id && row.id.length <= 512
+    && Object.keys(EXPORT_FIELDS).every((key) => ['canMessage', 'messageReason'].includes(key) || row[key] === undefined || EXPORT_FIELDS[key](row[key])))
+    .map((row) => ({ ...pick(row), ...(BOOLEAN(row.canMessage) ? { canMessage: row.canMessage } : {}),
+      ...(['unsupported', 'not-live', 'relay'].includes(row.messageReason) ? { messageReason: row.messageReason } : {}) }));
+  const ids = new Set(rows.map((row) => row.id));
+  const keys = Object.fromEntries(Object.entries(value.keys).filter(([id, list]) => ids.has(id) && Array.isArray(list))
+    .map(([id, list]) => [id, list.filter((key) => typeof key === 'string' && key && key.length <= 300).slice(0, 64)]));
+  const incoming = value.incoming.filter((message) => message && ids.has(message.to) && typeof message.from === 'string'
+    && message.from && message.from.length <= 300 && NUMBER(message.atMs)).slice(0, 500)
+    .map(({ to, from, atMs }) => ({ to, from, atMs }));
+  const messages = value.phoneMessages;
+  const phoneMessages = fields(messages, ['api', 'device', 'chat', 'message']) && messages.api === 1
+    && BOOLEAN(messages.device) && BOOLEAN(messages.chat) && BOOLEAN(messages.message)
+    ? { api: 1, device: messages.device, chat: messages.chat, message: messages.message } : null;
+  return { refreshIntervalMs: value.refreshIntervalMs === 2_000 ? 2_000 : 5_000, rows, keys, incoming, ...(phoneMessages ? { phoneMessages } : {}) };
+}
 test('the member flag: exact shape only, its own switches, a paired phone, and a new etag on a switch change', () => {
   const self = { machineId: MEMBER, name: 'member' };
   const exported = exportLocalSessions({ threads: [desktopRow({ canMessage: true })], messages: [] }, self, 1_000);
@@ -182,6 +212,32 @@ test('the member flag: exact shape only, its own switches, a paired phone, and a
     assert.equal(kept.phoneMessages, undefined, JSON.stringify(bad));
     assert.deepEqual(kept.rows.map((row) => row.id), exported.rows.map((row) => row.id));
   }
+});
+
+test('the member export has phoneTools as a top-level flag, never a phoneMessages key, and an ab29581 home keeps the row and flag', () => {
+  const self = { machineId: MEMBER, name: 'member' };
+  const exported = exportLocalSessions({ threads: [desktopRow()], messages: [] }, self, 1_000);
+  const value = { ...exported, phoneMessages: { api: 1, device: true, chat: true, message: true }, phoneTools: true };
+  // The flag is top-level; phoneMessages keeps its exact four keys.
+  assert.equal(value.phoneTools, true);
+  assert.deepEqual(Object.keys(value.phoneMessages), ['api', 'device', 'chat', 'message']);
+  const kept = validExport(value, { machineId: MEMBER });
+  assert.equal(kept.phoneTools, true);
+  assert.deepEqual(kept.phoneMessages, { api: 1, device: true, chat: true, message: true });
+  assert.deepEqual(kept.rows.map((row) => row.id), exported.rows.map((row) => row.id));
+  // Only boolean true stays; any other value drops only the flag.
+  for (const bad of [false, 1, 'true', null, {}]) {
+    const dropped = validExport({ ...value, phoneTools: bad }, { machineId: MEMBER });
+    assert.equal('phoneTools' in dropped, false, JSON.stringify(bad));
+    assert.deepEqual(dropped.phoneMessages, value.phoneMessages);
+    assert.deepEqual(dropped.rows.map((row) => row.id), exported.rows.map((row) => row.id));
+  }
+  // An ab29581 validExport (the exact rule set) keeps the row and the phoneMessages flag with phoneTools present; it ignores the
+  // unknown top-level key.
+  const old = validExportAb29581(value, { machineId: MEMBER });
+  assert.ok(old, 'the export stays');
+  assert.deepEqual(old.rows.map((row) => row.id), exported.rows.map((row) => row.id));
+  assert.deepEqual(old.phoneMessages, { api: 1, device: true, chat: true, message: true });
 });
 
 test('the group sessions reply carries the flag from the member switches and a paired phone in the group', async (t) => {
@@ -365,6 +421,58 @@ test('the member chat answers a local Desktop row only; the home forwards the P1
     { ...ok, turns: [{ ...ok.turns[0], extra: 1 }] },
   ];
   for (const value of bad) assert.equal(validChatReply(value), null, JSON.stringify(value).slice(0, 120));
+});
+
+test('the home asks the member with tools=1 only when the member exports phoneTools; else the old query', async (t) => {
+  const { createAsbServer } = await import('../src/asb-server.mjs');
+  const forwarded = [];
+  const row = { id: 'm:0123456789abcdef:claude-desktop-code:local_x', machineId: '0123456789abcdef', provider: 'claude-desktop-code',
+    surface: 'app', remote: true, title: 'Member', updatedAtMs: 1, chat: true };
+  const serve = async (flag) => {
+    const server = createAsbServer({ sourceToken: TOKEN, dashboardWatchPaths: [], loadDashboard: async () => ({ threads: [row], providers: [] }),
+      sendTextReady: () => true,
+      machineGroup: { phoneTools: () => flag,
+        fetchMember: async (machineId, route) => {
+          forwarded.push([machineId, route]);
+          return { status: 200, body: { api: 1, threadId: 'claude-desktop-code:local_x', more: false,
+            turns: [{ role: 'user', text: 'Made-up turn.', atMs: 1, cut: false }] } };
+        } } });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => { server.closeAllConnections(); return new Promise((resolve) => server.close(resolve)); });
+    return fetch(`http://127.0.0.1:${server.address().port}/api/threads/${encodeURIComponent(row.id)}/chat?tools=1`);
+  };
+  // The new member: the home adds `&tools=1`.
+  assert.equal((await serve(true)).status, 200);
+  assert.deepEqual(forwarded.at(-1), ['0123456789abcdef', '/peer/v1/chat?threadId=claude-desktop-code%3Alocal_x&tools=1']);
+  // An old member (no phoneTools): the exact old path.
+  assert.equal((await serve(false)).status, 200);
+  assert.deepEqual(forwarded.at(-1), ['0123456789abcdef', '/peer/v1/chat?threadId=claude-desktop-code%3Alocal_x']);
+  assert.equal(forwarded.at(-1)[1].includes('tools'), false);
+  // No tools in the phone query: the old path even to a new member.
+  const server = createAsbServer({ sourceToken: TOKEN, dashboardWatchPaths: [], loadDashboard: async () => ({ threads: [row], providers: [] }),
+    sendTextReady: () => true, machineGroup: { phoneTools: () => true,
+      fetchMember: async (machineId, route) => { forwarded.push([machineId, route]);
+        return { status: 200, body: { api: 1, threadId: 'claude-desktop-code:local_x', more: false,
+          turns: [{ role: 'user', text: 'Made-up turn.', atMs: 1, cut: false }] } }; } } });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); return new Promise((resolve) => server.close(resolve)); });
+  await (await fetch(`http://127.0.0.1:${server.address().port}/api/threads/${encodeURIComponent(row.id)}/chat`)).json();
+  assert.deepEqual(forwarded.at(-1), ['0123456789abcdef', '/peer/v1/chat?threadId=claude-desktop-code%3Alocal_x']);
+});
+
+test('the member chat route takes tools and gives the tool items; the text turns are the same', async (t) => {
+  const f = await memberServer(t);
+  const local = await f.server.chatMember(`claude-desktop-code:${LOCAL}`);
+  assert.equal(local.body.turns.some((turn) => turn.role === 'tool'), false);
+  const withTools = await f.server.chatMember(`claude-desktop-code:${LOCAL}`, { tools: true });
+  assert.equal(withTools.status, 200);
+  assert.deepEqual(withTools.body.turns.map((turn) => [turn.role, turn.name ?? turn.text, turn.label, turn.state]), [
+    ['user', 'Synthetic prompt.', undefined, undefined],
+    ['assistant', 'Synthetic reply.', undefined, undefined],
+    ['tool', 'Bash', 'Synthetic check', 'done'],
+  ]);
+  assert.equal(JSON.stringify(withTools.body).includes('SYNTHETIC'), false);
+  assert.deepEqual(await f.server.chatMember('unknown-id', { tools: true }), { status: 404, body: { error: 'Thread not found' } });
 });
 
 test('the home loopback chat route forwards a member row only with the home sendText and the member chat flag', async (t) => {

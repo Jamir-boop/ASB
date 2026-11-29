@@ -420,6 +420,8 @@ export function createMachineGroup({ file = groupPath(), gateway, server = () =>
       return request({ member: state.member, path, tls: await tls(), lastAddress: state.lastAddress, timeoutMs,
         ...(maxBytes ? { maxBytes } : {}) });
     },
+    // Contract T: the member's last export has the tool item flag (an old member has none).
+    phoneTools: (machineId) => pollers.get(machineId)?.state?.sessions?.phoneTools === true,
 
     invite: () => serialize(async () => {
       const { addresses, port } = await network();
@@ -576,7 +578,8 @@ export function createMachineGroup({ file = groupPath(), gateway, server = () =>
         // Contract P2b §3: the message row fields from the member's own rows, only while its message flag is on.
         const messageRows = message ? new Map(localRows.filter((row) => !row.remote && row.provider === 'claude-desktop-code' && row.surface === 'app'
           && typeof row.canMessage === 'boolean').map((row) => [row.id, row])) : new Map();
-        const payload = { ...data, ...(phoneAnswers ? { phoneAnswers } : {}), ...(phoneMessages ? { phoneMessages } : {}) };
+        // Contract T: this member's chat route takes `tools=1`. Not a phone switch and not a key of phoneMessages.
+        const payload = { ...data, ...(phoneAnswers ? { phoneAnswers } : {}), ...(phoneMessages ? { phoneMessages } : {}), phoneTools: true };
         // The flag is part of the tag base, so a switch change gives a new etag (contract P2b §0).
         const flags = JSON.stringify([phoneAnswers, phoneMessages]);
         if (exported.flags !== flags) {
@@ -600,11 +603,12 @@ export function createMachineGroup({ file = groupPath(), gateway, server = () =>
         if (!valid || (value.device !== undefined && !device)) return reply(400, { error: 'Invalid answer.' });
         return server()?.answerLocalThread?.(value.threadId, value.answer, device) ?? reply(409, { error: 'This question is closed.' });
       },
-      // Contract P2b §2: the chat of one local Desktop row, only while this member's sendText is on.
-      chat: async (threadId) => {
+      // Contract P2b §2: the chat of one local Desktop row, only while this member's sendText is on. Contract T: `tools`
+      // adds the tool items.
+      chat: async (threadId, tools = false) => {
         if (typeof threadId !== 'string' || !threadId || threadId.length > 512) return reply(404, { error: 'Thread not found' });
         if (gateway().sendTextReady?.() !== true || typeof server()?.chatMember !== 'function') return reply(404, { error: 'Route is not available.' });
-        return server().chatMember(threadId);
+        return server().chatMember(threadId, { tools: tools === true });
       },
       // Contract P2b §3: one phone message for a local row; the server runs every P2 check with the device of the body.
       message: async (value) => {

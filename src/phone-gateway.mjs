@@ -116,13 +116,22 @@ function threadQuery(params) {
   return new URLSearchParams([...params]).toString();
 }
 
-// The query of the chat route, rebuilt from a checked limit only; null for any other query, '' with no limit.
+// The query of the chat route, rebuilt from a checked `limit` and the one `tools=1` only; null for any other query, '' with none.
 function chatQuery(params) {
   const names = [...params.keys()];
-  if (new Set(names).size !== names.length || names.some((name) => name !== 'limit')) return null;
-  if (!params.has('limit')) return '';
-  const value = params.get('limit');
-  return /^[1-9][0-9]?$/.test(value) && Number(value) <= 30 ? `?limit=${value}` : null;
+  if (new Set(names).size !== names.length || names.some((name) => name !== 'limit' && name !== 'tools')) return null;
+  const parts = [];
+  if (params.has('limit')) {
+    const value = params.get('limit');
+    if (!/^[1-9][0-9]?$/.test(value) || Number(value) > 30) return null;
+    parts.push(`limit=${value}`);
+  }
+  // `tools` is only the exact value 1.
+  if (params.has('tools')) {
+    if (params.get('tools') !== '1') return null;
+    parts.push('tools=1');
+  }
+  return parts.length ? `?${parts.join('&')}` : '';
 }
 
 const validAddresses = (value) => Array.isArray(value) && value.length <= 8
@@ -512,10 +521,14 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
         if (!validAnswer(value?.answer)) { reject(400, 'Invalid answer.'); return; }
         result = await peer.answer(value);
       } else if (route === 'chat') {
-        // Contract P2b §2: the query is exactly one `threadId`; the member checks its own switch and row.
+        // Contract P2b §2: the query is exactly one `threadId`; contract T adds `tools=1` as the only extra key. The member
+        // checks its own switch and row.
         const params = new URL(request.url, 'https://asb').searchParams;
-        if ([...params.keys()].length !== 1 || !params.has('threadId')) { reject(400, 'Invalid query.'); return; }
-        result = await peer.chat(params.get('threadId'));
+        const names = [...params.keys()];
+        const tools = params.get('tools') === '1';
+        if (new Set(names).size !== names.length || !params.has('threadId') || names.some((name) => name !== 'threadId' && name !== 'tools')
+          || (params.has('tools') && !tools)) { reject(400, 'Invalid query.'); return; }
+        result = await peer.chat(params.get('threadId'), tools);
       } else if (route === 'message') {
         // Contract P2b §3: the exact body is the server's check (a body that is not JSON is a non-object value).
         result = await peer.message(value);
@@ -660,7 +673,7 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
           addresses: listening(), port: settings.port, machineId,
           engines: (peer?.engines() || []).map((engine) => engine.machineId === machineId
             ? { ...engine, addresses: listening(), port: settings.port } : engine), sendText: settings.sendText === true,
-          answer: settings.answer === true, approve: settings.approve === true, message: messageReady() });
+          answer: settings.answer === true, approve: settings.approve === true, message: messageReady(), chatTools: true });
       } else if (chat) {
         // The switch can go off while the phone waits for its token check.
         if (settings.sendText !== true) { reject(404, 'Route is not available.'); return; }
