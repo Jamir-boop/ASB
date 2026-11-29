@@ -82,8 +82,8 @@ function multipart(raw, contentType) {
 }
 
 // The gateway, its loopback twin on the same ASB server, and one voice module in both, as the engine wires them. `uploadMs` and
-// `upstreamMs` shorten the 60 s limits for the tests.
-async function fixture(t, { reply = null, uploadMs, upstreamMs, enable = true } = {}) {
+// `upstreamMs` shorten the 60 s limits for the tests; `jsonBodyMs` and `requestTimeoutMs` shorten the listener limits.
+async function fixture(t, { reply = null, uploadMs, upstreamMs, enable = true, jsonBodyMs, requestTimeoutMs } = {}) {
   const store = await storage(t);
   const stt = await sttServer(t, reply);
   const port = await freePort();
@@ -91,7 +91,8 @@ async function fixture(t, { reply = null, uploadMs, upstreamMs, enable = true } 
   const now = () => clock;
   const voice = createPhoneVoice({ settingsPath: store.voicePath, now, ...(uploadMs ? { uploadMs } : {}), ...(upstreamMs ? { upstreamMs } : {}) });
   // The gateway comes first (it needs the loopback port), then the server that owns the twin, then the listen and the start.
-  const gateway = createPhoneGateway({ localPort: port, asbVersion: '1.19.0', ...store, hostName: 'voice PC', now, listAddresses: loopback, voice });
+  const gateway = createPhoneGateway({ localPort: port, asbVersion: '1.19.0', ...store, hostName: 'voice PC', now, listAddresses: loopback, voice,
+    ...(jsonBodyMs ? { jsonBodyMs } : {}), ...(requestTimeoutMs ? { requestTimeoutMs } : {}) });
   const server = createAsbServer({ sourceToken: 'voice-token', phoneGateway: gateway, now, loadDashboard: async () => ({ providers: [], threads: [] }) });
   await new Promise((resolve) => server.listen(port, '127.0.0.1', resolve));
   await gateway.start();
@@ -144,13 +145,19 @@ async function fixture(t, { reply = null, uploadMs, upstreamMs, enable = true } 
     setNow: (value) => { clock = value; }, advance: (amount) => { clock += amount; } };
 }
 
-// A raw HTTPS request, so a body can arrive in parts and a false Content-Length is possible.
+// A raw HTTPS request, so a body can arrive in parts and a false Content-Length is possible. `written` counts the parts the client
+// sent before the server closed the socket.
 function rawTls(port, { head, parts = [], gapMs = 0, endDelayMs = 0 }) {
   return new Promise((resolve) => {
-    const result = { status: null, text: '', error: '' };
+    const result = { status: null, text: '', error: '', written: 0 };
     const socket = tls.connect({ host: '127.0.0.1', port, rejectUnauthorized: false }, async () => {
       socket.write(head);
-      for (const part of parts) { await new Promise((r) => setTimeout(r, gapMs)); if (!socket.destroyed) socket.write(part); }
+      for (const part of parts) {
+        await new Promise((r) => setTimeout(r, gapMs));
+        if (socket.destroyed) break;
+        socket.write(part);
+        result.written += 1;
+      }
       if (!socket.destroyed) setTimeout(() => socket.end(), endDelayMs);
     });
     socket.on('data', (chunk) => { result.text += chunk.toString('latin1'); });
@@ -375,6 +382,63 @@ gatewayTest('a slow upload stops at the 60 s total limit with 408 on both routes
   const response = await request('/phone/v1/transcribe', { method: 'POST', token, body: Buffer.alloc(10), headers: { 'content-type': 'audio/ogg', 'content-length': '5000' } });
   assert.deepEqual([response.status, response.json], [408, { error: 'The upload took too long.' }]);
   assert.deepEqual(stt.calls, []);
+});
+
+// The real defaults: the 15 s JSON body limit, the 60 s upload limit, and the 75 s listener request timeout. The tests below use
+// 300 ms for the JSON body and a few seconds for the upload, and keep the listener above both.
+const SCALED = { jsonBodyMs: 300, requestTimeoutMs: 60_000 };
+
+gatewayTest('an upload slower than the 15 s JSON body limit but faster than the 60 s upload limit passes', async (t) => {
+  const { voice, pair, base, stt } = await fixture(t, { ...SCALED, uploadMs: 2500 });
+  const token = (await pair()).json.token;
+  await voice.update({ url: stt.url });
+  const audio = audioOf('SLOWOK');
+  // A chunked body: the first chunk, then the last one 600 ms later, then the terminating chunk. The body is complete well after
+  // 300 ms (the JSON body limit) and before 2500 ms (the upload limit).
+  const head = POST_HEAD(base.port, { token, type: 'audio/mp4', length: 0 });
+  const half = Math.floor(audio.length / 2);
+  const chunk = (bytes) => `${bytes.length.toString(16)}\r\n${bytes.toString('latin1')}\r\n`;
+  const response = await rawTls(base.port, { head, parts: [chunk(audio.subarray(0, half)), chunk(audio.subarray(half)), '0\r\n\r\n'], gapMs: 600,
+    endDelayMs: 500 });
+  assert.equal(response.status, 200);
+  assert.match(response.text, new RegExp(TRANSCRIPT));
+  assert.equal(stt.calls.length, 1);
+  assert.equal(stt.calls[0].size > audio.length, true);
+});
+
+gatewayTest('a JSON POST body that stalls past the JSON body limit is 408 with the timeout text and closes the connection', async (t) => {
+  const { request, pair } = await fixture(t, SCALED);
+  const token = (await pair()).json.token;
+  const response = await request('/phone/v1/threads/source%3Aid/open', { method: 'POST', token, body: '{"x":1}', headers: { 'content-length': '5000' } });
+  assert.deepEqual([response.status, response.json], [408, { error: 'Request timed out.' }]);
+  assert.equal(response.headers.connection, 'close');
+});
+
+gatewayTest('a voice upload slower than the upload limit gives the 408 upload text', async (t) => {
+  const { voice, pair, base, stt } = await fixture(t, { ...SCALED, uploadMs: 400 });
+  const token = (await pair()).json.token;
+  await voice.update({ url: stt.url });
+  const head = POST_HEAD(base.port, { token, type: 'audio/ogg', length: 10_000 });
+  // One part, then a second half a second later: the upload limit ends it first.
+  const response = await rawTls(base.port, { head, parts: ['a'.repeat(10), 'b'.repeat(10)], gapMs: 600 });
+  assert.equal(response.status, 408);
+  assert.match(response.text, /The upload took too long\./);
+  assert.deepEqual(stt.calls, []);
+});
+
+gatewayTest('after a 413 for a body over 5 MiB the socket closes while the client still writes', async (t) => {
+  const { voice, pair, base } = await fixture(t);
+  const token = (await pair()).json.token;
+  await voice.update({ url: 'http://127.0.0.1:8080/x' });
+  const head = POST_HEAD(base.port, { token, type: 'audio/ogg', length: MAX_AUDIO_BYTES + 10_000 });
+  const part = 'a'.repeat(64 * 1024);
+  const parts = Array.from({ length: 120 }, () => part);
+  const response = await rawTls(base.port, { head, parts, gapMs: 5 });
+  assert.equal(response.status, 413);
+  assert.match(response.text, /The recording is too long\./);
+  assert.match(response.text, /connection: close/i);
+  // The client saw `close` long before it wrote all 120 parts.
+  assert.ok(response.written < parts.length, `wrote ${response.written} of ${parts.length}`);
 });
 
 gatewayTest('one multipart to the STT URL: file name by type, model auto, response_format json, the optional Bearer, text only', async (t) => {
