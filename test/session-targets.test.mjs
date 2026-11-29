@@ -293,7 +293,7 @@ test('memberTarget checks in order with no io before the caller check, and does 
   await early(memberFound.reference, 'unsupported-platform', { io: { ...io, platform: 'darwin' } });
   // A Windows sender passes with a Windows caller record and no pipe proof: the bridge writes no pipe in this path.
   assert.equal((await member(memberFound.reference, { io: winIo().io })).returnTo.messagingSocketPath, pipe(10));
-  await early(full(MEMBER, 'codex', SCOPE_M, 'opencode', 'abc'), 'unsupported-type');
+  await early(full(MEMBER, 'codex', SCOPE_M, 'claude-remote', 'cse_abc'), 'unsupported-type');
   assert.deepEqual(calls, []);
   for (const list of [[], [record(10, CALLER, 'cli')], [callerRecord, record(11, CALLER, 'codex-asb-bridge')]]) {
     failed(await member(memberFound.reference, { io: records(list) }), 'caller-unregistered');
