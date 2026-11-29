@@ -15,12 +15,15 @@ import {
   invalidateClaudeData,
   loadClaudeDesktopCodeThreads,
   normalizeClaudeDesktopCodeSession,
+  nextStepQuestion,
   openClaudeThread,
   parseClaudeJsonlSignals,
+  useClaudeQuestionText,
   validClaudeRecord,
 } from '../src/claude-data.mjs';
 import { processStart } from '../src/claude-registry.mjs';
 import { buildSwitchboardDashboard, PendingTracker } from '../src/switchboard.mjs';
+import { BIT_INPUT, createSoundWatcher, soundBits } from '../src/asb-sounds.mjs';
 
 function jsonl(records) {
   return `${records.map((record) => JSON.stringify(record)).join('\n')}\n`;
@@ -1056,9 +1059,9 @@ test('a Desktop Code chat with an open task shows Unknown when no live process h
 });
 
 // The Desktop app ends some turns with a wrap-up tool. Its result ends the turn; the app can write more records after it.
-const wrapUp = (offset, id, ask) => [
+const wrapUp = (offset, id, ask, extra = {}) => [
   resumeEvent('assistant', offset, { message: { stop_reason: 'tool_use', content: [{ type: 'tool_use', id, name: 'mcp__ccd_turn__wrap_up',
-    input: { recap: 'SYNTHETIC_RECAP', ...(ask === undefined ? {} : { ask }),
+    input: { recap: 'SYNTHETIC_RECAP', ...(ask === undefined ? {} : { ask }), ...extra,
       actions: [{ label: 'SYNTHETIC_LABEL', message: 'SYNTHETIC_MESSAGE' }] } }] } }),
   resumeEvent('user', offset + 100, { message: { content: [{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text: 'ok' }] }] } }),
 ];
@@ -1080,6 +1083,71 @@ test('a Claude wrap-up with a question waits for the answer, and the next prompt
   const stale = await signalFixture(t, [resumePrompt(-50_000), ...wrapUp(-40_000, 'wrap', 'SYNTHETIC_ASK?')]);
   const later = resumeNowMs + 7 * 60 * 60 * 1000;
   assert.equal(buildSwitchboardDashboard([await stale.load(later)], [], later).threads[0].questionPending, false);
+});
+
+test('a Claude wrap-up ask keeps its card while a linked child works, and asks for attention only when blocked or idle', async (t) => {
+  t.after(() => useClaudeQuestionText(false));
+  useClaudeQuestionText(true);
+  const ask = 'SYNTHETIC_ASK?';
+  // A linked child works through the end of the root turn.
+  const fixtures = async (extra) => {
+    const { projectsDir, step } = await resumeFixture(t, 'kid', resumeLaunch('kid'), [resumeMessage(-48_900), resumeWork(-48_500)]);
+    return { projectsDir, state: (await step(wrapUp(-40_000, 'wrap', ask, extra)))[1] };
+  };
+  // (c) An ask without `blocked`: Working, the card shows, and no attention or sound.
+  const plain = await fixtures({});
+  assert.equal(plain.state, 'working');
+  const deferred = await observeFixture(plain.projectsDir);
+  assert.deepEqual([deferred.thread.questionUnblocked, deferred.thread.questionNonBlocking], [true, true]);
+  assert.deepEqual([deferred.row.state, deferred.row.questionPending, deferred.row.questionAttention, deferred.row.pending],
+    ['working', true, false, false]);
+  assert.equal(soundBits(deferred.row) & BIT_INPUT, 0);
+  assert.equal(nextStepQuestion(deferred.thread)?.ask, ask);
+  assert.equal(deferred.row.completionAttention, false);
+  // (b) `blocked: true`: the group waits for the owner, and the ask gets attention and its sound.
+  const blockedFixture = await fixtures({ blocked: true });
+  assert.equal(blockedFixture.state, 'waiting');
+  const blocked = await observeFixture(blockedFixture.projectsDir);
+  assert.deepEqual([blocked.thread.questionUnblocked, blocked.thread.questionNonBlocking], [false, false]);
+  assert.deepEqual([blocked.row.state, blocked.row.questionPending, blocked.row.questionAttention, blocked.row.pending],
+    ['waiting', true, true, true]);
+  assert.equal(soundBits(blocked.row) & BIT_INPUT, BIT_INPUT);
+  assert.equal(nextStepQuestion(blocked.thread)?.ask, ask);
+  // (b) No child: the same ask waits with attention, as today.
+  const idle = await signalFixture(t, [resumePrompt(-50_000), resumeWork(-49_000), ...wrapUp(-40_000, 'wrap', ask)]);
+  // The idle row keeps today's rule: the ask waits and gets attention; the flag only keeps the card rule of a Working row.
+  assert.equal((await idle.load()).questionUnblocked, true);
+  const idleBoard = await observeFixture(idle.projectsDir);
+  assert.deepEqual([idleBoard.row.state, idleBoard.row.questionPending, idleBoard.row.questionAttention, idleBoard.row.pending],
+    ['waiting', true, true, true]);
+  // The card follows (a): the question is readable in every case, and the ask text stays out of the saved shapes.
+  assert.equal(nextStepQuestion(idleBoard.thread)?.ask, ask);
+  assert.doesNotMatch(JSON.stringify([blocked.thread, blocked.row]), /SYNTHETIC_ASK|SYNTHETIC_RECAP/);
+});
+
+test('a wrap-up ask does not break a mute unless it is blocked, and a prompt after it clears it', async (t) => {
+  t.after(() => useClaudeQuestionText(false));
+  useClaudeQuestionText(true);
+  const { projectsDir, step } = await resumeFixture(t, 'kid', resumeLaunch('kid'), [resumeMessage(-48_900), resumeWork(-48_500)]);
+  const tracker = new PendingTracker(false);
+  await observeFixture(projectsDir, resumeNowMs, tracker);
+  // The mute starts now; the question comes later.
+  const atMute = (await observeFixture(projectsDir, resumeNowMs, tracker)).row;
+  await tracker.setMuted(atMute, true, resumeNowMs + 3_600_000, resumeNowMs);
+  // A deferred ask (no `blocked`) appears after the mute start: the row works, so the mute holds.
+  assert.equal((await step(wrapUp(4_000, 'wrap', 'SYNTHETIC_ASK?')))[1], 'working');
+  const deferred = await observeFixture(projectsDir, resumeNowMs + 5_000, tracker);
+  assert.deepEqual([deferred.row.muted, deferred.row.state, deferred.row.questionPending, deferred.row.questionAttention, deferred.row.pending],
+    [true, 'working', true, false, false]);
+  // A blocked ask after the mute start breaks through, as a question made after the mute start does.
+  assert.equal((await step(wrapUp(9_000, 'wrap2', 'SYNTHETIC_ASK?', { blocked: true })))[1], 'waiting');
+  const blocked = await observeFixture(projectsDir, resumeNowMs + 10_000, tracker);
+  assert.deepEqual([blocked.row.muted, blocked.row.state, blocked.row.questionPending, blocked.row.questionAttention, blocked.row.pending],
+    [true, 'waiting', true, true, true]);
+  // The next prompt clears the ask: no card and no attention.
+  assert.deepEqual(await step([resumePrompt(14_000)]), [true, 'working']);
+  const answered = await observeFixture(projectsDir, resumeNowMs + 15_000, tracker);
+  assert.deepEqual([answered.row.questionPending, answered.row.questionAttention, answered.thread.pendingToolCount], [false, false, 0]);
 });
 
 test('a Claude wrap-up without a question is a completion', async (t) => {
@@ -1110,17 +1178,91 @@ test('a Claude wrap-up ends the turn in the lifecycle-only scan of a large file 
   assert.deepEqual([thread.lifecycleRunning, buildSwitchboardDashboard([thread], [], resumeNowMs).threads[0].state], [false, 'waiting']);
 });
 
-test('a wake after a Claude wrap-up question clears the question and starts a turn', async (t) => {
-  const message = resumeEvent('user', -30_000, { isMeta: true, message: { content:
-    'Another session sent a message.\n<cross-session-message from-session="local_00000000-0000-4000-8000-000000000001">Hello.</cross-session-message>' } });
-  for (const wake of [message, resumeNotice(-30_000, 'kid')]) {
+test('a wake after a Claude wrap-up question starts a turn and keeps the open ask', async (t) => {
+  // Rule (d1): a peer message or a task notification starts a turn without an answer, so the app keeps its next-step box.
+  const peerRecord = (origin) => resumeEvent('user', -30_000, { origin, message: { content: 'A peer message.' } });
+  const wakes = {
+    peer: peerRecord({ kind: 'peer', name: 'assistant', body: 'Hello.' }),
+    'task-notification': resumeNotice(-30_000, 'kid'),
+    'old envelope': resumeEvent('user', -30_000, { isMeta: true, message: { content:
+      'Another session sent a message.\n<cross-session-message from-session="local_00000000-0000-4000-8000-000000000001">Hello.</cross-session-message>' } }),
+  };
+  for (const [name, wake] of Object.entries(wakes)) {
     const fixture = await signalFixture(t, [resumePrompt(-50_000), ...wrapUp(-40_000, 'wrap', 'SYNTHETIC_ASK?')]);
-    assert.equal((await fixture.load()).pendingToolCount, 1);
+    assert.equal((await fixture.load()).pendingToolCount, 1, name);
     await appendFile(fixture.file, jsonl([wake]));
     const thread = await fixture.load();
     assert.deepEqual([thread.lifecycleRunning, thread.pendingToolCount, buildSwitchboardDashboard([thread], [], resumeNowMs).threads[0].state],
-      [true, 0, 'working']);
+      [true, 1, 'working'], name);
+    // A 'human' origin kind, a plain prompt, a newer wrap-up, a cancel, or a failure clears it.
   }
+});
+
+test('a human prompt, a phone answer, and a newer wrap-up clear the open ask, and a cancel or a failure clears it', async (t) => {
+  const ask = 'SYNTHETIC_ASK?';
+  const peer = resumeEvent('user', -30_000, { origin: { kind: 'peer', name: 'assistant', body: 'Hello.' }, message: { content: 'A peer message.' } });
+  const phoneAnswer = resumeEvent('user', -20_000, { origin: { kind: 'peer', name: 'Phone',
+    body: "[Sent from the owner's phone (Synthetic) through ASB. It answers your question: \"x\"]\nGo on" }, message: { content: 'A phone answer.' } });
+  const humanRecord = resumeEvent('user', -20_000, { origin: { kind: 'human' }, message: { content: 'Do it.' } });
+  // The Phone sender without the fixed phone line is not a phone answer: its turn keeps the ask (the chat reader's rule).
+  const phoneNameOnly = resumeEvent('user', -20_000, { origin: { kind: 'peer', name: 'Phone', body: 'A plain peer message.' },
+    message: { content: 'A peer message.' } });
+  const cases = {
+    'a peer turn keeps it': { after: [peer], clears: false },
+    'a peer turn from Phone without the phone line keeps it': { after: [peer, phoneNameOnly], clears: false },
+    'a Phone answer clears it': { after: [peer, phoneAnswer], clears: true },
+    'a human origin prompt clears it': { after: [peer, humanRecord], clears: true },
+    'a plain prompt clears it (older transcripts)': { after: [peer, resumePrompt(-19_000)], clears: true },
+    'a newer wrap-up with an ask replaces it': { after: [peer, ...wrapUp(-18_000, 'wrap2', ask)], clears: true, replaced: true },
+    'a newer wrap-up with no ask clears it': { after: [peer, ...wrapUp(-18_000, 'wrap2', undefined)], clears: true },
+    'a cancel clears it': { after: [peer, resumeEvent('system', -17_000, { subtype: 'turn_aborted' })], clears: true },
+    'a failure clears it': { after: [peer, resumeEvent('result', -16_000, { is_error: true, result: 'Synthetic failure.' })], clears: true },
+  };
+  for (const [name, { after, clears, replaced }] of Object.entries(cases)) {
+    const fixture = await signalFixture(t, [resumePrompt(-50_000), ...wrapUp(-40_000, 'wrap', ask)]);
+    assert.equal((await fixture.load()).pendingToolCount, 1, name);
+    await appendFile(fixture.file, jsonl(after));
+    const thread = await fixture.load();
+    const ids = thread.pendingTools.filter((tool) => tool.tool === 'AskUserQuestion').map((tool) => tool.id);
+    if (replaced) assert.deepEqual(ids, ['wrap-up:wrap2'], name);
+    else assert.deepEqual([ids.length === 0, ids], [clears, clears ? [] : ['wrap-up:wrap']], name);
+  }
+});
+
+test('a kept ask on a peer turn follows the card rule of the working turn, with one sound for the same ask', async (t) => {
+  t.after(() => useClaudeQuestionText(false));
+  useClaudeQuestionText(true);
+  const ask = 'SYNTHETIC_ASK?';
+  const peer = (offset, origin = { kind: 'peer', name: 'assistant', body: 'Hello.' }) =>
+    resumeEvent('user', offset, { origin, message: { content: 'A peer message.' } });
+  // The ask, then a peer turn that works: the card shows, no sound.
+  const fixture = await signalFixture(t, [resumePrompt(-50_000), ...wrapUp(-40_000, 'wrap', ask), peer(-30_000)]);
+  const tracker = new PendingTracker(false);
+  const played = [];
+  const watch = createSoundWatcher((kind) => played.push(kind));
+  const scan = async (nowMs = resumeNowMs) => {
+    const { threads } = await loadClaudeDesktopCodeThreads({ appDir: path.join(fixture.projectsDir, '..', 'Claude'),
+      projectsDir: fixture.projectsDir, nowMs });
+    const board = await tracker.observe(buildSwitchboardDashboard(threads, [], nowMs));
+    watch(board);
+    return { thread: threads[0], row: board.threads[0] };
+  };
+  await scan(resumeNowMs - 40_000);
+  played.length = 0;
+  const observed = await scan();
+  assert.deepEqual([observed.row.state, observed.row.questionPending, observed.row.questionAttention, observed.row.pending],
+    ['working', true, false, false]);
+  assert.deepEqual([soundBits(observed.row) & BIT_INPUT, played], [0, []]);
+  assert.equal(nextStepQuestion(observed.thread)?.ask, ask);
+  // The turn ends with no wrap_up: the row is Waiting again with the same ask, and its sound plays once.
+  await appendFile(fixture.file, jsonl([resumeEnd(-25_000)]));
+  const ended = await scan();
+  assert.deepEqual([ended.row.state, ended.row.questionPending, ended.row.questionAttention, ended.row.pending],
+    ['waiting', true, true, true]);
+  assert.deepEqual(played, [BIT_INPUT]);
+  // The same ask id does not sound again at the next scan.
+  await scan();
+  assert.deepEqual(played, [BIT_INPUT]);
 });
 
 test('a human prompt with only images starts a turn', async (t) => {

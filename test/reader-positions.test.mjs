@@ -1181,8 +1181,10 @@ test('Claude lifecycle positions from disk give the result of a full read after 
 // the four text fields that the reader no longer keeps, and the three row fields that no code read (the digest is the digest of the
 // rows of 52a1849 with these seven fields removed). The rows of 93c13b5 without the upstream status fields (the runtime status,
 // the two current turn times, and the message kind, which nothing read) give the digest below.
+// The wrap-up rule of 2026-11-28 keeps an open ask through a peer message or a task notification and clears it on an ask with
+// no `blocked`, so those rows differ; the bytes are the same (939657).
 // To measure again: ASB_HEAD_ROOT=file:///<copy of the same commit>/ node --test --test-name-pattern="Claude reader reads the same" test/reader-positions.test.mjs
-const CLAUDE_HEAD_OFF = { bytes: 939657, digest: '8de10ff05f0800559faa96e6e007b0bc9ff053e9856edf484525ad0ada5064b9' };
+const CLAUDE_HEAD_OFF = { bytes: 939657, digest: '0987d989a60aea2753ba70bab13bf376b086a0c3882ebd8e7e11e41be775f80e' };
 
 test('with no positions the Claude reader reads the same bytes and gives the same rows as before positions', async (t) => {
   const home = await temporaryDirectory(t);
@@ -2107,7 +2109,7 @@ test('E3: Claude record format matches the expected encoding for the current for
     return record ? [[name, strip(record)]] : [];
   }));
   const expectedByVersion = {
-    'claude-1': {
+    'claude-2': {
       big: {
         size: 9851, offset: 9851, guardBytes: 64,
         lifecycle: {
@@ -2120,7 +2122,7 @@ test('E3: Claude record format matches the expected encoding for the current for
         },
       },
     },
-    'claude-tail-1': {
+    'claude-tail-2': {
       plain: {
         size: 537, offset: 537, guardBytes: 64, maxBytes: 4096,
         state: {

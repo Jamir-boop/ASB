@@ -27,6 +27,8 @@ export function soundBits(row) {
 const soundMark = (row) => ({ bits: soundBits(row),
   questionAt: row.questionPending || row.questionAttention ? row[QUESTION_AT] || 0 : null,
   actionAt: row.actionRequired || row.actionAttention ? row[ACTION_AT] || 0 : null,
+  // The time of the ask that already showed its attention: the same ask shows again after a Working turn with no new sound.
+  askedAt: row.questionAttention ? row[QUESTION_AT] || 1 : null,
 });
 // Do not replay an older pending request, or treat a late timestamp for the same request as a new one.
 const newerStart = (at, before) => before !== 0 && at > (before ?? 0);
@@ -40,6 +42,10 @@ export function soundEvents(baseline, rows) {
     let added = mark.bits & ~(old?.bits || 0);
     if ((mark.bits & old?.bits & BIT_INPUT) && (row.questionAttention && newerStart(mark.questionAt, old.questionAt)
       || row.actionAttention && newerStart(mark.actionAt, old.actionAt))) added |= BIT_INPUT;
+    // A question with a time that comes back after a Working turn is the same open ask: it asked once, and the mark says so.
+    // A question with no time keeps the old rule (a timed mute plays it once after its end).
+    if (added & BIT_INPUT && row.questionAttention && !row.actionAttention && mark.questionAt > 0 && old?.askedAt
+      && !newerStart(mark.questionAt, old.askedAt)) added &= ~BIT_INPUT;
     for (const kind of [BIT_INPUT, BIT_FAILED, BIT_DONE]) if (added & kind) events.push({ row, kind });
   }
   return events;
@@ -53,6 +59,7 @@ export function soundBaseline(baseline, rows) {
     const old = baseline?.get(row.id);
     if (mark.questionAt !== null) mark.questionAt = Math.max(mark.questionAt, old?.questionAt || 0);
     if (mark.actionAt !== null) mark.actionAt = Math.max(mark.actionAt, old?.actionAt || 0);
+    mark.askedAt = Math.max(mark.askedAt || 0, old?.askedAt || 0) || null;
     next.set(row.id, mark);
   }
   return next;
