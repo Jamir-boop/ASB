@@ -575,9 +575,13 @@ export function createMachineGroup({ file = groupPath(), gateway, server = () =>
         // The row symbols live on the dashboard rows, not on the picked export rows, so the card comes from `localRows`.
         const cards = answer && phones.length
           ? new Map(localRows.filter((row) => row[NEXT_STEP]).map((row) => [row.id, row[NEXT_STEP]])) : new Map();
-        // Contract P2b §3: the message row fields from the member's own rows, only while its message flag is on.
-        const messageRows = message ? new Map(localRows.filter((row) => !row.remote && row.provider === 'claude-desktop-code' && row.surface === 'app'
-          && typeof row.canMessage === 'boolean').map((row) => [row.id, row])) : new Map();
+        // Contract P2b §3 and H1: the message row fields from the member's own rows while its message flag is on; the chat flag
+        // while its sendText flag is on. A Desktop app row, or a Claude Code CLI row that has a reader (`chat`).
+        const phoneRow = (row) => !row.remote && row.provider === 'claude-desktop-code'
+          && (row.surface === 'app' || (row.surface === 'cli' && row.chat === true));
+        const messageRows = message ? new Map(localRows.filter((row) => phoneRow(row)
+          && (typeof row.canMessage === 'boolean' || row.chat === true)).map((row) => [row.id, row])) : new Map();
+        const chatRows = chat ? new Set(localRows.filter((row) => phoneRow(row) && row.chat === true).map((row) => row.id)) : new Set();
         // Contract T: this member's chat route takes `tools=1`. Not a phone switch and not a key of phoneMessages.
         const payload = { ...data, ...(phoneAnswers ? { phoneAnswers } : {}), ...(phoneMessages ? { phoneMessages } : {}), phoneTools: true };
         // The flag is part of the tag base, so a switch change gives a new etag (contract P2b §0).
@@ -586,11 +590,12 @@ export function createMachineGroup({ file = groupPath(), gateway, server = () =>
           exported.cached = exportBody(payload);
           exported.flags = flags;
         }
-        const rows = requests.size || cards.size || messageRows.size
+        const rows = requests.size || cards.size || messageRows.size || chatRows.size
           ? data.rows.map((row) => ({ ...row,
             ...(requests.has(row.id) ? { phoneRequest: requests.get(row.id) } : cards.has(row.id) ? { phoneRequest: cards.get(row.id) } : {}),
-            ...(messageRows.has(row.id) ? { canMessage: messageRows.get(row.id).canMessage,
-              ...(typeof messageRows.get(row.id).messageReason === 'string' ? { messageReason: messageRows.get(row.id).messageReason } : {}) } : {}) }))
+            ...(messageRows.has(row.id) ? { ...(typeof messageRows.get(row.id).canMessage === 'boolean' ? { canMessage: messageRows.get(row.id).canMessage } : {}),
+              ...(typeof messageRows.get(row.id).messageReason === 'string' ? { messageReason: messageRows.get(row.id).messageReason } : {}) } : {}),
+            ...(chatRows.has(row.id) ? { chat: true } : {}) }))
           : data.rows;
         const current = rows === data.rows ? exported.cached : exportBody({ ...payload, rows });
         return ifNoneMatch === current.etag ? { status: 304, etag: current.etag, body: '' } : { status: 200, ...current };

@@ -455,6 +455,9 @@ export function buildSwitchboardDashboard(threads, providers = [], nowMs = Date.
       // Only this engine's reference binder reads these IDs; row JSON (dashboard API, phone, members) never has them.
       if (thread.provider === 'claude-desktop-code' && thread.source !== 'claude-remote-cache') Object.defineProperty(row, CLI_SESSION_IDS,
         { value: [thread.cliSessionId, ...(thread.priorCliSessionIds || [])].filter((id) => typeof id === 'string' && id) });
+      // Contract H1: a reader exists for a Desktop app row and a Claude Code CLI row; the phone shows Chat for those (v2.1 item 5).
+      // A shared-source CLI row keeps `unsupported` for send below, but its transcript is one file: chat still reads it.
+      if (row[CLI_SESSION_IDS]?.length) row.chat = true;
       if (nextStep) Object.defineProperty(row, NEXT_STEP, { value: nextStep, configurable: true, writable: true });
       if (row[CLI_SESSION_IDS] && row.questionPending && (thread.pendingTools || []).some((tool) => tool.tool === 'AskUserQuestion')) {
         Object.defineProperty(row, QUESTION_SESSIONS, { value: row[CLI_SESSION_IDS] });
@@ -1229,9 +1232,10 @@ export function createSwitchboardServer(options = {}) {
   // give the reference context of its rows; without one the cached dashboard gives it.
   const defaultBinder = async (request, context) => bindMemberTarget(request,
     context || await referenceContext(await server.dashboardForRequest()), { ...boundIo, targetHomes });
-  // The live inbox check of P2 `canMessage`, without a binder call per row: the set of live `hostSessionId`s of Desktop records that
-  // have a messaging socket, from ONE read of the private registries of the enabled Desktop sources per scan; a send checks again
-  // with the binder.
+  // The live inbox check of P2 `canMessage`, without a binder call per row: the set of live row IDs that have a messaging socket,
+  // from ONE read of the private registries of the enabled Desktop sources per scan; a send checks again with the binder. A Desktop
+  // record keys by `hostSessionId` (the Desktop row's externalId); a Claude Code CLI record (`cli`) keys by `sessionId` (the CLI
+  // row's externalId, contract H1).
   const liveDesktopInboxes = async (sources, machine) => {
     const readFolder = options.readClaudeRegistryFolder
       ?? ((root) => readLiveClaudeRegistryFolder(root, { windows: platform === 'win32' }));
@@ -1247,9 +1251,11 @@ export function createSwitchboardServer(options = {}) {
         if (!root || seen.has(root)) continue;
         seen.add(root);
         for (const record of records) {
-          // The same records that the binder accepts for a Desktop row: a Desktop entrypoint by hostSessionId, with a messaging socket.
-          if (['claude-desktop', 'claude-desktop-3p'].includes(record.entrypoint)
-            && typeof record.hostSessionId === 'string' && typeof record.messagingSocketPath === 'string') live.add(record.hostSessionId);
+          // The same records that the binder accepts: a Desktop entrypoint by hostSessionId, or a `cli` entrypoint by sessionId, with
+          // a messaging socket.
+          if (typeof record.messagingSocketPath !== 'string') continue;
+          if (['claude-desktop', 'claude-desktop-3p'].includes(record.entrypoint) && typeof record.hostSessionId === 'string') live.add(record.hostSessionId);
+          else if (record.entrypoint === 'cli' && typeof record.sessionId === 'string') live.add(record.sessionId);
         }
       }
     }
@@ -1447,7 +1453,10 @@ export function createSwitchboardServer(options = {}) {
         delete row.canMessage;
         delete row.messageReason;
         if (!messageRows || row.remote) continue;
-        const local = row.provider === 'claude-desktop-code' && row.surface === 'app';
+        // Contract H1: a Desktop app row (`hostSessionId` inbox) and a Claude Code CLI row with a reader (`sessionId` inbox) can
+        // message; a shared-source CLI row has no single origin, so it stays unsupported.
+        const local = row.provider === 'claude-desktop-code'
+          && (row.surface === 'app' || (row.surface === 'cli' && row.chat === true && !row[SHARED_CLI]));
         const reason = !local ? 'unsupported' : !inboxes.has(row.externalId) ? 'not-live' : !relayReady ? 'relay' : '';
         row.canMessage = !reason;
         if (reason) row.messageReason = reason;
@@ -1462,7 +1471,10 @@ export function createSwitchboardServer(options = {}) {
         delete row.canMessage;
         delete row.messageReason;
         if (!messageRows) continue;
-        const supported = memberValue !== null && row.provider === 'claude-desktop-code' && row.surface === 'app';
+        // Contract H1: a member's Desktop app row and its Claude Code CLI row keep the member's own fields. The member sends
+        // `chat` only for a row with a reader; a boolean canMessage from it is the other evidence for a CLI row.
+        const supported = memberValue !== null && row.provider === 'claude-desktop-code'
+          && (row.surface === 'app' || (row.surface === 'cli' && (row.chat === true || memberValue === true)));
         row.canMessage = supported && memberValue === true;
         if (!supported) row.messageReason = 'unsupported';
         else if (!row.canMessage && memberReason) row.messageReason = memberReason;

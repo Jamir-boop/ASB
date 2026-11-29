@@ -2890,3 +2890,59 @@ test('a scan with kept rows gives the JSON and the hidden fields of a full build
   // Most rows do not change from scan to scan.
   assert.ok(keptRows > 60 * 30, `kept ${keptRows} rows`);
 });
+
+test('contract H1: a local row with a chat reader carries chat true, and its CLI row can message from a live cli record', async (t) => {
+  const cliId = '11111111-1111-4111-8111-111111111111';
+  const desktopId = 'local_22222222-2222-4222-8222-222222222222';
+  const cli = (extra = {}) => ({ id: `cli:${cliId}`, externalId: cliId, provider: 'claude-desktop-code', providerLabel: 'Claude Code CLI',
+    source: 'claude-cli', surface: 'cli', title: 'CLI', updatedAtMs: now - 1000, cliSessionId: cliId, ...extra });
+  // The other CLI row kind (v2.1 item 1): a Desktop-source row with `surface 'cli'` and the same provider as a Desktop row.
+  const desktopCliId = '44444444-4444-4444-8444-444444444444';
+  const desktopCli = { id: `desktop-cli:${desktopCliId}`, externalId: desktopCliId, provider: 'claude-desktop-code',
+    providerLabel: 'Claude Code CLI', source: 'claude-desktop-code', surface: 'cli', title: 'Desktop CLI', updatedAtMs: now - 1500,
+    cliSessionId: desktopCliId };
+  const desktop = { id: `claude-desktop-code:${desktopId}`, externalId: desktopId, provider: 'claude-desktop-code', surface: 'app',
+    title: 'Desktop', updatedAtMs: now - 2000, cliSessionId: '33333333-3333-4333-8333-333333333333' };
+  const codex = { id: 'codex:one', externalId: '019de5f1-9dc2-7f82-9e2d-5f0d4a7d2f11', provider: 'codex', surface: 'app', title: 'Codex', updatedAtMs: now - 3000 };
+  // The Claude registry folder beside the projects folder: the live-inbox read resolves it with realpath, so it must exist.
+  const home = await mkdtemp(path.join(os.tmpdir(), 'asb-h1-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const projectsDir = path.join(home, '.claude', 'projects');
+  await mkdir(path.join(home, '.claude', 'sessions'), { recursive: true });
+  const registry = new AppSourceRegistry({ homeDir: home, env: {}, platform: 'linux', discoverPersonal: false });
+  // One made-up scan: the CLI row from the loader, a Desktop row, and a Codex row. The registry read gives a live `cli` record.
+  const bothInboxes = [{ entrypoint: 'cli', sessionId: cliId, messagingSocketPath: '/synthetic/cli.sock' },
+    { entrypoint: 'cli', sessionId: desktopCliId, messagingSocketPath: '/synthetic/desktop-cli.sock' }];
+  const serve = async ({ message = true, relay = true, inboxes = bothInboxes,
+    threads = [cli(), desktopCli, desktop, codex] } = {}) => {
+    const server = createSwitchboardServer({ sourceToken: 'c'.repeat(64), pendingStatePath: false, palettePath: '', dashboardWatchPaths: [],
+      machineIdentity: () => ({ machineId: '0123456789abcdef', machineName: 'synthetic-pc' }), referenceScopes: () => () => 'ab'.repeat(16),
+      messageReady: () => message, machineRelay: { running: () => relay }, readClaudeRegistryFolder: async () => inboxes,
+      sourceRegistry: registry,
+      loadDashboard: async () => buildSwitchboardDashboard(threads, [], now, { machineId: '0123456789abcdef', machineName: 'synthetic-pc' }) });
+    const rows = (await server.dashboardForRequest({ force: true })).threads;
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+    return Object.fromEntries(rows.map((row) => [row.id, row]));
+  };
+  // The Desktop app row and the Claude Code CLI row carry `chat: true`; the Codex row does not.
+  const rows = await serve();
+  // Both CLI row kinds read: the loader row (`source 'claude-cli'`) and the Desktop-source row (`source 'claude-desktop-code'`).
+  assert.deepEqual([rows[`cli:${cliId}`].chat, rows[`desktop-cli:${desktopCliId}`].chat], [true, true]);
+  assert.equal(rows[`claude-desktop-code:${desktopId}`].chat, true);
+  assert.equal('chat' in rows['codex:one'], false);
+  // With a live `cli` record (`sessionId`, socket) each CLI row can message; the Desktop row has no live inbox here: not-live.
+  assert.deepEqual([rows[`cli:${cliId}`].canMessage, rows[`cli:${cliId}`].messageReason], [true, undefined]);
+  assert.deepEqual([rows[`desktop-cli:${desktopCliId}`].canMessage, rows[`desktop-cli:${desktopCliId}`].messageReason], [true, undefined]);
+  assert.deepEqual([rows[`claude-desktop-code:${desktopId}`].canMessage, rows[`claude-desktop-code:${desktopId}`].messageReason], [false, 'not-live']);
+  assert.deepEqual([rows['codex:one'].canMessage, rows['codex:one'].messageReason], [false, 'unsupported']);
+  // No live `cli` record: not-live. No relay: relay. The message switch off: neither field.
+  assert.deepEqual(await serve({ inboxes: [] }).then((all) => [all[`cli:${cliId}`].canMessage, all[`cli:${cliId}`].messageReason]), [false, 'not-live']);
+  assert.deepEqual(await serve({ relay: false }).then((all) => [all[`cli:${cliId}`].canMessage, all[`cli:${cliId}`].messageReason]), [false, 'relay']);
+  const off = await serve({ message: false });
+  assert.equal('canMessage' in off[`cli:${cliId}`], false);
+  // A shared-source CLI row (two listings, no single transcript owner) keeps `chat` but stays `unsupported` for send.
+  const shared = await serve({ threads: [cli({ cliSharedSource: true }), desktop, codex] });
+  assert.deepEqual([shared[`cli:${cliId}`].chat, shared[`cli:${cliId}`].canMessage, shared[`cli:${cliId}`].messageReason],
+    [true, false, 'unsupported']);
+});

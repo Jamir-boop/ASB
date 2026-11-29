@@ -339,9 +339,11 @@ export function createAsbServer({
     const points = [...text].length;
     if (points > 4000) return { status: 413, body: { error: 'The message is too long.' } };
     if (points < 1) return invalidMessage;
-    // 2. Row: a local `claude-desktop-code` row takes a phone message; a member row (`m:`) forwards it (contract P2b §3).
+    // 2. Row: a local `claude-desktop-code` app row, or a Claude Code CLI row whose reader marks it `chat`, takes a phone
+    // message; a member row (`m:`) forwards it (contract P2b §3, contract H1).
     const thread = threadId === null ? null : await findThreadForAction(threadId);
-    if (!thread || thread.provider !== 'claude-desktop-code' || thread.surface !== 'app') return MESSAGE_NOT_ROW;
+    if (!thread || thread.provider !== 'claude-desktop-code'
+      || !(thread.surface === 'app' || (thread.surface === 'cli' && thread.chat === true))) return MESSAGE_NOT_ROW;
     // Contract P2b §3: the member route takes a LOCAL row only; its own member row must not forward to a third machine.
     if (localOnly && thread.remote) return MESSAGE_NOT_ROW;
     const device = givenDevice ?? answerDevice(headers);
@@ -476,7 +478,8 @@ export function createAsbServer({
   // Contract T: `tools` adds the tool items of the transcript.
   const threadChat = async (thread, limit = 0, tools = false) => {
     const sessionIds = thread?.[CLI_SESSION_IDS];
-    if (thread?.provider !== 'claude-desktop-code' || thread.remote || thread.remoteCache || thread.surface === 'cli' || !sessionIds?.length) {
+    // Contract H1: a Desktop app row and a Claude Code CLI row read the same transcript (`readClaudeChat`).
+    if (thread?.provider !== 'claude-desktop-code' || thread.remote || thread.remoteCache || !sessionIds?.length) {
       return { status: 404, body: { error: 'No chat for this session.' } };
     }
     try {
@@ -1395,8 +1398,9 @@ export function createAsbServer({
   // Contract T: `tools` adds the tool items (`/peer/v1/chat?...&tools=1`).
   server.chatMember = async (threadId, { tools = false } = {}) => {
     const thread = await findThreadForAction(threadId);
-    // The member runs its own chat reader for a LOCAL Desktop row only; any other row is the peer body's 404.
-    if (!thread || thread.remote || thread.remoteCache || thread.provider !== 'claude-desktop-code' || thread.surface === 'cli') {
+    // The member runs its own chat reader for a LOCAL row with a reader (Desktop app or Claude Code CLI, contract H1); any other
+    // row is the peer body's 404.
+    if (!thread || thread.remote || thread.remoteCache || thread.provider !== 'claude-desktop-code' || !thread[CLI_SESSION_IDS]?.length) {
       return { status: 404, body: { error: 'Thread not found' } };
     }
     return threadChat(thread, 0, tools === true);

@@ -74,6 +74,10 @@ async function transcript(t, name = 'chat') {
 // One made-up member engine: a local Desktop row with a card, a relay that records each frame, and the P2b server methods.
 async function memberServer(t, options = {}) {
   const { projectsDir } = await transcript(t, 'member');
+  // Contract H1: a caller can give its own rows (a Claude Code CLI row); else the Desktop row with a card.
+  const rows = options.rows ?? null;
+  // The live-inbox read resolves <projectsDir parent>/sessions with realpath, so it must exist for a `cli` record to count.
+  if (options.liveInbox) await mkdir(path.join(path.dirname(projectsDir), 'sessions'), { recursive: true });
   const state = { sendText: options.sendText !== false, message: options.message !== false, relay: true, bind: true };
   const frames = [];
   const machineRelay = {
@@ -89,14 +93,14 @@ async function memberServer(t, options = {}) {
     answerEnabled: () => state.sendText, phonePaired: async () => true, messageReady: () => state.message,
     phoneGateway: { sendTextReady: () => state.sendText, messageReady: () => state.message },
     machineIdentity: () => ({ machineId: MACHINE, machineName: 'member' }), referenceScopes: () => () => SCOPE, machineRelay,
-    readClaudeRegistryFolder: async () => [{ entrypoint: 'claude-desktop', hostSessionId: LOCAL, messagingSocketPath: '/synthetic.sock' }],
+    readClaudeRegistryFolder: async () => options.registry ?? [{ entrypoint: 'claude-desktop', hostSessionId: LOCAL, messagingSocketPath: '/synthetic.sock' }],
     bindMemberTarget: async (request) => state.bind ? { apiVersion: 1, ok: true, pid: process.pid, binding: { registryHome: '/synthetic/sessions',
       runtimeSessionId: '22222222-2222-4222-8222-222222222222', pid: 4242, procStart: '100', messagingSocketPath: '/synthetic.sock',
       msgId: request?.msgId ?? REQUEST_ID, hostSessionId: LOCAL, expiresAtMs: Date.now() + 10_000 } } : { ok: false, code: 'not-live' },
     readSources: async () => [{ id: 'claude-desktop-code', provider: 'claude-desktop-code', enabled: true, projectsDir }],
     loadDashboard: async ({ machine } = {}) => {
-      const built = buildSwitchboardDashboard([desktopRow()], [], Date.now(), machine ?? { machineId: MACHINE, machineName: 'member' });
-      Object.defineProperty(built.threads[0], NEXT_STEP, { value: { ...card } });
+      const built = buildSwitchboardDashboard(rows ?? [desktopRow()], [], Date.now(), machine ?? { machineId: MACHINE, machineName: 'member' });
+      if (!rows) Object.defineProperty(built.threads[0], NEXT_STEP, { value: { ...card } });
       return built;
     } });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -836,6 +840,46 @@ async function joinBoth(t, a, b) {
 
 const askBody = () => ({ requestId: REQUEST_ID, answers: [{ selected: ['Go on'] }] });
 
+test('contract H1: the home keeps a member CLI row\'s chat and canMessage, and an old member stays unsupported', async (t) => {
+  // The home row loop over a real member export: a Desktop app row and a Claude Code CLI row with `chat`, each with canMessage.
+  const { createSwitchboardServer: createBoard } = await import('../src/switchboard.mjs');
+  const cliRow = { id: `cli:${CLI}`, externalId: CLI, provider: 'claude-desktop-code', providerLabel: 'Claude Code CLI', source: 'claude-cli',
+    sourceId: 'claude-desktop-code', surface: 'cli', title: 'CLI member', state: 'idle', updatedAtMs: 1_000, canMessage: true, chat: true };
+  const scan = async (flag) => {
+    // The member's own export, through the real merge (machine-peers filter) and the home's member loop (switchboard filter).
+    const member = { machineId: MEMBER, name: 'member' };
+    // The group sessions reply carries the row fields on top of the plain export (as `machine-group` does).
+    const base = exportLocalSessions({ threads: [], messages: [] }, member, 1_000);
+    const plain = (row) => Object.fromEntries(Object.keys(EXPORT_FIELDS).filter((key) => row[key] !== undefined).map((key) => [key, row[key]]));
+    const sessions = { ...base, rows: [plain(desktopRow({ chat: true })), plain(cliRow)].map((row) => ({ ...row,
+      chat: true, ...(row.provider === 'claude-desktop-code' && row.surface === 'app' ? { canMessage: false } : { canMessage: true }) })),
+      keys: {}, incoming: [] };
+    const server = createBoard({ sourceToken: TOKEN, pendingStatePath: false, palettePath: false, dashboardWatchPaths: [], messageReady: () => true,
+      phoneGateway: { sendTextReady: () => true, messageReady: () => true },
+      machineIdentity: () => ({ machineId: MACHINE, machineName: 'home' }), referenceScopes: () => () => SCOPE,
+      readSources: async () => [], readClaudeRegistryFolder: async () => [],
+      machineGroup: { merge: (dashboard) => mergePeerRows(dashboard, [{ member, online: true, lastOkAtMs: Date.now(),
+        sessions: flag ? { ...sessions, phoneMessages: flag } : sessions }], { machineId: MACHINE, name: 'home' }), memberIds: () => [MEMBER] },
+      loadDashboard: async () => ({ providers: [], threads: [] }) });
+    const rows = (await server.dashboardForRequest({ force: true })).threads;
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+    return Object.fromEntries(rows.map((row) => [row.providerLabel, row]));
+  };
+  // A current member flags chat and message: the CLI row carries both, and a Desktop row keeps its own canMessage.
+  const current = await scan({ api: 1, device: true, chat: true, message: true });
+  assert.deepEqual([current['Claude Code CLI'].chat, current['Claude Code CLI'].canMessage, current['Claude Code CLI'].messageReason],
+    [true, true, undefined]);
+  assert.deepEqual([current['Claude Desktop Code'].chat, current['Claude Desktop Code'].canMessage], [true, false]);
+  // The member's chat flag off: no member row gets chat; its canMessage stays (the message flag is on).
+  const noChat = await scan({ api: 1, device: true, chat: false, message: true });
+  assert.deepEqual([noChat['Claude Code CLI'].chat, noChat['Claude Code CLI'].canMessage], [undefined, true]);
+  // An old member (no phoneMessages flag): no chat and no canMessage true, so the CLI row is unsupported.
+  const oldMember = await scan(null);
+  assert.deepEqual([oldMember['Claude Code CLI'].chat, oldMember['Claude Code CLI'].canMessage, oldMember['Claude Code CLI'].messageReason],
+    [undefined, false, 'unsupported']);
+});
+
 test('a member row keeps its member\'s canMessage false and its reason, and the home refuses the send', async (t) => {
   // The member row loop of the dashboard scan, over the member export rows with the member's own message state.
   const { createSwitchboardServer: createBoard } = await import('../src/switchboard.mjs');
@@ -1033,4 +1077,32 @@ tlsTest('two engines: the member switch off is unsupported and 404, the member o
     headers: { origin: `http://127.0.0.1:${a.port}`, 'content-type': 'application/json', 'x-asb-phone-device-id': device.id,
       'x-asb-phone-device-name': encodeURIComponent(device.name) }, body: { messageId: 'c'.repeat(32), text: 'x' } });
   assert.deepEqual([offlineMessage.status, offlineMessage.body], [503, { error: 'Not confirmed. Try again: the session gets it only once.' }]);
+});
+
+test('contract H1: a member CLI row answers chat and takes a message with its own cli record; the home keeps the fields', async (t) => {
+  const CLI_SESSION = CLI;
+  const cliRow = { id: `cli:${CLI_SESSION}`, externalId: CLI_SESSION, provider: 'claude-desktop-code', providerLabel: 'Claude Code CLI',
+    source: 'claude-cli', sourceId: 'claude-desktop-code', surface: 'cli', title: 'CLI member task', updatedAtMs: 1_000, cliSessionId: CLI_SESSION };
+  const f = await memberServer(t, { rows: [cliRow], liveInbox: true,
+    registry: [{ entrypoint: 'cli', sessionId: CLI_SESSION, messagingSocketPath: '/synthetic/cli.sock' }] });
+  // The member chat: the CLI row's own transcript through `readClaudeChat`, the P1 shape.
+  const chat = await f.server.chatMember(`cli:${CLI_SESSION}`);
+  assert.equal(chat.status, 200);
+  assert.deepEqual([chat.body.api, chat.body.threadId], [1, `cli:${CLI_SESSION}`]);
+  assert.deepEqual(chat.body.turns.map((turn) => turn.text), ['Synthetic prompt.', 'Synthetic reply.']);
+  const withTools = await f.server.chatMember(`cli:${CLI_SESSION}`, { tools: true });
+  assert.deepEqual(withTools.body.turns.map((turn) => turn.role), ['user', 'assistant', 'tool']);
+  // The member message: the CLI row takes it, one frame, and the same messageId is stored.
+  f.frames.length = 0;
+  assert.deepEqual(await f.server.messageMember(`cli:${CLI_SESSION}`, { messageId: 'a'.repeat(32), text: 'Hello CLI.' }, device),
+    { status: 200, body: { sent: true } });
+  assert.equal(f.frames.length, 1);
+  assert.deepEqual(await f.server.messageMember(`cli:${CLI_SESSION}`, { messageId: 'a'.repeat(32), text: 'Hello CLI.' }, device),
+    { status: 200, body: { sent: true } });
+  assert.equal(f.frames.length, 1);
+  // The member chat keys on the CLI session IDs, not on the surface: a CLI row with none is the peer body's 404.
+  const { cliSessionId: _noIds, ...bareBase } = cliRow;
+  const bare = await memberServer(t, { rows: [bareBase], liveInbox: true,
+    registry: [{ entrypoint: 'cli', sessionId: CLI_SESSION, messagingSocketPath: '/synthetic/cli.sock' }] });
+  assert.deepEqual(await bare.server.chatMember(`cli:${CLI_SESSION}`), { status: 404, body: { error: 'Thread not found' } });
 });
