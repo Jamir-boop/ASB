@@ -473,7 +473,8 @@ export function createAsbServer({
   // The frame text of one phone message (contract P2, network): one line from the phone, then the text as it is.
   const phoneMessageText = (deviceName, text) => `[Sent from the owner's phone (${phoneDeviceName(deviceName)}) through ASB.]\n${text}`;
   // The P1 chat reply of one local Desktop Code row, or the P1 404. The member route and the loopback route share it.
-  const threadChat = async (thread, limit = 0) => {
+  // Contract T: `tools` adds the tool items of the transcript.
+  const threadChat = async (thread, limit = 0, tools = false) => {
     const sessionIds = thread?.[CLI_SESSION_IDS];
     if (thread?.provider !== 'claude-desktop-code' || thread.remote || thread.remoteCache || thread.surface === 'cli' || !sessionIds?.length) {
       return { status: 404, body: { error: 'No chat for this session.' } };
@@ -483,7 +484,8 @@ export function createAsbServer({
       const source = (Array.isArray(sources) ? sources : []).find((item) => item.id === thread.sourceId);
       const file = await claudeChatFile(source?.projectsDir, sessionIds);
       if (!file) return { status: 404, body: { error: 'No chat for this session.' } };
-      return { status: 200, body: { api: 1, threadId: thread.id, ...await readClaudeChat(file, limit ? { limit } : {}) } };
+      return { status: 200, body: { api: 1, threadId: thread.id, ...await readClaudeChat(file, {
+        ...(limit ? { limit } : {}), ...(tools ? { tools } : {}) }) } };
     } catch { return { status: 404, body: { error: 'No chat for this session.' } }; }
   };
   const server = http.createServer(async (request, response) => {
@@ -1261,8 +1263,11 @@ export function createAsbServer({
       let threadId = null;
       try { threadId = decodeURIComponent(chatRoute); } catch {}
       const limit = url.searchParams.getAll('limit');
-      if (threadId === null || [...url.searchParams.keys()].some((name) => name !== 'limit') || limit.length > 1
-        || (limit.length && (!/^[1-9][0-9]?$/.test(limit[0]) || Number(limit[0]) > 30))) {
+      const toolsValues = url.searchParams.getAll('tools');
+      const tools = toolsValues.length === 1 && toolsValues[0] === '1';
+      if (threadId === null || [...url.searchParams.keys()].some((name) => name !== 'limit' && name !== 'tools') || limit.length > 1
+        || (limit.length && (!/^[1-9][0-9]?$/.test(limit[0]) || Number(limit[0]) > 30))
+        || toolsValues.length > 1 || (toolsValues.length && toolsValues[0] !== '1')) {
         sendJson(response, 400, { error: 'Invalid query.' });
         return;
       }
@@ -1272,16 +1277,19 @@ export function createAsbServer({
         // Contract P2b §2: a member row at home only with the home sendText and the member's chat flag, forwarded and checked.
         if (thread?.remote) {
           if (!sendTextReady() || thread.chat !== true || !machineGroup?.fetchMember) { noChat(); return; }
+          // Contract T: the member gets `tools=1` only when the phone asked and the member exports `phoneTools`.
+          const memberTools = tools && machineGroup.phoneTools?.(thread.machineId) === true;
           const memberThreadId = thread.id.slice(`m:${thread.machineId}:`.length);
           let reply;
-          try { reply = await machineGroup.fetchMember(thread.machineId, `/peer/v1/chat?threadId=${encodeURIComponent(memberThreadId)}`,
+          try { reply = await machineGroup.fetchMember(thread.machineId,
+            `/peer/v1/chat?threadId=${encodeURIComponent(memberThreadId)}${memberTools ? '&tools=1' : ''}`,
             { timeoutMs: 10_000, maxBytes: CHAT_MAX_REPLY_BYTES }); } catch { reply = null; }
           const value = reply?.status === 200 ? validChatReply(reply.body) : null;
           if (!value) { sendJson(response, 503, { error: 'Cannot load the chat. Retrying.' }); return; }
           sendJson(response, 200, value);
           return;
         }
-        const value = await threadChat(thread, limit.length ? Number(limit[0]) : 0);
+        const value = await threadChat(thread, limit.length ? Number(limit[0]) : 0, tools);
         sendJson(response, value.status, value.body);
       } catch { noChat(); }
       return;
@@ -1362,13 +1370,14 @@ export function createAsbServer({
   server.dashboardForRequest = dashboardForRequest;
   if (claudeQuestions) server.answerLocalThread = (threadId, body, device) => answerThread(threadId, body, true, {}, device);
   // Contract P2b: the member routes of /peer/v1/chat and /peer/v1/message. The member's own switches gate them.
-  server.chatMember = async (threadId) => {
+  // Contract T: `tools` adds the tool items (`/peer/v1/chat?...&tools=1`).
+  server.chatMember = async (threadId, { tools = false } = {}) => {
     const thread = await findThreadForAction(threadId);
     // The member runs its own chat reader for a LOCAL Desktop row only; any other row is the peer body's 404.
     if (!thread || thread.remote || thread.remoteCache || thread.provider !== 'claude-desktop-code' || thread.surface === 'cli') {
       return { status: 404, body: { error: 'Thread not found' } };
     }
-    return threadChat(thread);
+    return threadChat(thread, 0, tools === true);
   };
   server.messageMember = (threadId, body, device) => messageThread(threadId, body, {}, device, true);
   server.hasOpenPhoneRequests = () => Boolean(claudeQuestions?.openRecords().length);

@@ -149,8 +149,10 @@ export function validExport(value, member) {
   const phoneMessages = fields(messages, ['api', 'device', 'chat', 'message']) && messages.api === 1
     && BOOLEAN(messages.device) && BOOLEAN(messages.chat) && BOOLEAN(messages.message)
     ? { api: 1, device: messages.device, chat: messages.chat, message: messages.message } : null;
+  // Contract T: the member's tool items of the chat. Only boolean true, and never a key of phoneMessages.
+  const phoneTools = value.phoneTools === true;
   return { refreshIntervalMs: value.refreshIntervalMs === 2_000 ? 2_000 : 5_000, rows, keys, incoming,
-    ...(phoneAnswers ? { phoneAnswers } : {}), ...(phoneMessages ? { phoneMessages } : {}) };
+    ...(phoneAnswers ? { phoneAnswers } : {}), ...(phoneMessages ? { phoneMessages } : {}), ...(phoneTools ? { phoneTools } : {}) };
 }
 
 // Plan 13.4.3: add the rows of each member to this engine's dashboard, in place.

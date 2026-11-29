@@ -221,7 +221,8 @@ gatewayTest('bearer authentication needs the exact token and hello reports the p
   const machineId = (await gateway.status()).fingerprint.slice(0, 16);
   assert.match(machineId, /^[0-9a-f]{16}$/);
   assert.deepEqual(response.json, { api: 1, asbVersion: '1.8.1', deviceId: paired.deviceId, serverName: 'Test PC & lab',
-    addresses: [{ kind: 'lan', address: '127.0.0.1' }], port, machineId, engines: [], sendText: false, answer: false, approve: false, message: false });
+    addresses: [{ kind: 'lan', address: '127.0.0.1' }], port, machineId, engines: [], sendText: false, answer: false, approve: false, message: false,
+    chatTools: true });
   // Hook states are only in the loopback GET /api/phone, which the gateway never forwards.
   assert.equal(Object.hasOwn(response.json, 'codexHook'), false);
   assert.ok(!response.text.includes('claudeHook') && !response.text.includes(os.homedir()) && !response.text.includes(os.tmpdir()));
@@ -240,7 +241,7 @@ gatewayTest('hello lists the group engines with the live values of this engine, 
   const engines = [{ ...self, addresses: [{ kind: 'lan', address: '127.0.0.1' }], port }, other];
   const paired = (await pair()).json;
   const own = await request('/phone/v1/hello', { token: paired.token });
-  assert.deepEqual(Object.keys(own.json), ['api', 'asbVersion', 'deviceId', 'serverName', 'addresses', 'port', 'machineId', 'engines', 'sendText', 'answer', 'approve', 'message']);
+  assert.deepEqual(Object.keys(own.json), ['api', 'asbVersion', 'deviceId', 'serverName', 'addresses', 'port', 'machineId', 'engines', 'sendText', 'answer', 'approve', 'message', 'chatTools']);
   assert.deepEqual([own.json.machineId, own.json.engines], [fingerprint.slice(0, 16), engines]);
   const shared = await request('/phone/v1/hello', { token: sharedToken });
   assert.equal(shared.status, 200);
@@ -1295,6 +1296,26 @@ gatewayTest('the hello query goes to peer.seen with the caller fingerprint, and 
   assert.deepEqual(calls.map(([, params]) => params), [{}, { a: 'lan:127.0.0.9', p: '4998' }, { a: '\uFFFD%A', p: '1' }, { p: 'throw' }, { a: 'y' }]);
 });
 
+gatewayTest('the member chat route takes threadId and the one tools=1, and refuses every other query', async (t) => {
+  const calls = [];
+  const relay = { chat: async (threadId, tools) => { calls.push([threadId, tools]); return { status: 200, body: {
+    api: 1, threadId, more: false, turns: [{ role: 'tool', name: 'Bash', label: 'Made-up', state: 'done', atMs: 1 }] } }; } };
+  const { peer, joiner, joinBody, code } = await peerFixture(t, { relay });
+  assert.equal((await peer('/peer/v1/join', { method: 'POST', as: joiner, body: joinBody(await code()) })).status, 200);
+  const ok = await peer('/peer/v1/chat?threadId=claude-desktop-code%3Alocal_x', { as: joiner });
+  assert.deepEqual([ok.status, ok.json.turns[0].name], [200, 'Bash']);
+  assert.deepEqual(calls.at(-1), ['claude-desktop-code:local_x', false]);
+  assert.equal((await peer('/peer/v1/chat?threadId=claude-desktop-code%3Alocal_x&tools=1', { as: joiner })).status, 200);
+  assert.deepEqual(calls.at(-1), ['claude-desktop-code:local_x', true]);
+  const count = calls.length;
+  for (const query of ['?tools=1', '?threadId=x&tools=0', '?threadId=x&tools=', '?threadId=x&tools=1&tools=1',
+    '?threadId=x&tools=true', '?threadId=x&extra=1']) {
+    assert.deepEqual([(await peer(`/peer/v1/chat${query}`, { as: joiner })).status, (await peer(`/peer/v1/chat${query}`, { as: joiner })).json],
+      [400, { error: 'Invalid query.' }], query);
+  }
+  assert.equal(calls.length, count, 'no bad query reaches peer.chat');
+});
+
 gatewayTest('a removed certificate gets 410 on the member routes, and 410 does not count toward the throttle', async (t) => {
   const { group, peer, joiner, stranger, joinBody, code } = await peerFixture(t);
   assert.equal((await peer('/peer/v1/join', { method: 'POST', as: joiner, body: joinBody(await code()) })).status, 200);
@@ -1542,10 +1563,19 @@ gatewayTest('the session chat route is off with message text, proxies a checked 
   assert.equal((await request(chat, { token })).text, body);
   assert.deepEqual(records.map((record) => record.url), ['/api/threads/source%3Aid/chat']);
   records.length = 0;
-  for (const query of ['?limit=0', '?limit=31', '?limit=8&limit=9', '?limit=', '?extra=1', '?limit=7&extra=1']) {
+  for (const query of ['?limit=0', '?limit=31', '?limit=8&limit=9', '?limit=', '?extra=1', '?limit=7&extra=1',
+    '?tools=0', '?tools=2', '?tools=', '?tools=1&tools=1', '?tools=1&extra=1', '?tools=true']) {
     assert.deepEqual([(await request(`${chat}${query}`, { token })).status, (await request(`${chat}${query}`, { token })).json],
       [400, { error: 'Invalid query.' }], query);
   }
+  // Contract T: `tools=1` once, alone or with a limit, and the rebuilt query is forwarded.
+  records.length = 0;
+  assert.equal((await request(`${chat}?tools=1`, { token })).status, 200);
+  assert.deepEqual(records.map((record) => record.url), ['/api/threads/source%3Aid/chat?tools=1']);
+  records.length = 0;
+  assert.equal((await request(`${chat}?limit=5&tools=1`, { token })).status, 200);
+  assert.deepEqual(records.map((record) => record.url), ['/api/threads/source%3Aid/chat?limit=5&tools=1']);
+  records.length = 0;
   assert.equal((await request(chat)).status, 401);
   assert.equal((await request(chat, { method: 'POST', token, body: {} })).status, 405);
   assert.deepEqual(records, []);

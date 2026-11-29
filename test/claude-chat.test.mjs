@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import * as chat from '../src/claude-chat.mjs';
@@ -181,4 +182,319 @@ test('only typed prompts are user turns: origins, skipped tags, and older-shape 
     'STDOUTTYPEMARK', 'UNKNOWNORIGINMARK', 'NONAMEMARK', 'from-session', 'from-name', 'cross-session-message']) {
     assert.ok(!text.includes(marker), marker);
   }
+});
+
+// Contract T: the tool items of one made-up transcript, with every label rule and the four states.
+test('with tools the reply adds one short item per tool call, its name, its label, its state, and never its record', async (t) => {
+  const { file } = await fixture(t);
+  await writeFile(file, jsonl([
+    { type: 'user', timestamp: at(1), message: { content: 'Made-up task.' } },
+    { type: 'assistant', timestamp: at(2), message: { id: 'm1', content: [
+      { type: 'tool_use', id: 'b1', name: 'Bash', input: { command: 'echo COMMANDMARK', description: 'List the made-up folder' } },
+      { type: 'tool_use', id: 'b2', name: 'Bash', input: { command: 'echo NO-DESCRIPTION' } }] } },
+    { type: 'user', timestamp: at(3), message: { content: [
+      { type: 'tool_result', tool_use_id: 'b1', content: 'RESULTMARK' },
+      { type: 'tool_result', tool_use_id: 'b2', content: 'RESULTMARK', is_error: true }] } },
+    { type: 'assistant', timestamp: at(4), message: { id: 'm2', content: [
+      { type: 'tool_use', id: 'r1', name: 'Read', input: { file_path: '/home/made-up/work/notes.txt' } },
+      { type: 'tool_use', id: 'e1', name: 'Edit', input: { file_path: '/srv/app/src/main.mjs', old_string: 'OLDMARK', new_string: 'NEWMARK' } },
+      { type: 'tool_use', id: 'w1', name: 'Write', input: { file_path: 'relative/out.txt', content: 'CONTENTMARK' } },
+      { type: 'tool_use', id: 'n1', name: 'NotebookEdit', input: { notebook_path: '/tmp/a/b/book.ipynb' } },
+      { type: 'tool_use', id: 'g1', name: 'Grep', input: { pattern: 'search-term', path: '/srv' } },
+      { type: 'tool_use', id: 'gl1', name: 'Glob', input: { pattern: '**/*.mjs' } },
+      { type: 'tool_use', id: 'a1', name: 'Agent', input: { description: 'Review the made-up change', prompt: 'PROMPTMARK' } },
+      { type: 'tool_use', id: 't1', name: 'Task', input: { description: 'Made-up task agent' } },
+      { type: 'tool_use', id: 'wf1', name: 'WebFetch', input: { url: 'https://docs.example.com/path?q=1', prompt: 'FETCHMARK' } },
+      { type: 'tool_use', id: 'wf2', name: 'WebFetch', input: { url: 'not a url' } },
+      { type: 'tool_use', id: 'ws1', name: 'WebSearch', input: { query: 'made-up query' } },
+      { type: 'tool_use', id: 's1', name: 'Skill', input: { skill: 'made-up-skill' } },
+      { type: 'tool_use', id: 'sm1', name: 'SendMessage', input: { to: 'asb-main', message: 'SENDMARK' } },
+      { type: 'tool_use', id: 'mcp1', name: 'mcp__ccd_turn__wrap_up', input: { recap: 'RECAPMARK' } }] } },
+    { type: 'user', timestamp: at(5), message: { content: [{ type: 'tool_result', tool_use_id: 'r1', content: 'READMARK' }] } },
+    { type: 'assistant', timestamp: at(6), message: { id: 'm3', content: [
+      { type: 'tool_use', id: 'run1', name: 'Bash', input: { description: 'Still running' } }] } },
+  ].flatMap((record) => record.message?.id === 'm2'
+    // Two runs, so neither is over 12: a text turn between them makes no difference to the items.
+    ? [{ ...record, message: { ...record.message, id: 'm2a', content: record.message.content.slice(0, 7) } },
+      { type: 'assistant', timestamp: at(4), message: { id: 'm2b', content: [{ type: 'text', text: 'Middle answer.' }] } },
+      { ...record, message: { ...record.message, id: 'm2c', content: record.message.content.slice(7) } }]
+    : [record])));
+  const reply = await readClaudeChat(file, { tools: true });
+  assert.deepEqual(reply.turns.filter((turn) => turn.role !== 'assistant').map((turn) => [turn.role, turn.name ?? turn.text, turn.label, turn.state]), [
+    ['user', 'Made-up task.', undefined, undefined],
+    ['tool', 'Bash', 'List the made-up folder', 'done'],
+    ['tool', 'Bash', '', 'failed'],
+    ['tool', 'Read', 'work/notes.txt', 'done'],
+    ['tool', 'Edit', 'src/main.mjs', 'stopped'],
+    ['tool', 'Write', 'relative/out.txt', 'stopped'],
+    ['tool', 'NotebookEdit', 'b/book.ipynb', 'stopped'],
+    ['tool', 'Grep', 'search-term', 'stopped'],
+    ['tool', 'Glob', '**/*.mjs', 'stopped'],
+    ['tool', 'Agent', 'Review the made-up change', 'stopped'],
+    ['tool', 'Task', 'Made-up task agent', 'stopped'],
+    ['tool', 'WebFetch', 'docs.example.com', 'stopped'],
+    ['tool', 'WebFetch', '', 'stopped'],
+    ['tool', 'WebSearch', 'made-up query', 'stopped'],
+    ['tool', 'Skill', 'made-up-skill', 'stopped'],
+    ['tool', 'SendMessage', 'asb-main', 'stopped'],
+    ['tool', 'wrap_up', '', 'stopped'],
+    ['tool', 'Bash', 'Still running', 'running'],
+  ]);
+  // No command, prompt, content, old or new value, URL, or result text is in the reply; no text turn for the tool records.
+  const text = JSON.stringify(reply);
+  for (const marker of ['COMMANDMARK', 'NO-DESCRIPTION', 'RESULTMARK', 'OLDMARK', 'NEWMARK', 'CONTENTMARK', 'PROMPTMARK',
+    'FETCHMARK', 'SENDMARK', 'RECAPMARK', 'READMARK', 'echo ', 'not a url', 'docs.example.com/path']) assert.ok(!text.includes(marker), marker);
+  assert.deepEqual(reply.turns.filter((turn) => turn.role === 'assistant').map((turn) => turn.text), ['Middle answer.']);
+});
+
+test('the tool label removes system reminders, keeps the first line, drops control characters, and cuts to 120 code points', async (t) => {
+  const { file } = await fixture(t);
+  const description = `<system-reminder>REMINDERMARK</system-reminder>First line\u0007\nSecond line`;
+  await writeFile(file, jsonl([
+    { type: 'assistant', timestamp: at(1), message: { id: 'm1', content: [
+      { type: 'tool_use', id: 'a1', name: 'Bash', input: { description } },
+      { type: 'tool_use', id: 'a2', name: 'Bash', input: { description: `${'x'.repeat(119)}\nTAILMARK` } },
+      { type: 'tool_use', id: 'a3', name: 'Bash', input: { description: '𝄞'.repeat(200) } }] } },
+    { type: 'user', timestamp: at(2), message: { content: [
+      ...['a1', 'a2', 'a3'].map((tool_use_id) => ({ type: 'tool_result', tool_use_id, content: 'ok' }))] } },
+  ]));
+  const items = (await readClaudeChat(file, { tools: true })).turns;
+  assert.deepEqual(items.map((item) => item.label).slice(0, 2), ['First line', 'x'.repeat(119)]);
+  assert.equal([...items[2].label].length, 120);
+  assert.equal(items[2].label.endsWith('…'), false);
+});
+
+test('without tools the reply is exactly the P1 reply of a transcript that has tool calls, and the flag makes no item without it', async (t) => {
+  const { file } = await fixture(t);
+  await writeFile(file, jsonl([
+    { type: 'user', timestamp: at(1), message: { content: 'A made-up prompt.' } },
+    { type: 'assistant', timestamp: at(2), message: { id: 'm1', content: [{ type: 'text', text: 'A made-up reply.' },
+      { type: 'tool_use', id: 'b1', name: 'Bash', input: { command: 'echo TOOLMARK', description: 'A made-up command' } }] } },
+    { type: 'user', timestamp: at(3), message: { content: [{ type: 'tool_result', tool_use_id: 'b1', content: 'RESULTMARK' }] } },
+  ]));
+  const old = await readClaudeChat(file);
+  assert.deepEqual(old, { turns: [
+    { role: 'user', text: 'A made-up prompt.', atMs: atMs(1), cut: false },
+    { role: 'assistant', text: 'A made-up reply.', atMs: atMs(2), cut: false },
+  ], more: false });
+  assert.deepEqual(await readClaudeChat(file, { tools: false }), old);
+  assert.equal(JSON.stringify(await readClaudeChat(file, { tools: false })), JSON.stringify(old));
+});
+
+test('tool items are not text turns: the limit counts text turns only', async (t) => {
+  const { file } = await fixture(t);
+  const records = [];
+  for (let n = 1; n <= 35; n++) {
+    records.push({ type: 'assistant', timestamp: at(n % 60), message: { id: `m${n}`, content: [
+      { type: 'tool_use', id: `t${n}`, name: 'Read', input: { file_path: `/work/f${n}.txt` } },
+      ...(n % 5 === 0 ? [{ type: 'text', text: `Answer ${n}.` }] : [])] } });
+    records.push({ type: 'user', timestamp: at(n % 60), message: { content: [{ type: 'tool_result', tool_use_id: `t${n}`, content: 'ok' }] } });
+  }
+  await writeFile(file, jsonl(records));
+  const reply = await readClaudeChat(file, { tools: true, limit: 3 });
+  assert.deepEqual(reply.turns.filter((turn) => turn.role !== 'tool').map((turn) => turn.text), ['Answer 25.', 'Answer 30.', 'Answer 35.']);
+  assert.equal(reply.more, true);
+  // The tool items from the first kept text turn on stay; the older ones are gone.
+  assert.equal(reply.turns.filter((turn) => turn.role === 'tool').length, 10);
+});
+
+test('at most 40 tool items stay, the newest kept', async (t) => {
+  const { file } = await fixture(t);
+  const records = [];
+  // Five runs of 10 tools, a text turn between, so no run is collapsed.
+  for (let n = 1; n <= 50; n++) {
+    records.push({ type: 'assistant', timestamp: at(n % 60), message: { id: `m${n}`, content: [
+      { type: 'tool_use', id: `t${n}`, name: 'Read', input: { file_path: `/work/f${n}.txt` } },
+      ...(n % 10 === 0 ? [{ type: 'text', text: `Answer ${n}.` }] : [])] } });
+    records.push({ type: 'user', timestamp: at(n % 60), message: { content: [{ type: 'tool_result', tool_use_id: `t${n}`, content: 'ok' }] } });
+  }
+  await writeFile(file, jsonl(records));
+  const reply = await readClaudeChat(file, { tools: true });
+  const tools = reply.turns.filter((turn) => turn.role === 'tool');
+  assert.equal(tools.length, 40);
+  assert.deepEqual(tools.map((turn) => turn.label), Array.from({ length: 40 }, (_, n) => `work/f${n + 11}.txt`));
+});
+
+test('a run of more than 12 tool items ends in one more item with the count of the rest of the run', async (t) => {
+  const { file } = await fixture(t);
+  await writeFile(file, jsonl([
+    { type: 'user', timestamp: at(1), message: { content: 'Made-up task.' } },
+    { type: 'assistant', timestamp: at(2), message: { id: 'm1', content: Array.from({ length: 15 }, (_, n) =>
+      ({ type: 'tool_use', id: `t${n}`, name: 'Read', input: { file_path: `/work/f${n}.txt` } })) } },
+    { type: 'user', timestamp: at(3), message: { content: Array.from({ length: 15 }, (_, n) =>
+      ({ type: 'tool_result', tool_use_id: `t${n}`, content: 'ok' })) } },
+    { type: 'assistant', timestamp: at(4), message: { id: 'm2', content: [{ type: 'text', text: 'Made-up answer.' }] } },
+  ]));
+  const reply = await readClaudeChat(file, { tools: true });
+  assert.deepEqual(reply.turns.map((turn) => turn.role), ['user', ...Array(12).fill('tool'), 'tool', 'assistant']);
+  assert.deepEqual(reply.turns[13], { role: 'tool', more: 3 });
+  // validChatReply takes the same reply.
+  const body = { api: 1, threadId: 'x', more: false, turns: reply.turns };
+  assert.deepEqual(validChatReply(body), body);
+});
+
+test('the 256 KiB cap drops tool items first, then the oldest text turns', async (t) => {
+  const { file } = await fixture(t);
+  const records = [];
+  // 30 turns of 2000 control characters are 12 KB each in JSON, so the reply exceeds the cap (as the P1 test).
+  for (let n = 1; n <= 30; n++) records.push({ type: 'user', timestamp: at(n % 60), message: { content: '\u0001'.repeat(2_000) } });
+  records.push({ type: 'assistant', timestamp: at(1), message: { id: 'm-tools', content: Array.from({ length: 5 }, (_, n) =>
+    ({ type: 'tool_use', id: `t${n}`, name: 'Read', input: { file_path: `/work/f${n}.txt` } })).concat([{ type: 'text', text: 'Newest answer.' }]) } });
+  await writeFile(file, jsonl(records));
+  const reply = await readClaudeChat(file, { tools: true });
+  assert.ok(Buffer.byteLength(JSON.stringify({ api: 1, threadId: 'x'.repeat(512), ...reply })) <= 256 * 1024);
+  // Every tool item is gone before an older text turn is dropped; the newest text turns and the answer stay.
+  assert.equal(reply.turns.filter((turn) => turn.role === 'tool').length, 0);
+  assert.equal(reply.turns.at(-1).text, 'Newest answer.');
+  assert.ok(reply.turns.length > 1 && reply.turns.length < 31, String(reply.turns.length));
+  assert.equal(reply.more, true);
+  // validChatReply takes the fitted reply.
+  const body = { api: 1, threadId: 'x', more: reply.more, turns: reply.turns };
+  assert.deepEqual(validChatReply(body), body);
+});
+
+// Contract T: validChatReply takes every tool item shape and every old P1 reply, and refuses a bad one.
+test('validChatReply takes the tool items and every old reply, and refuses a bad shape or a cap', () => {
+  const tool = (extra = {}) => ({ role: 'tool', name: 'Bash', label: 'Made-up label', state: 'done', atMs: 1, ...extra });
+  const ok = { api: 1, threadId: 'x', more: false, turns: [{ role: 'user', text: 'a', atMs: 1, cut: false },
+    ...Array(12).fill(null).map((_, n) => ({ ...tool(), atMs: n })), { role: 'tool', more: 3 },
+    { role: 'assistant', text: 'b', atMs: 2, cut: false }] };
+  assert.deepEqual(validChatReply(ok), ok);
+  for (const state of ['done', 'failed', 'running', 'stopped']) {
+    const value = { ...ok, turns: [tool({ state })] };
+    assert.deepEqual(validChatReply(value), value, state);
+  }
+  // The old P1 replies still pass, unchanged.
+  const old = { api: 1, threadId: 'x', more: true, turns: [{ role: 'peer', name: 'Phone', text: 'c', atMs: 3, cut: false, fromPhone: true }] };
+  assert.deepEqual(validChatReply(old), old);
+  const bad = [
+    { ...ok, turns: [tool({ state: 'pending' })] },
+    { ...ok, turns: [tool({ extra: 1 })] },
+    { ...ok, turns: [{ role: 'tool', name: 'Bash', label: 'l', state: 'done' }] },
+    { ...ok, turns: [tool({ name: 'x'.repeat(65) })] },
+    { ...ok, turns: [tool({ label: 'x'.repeat(121) })] },
+    { ...ok, turns: [tool({ atMs: 'x' })] },
+    { ...ok, turns: [{ role: 'tool', more: 0 }] },
+    { ...ok, turns: [{ role: 'tool', more: 1.5 }] },
+    { ...ok, turns: [{ role: 'tool', more: -2 }] },
+    { ...ok, turns: [{ role: 'tool', more: 3, name: 'Bash', label: '', state: 'done', atMs: 1 }] },
+    { ...ok, turns: [{ role: 'tool', more: 3, extra: 1 }] },
+    { ...ok, turns: [...Array(13).fill(tool()), { role: 'tool', more: 2 }] },
+    { ...ok, turns: [tool(), ...Array(13).fill(tool())] },
+    { ...ok, turns: [...Array(41).fill(null).map((_, n) => ({ ...tool(), atMs: n })),
+      ...Array.from({ length: 29 }, () => ({ role: 'user', text: 'a', atMs: 1, cut: false }))] },
+    // A tool item does not count as a text turn: 30 text turns with a run of 10 tools stay valid.
+    { ...ok, turns: [...Array.from({ length: 30 }, () => ({ role: 'user', text: 'a', atMs: 1, cut: false })),
+      ...Array.from({ length: 10 }, (_, n) => ({ ...tool(), atMs: n }))], valid: true },
+    { ...ok, turns: [...Array.from({ length: 31 }, () => ({ role: 'user', text: 'a', atMs: 1, cut: false }))] },
+  ];
+  for (const value of bad) {
+    const { valid = false, ...rest } = value;
+    if (valid) { assert.equal(validChatReply(rest).turns.length, 40); continue; }
+    assert.equal(validChatReply(rest), null, JSON.stringify(rest).slice(0, 120));
+  }
+});
+
+// Contract T: no secret-shaped value of a tool record is in the reply: not a Bash command, not a tool_result, not another input
+// field. Each value is made up and looks like a key, but none is real.
+test('a secret-shaped value in a Bash command, a tool_result, or another input field is never in the reply', async (t) => {
+  const { file } = await fixture(t);
+  const secret = (name) => `sk-${name}${'x'.repeat(40)}`;
+  await writeFile(file, jsonl([
+    { type: 'user', timestamp: at(1), message: { content: 'Made-up task.' } },
+    { type: 'assistant', timestamp: at(2), message: { id: 'm1', content: [
+      { type: 'tool_use', id: 'b1', name: 'Bash', input: { command: `export TOKEN=${secret('COMMAND')}`, description: 'Set the made-up token' } },
+      { type: 'tool_use', id: 'e1', name: 'Edit', input: { file_path: '/srv/app/env.txt', old_string: secret('OLD'), new_string: 'plain' } },
+      { type: 'tool_use', id: 'r1', name: 'Read', input: { file_path: '/srv/app/keys.txt' } }] } },
+    { type: 'user', timestamp: at(3), message: { content: [
+      { type: 'tool_result', tool_use_id: 'b1', content: `line\n${secret('RESULT')}\nend` },
+      { type: 'tool_result', tool_use_id: 'e1', content: 'ok' },
+      { type: 'tool_result', tool_use_id: 'r1', content: secret('READ') }] } },
+  ]));
+  const reply = await readClaudeChat(file, { tools: true });
+  const text = JSON.stringify(reply);
+  for (const name of ['COMMAND', 'OLD', 'RESULT', 'READ']) assert.equal(text.includes(`sk-${name}`), false, name);
+  assert.deepEqual(reply.turns.filter((turn) => turn.role === 'tool').map((turn) => [turn.name, turn.label, turn.state]), [
+    ['Bash', 'Set the made-up token', 'done'], ['Edit', 'app/env.txt', 'done'], ['Read', 'app/keys.txt', 'done']]);
+});
+
+// The P1 heap check: after one reader call and a full GC, none of the made-up markers of the transcript is in the heap. A child
+// process reads a made-up transcript with the markers, drops the reply, GCs, and writes a heap snapshot; this test scans the file.
+test('after the reply no made-up marker of the transcript stays in the heap', async (t) => {
+  const { dir, file } = await fixture(t);
+  const markers = ['HEAPRESULTMARK', 'HEAPCOMMANDMARK', 'HEAPOLDMARK'];
+  await writeFile(file, jsonl([
+    { type: 'user', timestamp: at(1), message: { content: 'Made-up task.' } },
+    { type: 'assistant', timestamp: at(2), message: { id: 'm1', content: [
+      { type: 'tool_use', id: 'b1', name: 'Bash', input: { command: `echo ${markers[1]}`, description: 'Made-up command' } },
+      { type: 'tool_use', id: 'e1', name: 'Edit', input: { file_path: '/srv/a.txt', old_string: markers[2], new_string: 'b' } }] } },
+    { type: 'user', timestamp: at(3), message: { content: [
+      { type: 'tool_result', tool_use_id: 'b1', content: markers[0] }, { type: 'tool_result', tool_use_id: 'e1', content: 'ok' }] } },
+  ]));
+  const snapshot = path.join(dir, 'heap.snapshot');
+  const script = path.join(dir, 'heap-run.mjs');
+  const reader = new URL('../src/claude-chat.mjs', import.meta.url).href;
+  await writeFile(script, [
+    `import v8 from 'node:v8';`,
+    `import { readClaudeChat } from ${JSON.stringify(reader)};`,
+    `let reply = await readClaudeChat(${JSON.stringify(file)}, { tools: true });`,
+    `if (!reply.turns.length) throw new Error('no reply');`,
+    `reply = null;`,
+    `globalThis.gc(); globalThis.gc();`,
+    `v8.writeHeapSnapshot(${JSON.stringify(snapshot)});`,
+    `console.log('done');`,
+  ].join('\n'));
+  execFileSync(process.execPath, ['--expose-gc', script], { stdio: ['ignore', 'ignore', 'inherit'], env: { ...process.env, HOME: dir } });
+  const heap = await readFile(snapshot, 'utf8');
+  for (const marker of markers) assert.equal(heap.includes(marker), false, marker);
+});
+
+test('a sidechain tool_use gives no item, and the MCP short name and the name cut follow the contract', async (t) => {
+  const { file } = await fixture(t);
+  await writeFile(file, jsonl([
+    { type: 'user', timestamp: at(1), message: { content: 'Made-up task.' } },
+    { type: 'assistant', isSidechain: true, timestamp: at(2), message: { id: 'side', content: [
+      { type: 'tool_use', id: 's1', name: 'Bash', input: { command: 'echo SIDETOOLMARK', description: 'SIDELABELMARK' } }] } },
+    { type: 'assistant', timestamp: at(3), message: { id: 'm1', content: [
+      { type: 'tool_use', id: 'x1', name: `mcp__server__${'n'.repeat(80)}`, input: { anything: 'MCPINPUTMARK' } },
+      { type: 'tool_use', id: 'x2', name: 'mcp__server__short', input: {} },
+      { type: 'tool_use', id: 'x3', name: 'mcp__onlyserver', input: {} },
+      { type: 'tool_use', id: 'x4', name: 'Unknown', input: { file_path: '/a/b.txt', description: 'IGNOREDMARK' } }] } },
+    { type: 'user', timestamp: at(4), message: { content: ['x1', 'x2', 'x3', 'x4'].map((tool_use_id) =>
+      ({ type: 'tool_result', tool_use_id, content: 'ok' })) } },
+  ]));
+  const items = (await readClaudeChat(file, { tools: true })).turns.filter((turn) => turn.role === 'tool');
+  assert.deepEqual(items.map((item) => [item.name, item.label]), [
+    ['n'.repeat(64), ''], ['short', ''], ['mcp__onlyserver', ''], ['Unknown', '']]);
+  const text = JSON.stringify(items);
+  for (const marker of ['SIDETOOLMARK', 'SIDELABELMARK', 'MCPINPUTMARK', 'IGNOREDMARK', '/a/b.txt']) assert.equal(text.includes(marker), false, marker);
+});
+
+test('the size cut measures the collapsed reply, so a run that fits only after collapse keeps all its items', async (t) => {
+  const { file } = await fixture(t);
+  // 40 tool items in one run with a big label each, plus text turns that fill the rest of the cap: the plain list is over 256 KiB,
+  // the collapsed reply (12 items and one `more`) is not. A measure of the plain list would drop every tool before a text turn.
+  const label = '\u0001'.repeat(120);
+  const tools = Array.from({ length: 40 }, (_, n) => ({ role: 'tool', name: 'Bash', label, state: 'done', atMs: 1 }));
+  const text = '\u0001'.repeat(2_000);
+  const bytes = (turns) => Buffer.byteLength(JSON.stringify({ api: 1, threadId: 'x'.repeat(512), more: true, turns }));
+  const collapsed = [...tools.slice(0, 12), { role: 'tool', more: 28 }];
+  // The most text turns that fit with the collapsed run, and the least that does not fit with the plain run.
+  let count = 0;
+  while (bytes([...Array(count + 1).fill({ role: 'user', text, atMs: 1, cut: false }), ...collapsed]) <= 256 * 1024) count += 1;
+  const textTurns = Array.from({ length: count }, () => ({ role: 'user', timestamp: at(1), message: { content: text } }));
+  assert.ok(bytes([...textTurns.map((turn) => ({ role: 'user', text: turn.message.content, atMs: 1, cut: false })), ...tools]) > 256 * 1024,
+    'the plain list is over the cap');
+  const records = [...Array.from({ length: count }, () => ({ type: 'user', timestamp: at(1), message: { content: text } })),
+    { type: 'assistant', timestamp: at(2), message: { id: 'm-tools', content: tools.map((item, n) =>
+      ({ type: 'tool_use', id: `t${n}`, name: 'Bash', input: { command: 'hidden', description: label } })) } },
+    { type: 'user', timestamp: at(3), message: { content: tools.map((item, n) => ({ type: 'tool_result', tool_use_id: `t${n}`, content: 'ok' })) } }];
+  await writeFile(file, jsonl(records));
+  const reply = await readClaudeChat(file, { tools: true });
+  assert.ok(Buffer.byteLength(JSON.stringify({ api: 1, threadId: 'x'.repeat(512), ...reply })) <= 256 * 1024);
+  // All 40 tools stay (13 items after the collapse), and no text turn was dropped before them.
+  const items = reply.turns.filter((turn) => turn.role === 'tool');
+  assert.equal(items.length, 13);
+  assert.deepEqual(items.at(-1), { role: 'tool', more: 28 });
+  assert.equal(reply.turns.length, count + 13);
 });

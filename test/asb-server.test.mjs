@@ -700,7 +700,10 @@ test('the chat route gives the contract body for a local Claude Desktop Code row
   const missingId = '00000000-0000-4000-8000-000000000099';
   await writeFile(path.join(folder, `${sessionId}.jsonl`), `${JSON.stringify({ type: 'user', timestamp: '2026-11-01T00:00:01.000Z',
     message: { content: 'Made-up prompt.' } })}\n${JSON.stringify({ type: 'assistant', timestamp: '2026-11-01T00:00:02.000Z',
-    message: { id: 'm1', content: [{ type: 'text', text: 'Made-up reply.' }] } })}\n`);
+    message: { id: 'm1', content: [{ type: 'text', text: 'Made-up reply.' },
+      { type: 'tool_use', id: 'b1', name: 'Bash', input: { command: 'echo MADEUP', description: 'Made-up check' } }] } })}\n`
+  + `${JSON.stringify({ type: 'user', timestamp: '2026-11-01T00:00:03.000Z',
+    message: { content: [{ type: 'tool_result', tool_use_id: 'b1', content: 'Made-up result' }] } })}\n`);
   const { CLI_SESSION_IDS } = await import('../src/session-targets.mjs');
   const row = (id, extra) => Object.defineProperty({ id, provider: 'claude-desktop-code', ...extra }, CLI_SESSION_IDS, { value: [sessionId] });
   const threads = [row(`claude-desktop-code:local_${sessionId}`, { externalId: `local_${sessionId}`, sourceId: 'claude-desktop-code' }),
@@ -727,9 +730,19 @@ test('the chat route gives the contract body for a local Claude Desktop Code row
     const missing = await get(threadId);
     assert.deepEqual([missing.status, await missing.json()], [404, { error: 'No chat for this session.' }], threadId);
   }
-  for (const query of ['?limit=0', '?limit=31', '?limit=05', '?limit=', '?limit=1&limit=2', '?limit=1&extra=1', '?extra=1']) {
+  for (const query of ['?limit=0', '?limit=31', '?limit=05', '?limit=', '?limit=1&limit=2', '?limit=1&extra=1', '?extra=1',
+    '?tools=0', '?tools=2', '?tools=', '?tools=1&tools=1', '?tools=1&extra=1']) {
     assert.equal((await get(id, query)).status, 400, query);
   }
+  // Contract T: without `tools` the reply is the P1 shape (no tool item); with `tools=1` the Bash item is in it between the turns.
+  assert.deepEqual((await (await get(id)).json()).turns.map((turn) => turn.role), ['user', 'assistant']);
+  const withTools = await (await get(id, '?tools=1')).json();
+  assert.deepEqual(withTools, { api: 1, threadId: id, more: false, turns: [
+    { role: 'user', text: 'Made-up prompt.', atMs: Date.parse('2026-11-01T00:00:01.000Z'), cut: false },
+    { role: 'assistant', text: 'Made-up reply.', atMs: Date.parse('2026-11-01T00:00:02.000Z'), cut: false },
+    { role: 'tool', name: 'Bash', label: 'Made-up check', state: 'done', atMs: Date.parse('2026-11-01T00:00:02.000Z') }] });
+  assert.equal(JSON.stringify(withTools).includes('MADEUP'), false);
+  assert.deepEqual((await (await get(id, '?limit=1&tools=1')).json()).turns.at(-1).name, 'Bash');
   assert.equal((await fetch(`${base}/api/threads/${encodeURIComponent(id)}/chat`, { method: 'POST' })).status, 405);
   assert.equal((await fetch(`${base}/api/threads/${encodeURIComponent(id)}/chat`, { headers: { Origin: 'https://example.com' } })).status, 403);
 });
