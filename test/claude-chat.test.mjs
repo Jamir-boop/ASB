@@ -225,19 +225,20 @@ test('with tools the reply adds one short item per tool call, its name, its labe
     ['tool', 'Bash', 'List the made-up folder', 'done'],
     ['tool', 'Bash', '', 'failed'],
     ['tool', 'Read', 'work/notes.txt', 'done'],
-    ['tool', 'Edit', 'src/main.mjs', 'stopped'],
-    ['tool', 'Write', 'relative/out.txt', 'stopped'],
-    ['tool', 'NotebookEdit', 'b/book.ipynb', 'stopped'],
-    ['tool', 'Grep', 'search-term', 'stopped'],
-    ['tool', 'Glob', '**/*.mjs', 'stopped'],
-    ['tool', 'Agent', 'Review the made-up change', 'stopped'],
-    ['tool', 'Task', 'Made-up task agent', 'stopped'],
-    ['tool', 'WebFetch', 'docs.example.com', 'stopped'],
-    ['tool', 'WebFetch', '', 'stopped'],
-    ['tool', 'WebSearch', 'made-up query', 'stopped'],
-    ['tool', 'Skill', 'made-up-skill', 'stopped'],
-    ['tool', 'SendMessage', 'asb-main', 'stopped'],
-    ['tool', 'wrap_up', '', 'stopped'],
+    // No new prompt follows these calls, only a tool_result and another assistant record: the old rule said stopped here.
+    ['tool', 'Edit', 'src/main.mjs', 'running'],
+    ['tool', 'Write', 'relative/out.txt', 'running'],
+    ['tool', 'NotebookEdit', 'b/book.ipynb', 'running'],
+    ['tool', 'Grep', 'search-term', 'running'],
+    ['tool', 'Glob', '**/*.mjs', 'running'],
+    ['tool', 'Agent', 'Review the made-up change', 'running'],
+    ['tool', 'Task', 'Made-up task agent', 'running'],
+    ['tool', 'WebFetch', 'docs.example.com', 'running'],
+    ['tool', 'WebFetch', '', 'running'],
+    ['tool', 'WebSearch', 'made-up query', 'running'],
+    ['tool', 'Skill', 'made-up-skill', 'running'],
+    ['tool', 'SendMessage', 'asb-main', 'running'],
+    ['tool', 'wrap_up', '', 'running'],
     ['tool', 'Bash', 'Still running', 'running'],
   ]);
   // No command, prompt, content, old or new value, URL, or result text is in the reply; no text turn for the tool records.
@@ -245,6 +246,74 @@ test('with tools the reply adds one short item per tool call, its name, its labe
   for (const marker of ['COMMANDMARK', 'NO-DESCRIPTION', 'RESULTMARK', 'OLDMARK', 'NEWMARK', 'CONTENTMARK', 'PROMPTMARK',
     'FETCHMARK', 'SENDMARK', 'RECAPMARK', 'READMARK', 'echo ', 'not a url', 'docs.example.com/path']) assert.ok(!text.includes(marker), marker);
   assert.deepEqual(reply.turns.filter((turn) => turn.role === 'assistant').map((turn) => turn.text), ['Middle answer.']);
+});
+
+// A tool_use without a result is stopped only after a new prompt, not after a tool_result or a parallel call of the same reply.
+const toolStates = async (file) => (await readClaudeChat(file, { tools: true })).turns
+  .filter((turn) => turn.role === 'tool').map((turn) => turn.state);
+
+test('two parallel calls of one reply: the first result leaves the other call running without a new prompt', async (t) => {
+  const { file } = await fixture(t);
+  await writeFile(file, jsonl([
+    { type: 'user', timestamp: at(1), message: { content: 'A made-up task.' } },
+    { type: 'assistant', timestamp: at(2), message: { id: 'm1', content: [
+      { type: 'tool_use', id: 'p1', name: 'Bash', input: { description: 'First call' } }] } },
+    { type: 'assistant', timestamp: at(3), message: { id: 'm1', content: [
+      { type: 'tool_use', id: 'p2', name: 'Bash', input: { description: 'Second call' } }] } },
+    { type: 'user', timestamp: at(4), message: { content: [{ type: 'tool_result', tool_use_id: 'p1', content: 'RESULTMARK' }] } },
+  ]));
+  assert.deepEqual(await toolStates(file), ['done', 'running']);
+});
+
+test('two parallel calls of one reply: a new human prompt later makes the unreported call stopped', async (t) => {
+  const { file } = await fixture(t);
+  await writeFile(file, jsonl([
+    { type: 'user', timestamp: at(1), message: { content: 'A made-up task.' } },
+    { type: 'assistant', timestamp: at(2), message: { id: 'm1', content: [
+      { type: 'tool_use', id: 'p1', name: 'Bash', input: { description: 'First call' } },
+      { type: 'tool_use', id: 'p2', name: 'Bash', input: { description: 'Second call' } }] } },
+    { type: 'user', timestamp: at(3), message: { content: [{ type: 'tool_result', tool_use_id: 'p1', content: 'RESULTMARK' }] } },
+    { type: 'user', timestamp: at(4), message: { content: 'A new made-up prompt.' } },
+  ]));
+  assert.deepEqual(await toolStates(file), ['done', 'stopped']);
+});
+
+test('a later assistant text of the same reply is no new prompt, so its tool call still runs', async (t) => {
+  const { file } = await fixture(t);
+  await writeFile(file, jsonl([
+    { type: 'user', timestamp: at(1), message: { content: 'A made-up task.' } },
+    { type: 'assistant', timestamp: at(2), message: { id: 'm1', content: [
+      { type: 'tool_use', id: 'p1', name: 'Read', input: { file_path: '/work/a.txt' } }] } },
+    { type: 'assistant', timestamp: at(3), message: { id: 'm2', content: [
+      { type: 'text', text: 'A made-up answer.' }] } },
+  ]));
+  assert.deepEqual(await toolStates(file), ['running']);
+});
+
+test('a background Agent call with no result runs while later calls and results of other calls come in', async (t) => {
+  const { file } = await fixture(t);
+  await writeFile(file, jsonl([
+    { type: 'user', timestamp: at(1), message: { content: 'A made-up task.' } },
+    { type: 'assistant', timestamp: at(2), message: { id: 'm1', content: [
+      { type: 'tool_use', id: 'a1', name: 'Agent', input: { description: 'Made-up background agent' } }] } },
+    { type: 'assistant', timestamp: at(3), message: { id: 'm1', content: [
+      { type: 'tool_use', id: 'b1', name: 'Bash', input: { description: 'Another call' } }] } },
+    { type: 'user', timestamp: at(4), message: { content: [{ type: 'tool_result', tool_use_id: 'b1', content: 'RESULTMARK' }] } },
+    { type: 'assistant', timestamp: at(5), message: { id: 'm3', content: [
+      { type: 'text', text: 'A made-up answer.' }] } },
+  ]));
+  assert.deepEqual(await toolStates(file), ['running', 'done']);
+});
+
+test('a tool call with no result is stopped after a peer message turn', async (t) => {
+  const { file } = await fixture(t);
+  await writeFile(file, jsonl([
+    { type: 'user', timestamp: at(1), message: { content: 'A made-up task.' } },
+    { type: 'assistant', timestamp: at(2), message: { id: 'm1', content: [
+      { type: 'tool_use', id: 'p1', name: 'Bash', input: { description: 'A made-up call' } }] } },
+    { type: 'attachment', timestamp: at(3), attachment: { type: 'queued_command', origin: { kind: 'peer', name: 'Desk', body: 'A made-up peer body.' } } },
+  ]));
+  assert.deepEqual(await toolStates(file), ['stopped']);
 });
 
 test('the tool label removes system reminders, keeps the first line, drops control characters, and cuts to 120 code points', async (t) => {

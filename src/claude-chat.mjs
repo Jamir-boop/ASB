@@ -48,6 +48,23 @@ const envelopeTurn = (prompt, record) => {
   const body = end >= tag[0].length ? prompt.slice(tag[0].length, end).trim() : '';
   return name ? { role: 'peer', name, text: body, atMs: recordAtMs(record) } : null;
 };
+// The user or peer turn of one record, or null when the record makes no turn: the reader's own rule for a new prompt.
+const promptOf = (record) => {
+  if (record.type === 'attachment') {
+    return record.attachment?.type === 'queued_command' && record.attachment.origin?.kind === 'peer'
+      ? peerTurn(record.attachment.origin, record) : null;
+  }
+  if (record.type !== 'user') return null;
+  // A record with an origin: only a human origin is a user turn (the peer shape is the idle peer message; other kinds make no turn).
+  if (record.origin && record.origin.kind !== 'human') return record.origin.kind === 'peer' ? peerTurn(record.origin, record) : null;
+  if (record.isMeta === true || record.isCompactSummary === true) return null;
+  const content = record.message?.content;
+  if (Array.isArray(content) && content.some((item) => item?.type === 'tool_result')) return null;
+  const prompt = partsOf(content).join('\n').replace(SYSTEM_REMINDER, '').trim();
+  if (!prompt || NOT_A_PROMPT.test(prompt)) return null;
+  if (!record.origin && prompt.startsWith('<cross-session-message')) return envelopeTurn(prompt, record);
+  return { role: 'user', text: prompt, atMs: recordAtMs(record) };
+};
 
 // Contract T: the tool name, an MCP tool by its short name only, cut to 64 code points.
 const toolName = (name) => {
@@ -91,8 +108,9 @@ export function parseClaudeChat(text = '', { tools = false } = {}) {
     if (record.isSidechain === true) continue;
     records.push(record);
   }
-  // The state of a tool_use: a matching tool_result is failed or done; without one, a later user or assistant record in the
-  // file means the turn was interrupted (stopped), and none means it still runs.
+  // The state of a tool_use: a matching tool_result is failed or done; without one, a later new prompt (a record that makes a
+  // user or peer turn, so not a tool_result or a parallel-call record of the same reply) means the turn was interrupted
+  // (stopped), and none means it still runs.
   const results = new Map();
   for (const record of records) {
     if (record.type !== 'user' || !Array.isArray(record.message?.content)) continue;
@@ -105,8 +123,7 @@ export function parseClaudeChat(text = '', { tools = false } = {}) {
   const laterTurn = new Array(records.length);
   for (let index = records.length - 1, seen = false; index >= 0; index -= 1) {
     laterTurn[index] = seen;
-    const type = records[index].type;
-    if (type === 'user' || type === 'assistant') seen = true;
+    if (promptOf(records[index])) seen = true;
   }
   const entries = [];
   let group = null;
@@ -148,31 +165,13 @@ export function parseClaudeChat(text = '', { tools = false } = {}) {
       });
       return;
     }
-    if (record.type === 'attachment' && record.attachment?.type === 'queued_command' && record.attachment.origin?.kind === 'peer') {
-      const turn = peerTurn(record.attachment.origin, record);
+    if (record.type === 'attachment') {
+      const turn = promptOf(record);
       if (turn) { flush(); entries.push({ pos: index, turn }); }
       return;
     }
-    if (record.type !== 'user') return;
-    // A record with an origin: only a human origin is a user turn (the peer shape is the idle peer message; other kinds make no turn).
-    if (record.origin && record.origin.kind !== 'human') {
-      if (record.origin.kind !== 'peer') return;
-      const turn = peerTurn(record.origin, record);
-      if (turn) { flush(); entries.push({ pos: index, turn }); }
-      return;
-    }
-    if (record.isMeta === true || record.isCompactSummary === true) return;
-    const content = record.message?.content;
-    if (Array.isArray(content) && content.some((item) => item?.type === 'tool_result')) return;
-    const prompt = partsOf(content).join('\n').replace(SYSTEM_REMINDER, '').trim();
-    if (!prompt || NOT_A_PROMPT.test(prompt)) return;
-    if (!record.origin && prompt.startsWith('<cross-session-message')) {
-      const turn = envelopeTurn(prompt, record);
-      if (turn) { flush(); entries.push({ pos: index, turn }); }
-      return;
-    }
-    flush();
-    entries.push({ pos: index, turn: { role: 'user', text: prompt, atMs: recordAtMs(record) } });
+    const turn = promptOf(record);
+    if (turn) { flush(); entries.push({ pos: index, turn }); }
   });
   flush();
   entries.sort((left, right) => left.pos - right.pos);
