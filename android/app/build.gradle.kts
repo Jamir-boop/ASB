@@ -59,6 +59,25 @@ android {
     buildFeatures {
         compose = true
     }
+
+    testOptions {
+        // Robolectric reads the app resources (strings, themes) of the chat screen.
+        unitTests.isIncludeAndroidResources = true
+        unitTests.all {
+            // Robolectric reaches OpenJDK internals; it needs these on JDK 17 and later (robolectric.org/getting-started).
+            it.jvmArgs(
+                "--add-opens=java.base/java.lang=ALL-UNNAMED",
+                "--add-opens=java.base/java.util=ALL-UNNAMED",
+                "--add-opens=java.base/java.io=ALL-UNNAMED",
+                "--add-opens=java.base/java.net=ALL-UNNAMED",
+                "--add-opens=java.base/java.security=ALL-UNNAMED",
+                "--add-opens=java.base/java.text=ALL-UNNAMED",
+                "--add-opens=java.base/jdk.internal.access=ALL-UNNAMED",
+                "--add-opens=java.desktop/java.awt.font=ALL-UNNAMED",
+                "--add-opens=jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED",
+            )
+        }
+    }
 }
 
 kotlin {
@@ -87,4 +106,8 @@ dependencies {
     testImplementation(libs.okhttp.mockwebserver)
     testImplementation(libs.okhttp.tls)
     testImplementation(libs.coroutines.test)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.compose.ui.test.junit4)
+    // ui-test-manifest gives the test an Activity host for its Compose content; test scope only.
+    debugImplementation(libs.compose.ui.test.manifest)
 }

@@ -673,6 +673,8 @@ unpair/re-pair, responses from an old flow, and a new link while a request
 runs. Link tests check that only a VIEW intent with an `asb://pair` URI starts
 a review. Scanner tests decode a QR code made with ZXing, also with padded
 rows, and check that the scanner state closes on a result, Back, and unpair.
+Compose UI tests run on Robolectric 4.18.1 and render the real ChatScreen: the
+composer's Send state and message body, an `@` mention pick, and an open tool run.
 
 `buildToolsVersion` is set to `36.0.0` to use the installed package. AGP
 8.11.1 otherwise selects Build Tools 35.0.0 by default. JDK 21 runs Gradle;
