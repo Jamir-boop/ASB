@@ -69,6 +69,28 @@ test('a second question or approval sounds once when the row stays in Needs inpu
   }
 });
 
+test('a next-step ask that a Working turn hides and then shows again sounds once', () => {
+  const played = [];
+  const watch = createSoundWatcher((kind) => played.push(kind));
+  const at = now + 1000;
+  const ask = { id: 'a', state: 'idle', questionPending: true, questionAttention: false, [QUESTION_AT]: at };
+  watch({ threads: [] });
+  // The row works: the card shows, but no attention and no sound.
+  watch({ threads: [{ ...ask, state: 'working' }] });
+  assert.deepEqual(played, []);
+  // The turn ends: the same ask shows again, and its sound plays once.
+  watch({ threads: [{ ...ask, questionAttention: true }] });
+  assert.deepEqual(played, [BIT_INPUT]);
+  // A Working interlude and a second show: the same ask id does not play again.
+  watch({ threads: [{ ...ask, state: 'working' }] });
+  watch({ threads: [{ ...ask, questionAttention: true }] });
+  assert.deepEqual(played, [BIT_INPUT]);
+  // A newer ask plays once, at its own time.
+  watch({ threads: [{ ...ask, questionAttention: false, [QUESTION_AT]: at + 5000 }] });
+  watch({ threads: [{ ...ask, questionAttention: true, [QUESTION_AT]: at + 5000 }] });
+  assert.deepEqual(played, [BIT_INPUT, BIT_INPUT]);
+});
+
 test('a wait that gets a timestamp late does not replay', () => {
   const played = [];
   const watch = createSoundWatcher((kind) => played.push(kind));

@@ -245,6 +245,26 @@ const MONITOR_EXPIRED_TEXT = /<event>\[Monitor expired/;
 const MONITOR_MAX_MS = 60 * 60 * 1000;
 // A regex capture can be a slice that keeps its whole record text (a notification with the agent result) in memory, so a kept ID is a flat copy.
 const flatId = (id) => Buffer.from(id).toString();
+// The chat reader's record rule: a record whose text starts with one of these makes no user turn.
+const NOT_A_PROMPT = /^\s*<(?:task-notification|bash-input|bash-stdout|bash-stderr|scheduled-task|side-sessions-event|command-name|command-message|command-args|local-command-)/;
+// A phone message of ASB (contract P2): a Phone or Phone-N sender whose text starts with the fixed phone line. The one test of
+// the chat reader (`src/claude-chat.mjs`) and of the wrap-up ask: a phone answer is a human answer.
+const PHONE_NAME = /^Phone(-[0-9]+)?$/;
+const PHONE_LINE = "[Sent from the owner's phone (";
+export const isPhonePeer = (name, text) => PHONE_NAME.test(String(name)) && String(text).startsWith(PHONE_LINE);
+// A user record that a peer message, a task notification, an envelope, or another non-human origin sent: its turn answers no
+// question, so it keeps the open wrap-up ask. The record kinds are the chat reader's (`src/claude-chat.mjs`). A phone answer
+// from the Phone sender is a human answer.
+function isPeerStart(event, text) {
+  if (event.type !== 'user') return false;
+  const kind = event.origin?.kind;
+  if (kind === 'peer') return !isPhonePeer(event.origin.name, event.origin.body);
+  // Any other origin kind than human makes no user turn in the chat reader.
+  if (kind !== undefined) return kind !== 'human';
+  const envelope = parseCrossSessionEnvelope(text, 199);
+  if (envelope && isPhonePeer(envelope.name, envelope.body)) return false;
+  return Boolean(crossSessionSender(text, 199)) || NOT_A_PROMPT.test(text);
+}
 const SHELL_END_STATUSES = ['completed', 'failed', 'cancelled', 'aborted', 'stopped', 'killed'];
 
 // The text of a tool result, when the result is text: a string, or a first text item.
@@ -436,8 +456,10 @@ function applyClaudeLifecycle(lifecycle, event, timestampMs) {
       }
       // Only keep whether the wrap-up asks the user something, never the text.
       if (tool?.type === 'tool_use' && tool.name === WRAP_UP_TOOL && tool.id) {
-        rememberBounded(lifecycle.wrapUps, String(tool.id),
-          typeof tool.input?.ask === 'string' && tool.input.ask.trim() !== '', MAX_ASB_SESSION_COUNT);
+        // Only a flag: 2 = an ask with `blocked: true`, 1 = an ask, 0 = no ask. It goes into the saved lifecycle as the old
+        // ask flag did, so a restored read keeps its `blocked` value.
+        const asks = typeof tool.input?.ask === 'string' && tool.input.ask.trim() !== '';
+        rememberBounded(lifecycle.wrapUps, String(tool.id), asks ? tool.input.blocked === true ? 2 : 1 : 0, MAX_ASB_SESSION_COUNT);
         // The ask text of the phone answer, in memory only, only while the phone text switch is on.
         if (keepQuestionText) {
           const text = wrapUpText(tool.input);
@@ -623,8 +645,18 @@ function applyClaudeSignalLine(signals, line, lifecycleOnly = false) {
     signals.pendingToolAtMs = 0;
   }
   const lifecycle = signals.lifecycle;
-  if (lifecycle.eventAtMs === timestampMs && lifecycle.kind === 'task_started') {
-    // The pending wrap-ups and their texts go with the task that ended.
+  // A newer wrap-up replaces the next-step box: it clears the older ask, and a wrap-up with no ask replaces it with nothing.
+  if (event.type === 'assistant' && Array.isArray(event.message?.content)
+    && event.message.content.some((item) => item?.type === 'tool_use' && item.name === WRAP_UP_TOOL && item.id)) {
+    for (const id of signals.pendingToolsById.keys()) if (id.startsWith('wrap-up:')) {
+      signals.pendingToolsById.delete(id);
+      wrapUpTexts.delete(id.slice('wrap-up:'.length));
+    }
+  }
+  // A human prompt ends the wait: the pending wrap-ups and their texts go with it. A peer message or a task notification
+  // starts a turn without an answer, so the app keeps its next-step box, and the ask stays.
+  if (event.type === 'user' && lifecycle.eventAtMs === timestampMs && lifecycle.kind === 'task_started'
+    && !isPeerStart(event, contentText(event.message?.content).trim())) {
     for (const id of signals.pendingToolsById.keys()) if (id.startsWith('wrap-up:')) {
       signals.pendingToolsById.delete(id);
       wrapUpTexts.delete(id.slice('wrap-up:'.length));
@@ -943,6 +975,11 @@ export function baseClaudeThread({
 }) {
   const pendingTools = Array.isArray(signals?.pendingTools) ? signals.pendingTools : [];
   const questions = pendingTools.filter((tool) => tool.tool === 'AskUserQuestion');
+  // The newest open AskUserQuestion, as `nextStepQuestion` reads it, and whether a wrap-up ask has `blocked: true`.
+  const firstAsk = questions[0];
+  const wrapUpAsk = firstAsk && String(firstAsk.id).startsWith('wrap-up:') && !questions.some((tool) => !String(tool.id).startsWith('wrap-up:'));
+  const blockedAsk = Boolean(questions.some((tool) => String(tool.id).startsWith('wrap-up:')
+    && signals?.lifecycle?.wrapUps?.get(String(tool.id).slice('wrap-up:'.length)) === 2));
   return {
     id,
     externalId,
@@ -961,6 +998,9 @@ export function baseClaudeThread({
     awaitingUserInput: questions.length > 0,
     latestUserQuestionAtMs: Math.max(0, ...questions.map((tool) => coerceNumber(tool.signalAtMs))),
     questionNonBlocking: Boolean(signals?.questionNonBlocking),
+    // An open wrap-up ask without `blocked: true`, with no plain AskUserQuestion beside it: a Working row shows the card but no
+    // attention and no sound. An idle row, a `blocked: true` ask, or a plain ask waits and asks as today.
+    questionUnblocked: Boolean(wrapUpAsk && !blockedAsk),
     archived: Boolean(archived),
     createdAtMs: createdAtMs || updatedAtMs,
     updatedAtMs,
@@ -1206,7 +1246,7 @@ function encodeClaudeLifecycle(life) {
     agents: [...life.agents].map(([id, agent]) => [id, agent.launchedAtMs, agent.startedAtMs, agent.requestStartedAtMs,
       agent.endedAtMs, agent.kind, agent.runId ?? null, agent.stoppedAtMs]),
     agentTools: [...life.agentTools].map(([id, tool]) => [id, tool.startedAtMs, tool.requestStartedAtMs, tool.workflow ? 1 : 0]),
-    wrapUps: [...life.wrapUps].map(([id, ask]) => [id, ask ? 1 : 0]),
+    wrapUps: [...life.wrapUps].map(([id, ask]) => [id, ask === 2 ? 2 : ask ? 1 : 0]),
     shells: [...life.shells].map(([id, shell]) => [id, shell.startedAtMs, shell.deadlineMs]),
     shellEnds: [...life.shellEnds],
     messages: life.messages.map((message) => [message.from, message.atMs]) };
@@ -1221,7 +1261,7 @@ function checkClaudeLifecycle(life) {
       && (runId === null || positionId(runId)))
     && rows(life.agentTools, 4, ([id, startedAtMs, requestStartedAtMs, workflow]) => positionId(id)
       && finiteNumber(startedAtMs) && finiteNumber(requestStartedAtMs) && [0, 1].includes(workflow))
-    && rows(life.wrapUps, 2, ([id, ask]) => positionId(id) && [0, 1].includes(ask))
+    && rows(life.wrapUps, 2, ([id, ask]) => positionId(id) && [0, 1, 2].includes(ask))
     && rows(life.shells, 3, ([id, startedAtMs, deadlineMs]) => positionId(id) && finiteNumber(startedAtMs) && finiteNumber(deadlineMs))
     && rows(life.shellEnds, 2, ([id, atMs]) => positionId(id) && finiteNumber(atMs))
     && Array.isArray(life.messages) && life.messages.length <= MAX_INCOMING_MESSAGES
@@ -1237,7 +1277,7 @@ function decodeClaudeLifecycle(life) {
       { launchedAtMs, startedAtMs, requestStartedAtMs, endedAtMs, kind, stoppedAtMs, ...(runId === null ? {} : { runId }) }])),
     agentTools: new Map(life.agentTools.map(([id, startedAtMs, requestStartedAtMs, workflow]) => [id,
       { startedAtMs, requestStartedAtMs, workflow: workflow === 1 }])),
-    wrapUps: new Map(life.wrapUps.map(([id, ask]) => [id, ask === 1])),
+    wrapUps: new Map(life.wrapUps.map(([id, ask]) => [id, ask === 2 ? 2 : ask === 1 ? 1 : 0])),
     shells: new Map(life.shells.map(([id, startedAtMs, deadlineMs]) => [id, { startedAtMs, deadlineMs }])),
     shellEnds: new Map(life.shellEnds),
     messages: life.messages.map(([from, atMs]) => ({ from, atMs })) };
@@ -1245,7 +1285,7 @@ function decodeClaudeLifecycle(life) {
 
 // Raise this when the meaning of a saved field or the reader rules that produced it change; a code edit that keeps both does not
 // raise it.
-export const CLAUDE_POSITION_VERSION = 'claude-1';
+export const CLAUDE_POSITION_VERSION = 'claude-2';
 
 // The checks of one saved record at save and at load: numbers, booleans, fixed kinds, and IDs, never text or paths.
 // reader-positions.mjs checks `k`, `guard`, and `atMs`.
@@ -1277,7 +1317,7 @@ export function claudePositionRecords() {
 
 // Raise this when the meaning of a saved field or the reader rules that produced it change; a code edit that keeps both does not
 // raise it.
-export const CLAUDE_TAIL_POSITION_VERSION = 'claude-tail-1';
+export const CLAUDE_TAIL_POSITION_VERSION = 'claude-tail-2';
 
 // The checks of one saved tail result: the state before the last partial line, and the visible result of a full read of the tail.
 // Both hold only the row fields, the times, and the pending tools as IDs, names, and times. reader-positions.mjs checks `k`,
@@ -1336,8 +1376,8 @@ async function savedClaudeTail(filePath, signature, maxBytes) {
   const record = claudeTailPositions.take(filePath);
   if (!record || !validClaudeTailRecord(record) || record.maxBytes !== maxBytes || !sameFileSignature(record, signature)) return null;
   const visiblePart = record.signals === 'state' ? record.state : record.signals;
-  // With the text switch on, a pending question needs the full read, because no record holds question text. A wrap-up question is
-  // a pending AskUserQuestion, so it takes the full read too, and its card text comes from that read.
+  // With the text switch on, a pending question needs the full read, because no record holds question text. A wrap-up question
+  // is a pending AskUserQuestion too, and its card text comes from that read.
   if (keepQuestionText && visiblePart.pending.some(([, tool]) => tool === 'AskUserQuestion')) return null;
   const guard = await readClaudeGuard(filePath, record.size, record.guardBytes);
   if (!guard || claudeTailPositions.digest(guard) !== record.guard) return null;
@@ -1595,11 +1635,16 @@ export async function readClaudeRootSignals(entry, subagents, options, agentLogs
   const running = active.length ? true : unknown ? undefined : root.running;
   // A Monitor with no end record stops at its deadline.
   const openShells = [...shells.values()].filter((shell) => !shell.deadlineMs || shell.deadlineMs > nowMs);
+  // An open wrap-up ask whose input has `blocked: true`, and one without it: the second asks for nothing while a turn runs.
+  const wrapUpTools = signals.pendingTools.filter((tool) => tool.tool === 'AskUserQuestion' && String(tool.id).startsWith('wrap-up:'));
+  const blockedWrapUp = wrapUpTools.some((tool) => root.wrapUps.get(String(tool.id).slice('wrap-up:'.length)) === 2);
+  const unblockedWrapUp = wrapUpTools.length > 0 && !blockedWrapUp;
   return {
     signals: { ...signals,
-      // Only AskUserQuestion is pending and a linked child has recent open work: the question does not stop the group.
-      questionNonBlocking: signals.pendingTools.length > 0 && signals.pendingTools.every((tool) => tool.tool === 'AskUserQuestion')
-        && recent.some((item) => item !== root),
+      // Only AskUserQuestion is pending and a linked child has recent open work: the question does not stop the group. A wrap-up
+      // ask with `blocked: true` stops it: the work waits for the owner's answer.
+      questionNonBlocking: !blockedWrapUp && signals.pendingTools.length > 0 && signals.pendingTools.every((tool) => tool.tool === 'AskUserQuestion')
+        && (recent.some((item) => item !== root) || (running === true && unblockedWrapUp)),
       lifecycleRunning: running,
       childWorkUnknown: unknown,
       childEndGraceAtMs,
