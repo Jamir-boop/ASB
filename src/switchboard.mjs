@@ -102,7 +102,6 @@ export const CLAUDE_QUESTION = Symbol('ASB open Claude question');
 export const NEXT_STEP = Symbol('ASB next-step question');
 // A Working row whose only open ask is a wrap-up without `blocked: true`: the card shows, but the row asks for nothing. A hidden
 // field, so no row JSON, saved list, or member export carries it.
-const UNBLOCKED_ASK = Symbol('ASB unblocked next-step ask');
 export const ACTION_AT = Symbol('ASB required action timestamp');
 export const SOURCE_DIR = Symbol('ASB session store');
 // A CLI row that more than one source lists, with no single source of origin.
@@ -470,7 +469,6 @@ export function buildSwitchboardDashboard(threads, providers = [], nowMs = Date.
       if (row[CLI_SESSION_IDS]?.length) row.chat = true;
       else if (thread.provider === 'opencode' && thread.remote !== true) row.chat = true;
       if (nextStep) Object.defineProperty(row, NEXT_STEP, { value: nextStep, configurable: true, writable: true });
-      if (thread.questionUnblocked && status.state === 'working') Object.defineProperty(row, UNBLOCKED_ASK, { value: true });
       if (row[CLI_SESSION_IDS] && row.questionPending && (thread.pendingTools || []).some((tool) => tool.tool === 'AskUserQuestion')) {
         Object.defineProperty(row, QUESTION_SESSIONS, { value: row[CLI_SESSION_IDS] });
       }
@@ -1023,9 +1021,8 @@ export class PendingTracker {
     row.pinIndex = this.pinnedOrder.indexOf(row.id);
     row.pinned = row.pinIndex >= 0;
     row.manualUnread = record?.manual === 1;
-    // A Working row with an open wrap-up ask that has no `blocked: true` shows the card only: no attention, no sound.
-    row.questionAttention = Boolean(row.questionPending && record?.questionSeen > record?.questionAck
-      && !(row.state === 'working' && row[UNBLOCKED_ASK]));
+    // Every open question asks for attention, a wrap-up ask of a Working row too (with or without `blocked`).
+    row.questionAttention = Boolean(row.questionPending && record?.questionSeen > record?.questionAck);
     row.actionAttention = Boolean(row.actionRequired && (!record || record.actionSeen > record.actionAck));
     row.nativeAttention = Boolean(row.nativeUnread === true && record?.nativeAt > record?.nativeAck);
     const idle = row.state === 'idle' || row.processEnded === true;

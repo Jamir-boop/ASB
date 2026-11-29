@@ -979,11 +979,6 @@ export function baseClaudeThread({
 }) {
   const pendingTools = Array.isArray(signals?.pendingTools) ? signals.pendingTools : [];
   const questions = pendingTools.filter((tool) => tool.tool === 'AskUserQuestion');
-  // The newest open AskUserQuestion, as `nextStepQuestion` reads it, and whether a wrap-up ask has `blocked: true`.
-  const firstAsk = questions[0];
-  const wrapUpAsk = firstAsk && String(firstAsk.id).startsWith('wrap-up:') && !questions.some((tool) => !String(tool.id).startsWith('wrap-up:'));
-  const blockedAsk = Boolean(questions.some((tool) => String(tool.id).startsWith('wrap-up:')
-    && signals?.lifecycle?.wrapUps?.get(String(tool.id).slice('wrap-up:'.length)) === 2));
   return {
     id,
     externalId,
@@ -1002,9 +997,6 @@ export function baseClaudeThread({
     awaitingUserInput: questions.length > 0,
     latestUserQuestionAtMs: Math.max(0, ...questions.map((tool) => coerceNumber(tool.signalAtMs))),
     questionNonBlocking: Boolean(signals?.questionNonBlocking),
-    // An open wrap-up ask without `blocked: true`, with no plain AskUserQuestion beside it: a Working row shows the card but no
-    // attention and no sound. An idle row, a `blocked: true` ask, or a plain ask waits and asks as today.
-    questionUnblocked: Boolean(wrapUpAsk && !blockedAsk),
     archived: Boolean(archived),
     createdAtMs: createdAtMs || updatedAtMs,
     updatedAtMs,

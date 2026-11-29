@@ -23,6 +23,7 @@ import {
 } from '../src/claude-data.mjs';
 import { processStart } from '../src/claude-registry.mjs';
 import { buildSwitchboardDashboard, PendingTracker } from '../src/switchboard.mjs';
+import { panelSummary } from '../src/asb-server.mjs';
 import { BIT_INPUT, createSoundWatcher, soundBits } from '../src/asb-sounds.mjs';
 
 function jsonl(records) {
@@ -1085,7 +1086,7 @@ test('a Claude wrap-up with a question waits for the answer, and the next prompt
   assert.equal(buildSwitchboardDashboard([await stale.load(later)], [], later).threads[0].questionPending, false);
 });
 
-test('a Claude wrap-up ask keeps its card while a linked child works, and asks for attention only when blocked or idle', async (t) => {
+test('a Claude wrap-up ask keeps its card while a linked child works, and asks for attention with or without blocked', async (t) => {
   t.after(() => useClaudeQuestionText(false));
   useClaudeQuestionText(true);
   const ask = 'SYNTHETIC_ASK?';
@@ -1094,29 +1095,29 @@ test('a Claude wrap-up ask keeps its card while a linked child works, and asks f
     const { projectsDir, step } = await resumeFixture(t, 'kid', resumeLaunch('kid'), [resumeMessage(-48_900), resumeWork(-48_500)]);
     return { projectsDir, state: (await step(wrapUp(-40_000, 'wrap', ask, extra)))[1] };
   };
-  // (c) An ask without `blocked`: Working, the card shows, and no attention or sound.
+  // (c) An ask without `blocked`: the row stays Working, and the ask still asks for attention and its sound, and counts as
+  // needs-you in the panel (the owner expects Needs input while a worker or a shell runs).
   const plain = await fixtures({});
   assert.equal(plain.state, 'working');
   const deferred = await observeFixture(plain.projectsDir);
-  assert.deepEqual([deferred.thread.questionUnblocked, deferred.thread.questionNonBlocking], [true, true]);
-  assert.deepEqual([deferred.row.state, deferred.row.questionPending, deferred.row.questionAttention, deferred.row.pending],
-    ['working', true, false, false]);
-  assert.equal(soundBits(deferred.row) & BIT_INPUT, 0);
+  assert.equal(deferred.thread.questionNonBlocking, true);
+  assert.deepEqual([deferred.row.state, deferred.row.questionPending, deferred.row.questionAttention, deferred.row.pending,
+    deferred.row.pendingSource], ['working', true, true, true, 'user-question']);
+  assert.equal(soundBits(deferred.row) & BIT_INPUT, BIT_INPUT);
+  assert.deepEqual([panelSummary(deferred.board, []).needs, panelSummary(deferred.board, []).working], [1, 1]);
   assert.equal(nextStepQuestion(deferred.thread)?.ask, ask);
   assert.equal(deferred.row.completionAttention, false);
   // (b) `blocked: true`: the group waits for the owner, and the ask gets attention and its sound.
   const blockedFixture = await fixtures({ blocked: true });
   assert.equal(blockedFixture.state, 'waiting');
   const blocked = await observeFixture(blockedFixture.projectsDir);
-  assert.deepEqual([blocked.thread.questionUnblocked, blocked.thread.questionNonBlocking], [false, false]);
+  assert.equal(blocked.thread.questionNonBlocking, false);
   assert.deepEqual([blocked.row.state, blocked.row.questionPending, blocked.row.questionAttention, blocked.row.pending],
     ['waiting', true, true, true]);
   assert.equal(soundBits(blocked.row) & BIT_INPUT, BIT_INPUT);
   assert.equal(nextStepQuestion(blocked.thread)?.ask, ask);
   // (b) No child: the same ask waits with attention, as today.
   const idle = await signalFixture(t, [resumePrompt(-50_000), resumeWork(-49_000), ...wrapUp(-40_000, 'wrap', ask)]);
-  // The idle row keeps today's rule: the ask waits and gets attention; the flag only keeps the card rule of a Working row.
-  assert.equal((await idle.load()).questionUnblocked, true);
   const idleBoard = await observeFixture(idle.projectsDir);
   assert.deepEqual([idleBoard.row.state, idleBoard.row.questionPending, idleBoard.row.questionAttention, idleBoard.row.pending],
     ['waiting', true, true, true]);
@@ -1125,7 +1126,7 @@ test('a Claude wrap-up ask keeps its card while a linked child works, and asks f
   assert.doesNotMatch(JSON.stringify([blocked.thread, blocked.row]), /SYNTHETIC_ASK|SYNTHETIC_RECAP/);
 });
 
-test('a wrap-up ask does not break a mute unless it is blocked, and a prompt after it clears it', async (t) => {
+test('a wrap-up ask after the mute start breaks the mute, blocked or not, and a prompt after it clears it', async (t) => {
   t.after(() => useClaudeQuestionText(false));
   useClaudeQuestionText(true);
   const { projectsDir, step } = await resumeFixture(t, 'kid', resumeLaunch('kid'), [resumeMessage(-48_900), resumeWork(-48_500)]);
@@ -1134,11 +1135,11 @@ test('a wrap-up ask does not break a mute unless it is blocked, and a prompt aft
   // The mute starts now; the question comes later.
   const atMute = (await observeFixture(projectsDir, resumeNowMs, tracker)).row;
   await tracker.setMuted(atMute, true, resumeNowMs + 3_600_000, resumeNowMs);
-  // A deferred ask (no `blocked`) appears after the mute start: the row works, so the mute holds.
+  // An ask without `blocked` after the mute start: the row works, and the ask breaks through as a question after the mute start does.
   assert.equal((await step(wrapUp(4_000, 'wrap', 'SYNTHETIC_ASK?')))[1], 'working');
   const deferred = await observeFixture(projectsDir, resumeNowMs + 5_000, tracker);
   assert.deepEqual([deferred.row.muted, deferred.row.state, deferred.row.questionPending, deferred.row.questionAttention, deferred.row.pending],
-    [true, 'working', true, false, false]);
+    [true, 'working', true, true, true]);
   // A blocked ask after the mute start breaks through, as a question made after the mute start does.
   assert.equal((await step(wrapUp(9_000, 'wrap2', 'SYNTHETIC_ASK?', { blocked: true })))[1], 'waiting');
   const blocked = await observeFixture(projectsDir, resumeNowMs + 10_000, tracker);
@@ -1233,14 +1234,14 @@ test('a human prompt, a phone answer, and a newer wrap-up clear the open ask, an
   }
 });
 
-test('a kept ask on a peer turn follows the card rule of the working turn, with one sound for the same ask', async (t) => {
+test('a kept ask on a peer turn keeps its attention while the turn works, with one sound for the same ask', async (t) => {
   t.after(() => useClaudeQuestionText(false));
   useClaudeQuestionText(true);
   const ask = 'SYNTHETIC_ASK?';
   const peer = (offset, origin = { kind: 'peer', name: 'assistant', body: 'Hello.' }) =>
     resumeEvent('user', offset, { origin, message: { content: 'A peer message.' } });
-  // The ask, then a peer turn that works: the card shows, no sound.
-  const fixture = await signalFixture(t, [resumePrompt(-50_000), ...wrapUp(-40_000, 'wrap', ask), peer(-30_000)]);
+  // The ask, then a peer turn that works: the card and the attention stay, and the ask sounds once.
+  const fixture = await signalFixture(t, [resumePrompt(-50_000)]);
   const tracker = new PendingTracker(false);
   const played = [];
   const watch = createSoundWatcher((kind) => played.push(kind));
@@ -1251,20 +1252,21 @@ test('a kept ask on a peer turn follows the card rule of the working turn, with 
     watch(board);
     return { thread: threads[0], row: board.threads[0] };
   };
-  await scan(resumeNowMs - 40_000);
-  played.length = 0;
+  await scan(resumeNowMs - 45_000);
+  assert.deepEqual(played, []);
+  await appendFile(fixture.file, jsonl([...wrapUp(-40_000, 'wrap', ask), peer(-30_000)]));
   const observed = await scan();
   assert.deepEqual([observed.row.state, observed.row.questionPending, observed.row.questionAttention, observed.row.pending],
-    ['working', true, false, false]);
-  assert.deepEqual([soundBits(observed.row) & BIT_INPUT, played], [0, []]);
+    ['working', true, true, true]);
+  assert.deepEqual([soundBits(observed.row) & BIT_INPUT, played], [BIT_INPUT, [BIT_INPUT]]);
   assert.equal(nextStepQuestion(observed.thread)?.ask, ask);
-  // The turn ends with no wrap_up: the row is Waiting again with the same ask, and its sound plays once.
+  // The turn ends with no wrap_up: the row is Waiting again with the same ask.
   await appendFile(fixture.file, jsonl([resumeEnd(-25_000)]));
   const ended = await scan();
   assert.deepEqual([ended.row.state, ended.row.questionPending, ended.row.questionAttention, ended.row.pending],
     ['waiting', true, true, true]);
+  // The same ask id does not sound again when the turn ends, nor at the next scan.
   assert.deepEqual(played, [BIT_INPUT]);
-  // The same ask id does not sound again at the next scan.
   await scan();
   assert.deepEqual(played, [BIT_INPUT]);
 });
