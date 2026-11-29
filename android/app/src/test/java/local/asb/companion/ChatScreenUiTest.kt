@@ -1,7 +1,9 @@
 package local.asb.companion
 
+import android.Manifest
 import android.app.Application
 import java.net.InetAddress
+import androidx.test.core.app.ApplicationProvider
 import java.util.Collections
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -23,7 +25,11 @@ import local.asb.companion.data.Thread
 import local.asb.companion.net.AsbApi
 import local.asb.companion.net.MemoryPaths
 import local.asb.companion.net.sha256Hex
+import local.asb.companion.net.VoiceReply
 import local.asb.companion.ui.ChatScreen
+import local.asb.companion.ui.DeviceVoiceAudio
+import local.asb.companion.ui.VoiceAudio
+import org.robolectric.Shadows
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -32,6 +38,7 @@ import okhttp3.tls.HandshakeCertificates
 import okhttp3.tls.HeldCertificate
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -43,6 +50,19 @@ import org.robolectric.annotation.Config
  * The chat screen as the user uses it, on the real ChatScreen composable and a MockWebServer: the composer's Send state, the
  * message body, the `@` mention pick, and an open tool run. Nothing touches a phone, a PC, or a file.
  */
+/** A fake mic: it records nothing and returns one made-up text. */
+private class FakeVoiceAudio(private val text: String) : VoiceAudio {
+    var started = false
+    @Volatile var transcribed = false
+    override fun start() { started = true }
+    override fun stop() {}
+    override fun cancel() {}
+    override suspend fun transcribe(): VoiceReply {
+        transcribed = true
+        return VoiceReply.Text(text, false)
+    }
+}
+
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36], application = Application::class)
 class ChatScreenUiTest {
@@ -53,6 +73,7 @@ class ChatScreenUiTest {
     private val messages = Collections.synchronizedList(mutableListOf<RecordedRequest>())
     private val chatPaths = Collections.synchronizedList(mutableListOf<String>())
     private var chatTools = false
+    private var transcribe = false
     private var chatBody = """{"turns":[],"more":false}"""
     private val row = Thread(id = "local_1", provider = "claude-desktop-code", title = "Made-up chat", state = "idle",
         canMessage = true)
@@ -69,7 +90,7 @@ class ChatScreenUiTest {
                     val path = request.path.orEmpty()
                     return when {
                         path == "/phone/v1/hello" -> MockResponse().setBody(
-                            """{"api":1,"deviceId":"0123456789ab","chatTools":$chatTools}""")
+                            """{"api":1,"deviceId":"0123456789ab","chatTools":$chatTools,"transcribe":$transcribe}""")
                         path.startsWith("/phone/v1/threads/") && path.contains("/chat") ->
                             { chatPaths += path; MockResponse().setBody(chatBody) }
                         path.endsWith("/message") ->
@@ -85,8 +106,9 @@ class ChatScreenUiTest {
 
     @After fun stop() = server.shutdown()
 
-    private fun show() = compose.setContent {
-        ChatScreen(api, "", row.id, row, listOf(row, mentionRow), onBack = {})
+    private fun show(audio: VoiceAudio? = null) = compose.setContent {
+        ChatScreen(api, "", row.id, row, listOf(row, mentionRow), onBack = {},
+            makeVoiceAudio = { audio ?: DeviceVoiceAudio(it, api, "") })
     }
 
     private fun textShown(text: String) = compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
@@ -128,6 +150,25 @@ class ChatScreenUiTest {
         compose.onNodeWithText("Send").performClick()
         compose.waitUntil(20_000) { messages.isNotEmpty() }
         assertEquals("@Pixel budget (asb:1/claude-desktop-code/made-up) ", requestText(messages[0]))
+    }
+
+    @Test fun aVoiceNoteGoesIntoTheDraftAndNeverSendsWhenThePcHasTranscribe() {
+        transcribe = true
+        chatBody = textChat
+        Shadows.shadowOf(ApplicationProvider.getApplicationContext<Application>())
+            .grantPermissions(Manifest.permission.RECORD_AUDIO)
+        val audio = FakeVoiceAudio("Hello voice")
+        show(audio)
+        compose.waitUntil(20_000) { descriptionShown("Voice input") }
+        compose.onNodeWithContentDescription("Voice input").performClick()
+        compose.waitUntil(20_000) { descriptionShown("Recording") }
+        compose.onNodeWithText("Stop").performClick()
+        compose.waitUntil(20_000) { audio.transcribed }
+        compose.onNode(hasSetTextAction()).assertTextContains("Hello voice", substring = true)
+        compose.onNodeWithText("Send").assertIsEnabled()
+        // The transcript went into the draft only: nothing was sent.
+        assertEquals(0, messages.size)
+        assertTrue(audio.started)
     }
 
     @Test fun aToolRunOpensWithThreeNamesAndClosesAgain() {

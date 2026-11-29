@@ -1,23 +1,30 @@
 package local.asb.companion.ui
 
 import java.security.SecureRandom
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -29,6 +36,9 @@ import kotlinx.coroutines.delay
 
 /** The engine limit of a message from the phone, in code points. */
 const val MESSAGE_LIMIT = 4_000
+
+/** The red dot of a recording. */
+internal val VOICE_RED = Color(0xffe5484d)
 const val MESSAGE_SENT = "Sent."
 const val MESSAGE_SENT_WORKING = "Sent. The session reads it during its current work."
 const val MESSAGE_FAILED = "Not confirmed. Retry."
@@ -87,6 +97,9 @@ data class Composer(
 
     fun canSend(): Boolean = !locked && draft.isNotBlank()
 
+    /** A voice transcript goes into the draft, after a space when it has text, and within [MESSAGE_LIMIT]. It never sends. */
+    fun append(text: String): Composer = type(if (draft.isEmpty()) text else "$draft $text")
+
     /** The state line under the field; [working] adds the wait note to Sent. */
     fun note(working: Boolean): String? = when (status) {
         ComposerStatus.Ready -> null
@@ -107,11 +120,14 @@ internal suspend fun refreshAfterSend(refresh: () -> Unit) {
 
 /**
  * The composer at the bottom of the chat: a multi-line field, the mention list under it, Send, and the state line. [field] is
- * the field's value with its cursor, which the mention list reads; [onPick] inserts a mention of one item.
+ * the field's value with its cursor, which the mention list reads; [onPick] inserts a mention of one item. [mic] shows the mic
+ * button (hello `transcribe` and row `canMessage`); [voice] is its state, and [voiceElapsedMs] its recorded time.
  */
 @Composable
 internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFieldValue, mention: Mention,
-    onField: (TextFieldValue) -> Unit, onPick: (MentionItem) -> Unit, onSend: () -> Unit) {
+    onField: (TextFieldValue) -> Unit, onPick: (MentionItem) -> Unit, onSend: () -> Unit,
+    mic: Boolean = false, voice: VoiceState = VoiceState(), voiceElapsedMs: Long = 0L,
+    onMic: () -> Unit = {}, onVoiceStop: () -> Unit = {}, onVoiceCancel: () -> Unit = {}) {
     val colors = activityColors()
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -126,6 +142,20 @@ internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFi
         if (mention.shown) MentionList(mention, colors, onPick)
         if (mention.note.isNotEmpty()) Text(mention.note, fontSize = 11.sp, color = colors.muted,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        if (voice.phase == VoicePhase.Recording) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(10.dp).background(VOICE_RED, CircleShape).semantics { contentDescription = "Recording" })
+                Text(voiceTime(voiceElapsedMs), fontSize = 12.sp, color = colors.text)
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = onVoiceStop, modifier = Modifier.heightIn(min = 48.dp)) { Text("Stop") }
+                TextButton(onClick = onVoiceCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+            }
+        }
+        if (voice.phase == VoicePhase.Transcribing) Text(VOICE_TRANSCRIBING_LINE, fontSize = 11.sp, color = colors.muted,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        if (voice.phase == VoicePhase.Note) Text(voice.note, fontSize = 11.sp, color = colors.muted,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically) {
             val note = composer.note(working)
@@ -133,6 +163,10 @@ internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFi
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite })
             else Spacer(Modifier.weight(1f))
+            if (mic && voice.phase == VoicePhase.Idle) TextButton(onClick = onMic, enabled = !composer.locked,
+                modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Voice input" }) {
+                Text("Mic", fontSize = 13.sp)
+            }
             Button(onClick = onSend, enabled = composer.canSend(), shape = RoundedCornerShape(8.dp),
                 modifier = Modifier.heightIn(min = 48.dp)) {
                 Text(if (composer.status == ComposerStatus.Failed) "Retry" else "Send", fontSize = 13.sp,

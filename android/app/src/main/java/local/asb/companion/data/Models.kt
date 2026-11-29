@@ -365,6 +365,8 @@ data class Hello(
     val chatTools: Boolean = false,
     /** The phone can upload files while the files route is available; an older PC sends none. */
     val files: Boolean = false,
+    /** The PC has a voice input URL set and its message relay is ready; an older PC sends none. */
+    val transcribe: Boolean = false,
 )
 
 /** Another ASB engine of the paired PC's machine group (hello `engines`); the phone token is the same on all. */
