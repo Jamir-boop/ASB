@@ -450,7 +450,8 @@ export function createAsbServer({
     const agentUiRoute = url.pathname === '/api/agent/ui';
     const phoneReadRoute = phoneGateway && ['/api/phone', '/api/service'].includes(url.pathname);
     const phoneRevoke = phoneGateway && url.pathname.match(/^\/api\/phone\/devices\/([a-f0-9]{12})\/revoke$/);
-    const phoneActionRoute = phoneGateway && (['/api/phone/settings', '/api/phone/pairing'].includes(url.pathname) || Boolean(phoneRevoke));
+    const phoneActionRoute = phoneGateway && (['/api/phone/settings', '/api/phone/pairing'].includes(url.pathname)
+      || (Boolean(phoneGateway.voice) && url.pathname === '/api/phone/voice') || Boolean(phoneRevoke));
     const groupRoute = machineGroup && url.pathname.match(/^\/api\/group(?:\/(invite|join|remove|leave))?$/);
     const bridgeRoute = bridgeCoverage && url.pathname.match(/^\/api\/bridge(?:\/(install))?$/);
     // The receipt route exists only when the relay can send exact receipts.
@@ -481,9 +482,11 @@ export function createAsbServer({
     // The phone message route of P2; its switch is checked in the handler (off: 404 `Route is not available.`).
     const messageMatch = url.pathname.match(/^\/api\/threads\/([^/]+)\/message$/);
     const messageRoute = Boolean(messageMatch);
+    // The voice loopback twin (contract, voice V1); the gateway forwards its read body here. The gate is checked in the handler.
+    const transcribeRoute = Boolean(phoneGateway?.voice) && url.pathname === '/api/transcribe';
     const actionRoute = /^\/api\/threads\/[^/]+\/open$/.test(url.pathname) || Boolean(localAction) || unreadSettingsRoute
       || (sourcesRoute && request.method !== 'GET') || Boolean(removeSourceMatch) || phoneActionRoute || paletteRoute || agentUiRoute || engineStopRoute || showWindowRoute || resolveRoute || resolveBoundRoute || listReferencesRoute || sendMemberRoute
-      || claudeWaitRoute || Boolean(claudePoll) || Boolean(answerMatch) || messageRoute
+      || claudeWaitRoute || Boolean(claudePoll) || Boolean(answerMatch) || messageRoute || transcribeRoute
       || Boolean(groupRoute?.[1]) || Boolean(bridgeRoute?.[1]) || ['send', 'receipt'].includes(relayRoute) || usageImportRoute || Boolean(usageBackupAction);
     const staticRoutes = ['/', '/switchboard.html', '/switchboard.js', '/switchboard.css', '/icon.svg'];
     const readApiRoute = url.pathname === '/api/dashboard' || Boolean(chatRoute) || panelRoute || eventRoute || (sourcesRoute && request.method === 'GET') || phoneReadRoute || agentStatusRoute
@@ -908,8 +911,9 @@ export function createAsbServer({
       try {
         let result;
         if (phoneReadRoute && url.pathname === '/api/service') result = { service: Boolean(serviceMode), pid: process.pid };
-        // The gateway never forwards this Preferences route.
+        // The gateway never forwards this Preferences route. The voice entry carries the URL and `hasKey` only, never the key.
         else if (phoneReadRoute) result = { ...await phoneGateway.status(),
+          ...(phoneGateway.voice ? { voice: await phoneGateway.voice.status() } : {}),
           ...(claudeHookStatus ? { claudeHook: await claudeHookStatus().catch(() => []) } : {}),
           ...(codexHookStatus ? { codexHook: await codexHookStatus().catch(() => []) } : {}) };
         else {
@@ -920,11 +924,15 @@ export function createAsbServer({
           const settingsFields = url.pathname === '/api/phone/settings'
             && exactKeys(body, ['bindAddresses', 'enabled', 'port'], ['answer', 'approve', 'message', 'sendText'])
             && ['sendText', 'answer', 'approve', 'message'].every((name) => body[name] === undefined || typeof body[name] === 'boolean');
-          if (url.pathname === '/api/phone/settings' ? !settingsFields : fields !== '') {
+          const voiceAction = url.pathname === '/api/phone/voice';
+          const voiceFields = exactKeys(body, ['url'], ['key']) && typeof body.url === 'string' && (body.key === undefined || typeof body.key === 'string');
+          if (voiceAction ? !voiceFields : url.pathname === '/api/phone/settings' ? !settingsFields : fields !== '') {
             sendJson(response, 400, { error: 'Invalid phone action.' });
             return;
           }
-          if (url.pathname === '/api/phone/settings') {
+          if (voiceAction) {
+            result = await phoneGateway.voice.update(body);
+          } else if (url.pathname === '/api/phone/settings') {
             const addresses = body.bindAddresses;
             if (typeof body.enabled !== 'boolean' || !Array.isArray(addresses) || addresses.length > 8
               || !addresses.every((value) => typeof value === 'string') || new Set(addresses).size !== addresses.length
@@ -1243,6 +1251,20 @@ export function createAsbServer({
         const result = await answerThread(threadId, body, false, request.headers);
         sendJson(response, result.status, result.body);
       } catch { sendJson(response, 500, { error: 'Cannot save the answer.' }); }
+      return;
+    }
+
+    if (transcribeRoute) {
+      response.setHeader('Cache-Control', 'no-store');
+      // The URL or the message switch can go off while the gateway waits for its own gate.
+      if (!phoneGateway.voiceReady()) { sendJson(response, 404, { error: 'Route is not available.' }); return; }
+      let body;
+      try { body = await phoneGateway.voice.readBody(request); }
+      catch (error) { sendJson(response, error.statusCode || 400, { error: error.message }); return; }
+      try {
+        const result = await phoneGateway.voice.receive({ deviceId: answerDevice(request.headers).id, contentType: body.type, audio: body.audio });
+        sendJson(response, result.status, result.body);
+      } catch { sendJson(response, 502, { error: 'Cannot turn the recording into text.' }); }
       return;
     }
 
