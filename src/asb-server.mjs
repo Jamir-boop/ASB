@@ -9,9 +9,10 @@ import { DashboardSnapshot } from './dashboard-snapshot.mjs';
 import { acceptsGzip, DEFAULT_PUBLIC_DIR, exactKeys, gzipHead, gzipWithTail, parseBooleanSearchParam, readJsonBody, sendJson, serveStatic,
   threadNotFound } from './local-http.mjs';
 import { USAGE_PERIODS } from './usage-aggregation.mjs';
-import { CLAUDE_QUESTION, MUTE_DURATIONS_MS, NEXT_STEP, QUESTION_TEXT } from './switchboard.mjs';
+import { CLAUDE_QUESTION, MUTE_DURATIONS_MS, NEXT_STEP, QUESTION_TEXT, SOURCE_DIR } from './switchboard.mjs';
 import { answersFor, checkedDecision, MAX_WAIT_MS, PROVIDERS } from './claude-questions.mjs';
 import { claudeChatFile, MAX_REPLY_BYTES as CHAT_MAX_REPLY_BYTES, readClaudeChat, validChatReply } from './claude-chat.mjs';
+import { openCodeDeliverOutcome, readOpenCodeChat } from './opencode-chat.mjs';
 import { CLI_SESSION_IDS } from './session-targets.mjs';
 
 const gzipAsync = promisify(gzip);
@@ -339,11 +340,12 @@ export function createAsbServer({
     const points = [...text].length;
     if (points > 4000) return { status: 413, body: { error: 'The message is too long.' } };
     if (points < 1) return invalidMessage;
-    // 2. Row: a local `claude-desktop-code` app row, or a Claude Code CLI row whose reader marks it `chat`, takes a phone
-    // message; a member row (`m:`) forwards it (contract P2b §3, contract H1).
+    // 2. Row: a local `claude-desktop-code` app row, a Claude Code CLI row whose reader marks it `chat`, or a local OpenCode row
+    // with the Bridge, takes a phone message; a member row (`m:`) forwards it (contract P2b §3, contracts H1 and H2).
     const thread = threadId === null ? null : await findThreadForAction(threadId);
-    if (!thread || thread.provider !== 'claude-desktop-code'
-      || !(thread.surface === 'app' || (thread.surface === 'cli' && thread.chat === true))) return MESSAGE_NOT_ROW;
+    const openCodeRow = thread?.provider === 'opencode' && !thread.archived && !thread.remoteCache;
+    if (!thread || !(openCodeRow || thread.provider === 'claude-desktop-code'
+      && (thread.surface === 'app' || (thread.surface === 'cli' && thread.chat === true)))) return MESSAGE_NOT_ROW;
     // Contract P2b §3: the member route takes a LOCAL row only; its own member row must not forward to a third machine.
     if (localOnly && thread.remote) return MESSAGE_NOT_ROW;
     const device = givenDevice ?? answerDevice(headers);
@@ -402,9 +404,12 @@ export function createAsbServer({
       // A refused request before any write is a relay that cannot run; an unknown error can have sent the text, so keep the mark.
       return [400, 401, 404].includes(error?.status) ? fail(MESSAGE_NO_RELAY) : send(200, { sent: true });
     }
-    if (outcome?.outcome === 'not-sent') {
-      if (outcome.reason === 'target-unavailable' || outcome.reason === 'target-changed') return fail(MESSAGE_LIVE);
-      if (outcome.reason === 'rate-limited') return fail(MESSAGE_RATE);
+    // Contract H2: the frame of an OpenCode session lands as a synthetic message, and a Phone receipt is dropped by design,
+    // so its write proves no receipt: `unknown`, never `submitted`. The phone shows the existing unknown text.
+    const result = openCodeRow ? openCodeDeliverOutcome(outcome) : outcome;
+    if (result?.outcome === 'not-sent') {
+      if (result.reason === 'target-unavailable' || result.reason === 'target-changed') return fail(MESSAGE_LIVE);
+      if (result.reason === 'rate-limited') return fail(MESSAGE_RATE);
       return fail({ status: 409, body: { error: 'Cannot send now. Try again on the PC.' } });
     }
     return send(200, { sent: true });
@@ -477,8 +482,19 @@ export function createAsbServer({
   // The P1 chat reply of one local Desktop Code row, or the P1 404. The member route and the loopback route share it.
   // Contract T: `tools` adds the tool items of the transcript.
   const threadChat = async (thread, limit = 0, tools = false) => {
-    const sessionIds = thread?.[CLI_SESSION_IDS];
     // Contract H1: a Desktop app row and a Claude Code CLI row read the same transcript (`readClaudeChat`).
+    // Contract H2: a local OpenCode row reads its own database (`readOpenCodeChat`); a member row reaches here only through chatMember.
+    if (thread?.provider === 'opencode') {
+      if (thread.remote || thread.remoteCache) return { status: 404, body: { error: 'No chat for this session.' } };
+      const dataDir = thread[SOURCE_DIR];
+      if (typeof dataDir !== 'string' || !dataDir) return { status: 404, body: { error: 'No chat for this session.' } };
+      try {
+        const chat = await readOpenCodeChat({ dbPath: path.join(dataDir, 'opencode.db'), sessionId: String(thread.externalId),
+          ...(limit ? { limit } : {}) });
+        return { status: 200, body: { api: 1, threadId: thread.id, ...chat } };
+      } catch { return { status: 404, body: { error: 'No chat for this session.' } }; }
+    }
+    const sessionIds = thread?.[CLI_SESSION_IDS];
     if (thread?.provider !== 'claude-desktop-code' || thread.remote || thread.remoteCache || !sessionIds?.length) {
       return { status: 404, body: { error: 'No chat for this session.' } };
     }
@@ -1398,9 +1414,10 @@ export function createAsbServer({
   // Contract T: `tools` adds the tool items (`/peer/v1/chat?...&tools=1`).
   server.chatMember = async (threadId, { tools = false } = {}) => {
     const thread = await findThreadForAction(threadId);
-    // The member runs its own chat reader for a LOCAL row with a reader (Desktop app or Claude Code CLI, contract H1); any other
-    // row is the peer body's 404.
-    if (!thread || thread.remote || thread.remoteCache || thread.provider !== 'claude-desktop-code' || !thread[CLI_SESSION_IDS]?.length) {
+    // The member runs its own chat reader for a LOCAL row with a reader (Desktop app or Claude Code CLI, contract H1; an OpenCode
+    // row, contract H2); any other row is the peer body's 404.
+    if (!thread || thread.remote || thread.remoteCache
+      || !(thread.provider === 'opencode' || thread.provider === 'claude-desktop-code' && thread[CLI_SESSION_IDS]?.length)) {
       return { status: 404, body: { error: 'Thread not found' } };
     }
     return threadChat(thread, 0, tools === true);

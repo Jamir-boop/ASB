@@ -104,7 +104,7 @@ export const NEXT_STEP = Symbol('ASB next-step question');
 // field, so no row JSON, saved list, or member export carries it.
 const UNBLOCKED_ASK = Symbol('ASB unblocked next-step ask');
 export const ACTION_AT = Symbol('ASB required action timestamp');
-const SOURCE_DIR = Symbol('ASB session store');
+export const SOURCE_DIR = Symbol('ASB session store');
 // A CLI row that more than one source lists, with no single source of origin.
 const SHARED_CLI = Symbol('ASB shared CLI session');
 const DISCARD_TASK = Symbol('ASB discard task signals');
@@ -156,6 +156,12 @@ export function rowEffortValue(value) {
 export function localMachineName(hostName = os.hostname()) {
   return String(hostName || '').split('.')[0].replace(/[^A-Za-z0-9_-]/g, '').slice(0, 32) || 'This PC';
 }
+
+// Contract H2: a PC can take a phone message with no member when a Desktop source is enabled, or an OpenCode source is
+// enabled and its Bridge is installed. The Desktop term stands alone.
+export const phoneMessageSource = (sources, bridgeCovered) =>
+  (sources || []).some((source) => source.enabled && source.provider === 'claude-desktop-code')
+  || ((sources || []).some((source) => source.enabled && source.provider === 'opencode') && bridgeCovered === true);
 
 export function switchboardRefreshInterval(dashboard) {
   return dashboard.threads?.some((row) => !row.archived && isSwitchboardRoot(row) && row.state === 'working') ? 2_000 : 5_000;
@@ -460,7 +466,9 @@ export function buildSwitchboardDashboard(threads, providers = [], nowMs = Date.
         { value: [thread.cliSessionId, ...(thread.priorCliSessionIds || [])].filter((id) => typeof id === 'string' && id) });
       // Contract H1: a reader exists for a Desktop app row and a Claude Code CLI row; the phone shows Chat for those (v2.1 item 5).
       // A shared-source CLI row keeps `unsupported` for send below, but its transcript is one file: chat still reads it.
+      // Contract H2: a local OpenCode row has a reader too (its own database); a member row is set by the merge.
       if (row[CLI_SESSION_IDS]?.length) row.chat = true;
+      else if (thread.provider === 'opencode' && thread.remote !== true) row.chat = true;
       if (nextStep) Object.defineProperty(row, NEXT_STEP, { value: nextStep, configurable: true, writable: true });
       if (thread.questionUnblocked && status.state === 'working') Object.defineProperty(row, UNBLOCKED_ASK, { value: true });
       if (row[CLI_SESSION_IDS] && row.questionPending && (thread.pendingTools || []).some((tool) => tool.tool === 'AskUserQuestion')) {
@@ -1238,14 +1246,38 @@ export function createSwitchboardServer(options = {}) {
   // give the reference context of its rows; without one the cached dashboard gives it.
   const defaultBinder = async (request, context) => bindMemberTarget(request,
     context || await referenceContext(await server.dashboardForRequest()), { ...boundIo, targetHomes });
+  // Contract H2: the OpenCode Bridge plugin record exists, so ASB Bridge covers OpenCode.
+  const openCodeBridgeInstalled = async () => {
+    const folder = path.join(env.XDG_CONFIG_HOME || path.join(homeDir, '.config'), 'opencode', 'plugins', 'asb-bridge');
+    for (const file of ['index.js', 'asb-bridge.json']) {
+      if (!await fs.stat(path.join(folder, file)).then((info) => info.isFile(), () => false)) return false;
+    }
+    return true;
+  };
+  // The Claude config home where the OpenCode Bridge registers its receivers (contract H2): the `claudeConfigDir` of the
+  // plugin's `asb-bridge.json`, else `CLAUDE_CONFIG_DIR`, else `~/.claude`. The folder is a Claude registry folder.
+  const env = options.env ?? process.env;
+  const homeDir = options.homeDir ?? os.homedir();
+  const openCodeBridgeHome = async () => {
+    const record = path.join(env.XDG_CONFIG_HOME || path.join(homeDir, '.config'), 'opencode', 'plugins', 'asb-bridge', 'asb-bridge.json');
+    try {
+      const parsed = JSON.parse(await fs.readFile(record, 'utf8'));
+      if (typeof parsed?.claudeConfigDir === 'string' && path.isAbsolute(parsed.claudeConfigDir)) return parsed.claudeConfigDir;
+    } catch { /* No plugin record: the default Claude home. */ }
+    return typeof env.CLAUDE_CONFIG_DIR === 'string' && path.isAbsolute(env.CLAUDE_CONFIG_DIR) ? env.CLAUDE_CONFIG_DIR : path.join(homeDir, '.claude');
+  };
   // The live inbox check of P2 `canMessage`, without a binder call per row: the set of live row IDs that have a messaging socket,
-  // from ONE read of the private registries of the enabled Desktop sources per scan; a send checks again with the binder. A Desktop
+  // from ONE read of the private registry folders of the enabled sources per scan; a send checks again with the binder. A Desktop
   // record keys by `hostSessionId` (the Desktop row's externalId); a Claude Code CLI record (`cli`) keys by `sessionId` (the CLI
-  // row's externalId, contract H1).
-  const liveDesktopInboxes = async (sources, machine) => {
+  // row's externalId, contract H1); an OpenCode Bridge record (`opencode-asb-bridge`) keys by `sessionId` too, the bridge ID of
+  // `opencodeBridgeId(appId)` (contract H2), so an OpenCode row's check is exact and cannot meet a Desktop or CLI key.
+  const liveDesktopInboxes = async (sources, machine, threads = []) => {
     const readFolder = options.readClaudeRegistryFolder
       ?? ((root) => readLiveClaudeRegistryFolder(root, { windows: platform === 'win32' }));
     const live = new Set();
+    const opencode = new Set();
+    // The real folders that were read; a folder read once gives no second read.
+    const readRoots = new Set();
     if (machine.machineId) {
       const seen = new Set();
       for (const source of sources) {
@@ -1256,6 +1288,7 @@ export function createSwitchboardServer(options = {}) {
         const root = await fs.realpath(folder).catch(() => null);
         if (!root || seen.has(root)) continue;
         seen.add(root);
+        readRoots.add(root);
         for (const record of records) {
           // The same records that the binder accepts: a Desktop entrypoint by hostSessionId, or a `cli` entrypoint by sessionId, with
           // a messaging socket.
@@ -1265,13 +1298,25 @@ export function createSwitchboardServer(options = {}) {
         }
       }
     }
-    return live;
+    // The OpenCode Bridge registers in its Claude config home; one folder read per scan, as the Desktop folders (the same
+    // folder, a Desktop source's home, is not read again), and only when a local OpenCode row can take a message.
+    if (machine.machineId && sources.some((source) => source.enabled && source.provider === 'opencode')
+      && threads.some((row) => !row.remote && row.provider === 'opencode')) {
+      const folder = path.join(await openCodeBridgeHome(), 'sessions');
+      const root = await fs.realpath(folder).catch(() => null);
+      for (const record of !root || !readRoots.has(root) ? await readFolder(folder).catch(() => null) || [] : []) {
+        if (typeof record.messagingSocketPath === 'string' && record.entrypoint === 'opencode-asb-bridge'
+          && typeof record.sessionId === 'string') opencode.add(record.sessionId);
+      }
+    }
+    return { live, opencode };
   };
   const nextStepBinder = typeof options.bindMemberTarget === 'function' ? options.bindMemberTarget : defaultBinder;
   // The homes where the receiving engine looks for the target of an exact member send: a CLI or Desktop Code session
   // only in its own source home, a Codex task in the homes that the relay serves.
   const targetHomes = async (type, source) => ['claude-cli', 'claude-local'].includes(type) ? [path.dirname(source.projectsDir || DEFAULT_CLAUDE_PROJECTS_DIR)]
-    : options.machineRelay ? (await options.machineRelay.homes(registeredLoad ? await registry.read() : [])).homes.map((home) => home.path) : [];
+    : type === 'opencode' ? [await openCodeBridgeHome()]
+      : options.machineRelay ? (await options.machineRelay.homes(registeredLoad ? await registry.read() : [])).homes.map((home) => home.path) : [];
   const sourceWatchPaths = async () => {
     const sources = await registry.read();
     retainSourceCaches(sources);
@@ -1453,17 +1498,20 @@ export function createSwitchboardServer(options = {}) {
       // `not-live` comes from ONE read of the private registries per scan, not from a binder call per row. The local rows go before
       // the merge, so the group export (taken inside it) carries their fields (contract P2b §3).
       const messageRows = options.messageReady?.() === true;
-      const inboxes = messageRows ? await liveDesktopInboxes(sources || [], machine) : null;
+      const inboxes = messageRows ? await liveDesktopInboxes(sources || [], machine, loaded.threads) : null;
       const relayReady = messageRows && options.machineRelay?.running?.() === true;
       for (const row of loaded.threads) {
         delete row.canMessage;
         delete row.messageReason;
         if (!messageRows || row.remote) continue;
         // Contract H1: a Desktop app row (`hostSessionId` inbox) and a Claude Code CLI row with a reader (`sessionId` inbox) can
-        // message; a shared-source CLI row has no single origin, so it stays unsupported.
-        const local = row.provider === 'claude-desktop-code'
+        // message; a shared-source CLI row has no single origin, so it stays unsupported. Contract H2: a local OpenCode row with
+        // the Bridge (its `opencodeBridgeId` inbox) can message; an archived row and a remote-cache row are unsupported.
+        const desktopRow = row.provider === 'claude-desktop-code'
           && (row.surface === 'app' || (row.surface === 'cli' && row.chat === true && !row[SHARED_CLI]));
-        const reason = !local ? 'unsupported' : !inboxes.has(row.externalId) ? 'not-live' : !relayReady ? 'relay' : '';
+        const openCodeRow = row.provider === 'opencode' && !row.archived && !row.remoteCache;
+        const live = desktopRow ? inboxes.live.has(row.externalId) : openCodeRow ? inboxes.opencode.has(opencodeBridgeId(String(row.externalId))) : false;
+        const reason = !(desktopRow || openCodeRow) ? 'unsupported' : !live ? 'not-live' : !relayReady ? 'relay' : '';
         row.canMessage = !reason;
         if (reason) row.messageReason = reason;
       }
@@ -1478,9 +1526,11 @@ export function createSwitchboardServer(options = {}) {
         delete row.messageReason;
         if (!messageRows) continue;
         // Contract H1: a member's Desktop app row and its Claude Code CLI row keep the member's own fields. The member sends
-        // `chat` only for a row with a reader; a boolean canMessage from it is the other evidence for a CLI row.
-        const supported = memberValue !== null && row.provider === 'claude-desktop-code'
-          && (row.surface === 'app' || (row.surface === 'cli' && (row.chat === true || memberValue === true)));
+        // `chat` only for a row with a reader; a boolean canMessage from it is the other evidence for a CLI row. Contract H2:
+        // a member's local OpenCode row keeps its own fields when it has a reader (`chat`).
+        const supported = memberValue !== null && ((row.provider === 'claude-desktop-code'
+          && (row.surface === 'app' || (row.surface === 'cli' && (row.chat === true || memberValue === true))))
+          || (row.provider === 'opencode' && row.chat === true));
         row.canMessage = supported && memberValue === true;
         if (!supported) row.messageReason = 'unsupported';
         else if (!row.canMessage && memberReason) row.messageReason = memberReason;
@@ -1592,6 +1642,9 @@ export function createSwitchboardServer(options = {}) {
   server.activityMember = (period) => activityMessages.memberReply(period);
   // The relay start rule of the phone answer (contract, Delivery): at least one local Claude Desktop Code source is enabled.
   server.enabledDesktopSource = async () => (await registry.read().catch(() => [])).some((source) => source.enabled && source.provider === 'claude-desktop-code');
+  // Contract H2: with no other member the relay also runs for an OpenCode-only PC whose Bridge is installed. The Desktop
+  // rule stays its own term, so a non-Desktop source never turns it off.
+  server.phoneMessageSource = async () => phoneMessageSource(await registry.read().catch(() => []), await openCodeBridgeInstalled());
   // The engine starts the background usage ledger after its group, and saves the ledger first when it stops.
   server.usageLedger = { start: () => { usage?.start(); backup?.start(); },
     stop: async () => { await backup?.stop(); await (usage?.stop() ?? Promise.resolve()); },

@@ -152,8 +152,11 @@ export async function runEngine({ env = process.env, platform = process.platform
   // The answer path of the phone (contract, Delivery): with no other member, the relay runs while the answer switch and one Desktop
   // source are on. The group change and the first start check the switch; the phone switch change calls relay.check().
   const relay = createRelaySupervisor({ group, port, sourceToken, env, platform, bindTarget: (request) => server.bindMemberTarget(request),
-    // The answer path (P2a) and the message path (P2) both write into a local Desktop session.
-    forAnswers: async () => (gateway.answerReady() === true || gateway.messageReady() === true) && await server.enabledDesktopSource().catch(() => false) });
+    // The answer path (P2a) and the message path (P2) both write into a local Desktop session; a phone message also goes
+    // into a local OpenCode session with the Bridge on a PC with no Desktop source (contract H2). The Desktop rule stays its
+    // own term, so an OpenCode source never turns it off.
+    forAnswers: async () => (gateway.answerReady() === true || gateway.messageReady() === true)
+      && await server.phoneMessageSource().catch(() => false) });
   const gateway = createPhoneGateway({ localPort: port, asbVersion, platform, env, execFile,
     peer: { ...group.peer, peers: () => relay.peerPeers(), deliver: (value, fingerprint) => relay.peerDeliver(value, fingerprint),
       resolveExact: (value, fingerprint) => relay.peerResolveExact(value, fingerprint), deliverExact: (value, fingerprint) => relay.peerDeliverExact(value, fingerprint),

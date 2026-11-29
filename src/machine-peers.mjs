@@ -187,9 +187,11 @@ export function mergePeerRows(dashboard, peerStates, self, nowMs = Date.now()) {
       // Contract P2b: the member's own canMessage/messageReason only while its message flag is on and it is online; its chat flag
       // marks a Desktop row that the phone can show.
       const memberMessage = flags?.message === true && typeof canMessage === 'boolean';
-      // Contract H1: a Desktop app row, or a Claude Code CLI row whose member set `chat`.
-      const memberChat = flags?.chat === true && row.provider === 'claude-desktop-code'
-        && (row.surface === 'app' || (row.surface === 'cli' && chat === true));
+      // Contract H1: a Desktop app row, or a Claude Code CLI row whose member set `chat`. Contract H2: an OpenCode row whose
+      // member set `chat`.
+      const memberChat = flags?.chat === true && (row.provider === 'claude-desktop-code'
+        ? (row.surface === 'app' || (row.surface === 'cli' && chat === true))
+        : row.provider === 'opencode' && chat === true);
       peerRows.push(Object.defineProperties({ ...row, ...reference, ...(sessionReference ? { sessionReference } : {}), id: rowId(row.id),
         machineId: member.machineId, machineName: member.name, remote: true, globalId: `${member.machineId}:${row.id}`,
         remoteCache: false, canOpen: false, appDeepLink: '',
