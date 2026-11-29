@@ -1,0 +1,155 @@
+package local.asb.companion
+
+import android.app.Application
+import java.net.InetAddress
+import java.util.Collections
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import local.asb.companion.data.AsbJson
+import local.asb.companion.data.Endpoint
+import local.asb.companion.data.Thread
+import local.asb.companion.net.AsbApi
+import local.asb.companion.net.MemoryPaths
+import local.asb.companion.net.sha256Hex
+import local.asb.companion.ui.ChatScreen
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import okhttp3.tls.HandshakeCertificates
+import okhttp3.tls.HeldCertificate
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * The chat screen as the user uses it, on the real ChatScreen composable and a MockWebServer: the composer's Send state, the
+ * message body, the `@` mention pick, and an open tool run. Nothing touches a phone, a PC, or a file.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36], application = Application::class)
+class ChatScreenUiTest {
+    @get:Rule val compose = createComposeRule()
+
+    private lateinit var server: MockWebServer
+    private lateinit var api: AsbApi
+    private val messages = Collections.synchronizedList(mutableListOf<RecordedRequest>())
+    private val chatPaths = Collections.synchronizedList(mutableListOf<String>())
+    private var chatTools = false
+    private var chatBody = """{"turns":[],"more":false}"""
+    private val row = Thread(id = "local_1", provider = "claude-desktop-code", title = "Made-up chat", state = "idle",
+        canMessage = true)
+    private val mentionRow = Thread(id = "local_2", provider = "claude-desktop-code", title = "Pixel budget",
+        reference = "asb:1/claude-desktop-code/made-up", updatedAtMs = 1)
+
+    @Before fun start() {
+        val certificate = HeldCertificate.Builder().commonName("ASB chat ui test").ecdsa256().build()
+        val fingerprint = sha256Hex(certificate.certificate.encoded)
+        server = MockWebServer().apply {
+            useHttps(HandshakeCertificates.Builder().heldCertificate(certificate).build().sslSocketFactory(), false)
+            dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    val path = request.path.orEmpty()
+                    return when {
+                        path == "/phone/v1/hello" -> MockResponse().setBody(
+                            """{"api":1,"deviceId":"0123456789ab","chatTools":$chatTools}""")
+                        path.startsWith("/phone/v1/threads/") && path.contains("/chat") ->
+                            { chatPaths += path; MockResponse().setBody(chatBody) }
+                        path.endsWith("/message") ->
+                            { messages += request; MockResponse().setBody("""{"sent":true}""") }
+                        else -> MockResponse().setResponseCode(404).setBody("""{"error":"Unused route."}""")
+                    }
+                }
+            }
+            start(InetAddress.getByName("127.0.0.1"), 0)
+        }
+        api = AsbApi(MemoryPaths(listOf(Endpoint("lan", "127.0.0.1"))), server.port, fingerprint, "t".repeat(43))
+    }
+
+    @After fun stop() = server.shutdown()
+
+    private fun show() = compose.setContent {
+        ChatScreen(api, "", row.id, row, listOf(row, mentionRow), onBack = {})
+    }
+
+    private fun textShown(text: String) = compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+
+    private fun descriptionShown(description: String) =
+        compose.onAllNodesWithContentDescription(description).fetchSemanticsNodes().isNotEmpty()
+
+    private fun requestText(request: RecordedRequest): String =
+        (AsbJson.parseToJsonElement(request.body.readUtf8()) as JsonObject)["text"]!!.jsonPrimitive.content
+
+    private val textChat = """{"turns":[""" +
+        """{"role":"user","text":"Ask one","atMs":1,"cut":false},""" +
+        """{"role":"assistant","text":"Answer one","atMs":2,"cut":false}],"more":false}"""
+
+    @Test fun anEmptyFieldDisablesSendAndAClickPostsTheExactText() {
+        chatBody = textChat
+        show()
+        compose.waitUntil(20_000) { textShown("Answer one") }
+        compose.onNodeWithText("Send").assertIsNotEnabled()
+        compose.onNode(hasSetTextAction()).performTextInput("Hello from the test")
+        compose.onNodeWithText("Send").assertIsEnabled()
+        compose.onNodeWithText("Send").performClick()
+        compose.waitUntil(20_000) { messages.isNotEmpty() }
+        assertEquals(1, messages.size)
+        assertEquals("POST", messages[0].method)
+        assertEquals("/phone/v1/threads/local_1/message", messages[0].path)
+        assertEquals("Hello from the test", requestText(messages[0]))
+    }
+
+    @Test fun aMentionPickPutsTheTokenInTheFieldAndTheSendKeepsIt() {
+        chatBody = textChat
+        show()
+        compose.waitUntil(20_000) { textShown("Answer one") }
+        compose.onNode(hasSetTextAction()).performTextInput("@Pix")
+        compose.onNodeWithContentDescription("Pixel budget").performClick()
+        compose.onNode(hasSetTextAction())
+            .assertTextContains("@Pixel budget (asb:1/claude-desktop-code/made-up) ", substring = true)
+        compose.onNodeWithText("Send").assertIsEnabled()
+        compose.onNodeWithText("Send").performClick()
+        compose.waitUntil(20_000) { messages.isNotEmpty() }
+        assertEquals("@Pixel budget (asb:1/claude-desktop-code/made-up) ", requestText(messages[0]))
+    }
+
+    @Test fun aToolRunOpensWithThreeNamesAndClosesAgain() {
+        chatTools = true
+        chatBody = """{"turns":[""" +
+            """{"role":"user","text":"Ask one","atMs":1,"cut":false},""" +
+            """{"role":"tool","name":"Bash","label":"run the tests","state":"done","atMs":2},""" +
+            """{"role":"tool","name":"Read","label":"read the notes","state":"done","atMs":3},""" +
+            """{"role":"tool","name":"Edit","label":"edit the notes","state":"done","atMs":4},""" +
+            """{"role":"assistant","text":"Answer one","atMs":5,"cut":false}],"more":false}"""
+        show()
+        // The hello offers tools, so the app asks its chat reads with tools=1.
+        compose.waitUntil(20_000) { chatPaths.any { it.contains("tools=1") } }
+        compose.waitUntil(20_000) { descriptionShown("3 tool calls, collapsed") }
+        compose.onNode(hasContentDescription("Bash", substring = true)).assertDoesNotExist()
+        compose.onNodeWithContentDescription("3 tool calls, collapsed").performClick()
+        compose.onNodeWithContentDescription("3 tool calls, expanded").assertExists()
+        compose.onNode(hasContentDescription("Bash", substring = true)).assertExists()
+        compose.onNode(hasContentDescription("Read", substring = true)).assertExists()
+        compose.onNode(hasContentDescription("Edit", substring = true)).assertExists()
+        compose.onNodeWithContentDescription("3 tool calls, expanded").performClick()
+        compose.onNodeWithContentDescription("3 tool calls, collapsed").assertExists()
+        compose.onNode(hasContentDescription("Bash", substring = true)).assertDoesNotExist()
+    }
+}
