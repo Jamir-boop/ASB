@@ -20,7 +20,7 @@ const extraFields = Object.fromEntries(Array.from({ length: 200 }, (_, index) =>
 const fullSession = () => ({
   sessionId: 'local_full', id: 'local_other', cliSessionId: CLI_ID, originCwd: '/work/origin', cwd: '/work/other',
   lastActivityAt: nowMs - 60_000, createdAt: '2026-10-21T10:00:00Z', title: 'Full title', name: 'Name', displayName: 'Display',
-  conversationTitle: 'Conversation', model: 'claude-synthetic', isArchived: true, priorCliSessionIds: ['prior-1', 'not valid!'],
+  conversationTitle: 'Conversation', model: 'claude-synthetic', effort: 'max', isArchived: true, priorCliSessionIds: ['prior-1', 'not valid!'],
   bridgeSessionIds: ['session_abc', 'wrong'], permissionMode: 'acceptEdits', completedTurns: 7,
   metadata: { title: 'Meta title', name: 'Meta name', note: 'PRIVATE-metadata' },
   spawnedFrom: { btw: true, sideSession: true, userFork: true, sessionId: 'local_parent', taskId: 'task_1',
@@ -60,6 +60,7 @@ test('the Claude readers read the same values from the picked session', () => {
   assert.equal(expected.title, 'Full title');
   assert.equal(expected.cwd, '/work/origin');
   assert.equal(expected.model, 'claude-synthetic');
+  assert.equal(expected.reasoningEffort, 'max');
   assert.equal(expected.archived, true);
   assert.equal(expected.sideChat, true);
   assert.deepEqual(expected.priorCliSessionIds, ['prior-1']);

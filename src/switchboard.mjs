@@ -136,6 +136,19 @@ function capTitle(title) {
   return points.length > TITLE_LIMIT ? `${points.slice(0, TITLE_LIMIT - 1).join('')}…` : title;
 }
 
+// The model and the effort of a session, for its row: a model is 1 to 64 code points with no control character, and an effort
+// matches ^[a-z][a-z0-9-]*$ in 1 to 16. Any other value gives '', and the row has no such field.
+const CONTROL_CHAR = /[\x00-\x1f\x7f-\x9f]/g;
+export function rowModelValue(value) {
+  if (typeof value !== 'string') return '';
+  const text = value.replace(CONTROL_CHAR, '');
+  const points = [...text].length;
+  return points >= 1 && points <= 64 ? text : '';
+}
+export function rowEffortValue(value) {
+  return typeof value === 'string' && value.length <= 16 && /^[a-z][a-z0-9-]*$/.test(value) ? value : '';
+}
+
 // The short host name, safe for a card label.
 export function localMachineName(hostName = os.hostname()) {
   return String(hostName || '').split('.')[0].replace(/[^A-Za-z0-9_-]/g, '').slice(0, 32) || 'This PC';
@@ -366,6 +379,7 @@ export function buildSwitchboardDashboard(threads, providers = [], nowMs = Date.
       const updatedAtMs = Number(thread.groupUpdatedAtMs || thread.updatedAtMs || 0);
       const workingSinceMs = status.state === 'working' && Number.isFinite(startedAtMs) ? Math.max(0, startedAtMs) : 0;
       if (status.state === 'working' && !workingStarts.has(thread.id)) workingStarts.set(thread.id, updatedAtMs);
+      const model = rowModelValue(thread.model), effort = rowEffortValue(thread.reasoningEffort);
       const row = {
         id: thread.id,
         externalId,
@@ -382,6 +396,9 @@ export function buildSwitchboardDashboard(threads, providers = [], nowMs = Date.
         globalId: machine.machineId ? `${machine.machineId}:${thread.id}` : '',
         remoteCache: thread.source === 'claude-remote-cache',
         title: capTitle(thread.title || 'Untitled session'),
+        // Absent, never empty, when the source does not know them: the phone shows them in the chat bar only.
+        ...(model ? { model } : {}),
+        ...(effort ? { effort } : {}),
         cwd: thread.cwd || '',
         projectName: thread.cwd ? path.basename(thread.cwd) || thread.cwd
           : thread.source === 'claude-remote-cache' ? thread.projectName || 'No project' : 'No project',

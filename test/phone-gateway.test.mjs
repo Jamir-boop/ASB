@@ -15,6 +15,7 @@ import { createPhoneGateway, DEFAULT_PHONE_PORT, PHONE_API_VERSION, phoneSetting
 import { RUNTIME_FILES } from '../scripts/asb-package.mjs';
 import { createMachineGroup } from '../src/machine-group.mjs';
 import { closePeerAgents, PEER_IDLE_SOCKET_MS, peerRequest } from '../src/machine-peers.mjs';
+import { buildSwitchboardDashboard } from '../src/switchboard.mjs';
 
 let hasOpenSsl = true;
 try { execFileSync('openssl', ['version'], { stdio: 'ignore' }); } catch { hasOpenSsl = false; }
@@ -1727,4 +1728,18 @@ gatewayTest('the message switch is this PC\'s own: it is never in phone.json, th
   assert.equal(hello.json.message, true);
   assert.equal(hello.text.includes('phone-message'), false);
   assert.equal(JSON.stringify(JSON.parse(await readFile(`${path.dirname(settingsPath)}/phone-message.json`, 'utf8'))).includes(token), false);
+});
+
+gatewayTest('the phone dashboard route carries the model and effort of a row', async (t) => {
+  const thread = { id: 'made-up-phone', externalId: '123e4567-e89b-12d3-a456-426614174000', provider: 'claude-desktop-code',
+    source: 'claude-desktop-code', title: 'Made-up phone session', cwd: '/work/made-up', updatedAtMs: 1_000_000,
+    model: 'claude-fable-5-dd-rekrow', reasoningEffort: 'max' };
+  const body = JSON.stringify(buildSwitchboardDashboard([thread], [], 1_000_000));
+  const { request, pair } = await fixture(t, { reply: (request, response) => {
+    response.writeHead(200, { 'content-type': 'application/json' });
+    response.end(body);
+  } });
+  const token = (await pair()).json.token;
+  const dashboard = (await request('/phone/v1/dashboard', { token })).json;
+  assert.deepEqual([dashboard.threads[0].model, dashboard.threads[0].effort], ['claude-fable-5-dd-rekrow', 'max']);
 });

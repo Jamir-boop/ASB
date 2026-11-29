@@ -55,6 +55,8 @@ async function schemaReady(databasePath, query) {
   return {
     ready: SESSION_COLUMNS.every((name) => session.has(name)) && MESSAGE_COLUMNS.every((name) => message.has(name)),
     parts: part != null && PART_COLUMNS.every((name) => part.has(name)),
+    // The model of a session: a column that an older OpenCode may lack.
+    models: session.has('model'),
   };
 }
 
@@ -68,6 +70,8 @@ function openCodeThread(row, subagents, activity, background = {}, quotaStop = f
     provider: 'opencode',
     source: 'opencode-db',
     title: row.title || row.slug || '',
+    // The model of the session's present turn; OpenCode keeps no effort column that the scan reads.
+    ...(row.model ? { model: row.model } : {}),
     cwd: row.directory || '',
     archived: row.time_archived != null,
     createdAtMs: Number(row.time_created || 0),
@@ -123,7 +127,7 @@ export async function loadOpenCodeDashboard({ dataDir, stateDir = '', nowMs = Da
             and (instr(p.data, '"shellID"') > 0 or instr(p.data, '"sessionID"') > 0)` : '';
       const [roots, subagentRows, activityRows, backgroundRows, quotaRows] = await Promise.all([
         query(databasePath, `select id, title, slug, directory, time_created, time_updated,
-          time_suspended, time_idle, idle_outcome, time_viewed, time_archived
+          time_suspended, time_idle, idle_outcome, time_viewed, time_archived${schema.models ? ', model' : ''}
           from session_v2 where parent_id is null order by time_updated desc limit ${limit};`),
         query(databasePath, `select parent_id, count(*) as n from session_v2
           where parent_id is not null group by parent_id;`),

@@ -886,7 +886,7 @@ export function claudeDesktopCodeDeepLink(cliSessionId, localSessionId = '') {
 // Nested `metadata` and `spawnedFrom` keep only their listed fields.
 // A reader of a new field must add its name here: the test of this list reads the fields of the readers.
 export const CLAUDE_SESSION_FIELDS = ['sessionId', 'id', 'cliSessionId', 'originCwd', 'cwd', 'lastActivityAt', 'createdAt', 'title',
-  'name', 'displayName', 'conversationTitle', 'model', 'isArchived', 'priorCliSessionIds', 'bridgeSessionIds', 'permissionMode',
+  'name', 'displayName', 'conversationTitle', 'model', 'effort', 'isArchived', 'priorCliSessionIds', 'bridgeSessionIds', 'permissionMode',
   'completedTurns'];
 export const CLAUDE_SESSION_METADATA_FIELDS = ['title', 'name'];
 export const CLAUDE_SESSION_SPAWNED_FIELDS = ['btw'];
@@ -933,6 +933,7 @@ export function baseClaudeThread({
   cwd,
   projectName,
   model,
+  effort,
   archived,
   createdAtMs,
   updatedAtMs,
@@ -952,7 +953,7 @@ export function baseClaudeThread({
     projectName,
     source,
     model: model || signals?.model || '',
-    reasoningEffort: '',
+    reasoningEffort: effort || '',
     awaitingPermission: pendingTools.length > 0,
     pendingTools,
     pendingToolCount: pendingTools.length,
@@ -1109,6 +1110,7 @@ export function normalizeClaudeDesktopCodeSession(session, {
     cwd,
     projectName: projectNameFromCwd(cwd, 'Claude Desktop Code'),
     model: session.model || signals.model,
+    effort: session.effort,
     archived: Boolean(session.isArchived),
     createdAtMs,
     updatedAtMs,
