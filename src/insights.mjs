@@ -39,7 +39,7 @@ export function normalizeThread(row, titleByThreadId = null) {
     cwd,
     projectName,
     source,
-    model: row.model || row.model_provider || '',
+    model: row.model || '',
     reasoningEffort: row.reasoning_effort || '',
     tokensUsed: coerceNumber(row.tokens_used),
     threadSource: row.thread_source || '',

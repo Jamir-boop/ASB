@@ -45,6 +45,10 @@ test('normalizes sqlite thread rows into dashboard thread objects', () => {
   assert.equal(thread.provider, 'codex');
   assert.equal(thread.providerLabel, 'Codex');
   assert.equal(thread.projectName, 'bilibili toy');
+  // The row model is the Codex `model` column only: `model_provider` (the provider) is not a model ID.
+  assert.equal(thread.model, 'gpt-5.5');
+  assert.equal(thread.reasoningEffort, 'medium');
+  assert.equal(normalizeThread({ id, model_provider: 'openai', reasoning_effort: '' }).model, '');
   assert.equal(thread.tokensUsed, 1200);
   assert.equal(thread.archived, false);
   assert.equal(thread.createdAtMs, 1777420000000);

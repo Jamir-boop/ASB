@@ -4,7 +4,7 @@ import https from 'node:https';
 import { createSecureContext } from 'node:tls';
 import { promisify } from 'node:util';
 import { gunzip } from 'node:zlib';
-import { ACTION_AT, CLAUDE_QUESTION, OFFLINE_MEMBER, QUESTION_AT, byRowTime, sessionKeyLookup, sessionMessageKeys, sortSessionMessages, switchboardRefreshInterval } from './switchboard.mjs';
+import { ACTION_AT, CLAUDE_QUESTION, OFFLINE_MEMBER, QUESTION_AT, byRowTime, rowEffortValue, rowModelValue, sessionKeyLookup, sessionMessageKeys, sortSessionMessages, switchboardRefreshInterval } from './switchboard.mjs';
 import { checkedApproval, checkedQuestions } from './claude-questions.mjs';
 import { SESSION_MESSAGE_WINDOW_MS } from './codex-data.mjs';
 import { rowReference, shortReference, validScopeTag } from './session-references.mjs';
@@ -47,11 +47,17 @@ export const EXPORT_FIELDS = {
   backgroundCommands: POSITIVE_COUNT, backgroundAgents: POSITIVE_COUNT,
   sourceId: STRING, sourceLabel: STRING, sourceColor: (value) => value === null || STRING(value), sourceShowMarker: BOOLEAN, sourceCount: NUMBER,
   referenceScope: validScopeTag, referenceUnavailable: STRING,
+  // '' is not a known value: the row fields are absent when unknown, never empty.
+  model: (value) => rowModelValue(value) !== '' && rowModelValue(value) === value,
+  effort: (value) => rowEffortValue(value) !== '' && rowEffortValue(value) === value,
 };
 // The phone message row fields of P2b (canMessage/messageReason). validExport reads them separately, so a bad value drops only that
 // field and the row stays; they never go on the plain export, only on the group sessions reply (which reads them from the rows).
 const MESSAGE_FIELDS = new Set(['canMessage', 'messageReason']);
-const pick = (row) => Object.fromEntries(Object.keys(EXPORT_FIELDS).filter((key) => row[key] !== undefined && !MESSAGE_FIELDS.has(key))
+// The model and effort fields: checked on their own too, so a bad value drops only that field and the row stays.
+const OPTIONAL_FIELDS = new Set(['model', 'effort']);
+const pick = (row) => Object.fromEntries(Object.keys(EXPORT_FIELDS).filter((key) => row[key] !== undefined && !MESSAGE_FIELDS.has(key)
+  && !(OPTIONAL_FIELDS.has(key) && !EXPORT_FIELDS[key](row[key])))
   .map((key) => [key, typeof row[key] === 'string' ? row[key].toWellFormed() : row[key]]));
 
 // Plan 9.2: the local rows only, with their native message keys and the incoming messages from senders on other machines.
@@ -128,8 +134,9 @@ export function validExport(value, member) {
   if (!value || typeof value !== 'object' || value.api !== 1 || value.machineId !== member.machineId || !Array.isArray(value.rows)
     || value.rows.length > MAX_EXPORT_ROWS || !value.keys || typeof value.keys !== 'object' || Array.isArray(value.keys) || !Array.isArray(value.incoming)) return null;
   const rows = value.rows.filter((row) => row && typeof row === 'object' && typeof row.id === 'string' && row.id && row.id.length <= 512
-    // The message fields are read below: a bad one drops only the field, never the row.
-    && Object.keys(EXPORT_FIELDS).every((key) => MESSAGE_FIELDS.has(key) || row[key] === undefined || EXPORT_FIELDS[key](row[key]))).map((row) => {
+    // The message, model, and effort fields are read below: a bad one drops only that field, never the row.
+    && Object.keys(EXPORT_FIELDS).every((key) => MESSAGE_FIELDS.has(key) || OPTIONAL_FIELDS.has(key)
+      || row[key] === undefined || EXPORT_FIELDS[key](row[key]))).map((row) => {
     const phoneRequest = checkedPhoneRequest(row.phoneRequest);
     // A bad message field drops only that field.
     return { ...pick(row), ...(BOOLEAN(row.canMessage) ? { canMessage: row.canMessage } : {}),

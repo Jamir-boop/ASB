@@ -159,6 +159,20 @@ test('a restarted snapshot serves the same local rows as the scan that saved the
   await (await fetch(`${restarted}/api/dashboard`)).json();
 });
 
+test('the saved row list keeps the model and effort of a row, and no message text', async (t) => {
+  const root = await stateFolder(t);
+  const rows = [{ id: 'local-1', title: 'Synthetic one', state: 'idle', pending: false, updatedAtMs: now(),
+    model: 'claude-opus-5-5', effort: 'max' },
+  { id: 'local-2', title: 'Synthetic two', state: 'idle', pending: false, updatedAtMs: now() - 1_000 }];
+  const { instance, file } = await snapshot(t, root, { load: async () => ({ ...dashboard(), threads: rows }) });
+  await instance.loadSharedDashboard({ force: true });
+  let saved;
+  await until(async () => (saved = await readFile(file, 'utf8').catch(() => '')));
+  const kept = JSON.parse(saved).list.threads;
+  assert.deepEqual([kept[0].model, kept[0].effort], ['claude-opus-5-5', 'max']);
+  assert.deepEqual(['model' in kept[1], 'effort' in kept[1]], [false, false]);
+});
+
 test('the saved list contains neither pending question nor approval text with the phone text switch off or on', async (t) => {
   t.after(() => useClaudeQuestionText(false));
   for (const sendText of [false, true]) {
