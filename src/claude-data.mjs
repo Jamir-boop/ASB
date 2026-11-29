@@ -252,17 +252,21 @@ const NOT_A_PROMPT = /^\s*<(?:task-notification|bash-input|bash-stdout|bash-stde
 const PHONE_NAME = /^Phone(-[0-9]+)?$/;
 const PHONE_LINE = "[Sent from the owner's phone (";
 export const isPhonePeer = (name, text) => PHONE_NAME.test(String(name)) && String(text).startsWith(PHONE_LINE);
+// A next-step answer from the phone (asb-server `phoneAnswerText`): its first line says which question it answers. A free phone
+// message has no such line, so it answers nothing and the app keeps its box.
+const PHONE_ANSWER_LINE = /^\[Sent from the owner's phone \([^\n]*\) through ASB\. It answers your question: "/;
+const isPhoneAnswer = (name, text) => isPhonePeer(name, text) && PHONE_ANSWER_LINE.test(String(text));
 // A user record that a peer message, a task notification, an envelope, or another non-human origin sent: its turn answers no
-// question, so it keeps the open wrap-up ask. The record kinds are the chat reader's (`src/claude-chat.mjs`). A phone answer
-// from the Phone sender is a human answer.
+// question, so it keeps the open wrap-up ask. The record kinds are the chat reader's (`src/claude-chat.mjs`). A next-step
+// answer from the phone is a human answer; a free phone message is not.
 function isPeerStart(event, text) {
   if (event.type !== 'user') return false;
   const kind = event.origin?.kind;
-  if (kind === 'peer') return !isPhonePeer(event.origin.name, event.origin.body);
+  if (kind === 'peer') return !isPhoneAnswer(event.origin.name, event.origin.body);
   // Any other origin kind than human makes no user turn in the chat reader.
   if (kind !== undefined) return kind !== 'human';
   const envelope = parseCrossSessionEnvelope(text, 199);
-  if (envelope && isPhonePeer(envelope.name, envelope.body)) return false;
+  if (envelope && isPhoneAnswer(envelope.name, envelope.body)) return false;
   return Boolean(crossSessionSender(text, 199)) || NOT_A_PROMPT.test(text);
 }
 const SHELL_END_STATUSES = ['completed', 'failed', 'cancelled', 'aborted', 'stopped', 'killed'];

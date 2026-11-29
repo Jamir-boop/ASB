@@ -1207,8 +1207,12 @@ test('a human prompt, a phone answer, and a newer wrap-up clear the open ask, an
   // The Phone sender without the fixed phone line is not a phone answer: its turn keeps the ask (the chat reader's rule).
   const phoneNameOnly = resumeEvent('user', -20_000, { origin: { kind: 'peer', name: 'Phone', body: 'A plain peer message.' },
     message: { content: 'A peer message.' } });
+  // A free phone message (live fault 2026-11-28): the Phone sender and the phone line, but no question line. The app keeps its box.
+  const phoneMessage = resumeEvent('user', -20_000, { origin: { kind: 'peer', name: 'Phone',
+    body: "[Sent from the owner's phone (Synthetic) through ASB.]\nA free message." }, message: { content: 'A phone message.' } });
   const cases = {
     'a peer turn keeps it': { after: [peer], clears: false },
+    'a free phone message keeps it': { after: [peer, phoneMessage], clears: false },
     'a peer turn from Phone without the phone line keeps it': { after: [peer, phoneNameOnly], clears: false },
     'a Phone answer clears it': { after: [peer, phoneAnswer], clears: true },
     'a human origin prompt clears it': { after: [peer, humanRecord], clears: true },
