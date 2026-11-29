@@ -44,10 +44,18 @@ function createDatabase(dbPath, { partColumns = ['session_id', 'message_id', 'ty
 const addSession = (db, id, extra = {}) => db.prepare('insert into session_v2 (id, title, slug, directory, time_created, time_updated, time_idle, idle_outcome) values (?, ?, ?, ?, ?, ?, ?, ?)')
   .run(id, id, 'slug', '/work/app', later(0), later(0), extra.timeIdle ?? later(0), 'succeeded');
 const text = (value) => ({ type: 'text', text: value });
-const addMessage = (db, id, sessionId, type, atMs, content) => db.prepare('insert into session_message values (?, ?, ?, ?, ?, ?, ?)')
-  .run(id, sessionId, type, 1, atMs, atMs, typeof content === 'string' ? content : JSON.stringify({ content }));
-const addPart = (db, id, sessionId, atMs, data) => db.prepare('insert into session_part (session_id, message_id, type, time_created, data) values (?, ?, ?, ?, ?)')
-  .run(sessionId, id, 'text', atMs, typeof data === 'string' ? data : JSON.stringify(data));
+// A message row: `data` is the message's own keys (`text` for a user or synthetic, `content` for an assistant). An array is a
+// `content` array (`content: []` is an empty reply); the older tests pass one directly.
+const addMessage = (db, id, sessionId, type, atMs, data, seq = 1) => db.prepare('insert into session_message values (?, ?, ?, ?, ?, ?, ?)')
+  .run(id, sessionId, type, seq, atMs, atMs, typeof data === 'string' ? data : JSON.stringify(Array.isArray(data) ? { content: data } : data));
+const addPart = (db, id, sessionId, atMs, data, type = 'text') => db.prepare('insert into session_part (session_id, message_id, type, time_created, data) values (?, ?, ?, ?, ?)')
+  .run(sessionId, id, type, atMs, typeof data === 'string' ? data : JSON.stringify(data));
+// The real parts set of one assistant message: reasoning, text, and tool parts.
+const assistantParts = (db, id, sessionId, atMs, texts) => {
+  addPart(db, id, sessionId, atMs, { type: 'reasoning', text: 'thinking' }, 'reasoning');
+  for (const value of texts) addPart(db, id, sessionId, atMs, text(value), 'text');
+  addPart(db, id, sessionId, atMs + 1, { type: 'tool', name: 'shell' }, 'tool');
+};
 
 test('the OpenCode reader gives the P1 reply from `content` parts, oldest first, with the Claude text cut', async (t) => {
   const { dbPath } = await fixture(t);
@@ -104,14 +112,14 @@ test('the OpenCode reader gives 404-side errors for a missing table or column, a
   wrong.close();
   await assert.rejects(readOpenCodeChat({ dbPath, sessionId: DB }), /schema mismatch/);
   await rm(dbPath, { force: true });
-  // A locked database: the busy timeout ends the read with an error, not a wait loop.
+  // A locked database: the busy timeout ends the read with an error, not a wait loop, in well under 1 s.
   const db = createDatabase(dbPath);
   addSession(db, DB);
-  addMessage(db, 'm1', DB, 'user', later(1000), [text('Held.')]);
+  addMessage(db, 'm1', DB, 'user', later(1000), { text: 'Held.' });
   db.exec('begin exclusive');
   const started = Date.now();
   await assert.rejects(readOpenCodeChat({ dbPath, sessionId: DB }), /locked/);
-  assert.ok(Date.now() - started < 5_000, 'the read does not retry');
+  assert.ok(Date.now() - started < 1_000, 'the read does not retry');
   db.exec('rollback');
   db.close();
   // Rune's own folder is never opened.
@@ -363,4 +371,197 @@ test('the relay start rule keeps the Desktop term, and an OpenCode-only source w
   assert.equal(phoneMessageSource(both, false), true, 'a Desktop source still covers the relay without the OpenCode Bridge');
   assert.equal(phoneMessageSource(openCode, false), false, 'an OpenCode source alone needs the Bridge');
   assert.equal(phoneMessageSource(offDesktop, true), false, 'a disabled Desktop source is not coverage, the Bridge is not a Desktop source');
+});
+
+// The peer header of the Bridge (`bridge/src/delivery.ts` `peerHeader`), then the body.
+const peerFrame = (inputId, from, sid, body) => `[ASB Bridge peer message ${inputId} from ${from}, sessionId ${sid}. Reply with send_message.]\n${body}`;
+
+test('a real-shape database gives user and assistant turns that alternate in time order', async (t) => {
+  const { dbPath } = await fixture(t);
+  const db = createDatabase(dbPath);
+  addSession(db, DB);
+  // A user message has no part: its text is `data.text`. An assistant message has parts only, with `content: []`.
+  addMessage(db, 'u1', DB, 'user', later(1000), { time: later(1000), text: 'First prompt.', files: [], agents: [] });
+  addMessage(db, 'a1', DB, 'assistant', later(2000), { time: later(2000), agent: 'build', content: [], finish: 'stop' });
+  assistantParts(db, 'a1', DB, later(2000), ['First reply.']);
+  addMessage(db, 'u2', DB, 'user', later(3000), { time: later(3000), text: 'Second prompt.' });
+  addMessage(db, 'a2', DB, 'assistant', later(4000), { time: later(4000), content: [] });
+  assistantParts(db, 'a2', DB, later(4000), ['Second reply.']);
+  db.close();
+  const reply = await readOpenCodeChat({ dbPath, sessionId: DB });
+  assert.deepEqual(reply.turns.map((turn) => [turn.role, turn.text]), [
+    ['user', 'First prompt.'], ['assistant', 'First reply.'], ['user', 'Second prompt.'], ['assistant', 'Second reply.']]);
+  assert.equal(reply.more, false);
+  assert.notEqual(validChatReply({ api: 1, threadId: 'x', ...reply }), null);
+});
+
+test('a user with no `text` key falls back to its `content` parts, and an assistant with no text parts falls back to `content`', async (t) => {
+  const { dbPath } = await fixture(t);
+  const db = createDatabase(dbPath);
+  addSession(db, DB);
+  // A user row of the older shape: no `text`, its parts in `content`.
+  addMessage(db, 'u1', DB, 'user', later(1000), { time: later(1000), content: [text('From the content.'), text('Second line.')], files: [] });
+  // An assistant row with no parts: its text is in `content`.
+  addMessage(db, 'a1', DB, 'assistant', later(2000), { time: later(2000), content: [text('Reply one.'), text('Reply two.')] });
+  db.close();
+  const reply = await readOpenCodeChat({ dbPath, sessionId: DB });
+  assert.deepEqual(reply.turns.map((turn) => [turn.role, turn.text]), [
+    ['user', 'From the content.\nSecond line.'], ['assistant', 'Reply one.\n\nReply two.']]);
+});
+
+test('a Bridge peer synthetic gives a `peer` turn with only its name and body, and a phone body sets `fromPhone`; no name gives `Peer`', async (t) => {
+  const { dbPath } = await fixture(t);
+  const db = createDatabase(dbPath);
+  addSession(db, DB);
+  const phoneBody = "[Sent from the owner's phone (phone) through ASB.]\nHello from the phone.";
+  addMessage(db, 'u1', DB, 'user', later(1000), { time: later(1000), text: 'Owner prompt.' });
+  addMessage(db, 's1', DB, 'synthetic', later(1500), { time: later(1500), text: peerFrame('in_01', 'laptop', 'ses_peer1', 'A peer message.') });
+  addMessage(db, 's2', DB, 'synthetic', later(2500), { time: later(2500), text: peerFrame('in_02', 'Phone', 'ses_peer2', phoneBody) });
+  // The header with no name: `from sessionId <sid>.`
+  addMessage(db, 's3', DB, 'synthetic', later(3500), { time: later(3500), text: '[ASB Bridge peer message in_03 from sessionId ses_peer3. Reply with send_message.]\nNameless body.' });
+  db.close();
+  const reply = await readOpenCodeChat({ dbPath, sessionId: DB });
+  assert.deepEqual(reply.turns.map((turn) => [turn.role, turn.name, turn.text, turn.fromPhone]), [
+    ['user', undefined, 'Owner prompt.', undefined],
+    ['peer', 'laptop', 'A peer message.', undefined],
+    ['peer', 'Phone', phoneBody, true],
+    ['peer', 'Peer', 'Nameless body.', undefined]]);
+  assert.notEqual(validChatReply({ api: 1, threadId: 'x', ...reply }), null);
+});
+
+test('other synthetic and system-kind messages give no turn; a user prompt loses its reminder blocks', async (t) => {
+  const { dbPath } = await fixture(t);
+  const db = createDatabase(dbPath);
+  addSession(db, DB);
+  addMessage(db, 'u1', DB, 'user', later(1000), { time: later(1000), text: 'A real prompt.' });
+  for (const [id, at, body] of [
+    ['s1', 1100, '<shell>ls -la</shell>'],
+    ['s2', 1200, '<subagent>result</subagent>'],
+    ['s3', 1300, '<background-result>done</background-result>'],
+    ['s4', 1400, '[not a Bridge header] text'],
+    ['s5', 1500, 'A plain synthetic text.']]) {
+    addMessage(db, id, DB, 'synthetic', later(at), { time: later(at), text: body });
+  }
+  // Kinds that never make a turn.
+  addMessage(db, 'sys', DB, 'system', later(1600), { time: later(1600), text: 'System text.' });
+  addMessage(db, 'idle', DB, 'idle', later(1700), { time: later(1700), text: 'Idle text.' });
+  addMessage(db, 'cmp', DB, 'compaction', later(1800), { time: later(1800), text: 'Compaction text.' });
+  addMessage(db, 'u2', DB, 'user', later(2000), { time: later(2000), text: '<system-reminder>hidden</system-reminder>Only this shows.' });
+  // A prompt that is only a reminder block gives no turn.
+  addMessage(db, 'u3', DB, 'user', later(2100), { time: later(2100), text: '<system-reminder>only</system-reminder>' });
+  db.close();
+  const reply = await readOpenCodeChat({ dbPath, sessionId: DB });
+  assert.deepEqual(reply.turns.map((turn) => [turn.role, turn.text]), [['user', 'A real prompt.'], ['user', 'Only this shows.']]);
+});
+
+test('reasoning and tool parts never show, and limit/more still work over the mixed turns', async (t) => {
+  const { dbPath } = await fixture(t);
+  const db = createDatabase(dbPath);
+  addSession(db, DB);
+  addMessage(db, 'u1', DB, 'user', later(1000), { time: later(1000), text: 'Prompt one.' });
+  addMessage(db, 'a1', DB, 'assistant', later(2000), { time: later(2000), content: [] });
+  // Only a reasoning part and a tool part make no text at all.
+  addPart(db, 'a1', DB, later(2000), { type: 'reasoning', text: 'hidden chain' }, 'reasoning');
+  addPart(db, 'a1', DB, later(2001), { type: 'tool', name: 'shell' }, 'tool');
+  addMessage(db, 'u2', DB, 'user', later(3000), { time: later(3000), text: 'Prompt two.' });
+  addMessage(db, 'a2', DB, 'assistant', later(4000), { time: later(4000), content: [] });
+  // A step part and an unknown part never make text.
+  addPart(db, 'a2', DB, later(4000), { type: 'step' }, 'step');
+  addPart(db, 'a2', DB, later(4001), { type: 'patch', text: 'hidden patch' }, 'patch');
+  addPart(db, 'a2', DB, later(4002), { text: 'Visible reply.' }, 'text');
+  db.close();
+  const reply = await readOpenCodeChat({ dbPath, sessionId: DB });
+  assert.deepEqual(reply.turns.map((turn) => [turn.role, turn.text]), [['user', 'Prompt one.'], ['user', 'Prompt two.'], ['assistant', 'Visible reply.']]);
+  assert.equal(reply.turns.some((turn) => turn.text.includes('hidden')), false);
+  const limited = await readOpenCodeChat({ dbPath, sessionId: DB, limit: 2 });
+  assert.deepEqual([limited.turns.map((turn) => turn.role), limited.more], [['user', 'assistant'], true]);
+});
+
+test('a bounded read loads only pages of the session: 5000 messages with a few turns give the turns and read few rows', async (t) => {
+  const { dbPath } = await fixture(t);
+  const db = createDatabase(dbPath);
+  addSession(db, DB);
+  // 5000 messages: most are synthetic non-Bridge or assistant with only a reasoning part; a few user turns are near the end.
+  db.exec('begin');
+  let seq = 0;
+  for (let index = 0; index < 4_990; index += 1) {
+    seq += 1;
+    const at = later(index);
+    if (index % 2 === 0) addMessage(db, `s${index}`, DB, 'synthetic', at, { time: at, text: `<shell>${index}</shell>` }, seq);
+    else {
+      addMessage(db, `a${index}`, DB, 'assistant', at, { time: at, content: [] }, seq);
+      addPart(db, `a${index}`, DB, at, { type: 'reasoning', text: 'thinking' }, 'reasoning');
+    }
+  }
+  // The newest 40 messages are 40 user turns and 40 assistant replies: more turns than one page (200) needs to fill the cap.
+  for (let turn = 0; turn < 40; turn += 1) {
+    seq += 1; addMessage(db, `u${turn}`, DB, 'user', later(5_000 + turn * 2), { time: later(5_000 + turn * 2), text: `Question ${turn}.` }, seq);
+    seq += 1; addMessage(db, `r${turn}`, DB, 'assistant', later(5_001 + turn * 2), { time: later(5_001 + turn * 2), content: [] }, seq);
+    assistantParts(db, `r${turn}`, DB, later(5_001 + turn * 2), [`Answer ${turn}.`]);
+  }
+  db.exec('commit');
+  db.close();
+  const stats = {};
+  const reply = await readOpenCodeChat({ dbPath, sessionId: DB, stats });
+  // The newest 30 of the 40 turns: one page of 200 holds all 80 recent messages, and the read does not scan the 4990 below.
+  assert.deepEqual(reply.turns.map((turn) => turn.text), [10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29,
+    30, 31, 32, 33, 34, 35, 36, 37, 38, 39].flatMap((n) => [`Question ${n}.`, `Answer ${n}.`]).slice(-30));
+  assert.equal(stats.messagesRead, 200);
+  assert.equal(reply.more, true);
+});
+
+test('a bounded read of 5000 short alternating turns gives the newest 31, `more`, and reads at most 2000 rows', async (t) => {
+  const { dbPath } = await fixture(t);
+  const db = createDatabase(dbPath);
+  addSession(db, DB);
+  db.exec('begin');
+  for (let index = 0; index < 5_000; index += 1) {
+    const at = later(index);
+    const role = index % 2 === 0 ? 'user' : 'assistant';
+    addMessage(db, `m${index}`, DB, role, at, role === 'user' ? { time: at, text: `Turn ${index}.` } : { time: at, content: [text(`Reply ${index}.`)] }, index + 1);
+  }
+  db.exec('commit');
+  db.close();
+  const stats = {};
+  const reply = await readOpenCodeChat({ dbPath, sessionId: DB, stats });
+  // The newest 30 turns are kept; `more` says older turns exist.
+  assert.equal(reply.turns.length, 30);
+  assert.deepEqual(reply.turns.at(-1), { role: 'assistant', text: 'Reply 4999.', atMs: later(4999), cut: false });
+  assert.deepEqual(reply.turns[0], { role: 'user', text: 'Turn 4970.', atMs: later(4970), cut: false });
+  assert.equal(reply.more, true);
+  // The read stops on 31 turns, well inside the 2000-row cap.
+  assert.ok(stats.messagesRead <= 2_000, `read ${stats.messagesRead} rows`);
+});
+
+test('the bounded read never loads more than 2000 messages: a session of only non-turns is capped with `more`', async (t) => {
+  const { dbPath } = await fixture(t);
+  const db = createDatabase(dbPath);
+  addSession(db, DB);
+  db.exec('begin');
+  for (let index = 0; index < 2_500; index += 1) {
+    const at = later(index);
+    addMessage(db, `s${index}`, DB, 'synthetic', at, { time: at, text: `<shell>${index}</shell>` }, index + 1);
+  }
+  db.exec('commit');
+  db.close();
+  const stats = {};
+  const reply = await readOpenCodeChat({ dbPath, sessionId: DB, stats });
+  assert.deepEqual(reply.turns, []);
+  assert.equal(stats.messagesRead, 2_000);
+  // More non-turn rows may be older than the cap, so `more` is true.
+  assert.equal(reply.more, true);
+});
+
+test('the locked database fails the route-shaped call at once, in well under 1 s', async (t) => {
+  const { dbPath } = await fixture(t);
+  const db = createDatabase(dbPath);
+  addSession(db, DB);
+  addMessage(db, 'm1', DB, 'user', later(1000), { text: 'Held.' });
+  db.exec('begin exclusive');
+  // The exact call the route makes (`src/asb-server.mjs` `threadChat`): the reader throws, the route gives 404, no retry.
+  const started = Date.now();
+  await assert.rejects(readOpenCodeChat({ dbPath, sessionId: DB, limit: 30 }), /locked/);
+  assert.ok(Date.now() - started < 1_000, 'the reader throws at once, in well under 1 s');
+  db.exec('rollback');
+  db.close();
 });

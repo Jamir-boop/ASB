@@ -1,19 +1,29 @@
-// The chat view of one OpenCode session (contract P1), read-only: the newest user prompts and assistant text of the
-// row's own database. Nothing is cached: the text exists only during the call, and any missing table or column, lock,
-// or other error throws, so the route answers 404 and never retries.
+// The chat view of one OpenCode session (contract P1), read-only: the newest user prompts, assistant text, and Bridge peer
+// messages of the row's own database. Nothing is cached: the text exists only during the call, and any missing table or column,
+// lock, or other error throws, so the route answers 404 and never retries.
 import { loadNativeSqlite } from './codex-data.mjs';
 import { cutText } from './activity-messages.mjs';
 import { fitChatTurns } from './claude-chat.mjs';
+import { isPhonePeer } from './claude-data.mjs';
 
 const MAX_TURNS = 30;
 const MAX_TEXT = 2_000;
 // The busy timeout of a read-only open: a database that a write holds gives an error after this time, not a wait loop.
 const BUSY_MS = 250;
+// The bounded read: newest-first pages of this many messages, and at most this many message rows in total (then `more`).
+const PAGE_SIZE = 200;
+const MAX_MESSAGES = 2_000;
+// The max length of a peer name: the Claude reader's `MAX_NAME` (`src/claude-chat.mjs`).
+const MAX_NAME = 128;
 const MESSAGE_COLUMNS = ['session_id', 'type', 'time_created', 'data'];
 const PART_COLUMNS = ['session_id', 'message_id', 'type', 'time_created', 'data'];
+// The reminder block of a user prompt: the Claude reader's `SYSTEM_REMINDER` (`src/claude-chat.mjs`). Copied, not exported there.
+const SYSTEM_REMINDER = /<system-reminder>[\s\S]*?<\/system-reminder>/g;
+// The Bridge peer header (`bridge/src/delivery.ts` `peerHeader`): one line, then the body. The input ID and the name can be
+// missing; the name has no comma, bracket, or line break.
+const PEER_HEADER = /^\[ASB Bridge peer message(?: \S+)? from (?:(.+?), )?sessionId [^\n]+?\. [^\n]*\]\n/;
 // Rune's own store holds its internal sessions; ASB never opens it.
 const RUNE_DIR = /(?:^|[\\/])rune-opencode(?:[\\/]|$)/i;
-const ROLES = ['user', 'assistant'];
 
 const atMs = (value) => {
   const at = Number(value);
@@ -33,27 +43,71 @@ const partText = (data) => {
   return typeof value?.text === 'string' ? value.text : '';
 };
 
-// The turns of one session, oldest first, before the limit: the parts table when it holds text, else `data.content`.
-function readTurns(database, sessionId, partsReady) {
-  const parts = partsReady ? database.prepare(`select m.type as role, p.message_id as mid, p.time_created as at, p.data as data
-    from session_part p join session_message m on m.id = p.message_id
-    where p.session_id = ? and p.type = 'text' and m.type in ('user', 'assistant') order by p.time_created;`).all(sessionId) : [];
-  if (parts.length) {
-    const groups = [];
-    for (const row of parts) {
-      const text = partText(row.data);
-      if (!ROLES.includes(row.role) || !text) continue;
-      const last = groups.at(-1);
-      if (last && last.mid === row.mid && last.role === row.role) last.texts.push(text);
-      else groups.push({ mid: row.mid, role: row.role, atMs: atMs(row.at), texts: [text] });
-    }
-    return groups.map((group) => ({ role: group.role, text: (group.role === 'assistant' ? group.texts.join('\n\n') : group.texts.join('\n')).trim(),
-      atMs: group.atMs })).filter((turn) => turn.text);
+// The one turn of one message, or null: the real OpenCode shape, where only an assistant message has parts. Only parts of type
+// `text` make text. A user prompt loses its reminder blocks; a peer turn needs the fixed Bridge header.
+function turnOf(row, parts) {
+  const at = atMs(row.time_created);
+  const value = json(row.data);
+  const texts = parts.map(partText).filter(Boolean);
+  if (row.type === 'user') {
+    const raw = texts.length ? texts.join('\n')
+      : typeof value?.text === 'string' ? value.text
+      : contentTexts(row.data).join('\n');
+    const text = raw.replace(SYSTEM_REMINDER, '').trim();
+    return text ? { role: 'user', text, atMs: at } : null;
   }
-  const messages = database.prepare(`select type, time_created, data from session_message
-    where session_id = ? and type in ('user', 'assistant') order by time_created;`).all(sessionId);
-  return messages.map((row) => ({ role: row.type, text: (row.type === 'assistant' ? contentTexts(row.data).join('\n\n') : contentTexts(row.data).join('\n')).trim(),
-    atMs: atMs(row.time_created) })).filter((turn) => turn.text);
+  if (row.type === 'assistant') {
+    const text = (texts.length ? texts.join('\n\n') : contentTexts(row.data).join('\n\n')).trim();
+    return text ? { role: 'assistant', text, atMs: at } : null;
+  }
+  // synthetic: only a Bridge peer frame is a turn, and only its body, never the header.
+  const raw = typeof value?.text === 'string' ? value.text : '';
+  const match = PEER_HEADER.exec(raw);
+  if (!match) return null;
+  const name = [...(match[1] ?? '').trim()].slice(0, MAX_NAME).join('') || 'Peer';
+  const body = raw.slice(match[0].length);
+  if (!body.trim()) return null;
+  return { role: 'peer', name, text: body, atMs: at, ...(isPhonePeer(name, body) ? { fromPhone: true } : {}) };
+}
+
+// The turns of one session, oldest first, and whether older turns may exist. Reads newest first in pages, so a long session
+// never loads whole: at most `maxMessages` message rows and the parts of those pages only.
+function readTurns(database, sessionId, partsReady, { count, pageSize, maxMessages, stats }) {
+  // The tie of two messages with one time_created: `seq` when the table has it, else rowid.
+  const key = database.prepare("pragma table_info('session_message');").all().some((row) => row.name === 'seq') ? 'seq' : 'rowid';
+  const base = `select id, type, time_created, data, ${key} as sort_key from session_message
+    where session_id = ? and type in ('user', 'assistant', 'synthetic')`;
+  const first = database.prepare(`${base} order by time_created desc, ${key} desc limit ?;`);
+  const next = database.prepare(`${base} and (time_created < ? or (time_created = ? and ${key} < ?))
+    order by time_created desc, ${key} desc limit ?;`);
+  const partQuery = (ids) => database.prepare(`select message_id, type, time_created, data from session_part
+    where session_id = ? and type = 'text' and message_id in (${ids.map(() => '?').join(', ')}) order by time_created;`);
+  const turns = [];
+  let read = 0, cursor = null, exhausted = false;
+  while (turns.length < count + 1 && read < maxMessages) {
+    const take = Math.min(pageSize, maxMessages - read);
+    const rows = cursor ? next.all(sessionId, cursor.time, cursor.time, cursor.key, take) : first.all(sessionId, take);
+    if (!rows.length) { exhausted = true; break; }
+    read += rows.length;
+    const byId = new Map();
+    if (partsReady) {
+      const parts = partQuery(rows.map((row) => row.id)).all(sessionId, ...rows.map((row) => row.id));
+      for (const part of parts) {
+        if (!byId.has(part.message_id)) byId.set(part.message_id, []);
+        byId.get(part.message_id).push(part.data);
+      }
+    }
+    for (const row of rows) {
+      const turn = turnOf(row, byId.get(row.id) ?? []);
+      if (turn) turns.push(turn);
+    }
+    const last = rows.at(-1);
+    cursor = { time: last.time_created, key: last.sort_key };
+    if (rows.length < take) exhausted = true;
+  }
+  if (stats) stats.messagesRead = read;
+  // The loop stops at `count + 1` turns or at the cap; a short page means the session has no older message.
+  return { turns: turns.reverse(), more: turns.length > count || !exhausted };
 }
 
 // The bytes of the route reply, `api` and a worst-case threadId included, so the whole reply stays under the cap.
@@ -61,13 +115,16 @@ const replyBytes = (turns, more) => Buffer.byteLength(JSON.stringify({ api: 1, t
 
 // The reply body of the chat route: the newest `limit` turns of the session, and `more` when older turns exist.
 // Any failure of the schema, the lock, or the read throws: the caller gives 404 `No chat for this session.`.
-export async function readOpenCodeChat({ dbPath, sessionId, limit = MAX_TURNS } = {}) {
+export async function readOpenCodeChat({ dbPath, sessionId, limit = MAX_TURNS, pageSize = PAGE_SIZE, maxMessages = MAX_MESSAGES, stats = null } = {}) {
   if (typeof dbPath !== 'string' || !dbPath || RUNE_DIR.test(dbPath)) throw new Error('No OpenCode chat database.');
   if (typeof sessionId !== 'string' || !sessionId) throw new Error('No OpenCode session.');
   const sqlite = await loadNativeSqlite();
   if (!sqlite?.DatabaseSync) throw new Error('No SQLite reader.');
   const database = new sqlite.DatabaseSync(dbPath, { readOnly: true, timeout: BUSY_MS });
-  let turns;
+  const count = Number.isInteger(limit) && limit >= 1 && limit <= MAX_TURNS ? limit : MAX_TURNS;
+  const size = Number.isInteger(pageSize) && pageSize >= 1 ? pageSize : PAGE_SIZE;
+  const cap = Number.isInteger(maxMessages) && maxMessages >= 1 ? maxMessages : MAX_MESSAGES;
+  let read;
   try {
     const tables = new Set(database.prepare("select name from sqlite_master where type = 'table' and name in ('session_message', 'session_part');")
       .all().map((row) => row.name));
@@ -77,14 +134,13 @@ export async function readOpenCodeChat({ dbPath, sessionId, limit = MAX_TURNS } 
     if (!MESSAGE_COLUMNS.every((name) => message.has(name))) throw new Error('OpenCode schema mismatch.');
     const part = tables.has('session_part') ? columns('session_part') : null;
     const partsReady = part != null && PART_COLUMNS.every((name) => part.has(name));
-    turns = readTurns(database, sessionId, partsReady);
+    read = readTurns(database, sessionId, partsReady, { count, pageSize: size, maxMessages: cap, stats });
   } finally { database.close(); }
-  const count = Number.isInteger(limit) && limit >= 1 && limit <= MAX_TURNS ? limit : MAX_TURNS;
-  const shaped = turns.slice(-count).map((turn) => {
+  const shaped = read.turns.slice(-count).map((turn) => {
     const points = [...turn.text];
     return { ...turn, text: cutText(turn.text), cut: points.length > MAX_TEXT };
   });
-  return fitChatTurns(shaped, turns.length > count, replyBytes);
+  return fitChatTurns(shaped, read.more, replyBytes);
 }
 
 // The deliver result of a send to an OpenCode session: the frame lands as a synthetic message, and a Phone receipt is
