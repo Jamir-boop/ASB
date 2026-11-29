@@ -136,8 +136,20 @@ class ChatScreenTest {
         // The switch off or absent (an older PC) offers no Chat.
         assertFalse(chatOffered(row, false))
         assertFalse(chatOffered(row, null))
-        // Another provider offers no Chat.
+        // Another provider offers no Chat without the PC's chat flag.
         assertFalse(chatOffered(row.copy(provider = "codex"), true))
+    }
+
+    @Test fun anOpenCodeRowOffersChatOnlyWhileThePcSetsItsFlag() {
+        val row = Thread(id = "opencode:ses_1", provider = "opencode", chat = true)
+        assertTrue(chatOffered(row, true))
+        assertFalse(chatOffered(row, false))
+        assertFalse(chatOffered(row, null))
+        // An older PC (no flag) or a row without a reader offers no Chat.
+        assertFalse(chatOffered(row.copy(chat = null), true))
+        assertFalse(chatOffered(row.copy(chat = false), true))
+        // A member OpenCode row whose home sets the flag offers Chat too.
+        assertTrue(chatOffered(row.copy(id = "m:aaaaaaaaaaaaaaaa:opencode:ses_1"), true))
     }
 
     @Test fun aMemberDesktopRowOffersChatOnlyWhileTheHomeSetsItsFlag() {
@@ -150,8 +162,8 @@ class ChatScreenTest {
         val older = member.copy(chat = null)
         assertFalse(chatOffered(older, true))
         assertFalse(chatOffered(member.copy(chat = false), true))
-        // Another provider on a member row has no Chat button even with the flag.
-        assertFalse(chatOffered(member.copy(provider = "codex"), true))
+        // The home's flag decides for any provider: a home sets it only for a row with a chat reader.
+        assertTrue(chatOffered(member.copy(provider = "opencode"), true))
         // A local row still needs no flag, and the field parses from a row body.
         assertTrue(chatOffered(Thread(id = "local_1", provider = "claude-desktop-code"), true))
         assertEquals(true, AsbJson.decodeFromString<Thread>(
