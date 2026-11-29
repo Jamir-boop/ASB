@@ -17,6 +17,11 @@ import { USAGE_PERIODS } from './usage-aggregation.mjs';
 
 export const PHONE_API_VERSION = 1;
 export const DEFAULT_PHONE_PORT = 4630;
+// The JSON body of the phone and member routes must be complete within this time. The listener's own request timeout is longer,
+// because the voice upload gets 60 s (phone-voice.mjs UPLOAD_TIMEOUT_MS).
+const JSON_BODY_TIMEOUT_MS = 15_000;
+const REQUEST_TIMEOUT_MS = 75_000;
+const TIMED_OUT = 'Request timed out.';
 const execFileAsync = promisify(execFile);
 const invalid = (message) => Object.assign(new Error(message), { statusCode: 400 });
 const controls = /[\x00-\x1f\x7f-\x9f]/;
@@ -171,20 +176,27 @@ const validAnswer = (value) => typeof value?.requestId === 'string' && /^[0-9a-f
   || fields(value, ['requestId', 'decision', 'note']) && value.decision === 'deny' && typeof value.note === 'string'
     && value.note.length >= 1 && value.note.length <= 500 && !/[\x00-\x08\x0b-\x1f\x7f]/.test(value.note));
 
-function readBody(request, limit = 64 * 1024) {
+// The JSON body of one route. The listener's request timeout is 75 s for the voice upload, so this reader keeps the old 15 s
+// limit for every other route: a body that is not complete in time is a 408.
+function readBody(request, limit = 64 * 1024, timeoutMs = JSON_BODY_TIMEOUT_MS) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
+    let done = false;
+    const stop = (error) => { if (done) return; done = true; clearTimeout(timer); reject(error); };
+    const timer = setTimeout(() => stop(Object.assign(new Error(TIMED_OUT), { statusCode: 408 })), timeoutMs);
+    timer.unref?.();
     request.on('data', (chunk) => {
+      if (done) return;
       size += chunk.length;
       if (size > limit) {
         chunks.length = 0;
-        reject(Object.assign(new Error('Request body too large.'), { statusCode: 413 }));
+        stop(Object.assign(new Error('Request body too large.'), { statusCode: 413 }));
       } else chunks.push(chunk);
     });
-    request.on('end', () => resolve(Buffer.concat(chunks)));
-    request.on('error', reject);
-    request.on('aborted', () => reject(new Error('Request aborted.')));
+    request.on('end', () => { if (done) return; done = true; clearTimeout(timer); resolve(Buffer.concat(chunks)); });
+    request.on('error', (cause) => stop(cause));
+    request.on('aborted', () => stop(new Error('Request aborted.')));
   });
 }
 
@@ -193,6 +205,7 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
   voicePath = settingsPath && voicePathNextTo(settingsPath), voice = null,
   now = Date.now, openssl = 'openssl', hostName = os.hostname(), listAddresses = listPhoneAddresses,
   peer = null, onPhonePaired = () => {}, onPhoneRevoked = () => {}, onSendText = () => {}, onAnswer = () => {}, onApprove = () => {}, onMessage = () => {},
+  jsonBodyMs = JSON_BODY_TIMEOUT_MS, requestTimeoutMs = REQUEST_TIMEOUT_MS,
   platform = process.platform, env = process.env, execFile: run = execFileAsync }) {
   if (!Number.isInteger(localPort) || localPort < 1 || localPort > 65535) throw invalid('Invalid ASB port.');
   let settings = defaults();
@@ -410,7 +423,7 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
     }
     const group = selected.map(({ address, kind }) => {
       const server = https.createServer(options, (request, response) => { handle(request, response, group, kind); });
-      server.requestTimeout = 15_000;
+      server.requestTimeout = requestTimeoutMs;
       server.headersTimeout = 10_000;
       // The app retries only a GET that fails on a pooled socket, so it drops idle connections first (it keeps them 30 s).
       server.keepAliveTimeout = 65_000;
@@ -509,7 +522,7 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
     if (!caller || (route !== 'join' && !peer.memberFingerprint(caller))) { reject(401, 'This machine is not in the group.'); return; }
     try {
       // A relayed message can be 1 MiB of text (plan 9.7).
-      const body = method === 'POST' ? await readBody(request, ['deliver', 'v2/deliver'].includes(route) ? 2 * 1024 * 1024 : 64 * 1024) : null;
+      const body = method === 'POST' ? await readBody(request, ['deliver', 'v2/deliver'].includes(route) ? 2 * 1024 * 1024 : 64 * 1024, jsonBodyMs) : null;
       if (response.destroyed || group !== listeners) return;
       let value;
       try { value = body && JSON.parse(body.toString('utf8')); } catch {}
@@ -570,7 +583,8 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
       if (response.destroyed) return;
       if (result.status === 401) reject(401, result.body.error); else sendJson(response, result.status, result.body);
     } catch (cause) {
-      if (!response.destroyed) reject(cause.statusCode === 413 ? 413 : 500, cause.statusCode === 413 ? 'Request body too large.' : 'ASB cannot answer.');
+      const code = cause.statusCode === 408 || cause.statusCode === 413 ? cause.statusCode : 500;
+      if (!response.destroyed) reject(code, code === 413 ? 'Request body too large.' : code === 408 ? cause.message : 'ASB cannot answer.');
     }
   }
 
@@ -582,6 +596,12 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
     let pairRoute = false;
     const reject = (code, message) => {
       if (code === 401 || pairRoute) failed(address);
+      // A stopped body (too large, or too slow) must also end the connection: the client cannot keep sending on it. The reply goes
+      // first, and the socket ends after it is written.
+      if (code === 408 || code === 413) {
+        response.setHeader('connection', 'close');
+        response.once('finish', () => request.socket.destroySoon());
+      }
       request.resume();
       sendJson(response, code, { error: message });
     };
@@ -656,8 +676,7 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
         // V1); the loopback twin reads the body with its own count and limit, and makes the STT call. The proxy timeout covers a slow
         // upload plus the STT call.
         if (!voiceReady()) { reject(404, 'Route is not available.'); return; }
-        // The 15 s request timeout of the listener is for JSON actions; this upload can take 60 s.
-        request.socket.requestTimeout = VOICE_PROXY_TIMEOUT_MS;
+        // The listener's request timeout gives this upload its 60 s (REQUEST_TIMEOUT_MS); the body rule of the route is the 60 s one.
         let body;
         try { body = await voiceModule.readBody(request); }
         catch (error) { reject(error.statusCode, error.message); return; }
@@ -665,7 +684,7 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
           'x-asb-phone-device-id': device.id, 'x-asb-phone-device-name': encodeURIComponent(device.name) }, VOICE_PROXY_TIMEOUT_MS);
         return;
       }
-      const body = request.method === 'POST' ? await readBody(request) : null;
+      const body = request.method === 'POST' ? await readBody(request, 64 * 1024, jsonBodyMs) : null;
       if (pairRoute) {
         let value;
         try { value = JSON.parse(body.toString('utf8')); } catch {}
@@ -745,8 +764,8 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
           ? { 'x-asb-phone-device-id': device.id, 'x-asb-phone-device-name': encodeURIComponent(device.name) } : null);
       }
     } catch (cause) {
-      if (!response.destroyed) reject(cause.statusCode === 413 ? 413 : 500,
-        cause.statusCode === 413 ? 'Request body too large.' : 'ASB cannot save phone settings.');
+      const code = cause.statusCode === 408 || cause.statusCode === 413 ? cause.statusCode : 500;
+      if (!response.destroyed) reject(code, code === 413 ? 'Request body too large.' : code === 408 ? cause.message : 'ASB cannot save phone settings.');
     }
   }
 
