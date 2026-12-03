@@ -7,7 +7,7 @@ import { once } from 'node:events';
 import { agyProcess, type AgyRecord } from '../../src/antigravity-data.mjs';
 import { takeAgyMailbox } from '../../src/agy-mailbox.mjs';
 import { bindAgy, checkAgyCaller } from '../src/agy';
-import { agyReceiverError, agyRuntime, createAgyHost, promptZone } from '../src/agy-host';
+import { agyReceiverError, agyRuntime, createAgyHost, promptZone, sameAboveTail } from '../src/agy-host';
 import { DeliveryRefused } from '../src/delivery';
 import { peers } from '../src/claude';
 
@@ -647,4 +647,16 @@ linux('the stdio MCP entry exposes the four tools and closes on EOF without a re
     await child.exited;
     f.close();
   }
+});
+
+test('a paste that scrolls a full screen up keeps the last lines above the prompt; a new turn changes them', () => {
+  const before = ['old line 1', 'old line 2', 'answer A', 'answer B', 'answer C', 'answer D', 'answer E', 'answer F'].join('\n');
+  // The prompt box grew by one line: the top line left the screen, the lines next to the prompt stay.
+  expect(sameAboveTail(before, before.split('\n').slice(1).join('\n'))).toBe(true);
+  expect(sameAboveTail(before, before.split('\n').slice(2).join('\n'))).toBe(true);
+  // A new turn adds text right above the prompt.
+  expect(sameAboveTail(before, `${before}\n> a new user turn`)).toBe(false);
+  expect(sameAboveTail(before, `${before.split('\n').slice(1).join('\n')}\n⣾ Generating...`)).toBe(false);
+  expect(sameAboveTail('', '')).toBe(true);
+  expect(sameAboveTail('one', '')).toBe(false);
 });
