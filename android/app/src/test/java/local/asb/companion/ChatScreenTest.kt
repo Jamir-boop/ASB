@@ -27,6 +27,7 @@ import local.asb.companion.ui.ChatState
 import local.asb.companion.ui.chatOffered
 import local.asb.companion.ui.chatPolls
 import local.asb.companion.ui.chatStateAfter
+import local.asb.companion.ui.openOnPcOffered
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.tls.HandshakeCertificates
@@ -169,6 +170,23 @@ class ChatScreenTest {
         assertEquals(true, AsbJson.decodeFromString<Thread>(
             """{"id":"m:a:claude-desktop-code:1","provider":"claude-desktop-code","chat":true}""").chat)
         assertNull(AsbJson.decodeFromString<Thread>("""{"id":"local_1"}""").chat)
+    }
+
+    @Test fun theOpenButtonShowsOnlyForANotLiveLocalRowThePcCanOpen() {
+        val local = Thread(id = "local_1", provider = "claude-desktop-code", canMessage = false,
+            messageReason = "not-live", canOpen = true)
+        assertTrue(openOnPcOffered(local))
+        // No other reason: relay, unsupported, none (an older PC), and none with an empty messageReason.
+        for (reason in listOf("relay", "unsupported", "")) {
+            assertFalse(openOnPcOffered(local.copy(messageReason = reason)))
+        }
+        // A member row never offers it, and the PC must be able to open the row.
+        assertFalse(openOnPcOffered(local.copy(id = "m:aaaaaaaaaaaaaaaa:claude-desktop-code:1")))
+        assertFalse(openOnPcOffered(local.copy(canOpen = false)))
+        // A live row (canMessage true) and an older PC's row with no canMessage field offer none.
+        assertFalse(openOnPcOffered(local.copy(canMessage = true)))
+        assertFalse(openOnPcOffered(local.copy(canMessage = null)))
+        assertFalse(openOnPcOffered(null))
     }
 
     @Test fun offDropsTheTurnsAndFailedKeepsThem() {

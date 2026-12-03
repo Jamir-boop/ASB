@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -21,10 +22,12 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -47,6 +50,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -58,8 +62,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonPrimitive
 import local.asb.companion.data.ChatReply
 import local.asb.companion.data.ChatTurn
+import local.asb.companion.data.Store
 import local.asb.companion.data.Thread
 import local.asb.companion.net.AsbApi
 import local.asb.companion.net.AsbError
@@ -77,6 +83,12 @@ const val PHONE_TURN_LABEL = "You, from the phone"
 
 /** The title of the chat top bar while the board row has no title or is gone. */
 const val CHAT_TITLE = "Chat"
+
+/** The Open on PC button of a not-live local row, and the lines around it. */
+const val OPEN_ON_PC = "Open on PC"
+const val OPENING = "Opening…"
+/** The open error text of the list, reused word for word (SessionsViewModel and the board reply). */
+const val OPEN_FAILED = "ASB did not open this session. Try again."
 
 /** The poll period of the chat screen while it shows. */
 const val CHAT_POLL_MS = 5_000L
@@ -109,6 +121,13 @@ internal fun chatPolls(initial: ChatState = ChatState(), load: suspend () -> Asb
     }
 }
 
+/**
+ * Whether the chat shows the Open on PC button: only for a not-live local row that the PC can open. A member row, any other
+ * reason (`relay`, `unsupported`, or none from an older PC), a missing `canOpen`, and a live row show none.
+ */
+fun openOnPcOffered(row: Thread?): Boolean = row != null && row.canMessage == false &&
+    row.messageReason == "not-live" && row.canOpen && !row.id.startsWith("m:")
+
 /** The composer, the field, and the mention list after an edit of the field. */
 internal data class ChatEdit(val composer: Composer, val field: TextFieldValue, val mention: Mention)
 
@@ -133,7 +152,12 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
     voiceClock: () -> Long = System::currentTimeMillis) {
     val colors = activityColors()
     val context = LocalContext.current
+    // The paired PC's name, as the list banner names it; a member engine's own name comes first.
+    val serverName = remember(context) { Store(context).serverName }
     var state by remember(id) { mutableStateOf(ChatState()) }
+    // The Open on PC button: its run, the line under it, and the `Opened on` name after a run succeeds.
+    var opening by remember(id) { mutableStateOf(false) }
+    var openNote by remember(id) { mutableStateOf("") }
     var composer by remember(id) { mutableStateOf(Composer()) }
     var field by remember(id) { mutableStateOf(TextFieldValue()) }
     var mention by remember(id) { mutableStateOf(Mention()) }
@@ -321,9 +345,40 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                     }
                 })
                 // An older PC sends no canMessage field: no composer and no line.
-                canMessage == false -> messageReasonLine(row.messageReason)?.let {
-                    Text(it, fontSize = 12.sp, color = colors.muted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp)
-                        .semantics { liveRegion = LiveRegionMode.Polite })
+                canMessage == false -> {
+                    messageReasonLine(row.messageReason)?.let {
+                        Text(it, fontSize = 12.sp, color = colors.muted,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp)
+                                .semantics { liveRegion = LiveRegionMode.Polite })
+                    }
+                    if (openOnPcOffered(row)) {
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Button(onClick = {
+                                if (!opening) {
+                                    opening = true
+                                    openNote = ""
+                                    scope.launch {
+                                        try {
+                                            val reply = api.action(id, "open", "{}", engine)
+                                            if (reply["opened"] != JsonPrimitive(true))
+                                                throw AsbError.Server(OPEN_FAILED)
+                                            openNote = "Opened on ${api.engineName(engine) ?: serverName.ifEmpty { "the PC" }}"
+                                        } catch (cause: AsbError) {
+                                            openNote = cause.message.orEmpty()
+                                        } finally {
+                                            opening = false
+                                        }
+                                    }
+                                }
+                            }, enabled = !opening, shape = MaterialTheme.shapes.small,
+                                modifier = Modifier.heightIn(min = 48.dp)) {
+                                Text(if (opening) OPENING else OPEN_ON_PC, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            }
+                            if (openNote.isNotEmpty()) Text(openNote, fontSize = 11.sp, color = colors.muted,
+                                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                        }
+                    }
                 }
             }
         }

@@ -3,6 +3,7 @@ package local.asb.companion
 import android.Manifest
 import android.app.Application
 import java.net.InetAddress
+import java.util.concurrent.TimeUnit
 import androidx.test.core.app.ApplicationProvider
 import java.util.Collections
 import androidx.compose.ui.test.assertIsEnabled
@@ -39,6 +40,7 @@ import okhttp3.tls.HandshakeCertificates
 import okhttp3.tls.HeldCertificate
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -74,15 +76,25 @@ class ChatScreenUiTest {
     private lateinit var api: AsbApi
     private val messages = Collections.synchronizedList(mutableListOf<RecordedRequest>())
     private val chatPaths = Collections.synchronizedList(mutableListOf<String>())
+    private val opens = Collections.synchronizedList(mutableListOf<RecordedRequest>())
     private var chatTools = false
     private var transcribe = false
+    private var openError = false
+    private var openDelayMs = 0L
     private var chatBody = """{"turns":[],"more":false}"""
     private val row = Thread(id = "local_1", provider = "claude-desktop-code", title = "Made-up chat", state = "idle",
         canMessage = true)
+    // A local Desktop row of a session that is not live: the chat offers Open on PC.
+    private val closed = Thread(id = "local_3", provider = "claude-desktop-code", title = "Made-up closed chat",
+        canMessage = false, messageReason = "not-live", canOpen = true)
     private val mentionRow = Thread(id = "local_2", provider = "claude-desktop-code", title = "Pixel budget",
         reference = "asb:1/claude-desktop-code/made-up", updatedAtMs = 1)
 
     @Before fun start() {
+        // The paired PC's saved name: the Open on PC line names it, as the list banner does. The Robolectric app has its own
+        // preferences, so nothing reaches a real pairing.
+        ApplicationProvider.getApplicationContext<Application>().getSharedPreferences("asb", Application.MODE_PRIVATE)
+            .edit().putString("serverName", "the PC").apply()
         val certificate = HeldCertificate.Builder().commonName("ASB chat ui test").ecdsa256().build()
         val fingerprint = sha256Hex(certificate.certificate.encoded)
         server = MockWebServer().apply {
@@ -97,6 +109,15 @@ class ChatScreenUiTest {
                             { chatPaths += path; MockResponse().setBody(chatBody) }
                         path.endsWith("/message") ->
                             { messages += request; MockResponse().setBody("""{"sent":true}""") }
+                        path.endsWith("/open") ->
+                            {
+                                opens += request
+                                val reply = if (openError) MockResponse().setResponseCode(500)
+                                    .setBody("""{"error":"ASB cannot open it now."}""")
+                                else MockResponse().setBody("""{"opened":true}""")
+                                if (openDelayMs > 0) reply.setBodyDelay(openDelayMs, TimeUnit.MILLISECONDS)
+                                reply
+                            }
                         else -> MockResponse().setResponseCode(404).setBody("""{"error":"Unused route."}""")
                     }
                 }
@@ -152,6 +173,63 @@ class ChatScreenUiTest {
         compose.onNodeWithText("Send").performClick()
         compose.waitUntil(20_000) { messages.isNotEmpty() }
         assertEquals("@Pixel budget (asb:1/claude-desktop-code/made-up) ", requestText(messages[0]))
+    }
+
+    @Test fun anOpenTapCallsOpenOnceAndLeavesTheOpenedLine() {
+        chatBody = """{"turns":[],"more":false}"""
+        show(closed)
+        compose.waitUntil(20_000) { textShown("Open on PC") }
+        compose.onNodeWithText("Open on PC").performClick()
+        compose.waitUntil(20_000) { textShown("Opened on the PC") }
+        assertEquals(1, opens.size)
+        assertEquals("POST", opens[0].method)
+        assertEquals("/phone/v1/threads/local_3/open", opens[0].path)
+        // A live row would show the composer, not the button.
+        assertFalse(textShown("Send"))
+    }
+
+    @Test fun aSecondTapDuringTheOpenRunDoesNothingAndTheButtonShowsOpening() {
+        chatBody = """{"turns":[],"more":false}"""
+        openDelayMs = 800
+        show(closed)
+        compose.waitUntil(20_000) { textShown("Open on PC") }
+        compose.onNodeWithText("Open on PC").performClick()
+        compose.waitUntil(20_000) { textShown("Opening…") }
+        // The button is disabled while the open runs, so a second tap cannot act.
+        compose.onNodeWithText("Opening…").assertIsNotEnabled()
+        compose.waitUntil(20_000) { textShown("Opened on the PC") }
+        assertEquals(1, opens.size)
+    }
+
+    @Test fun aFailedOpenShowsTheServerTextAndTheButtonWorksAgain() {
+        chatBody = """{"turns":[],"more":false}"""
+        openError = true
+        show(closed)
+        compose.waitUntil(20_000) { textShown("Open on PC") }
+        compose.onNodeWithText("Open on PC").performClick()
+        compose.waitUntil(20_000) { textShown("ASB cannot open it now.") }
+        assertEquals(1, opens.size)
+        // The button is back, and a second tap runs the open again.
+        openError = false
+        compose.onNodeWithText("Open on PC").performClick()
+        compose.waitUntil(20_000) { textShown("Opened on the PC") }
+        assertEquals(2, opens.size)
+    }
+
+    @Test fun noOpenButtonForAMemberRow() {
+        chatBody = """{"turns":[],"more":false}"""
+        show(closed.copy(id = "m:aaaaaaaaaaaaaaaa:claude-desktop-code:1"))
+        compose.waitUntil(20_000) { textShown("Open the session on the PC to send a message.") }
+        assertFalse(textShown("Open on PC"))
+        assertEquals(0, opens.size)
+    }
+
+    @Test fun noOpenButtonForARelayReason() {
+        chatBody = """{"turns":[],"more":false}"""
+        show(closed.copy(messageReason = "relay"))
+        compose.waitUntil(20_000) { textShown("The ASB message relay is not running on the PC.") }
+        assertFalse(textShown("Open on PC"))
+        assertEquals(0, opens.size)
     }
 
     @Test fun theTopBarShowsTheModelAndEffortInTheChatTitle() {
