@@ -560,10 +560,10 @@ class ChatScreenUiTest {
         chatTools = true
         chatBody = """{"turns":[{"role":"tool","name":"Bash","label":"run tests","state":"running","atMs":1}],"more":false}"""
         show(shown = row.copy(canAttach = true))
-        compose.waitUntil(20_000) { descriptionShown("Attach file") }
+        compose.waitUntil(20_000) { descriptionShown("Bash, run tests, running") && descriptionShown("Attach file") }
+        compose.onNode(hasContentDescription("Bash, run tests, running")).assertExists()
         compose.onNodeWithContentDescription("Attach file").performClick()
         compose.onNodeWithText("Up to 4 files, 10 MiB each").assertExists()
-        compose.onNode(hasContentDescription("Bash, run tests, running")).assertExists()
     }
 
     @Test fun toolbarBackWhileRecordingCancelsAndSecondBackLeaves() {
@@ -574,7 +574,7 @@ class ChatScreenUiTest {
         var backCalls = 0
         val audio = FakeVoiceAudio("ignored")
         show(audio = audio, onBack = { backCalls++ })
-        compose.waitUntil(20_000) { descriptionShown("Voice input") }
+        compose.waitUntil(20_000) { textShown("Answer one") && descriptionShown("Voice input") }
         compose.onNodeWithContentDescription("Voice input").performClick()
         compose.waitUntil(20_000) { textShown("Recording") }
         compose.onNodeWithContentDescription("Back").performClick()
