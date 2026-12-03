@@ -11,24 +11,37 @@ import local.asb.companion.data.AsbJson
 import local.asb.companion.data.ChatReply
 import local.asb.companion.data.ChatTurn
 import local.asb.companion.data.Endpoint
+import local.asb.companion.data.Palette
 import local.asb.companion.data.Thread
+import local.asb.companion.data.contrast
 import local.asb.companion.data.parseChat
 import local.asb.companion.net.AsbApi
 import local.asb.companion.net.MemoryPaths
 import local.asb.companion.net.NO_CHAT
 import local.asb.companion.net.ROUTE_NOT_AVAILABLE
 import local.asb.companion.net.sha256Hex
+import local.asb.companion.ui.CHAT_EMPTY
 import local.asb.companion.ui.CHAT_FAILED
 import local.asb.companion.ui.CHAT_NONE
 import local.asb.companion.ui.CHAT_OFF
 import local.asb.companion.ui.CHAT_OLDER
 import local.asb.companion.ui.CHAT_POLL_MS
+import local.asb.companion.ui.CHAT_READ_ONLY
+import local.asb.companion.ui.CHAT_REFRESH_CHECK
+import local.asb.companion.ui.CHAT_REFRESH_FAILED
 import local.asb.companion.ui.ChatState
+import local.asb.companion.ui.activityColorsOf
+import local.asb.companion.ui.chatBarSubtitle
+import local.asb.companion.ui.chatBarSubtitleSpeech
+import local.asb.companion.ui.chatFailureNotice
+import local.asb.companion.ui.chatFooterLine
 import local.asb.companion.ui.chatOffered
-import local.asb.companion.ui.chatReadable
-import local.asb.companion.ui.messageOffered
 import local.asb.companion.ui.chatPolls
+import local.asb.companion.ui.chatReadable
 import local.asb.companion.ui.chatStateAfter
+import local.asb.companion.ui.chatTurnLabel
+import local.asb.companion.ui.hex
+import local.asb.companion.ui.messageOffered
 import local.asb.companion.ui.openOnPcOffered
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -215,9 +228,9 @@ class ChatScreenTest {
         val shown = ChatState(reply = parseChat(AsbJson.parseToJsonElement(sample)))
         assertEquals(ChatState(off = true), chatStateAfter(shown, AsbApi.ChatResult.Off))
         assertEquals(ChatState(none = true), chatStateAfter(shown, AsbApi.ChatResult.NoChat))
-        assertEquals(shown.copy(failed = true), chatStateAfter(shown, AsbApi.ChatResult.Failed))
+        assertEquals(shown.copy(failed = true, failures = 1), chatStateAfter(shown, AsbApi.ChatResult.Failed))
         // A failure before any turn shows the failure alone.
-        assertEquals(ChatState(failed = true), chatStateAfter(ChatState(), AsbApi.ChatResult.Failed))
+        assertEquals(ChatState(failed = true, failures = 1), chatStateAfter(ChatState(), AsbApi.ChatResult.Failed))
     }
 
     @Test fun notModifiedKeepsTheShownStateAndATagSurvivesAFailure() {
@@ -229,7 +242,8 @@ class ChatScreenTest {
             chatStateAfter(shown, AsbApi.ChatResult.Shown(shown.reply!!, "\"next\"")))
         assertEquals(ChatState(reply = shown.reply), chatStateAfter(shown, AsbApi.ChatResult.Shown(shown.reply)))
         // A failure keeps the turns and drops the tag, so the retry is a full read.
-        assertEquals(ChatState(reply = shown.reply, failed = true), chatStateAfter(shown, AsbApi.ChatResult.Failed))
+        assertEquals(ChatState(reply = shown.reply, failed = true, failures = 1),
+            chatStateAfter(shown, AsbApi.ChatResult.Failed))
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -252,6 +266,97 @@ class ChatScreenTest {
         assertEquals("Turn on Send message text to phones on the PC to see the chat.", CHAT_OFF)
         assertEquals("This session has no chat to show.", CHAT_NONE)
         assertEquals("Cannot load the chat. Retrying.", CHAT_FAILED)
+        assertEquals("Showing the last loaded messages. Retrying.", CHAT_REFRESH_FAILED)
+        assertEquals("Check that ASB runs on the PC and that the phone can reach it.", CHAT_REFRESH_CHECK)
+        assertEquals("No messages yet.", CHAT_EMPTY)
+        assertEquals("Read-only on the phone.", CHAT_READ_ONLY)
         assertEquals("Older turns are not shown.", CHAT_OLDER)
+    }
+
+    @Test fun assistantTurnLabelFollowsTheSessionProvider() {
+        val assistant = ChatTurn("assistant", "", "Hi", 1, false)
+        assertEquals("Codex", chatTurnLabel(assistant, "codex"))
+        assertEquals("OpenCode", chatTurnLabel(assistant, "opencode"))
+        assertEquals("Antigravity", chatTurnLabel(assistant, "antigravity"))
+        assertEquals("Claude", chatTurnLabel(assistant, "claude-desktop-code"))
+        assertEquals("Claude", chatTurnLabel(assistant, "claude-code"))
+        assertEquals("Claude", chatTurnLabel(assistant, "claude"))
+        assertEquals("Assistant", chatTurnLabel(assistant, "other"))
+        assertEquals("Assistant", chatTurnLabel(assistant, ""))
+        assertEquals("Assistant", chatTurnLabel(assistant))
+        assertEquals("You", chatTurnLabel(ChatTurn("user", "", "Hi", 1, false), "codex"))
+        assertEquals("You, from the phone",
+            chatTurnLabel(ChatTurn("peer", "Phone", "Hi", 1, false, fromPhone = true), "codex"))
+        assertEquals("docs", chatTurnLabel(ChatTurn("peer", "docs", "Hi", 1, false), "codex"))
+    }
+
+    @Test fun theTopBarSubtitleIncludesLocalMachineCliAndModel() {
+        val local = Thread(title = "Fix", model = "claude-opus-5-5[1m]", effort = "max")
+        assertEquals("studio-pc · Opus 5.5 · 1M · max", chatBarSubtitle(local, "studio-pc"))
+        assertEquals("studio-pc, Model Opus 5.5 1M, effort max", chatBarSubtitleSpeech(local, "studio-pc"))
+        assertEquals("Opus 5.5 · 1M · max", chatBarSubtitle(local, "   "))
+        assertEquals("Model Opus 5.5 1M, effort max", chatBarSubtitleSpeech(local, "   "))
+        val cli = local.copy(surface = "cli")
+        assertEquals("studio-pc · CLI · Opus 5.5 · 1M · max", chatBarSubtitle(cli, "studio-pc"))
+        assertEquals("studio-pc, CLI, Model Opus 5.5 1M, effort max", chatBarSubtitleSpeech(cli, "studio-pc"))
+        assertEquals("CLI · Opus 5.5 · 1M · max", chatBarSubtitle(local.copy(inTerminal = true), ""))
+        assertEquals("CLI, Model Opus 5.5 1M, effort max", chatBarSubtitleSpeech(local.copy(inTerminal = true), ""))
+        // A member row names its own machine and ignores the local machine name.
+        val member = Thread(title = "Fix", remote = true, machineName = "workLP",
+            model = "claude-sonnet-4-5", effort = "high")
+        assertEquals("workLP · Sonnet 4.5 · high", chatBarSubtitle(member, "studio-pc"))
+        assertEquals("workLP, Model Sonnet 4.5, effort high", chatBarSubtitleSpeech(member, "studio-pc"))
+        assertEquals("another machine", chatBarSubtitle(Thread(title = "Fix", remote = true), "studio-pc"))
+        assertEquals("another machine", chatBarSubtitleSpeech(Thread(title = "Fix", remote = true), "studio-pc"))
+    }
+
+    @Test fun failureNoticeDistinguishesFirstLoadRefreshAndThreeFailures() {
+        val reply = parseChat(AsbJson.parseToJsonElement(sample))!!
+        // First-load failure keeps the first-load text even across retries.
+        val first1 = chatStateAfter(ChatState(), AsbApi.ChatResult.Failed)
+        val first3 = chatStateAfter(chatStateAfter(first1, AsbApi.ChatResult.Failed), AsbApi.ChatResult.Failed)
+        assertEquals(CHAT_FAILED, chatFailureNotice(first1))
+        assertEquals(CHAT_FAILED, chatFailureNotice(first3))
+        assertEquals(3, first3.failures)
+        // Refresh failures keep the last loaded turns and add the check hint at the 3rd failure.
+        val shown = ChatState(reply = reply, etag = "\"w\"")
+        assertNull(chatFailureNotice(shown))
+        val refresh1 = chatStateAfter(shown, AsbApi.ChatResult.Failed)
+        val refresh2 = chatStateAfter(refresh1, AsbApi.ChatResult.Failed)
+        val refresh3 = chatStateAfter(refresh2, AsbApi.ChatResult.Failed)
+        val refresh4 = chatStateAfter(refresh3, AsbApi.ChatResult.Failed)
+        assertEquals(1, refresh1.failures)
+        assertEquals(CHAT_REFRESH_FAILED, chatFailureNotice(refresh1))
+        assertEquals(2, refresh2.failures)
+        assertEquals(CHAT_REFRESH_FAILED, chatFailureNotice(refresh2))
+        assertEquals(3, refresh3.failures)
+        assertEquals("$CHAT_REFRESH_FAILED $CHAT_REFRESH_CHECK", chatFailureNotice(refresh3))
+        assertTrue(chatFailureNotice(refresh4)!!.contains(CHAT_REFRESH_CHECK))
+        // A good read resets the failure count and clears the notice.
+        val recovered = chatStateAfter(refresh4, AsbApi.ChatResult.Shown(reply, "\"next\""))
+        assertEquals(0, recovered.failures)
+        assertFalse(recovered.failed)
+        assertNull(chatFailureNotice(recovered))
+    }
+
+    @Test fun errorNoticeColorMeetsContrastFloor() {
+        val defaultPalette = Palette()
+        assertTrue(contrast(activityColorsOf(defaultPalette).error.hex(), defaultPalette.background) >= 4.5)
+        val customDark = Palette(
+            background = "#261c24", text = "#f4edf2", accent = "#d99b26", muted = "#b5a6b1", divider = "#3d303a",
+        )
+        assertTrue(contrast(activityColorsOf(customDark).error.hex(), customDark.background) >= 4.5)
+    }
+
+    @Test fun footerLineShowsReadOnlyWhenNotLiveRowCannotOpen() {
+        val openable = Thread(id = "local_1", canMessage = false, messageReason = "not-live", canOpen = true)
+        assertEquals("Open the session on the PC to send a message.", chatFooterLine(openable))
+        // CLI (cannot open) and member rows show Read-only on the phone.
+        assertEquals(CHAT_READ_ONLY, chatFooterLine(openable.copy(canOpen = false, surface = "cli")))
+        assertEquals(CHAT_READ_ONLY, chatFooterLine(openable.copy(id = "m:aaaaaaaaaaaaaaaa:claude-desktop-code:1")))
+        assertEquals("The ASB message relay is not running on the PC.", chatFooterLine(openable.copy(messageReason = "relay")))
+        assertNull(chatFooterLine(openable.copy(messageReason = "unsupported")))
+        assertNull(chatFooterLine(openable.copy(canMessage = true)))
+        assertNull(chatFooterLine(openable.copy(canMessage = null)))
     }
 }

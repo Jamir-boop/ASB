@@ -1,5 +1,7 @@
 package local.asb.companion
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.SpanStyle
 import java.net.InetAddress
 import kotlinx.coroutines.runBlocking
 import local.asb.companion.data.AsbJson
@@ -13,6 +15,7 @@ import local.asb.companion.net.MemoryPaths
 import local.asb.companion.net.sha256Hex
 import local.asb.companion.ui.ChatEntry
 import local.asb.companion.ui.chatEntries
+import local.asb.companion.ui.chatRunAnnotated
 import local.asb.companion.ui.chatRunLabel
 import local.asb.companion.ui.chatRunSpeech
 import local.asb.companion.ui.fileSizeText
@@ -198,6 +201,32 @@ class ChatToolsTest {
         assertEquals("5 tool calls, collapsed", chatRunSpeech(5, 0, false))
         assertEquals("5 tool calls, 1 failed, expanded", chatRunSpeech(5, 1, true))
         assertEquals("and 7 more", moreText(7))
+    }
+
+    @Test fun chatRunAnnotatedStylesOnlyTheFailedCountInError() {
+        val muted = Color(0xFFBCBCBC)
+        val error = Color(0xFFF2B8B5)
+
+        for (count in listOf(1, 5)) {
+            val clean = chatRunAnnotated(count, 0, muted, error)
+            assertEquals(chatRunLabel(count, 0), clean.text)
+            assertEquals(1, clean.spanStyles.size)
+            val span = clean.spanStyles.single()
+            assertEquals(SpanStyle(color = muted), span.item)
+            assertEquals(0, span.start)
+            assertEquals(clean.text.length, span.end)
+            assertTrue(clean.spanStyles.none { it.item.color == error })
+        }
+
+        for ((count, failed) in listOf(5 to 1, 2 to 2)) {
+            val annotated = chatRunAnnotated(count, failed, muted, error)
+            assertEquals(chatRunLabel(count, failed), annotated.text)
+            assertEquals(2, annotated.spanStyles.size)
+            val mutedSpan = annotated.spanStyles.single { it.item == SpanStyle(color = muted) }
+            val errorSpan = annotated.spanStyles.single { it.item == SpanStyle(color = error) }
+            assertEquals("$count tool calls, ", annotated.text.substring(mutedSpan.start, mutedSpan.end))
+            assertEquals("$failed failed", annotated.text.substring(errorSpan.start, errorSpan.end))
+        }
     }
 
     @Test fun aRowSpeaksItsNameLabelAndState() {

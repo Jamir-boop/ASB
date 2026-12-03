@@ -10,9 +10,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import local.asb.companion.ui.SessionChatButton
 import java.util.Collections
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -21,7 +25,12 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeUp
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -33,7 +42,11 @@ import local.asb.companion.net.MemoryPaths
 import local.asb.companion.net.sha256Hex
 import local.asb.companion.net.VoiceReply
 import local.asb.companion.ui.AttachmentKind
+import local.asb.companion.ui.CHAT_EMPTY
 import local.asb.companion.ui.CHAT_FAILED
+import local.asb.companion.ui.CHAT_READ_ONLY
+import local.asb.companion.ui.JUMP_TO_LATEST
+import local.asb.companion.ui.MESSAGE_SENT
 import local.asb.companion.ui.MESSAGE_SENT_AT_PROMPT
 import local.asb.companion.ui.SEND_ONLY_NOTE
 import local.asb.companion.ui.ChatScreen
@@ -173,8 +186,9 @@ class ChatScreenUiTest {
         audio: VoiceAudio? = null,
         clock: () -> Long = System::currentTimeMillis,
         pickAttachments: ((AttachmentKind, (List<PickedAttachment>) -> Unit) -> Unit)? = null,
+        onBack: () -> Unit = {},
     ) = compose.setContent {
-        ChatScreen(api, "", shown.id, shown, listOf(shown, mentionRow), onBack = {},
+        ChatScreen(api, "", shown.id, shown, listOf(shown, mentionRow), onBack = onBack,
             makeVoiceAudio = { audio ?: DeviceVoiceAudio(it, api, "") },
             voiceClock = clock,
             pickAttachments = pickAttachments)
@@ -290,13 +304,13 @@ class ChatScreenUiTest {
 
     @Test fun noOpenButtonForAMemberRow() {
         chatBody = """{"turns":[],"more":false}"""
-        show(closed.copy(id = "m:aaaaaaaaaaaaaaaa:claude-desktop-code:1"))
-        compose.waitUntil(20_000) { textShown("Open the session on the PC to send a message.") }
+        show(closed.copy(id = "m:aaaaaaaaaaaaaaaa:claude-desktop-code:1", remote = true, machineName = "workLP"))
+        compose.waitUntil(20_000) { textShown(CHAT_READ_ONLY) }
         assertFalse(textShown("Open on PC"))
         assertEquals(0, opens.size)
     }
 
-    @Test fun noOpenButtonForARelayReason() {
+    @Test fun noFooterOpenButtonForARelayReason() {
         chatBody = """{"turns":[],"more":false}"""
         show(closed.copy(messageReason = "relay"))
         compose.waitUntil(20_000) { textShown("The ASB message relay is not running on the PC.") }
@@ -328,11 +342,11 @@ class ChatScreenUiTest {
         assertFalse(textShown("Answer one"))
     }
 
-    @Test fun theTopBarShowsTheModelAndEffortInTheChatTitle() {
+    @Test fun theTopBarShowsTheMachineModelAndEffortInTheChatSubtitle() {
         chatBody = textChat
         show(row.copy(model = "claude-opus-5-5[1m]", effort = "max"))
         compose.waitUntil(20_000) { textShown("Answer one") }
-        compose.onNodeWithText("Opus 5.5 · 1M · max").assertExists()
+        compose.onNodeWithText("the PC · Opus 5.5 · 1M · max").assertExists()
     }
 
     @Test fun aVoiceNoteGoesIntoTheDraftAndNeverSendsWhenThePcHasTranscribe() {
@@ -501,5 +515,163 @@ class ChatScreenUiTest {
         compose.waitUntil(20_000) { textShown("shot.png, 2 KB") }
         compose.onNodeWithText("You, from the phone").assertExists()
         compose.onNodeWithText("shot.png, 2 KB").assertExists()
+    }
+
+    @Test fun markdownTableRendersCellsWithoutSeparatorRowAndProviderLabelsShow() {
+        chatBody = """{"turns":[{"role":"assistant","text":"| ColA | ColB |\n|:---|---:|\n| alpha | 42 |","atMs":1,"cut":false}],"more":false}"""
+        show(shown = row.copy(provider = "codex"))
+        compose.waitUntil(20_000) { textShown("alpha") }
+        compose.onNodeWithText("Codex").assertExists()
+        compose.onNodeWithText("ColA").assertExists()
+        compose.onNodeWithText("ColB").assertExists()
+        compose.onNodeWithText("42").assertExists()
+        assertFalse(textShown("|:---|---:|"))
+    }
+
+    @Test fun emptyChatShowsNoMessagesYetAndFooterOpenShowsOnlyOnClosed() {
+        chatBody = """{"turns":[],"more":false}"""
+        val current = mutableStateOf(closed)
+        compose.setContent {
+            ChatScreen(api, "", current.value.id, current.value, listOf(current.value, mentionRow), onBack = {})
+        }
+        compose.waitUntil(20_000) { textShown(CHAT_EMPTY) }
+        compose.onNodeWithText("Open the session on the PC to send a message.").assertExists()
+        compose.onNodeWithText("Open on PC").assertExists()
+
+        // A live row with canOpen = true shows No messages yet. and the composer, never Open on PC.
+        compose.runOnIdle { current.value = row.copy(canOpen = true) }
+        compose.waitUntil(20_000) { textShown(CHAT_EMPTY) && textShown("Send") }
+        compose.onNodeWithText("Open on PC").assertDoesNotExist()
+    }
+
+    @Test fun mentionDismissButtonClosesListAndKeepsDraft() {
+        chatBody = textChat
+        show()
+        compose.waitUntil(20_000) { textShown("Answer one") }
+        compose.onNode(hasSetTextAction()).performTextInput("@Pix")
+        compose.waitUntil(20_000) { descriptionShown("Dismiss suggestions") }
+        compose.onNodeWithContentDescription("Dismiss suggestions").performClick()
+        assertFalse(descriptionShown("Dismiss suggestions"))
+        compose.onNode(hasSetTextAction()).assertTextContains("@Pix", substring = true)
+    }
+
+    @Test fun attachMenuShowsLimitsLineAndRunningToolShowsRunning() {
+        files = true
+        chatTools = true
+        chatBody = """{"turns":[{"role":"tool","name":"Bash","label":"run tests","state":"running","atMs":1}],"more":false}"""
+        show(shown = row.copy(canAttach = true))
+        compose.waitUntil(20_000) { descriptionShown("Bash, run tests, running") && descriptionShown("Attach file") }
+        compose.onNode(hasContentDescription("Bash, run tests, running")).assertExists()
+        compose.onNodeWithContentDescription("Attach file").performClick()
+        compose.onNodeWithText("Up to 4 files, 10 MiB each").assertExists()
+    }
+
+    @Test fun toolbarBackWhileRecordingCancelsAndSecondBackLeaves() {
+        transcribe = true
+        chatBody = textChat
+        Shadows.shadowOf(ApplicationProvider.getApplicationContext<Application>())
+            .grantPermissions(Manifest.permission.RECORD_AUDIO)
+        var backCalls = 0
+        val audio = FakeVoiceAudio("ignored")
+        show(audio = audio, onBack = { backCalls++ })
+        compose.waitUntil(20_000) { textShown("Answer one") && descriptionShown("Voice input") }
+        compose.onNodeWithContentDescription("Voice input").performClick()
+        compose.waitUntil(20_000) { textShown("Recording") }
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.waitUntil(20_000) { !textShown("Recording") }
+        assertEquals(0, backCalls)
+        compose.onNodeWithContentDescription("Back").performClick()
+        assertEquals(1, backCalls)
+    }
+
+    @Test fun sentStatusLineAppearsAboveTheActionRow() {
+        chatBody = textChat
+        show()
+        compose.waitUntil(20_000) { textShown("Answer one") }
+        compose.onNode(hasSetTextAction()).performTextInput("Hello status")
+        compose.onNodeWithText("Send").performClick()
+        compose.waitUntil(20_000) { textShown(MESSAGE_SENT) }
+        val statusBounds = compose.onNodeWithText(MESSAGE_SENT).assertIsDisplayed().getUnclippedBoundsInRoot()
+        val sendBounds = compose.onNodeWithText("Send").assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue("Expected status (${statusBounds.bottom}) above Send (${sendBounds.top})",
+            statusBounds.bottom <= sendBounds.top)
+    }
+
+    @Test fun jumpToLatestShowsWhenScrolledUpAndReturnsToTheEnd() {
+        val turns = (1..30).joinToString(",") { n ->
+            val role = if (n % 2 == 1) "user" else "assistant"
+            """{"role":"$role","text":"Turn number $n","atMs":$n,"cut":false}"""
+        }
+        chatBody = """{"turns":[$turns],"more":false}"""
+        show()
+        compose.waitUntil(20_000) { textShown("Turn number 30") && !textShown(JUMP_TO_LATEST) }
+        compose.onNodeWithText(JUMP_TO_LATEST).assertDoesNotExist()
+
+        val listNode = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex))
+        listNode.performScrollToIndex(0)
+        compose.waitUntil(20_000) { textShown(JUMP_TO_LATEST) }
+        compose.onNodeWithText(JUMP_TO_LATEST).assertExists()
+
+        compose.onNodeWithText(JUMP_TO_LATEST).performClick()
+        compose.waitUntil(20_000) { textShown("Turn number 30") && !textShown(JUMP_TO_LATEST) }
+        compose.onNodeWithText(JUMP_TO_LATEST).assertDoesNotExist()
+    }
+
+    @Test fun notLiveOpenableLocalRowShowsOpenFooterAndButton() {
+        chatBody = textChat
+        show(closed)
+        compose.waitUntil(20_000) { textShown("Answer one") }
+        compose.onNodeWithText("Open the session on the PC to send a message.").assertExists()
+        compose.onNodeWithText("Open on PC").assertExists()
+        compose.onNodeWithText(CHAT_READ_ONLY).assertDoesNotExist()
+    }
+
+    @Test fun notLiveUnopenableLocalRowShowsReadOnlyWithoutOpenButton() {
+        chatBody = textChat
+        show(closed.copy(id = "codex:1", provider = "codex", surface = "cli", canOpen = false))
+        compose.waitUntil(20_000) { textShown("Answer one") }
+        compose.onNodeWithText(CHAT_READ_ONLY).assertExists()
+        compose.onNodeWithText("Open the session on the PC to send a message.").assertDoesNotExist()
+        compose.onNodeWithText("Open on PC").assertDoesNotExist()
+    }
+
+    @Test fun largeMarkdownTableRendersAndScrollsWithoutCrashing() {
+        val header = (0 until 8).joinToString(" | ", "| ", " |") { "Col$it" }
+        val separator = (0 until 8).joinToString("|", "|", "|") { "---" }
+        val rows = (0 until 30).joinToString("\\n") { r ->
+            (0 until 8).joinToString(" | ", "| ", " |") { c -> "R${r}C$c" }
+        }
+        val markdown = "$header\\n$separator\\n$rows"
+        chatBody = """{"turns":[{"role":"assistant","text":"$markdown","atMs":1,"cut":false}],"more":false}"""
+        show()
+        compose.waitUntil(20_000) { textShown("Col0") }
+        compose.onNodeWithText("Col0").assertExists()
+        compose.onNodeWithText("R0C0").assertExists()
+        compose.onNodeWithText("Col7").assertExists()
+        compose.onNodeWithText("R29C7").assertExists()
+        assertFalse(textShown(separator))
+        assertFalse(compose.onAllNodesWithText("|---|", substring = true).fetchSemanticsNodes().isNotEmpty())
+        val listNode = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex))
+        listNode.performScrollToIndex(0)
+        listNode.performTouchInput { swipeLeft() }
+        listNode.performTouchInput { swipeUp() }
+        listNode.performTouchInput { swipeDown() }
+        compose.waitForIdle()
+        compose.onNodeWithText("Col0").assertExists()
+        compose.onNodeWithText("R0C0").assertExists()
+    }
+
+    @Test fun tableInQuoteRendersAsGridAndTableInListItemRendersCleanly() {
+        val markdown = "> | QA | QB |\\n> |:---|---:|\\n> | q1 | q2 |\\n\\n- | LA | LB |\\n  |---|---|\\n  | l1 | l2 |"
+        chatBody = """{"turns":[{"role":"assistant","text":"$markdown","atMs":1,"cut":false}],"more":false}"""
+        show()
+        compose.waitUntil(20_000) { textShown("q1") }
+        compose.onNodeWithText("QA").assertExists()
+        compose.onNodeWithText("QB").assertExists()
+        compose.onNodeWithText("q1").assertExists()
+        compose.onNodeWithText("q2").assertExists()
+        assertFalse(compose.onAllNodesWithText("|:---|---:|", substring = true).fetchSemanticsNodes().isNotEmpty())
+        compose.onNodeWithText("| LA | LB |").assertExists()
+        compose.onNodeWithText("  |---|---|\n  | l1 | l2 |").assertExists()
     }
 }

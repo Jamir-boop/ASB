@@ -21,6 +21,7 @@ import local.asb.companion.net.MessageReply
 import local.asb.companion.net.sha256Hex
 import local.asb.companion.ui.Composer
 import local.asb.companion.ui.ComposerStatus
+import local.asb.companion.ui.MESSAGE_COUNT_SHOW
 import local.asb.companion.ui.MESSAGE_FAILED
 import local.asb.companion.ui.MESSAGE_LIMIT
 import local.asb.companion.ui.MESSAGE_SENT
@@ -28,6 +29,9 @@ import local.asb.companion.ui.MESSAGE_SENT_AT_PROMPT
 import local.asb.companion.ui.MESSAGE_SENT_WORKING
 import local.asb.companion.ui.MESSAGE_SENDING
 import local.asb.companion.ui.PHONE_TURN_LABEL
+import local.asb.companion.ui.attachLimitsLine
+import local.asb.companion.ui.draftAtLimit
+import local.asb.companion.ui.draftCountText
 import local.asb.companion.ui.messageReasonLine
 import local.asb.companion.ui.newMessageId
 import local.asb.companion.ui.phoneTurnText
@@ -266,5 +270,25 @@ class ComposerTest {
         assertEquals("", phoneTurnText("No first line"))
         // A phone turn keeps the label only: the peer name is not shown for it.
         assertNotEquals(turn.name, PHONE_TURN_LABEL)
+    }
+
+    @Test fun theDraftCounterShowsFromThresholdAndCountsCodePoints() {
+        assertEquals(3_600, MESSAGE_COUNT_SHOW)
+        val below = "x".repeat(MESSAGE_COUNT_SHOW - 1)
+        assertNull(draftCountText(below))
+        assertFalse(draftAtLimit(below))
+        val threshold = "x".repeat(MESSAGE_COUNT_SHOW)
+        assertEquals("3600 / 4000", draftCountText(threshold))
+        assertFalse(draftAtLimit(threshold))
+        val limit = "x".repeat(MESSAGE_LIMIT)
+        assertEquals("4000 / 4000", draftCountText(limit))
+        assertTrue(draftAtLimit(limit))
+        val astral = "😀".repeat(MESSAGE_COUNT_SHOW)
+        assertEquals("3600 / 4000", draftCountText(astral))
+        assertFalse(draftAtLimit(astral))
+    }
+
+    @Test fun theAttachLimitsLineNamesTheCountAndSize() {
+        assertEquals("Up to 4 files, 10 MiB each", attachLimitsLine())
     }
 }

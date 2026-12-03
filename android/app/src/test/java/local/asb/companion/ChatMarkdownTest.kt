@@ -5,6 +5,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import local.asb.companion.data.Palette
 import local.asb.companion.ui.MdBlock
@@ -120,9 +121,69 @@ class ChatMarkdownTest {
         assertFalse(isThematicBreak("--"))
     }
 
-    @Test fun tablesWithASeparatorAreShownAsWritten() {
-        val block = mdBlocks("| a | b |\n|---|---|\n| 1 | 2 |").single() as MdBlock.Table
-        assertEquals("| a | b |\n|---|---|\n| 1 | 2 |", block.text)
+    @Test fun tablesParseHeadersAlignmentsEscapedPipesAndPaddedRows() {
+        val table = mdBlocks(
+            "| Name | Role | Score | Notes |\n" +
+                "|:---|:---:|---:|---|\n" +
+                "| Ada | Core \\| Lead | 99 | **bold** |\n" +
+                "| Grace | Compiler |\n" +
+                "| Lin | Ops | 80 | ok | extra |",
+        ).single() as MdBlock.Table
+        assertEquals(listOf("Name", "Role", "Score", "Notes"), table.headers)
+        assertEquals(listOf(TextAlign.Start, TextAlign.Center, TextAlign.End, TextAlign.Start), table.alignments)
+        assertEquals(
+            listOf(
+                listOf("Ada", "Core | Lead", "99", "**bold**"),
+                listOf("Grace", "Compiler", "", ""),
+                listOf("Lin", "Ops", "80", "ok"),
+            ),
+            table.rows,
+        )
+    }
+
+    @Test fun tablesAllowOptionalOuterPipesAndKeepUnseparatedPipesAsParagraphs() {
+        val bare = mdBlocks("Key | Value\n--- | ---:\nmode | fast").single() as MdBlock.Table
+        assertEquals(listOf("Key", "Value"), bare.headers)
+        assertEquals(listOf(TextAlign.Start, TextAlign.End), bare.alignments)
+        assertEquals(listOf(listOf("mode", "fast")), bare.rows)
+
+        val headerOnly = mdBlocks("| Only | Header |\n|---|---:|").single() as MdBlock.Table
+        assertEquals(listOf("Only", "Header"), headerOnly.headers)
+        assertTrue(headerOnly.rows.isEmpty())
+
+        // Without a matching separator row, pipe lines stay a plain paragraph.
+        val noSeparator = mdBlocks("| a | b |\n| 1 | 2 |").single() as MdBlock.Paragraph
+        assertEquals("| a | b |\n| 1 | 2 |", noSeparator.text)
+
+        val wrongWidth = mdBlocks("| a | b |\n|---|---|---|").single() as MdBlock.Paragraph
+        assertEquals("| a | b |\n|---|---|---|", wrongWidth.text)
+
+        // An escaped pipe alone does not start a table.
+        val escapedOnly = mdBlocks("a \\| b\n---")
+        assertTrue(escapedOnly[0] is MdBlock.Paragraph)
+    }
+
+    @Test fun tableInsideQuoteParsesAsTableAndInsideListItemStaysAsWritten() {
+        val quoted = mdBlocks("> | A | B |\n> |---|---|\n> | 1 | 2 |").single() as MdBlock.Quote
+        assertEquals(
+            listOf(
+                MdBlock.Table(
+                    headers = listOf("A", "B"),
+                    alignments = listOf(TextAlign.Start, TextAlign.Start),
+                    rows = listOf(listOf("1", "2")),
+                ),
+            ),
+            quoted.blocks,
+        )
+
+        val listed = mdBlocks("- | A | B |\n  |---|---|\n  | 1 | 2 |")
+        assertEquals(
+            listOf(
+                MdBlock.Items(listOf(MdEntry(0, "-", null, "| A | B |"))),
+                MdBlock.Paragraph("  |---|---|\n  | 1 | 2 |"),
+            ),
+            listed,
+        )
     }
 
     // Inline.
@@ -223,7 +284,11 @@ class ChatMarkdownTest {
         assertEquals("You", chatTurnLabel(ChatTurn("user", "", "x", 1, false)))
         assertEquals("You, from the phone", chatTurnLabel(ChatTurn("peer", "Pixel", "x", 1, false, fromPhone = true)))
         assertEquals("docs", chatTurnLabel(ChatTurn("peer", "docs", "x", 1, false)))
-        assertEquals("Claude", chatTurnLabel(ChatTurn("assistant", "", "x", 1, false)))
+        assertEquals("Claude", chatTurnLabel(ChatTurn("assistant", "", "x", 1, false), "claude-desktop-code"))
+        assertEquals("Codex", chatTurnLabel(ChatTurn("assistant", "", "x", 1, false), "codex"))
+        assertEquals("OpenCode", chatTurnLabel(ChatTurn("assistant", "", "x", 1, false), "opencode"))
+        assertEquals("Antigravity", chatTurnLabel(ChatTurn("assistant", "", "x", 1, false), "antigravity"))
+        assertEquals("Assistant", chatTurnLabel(ChatTurn("assistant", "", "x", 1, false)))
         assertTrue(chatTurnLabelIsYours(ChatTurn("user", "", "x", 1, false)))
         assertTrue(chatTurnLabelIsYours(ChatTurn("peer", "Pixel", "x", 1, false, fromPhone = true)))
         assertFalse(chatTurnLabelIsYours(ChatTurn("assistant", "", "x", 1, false)))
@@ -246,7 +311,8 @@ class ChatMarkdownTest {
         assertTrue(source.contains("Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {})"))
         assertTrue(source.contains("SelectionContainer"))
         // The weight sits on the Column's direct child, so the list leaves room for the composer.
-        assertTrue(source.contains("SelectionContainer(Modifier.weight(1f))"))
+        assertTrue(source.contains("Box(Modifier.weight(1f).fillMaxWidth())"))
+        assertTrue(source.contains("SelectionContainer(Modifier.fillMaxSize())"))
         assertTrue(source.contains("HorizontalDivider"))
         assertTrue(source.contains("ChatMarkdown("))
         // The state lines and the composer stay as they were.

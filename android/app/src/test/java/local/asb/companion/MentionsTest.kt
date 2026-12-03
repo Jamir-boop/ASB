@@ -213,6 +213,12 @@ class MentionsTest {
         assertTrue(source.contains("clickable(role = Role.Button)"))
         assertTrue(source.contains("contentDescription = item.title"))
         assertTrue(source.contains("plural(mention.items.size, \"session\")"))
+        assertTrue(source.contains("Dismiss suggestions"))
+        assertTrue(source.contains("48.dp"))
+        val composer = java.io.File("src/main/java/local/asb/companion/ui/Composer.kt").readText()
+        val mentionAt = composer.indexOf("MentionList(")
+        val fieldAt = composer.indexOf("OutlinedTextField(")
+        assertTrue(mentionAt in 0 until fieldAt)
         val screen = java.io.File("src/main/java/local/asb/companion/ui/ChatScreen.kt").readText()
         // Back closes the list before it leaves the chat.
         assertTrue(screen.contains("BackHandler(enabled = mention.shown)"))
