@@ -2764,7 +2764,7 @@ class DataChecks(unittest.TestCase):
             self.assertEqual(asb.duration_text(*value), text)
         for seconds, text in ((16_320, "4h32m"), (3 * 86_400 + 4 * 3600, "3d04h"), (300, "5m")):
             self.assertEqual(asb.limit_text(seconds), text)
-        for minutes, text in ((65, "1h05m"), (60, "1h"), (52, "52m"), (24 * 60, "1d"), (30 * 60, "1d")):
+        for minutes, text in ((65, "1h"), (60, "1h"), (59, "59m"), (52, "52m"), (23 * 60 + 50, "23h"), (24 * 60, "1d"), (30 * 60, "1d")):
             self.assertEqual(asb.mute_left_text(NOW + minutes * 60_000, NOW), text)
         self.assertEqual(asb.spoken_duration(65), "1 minute")
         self.assertEqual(asb.spoken_limit(3 * 86_400 + 4 * 3600), "3 days 4 hours")
@@ -2798,8 +2798,8 @@ class DataChecks(unittest.TestCase):
             self.assertTrue((SOURCE.parents[1] / "assets" / "icons" / f"{name}.svg").is_file(), name)
 
     def test_mute_left_text_rounds_up_to_minutes(self):
-        for left, text in ((1, "1m"), (30 * 60_000, "30m"), (61 * 60_000, "1h01m"),
-                           (8 * 3_600_000, "8h"), (432 * 60_000, "7h12m"),
+        for left, text in ((1, "1m"), (30 * 60_000, "30m"), (61 * 60_000, "1h"),
+                           (8 * 3_600_000, "8h"), (432 * 60_000, "7h"),
                            (24 * 3_600_000, "1d"), (30 * 3_600_000, "1d")):
             with self.subTest(left=left):
                 self.assertEqual(asb.mute_left_text(NOW + left, NOW), text)

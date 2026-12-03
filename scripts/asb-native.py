@@ -310,7 +310,8 @@ def mute_left_text(until_ms, now_ms):
     hours, minutes = divmod(minutes, 60)
     if hours >= 24:
         return "1d"
-    return f"{hours}h" + (f"{minutes:02d}m" if minutes else "") if hours else f"{minutes}m"
+    # Minutes show only in the last hour: 23h50m reads as 23h.
+    return f"{hours}h" if hours else f"{minutes}m"
 
 
 def local_clock_text(ms):
