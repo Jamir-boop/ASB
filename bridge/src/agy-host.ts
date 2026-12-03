@@ -55,6 +55,15 @@ const remove = (file: string) => unlink(file).catch(() => {});
 const kittySession = (record: AgyRecord | undefined) => Boolean(record && typeof record.kittyListenOn === 'string'
   && record.kittyListenOn.startsWith('unix:/') && AGY_LISTEN_ON.test(record.kittyListenOn));
 const collapse = (text: string) => text.replace(IGNORED, '');
+// The screen above the prompt shows no new turn: its last lines are the same. A paste that grows the prompt box scrolls a full
+// screen up, so the top lines can leave; only new text right above the prompt means that a turn started.
+const ABOVE_TAIL = 6;
+export function sameAboveTail(before: string, after: string) {
+  const lines = (text: string) => text.split('\n').map(collapse).filter(Boolean);
+  const a = lines(before), b = lines(after);
+  const n = Math.min(ABOVE_TAIL, a.length);
+  return b.length >= n && a.slice(-n).join('\n') === b.slice(-n).join('\n');
+}
 
 export async function cleanAgyMailbox(dir: string | null, id: string) {
   if (!dir || !await privateAgyMailbox(dir)) return;
@@ -221,7 +230,7 @@ export function createAgyHost({ id, pid, mailbox, read, kittyDelivery, focus = a
       await wait(100);
       after = p.layout(await p.screen());
     }
-    if (!after.zone || collapse(above) !== collapse(after.above) || !pastedAsOne(text, after.zone)) {
+    if (!after.zone || !sameAboveTail(above, after.above) || !pastedAsOne(text, after.zone)) {
       throw new Error('agy paste could not be verified');
     }
     await command(gate, 'send-key', ['enter'], async () => {
