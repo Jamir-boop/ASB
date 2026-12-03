@@ -429,6 +429,56 @@ test('agyTitle writes no file and prints fallback for missing/invalid titles, ba
   await assert.rejects(stat(dir), { code: 'ENOENT' });
 });
 
+test('agyTitle refreshes the record of a resumed conversation from a new agy process', async (t) => {
+  const { homeDir, env, dir, file } = await fixture(t);
+  const ws = path.join(homeDir, 'ws');
+  const transcript = path.join(homeDir, '.gemini', 'antigravity-cli', 'brain', ID, 'transcript.jsonl');
+  const parent = '42b74c00-a221-41ba-96c9-1c571ac0565b';
+  const stale = { conversationId: ID, workspace: ws, state: 'working', stateAtMs: 500, event: 'PreInvocation', createdAtMs: 12345,
+    agyPid: 399, agyStartTicks: '111', kittyWindowId: '1', kittyPid: '1111', kittyListenOn: 'unix:/old.sock',
+    parentConversationId: parent, agentName: 'research', transcriptMtimePath: transcript };
+  const runTitle = async (payload, options = {}) => {
+    const out = [];
+    const code = await agyTitle({ stdin: Readable.from([Buffer.from(JSON.stringify(payload))]), write: (chunk) => out.push(chunk),
+      env: options.env || env, homeDir, nowMs: 9_000, parentPid: 500, read: options.read || agyTree(), platform: options.platform });
+    return { code, output: out.join('') };
+  };
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  await writeFile(file, JSON.stringify(stale), { mode: 0o600 });
+  // A new agy process (PID 400) replaces the dead process and the kitty fields, and keeps the workspace and session fields.
+  assert.deepEqual(await runTitle({ conversation_id: ID.toUpperCase(), conversation_title: 'asb-agy-w', workspace: ws }),
+    { code: 0, output: 'asb-agy-w' });
+  assert.deepEqual(await JSON.parse(await readFile(file, 'utf8')), { conversationId: ID, workspace: ws, state: 'idle', stateAtMs: 9_000,
+    event: 'SessionStart', createdAtMs: 12345, parentConversationId: parent, agentName: 'research', agyPid: 400, agyStartTicks: '4377321',
+    kittyWindowId: '2', kittyPid: '3280986', kittyListenOn: `unix:${path.join(homeDir, 'kitty.sock')}`, transcriptMtimePath: transcript });
+  assert.equal(await readFile(path.join(dir, `${ID}.title`), 'utf8'), 'asb-agy-w');
+  // The same agy process leaves the record bytes and mtime unchanged.
+  const before = await stat(file);
+  const bytes = await readFile(file);
+  assert.deepEqual(await runTitle({ conversation_id: ID, conversation_title: 'renamed', workspace: ws }), { code: 0, output: 'renamed' });
+  const after = await stat(file);
+  assert.deepEqual([await readFile(file), after.ino, after.mtimeMs], [bytes, before.ino, before.mtimeMs]);
+  // No agy process in the parent chain, or no record at all: no record is written.
+  await writeFile(file, JSON.stringify(stale), { mode: 0o600 });
+  const deadBytes = await readFile(file);
+  const agyGot = async (pid, name) => {
+    if (`${pid}/${name}` === '400/comm') throw Object.assign(new Error('no such process'), { code: 'ENOENT' });
+    return agyTree()(pid, name);
+  };
+  assert.deepEqual(await runTitle({ conversation_id: ID, conversation_title: 'no-proc', workspace: ws }, { read: agyGot }),
+    { code: 0, output: 'no-proc' });
+  assert.deepEqual(await readFile(file), deadBytes);
+  await rm(file);
+  assert.deepEqual(await runTitle({ conversation_id: ID, conversation_title: 'no-record', workspace: ws }), { code: 0, output: 'no-record' });
+  assert.deepEqual((await readdir(dir)).sort(), [`${ID}.title`]);
+  // Windows never writes a record from the title command: the stale record stays and no file appears in the Windows folder.
+  await writeFile(file, JSON.stringify(stale), { mode: 0o600 });
+  const winBytes = await readFile(file);
+  assert.deepEqual(await runTitle({ conversation_id: ID, workspace: ws }, { platform: 'win32' }), { code: 0, output: 'agy · ws' });
+  assert.deepEqual(await readFile(file), winBytes);
+  await assert.rejects(stat(path.win32.join(homeDir, 'AppData', 'Local', 'asb', 'state', 'agy')), { code: 'ENOENT' });
+});
+
 test('agyTitle never stores or prints email, quota, or other extra fields', async (t) => {
   const { homeDir, env, dir } = await fixture(t);
   const out = [];
