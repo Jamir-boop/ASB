@@ -784,6 +784,10 @@ class WidgetCheck(unittest.TestCase):
                 self.assertEqual(len(posted), 1)
                 self.assertEqual(posted[0][:3], ("/api/phone/files/delete", "POST", {}))
                 posted[0][3]({"count": 0, "bytes": 0}, None)
+                # After delete, the board reads GET /api/phone/files for the real status.
+                self.assertEqual(len(posted), 2)
+                self.assertEqual(posted[1][:3], ("/api/phone/files", "GET", None))
+                posted[1][3]({"count": 0, "bytes": 0}, None)
         self.assertEqual(editor.files_summary.get_label(), "No files (0 B)")
         self.assertFalse(editor.files_delete.get_sensitive())
         self.assertEqual(editor.message.get_label(), "Phone files deleted.")

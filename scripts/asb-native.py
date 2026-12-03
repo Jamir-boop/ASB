@@ -6338,15 +6338,18 @@ class PhoneEditor(Gtk.Box):
             if self.closed or self.owner.closed or not self.active or generation != self.files_generation:
                 return False
             self.files_loading = False
-            if error or not phone_files_text(result):
-                if method == "POST":
-                    self.message.set_label(error or "Cannot delete phone files.")
+            if method == "POST":
+                if error:
+                    self.message.set_label(error)
                 else:
-                    self.render_files(None)
+                    self.message.set_label("Phone files deleted.")
+                    # deleteAll returns count 0; read the real status after the delete.
+                    self.request_phone_files()
+                    return False
+            elif error or not phone_files_text(result):
+                self.render_files(None)
             else:
                 self.render_files(result)
-                if method == "POST":
-                    self.message.set_label("Phone files deleted.")
             self.update_controls()
             return False
         request_async(self.base, route, finished, GLib.idle_add, method, body)

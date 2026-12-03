@@ -2036,13 +2036,17 @@ class PhoneChecks(unittest.TestCase):
         editor.files_delete.set_sensitive.assert_called_with(True)
         editor.render_files({"count": 0, "bytes": 0})
         editor.files_delete.set_sensitive.assert_called_with(False)
-        # Request and delete flow through request_async.
+        # Delete posts /api/phone/files/delete, then reads GET /api/phone/files for the real status.
         calls = []
         with patch.dict(SCOPE, {"request_async": lambda base, route, cb, dispatch, method, body: calls.append((route, method, body, cb)),
                                 "GLib": SimpleNamespace(idle_add=lambda fn, *a: fn(*a))}):
             editor.request_phone_files("/api/phone/files/delete", "POST", {})
             self.assertEqual(calls[-1][:3], ("/api/phone/files/delete", "POST", {}))
             calls[-1][3]({"count": 0, "bytes": 0}, None)
+            self.assertEqual(len(calls), 2)
+            self.assertEqual(calls[-1][:3], ("/api/phone/files", "GET", None))
+            calls[-1][3]({"count": 1, "bytes": 512}, None)
+        editor.files_summary.set_label.assert_called_with("1 file (512 B)")
         editor.message.set_label.assert_called_with("Phone files deleted.")
 
     def test_qr_helper_builds_the_expected_matrix_or_returns_none_without_qrcode(self):
