@@ -15,9 +15,9 @@ const CLAIM_MS = 10_000;
 const IGNORED = /[\s│┃>›❯]/g;
 // The reasons of a withdrawn (never read) input: the sender learns why, not a generic refusal.
 export type WithdrawnReason = 'agy-not-at-stop' | 'expired-in-mailbox' | 'paste-unverified' | 'receiver-closed';
-// agy folds a long paste into one placeholder line in the prompt: "[Pasted text #N +Y lines]" or "[Pasted text #N C chars]".
-const PASTED_LINES = /^\[Pasted text #\d+ \+(\d+) lines?\]$/;
-const PASTED_CHARS = /^\[Pasted text #\d+ (\d+) chars?\]$/;
+// A long paste can display several adjacent placeholders followed by a plain tail.
+const PASTED_CHUNK = /^\s*\[Pasted\s+text\s+#\d+\s+(?:(\d+)\s+chars?|\+(\d+)\s+lines?)\]/;
+const PASTE_CHUNK_LIMIT = 2048;
 export const agyReceiverError = 'This agy conversation has no active ASB receiver or another receiver already registered it.';
 
 export function agyRuntime(record: AgyRecord | undefined): Runtime {
@@ -166,21 +166,49 @@ export function createAgyHost({ id, pid, mailbox, read, kittyDelivery, focus = a
     return { screen, unchanged, ready, layout };
   }
 
-  // Whether the prompt shows the whole pasted text as ONE input: the complete text (short or wrapped), or agy's one
-  // folded placeholder line with its line or character count (off by one against the brief's count is accepted).
   function pastedAsOne(text: string, zone: string[]) {
     const flat = collapse(text);
-    // A folded paste is one placeholder line of its own, so every text of 2+ lines gets folded and checked by its count.
-    const visible = zone.map(line => line.trim()).filter(Boolean);
-    const line = visible.length === 1 ? visible[0]! : '';
-    const folded = PASTED_LINES.exec(line);
-    if (folded) return Math.abs(Number(folded[1]) - text.split('\n').length) <= 1;
-    const sized = PASTED_CHARS.exec(line);
-    if (sized) return Math.abs(Number(sized[1]) - [...text].length) <= 1;
     const joined = collapse(zone.join(''));
     if (!joined) return false;
-    // A suffix or prefix alone can be a truncated paste. Require the whole text, with screen wrapping removed.
-    return flat === joined;
+    if (flat === joined) return true;
+
+    let rest = zone.join('\n');
+    let chunks = 0, chars = 0, lines = 0;
+    let token;
+    while ((token = PASTED_CHUNK.exec(rest))) {
+      const count = Number(token[1] ?? token[2]);
+      if (!Number.isSafeInteger(count) || count < 1) return false;
+      if (token[1]) chars += count;
+      else lines += count;
+      chunks++;
+      rest = rest.slice(token[0].length);
+    }
+    if (!chunks) return false;
+    const tail = collapse(rest);
+    const raw = rest.replaceAll('\n', ''); // Screen wraps do not add characters to the paste.
+    if (lines) {
+      const tailLines = tail ? rest.trim().split('\n').length : 0;
+      return raw.length <= PASTE_CHUNK_LIMIT && flat.endsWith(tail)
+        && Math.abs(lines + tailLines - text.split('\n').length) <= chunks;
+    }
+
+    // The counter can be UTF-16 code units, Go runes, or UTF-8 bytes. Slice at a boundary in the same unit.
+    const points = [...text];
+    const byteOffsets = new Map([[0, 0]]);
+    let bytes = 0, offset = 0;
+    for (const point of points) {
+      bytes += Buffer.byteLength(point);
+      offset += point.length;
+      byteOffsets.set(bytes, offset);
+    }
+    const tailPoints = [...raw].length, tailBytes = Buffer.byteLength(raw);
+    for (let n = Math.max(0, chars - chunks); n <= chars + chunks && n <= bytes; n++) {
+      const byteOffset = byteOffsets.get(n);
+      if ((n <= text.length && chars + raw.length + chunks >= text.length && collapse(text.slice(n)) === tail)
+        || (n <= points.length && chars + tailPoints + chunks >= points.length && collapse(points.slice(n).join('')) === tail)
+        || (byteOffset !== undefined && chars + tailBytes + chunks >= bytes && collapse(text.slice(byteOffset)) === tail)) return true;
+    }
+    return false;
   }
 
   async function typeText(gate: AgyRecord, text: string, p: ReturnType<typeof prompt>, before: () => Promise<boolean>,

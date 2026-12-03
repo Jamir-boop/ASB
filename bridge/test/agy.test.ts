@@ -359,6 +359,35 @@ for (const [kind, placeholder, lines, chars] of [
   });
 }
 
+const chunkPrefix = '[Pasted text #1 2048 chars][Pasted text #2 2048 chars]';
+const liveTail = 'up words. Case P3 made-up words. '.padEnd(99, 'C') + ' TAIL-P3 OK';
+const livePaste = body.split('\n')[0]!.padEnd(4096, 'X') + liveTail;
+const longTail = 'The rest of the paste. '.padEnd(1894, 'X') + 'TAIL-P3 OK';
+const lineTail = Array.from({ length: 20 }, (_, i) => `${i}`.padEnd(i === 19 ? 100 : 99, 'T')).join('\n');
+const linePaste = `${Array(40).fill('X'.repeat(99)).join('\n')}\n${lineTail}`;
+const unicodeChunk = 'é'.repeat(1022) + '😀'; // 2048 UTF-8 bytes, 1024 UTF-16 units, 1023 runes.
+for (const [label, text, view, verified] of [
+  ['4206 chars and a wrapped tail as in agy 1.5.23', livePaste, `${chunkPrefix}${liveTail.replace(' TAIL-P3', '\nTAIL-P3')}`, true],
+  ['6000 chars on one line', 'X'.repeat(4096) + longTail, `${chunkPrefix}${longTail}`, true],
+  ['6000 chars in 60 lines', linePaste, `[Pasted text #1 +20 lines][Pasted text #2 +20 lines]${lineTail}`, true],
+  ['truncated line tail', linePaste, `[Pasted text #1 +20 lines][Pasted text #2 +20 lines]${lineTail.slice(0, -1)}`, false],
+  ...[2048, 1024, 1023].map(count => [`Unicode in ${count} counted units`, unicodeChunk + ' é😀 tail', `[Pasted text #1 ${count} chars] é😀 tail`, true] as const),
+  ['truncated visible tail', livePaste, `${chunkPrefix}${liveTail.slice(0, -10)}`, false],
+  ['missing visible tail', livePaste, chunkPrefix, false],
+  ['counts too small for the visible tail', livePaste, `[Pasted text #1 2048 chars]${liveTail}`, false],
+] as const) linux(`checks a chunked kitty paste with ${label}`, async () => {
+  const f = fixture();
+  try {
+    const id = randomUUID();
+    f.afterPaste(() => f.setScreen(screen(view)));
+    await f.host.deliver(id, text, true);
+    await f.poll();
+    expect(f.pasted).toEqual([text]);
+    expect(f.calls.filter(args => args[3] === 'send-key')).toHaveLength(verified ? 1 : 0);
+    if (!verified) expect((await f.host.inputs([id])).withdrawn).toEqual([{ id, clientId: id, reason: 'paste-unverified' }]);
+  } finally { await f.host.close(); f.close(); }
+});
+
 linux('a paste that does not show as one input never presses Return and leaves the text unsent for the user', async () => {
   const f = fixture();
   try {
