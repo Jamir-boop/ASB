@@ -55,7 +55,7 @@ export async function listSessions(caller: string, configDir: string, nameContai
 export async function sendMessage(args: { sessionId?: string; reference?: string; text?: string; notify_when_idle?: boolean }, getBridge: () => Bridge) {
   const { sessionId, reference, text, notify_when_idle: notifyWhenIdle = false } = sendMessageInput.parse(args);
   if (sessionId !== undefined && !uuid.safeParse(sessionId).success) throw new Error('Input validation error: sessionId must be a UUID from list_sessions. Nothing sent.');
-  if (reference !== undefined && !referenceText.safeParse(reference).success) throw new Error('Input validation error: reference must be a full session reference (asb:1/...). Nothing sent.');
+  if (reference !== undefined && !referenceText.safeParse(reference).success) throw new Error('Input validation error: reference must be a session reference (asb:<m>/<h> or asb:1/...). Nothing sent.');
   if ((sessionId === undefined) === (reference === undefined)) throw new Error('Give exactly one of sessionId or reference.');
   return reference === undefined ? getBridge().sendMessage(sessionId!, text, notifyWhenIdle) : getBridge().sendReference(reference, text, notifyWhenIdle);
 }

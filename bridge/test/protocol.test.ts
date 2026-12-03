@@ -908,7 +908,7 @@ posix('send_message refuses a bad sessionId or reference with a tool error befor
   const reference = `asb:1/${'a'.repeat(16)}/codex/${'ab'.repeat(16)}/codex:${randomUUID()}`;
   const total = () => f.db.query<{ total: number }, []>('SELECT (SELECT count(*) FROM messages)+(SELECT count(*) FROM idle_requests) AS total').get()!.total;
   const sessionError = 'Input validation error: sessionId must be a UUID from list_sessions. Nothing sent.';
-  const referenceError = 'Input validation error: reference must be a full session reference (asb:1/...). Nothing sent.';
+  const referenceError = 'Input validation error: reference must be a session reference (asb:<m>/<h> or asb:1/...). Nothing sent.';
   try {
     await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(import.meta.dir, '../src/server.ts')],
       env: { ...process.env, CODEX_HOME: f.root, CLAUDE_CONFIG_DIR: f.configDir } }));

@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { processStart } from '../src/claude-registry.mjs';
 import { AppSourceRegistry, appSourcesRevision } from '../src/app-sources.mjs';
 import { createAsbServer } from '../src/asb-server.mjs';
+import { formatCompactReference } from '../src/session-references.mjs';
 import { createSwitchboardServer } from '../src/switchboard.mjs';
 
 const sqlite = await import('node:sqlite').catch(() => null);
@@ -606,7 +607,8 @@ test('the list-references route is a token-only POST action with exactly the cal
     { caller: { ...caller, extra: 1 } }, { caller: { configDir: caller.configDir } }, { caller: { ...caller, runtimeSessionId: 'x' } },
     { caller: { ...caller, configDir: 'relative/dir' } }, { caller: { ...caller, configDir: 7 } }, { caller: { ...caller, configDir: `/${'x'.repeat(4096)}` } },
     { caller, pipeProof: false }, { caller, pipeProof: 'true' }, { caller, pipeProof: 1 }, { caller, pipeProof: null },
-    { caller, hostCheck: false }, { caller, hostCheck: 'true' }, { caller, hostCheck: 1 }, { caller, hostCheck: null }]) {
+    { caller, hostCheck: false }, { caller, hostCheck: 'true' }, { caller, hostCheck: 1 }, { caller, hostCheck: null },
+    { caller, compact: false }, { caller, compact: 'true' }, { caller, compact: 1 }, { caller, compact: null }]) {
     const response = await request(LIST, { method: 'POST', body: invalid });
     assert.equal(response.status, 400, JSON.stringify(invalid).slice(0, 200));
     assert.deepEqual(response.json(), { error: 'Invalid resolve request.' });
@@ -617,9 +619,10 @@ test('the list-references route is a token-only POST action with exactly the cal
   assert.deepEqual([reply.status, reply.headers.get('cache-control'), reply.json()], [200, 'no-store', { apiVersion: 1, ok: true, pid: process.pid, local: [], remote: [] }]);
   assert.equal((await request(LIST, { method: 'POST', body: { caller, pipeProof: true } })).status, 200);
   assert.equal((await request(LIST, { method: 'POST', body: { caller, hostCheck: true } })).status, 200);
-  assert.equal((await request(LIST, { method: 'POST', body: { caller, hostCheck: true, pipeProof: true } })).status, 200);
+  assert.equal((await request(LIST, { method: 'POST', body: { caller, compact: true } })).status, 200);
+  assert.equal((await request(LIST, { method: 'POST', body: { caller, compact: true, hostCheck: true, pipeProof: true } })).status, 200);
   assert.deepEqual(calls, [{ body, threads: 0 }, { body: { caller, pipeProof: true }, threads: 0 }, { body: { caller, hostCheck: true }, threads: 0 },
-    { body: { caller, hostCheck: true, pipeProof: true }, threads: 0 }]);
+    { body: { caller, compact: true }, threads: 0 }, { body: { caller, compact: true, hostCheck: true, pipeProof: true }, threads: 0 }]);
   const failing = await serve(t, { listReferences: async () => { throw new Error('/synthetic/secret'); } });
   const error = await failing.request(LIST, { method: 'POST', body });
   assert.deepEqual([error.status, error.headers.get('cache-control'), error.json()], [500, 'no-store', { error: 'Cannot resolve the session reference.' }]);
@@ -667,8 +670,8 @@ test('the engine lists the references of the live codex and CLI sessions in a pr
   const references = (await request('/api/dashboard')).json().threads.map((row) => row.reference);
   assert.equal(references.length, 2);
   const before = await readFile(pendingStatePath, 'utf8').catch((error) => error.code);
-  const list = async () => {
-    const reply = await request(LIST, { method: 'POST', body: { caller: { runtimeSessionId: CALLER, configDir: path.join(homeDir, '.claude') } } });
+  const list = async (extra = {}) => {
+    const reply = await request(LIST, { method: 'POST', body: { caller: { runtimeSessionId: CALLER, configDir: path.join(homeDir, '.claude') }, ...extra } });
     assert.equal(reply.status, 200);
     assert.equal(/Secret|private|synthetic|procStart|messagingSocketPath|binding|returnTo/.test(reply.text), false, reply.text);
     return reply.json();
@@ -677,6 +680,13 @@ test('the engine lists the references of the live codex and CLI sessions in a pr
   assert.deepEqual({ ...listed, local: [...listed.local].sort((a, b) => a.sessionId.localeCompare(b.sessionId)) }, { apiVersion: 1, ok: true, pid: process.pid,
     local: [{ sessionId: SESSION, reference: references[0] }, { sessionId: CLI, reference: references[1] }, { sessionId: DESKTOP, referenceUnavailable: 'unsupported-type' }],
     remote: [] });
+  const compactListed = await list({ compact: true });
+  assert.deepEqual({ ...compactListed, local: [...compactListed.local].sort((a, b) => a.sessionId.localeCompare(b.sessionId)) }, { apiVersion: 1, ok: true, pid: process.pid,
+    local: [
+      { sessionId: SESSION, reference: references[0], compactReference: formatCompactReference(references[0]) },
+      { sessionId: CLI, reference: references[1], compactReference: formatCompactReference(references[1]) },
+      { sessionId: DESKTOP, referenceUnavailable: 'unsupported-type' },
+    ], remote: [] });
   await chmod(sessions, 0o755);
   assert.equal((await list()).code, 'caller-unregistered');
   await chmod(sessions, 0o700);
@@ -748,17 +758,32 @@ test('a member send gives sendExact the receiver record of the caller as returnT
   const socket = `/synthetic/s/${process.pid}.sock`;
   await writeFile(path.join(sessions, `${process.pid}.json`), JSON.stringify({ pid: process.pid, sessionId: CALLER, procStart, name: 'Secret name',
     cwd: '/synthetic/private', peerProtocol: 1, messagingSocketPath: socket, entrypoint: 'codex-asb-bridge' }), { mode: 0o600 });
+  const fullMemberRef = sendBody().reference;
+  const compactMemberRef = formatCompactReference(fullMemberRef);
   const calls = [];
   const { request } = await serve(t, { switchboard: true, sourceRegistry: registry, pendingStatePath: path.join(homeDir, 'pending.json'),
     machineIdentity: () => ({ machineId: MACHINE_ID, machineName: 'synthetic-pc' }), referenceScopes: () => () => 'ab'.repeat(16),
     machineGroup: { status: async () => ({ members: [{ machineId: MACHINE_ID, name: 'synthetic-pc', online: true, isSelf: true },
-      { machineId: MEMBER_ID, name: 'synthetic-member', online: true, isSelf: false }] }), merge: () => {} },
+      { machineId: MEMBER_ID, name: 'synthetic-member', online: true, isSelf: false }] }),
+    merge: (dashboard) => {
+      dashboard.threads.push({ id: `m:${MEMBER_ID}:${SESSION}`, externalId: SESSION, provider: 'codex', providerLabel: 'Codex', surface: 'app',
+        sourceId: 'codex', sourceLabel: 'Codex', machineId: MEMBER_ID, machineName: 'synthetic-member', remote: true, state: 'idle',
+        reference: fullMemberRef, compactReference: compactMemberRef });
+    } },
     machineRelay: { sendExact: async (argument) => { calls.push(argument); return { outcome: 'submitted' }; } } });
-  const reply = await request(SEND, { method: 'POST', body: sendBody({ caller: { runtimeSessionId: CALLER, configDir: path.join(homeDir, '.claude') } }) });
+  const caller = { runtimeSessionId: CALLER, configDir: path.join(homeDir, '.claude') };
+  const reply = await request(SEND, { method: 'POST', body: sendBody({ caller }) });
   assert.deepEqual([reply.status, reply.json()], [200, { apiVersion: 1, pid: process.pid, msgId: MSG, outcome: 'submitted' }]);
   assert.equal(calls.length, 1);
+  assert.equal(calls[0].receiptReference, fullMemberRef);
   assert.deepEqual(calls[0].returnTo, { runtimeSessionId: CALLER, pid: process.pid, procStart, messagingSocketPath: socket, configDir: path.join(homeDir, '.claude') });
   for (const value of [socket, procStart, 'Secret', 'private', 'configDir', homeDir]) assert.equal(reply.text.includes(value), false, value);
+  // A compact member reference resolves to the full identity for the wire and keeps the compact ref as receiptReference.
+  const compactReply = await request(SEND, { method: 'POST', body: sendBody({ reference: compactMemberRef, caller }) });
+  assert.deepEqual([compactReply.status, compactReply.json()], [200, { apiVersion: 1, pid: process.pid, msgId: MSG, outcome: 'submitted' }]);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].identity.reference, fullMemberRef);
+  assert.equal(calls[1].receiptReference, compactMemberRef);
 });
 
 test('sendName T1 resolve route accepts only absolute optional configDir and sourceId', async (t) => {
@@ -780,7 +805,7 @@ test('sendName T1 resolve route accepts only absolute optional configDir and sou
 test('list-references, resolve-bound, and resolve-session accept each combination of their optional fields and no other keys', async (t) => {
   const caller = { runtimeSessionId: CALLER, configDir: '/synthetic/claude' };
   for (const { route, handler, required, optional } of [
-    { route: LIST, handler: 'listReferences', required: { caller }, optional: { hostCheck: true, pipeProof: true } },
+    { route: LIST, handler: 'listReferences', required: { caller }, optional: { compact: true, hostCheck: true, pipeProof: true } },
     { route: BOUND, handler: 'resolveBound', required: boundBody(), optional: { hostCheck: true, pipeProof: true } },
     { route: RESOLVE, handler: 'resolveSession', required: { reference: `codex/${SESSION}` }, optional: { configDir: '/synthetic/claude', sourceId: 'codex' } },
   ]) {

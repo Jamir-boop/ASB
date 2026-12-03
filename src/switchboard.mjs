@@ -24,7 +24,7 @@ import { openThreadInCodex, openThreadInRune, openerEnv, scopedCommand } from '.
 import { cachedOpenCodeRuneHandler, invalidateOpenCodeRune, openCodeRuneLink } from './opencode-rune.mjs';
 import { AppSourceRegistry, appSourcesRevision, numberAppSources, sourceName, validateSourceLauncher } from './app-sources.mjs';
 import { cacheDir, findExecutable, stateDir } from './platform-paths.mjs';
-import { rowReference, shortReference } from './session-references.mjs';
+import { formatCompactReference, rowReference, shortReference } from './session-references.mjs';
 import { MEMBER_MESSAGE_KEYS, rowKeyLookup } from './machine-peers.mjs';
 import { CLI_SESSION_IDS, bindLocalTarget, bindMemberTarget, memberTarget, notSentMessage, referencesForList, resolveSessionReference } from './session-targets.mjs';
 import { readLiveClaudeRegistry, liveClaudeProcessesChanged, readLiveClaudeRegistryFolder } from './claude-registry.mjs';
@@ -1535,7 +1535,8 @@ export function createSwitchboardServer(options = {}) {
         const sessionReference = shortReference(row);
         const reference = rowReference(row, { machineId: tagger ? machine.machineId : '', sourceId: row.sourceId, scopeTag });
         // A shared CLI row keeps the earlier reasons; it gets no reference and sends no scope tag, so a member cannot make one.
-        Object.assign(row, row[SHARED_CLI] && reference.reference ? { referenceUnavailable: 'ambiguous-source' } : reference,
+        const assigned = row[SHARED_CLI] && reference.reference ? { referenceUnavailable: 'ambiguous-source' } : reference;
+        Object.assign(row, assigned, typeof assigned.reference === 'string' ? { compactReference: formatCompactReference(assigned.reference) } : {},
           scopeTag && !row[SHARED_CLI] ? { referenceScope: scopeTag } : {}, sessionReference ? { sessionReference } : {});
       }
       // The next-step card of a local Desktop row: whether the answer can go out now, read at each build (contract, Row field).
@@ -1674,7 +1675,7 @@ export function createSwitchboardServer(options = {}) {
       if (!options.machineRelay?.sendExact) return reply('not-sent', 'unknown-machine');
       const result = await options.machineRelay.sendExact({ identity: target.identity,
         sender: { sessionId: caller.runtimeSessionId, name: target.name, mode, agent: 'codex' }, message,
-        remainingMs: Math.max(0, remainingMs - (Date.now() - startedAt)), returnTo: target.returnTo });
+        remainingMs: Math.max(0, remainingMs - (Date.now() - startedAt)), returnTo: target.returnTo, receiptReference: reference });
       return reply(result.outcome, result.reason);
     },
     listSources: (dashboard) => registry.report(dashboard),

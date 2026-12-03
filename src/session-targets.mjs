@@ -2,7 +2,7 @@
 // "Session references"). No I/O: the server gives the cached rows, the registered sources, their scope tags,
 // the local machine identity, and the machine group members.
 import { sourceName } from './app-sources.mjs';
-import { parseReference, parseShortReference, validMachineId } from './session-references.mjs';
+import { parseCompactReference, parseReference, parseShortReference, validMachineId } from './session-references.mjs';
 import { opencodeBridgeId } from './opencode-data.mjs';
 
 export const CLI_SESSION_IDS = Symbol('ASB Claude CLI session IDs');
@@ -17,6 +17,7 @@ const MESSAGES = {
   'stale-source': 'The source in this reference is not registered now.',
   'stale-source-scope': 'The folders of this source changed after ASB made this reference.',
   'ambiguous-identity': 'More than one session has this reference. ASB does not select one.',
+  'ambiguous-compact-reference': 'More than one session has this short reference. Use the full reference.',
   'evidence-incomplete': 'The member machine has an older ASB that does not send full references.',
 };
 const fail = (code) => ({ apiVersion: 1, ok: false, code, message: MESSAGES[code] });
@@ -30,7 +31,19 @@ const rowSourceName = (row) => text(row.sourceName)
   ?? (typeof row.sourceLabel === 'string' && typeof row.sourceId === 'string' ? sourceName({ label: row.sourceLabel, id: row.sourceId }) : null);
 
 export function resolveSessionReference({ reference, sourceId } = {}, { threads = [], sources = [], tags = new Map(), machine = {}, members = [] } = {}) {
-  if (typeof reference === 'string' && reference.startsWith('asb:')) return resolveFull(reference, sourceId, { threads, sources, tags, machine, members });
+  if (typeof reference === 'string' && reference.startsWith('asb:')) {
+    let compact = false;
+    try { parseCompactReference(reference); compact = true; } catch {}
+    if (compact) {
+      const matches = threads.filter((row) => row.compactReference === reference);
+      if (!matches.length) return ok('compact', null, null, null, 'not-found');
+      if (matches.length > 1) return fail('ambiguous-compact-reference');
+      const [row] = matches;
+      if (typeof row.reference !== 'string') return fail('invalid-reference');
+      return resolveFull(row.reference, sourceId, { threads, sources, tags, machine, members });
+    }
+    return resolveFull(reference, sourceId, { threads, sources, tags, machine, members });
+  }
   try { parseShortReference(reference); } catch { return fail('invalid-reference'); }
   const rows = threads.filter((row) => !row.remote && row.sessionReference === reference && (sourceId === undefined || row.sourceId === sourceId));
   if (!rows.length) return ok('short', null, null, null, 'not-found');
@@ -172,6 +185,7 @@ export async function bindLocalTarget({ reference, caller, msgId, remainingMs, p
   const resolved = resolveSessionReference({ reference }, context);
   if (!resolved.ok) return resolved.code === 'evidence-incomplete' ? refuse('peer-upgrade-required') : resolved;
   const { identity, availability } = resolved;
+  if (!identity) return refuse('not-found');
   if (identity.machineId !== context.machine?.machineId) return refuse('member-target');
   if (!exactPlatform(io)) return refuse('unsupported-platform');
   if (io.platform === 'win32' && pipeProof !== true) return refuse('bridge-upgrade-required');
@@ -181,7 +195,7 @@ export async function bindLocalTarget({ reference, caller, msgId, remainingMs, p
   if (['source-disabled', 'not-found'].includes(availability)) return refuse(availability);
   const own = await callerRecord(caller, io);
   if (!own) return refuse('caller-unregistered');
-  return bindIn(identity, reference, context, io, [own.registry], msgId, remainingMs);
+  return bindIn(identity, identity.reference, context, io, [own.registry], msgId, remainingMs);
 }
 
 // The sending engine's checks for an exact send to a member (SYSTEM_OVERVIEW.md, "Exact member sends"). The member decides
@@ -191,6 +205,7 @@ export async function memberTarget({ reference, caller }, context, io) {
   const resolved = resolveSessionReference({ reference }, context);
   if (!resolved.ok) return resolved.code === 'evidence-incomplete' ? refuse('peer-upgrade-required') : resolved;
   const { identity } = resolved;
+  if (!identity) return refuse('not-found');
   if (identity.machineId === context.machine?.machineId) return refuse('local-target');
   // No pipe proof here: the bridge writes no pipe in this path, and on Windows the relay proves the pipe of each receipt.
   if (!exactPlatform(io)) return refuse('unsupported-platform');
@@ -208,7 +223,7 @@ const LOCAL_TYPES = ['cli', 'codex-asb-bridge', 'agy-asb-bridge'];
 
 // The references that a send of this caller accepts now, for list_sessions (SYSTEM_OVERVIEW.md, "Session references").
 // The caller registry is read one time; each item is checked like a send, and only the reference or the reason code goes out.
-export async function referencesForList({ caller, pipeProof, hostCheck }, context, io, listed = []) {
+export async function referencesForList({ caller, pipeProof, hostCheck, compact }, context, io, listed = []) {
   if (!exactPlatform(io)) return refuse('unsupported-platform');
   const own = await callerRecord(caller, io);
   if (!own) return refuse('caller-unregistered');
@@ -220,7 +235,9 @@ export async function referencesForList({ caller, pipeProof, hostCheck }, contex
     const [row] = rows;
     if (typeof row.reference !== 'string') return { referenceUnavailable: text(row.referenceUnavailable) ?? 'unknown-source' };
     const result = await target(row.reference);
-    return result.ok ? { reference: row.reference } : { referenceUnavailable: result.code };
+    return result.ok ? { reference: row.reference,
+      ...(compact === true && typeof row.compactReference === 'string' ? { compactReference: row.compactReference } : {}) }
+      : { referenceUnavailable: result.code };
   };
   const records = new Map();
   for (const record of own.registry.records) {
@@ -258,6 +275,7 @@ export async function bindMemberTarget({ reference, msgId, remainingMs }, contex
   const resolved = resolveSessionReference({ reference }, context);
   if (!resolved.ok) return resolved;
   const { identity, availability } = resolved;
+  if (!identity) return refuse('not-found');
   if (identity.machineId !== context.machine?.machineId) return fail('unknown-machine');
   // No pipe proof here: the write is deliverBound in relay.js of this ASB package, and its sendBound proves the pipe on Windows.
   if (!exactPlatform(io)) return refuse('unsupported-platform');
@@ -267,5 +285,5 @@ export async function bindMemberTarget({ reference, msgId, remainingMs }, contex
   const registries = (await Promise.all((await io.targetHomes(identity.type, source)).map((home) => io.registry(home)))).filter(Boolean);
   // No private registry to read: no live receiver can be checked.
   if (!registries.length) return refuse('not-live');
-  return bindIn(identity, reference, context, io, registries, msgId, remainingMs);
+  return bindIn(identity, identity.reference, context, io, registries, msgId, remainingMs);
 }

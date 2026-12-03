@@ -678,7 +678,7 @@ export default {
       });
       editor.add({
         name: 'send_message',
-        description: 'Send text to one agent. Its answer enters the current OpenCode turn, or starts one if the session is idle. Batch what you say into one message: a rapid burst to one agent is refused. Give sessionId (UUID from list_sessions) or reference (asb:1/... as given: exactly that session, on any machine of the group). notify_when_idle alone sends nothing and asks for one idle notice (only for a session on this machine).',
+        description: 'Send text to one agent. Its answer enters the current OpenCode turn, or starts one if the session is idle. Batch what you say into one message: a rapid burst to one agent is refused. Give sessionId (UUID from list_sessions) or reference (asb:<m>/<h> or asb:1/... as given: exactly that session, on any machine of the group). notify_when_idle alone sends nothing and asks for one idle notice (only for a session on this machine).',
         input: toolInput(sendMessageInput),
         options: { namespace: 'asb_bridge' },
         execute: async (input: unknown, toolCtx: { sessionID?: string }) => {

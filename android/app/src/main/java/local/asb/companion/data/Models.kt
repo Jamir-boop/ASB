@@ -171,6 +171,8 @@ data class Thread(
     @Serializable(with = MillisSerializer::class) val mutedUntilMs: Long = 0,
     // The absolute reference (asb:1/...), or the code of why there is none; an older engine sends neither.
     val reference: String = "",
+    // The compact absolute reference (asb:<m>/<h>); an older engine sends none.
+    val compactReference: String = "",
     val referenceUnavailable: String = "",
     // The app reference that the board copies as Relative, for example claude-desktop-code/local_<id>.
     val sessionReference: String = "",

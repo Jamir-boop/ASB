@@ -961,7 +961,8 @@ export function createAsbServer({
       let body;
       try { body = await readBody(request, 8 * 1024); } catch (error) { sendJson(response, error.statusCode === 413 ? 413 : 400, { error: 'Invalid resolve request.' }); return; }
       if (listReferencesRoute) {
-        if (!exactKeys(body, ['caller'], ['hostCheck', 'pipeProof']) || !validCaller(body.caller)
+        if (!exactKeys(body, ['caller'], ['compact', 'hostCheck', 'pipeProof']) || !validCaller(body.caller)
+          || (Object.hasOwn(body, 'compact') && body.compact !== true)
           || (Object.hasOwn(body, 'hostCheck') && body.hostCheck !== true)
           || (Object.hasOwn(body, 'pipeProof') && body.pipeProof !== true)) {
           sendJson(response, 400, { error: 'Invalid resolve request.' });
@@ -969,7 +970,8 @@ export function createAsbServer({
         }
         // Reads the cached rows, the registries, and the relay lists; no key file, no socket, no state write.
         try { sendJson(response, 200, await listReferences({ caller: { runtimeSessionId: body.caller.runtimeSessionId, configDir: body.caller.configDir },
-          ...(body.pipeProof === true ? { pipeProof: true } : {}), ...(body.hostCheck === true ? { hostCheck: true } : {}) }, await dashboardForRequest())); }
+          ...(body.pipeProof === true ? { pipeProof: true } : {}), ...(body.hostCheck === true ? { hostCheck: true } : {}),
+          ...(body.compact === true ? { compact: true } : {}) }, await dashboardForRequest())); }
         catch { sendJson(response, 500, { error: 'Cannot resolve the session reference.' }); }
         return;
       }

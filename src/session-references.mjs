@@ -1,5 +1,7 @@
 // The one grammar of ASB session references (SYSTEM_OVERVIEW.md, "Session references").
-// Full form: asb:1/<machine-id>/<source-id>/<scope-tag>/<type>:<app-session-id>. Node standard library only.
+// Full form: asb:1/<machine-id>/<source-id>/<scope-tag>/<type>:<app-session-id>.
+// Compact form: asb:<4-hex-machine-prefix>/<8-char-base32-sha256>. Node standard library only.
+import { createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -7,6 +9,8 @@ export const MAX_REFERENCE_BYTES = 384;
 const MACHINE = /^[0-9a-f]{16}$/;
 const SOURCE = /^[a-z0-9][a-z0-9-]{0,79}$/;
 const SCOPE = /^[0-9a-f]{32}$/;
+const COMPACT = /^asb:([0-9a-f]{4})\/([a-z2-7]{8})$/;
+const BASE32 = 'abcdefghijklmnopqrstuvwxyz234567';
 const UUID = '[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}';
 // The app session ID of each type; the app's own text is kept exactly, case included.
 const APP_IDS = {
@@ -30,8 +34,8 @@ export function parseReference(text) {
     throw failure('invalid-reference');
   }
   const parts = text.slice(4).split('/');
-  if (parts[0] !== '1') throw failure(/^[0-9]{1,9}$/.test(parts[0]) ? 'unsupported-reference-version' : 'invalid-reference');
   if (parts.length !== 5) throw failure('invalid-reference');
+  if (parts[0] !== '1') throw failure(/^[0-9]{1,9}$/.test(parts[0]) ? 'unsupported-reference-version' : 'invalid-reference');
   const [, machineId, sourceId, scopeTag, typed] = parts;
   const colon = typed.indexOf(':');
   const type = colon > 0 ? typed.slice(0, colon) : '';
@@ -61,6 +65,23 @@ export function formatReference({ machineId, sourceId, scopeTag, type, appId } =
   if (parsed.machineId !== machineId || parsed.sourceId !== sourceId || parsed.scopeTag !== scopeTag
     || parsed.type !== type || parsed.appId !== appId) throw failure('invalid-reference');
   return text;
+}
+
+// The 17-character compact reference: asb:<4-hex-machine>/<8-char lowercase RFC 4648 base32 of SHA-256(full)>.
+export function formatCompactReference(fullReference) {
+  let parsed;
+  try { parsed = parseReference(fullReference); } catch { throw failure('invalid-reference'); }
+  const b = createHash('sha256').update(fullReference, 'utf8').digest();
+  const hash = [b[0] >> 3, ((b[0] & 7) << 2) | (b[1] >> 6), (b[1] >> 1) & 31, ((b[1] & 1) << 4) | (b[2] >> 4),
+    ((b[2] & 15) << 1) | (b[3] >> 7), (b[3] >> 2) & 31, ((b[3] & 3) << 3) | (b[4] >> 5), b[4] & 31]
+    .map((index) => BASE32[index]).join('');
+  return `asb:${parsed.machineId.slice(0, 4)}/${hash}`;
+}
+
+export function parseCompactReference(text) {
+  const match = typeof text === 'string' ? COMPACT.exec(text) : null;
+  if (!match) throw failure('invalid-reference');
+  return { machinePrefix: match[1], hash: match[2] };
 }
 
 // The type from the checked row fields, or null when the provider, surface, or app ID form does not give one.

@@ -8,6 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { AppSourceRegistry, appSourcesRevision } from '../src/app-sources.mjs';
+import { formatCompactReference } from '../src/session-references.mjs';
 import { createSwitchboardServer } from '../src/switchboard.mjs';
 import { findRunningService, readServiceRuntime } from '../scripts/asb-instance.mjs';
 
@@ -484,6 +485,7 @@ test('agent resolve-session parses its arguments, sends the request body, and fa
     request.on('end', () => bodies.push(JSON.parse(text)));
   });
   const reference = `asb:1/0123456789abcdef/codex/${scope}/codex:${session}`;
+  const compact = formatCompactReference(reference);
   for (const args of [[], ['--source', 'codex'], [reference, '--source'], [reference, '--source', 'Bad'], [reference, '--source', 'codex', 'x'],
     [reference, '--other', 'codex'], [reference, reference], ['--json', '--json', reference]]) {
     const reply = await f.command(['resolve-session', ...args, '--json']);
@@ -493,13 +495,16 @@ test('agent resolve-session parses its arguments, sends the request body, and fa
   assert.deepEqual(bodies, []);
   const found = await f.command(['resolve-session', reference, '--json']);
   assert.equal(found.code, 0, found.stderr);
-  assert.deepEqual(found.result, { apiVersion: 1, ok: true, form: 'full', command: 'resolve-session',
+  assert.deepEqual(found.result, { apiVersion: 1, ok: true, form: 'full', command: 'resolve-session', compactReference: compact,
     identity: { reference, machineId: '0123456789abcdef', sourceId: 'codex', scopeTag: scope, type: 'codex', appId: session },
     display: { machineName: 'synthetic-pc', sourceName: 'codex', providerLabel: 'Codex' }, location: 'local', availability: 'found' });
   assert.equal(found.stdout.includes('Secret title') || found.stdout.includes('/synthetic/'), false);
+  const byCompact = await f.command(['resolve-session', compact]);
+  assert.equal(byCompact.code, 0, byCompact.stderr);
+  assert.equal(byCompact.stdout, `Session reference (full): found.\nShort reference: ${compact}\nReference: ${reference}\nMachine: synthetic-pc. Source: codex. App: Codex.\nLocation: local.\nSend name: none (the session is not open here, or its name is not unique)\n`);
   const short = await f.command(['resolve-session', `codex/${session}`, '--source', 'codex']);
   assert.equal(short.code, 0, short.stderr);
-  assert.equal(short.stdout, `Session reference (short): found.\nReference: ${reference}\nMachine: synthetic-pc. Source: codex. App: Codex.\nLocation: local.\nSend name: none (the session is not open here, or its name is not unique)\n`);
+  assert.equal(short.stdout, `Session reference (short): found.\nShort reference: ${compact}\nReference: ${reference}\nMachine: synthetic-pc. Source: codex. App: Codex.\nLocation: local.\nSend name: none (the session is not open here, or its name is not unique)\n`);
   const mismatch = await f.command(['resolve-session', reference, '--source', 'opencode', '--json']);
   assert.equal(mismatch.code, 1);
   assert.deepEqual(mismatch.result, { ok: false, command: 'resolve-session', error: { code: 'scope-mismatch',
@@ -507,7 +512,7 @@ test('agent resolve-session parses its arguments, sends the request body, and fa
   const invalid = await f.command(['resolve-session', 'not a reference']);
   assert.equal(invalid.code, 1);
   assert.equal(invalid.stderr, 'ASB agent: This is not a valid session reference.\n');
-  assert.deepEqual(bodies, [{ reference }, { reference: `codex/${session}`, sourceId: 'codex' }, { reference, sourceId: 'opencode' },
+  assert.deepEqual(bodies, [{ reference }, { reference: compact }, { reference: `codex/${session}`, sourceId: 'codex' }, { reference, sourceId: 'opencode' },
     { reference: 'not a reference' }].map((body) => ({ ...body, configDir: f.env.CLAUDE_CONFIG_DIR })));
 });
 

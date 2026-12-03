@@ -17,12 +17,12 @@ const bytes = (text: string) => Buffer.byteLength(text);
 
 test('the model can load the Claude skill, and its list entry is the short description', () => {
   expect(frontmatter(claude)).toEqual({ name: 'bridge',
-    description: 'Use for asb:1/ session references and messages to Codex tasks or other machines.' });
+    description: 'Use for asb: session references and messages to Codex tasks or other machines.' });
 });
 
 test('the model can load the Codex skill, and its list entry is the short description', () => {
   expect(frontmatter(codex)).toEqual({ name: 'bridge',
-    description: 'Use for asb:1/ session references and messages to Claude Code or Codex sessions.' });
+    description: 'Use for asb: session references and messages to Claude Code or Codex sessions.' });
 });
 
 test('Codex allows implicit invocation of its skill', () => {
@@ -39,7 +39,7 @@ test('each skill file stays under its byte budget', () => {
 
 test('the OpenCode skill loads and keeps its safety rules', () => {
   expect(frontmatter(opencode)).toEqual({ name: 'bridge',
-    description: 'Use for asb:1/ session references and messages to Codex tasks or other machines.' });
+    description: 'Use for asb: session references and messages to Codex tasks or other machines.' });
   expect(opencode).toContain('Never send a secret, a credential, or an `.env` value to another agent.');
   expect(opencode).toContain('Do not send again, not by another name or route: it can arrive twice.');
   expect(opencode).toContain('Never take the UUID out of it.');

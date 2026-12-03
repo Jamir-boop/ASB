@@ -22,18 +22,29 @@ class AndroidCouncilRoundOneCopyMuteTest {
     private val now = 1_800_014_400_000L
     private val row = Thread(id = "one", title = "fix flaky upload test")
     private val reference = "asb:1/0123456789abcdef/claude-local/local_00000000-0000-4000-8000-000000000000"
+    private val compactReference = "asb:0123/abcdefgh"
 
     @Test fun theDashboardRowsHaveTheReferenceAndMuteFields() {
         val decoded = AsbJson.decodeFromString<Thread>(
             """{"id":"one","reference":"$reference","sessionReference":"claude-desktop-code/local_x","muted":true,"mutedUntilMs":1800000000000.5}""")
         assertEquals(reference, decoded.reference)
+        assertEquals("", decoded.compactReference)
         assertEquals("claude-desktop-code/local_x", decoded.sessionReference)
         assertEquals(1_800_000_000_000L, decoded.mutedUntilMs)
+        val withCompact = AsbJson.decodeFromString<Thread>("""{"id":"one","reference":"$reference","compactReference":"$compactReference"}""")
+        assertEquals(compactReference, withCompact.compactReference)
         assertEquals("old-peer", AsbJson.decodeFromString<Thread>("""{"referenceUnavailable":"old-peer"}""").referenceUnavailable)
     }
 
     @Test fun copyGivesTheAbsoluteReferenceOrTheReason() {
+        assertEquals(compactReference to "", copyReference(row.copy(reference = reference, compactReference = compactReference)))
+        assertEquals(compactReference to "", copyReference(row.copy(compactReference = compactReference)))
+        // Older engine (empty compactReference) or unsafe compactReference falls back to reference.
         assertEquals(reference to "", copyReference(row.copy(reference = reference)))
+        assertEquals(reference to "", copyReference(row.copy(reference = reference, compactReference = "asb:0123/ab cd")))
+        assertEquals(reference to "", copyReference(row.copy(reference = reference, compactReference = "asb:0123/a\nb")))
+        assertEquals(reference to "", copyReference(row.copy(reference = reference, compactReference = "asb:0123/" + "a".repeat(380))))
+        assertEquals(null to "ASB cannot make a full reference for this session.", copyReference(row.copy(compactReference = "asb:0123/ab cd")))
         assertEquals(null to "travel-laptop has an older ASB. Update ASB on that machine.",
             copyReference(row.copy(referenceUnavailable = "old-peer", machineName = "travel-laptop", remote = true)))
         assertEquals(null to "travel-laptop did not send the profile of this session.",

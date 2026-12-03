@@ -189,7 +189,7 @@ posix('send_message validation texts match the Codex tool bodies', async () => {
       await expect(sendMessage({ sessionId: 'not-a-uuid' }, () => bridge)).rejects.toThrow(
         'Input validation error: sessionId must be a UUID from list_sessions. Nothing sent.');
       await expect(sendMessage({ reference: 'nope' }, () => bridge)).rejects.toThrow(
-        'Input validation error: reference must be a full session reference (asb:1/...). Nothing sent.');
+        'Input validation error: reference must be a session reference (asb:<m>/<h> or asb:1/...). Nothing sent.');
       await expect(sendMessage({}, () => bridge)).rejects.toThrow('Give exactly one of sessionId or reference.');
     } finally { await bridge.close(); }
   } finally { rmSync(root, { recursive: true }); }

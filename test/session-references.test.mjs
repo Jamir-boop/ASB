@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { formatReference, parseReference, parseShortReference, referenceType, rowReference, scopeInput, shortReference,
+import { formatCompactReference, formatReference, parseCompactReference, parseReference, parseShortReference, referenceType, rowReference, scopeInput, shortReference,
   MAX_REFERENCE_BYTES } from '../src/session-references.mjs';
-import { X509Certificate } from 'node:crypto';
+import { createHash, X509Certificate } from 'node:crypto';
 import { createPhoneGateway, referenceScopeTagger } from '../src/phone-gateway.mjs';
 import { createSwitchboardServer, loadSwitchboardDashboard } from '../src/switchboard.mjs';
 import { resolveSessionReference } from '../src/session-targets.mjs';
@@ -78,6 +78,50 @@ test('hostile and malformed full text is refused with a stable code', () => {
   assert.throws(() => full('claude-local', `local_${UUID}/x`), { code: 'invalid-reference' });
   assert.throws(() => formatReference({ ...base, sourceId: 'a/b', type: 'codex', appId: UUID }), { code: 'invalid-reference' });
   assert.throws(() => formatReference({ ...base, type: 'codex' }), { code: 'invalid-reference' });
+});
+
+test('compact references follow RFC 4648 base32 over SHA-256 and parse strictly', () => {
+  const alphabet = 'abcdefghijklmnopqrstuvwxyz234567';
+  const expectedBase32 = (text) => {
+    const digest = createHash('sha256').update(text, 'utf8').digest();
+    let bits = '';
+    for (let i = 0; i < 5; i += 1) bits += digest[i].toString(2).padStart(8, '0');
+    let out = '';
+    for (let i = 0; i < 40; i += 5) out += alphabet[Number.parseInt(bits.slice(i, i + 5), 2)];
+    return out;
+  };
+  const cases = [['codex', UUID], ['claude-local', `local_${UUID}`], ['claude-cli', UUID],
+    ['claude-remote', 'cse_AbC-1_x'], ['opencode', 'ses_Abc-09_z'], ['agy', UUID]];
+  for (const [type, appId] of cases) {
+    const fullRef = full(type, appId);
+    const compact = formatCompactReference(fullRef);
+    const hash = expectedBase32(fullRef);
+    assert.equal(compact.length, 17);
+    assert.match(compact, /^asb:[0-9a-f]{4}\/[a-z2-7]{8}$/);
+    assert.equal(compact, `asb:${MACHINE.slice(0, 4)}/${hash}`);
+    assert.deepEqual(parseCompactReference(compact), { machinePrefix: MACHINE.slice(0, 4), hash });
+    // Compact references passed to parseReference fail as invalid-reference, even when machinePrefix is all digits.
+    rejects(compact, 'invalid-reference');
+  }
+  // Explicit all-digit and hex machine prefixes.
+  assert.deepEqual(parseCompactReference('asb:0123/abcdefgh'), { machinePrefix: '0123', hash: 'abcdefgh' });
+  assert.deepEqual(parseCompactReference('asb:abcd/a234567z'), { machinePrefix: 'abcd', hash: 'a234567z' });
+  rejects('asb:0123/abcdefgh', 'invalid-reference');
+  rejects('asb:abcd/a234567z', 'invalid-reference');
+  // Malformed compact inputs are rejected by parseCompactReference.
+  for (const bad of [
+    '', ' ', 'asb:012/abcdefgh', 'asb:01234/abcdefgh', 'asb:0123/abcdefg', 'asb:0123/abcdefghi',
+    'asb:012A/abcdefgh', 'asb:ABCD/abcdefgh', 'asb:0123/ABCDEFGH', 'asb:0123/abcdefg0', 'asb:0123/abcdefg1',
+    'asb:0123/abcdefg8', 'asb:0123/abcdefg9', 'asb:012g/abcdefgh', 'ASB:0123/abcdefgh',
+    ' asb:0123/abcdefgh', 'asb:0123/abcdefgh ', 'asb:0123/abcdefgh\n', 'asb:0123/abcdefg\t',
+    'asb:0123/abcdefgh/extra', valid, `codex/${UUID}`, null, undefined, 1, {}, ['asb:0123/abcdefgh'],
+  ]) {
+    assert.throws(() => parseCompactReference(bad), { code: 'invalid-reference' }, JSON.stringify(bad));
+  }
+  // Bad full references (including wrong version and compact references) are rejected by formatCompactReference.
+  for (const bad of ['', 'asb:1/x', valid.replace('asb:1/', 'asb:2/'), 'asb:0123/abcdefgh', `codex/${UUID}`, null, undefined, 42]) {
+    assert.throws(() => formatCompactReference(bad), { code: 'invalid-reference' }, JSON.stringify(bad));
+  }
 });
 
 test('the full form has a 384-byte limit', () => {
@@ -281,6 +325,12 @@ test('the server adds the reference fields to local rows and keeps the row IDs',
   const agyRow = byId.get(`agy:${UUID}`);
   assert.equal(agyRow.reference, `asb:1/${MACHINE}/antigravity/${scope('antigravity')}/agy:${UUID}`);
   assert.equal(agyRow.sessionReference, `antigravity-cli/${UUID}`);
+  for (const id of [UUID, `claude-desktop-code:local_${UUID}`, `claude-desktop-code:${UUID}`, 'claude-desktop-code:cse_Tok', 'opencode:ses_1', `agy:${UUID}`]) {
+    assert.equal(byId.get(id).compactReference, formatCompactReference(byId.get(id).reference), id);
+  }
+  for (const id of ['claude-desktop-code:bad', 'gone:x', 'other:1']) {
+    assert.equal('compactReference' in byId.get(id), false, id);
+  }
   const tagsMap = new Map(sources.map((source) => [source.id, tag(source)]));
   const agyShort = resolveSessionReference({ reference: agyRow.sessionReference }, { threads: board.threads, sources, tags: tagsMap, machine: identity });
   const agyFull = resolveSessionReference({ reference: agyRow.reference }, { threads: board.threads, sources, tags: tagsMap, machine: identity });
@@ -295,7 +345,7 @@ test('the server adds the reference fields to local rows and keeps the row IDs',
   assert.equal('referenceScope' in byId.get('gone:x'), false);
   assert.equal(byId.get('other:1').referenceUnavailable, 'unsupported-type');
   const remote = byId.get(`m:${'e'.repeat(16)}:x`);
-  assert.deepEqual(['reference', 'referenceUnavailable', 'referenceScope', 'sessionReference'].filter((key) => key in remote), []);
+  assert.deepEqual(['reference', 'compactReference', 'referenceUnavailable', 'referenceScope', 'sessionReference'].filter((key) => key in remote), []);
   for (const row of board.threads) assert.ok(!JSON.stringify(row).includes('/synthetic/'), 'no folder in a row');
   // A label rename keeps the reference; a folder edit changes it.
   sources[0] = { ...sources[0], label: 'Codex renamed' };
@@ -304,7 +354,7 @@ test('the server adds the reference fields to local rows and keeps the row IDs',
   assert.notEqual((await managed()).threads[0].reference, byId.get(UUID).reference);
   // The npm start server has no machine identity.
   const plain = await (await start({}))();
-  assert.ok(plain.threads.filter((row) => !row.remote).every((row) => row.referenceUnavailable === 'no-machine-identity' && !row.reference));
+  assert.ok(plain.threads.filter((row) => !row.remote).every((row) => row.referenceUnavailable === 'no-machine-identity' && !row.reference && !('compactReference' in row)));
   assert.equal(plain.threads.find((row) => row.id === UUID).sessionReference, `codex/${UUID}`);
   const untagged = await (await start({ machineIdentity: () => identity, referenceScopes: () => null }))();
   assert.equal(untagged.threads[0].referenceUnavailable, 'no-machine-identity');
@@ -335,8 +385,8 @@ test('a CLI session that two Claude sources list has a full reference only when 
     transcripts = value;
     const rows = await shared();
     assert.equal(rows.length, 1);
-    assert.deepEqual([rows[0].reference, rows[0].referenceUnavailable, rows[0].referenceScope, rows[0].sessionReference],
-      [undefined, 'ambiguous-source', undefined, `claude-a/${UUID}`]);
+    assert.deepEqual([rows[0].reference, rows[0].compactReference, rows[0].referenceUnavailable, rows[0].referenceScope, rows[0].sessionReference],
+      [undefined, undefined, 'ambiguous-source', undefined, `claude-a/${UUID}`]);
     const found = resolveSessionReference({ reference: `claude-a/${UUID}` }, { threads: rows, machine: { machineId: MACHINE } });
     assert.deepEqual([found.ok, found.availability, found.referenceUnavailable], [true, 'found', 'ambiguous-source']);
   }
@@ -349,6 +399,7 @@ test('a CLI session that two Claude sources list has a full reference only when 
   transcripts = { 'claude-b': true };
   const [linked] = await shared();
   assert.equal(linked.reference, `asb:1/${MACHINE}/claude-b/${tag(sources[1])}/claude-cli:${UUID}`);
+  assert.equal(linked.compactReference, formatCompactReference(linked.reference));
   assert.equal(linked.sessionReference, `claude-b/${UUID}`);
   assert.equal(resolveSessionReference({ reference: `claude-b/${UUID}` }, { threads: [linked], machine: { machineId: MACHINE } }).identity?.reference,
     linked.reference);

@@ -7004,6 +7004,7 @@ class NativeLogicChecks(unittest.TestCase):
                   "reference": "asb:1/9a8b7c6d5e4f3a2b/claude/5e6f7a8b9c0d1e2f/r"}
         why = "Relative works only on this machine. This session runs on studio."
         self.assertEqual(asb.panel_copy_values(remote), (None, why, remote["reference"], None))
+        self.assertEqual(asb.panel_copy_values({**remote, "compactReference": "asb:9a8b/abcdefgh"}), (None, why, "asb:9a8b/abcdefgh", None))
         self.assertEqual(asb.panel_copy_values({**remote, "sessionReference": ""})[:2], (None, why))
         self.assertEqual(asb.panel_copy_values({**remote, "remote": False})[:2], ("claude-desktop-code/local_r", None))
         window, panel, gtk = self.row_panel_window([remote])
@@ -9548,6 +9549,15 @@ class NativeLogicChecks(unittest.TestCase):
         for bad in ("codex/a\nb", "codex/a b", "codex/\u00e9", "c/" + "a" * 383, "codex/\ud800", "", None, 7):
             self.assertEqual(asb.copy_values({**local, "sessionReference": bad})[:2], (None, invalid), repr(bad))
             self.assertEqual(asb.copy_values({**local, "reference": bad})[2:], (None, fallback), repr(bad))
+        compact = "asb:0123/abcdefgh"
+        self.assertEqual(asb.copy_values({**local, "compactReference": compact}), (short, None, compact, None))
+        self.assertEqual(asb.panel_copy_values({**local, "compactReference": compact}), (short, None, compact, None))
+        for bad in ("asb:0123/a b", "asb:0123/a\nb", "", "a" * 385, "asb:0123/\u00e9", None, 7):
+            self.assertEqual(asb.copy_values({**local, "compactReference": bad}), (short, None, full, None), repr(bad))
+            no_full = {key: val for key, val in local.items() if key != "reference"}
+            self.assertEqual(asb.copy_values({**no_full, "compactReference": bad})[2:], (None, fallback), repr(bad))
+            self.assertEqual(asb.copy_values({**no_full, "compactReference": bad, "referenceUnavailable": "unknown-source"})[2:],
+                             (None, "ASB does not know the profile of this session."), repr(bad))
         self.assertEqual(asb.copy_values({**local, "sessionReference": "c/" + "a" * 382})[0], "c/" + "a" * 382)
         self.assertEqual(asb.copy_values({**old, "externalId": "local_1\n"})[:2], (None, invalid))
 
