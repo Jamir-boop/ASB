@@ -12,6 +12,8 @@ import { DeliveryRefused } from './delivery';
 
 const PROOF_MS = 5_000;
 const CLAIM_MS = 10_000;
+// agy took 18.7 s to draw 5,560 typed characters in 60 lines.
+const TYPE_SETTLE_MS = 30_000;
 const IGNORED = /[\s│┃>›❯]/g;
 // The reasons of a withdrawn (never read) input: the sender learns why, not a generic refusal.
 export type WithdrawnReason = 'agy-not-at-stop' | 'expired-in-mailbox' | 'paste-unverified' | 'receiver-closed';
@@ -55,7 +57,7 @@ const remove = (file: string) => unlink(file).catch(() => {});
 const kittySession = (record: AgyRecord | undefined) => Boolean(record && typeof record.kittyListenOn === 'string'
   && record.kittyListenOn.startsWith('unix:/') && AGY_LISTEN_ON.test(record.kittyListenOn));
 const collapse = (text: string) => text.replace(IGNORED, '');
-// The screen above the prompt shows no new turn: its last lines are the same. A paste that grows the prompt box scrolls a full
+// The screen above the prompt shows no new turn: its last lines are the same. A growing prompt box scrolls a full
 // screen up, so the top lines can leave; only new text right above the prompt means that a turn started.
 const ABOVE_TAIL = 6;
 export function sameAboveTail(before: string, after: string) {
@@ -175,11 +177,15 @@ export function createAgyHost({ id, pid, mailbox, read, kittyDelivery, focus = a
     return { screen, unchanged, ready, layout };
   }
 
-  function pastedAsOne(text: string, zone: string[]) {
+  function typedAsOne(text: string, zone: string[]) {
     const flat = collapse(text);
     const joined = collapse(zone.join(''));
     if (!joined) return false;
     if (flat === joined) return true;
+    if (/^↑\s*\d+\s+more\s+lines?$/.test(zone[0] ?? '')) {
+      const tail = collapse(zone.slice(1).join(''));
+      return Boolean(tail) && flat.endsWith(tail);
+    }
 
     let rest = zone.join('\n');
     let chunks = 0, chars = 0, lines = 0;
@@ -222,16 +228,36 @@ export function createAgyHost({ id, pid, mailbox, read, kittyDelivery, focus = a
 
   async function typeText(gate: AgyRecord, text: string, p: ReturnType<typeof prompt>, before: () => Promise<boolean>,
     returned?: () => void, above = '') {
-    await command(gate, 'send-text', ['--bracketed-paste=enable', '--stdin'], before, text);
-    await wait(150);
-    let after = p.layout(await p.screen());
-    // agy can show the paste a moment later: up to three more reads within 500 ms.
-    for (let attempt = 0; attempt < 3 && after.zone && !after.zone.some(Boolean); attempt++) {
-      await wait(100);
-      after = p.layout(await p.screen());
+    const typed = text.replaceAll('\t', '    ');
+    const args = ['--bracketed-paste=disable', '--stdin'];
+    await command(gate, 'send-text', args, before, typed);
+    const verified = ({ zone, above: currentAbove }: ReturnType<typeof promptLayout>) =>
+      zone && sameAboveTail(above, currentAbove) && typedAsOne(typed, zone);
+    const fileListOpen = (screen: string) => {
+      const lines = screen.split('\n');
+      return /enter Select/.test(lines.slice(lines.findLastIndex(isPromptBorder) + 1).join('\n'));
+    };
+    // agy can take several seconds to draw the typed text. Verify only after the layout stops changing.
+    const deadline = now() + TYPE_SETTLE_MS;
+    let previous: ReturnType<typeof promptLayout> | undefined;
+    let stable: { screen: string; layout: ReturnType<typeof promptLayout> } | undefined;
+    for (let elapsed = 0; elapsed < TYPE_SETTLE_MS && now() + 150 <= deadline; elapsed += 150) {
+      await wait(150);
+      const screen = await p.screen();
+      const layout = p.layout(screen);
+      if (now() > deadline) break;
+      if (previous?.above === layout.above && previous.zone?.join('\n') === layout.zone?.join('\n') && verified(layout)) {
+        stable = { screen, layout };
+        break;
+      }
+      previous = layout;
     }
-    if (!after.zone || !sameAboveTail(above, after.above) || !pastedAsOne(text, after.zone)) {
-      throw new Error('agy paste could not be verified');
+    if (!stable || !verified(stable.layout)) throw new Error('agy typed text could not be verified');
+    if (fileListOpen(stable.screen)) {
+      await command(gate, 'send-text', args, p.unchanged, ' ');
+      await wait(300);
+      const screen = await p.screen();
+      if (!verified(p.layout(screen)) || fileListOpen(screen)) throw new Error('agy typed text could not be verified');
     }
     await command(gate, 'send-key', ['enter'], async () => {
       if (!await p.unchanged()) return false;
@@ -240,8 +266,8 @@ export function createAgyHost({ id, pid, mailbox, read, kittyDelivery, focus = a
     });
   }
 
-  // Types one message as itself and proves it before Return. A failure before the paste leaves it queued; a paste that did
-  // not verify leaves the text in the box unsent for the user, never a second paste.
+  // A failure before typing leaves the message queued. If the text does not verify, it stays unsent in the prompt box,
+  // without a retry.
   async function paste(item: Waiting, gate: AgyRecord): Promise<boolean> {
     if (!kittyDelivery || !item.message || !oldEnough(gate, now())) return false;
     const p = prompt(gate);

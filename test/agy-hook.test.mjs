@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { agyHookSetup } from '../scripts/asb-agent.mjs';
+import { typedAgyText } from '../src/agy-mailbox.mjs';
 import { agyHookEntry, agyHookLine, agyHookState, agySettingsFile, agyTitleEntry, agyTitleState, changeAgyTitle, usableLauncher } from '../src/agy-hook.mjs';
 
 // Every run has a temp HOME with a made-up `.gemini` folder or a temp `--file`; no test reads or writes the real agy files.
@@ -63,6 +64,11 @@ async function processesWith(marker) {
   }
   return found;
 }
+
+test('agy messages that start with a command or help key get a plain first line', () => {
+  for (const text of ['?x', ' /exit', '\n!echo hi']) assert.equal(typedAgyText(text), `[ASB message]\n${text}`);
+  assert.equal(typedAgyText('what?'), 'what?');
+});
 
 test('the installed line is the exact rule text for each event', () => {
   assert.equal(agyHookLine('/opt/x/asb', 'PreToolUse'),
