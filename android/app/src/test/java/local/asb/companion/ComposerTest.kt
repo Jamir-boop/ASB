@@ -24,6 +24,7 @@ import local.asb.companion.ui.ComposerStatus
 import local.asb.companion.ui.MESSAGE_FAILED
 import local.asb.companion.ui.MESSAGE_LIMIT
 import local.asb.companion.ui.MESSAGE_SENT
+import local.asb.companion.ui.MESSAGE_SENT_AT_PROMPT
 import local.asb.companion.ui.MESSAGE_SENT_WORKING
 import local.asb.companion.ui.MESSAGE_SENDING
 import local.asb.companion.ui.PHONE_TURN_LABEL
@@ -163,6 +164,10 @@ class ComposerTest {
         assertNotEquals(messageId, sent.messageId)
         assertEquals(MESSAGE_SENT, sent.note(false))
         assertEquals(MESSAGE_SENT_WORKING, sent.note(true))
+        // A send-only row (an agy session) says the message waits for the session's prompt, also while it works.
+        assertEquals("Sent. The session gets it when it is at its prompt.", MESSAGE_SENT_AT_PROMPT)
+        assertEquals(MESSAGE_SENT_AT_PROMPT, sent.note(false, atPrompt = true))
+        assertEquals(MESSAGE_SENT_AT_PROMPT, sent.note(true, atPrompt = true))
         // There is no Delivered state: Sent is the last one and the turn in the chat is the proof.
         assertEquals(ComposerStatus.entries.map { it.name },
             listOf("Ready", "Sending", "Sent", "Failed", "Refused"))

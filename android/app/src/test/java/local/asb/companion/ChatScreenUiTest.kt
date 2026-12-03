@@ -5,6 +5,10 @@ import android.app.Application
 import java.net.InetAddress
 import java.util.concurrent.TimeUnit
 import androidx.test.core.app.ApplicationProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.Color
+import local.asb.companion.ui.SessionChatButton
 import java.util.Collections
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -30,6 +34,8 @@ import local.asb.companion.net.sha256Hex
 import local.asb.companion.net.VoiceReply
 import local.asb.companion.ui.AttachmentKind
 import local.asb.companion.ui.CHAT_FAILED
+import local.asb.companion.ui.MESSAGE_SENT_AT_PROMPT
+import local.asb.companion.ui.SEND_ONLY_NOTE
 import local.asb.companion.ui.ChatScreen
 import local.asb.companion.ui.DeviceVoiceAudio
 import local.asb.companion.ui.PickedAttachment
@@ -213,6 +219,32 @@ class ChatScreenUiTest {
         compose.onNodeWithText("Send").performClick()
         compose.waitUntil(20_000) { messages.isNotEmpty() }
         assertEquals("@Pixel budget (asb:1/claude-desktop-code/made-up) ", requestText(messages[0]))
+    }
+
+    @Test fun aSendOnlyAgyRowAsksNoChatAndPostsTheMessageFromItsComposer() {
+        // A live agy row: no chat reader (chat is absent), canMessage true.
+        val agy = Thread(id = "agy:88888888-8888-4888-8888-888888888888", provider = "antigravity", title = "Made-up agy",
+            state = "idle", canMessage = true)
+        compose.setContent {
+            val open = remember { mutableStateOf(false) }
+            if (open.value) ChatScreen(api, "", agy.id, agy, listOf(agy), onBack = {})
+            else SessionChatButton(agy, true, Color.Gray, Color.Blue) { open.value = true }
+        }
+        compose.onNodeWithText("Chat").assertDoesNotExist()
+        compose.onNodeWithText("Message").performClick()
+        compose.waitUntil(20_000) { textShown(SEND_ONLY_NOTE) }
+        // No /chat request at all: the screen is send-only.
+        assertEquals(0, chatCalls.get())
+        assertEquals(0, chatPaths.size)
+        compose.onNode(hasSetTextAction()).performTextInput("Hello agy")
+        compose.onNodeWithText("Send").assertIsEnabled()
+        compose.onNodeWithText("Send").performClick()
+        compose.waitUntil(20_000) { messages.isNotEmpty() }
+        assertEquals("/phone/v1/threads/agy:88888888-8888-4888-8888-888888888888/message", messages[0].path)
+        assertEquals("Hello agy", requestText(messages[0]))
+        compose.waitUntil(20_000) { textShown(MESSAGE_SENT_AT_PROMPT) }
+        assertEquals(1, messages.size)
+        assertEquals(0, chatCalls.get())
     }
 
     @Test fun anOpenTapCallsOpenOnceAndLeavesTheOpenedLine() {

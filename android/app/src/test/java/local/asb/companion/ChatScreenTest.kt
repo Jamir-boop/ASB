@@ -25,6 +25,8 @@ import local.asb.companion.ui.CHAT_OLDER
 import local.asb.companion.ui.CHAT_POLL_MS
 import local.asb.companion.ui.ChatState
 import local.asb.companion.ui.chatOffered
+import local.asb.companion.ui.chatReadable
+import local.asb.companion.ui.messageOffered
 import local.asb.companion.ui.chatPolls
 import local.asb.companion.ui.chatStateAfter
 import local.asb.companion.ui.openOnPcOffered
@@ -170,6 +172,26 @@ class ChatScreenTest {
         assertEquals(true, AsbJson.decodeFromString<Thread>(
             """{"id":"m:a:claude-desktop-code:1","provider":"claude-desktop-code","chat":true}""").chat)
         assertNull(AsbJson.decodeFromString<Thread>("""{"id":"local_1"}""").chat)
+    }
+
+    @Test fun aLiveAgyRowOffersMessageNotChat() {
+        val agy = Thread(id = "agy:88888888-8888-4888-8888-888888888888", provider = "antigravity", canMessage = true)
+        // The agy row has no chat reader: Message shows, Chat does not, and the same screen is send-only.
+        assertTrue(messageOffered(agy, true))
+        assertFalse(chatOffered(agy, true))
+        assertFalse(chatReadable(agy))
+        assertFalse(messageOffered(agy, false))
+        assertFalse(messageOffered(agy, null))
+        // A row that cannot message now, a row that has Chat, and any other provider offer no Message.
+        assertFalse(messageOffered(agy.copy(canMessage = false), true))
+        assertFalse(messageOffered(agy.copy(chat = true), true))
+        assertFalse(messageOffered(agy.copy(provider = "codex", chat = false), true))
+        // A member agy row with its own live Bridge offers Message too.
+        assertTrue(messageOffered(agy.copy(id = "m:aaaaaaaaaaaaaaaa:agy:1"), true))
+        // Every other row keeps the chat, and a null row (left the board) does too.
+        assertTrue(chatReadable(Thread(id = "local_1", provider = "claude-desktop-code")))
+        assertTrue(chatReadable(Thread(id = "opencode:1", provider = "opencode", chat = true)))
+        assertTrue(chatReadable(null))
     }
 
     @Test fun theOpenButtonShowsOnlyForANotLiveLocalRowThePcCanOpen() {

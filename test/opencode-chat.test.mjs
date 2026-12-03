@@ -429,6 +429,41 @@ test('a Bridge peer synthetic gives a `peer` turn with only its name and body, a
   assert.notEqual(validChatReply({ api: 1, threadId: 'x', ...reply }), null);
 });
 
+test('a Bridge send_message tool part that names the phone row is an assistant turn; other tool parts are not', async (t) => {
+  const { dbPath } = await fixture(t);
+  const db = createDatabase(dbPath);
+  addSession(db, DB);
+  const phoneId = 'ses_phone_1';
+  addMessage(db, 's1', DB, 'synthetic', later(1000), { time: later(1000), text: peerFrame('in_01', 'Phone', phoneId, 'A phone text.') });
+  addMessage(db, 'a1', DB, 'assistant', later(2000), { time: later(2000), content: [] });
+  assistantParts(db, 'a1', DB, later(2000), ['The reply.']);
+  // A tool part that sends to the phone row: its text is its own assistant turn.
+  addPart(db, 'a1', DB, later(2100), { type: 'tool', name: 'asb_bridge_send_message', state: { input: { sessionId: phoneId, text: 'The phone reply.' } } }, 'tool');
+  // A shell tool part, a send to another session, and a send with no text: no turn.
+  addPart(db, 'a1', DB, later(2200), { type: 'tool', name: 'shell', state: { input: { command: 'ls' } } }, 'tool');
+  addPart(db, 'a1', DB, later(2300), { type: 'tool', name: 'asb_bridge_send_message', state: { input: { sessionId: 'ses_other', text: 'Not a phone.' } } }, 'tool');
+  addPart(db, 'a1', DB, later(2400), { type: 'tool', name: 'asb_bridge_send_message', state: { input: { sessionId: phoneId } } }, 'tool');
+  db.close();
+  const reply = await readOpenCodeChat({ dbPath, sessionId: DB });
+  assert.deepEqual(reply.turns.map((turn) => [turn.role, turn.text]), [
+    ['peer', 'A phone text.'], ['assistant', 'The reply.'], ['assistant', 'The phone reply.']]);
+  assert.notEqual(validChatReply({ api: 1, threadId: 'x', ...reply }), null);
+});
+
+test('a phone reply counts toward the page bound and the reply still ends with the newest `limit` turns', async (t) => {
+  const { dbPath } = await fixture(t);
+  const db = createDatabase(dbPath);
+  addSession(db, DB);
+  addMessage(db, 's1', DB, 'synthetic', later(1000), { time: later(1000), text: peerFrame('in_01', 'Phone', 'ses_phone_1', 'A phone text.') });
+  // Two base turns and one added reply with limit 2: the read keeps the newest two and says more.
+  addMessage(db, 'a1', DB, 'assistant', later(2000), { time: later(2000), content: [] });
+  assistantParts(db, 'a1', DB, later(2000), ['The reply.']);
+  addPart(db, 'a1', DB, later(2100), { type: 'tool', name: 'asb_bridge_send_message', state: { input: { sessionId: 'ses_phone_1', text: 'The phone reply.' } } }, 'tool');
+  db.close();
+  const reply = await readOpenCodeChat({ dbPath, sessionId: DB, limit: 2 });
+  assert.deepEqual([reply.turns.map((turn) => [turn.role, turn.text]), reply.more], [[['assistant', 'The reply.'], ['assistant', 'The phone reply.']], true]);
+});
+
 test('other synthetic and system-kind messages give no turn; a user prompt loses its reminder blocks', async (t) => {
   const { dbPath } = await fixture(t);
   const db = createDatabase(dbPath);

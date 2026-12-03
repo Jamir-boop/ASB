@@ -10,6 +10,7 @@ import { acceptsGzip, DEFAULT_PUBLIC_DIR, exactKeys, gzipHead, gzipWithTail, par
   threadNotFound } from './local-http.mjs';
 import { USAGE_PERIODS } from './usage-aggregation.mjs';
 import { CLAUDE_QUESTION, MUTE_DURATIONS_MS, NEXT_STEP, QUESTION_TEXT, SOURCE_DIR } from './switchboard.mjs';
+import { safeAgyText } from './agy-mailbox.mjs';
 import { answersFor, checkedDecision, MAX_WAIT_MS, PROVIDERS } from './claude-questions.mjs';
 import { claudeChatFile, MAX_REPLY_BYTES as CHAT_MAX_REPLY_BYTES, readClaudeChat, validChatReply } from './claude-chat.mjs';
 import { openCodeDeliverOutcome, readOpenCodeChat } from './opencode-chat.mjs';
@@ -22,6 +23,7 @@ const gzipAsync = promisify(gzip);
 
 const PALETTE_KEYS = ['background', 'text', 'accent', 'muted', 'divider', 'success', 'warning'];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 const SOURCE_REVISION = /^[a-f0-9]{64}$/;
 const SOURCE_ID = /^[a-z0-9][a-z0-9-]{0,79}$/;
 // The xdg-activation token of one open (brief WA item 1): printable ASCII with no space.
@@ -356,7 +358,9 @@ export function createAsbServer({
     // Contract H3: a local Codex row with a resolvable rollout takes a message through its Codex Bridge; an archived row and
     // a remote-cache row are unsupported, as for OpenCode.
     const codexRow = thread?.provider === 'codex' && !thread.archived && !thread.remoteCache;
-    if (!thread || !(openCodeRow || codexRow || thread.provider === 'claude-desktop-code'
+    // An agy row takes a message through its agy Bridge (kitty typing, or the Stop hook without kitty remote control).
+    const agyRow = thread?.provider === 'antigravity' && !thread.archived && !thread.remoteCache && thread.isSubagent !== true;
+    if (!thread || !(openCodeRow || codexRow || agyRow || thread.provider === 'claude-desktop-code'
       && (thread.surface === 'app' || (thread.surface === 'cli' && thread.chat === true)))) return MESSAGE_NOT_ROW;
     // Contract P2b §3: the member route takes a LOCAL row only; its own member row must not forward to a third machine.
     // Contract F: files are supported on LOCAL rows only, never member rows.
@@ -407,6 +411,11 @@ export function createAsbServer({
     const times = rateWindow(device.id);
     if (times.length >= 6) return fail(MESSAGE_RATE);
     const msgId = randomUUID();
+    const sender = { machineId: machineIdForAnswer(), sessionId: phoneSessionId(device.id), name: 'Phone', mode: 'unknown', agent: 'phone' };
+    const message = { msgId, text: phoneMessageText(device.name, text, claimed?.files || []), hopChain: [] };
+    // The relay repeats this check with the assigned reverse-row name (Phone or Phone-N).
+    const header = `[ASB Bridge peer message from Phone, sessionId ${sender.sessionId}. Reply with asb-bridge send_message.]`;
+    if (agyRow && !safeAgyText(`${header}\n${message.text}`)) return fail({ status: 413, body: { error: 'The message is too long.' } });
     // 5. Live: the row's own binding proves a live inbox now.
     let bound = null;
     try { bound = await bindTarget({ reference: thread.reference, msgId, remainingMs: 10_000 }); }
@@ -417,8 +426,6 @@ export function createAsbServer({
     times.push(now());
     messageRate.set(device.id, times);
     // 7. Deliver: one `/deliver-bound`, and the mark stays for an unknown outcome (the text can have gone out).
-    const sender = { machineId: machineIdForAnswer(), sessionId: phoneSessionId(device.id), name: 'Phone', mode: 'unknown', agent: 'phone' };
-    const message = { msgId, text: phoneMessageText(device.name, text, claimed?.files || []), hopChain: [] };
     let outcome;
     try { outcome = await machineRelay.deliverBoundPhone(bound.binding, sender, message); }
     catch (error) {
@@ -430,9 +437,10 @@ export function createAsbServer({
     // Contract H2: the frame of an OpenCode session lands as a synthetic message, and a Phone receipt is dropped by design,
     // so its write proves no receipt: `unknown`, never `submitted`. Contract H3: a Codex write gives `unknown` too (a 200 does
     // not prove that Codex loaded the thread). The phone shows the existing unknown text.
-    const result = openCodeRow || codexRow ? openCodeDeliverOutcome(outcome) : outcome;
+    const result = openCodeRow || codexRow || agyRow ? openCodeDeliverOutcome(outcome) : outcome;
     if (result?.outcome === 'not-sent') {
       if (result.reason === 'target-unavailable' || result.reason === 'target-changed') return fail(MESSAGE_LIVE);
+      if (agyRow && result.reason === 'too-large') return fail({ status: 413, body: { error: 'The message is too long.' } });
       if (result.reason === 'rate-limited') return fail(MESSAGE_RATE);
       return fail({ status: 409, body: { error: 'Cannot send now. Try again on the PC.' } });
     }

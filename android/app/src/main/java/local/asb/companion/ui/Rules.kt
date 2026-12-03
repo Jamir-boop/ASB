@@ -404,6 +404,13 @@ fun viewOnlyTone(row: Thread): String = when {
 fun chatOffered(row: Thread, sendText: Boolean?): Boolean =
     sendText == true && (row.chat == true || (row.provider == "claude-desktop-code" && !row.id.startsWith("m:")))
 
+/**
+ * The row panel shows `Message` for a live Antigravity CLI (agy) row: it takes a phone message, but it has no chat to read, so
+ * the same screen opens with the field only. A row that already offers Chat shows no second button for it.
+ */
+fun messageOffered(row: Thread, sendText: Boolean?): Boolean =
+    sendText == true && row.provider == "antigravity" && row.canMessage == true && !chatOffered(row, sendText)
+
 /** One row panel control: its state, and the action a change runs, or null when the change is not offered. */
 data class PanelControl(val on: Boolean, val action: String?)
 

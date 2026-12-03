@@ -80,7 +80,7 @@ const BOUND_MESSAGES = {
   'local-target': 'This reference is for a session on this machine, not on another machine.',
   'unsupported-platform': 'ASB can send by reference only on Linux and Windows.',
   'bridge-upgrade-required': 'This version of ASB Bridge cannot send by reference on Windows. Update ASB Bridge.',
-  'unsupported-type': 'ASB can send by reference only to Codex, Claude Code CLI, Claude Desktop Code, and OpenCode sessions.',
+  'unsupported-type': 'ASB can send by reference only to Codex, Claude Code CLI, Claude Desktop Code, OpenCode, and Antigravity CLI sessions.',
   'host-check-required': 'This version of ASB Bridge cannot send by reference to a Claude Desktop Code session. Update ASB Bridge.',
   'source-disabled': 'The source of this session is disabled.',
   'not-found': 'ASB has no session with this reference.',
@@ -102,7 +102,7 @@ const BOUND_MESSAGES = {
 };
 const refuse = (code) => ({ apiVersion: 1, ok: false, code, message: BOUND_MESSAGES[code] });
 const BINDING_LIFE_MS = 10_000;
-const BOUND_TYPES = ['codex', 'claude-cli', 'claude-local', 'opencode'];
+const BOUND_TYPES = ['codex', 'claude-cli', 'claude-local', 'opencode', 'agy'];
 const CONTROLS = /[\x00-\x1f\x7f-\x9f]/g;
 // A writer must prove its target before the first byte: Linux checks the socket owner, and on Windows ASB Bridge proves the pipe server.
 const exactPlatform = (io) => io.platform === 'linux' || io.platform === 'win32';
@@ -122,6 +122,10 @@ async function bindIn(identity, reference, context, io, registries, msgId, remai
   const source = context.sources.find((item) => item.id === identity.sourceId);
   if (identity.type === 'codex') {
     if (context.threads.some((row) => !row.remote && row.provider === 'codex' && row.externalId === identity.appId
+      && row.reference !== reference)) return refuse('ambiguous-source');
+  } else if (identity.type === 'agy') {
+    // An agy row's externalId is the conversation ID of its `agy-asb-bridge` record.
+    if (context.threads.some((row) => !row.remote && row.provider === 'antigravity' && row.externalId === identity.appId
       && row.reference !== reference)) return refuse('ambiguous-source');
   } else if (identity.type === 'opencode') {
     if (context.threads.some((row) => !row.remote && row.provider === 'opencode' && row.externalId === identity.appId
@@ -153,7 +157,8 @@ async function bindIn(identity, reference, context, io, registries, msgId, remai
     const row = context.threads.find((item) => !item.remote && item.reference === reference);
     const ids = new Set(row?.[CLI_SESSION_IDS] ?? []);
     if (!['claude-desktop', 'claude-desktop-3p'].includes(target.entrypoint) || !ids.has(target.sessionId)) return refuse('not-mapped');
-  } else if (identity.type === 'opencode' ? target.entrypoint !== 'opencode-asb-bridge' : target.entrypoint !== 'cli') return refuse('not-mapped');
+  } else if (identity.type === 'agy' ? target.entrypoint !== 'agy-asb-bridge'
+    : identity.type === 'opencode' ? target.entrypoint !== 'opencode-asb-bridge' : target.entrypoint !== 'cli') return refuse('not-mapped');
   return { apiVersion: 1, ok: true, pid: io.pid, binding: { registryHome: registry.root, runtimeSessionId: target.sessionId,
     pid: target.pid, procStart: target.procStart, messagingSocketPath: target.messagingSocketPath, msgId,
     ...(identity.type === 'claude-local' ? { hostSessionId: identity.appId } : {}),
@@ -199,7 +204,7 @@ export async function memberTarget({ reference, caller }, context, io) {
 }
 
 const LIST_MAX = 256;
-const LOCAL_TYPES = ['cli', 'codex-asb-bridge'];
+const LOCAL_TYPES = ['cli', 'codex-asb-bridge', 'agy-asb-bridge'];
 
 // The references that a send of this caller accepts now, for list_sessions (SYSTEM_OVERVIEW.md, "Session references").
 // The caller registry is read one time; each item is checked like a send, and only the reference or the reason code goes out.

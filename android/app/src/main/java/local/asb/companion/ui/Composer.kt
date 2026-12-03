@@ -57,6 +57,7 @@ const val MESSAGE_LIMIT = 4_000
 internal val VOICE_RED = Color(0xffe5484d)
 const val MESSAGE_SENT = "Sent."
 const val MESSAGE_SENT_WORKING = "Sent. The session reads it during its current work."
+const val MESSAGE_SENT_AT_PROMPT = "Sent. The session gets it when it is at its prompt."
 const val MESSAGE_FAILED = "Not confirmed. Retry."
 const val MESSAGE_SENDING = "Sending"
 
@@ -177,11 +178,11 @@ data class Composer(
     /** A voice transcript goes into the draft, after a space when it has text, and within [MESSAGE_LIMIT]. It never sends. */
     fun append(text: String): Composer = type(if (draft.isEmpty()) text else "$draft $text")
 
-    /** The state line under the field; [working] adds the wait note to Sent. */
-    fun note(working: Boolean): String? = when (status) {
+    /** The state line under the field; [working] adds the wait note to Sent, [atPrompt] the send-only row's line. */
+    fun note(working: Boolean, atPrompt: Boolean = false): String? = when (status) {
         ComposerStatus.Ready -> null
         ComposerStatus.Sending -> MESSAGE_SENDING
-        ComposerStatus.Sent -> if (working) MESSAGE_SENT_WORKING else MESSAGE_SENT
+        ComposerStatus.Sent -> if (atPrompt) MESSAGE_SENT_AT_PROMPT else if (working) MESSAGE_SENT_WORKING else MESSAGE_SENT
         // A failure that may have reached the session shows the server text when it has one.
         ComposerStatus.Failed -> serverText.ifBlank { MESSAGE_FAILED }
         ComposerStatus.Refused -> serverText
@@ -202,7 +203,7 @@ internal suspend fun refreshAfterSend(refresh: () -> Unit) {
  */
 @Composable
 internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFieldValue, mention: Mention,
-    onField: (TextFieldValue) -> Unit, onPick: (MentionItem) -> Unit, onSend: () -> Unit,
+    onField: (TextFieldValue) -> Unit, onPick: (MentionItem) -> Unit, onSend: () -> Unit, atPrompt: Boolean = false,
     mic: Boolean = false, voice: VoiceState = VoiceState(), voiceElapsedMs: Long = 0L,
     onMic: () -> Unit = {}, onVoiceStop: () -> Unit = {}, onVoiceCancel: () -> Unit = {},
     attach: Boolean = false, onAttach: (AttachmentKind) -> Unit = {}, onRemoveAttachment: (String) -> Unit = {}) {
@@ -242,7 +243,7 @@ internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFi
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            val note = composer.note(working)
+            val note = composer.note(working, atPrompt)
             if (note != null) Text(note, fontSize = 11.sp, color = colors.muted, maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite })

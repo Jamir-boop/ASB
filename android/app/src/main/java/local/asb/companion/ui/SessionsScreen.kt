@@ -1662,6 +1662,20 @@ private val INSPECTOR_MARGIN = 16.dp
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
+internal fun SessionChatButton(row: Thread, sendText: Boolean?, divider: Color, accent: Color, onClick: () -> Unit) {
+    val chat = chatOffered(row, sendText)
+    if (!chat && !messageOffered(row, sendText)) return
+    Spacer(Modifier.height(8.dp))
+    OutlinedButton(onClick = onClick, shape = RoundedCornerShape(8.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, divider),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = accent),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+        Text(if (chat) "Chat" else "Message", fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+            overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
 private fun SessionInspector(
     row: Thread, point: Offset, busy: Boolean, error: String?, offline: Boolean, nowMs: Long, workingNowMs: Long,
     serverName: String, viewModel: SessionsViewModel,
@@ -1805,17 +1819,7 @@ private fun SessionInspector(
                         Text("Show messages", fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1,
                             overflow = TextOverflow.Ellipsis)
                     }
-                    // The chat of the session itself, for a local Claude Desktop Code row while the PC sends message text.
-                    if (chatOffered(row, sendText)) {
-                        Spacer(Modifier.height(8.dp))
-                        OutlinedButton(onClick = onChat, shape = buttonShape,
-                            border = androidx.compose.foundation.BorderStroke(1.dp, hexColor(palette.divider)),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = hexColor(palette.accent)),
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                            Text("Chat", fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1,
-                                overflow = TextOverflow.Ellipsis)
-                        }
-                    }
+                    SessionChatButton(row, sendText, hexColor(palette.divider), hexColor(palette.accent), onChat)
                     Spacer(Modifier.height(8.dp))
                     // As the board Copy Absolute: the asb:1/ reference of the row, or a disabled button with the reason.
                     val (reference, copyReason) = copyReference(row)
