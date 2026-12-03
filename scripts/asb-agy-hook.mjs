@@ -62,9 +62,10 @@ async function oldRecord(file, platform) {
     handle = await fs.open(file, windows ? constants.O_RDONLY : constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     const info = await handle.stat();
     if (!info.isFile() || info.size > MAX_RECORD) return null;
-    const { createdAtMs, parentConversationId, state, agyPid, agyStartTicks } = JSON.parse(await handle.readFile('utf8'));
+    const { createdAtMs, parentConversationId, state, agyPid, agyStartTicks, workspace, agentName, transcriptMtimePath } = JSON.parse(await handle.readFile('utf8'));
     const value = Number(createdAtMs);
-    return { createdAtMs: Number.isFinite(value) && value > 0 ? value : 0, parentConversationId, state, agyPid, agyStartTicks };
+    return { createdAtMs: Number.isFinite(value) && value > 0 ? value : 0, parentConversationId, state, agyPid, agyStartTicks,
+      workspace, agentName, transcriptMtimePath };
   } catch { return null; } finally { await handle?.close().catch(() => {}); }
 }
 
@@ -201,7 +202,7 @@ export async function agyHook(args, { stdin = process.stdin, write = (text) => p
 // `asb agent agy-title`: agy window title command. Reads only conversation_id, conversation_title, workspace, and cwd;
 // saves a valid title to `<id>.title` when changed, and prints the window title with no newline.
 export async function agyTitle({ stdin = process.stdin, write = (t) => process.stdout.write(t), exit = process.exit, env = process.env,
-  homeDir = os.homedir(), platform = process.platform } = {}) {
+  homeDir = os.homedir(), platform = process.platform, parentPid = process.ppid, read, nowMs = Date.now() } = {}) {
   let wrote = false;
   const output = (text = 'agy') => {
     if (wrote) return;
@@ -222,8 +223,8 @@ export async function agyTitle({ stdin = process.stdin, write = (t) => process.s
     const folder = absolutePath(workspace) || absolutePath(cwd);
     const base = folder ? path.basename(folder) : '';
     label = title || (base ? `agy · ${base}` : 'agy');
+    const dir = agyRecordsDir(env, homeDir, platform);
     if (title) {
-      const dir = agyRecordsDir(env, homeDir, platform);
       const file = path.join(dir, `${id.toLowerCase()}.title`);
       if (await readAgyTitle(file, platform) !== title) {
         await fs.mkdir(dir, { recursive: true, mode: 0o700 });
@@ -232,6 +233,16 @@ export async function agyTitle({ stdin = process.stdin, write = (t) => process.s
           await fs.writeFile(temporary, title, { flag: 'wx', mode: 0o600 });
           await fs.rename(temporary, file);
         } finally { await fs.rm(temporary, { force: true }).catch(() => {}); }
+      }
+    }
+    output(label);
+    if (validId && platform !== 'win32') {
+      const old = await oldRecord(path.join(dir, `${id.toLowerCase()}.json`), platform);
+      const agy = old ? await agyProcess(parentPid, read) : null;
+      if (agy && (old.agyPid !== agy.agyPid || old.agyStartTicks !== agy.agyStartTicks)) {
+        await writeAgyRecord({ hookEventName: 'SessionStart', conversationId: id, workspacePaths: [old.workspace],
+          transcriptPath: old.transcriptMtimePath, parentConversationId: old.parentConversationId, agentName: old.agentName },
+        { env, homeDir, nowMs, parentPid, read, platform, dir });
       }
     }
   } catch {} finally { clearTimeout(timer); output(label); }
