@@ -383,6 +383,19 @@ test('a phone peer message in the new shape hides the PC path and tools gives at
 const NO_ZSTD = !zlib.zstdCompressSync && 'Node has no zstd (before 22.15)';
 const packed = (text) => zlib.zstdCompressSync(text);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// A made-up first frame header that claims [bytes] in one segment, with a content size of 1, 2, 4, or 8 bytes and no body.
+// A one-segment frame has no window descriptor.
+const frameHeader = (bytes, fcsFlag) => {
+  const header = Buffer.alloc(5 + [1, 2, 4, 8][fcsFlag]);
+  header.writeUInt32LE(0xfd2fb528, 0);
+  header.writeUInt8(0x20 | (fcsFlag << 6), 4); // one segment, no dictionary
+  const at = 5;
+  if (fcsFlag === 0) header.writeUInt8(bytes, at);
+  else if (fcsFlag === 1) header.writeUInt16LE(bytes - 256, at);
+  else if (fcsFlag === 2) header.writeUInt32LE(bytes, at);
+  else header.writeBigUInt64LE(BigInt(bytes), at);
+  return header;
+};
 
 test('a .zst next to a missing plain path gives the same turns as the plain file of the same text', { skip: NO_ZSTD }, async (t) => {
   const { dir, file } = await fixture(t);
@@ -487,16 +500,41 @@ test('two parallel calls for one .zst path share one decompression', { skip: NO_
   assert.equal(getCodexChatStats().decompressions - before.decompressions, 2);
 });
 
-test('a .zst above 256 MiB of decompressed text stops at the cap and answers with what was read plus more', { skip: NO_ZSTD }, async (t) => {
+test('a .zst frame header that gives no content size is refused with no decompression', { skip: NO_ZSTD }, async (t) => {
+  const { file } = await fixture(t, 'nosize.jsonl');
+  // Streaming compression writes no Frame_Content_Size in its header, unlike zstdCompressSync of a whole buffer.
+  const line = `${JSON.stringify(event(at(1), { type: 'user_message', message: 'Turn.' }))}\n`;
+  const pieces = [];
+  await new Promise((resolve, reject) => {
+    const encoder = zlib.createZstdCompress();
+    encoder.on('data', (chunk) => pieces.push(chunk));
+    encoder.on('end', resolve);
+    encoder.on('error', reject);
+    encoder.write(line.repeat(50));
+    encoder.end();
+  });
+  await writeFile(`${file}.zst`, Buffer.concat(pieces));
+  const before = getCodexChatStats();
+  await assert.rejects(() => readCodexChat(file), /No content size/);
+  // The refusal comes before any decompression: the metric did not move.
+  assert.deepEqual(getCodexChatStats(), before);
+});
+
+test('a .zst frame header that gives a content size over 512 MiB is refused with no decompression', { skip: NO_ZSTD }, async (t) => {
   const { file } = await fixture(t, 'huge.jsonl');
-  // One small line repeated past 256 MiB decompressed: the compressed file stays small.
-  const line = `${JSON.stringify(event(at(1), { type: 'user_message', message: 'Capped turn.' }))}\n`;
-  const count = Math.ceil((256 * 1024 * 1024) / line.length) + 1_000;
-  await writeFile(`${file}.zst`, packed(line.repeat(count)));
-  const reply = await readCodexChat(file);
-  assertValid(reply);
-  assert.equal(reply.more, true);
-  assert.equal(reply.turns.length, 30);
-  assert.equal(reply.turns.every((turn) => turn.text === 'Capped turn.'), true);
-  assert.ok(getCodexChatStats().decompressedBytes >= 256 * 1024 * 1024);
+  await writeFile(`${file}.zst`, frameHeader(600 * 1024 * 1024, 3));
+  const before = getCodexChatStats();
+  await assert.rejects(() => readCodexChat(file), /too large/);
+  assert.deepEqual(getCodexChatStats(), before);
+});
+
+test('the frame header sizes of 1, 2, and 4 bytes parse to their content size', { skip: NO_ZSTD }, async (t) => {
+  // A header under the cap with no body: the reader takes the size and runs the stream, which fails at the frame end.
+  for (const [flag, bytes] of [[0, 100], [1, 300], [2, 70_000]]) {
+    const { file } = await fixture(t, `size-${flag}.jsonl`);
+    await writeFile(`${file}.zst`, frameHeader(bytes, flag));
+    const before = getCodexChatStats().decompressions;
+    await assert.rejects(() => readCodexChat(file), /zstd|frame|unexpected|empty/i);
+    assert.equal(getCodexChatStats().decompressions, before + 1, `content size flag ${flag}`);
+  }
 });

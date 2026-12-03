@@ -95,29 +95,34 @@ const val OPEN_FAILED = "ASB did not open this session. Try again."
 /** The poll period of the chat screen while it shows. */
 const val CHAT_POLL_MS = 5_000L
 
-/** What the screen shows: the last good [reply] (turns and more), the switch off, no chat, or a failed read. */
+/**
+ * What the screen shows: the last good [reply] (turns and more) and the ETag of its 200 reply, the switch off, no chat, or a
+ * failed read. The tag lives only in this screen state: it is gone when the screen closes.
+ */
 internal data class ChatState(val reply: ChatReply? = null, val off: Boolean = false, val none: Boolean = false,
-    val failed: Boolean = false)
+    val failed: Boolean = false, val etag: String? = null)
 
 /**
- * The state after a poll gave [result]: Off drops the text at once, NoChat and Failed keep the last turns, and a failed first
- * read shows the retry note alone.
+ * The state after a poll gave [result]: Off drops the text at once, NoChat and Failed keep the last turns, a failed first read
+ * shows the retry note alone, and NotModified (304) keeps the last state exactly as it is (no flicker, no failed note).
  */
 internal fun chatStateAfter(state: ChatState, result: AsbApi.ChatResult): ChatState = when (result) {
-    is AsbApi.ChatResult.Shown -> ChatState(reply = result.reply)
+    is AsbApi.ChatResult.Shown -> ChatState(reply = result.reply, etag = result.etag)
     AsbApi.ChatResult.Off -> ChatState(off = true)
     AsbApi.ChatResult.NoChat -> ChatState(none = true)
     AsbApi.ChatResult.Failed -> ChatState(reply = state.reply, failed = true)
+    AsbApi.ChatResult.NotModified -> state
 }
 
 /**
  * The chats of [load] now and then every [CHAT_POLL_MS] until the collection stops, as the screen shows and leaves. [initial]
- * keeps the turns of a read before a restarted poll (after a send), so a failed read there keeps them too.
+ * keeps the turns of a read before a restarted poll (after a send), so a failed read there keeps them too. `load` gets the ETag
+ * of the last 200 reply (null before one), and a 304 keeps it.
  */
-internal fun chatPolls(initial: ChatState = ChatState(), load: suspend () -> AsbApi.ChatResult): Flow<ChatState> = flow {
+internal fun chatPolls(initial: ChatState = ChatState(), load: suspend (String?) -> AsbApi.ChatResult): Flow<ChatState> = flow {
     var state = initial
     while (true) {
-        state = chatStateAfter(state, load())
+        state = chatStateAfter(state, load(state.etag))
         emit(state)
         delay(CHAT_POLL_MS)
     }
@@ -241,7 +246,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             // An older PC sends no chatTools flag: then the chat asks without `tools=1`.
             val tools = api.chatTools(engine)
-            chatPolls(latest.value) { api.chat(id, engine, tools = tools) }.collect { next ->
+            chatPolls(latest.value) { etag -> api.chat(id, engine, tools = tools, etag = etag) }.collect { next ->
                 state = next
                 val turns = next.reply?.turns
                 if (turns != null && turns.isNotEmpty() && !opened) {

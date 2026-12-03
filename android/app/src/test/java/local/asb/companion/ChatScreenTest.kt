@@ -198,11 +198,23 @@ class ChatScreenTest {
         assertEquals(ChatState(failed = true), chatStateAfter(ChatState(), AsbApi.ChatResult.Failed))
     }
 
+    @Test fun notModifiedKeepsTheShownStateAndATagSurvivesAFailure() {
+        val shown = ChatState(reply = parseChat(AsbJson.parseToJsonElement(sample)), etag = "\"w\"")
+        // A 304 keeps the list exactly: the same reply, the same tag, and no failed note.
+        assertEquals(shown, chatStateAfter(shown, AsbApi.ChatResult.NotModified))
+        // A 200 with a tag replaces it; a 200 with no tag (an older PC, or a non-200 code) drops it, so the next read is full.
+        assertEquals(ChatState(reply = shown.reply, etag = "\"next\""),
+            chatStateAfter(shown, AsbApi.ChatResult.Shown(shown.reply!!, "\"next\"")))
+        assertEquals(ChatState(reply = shown.reply), chatStateAfter(shown, AsbApi.ChatResult.Shown(shown.reply)))
+        // A failure keeps the turns and drops the tag, so the retry is a full read.
+        assertEquals(ChatState(reply = shown.reply, failed = true), chatStateAfter(shown, AsbApi.ChatResult.Failed))
+    }
+
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test fun thePollReadsNowAndUntilTheScreenLeaves() = runTest {
         var loads = 0
         val answer = ChatReply(listOf(ChatTurn("user", "", "T", 1, false)), false)
-        val job = launch { chatPolls { loads++; AsbApi.ChatResult.Shown(answer) }.collect {} }
+        val job = launch { chatPolls { _ -> loads++; AsbApi.ChatResult.Shown(answer) }.collect {} }
         runCurrent()
         assertEquals(1, loads)
         advanceTimeBy(CHAT_POLL_MS + 1)

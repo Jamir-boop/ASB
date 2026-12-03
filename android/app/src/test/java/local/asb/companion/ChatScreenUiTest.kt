@@ -29,6 +29,7 @@ import local.asb.companion.net.MemoryPaths
 import local.asb.companion.net.sha256Hex
 import local.asb.companion.net.VoiceReply
 import local.asb.companion.ui.AttachmentKind
+import local.asb.companion.ui.CHAT_FAILED
 import local.asb.companion.ui.ChatScreen
 import local.asb.companion.ui.DeviceVoiceAudio
 import local.asb.companion.ui.PickedAttachment
@@ -89,6 +90,11 @@ class ChatScreenUiTest {
     private var openError = false
     private var openDelayMs = 0L
     private var chatBody = """{"turns":[],"more":false}"""
+    // The chat route's reply number: a 304 while [chatNotModified], so the screen keeps its list. The ETag is fixed.
+    private val chatCalls = java.util.concurrent.atomic.AtomicInteger(0)
+    private val chatIfNoneMatch = Collections.synchronizedList(mutableListOf<String?>())
+    @Volatile private var chatNotModified = false
+    private val chatEtag = "W/\"77-1000-30-0\""
     private val row = Thread(id = "local_1", provider = "claude-desktop-code", title = "Made-up chat", state = "idle",
         canMessage = true)
     // A local Desktop row of a session that is not live: the chat offers Open on PC.
@@ -124,7 +130,16 @@ class ChatScreenUiTest {
                             }
                         }
                         path.startsWith("/phone/v1/threads/") && path.contains("/chat") ->
-                            { chatPaths += path; MockResponse().setBody(chatBody) }
+                            {
+                                chatPaths += path
+                                chatIfNoneMatch += request.getHeader("If-None-Match")
+                                chatCalls.incrementAndGet()
+                                if (chatNotModified && request.getHeader("If-None-Match") == chatEtag) {
+                                    MockResponse().setResponseCode(304)
+                                } else {
+                                    MockResponse().setHeader("ETag", chatEtag).setBody(chatBody)
+                                }
+                            }
                         path.endsWith("/message") ->
                             { messages += request; MockResponse().setBody("""{"sent":true}""") }
                         path.endsWith("/open") ->
@@ -255,6 +270,30 @@ class ChatScreenUiTest {
         compose.waitUntil(20_000) { textShown("The ASB message relay is not running on the PC.") }
         assertFalse(textShown("Open on PC"))
         assertEquals(0, opens.size)
+    }
+
+    @Test fun a304KeepsTheListAsItIsAndA200AfterItReplacesIt() {
+        chatBody = textChat
+        show()
+        compose.waitUntil(20_000) { textShown("Answer one") }
+        // The first call sent no tag; the next poll sends the tag of the 200 reply and takes the 304.
+        chatNotModified = true
+        compose.waitUntil(20_000) { chatIfNoneMatch.contains(chatEtag) }
+        // Stay on the 304 for another poll: the turns stay, and no failure note appears.
+        val held = chatCalls.get()
+        compose.waitUntil(20_000) { chatCalls.get() > held }
+        compose.waitForIdle()
+        assertTrue(textShown("Ask one"))
+        assertTrue(textShown("Answer one"))
+        assertFalse(textShown(CHAT_FAILED))
+        assertTrue(chatCalls.get() > held)
+        // A 200 after a 304 replaces the list.
+        chatNotModified = false
+        chatBody = """{"turns":[""" +
+            """{"role":"user","text":"Ask two","atMs":1,"cut":false},""" +
+            """{"role":"assistant","text":"Answer two","atMs":2,"cut":false}],"more":false}"""
+        compose.waitUntil(20_000) { textShown("Answer two") }
+        assertFalse(textShown("Answer one"))
     }
 
     @Test fun theTopBarShowsTheModelAndEffortInTheChatTitle() {

@@ -70,6 +70,26 @@ class ChatToolsTest {
         assertEquals("/phone/v1/threads/cl%2F1/chat?limit=30&tools=1", server.takeRequest().path)
     }
 
+    @Test fun chatKeepsTheEtagOfA200AndSendsItOnTheNextCallForA304() = runBlocking {
+        // The first call sends no tag; a 200 gives the tag, and the next call sends it and takes the 304.
+        server.enqueue(MockResponse().setHeader("ETag", "W/\"40-1000-30-0\"").setBody("""{"turns":[],"more":false}"""))
+        server.enqueue(MockResponse().setResponseCode(304))
+        val client = api()
+        val first = client.chat("cl/1", "")
+        assertTrue(first is AsbApi.ChatResult.Shown)
+        assertEquals("W/\"40-1000-30-0\"", (first as AsbApi.ChatResult.Shown).etag)
+        val firstRequest = server.takeRequest()
+        assertEquals("/phone/v1/threads/cl%2F1/chat?limit=30", firstRequest.path)
+        assertNull(firstRequest.getHeader("If-None-Match"))
+        assertEquals(AsbApi.ChatResult.NotModified, client.chat("cl/1", "", etag = (first as AsbApi.ChatResult.Shown).etag))
+        assertEquals("W/\"40-1000-30-0\"", server.takeRequest().getHeader("If-None-Match"))
+        // A 200 again replaces the reply and its tag; a 200 without a tag drops it.
+        server.enqueue(MockResponse().setHeader("ETag", "W/\"50-2000-30-0\"").setBody("""{"turns":[],"more":false}"""))
+        assertEquals("W/\"50-2000-30-0\"", (client.chat("cl/1", "") as AsbApi.ChatResult.Shown).etag)
+        server.enqueue(MockResponse().setBody("""{"turns":[],"more":false}"""))
+        assertNull((client.chat("cl/1", "") as AsbApi.ChatResult.Shown).etag)
+    }
+
     @Test fun anOlderPcAsksTheSamePathAsBefore() = runBlocking {
         // No chatTools flag, then a failed hello: both keep tools=1 off, so the path is exactly today's.
         server.enqueue(MockResponse().setBody("""{"api":1,"deviceId":"0123456789ab"}"""))
