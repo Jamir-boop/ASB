@@ -1501,6 +1501,7 @@ export function createSwitchboardServer(options = {}) {
       const relayReady = messageRows && options.machineRelay?.running?.() === true;
       for (const row of loaded.threads) {
         delete row.canMessage;
+        delete row.canAttach;
         delete row.messageReason;
         if (!messageRows || row.remote) continue;
         // Contract H1: a Desktop app row (`hostSessionId` inbox) and a Claude Code CLI row with a reader (`sessionId` inbox) can
@@ -1512,6 +1513,7 @@ export function createSwitchboardServer(options = {}) {
         const live = desktopRow ? inboxes.live.has(row.externalId) : openCodeRow ? inboxes.opencode.has(opencodeBridgeId(String(row.externalId))) : false;
         const reason = !(desktopRow || openCodeRow) ? 'unsupported' : !live ? 'not-live' : !relayReady ? 'relay' : '';
         row.canMessage = !reason;
+        if (row.canMessage) row.canAttach = true;
         if (reason) row.messageReason = reason;
       }
       options.machineGroup?.merge(loaded);
@@ -1522,6 +1524,7 @@ export function createSwitchboardServer(options = {}) {
         const memberValue = typeof row.canMessage === 'boolean' ? row.canMessage : null;
         const memberReason = typeof row.messageReason === 'string' ? row.messageReason : undefined;
         delete row.canMessage;
+        delete row.canAttach;
         delete row.messageReason;
         if (!messageRows) continue;
         // Contract H1: a member's Desktop app row and its Claude Code CLI row keep the member's own fields. The member sends

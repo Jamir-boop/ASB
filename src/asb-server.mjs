@@ -13,6 +13,7 @@ import { CLAUDE_QUESTION, MUTE_DURATIONS_MS, NEXT_STEP, QUESTION_TEXT, SOURCE_DI
 import { answersFor, checkedDecision, MAX_WAIT_MS, PROVIDERS } from './claude-questions.mjs';
 import { claudeChatFile, MAX_REPLY_BYTES as CHAT_MAX_REPLY_BYTES, readClaudeChat, validChatReply } from './claude-chat.mjs';
 import { openCodeDeliverOutcome, readOpenCodeChat } from './opencode-chat.mjs';
+import { FILE_ID_RE, FILE_MISSING, formatAttachmentSize, MAX_FILES_PER_MESSAGE } from './phone-files.mjs';
 import { CLI_SESSION_IDS } from './session-targets.mjs';
 
 const gzipAsync = promisify(gzip);
@@ -334,14 +335,18 @@ export function createAsbServer({
   async function messageThread(threadId, body, headers = {}, givenDevice = null, localOnly = false) {
     // 1. Switch: the loopback route checks it too (the gateway already does).
     if (!messageReady()) return { status: 404, body: { error: 'Route is not available.' } };
-    // The body: exactly `{ messageId, text }`, 32 lowercase hex, and after trim 1 to 4000 code points with no control character but
-    // a newline and a tab. Above 4000 code points: 413; any other bad shape: 400.
-    if (!exactKeys(body, ['messageId', 'text']) || typeof body.messageId !== 'string' || !/^[0-9a-f]{32}$/.test(body.messageId)
+    // The body: `{ messageId, text, files? }`, 32 lowercase hex, optional 1..4 unique 32-hex file IDs (then text may be empty),
+    // and after trim up to 4000 code points with no control character but newline and tab. Above 4000: 413; any other bad shape: 400.
+    if (!exactKeys(body, ['messageId', 'text'], ['files']) || typeof body.messageId !== 'string' || !/^[0-9a-f]{32}$/.test(body.messageId)
       || typeof body.text !== 'string' || !MESSAGE_TEXT.test(body.text)) return invalidMessage;
+    const hasFiles = Object.hasOwn(body, 'files');
+    if (hasFiles && (!Array.isArray(body.files) || body.files.length < 1 || body.files.length > MAX_FILES_PER_MESSAGE
+      || !body.files.every((id) => typeof id === 'string' && FILE_ID_RE.test(id))
+      || new Set(body.files).size !== body.files.length)) return invalidMessage;
     const text = body.text.trim();
     const points = [...text].length;
     if (points > 4000) return { status: 413, body: { error: 'The message is too long.' } };
-    if (points < 1) return invalidMessage;
+    if (points < 1 && !hasFiles) return invalidMessage;
     // 2. Row: a local `claude-desktop-code` app row, a Claude Code CLI row whose reader marks it `chat`, or a local OpenCode row
     // with the Bridge, takes a phone message; a member row (`m:`) forwards it (contract P2b §3, contracts H1 and H2).
     const thread = threadId === null ? null : await findThreadForAction(threadId);
@@ -349,7 +354,8 @@ export function createAsbServer({
     if (!thread || !(openCodeRow || thread.provider === 'claude-desktop-code'
       && (thread.surface === 'app' || (thread.surface === 'cli' && thread.chat === true)))) return MESSAGE_NOT_ROW;
     // Contract P2b §3: the member route takes a LOCAL row only; its own member row must not forward to a third machine.
-    if (localOnly && thread.remote) return MESSAGE_NOT_ROW;
+    // Contract F: files are supported on LOCAL rows only, never member rows.
+    if ((localOnly || hasFiles) && thread.remote) return MESSAGE_NOT_ROW;
     const device = givenDevice ?? answerDevice(headers);
     if (thread.remote) {
       // The member's own switch and live inbox are its checks; the home keeps no done list, only an in-flight mark.
@@ -378,12 +384,20 @@ export function createAsbServer({
     const known = messageRecord(key);
     if (known) return known.inFlight ? { status: 409, body: { error: 'This message is being sent.' } } : known.reply;
     sentMessages.set(key, { atMs: now(), inFlight: true, reply: null });
-    const fail = (reply) => { sentMessages.delete(key); return reply; };
+    let claimed = null;
+    const fail = (reply) => { claimed?.release(); sentMessages.delete(key); return reply; };
     const send = (status, value) => {
       const reply = { status, body: value };
       sentMessages.set(key, { atMs: now(), inFlight: false, reply });
       return reply;
     };
+    // 3b. Files (contract F): same device, uploaded in last 10 minutes, unused, still on disk.
+    if (hasFiles) {
+      if (!phoneGateway?.files) return fail({ status: 400, body: { error: FILE_MISSING } });
+      const claim = await phoneGateway.files.claimForSend(device.id, body.files);
+      if (!claim.ok) return fail({ status: 400, body: { error: FILE_MISSING } });
+      claimed = claim;
+    }
     // 4. Rate: at most 6 messages per minute per device ID (sliding 60 s); a message counts when it reaches the relay call.
     const times = rateWindow(device.id);
     if (times.length >= 6) return fail(MESSAGE_RATE);
@@ -399,12 +413,14 @@ export function createAsbServer({
     messageRate.set(device.id, times);
     // 7. Deliver: one `/deliver-bound`, and the mark stays for an unknown outcome (the text can have gone out).
     const sender = { machineId: machineIdForAnswer(), sessionId: phoneSessionId(device.id), name: 'Phone', mode: 'unknown', agent: 'phone' };
-    const message = { msgId, text: phoneMessageText(device.name, text), hopChain: [] };
+    const message = { msgId, text: phoneMessageText(device.name, text, claimed?.files || []), hopChain: [] };
     let outcome;
     try { outcome = await machineRelay.deliverBoundPhone(bound.binding, sender, message); }
     catch (error) {
       // A refused request before any write is a relay that cannot run; an unknown error can have sent the text, so keep the mark.
-      return [400, 401, 404].includes(error?.status) ? fail(MESSAGE_NO_RELAY) : send(200, { sent: true });
+      if ([400, 401, 404].includes(error?.status)) return fail(MESSAGE_NO_RELAY);
+      await claimed?.markUsed();
+      return send(200, { sent: true });
     }
     // Contract H2: the frame of an OpenCode session lands as a synthetic message, and a Phone receipt is dropped by design,
     // so its write proves no receipt: `unknown`, never `submitted`. The phone shows the existing unknown text.
@@ -414,6 +430,7 @@ export function createAsbServer({
       if (result.reason === 'rate-limited') return fail(MESSAGE_RATE);
       return fail({ status: 409, body: { error: 'Cannot send now. Try again on the PC.' } });
     }
+    await claimed?.markUsed();
     return send(200, { sent: true });
   }
   async function answerThread(threadId, body, localOnly = false, headers = {}, givenDevice = null) {
@@ -479,8 +496,13 @@ export function createAsbServer({
     const flat = [...String(ask || '').replace(/[\n\t]/g, ' ').trim()].slice(0, 200).join('');
     return `[Sent from the owner's phone (${phoneDeviceName(deviceName)}) through ASB. It answers your question: "${flat}"]\n${reply}`;
   };
-  // The frame text of one phone message (contract P2, network): one line from the phone, then the text as it is.
-  const phoneMessageText = (deviceName, text) => `[Sent from the owner's phone (${phoneDeviceName(deviceName)}) through ASB.]\n${text}`;
+  // The frame text of one phone message (contract P2, network; contract F adds one `Attached file:` line per file before any text).
+  const phoneMessageText = (deviceName, text, files = []) => {
+    const lines = [`[Sent from the owner's phone (${phoneDeviceName(deviceName)}) through ASB.]`];
+    for (const file of files) lines.push(`Attached file: ${file.path} (${file.name}, ${formatAttachmentSize(file.size)})`);
+    if (text) lines.push(text);
+    return lines.join('\n');
+  };
   // The P1 chat reply of one local Desktop Code row, or the P1 404. The member route and the loopback route share it.
   // Contract T: `tools` adds the tool items of the transcript.
   const threadChat = async (thread, limit = 0, tools = false) => {
@@ -492,7 +514,7 @@ export function createAsbServer({
       if (typeof dataDir !== 'string' || !dataDir) return { status: 404, body: { error: 'No chat for this session.' } };
       try {
         const chat = await readOpenCodeChat({ dbPath: path.join(dataDir, 'opencode.db'), sessionId: String(thread.externalId),
-          ...(limit ? { limit } : {}) });
+          ...(limit ? { limit } : {}), ...(tools ? { tools } : {}) });
         return { status: 200, body: { api: 1, threadId: thread.id, ...chat } };
       } catch { return { status: 404, body: { error: 'No chat for this session.' } }; }
     }
@@ -525,10 +547,12 @@ export function createAsbServer({
     const removeSourceMatch = removeSource && url.pathname.match(/^\/api\/sources\/([a-z0-9][a-z0-9-]{0,79})\/remove$/);
     const agentStatusRoute = url.pathname === '/api/agent/status';
     const agentUiRoute = url.pathname === '/api/agent/ui';
-    const phoneReadRoute = phoneGateway && ['/api/phone', '/api/service'].includes(url.pathname);
+    const phoneReadRoute = phoneGateway && (['/api/phone', '/api/service'].includes(url.pathname)
+      || (Boolean(phoneGateway.files) && url.pathname === '/api/phone/files'));
     const phoneRevoke = phoneGateway && url.pathname.match(/^\/api\/phone\/devices\/([a-f0-9]{12})\/revoke$/);
     const phoneActionRoute = phoneGateway && (['/api/phone/settings', '/api/phone/pairing'].includes(url.pathname)
-      || (Boolean(phoneGateway.voice) && url.pathname === '/api/phone/voice') || Boolean(phoneRevoke));
+      || (Boolean(phoneGateway.voice) && url.pathname === '/api/phone/voice')
+      || (Boolean(phoneGateway.files) && url.pathname === '/api/phone/files/delete') || Boolean(phoneRevoke));
     const groupRoute = machineGroup && url.pathname.match(/^\/api\/group(?:\/(invite|join|remove|leave))?$/);
     const bridgeRoute = bridgeCoverage && url.pathname.match(/^\/api\/bridge(?:\/(install))?$/);
     // The receipt route exists only when the relay can send exact receipts.
@@ -561,9 +585,11 @@ export function createAsbServer({
     const messageRoute = Boolean(messageMatch);
     // The voice loopback twin (contract, voice V1); the gateway forwards its read body here. The gate is checked in the handler.
     const transcribeRoute = Boolean(phoneGateway?.voice) && url.pathname === '/api/transcribe';
+    // Contract F: phone file upload loopback twin; the gateway forwards its read body here. The gate is checked in the handler.
+    const filesRoute = Boolean(phoneGateway?.files) && url.pathname === '/api/files';
     const actionRoute = /^\/api\/threads\/[^/]+\/open$/.test(url.pathname) || Boolean(localAction) || unreadSettingsRoute
       || (sourcesRoute && request.method !== 'GET') || Boolean(removeSourceMatch) || phoneActionRoute || paletteRoute || agentUiRoute || engineStopRoute || showWindowRoute || resolveRoute || resolveBoundRoute || listReferencesRoute || sendMemberRoute
-      || claudeWaitRoute || Boolean(claudePoll) || Boolean(answerMatch) || messageRoute || transcribeRoute
+      || claudeWaitRoute || Boolean(claudePoll) || Boolean(answerMatch) || messageRoute || transcribeRoute || filesRoute
       || Boolean(groupRoute?.[1]) || Boolean(bridgeRoute?.[1]) || ['send', 'receipt'].includes(relayRoute) || usageImportRoute || Boolean(usageBackupAction);
     const staticRoutes = ['/', '/switchboard.html', '/switchboard.js', '/switchboard.css', '/icon.svg'];
     const readApiRoute = url.pathname === '/api/dashboard' || Boolean(chatRoute) || panelRoute || eventRoute || (sourcesRoute && request.method === 'GET') || phoneReadRoute || agentStatusRoute
@@ -993,6 +1019,7 @@ export function createAsbServer({
       try {
         let result;
         if (phoneReadRoute && url.pathname === '/api/service') result = { service: Boolean(serviceMode), pid: process.pid };
+        else if (phoneReadRoute && url.pathname === '/api/phone/files') result = await phoneGateway.files.status();
         // The gateway never forwards this Preferences route. The voice entry carries the URL and `hasKey` only, never the key.
         else if (phoneReadRoute) result = { ...await phoneGateway.status(),
           ...(phoneGateway.voice ? { voice: await phoneGateway.voice.status() } : {}),
@@ -1023,6 +1050,8 @@ export function createAsbServer({
               return;
             }
             result = await phoneGateway.updateSettings(body);
+          } else if (url.pathname === '/api/phone/files/delete') {
+            result = await phoneGateway.files.deleteAll();
           } else result = phoneRevoke ? await phoneGateway.revokeDevice(phoneRevoke[1]) : await phoneGateway.createPairing();
         }
         sendJson(response, 200, result);
@@ -1356,6 +1385,19 @@ export function createAsbServer({
         const result = await phoneGateway.voice.receive({ deviceId: answerDevice(request.headers).id, contentType: body.type, audio: body.audio });
         sendJson(response, result.status, result.body);
       } catch { sendJson(response, 502, { error: 'Cannot turn the recording into text.' }); }
+      return;
+    }
+
+    if (filesRoute) {
+      response.setHeader('Cache-Control', 'no-store');
+      if (!messageReady()) { sendJson(response, 404, { error: 'Route is not available.' }); return; }
+      let body;
+      try { body = await phoneGateway.files.readBody(request); }
+      catch (error) { sendJson(response, error.statusCode || 400, { error: error.message }); return; }
+      try {
+        const result = await phoneGateway.files.receive({ deviceId: answerDevice(request.headers).id, rawName: body.name, data: body.data });
+        sendJson(response, result.status, result.body);
+      } catch { sendJson(response, 500, { error: 'Cannot save the file.' }); }
       return;
     }
 
