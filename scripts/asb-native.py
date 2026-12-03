@@ -392,12 +392,13 @@ def copy_values(row):
     def safe(text):
         # Printable ASCII with no space or line break; the engine checks the grammar.
         return isinstance(text, str) and 1 <= len(text) <= 384 and all("\x21" <= char <= "\x7e" for char in text)
-    new_engine = "reference" in row or "referenceUnavailable" in row
+    new_engine = "reference" in row or "referenceUnavailable" in row or "compactReference" in row
     code, machine = row.get("referenceUnavailable"), str(row.get("machineName") or "")
     short = row.get("sessionReference") if new_engine else session_reference(row)
     short_reason = None if safe(short) else REFERENCE_REASONS["unsupported-type" if code == "unsupported-type" else "invalid-app-id"]
-    full = row.get("reference")
-    if safe(full):
+    compact, full = row.get("compactReference"), row.get("reference")
+    absolute = compact if safe(compact) else (full if safe(full) else None)
+    if absolute is not None:
         full_reason = None
     elif not new_engine:
         full_reason = "The ASB engine is older. Quit ASB and start it again."
@@ -407,7 +408,7 @@ def copy_values(row):
         full_reason = REFERENCE_REASONS[code].format(machine=machine)
     else:
         full_reason = "ASB cannot make a full reference for this session."
-    return (None if short_reason else short), short_reason, (None if full_reason else full), full_reason
+    return (None if short_reason else short), short_reason, absolute, full_reason
 
 
 MUTE_CHOICES = ("30m", "1h", "8h", "1d", "always")

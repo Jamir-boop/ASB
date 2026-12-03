@@ -805,18 +805,21 @@ private val REFERENCE_REASONS = mapOf(
     "ambiguous-source" to "More than one profile reads this session. ASB cannot pick one.",
 )
 
+// Printable ASCII with no space or line break; the engine checks the grammar.
+internal fun safeReference(value: String): Boolean = value.length in 1..384 && value.all { it in '!'..'~' }
+
 /**
- * Port of the absolute part of copy_values: (the `asb:1/...` reference to copy, "") when it is one safe line, else
- * (null, the reason that the Copy reference button shows).
+ * Port of the absolute part of copy_values: (the `asb:<m>/<h>` or `asb:1/...` reference to copy, "") when it is one safe
+ * line, else (null, the reason that the Copy reference button shows).
  */
 fun copyReference(row: Thread): Pair<String?, String> {
+    if (safeReference(row.compactReference)) return row.compactReference to ""
     val full = row.reference
-    // Printable ASCII with no space or line break; the engine checks the grammar.
-    if (full.length in 1..384 && full.all { it in '!'..'~' }) return full to ""
+    if (safeReference(full)) return full to ""
     val code = row.referenceUnavailable
     val machine = row.machineName.ifEmpty { "The other machine" }
     return null to when {
-        full.isEmpty() && code.isEmpty() -> "The ASB engine on the PC is older. Update ASB on the PC."
+        row.compactReference.isEmpty() && full.isEmpty() && code.isEmpty() -> "The ASB engine on the PC is older. Update ASB on the PC."
         code == "unknown-source" && row.remote -> "$machine did not send the profile of this session."
         code in REFERENCE_REASONS -> REFERENCE_REASONS.getValue(code).replace("<machine>", machine)
         else -> "ASB cannot make a full reference for this session."

@@ -320,7 +320,7 @@ drawer** switches, **Pin order** (**Earlier** and **Later**) for a pinned row,
 and **Mark read when done** for a Working row. A control that the row does not
 allow is dimmed, TalkBack says that it is disabled, and a line under it says
 why (for example `ASB does not open CLI sessions.`). **Copy reference** copies
-the absolute reference of the row (`asb:1/...`), and the button says `Copied`
+the absolute reference of the row (`asb:<m>/<h>`, or `asb:1/...` from an older engine), and the button says `Copied`
 with a check for a moment, as on the PC;
 when the PC has no reference for the row, the button is dimmed with the reason.
 **Mute** offers the PC times as five chips of one width, three then two (`30 min`, `1 hour`, `8 hours`, `1 day`, `Always`),

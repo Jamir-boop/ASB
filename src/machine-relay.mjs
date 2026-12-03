@@ -71,7 +71,7 @@ export function validRelayBody(value, { withMachine = false } = {}) {
 
 // The exact member routes (SYSTEM_OVERVIEW.md, "Exact member sends"). The one reason enum of both v2 replies.
 export const EXACT_REASONS = ['invalid-reference', 'unsupported-reference-version', 'no-machine-identity', 'unknown-machine', 'stale-source',
-  'stale-source-scope', 'ambiguous-identity', 'unsupported-platform', 'unsupported-type', 'source-disabled', 'not-found', 'ambiguous-source',
+  'stale-source-scope', 'ambiguous-identity', 'ambiguous-compact-reference', 'unsupported-platform', 'unsupported-type', 'source-disabled', 'not-found', 'ambiguous-source',
   'native-scope-unavailable', 'not-live', 'not-mapped', 'target-unavailable', 'relay-unavailable', 'binding-expired', 'target-changed',
   'too-large', 'rate-limited'];
 const validTarget = (value, machineId) => {
@@ -530,7 +530,7 @@ export function createRelaySupervisor({ group, port, sourceToken, root = ROOT, e
     // The sending side of one exact member send: resolve, then at most one deliver, to the reference's machine only.
     // Never a v1 request, a second deliver, or another member. The reply is { outcome, reason? }.
     // `returnTo` is the registry record of the sending task's receiver: the receipts of the member go to its outbox.
-    async sendExact({ identity, sender, message, remainingMs, returnTo }) {
+    async sendExact({ identity, sender, message, remainingMs, returnTo, receiptReference }) {
       const notSent = (reason) => ({ outcome: 'not-sent', reason });
       pruneAttempts();
       if (attempts.has(message?.msgId)) return notSent('invalid-request');
@@ -555,7 +555,7 @@ export function createRelaySupervisor({ group, port, sourceToken, root = ROOT, e
       const body = { api: 2, target, sender: { ...sender, machineId: selfId() }, message, remainingMs: deliverMs - 1_000 };
       if (!validDeliverRequest(body, identity.machineId)) return notSent('invalid-request');
       // Saved before the deliver: the receipt can come before its reply. A not-sent result gives no receipt.
-      attempts.set(message.msgId, { certFingerprint: state.member.certFingerprint, reference: identity.reference, returnTo,
+      attempts.set(message.msgId, { certFingerprint: state.member.certFingerprint, reference: receiptReference || identity.reference, returnTo,
         expiresAtMs: now() + ATTEMPT_MS, controls: 0 });
       while (attempts.size > ATTEMPTS) attempts.delete(attempts.keys().next().value);
       const result = await (async () => {

@@ -30,9 +30,10 @@ class MentionsTest {
     private val fixedId = "0123456789abcdef0123456789abcdef"
 
     private fun row(id: String, title: String, reference: String, updatedAtMs: Long = 0, provider: String = "claude-desktop-code",
-        providerLabel: String = "Claude Desktop Code", remote: Boolean = false, machine: String = "") =
-        Thread(id = id, title = title, reference = reference, updatedAtMs = updatedAtMs, provider = provider,
-            providerLabel = providerLabel, remote = remote, machineName = machine)
+        providerLabel: String = "Claude Desktop Code", remote: Boolean = false, machine: String = "",
+        compactReference: String = "") =
+        Thread(id = id, title = title, reference = reference, compactReference = compactReference, updatedAtMs = updatedAtMs,
+            provider = provider, providerLabel = providerLabel, remote = remote, machineName = machine)
 
     @Test fun theTitleLosesControlCharactersAndIsCutAtSixtyCodePoints() {
         assertEquals("AB CD", mentionTitle("A\nB\t CD"))
@@ -51,6 +52,20 @@ class MentionsTest {
         assertEquals(reference, item.reference)
         assertEquals("@Fix ($reference)", mentionToken(item))
         assertEquals("Hi @Fix ($reference) ", mentionInsert("Hi @Fi", Mention(start = 3, end = 6, query = "Fi"), item))
+    }
+
+    @Test fun mentionTokenPrefersCompactReferenceAndFallsBackToFull() {
+        val full = "asb:1/0123456789abcdef/codex/0123456789abcdef0123456789abcdef/codex:11111111-1111-4111-8111-111111111111"
+        val compact = "asb:0123/abcdefgh"
+        val withCompact = mentionCandidates(listOf(row("cl/1", "Fix", full, compactReference = compact)), "").single()
+        assertEquals("@Fix ($compact)", mentionToken(withCompact))
+        assertEquals("Hi @Fix ($compact) ", mentionInsert("Hi @Fi", Mention(start = 3, end = 6, query = "Fi"), withCompact))
+        // An unsafe compact reference (space or control char) falls back to the full reference.
+        val unsafe = mentionCandidates(listOf(row("cl/1", "Fix", full, compactReference = "asb:0123/abcd ef")), "").single()
+        assertEquals("@Fix ($full)", mentionToken(unsafe))
+        // An older PC with no compactReference keeps the full reference.
+        val older = mentionCandidates(listOf(row("cl/1", "Fix", full)), "").single()
+        assertEquals("@Fix ($full)", mentionToken(older))
     }
 
     @Test fun anAtOpensOnlyAtTheStartOrAfterASpaceOrNewline() {

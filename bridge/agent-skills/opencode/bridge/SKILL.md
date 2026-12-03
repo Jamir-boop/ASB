@@ -1,6 +1,6 @@
 ---
 name: bridge
-description: Use for asb:1/ session references and messages to Codex tasks or other machines.
+description: Use for asb: session references and messages to Codex tasks or other machines.
 ---
 
 # ASB Bridge for OpenCode
@@ -11,4 +11,4 @@ description: Use for asb:1/ session references and messages to Codex tasks or ot
 4. Put all that you have to say into one message. Put text of more than about 2,000 characters in a file, and send the path.
 5. Success means only that the text reached the socket. A `Phone` row takes no frame: its reply is `recorded`. A missing receipt or answer is not a failure. Do not send again, not by another name or route: it can arrive twice.
 6. Never send a secret, a credential, or an `.env` value to another agent.
-7. Give an `asb:1/...` value as `reference`. Never take the UUID out of it.
+7. Give an `asb:<m>/<h>` or `asb:1/...` value as `reference`. Never take the UUID out of it.

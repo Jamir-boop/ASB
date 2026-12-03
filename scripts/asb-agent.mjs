@@ -8,6 +8,7 @@ import { storeIdentity } from '../src/app-sources.mjs';
 import { CHANGED_MESSAGE, QUESTIONS_ONLY, changeClaudeHook, claudeHookStatus, homeForm, installedLauncher, phoneHookLauncher, readHookTargets } from '../src/claude-hook.mjs';
 import { processStart, readLiveClaudeRegistry } from '../src/claude-registry.mjs';
 import { changeCodexHook, codexHookStatus, readCodexHookTargets } from '../src/codex-hook.mjs';
+import { formatCompactReference } from '../src/session-references.mjs';
 import { readServiceRuntime, requestInstance } from './asb-instance.mjs';
 
 const editable = ['provider', 'label', 'dataDir', 'launcher', 'enabled', 'projectsDir', 'remoteClaude', 'color', 'showMarker'];
@@ -238,7 +239,11 @@ async function run(args, rememberRuntime) {
     if (!value.ok) throw failure(typeof value.code === 'string' ? value.code : 'invalid_response', typeof value.message === 'string' ? value.message : 'ASB could not resolve the reference.');
     if (Object.hasOwn(value, 'sendName') && (typeof value.sendName !== 'string' || !value.sendName.length || value.sendName.length > 256
       || /[\p{C}\p{Zl}\p{Zp}]/u.test(value.sendName))) delete value.sendName;
-    return { ...value, ok: true, command: parsed.command };
+    let compactReference;
+    if (typeof value.identity?.reference === 'string') {
+      try { compactReference = formatCompactReference(value.identity.reference); } catch {}
+    }
+    return { ...value, ...(compactReference ? { compactReference } : {}), ok: true, command: parsed.command };
   }
   const report = await sources(runtime);
   if (parsed.command === 'peers') return listPeers(report.sources);
@@ -296,6 +301,7 @@ function human(result) {
   if (result.command === 'sources.get') return JSON.stringify(result.source, null, 2);
   if (result.command === 'resolve-session') {
     const lines = [`Session reference (${result.form}): ${result.availability}.`];
+    if (typeof result.compactReference === 'string') lines.push(`Short reference: ${printable(result.compactReference)}`);
     if (result.identity) lines.push(`Reference: ${printable(result.identity.reference)}`);
     if (result.referenceUnavailable) lines.push(`No full reference: ${printable(result.referenceUnavailable)}.`);
     if (result.display) lines.push(`Machine: ${printable(result.display.machineName ?? 'unknown')}. Source: ${printable(result.display.sourceName ?? 'unknown')}.${result.display.providerLabel ? ` App: ${printable(result.display.providerLabel)}.` : ''}`);

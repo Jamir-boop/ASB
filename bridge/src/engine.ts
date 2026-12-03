@@ -68,30 +68,45 @@ export async function remotePeers(runtime: EngineRuntime) {
   }).slice(0, 256);
 }
 
-// A full session reference as the engine and send_message take it.
+// A session reference (compact asb:<m>/<h> or full asb:1/...) as the engine and send_message take it.
 export const referenceText = z.string().max(384).regex(/^asb:[\x21-\x7e]+$/);
+export const compactReferenceText = z.string().regex(/^asb:[0-9a-f]{4}\/[a-z2-7]{8}$/);
 const reason = z.string().max(64).regex(/^[a-z][a-z-]*$/);
-// Exactly one of reference or referenceUnavailable, and no other key.
+// Exactly one of reference (with optional compactReference) or referenceUnavailable, and no other key.
 const listItem = <T extends z.ZodRawShape>(keys: T) =>
-  z.union([z.strictObject({ ...keys, reference: referenceText }), z.strictObject({ ...keys, referenceUnavailable: reason })]);
+  z.union([
+    z.strictObject({ ...keys, reference: referenceText, compactReference: compactReferenceText.optional() }),
+    z.strictObject({ ...keys, referenceUnavailable: reason }),
+  ]);
 const localItem = listItem({ sessionId: uuid });
 const remoteItem = listItem({ machineId: z.string().regex(/^[a-f0-9]{16}$/), sessionId: uuid });
 const listReply = z.strictObject({ apiVersion: z.literal(1), ok: z.literal(true), pid: z.number().int().positive(),
   local: z.array(z.unknown()), remote: z.array(z.unknown()) });
-export type ListedReference = { reference: string } | { referenceUnavailable: string };
+export type ListedReference = { reference: string; fullReference?: string } | { referenceUnavailable: string };
 
 // The reference of each listed session, or its reason code: keyed by sessionId (local) and <machineId>:<sessionId> (remote).
 // Invalid items are dropped. Any error or other reply gives an empty map, so list_sessions stays as it is without the engine.
 export async function listReferences(runtime: EngineRuntime, caller: { runtimeSessionId: string; configDir: string }) {
   const found = new Map<string, ListedReference>();
-  let reply: z.infer<typeof listReply>;
+  const baseBody = { caller, hostCheck: true, ...(isWindows() ? { pipeProof: true } : {}) };
+  let raw: unknown;
   // On Windows the engine binds only for a bridge that proves the pipe server before each bound write.
-  try { reply = listReply.parse(await engineRequest(runtime, '/api/agent/list-references', { method: 'POST',
-    body: { caller, hostCheck: true, ...(isWindows() ? { pipeProof: true } : {}) } })); }
+  try {
+    raw = await engineRequest(runtime, '/api/agent/list-references', { method: 'POST', body: { ...baseBody, compact: true } });
+  } catch (error) {
+    // An older engine rejects the unknown compact key with HTTP 400: retry once without it.
+    if (!(error instanceof Error && error.message === 'The ASB engine answered HTTP 400')) return found;
+    try { raw = await engineRequest(runtime, '/api/agent/list-references', { method: 'POST', body: baseBody }); }
+    catch { return found; }
+  }
+  let reply: z.infer<typeof listReply>;
+  try { reply = listReply.parse(raw); }
   catch { return found; }
   if (reply.pid !== runtime.pid) return found;
-  const value = (item: { reference?: string; referenceUnavailable?: string }): ListedReference =>
-    item.reference !== undefined ? { reference: item.reference } : { referenceUnavailable: item.referenceUnavailable! };
+  const value = (item: { reference: string; compactReference?: string | undefined } | { referenceUnavailable: string }): ListedReference =>
+    'reference' in item
+      ? (item.compactReference !== undefined ? { reference: item.compactReference, fullReference: item.reference } : { reference: item.reference })
+      : { referenceUnavailable: item.referenceUnavailable };
   for (const entry of reply.local.slice(0, 256)) {
     const item = localItem.safeParse(entry);
     if (item.success) found.set(item.data.sessionId, value(item.data));

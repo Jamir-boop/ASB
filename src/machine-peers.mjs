@@ -7,7 +7,7 @@ import { gunzip } from 'node:zlib';
 import { ACTION_AT, CLAUDE_QUESTION, OFFLINE_MEMBER, QUESTION_AT, byRowTime, rowEffortValue, rowModelValue, sessionKeyLookup, sessionMessageKeys, sortSessionMessages, switchboardRefreshInterval } from './switchboard.mjs';
 import { checkedApproval, checkedQuestions } from './claude-questions.mjs';
 import { SESSION_MESSAGE_WINDOW_MS } from './codex-data.mjs';
-import { rowReference, shortReference, validScopeTag } from './session-references.mjs';
+import { formatCompactReference, rowReference, shortReference, validScopeTag } from './session-references.mjs';
 import { validSessions } from './usage-aggregation.mjs';
 
 const gunzipAsync = promisify(gunzip);
@@ -181,6 +181,7 @@ export function mergePeerRows(dashboard, peerStates, self, nowMs = Date.now()) {
       // A member-sent code only blocks: with no tag, 'ambiguous-source' (a shared CLI row) replaces 'old-peer'.
       const reference = !referenceScope && referenceUnavailable === 'ambiguous-source' ? { referenceUnavailable }
         : rowReference(row, { machineId: member.machineId, sourceId: row.sourceId, scopeTag: referenceScope }, 'old-peer');
+      const compactReference = typeof reference.reference === 'string' ? formatCompactReference(reference.reference) : null;
       // A member row has no sourceName, so the host is the provider fallback.
       const sessionReference = shortReference(row);
       // The question and permission times are not row fields: the tracker reads them from QUESTION_AT and ACTION_AT, as for a local row.
@@ -192,7 +193,7 @@ export function mergePeerRows(dashboard, peerStates, self, nowMs = Date.now()) {
       const memberChat = flags?.chat === true && (row.provider === 'claude-desktop-code'
         ? (row.surface === 'app' || (row.surface === 'cli' && chat === true))
         : (row.provider === 'opencode' || row.provider === 'codex') && chat === true);
-      peerRows.push(Object.defineProperties({ ...row, ...reference, ...(sessionReference ? { sessionReference } : {}), id: rowId(row.id),
+      peerRows.push(Object.defineProperties({ ...row, ...reference, ...(compactReference ? { compactReference } : {}), ...(sessionReference ? { sessionReference } : {}), id: rowId(row.id),
         machineId: member.machineId, machineName: member.name, remote: true, globalId: `${member.machineId}:${row.id}`,
         remoteCache: false, canOpen: false, appDeepLink: '',
         ...(memberMessage ? { canMessage, ...(typeof messageReason === 'string' ? { messageReason } : {}) } : {}),

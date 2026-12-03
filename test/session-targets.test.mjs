@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { formatReference, rowReference, shortReference } from '../src/session-references.mjs';
+import { formatCompactReference, formatReference, rowReference, shortReference } from '../src/session-references.mjs';
 import { CLI_SESSION_IDS, bindLocalTarget, bindMemberTarget, memberTarget, notSentMessage, referencesForList, resolveSessionReference } from '../src/session-targets.mjs';
 
 // Synthetic data only. Platform-neutral (test/windows-tests.json).
@@ -29,7 +29,8 @@ const members = [{ machineId: SELF, name: 'desk', online: true, isSelf: true }, 
 const local = (extra) => {
   const row = { id: extra.externalId, remote: false, providerLabel: 'Codex', ...SECRET, ...extra };
   const sourceName = { codex: 'codex', 'claude-desktop-code': 'claude', work: 'work-profile' }[row.sourceId];
-  Object.assign(row, { sourceName }, rowReference(row, { machineId: SELF, sourceId: row.sourceId, scopeTag: tags.get(row.sourceId) }));
+  const ref = rowReference(row, { machineId: SELF, sourceId: row.sourceId, scopeTag: tags.get(row.sourceId) });
+  Object.assign(row, { sourceName }, ref, ref.reference ? { compactReference: formatCompactReference(ref.reference) } : {});
   const short = shortReference(row);
   return short ? { ...row, sessionReference: short } : row;
 };
@@ -40,7 +41,8 @@ const cacheRow = local({ provider: 'claude-desktop-code', sourceId: 'claude-desk
 const memberRow = (machineId, extra = {}) => {
   const row = { id: `m:${machineId}:x`, remote: true, machineId, provider: 'codex', providerLabel: 'Codex', surface: 'app',
     sourceId: 'codex', sourceLabel: 'Home Codex', externalId: UUID_2, ...SECRET, ...extra };
-  return { ...row, ...rowReference(row, { machineId, sourceId: row.sourceId, scopeTag: machineId === OLD ? undefined : SCOPE_M }, 'old-peer') };
+  const ref = rowReference(row, { machineId, sourceId: row.sourceId, scopeTag: machineId === OLD ? undefined : SCOPE_M }, 'old-peer');
+  return { ...row, ...ref, ...(ref.reference ? { compactReference: formatCompactReference(ref.reference) } : {}) };
 };
 const memberFound = memberRow(MEMBER);
 const oldRow = memberRow(OLD);
@@ -330,9 +332,9 @@ const UUID_7 = '99999999-9999-4999-8999-999999999999';
 const UUID_8 = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const UUID_9 = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const UUID_10 = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
-const listFor = async (list, { io, listed = [], pipeProof, hostCheck, ...overrides } = {}) => {
+const listFor = async (list, { io, listed = [], pipeProof, hostCheck, compact, ...overrides } = {}) => {
   const fake = io ?? fakeIo({ registry: async (configDir) => { fake.calls.push(['registry', configDir]); return { root: ROOT, records: list }; } });
-  const result = await referencesForList({ caller, pipeProof, hostCheck }, { ...boundContext, ...overrides }, fake.io ?? fake, listed);
+  const result = await referencesForList({ caller, pipeProof, hostCheck, compact }, { ...boundContext, ...overrides }, fake.io ?? fake, listed);
   const text = JSON.stringify(result);
   for (const value of ['/synthetic/', 'procStart', 'returnTo', 'configDir', 'binding', 'messagingSocketPath', SECRET.title, SECRET.cwd, '"name"']) {
     assert.equal(text.includes(value), false, `${value} must not be in the reply`);
@@ -412,8 +414,9 @@ const AGY = '77777777-7777-4777-8777-777777777777';
 const SCOPE_A = 'ac'.repeat(16);
 const agySources = [...sources, { id: 'agy', provider: 'antigravity', label: 'Antigravity CLI', enabled: true }];
 // The `local` helper reads the module tags; an agy reference needs its own scope tag.
+const agyRef = rowReference({ provider: 'antigravity', externalId: AGY, sourceId: 'agy' }, { machineId: SELF, sourceId: 'agy', scopeTag: 'ac'.repeat(16) });
 const agyRow = { ...local({ provider: 'antigravity', sourceId: 'agy', externalId: AGY, providerLabel: 'Antigravity CLI', surface: 'cli', sourceName: 'antigravity' }),
-  ...rowReference({ provider: 'antigravity', externalId: AGY, sourceId: 'agy' }, { machineId: SELF, sourceId: 'agy', scopeTag: 'ac'.repeat(16) }) };
+  ...agyRef, compactReference: formatCompactReference(agyRef.reference) };
 const agyContext = { ...boundContext, sources: agySources, tags: new Map([...tags, ['agy', SCOPE_A]]), threads: [...boundContext.threads, agyRow] };
 const agyTarget = record(40, AGY, 'agy-asb-bridge');
 
@@ -567,9 +570,99 @@ test('referencesForList checks a Desktop record by hostSessionId and keeps the i
     [{ sessionId: CLI_OTHER, referenceUnavailable: 'unsupported-type' }]);
 });
 
+test('compact references resolve across every session type and member rows, handle collisions, bind, and list on opt-in', async () => {
+  const SCOPE_OC = 'de'.repeat(16);
+  const allSources = [...agySources, { id: 'opencode', provider: 'opencode', label: 'OpenCode', enabled: true }];
+  const allTags = new Map([...tags, ['agy', SCOPE_A], ['opencode', SCOPE_OC]]);
+  const openCodeRef = rowReference({ provider: 'opencode', surface: 'app', externalId: 'ses_abc123' }, { machineId: SELF, sourceId: 'opencode', scopeTag: SCOPE_OC });
+  const openCodeRow = { id: 'opencode:ses_abc123', remote: false, provider: 'opencode', providerLabel: 'OpenCode', surface: 'app',
+    sourceId: 'opencode', sourceName: 'opencode', externalId: 'ses_abc123', ...SECRET, ...openCodeRef, compactReference: formatCompactReference(openCodeRef.reference) };
+  const allThreads = [codexRow, desktopRow, cliRow, cacheRow, openCodeRow, agyRow, memberFound];
+  const allCtx = { sources: allSources, tags: allTags, threads: allThreads };
+
+  // Round-trip resolution for every session type and location.
+  for (const [row, expectedType, expectedLocation] of [
+    [codexRow, 'codex', 'local'],
+    [desktopRow, 'claude-local', 'local'],
+    [cliRow, 'claude-cli', 'local'],
+    [cacheRow, 'claude-remote', 'native-remote-observation'],
+    [openCodeRow, 'opencode', 'local'],
+    [agyRow, 'agy', 'local'],
+    [memberFound, 'codex', 'member'],
+  ]) {
+    const res = resolve(row.compactReference, undefined, allCtx);
+    assert.deepEqual([res.ok, res.form, res.availability, res.location, res.identity?.type, res.identity?.reference],
+      [true, 'full', 'found', expectedLocation, expectedType, row.reference], expectedType);
+  }
+
+  // Member offline and --source scope mismatch follow the full branch.
+  const offline = resolve(memberFound.compactReference, undefined, { ...allCtx, members: [{ ...members[1], online: false }] });
+  assert.deepEqual([offline.ok, offline.availability, offline.location, offline.identity?.reference],
+    [true, 'machine-offline', 'member', memberFound.reference]);
+  failed(resolve(codexRow.compactReference, 'work', allCtx), 'scope-mismatch');
+
+  // Not-found compact reference returns form: 'compact' with null identity.
+  assert.deepEqual(resolve('asb:0123/aaaaaaaa', undefined, allCtx), { apiVersion: 1, ok: true, form: 'compact',
+    identity: null, display: null, location: null, availability: 'not-found' });
+
+  // Collision (two rows sharing one compactReference) fails with ambiguous-compact-reference.
+  const colliding = { ...workRow, compactReference: codexRow.compactReference };
+  const collision = resolve(codexRow.compactReference, undefined, { ...allCtx, threads: [codexRow, colliding] });
+  failed(collision, 'ambiguous-compact-reference');
+  assert.equal(collision.message, 'More than one session has this short reference. Use the full reference.');
+  const crossCollision = resolve(codexRow.compactReference, undefined, { ...allCtx, threads: [codexRow, { ...memberFound, compactReference: codexRow.compactReference }] });
+  failed(crossCollision, 'ambiguous-compact-reference');
+
+  // bindLocalTarget accepts compact references and produces full bindings; not-found/collision/member fail cleanly.
+  assert.deepEqual((await bind(soloRow.compactReference)).binding, (await bind(soloRow.reference)).binding);
+  assert.deepEqual((await bind(cliRow.compactReference)).binding, (await bind(cliRow.reference)).binding);
+  assert.deepEqual((await bind(desktopRow.compactReference, { io: records([callerRecord, desktopRecord(CLI_NOW)]), hostCheck: true, threads: desktopContext.threads })).binding,
+    (await bind(desktopRow.reference, { io: records([callerRecord, desktopRecord(CLI_NOW)]), hostCheck: true, threads: desktopContext.threads })).binding);
+  const agyIo = fakeIo({ registry: async () => ({ root: ROOT, records: [callerRecord, agyTarget] }) }).io;
+  assert.deepEqual((await bindLocalTarget({ reference: agyRow.compactReference, caller, msgId: MSG, remainingMs: 10_000 }, agyContext, agyIo)).binding,
+    (await bindLocalTarget({ reference: agyRow.reference, caller, msgId: MSG, remainingMs: 10_000 }, agyContext, agyIo)).binding);
+  failed(await bind('asb:0123/aaaaaaaa'), 'not-found');
+  failed(await bind(soloRow.compactReference, { threads: [soloRow, { ...workRow, compactReference: soloRow.compactReference }] }), 'ambiguous-compact-reference');
+  failed(await bind(memberFound.compactReference), 'member-target');
+
+  // memberTarget accepts a compact member reference and returns the full identity.
+  const memberRes = await member(memberFound.compactReference);
+  assert.equal(memberRes.ok, true);
+  assert.deepEqual(memberRes.identity, ident(memberFound.reference, MEMBER, 'codex', SCOPE_M, 'codex', UUID_2));
+  failed(await member('asb:fedc/aaaaaaaa'), 'not-found');
+  failed(await member(soloRow.compactReference), 'local-target');
+  failed(await member(memberFound.compactReference, { threads: [memberFound, { ...soloRow, compactReference: memberFound.compactReference }] }),
+    'ambiguous-compact-reference');
+
+  // bindMemberTarget accepts a compact reference and binds to the full target.
+  const { io: mIo } = homeIo({ [HOME_2]: [codexTarget] });
+  assert.deepEqual((await bindMember(soloRow.compactReference, mIo)).binding, (await bindMember(soloRow.reference, mIo)).binding);
+  failed(await bindMember('asb:0123/aaaaaaaa', mIo), 'not-found');
+
+  // referencesForList includes compactReference only when compact: true is requested.
+  const listRecords = [callerRecord, cliTarget, codexTarget];
+  const listed = [{ machineId: MEMBER, sessionId: UUID_2 }];
+  const withCompact = (await listFor(listRecords, { listed, compact: true })).result;
+  assert.deepEqual(withCompact.local, [
+    { sessionId: UUID_4, reference: cliRow.reference, compactReference: cliRow.compactReference },
+    { sessionId: UUID_3, reference: soloRow.reference, compactReference: soloRow.compactReference },
+  ]);
+  assert.deepEqual(withCompact.remote, [
+    { machineId: MEMBER, sessionId: UUID_2, reference: memberFound.reference, compactReference: memberFound.compactReference },
+  ]);
+  const withoutCompact = (await listFor(listRecords, { listed })).result;
+  assert.deepEqual(withoutCompact.local, [
+    { sessionId: UUID_4, reference: cliRow.reference },
+    { sessionId: UUID_3, reference: soloRow.reference },
+  ]);
+  assert.deepEqual(withoutCompact.remote, [
+    { machineId: MEMBER, sessionId: UUID_2, reference: memberFound.reference },
+  ]);
+});
+
 test('every code has a not-sent message that ends with a period and has no em dash', () => {
   for (const code of ['invalid-reference', 'unsupported-reference-version', 'scope-mismatch', 'scope-required', 'no-machine-identity', 'unknown-machine',
-    'stale-source', 'stale-source-scope', 'ambiguous-identity', 'evidence-incomplete', 'member-target', 'peer-upgrade-required', 'local-target',
+    'stale-source', 'stale-source-scope', 'ambiguous-identity', 'ambiguous-compact-reference', 'evidence-incomplete', 'member-target', 'peer-upgrade-required', 'local-target',
     'unsupported-platform', 'unsupported-type', 'host-check-required', 'source-disabled', 'not-found', 'caller-unregistered', 'native-scope-unavailable', 'ambiguous-source',
     'not-live', 'not-mapped', 'machine-offline', 'capability-unknown', 'refused', 'too-large', 'rate-limited', 'target-unavailable',
     'relay-unavailable', 'binding-expired', 'target-changed', 'invalid-request', 'bridge-upgrade-required']) {
