@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { AppSourceRegistry } from '../src/app-sources.mjs';
 import { validChatReply } from '../src/claude-chat.mjs';
 import { exportBody, exportLocalSessions, mergePeerRows, validExport } from '../src/machine-peers.mjs';
@@ -138,7 +139,7 @@ test('a Codex row without a resolvable rollout has no chat flag, and an archived
   assert.equal(archived.threads[0].chat, undefined);
 });
 
-test('the Codex chat route gives 404 for a missing row in the database, a remote-cache row, and a `.zst` rollout', async (t) => {
+test('the Codex chat route gives 404 for a missing row in the database, a remote-cache row, and a corrupt `.zst` rollout', async (t) => {
   const f = await fixture(t);
   const file = await rollout(f.dataDir, THREAD, [userMessage(1, 'A prompt.')]);
   seedThread(f.databasePath, OTHER, file);
@@ -151,12 +152,30 @@ test('the Codex chat route gives 404 for a missing row in the database, a remote
   // A remote-cache row: no reader, so no route path.
   const cache = await server(t, { home: f.home, rows: [codexRow({ dataDir: f.dataDir, remoteCache: true })] });
   assert.deepEqual(await cache.chat(`codex:${THREAD}`), [404, { error: 'No chat for this session.' }]);
-  // A `.zst` rollout: the reader refuses it, the route gives the 404.
+  // A corrupt `.zst` rollout: the reader throws, the route gives the 404.
   const zst = path.join(f.dataDir, 'sessions', `rollout-${THREAD}.jsonl.zst`);
   await writeFile(zst, 'not-read');
   seedThread(f.databasePath, THREAD, zst);
   const compressed = await server(t, { home: f.home, rows: [codexRow({ dataDir: f.dataDir })] });
   assert.deepEqual(await compressed.chat(`codex:${THREAD}`), [404, { error: 'No chat for this session.' }]);
+});
+
+test('the Codex chat route gives 200 for a row whose plain log is gone and whose `.zst` exists', { skip: !zlib.zstdCompressSync && 'Node has no zstd (before 22.15)' }, async (t) => {
+  const f = await fixture(t);
+  // Codex compressed the log: the plain path is in the database, only the `.zst` is on disk.
+  const plain = path.join(f.dataDir, 'sessions', `rollout-${THREAD}.jsonl`);
+  await writeFile(`${plain}.zst`, zlib.zstdCompressSync([userMessage(1, 'Compressed prompt.'), agentMessage(2, 'Compressed reply.')]
+    .map((record) => JSON.stringify(record)).join('\n') + '\n'));
+  seedThread(f.databasePath, THREAD, plain);
+  const row = codexRow({ dataDir: f.dataDir });
+  const live = await server(t, { home: f.home, rows: [row] });
+  const [boardRow] = await live.rowsOf();
+  assert.equal(boardRow.chat, true);
+  const [status, reply] = await live.chat(row.id);
+  assert.equal(status, 200);
+  assert.deepEqual([reply.api, reply.threadId, reply.turns.map((turn) => [turn.role, turn.text])],
+    [1, row.id, [['user', 'Compressed prompt.'], ['assistant', 'Compressed reply.']]]);
+  assert.notEqual(validChatReply(reply), null);
 });
 
 test('a Codex row with no live Bridge record is not-live, with the relay off it is relay, and an archived row is unsupported', async (t) => {

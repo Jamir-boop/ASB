@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { MAX_REPLY_BYTES, validChatReply } from '../src/claude-chat.mjs';
-import { parseCodexChat, readCodexChat } from '../src/codex-chat.mjs';
+import { getCodexChatStats, parseCodexChat, readCodexChat } from '../src/codex-chat.mjs';
 
 const at = (second) => `2026-11-01T00:00:${String(second).padStart(2, '0')}.000Z`;
 const atMs = (second) => Date.parse(at(second));
@@ -206,10 +207,10 @@ test('256 KiB cap keeps 30 turns of 2000 4-byte characters under cap and drops o
   assert.equal(capped.turns.at(-1).cut, false);
 });
 
-test('a .zst path throws and a missing file throws', async (t) => {
+test('a corrupt .zst path throws and a missing file throws', async (t) => {
   const { dir, file } = await fixture(t, 'rollout.jsonl.zst');
   await writeFile(file, 'not-even-read');
-  await assert.rejects(() => readCodexChat(file), /Compressed Codex rollouts/);
+  await assert.rejects(() => readCodexChat(file));
   await assert.rejects(() => readCodexChat(path.join(dir, 'missing.jsonl')), { code: 'ENOENT' });
 });
 
@@ -375,4 +376,127 @@ test('a phone peer message in the new shape hides the PC path and tools gives at
   const withTools = await readCodexChat(file, { tools: true });
   assertValid(withTools);
   assert.deepEqual(withTools.turns[0].attachments, [{ name: 'shot.png', size: 2048 }]);
+});
+
+// Codex 0.169+ compresses a log after 7 days with no use to `<rollout_path>.zst`, deletes the plain file, and keeps the plain
+// path in its database. The chat reader streams the `.zst` when the plain log is gone. Made-up records only.
+const NO_ZSTD = !zlib.zstdCompressSync && 'Node has no zstd (before 22.15)';
+const packed = (text) => zlib.zstdCompressSync(text);
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+test('a .zst next to a missing plain path gives the same turns as the plain file of the same text', { skip: NO_ZSTD }, async (t) => {
+  const { dir, file } = await fixture(t);
+  const text = jsonl([
+    event(at(1), { type: 'user_message', message: 'Compressed prompt.' }),
+    event(at(2), { type: 'agent_message', message: 'Compressed reply.' }),
+    item(at(3), userItem('New shape prompt.')),
+    item(at(4), agentItem('New shape reply.', 'final_answer')),
+  ]);
+  const plainFile = path.join(dir, 'twin.jsonl');
+  await writeFile(plainFile, text);
+  await writeFile(`${file}.zst`, packed(text));
+  const plain = await readCodexChat(plainFile);
+  const streamed = await readCodexChat(file);
+  assertValid(plain);
+  assertValid(streamed);
+  assert.deepEqual(streamed, plain);
+  assert.deepEqual(streamed.turns.map((turn) => turn.text), ['Compressed prompt.', 'Compressed reply.', 'New shape prompt.', 'New shape reply.']);
+  // A path that already ends in `.zst` reads that file.
+  const direct = await readCodexChat(`${file}.zst`);
+  assertValid(direct);
+  assert.deepEqual(direct, plain);
+  // The plain log wins when both exist.
+  await writeFile(file, jsonl([event(at(9), { type: 'user_message', message: 'Plain wins.' })]));
+  const both = await readCodexChat(file);
+  assert.deepEqual(both.turns.map((turn) => turn.text), ['Plain wins.']);
+});
+
+test('a .zst with both record shapes and the cross-shape duplicate drop parses as the plain read', { skip: NO_ZSTD }, async (t) => {
+  const { file } = await fixture(t, 'mixed.jsonl');
+  const text = jsonl([
+    event(at(1), { type: 'user_message', message: 'Same prompt.' }),
+    item(at(2), userItem('Same prompt.')),
+    event(at(3), { type: 'agent_message', message: 'Same reply.' }),
+    item(at(4), agentItem('Same reply.', 'commentary')),
+    item(at(5), agentItem('After the duplicate.', 'final_answer')),
+    event(at(6), { type: 'user_message', message: '<environment_context>HIDDEN</environment_context>' }),
+  ]);
+  await writeFile(`${file}.zst`, packed(text));
+  const streamed = await readCodexChat(file);
+  const plainFile = path.join(path.dirname(file), 'mixed-plain.jsonl');
+  await writeFile(plainFile, text);
+  assertValid(streamed);
+  assert.deepEqual(streamed, await readCodexChat(plainFile));
+  assert.deepEqual(streamed.turns, [
+    { role: 'user', text: 'Same prompt.', atMs: atMs(1), cut: false },
+    { role: 'assistant', text: 'Same reply.\n\nAfter the duplicate.', atMs: atMs(3), cut: false },
+  ]);
+});
+
+test('a .zst with more than 200 turns keeps the newest ones and more is true', { skip: NO_ZSTD }, async (t) => {
+  const { file } = await fixture(t, 'long.jsonl');
+  const records = [];
+  for (let n = 1; n <= 260; n++) records.push(event(`2026-11-01T00:${String(Math.floor(n / 60)).padStart(2, '0')}:${String(n % 60).padStart(2, '0')}.000Z`,
+    { type: 'user_message', message: `Turn ${n}.` }));
+  await writeFile(`${file}.zst`, packed(jsonl(records)));
+  const one = await readCodexChat(file, { limit: 1 });
+  assertValid(one);
+  assert.deepEqual(one.turns.map((turn) => turn.text), ['Turn 260.']);
+  assert.equal(one.more, true);
+  const thirty = await readCodexChat(file);
+  assertValid(thirty);
+  assert.equal(thirty.turns.length, 30);
+  assert.equal(thirty.turns[0].text, 'Turn 231.');
+  assert.equal(thirty.turns.at(-1).text, 'Turn 260.');
+  assert.equal(thirty.more, true);
+  // The parser keeps the newest 200 turns: turn 61 (the 200th from the end) is the oldest kept, turn 60 is dropped.
+  const kept = parseCodexChat(jsonl(records));
+  assert.equal(kept.length, 200);
+  assert.equal(kept[0].text, 'Turn 61.');
+  assert.equal(kept.at(-1).text, 'Turn 260.');
+});
+
+test('a .zst line over the 4 MiB cap is skipped and the rest is read', { skip: NO_ZSTD }, async (t) => {
+  const { file } = await fixture(t, 'big-line.jsonl');
+  const giant = JSON.stringify(event(at(2), { type: 'user_message', message: 'X'.repeat(4 * 1024 * 1024 + 1) }));
+  const text = jsonl([event(at(1), { type: 'user_message', message: 'Before the giant line.' })])
+    + `${giant}\n`
+    + jsonl([event(at(3), { type: 'user_message', message: 'After the giant line.' })]);
+  await writeFile(`${file}.zst`, packed(text));
+  const reply = await readCodexChat(file);
+  assertValid(reply);
+  // The newest 30 turns of the reply: the giant prompt is missing, the other two are there.
+  assert.deepEqual(reply.turns.map((turn) => turn.text), ['Before the giant line.', 'After the giant line.']);
+  assert.equal(reply.more, false);
+});
+
+test('two parallel calls for one .zst path share one decompression', { skip: NO_ZSTD }, async (t) => {
+  const { file } = await fixture(t, 'shared.jsonl');
+  const records = [];
+  for (let n = 1; n <= 2_000; n++) records.push(event(at(n % 60), { type: 'user_message', message: `Prompt ${n}.` }));
+  await writeFile(`${file}.zst`, packed(jsonl(records)));
+  const before = getCodexChatStats();
+  const [first, second] = await Promise.all([readCodexChat(file), readCodexChat(file)]);
+  const after = getCodexChatStats();
+  assert.deepEqual(first, second);
+  assert.equal(after.decompressions - before.decompressions, 1);
+  assert.ok(after.decompressedBytes - before.decompressedBytes > 0);
+  // A later call is a new read, not the old promise.
+  await sleep(5);
+  await readCodexChat(file);
+  assert.equal(getCodexChatStats().decompressions - before.decompressions, 2);
+});
+
+test('a .zst above 256 MiB of decompressed text stops at the cap and answers with what was read plus more', { skip: NO_ZSTD }, async (t) => {
+  const { file } = await fixture(t, 'huge.jsonl');
+  // One small line repeated past 256 MiB decompressed: the compressed file stays small.
+  const line = `${JSON.stringify(event(at(1), { type: 'user_message', message: 'Capped turn.' }))}\n`;
+  const count = Math.ceil((256 * 1024 * 1024) / line.length) + 1_000;
+  await writeFile(`${file}.zst`, packed(line.repeat(count)));
+  const reply = await readCodexChat(file);
+  assertValid(reply);
+  assert.equal(reply.more, true);
+  assert.equal(reply.turns.length, 30);
+  assert.equal(reply.turns.every((turn) => turn.text === 'Capped turn.'), true);
+  assert.ok(getCodexChatStats().decompressedBytes >= 256 * 1024 * 1024);
 });
