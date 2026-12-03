@@ -22,7 +22,9 @@ const PART_COLUMNS = ['session_id', 'message_id', 'type', 'time_created', 'data'
 const SYSTEM_REMINDER = /<system-reminder>[\s\S]*?<\/system-reminder>/g;
 // The Bridge peer header (`bridge/src/delivery.ts` `peerHeader`): one line, then the body. The input ID and the name can be
 // missing; the name has no comma, bracket, or line break.
-const PEER_HEADER = /^\[ASB Bridge peer message(?: \S+)? from (?:(.+?), )?sessionId [^\n]+?\. [^\n]*\]\n/;
+const PEER_HEADER = /^\[ASB Bridge peer message(?: \S+)? from (?:(.+?), )?sessionId ([^\n]+?)\. [^\n]*\]\n/;
+// The name of a phone row (contract P2a).
+const PHONE_NAME = /^Phone(-[0-9]+)?$/;
 // Rune's own store holds its internal sessions; ASB never opens it.
 const RUNE_DIR = /(?:^|[\\/])rune-opencode(?:[\\/]|$)/i;
 
@@ -46,10 +48,11 @@ const partText = (data) => {
 
 // The one turn of one message, or null: the real OpenCode shape, where only an assistant message has parts. Only parts of type
 // `text` make text. A user prompt loses its reminder blocks; a peer turn needs the fixed Bridge header.
-function turnOf(row, parts) {
+function turnOf(row, parts, phoneSessions = new Set()) {
   const at = atMs(row.time_created);
   const value = json(row.data);
-  const texts = parts.map(partText).filter(Boolean);
+  // `parts` holds the text rows and, when present, the tool parts of an assistant message.
+  const texts = parts.filter((data) => json(data)?.type !== 'tool').map(partText).filter(Boolean);
   if (row.type === 'user') {
     const raw = texts.length ? texts.join('\n')
       : typeof value?.text === 'string' ? value.text
@@ -66,14 +69,27 @@ function turnOf(row, parts) {
   const match = PEER_HEADER.exec(raw);
   if (!match) return null;
   const name = [...(match[1] ?? '').trim()].slice(0, MAX_NAME).join('') || 'Peer';
+  if (PHONE_NAME.test(name)) phoneSessions.add(match[2].trim());
   const body = raw.slice(match[0].length);
   if (!body.trim()) return null;
   return { role: 'peer', name, text: body, atMs: at, ...(isPhonePeer(name, body) ? { fromPhone: true } : {}) };
 }
 
+// The text of each Bridge send_message to a phone row in one assistant message (a tool part with the phone row's session ID): an assistant turn of its own, as the Claude reader shows it.
+const phoneReplyTexts = (parts, phoneSessions) => parts.map(json).flatMap((data) => {
+  if (data?.type !== 'tool' || (data.name !== 'send_message' && data.name !== 'asb_bridge_send_message')) return [];
+  const input = data.state?.input;
+  if (!input || typeof input !== 'object' || typeof input.text !== 'string') return [];
+  return phoneSessions.has(input.sessionId) ? [input.text] : [];
+});
+
 // The turns of one session, oldest first, and whether older turns may exist. Reads newest first in pages, so a long session
 // never loads whole: at most `maxMessages` message rows and the parts of those pages only.
 function readTurns(database, sessionId, partsReady, { count, pageSize, maxMessages, stats }) {
+  // The phone rows that wrote to this session (their peer headers); the query reads newest first, so collect them in a first
+  // pass and resolve the replies in a second one over the same collected turns.
+  const phoneSessions = new Set();
+  const collected = [];
   // The tie of two messages with one time_created: `seq` when the table has it, else rowid.
   const key = database.prepare("pragma table_info('session_message');").all().some((row) => row.name === 'seq') ? 'seq' : 'rowid';
   const base = `select id, type, time_created, data, ${key} as sort_key from session_message
@@ -82,10 +98,10 @@ function readTurns(database, sessionId, partsReady, { count, pageSize, maxMessag
   const next = database.prepare(`${base} and (time_created < ? or (time_created = ? and ${key} < ?))
     order by time_created desc, ${key} desc limit ?;`);
   const partQuery = (ids) => database.prepare(`select message_id, type, time_created, data from session_part
-    where session_id = ? and type = 'text' and message_id in (${ids.map(() => '?').join(', ')}) order by time_created;`);
-  const turns = [];
+    where session_id = ? and type in ('text', 'tool') and message_id in (${ids.map(() => '?').join(', ')}) order by time_created;`);
+  let visible = 0;
   let read = 0, cursor = null, exhausted = false;
-  while (turns.length < count + 1 && read < maxMessages) {
+  while (visible < count + 1 && read < maxMessages) {
     const take = Math.min(pageSize, maxMessages - read);
     const rows = cursor ? next.all(sessionId, cursor.time, cursor.time, cursor.key, take) : first.all(sessionId, take);
     if (!rows.length) { exhausted = true; break; }
@@ -99,16 +115,22 @@ function readTurns(database, sessionId, partsReady, { count, pageSize, maxMessag
       }
     }
     for (const row of rows) {
-      const turn = turnOf(row, byId.get(row.id) ?? []);
-      if (turn) turns.push(turn);
+      const parts = byId.get(row.id) ?? [];
+      const turn = turnOf(row, parts, phoneSessions);
+      if (turn) visible++;
+      if (turn || (row.type === 'assistant' && parts.length)) collected.push({ turn, parts, atMs: atMs(row.time_created), assistant: row.type === 'assistant' });
     }
     const last = rows.at(-1);
     cursor = { time: last.time_created, key: last.sort_key };
     if (rows.length < take) exhausted = true;
   }
   if (stats) stats.messagesRead = read;
-  // The loop stops at `count + 1` turns or at the cap; a short page means the session has no older message.
-  return { turns: turns.reverse(), more: turns.length > count || !exhausted };
+  // Keep the order of the original rows, including equal timestamps and assistant messages with tool parts only.
+  const turns = collected.reverse().flatMap(({ turn, parts, atMs, assistant }) => [
+    ...(turn ? [turn] : []),
+    ...(assistant ? phoneReplyTexts(parts, phoneSessions).map((text) => ({ role: 'assistant', text, atMs })) : []),
+  ]);
+  return { turns, more: turns.length > count || !exhausted };
 }
 
 // The bytes of the route reply, `api` and a worst-case threadId included, so the whole reply stays under the cap.

@@ -21,6 +21,8 @@ const MAX_DECOMPRESSED_BYTES = 512 * 1024 * 1024;
 const MAX_STREAM_LINE_BYTES = 4 * 1024 * 1024;
 const STREAM_YIELD_LINES = 2_000;
 const PEER_PREFIX = '[ASB Bridge peer message';
+// The name of a phone row (contract P2a: Phone, Phone-2, ...).
+const PHONE_NAME = /^Phone(-[0-9]+)?$/;
 // Shape of peerHeader in bridge/src/delivery.ts: [ASB Bridge peer message[ <inputId>] from [<name>, ]sessionId <id>. <hint>]
 const PEER_HEADER = /^\[ASB Bridge peer message(?: \S+)? from (?:([^,\[\]\r\n]+), )?sessionId (\S+?)\. [^\]]+\]$/;
 const SKIPPED_USER_PREFIXES = [
@@ -120,6 +122,12 @@ const keptTurn = (turn) => {
 // MAX_KEPT_TURNS finished turns only. Pure: no I/O.
 function codexChatParser() {
   const turns = [];
+  // The session IDs of the phone rows that wrote to this session (from their peer header): a send_message to one is a reply.
+  const phoneSessions = new Set();
+  const notePhones = (text) => {
+    const header = PEER_HEADER.exec(String(text).split('\n')[0] ?? '');
+    if (header && PHONE_NAME.test(header[1] ?? '')) phoneSessions.add(header[2]);
+  };
   let dropped = false;
   let assistant = null;
   let assistantUnits = 0; // an upper bound of the code points of the joined assistant text
@@ -141,6 +149,7 @@ function codexChatParser() {
     return true;
   };
   const addUser = (shape, message, atMs) => {
+    notePhones(message);
     // An image-only prompt gives an empty text: no turn, as the Claude reader has none for a user record without text.
     if (!message.trim()) return;
     let turn;
@@ -153,6 +162,13 @@ function codexChatParser() {
     if (!keep(shape, turn)) return;
     flush();
     push(turn);
+  };
+  // A reply to a phone row is its own assistant turn (as each SendMessage to a phone is in the Claude reader), not joined
+  // with the assistant text around it.
+  const addPhoneReply = (shape, message, atMs) => {
+    if (!message.length || !keep(shape, { role: 'assistant', text: message })) return;
+    flush();
+    push({ role: 'assistant', text: message, atMs });
   };
   const addAssistant = (shape, message, atMs) => {
     if (!message.length || !keep(shape, { role: 'assistant', text: message })) return;
@@ -190,6 +206,12 @@ function codexChatParser() {
       // Codex 0.173 logs a Bridge delivery as the output of the Bridge's own `peer_message` tool: a peer turn when it has the header.
       else if (item.type === 'FunctionCallOutput' && item.namespace === 'asb_bridge' && item.name === 'peer_message'
         && typeof item.output === 'string' && item.output.startsWith(PEER_PREFIX)) addUser('new', item.output, recordAtMs(record));
+      // A Bridge send_message to the phone row of this session is an assistant turn with its text (the phone is no real peer).
+      else if (item.type === 'McpToolCall' && item.server === 'asb_bridge' && item.tool === 'send_message') {
+        const args = item.arguments;
+        if (args && typeof args === 'object' && typeof args.text === 'string'
+          && phoneSessions.has(args.sessionId)) addPhoneReply('new', args.text, recordAtMs(record));
+      }
     }
   };
   const finish = () => {

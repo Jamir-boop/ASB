@@ -160,10 +160,12 @@ export function localMachineName(hostName = os.hostname()) {
 // Contract H2: a PC can take a phone message with no member when a Desktop source is enabled, or an OpenCode source is
 // enabled and its Bridge is installed. Contract H3: the same goes for a Codex source whose Bridge is installed. The Desktop
 // term stands alone.
-export const phoneMessageSource = (sources, bridgeCovered, codexCovered) =>
+export const phoneMessageSource = (sources, bridgeCovered, codexCovered, agyCovered) =>
   (sources || []).some((source) => source.enabled && source.provider === 'claude-desktop-code')
   || ((sources || []).some((source) => source.enabled && source.provider === 'opencode') && bridgeCovered === true)
-  || ((sources || []).some((source) => source.enabled && source.provider === 'codex') && codexCovered === true);
+  || ((sources || []).some((source) => source.enabled && source.provider === 'codex') && codexCovered === true)
+  // An agy-only PC needs the installed agy Bridge bundle.
+  || ((sources || []).some((source) => source.enabled && source.provider === 'antigravity') && agyCovered === true);
 
 export function switchboardRefreshInterval(dashboard) {
   return dashboard.threads?.some((row) => !row.archived && isSwitchboardRoot(row) && row.state === 'working') ? 2_000 : 5_000;
@@ -1310,6 +1312,9 @@ export function createSwitchboardServer(options = {}) {
     }
     return false;
   };
+  // Contract agy: the installed bundle of `asb bridge install --agy` (its path is fixed by `agyPaths`).
+  const agyBridgeInstalled = async () => fs.stat(path.join(homeDir, '.local', 'share', 'asb-bridge', 'agy', 'agy.js'))
+    .then((info) => info.isFile(), () => false);
   const openCodeBridgeHome = async () => {
     const record = path.join(env.XDG_CONFIG_HOME || path.join(homeDir, '.config'), 'opencode', 'plugins', 'asb-bridge', 'asb-bridge.json');
     try {
@@ -1329,7 +1334,8 @@ export function createSwitchboardServer(options = {}) {
     const live = new Set();
     const opencode = new Set();
     const codex = new Set();
-    if (!machine.machineId) return { live, opencode, codex };
+    const agy = new Set();
+    if (!machine.machineId) return { live, opencode, codex, agy };
     // Each folder once per scan, keyed by its real path (the folder path when it does not resolve), so a home that a Desktop
     // source and a non-Desktop Bridge share is not read twice; every record still feeds its own set.
     const reads = new Map();
@@ -1366,14 +1372,25 @@ export function createSwitchboardServer(options = {}) {
           && typeof record.sessionId === 'string') codex.add(record.sessionId);
       }
     }
-    return { live, opencode, codex };
+    // An agy Bridge record (`agy-asb-bridge`) keys by the agy conversation ID, the row's externalId. The bundle is installed for
+    // agy itself, not for a source registry entry, so a local agy row alone asks for the read.
+    if (threads.some((row) => !row.remote && row.provider === 'antigravity')) {
+      for (const record of await recordsOf(path.join(codexRegistryHome(), 'sessions'))) {
+        if (typeof record.messagingSocketPath === 'string' && record.entrypoint === 'agy-asb-bridge'
+          && typeof record.sessionId === 'string') agy.add(record.sessionId);
+      }
+    }
+    return { live, opencode, codex, agy };
   };
   const nextStepBinder = typeof options.bindMemberTarget === 'function' ? options.bindMemberTarget : defaultBinder;
   // The homes where the receiving engine looks for the target of an exact member send: a CLI or Desktop Code session
   // only in its own source home, a Codex task in the homes that the relay serves.
   const targetHomes = async (type, source) => ['claude-cli', 'claude-local'].includes(type) ? [path.dirname(source.projectsDir || DEFAULT_CLAUDE_PROJECTS_DIR)]
     : type === 'opencode' ? [await openCodeBridgeHome()]
-      : options.machineRelay ? (await options.machineRelay.homes(registeredLoad ? await registry.read() : [])).homes.map((home) => home.path) : [];
+      // A Codex or agy receiver registers in a Claude config home of the relay.
+      : type === 'codex' || type === 'agy'
+        ? options.machineRelay ? (await options.machineRelay.homes(registeredLoad ? await registry.read() : [])).homes.map((home) => home.path) : []
+        : [];
   const sourceWatchPaths = async () => {
     const sources = await registry.read();
     retainSourceCaches(sources);
@@ -1571,9 +1588,12 @@ export function createSwitchboardServer(options = {}) {
           && (row.surface === 'app' || (row.surface === 'cli' && row.chat === true && !row[SHARED_CLI]));
         const openCodeRow = row.provider === 'opencode' && !row.archived && !row.remoteCache;
         const codexRow = row.provider === 'codex' && !row.archived && !row.remoteCache;
+        // An agy row (Antigravity CLI) takes a message through its Bridge receiver (kitty typing or the Stop hook). The kitty
+        // socket decides how it arrives, not whether it can.
+        const agyRow = row.provider === 'antigravity' && !row.archived && !row.remoteCache && row.isSubagent !== true;
         const live = desktopRow ? inboxes.live.has(row.externalId) : openCodeRow ? inboxes.opencode.has(opencodeBridgeId(String(row.externalId)))
-          : codexRow ? inboxes.codex.has(row.externalId) : false;
-        const reason = !(desktopRow || openCodeRow || codexRow) ? 'unsupported' : !live ? 'not-live' : !relayReady ? 'relay' : '';
+          : codexRow ? inboxes.codex.has(row.externalId) : agyRow ? inboxes.agy.has(row.externalId) : false;
+        const reason = !(desktopRow || openCodeRow || codexRow || agyRow) ? 'unsupported' : !live ? 'not-live' : !relayReady ? 'relay' : '';
         row.canMessage = !reason;
         if (row.canMessage) row.canAttach = true;
         if (reason) row.messageReason = reason;
@@ -1595,7 +1615,8 @@ export function createSwitchboardServer(options = {}) {
         // Codex row when it marks the row `chat` (a resolvable rollout).
         const supported = memberValue !== null && ((row.provider === 'claude-desktop-code'
           && (row.surface === 'app' || (row.surface === 'cli' && (row.chat === true || memberValue === true))))
-          || ((row.provider === 'opencode' || row.provider === 'codex') && row.chat === true));
+          || ((row.provider === 'opencode' || row.provider === 'codex') && row.chat === true)
+          || row.provider === 'antigravity');
         row.canMessage = supported && memberValue === true;
         if (!supported) row.messageReason = 'unsupported';
         else if (!row.canMessage && memberReason) row.messageReason = memberReason;
@@ -1711,7 +1732,7 @@ export function createSwitchboardServer(options = {}) {
   // Contract H2: with no other member the relay also runs for an OpenCode-only PC whose Bridge is installed. The Desktop
   // rule stays its own term, so a non-Desktop source never turns it off.
   server.phoneMessageSource = async () => phoneMessageSource(await registry.read().catch(() => []),
-    await openCodeBridgeInstalled(), await codexBridgeInstalled());
+    await openCodeBridgeInstalled(), await codexBridgeInstalled(), await agyBridgeInstalled());
   // The engine starts the background usage ledger after its group, and saves the ledger first when it stops.
   server.usageLedger = { start: () => { usage?.start(); backup?.start(); },
     stop: async () => { await backup?.stop(); await (usage?.stop() ?? Promise.resolve()); },

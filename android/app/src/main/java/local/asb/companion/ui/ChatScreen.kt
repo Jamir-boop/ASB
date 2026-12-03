@@ -95,6 +95,14 @@ const val OPEN_FAILED = "ASB did not open this session. Try again."
 /** The poll period of the chat screen while it shows. */
 const val CHAT_POLL_MS = 5_000L
 
+/** The line above the composer of a send-only row: ASB reads no agy chat, so only the field shows. */
+const val SEND_ONLY_NOTE = "Chat history is not read for Antigravity CLI sessions. Messages are typed into the session on the PC."
+
+/**
+ * Whether the screen shows a chat to read. An agy row (`antigravity`) opens this screen to send only: ASB reads no agy chat.
+ */
+fun chatReadable(row: Thread?): Boolean = row?.provider != "antigravity"
+
 /**
  * What the screen shows: the last good [reply] (turns and more) and the ETag of its 200 reply, the switch off, no chat, or a
  * failed read. The tag lives only in this screen state: it is gone when the screen closes.
@@ -242,7 +250,10 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
             }
         }
     }
-    LaunchedEffect(api, engine, id, lifecycle, pollKey) {
+    // A send-only row (an agy session) reads no chat: no /chat request, and the note above the composer explains it.
+    val readable = chatReadable(row)
+    LaunchedEffect(api, engine, id, lifecycle, pollKey, readable) {
+        if (!readable) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             // An older PC sends no chatTools flag: then the chat asks without `tools=1`.
             val tools = api.chatTools(engine)
@@ -305,6 +316,8 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).background(colors.background)) {
             val notice = when {
+                // A send-only row (an agy session) has no chat to read: it says so once.
+                !readable -> SEND_ONLY_NOTE
                 state.off -> CHAT_OFF
                 state.none -> CHAT_NONE
                 state.failed -> CHAT_FAILED
@@ -340,7 +353,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
             }
             val canMessage = row?.canMessage
             when {
-                canMessage == true -> MessageComposer(composer, working, field, mention, mic = transcribe, voice = voice,
+                canMessage == true -> MessageComposer(composer, working, field, mention, atPrompt = !readable, mic = transcribe, voice = voice,
                     voiceElapsedMs = voiceElapsed, onMic = onMic, onVoiceStop = transcribeRecording, onVoiceCancel = {
                         voiceLatest.value.takeIf { it.phase == VoicePhase.Recording }?.let {
                             audioLatest.value?.cancel()

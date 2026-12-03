@@ -407,6 +407,38 @@ const homeIo = (homes, overrides = {}) => {
 };
 const bindMember = (reference, io, overrides = {}) => bindMemberTarget({ reference, msgId: MSG, remainingMs: 10_000 }, { ...boundContext, ...overrides }, io);
 
+// An agy row: provider `antigravity`, externalId the conversation ID of its `agy-asb-bridge` record.
+const AGY = '77777777-7777-4777-8777-777777777777';
+const SCOPE_A = 'ac'.repeat(16);
+const agySources = [...sources, { id: 'agy', provider: 'antigravity', label: 'Antigravity CLI', enabled: true }];
+// The `local` helper reads the module tags; an agy reference needs its own scope tag.
+const agyRow = { ...local({ provider: 'antigravity', sourceId: 'agy', externalId: AGY, providerLabel: 'Antigravity CLI', surface: 'cli', sourceName: 'antigravity' }),
+  ...rowReference({ provider: 'antigravity', externalId: AGY, sourceId: 'agy' }, { machineId: SELF, sourceId: 'agy', scopeTag: 'ac'.repeat(16) }) };
+const agyContext = { ...boundContext, sources: agySources, tags: new Map([...tags, ['agy', SCOPE_A]]), threads: [...boundContext.threads, agyRow] };
+const agyTarget = record(40, AGY, 'agy-asb-bridge');
+
+test('an agy target binds by its agy-asb-bridge record and its reference resolves', async () => {
+  const resolved = resolveSessionReference({ reference: agyRow.reference }, agyContext);
+  assert.equal(resolved.ok, true);
+  assert.equal(resolved.identity.type, 'agy');
+  const io = fakeIo({ registry: async () => ({ root: ROOT, records: [callerRecord, agyTarget] }) }).io;
+  assert.deepEqual(await bindLocalTarget({ reference: agyRow.reference, caller: { runtimeSessionId: CALLER, configDir: '/synthetic/claude' },
+    msgId: MSG, remainingMs: 10_000 }, agyContext, io), { apiVersion: 1, ok: true, pid: 999,
+    binding: { registryHome: ROOT, runtimeSessionId: AGY, pid: 40, procStart: '400', messagingSocketPath: '/synthetic/s/40.sock', msgId: MSG, expiresAtMs: 11_000 } });
+  // No live record: not-live. A record of another entrypoint for the same ID: not-mapped.
+  failed(await bindLocalTarget({ reference: agyRow.reference, caller: { runtimeSessionId: CALLER, configDir: '/synthetic/claude' },
+    msgId: MSG, remainingMs: 10_000 }, agyContext, fakeIo().io), 'not-live');
+  const wrong = fakeIo({ registry: async () => ({ root: ROOT, records: [callerRecord, { ...agyTarget, entrypoint: 'cli' }] }) }).io;
+  failed(await bindLocalTarget({ reference: agyRow.reference, caller: { runtimeSessionId: CALLER, configDir: '/synthetic/claude' },
+    msgId: MSG, remainingMs: 10_000 }, agyContext, wrong), 'not-mapped');
+  // The member binder uses the target homes for the agy type and a source-disabled agy source is refused.
+  const { io: homesIo, calls } = homeIo({ [HOME_1]: [agyTarget] });
+  const member = await bindMemberTarget({ reference: agyRow.reference, msgId: MSG, remainingMs: 10_000 }, agyContext, homesIo);
+  assert.deepEqual(member.binding?.runtimeSessionId, AGY);
+  assert.deepEqual(calls.slice(0, 2), [['targetHomes', 'agy', 'agy'], ['registry', HOME_1]]);
+});
+
+
 test('bindMemberTarget binds in the homes of the target source only, with no caller registry', async () => {
   const { io, calls } = homeIo({ [HOME_1]: [cliTarget], [HOME_2]: [codexTarget] });
   assert.deepEqual(await bindMember(soloRow.reference, io), { apiVersion: 1, ok: true, pid: 999, binding: { registryHome: `${HOME_2}/sessions`,

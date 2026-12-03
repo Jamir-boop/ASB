@@ -880,6 +880,35 @@ test('contract H1: the home keeps a member CLI row\'s chat and canMessage, and a
     [undefined, false, 'unsupported']);
 });
 
+test('a member agy row retains its message capability and reason without a chat flag', async () => {
+  const { createSwitchboardServer: createBoard } = await import('../src/switchboard.mjs');
+  const AGY = '88888888-8888-4888-8888-888888888888';
+  const base = { id: `agy:${AGY}`, externalId: AGY, provider: 'antigravity', providerLabel: 'Antigravity CLI', surface: 'cli',
+    sourceId: 'agy', sourceLabel: 'Antigravity CLI', title: 'Member agy', state: 'idle', updatedAtMs: 1_000,
+    referenceScope: SCOPE, canMessage: true };
+  const scan = async (memberRow, message = true) => {
+    const sessions = { ...exportLocalSessions({ threads: [], messages: [] }, { machineId: MEMBER, name: 'member' }, 1_000),
+      rows: [memberRow], keys: {}, incoming: [], phoneMessages: { api: 1, device: true, chat: true, message } };
+    const server = createBoard({ sourceToken: TOKEN, pendingStatePath: false, palettePath: false, dashboardWatchPaths: [], messageReady: () => true,
+      phoneGateway: { sendTextReady: () => true, messageReady: () => true },
+      machineIdentity: () => ({ machineId: MACHINE, machineName: 'home' }), referenceScopes: () => () => SCOPE,
+      readSources: async () => [], readClaudeRegistryFolder: async () => [],
+      machineGroup: { merge: (dashboard) => mergePeerRows(dashboard, [{ member: { machineId: MEMBER, name: 'member' }, online: true,
+        lastOkAtMs: Date.now(), sessions }], { machineId: MACHINE, name: 'home' }), memberIds: () => [MEMBER] },
+      loadDashboard: async () => ({ providers: [], threads: [] }) });
+    try {
+      const row = (await server.dashboardForRequest({ force: true })).threads.find((item) => item.provider === 'antigravity');
+      return [row?.canMessage, row?.messageReason, row?.chat, row?.canAttach];
+    } finally {
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  };
+  assert.deepEqual(await scan(base), [true, undefined, undefined, undefined]);
+  assert.deepEqual(await scan({ ...base, canMessage: false, messageReason: 'not-live' }), [false, 'not-live', undefined, undefined]);
+  assert.deepEqual(await scan(base, false), [false, 'unsupported', undefined, undefined]);
+});
+
 test('a member row keeps its member\'s canMessage false and its reason, and the home refuses the send', async (t) => {
   // The member row loop of the dashboard scan, over the member export rows with the member's own message state.
   const { createSwitchboardServer: createBoard } = await import('../src/switchboard.mjs');

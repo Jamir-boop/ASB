@@ -539,6 +539,32 @@ test('the frame header sizes of 1, 2, and 4 bytes parse to their content size', 
   }
 });
 
+test('a Bridge send_message to the phone row shows as an assistant turn with its text, and no other MCP call does', async (t) => {
+  const { file } = await fixture(t);
+  // The phone row's session ID comes from its own peer header in this session.
+  const header = "[ASB Bridge peer message from Phone-2, sessionId 11111111-2222-4333-8444-555555555555. Reply with send_message.]";
+  const call = (tool, args, extra = {}) => ({ type: 'McpToolCall', id: 'm-1', server: 'asb_bridge', tool, arguments: args, ...extra });
+  await writeFile(file, jsonl([
+    item(at(1), { type: 'FunctionCallOutput', namespace: 'asb_bridge', name: 'peer_message', output: `${header}\n[Sent from the owner's phone (Pixel) through ASB.]\nMade-up phone text.` }),
+    item(at(2), agentItem('Done.', 'final_answer')),
+    item(at(3), call('send_message', { sessionId: '11111111-2222-4333-8444-555555555555', text: 'The reply to the phone.' })),
+    // Another tool on the same server, another server, a peer that is not a phone, and no text: no turn.
+    item(at(4), call('list_sessions', {})),
+    item(at(5), call('send_message', { sessionId: '11111111-2222-4333-8444-555555555555', text: 'Other server.' }, { server: 'other' })),
+    item(at(6), call('send_message', { sessionId: '99999999-2222-4333-8444-555555555555', text: 'Not a phone.' })),
+    item(at(7), call('send_message', { sessionId: '11111111-2222-4333-8444-555555555555' })),
+    // The Claude `to` shape is not an ASB Bridge target.
+    item(at(8), call('send_message', { to: 'Phone-2', text: 'By name.' })),
+  ]));
+  const reply = await readCodexChat(file);
+  assertValid(reply);
+  assert.deepEqual(reply.turns.map((turn) => [turn.role, turn.text]), [
+    ['peer', "[Sent from the owner's phone (Pixel) through ASB.]\nMade-up phone text."],
+    ['assistant', 'Done.'],
+    ['assistant', 'The reply to the phone.'],
+  ]);
+});
+
 test('a Bridge delivery logged as the peer_message tool output is a peer turn; other tool outputs are not', async (t) => {
   const { file } = await fixture(t);
   const output = (name, namespace, text) => ({ type: 'FunctionCallOutput', id: 'o-1', name, namespace, output: text });

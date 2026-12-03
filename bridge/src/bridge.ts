@@ -10,7 +10,7 @@ import { z } from 'zod';
 import { bindingSchema, boundPeer, outboundServer, refreshReceiver, refuse, sendBound, sendBoundViaReceiver, sendViaReceiver, type Binding, type ExactReceipt } from './outbound';
 import { isWindows, outboxPath } from './platform';
 import { PeerGuard } from './guard';
-import { DeliveryRefused, namedPeer, peerHeader } from './delivery';
+import { DeliveryRefused, namedPeer, PASTE_UNVERIFIED, peerHeader } from './delivery';
 import { engineRequest, engineRuntime, remotePeers, type EngineRuntime, type RemotePeer } from './engine';
 
 type Message = { id: string; peer_id: string; direction: string; text: string; status: string; turn_id: string | null;
@@ -58,6 +58,10 @@ export type Host = {
   inputs(awaiting: string[]): Promise<Inputs>;
   deliver(inputId: string, text: string, namedMessage?: boolean): Promise<{ status: string; turnId: string | null }>;
 };
+
+// The phone reverse row of this home, by its session ID: it is write-only, so a send to it records and delivers nothing.
+const phoneRow = (configDir: string, sessionId: string) => peers(configDir).some(peer => peer.sessionId === sessionId
+  && peer.entrypoint === 'asb-relay' && /^Phone(-[0-9]+)?$/.test(peer.name));
 
 export class Bridge {
   private db: Database;
@@ -339,12 +343,13 @@ export class Bridge {
       }
       for (const input of inputs.lost ?? []) this.db.run(
         "UPDATE messages SET status='unknown',awaiting_input=0 WHERE direction='in' AND desktop_input_id=? AND status='accepted'", [input.clientId]);
-      return (inputs.withdrawn ?? []).flatMap(input => this.db.query<Message, [string | null]>(
-        "UPDATE messages SET status='dropped',drop_reason='delivery-refused',awaiting_input=0 WHERE direction='in' AND desktop_input_id=? AND status='accepted' RETURNING *",
-      ).all(input.clientId));
+      return (inputs.withdrawn ?? []).flatMap(input => this.db.query<Message, [string, string | null]>(
+        "UPDATE messages SET status='dropped',drop_reason=?,awaiting_input=0 WHERE direction='in' AND desktop_input_id=? AND status='accepted' RETURNING *",
+      ).all(input.reason ?? 'delivery-refused', input.clientId));
     })();
     for (const message of delivered) await this.receipt(message, 'delivered');
-    for (const message of withdrawn) await this.receipt(message, 'dropped', 'delivery-refused');
+    for (const message of withdrawn) await this.receipt(message, 'dropped', message.drop_reason ?? 'delivery-refused',
+      message.drop_reason === 'paste-unverified' ? PASTE_UNVERIFIED : undefined);
     return inputs;
   }
 
@@ -374,6 +379,13 @@ export class Bridge {
     return this.exclusive(async () => {
       await this.expireSubscriptions();
       if (sessionId === this.threadId) throw new Error('Cannot send to this task itself');
+      // A phone row (contract P2a) takes no frame: a message to it is a success with no delivery, never "ambiguous". The
+      // receiver check runs first, so a session with no live receiver never answers as if it delivered.
+      if (phoneRow(this.configDir, sessionId)) {
+        this.receiver();
+        if (notifyWhenIdle) throw new Error('Phone has no idle state. Nothing sent.');
+        return { messageId: null, subscriptionId: null, status: 'recorded' };
+      }
       // A session that no local registry row has can be on another machine of the group (plan 16.4).
       // A local match always wins; a remote one only when exactly one other machine has the session ID.
       const runtime = peers(this.configDir).some(peer => peer.sessionId === sessionId && peer.entrypoint !== 'asb-relay') ? null : engineRuntime();
@@ -630,14 +642,14 @@ export class Bridge {
     this.scheduleExpiry();
   }
 
-  private async receipt(message: Message, status: string, dropReason = 'queue-full') {
+  private async receipt(message: Message, status: string, dropReason = 'queue-full', reason = message.status_reason) {
     if (message.kind !== 'message') return;
     try {
       if (!message.peer_address) return;
       const peer = findPeerProcess(this.configDir, message.peer_address, message.peer_start);
       await this.control(peer, { action: 'peer_message_status', orig_msg_id: message.id,
         status: status === 'refused' ? 'expired' : status, ...(status === 'refused' ? { status_detail: 'refused' } : {}),
-        ...(message.status_reason ? { reason: message.status_reason } : {}),
+        ...(reason ? { reason } : {}),
         ...(status === 'dropped' ? { drop_reason: dropReason, dropped_msg_ids: [message.id] } : {}) });
     } catch { /* A receipt cannot undo an already recorded delivery decision. */ }
   }
@@ -800,7 +812,7 @@ export class Bridge {
       const { sessionId, name } = this.currentPeer(message);
       const embedInput = this.host.transport === 'app-server' ? inputId : undefined;
       const text = `${peerHeader(sessionId, name, embedInput, this.host.replyHint)}\n${body}`;
-      const result = await this.host.deliver(inputId, text, message.kind === 'message' && namedPeer(name));
+      const result = await this.host.deliver(inputId, text, message.kind === 'message');
       this.db.run('UPDATE messages SET status=?,turn_id=? WHERE id=?', [result.status, result.turnId, message.id]);
       if (message.status === 'held' && this.host.transport !== 'agy') await this.receipt(message, 'delivered');
     } catch (error) {

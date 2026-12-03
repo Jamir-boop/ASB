@@ -142,6 +142,41 @@ test('the rows carry canMessage and messageReason only while the message switch 
     [`m:${MACHINE}:local:9`]: [false, 'unsupported'] });
 });
 
+test('an agy row can message while its Bridge receiver is live, and the route frames its size like a peer message', async (t) => {
+  const agyId = '33333333-3333-4333-8333-333333333333';
+  const agyRow = { id: `agy:${agyId}`, externalId: agyId, provider: 'antigravity', providerLabel: 'Antigravity CLI', surface: 'cli',
+    state: 'idle', title: 'Made-up agy session', updatedAtMs: 1_200 };
+  // The agy Bridge record keys by the conversation ID, the row's externalId; it is in the same Claude registry.
+  const withInbox = await fixture(t, { rows: [agyRow], inboxIds: [agyId],
+    inboxRecords: [{ entrypoint: 'agy-asb-bridge', sessionId: agyId, messagingSocketPath: '/synthetic/agy.sock' }] });
+  const row = await withInbox.row();
+  assert.deepEqual([row.canMessage, row.messageReason, row.canAttach], [true, undefined, true]);
+  // No live record: not-live. A kitty-less session (no kitty socket in the row) still takes a message at Stop, so canMessage is true.
+  const noInbox = await fixture(t, { rows: [agyRow], inboxIds: [] });
+  assert.deepEqual(await noInbox.row().then((value) => [value.canMessage, value.messageReason]), [false, 'not-live']);
+  const busy = await fixture(t, { rows: [agyRow], inboxIds: [agyId], relay: false,
+    inboxRecords: [{ entrypoint: 'agy-asb-bridge', sessionId: agyId, messagingSocketPath: '/synthetic/agy.sock' }] });
+  assert.deepEqual(await busy.row().then((value) => [value.canMessage, value.messageReason]), [false, 'relay']);
+  // A subagent agy row and an archived one: unsupported.
+  const other = await fixture(t, { rows: [
+    { ...agyRow, id: `agy:${agyId}2`, externalId: agyId, isSubagent: true },
+    { ...agyRow, id: `agy:${agyId}3`, archived: true }], inboxIds: [agyId],
+    inboxRecords: [{ entrypoint: 'agy-asb-bridge', sessionId: agyId, messagingSocketPath: '/synthetic/agy.sock' }] });
+  assert.deepEqual((await other.rowsOf()).every((item) => item.canMessage === false && item.messageReason === 'unsupported'), true);
+  // The route takes the row and sends one frame with the phone line; the outcome is `unknown` (a Bridge write is not proven).
+  const reply = await withInbox.send(newMessage());
+  assert.deepEqual([reply.status, await reply.json()], [200, { sent: true }]);
+  assert.equal(withInbox.frames.length, 1);
+  assert.match(withInbox.frames[0].message.text, /^\[Sent from the owner's phone /);
+  // A framed text over the Bridge limit (the whole text, the real header, and file lines) is 413 before any write.
+  const long = await withInbox.send(newMessage({ messageId: 'b'.repeat(32), text: Array(54).fill('x'.repeat(72)).join('\n') }));
+  assert.deepEqual([long.status, await long.json()], [200, { sent: true }]);
+  const maxLines = await withInbox.send(newMessage({ messageId: 'd'.repeat(32), text: Array(58).fill('x').join('\n') }));
+  assert.equal(maxLines.status, 200);
+  const tooLong = await withInbox.send(newMessage({ messageId: 'c'.repeat(32), text: Array(59).fill('x').join('\n') }));
+  assert.deepEqual([tooLong.status, await tooLong.json()], [413, { error: 'The message is too long.' }]);
+});
+
 test('50 Desktop rows take one registry read per scan', async (t) => {
   const rows = Array.from({ length: 50 }, (_, index) => ({ id: `local:${index}`, externalId: `local_${'0'.repeat(7)}${index}-0000-4000-8000-${String(index).padStart(12, '0')}`,
     provider: 'claude-desktop-code', providerLabel: 'Claude Desktop Code', surface: 'app', state: 'idle', title: `Desktop ${index}`,
