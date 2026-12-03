@@ -2,25 +2,41 @@ package local.asb.companion.ui
 
 import java.security.SecureRandom
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.runtime.Composable
+import kotlin.math.roundToInt
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -73,6 +89,8 @@ data class Composer(
     val messageId: String = newMessageId(),
     val status: ComposerStatus = ComposerStatus.Ready,
     val serverText: String = "",
+    val attachments: List<PickedAttachment> = emptyList(),
+    val attachNote: String = "",
 ) {
     val locked: Boolean get() = status == ComposerStatus.Sending
 
@@ -81,21 +99,80 @@ data class Composer(
         val value = takeCodePoints(text, MESSAGE_LIMIT)
         if (value == draft) return this
         // After an attempt the text is a new draft: a new ID, so the PC never answers it with the old attempt's stored reply.
-        return copy(draft = value, status = ComposerStatus.Ready, serverText = "",
+        return copy(draft = value, status = ComposerStatus.Ready, serverText = "", attachNote = "",
             messageId = if (status == ComposerStatus.Ready) messageId else newMessageId())
     }
 
-    fun sending(): Composer = copy(status = ComposerStatus.Sending, serverText = "")
-
-    /** [reply] is null after a network error. Sent clears the field and makes the next draft's ID new. */
-    fun replied(reply: MessageReply?): Composer = when (reply) {
-        MessageReply.Sent -> Composer(messageId = newMessageId(), status = ComposerStatus.Sent)
-        is MessageReply.Refused -> copy(status = ComposerStatus.Refused, serverText = reply.message)
-        is MessageReply.Failed -> copy(status = ComposerStatus.Failed, serverText = reply.message)
-        null -> copy(status = ComposerStatus.Failed)
+    /** Adds valid picked files up to [MAX_ATTACHMENT_COUNT]; invalid type, empty, >10 MiB, or overflow shows a note and skips. */
+    fun addAttachments(items: List<PickedAttachment>): Composer {
+        if (locked || items.isEmpty()) return this
+        val next = attachments.toMutableList()
+        var note = ""
+        for (item in items) {
+            when {
+                !isAllowedAttachment(item.name) -> note = ATTACH_BAD_TYPE_LINE
+                item.size == 0L -> note = ATTACH_EMPTY_LINE
+                item.size > MAX_ATTACHMENT_BYTES -> note = ATTACH_TOO_LARGE_LINE
+                next.size >= MAX_ATTACHMENT_COUNT -> note = ATTACH_LIMIT_LINE
+                else -> next += item
+            }
+        }
+        return if (next.size != attachments.size) {
+            copy(attachments = next, attachNote = note, status = ComposerStatus.Ready, serverText = "",
+                messageId = if (status == ComposerStatus.Ready) messageId else newMessageId())
+        } else if (note.isNotEmpty()) {
+            copy(attachNote = note)
+        } else {
+            this
+        }
     }
 
-    fun canSend(): Boolean = !locked && draft.isNotBlank()
+    fun removeAttachment(key: String): Composer {
+        if (locked) return this
+        val next = attachments.filterNot { it.key == key }
+        if (next.size == attachments.size) return this
+        return copy(attachments = next, attachNote = "", status = ComposerStatus.Ready, serverText = "",
+            messageId = if (status == ComposerStatus.Ready) messageId else newMessageId())
+    }
+
+    fun attachmentProgress(key: String, progress: Float?): Composer =
+        if (!locked) this else copy(attachments = attachments.map {
+            if (it.key == key && it.uploadedId == null) it.copy(progress = progress) else it
+        })
+
+    fun attachmentUploaded(key: String, fileId: String, uploadedAtMs: Long): Composer =
+        copy(attachments = attachments.map {
+            if (it.key == key) it.copy(uploadedId = fileId, uploadedAtMs = uploadedAtMs, progress = null) else it
+        })
+
+    /** Keeps the draft, chips, and any already-uploaded IDs after an upload failure so the user can retry Send. */
+    fun uploadFailed(message: String): Composer = copy(
+        status = ComposerStatus.Refused,
+        serverText = message.ifBlank { ATTACH_UPLOAD_FAILED },
+        attachNote = "",
+        attachments = attachments.map { it.copy(progress = null) },
+    )
+
+    fun sending(): Composer = copy(status = ComposerStatus.Sending, serverText = "", attachNote = "")
+
+    /** [reply] is null after a network error. Sent clears the field and chips and makes the next draft's ID new. */
+    fun replied(reply: MessageReply?): Composer = when (reply) {
+        MessageReply.Sent -> Composer(messageId = newMessageId(), status = ComposerStatus.Sent)
+        is MessageReply.Refused -> copy(
+            status = ComposerStatus.Refused,
+            serverText = reply.message,
+            attachments = if (reply.message == ATTACH_MISSING_ERROR) {
+                attachments.map { it.copy(uploadedId = null, uploadedAtMs = 0L, progress = null) }
+            } else {
+                attachments.map { it.copy(progress = null) }
+            },
+        )
+        is MessageReply.Failed -> copy(status = ComposerStatus.Failed, serverText = reply.message,
+            attachments = attachments.map { it.copy(progress = null) })
+        null -> copy(status = ComposerStatus.Failed, attachments = attachments.map { it.copy(progress = null) })
+    }
+
+    fun canSend(): Boolean = !locked && (draft.isNotBlank() || attachments.isNotEmpty())
 
     /** A voice transcript goes into the draft, after a space when it has text, and within [MESSAGE_LIMIT]. It never sends. */
     fun append(text: String): Composer = type(if (draft.isEmpty()) text else "$draft $text")
@@ -127,8 +204,10 @@ internal suspend fun refreshAfterSend(refresh: () -> Unit) {
 internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFieldValue, mention: Mention,
     onField: (TextFieldValue) -> Unit, onPick: (MentionItem) -> Unit, onSend: () -> Unit,
     mic: Boolean = false, voice: VoiceState = VoiceState(), voiceElapsedMs: Long = 0L,
-    onMic: () -> Unit = {}, onVoiceStop: () -> Unit = {}, onVoiceCancel: () -> Unit = {}) {
+    onMic: () -> Unit = {}, onVoiceStop: () -> Unit = {}, onVoiceCancel: () -> Unit = {},
+    attach: Boolean = false, onAttach: (AttachmentKind) -> Unit = {}, onRemoveAttachment: (String) -> Unit = {}) {
     val colors = activityColors()
+    var attachMenu by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
         OutlinedTextField(
@@ -139,6 +218,11 @@ internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFi
             textStyle = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
         )
+        if (composer.attachments.isNotEmpty()) {
+            DraftAttachmentChips(composer.attachments, composer.locked, colors, onRemoveAttachment)
+        }
+        if (composer.attachNote.isNotEmpty()) Text(composer.attachNote, fontSize = 11.sp, color = colors.muted,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         if (mention.shown) MentionList(mention, colors, onPick)
         if (mention.note.isNotEmpty()) Text(mention.note, fontSize = 11.sp, color = colors.muted,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
@@ -163,6 +247,24 @@ internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFi
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite })
             else Spacer(Modifier.weight(1f))
+            if (attach) {
+                Box {
+                    TextButton(onClick = { attachMenu = true }, enabled = !composer.locked,
+                        modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Attach file" }) {
+                        Text("Attach", fontSize = 13.sp)
+                    }
+                    DropdownMenu(expanded = attachMenu, onDismissRequest = { attachMenu = false }) {
+                        DropdownMenuItem(text = { Text("Photo") }, onClick = {
+                            attachMenu = false
+                            onAttach(AttachmentKind.Photo)
+                        })
+                        DropdownMenuItem(text = { Text("File") }, onClick = {
+                            attachMenu = false
+                            onAttach(AttachmentKind.File)
+                        })
+                    }
+                }
+            }
             // After a note line (no speech, a failure, a denial) the mic stays, so the user can try again.
             if (mic && (voice.phase == VoicePhase.Idle || voice.phase == VoicePhase.Note)) TextButton(onClick = onMic, enabled = !composer.locked,
                 modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Voice input" }) {
@@ -172,6 +274,34 @@ internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFi
                 modifier = Modifier.heightIn(min = 48.dp)) {
                 Text(if (composer.status == ComposerStatus.Failed) "Retry" else "Send", fontSize = 13.sp,
                     fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun DraftAttachmentChips(items: List<PickedAttachment>, locked: Boolean, colors: ActivityColors,
+    onRemove: (String) -> Unit) {
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        for (item in items) {
+            val sizeLabel = if (item.size >= 0L) ", ${fileSizeText(item.size)}" else ""
+            val progressLabel = item.progress?.let { " · ${(it.coerceIn(0f, 1f) * 100f).roundToInt()}%" }.orEmpty()
+            Column(Modifier.border(1.dp, colors.divider, RoundedCornerShape(6.dp))
+                .padding(start = 8.dp, end = 2.dp, top = 2.dp, bottom = 2.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("${item.name}$sizeLabel$progressLabel", fontSize = 11.sp, color = colors.text,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    IconButton(onClick = { onRemove(item.key) }, enabled = !locked,
+                        modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Default.Close, contentDescription = "Remove ${item.name}",
+                            tint = colors.muted, modifier = Modifier.size(14.dp))
+                    }
+                }
+                item.progress?.let { ratio ->
+                    LinearProgressIndicator(progress = { ratio.coerceIn(0f, 1f) },
+                        modifier = Modifier.width(120.dp).height(2.dp).padding(bottom = 2.dp))
+                }
             }
         }
     }
