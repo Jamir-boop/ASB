@@ -96,7 +96,9 @@ async function defaultHandler({ ids, mime, env, homeDir, readFile }) {
       if (text === null) continue;
       const value = defaultApplication(text, mime);
       if (value === undefined) continue;
-      return value.split(';').map((id) => id.trim()).find((id) => ids.has(id)) ?? null;
+      // An id that is not one of the matched files is skipped; with none left, the next file decides (the spec's installed rule).
+      const id = value.split(';').map((item) => item.trim()).find((item) => ids.has(item));
+      if (id) return id;
     }
   }
   return null;

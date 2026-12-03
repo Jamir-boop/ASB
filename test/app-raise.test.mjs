@@ -192,3 +192,15 @@ test('a failed or bad kitty ls read gives no title', async () => {
   assert.equal(await readKittyWindowTitle('unix:@kitty-1', '7', { exec: async () => { throw new Error('kitty refused'); } }), null);
   assert.equal(await readKittyWindowTitle('unix:@kitty-1', '7', { exec: exec('') }), null);
 });
+
+test('a default list with no installed claim falls through to the next mimeapps.list file', async (t) => {
+  const home = await folder(t), config = await folder(t), configDirs = await folder(t);
+  await desktop(home, 'a.desktop', 'MimeType=x-scheme-handler/codex;\n');
+  await desktop(home, 'b.desktop', 'MimeType=x-scheme-handler/codex;\n');
+  const write = (root, value) => writeFile(path.join(root, 'mimeapps.list'), `[Default Applications]\nx-scheme-handler/codex=${value}\n`);
+  await write(config, 'gone.desktop;');
+  await write(configDirs, 'b.desktop;');
+  invalidateDesktopApps();
+  assert.equal(await findDesktopAppId({ provider: 'codex' }, { platform: 'linux',
+    env: { XDG_DATA_HOME: home, XDG_DATA_DIRS: '/made-up/none', XDG_CONFIG_HOME: config, XDG_CONFIG_DIRS: configDirs }, homeDir: '/made-up' }), 'b.desktop');
+});
