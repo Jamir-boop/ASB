@@ -82,20 +82,22 @@ class AsbNumber extends St.Widget {
 
 // The raise of one `asb-raise` event (brief OR item 3). An app: only a running app, and only `activate` (it can switch the
 // workspace: that is the raise), never a start. A window: exactly one MetaWindow of the PID (and the title, when the event has one)
-// goes to `Main.activateWindow`. Any exception does nothing.
+// goes to `Main.activateWindow`. Any exception does nothing. The event comes from the engine, not an input event, so the time is a
+// fresh server time: the last event's time can be older than the user's last input, and Mutter then refuses the focus.
 function raiseTarget(target) {
     try {
+        const time = global.display.get_current_time_roundtrip();
         if (target.app !== undefined) {
             const app = Shell.AppSystem.get_default().lookup_app(target.app);
             if (app && app.get_state() === Shell.AppState.RUNNING)
-                app.activate();
+                app.activate_full(-1, time);
             return;
         }
         const {pid, title} = target.window;
         const windows = global.get_window_actors().map(actor => actor.meta_window)
             .filter(window => window && window.get_pid() === pid && (title === undefined || window.get_title() === title));
         if (windows.length === 1)
-            Main.activateWindow(windows[0], global.get_current_time());
+            Main.activateWindow(windows[0], time);
     } catch {
         // Nothing to raise, or the target is gone.
     }
