@@ -104,7 +104,7 @@ async function stubKitty(t) {
   const mode = path.join(dir, 'mode');
   await writeFile(path.join(bin, 'kitty'), `#!/bin/sh
 if [ "$1" = "@" ]; then
-  printf '%s\\n' "$@" > '${log}'
+  printf '%s\\n' "$@" >> '${log}'
   case "$(cat '${mode}' 2>/dev/null)" in fail) exit 3 ;; sleep) exec sleep 10 ;; esac
   exit 0
 fi
@@ -125,7 +125,10 @@ exit $?
     if (shell) agy = Number((await readFile(`/proc/${shell}/task/${shell}/children`, 'utf8').catch(() => '')).trim().split(' ')[0]);
   }
   assert.ok(agy, 'the stub session started');
-  return { kittyPid: kitty.pid, agy, log, mode, argv: () => readFile(log, 'utf8').then((text) => text.trim().split('\n'), () => null) };
+  // The calls since the last reset, as argv strings.
+  const argv = () => readFile(log, 'utf8').then((text) => text.trim().split('\n'), () => null);
+  const reset = () => rm(log, { force: true });
+  return { kittyPid: kitty.pid, agy, log, mode, argv, reset };
 }
 
 test('open focuses the kitty window with the exact argv; failures give the one open error and run nothing else', async (t) => {
@@ -137,8 +140,11 @@ test('open focuses the kitty window with the exact argv; failures give the one o
     agyStartTicks: undefined, kittyPid: String(stub.kittyPid), kittyListenOn: listenOn, kittyWindowId: '7', ...fields })), { mode: 0o600 });
   await put({ agyStartTicks: await processStart(stub.agy) });
   const open = () => focusAgyInKitty({ dataDir, id: id(1) });
-  assert.deepEqual(await open(), { opened: true, method: 'antigravity-kitty-focus' });
-  assert.deepEqual(await stub.argv(), ['@', '--to', listenOn, 'focus-window', '--match', 'id:7']);
+  await stub.reset();
+  assert.deepEqual(await open(), { opened: true, method: 'antigravity-kitty-focus', kittyPid: stub.kittyPid, title: null });
+  // The focus call, then the `ls` title read; the stub output is empty, so the raise carries the PID only.
+  assert.deepEqual(await stub.argv(), ['@', '--to', listenOn, 'focus-window', '--match', 'id:7', '@', '--to', listenOn, 'ls']);
+  await stub.reset();
   await writeFile(stub.mode, 'fail');
   await assert.rejects(open(), { message: AGY_FOCUS_ERROR });
   await writeFile(stub.mode, 'sleep');
@@ -146,10 +152,11 @@ test('open focuses the kitty window with the exact argv; failures give the one o
   await assert.rejects(open(), { message: AGY_FOCUS_ERROR });
   assert.ok(Date.now() - started < 6000, 'the 3 s timeout');
   await writeFile(stub.mode, '');
-  await rm(stub.log, { force: true });
+  await stub.reset();
   for (const fields of [{ kittyListenOn: '-unix:@x' }, { kittyListenOn: `unix:@kitty-${stub.kittyPid}\u001b` }, { agyStartTicks: '1' },
     { kittyListenOn: 'unix:@kitty-1' }]) {
     await put({ agyStartTicks: await processStart(stub.agy), ...fields });
+    await stub.reset();
     await assert.rejects(open(), { message: AGY_FOCUS_ERROR }, JSON.stringify(fields));
     assert.equal(await stub.argv(), null, JSON.stringify(fields));
   }
@@ -186,14 +193,15 @@ test('the engine row has canFocus and no kitty data, opens through the route, an
   }
   const open = (n) => fetch(`${base}/api/threads/${encodeURIComponent(`agy:${id(n)}`)}/open`,
     { method: 'POST', headers: { origin: base, 'X-ASB-Source-Token': TOKEN, 'content-type': 'application/json' }, body: '{}' });
+  await stub.reset();
   let reply = await open(1);
   assert.deepEqual([reply.status, (await reply.json()).method], [200, 'antigravity-kitty-focus']);
-  assert.deepEqual(await stub.argv(), ['@', '--to', listenOn, 'focus-window', '--match', 'id:987654321']);
+  assert.deepEqual(await stub.argv(), ['@', '--to', listenOn, 'focus-window', '--match', 'id:987654321', '@', '--to', listenOn, 'ls']);
   reply = await open(2);
   assert.equal(reply.status, 500);
   assert.equal((await reply.json()).detail, 'This session cannot open from ASB.');
   // The agy process ends after the list: the open checks again and runs nothing.
-  await rm(stub.log, { force: true });
+  await stub.reset();
   process.kill(stub.agy, 'SIGKILL');
   for (let i = 0; i < 40 && await processStart(stub.agy); i++) await delay(50);
   reply = await open(1);

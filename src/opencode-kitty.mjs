@@ -4,6 +4,7 @@ import { execFile } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { agyFocusTarget, procInfo } from './antigravity-data.mjs';
+import { readKittyWindowTitle } from './kitty-window.mjs';
 
 const MAX_CANDIDATES = 64;
 const MAX_ENVIRON = 256 * 1024;
@@ -59,8 +60,10 @@ async function kittyTarget(pid, procDir) {
   try {
     const env = await kittyEnv(pid, procDir);
     const kittyPid = await kittyAncestor(pid, procDir);
-    return kittyPid ? await agyFocusTarget({ agyPid: pid, kittyWindowId: env.windowId, kittyPid: String(kittyPid), kittyListenOn: env.listenOn },
-      { procDir }) : null;
+    const target = kittyPid ? await agyFocusTarget({ agyPid: pid, kittyWindowId: env.windowId, kittyPid: String(kittyPid),
+      kittyListenOn: env.listenOn }, { procDir }) : null;
+    // The kitty process goes into the `asb-raise` event (brief OR item 1b).
+    return target ? { ...target, kittyPid } : null;
   } catch { return null; }
 }
 
@@ -133,10 +136,13 @@ export async function findOpenCodeKittyWindow({ id, title, cwd, procDir = '/proc
   return null;
 }
 
-// Focuses the found window; false on any error, so the caller can start a new one.
+// Focuses the found window; null on any error, so the caller can start a new one. After it, the OS window title and the kitty PID
+// for the `asb-raise` event (brief OR item 1b).
 export async function focusOpenCodeKittyWindow(target, { exec = (args) => defaultKitty(args, MAX_LS) } = {}) {
   try {
     await exec(['@', '--to', target.listenOn, 'focus-window', '--match', `id:${target.windowId}`]);
-    return true;
-  } catch { return false; }
+  } catch { return null; }
+  // `exec` here is the args-only async kitty call of this module (an injected one gives a string).
+  const title = await readKittyWindowTitle(target.listenOn, target.windowId, { exec });
+  return { kittyPid: target.kittyPid ?? null, title };
 }

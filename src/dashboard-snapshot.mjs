@@ -751,6 +751,24 @@ export class DashboardSnapshot {
       armServiceTimer(delay);
     };
 
+    // The `asb-raise` event of one successful open (brief OR item 1): at most one per 2 s for the same target, so a second open of
+    // the same row never drops a different target. A target stays in memory only for its 2 s; nothing is logged or written.
+    const raiseLimit = new Map();
+    const RAISE_GAP_MS = 2000;
+    const raiseEvent = (raise, nowAtMs = now()) => {
+      const window = raise.window;
+      const key = raise.app !== undefined ? `app:${raise.app}`
+        : `window:${window.pid}:${typeof window.title === 'string' ? window.title : ''}`;
+      const last = raiseLimit.get(key);
+      // The map holds a key only for 2 s, so a reused target after 60 s is not held back by an old time.
+      if (last !== undefined && nowAtMs >= last && nowAtMs - last < RAISE_GAP_MS) return false;
+      raiseLimit.set(key, nowAtMs);
+      // A raise limit holds only the targets of the last 2 s.
+      for (const [other, atMs] of raiseLimit) if (atMs < nowAtMs - RAISE_GAP_MS) raiseLimit.delete(other);
+      broadcastDashboardEvent('asb-raise', raise);
+      return true;
+    };
+
     const dashboardForRequest = async (options = {}) => {
       const dashboard = await loadSharedDashboard(options);
       const result = {
@@ -779,7 +797,7 @@ export class DashboardSnapshot {
     };
 
     Object.assign(this, {
-      dashboardForRequest, loadSharedDashboard, invalidateDashboard, performanceSnapshot, openThreadOnce,
+      dashboardForRequest, loadSharedDashboard, invalidateDashboard, performanceSnapshot, openThreadOnce, raiseEvent,
       cachedDashboard: () => dashboardCache?.dashboard,
       // The startup list is separate from the fresh cache and never comes back after the first successful scan.
       staleList: async () => {
@@ -792,6 +810,7 @@ export class DashboardSnapshot {
       listText,
       revision: () => dashboardRevision,
       broadcastEvent: (event, payload) => broadcastDashboardEvent(event, payload),
+      raiseEvent,
       serveEvents: (request, response, connected = {}) => {
         response.writeHead(200, {
           'content-type': 'text/event-stream; charset=utf-8',

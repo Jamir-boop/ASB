@@ -178,3 +178,39 @@ export function panelRead(event, lastTag) {
 export function nextFetchDelay(lastStartMs, nowMs, gapMs = 1000) {
     return Math.max(0, lastStartMs + gapMs - nowMs);
 }
+
+// The raise target of one `asb-raise` event (brief OR item 3): `{app}`, `{window:{pid, title?}}`, or null. The event name must be
+// `asb-raise`; the data is one JSON object with exactly one key `app` or `window` (at most 512 title characters), else null.
+// Nothing is logged. `raiseLimit` skips a target that was raised less than 2 s before (the engine limit, checked again).
+const APP_ID_RE = /^[A-Za-z0-9._-]{1,128}\.desktop$/;
+
+export function targetKey(target) {
+    return target.app !== undefined ? `app:${target.app}` : `window:${target.window.pid}:${target.window.title ?? ''}`;
+}
+
+export function raiseRead(event, prior = '', nowMs = Date.now()) {
+    if (!event || event.event !== 'asb-raise')
+        return null;
+    try {
+        const value = JSON.parse(event.data);
+        if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length !== 1)
+            return null;
+        if (Object.hasOwn(value, 'app') && typeof value.app === 'string' && APP_ID_RE.test(value.app))
+            return {app: value.app};
+        const window = value.window;
+        if (!Object.hasOwn(value, 'window') || !window || typeof window !== 'object' || Array.isArray(window))
+            return null;
+        const keys = Object.keys(window).sort().join(',');
+        if (!(keys === 'pid' || keys === 'pid,title') || !Number.isSafeInteger(window.pid) || window.pid <= 0)
+            return null;
+        if (window.title !== undefined && (typeof window.title !== 'string' || window.title.length > 512))
+            return null;
+        return {window: {pid: window.pid, ...(window.title === undefined ? {} : {title: window.title})}};
+    } catch {
+        return null;
+    }
+}
+
+export function raiseLimit(target, prior, nowMs = Date.now()) {
+    return Boolean(prior) && prior.key === targetKey(target) && nowMs - prior.atMs < 2000;
+}

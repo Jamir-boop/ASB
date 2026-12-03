@@ -27,7 +27,7 @@ export function isOpenCodeRuneLink(link, id) {
 }
 
 // $XDG_DATA_HOME/applications, then each folder of $XDG_DATA_DIRS + /applications. Relative values are ignored, as the spec says.
-const applicationFolders = (env, homeDir) => [env.XDG_DATA_HOME || path.join(homeDir, '.local', 'share'),
+export const applicationFolders = (env, homeDir) => [env.XDG_DATA_HOME || path.join(homeDir, '.local', 'share'),
   ...String(env.XDG_DATA_DIRS || '/usr/local/share:/usr/share').split(':')]
   .filter((dir) => path.isAbsolute(dir)).map((dir) => path.join(dir, 'applications'));
 
