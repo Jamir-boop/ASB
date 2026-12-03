@@ -158,6 +158,7 @@ export async function runEngine({ env = process.env, platform = process.platform
     forAnswers: async () => (gateway.answerReady() === true || gateway.messageReady() === true)
       && await server.phoneMessageSource().catch(() => false) });
   const gateway = createPhoneGateway({ localPort: port, asbVersion, platform, env, execFile,
+    filesDir: path.join(stateDir(env, platform), 'phone-files'),
     peer: { ...group.peer, peers: () => relay.peerPeers(), deliver: (value, fingerprint) => relay.peerDeliver(value, fingerprint),
       resolveExact: (value, fingerprint) => relay.peerResolveExact(value, fingerprint), deliverExact: (value, fingerprint) => relay.peerDeliverExact(value, fingerprint),
       bridge: () => server.bridgeReport() },

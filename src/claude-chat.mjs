@@ -4,6 +4,7 @@
 import { promises as fs } from 'node:fs';
 import { cutText } from './activity-messages.mjs';
 import { currentClaudeRoot, DEFAULT_CLAUDE_PROJECTS_DIR, DEFAULT_MAX_JSONL_BYTES, indexClaudeProjectFiles, isPhonePeer, readTailText } from './claude-data.mjs';
+import { applyPhoneAttachments } from './phone-files.mjs';
 
 const MAX_TURNS = 30;
 const MAX_TEXT = 2_000;
@@ -12,6 +13,8 @@ const MAX_TOOLS = 40;
 const MAX_RUN = 12;
 const MAX_TOOL_NAME = 64;
 const MAX_TOOL_LABEL = 120;
+const MAX_ATTACHMENTS = 4;
+const MAX_ATTACHMENT_NAME = 255;
 export const MAX_REPLY_BYTES = 256 * 1024;
 const PHONE_TARGET = /^Phone(-[0-9a-z]+)?( \[[0-9a-f]+\])?$/;
 const SYSTEM_REMINDER = /<system-reminder>[\s\S]*?<\/system-reminder>/g;
@@ -177,8 +180,9 @@ export function parseClaudeChat(text = '', { tools = false } = {}) {
   entries.sort((left, right) => left.pos - right.pos);
   const shaped = entries.map((entry) => {
     if (entry.tool) return entry.tool;
-    const points = [...entry.turn.text];
-    return { ...entry.turn, text: cutText(entry.turn.text), cut: points.length > MAX_TEXT };
+    const turn = applyPhoneAttachments(entry.turn, { tools });
+    const points = [...turn.text];
+    return { ...turn, text: cutText(turn.text), cut: points.length > MAX_TEXT };
   });
   return shaped;
 }
@@ -190,16 +194,23 @@ export function validChatReply(value) {
     || Object.keys(value).sort().join(',') !== 'api,more,threadId,turns' || value.api !== 1
     || typeof value.threadId !== 'string' || !value.threadId || value.threadId.length > 512
     || typeof value.more !== 'boolean' || !Array.isArray(value.turns)) return null;
-  // The P1 turns: user and assistant text, or a peer message; `fromPhone` only as boolean true. Only P1 keys, and the text is cut.
+  // The P1 turns: user and assistant text, or a peer message; `fromPhone` only as boolean true; optional `attachments` on a
+  // `fromPhone` turn (contract F, only when asked with `tools=1`). Only contract keys, and the text is cut.
+  const validAttachments = (list) => Array.isArray(list) && list.length >= 1 && list.length <= MAX_ATTACHMENTS
+    && list.every((entry) => entry !== null && typeof entry === 'object' && !Array.isArray(entry)
+      && Object.keys(entry).sort().join(',') === 'name,size'
+      && typeof entry.name === 'string' && entry.name.length >= 1 && [...entry.name].length <= MAX_ATTACHMENT_NAME && !/[\\/]/.test(entry.name)
+      && Number.isSafeInteger(entry.size) && entry.size >= 0);
   const turn = (item) => {
     if (item === null || typeof item !== 'object' || Array.isArray(item)) return false;
     if (item.role === 'tool') return tool(item);
-    const keys = item.role === 'peer' ? ['role', 'name', 'text', 'atMs', 'cut', 'fromPhone']
+    const keys = item.role === 'peer' ? ['role', 'name', 'text', 'atMs', 'cut', 'fromPhone', 'attachments']
       : ['role', 'text', 'atMs', 'cut'];
     return Object.keys(item).every((key) => keys.includes(key)) && typeof item.text === 'string'
       && [...item.text].length <= MAX_TEXT && typeof item.atMs === 'number' && Number.isFinite(item.atMs)
       && typeof item.cut === 'boolean'
       && (item.role === 'peer' ? typeof item.name === 'string' && (item.fromPhone === undefined || item.fromPhone === true)
+        && (item.attachments === undefined || (item.fromPhone === true && validAttachments(item.attachments)))
         : ['user', 'assistant'].includes(item.role));
   };
   // A tool item: the exact keys of its shape, the four states, the name and label caps, and a positive `more` count.

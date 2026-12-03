@@ -5,6 +5,7 @@ import { loadNativeSqlite } from './codex-data.mjs';
 import { cutText } from './activity-messages.mjs';
 import { fitChatTurns } from './claude-chat.mjs';
 import { isPhonePeer } from './claude-data.mjs';
+import { applyPhoneAttachments } from './phone-files.mjs';
 
 const MAX_TURNS = 30;
 const MAX_TEXT = 2_000;
@@ -115,7 +116,7 @@ const replyBytes = (turns, more) => Buffer.byteLength(JSON.stringify({ api: 1, t
 
 // The reply body of the chat route: the newest `limit` turns of the session, and `more` when older turns exist.
 // Any failure of the schema, the lock, or the read throws: the caller gives 404 `No chat for this session.`.
-export async function readOpenCodeChat({ dbPath, sessionId, limit = MAX_TURNS, pageSize = PAGE_SIZE, maxMessages = MAX_MESSAGES, stats = null } = {}) {
+export async function readOpenCodeChat({ dbPath, sessionId, limit = MAX_TURNS, tools = false, pageSize = PAGE_SIZE, maxMessages = MAX_MESSAGES, stats = null } = {}) {
   if (typeof dbPath !== 'string' || !dbPath || RUNE_DIR.test(dbPath)) throw new Error('No OpenCode chat database.');
   if (typeof sessionId !== 'string' || !sessionId) throw new Error('No OpenCode session.');
   const sqlite = await loadNativeSqlite();
@@ -136,7 +137,8 @@ export async function readOpenCodeChat({ dbPath, sessionId, limit = MAX_TURNS, p
     const partsReady = part != null && PART_COLUMNS.every((name) => part.has(name));
     read = readTurns(database, sessionId, partsReady, { count, pageSize: size, maxMessages: cap, stats });
   } finally { database.close(); }
-  const shaped = read.turns.slice(-count).map((turn) => {
+  const shaped = read.turns.slice(-count).map((raw) => {
+    const turn = applyPhoneAttachments(raw, { tools });
     const points = [...turn.text];
     return { ...turn, text: cutText(turn.text), cut: points.length > MAX_TEXT };
   });
