@@ -538,3 +538,23 @@ test('the frame header sizes of 1, 2, and 4 bytes parse to their content size', 
     assert.equal(getCodexChatStats().decompressions, before + 1, `content size flag ${flag}`);
   }
 });
+
+test('a Bridge delivery logged as the peer_message tool output is a peer turn; other tool outputs are not', async (t) => {
+  const { file } = await fixture(t);
+  const output = (name, namespace, text) => ({ type: 'FunctionCallOutput', id: 'o-1', name, namespace, output: text });
+  const frame = "[ASB Bridge peer message 0a from Phone, sessionId p-1. Reply with send_message.]\n[Sent from the owner's phone (Pixel) through ASB.]\nMade-up check.";
+  await writeFile(file, jsonl([
+    item(at(1), userItem('Start.')),
+    item(at(2), agentItem('Ready.', 'final_answer')),
+    item(at(3), output('peer_message', 'asb_bridge', frame)),
+    item(at(4), output('exec', 'shell', frame)),
+    item(at(5), output('peer_message', 'asb_bridge', 'no header')),
+    item(at(6), agentItem('Received.', 'final_answer')),
+  ]));
+  const reply = await readCodexChat(file);
+  assertValid(reply);
+  assert.deepEqual(reply.turns.map((turn) => [turn.role, turn.fromPhone === true]),
+    [['user', false], ['assistant', false], ['peer', true], ['assistant', false]]);
+  assert.equal(reply.turns[2].name, 'Phone');
+  assert.equal(reply.turns[2].atMs, atMs(3));
+});

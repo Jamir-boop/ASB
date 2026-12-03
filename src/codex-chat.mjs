@@ -187,6 +187,9 @@ function codexChatParser() {
       if (item.type === 'UserMessage') addUser('new', contentText(item.content, ['text']), recordAtMs(record));
       // phase (`commentary`/`final_answer`) does not matter: any AgentMessage text is assistant text.
       else if (item.type === 'AgentMessage') addAssistant('new', contentText(item.content, ['Text', 'text']), recordAtMs(record));
+      // Codex 0.173 logs a Bridge delivery as the output of the Bridge's own `peer_message` tool: a peer turn when it has the header.
+      else if (item.type === 'FunctionCallOutput' && item.namespace === 'asb_bridge' && item.name === 'peer_message'
+        && typeof item.output === 'string' && item.output.startsWith(PEER_PREFIX)) addUser('new', item.output, recordAtMs(record));
     }
   };
   const finish = () => {
