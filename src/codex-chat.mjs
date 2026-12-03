@@ -190,7 +190,7 @@ function codexChatParser() {
     const payload = record.payload;
     if (!payload || typeof payload !== 'object') return;
     if (payload.type === 'user_message' && typeof payload.message === 'string') {
-        addUser('old', payload.message, recordAtMs(record));
+      addUser('old', payload.message, recordAtMs(record));
       return;
     }
     if (payload.type === 'agent_message' && typeof payload.message === 'string') {

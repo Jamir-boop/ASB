@@ -270,14 +270,47 @@ linux('types a message as one bracketed paste on stdin, checks the screen, and p
     await f.poll();
     expect((await f.host.inputs([id])).consumed).toEqual([{ id, clientId: id }]);
     expect((await f.host.inputs([])).consumed).toEqual([]);
-    // An idle notice is not typed and must not hold up later messages in the kitty queue.
-    f.setScreen(screen());
-    f.update({ event: 'Stop', state: 'idle' });
-    f.advance(2000);
-    await expect(f.host.deliver(randomUUID(), body)).rejects.toThrow(DeliveryRefused);
+  } finally { await f.host.close(); f.close(); }
+});
+
+linux('a kitty idle notice goes to the Stop mailbox and does not block the next message', async () => {
+  const f = fixture();
+  try {
+    const notice = randomUUID(), message = randomUUID();
+    await f.host.deliver(notice, 'Idle notice');
     await f.poll();
-    expect(f.calls).toHaveLength(4);
-    expect(existsSync(`${f.base}.msg`)).toBe(false);
+    expect(existsSync(`${f.base}.msg`)).toBe(true);
+    expect(f.calls).toEqual([]);
+
+    await f.host.deliver(message, body, true);
+    await f.poll();
+    expect(f.pasted).toEqual([body]);
+    expect(f.calls.map(args => args[3])).toEqual(['get-text', 'send-text', 'get-text', 'send-key']);
+    f.update({ event: 'PreInvocation', state: 'working', stateAtMs: f.advance(150) });
+    await f.poll();
+    expect((await f.host.inputs([notice, message])).consumed).toEqual([{ id: message, clientId: message }]);
+    expect(await f.runStop()).toBe('Idle notice');
+    expect(f.pasted).toEqual([body]);
+  } finally { await f.host.close(); f.close(); }
+});
+
+linux('kitty delivery expires an idle notice and a typed message with their own reasons', async () => {
+  const f = fixture();
+  try {
+    const notice = randomUUID(), message = randomUUID();
+    f.setScreen(screen('A draft'));
+    await f.host.deliver(notice, 'Idle notice');
+    await f.host.deliver(message, body, true);
+    await f.poll();
+    expect(existsSync(`${f.base}.msg`)).toBe(true);
+    expect(f.pasted).toEqual([]);
+    f.advance(60 * 60_000);
+    await f.poll();
+    expect((await f.host.inputs([notice, message])).withdrawn).toEqual([
+      { id: message, clientId: message, reason: 'agy-not-at-stop' },
+      { id: notice, clientId: notice, reason: 'expired-in-mailbox' },
+    ]);
+    expect(await f.runStop()).toBeNull();
   } finally { await f.host.close(); f.close(); }
 });
 

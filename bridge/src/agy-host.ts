@@ -253,7 +253,6 @@ export function createAgyHost({ id, pid, mailbox, read, kittyDelivery, focus = a
     receiverError: agyReceiverError,
     async runtime() { return agyRuntime(await read()); },
     async deliver(inputId, text, message = false) {
-      if (!message && kittyDelivery && kittySession(await read())) throw new DeliveryRefused('Kitty delivery does not type idle notices.');
       const clean = typedAgyText(text);
       if (closed || !safeAgyText(clean)) throw new DeliveryRefused('agy accepts at most 6000 characters and 60 lines after control characters are removed.');
       known.add(inputId);
@@ -275,27 +274,37 @@ export function createAgyHost({ id, pid, mailbox, read, kittyDelivery, focus = a
         lastInvocation = record.stateAtMs;
         latest = null;
       }
-      // A session with a kitty file socket is typed at once; any other session gets the mailbox and its Stop hook.
       const typed = kittyDelivery && kittySession(record);
-      const reason: WithdrawnReason = typed ? 'agy-not-at-stop' : 'expired-in-mailbox';
-      const item = waiting[0];
-      for (const queued of waiting.slice(1)) if (now() >= queued.expires) settle(queued, 'withdrawn', reason);
-      if (!item) return;
-      if (item.returnedAt !== undefined) {
-        if (proof(record, item.returnedAt)) settle(item, 'consumed');
-        else if (now() >= item.returnedAt + PROOF_MS) settle(item, 'lost');
-        return;
+      const usesKitty = (item: Waiting) => typed && item.message;
+      const expiryReason = (item: Waiting): WithdrawnReason => usesKitty(item) ? 'agy-not-at-stop' : 'expired-in-mailbox';
+      const head = waiting[0];
+      if (!head) return;
+      for (const queued of waiting.slice(1)) {
+        if (queued.returnedAt === undefined && now() >= queued.expires) settle(queued, 'withdrawn', expiryReason(queued));
       }
-      if (item.published && await followMailbox(item, record)) return;
-      if (now() >= item.expires) {
-        if (item.published && !await withdraw()) return; // The Stop claim can win this race.
-        await cleanAgyMailbox(mailbox, id);
-        settle(item, 'withdrawn', reason);
-        return;
+      const pollItem = async (item: Waiting) => {
+        if (item.returnedAt !== undefined) {
+          if (proof(record, item.returnedAt)) settle(item, 'consumed');
+          else if (now() >= item.returnedAt + PROOF_MS) settle(item, 'lost');
+          return;
+        }
+        if (item.published && await followMailbox(item, record)) return;
+        if (now() >= item.expires) {
+          if (item.published && !await withdraw()) return; // The Stop claim can win this race.
+          await cleanAgyMailbox(mailbox, id);
+          settle(item, 'withdrawn', expiryReason(item));
+          return;
+        }
+        if (!record) return;
+        if (usesKitty(item)) await paste(item, record);
+        else if (!item.published) await publish(item);
+      };
+      await pollItem(head);
+      // A notice waits for Stop, but a later message can start the turn that reaches Stop.
+      if (!head.message && head.published) {
+        const message = waiting.find(item => item.message);
+        if (message && (typed || message.returnedAt !== undefined)) await pollItem(message);
       }
-      if (!record || await paste(item, record)) return;
-      // For sessions without kitty typing, the Stop hook takes one mailbox file at a time.
-      if (!typed && !item.published) await publish(item);
     },
     async close() {
       closed = true;
