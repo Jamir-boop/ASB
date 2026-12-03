@@ -806,7 +806,7 @@ private val REFERENCE_REASONS = mapOf(
 )
 
 // Printable ASCII with no space or line break; the engine checks the grammar.
-private fun safeReference(value: String): Boolean = value.length in 1..384 && value.all { it in '!'..'~' }
+internal fun safeReference(value: String): Boolean = value.length in 1..384 && value.all { it in '!'..'~' }
 
 /**
  * Port of the absolute part of copy_values: (the `asb:<m>/<h>` or `asb:1/...` reference to copy, "") when it is one safe

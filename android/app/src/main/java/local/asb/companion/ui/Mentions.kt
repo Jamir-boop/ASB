@@ -42,6 +42,7 @@ data class MentionItem(
     val updatedAtMs: Long,
     /** The title starts with the query, so this item sorts above the titles that only contain it. */
     val prefix: Boolean,
+    val compactReference: String = "",
 )
 
 /**
@@ -95,13 +96,14 @@ internal fun mentionFold(value: String): String =
 fun mentionCandidates(rows: List<Thread>, query: String): List<MentionItem> {
     val folded = mentionFold(query)
     return rows.mapNotNull { row ->
-        if (row.reference.isEmpty()) return@mapNotNull null
+        val compact = row.compactReference.takeIf(::safeReference).orEmpty()
+        if (row.reference.isEmpty() && compact.isEmpty()) return@mapNotNull null
         val title = cardTitle(row)
         val machine = if (row.remote) row.machineName else ""
         val titleFold = mentionFold(title)
         if (folded.isNotEmpty() && !titleFold.contains(folded) && !mentionFold(machine).contains(folded)) return@mapNotNull null
         MentionItem(title, row.providerLabel.ifEmpty { row.provider }, machine, row.reference, row.updatedAtMs,
-            folded.isNotEmpty() && titleFold.startsWith(folded))
+            folded.isNotEmpty() && titleFold.startsWith(folded), compact)
     }.sortedWith(compareByDescending<MentionItem> { it.prefix }.thenByDescending { it.updatedAtMs }).take(MENTION_MAX)
 }
 
@@ -124,8 +126,9 @@ fun mentionAfterEdit(mention: Mention, text: String, cursor: Int, rows: List<Thr
     return Mention(at, cursor, query, query.length, items, pickedToken = picked)
 }
 
-/** The mention token of a pick of [item]: `@<title> (<reference>)` with the reference exactly as the row gives it. */
-fun mentionToken(item: MentionItem): String = "@${mentionTitle(item.title)} (${item.reference})"
+/** The mention token of a pick of [item]: `@<title> (<reference>)`, using the compact reference when safe, else the full one. */
+fun mentionToken(item: MentionItem): String =
+    "@${mentionTitle(item.title)} (${item.compactReference.takeIf(::safeReference) ?: item.reference})"
 
 /** The draft after a pick of [item], or null when the insert would pass [MESSAGE_LIMIT]; the caller keeps the text then. */
 fun mentionInsert(text: String, mention: Mention, item: MentionItem): String? {
