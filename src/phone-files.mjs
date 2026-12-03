@@ -19,6 +19,7 @@ export const RATE_LIMIT = 12;
 export const RATE_WINDOW_MS = 60_000;
 export const RATE_MAP_LIMIT = 256;
 export const FOLDER_CAP_BYTES = 200 * 1024 * 1024;
+export const FOLDER_CAP_COUNT = 2000;
 export const UNSENT_TTL_MS = 10 * 60_000;
 export const SENT_TTL_MS = 7 * 24 * 60 * 60_000;
 export const SWEEP_INTERVAL_MS = 60 * 60_000;
@@ -57,7 +58,7 @@ export function decodeFileName(header) {
 export function safeFileName(raw) {
   const segment = String(raw ?? '').split(/[\\/]/).pop() ?? '';
   const cleaned = segment
-    .replace(/[\x00-\x1f\x7f-\x9f:*?"<>|]/g, '')
+    .replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069:*?"<>|]/g, '')
     .replace(/^[.\s]+/, '')
     .replace(/[.\s]+$/, '');
   const dot = cleaned.lastIndexOf('.');
@@ -250,6 +251,7 @@ export function createPhoneFiles({
   uploadMs = UPLOAD_TIMEOUT_MS,
   maxFileBytes = MAX_FILE_BYTES,
   folderCapBytes = FOLDER_CAP_BYTES,
+  folderCapCount = FOLDER_CAP_COUNT,
   unsentTtlMs = UNSENT_TTL_MS,
   sentTtlMs = SENT_TTL_MS,
   sweepIntervalMs = SWEEP_INTERVAL_MS,
@@ -364,30 +366,33 @@ export function createPhoneFiles({
         if (data.length > maxFileBytes) return { status: 413, body: { error: FILE_TOO_LARGE } };
         await ensureRoot();
         await sweepUnlocked();
-        // Check 200 MB folder cap: evict oldest files first, never an unsent upload younger than 10 minutes.
+        // Check 200 MB and 2000-folder caps: evict oldest sent folders first, never an unsent upload younger than 10 minutes.
         const current = await scanDisk();
         let totalBytes = 0;
+        let totalCount = current.length;
         const evictable = [];
         const checkAtMs = now();
         for (const item of current) {
-          if (!item.file) continue;
-          totalBytes += item.file.size;
+          if (item.file) totalBytes += item.file.size;
           if (sending.has(item.id)) continue;
           const mem = entries.get(item.id);
-          const isSent = mem ? mem.used : item.sentAtMs > 0;
-          const refTime = isSent ? (mem?.sentAtMs || item.sentAtMs) : (mem?.uploadedAtMs ?? item.file.mtimeMs);
+          const isSent = item.file ? (mem ? mem.used : item.sentAtMs > 0) : false;
+          const refTime = isSent ? (mem?.sentAtMs || item.sentAtMs) : (mem?.uploadedAtMs ?? item.file?.mtimeMs ?? item.dirMtimeMs);
           if (isSent || checkAtMs - refTime >= unsentTtlMs) {
-            evictable.push({ id: item.id, size: item.file.size, ageAtMs: refTime });
+            evictable.push({ id: item.id, size: item.file?.size ?? 0, isSent, ageAtMs: refTime });
           }
         }
-        evictable.sort((a, b) => a.ageAtMs - b.ageAtMs);
-        while (totalBytes + data.length > folderCapBytes && evictable.length) {
+        evictable.sort((a, b) => (a.isSent !== b.isSent ? (a.isSent ? -1 : 1) : a.ageAtMs - b.ageAtMs));
+        while ((totalBytes + data.length > folderCapBytes || totalCount + 1 > folderCapCount) && evictable.length) {
           const oldest = evictable.shift();
           await safeRemoveIdDir(dir, oldest.id);
           entries.delete(oldest.id);
           totalBytes -= oldest.size;
+          totalCount -= 1;
         }
-        if (totalBytes + data.length > folderCapBytes) return { status: 507, body: { error: FOLDER_FULL } };
+        if (totalBytes + data.length > folderCapBytes || totalCount + 1 > folderCapCount) {
+          return { status: 507, body: { error: FOLDER_FULL } };
+        }
         const fileId = randomBytes(16).toString('hex');
         const name = safeFileName(rawName);
         const idDir = path.join(dir, fileId);
@@ -416,6 +421,8 @@ export function createPhoneFiles({
   // Returns `{ ok: true, files, release, markUsed }` or `{ ok: false }`.
   async function claimForSend(deviceId, fileIds) {
     return serialize(async () => {
+      if (!Array.isArray(fileIds) || fileIds.length < 1 || fileIds.length > MAX_FILES_PER_MESSAGE) return { ok: false };
+      if (new Set(fileIds).size !== fileIds.length) return { ok: false };
       if (await rootState(dir) !== 'ok') return { ok: false };
       const atMs = now();
       const resolved = [];

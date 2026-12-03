@@ -81,6 +81,7 @@ export async function readTranscribeBody(request, { uploadMs = UPLOAD_TIMEOUT_MS
     });
     request.on('error', () => stop(reject(400, INVALID)));
     request.on('aborted', () => stop(reject(400, INVALID)));
+    request.on('close', () => { if (!done) stop(reject(400, INVALID)); });
   });
   if (!size) throw reject(400, INVALID);
   return { type, audio: Buffer.concat(chunks) };

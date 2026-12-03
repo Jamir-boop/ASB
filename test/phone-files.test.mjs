@@ -17,9 +17,10 @@ import { AppSourceRegistry } from '../src/app-sources.mjs';
 import { createAsbServer } from '../src/asb-server.mjs';
 import { parseClaudeChat, readClaudeChat, validChatReply } from '../src/claude-chat.mjs';
 import { createPhoneFiles, decodeFileName, FILE_IN_FLIGHT, FILE_MISSING, FILE_TOO_LARGE, FILES_PROXY_TIMEOUT_MS,
-  FOLDER_CAP_BYTES, FOLDER_FULL, formatAttachmentSize, INVALID_FILE, MAX_FILE_BYTES, readFileBody, safeFileName,
+  FOLDER_CAP_BYTES, FOLDER_CAP_COUNT, FOLDER_FULL, formatAttachmentSize, INVALID_FILE, MAX_FILE_BYTES, readFileBody, safeFileName,
   SENT_TTL_MS, TOO_MANY_FILES, UNSENT_TTL_MS, UPLOAD_SLOW, UPLOAD_TIMEOUT_MS } from '../src/phone-files.mjs';
 import { createPhoneGateway, phoneSettingsPath } from '../src/phone-gateway.mjs';
+import { createPhoneVoice, IN_FLIGHT as VOICE_IN_FLIGHT } from '../src/phone-voice.mjs';
 import { createSwitchboardServer } from '../src/switchboard.mjs';
 
 let hasOpenSsl = true;
@@ -250,6 +251,12 @@ test('safeFileName and decodeFileName handle ../, absolute path, NUL, trailing d
   assert.equal(safeFileName('a:*?"<>|b.csv'), 'ab.csv');
   assert.equal(safeFileName('script.sh'), 'file.bin');
   assert.equal(safeFileName('archive.exe'), 'file.bin');
+  // Unicode bidi controls U+202A-U+202E and U+2066-U+2069 are stripped.
+  assert.equal(safeFileName('photo\u202egnp.exe'), 'file.bin');
+  assert.equal(safeFileName('photo\u202egnp.png'), 'photognp.png');
+  assert.equal(safeFileName('report\u2066draft\u2069.pdf'), 'reportdraft.pdf');
+  assert.equal(safeFileName('\u2067rtl\u2068fsi\u2069.txt'), 'rtlfsi.txt');
+  assert.equal(safeFileName('a\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069b.md'), 'ab.md');
   for (const ext of ['png', 'jpg', 'jpeg', 'webp', 'gif', 'heic', 'pdf', 'txt', 'md', 'json', 'csv', 'log', 'zip']) {
     assert.equal(safeFileName(`sample.${ext.toUpperCase()}`), `sample.${ext}`);
   }
@@ -426,6 +433,249 @@ test('folder cap evicts oldest sent files, spares fresh unsent files, and return
   const diskFull = await fullStore.receive({ deviceId: 'd1', rawName: 'a.txt', data: Buffer.from('abc') });
   assert.deepEqual(diskFull, { status: 507, body: { error: FOLDER_FULL } });
   assert.deepEqual(await readdir(enospcDir), []);
+});
+
+test('folder count cap evicts oldest sent folders first, spares fresh unsent uploads, and returns 507 when full', async (t) => {
+  assert.equal(FOLDER_CAP_COUNT, 2000);
+  const root = await mkdtemp(path.join(os.tmpdir(), 'asb-files-count-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  let clock = 1_700_000_000_000;
+  const dir = path.join(root, 'phone-files');
+  const store = createPhoneFiles({ dir, now: () => clock, folderCapCount: 3, sweepIntervalMs: 0 });
+
+  const u1 = await store.receive({ deviceId: 'd1', rawName: '1.txt', data: Buffer.from('1') });
+  clock += 1_000;
+  const u2 = await store.receive({ deviceId: 'd1', rawName: '2.txt', data: Buffer.from('2') });
+  clock += 1_000;
+  const u3 = await store.receive({ deviceId: 'd1', rawName: '3.txt', data: Buffer.from('3') });
+  assert.deepEqual([u1.status, u2.status, u3.status], [200, 200, 200]);
+
+  // All 3 are fresh unsent (<10 min): 4th upload returns 507 and deletes nothing.
+  const full1 = await store.receive({ deviceId: 'd1', rawName: '4.txt', data: Buffer.from('4') });
+  assert.deepEqual(full1, { status: 507, body: { error: FOLDER_FULL } });
+  assert.equal((await store.status()).count, 3);
+
+  // Mark u2 sent earlier than u1 so u2 is the oldest SENT folder even though u1 was uploaded first.
+  const c2 = await store.claimForSend('d1', [u2.body.fileId]);
+  assert.equal(c2.ok, true);
+  await c2.markUsed();
+  clock += 1_000;
+  const c1 = await store.claimForSend('d1', [u1.body.fileId]);
+  assert.equal(c1.ok, true);
+  await c1.markUsed();
+
+  // 4th upload evicts u2 (oldest sent), sparing u1 (newer sent) and u3 (fresh unsent).
+  clock += 1_000;
+  const u4 = await store.receive({ deviceId: 'd1', rawName: '4.txt', data: Buffer.from('4') });
+  assert.equal(u4.status, 200);
+  assert.equal(await stat(path.join(dir, u2.body.fileId)).catch(() => null), null);
+  assert.ok(await stat(path.join(dir, u1.body.fileId)));
+  assert.ok(await stat(path.join(dir, u3.body.fileId)));
+
+  // 5th upload evicts u1 (remaining sent), sparing fresh unsent u3 and u4.
+  clock += 1_000;
+  const u5 = await store.receive({ deviceId: 'd1', rawName: '5.txt', data: Buffer.from('5') });
+  assert.equal(u5.status, 200);
+  assert.equal(await stat(path.join(dir, u1.body.fileId)).catch(() => null), null);
+  assert.ok(await stat(path.join(dir, u3.body.fileId)));
+  assert.ok(await stat(path.join(dir, u4.body.fileId)));
+
+  // 6th upload sees 3 fresh unsent folders (u3, u4, u5) -> 507.
+  const full2 = await store.receive({ deviceId: 'd1', rawName: '6.txt', data: Buffer.from('6') });
+  assert.deepEqual(full2, { status: 507, body: { error: FOLDER_FULL } });
+  assert.equal((await store.status()).count, 3);
+});
+
+test('claimForSend refuses duplicate IDs in one call and claims nothing', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'asb-files-dup-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const store = createPhoneFiles({ dir: path.join(root, 'phone-files'), sweepIntervalMs: 0 });
+  const a = await store.receive({ deviceId: 'd1', rawName: 'a.txt', data: Buffer.from('a') });
+  const b = await store.receive({ deviceId: 'd1', rawName: 'b.txt', data: Buffer.from('b') });
+  assert.deepEqual([a.status, b.status], [200, 200]);
+
+  assert.deepEqual(await store.claimForSend('d1', [a.body.fileId, a.body.fileId]), { ok: false });
+  assert.deepEqual(await store.claimForSend('d1', [a.body.fileId, b.body.fileId, a.body.fileId]), { ok: false });
+
+  // Nothing was claimed by the refused duplicate calls, so a valid claim succeeds right away.
+  const ok = await store.claimForSend('d1', [a.body.fileId, b.body.fileId]);
+  assert.equal(ok.ok, true);
+  assert.equal(ok.files.length, 2);
+  ok.release();
+});
+
+gatewayTest('gateway rejects a second large body from the same device with 409 before reading it, allows another device, and clears the mark', async (t) => {
+  const store = await storage(t);
+  const sttServer = http.createServer((req, res) => {
+    req.resume();
+    req.on('end', () => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ text: 'ok' })); });
+  });
+  const sttPort = await listen(sttServer);
+  t.after(() => close(sttServer));
+
+  let fileReadCalls = 0;
+  let voiceReadCalls = 0;
+  let firstFileEntered;
+  const firstFileReady = new Promise((resolve) => { firstFileEntered = resolve; });
+  let firstVoiceEntered;
+  const firstVoiceReady = new Promise((resolve) => { firstVoiceEntered = resolve; });
+
+  const realFiles = createPhoneFiles({ dir: store.filesDir, sweepIntervalMs: 0 });
+  const files = {
+    ...realFiles,
+    readBody: (req) => {
+      if (req.socket?.encrypted) {
+        fileReadCalls += 1;
+        if (fileReadCalls === 1) firstFileEntered();
+      }
+      return realFiles.readBody(req);
+    },
+  };
+  const realVoice = createPhoneVoice({ settingsPath: path.join(path.dirname(store.settingsPath), 'phone-voice.json') });
+  await realVoice.update({ url: `http://127.0.0.1:${sttPort}/v1/audio/transcriptions` });
+  const voice = {
+    ...realVoice,
+    readBody: (req) => {
+      if (req.socket?.encrypted) {
+        voiceReadCalls += 1;
+        if (voiceReadCalls === 1) firstVoiceEntered();
+      }
+      return realVoice.readBody(req);
+    },
+  };
+
+  const localPort = await freePort();
+  const gateway = createPhoneGateway({
+    localPort,
+    asbVersion: '1.19.0',
+    ...store,
+    hostName: 'flight PC',
+    listAddresses: loopback,
+    files,
+    voice,
+  });
+  const server = createAsbServer({
+    sourceToken: 'flight-token',
+    phoneGateway: gateway,
+    messageReady: () => gateway.messageReady() === true,
+    sendTextReady: () => gateway.sendTextReady() === true,
+    loadDashboard: async () => ({ providers: [], threads: [] }),
+  });
+  await new Promise((resolve) => server.listen(localPort, '127.0.0.1', resolve));
+  await gateway.start();
+  const gwPort = await freePort();
+  await gateway.updateSettings({ enabled: true, bindAddresses: ['127.0.0.1'], port: gwPort, sendText: true, message: true });
+  t.after(async () => {
+    try { await gateway.stop(); } finally { await close(server); }
+  });
+
+  const gwReq = (route, { method = 'GET', token, body, headers = {} } = {}) => new Promise((resolve, reject) => {
+    const raw = body === undefined ? undefined : Buffer.isBuffer(body) || typeof body === 'string' ? body : JSON.stringify(body);
+    const client = https.request({
+      host: '127.0.0.1', port: gwPort, path: route, method, rejectUnauthorized: false, agent: false,
+      headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...headers },
+    }, (response) => {
+      const chunks = [];
+      response.on('data', (chunk) => chunks.push(chunk));
+      response.on('end', () => {
+        const text = Buffer.concat(chunks).toString();
+        resolve({ status: response.statusCode, text, json: text.startsWith('{') ? JSON.parse(text) : null });
+      });
+    });
+    client.on('error', reject);
+    client.end(raw);
+  });
+  const pairDevice = async (name) => {
+    const info = await gateway.createPairing();
+    const code = new URL(info.uri).searchParams.get('c');
+    return (await gwReq('/phone/v1/pair', { method: 'POST', body: { code, deviceName: name } })).json.token;
+  };
+  const openRaw = (head) => new Promise((resolve) => {
+    let text = '';
+    const socket = tls.connect({ host: '127.0.0.1', port: gwPort, rejectUnauthorized: false }, () => {
+      socket.write(head);
+      resolve({ socket, done });
+    });
+    const done = new Promise((finish) => {
+      socket.on('data', (chunk) => { text += chunk.toString('utf8'); });
+      socket.on('error', () => {});
+      socket.on('close', () => {
+        const m = /^HTTP\/1\.\d (\d{3})/.exec(text);
+        finish({ status: m ? Number(m[1]) : null, text });
+      });
+    });
+  });
+
+  const tokenA = await pairDevice('Phone A');
+  const tokenB = await pairDevice('Phone B');
+
+  // 1) /phone/v1/files: open first body from Phone A (declared 2000 bytes, only 4 sent so body stays open).
+  const fileOpen = await openRaw(
+    `POST /phone/v1/files HTTP/1.1\r\nHost: 127.0.0.1:${gwPort}\r\nAuthorization: Bearer ${tokenA}\r\n`
+    + `X-ASB-File-Name: first.png\r\nContent-Length: 2000\r\nConnection: close\r\n\r\n1234`,
+  );
+  await firstFileReady;
+  assert.equal(fileReadCalls, 1);
+
+  // Second /phone/v1/files from Phone A sends ONLY headers (5 MiB declared, 0 body bytes) -> gets 409 immediately, readBody never called.
+  const fileSecond = await openRaw(
+    `POST /phone/v1/files HTTP/1.1\r\nHost: 127.0.0.1:${gwPort}\r\nAuthorization: Bearer ${tokenA}\r\n`
+    + `X-ASB-File-Name: second.png\r\nContent-Length: 5000000\r\nConnection: close\r\n\r\n`,
+  );
+  const fileSecondRes = await fileSecond.done;
+  assert.equal(fileSecondRes.status, 409);
+  assert.ok(fileSecondRes.text.includes(FILE_IN_FLIGHT));
+  assert.equal(fileReadCalls, 1);
+
+  // Phone B is NOT blocked while Phone A's file body is still open.
+  const phoneBFile = await gwReq('/phone/v1/files', {
+    method: 'POST', token: tokenB, body: TINY_PNG, headers: { 'x-asb-file-name': 'other.png' },
+  });
+  assert.equal(phoneBFile.status, 200);
+  assert.equal(fileReadCalls, 2);
+
+  // Close Phone A's first request -> mark clears -> Phone A can upload again.
+  fileOpen.socket.destroy();
+  await fileOpen.done;
+  await delay(30);
+  const phoneAAfterFile = await gwReq('/phone/v1/files', {
+    method: 'POST', token: tokenA, body: TINY_PNG, headers: { 'x-asb-file-name': 'after.png' },
+  });
+  assert.equal(phoneAAfterFile.status, 200);
+
+  // 2) /phone/v1/transcribe: open first body from Phone A (declared 2000 bytes, only 4 sent so body stays open).
+  const voiceOpen = await openRaw(
+    `POST /phone/v1/transcribe HTTP/1.1\r\nHost: 127.0.0.1:${gwPort}\r\nAuthorization: Bearer ${tokenA}\r\n`
+    + `Content-Type: audio/mp4\r\nContent-Length: 2000\r\nConnection: close\r\n\r\n1234`,
+  );
+  await firstVoiceReady;
+  assert.equal(voiceReadCalls, 1);
+
+  // Second /phone/v1/transcribe from Phone A sends ONLY headers (3 MiB declared, 0 body bytes) -> gets 409 immediately, readBody never called.
+  const voiceSecond = await openRaw(
+    `POST /phone/v1/transcribe HTTP/1.1\r\nHost: 127.0.0.1:${gwPort}\r\nAuthorization: Bearer ${tokenA}\r\n`
+    + `Content-Type: audio/mp4\r\nContent-Length: 3000000\r\nConnection: close\r\n\r\n`,
+  );
+  const voiceSecondRes = await voiceSecond.done;
+  assert.equal(voiceSecondRes.status, 409);
+  assert.ok(voiceSecondRes.text.includes(VOICE_IN_FLIGHT));
+  assert.equal(voiceReadCalls, 1);
+
+  // Phone B is NOT blocked while Phone A's transcribe body is still open.
+  const phoneBVoice = await gwReq('/phone/v1/transcribe', {
+    method: 'POST', token: tokenB, body: Buffer.from('fake-audio'), headers: { 'content-type': 'audio/mp4' },
+  });
+  assert.equal(phoneBVoice.status, 200);
+  assert.equal(voiceReadCalls, 2);
+
+  // Close Phone A's open transcribe body -> mark clears -> Phone A can transcribe again.
+  voiceOpen.socket.destroy();
+  await voiceOpen.done;
+  await delay(30);
+  const phoneAAfterVoice = await gwReq('/phone/v1/transcribe', {
+    method: 'POST', token: tokenA, body: Buffer.from('fake-audio'), headers: { 'content-type': 'audio/mp4' },
+  });
+  assert.equal(phoneAAfterVoice.status, 200);
 });
 
 gatewayTest('upload cut at 9 MiB leaves no file, 10 MiB + 1 byte gives 413, false Content-Length fails cleanly', async (t) => {
