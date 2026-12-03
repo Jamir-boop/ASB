@@ -319,7 +319,8 @@ gatewayTest('the proxy adds local Host and Origin, strips other headers, and pre
     assert.equal(recorded.headers.origin, `http://127.0.0.1:${localPort}`);
     assert.equal(recorded.headers['content-type'], 'application/json');
     for (const name of ['authorization', 'cookie', 'x-asb-source-token', 'sec-fetch-site']) assert.equal(recorded.headers[name], undefined);
-    assert.deepEqual(JSON.parse(recorded.body), body);
+    // An open from the phone sends no body (brief WA item 5); every other action keeps the phone's object.
+    assert.deepEqual(recorded.body === '' ? {} : JSON.parse(recorded.body), action === 'open' ? {} : body);
   }
   assert.equal((await request('/phone/v1/settings/unread', { method: 'POST', token, body: { persistentUnread: true } })).status, 200);
   assert.equal(records.at(-1).url, '/api/settings/unread');
@@ -414,6 +415,17 @@ gatewayTest('the dashboard reply is gzip only when the phone accepts it and has 
   assert.equal(failed.status, 502);
   assert.equal(failed.headers['content-encoding'], undefined);
   assert.deepEqual(failed.json, { error: 'ASB is not answering.' });
+});
+
+gatewayTest('an open from the phone drops its activation token and forwards an empty body', async (t) => {
+  const { request, pair, records } = await fixture(t);
+  const { token } = (await pair()).json;
+  // A phone body with a token is dropped, not an error; the engine gets an empty body and opens the row.
+  const withToken = await request('/phone/v1/threads/x/open', { method: 'POST', token, body: { activationToken: 'phone-token' } });
+  assert.equal(withToken.status, 200);
+  const plain = await request('/phone/v1/threads/x/open', { method: 'POST', token, body: {} });
+  assert.equal(plain.status, 200);
+  assert.deepEqual(records.map((record) => record.body), ['', '']);
 });
 
 gatewayTest('the activity routes proxy only a valid period, ask for messages with no text, gzip like the dashboard, and the thread is off by default', async (t) => {
@@ -920,7 +932,8 @@ gatewayTest('pairing validation and byte limits reject malformed requests before
   }
   assert.equal((await request('/phone/v1/threads/x/open', { method: 'POST', token, body: Buffer.alloc(65_536, 32) })).status, 200);
   assert.equal(records.length, 1);
-  assert.equal(Buffer.byteLength(records[0].body), 65_536);
+  // The phone's 65 KiB open body is read and then dropped: the engine gets an empty body.
+  assert.equal(records[0].body, '');
   assert.equal((await gateway.status()).devices.length, 1);
 });
 

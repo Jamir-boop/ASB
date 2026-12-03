@@ -20,7 +20,7 @@ import { createClaudeMessages } from './claude-messages.mjs';
 import { createActivityUsage } from './activity-usage.mjs';
 import { createUsageBackup } from './usage-backup.mjs';
 import { createSoundPlayer, createSoundWatcher, SOUND_FILES } from './asb-sounds.mjs';
-import { openThreadInCodex, openThreadInRune, scopedCommand } from './session-opener.mjs';
+import { openThreadInCodex, openThreadInRune, openerEnv, scopedCommand } from './session-opener.mjs';
 import { cachedOpenCodeRuneHandler, invalidateOpenCodeRune, openCodeRuneLink } from './opencode-rune.mjs';
 import { AppSourceRegistry, appSourcesRevision, numberAppSources, sourceName, validateSourceLauncher } from './app-sources.mjs';
 import { cacheDir, findExecutable, stateDir } from './platform-paths.mjs';
@@ -788,10 +788,12 @@ export async function openSwitchboardThread(thread, options = {}) {
   if (!thread.canOpen || !valid) throw new Error('This session has no direct desktop link.');
   if (options.launcher) {
     const launcher = await validateSourceLauncher(options.launcher);
-    const launchOptions = { detached: true, stdio: 'ignore', windowsHide: true };
+    const env = openerEnv(options.activationToken, process.env, options.platform ?? process.platform);
+    const tokenEnv = env !== process.env;
+    const launchOptions = { detached: true, stdio: 'ignore', windowsHide: true, ...(tokenEnv ? { env } : {}) };
     if (options.runCommand) await options.runCommand(launcher, [thread.appDeepLink], launchOptions);
     else await new Promise((resolve, reject) => {
-      const scoped = scopedCommand(launcher, [thread.appDeepLink]);
+      const scoped = scopedCommand(launcher, [thread.appDeepLink], { env });
       const app = spawn(scoped.command, scoped.args, launchOptions);
       app.once('error', reject);
       app.once('spawn', () => { app.unref(); resolve(); });
@@ -1612,14 +1614,14 @@ export function createSwitchboardServer(options = {}) {
       tracker.apply(thread);
       return order;
     },
-    openThread: async (thread) => {
+    openThread: async (thread, activationToken) => {
       const source = registeredLoad ? (await registry.read()).find((item) => item.id === thread.sourceId && item.enabled) : null;
       if (registeredLoad && !source) throw new Error('This session source is no longer enabled.');
       if (source && !source.builtin && !source.launcher) throw new Error('This app profile needs its own installed app launcher.');
       if (source && (source.provider !== thread.provider || thread[SOURCE_DIR] && source.dataDir !== thread[SOURCE_DIR])) {
         throw new Error('This session source changed. Refresh ASB before opening it.');
       }
-      const result = await open(thread, source ? { launcher: source.launcher } : {});
+      const result = await open(thread, { ...(source ? { launcher: source.launcher } : {}), ...(activationToken ? { activationToken } : {}) });
       if (result.opened && !tracker.persistentUnread) {
         await tracker.acknowledge(thread.id);
         tracker.apply(thread);

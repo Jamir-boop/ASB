@@ -12187,6 +12187,34 @@ class BoardWindowsLogicChecks(unittest.TestCase):
             SCOPE["play_board_sound"]("opencode_nope_03.wav")
         imports.assert_not_called()
 
+    def test_activation_body_takes_a_wayland_token_only(self):
+        activation_body = SCOPE["activation_body"]
+        token = "asb_1a2B-3c4D:5e6F"
+
+        def display(kind="GdkWaylandDisplay", value=token):
+            context = Mock()
+            context.get_startup_notify_id = Mock(return_value=value)
+            shown = Mock()
+            shown.__gtype__ = SimpleNamespace(name=kind)
+            shown.get_app_launch_context = Mock(return_value=context)
+            return shown, context
+
+        shown, context = display()
+        self.assertEqual(activation_body(shown), json.dumps({"activationToken": token}).encode())
+        context.get_startup_notify_id.assert_called_once_with(None, [])
+        # X11: a startup ID and no Wayland token, or a display without the call: no body.
+        for kind in ("GdkX11Display", "GdkBroadwayDisplay", ""):
+            self.assertIsNone(activation_body(display(kind)[0]))
+        self.assertIsNone(activation_body(Mock(spec=[])))
+        # A Wayland display with no token, a raising call, or a value that the engine would refuse: no body.
+        for value in (None, ""):
+            self.assertIsNone(activation_body(display(value=value)[0]))
+        shown, context = display()
+        context.get_startup_notify_id.side_effect = TypeError("wrong arguments")
+        self.assertIsNone(activation_body(shown))
+        for value in ("has space", "x" * 257, "bad\u0007token", 7):
+            self.assertIsNone(activation_body(display(value=value)[0]))
+
     def test_board_sound_files_match_the_engine_sounds(self):
         text = (Path(SOURCE).parents[1] / "src" / "asb-sounds.mjs").read_text()
         names = re.findall(r"'([\w.-]+\.wav)'", text)

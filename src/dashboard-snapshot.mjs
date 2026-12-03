@@ -761,13 +761,14 @@ export class DashboardSnapshot {
       return result;
     };
 
-    const openThreadOnce = (thread) => {
+    // A second open of the same row while the first runs shares its promise: its token is dropped (one token for one spawn).
+    const openThreadOnce = (thread, activationToken) => {
       const threadKey = `${thread.provider || 'codex'}:${thread.id || thread.externalId || ''}`;
       if (!threadOpenPromises.has(threadKey)) {
         threadOpenPromises.set(
           threadKey,
           Promise.resolve()
-            .then(() => openThread(thread))
+            .then(() => openThread(thread, activationToken))
             .finally(() => {
               threadOpenPromises.delete(threadKey);
             }),

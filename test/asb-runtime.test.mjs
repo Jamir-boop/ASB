@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createAsbServer } from '../src/asb-server.mjs';
-import { runOpener, scopedCommand } from '../src/session-opener.mjs';
+import { openClaudeThread } from '../src/claude-data.mjs';
+import { openThreadInCodex, openerEnv, runOpener, scopedCommand } from '../src/session-opener.mjs';
 import { openSwitchboardThread } from '../src/switchboard.mjs';
 
 const id = '11111111-2222-3333-4444-555555555555';
@@ -60,6 +61,63 @@ async function openerFixture(t, body) {
   await chmod(script, 0o755);
   return { dir, script };
 }
+
+test('the Wayland token reaches each opener as both variables in a copy of the engine environment', async (t) => {
+  const { dir, script } = await openerFixture(t, 'printf "%s|%s\\n" "$XDG_ACTIVATION_TOKEN" "$DESKTOP_STARTUP_ID" > "$1"');
+  const probe = path.join(dir, 'env.txt');
+  const bin = path.join(dir, 'bin');
+  await mkdir(bin, { recursive: true });
+  const launcher = path.join(bin, 'claude-personal');
+  await writeFile(launcher, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  const token = 'asb_token-1:2';
+  const codex = { id, provider: 'codex', canOpen: true, appDeepLink: `codex://threads/${id}` };
+  const claude = { id: `claude:${localId}`, externalId: localId, provider: 'claude-desktop-code', canOpen: true,
+    appDeepLink: `claude://code/continue?session=${localId}` };
+  // The opener runs the probe script, so its own child prints the environment that the opener would get.
+  const probeOpener = (options) => runOpener(script, [probe], options || {});
+  const openers = (activationToken) => [
+    () => openThreadInCodex(codex, { platform: 'linux', runCommand: (command, args, options) => probeOpener(options), activationToken }),
+    () => openClaudeThread(claude, { platform: 'linux', runCommand: (command, args, options) => probeOpener(options), activationToken }),
+    // The source launcher sets `env` in its spawn options (today's env without a token); the probe reads that env.
+    () => openSwitchboardThread({ ...codex, sourceId: 'codex' }, { platform: 'linux', launcher,
+      runCommand: (command, args, options) => runOpener(script, [probe], { timeout: options.timeout, activationToken: options.env?.XDG_ACTIVATION_TOKEN }), activationToken }),
+  ];
+  const names = ['codex', 'claude', 'source launcher'];
+  const openerList = openers(token);
+  for (let index = 0; index < openerList.length; index++) {
+    await openerList[index]();
+    assert.equal(await readFile(probe, 'utf8'), `${token}|${token}\n`, names[index]);
+  }
+  // No token: the spawn environment is exactly today's `process.env`, with what the engine's environment has now.
+  const without = openers(undefined);
+  for (let index = 0; index < without.length - 1; index++) {
+    await without[index]();
+    const [activation, startup] = (await readFile(probe, 'utf8')).trim().split('|');
+    assert.equal(activation, process.env.XDG_ACTIVATION_TOKEN ?? '');
+    assert.equal(startup, process.env.DESKTOP_STARTUP_ID ?? '');
+  }
+  // The source launcher with no token: today's spawn options, with no `env` key at all (the spawn uses `process.env`), on
+  // Linux and on another platform even with a token.
+  const launcherCalls = [];
+  await openSwitchboardThread({ ...codex, sourceId: 'codex' }, { platform: 'linux', launcher,
+    runCommand: async (...args) => launcherCalls.push(args) });
+  await openSwitchboardThread({ ...codex, sourceId: 'codex' }, { platform: 'darwin', launcher,
+    runCommand: async (...args) => launcherCalls.push(args), activationToken: 'tok' });
+  const expected = [launcher, [codex.appDeepLink], { detached: true, stdio: 'ignore', windowsHide: true }];
+  assert.deepEqual(launcherCalls, [expected, expected]);
+});
+
+test('openerEnv copies the environment only on Linux with a token; process.env is never changed', () => {
+  const env = { PATH: '/bin', INVOCATION_ID: 'unit' };
+  const before = JSON.stringify(process.env);
+  assert.equal(openerEnv(undefined, env), env);
+  assert.equal(openerEnv('tok', env, 'darwin'), env);
+  assert.equal(openerEnv('tok', env, 'win32'), env);
+  const withToken = openerEnv('tok', env, 'linux');
+  assert.deepEqual(withToken, { ...env, XDG_ACTIVATION_TOKEN: 'tok', DESKTOP_STARTUP_ID: 'tok' });
+  assert.deepEqual(env, { PATH: '/bin', INVOCATION_ID: 'unit' });
+  assert.equal(JSON.stringify(process.env), before);
+});
 
 test('an opener that starts a long-running app finishes when the opener exits', { timeout: 5000 }, async (t) => {
   // The app inherits the opener's stdio, as xdg-open passes it to Claude Desktop or ChatGPT.

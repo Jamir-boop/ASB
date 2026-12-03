@@ -2494,6 +2494,24 @@ def activity_palette(colors):
 ACTIVITY_NO_ENGINE = "The ASB engine does not answer.\nStart it in a terminal:"
 ACTIVITY_ENGINE_COMMAND = "asb engine start"
 
+# The Wayland xdg-activation token of one open (brief WA item 3): printable ASCII with no space, as the engine takes it.
+ACTIVATION_TOKEN = re.compile(r"^[\x21-\x7e]{1,256}$")
+
+
+def activation_body(display) -> bytes | None:
+    """The JSON POST body that carries the Wayland activation token of this display, or None on X11 or with no token.
+    Only a GdkWaylandDisplay has a token; a call that raises or gives None is no token."""
+    kind = getattr(getattr(display, "__gtype__", None), "name", "")
+    if kind != "GdkWaylandDisplay":
+        return None
+    try:
+        token = display.get_app_launch_context().get_startup_notify_id(None, [])
+    except (AttributeError, TypeError):
+        return None
+    if not isinstance(token, str) or not ACTIVATION_TOKEN.match(token):
+        return None
+    return json.dumps({"activationToken": token}).encode()
+
 
 def request_json(base, route, method="GET", body=None, etag=None, headers=None):
     headers = {"Accept": "application/json", "Accept-Encoding": "gzip", **(headers or {})}
@@ -2516,7 +2534,7 @@ def request_json(base, route, method="GET", body=None, etag=None, headers=None):
         headers["X-ASB-Source-Token"] = SOURCE_TOKEN
     if method == "POST":
         headers.update({"Origin": base, "Content-Type": "application/json"})
-        data = json.dumps(body or {}).encode()
+        data = body if isinstance(body, bytes) else json.dumps(body or {}).encode()
     request = Request(base + route, data=data, headers=headers, method=method)
     try:
         # Join and leave wait for the other machines.
@@ -13306,7 +13324,10 @@ class SwitchboardWindow(Adw.ApplicationWindow):
                 if not error:
                     self.refresh(queue=True)
             return False
-        request_async(self.base, "/api/threads/" + quote(row["id"], safe="") + "/open", finished, GLib.idle_add, "POST")
+        # A Wayland display gives this open its activation token, so the app window comes to the front (brief WA item 3).
+        display = self.get_display() if hasattr(self, "get_display") else None
+        request_async(self.base, "/api/threads/" + quote(row["id"], safe="") + "/open", finished, GLib.idle_add, "POST",
+                      activation_body(display))
 
     def dismiss_no_open_toast(self, identity=None):
         """Dismiss on moving on; input on the same card keeps its toast."""

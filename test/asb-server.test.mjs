@@ -135,6 +135,54 @@ test('a successful open is not hidden by a scan that finished while the app open
   assert.equal(loads, 3);
 });
 
+test('the open route takes an empty body or one Wayland token and rejects every other shape', async (t) => {
+  const opens = [];
+  const { base, post } = await serve(t, {
+    loadDashboard: async () => ({ providers: [], threads: [{ id: 'one' }] }),
+    openThread: async (thread, token) => { opens.push(token); return { opened: true, method: 'mock' }; },
+  });
+  const open = (body) => post('/api/threads/one/open', body, { 'content-type': 'application/json' });
+  // Today's request: no body, an empty body, or an empty object. It reaches the opener with no token.
+  for (const body of [undefined, '', ' \n', '{}']) assert.equal((await open(body)).status, 200, JSON.stringify(body));
+  assert.deepEqual(opens, [undefined, undefined, undefined, undefined]);
+  // A valid token reaches the opener as the same string, and the reply never holds it.
+  const token = 'token_1a2B-3c4D:5e6F';
+  const accepted = await open(JSON.stringify({ activationToken: token }));
+  assert.equal(accepted.status, 200);
+  assert.equal(JSON.stringify(await accepted.json()).includes(token), false);
+  assert.deepEqual(opens.at(-1), token);
+  // A bad shape: 400 `Invalid ASB session action.`, and the value or key is never in the reply.
+  const bad = [
+    { activationToken: 'has space' }, { activationToken: 'x'.repeat(257) }, { activationToken: 'bad\u0007token' },
+    { activationToken: 7 }, { activationToken: null }, { activationToken: '' }, { activationToken: ['a'] },
+    { activationToken: 'ok', extra: true }, { other: 'x' },
+  ];
+  for (const body of bad) {
+    const response = await open(JSON.stringify(body));
+    assert.equal(response.status, 400, JSON.stringify(body));
+    const text = await response.text();
+    assert.equal(text.includes('Invalid ASB session action.'), true);
+    for (const value of [body.activationToken, body.other]) if (typeof value === 'string' && value) assert.equal(text.includes(value), false);
+  }
+  assert.equal(opens.length, 5);
+});
+
+test('a second open of the same row shares the first spawn and drops its token', async (t) => {
+  const opens = [];
+  const first = Promise.withResolvers();
+  const { post } = await serve(t, {
+    loadDashboard: async () => ({ providers: [], threads: [{ id: 'one' }] }),
+    openThread: async (thread, token) => { opens.push(token); await first.promise; return { opened: true, method: 'mock' }; },
+  });
+  const a = post('/api/threads/one/open', JSON.stringify({ activationToken: 'first' }));
+  await delay(20);
+  const b = post('/api/threads/one/open', JSON.stringify({ activationToken: 'second' }));
+  await delay(20);
+  first.resolve();
+  assert.deepEqual([(await a).status, (await b).status], [200, 200]);
+  assert.deepEqual(opens, ['first']);
+});
+
 test('forced reads during a scan share one scan that starts after them', async () => {
   let loads = 0;
   let value = 'old';
