@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { AppSourceRegistry } from '../src/app-sources.mjs';
 import { validChatReply } from '../src/claude-chat.mjs';
 import { exportBody, exportLocalSessions, mergePeerRows, validExport } from '../src/machine-peers.mjs';
@@ -22,6 +23,7 @@ const OTHER = '22222222-2222-4222-8222-222222222222';
 const CALLER = '55555555-5555-4555-8555-555555555555';
 const MSG = '66666666-6666-4666-8666-666666666666';
 const later = (ms) => Date.parse('2026-11-01T00:00:00.000Z') + ms;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function fixture(t) {
   const home = await mkdtemp(path.join(os.tmpdir(), 'asb-codex-chat-wiring-'));
@@ -102,9 +104,16 @@ async function server(t, { home, rows, inboxRecords = [], relay = true, message 
   const base = `http://127.0.0.1:${srv.address().port}`;
   const rowsOf = async () => JSON.parse(await (await fetch(`${base}/api/dashboard?force=1`)).text()).threads;
   const chat = async (id) => { const reply = await fetch(`${base}/api/threads/${encodeURIComponent(id)}/chat`); return [reply.status, await reply.json()]; };
+  // The whole reply of the chat route: status, ETag, and the parsed body (empty on a 304).
+  const chatRaw = async (id, { query = '', ifNoneMatch = '' } = {}) => {
+    const reply = await fetch(`${base}/api/threads/${encodeURIComponent(id)}/chat${query}`,
+      { headers: ifNoneMatch ? { 'if-none-match': ifNoneMatch } : {} });
+    const text = await reply.text();
+    return { status: reply.status, etag: reply.headers.get('etag'), body: text ? JSON.parse(text) : null };
+  };
   const send = async (id, body) => fetch(`${base}/api/threads/${encodeURIComponent(id)}/message`, { method: 'POST',
     headers: { origin: base, 'content-type': 'application/json' }, body: JSON.stringify(body) });
-  return { srv, base, rowsOf, chat, send, frames, state };
+  return { srv, base, rowsOf, chat, chatRaw, send, frames, state };
 }
 
 test('a local Codex row with a rollout has the chat flag and the composer, and the chat route reads its rollout', async (t) => {
@@ -138,7 +147,7 @@ test('a Codex row without a resolvable rollout has no chat flag, and an archived
   assert.equal(archived.threads[0].chat, undefined);
 });
 
-test('the Codex chat route gives 404 for a missing row in the database, a remote-cache row, and a `.zst` rollout', async (t) => {
+test('the Codex chat route gives 404 for a missing row in the database, a remote-cache row, and a corrupt `.zst` rollout', async (t) => {
   const f = await fixture(t);
   const file = await rollout(f.dataDir, THREAD, [userMessage(1, 'A prompt.')]);
   seedThread(f.databasePath, OTHER, file);
@@ -151,12 +160,30 @@ test('the Codex chat route gives 404 for a missing row in the database, a remote
   // A remote-cache row: no reader, so no route path.
   const cache = await server(t, { home: f.home, rows: [codexRow({ dataDir: f.dataDir, remoteCache: true })] });
   assert.deepEqual(await cache.chat(`codex:${THREAD}`), [404, { error: 'No chat for this session.' }]);
-  // A `.zst` rollout: the reader refuses it, the route gives the 404.
+  // A corrupt `.zst` rollout: the reader throws, the route gives the 404.
   const zst = path.join(f.dataDir, 'sessions', `rollout-${THREAD}.jsonl.zst`);
   await writeFile(zst, 'not-read');
   seedThread(f.databasePath, THREAD, zst);
   const compressed = await server(t, { home: f.home, rows: [codexRow({ dataDir: f.dataDir })] });
   assert.deepEqual(await compressed.chat(`codex:${THREAD}`), [404, { error: 'No chat for this session.' }]);
+});
+
+test('the Codex chat route gives 200 for a row whose plain log is gone and whose `.zst` exists', { skip: !zlib.zstdCompressSync && 'Node has no zstd (before 22.15)' }, async (t) => {
+  const f = await fixture(t);
+  // Codex compressed the log: the plain path is in the database, only the `.zst` is on disk.
+  const plain = path.join(f.dataDir, 'sessions', `rollout-${THREAD}.jsonl`);
+  await writeFile(`${plain}.zst`, zlib.zstdCompressSync([userMessage(1, 'Compressed prompt.'), agentMessage(2, 'Compressed reply.')]
+    .map((record) => JSON.stringify(record)).join('\n') + '\n'));
+  seedThread(f.databasePath, THREAD, plain);
+  const row = codexRow({ dataDir: f.dataDir });
+  const live = await server(t, { home: f.home, rows: [row] });
+  const [boardRow] = await live.rowsOf();
+  assert.equal(boardRow.chat, true);
+  const [status, reply] = await live.chat(row.id);
+  assert.equal(status, 200);
+  assert.deepEqual([reply.api, reply.threadId, reply.turns.map((turn) => [turn.role, turn.text])],
+    [1, row.id, [['user', 'Compressed prompt.'], ['assistant', 'Compressed reply.']]]);
+  assert.notEqual(validChatReply(reply), null);
 });
 
 test('a Codex row with no live Bridge record is not-live, with the relay off it is relay, and an archived row is unsupported', async (t) => {
@@ -318,4 +345,46 @@ test('a Desktop source and the Codex Bridge in one Claude home give one folder r
   const codex = before.find((row) => row.id === `codex:${THREAD}`);
   assert.equal(codex.canMessage, true, 'the Codex Bridge record in the shared home counts');
   assert.equal(desktop.canMessage, true, 'the Desktop record in the same home counts');
+});
+
+test('the Codex chat route gives an ETag, a 304 for the same tag with no decompression, and a 200 for a change or the query', { skip: !zlib.zstdCompressSync && 'Node has no zstd (before 22.15)' }, async (t) => {
+  const f = await fixture(t);
+  // A compressed log: the tag comes from the `.zst` file, so a 200 after a 304 would show a decompression.
+  const plain = path.join(f.dataDir, 'sessions', `rollout-${THREAD}.jsonl`);
+  const compressed = (text) => zlib.zstdCompressSync(text);
+  await writeFile(`${plain}.zst`, compressed([userMessage(1, 'A prompt.'), agentMessage(2, 'A reply.')]
+    .map((record) => JSON.stringify(record)).join('\n') + '\n'));
+  seedThread(f.databasePath, THREAD, plain);
+  const row = codexRow({ dataDir: f.dataDir });
+  const live = await server(t, { home: f.home, rows: [row] });
+  const { decompressions } = await import('../src/codex-chat.mjs').then((module) => module.getCodexChatStats());
+  const first = await live.chatRaw(row.id);
+  assert.equal(first.status, 200);
+  assert.match(first.etag, /^W\/"\d+-\d+-30-0"$/);
+  assert.equal(JSON.stringify(first.body).includes(plain), false, 'no path in the body');
+  assert.equal(first.etag.includes(THREAD), false, 'no session ID in the tag');
+  assert.deepEqual(first.body.turns.map((turn) => turn.text), ['A prompt.', 'A reply.']);
+  // The same tag: 304 with no body and no read.
+  const afterFirst = await import('../src/codex-chat.mjs').then((module) => module.getCodexChatStats());
+  const same = await live.chatRaw(row.id, { ifNoneMatch: first.etag });
+  assert.deepEqual([same.status, same.etag, same.body], [304, first.etag, null]);
+  const afterSame = await import('../src/codex-chat.mjs').then((module) => module.getCodexChatStats());
+  assert.equal(afterSame.decompressions, afterFirst.decompressions, 'the 304 decompressed nothing');
+  assert.ok(afterFirst.decompressions > decompressions);
+  // A changed file (a new mtime and size): a new tag and a 200.
+  await sleep(10);
+  await writeFile(`${plain}.zst`, compressed([userMessage(1, 'A prompt.'), agentMessage(2, 'A reply.'), userMessage(3, 'A third prompt.')]
+    .map((record) => JSON.stringify(record)).join('\n') + '\n'));
+  const changed = await live.chatRaw(row.id, { ifNoneMatch: first.etag });
+  assert.equal(changed.status, 200);
+  assert.notEqual(changed.etag, first.etag);
+  assert.deepEqual(changed.body.turns.map((turn) => turn.text), ['A prompt.', 'A reply.', 'A third prompt.']);
+  // Another limit or tools: a 200 with its own tag, even with the old tag sent.
+  const limited = await live.chatRaw(row.id, { query: '?limit=1', ifNoneMatch: changed.etag });
+  assert.equal(limited.status, 200);
+  assert.match(limited.etag, /-1-0"$/);
+  assert.deepEqual(limited.body.turns.map((turn) => turn.text), ['A third prompt.']);
+  const withTools = await live.chatRaw(row.id, { query: '?tools=1', ifNoneMatch: changed.etag });
+  assert.equal(withTools.status, 200);
+  assert.match(withTools.etag, /-30-1"$/);
 });

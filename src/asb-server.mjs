@@ -14,7 +14,7 @@ import { answersFor, checkedDecision, MAX_WAIT_MS, PROVIDERS } from './claude-qu
 import { claudeChatFile, MAX_REPLY_BYTES as CHAT_MAX_REPLY_BYTES, readClaudeChat, validChatReply } from './claude-chat.mjs';
 import { openCodeDeliverOutcome, readOpenCodeChat } from './opencode-chat.mjs';
 import { FILE_ID_RE, FILE_MISSING, formatAttachmentSize, MAX_FILES_PER_MESSAGE } from './phone-files.mjs';
-import { readCodexChat } from './codex-chat.mjs';
+import { readCodexChat, readCodexChatReply } from './codex-chat.mjs';
 import { discoverCodexStateDatabase, querySqliteJson } from './codex-data.mjs';
 import { CLI_SESSION_IDS } from './session-targets.mjs';
 
@@ -1379,6 +1379,19 @@ export function createAsbServer({
           const value = reply?.status === 200 ? validChatReply(reply.body) : null;
           if (!value) { sendJson(response, 503, { error: 'Cannot load the chat. Retrying.' }); return; }
           sendJson(response, 200, value);
+          return;
+        }
+        // Contract H3b: a local Codex chat reply has a conditional ETag (the file size and change time, no text), so a phone
+        // that polls an unchanged log gets a 304 and the engine reads nothing. No reader at all gives the plain 404 below.
+        if (thread?.provider === 'codex' && !thread.remote && !thread.remoteCache && thread.chat) {
+          const rolloutPath = await codexRolloutPath(thread);
+          if (!rolloutPath) { noChat(); return; }
+          const reply = await readCodexChatReply(rolloutPath, { threadId: thread.id,
+            ...(limit.length ? { limit: Number(limit[0]) } : {}), ...(tools ? { tools } : {}),
+            ifNoneMatch: request.headers['if-none-match'] ?? '' });
+          response.setHeader('ETag', reply.etag);
+          if (reply.status === 304) { response.writeHead(304); response.end(); return; }
+          sendJson(response, reply.status, reply.body);
           return;
         }
         const value = await threadChat(thread, limit.length ? Number(limit[0]) : 0, tools);

@@ -350,9 +350,11 @@ class AsbApi(
         return withContext(Dispatchers.Default) { decode<ActivityUsage>(body) }
     }
 
-    /** What the chat route gave: [Shown] with the reply, or the reason there is none. */
+    /** What the chat route gave: [Shown] with the reply, [NotModified] for an unchanged log, or the reason there is none. */
     sealed interface ChatResult {
-        data class Shown(val reply: ChatReply) : ChatResult
+        data class Shown(val reply: ChatReply, val etag: String? = null) : ChatResult
+        /** The PC answered 304: the shown turns are still current, so the screen keeps them as they are. */
+        data object NotModified : ChatResult
         /** The PC switch Send message text to phones is off. */
         data object Off : ChatResult
         /** The row has no readable chat. */
@@ -395,15 +397,18 @@ class AsbApi(
      * 404 `Route is not available.` is the PC switch off; 404 `No chat for this session.` is a row with no chat; every other error
      * is Failed. The reply stays in memory.
      */
-    suspend fun chat(id: String, engine: String, limit: Int = 30, tools: Boolean = false): ChatResult {
+    suspend fun chat(id: String, engine: String, limit: Int = 30, tools: Boolean = false, etag: String? = null): ChatResult {
         if (id.isEmpty() || id == "." || id == "..") return ChatResult.NoChat
         // An older PC refuses an unknown query with 400, so `tools=1` goes only while its hello had `chatTools`.
         val query = buildMap {
             put("limit", limit.coerceIn(1, 30).toString())
             if (tools) put("tools", "1")
         }
-        val body = try {
-            request("threads", id, "chat", query = query, only = engine).body
+        val response = try {
+            // The tag belongs to this thread's chat path (`cl/1` reaches it as `cl%2F1`), so another chat never gets it.
+            val segment = java.net.URLEncoder.encode(id, "UTF-8").replace("+", "%20").replace("*", "%2A").replace("%7E", "~")
+            request("threads", id, "chat", query = query, only = engine, etag = etag, etagEngine = engine,
+                etagPath = "/phone/v1/threads/$segment/chat", allowNotModified = true)
         } catch (cause: AsbError.Server) {
             return when {
                 cause.code != 404 -> ChatResult.Failed
@@ -414,8 +419,10 @@ class AsbApi(
         } catch (_: AsbError) {
             return ChatResult.Failed
         }
-        val reply = try { parseChat(AsbJson.parseToJsonElement(body)) } catch (_: SerializationException) { null }
-        return if (reply != null) ChatResult.Shown(reply) else ChatResult.Failed
+        // An unchanged log: the shown turns stay, and the size read is skipped.
+        if (response.code == 304) return ChatResult.NotModified
+        val reply = try { parseChat(AsbJson.parseToJsonElement(response.body)) } catch (_: SerializationException) { null }
+        return if (reply != null) ChatResult.Shown(reply, response.etag.takeIf { response.code == 200 }) else ChatResult.Failed
     }
 
     private data class Reply(val code: Int, val body: String, val etag: String?, val engine: String = "")
@@ -574,6 +581,7 @@ class AsbApi(
         authenticated: Boolean = true,
         etag: String? = null,
         etagEngine: String = "",
+        etagPath: String? = null,
         force: Boolean = false,
         allowNotModified: Boolean = false,
         secret: String = "",
@@ -604,7 +612,9 @@ class AsbApi(
                 }.build()
                 val request = Request.Builder().url(url).apply {
                     if (authenticated) header("Authorization", "Bearer $token")
-                    if (etag != null && target.id == etagEngine) header("If-None-Match", etag)
+                    if (etag != null && target.id == etagEngine && (etagPath == null || url.encodedPath == etagPath)) {
+                        header("If-None-Match", etag)
+                    }
                     if (body != null) post(body.toRequestBody("application/json; charset=utf-8".toMediaType()))
                 }.build()
                 val reply = try {

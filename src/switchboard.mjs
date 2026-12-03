@@ -470,7 +470,7 @@ export function buildSwitchboardDashboard(threads, providers = [], nowMs = Date.
       // A shared-source CLI row keeps `unsupported` for send below, but its transcript is one file: chat still reads it.
       // Contract H2: a local OpenCode row has a reader too (its own database); a member row is set by the merge. Contract H3:
       // a local Codex row has a reader while its rollout can be resolved (its own log, not a remote cache); a `.zst` rollout
-      // keeps the flag (the reader refuses it with 404) and a missing log gives none.
+      // keeps the flag (the reader streams it) and a missing log gives none.
       if (row[CLI_SESSION_IDS]?.length) row.chat = true;
       else if (thread.provider === 'opencode' && thread.remote !== true) row.chat = true;
       else if (isCodex && thread.remote !== true && !thread.archived && thread.source !== 'claude-remote-cache'
