@@ -63,8 +63,49 @@ export function invalidateDesktopApps() {
 const hasMime = (text, mime) => [...text.matchAll(MIME_LINE)]
   .some(([, value]) => value.toLowerCase().split(';').some((type) => type.trim() === mime));
 
+// The folders of the XDG MIME Applications spec order: the config folders, then the application folders. A relative path is ignored.
+export function mimeAppsFolders(env = {}, homeDir = os.homedir()) {
+  return [env.XDG_CONFIG_HOME || path.join(homeDir, '.config'),
+    ...String(env.XDG_CONFIG_DIRS || '/etc/xdg').split(':')]
+    .concat(applicationFolders(env, homeDir))
+    .filter((dir) => path.isAbsolute(dir));
+}
+
+// The `[Default Applications]` value of a mimeapps.list text for the type, or undefined when the file has no key for it. A key of
+// another section (for example `[Added Associations]`) does not count.
+export function defaultApplication(text, mime) {
+  let section = false;
+  for (const line of String(text ?? '').split(/\r?\n/)) {
+    const value = line.trim();
+    if (value.startsWith('[')) { section = value === '[Default Applications]'; continue; }
+    const index = section ? value.indexOf('=') : -1;
+    if (index > 0 && value.slice(0, index).trim() === mime) return value.slice(index + 1);
+  }
+  return undefined;
+}
+
+// The first id of the user's default handler for the type that is one of the matched files, or null. The first file that has a key
+// for the type decides, in the spec order: each `<desktop>-mimeapps.list` of `$XDG_CURRENT_DESKTOP` (split on `:`, lower case),
+// then `mimeapps.list`, in each folder. Reads the few small files on each two-match lookup, with no process and no cache.
+async function defaultHandler({ ids, mime, env, homeDir, readFile }) {
+  const desktops = String(env.XDG_CURRENT_DESKTOP || '').toLowerCase().split(':').filter(Boolean);
+  const names = [...desktops.map((name) => `${name}-mimeapps.list`), 'mimeapps.list'];
+  for (const folder of mimeAppsFolders(env, homeDir)) {
+    for (const name of names) {
+      const text = await readFile(path.join(folder, name), 'utf8').catch(() => null);
+      if (text === null) continue;
+      const value = defaultApplication(text, mime);
+      if (value === undefined) continue;
+      return value.split(';').map((id) => id.trim()).find((id) => ids.has(id)) ?? null;
+    }
+  }
+  return null;
+}
+
 // The one `.desktop` id of an app open, or null (brief OR item 1a). A source with a launcher names the file whose Exec first word is
-// the launcher; a builtin source names the one file that registers its link type. Two matches give null: the wrong app is worse.
+// the launcher; a builtin source names the file that registers its link type. Two or more files that claim the link type use the
+// user's default handler from the mimeapps.list files; with no default, or a default that is not one of them, null: the wrong app
+// is worse than none.
 export async function findDesktopAppId({ launcher, provider } = {}, { env = {}, homeDir = os.homedir(),
   platform = process.platform, readDir = fs.readdir, readFile = fs.readFile, nowMs } = {}) {
   if (platform !== 'linux') return null;
@@ -74,7 +115,7 @@ export async function findDesktopAppId({ launcher, provider } = {}, { env = {}, 
   for (const [name, text] of await desktopFiles({ env, homeDir, readDir, readFile, nowMs })) {
     if (launcher ? execProgram(text.match(EXEC_LINE)?.[1]) === launcher : hasMime(text, mime)) ids.add(name);
   }
-  if (ids.size !== 1) return null;
-  const [id] = ids;
-  return APP_ID.test(id) ? id : null;
+  if (ids.size === 0) return null;
+  const id = ids.size === 1 ? [...ids][0] : await defaultHandler({ ids, mime, env, homeDir, readFile });
+  return id && APP_ID.test(id) ? id : null;
 }

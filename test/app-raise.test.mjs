@@ -58,7 +58,7 @@ test('a builtin source names the one file that registers its link type', async (
   assert.equal(await findNow({ ...env, provider: 'codex' }), 'org.openai.codex.desktop');
   // The other provider's file is not a match.
   assert.equal(await findNow({ ...env, provider: 'other' }), null);
-  // Two apps claim the link type: no event.
+  // Two apps claim the link type and no default handler names one: no event.
   await desktop(home, 'org.example.second-claude.desktop', 'Name=Second\nExec=/opt/second %u\nMimeType=x-scheme-handler/claude;\n');
   assert.equal(await findNow({ ...env, provider: 'claude-desktop-code' }), null);
   // A Hidden file and a bad id give no event.
@@ -105,6 +105,54 @@ test('the open of a launcher row and of a deep link carry the raise app id', asy
   assert.deepEqual((await openSwitchboardThread(claude, { ...opener, launcher })).raise, { app: 'org.anthropic.claude-personal.desktop' });
   // A failed open sends no raise (it throws before the result).
   await assert.rejects(openSwitchboardThread({ ...codex, canOpen: false }, opener));
+});
+
+test('a two-claim link type takes the user default from the mimeapps.list files', async (t) => {
+  const home = await folder(t), config = await folder(t), configDirs = await folder(t), system = await folder(t);
+  await desktop(home, 'a.desktop', 'MimeType=x-scheme-handler/codex;\n');
+  await desktop(home, 'b.desktop', 'MimeType=x-scheme-handler/codex;\n');
+  await desktop(system, 'c.desktop', 'MimeType=x-scheme-handler/codex;\n');
+  const read = async (extraEnv = {}) => {
+    invalidateDesktopApps();
+    return findDesktopAppId({ provider: 'codex' }, { platform: 'linux',
+      env: { XDG_DATA_HOME: home, XDG_DATA_DIRS: system, XDG_CONFIG_HOME: config, XDG_CONFIG_DIRS: configDirs, ...extraEnv }, homeDir: '/made-up' });
+  };
+  const write = (root, name, value) => writeFile(path.join(root, name), `[Default Applications]\nx-scheme-handler/codex=${value}\n`);
+  // A default in `~/.config/mimeapps.list` names one of the claims.
+  await write(config, 'mimeapps.list', 'b.desktop;');
+  assert.equal(await read(), 'b.desktop');
+  // A `gnome-mimeapps.list` wins over `mimeapps.list` with XDG_CURRENT_DESKTOP=GNOME.
+  await write(config, 'gnome-mimeapps.list', 'a.desktop;');
+  assert.equal(await read({ XDG_CURRENT_DESKTOP: 'GNOME' }), 'a.desktop');
+  assert.equal(await read({ XDG_CURRENT_DESKTOP: 'KDE:GNOME' }), 'a.desktop');
+  assert.equal(await read({ XDG_CURRENT_DESKTOP: 'KDE' }), 'b.desktop');
+  assert.equal(await read(), 'b.desktop');
+  // A section key that is not `[Default Applications]` does not count, and the next config folder decides.
+  await writeFile(path.join(config, 'mimeapps.list'), '[Added Associations]\nx-scheme-handler/codex=b.desktop;\n');
+  await write(configDirs, 'mimeapps.list', 'a.desktop;');
+  assert.equal(await read(), 'a.desktop');
+  // A data application folder is read too, and the config folder wins over it.
+  await write(path.join(home, 'applications'), 'mimeapps.list', 'a.desktop;');
+  await write(config, 'mimeapps.list', 'b.desktop;');
+  assert.equal(await read({ XDG_CONFIG_DIRS: '/made-up/none' }), 'b.desktop');
+  await rm(path.join(config, 'mimeapps.list'));
+  assert.equal(await read({ XDG_CONFIG_DIRS: '/made-up/none' }), 'a.desktop');
+  // In a default list `gone.desktop;b.desktop;`, only the installed claim counts.
+  await write(config, 'mimeapps.list', 'gone.desktop;b.desktop;');
+  assert.equal(await read({ XDG_CONFIG_DIRS: '/made-up/none' }), 'b.desktop');
+  // No default gives null, and so does a default that is not one of the claims.
+  await rm(path.join(config, 'mimeapps.list'));
+  await rm(path.join(home, 'applications', 'mimeapps.list'));
+  assert.equal(await read({ XDG_CONFIG_DIRS: '/made-up/none' }), null);
+  await write(config, 'mimeapps.list', 'other.desktop;');
+  assert.equal(await read({ XDG_CONFIG_DIRS: '/made-up/none' }), null);
+  // The launcher rows are unchanged: a default handler does not answer a two-launcher match.
+  await desktop(home, 'l1.desktop', 'Exec=/usr/bin/tool %u\nMimeType=x-scheme-handler/codex;\n');
+  await desktop(home, 'l2.desktop', 'Exec=/usr/bin/tool --flag\nMimeType=x-scheme-handler/codex;\n');
+  await write(config, 'mimeapps.list', 'l1.desktop;');
+  invalidateDesktopApps();
+  assert.equal(await findDesktopAppId({ launcher: '/usr/bin/tool' }, { platform: 'linux', homeDir: '/made-up',
+    env: { XDG_DATA_HOME: home, XDG_DATA_DIRS: system, XDG_CONFIG_HOME: config, XDG_CONFIG_DIRS: configDirs } }), null);
 });
 
 test('a two-claim link type and a missing desktop file carry no raise', async (t) => {
