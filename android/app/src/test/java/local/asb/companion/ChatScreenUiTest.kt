@@ -10,9 +10,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import local.asb.companion.ui.SessionChatButton
 import java.util.Collections
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -21,7 +25,12 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeUp
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -36,6 +45,8 @@ import local.asb.companion.ui.AttachmentKind
 import local.asb.companion.ui.CHAT_EMPTY
 import local.asb.companion.ui.CHAT_FAILED
 import local.asb.companion.ui.CHAT_READ_ONLY
+import local.asb.companion.ui.JUMP_TO_LATEST
+import local.asb.companion.ui.MESSAGE_SENT
 import local.asb.companion.ui.MESSAGE_SENT_AT_PROMPT
 import local.asb.companion.ui.SEND_ONLY_NOTE
 import local.asb.companion.ui.ChatScreen
@@ -254,14 +265,12 @@ class ChatScreenUiTest {
         chatBody = """{"turns":[],"more":false}"""
         show(closed)
         compose.waitUntil(20_000) { textShown("Open on PC") }
-        // Closed local openable row shows both the top-bar action and the footer button.
-        assertEquals(2, compose.onAllNodesWithText("Open on PC").fetchSemanticsNodes().size)
-        compose.onAllNodesWithText("Open on PC")[1].performClick()
+        compose.onNodeWithText("Open on PC").performClick()
         compose.waitUntil(20_000) { textShown("Opened on the PC") }
         assertEquals(1, opens.size)
         assertEquals("POST", opens[0].method)
         assertEquals("/phone/v1/threads/local_3/open", opens[0].path)
-        // A live row would show the composer, not the footer button.
+        // A live row would show the composer, not the button.
         assertFalse(textShown("Send"))
     }
 
@@ -270,11 +279,10 @@ class ChatScreenUiTest {
         openDelayMs = 800
         show(closed)
         compose.waitUntil(20_000) { textShown("Open on PC") }
-        compose.onAllNodesWithText("Open on PC")[0].performClick()
+        compose.onNodeWithText("Open on PC").performClick()
         compose.waitUntil(20_000) { textShown("Opening…") }
-        // Both buttons are disabled while the open runs, so a second tap cannot act.
-        compose.onAllNodesWithText("Opening…")[0].assertIsNotEnabled()
-        compose.onAllNodesWithText("Opening…")[1].assertIsNotEnabled()
+        // The button is disabled while the open runs, so a second tap cannot act.
+        compose.onNodeWithText("Opening…").assertIsNotEnabled()
         compose.waitUntil(20_000) { textShown("Opened on the PC") }
         assertEquals(1, opens.size)
     }
@@ -284,12 +292,12 @@ class ChatScreenUiTest {
         openError = true
         show(closed)
         compose.waitUntil(20_000) { textShown("Open on PC") }
-        compose.onAllNodesWithText("Open on PC")[1].performClick()
+        compose.onNodeWithText("Open on PC").performClick()
         compose.waitUntil(20_000) { textShown("ASB cannot open it now.") }
         assertEquals(1, opens.size)
         // The button is back, and a second tap runs the open again.
         openError = false
-        compose.onAllNodesWithText("Open on PC")[0].performClick()
+        compose.onNodeWithText("Open on PC").performClick()
         compose.waitUntil(20_000) { textShown("Opened on the PC") }
         assertEquals(2, opens.size)
     }
@@ -304,7 +312,7 @@ class ChatScreenUiTest {
 
     @Test fun noFooterOpenButtonForARelayReason() {
         chatBody = """{"turns":[],"more":false}"""
-        show(closed.copy(messageReason = "relay", canOpen = false))
+        show(closed.copy(messageReason = "relay"))
         compose.waitUntil(20_000) { textShown("The ASB message relay is not running on the PC.") }
         assertFalse(textShown("Open on PC"))
         assertEquals(0, opens.size)
@@ -520,13 +528,20 @@ class ChatScreenUiTest {
         assertFalse(textShown("|:---|---:|"))
     }
 
-    @Test fun emptyChatShowsNoMessagesYetAndLiveTopBarOpensOnPc() {
+    @Test fun emptyChatShowsNoMessagesYetAndFooterOpenShowsOnlyOnClosed() {
         chatBody = """{"turns":[],"more":false}"""
-        show(shown = row.copy(canOpen = true))
+        val current = mutableStateOf(closed)
+        compose.setContent {
+            ChatScreen(api, "", current.value.id, current.value, listOf(current.value, mentionRow), onBack = {})
+        }
         compose.waitUntil(20_000) { textShown(CHAT_EMPTY) }
-        compose.onNodeWithText("Open on PC").performClick()
-        compose.waitUntil(20_000) { textShown("Opened on the PC") }
-        assertEquals(1, opens.size)
+        compose.onNodeWithText("Open the session on the PC to send a message.").assertExists()
+        compose.onNodeWithText("Open on PC").assertExists()
+
+        // A live row with canOpen = true shows No messages yet. and the composer, never Open on PC.
+        compose.runOnIdle { current.value = row.copy(canOpen = true) }
+        compose.waitUntil(20_000) { textShown(CHAT_EMPTY) && textShown("Send") }
+        compose.onNodeWithText("Open on PC").assertDoesNotExist()
     }
 
     @Test fun mentionDismissButtonClosesListAndKeepsDraft() {
@@ -567,5 +582,96 @@ class ChatScreenUiTest {
         assertEquals(0, backCalls)
         compose.onNodeWithContentDescription("Back").performClick()
         assertEquals(1, backCalls)
+    }
+
+    @Test fun sentStatusLineAppearsAboveTheActionRow() {
+        chatBody = textChat
+        show()
+        compose.waitUntil(20_000) { textShown("Answer one") }
+        compose.onNode(hasSetTextAction()).performTextInput("Hello status")
+        compose.onNodeWithText("Send").performClick()
+        compose.waitUntil(20_000) { textShown(MESSAGE_SENT) }
+        val statusBounds = compose.onNodeWithText(MESSAGE_SENT).assertIsDisplayed().getUnclippedBoundsInRoot()
+        val sendBounds = compose.onNodeWithText("Send").assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue("Expected status (${statusBounds.bottom}) above Send (${sendBounds.top})",
+            statusBounds.bottom <= sendBounds.top)
+    }
+
+    @Test fun jumpToLatestShowsWhenScrolledUpAndReturnsToTheEnd() {
+        val turns = (1..30).joinToString(",") { n ->
+            val role = if (n % 2 == 1) "user" else "assistant"
+            """{"role":"$role","text":"Turn number $n","atMs":$n,"cut":false}"""
+        }
+        chatBody = """{"turns":[$turns],"more":false}"""
+        show()
+        compose.waitUntil(20_000) { textShown("Turn number 30") && !textShown(JUMP_TO_LATEST) }
+        compose.onNodeWithText(JUMP_TO_LATEST).assertDoesNotExist()
+
+        val listNode = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex))
+        listNode.performScrollToIndex(0)
+        compose.waitUntil(20_000) { textShown(JUMP_TO_LATEST) }
+        compose.onNodeWithText(JUMP_TO_LATEST).assertExists()
+
+        compose.onNodeWithText(JUMP_TO_LATEST).performClick()
+        compose.waitUntil(20_000) { textShown("Turn number 30") && !textShown(JUMP_TO_LATEST) }
+        compose.onNodeWithText(JUMP_TO_LATEST).assertDoesNotExist()
+    }
+
+    @Test fun notLiveOpenableLocalRowShowsOpenFooterAndButton() {
+        chatBody = textChat
+        show(closed)
+        compose.waitUntil(20_000) { textShown("Answer one") }
+        compose.onNodeWithText("Open the session on the PC to send a message.").assertExists()
+        compose.onNodeWithText("Open on PC").assertExists()
+        compose.onNodeWithText(CHAT_READ_ONLY).assertDoesNotExist()
+    }
+
+    @Test fun notLiveUnopenableLocalRowShowsReadOnlyWithoutOpenButton() {
+        chatBody = textChat
+        show(closed.copy(id = "codex:1", provider = "codex", surface = "cli", canOpen = false))
+        compose.waitUntil(20_000) { textShown("Answer one") }
+        compose.onNodeWithText(CHAT_READ_ONLY).assertExists()
+        compose.onNodeWithText("Open the session on the PC to send a message.").assertDoesNotExist()
+        compose.onNodeWithText("Open on PC").assertDoesNotExist()
+    }
+
+    @Test fun largeMarkdownTableRendersAndScrollsWithoutCrashing() {
+        val header = (0 until 8).joinToString(" | ", "| ", " |") { "Col$it" }
+        val separator = (0 until 8).joinToString("|", "|", "|") { "---" }
+        val rows = (0 until 30).joinToString("\\n") { r ->
+            (0 until 8).joinToString(" | ", "| ", " |") { c -> "R${r}C$c" }
+        }
+        val markdown = "$header\\n$separator\\n$rows"
+        chatBody = """{"turns":[{"role":"assistant","text":"$markdown","atMs":1,"cut":false}],"more":false}"""
+        show()
+        compose.waitUntil(20_000) { textShown("Col0") }
+        compose.onNodeWithText("Col0").assertExists()
+        compose.onNodeWithText("R0C0").assertExists()
+        compose.onNodeWithText("Col7").assertExists()
+        compose.onNodeWithText("R29C7").assertExists()
+        assertFalse(textShown(separator))
+        assertFalse(compose.onAllNodesWithText("|---|", substring = true).fetchSemanticsNodes().isNotEmpty())
+        val listNode = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex))
+        listNode.performScrollToIndex(0)
+        listNode.performTouchInput { swipeLeft() }
+        listNode.performTouchInput { swipeUp() }
+        listNode.performTouchInput { swipeDown() }
+        compose.waitForIdle()
+        compose.onNodeWithText("Col0").assertExists()
+        compose.onNodeWithText("R0C0").assertExists()
+    }
+
+    @Test fun tableInQuoteRendersAsGridAndTableInListItemRendersCleanly() {
+        val markdown = "> | QA | QB |\\n> |:---|---:|\\n> | q1 | q2 |\\n\\n- | LA | LB |\\n  |---|---|\\n  | l1 | l2 |"
+        chatBody = """{"turns":[{"role":"assistant","text":"$markdown","atMs":1,"cut":false}],"more":false}"""
+        show()
+        compose.waitUntil(20_000) { textShown("q1") }
+        compose.onNodeWithText("QA").assertExists()
+        compose.onNodeWithText("QB").assertExists()
+        compose.onNodeWithText("q1").assertExists()
+        compose.onNodeWithText("q2").assertExists()
+        assertFalse(compose.onAllNodesWithText("|:---|---:|", substring = true).fetchSemanticsNodes().isNotEmpty())
+        compose.onNodeWithText("| LA | LB |").assertExists()
+        compose.onNodeWithText("  |---|---|\n  | l1 | l2 |").assertExists()
     }
 }

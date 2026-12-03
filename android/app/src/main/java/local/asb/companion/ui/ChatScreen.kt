@@ -40,7 +40,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -169,12 +168,6 @@ internal fun chatPolls(initial: ChatState = ChatState(), load: suspend (String?)
  */
 fun openOnPcOffered(row: Thread?): Boolean = row != null && row.canMessage == false &&
     row.messageReason == "not-live" && row.canOpen && !row.id.startsWith("m:")
-
-/**
- * Whether the chat top bar shows Open on PC: any local row that the PC can open (live or not). A member row shows none.
- */
-fun chatTopBarOpenOffered(row: Thread?): Boolean =
-    row != null && row.canOpen && !row.remote && !row.id.startsWith("m:")
 
 /** The footer line when a row cannot take phone messages: read-only for non-openable `not-live` rows, else [messageReasonLine]. */
 internal fun chatFooterLine(row: Thread): String? = when {
@@ -372,43 +365,16 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
             }
         }
     }
-    val onOpen = {
-        if (!opening) {
-            opening = true
-            openNote = ""
-            scope.launch {
-                try {
-                    val reply = api.action(id, "open", "{}", engine)
-                    if (reply["opened"] != JsonPrimitive(true))
-                        throw AsbError.Server(OPEN_FAILED)
-                    openNote = "Opened on ${api.engineName(engine) ?: serverName.ifEmpty { "the PC" }}"
-                } catch (cause: AsbError) {
-                    openNote = cause.message.orEmpty()
-                } finally {
-                    opening = false
-                }
-            }
-        }
-    }
     val working = row?.state == "working"
-    val footerOpenOffered = row?.canMessage == false && openOnPcOffered(row)
     Scaffold(contentWindowInsets = SafeContentInsets, topBar = {
         ChatTopBar(
             title = chatBarTitle(row),
             subtitle = chatBarSubtitle(row, machineName),
             subtitleSpeech = chatBarSubtitleSpeech(row, machineName),
             onBack = { if (voiceLatest.value.phase == VoicePhase.Recording) cancelRecording() else onBack() },
-            showOpen = chatTopBarOpenOffered(row),
-            opening = opening,
-            onOpen = onOpen,
         )
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).background(colors.background)) {
-            if (openNote.isNotEmpty() && !footerOpenOffered) {
-                Text(openNote, fontSize = 11.sp, color = colors.muted,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
-                        .semantics { liveRegion = LiveRegionMode.Polite })
-            }
             val failureNotice = if (readable && !state.off && !state.none) chatFailureNotice(state) else null
             val notice = when {
                 // A send-only row (an agy session) has no chat to read: it says so once.
@@ -552,10 +518,27 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp)
                                 .semantics { liveRegion = LiveRegionMode.Polite })
                     }
-                    if (footerOpenOffered) {
+                    if (openOnPcOffered(row)) {
                         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Button(onClick = onOpen, enabled = !opening, shape = MaterialTheme.shapes.small,
+                            Button(onClick = {
+                                if (!opening) {
+                                    opening = true
+                                    openNote = ""
+                                    scope.launch {
+                                        try {
+                                            val reply = api.action(id, "open", "{}", engine)
+                                            if (reply["opened"] != JsonPrimitive(true))
+                                                throw AsbError.Server(OPEN_FAILED)
+                                            openNote = "Opened on ${api.engineName(engine) ?: serverName.ifEmpty { "the PC" }}"
+                                        } catch (cause: AsbError) {
+                                            openNote = cause.message.orEmpty()
+                                        } finally {
+                                            opening = false
+                                        }
+                                    }
+                                }
+                            }, enabled = !opening, shape = MaterialTheme.shapes.small,
                                 modifier = Modifier.heightIn(min = 48.dp)) {
                                 Text(if (opening) OPENING else OPEN_ON_PC, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                             }
@@ -632,9 +615,6 @@ private fun ChatTopBar(
     subtitle: String,
     subtitleSpeech: String,
     onBack: () -> Unit,
-    showOpen: Boolean,
-    opening: Boolean,
-    onOpen: () -> Unit,
 ) {
     val colors = activityColors()
     Surface(color = colors.background, contentColor = colors.text) {
@@ -655,11 +635,6 @@ private fun ChatTopBar(
                     modifier = if (subtitleSpeech == subtitle) Modifier else Modifier.semantics {
                         contentDescription = subtitleSpeech
                     })
-            }
-            if (showOpen) {
-                TextButton(onClick = onOpen, enabled = !opening, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text(if (opening) OPENING else OPEN_ON_PC, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                }
             }
         }
     }

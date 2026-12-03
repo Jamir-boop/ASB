@@ -163,6 +163,29 @@ class ChatMarkdownTest {
         assertTrue(escapedOnly[0] is MdBlock.Paragraph)
     }
 
+    @Test fun tableInsideQuoteParsesAsTableAndInsideListItemStaysAsWritten() {
+        val quoted = mdBlocks("> | A | B |\n> |---|---|\n> | 1 | 2 |").single() as MdBlock.Quote
+        assertEquals(
+            listOf(
+                MdBlock.Table(
+                    headers = listOf("A", "B"),
+                    alignments = listOf(TextAlign.Start, TextAlign.Start),
+                    rows = listOf(listOf("1", "2")),
+                ),
+            ),
+            quoted.blocks,
+        )
+
+        val listed = mdBlocks("- | A | B |\n  |---|---|\n  | 1 | 2 |")
+        assertEquals(
+            listOf(
+                MdBlock.Items(listOf(MdEntry(0, "-", null, "| A | B |"))),
+                MdBlock.Paragraph("  |---|---|\n  | 1 | 2 |"),
+            ),
+            listed,
+        )
+    }
+
     // Inline.
 
     @Test fun boldItalicAndStrike() {

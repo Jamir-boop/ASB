@@ -39,7 +39,6 @@ import local.asb.companion.ui.chatOffered
 import local.asb.companion.ui.chatPolls
 import local.asb.companion.ui.chatReadable
 import local.asb.companion.ui.chatStateAfter
-import local.asb.companion.ui.chatTopBarOpenOffered
 import local.asb.companion.ui.chatTurnLabel
 import local.asb.companion.ui.hex
 import local.asb.companion.ui.messageOffered
@@ -309,18 +308,6 @@ class ChatScreenTest {
         assertEquals("workLP, Model Sonnet 4.5, effort high", chatBarSubtitleSpeech(member, "studio-pc"))
         assertEquals("another machine", chatBarSubtitle(Thread(title = "Fix", remote = true), "studio-pc"))
         assertEquals("another machine", chatBarSubtitleSpeech(Thread(title = "Fix", remote = true), "studio-pc"))
-    }
-
-    @Test fun theTopBarOpenButtonShowsForAnyOpenableLocalRow() {
-        val local = Thread(id = "local_1", provider = "claude-desktop-code", canOpen = true)
-        assertTrue(chatTopBarOpenOffered(local.copy(canMessage = true)))
-        assertTrue(chatTopBarOpenOffered(local.copy(canMessage = false, messageReason = "not-live")))
-        assertTrue(chatTopBarOpenOffered(local.copy(canMessage = false, messageReason = "relay")))
-        assertTrue(chatTopBarOpenOffered(local.copy(canMessage = null)))
-        assertFalse(chatTopBarOpenOffered(local.copy(canOpen = false)))
-        assertFalse(chatTopBarOpenOffered(local.copy(remote = true)))
-        assertFalse(chatTopBarOpenOffered(local.copy(id = "m:aaaaaaaaaaaaaaaa:claude-desktop-code:1")))
-        assertFalse(chatTopBarOpenOffered(null))
     }
 
     @Test fun failureNoticeDistinguishesFirstLoadRefreshAndThreeFailures() {
