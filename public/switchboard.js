@@ -1,6 +1,7 @@
 const controls = Object.fromEntries(['search', 'app', 'status', 'archive', 'refresh', 'count', 'updated', 'notice', 'sessions'].map((id) => [id, document.getElementById(id)]));
 let dashboard = null;
 let dashboardSignature = '';
+let providerOptionsSignature = '';
 let dashboardEtag = '';
 let clockMinute = -1;
 let loading = false;
@@ -43,6 +44,9 @@ function relativeTime(value) {
   return new Date(value).toLocaleDateString('en', { month: 'short', day: 'numeric', ...(age > 31_536_000_000 ? { year: 'numeric' } : {}) });
 }
 
+const fetchSignal = (ms) => typeof AbortSignal !== 'undefined' && typeof AbortSignal?.timeout === 'function'
+  ? { signal: AbortSignal.timeout(ms) } : {};
+
 async function openSession(entry) {
   const { thread, row: button } = entry;
   if (!thread.canOpen) return;
@@ -52,7 +56,7 @@ async function openSession(entry) {
   controls.notice.textContent = `Opening ${thread.providerLabel}…`;
   try {
     const response = await fetch(`/api/threads/${encodeURIComponent(thread.id)}/open`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}', ...fetchSignal(10_000),
     });
     const result = await response.json();
     if (!response.ok || !result.opened) throw new Error('The app did not open. Check its desktop link handler, then try again.');
@@ -167,8 +171,20 @@ function updateRelativeTimes() {
   for (const entry of visibleRows) setText(entry.age, relativeTime(entry.thread.updatedAtMs));
 }
 
+function syncProviderOptions(providers) {
+  const signature = JSON.stringify(providers.map((p) => [p.id, p.label]));
+  const selected = controls.app.value || 'all';
+  if (signature !== providerOptionsSignature) {
+    providerOptionsSignature = signature;
+    syncChildren(controls.app, [['all', 'All apps'], ...providers.map((p) => [p.id, p.label || p.id])]
+      .map(([value, label]) => Object.assign(element('option', '', label), { value })));
+  }
+  controls.app.value = providers.some((p) => p.id === selected) ? selected : 'all';
+}
+
 function render() {
   if (!dashboard) return;
+  syncProviderOptions(dashboard.providers);
   const focused = document.activeElement;
   const scrollX = window.scrollX, scrollY = window.scrollY;
   const currentThreads = new Map(dashboard.threads.map((thread) => [thread.id, thread]));
@@ -182,16 +198,19 @@ function render() {
     && (controls.status.value === 'all' || thread.state === controls.status.value)
     && (!query || [thread.title, thread.projectName, thread.cwd, thread.providerLabel].join('\n').toLocaleLowerCase().includes(query)))
     .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAtMs - a.updatedAtMs);
+  const byProvider = Map.groupBy(threads, (thread) => thread.provider);
   const sections = [];
   const projectKeys = new Set();
   visibleRows = [];
   for (const provider of dashboard.providers) {
-    const appThreads = threads.filter((thread) => thread.provider === provider.id);
-    if (!appThreads.length) continue;
+    const appThreads = byProvider.get(provider.id);
+    if (!appThreads?.length) continue;
     let group = providerGroups.get(provider.id);
     if (!group) {
       const section = element('section', 'app-group');
       const heading = element('h2', 'app-title', provider.label);
+      heading.id = `provider-${provider.id}`;
+      section.setAttribute('aria-labelledby', heading.id);
       const count = element('span');
       heading.append(count);
       group = { section, heading, count, label: provider.label };
@@ -201,13 +220,7 @@ function render() {
     if (group.label !== provider.label) { heading.textContent = provider.label; heading.append(count); group.label = provider.label; }
     setText(count, String(appThreads.length));
     const children = [heading];
-    const projects = new Map();
-    for (const thread of appThreads) {
-      const key = thread.cwd || '';
-      if (!projects.has(key)) projects.set(key, []);
-      projects.get(key).push(thread);
-    }
-    for (const [cwd, items] of projects) {
+    for (const [cwd, items] of Map.groupBy(appThreads, (thread) => thread.cwd || '')) {
       const key = `${provider.id}:${cwd}`;
       projectKeys.add(key);
       let group = projectGroups.get(key);
@@ -261,7 +274,7 @@ function render() {
   if (window.scrollX !== scrollX || window.scrollY !== scrollY) window.scrollTo(scrollX, scrollY);
 }
 
-async function refresh(force = false) {
+async function refresh(force = false, background = false) {
   if (loading) { refreshQueued = true; refreshQueuedForce ||= force; return; }
   force ||= refreshQueuedForce;
   refreshQueued = false;
@@ -273,6 +286,7 @@ async function refresh(force = false) {
   try {
     const response = await fetch(`/api/dashboard${force ? '?force=1' : ''}`, {
       cache: 'no-store', headers: dashboardEtag ? { 'If-None-Match': dashboardEtag } : {},
+      ...(background && !force ? { priority: 'low' } : {}), ...fetchSignal(30_000),
     });
     if (response.status === 304) {
       if (!dashboard) throw new Error('Cannot load sessions. Check that ASB is running, then refresh.');
@@ -298,7 +312,7 @@ async function refresh(force = false) {
     loading = false;
     controls.refresh.disabled = false;
     controls.sessions.setAttribute('aria-busy', 'false');
-    refreshTimer = setTimeout(() => { if (!document.hidden) refresh(); }, refreshQueued ? 250
+    refreshTimer = setTimeout(() => { if (!document.hidden) refresh(false, true); }, refreshQueued ? 250
       : dashboard?.refreshIntervalMs === 2_000 ? 2_000 : 5_000);
   }
 }
