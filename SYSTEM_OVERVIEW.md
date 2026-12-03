@@ -222,7 +222,7 @@ The package whitelist (`RUNTIME_FILES`) names 133 runtime files in ASB `1.19.0`,
 | `.agents/plugins/marketplace.json` | Local `asb` marketplace for the `asb-bridge` Codex plugin. |
 | `bridge/` | Optional ASB Bridge plugin, Bun/TypeScript source and tests, committed bundles, and usage skills that the model loads by itself (a short entry in the skill list; the text loads when the task needs it). |
 | `android/` | Optional Android companion: Kotlin and Compose app, Gradle build, and JVM tests. See `android/README.md`. |
-| `public/switchboard.html` | Optional ASB browser view. |
+| `public/switchboard.html` | Optional ASB browser view: `color-scheme: light dark` (`light-dark()` tokens), OS text scaling (`rem`), dynamic app filter options from `dashboard.providers`, 10 s fetch timeouts, and static UI security headers (`require-trusted-types-for 'script'`, `Cross-Origin-Opener-Policy: same-origin`, `Referrer-Policy: no-referrer`, `Permissions-Policy`). |
 | `test/switchboard.test.mjs` | ASB data, attention, API, and source-event checks. |
 | `test/claude-cli-data.test.mjs` | Claude Code CLI rows: live and recent sessions, exclusions, title order, the 500 limit, the registry wait, the Unknown state of an open task whose process ended, and the source wiring. |
 | `test/claude-questions.test.mjs` | The question limits, the answer check, the closing rules, the wait and answer routes, the gate, and no question text in plain dashboard JSON, in a default member export, or in `/api/panel`. |

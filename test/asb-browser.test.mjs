@@ -20,7 +20,7 @@ function response(data, etag = '"synthetic-1"', status = 200) {
     async json() { assert.notEqual(status, 304, 'A 304 has no JSON body'); return structuredClone(data); } };
 }
 
-function harness(initial = board(), script = source) {
+function harness(initial = board(), script = source, globals = {}) {
   let now = epoch;
   const counts = { rows: 0, elements: 0, listeners: 0, insertions: 0, removals: 0, replacements: 0, textChanges: 0 };
   class Events {
@@ -126,6 +126,7 @@ function harness(initial = board(), script = source) {
       assert.ok(replies.length, `Missing synthetic reply for ${url}`);
       return await replies.shift();
     },
+    ...globals,
   });
   vm.runInContext(script, context);
   return { controls, document, window, streams, counts, requests, timers,
@@ -523,4 +524,125 @@ test('a focusable agy row says it opens its kitty window and is not disabled', a
   const row = h.row('synthetic-1');
   assert.equal(row.title, 'CLI session. Opens its kitty window.');
   assert.equal(row.disabled, false);
+});
+
+test('app filter options come from dashboard.providers, keep selection across refresh, and fall back to all on unknown values', async () => {
+  const baseProviders = [{ id: 'codex', label: 'Codex' }, { id: 'claude-desktop-code', label: 'Claude Desktop Code' }];
+  const initial = board(3);
+  initial.providers = [...baseProviders, { id: 'agy', label: 'Antigravity CLI' }];
+  Object.assign(initial.threads[1], { provider: 'claude-desktop-code', providerLabel: 'Claude Desktop Code' });
+  Object.assign(initial.threads[2], { provider: 'agy', providerLabel: 'Antigravity CLI', surface: 'cli', canOpen: false });
+  const h = harness(initial);
+  await settle();
+  assert.deepEqual(h.controls.app.children.map((option) => [option.value, option.textContent]), [
+    ['all', 'All apps'], ['codex', 'Codex'], ['claude-desktop-code', 'Claude Desktop Code'], ['agy', 'Antigravity CLI'],
+  ]);
+  h.controls.app.value = 'agy';
+  await h.controls.app.emit('change');
+  assert.deepEqual(h.rows().map((node) => node.dataset.threadId), ['synthetic-2']);
+  const section = h.controls.sessions.children[0];
+  assert.equal(section.attributes['aria-labelledby'], 'provider-agy');
+  assert.equal(section.children[0].id, 'provider-agy');
+  // Selection survives a refresh while the provider stays present.
+  initial.threads[2].title = 'Updated agy title';
+  await h.refresh(response(initial, '"synthetic-2"'));
+  assert.equal(h.controls.app.value, 'agy');
+  assert.deepEqual(h.rows().map((node) => node.dataset.threadId), ['synthetic-2']);
+  // Removing the selected provider falls back to all.
+  initial.providers = [...baseProviders];
+  initial.threads = initial.threads.slice(0, 2);
+  await h.refresh(response(initial, '"synthetic-3"'));
+  assert.equal(h.controls.app.value, 'all');
+  assert.deepEqual(h.rows().map((node) => node.dataset.threadId), ['synthetic-0', 'synthetic-1']);
+  // An unknown filter value also falls back to all.
+  h.controls.app.value = 'unknown-app';
+  await h.controls.app.emit('change');
+  assert.equal(h.controls.app.value, 'all');
+  assert.deepEqual(h.rows().map((node) => node.dataset.threadId), ['synthetic-0', 'synthetic-1']);
+});
+
+test('fetches attach AbortSignal.timeout(10_000) when available, set low priority on timer polls, and still work without AbortSignal', async () => {
+  const timeouts = [];
+  class FakeAbortSignal {
+    static timeout(ms) { const token = { kind: 'timeout', ms }; timeouts.push(ms); return token; }
+  }
+  const h = harness(board(1), source, { AbortSignal: FakeAbortSignal });
+  await settle();
+  assert.deepEqual(h.requests[0].signal, { kind: 'timeout', ms: 10_000 });
+  assert.equal(h.requests[0].priority, undefined);
+  // Background timer poll sets priority: 'low' and attaches the timeout signal.
+  h.queue(response(null, '"synthetic-1"', 304));
+  await h.runTimer();
+  assert.equal(h.requests.at(-1).priority, 'low');
+  assert.deepEqual(h.requests.at(-1).signal, { kind: 'timeout', ms: 10_000 });
+  // Forced refresh does not send low priority.
+  await h.refresh(response(board(1), '"synthetic-2"'), true);
+  assert.equal(h.requests.at(-1).priority, undefined);
+  assert.deepEqual(h.requests.at(-1).signal, { kind: 'timeout', ms: 10_000 });
+  // Open action attaches the timeout signal too (and triggers a follow-up refresh).
+  h.queue(response({ opened: true }));
+  h.queue(response(null, '"synthetic-2"', 304));
+  await h.row().emit('click');
+  const openReq = h.requests.find((request) => request.url === '/api/threads/synthetic-0/open');
+  assert.deepEqual(openReq?.signal, { kind: 'timeout', ms: 10_000 });
+  assert.deepEqual(timeouts, [10_000, 10_000, 10_000, 10_000, 10_000]);
+  // Without AbortSignal in the realm, both fetches omit signal and succeed.
+  const plain = harness(board(1));
+  await settle();
+  assert.equal('signal' in plain.requests[0], false);
+  plain.queue(response({ opened: true }));
+  plain.queue(response(null, '"synthetic-1"', 304));
+  await plain.row().emit('click');
+  const plainOpen = plain.requests.find((request) => request.url === '/api/threads/synthetic-0/open');
+  assert.equal('signal' in plainOpen, false);
+});
+
+test('Map.groupBy preserves provider, project, and sorted row order across 3 providers and 5 projects', async () => {
+  const threeProviders = [
+    { id: 'codex', label: 'Codex' },
+    { id: 'claude-desktop-code', label: 'Claude Desktop Code' },
+    { id: 'agy', label: 'Antigravity CLI' },
+  ];
+  const make = (id, provider, cwd, projectName, updatedAtMs, pinned = false) => ({
+    id, title: id, provider, providerLabel: threeProviders.find((p) => p.id === provider).label,
+    projectName, cwd, state: 'idle', reason: 'Synthetic', updatedAtMs, canOpen: true, archived: false, pinned,
+  });
+  const initial = {
+    generatedAtMs: epoch,
+    refreshIntervalMs: 5_000,
+    providers: threeProviders,
+    threads: [
+      make('ag-b1', 'agy', '/p/five', 'Five', epoch - 5_000),
+      make('cl-b1', 'claude-desktop-code', '/p/four', 'Four', epoch - 4_000),
+      make('cx-b1', 'codex', '/p/two', 'Two', epoch - 2_000),
+      make('cx-a1', 'codex', '/p/one', 'One', epoch - 10_000, true),
+      make('cl-a1', 'claude-desktop-code', '/p/three', 'Three', epoch - 1_000),
+      make('cx-a2', 'codex', '/p/one', 'One', epoch - 3_000),
+      make('cx-b2', 'codex', '/p/two', 'Two', epoch - 1_500),
+      make('ag-a1', 'agy', '', 'No project', epoch - 500),
+    ],
+  };
+  const h = harness(initial);
+  await settle();
+  const structure = h.controls.sessions.children.map((section) => ({
+    sectionId: section.children[0].id,
+    projects: section.children.slice(1).map((details) => ({
+      name: details.children[0].children[0].textContent,
+      rows: details.children.slice(1).map((row) => row.dataset.threadId),
+    })),
+  }));
+  assert.deepEqual(structure, [
+    { sectionId: 'provider-codex', projects: [
+      { name: 'One', rows: ['cx-a1', 'cx-a2'] },
+      { name: 'Two', rows: ['cx-b2', 'cx-b1'] },
+    ] },
+    { sectionId: 'provider-claude-desktop-code', projects: [
+      { name: 'Three', rows: ['cl-a1'] },
+      { name: 'Four', rows: ['cl-b1'] },
+    ] },
+    { sectionId: 'provider-agy', projects: [
+      { name: 'No project', rows: ['ag-a1'] },
+      { name: 'Five', rows: ['ag-b1'] },
+    ] },
+  ]);
 });

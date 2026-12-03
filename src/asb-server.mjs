@@ -589,7 +589,12 @@ export function createAsbServer({
     }
     response.setHeader('X-Content-Type-Options', 'nosniff');
     response.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
-    response.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
+    response.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'");
+    if (staticRoutes.includes(url.pathname)) {
+      response.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+      response.setHeader('Referrer-Policy', 'no-referrer');
+      response.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    }
     // The ASB top-bar extension (gnome-shell/): three counts, the newest rows, and the machines.
     if (panelRoute) {
       response.setHeader('Cache-Control', 'no-store');

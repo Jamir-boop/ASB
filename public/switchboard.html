@@ -3,8 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f2f0ea">
+  <meta name="color-scheme" content="light dark">
+  <meta name="text-scale" content="scale">
+  <meta name="theme-color" content="#f2f0ea" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#181713" media="(prefers-color-scheme: dark)">
   <title>ASB · Agent Switch Board</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/switchboard.css">
   <script src="/switchboard.js" type="module"></script>
 </head>
@@ -17,13 +21,13 @@
     <div class="controls">
       <label class="search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg><input id="search" type="search" placeholder="Search sessions or projects" aria-label="Search sessions or projects" autocomplete="off"></label>
       <div class="filters">
-        <label><span class="sr-only">App</span><select id="app" aria-label="App"><option value="all">All apps</option><option value="codex">Codex</option><option value="claude-desktop-code">Claude Desktop Code</option><option value="opencode">OpenCode</option></select></label>
-        <label><span class="sr-only">Status</span><select id="status" aria-label="Status"><option value="all">All states</option><option value="working">Working</option><option value="waiting">Waiting</option><option value="idle">Idle</option><option value="unknown">Unknown</option></select></label>
+        <label><span class="sr-only">App</span><select id="app"><option value="all">All apps</option></select></label>
+        <label><span class="sr-only">Status</span><select id="status"><option value="all">All states</option><option value="working">Working</option><option value="waiting">Waiting</option><option value="idle">Idle</option><option value="unknown">Unknown</option></select></label>
         <label class="archive"><input id="archive" type="checkbox">Archived</label>
       </div>
     </div>
     <div class="list-meta"><p id="count">Loading sessions…</p><time id="updated"></time></div>
-    <p id="notice" role="status" aria-live="polite"></p>
+    <p id="notice" role="status"></p>
     <div id="sessions" aria-busy="true"></div>
     <footer>Local sessions. Select a session to open its app.</footer>
   </main>
