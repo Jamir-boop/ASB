@@ -758,9 +758,12 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
         const query = [url.searchParams.get('force') === '1' ? 'force=1' : '', settings.sendText === true ? 'text=1' : ''].filter(Boolean).join('&');
         const target = dashboard ? `/api/dashboard${query ? `?${query}` : ''}`
           : unread ? '/api/settings/unread' : `/api/threads/${match[1]}/${match[2]}`;
+        // An open from the phone sends no activation token (brief WA item 5): the engine's spawn must not raise a window for a
+        // phone request. A phone token is dropped here, not an error.
+        const forwardBody = match?.[2] === 'open' ? null : body;
         // The answer and message routes set the paired phone themselves, so the engine frames the reply with its name; any copies
         // from the phone are dropped.
-        proxy(request, response, target, body, dashboard, 0, match?.[2] === 'answer' || match?.[2] === 'message'
+        proxy(request, response, target, forwardBody, dashboard, 0, match?.[2] === 'answer' || match?.[2] === 'message'
           ? { 'x-asb-phone-device-id': device.id, 'x-asb-phone-device-name': encodeURIComponent(device.name) } : null);
       }
     } catch (cause) {

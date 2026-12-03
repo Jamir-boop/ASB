@@ -21,6 +21,8 @@ const PALETTE_KEYS = ['background', 'text', 'accent', 'muted', 'divider', 'succe
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SOURCE_REVISION = /^[a-f0-9]{64}$/;
 const SOURCE_ID = /^[a-z0-9][a-z0-9-]{0,79}$/;
+// The xdg-activation token of one open (brief WA item 1): printable ASCII with no space.
+const ACTIVATION_TOKEN = /^[\x21-\x7e]{1,256}$/;
 const ACTIVITY_PERIODS = Object.keys(USAGE_PERIODS);
 // A seat ID of the activity routes: a dashboard row ID or unknown:<machine ID>, with no control character.
 const SEAT = /^[^\x00-\x1f\x7f]{1,512}$/;
@@ -1371,10 +1373,23 @@ export function createAsbServer({
     const openThreadMatch = url.pathname.match(/^\/api\/threads\/([^/]+)\/open$/);
     if (openThreadMatch) {
       try {
-        await readBody(request);
+        // An empty body (today's request) or exactly `{activationToken}`: the Wayland xdg-activation token of the opener. It is
+        // used for one spawn, never stored, logged, or echoed.
+        let body;
+        try { body = await readBody(request, 1024); } catch (error) {
+          if (error.statusCode !== 400) throw error;
+          body = undefined;
+        }
+        const hasToken = body !== null && typeof body === 'object' && !Array.isArray(body) && Object.hasOwn(body, 'activationToken');
+        const activationToken = hasToken ? body.activationToken : undefined;
+        if (body === undefined || body === null || typeof body !== 'object' || Array.isArray(body)
+          || Object.keys(body).some((key) => key !== 'activationToken')
+          || (hasToken && (typeof activationToken !== 'string' || !ACTIVATION_TOKEN.test(activationToken)))) {
+          sendJson(response, 400, { error: 'Invalid ASB session action.' }); return;
+        }
         const thread = await findThreadForAction(decodeURIComponent(openThreadMatch[1]));
         if (!thread) { threadNotFound(response); return; }
-        const result = await openThreadOnce(thread);
+        const result = await openThreadOnce(thread, typeof activationToken === 'string' ? activationToken : undefined);
         // A scan can replace the snapshot while the open command runs; the next read must show the acknowledgment.
         if (result.opened) invalidateDashboard('asb-open', { hard: false });
         sendJson(response, 200, {

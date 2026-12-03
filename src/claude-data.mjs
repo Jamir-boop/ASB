@@ -1865,12 +1865,13 @@ export async function loadClaudeDesktopCodeThreads({
 export async function openClaudeThread(thread, {
   platform = process.platform,
   runCommand = runOpener,
+  activationToken,
 } = {}) {
   const appDeepLink = thread.provider === 'claude-desktop-code'
     ? thread.appDeepLink || claudeDesktopCodeDeepLink(thread.cliSessionId, thread.externalId) : '';
   if (!appDeepLink) throw new Error('This session has no direct desktop link.');
   const { command, args } = openCommandForUrl(appDeepLink, platform);
-  await runCommand(command, args, { timeout: 5000 });
+  await runCommand(command, args, { timeout: 5000, ...(platform === 'linux' && activationToken ? { activationToken } : {}) });
   return {
     opened: true,
     method: 'claude-desktop-deeplink',

@@ -477,9 +477,21 @@ class AsbButton extends PanelMenu.Button {
         this.menu.addMenuItem(item);
     }
 
+    // The token that lets the engine raise the app window on Wayland (brief WA item 4). null when this Shell gives none: an
+    // exception, a null token, or an empty string. The target app's desktop file is not resolved, so the token names no app.
+    _activationToken() {
+        try {
+            const context = global.create_app_launch_context(global.get_current_time(), -1);
+            return context.get_startup_notify_id(null, []) || null;
+        } catch {
+            return null;
+        }
+    }
+
     _session(row, needs, app) {
         const action = row.canOpen ? async () => {
-            const result = await this.client.post(`/api/threads/${encodeURIComponent(row.id)}/open`, {});
+            const token = this._activationToken();
+            const result = await this.client.post(`/api/threads/${encodeURIComponent(row.id)}/open`, token ? {activationToken: token} : {});
             if (result.opened !== true)
                 throw new Error('Open failed.');
         } : app ? () => app.activate() : null;

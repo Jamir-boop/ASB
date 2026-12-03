@@ -832,7 +832,10 @@ test('ASB allows only its view, session reads, and same-origin stored-session op
   assert.equal((await fetch(open, { method: 'POST', headers: { Origin: 'https://example.com' }, body: '{}' })).status, 403);
   assert.equal((await fetch(open, { method: 'POST', headers: { Origin: base, 'Sec-Fetch-Site': 'cross-site' }, body: '{}' })).status, 403);
   assert.equal((await fetch(`${base}/api/threads/missing/open`, { method: 'POST', headers: { Origin: base }, body: '{}' })).status, 404);
-  assert.equal((await fetch(open, { method: 'POST', headers: { Origin: base }, body: JSON.stringify({ command: 'bad', appDeepLink: 'https://example.com' }) })).status, 200);
+  // The body is `{}` or exactly `{activationToken}`; an extra key or a value is 400, and the open never runs (brief WA item 1).
+  assert.equal((await fetch(open, { method: 'POST', headers: { Origin: base }, body: JSON.stringify({ command: 'bad', appDeepLink: 'https://example.com' }) })).status, 400);
+  assert.equal(calls.length, 0);
+  assert.equal((await fetch(open, { method: 'POST', headers: { Origin: base }, body: '{}' })).status, 200);
   assert.equal(calls.length, 1);
   assert.equal(calls[0].appDeepLink, `codex://threads/${id}`);
   const rebinding = await new Promise((resolve, reject) => {

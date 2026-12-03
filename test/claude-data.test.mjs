@@ -459,6 +459,21 @@ test('uses Claude Desktop Code panel default title for untitled task-notificatio
   assert.equal(thread.title, 'General coding session');
 });
 
+test('openClaudeThread passes a Wayland token to the one opener call, and keeps today\'s options without one', async () => {
+  const thread = { provider: 'claude-desktop-code', externalId: 'local_123', appDeepLink: 'claude://resume?session=123e4567-e89b-12d3-a456-426614174000' };
+  const calls = [];
+  const runCommand = async (command, args, options) => { calls.push({ command, args, options }); };
+  await openClaudeThread(thread, { platform: 'linux', runCommand, activationToken: 'tok' });
+  await openClaudeThread(thread, { platform: 'linux', runCommand, activationToken: '' });
+  await openClaudeThread(thread, { platform: 'linux', runCommand });
+  assert.deepEqual(calls[0], { command: 'xdg-open', args: [thread.appDeepLink], options: { timeout: 5000, activationToken: 'tok' } });
+  assert.deepEqual(calls[1].options, { timeout: 5000 });
+  assert.deepEqual(calls[2].options, { timeout: 5000 });
+  // Another platform keeps its command and takes no token in the options.
+  await openClaudeThread(thread, { platform: 'darwin', runCommand, activationToken: 'tok' });
+  assert.deepEqual(calls[3], { command: 'open', args: [thread.appDeepLink], options: { timeout: 5000 } });
+});
+
 test('opens Claude Desktop Code sessions through the registered resume deep link', async () => {
   const cliSessionId = '123e4567-e89b-12d3-a456-426614174000';
   const appDeepLink = `claude://resume?session=${cliSessionId}`;
