@@ -182,7 +182,7 @@ export function createAsbServer({
     catch (error) { if (error instanceof SyntaxError) error.statusCode = 400; throw error; }
   };
   const { dashboardForRequest, loadSharedDashboard, invalidateDashboard, performanceSnapshot,
-    openThreadOnce } = snapshot;
+    openThreadOnce, raiseEvent } = snapshot;
   // While a record exists: the sweep each tick, and a dashboard load each `claudeQuestionReloadMs` while a question is open, so the
   // close check needs no client. With no record there is no timer.
   let questionTimer = null;
@@ -1396,7 +1396,12 @@ export function createAsbServer({
         if (!thread) { threadNotFound(response); return; }
         const result = await openThreadOnce(thread, typeof activationToken === 'string' ? activationToken : undefined);
         // A scan can replace the snapshot while the open command runs; the next read must show the acknowledgment.
-        if (result.opened) invalidateDashboard('asb-open', { hard: false });
+        if (result.opened) {
+          // One `asb-raise` event for every origin (board, top bar, phone, keyboard), limited per target (brief OR item 1).
+          if (result.raise) raiseEvent(result.raise);
+          invalidateDashboard('asb-open', { hard: false });
+        }
+        // The reply keeps no raise data; a member row sends no event (`m:` rows never reach the opener).
         sendJson(response, 200, {
           opened: result.opened, method: result.method,
           threadId: thread.id, provider: thread.provider || 'codex', appDeepLink: thread.appDeepLink,

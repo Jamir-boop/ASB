@@ -30,6 +30,7 @@ import { CLI_SESSION_IDS, bindLocalTarget, bindMemberTarget, memberTarget, notSe
 import { readLiveClaudeRegistry, liveClaudeProcessesChanged, readLiveClaudeRegistryFolder } from './claude-registry.mjs';
 import { spawn } from 'node:child_process';
 import { findOpenCodeKittyWindow, focusOpenCodeKittyWindow, openCodeTerminalSessions, openCodeWindowTitle } from './opencode-kitty.mjs';
+import { findDesktopAppId } from './app-raise.mjs';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const OPENCODE_ID = /^ses_[A-Za-z0-9]{1,64}$/;
@@ -745,6 +746,23 @@ export async function loadSwitchboardDashboard({
   return board;
 }
 
+// The `asb-raise` data of a kitty focus (brief OR item 1b): the kitty PID, and the OS window title when the read found one.
+function raiseWindow({ kittyPid, title }) {
+  return Number.isSafeInteger(kittyPid) && kittyPid > 0
+    ? { raise: { window: { pid: kittyPid, ...(typeof title === 'string' && title ? { title } : {}) } } } : null;
+}
+
+// The `asb-raise` data of an app launch (brief OR item 1a): the one desktop file that the GNOME Shell extension raises, else none.
+async function raiseApp({ launcher, provider }, options) {
+  try {
+    const id = await findDesktopAppId({ launcher: launcher || '', provider },
+      { env: options.env ?? process.env, homeDir: options.homeDir ?? os.homedir(), platform: options.platform ?? process.platform });
+    return id ? { raise: { app: id } } : {};
+  } catch {
+    return {};
+  }
+}
+
 export async function openSwitchboardThread(thread, options = {}) {
   if (thread.provider === 'opencode') {
     // A row that passed the row rule opens in a new kitty window: kitty --directory <cwd> <opencode> --session <id>.
@@ -755,7 +773,8 @@ export async function openSwitchboardThread(thread, options = {}) {
         const cwd = thread.cwd;
         if (!(await fs.stat(cwd).catch(() => null))?.isDirectory()) throw new Error('The session folder is gone.');
         const target = await findOpenCodeKittyWindow({ id: thread.externalId, title: thread.title, cwd, procDir: options.procDir, exec: options.exec });
-        if (target && await focusOpenCodeKittyWindow(target, { exec: options.exec })) return { opened: true, method: 'opencode-kitty-focus' };
+        const focused = target && await focusOpenCodeKittyWindow(target, { exec: options.exec });
+        if (focused) return { opened: true, method: 'opencode-kitty-focus', ...(raiseWindow(focused) || {}) };
         const args = ['--directory', cwd, programs.opencode, '--session', thread.externalId];
         const start = options.spawn || spawn;
         await new Promise((resolve, reject) => {
@@ -774,7 +793,10 @@ export async function openSwitchboardThread(thread, options = {}) {
     throw new Error('OpenCode cannot open one session from a link.');
   }
   if (thread.provider === 'antigravity' && thread.canFocus === true && thread.remote !== true) {
-    return focusAgyInKitty({ dataDir: thread[SOURCE_DIR] || agyRecordsDir(), id: thread.externalId, procDir: options.procDir, startOf: options.startOf });
+    const result = await focusAgyInKitty({ dataDir: thread[SOURCE_DIR] || agyRecordsDir(), id: thread.externalId, procDir: options.procDir,
+      startOf: options.startOf, ...(options.exec ? { exec: options.exec } : {}) });
+    return Number.isSafeInteger(result.kittyPid) && result.kittyPid > 0
+      ? { ...result, raise: { window: { pid: result.kittyPid, ...(result.title ? { title: result.title } : {}) } } } : result;
   }
   if (thread.surface === 'cli' || thread.remote === true) throw new Error('This session cannot open from ASB.');
   const externalId = thread.externalId || thread.id;
@@ -798,9 +820,10 @@ export async function openSwitchboardThread(thread, options = {}) {
       app.once('error', reject);
       app.once('spawn', () => { app.unref(); resolve(); });
     });
-    return { opened: true, method: `${thread.provider}-source-launcher` };
+    return { opened: true, method: `${thread.provider}-source-launcher`, ...await raiseApp({ launcher, provider: thread.provider }, options) };
   }
-  return thread.provider === 'codex' ? openThreadInCodex(thread, options) : openClaudeThread(thread, options);
+  const result = thread.provider === 'codex' ? await openThreadInCodex(thread, options) : await openClaudeThread(thread, options);
+  return { ...result, ...await raiseApp({ provider: thread.provider }, options) };
 }
 
 // The records as pending.json has them: only the fields that do not hold their default.
@@ -1622,6 +1645,7 @@ export function createSwitchboardServer(options = {}) {
         throw new Error('This session source changed. Refresh ASB before opening it.');
       }
       const result = await open(thread, { ...(source ? { launcher: source.launcher } : {}), ...(activationToken ? { activationToken } : {}) });
+      // The engine sends the event from its own open route (brief OR item 1): every origin gets it, and a member row gets none.
       if (result.opened && !tracker.persistentUnread) {
         await tracker.acknowledge(thread.id);
         tracker.apply(thread);

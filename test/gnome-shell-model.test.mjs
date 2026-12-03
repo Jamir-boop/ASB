@@ -16,7 +16,7 @@ test('the model has exactly the contract exports', () => {
   assert.deepEqual(Object.keys(model).sort(), ['MACHINE_HUES', 'machineHue', 'providerIcon', 'runtimePath', 'parseRuntime',
     'runtimeTrusted', 'panelState', 'timeText', 'accessibleName', 'kindMark', 'rowAccessibleName', 'moreText',
     'createEventParser', 'nextFetchDelay', 'contrastInk', 'mixWhite', 'ST_ACCENTS', 'colorHex', 'contrastRatio', 'inkOn',
-    'panelRead'].sort());
+    'panelRead', 'raiseRead', 'raiseLimit', 'targetKey'].sort());
 });
 
 test('machine hues repeat in board order and reject non-indices', () => {
@@ -200,4 +200,47 @@ test('light ink keeps accents and machine hues at the contrast on light menus', 
   for (const ink of model.MACHINE_HUES.map(h => model.inkOn(h, '#ffffff', 3))) assert.ok(model.contrastRatio(ink, '#ffffff') >= 3, ink);
   for (const ink of model.ST_ACCENTS.map(h => model.inkOn(h, '#ffffff', 4.5))) assert.ok(model.contrastRatio(ink, '#ffffff') >= 4.5, ink);
   assert.deepEqual(model.ST_ACCENTS, ['#3584e4', '#2190a4', '#3a944a', '#c88800', '#ed5b00', '#e62d42', '#d56199', '#9141ac', '#6f8396']);
+});
+
+test('raiseRead takes exactly one known shape and nothing else', () => {
+  const raise = (data) => model.raiseRead({event: 'asb-raise', data});
+  assert.deepEqual(raise('{"app":"org.example.App.desktop"}'), {app: 'org.example.App.desktop'});
+  assert.deepEqual(raise('{"window":{"pid":7}}'), {window: {pid: 7}});
+  assert.deepEqual(raise('{"window":{"pid":7,"title":"OC | Session"}}'), {window: {pid: 7, title: 'OC | Session'}});
+  assert.deepEqual(raise('{"window":{"pid":7,"title":""}}'), {window: {pid: 7, title: ''}});
+  // The title is cut at 512 characters, and one more is no event.
+  assert.deepEqual(raise(JSON.stringify({window: {pid: 7, title: 'x'.repeat(512)}})), {window: {pid: 7, title: 'x'.repeat(512)}});
+  for (const data of ['{"app":"a/x.desktop"}', '{"app":"App"}', '{"app":"' + 'a'.repeat(129) + '.desktop"}', '{"app":""}',
+    '{"app":7}', '{"app":null}', '{"app":"ok.desktop","window":{"pid":1}}', '{"window":{"pid":7,"title":"a","extra":1}}',
+    '{"window":{"pid":7,"title":"' + 'x'.repeat(513) + '"}}', '{"window":{"pid":7,"title":null}}', '{"window":{"pid":0}}',
+    '{"window":{"pid":-1}}', '{"window":{"pid":1.5}}', '{"window":{"pid":"7"}}', '{"window":{"pid":7,"title":7}}',
+    '{"window":{}}', '{"window":[]}', '{"window":null}', '{}', '[]', '"app"', 'null', '{"other":1}', '{', '']) {
+    assert.equal(raise(data), null, data);
+  }
+  // An app id may hold letters, digits, dots, underscores, and hyphens; no other name.
+  assert.deepEqual(raise('{"app":"a-b_c.D9-x.desktop"}'), {app: 'a-b_c.D9-x.desktop'});
+  // Only the `asb-raise` event name, and only one data line.
+  assert.equal(model.raiseRead({event: 'dashboard', data: '{"app":"ok.desktop"}'}), null);
+  assert.equal(model.raiseRead({event: 'asb-raise', data: '{"app":"ok.desktop"}\n{}'}), null);
+  assert.equal(model.raiseRead({event: 'asb-raise'}), null);
+  assert.equal(model.raiseRead(null), null);
+});
+
+test('raiseLimit drops the same target inside 2 s and keeps a different one', () => {
+  const app = {app: 'ok.desktop'};
+  assert.equal(model.raiseLimit(model.raiseRead({event: 'asb-raise', data: '{"app":"ok.desktop"}'}), {key: 'app:ok.desktop', atMs: 5000}, 6000), true);
+  const window = {window: {pid: 7, title: 'OC | Session'}};
+  assert.equal(model.targetKey(app), 'app:ok.desktop');
+  assert.equal(model.targetKey(window), 'window:7:OC | Session');
+  assert.equal(model.targetKey({window: {pid: 7}}), 'window:7:');
+  const prior = {key: 'app:ok.desktop', atMs: 10_000};
+  assert.equal(model.raiseLimit(app, prior, 11_999), true);
+  assert.equal(model.raiseLimit(app, prior, 12_000), false);
+  assert.equal(model.raiseLimit({app: 'other.desktop'}, prior, 10_100), false);
+  assert.equal(model.raiseLimit(window, prior, 10_100), false);
+  assert.equal(model.raiseLimit(app, null, 10_100), false);
+  assert.equal(model.raiseLimit(app, '', 10_100), false);
+  // A title makes the window target distinct; a PID-only event is not the same target as one with a title.
+  assert.equal(model.raiseLimit(window, {key: 'window:7:', atMs: 10_000}, 10_100), false);
+  assert.equal(model.raiseLimit({window: {pid: 7, title: 'OC | Session'}}, {key: 'window:7:OC | Session', atMs: 10_000}, 10_100), true);
 });

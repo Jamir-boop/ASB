@@ -28,7 +28,9 @@ test('ASB keeps all validated existing-session URL commands and opener results',
       const result = await openSwitchboardThread(thread, { platform, runCommand: async (...args) => calls.push(args) });
       const codex = thread.provider === 'codex';
       assert.deepEqual([result.opened, result.method], [true, codex ? 'codex-deeplink' : 'claude-desktop-deeplink']);
-      if (codex) assert.deepEqual(Object.keys(result), ['opened', 'method']);
+      // No raise data here without a made-up desktop file; any raise names one app id (brief OR item 1a).
+      assert.deepEqual(Object.keys(result).filter((key) => key !== 'raise'), ['opened', 'method']);
+      if (result.raise) assert.match(result.raise.app, /^[A-Za-z0-9._-]{1,128}\.desktop$/);
       const command = platform === 'linux' ? 'xdg-open' : platform === 'darwin' ? 'open' : 'cmd';
       const args = platform === 'win32' ? ['/c', 'start', '', thread.appDeepLink] : [thread.appDeepLink];
       assert.deepEqual(calls, [[command, args, { timeout: 5000 }]]);

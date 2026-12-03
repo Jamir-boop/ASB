@@ -14,7 +14,7 @@ import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
 import {colorHex, contrastInk, inkOn, mixWhite, machineHue, ST_ACCENTS, providerIcon, runtimePath, parseRuntime,
     runtimeTrusted, panelState, timeText, accessibleName, kindMark, rowAccessibleName, moreText, createEventParser,
-    nextFetchDelay, panelRead} from './model.js';
+    nextFetchDelay, panelRead, raiseRead, raiseLimit, targetKey} from './model.js';
 
 const AsbMark = GObject.registerClass(
 class AsbMark extends St.DrawingArea {
@@ -80,6 +80,27 @@ class AsbNumber extends St.Widget {
     }
 });
 
+// The raise of one `asb-raise` event (brief OR item 3). An app: only a running app, and only `activate` (it can switch the
+// workspace: that is the raise), never a start. A window: exactly one MetaWindow of the PID (and the title, when the event has one)
+// goes to `Main.activateWindow`. Any exception does nothing.
+function raiseTarget(target) {
+    try {
+        if (target.app !== undefined) {
+            const app = Shell.AppSystem.get_default().lookup_app(target.app);
+            if (app && app.get_state() === Shell.AppState.RUNNING)
+                app.activate();
+            return;
+        }
+        const {pid, title} = target.window;
+        const windows = global.get_window_actors().map(actor => actor.meta_window)
+            .filter(window => window && window.get_pid() === pid && (title === undefined || window.get_title() === title));
+        if (windows.length === 1)
+            Main.activateWindow(windows[0], global.get_current_time());
+    } catch {
+        // Nothing to raise, or the target is gone.
+    }
+}
+
 class EngineClient {
     constructor(onState) {
         this._onState = onState;
@@ -95,6 +116,16 @@ class EngineClient {
         this._fetchTimer = 0;
         // The panel tag of the last event that started a read.
         this._panelTag = null;
+        // The last raise target and its time: the same target raises at most once per 2 s.
+        this._raise = null;
+    }
+
+    _raiseEvent(event) {
+        const target = raiseRead(event);
+        if (!target || raiseLimit(target, this._raise, GLib.get_monotonic_time() / 1000))
+            return;
+        this._raise = {key: targetKey(target), atMs: GLib.get_monotonic_time() / 1000};
+        raiseTarget(target);
     }
 
     _later(ms, callback) {
@@ -220,6 +251,10 @@ class EngineClient {
                     break;
                 const event = parser.push(line);
                 if (event) {
+                    if (event.event === 'asb-raise') {
+                        this._raiseEvent(event);
+                        continue;
+                    }
                     const next = panelRead(event, this._panelTag);
                     this._panelTag = next.tag;
                     if (next.read)

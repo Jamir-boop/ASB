@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { processStart } from './claude-registry.mjs';
+import { readKittyWindowTitle } from './kitty-window.mjs';
 import { findExecutable, stateDir } from './platform-paths.mjs';
 
 export const AGY_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -187,17 +188,21 @@ export async function agyFocusTarget(record, { procDir = '/proc' } = {}) {
   return info?.isSocket() && info.uid === process.getuid() ? { listenOn: kittyListenOn, windowId: kittyWindowId } : null;
 }
 
-// The open of a focusable row: the record is read and rule 2 checked again now; any failure is the one open error.
-export async function focusAgyInKitty({ dataDir, id, procDir = '/proc', startOf = processStart, homeDir = os.homedir() }) {
+// The open of a focusable row: the record is read and rule 2 checked again now; any failure is the one open error. The result also
+// carries the kitty PID and the OS window title for the `asb-raise` event (brief OR item 1b; no title after a failed read).
+export async function focusAgyInKitty({ dataDir, id, procDir = '/proc', startOf = processStart, homeDir = os.homedir(),
+  exec = defaultKitty }) {
   const fail = () => { throw new Error(AGY_FOCUS_ERROR); };
   if (typeof id !== 'string' || !AGY_UUID.test(id) || !dataDir) fail();
   const record = await readRecord(path.join(dataDir, `${id}.json`));
   if (!validAgyRecord(record, id, homeDir) || record.agyPid === undefined || await startOf(record.agyPid) !== record.agyStartTicks) fail();
   const target = await agyFocusTarget(record, { procDir });
   if (!target) fail();
-  await new Promise((resolve, reject) => execFile('kitty', ['@', '--to', target.listenOn, 'focus-window', '--match', `id:${target.windowId}`],
-    { timeout: 3000 }, (error) => (error ? reject(error) : resolve()))).catch(fail);
-  return { opened: true, method: 'antigravity-kitty-focus' };
+  // A kitty `@` call: the focus first, then the title read shares this one call. `exec` gives a promise of its stdout text.
+  const run = (args) => Promise.resolve(exec(args));
+  await run(['@', '--to', target.listenOn, 'focus-window', '--match', `id:${target.windowId}`]).catch(fail);
+  const title = await readKittyWindowTitle(target.listenOn, target.windowId, { exec: run });
+  return { opened: true, method: 'antigravity-kitty-focus', kittyPid: Number(record.kittyPid) || null, title };
 }
 
 const defaultKitty = (args) => new Promise((resolve, reject) => execFile('kitty', args, { timeout: 3000, maxBuffer: 512 * 1024 },

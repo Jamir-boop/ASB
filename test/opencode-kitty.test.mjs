@@ -30,7 +30,7 @@ test('a TUI with the session argument matches, with each accepted form', async (
     ['/usr/bin/opencode', '-s', 'ses_a'], ['/usr/bin/opencode', '-s=ses_a']]) {
     const procDir = await fakeProc(t, { 400: tui(args, 200, '7'), ...chain(200) });
     assert.deepEqual(await findOpenCodeKittyWindow({ id: 'ses_a', title: 'A', cwd: '/work', procDir }),
-      { pid: 400, args, listenOn: 'unix:@kitty-200', windowId: '7' }, args.join(' '));
+      { pid: 400, args, listenOn: 'unix:@kitty-200', windowId: '7', kittyPid: 200 }, args.join(' '));
     const other = await findOpenCodeKittyWindow({ id: 'ses_b', title: '', cwd: '/work', procDir });
     assert.equal(other, null, args.join(' '));
   }
@@ -65,7 +65,7 @@ test('a serve process, a non-kitty parent, and a bad listen-on give no match', a
 test('the caller sees only a match or null, never another environment key', async (t) => {
   const procDir = await fakeProc(t, { 400: tui(['/usr/bin/opencode', '--session', 'ses_a'], 200, '7'), ...chain(200) });
   const result = await findOpenCodeKittyWindow({ id: 'ses_a', title: 'A', cwd: '/work', procDir });
-  assert.deepEqual(Object.keys(result).sort(), ['args', 'listenOn', 'pid', 'windowId']);
+  assert.deepEqual(Object.keys(result).sort(), ['args', 'kittyPid', 'listenOn', 'pid', 'windowId']);
   assert.equal(JSON.stringify(result).includes('SECRET_TOKEN'), false);
   assert.equal(JSON.stringify(result).includes('HOME'), false);
 });
@@ -120,8 +120,21 @@ test('the open focuses a matching window, and starts a new one when the focus fa
   const exec = async (args) => { calls.push(args); return ''; };
   const result = await openSwitchboardThread(thread, { findPrograms: programs, spawn, procDir, exec });
   assert.deepEqual([result.opened, result.method], [true, 'opencode-kitty-focus']);
-  assert.deepEqual(calls, [['@', '--to', 'unix:@kitty-200', 'focus-window', '--match', 'id:7']]);
+  // The focus, then the OS window title read (`ls`); the empty reply gives the PID-only raise.
+  assert.deepEqual(calls, [['@', '--to', 'unix:@kitty-200', 'focus-window', '--match', 'id:7'], ['@', '--to', 'unix:@kitty-200', 'ls']]);
+  assert.deepEqual(result.raise, {window: {pid: 200}});
   assert.equal(spawns.length, 0);
+  // A title in the ls reply goes into the raise data after the focus.
+  calls.length = 0;
+  const titled = async (args) => {
+    calls.push(args);
+    return args.includes('ls') ? JSON.stringify([{wm_name: 'kitty', tabs: [{is_active: true,
+      windows: [{id: 7, is_active: true, title: 'OC | Session'}]}]}]) : '';
+  };
+  const raised = await openSwitchboardThread(thread, { findPrograms: programs, spawn, procDir, exec: titled });
+  assert.deepEqual(raised.raise, {window: {pid: 200, title: 'OC | Session'}});
+  assert.deepEqual(calls.at(-1), ['@', '--to', 'unix:@kitty-200', 'ls']);
+  calls.length = 0;
   calls.length = 0;
   const failing = async () => { throw new Error('kitty refused'); };
   const spawned = await openSwitchboardThread(thread, { findPrograms: programs, spawn, procDir, exec: failing });
