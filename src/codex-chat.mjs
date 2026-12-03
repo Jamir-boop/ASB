@@ -46,14 +46,46 @@ const peerTurn = (message, atMs) => {
   };
 };
 
+// The text of the `content` parts with an exact `type` (`text` for a user prompt; `Text` or `text` for assistant text).
+const contentText = (content, types) => (Array.isArray(content) ? content : [])
+  .filter((part) => part && typeof part === 'object' && types.includes(part.type) && typeof part.text === 'string')
+  .map((part) => part.text)
+  .join('\n');
+
 // The turns of one rollout text, oldest first, before the limit and the size cut. Pure: no I/O.
 export function parseCodexChat(text = '', { tools = false } = {}) {
   const turns = [];
   let assistant = null;
+  let last = null; // the chat record accepted just before it, with its shape, for the cross-shape duplicate drop
   const flush = () => {
     if (!assistant) return;
     turns.push({ role: 'assistant', text: assistant.texts.join('\n\n'), atMs: assistant.atMs });
     assistant = null;
+  };
+  // A thread started on an older CLI and resumed on 0.173 has both shapes: drop only the same turn of the other shape.
+  const keep = (shape, record) => {
+    if (last && last.shape !== shape && last.role === record.role && last.text === record.text) return false;
+    last = { shape, role: record.role, text: record.text };
+    return true;
+  };
+  const addUser = (shape, message, atMs) => {
+    // An image-only prompt gives an empty text: no turn, as the Claude reader has none for a user record without text.
+    if (!message.trim()) return;
+    let turn;
+    if (message.startsWith(PEER_PREFIX)) {
+      turn = peerTurn(message, atMs) || { role: 'user', text: message, atMs };
+    } else {
+      if (SKIPPED_USER_PREFIXES.some((prefix) => message.startsWith(prefix))) return;
+      turn = { role: 'user', text: message, atMs };
+    }
+    if (!keep(shape, turn)) return;
+    flush();
+    turns.push(turn);
+  };
+  const addAssistant = (shape, message, atMs) => {
+    if (!message.length || !keep(shape, { role: 'assistant', text: message })) return;
+    if (assistant) assistant.texts.push(message);
+    else assistant = { texts: [message], atMs };
   };
   for (const line of String(text).split('\n')) {
     if (!line.trim()) continue;
@@ -63,24 +95,19 @@ export function parseCodexChat(text = '', { tools = false } = {}) {
     const payload = record.payload;
     if (!payload || typeof payload !== 'object') continue;
     if (payload.type === 'user_message' && typeof payload.message === 'string') {
-      const message = payload.message;
-      // An image-only prompt gives an empty text: no turn, as the Claude reader has none for a user record without text.
-      if (!message.trim()) continue;
-      const atMs = recordAtMs(record);
-      if (message.startsWith(PEER_PREFIX)) {
-        const peer = peerTurn(message, atMs);
-        flush();
-        turns.push(peer || { role: 'user', text: message, atMs });
-        continue;
-      }
-      if (SKIPPED_USER_PREFIXES.some((prefix) => message.startsWith(prefix))) continue;
-      flush();
-      turns.push({ role: 'user', text: message, atMs });
+      addUser('old', payload.message, recordAtMs(record));
       continue;
     }
-    if (payload.type === 'agent_message' && typeof payload.message === 'string' && payload.message.length > 0) {
-      if (assistant) assistant.texts.push(payload.message);
-      else assistant = { texts: [payload.message], atMs: recordAtMs(record) };
+    if (payload.type === 'agent_message' && typeof payload.message === 'string') {
+      addAssistant('old', payload.message, recordAtMs(record));
+      continue;
+    }
+    if (payload.type === 'item_completed') {
+      const item = payload.item;
+      if (!item || typeof item !== 'object') continue;
+      if (item.type === 'UserMessage') addUser('new', contentText(item.content, ['text']), recordAtMs(record));
+      // phase (`commentary`/`final_answer`) does not matter: any AgentMessage text is assistant text.
+      else if (item.type === 'AgentMessage') addAssistant('new', contentText(item.content, ['Text', 'text']), recordAtMs(record));
     }
   }
   flush();

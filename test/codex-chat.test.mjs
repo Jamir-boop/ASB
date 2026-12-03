@@ -265,3 +265,114 @@ test('a phone turn with attached files hides the PC path, and tools gives attach
   assert.equal(withTools.turns[0].text.includes('/tmp/made-up'), false);
   assert.deepEqual(withTools.turns[0].attachments, [{ name: 'shot.png', size: 2048 }]);
 });
+
+// New Codex CLI shape (0.173.0): the chat text is in `event_msg` `item_completed` records.
+const item = (timestamp, value) => event(timestamp, {
+  type: 'item_completed', thread_id: 't-1', turn_id: 'u-1', started_at_ms: 0, completed_at_ms: 0, item: value,
+});
+const userItem = (text, extra = {}) => ({ type: 'UserMessage', id: 'i-1', ...extra, content: [{ type: 'text', text, text_elements: [] }] });
+const agentItem = (text, phase) => ({
+  type: 'AgentMessage', id: 'i-2', ...(phase === undefined ? {} : { phase }), content: [{ type: 'Text', text }],
+});
+
+test('item_completed: user, joined assistant (commentary + final_answer), and peer turns in order with atMs', async (t) => {
+  const { file } = await fixture(t);
+  const phoneHeader = '[ASB Bridge peer message from Phone, sessionId p-7. Reply with send_message.]';
+  await writeFile(file, jsonl([
+    item(at(1), userItem('New shape prompt.')),
+    item(at(2), agentItem('Commentary part.', 'commentary')),
+    item(at(3), agentItem('Final part.', 'final_answer')),
+    item(at(4), userItem(`${phoneHeader}\n[Sent from the owner's phone (Pixel).]\nFrom the phone.`, { client_id: 'c-1' })),
+    item('not-a-timestamp', agentItem('Bad time reply.', 'commentary')),
+  ]));
+  const reply = await readCodexChat(file);
+  assertValid(reply);
+  assert.deepEqual(reply, {
+    turns: [
+      { role: 'user', text: 'New shape prompt.', atMs: atMs(1), cut: false },
+      { role: 'assistant', text: 'Commentary part.\n\nFinal part.', atMs: atMs(2), cut: false },
+      { role: 'peer', name: 'Phone', text: "[Sent from the owner's phone (Pixel).]\nFrom the phone.", atMs: atMs(4), fromPhone: true, cut: false },
+      { role: 'assistant', text: 'Bad time reply.', atMs: 0, cut: false },
+    ],
+    more: false,
+  });
+});
+
+test('item_completed: only local_image, Reasoning, and CommandExecution items give no turn; unknown parts are skipped', async (t) => {
+  const { file } = await fixture(t);
+  await writeFile(file, jsonl([
+    item(at(1), { type: 'UserMessage', id: 'a', content: [{ type: 'local_image', path: '/tmp/made-up/shot.png' }] }),
+    item(at(2), { type: 'Reasoning', id: 'b', content: [{ type: 'text', text: 'thinking' }] }),
+    item(at(3), { type: 'CommandExecution', id: 'c', command: 'ls' }),
+    item(at(4), { type: 'AgentMessage', id: 'd', content: [{ type: 'Image', text: 'not a text part' }] }),
+    item(at(5), { type: 'SubAgentActivity', id: 'e' }),
+    event(at(6), { type: 'item_completed' }),
+    event(at(7), { type: 'item_completed', item: 'not-an-object' }),
+    item(at(8), userItem('Kept prompt.')),
+  ]));
+  const reply = await readCodexChat(file);
+  assertValid(reply);
+  assert.deepEqual(reply, { turns: [{ role: 'user', text: 'Kept prompt.', atMs: atMs(8), cut: false }], more: false });
+});
+
+test('a file with both shapes reads both in order, and drops only a cross-shape duplicate of the record just before', async (t) => {
+  const { file } = await fixture(t);
+  await writeFile(file, jsonl([
+    event(at(1), { type: 'user_message', message: 'Old prompt.' }),
+    event(at(2), { type: 'agent_message', message: 'Old reply.' }),
+    item(at(3), userItem('New prompt.')),
+    item(at(4), agentItem('New reply.', 'final_answer')),
+  ]));
+  const mixed = await readCodexChat(file);
+  assertValid(mixed);
+  assert.deepEqual(mixed.turns, [
+    { role: 'user', text: 'Old prompt.', atMs: atMs(1), cut: false },
+    { role: 'assistant', text: 'Old reply.', atMs: atMs(2), cut: false },
+    { role: 'user', text: 'New prompt.', atMs: atMs(3), cut: false },
+    { role: 'assistant', text: 'New reply.', atMs: atMs(4), cut: false },
+  ]);
+
+  await writeFile(file, jsonl([
+    event(at(1), { type: 'user_message', message: 'Same prompt.' }),
+    item(at(2), userItem('Same prompt.')),
+    event(at(3), { type: 'agent_message', message: 'Same reply.' }),
+    item(at(4), agentItem('Same reply.', 'commentary')),
+    item(at(5), agentItem('After the duplicate.', 'final_answer')),
+  ]));
+  const deduped = await readCodexChat(file);
+  assertValid(deduped);
+  assert.deepEqual(deduped.turns, [
+    { role: 'user', text: 'Same prompt.', atMs: atMs(1), cut: false },
+    { role: 'assistant', text: 'Same reply.\n\nAfter the duplicate.', atMs: atMs(3), cut: false },
+  ]);
+});
+
+test('two equal user prompts of the same shape in a row are both kept', async (t) => {
+  const { file } = await fixture(t);
+  await writeFile(file, jsonl([
+    item(at(1), userItem('continue')),
+    item(at(2), userItem('continue')),
+    event(at(3), { type: 'user_message', message: 'again' }),
+    event(at(4), { type: 'user_message', message: 'again' }),
+  ]));
+  const reply = await readCodexChat(file);
+  assertValid(reply);
+  assert.deepEqual(reply.turns.map((turn) => turn.text), ['continue', 'continue', 'again', 'again']);
+});
+
+test('a phone peer message in the new shape hides the PC path and tools gives attachments', async (t) => {
+  const { file } = await fixture(t);
+  const body = "[Sent from the owner's phone (Pixel) through ASB.]\nAttached file: /tmp/made-up/phone-files/0123456789abcdef0123456789abcdef/shot.png (shot.png, 2 KB)\nLook at this.";
+  await writeFile(file, jsonl([
+    item(at(1), userItem(`[ASB Bridge peer message from Phone, sessionId p-1. Reply with send_message.]\n${body}`)),
+  ]));
+  const plain = await readCodexChat(file);
+  assertValid(plain);
+  assert.equal(plain.turns[0].fromPhone, true);
+  assert.equal(plain.turns[0].text.includes('/tmp/made-up'), false);
+  assert.equal(plain.turns[0].text.includes('Attached file: shot.png'), true);
+  assert.equal('attachments' in plain.turns[0], false);
+  const withTools = await readCodexChat(file, { tools: true });
+  assertValid(withTools);
+  assert.deepEqual(withTools.turns[0].attachments, [{ name: 'shot.png', size: 2048 }]);
+});
