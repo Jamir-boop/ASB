@@ -592,7 +592,7 @@ class WidgetCheck(unittest.TestCase):
             row = row.get_next_sibling()
         self.assertEqual([row.get_title() for row in rows], ["Allow phone access", "Port", "Send message text to phones",
                                                              "Send messages from phones", "Voice input URL", "Voice input key",
-                                                             "Answer questions from phones", "Approve requests from phones"])
+                                                             "Answer questions from phones", "Approve requests from phones", "Phone files"])
         self.assertIs(rows[2], editor.send_text)
         self.assertIs(rows[3], editor.message_row)
         self.assertIn("also on the other machines of the group", editor.send_text.get_subtitle())
