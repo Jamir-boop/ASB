@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import java.util.concurrent.atomic.AtomicBoolean
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -70,6 +71,7 @@ import local.asb.companion.data.Thread
 import local.asb.companion.net.AsbApi
 import local.asb.companion.net.AsbError
 import local.asb.companion.net.MessageReply
+import local.asb.companion.net.UploadReply
 import local.asb.companion.net.VoiceReply
 
 /** The words of the states of the chat screen; Off, NoChat, and Failed as the contract names them. */
@@ -149,7 +151,8 @@ internal fun chatEdit(composer: Composer, mention: Mention, value: TextFieldValu
 @Composable
 fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: List<Thread>, onBack: () -> Unit,
     makeVoiceAudio: (Context) -> VoiceAudio = { context -> DeviceVoiceAudio(context, api, engine) },
-    voiceClock: () -> Long = System::currentTimeMillis) {
+    voiceClock: () -> Long = System::currentTimeMillis,
+    pickAttachments: ((AttachmentKind, (List<PickedAttachment>) -> Unit) -> Unit)? = null) {
     val colors = activityColors()
     val context = LocalContext.current
     // The paired PC's name, as the list banner names it; a member engine's own name comes first.
@@ -168,6 +171,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
     var voiceAudio by remember(id) { mutableStateOf<VoiceAudio?>(null) }
     var voiceElapsed by remember(id) { mutableLongStateOf(0L) }
     var transcribe by remember(id) { mutableStateOf(false) }
+    var filesAvailable by remember(id) { mutableStateOf(false) }
     val voiceLatest = rememberUpdatedState(voice)
     val audioLatest = rememberUpdatedState(voiceAudio)
     val composerLatest = rememberUpdatedState(composer)
@@ -184,7 +188,10 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
     // The first reply opens at its newest turn; a later poll keeps the place.
     var opened by remember(id) { mutableStateOf(false) }
     val latest = rememberUpdatedState(state)
-    LaunchedEffect(engine) { transcribe = api.transcribeAvailable(engine) }
+    LaunchedEffect(engine) {
+        transcribe = api.transcribeAvailable(engine)
+        filesAvailable = api.filesAvailable(engine)
+    }
     // One upload at a time: a second tick while the state change has not reached composition must not upload again.
     val uploading = remember(id) { AtomicBoolean(false) }
     // Stops the recording and uploads it; Stop and the 4 min limit both come here. A failed stop never uploads.
@@ -266,6 +273,27 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
         if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) startRecording()
         else micPermission.launch(Manifest.permission.RECORD_AUDIO)
     }
+    // System photo picker (images) and document picker (other types): no storage permission, no camera in v1.
+    val photoPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia(MAX_ATTACHMENT_COUNT),
+    ) { uris ->
+        if (uris.isNotEmpty()) composer = composerLatest.value.addAttachments(uris.map { resolvePickedUri(context, it) })
+    }
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) composer = composerLatest.value.addAttachments(uris.map { resolvePickedUri(context, it) })
+    }
+    val onAttach: (AttachmentKind) -> Unit = { kind ->
+        if (composerLatest.value.attachments.size >= MAX_ATTACHMENT_COUNT) {
+            composer = composerLatest.value.copy(attachNote = ATTACH_LIMIT_LINE)
+        } else if (pickAttachments != null) {
+            pickAttachments(kind) { picked -> composer = composerLatest.value.addAttachments(picked) }
+        } else {
+            when (kind) {
+                AttachmentKind.Photo -> photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                AttachmentKind.File -> filePicker.launch(arrayOf("*/*"))
+            }
+        }
+    }
     val working = row?.state == "working"
     Scaffold(contentWindowInsets = SafeContentInsets, topBar = {
         ChatTopBar(chatBarTitle(row), chatBarSubtitle(row), chatBarSubtitleSpeech(row), onBack)
@@ -313,7 +341,9 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                             audioLatest.value?.cancel()
                             voice = VoiceState()
                         }
-                    }, onField = {
+                    }, attach = filesAvailable && row.canAttach, onAttach = onAttach,
+                    onRemoveAttachment = { key -> composer = composer.removeAttachment(key) },
+                    onField = {
                     val edit = chatEdit(composer, mention, it, sessions)
                     composer = edit.composer
                     field = edit.field
@@ -333,8 +363,39 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                         composer = composer.sending()
                         mention = Mention()
                         scope.launch {
-                            val reply = api.sendMessage(id, attempt.messageId, attempt.draft, engine)
-                            composer = composer.replied(reply)
+                            var current = attempt
+                            val fileIds = mutableListOf<String>()
+                            for (item in attempt.attachments) {
+                                if (item.hasFreshUpload(voiceClock())) {
+                                    fileIds += item.uploadedId!!
+                                    continue
+                                }
+                                composer = composer.attachmentProgress(item.key, 0f)
+                                val bytes = item.readBytes()
+                                if (bytes == null || bytes.isEmpty() || bytes.size > MAX_ATTACHMENT_BYTES) {
+                                    val error = if (bytes != null && bytes.size > MAX_ATTACHMENT_BYTES) ATTACH_TOO_LARGE_LINE
+                                        else ATTACH_UPLOAD_FAILED
+                                    composer = current.uploadFailed(error)
+                                    return@launch
+                                }
+                                val uploaded = api.uploadFile(engine, item.name, bytes) { ratio ->
+                                    scope.launch { composer = composer.attachmentProgress(item.key, ratio) }
+                                }
+                                when (uploaded) {
+                                    is UploadReply.Uploaded -> {
+                                        val doneAt = voiceClock()
+                                        current = current.attachmentUploaded(item.key, uploaded.fileId, doneAt)
+                                        composer = current.sending()
+                                        fileIds += uploaded.fileId
+                                    }
+                                    is UploadReply.Failed -> {
+                                        composer = current.uploadFailed(uploaded.message)
+                                        return@launch
+                                    }
+                                }
+                            }
+                            val reply = api.sendMessage(id, attempt.messageId, attempt.draft, engine, fileIds)
+                            composer = current.sending().replied(reply)
                             if (reply == MessageReply.Sent) {
                                 field = TextFieldValue()
                                 mention = Mention()
@@ -450,7 +511,8 @@ private fun ChatTurnRow(turn: ChatTurn, colors: ActivityColors) {
     Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}) {
         Text(chatTurnLabel(turn), fontSize = 11.sp,
             color = if (chatTurnLabelIsYours(turn)) colors.accent else colors.muted)
-        ChatMarkdown(if (turn.fromPhone) phoneTurnText(turn.text) else turn.text, colors)
+        val body = if (turn.fromPhone) phoneTurnText(turn.text) else turn.text
+        if (body.isNotEmpty() || turn.attachments.isEmpty()) ChatMarkdown(body, colors)
         if (turn.attachments.isNotEmpty()) AttachmentChips(turn.attachments, colors)
     }
 }

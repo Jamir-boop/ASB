@@ -748,6 +748,50 @@ class WidgetCheck(unittest.TestCase):
         self.assertTrue(editor.voice_saved.get_visible())
         self.assertEqual(editor.message.get_label(), "Saved.")
 
+    def test_phone_files_row_shows_summary_and_confirms_delete(self):
+        preferences = asb.Adw.Window(application=self.application)
+        preferences.closed = False
+        self.addCleanup(preferences.destroy)
+        editor = asb.PhoneEditor(SimpleNamespace(closed=False, base="http://127.0.0.1:1"), preferences)
+        preferences.set_content(editor)
+        self.assertIs(editor.approve.get_next_sibling(), editor.files_row)
+        self.assertEqual(editor.files_row.get_title(), "Phone files")
+        self.assertEqual(editor.files_row.get_subtitle(),
+                         "Files sent from the phone are kept on this PC for 7 days, then deleted.")
+        self.assertEqual(editor.files_delete.get_label(), "Delete phone files now")
+        self.assertFalse(editor.files_row.get_sensitive())
+        self.assertFalse(editor.files_delete.get_sensitive())
+        status = {"enabled": False, "port": 4630, "bindAddresses": [], "running": False, "devices": [], "addresses": []}
+        editor.render_status(status, True)
+        editor.active = True
+        editor.render_files({"count": 2, "bytes": 4096})
+        self.assertTrue(editor.files_row.get_sensitive())
+        self.assertTrue(editor.files_delete.get_sensitive())
+        self.assertEqual(editor.files_summary.get_label(), "2 files (4 KB)")
+        # Clicking the button opens a confirm dialog; Cancel does nothing, Delete posts /api/phone/files/delete.
+        posted = []
+        with patch.object(asb, "request_async",
+                          lambda _base, route, callback, _dispatch, method="GET", body=None: posted.append((route, method, body, callback))):
+            with patch.object(asb.GLib, "idle_add", lambda function, *args: function(*args)):
+                editor.confirm_delete_files()
+                self.assertIsNotNone(editor.files_dialog)
+                editor.files_dialog.emit("response", "cancel")
+                self.assertEqual(posted, [])
+                editor.files_dialog = None
+                editor.confirm_delete_files()
+                self.assertIsNotNone(editor.files_dialog)
+                editor.files_dialog.emit("response", "delete")
+                self.assertEqual(len(posted), 1)
+                self.assertEqual(posted[0][:3], ("/api/phone/files/delete", "POST", {}))
+                posted[0][3]({"count": 0, "bytes": 0}, None)
+                # After delete, the board reads GET /api/phone/files for the real status.
+                self.assertEqual(len(posted), 2)
+                self.assertEqual(posted[1][:3], ("/api/phone/files", "GET", None))
+                posted[1][3]({"count": 0, "bytes": 0}, None)
+        self.assertEqual(editor.files_summary.get_label(), "No files (0 B)")
+        self.assertFalse(editor.files_delete.get_sensitive())
+        self.assertEqual(editor.message.get_label(), "Phone files deleted.")
+
     def test_phone_answer_switch_needs_the_text_switch_and_saves_with_the_form(self):
         preferences = asb.Adw.Window(application=self.application)
         preferences.closed = False

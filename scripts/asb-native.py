@@ -2041,6 +2041,27 @@ PHONE_OVERLAY_NOTE = "Install and join ZeroTier or Tailscale on this PC and the 
 VOICE_SUBTITLE = ("A local speech-to-text service (OpenAI-compatible), for the phone's mic button. Only http://127.0.0.1 or "
                   "http://[::1]. Empty: no mic button.")
 VOICE_URL_LABEL = "Voice input URL: " + VOICE_SUBTITLE
+PHONE_FILES_SUBTITLE = "Files sent from the phone are kept on this PC for 7 days, then deleted."
+
+
+def phone_files_size(num_bytes):
+    if num_bytes < 1024:
+        return f"{num_bytes} B"
+    if num_bytes < 1024 * 1024:
+        return f"{round(num_bytes / 1024)} KB"
+    return f"{num_bytes / (1024 * 1024):.1f} MB"
+
+
+def phone_files_text(summary):
+    if not isinstance(summary, dict) or type(summary.get("count")) is not int or type(summary.get("bytes")) is not int:
+        return ""
+    count, size = summary["count"], summary["bytes"]
+    if count < 0 or size < 0:
+        return ""
+    if count == 0:
+        return f"No files ({phone_files_size(0)})"
+    noun = "file" if count == 1 else "files"
+    return f"{count} {noun} ({phone_files_size(size)})"
 
 
 def phone_status_text(status):
@@ -6135,12 +6156,28 @@ class PhoneEditor(Gtk.Box):
         for row in self.voice_rows:
             row.set_sensitive(False)
         self.voice_key.connect("apply", self.save_voice)
+        # Contract F: Phone files row with folder size/count and a confirmed Delete button.
+        self.files_supported = False
+        self.files_count = 0
+        self.files_loading = False
+        self.files_generation = 0
+        self.files_dialog = None
+        self.files_row = Adw.ActionRow(title="Phone files", subtitle=PHONE_FILES_SUBTITLE, use_markup=False)
+        self.files_row.set_subtitle_lines(0)
+        self.files_summary = label("", "caption")
+        self.files_summary.set_valign(Gtk.Align.CENTER)
+        self.files_delete = Gtk.Button(label="Delete phone files now", valign=Gtk.Align.CENTER)
+        self.files_delete.add_css_class("destructive-action")
+        self.files_delete.connect("clicked", self.confirm_delete_files)
+        self.files_row.add_suffix(self.files_summary)
+        self.files_row.add_suffix(self.files_delete)
+        self.files_row.set_sensitive(False)
         self.send_text.connect("notify::active", self.send_text_changed)
         self.message_row.connect("notify::active", self.voice_rows_changed)
         self.answer.connect("notify::active", self.update_hook_status)
         self.answer.connect("notify::active", self.answer_changed)
         # The voice rows sit right under Send messages from phones: the phone's mic button needs that switch.
-        for row in (self.enabled, self.port, self.send_text, self.message_row, *self.voice_rows, self.answer, self.approve):
+        for row in (self.enabled, self.port, self.send_text, self.message_row, *self.voice_rows, self.answer, self.approve, self.files_row):
             self.settings.append(row)
         self.append(self.settings)
         self.voice_error = label("", "warning")
@@ -6218,7 +6255,14 @@ class PhoneEditor(Gtk.Box):
             return
         self.active = active
         if not active:
-            self.loading = self.poll_loading = False
+            self.loading = self.poll_loading = self.files_loading = False
+            self.files_generation += 1
+            if self.files_dialog is not None:
+                dialog, self.files_dialog = self.files_dialog, None
+                if hasattr(Adw, "AlertDialog") and isinstance(dialog, Adw.AlertDialog):
+                    dialog.force_close()
+                else:
+                    dialog.destroy()
             self.stop_pairing()
         else:
             # The addresses can change while the pane is hidden, so each open reads them again; render_status keeps form edits.
@@ -6273,6 +6317,67 @@ class PhoneEditor(Gtk.Box):
         for button in self.remove_buttons:
             button.set_sensitive(ready)
         self.voice_rows_changed()
+        self.files_row.set_sensitive(ready and self.files_supported)
+        self.files_delete.set_sensitive(ready and self.files_supported and self.files_count > 0 and not self.files_loading)
+
+    def render_files(self, summary):
+        text = phone_files_text(summary)
+        self.files_supported = bool(text)
+        self.files_count = summary["count"] if self.files_supported else 0
+        self.files_summary.set_label(text)
+        self.update_controls()
+
+    def request_phone_files(self, route="/api/phone/files", method="GET", body=None):
+        if self.closed or self.owner.closed or not self.active or self.files_loading:
+            return
+        self.files_generation += 1
+        generation = self.files_generation
+        self.files_loading = True
+        self.update_controls()
+        def finished(result, error):
+            if self.closed or self.owner.closed or not self.active or generation != self.files_generation:
+                return False
+            self.files_loading = False
+            if method == "POST":
+                if error:
+                    self.message.set_label(error)
+                else:
+                    self.message.set_label("Phone files deleted.")
+                    # deleteAll returns count 0; read the real status after the delete.
+                    self.request_phone_files()
+                    return False
+            elif error or not phone_files_text(result):
+                self.render_files(None)
+            else:
+                self.render_files(result)
+            self.update_controls()
+            return False
+        request_async(self.base, route, finished, GLib.idle_add, method, body)
+
+    def confirm_delete_files(self, *_args):
+        if not self.loaded or self.loading or self.files_loading or not self.active or not self.files_supported or self.files_count <= 0:
+            return
+        modern = hasattr(Adw, "AlertDialog")
+        heading = "Delete phone files now?"
+        body = "This deletes every file sent from the phone in ASB's phone-files folder. Sessions will no longer be able to read them."
+        dialog = (Adw.AlertDialog(heading=heading, body=body) if modern
+                  else Adw.MessageDialog(transient_for=self.preferences, modal=True, heading=heading, body=body))
+        dialog.add_response("cancel", "Cancel")
+        dialog.add_response("delete", "Delete")
+        dialog.set_response_appearance("delete", Adw.ResponseAppearance.DESTRUCTIVE)
+        dialog.set_default_response("cancel")
+        dialog.set_close_response("cancel")
+        def chosen(_dialog, choice):
+            if choice == "delete" and self.active and self.loaded and not self.loading and not self.files_loading:
+                self.request_phone_files("/api/phone/files/delete", "POST", {})
+        dialog.connect("response", chosen)
+        dialog.connect("closed" if modern else "response",
+                       lambda closed, *_args: setattr(self, "files_dialog", None) if self.files_dialog is closed else None)
+        self.files_dialog = dialog
+        if modern:
+            dialog.present(self.preferences)
+        else:
+            dialog.present()
 
     def render_status(self, status, sync_form=False):
         self.status, self.loaded = status, True
@@ -6323,6 +6428,8 @@ class PhoneEditor(Gtk.Box):
         self.devices.set_visible(bool(status["devices"]))
         # After the switch rows: the voice rows follow the message switch of this reply.
         self.render_voice(status)
+        if sync_form and self.active:
+            self.request_phone_files()
 
     def render_voice(self, status):
         voice = status.get("voice")

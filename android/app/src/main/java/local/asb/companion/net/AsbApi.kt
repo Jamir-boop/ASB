@@ -4,6 +4,7 @@ import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.security.cert.CertificateException
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.SSLPeerUnverifiedException
@@ -17,6 +18,7 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -48,8 +50,10 @@ import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import okio.BufferedSink
 
 sealed class AsbError(message: String) : Exception(message) {
     /** [overlays] names the ZeroTier and Tailscale endpoints of the pairing, for the away-from-home hint. */
@@ -94,6 +98,25 @@ const val MESSAGE_IN_FLIGHT = "This message is being sent."
 sealed interface VoiceReply {
     data class Text(val text: String, val cleaned: Boolean) : VoiceReply
     data class Failed(val message: String = "") : VoiceReply
+}
+
+/** What a phone file upload gave: the stored ID, safe name, and byte size on the PC, or a failure text. */
+sealed interface UploadReply {
+    data class Uploaded(val fileId: String, val name: String, val size: Long) : UploadReply
+    data class Failed(val message: String = "") : UploadReply
+}
+
+/** Percent-encodes UTF-8 bytes of a file name for `X-ASB-File-Name`, matching JavaScript `encodeURIComponent`. */
+internal fun encodeFileNameHeader(name: String): String {
+    val out = StringBuilder(name.length)
+    for (byte in name.toByteArray(Charsets.UTF_8)) {
+        val u = byte.toInt() and 0xff
+        val safe = u in 'A'.code..'Z'.code || u in 'a'.code..'z'.code || u in '0'.code..'9'.code ||
+            u == '-'.code || u == '_'.code || u == '.'.code || u == '!'.code || u == '~'.code ||
+            u == '*'.code || u == '\''.code || u == '('.code || u == ')'.code
+        if (safe) out.append(u.toChar()) else out.append(String.format(Locale.US, "%%%02X", u))
+    }
+    return out.toString()
 }
 
 /**
@@ -156,6 +179,7 @@ class AsbApi(
 ) {
     private val client = pinnedClient(fingerprint)
     private val voice = voiceClient(client)
+    private val fileUpload = client.newBuilder().readTimeout(100, TimeUnit.SECONDS).writeTimeout(65, TimeUnit.SECONDS).build()
     private val clients = mutableMapOf(fingerprint to client)
     @Volatile private var pairedTriedAtMs: Long? = null
 
@@ -357,6 +381,16 @@ class AsbApi(
     }
 
     /**
+     * Whether the file upload route of [engine] is available (hello `files`). False from an older PC and on any error, so the
+     * attach button shows only when the PC accepts files.
+     */
+    suspend fun filesAvailable(engine: String): Boolean = try {
+        validHello(request("hello", only = engine).body)?.files ?: false
+    } catch (_: AsbError) {
+        false
+    }
+
+    /**
      * The newest [limit] turns of the chat of row [id] on [engine]; [tools] adds `tools=1`, so the reply has the tool items too.
      * 404 `Route is not available.` is the PC switch off; 404 `No chat for this session.` is a row with no chat; every other error
      * is Failed. The reply stays in memory.
@@ -415,13 +449,73 @@ class AsbApi(
     }
 
     /**
-     * Sends [text] as a message into the open session [id] on [engine], keyed by [messageId]. A 400, 404, 409, 413, and 429 keep
-     * the server text, except the 409 in-flight text that means the send may land: that is Failed, as any 5xx and every
-     * network error is. The text goes only in the request body, never to a log or a file.
+     * Uploads one raw file to `POST phone/v1/files` on [engine] with percent-encoded `X-ASB-File-Name`, reporting upload
+     * progress (0f..1f) as chunks write. Never retried, and never saved or logged by the client.
      */
-    suspend fun sendMessage(id: String, messageId: String, text: String, engine: String): MessageReply {
+    suspend fun uploadFile(engine: String, fileName: String, bytes: ByteArray,
+                           onProgress: (Float) -> Unit = {}): UploadReply = withContext(Dispatchers.IO) {
+        if (bytes.isEmpty()) return@withContext UploadReply.Failed("Invalid file.")
+        val target = target(engine) ?: return@withContext UploadReply.Failed()
+        val endpoint = target.endpoints.firstOrNull() ?: return@withContext UploadReply.Failed()
+        val encodedName = encodeFileNameHeader(fileName)
+        if (encodedName.isEmpty() || encodedName.length > 1024) return@withContext UploadReply.Failed("Invalid file.")
+        val url = HttpUrl.Builder().scheme("https").host(endpoint.host).port(target.port)
+            .addPathSegments("phone/v1/files").build()
+        val mediaType = "application/octet-stream".toMediaType()
+        val body = object : RequestBody() {
+            override fun contentType() = mediaType
+            override fun contentLength(): Long = bytes.size.toLong()
+            override fun writeTo(sink: BufferedSink) {
+                val total = bytes.size
+                var offset = 0
+                var lastReported = -1f
+                while (offset < total) {
+                    val count = minOf(16 * 1024, total - offset)
+                    sink.write(bytes, offset, count)
+                    offset += count
+                    val ratio = offset.toFloat() / total.toFloat()
+                    if (ratio >= 1f || ratio - lastReported >= 0.05f) {
+                        lastReported = ratio
+                        onProgress(ratio)
+                    }
+                }
+            }
+        }
+        val request = Request.Builder().url(url).header("Authorization", "Bearer $token")
+            .header("X-ASB-File-Name", encodedName).post(body).build()
+        val clientForUpload = if (target.id.isEmpty()) fileUpload
+            else target.client.newBuilder().readTimeout(100, TimeUnit.SECONDS).writeTimeout(65, TimeUnit.SECONDS).build()
+        val reply = try {
+            call(clientForUpload, request)
+        } catch (_: IOException) {
+            return@withContext UploadReply.Failed()
+        }
+        if (reply.code !in 200..299) {
+            val error = try { AsbJson.decodeFromString<ErrorReply>(reply.body) } catch (_: SerializationException) { ErrorReply() }
+            return@withContext UploadReply.Failed((error.error.ifBlank { error.detail }).replace(token, "[removed]"))
+        }
+        val parsed = try { AsbJson.parseToJsonElement(reply.body) } catch (_: SerializationException) { null } as? JsonObject
+            ?: return@withContext UploadReply.Failed()
+        val fileId = (parsed["fileId"] as? JsonPrimitive)?.takeIf { it.isString }?.content.orEmpty()
+        val name = (parsed["name"] as? JsonPrimitive)?.takeIf { it.isString }?.content.orEmpty()
+        val size = (parsed["size"] as? JsonPrimitive)?.takeIf { !it.isString }?.longOrNull ?: -1L
+        if (!fileId.matches(Regex("[0-9a-f]{32}")) || name.isEmpty() || size < 0) return@withContext UploadReply.Failed()
+        UploadReply.Uploaded(fileId, name, size)
+    }
+
+    /**
+     * Sends [text] (and optional uploaded [files] IDs) as a message into the open session [id] on [engine], keyed by [messageId].
+     * A 400, 404, 409, 413, and 429 keep the server text, except the 409 in-flight text that means the send may land: that is
+     * Failed, as any 5xx and every network error is. The text goes only in the request body, never to a log or a file.
+     */
+    suspend fun sendMessage(id: String, messageId: String, text: String, engine: String,
+                            files: List<String> = emptyList()): MessageReply {
         if (id.isEmpty() || id == "." || id == "..") return MessageReply.Refused("Invalid session ID.")
-        val body = buildJsonObject { put("messageId", messageId); put("text", text) }
+        val body = buildJsonObject {
+            put("messageId", messageId)
+            put("text", text)
+            if (files.isNotEmpty()) putJsonArray("files") { files.forEach { add(it) } }
+        }
         return try {
             request("threads", id, "message", body = body.toString(), only = engine, keepThrottled = true)
             MessageReply.Sent

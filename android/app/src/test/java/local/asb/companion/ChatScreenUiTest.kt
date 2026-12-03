@@ -18,6 +18,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import local.asb.companion.data.AsbJson
@@ -27,8 +28,10 @@ import local.asb.companion.net.AsbApi
 import local.asb.companion.net.MemoryPaths
 import local.asb.companion.net.sha256Hex
 import local.asb.companion.net.VoiceReply
+import local.asb.companion.ui.AttachmentKind
 import local.asb.companion.ui.ChatScreen
 import local.asb.companion.ui.DeviceVoiceAudio
+import local.asb.companion.ui.PickedAttachment
 import local.asb.companion.ui.VOICE_NO_SPEECH
 import local.asb.companion.ui.VoiceAudio
 import org.robolectric.Shadows
@@ -75,10 +78,14 @@ class ChatScreenUiTest {
     private lateinit var server: MockWebServer
     private lateinit var api: AsbApi
     private val messages = Collections.synchronizedList(mutableListOf<RecordedRequest>())
+    private val uploads = Collections.synchronizedList(mutableListOf<RecordedRequest>())
     private val chatPaths = Collections.synchronizedList(mutableListOf<String>())
     private val opens = Collections.synchronizedList(mutableListOf<RecordedRequest>())
     private var chatTools = false
     private var transcribe = false
+    private var files = false
+    private var failUploadOnCall = 0
+    private var uploadCount = 0
     private var openError = false
     private var openDelayMs = 0L
     private var chatBody = """{"turns":[],"more":false}"""
@@ -104,7 +111,18 @@ class ChatScreenUiTest {
                     val path = request.path.orEmpty()
                     return when {
                         path == "/phone/v1/hello" -> MockResponse().setBody(
-                            """{"api":1,"deviceId":"0123456789ab","chatTools":$chatTools,"transcribe":$transcribe}""")
+                            """{"api":1,"deviceId":"0123456789ab","chatTools":$chatTools,"transcribe":$transcribe,"files":$files}""")
+                        path == "/phone/v1/files" -> {
+                            uploads += request
+                            val call = ++uploadCount
+                            if (failUploadOnCall == call) {
+                                MockResponse().setResponseCode(429).setBody("""{"error":"Too many files. Try again in a minute."}""")
+                            } else {
+                                val fileId = String.format(java.util.Locale.US, "%032x", call)
+                                val name = java.net.URLDecoder.decode(request.getHeader("X-ASB-File-Name").orEmpty(), "UTF-8")
+                                MockResponse().setBody("""{"fileId":"$fileId","name":"$name","size":${request.bodySize}}""")
+                            }
+                        }
                         path.startsWith("/phone/v1/threads/") && path.contains("/chat") ->
                             { chatPaths += path; MockResponse().setBody(chatBody) }
                         path.endsWith("/message") ->
@@ -129,9 +147,16 @@ class ChatScreenUiTest {
 
     @After fun stop() = server.shutdown()
 
-    private fun show(shown: Thread = row, audio: VoiceAudio? = null) = compose.setContent {
+    private fun show(
+        shown: Thread = row,
+        audio: VoiceAudio? = null,
+        clock: () -> Long = System::currentTimeMillis,
+        pickAttachments: ((AttachmentKind, (List<PickedAttachment>) -> Unit) -> Unit)? = null,
+    ) = compose.setContent {
         ChatScreen(api, "", shown.id, shown, listOf(shown, mentionRow), onBack = {},
-            makeVoiceAudio = { audio ?: DeviceVoiceAudio(it, api, "") })
+            makeVoiceAudio = { audio ?: DeviceVoiceAudio(it, api, "") },
+            voiceClock = clock,
+            pickAttachments = pickAttachments)
     }
 
     private fun textShown(text: String) = compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
@@ -297,5 +322,113 @@ class ChatScreenUiTest {
         compose.onNodeWithContentDescription("3 tool calls, expanded").performClick()
         compose.onNodeWithContentDescription("3 tool calls, collapsed").assertExists()
         compose.onNode(hasContentDescription("Bash", substring = true)).assertDoesNotExist()
+    }
+
+    @Test fun tappingAttachShowsChipAndSendUploadsThenPostsMessageWithFiles() {
+        files = true
+        chatBody = textChat
+        val fakePng = byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4)
+        var pickedKind: AttachmentKind? = null
+        show(
+            shown = row.copy(canAttach = true),
+            pickAttachments = { kind, deliver ->
+                pickedKind = kind
+                deliver(listOf(PickedAttachment("k1", "photo.png", fakePng.size.toLong(), readBytes = { fakePng })))
+            },
+        )
+        compose.waitUntil(20_000) { descriptionShown("Attach file") }
+        compose.onNodeWithText("Send").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Attach file").performClick()
+        compose.onNodeWithText("Photo").performClick()
+        assertEquals(AttachmentKind.Photo, pickedKind)
+        compose.waitUntil(20_000) { textShown("photo.png, 12 B") }
+        compose.onNodeWithText("Send").assertIsEnabled()
+        compose.onNodeWithText("Send").performClick()
+        compose.waitUntil(20_000) { messages.isNotEmpty() }
+
+        assertEquals(1, uploads.size)
+        assertEquals("POST", uploads[0].method)
+        assertEquals("/phone/v1/files", uploads[0].path)
+        assertEquals("photo.png", uploads[0].getHeader("X-ASB-File-Name"))
+        assertEquals(fakePng.toList(), uploads[0].body.readByteArray().toList())
+
+        assertEquals(1, messages.size)
+        assertEquals("POST", messages[0].method)
+        assertEquals("/phone/v1/threads/local_1/message", messages[0].path)
+        val sent = AsbJson.parseToJsonElement(messages[0].body.readUtf8()) as JsonObject
+        assertEquals("", sent["text"]!!.jsonPrimitive.content)
+        assertEquals(listOf("00000000000000000000000000000001"), (sent["files"] as JsonArray).map { it.jsonPrimitive.content })
+        // Sent clears the draft chip.
+        compose.waitUntil(20_000) { !textShown("photo.png, 12 B") }
+    }
+
+    @Test fun attachButtonStaysHiddenWhenHelloFilesIsFalse() {
+        files = false
+        chatBody = textChat
+        show(shown = row.copy(canAttach = true))
+        compose.waitUntil(20_000) { textShown("Answer one") }
+        assertFalse(descriptionShown("Attach file"))
+    }
+
+    @Test fun attachButtonStaysHiddenWhenRowCanAttachIsFalse() {
+        files = true
+        chatBody = textChat
+        show(shown = row.copy(id = "m:bbbbbbbbbbbbbbbb:claude-desktop-code:1", canAttach = false))
+        compose.waitUntil(20_000) { textShown("Answer one") }
+        assertFalse(descriptionShown("Attach file"))
+    }
+
+    @Test fun failedUploadKeepsDraftAndChipsAndRetryReusesUploadedId() {
+        files = true
+        failUploadOnCall = 2
+        chatBody = textChat
+        val now = 1_000_000L
+        show(
+            shown = row.copy(canAttach = true),
+            clock = { now },
+            pickAttachments = { _, deliver ->
+                deliver(listOf(
+                    PickedAttachment("k1", "one.png", 10L, readBytes = { ByteArray(10) { 1 } }),
+                    PickedAttachment("k2", "two.txt", 12L, readBytes = { ByteArray(12) { 2 } }),
+                ))
+            },
+        )
+        compose.waitUntil(20_000) { descriptionShown("Attach file") }
+        compose.onNode(hasSetTextAction()).performTextInput("Check both")
+        compose.onNodeWithContentDescription("Attach file").performClick()
+        compose.onNodeWithText("File").performClick()
+        compose.waitUntil(20_000) { textShown("one.png, 10 B") && textShown("two.txt, 12 B") }
+
+        compose.onNodeWithText("Send").performClick()
+        compose.waitUntil(20_000) { textShown("Too many files. Try again in a minute.") }
+        // First file uploaded, second failed -> draft and both chips stay, no message sent.
+        assertEquals(2, uploads.size)
+        assertEquals(0, messages.size)
+        assertTrue(textShown("one.png, 10 B"))
+        assertTrue(textShown("two.txt, 12 B"))
+        compose.onNode(hasSetTextAction()).assertTextContains("Check both", substring = true)
+
+        // Retry Send: reuses one.png's upload ID and uploads ONLY two.txt (3rd upload total).
+        failUploadOnCall = 0
+        compose.onNodeWithText("Send").performClick()
+        compose.waitUntil(20_000) { messages.isNotEmpty() }
+        assertEquals(3, uploads.size)
+        assertEquals("two.txt", uploads[2].getHeader("X-ASB-File-Name"))
+        val sent = AsbJson.parseToJsonElement(messages[0].body.readUtf8()) as JsonObject
+        assertEquals("Check both", sent["text"]!!.jsonPrimitive.content)
+        assertEquals(
+            listOf("00000000000000000000000000000001", "00000000000000000000000000000003"),
+            (sent["files"] as JsonArray).map { it.jsonPrimitive.content },
+        )
+    }
+
+    @Test fun chatTurnShowsAttachmentChipsWithoutPcPath() {
+        chatTools = true
+        chatBody = """{"turns":[{"role":"peer","name":"Phone","text":"[Sent from the owner's phone (Pixel) through ASB.]",""" +
+            """"atMs":1,"cut":false,"fromPhone":true,"attachments":[{"name":"shot.png","size":2048}]}],"more":false}"""
+        show()
+        compose.waitUntil(20_000) { textShown("shot.png, 2 KB") }
+        compose.onNodeWithText("You, from the phone").assertExists()
+        compose.onNodeWithText("shot.png, 2 KB").assertExists()
     }
 }

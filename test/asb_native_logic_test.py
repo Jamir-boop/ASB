@@ -1978,10 +1978,12 @@ class PhoneChecks(unittest.TestCase):
         editor.pairing_uri, editor.expires_at, editor.pair_device_ids, editor.matrix = "", 0, set(), None
         for name in ("settings", "apply", "pair", "retry", "message", "status_label", "fingerprint", "enabled",
                      "address_list", "address_note", "port", "send_text", "message_row", "answer", "approve", "hook_status", "devices", "empty", "pairing", "qr", "link", "copy", "qr_help",
-                     "voice_url", "voice_key", "voice_saved", "voice_error"):
+                     "voice_url", "voice_key", "voice_saved", "voice_error",
+                     "files_row", "files_summary", "files_delete"):
             setattr(editor, name, Mock())
         editor.voice_rows, editor.voice_entry = (editor.voice_url, editor.voice_key), Mock(get_text=Mock(return_value=""))
         editor.voice_supported, editor.form_voice_url = False, None
+        editor.files_supported, editor.files_count, editor.files_loading, editor.files_generation, editor.files_dialog = False, 0, False, 0, None
         editor.message_supported = True
         editor.send_text.get_active.return_value = False
         editor.message_row.get_active.return_value = False
@@ -2020,6 +2022,33 @@ class PhoneChecks(unittest.TestCase):
         self.assertEqual(asb.phone_address_note([tailscale]), "")
         self.assertEqual(asb.phone_address_note([]), "No private network address on this PC. " + note)
 
+    def test_phone_files_text_and_editor_controls(self):
+        self.assertEqual(asb.phone_files_text({"count": 0, "bytes": 0}), "No files (0 B)")
+        self.assertEqual(asb.phone_files_text({"count": 1, "bytes": 512}), "1 file (512 B)")
+        self.assertEqual(asb.phone_files_text({"count": 2, "bytes": 4096}), "2 files (4 KB)")
+        self.assertEqual(asb.phone_files_text({"count": 3, "bytes": 2 * 1024 * 1024 + 512 * 1024}), "3 files (2.5 MB)")
+        for bad in (None, {}, {"count": -1, "bytes": 0}, {"count": True, "bytes": 0}, {"count": 1, "bytes": "5"}):
+            self.assertEqual(asb.phone_files_text(bad), "")
+        editor = self.editor()
+        editor.render_files({"count": 2, "bytes": 2048})
+        editor.files_summary.set_label.assert_called_with("2 files (2 KB)")
+        editor.files_row.set_sensitive.assert_called_with(True)
+        editor.files_delete.set_sensitive.assert_called_with(True)
+        editor.render_files({"count": 0, "bytes": 0})
+        editor.files_delete.set_sensitive.assert_called_with(False)
+        # Delete posts /api/phone/files/delete, then reads GET /api/phone/files for the real status.
+        calls = []
+        with patch.dict(SCOPE, {"request_async": lambda base, route, cb, dispatch, method, body: calls.append((route, method, body, cb)),
+                                "GLib": SimpleNamespace(idle_add=lambda fn, *a: fn(*a))}):
+            editor.request_phone_files("/api/phone/files/delete", "POST", {})
+            self.assertEqual(calls[-1][:3], ("/api/phone/files/delete", "POST", {}))
+            calls[-1][3]({"count": 0, "bytes": 0}, None)
+            self.assertEqual(len(calls), 2)
+            self.assertEqual(calls[-1][:3], ("/api/phone/files", "GET", None))
+            calls[-1][3]({"count": 1, "bytes": 512}, None)
+        editor.files_summary.set_label.assert_called_with("1 file (512 B)")
+        editor.message.set_label.assert_called_with("Phone files deleted.")
+
     def test_qr_helper_builds_the_expected_matrix_or_returns_none_without_qrcode(self):
         import builtins
         original_import = builtins.__import__
@@ -2051,8 +2080,8 @@ class PhoneChecks(unittest.TestCase):
     def test_phone_and_service_http_headers_success_and_errors(self):
         import io
         token = "cd" * 32
-        routes = (("/api/phone", "GET"), ("/api/phone?force=1", "GET"),
-                  ("/api/phone/settings", "POST"), ("/api/phone/pairing", "POST"),
+        routes = (("/api/phone", "GET"), ("/api/phone?force=1", "GET"), ("/api/phone/files", "GET"),
+                  ("/api/phone/settings", "POST"), ("/api/phone/pairing", "POST"), ("/api/phone/files/delete", "POST"),
                   ("/api/phone/devices/a/revoke", "POST"), ("/api/service", "GET"))
         for route, method in routes:
             with self.subTest(route=route):

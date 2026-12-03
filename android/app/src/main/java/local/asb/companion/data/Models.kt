@@ -190,6 +190,8 @@ data class Thread(
     // [messageReason]. An older engine sends neither field, and the app shows no composer.
     val canMessage: Boolean? = null,
     val messageReason: String = "",
+    // Contract F: true only on local rows with canMessage true while the message switch is ready; member rows never.
+    val canAttach: Boolean = false,
     // A member row whose machine offers its chat (the home sets it from the member's phoneMessages flag); an older home sends
     // none, and the app shows no Chat button for it.
     val chat: Boolean? = null,

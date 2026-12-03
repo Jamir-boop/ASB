@@ -10,8 +10,8 @@ import { promisify } from 'node:util';
 import { createGzip } from 'node:zlib';
 import { acceptsGzip, sendJson } from './local-http.mjs';
 import { configDir, stateDir } from './platform-paths.mjs';
-import { createPhoneFiles, FILES_PROXY_TIMEOUT_MS } from './phone-files.mjs';
-import { createPhoneVoice, VOICE_PROXY_TIMEOUT_MS, voicePathNextTo } from './phone-voice.mjs';
+import { createPhoneFiles, FILE_IN_FLIGHT, FILES_PROXY_TIMEOUT_MS } from './phone-files.mjs';
+import { createPhoneVoice, IN_FLIGHT as VOICE_IN_FLIGHT, VOICE_PROXY_TIMEOUT_MS, voicePathNextTo } from './phone-voice.mjs';
 import { scopeInput } from './session-references.mjs';
 import { MUTE_DURATIONS_MS } from './switchboard.mjs';
 import { USAGE_PERIODS } from './usage-aggregation.mjs';
@@ -225,6 +225,8 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
   const failures = new Map();
   const sockets = new Set();
   const upstreams = new Set();
+  // Per-device mark for a large body in flight (/phone/v1/files or /phone/v1/transcribe) so a second request gets 409 before reading.
+  const largeBodies = new Set();
   // The saved answer and approve switches as `onAnswer` and `onApprove` last got them.
   let answerSaved = false;
   let approveSaved = false;
@@ -519,6 +521,14 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
     upstream.end(body);
   }
 
+  const responseDone = (response) => (response.writableEnded || response.destroyed ? Promise.resolve()
+    : new Promise((resolve) => {
+      let settled = false;
+      const done = () => { if (!settled) { settled = true; resolve(); } };
+      response.once('finish', done);
+      response.once('close', done);
+    }));
+
   // The member routes of the machine group; only `join` takes a certificate that is not a member's.
   async function handlePeer(request, response, group, route, reject) {
     const method = ['join', 'leave', 'deliver', 'answer', 'message', 'v2/resolve-session', 'v2/deliver'].includes(route) ? 'POST' : 'GET';
@@ -681,31 +691,42 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
         if (!device) { reject(401, 'This phone is not paired with ASB.'); return; }
       }
       if (response.destroyed || group !== listeners) return;
-      if (transcribe) {
-        // The URL can go while the phone waits for its token check. The type and the length go before any body byte (contract, voice
-        // V1); the loopback twin reads the body with its own count and limit, and makes the STT call. The proxy timeout covers a slow
-        // upload plus the STT call.
-        if (!voiceReady()) { reject(404, 'Route is not available.'); return; }
-        // The listener's request timeout gives this upload its 60 s (REQUEST_TIMEOUT_MS); the body rule of the route is the 60 s one.
-        let body;
-        try { body = await voiceModule.readBody(request); }
-        catch (error) { reject(error.statusCode, error.message); return; }
-        proxy(request, response, '/api/transcribe', body.audio, false, 0, { 'content-type': body.type,
-          'x-asb-phone-device-id': device.id, 'x-asb-phone-device-name': encodeURIComponent(device.name) }, VOICE_PROXY_TIMEOUT_MS);
-        return;
-      }
-      if (filesRoute) {
-        if (!filesReady()) { reject(404, 'Route is not available.'); return; }
-        let body;
-        try { body = await filesModule.readBody(request); }
-        catch (error) { reject(error.statusCode || 400, error.message); return; }
-        // Forward only X-ASB-File-Name (plus internal device headers); Content-Type from the phone is never trusted.
-        proxy(request, response, '/api/files', body.data, false, 0, {
-          'content-type': 'application/octet-stream', 'content-length': String(body.data.length),
-          'x-asb-file-name': body.rawHeader,
-          'x-asb-phone-device-id': device.id, 'x-asb-phone-device-name': encodeURIComponent(device.name),
-        }, FILES_PROXY_TIMEOUT_MS);
-        return;
+      if (transcribe || filesRoute) {
+        if (transcribe ? !voiceReady() : !filesReady()) { reject(404, 'Route is not available.'); return; }
+        if (largeBodies.has(device.id)) {
+          response.setHeader('connection', 'close');
+          response.once('finish', () => request.socket.destroySoon());
+          sendJson(response, 409, { error: transcribe ? VOICE_IN_FLIGHT : FILE_IN_FLIGHT });
+          return;
+        }
+        largeBodies.add(device.id);
+        try {
+          if (transcribe) {
+            // The listener's request timeout gives this upload its 60 s (REQUEST_TIMEOUT_MS); the body rule of the route is the 60 s one.
+            let body;
+            try { body = await voiceModule.readBody(request); }
+            catch (error) { reject(error.statusCode, error.message); return; }
+            const done = responseDone(response);
+            proxy(request, response, '/api/transcribe', body.audio, false, 0, { 'content-type': body.type,
+              'x-asb-phone-device-id': device.id, 'x-asb-phone-device-name': encodeURIComponent(device.name) }, VOICE_PROXY_TIMEOUT_MS);
+            await done;
+            return;
+          }
+          let body;
+          try { body = await filesModule.readBody(request); }
+          catch (error) { reject(error.statusCode || 400, error.message); return; }
+          // Forward only X-ASB-File-Name (plus internal device headers); Content-Type from the phone is never trusted.
+          const done = responseDone(response);
+          proxy(request, response, '/api/files', body.data, false, 0, {
+            'content-type': 'application/octet-stream', 'content-length': String(body.data.length),
+            'x-asb-file-name': body.rawHeader,
+            'x-asb-phone-device-id': device.id, 'x-asb-phone-device-name': encodeURIComponent(device.name),
+          }, FILES_PROXY_TIMEOUT_MS);
+          await done;
+          return;
+        } finally {
+          largeBodies.delete(device.id);
+        }
       }
       const body = request.method === 'POST' ? await readBody(request, 64 * 1024, jsonBodyMs) : null;
       if (pairRoute) {
