@@ -7,7 +7,7 @@ import { once } from 'node:events';
 import { agyProcess, type AgyRecord } from '../../src/antigravity-data.mjs';
 import { takeAgyMailbox } from '../../src/agy-mailbox.mjs';
 import { bindAgy, checkAgyCaller } from '../src/agy';
-import { AGY_NUDGE, agyReceiverError, agyRuntime, createAgyHost, promptZone } from '../src/agy-host';
+import { agyReceiverError, agyRuntime, createAgyHost, promptZone } from '../src/agy-host';
 import { DeliveryRefused } from '../src/delivery';
 import { peers } from '../src/claude';
 
@@ -26,10 +26,13 @@ function fixture(kittyDelivery = true, listenOn = 'unix:/fake/kitty.sock') {
   const base = join(mailbox, id);
   const env = { HOME: root, XDG_RUNTIME_DIR: root, XDG_STATE_HOME: root, CLAUDE_CONFIG_DIR: join(root, 'claude') };
   let time = Date.now();
+  // A record with a kitty file socket is typed; a record without one gets the mailbox (the `kittyDelivery` flag alone no longer decides).
   let record: AgyRecord = { ...identity, conversationId: id, workspace: root, state: 'idle', event: 'SessionStart',
-    stateAtMs: time - 2_000, createdAtMs: time - 3_000 };
+    stateAtMs: time - 2_000, createdAtMs: time - 3_000,
+    ...(kittyDelivery && listenOn.startsWith('unix:') ? { kittyWindowId: '2', kittyPid: '3', kittyListenOn: listenOn } : {}) };
   const update = (fields: Partial<AgyRecord>) => record = { ...record, ...fields };
   const calls: string[][] = [];
+  const pasted: string[] = [];
   let checks = 0;
   let view = screen();
   const setScreen = (text: string) => { view = text; };
@@ -39,12 +42,13 @@ function fixture(kittyDelivery = true, listenOn = 'unix:/fake/kitty.sock') {
   const runStop = () => takeAgyMailbox({ conversationId: id }, env);
   const host = createAgyHost({ id, pid: process.pid, mailbox, now: () => time, read: async () => record,
     kittyDelivery, focus: async () => { checks++; return validFocus ? { listenOn, windowId: '2' } : null; },
-    exec: async args => {
+    exec: async (args: string[], input?: string) => {
       calls.push(args);
+      if (input !== undefined) pasted.push(input);
       if (args[3] === 'get-text') await afterRead?.();
       return view;
     }, wait: async ms => { expect(ms).toBe(150); view = screen(body); afterPaste?.(); } });
-  return { root, mailbox, base, id, env, host, update, calls, setScreen, runStop, close: () => rmSync(root, { recursive: true, force: true }),
+  return { root, mailbox, base, id, env, host, update, calls, pasted, setScreen, runStop, close: () => rmSync(root, { recursive: true, force: true }),
     checks: () => checks, now: () => time, advance: (ms: number) => time += ms, poll: () => host.poll(record),
     beforeGetText: (fn: typeof afterRead) => { afterRead = fn; }, afterPaste: (fn: typeof afterPaste) => { afterPaste = fn; },
     invalidateTarget: () => { validFocus = false; } };
@@ -132,7 +136,7 @@ linux('two agy receivers for one conversation keep exactly one registration and 
   } finally { await first.close(); await second.close(); placeholder.kill(); await placeholder.exited; f.close(); }
 });
 
-linux('maps runtime and refuses every prohibited control, 4001 characters, and 41 lines', async () => {
+linux('maps runtime, removes every prohibited control, and refuses 6001 characters and 61 lines', async () => {
   const f = fixture(false);
   try {
     for (const state of ['idle', 'done', 'failed', 'working', 'question'] as const) {
@@ -140,13 +144,56 @@ linux('maps runtime and refuses every prohibited control, 4001 characters, and 4
       expect(agyRuntime(record)).toEqual({ status: ['working', 'question'].includes(state) ? 'busy' : 'idle', mode: 'unknown' });
       expect(agyRuntime({ ...record, background: true }).status).toBe('busy');
     }
+    // A control character is removed before the text is measured or typed: the message arrives as plain text.
     const controls = Array.from({ length: 160 }, (_, i) => i).filter(i => (i < 32 && i !== 9 && i !== 10) || i >= 127);
-    for (const text of [...controls.map(i => `A${String.fromCharCode(i)}B`), 'a'.repeat(4001), Array(41).fill('x').join('\n')]) {
+    const mailbox = join(f.root, 'control-mailbox');
+    mkdirSync(mailbox, { mode: 0o700 });
+    const conversation = randomUUID();
+    const host = createAgyHost({ id: conversation, pid: process.pid, mailbox, now: () => Date.now(),
+      read: async () => ({ conversationId: conversation, workspace: f.root, state: 'idle', stateAtMs: 0, createdAtMs: 0,
+        event: 'Stop', agyPid: 222, agyStartTicks: '333' }), kittyDelivery: false,
+      focus: async () => null, exec: async () => { expect.unreachable(); return ''; }, wait: async () => {} });
+    try {
+      for (const code of controls) {
+        await expect(host.deliver(randomUUID(), `A${String.fromCharCode(code)}B`)).resolves.toEqual({ status: 'accepted', turnId: null });
+      }
+      // Each queued text must be the cleaned AB, not only an accepted delivery.
+      await host.poll({ conversationId: conversation, workspace: f.root, state: 'idle', stateAtMs: Date.now() - 2000, createdAtMs: 0,
+        event: 'Stop', agyPid: 222, agyStartTicks: '333' });
+      const stored = JSON.parse(readFileSync(join(mailbox, `${conversation}.msg`), 'utf8')).text;
+      expect(stored).toBe('AB');
+      expect(controls.length).toBe(63);
+    } finally { await host.close(); }
+    for (const text of ['a'.repeat(6001), Array(61).fill('x').join('\n'), 'A'.repeat(7000)]) {
       await expect(f.host.deliver(randomUUID(), text)).rejects.toThrow(DeliveryRefused);
     }
     await expect(f.host.deliver(randomUUID(), 'newline\nand\ttab')).resolves.toEqual({ status: 'accepted', turnId: null });
     expect(f.calls).toEqual([]);
   } finally { await f.host.close(); f.close(); }
+});
+
+linux('removes every control but tab and newline before typing, with a safe first line for / and !', async () => {
+  const f = fixture();
+  try {
+    const id = randomUUID();
+    // The ESC is removed, so ESC[201~ can no longer end the paste (the visible "[201~" stays plain text); C1 CSI (0x9b), NUL,
+    // and CR are removed too, and the CRLF becomes one newline.
+    await f.host.deliver(id, 'tail\x1b[201~\r\nline\u009b2\x00end', true);
+    await f.poll();
+    expect(f.pasted).toEqual(['tail[201~\nline2end']);
+    expect(f.pasted[0]).not.toContain('\x1b');
+    f.advance(10_000);
+    await f.host.close();
+  } finally { f.close(); }
+  for (const [input, typed] of [['/exit', '[ASB message]\n/exit'], ['!echo hi', '[ASB message]\n!echo hi'], ['/help\nline 2', '[ASB message]\n/help\nline 2'],
+    ['ok /exit', 'ok /exit'], ['\\slash', '\\slash']] as const) {
+    const g = fixture();
+    try {
+      await g.host.deliver(randomUUID(), input, true);
+      await g.poll();
+      expect(g.pasted).toEqual([typed]);
+    } finally { await g.host.close(); g.close(); }
+  }
 });
 
 test('the MCP permission dialog is not an idle prompt with one or two borders', () => {
@@ -159,17 +206,18 @@ test('the MCP permission dialog is not an idle prompt with one or two borders', 
   expect(promptZone(`${title}\n${border}\n${options}\n${hint}\n${screen()}`)).toBeNull();
 });
 
-linux('an abstract kitty socket uses the Stop mailbox without reading the screen', async () => {
-  const f = fixture(true, 'unix:@kitty-1234');
-  try {
-    await f.host.deliver(randomUUID(), body, true);
-    await f.poll();
-    expect(f.calls).toEqual([]);
-    expect(await f.runStop()).toBe(body);
-  } finally { await f.host.close(); f.close(); }
+linux('a session without kitty typing uses the Stop mailbox without reading the screen', async () => {
+  for (const f of [fixture(false), fixture(true, 'unix:@kitty-1234'), fixture(true, 'tcp:127.0.0.1:1234')]) {
+    try {
+      await f.host.deliver(randomUUID(), body, true);
+      await f.poll();
+      expect(f.calls).toEqual([]);
+      expect(await f.runStop()).toBe(body);
+    } finally { await f.host.close(); f.close(); }
+  }
 });
 
-linux('gate keeps the mailbox file for a draft, a dialog, a working empty screen, a fresh Stop, and a background Stop', async () => {
+linux('gate keeps the message waiting for a draft, a dialog, a working empty screen, a fresh Stop, and a background Stop', async () => {
   const f = fixture();
   try {
     const id = randomUUID();
@@ -177,11 +225,16 @@ linux('gate keeps the mailbox file for a draft, a dialog, a working empty screen
     f.setScreen(screen('draft'));
     await f.poll();
     expect(promptZone(screen('draft'))).toEqual(['draft']);
-    expect(JSON.parse(readFileSync(`${f.base}.msg`, 'utf8'))).toEqual({ id, text: body });
+    // A kitty session never publishes to the mailbox: the text waits in memory until the prompt is empty.
+    expect(existsSync(`${f.base}.msg`)).toBe(false);
     expect(f.calls.map(row => row[3])).toEqual(['get-text']);
+    // A permission dialog is not a prompt: each poll reads it once and types nothing.
     f.setScreen(screen('', 'Permission required: Allow once'));
     await f.poll();
     expect(f.calls.map(row => row[3])).toEqual(['get-text', 'get-text']);
+    await f.poll();
+    expect(f.calls.map(row => row[3])).toEqual(['get-text', 'get-text', 'get-text']);
+    // A working session, a fresh Stop, and a background Stop keep it waiting too.
     f.setScreen(screen());
     f.update({ event: 'PreInvocation', state: 'working' });
     await f.poll();
@@ -190,12 +243,13 @@ linux('gate keeps the mailbox file for a draft, a dialog, a working empty screen
     f.update({ background: true });
     f.advance(1001);
     await f.poll();
-    expect(f.calls.map(row => row[3])).toEqual(['get-text', 'get-text']);
-    expect(JSON.parse(readFileSync(`${f.base}.msg`, 'utf8')).id).toBe(id);
+    expect(f.calls.map(row => row[3])).toEqual(['get-text', 'get-text', 'get-text']);
+    expect(existsSync(`${f.base}.msg`)).toBe(false);
+    expect((await f.host.inputs([id])).withdrawn).toEqual([]);
   } finally { await f.host.close(); f.close(); }
 });
 
-linux('only a named input pastes, verifies the screen, and proves Return from a later PreInvocation', async () => {
+linux('types a message as one bracketed paste on stdin, checks the screen, and proves Return from a later PreInvocation', async () => {
   const f = fixture();
   try {
     const id = randomUUID();
@@ -203,209 +257,90 @@ linux('only a named input pastes, verifies the screen, and proves Return from a 
     await f.poll();
     expect(promptZone(screen())).toEqual(['']);
     expect(f.calls.map(row => row[3])).toEqual(['get-text', 'send-text', 'get-text', 'send-key']);
-    expect(f.checks()).toBe(4);
     for (const args of f.calls) {
       expect(args.slice(0, 3)).toEqual(['@', '--to', 'unix:/fake/kitty.sock']);
       expect(args.slice(4, 6)).toEqual(['--match', 'id:2']);
     }
-    expect(f.calls[1]?.slice(6)).toEqual(['--bracketed-paste=enable', '--', body]);
+    // The text travels on stdin (`--stdin`), never as an argv item that kitty would escape-parse.
+    expect(f.calls[1]?.slice(6)).toEqual(['--bracketed-paste=enable', '--stdin']);
+    expect(f.pasted).toEqual([body]);
     expect(f.calls[3]?.slice(6)).toEqual(['enter']);
     expect(existsSync(`${f.base}.msg`)).toBe(false);
     f.update({ event: 'PreInvocation', state: 'working', stateAtMs: f.advance(150) });
     await f.poll();
     expect((await f.host.inputs([id])).consumed).toEqual([{ id, clientId: id }]);
     expect((await f.host.inputs([])).consumed).toEqual([]);
+    // An idle notice is not typed and must not hold up later messages in the kitty queue.
+    f.setScreen(screen());
     f.update({ event: 'Stop', state: 'idle' });
     f.advance(2000);
-    await f.host.deliver(randomUUID(), body);
+    await expect(f.host.deliver(randomUUID(), body)).rejects.toThrow(DeliveryRefused);
     await f.poll();
     expect(f.calls).toHaveLength(4);
-    expect(existsSync(`${f.base}.msg`)).toBe(true);
+    expect(existsSync(`${f.base}.msg`)).toBe(false);
   } finally { await f.host.close(); f.close(); }
 });
 
-for (const [lines, chars, paste] of [[8, 499, true], [9, 499, false], [8, 500, true], [8, 501, false]] as const) {
-  linux(`routes a framed agy message of ${lines} lines and ${chars} characters`, async () => {
+for (const [lines, chars, paste] of [[1, 40, true], [60, 5000, true], [60, 6000, true], [61, 5000, false], [60, 6001, false]] as const) {
+  linux(`types a message of ${lines} lines and ${chars} characters` + (paste ? ', or folds it' : ' only as a refusal'), async () => {
     const f = fixture();
     try {
-      const head = [body.split('\n')[0], ...Array<string>(lines - 2).fill('x'.repeat(64)), ''].join('\n');
-      const text = head + 'y'.repeat(chars - head.length);
-      expect(text.split('\n')).toHaveLength(lines);
-      expect(text.length).toBe(chars);
+      // The text holds exactly `lines` lines and, when it is over the limit, at least `chars` characters.
+      const base = [body.split('\n')[0], ...Array<string>(Math.max(0, lines - 2)).fill('x'.repeat(64)), ''].join('\n');
+      const text = lines === 1 ? 'y'.repeat(chars) : chars > base.length ? base + 'y'.repeat(chars - base.length) : base;
       f.afterPaste(() => f.setScreen(screen(text)));
-      await f.host.deliver(randomUUID(), text, true);
-      await f.poll();
-      if (paste) {
-        expect(f.calls.map(args => args[3])).toEqual(['get-text', 'send-text', 'get-text', 'send-key']);
-        expect(f.calls[3]?.slice(6)).toEqual(['enter']);
-        expect(await f.runStop()).toBeNull();
-      } else {
+      const id = randomUUID();
+      if (!paste) {
+        await expect(f.host.deliver(id, text, true)).rejects.toBeInstanceOf(DeliveryRefused);
+        await f.poll();
         expect(f.calls).toEqual([]);
-        expect(f.checks()).toBe(0);
-        expect(await f.runStop()).toBe(text);
+        return;
       }
+      await f.host.deliver(id, text, true);
+      await f.poll();
+      expect(f.calls.map(args => args[3])).toEqual(['get-text', 'send-text', 'get-text', 'send-key']);
+      expect(f.pasted).toEqual([text]);
+      expect(await f.runStop()).toBeNull();
     } finally { await f.host.close(); f.close(); }
   });
 }
 
-// A framed message of the given lines and characters, as in the routing test above.
-const framed = (lines: number, chars: number) => {
-  const head = [body.split('\n')[0], ...Array<string>(lines - 2).fill('x'.repeat(64)), ''].join('\n');
-  return head + 'y'.repeat(chars - head.length);
-};
-const kinds = (calls: string[][]) => calls.map(args => args[3]);
-const nudgeCalls = (calls: string[][]) => calls.filter(args => args[3] === 'send-text' && args.at(-1) === AGY_NUDGE);
-
-for (const [lines, chars] of [[8, 501], [9, 499]] as const) {
-  linux(`types one fixed nudge line for a long named message of ${lines} lines and ${chars} characters`, async () => {
+for (const [kind, placeholder, lines, chars] of [
+  ['lines', '[Pasted text #1 +12 lines]', 13, 400], ['lines off by one', '[Pasted text #1 +11 lines]', 12, 400],
+  ['chars', '[Pasted text #1 70 chars]', 1, 70], ['chars off by one', '[Pasted text #1 69 chars]', 1, 70],
+] as const) {
+  linux(`accepts agy's folded paste placeholder with ${kind}`, async () => {
     const f = fixture();
     try {
-      const text = framed(lines, chars);
-      f.afterPaste(() => f.setScreen(screen(AGY_NUDGE)));
-      await f.host.deliver(randomUUID(), text, true);
+      const text = lines === 1 ? 'y'.repeat(chars) : [body.split('\n')[0], ...Array<string>(lines - 2).fill('y'.repeat(64)), ''].join('\n');
+      f.afterPaste(() => f.setScreen(screen(placeholder)));
+      const id = randomUUID();
+      await f.host.deliver(id, text, true);
       await f.poll();
-      expect(f.calls).toEqual([]);
-      expect(existsSync(`${f.base}.msg`)).toBe(true);
-      await f.poll();
-      expect(kinds(f.calls)).toEqual(['get-text', 'send-text', 'get-text', 'send-key']);
-      expect(f.calls[1]?.slice(-3)).toEqual(['--bracketed-paste=enable', '--', AGY_NUDGE]);
+      expect(f.calls.map(args => args[3])).toEqual(['get-text', 'send-text', 'get-text', 'send-key']);
       expect(f.calls[3]?.slice(6)).toEqual(['enter']);
-      expect(JSON.parse(readFileSync(`${f.base}.msg`, 'utf8')).text).toBe(text);
-      expect(await f.runStop()).toBe(text);
+      f.update({ event: 'PreInvocation', state: 'working', stateAtMs: f.advance(150) });
+      await f.poll();
+      expect((await f.host.inputs([id])).consumed).toEqual([{ id, clientId: id }]);
     } finally { await f.host.close(); f.close(); }
   });
 }
 
-linux('a message within the size limit never gets a nudge, also when its paste fails', async () => {
-  const f = fixture();
-  try {
-    const text = framed(8, 500);
-    f.afterPaste(() => f.setScreen(screen(text)));
-    await f.host.deliver(randomUUID(), text, true);
-    await f.poll();
-    expect(kinds(f.calls)).toEqual(['get-text', 'send-text', 'get-text', 'send-key']);
-    expect(f.calls[1]?.slice(-1)).toEqual([text]);
-    expect(nudgeCalls(f.calls)).toEqual([]);
-  } finally { await f.host.close(); f.close(); }
-  const g = fixture();
-  try {
-    g.setScreen(screen('draft'));
-    await g.host.deliver(randomUUID(), body, true);
-    for (let i = 0; i < 3; i++) { await g.poll(); g.advance(1001); }
-    expect(kinds(g.calls)).toEqual(['get-text', 'get-text', 'get-text']);
-    g.setScreen(screen());
-    g.afterPaste(() => g.setScreen(screen('other')));
-    await g.poll();
-    await g.poll();
-    expect(nudgeCalls(g.calls)).toEqual([]);
-  } finally { await g.host.close(); g.close(); }
-});
-
-linux('sends one nudge for a message, not another after more polls or a new idle record', async () => {
+linux('a paste that does not show as one input never presses Return and leaves the text unsent for the user', async () => {
   const f = fixture();
   try {
     const id = randomUUID();
-    await f.host.deliver(id, framed(8, 501), true);
+    f.afterPaste(() => f.setScreen(screen('a different draft')));
+    await f.host.deliver(id, body, true);
     await f.poll();
+    expect(f.calls.map(args => args[3])).toEqual(['get-text', 'send-text', 'get-text']);
+    expect((await f.host.inputs([id])).withdrawn).toEqual([{ id, clientId: id, reason: 'paste-unverified' }]);
+    expect((await f.host.inputs([])).withdrawn).toEqual([]);
+    // No second paste into a box that still holds the first.
+    f.advance(2000);
     await f.poll();
-    expect(nudgeCalls(f.calls)).toHaveLength(1);
-    f.setScreen(screen());
-    for (const event of ['SessionStart', 'Stop'] as const) {
-      f.update({ event, state: 'idle', stateAtMs: f.now() });
-      f.advance(1001);
-      await f.poll();
-      await f.poll();
-    }
-    expect(nudgeCalls(f.calls)).toHaveLength(1);
-    expect(existsSync(`${f.base}.msg`)).toBe(true);
-  } finally { await f.host.close(); f.close(); }
-});
-
-linux('sends no nudge when the Stop hook took the file after the gate read, and the nudge never settles the row', async () => {
-  const f = fixture();
-  try {
-    const id = randomUUID();
-    await f.host.deliver(id, framed(8, 501), true);
-    await f.poll();
-    f.beforeGetText(async () => { rmSync(`${f.base}.msg`); });
-    await f.poll();
-    expect(kinds(f.calls)).toEqual(['get-text']);
-    expect(await f.host.inputs([id])).toEqual({ latest: null, consumed: [], lost: [], withdrawn: [] });
-    f.beforeGetText(undefined);
-    f.advance(1001);
-    await f.poll();
-    expect(kinds(f.calls)).toEqual(['get-text']);
-  } finally { await f.host.close(); f.close(); }
-});
-
-linux('does not press Return when the nudge line is not on the screen, and leaves the message in the mailbox', async () => {
-  const f = fixture();
-  try {
-    const id = randomUUID(), text = framed(8, 501);
-    await f.host.deliver(id, text, true);
-    await f.poll();
-    await f.poll();
-    expect(kinds(f.calls)).toEqual(['get-text', 'send-text', 'get-text']);
-    expect(nudgeCalls(f.calls)).toHaveLength(1);
-    expect(await f.host.inputs([id])).toEqual({ latest: null, consumed: [], lost: [], withdrawn: [] });
-    expect(JSON.parse(readFileSync(`${f.base}.msg`, 'utf8')).text).toBe(text);
-    f.setScreen(screen());
-    f.advance(1001);
-    await f.poll();
-    expect(nudgeCalls(f.calls)).toHaveLength(1);
-    expect(await f.runStop()).toBe(text);
-  } finally { await f.host.close(); f.close(); }
-});
-
-linux('an unnamed long input and a long input with kitty typing off get no nudge', async () => {
-  for (const [kitty, named] of [[true, false], [false, true]] as const) {
-    const f = fixture(kitty);
-    try {
-      const text = framed(8, 501);
-      await f.host.deliver(randomUUID(), text, named);
-      await f.poll();
-      await f.poll();
-      f.advance(1001);
-      await f.poll();
-      expect(f.calls).toEqual([]);
-      expect(JSON.parse(readFileSync(`${f.base}.msg`, 'utf8')).text).toBe(text);
-    } finally { await f.host.close(); f.close(); }
-  }
-});
-
-linux('two long messages each get one nudge, and the continued guard does not strand the second', async () => {
-  const f = fixture();
-  try {
-    const a = randomUUID(), b = randomUUID();
-    const textA = framed(8, 501), textB = framed(8, 502).replace('x', 'w');
-    f.afterPaste(() => f.setScreen(screen(AGY_NUDGE)));
-    await f.host.deliver(a, textA, true);
-    await f.host.deliver(b, textB, true);
-    await f.poll();
-    await f.poll();
-    expect(nudgeCalls(f.calls)).toHaveLength(1);
-    f.update({ event: 'PreInvocation', state: 'working', stateAtMs: f.advance(100) });
-    await f.poll();
-    f.update({ event: 'Stop', state: 'done', stateAtMs: f.advance(100) });
-    expect(await f.runStop()).toBe(textA);
-    f.update({ event: 'PreInvocation', state: 'working', stateAtMs: Math.ceil(statSync(`${f.base}.taken`).mtimeMs + 1) });
-    await f.poll();
-    expect((await f.host.inputs([a, b])).consumed).toEqual([{ id: a, clientId: a }]);
-    f.setScreen(screen());
-    f.update({ event: 'Stop', state: 'done', stateAtMs: f.advance(200) });
-    expect(await f.runStop()).toBeNull();
-    expect(existsSync(`${f.base}.continued`)).toBe(false);
-    await f.poll();
-    expect(existsSync(`${f.base}.msg`)).toBe(true);
-    expect(nudgeCalls(f.calls)).toHaveLength(1);
-    f.advance(1001);
-    await f.poll();
-    expect(nudgeCalls(f.calls)).toHaveLength(2);
-    expect(await f.runStop()).toBe(textB);
-    f.update({ event: 'PreInvocation', state: 'working', stateAtMs: Math.ceil(statSync(`${f.base}.taken`).mtimeMs + 1) });
-    await f.poll();
-    expect((await f.host.inputs([b])).consumed).toEqual([{ id: b, clientId: b }]);
-    expect(nudgeCalls(f.calls)).toHaveLength(2);
+    expect(f.calls.map(args => args[3])).toEqual(['get-text', 'send-text', 'get-text']);
+    expect(existsSync(`${f.base}.msg`)).toBe(false);
   } finally { await f.host.close(); f.close(); }
 });
 
@@ -420,6 +355,8 @@ for (const [kind, lines, verified, messageBody = 'Next line'] of [
   ['different text', [wrappedStart, `${wrappedId}. Reply with asb-bridge`, 'list_sessions.]', 'Next line'], false],
   ['missing body', [wrappedStart, `${wrappedId}. Reply with asb-bridge`, 'send_message.]'], false],
   ['different body', [wrappedStart, `${wrappedId}. Reply with asb-bridge`, 'send_message.]', 'Other line'], false],
+  ['only a prefix', [wrappedStart, `${wrappedId}. Reply with asb-bridge`], false],
+  ['only a suffix', [`${wrappedId}. Reply with asb-bridge`, 'send_message.]', 'Next line'], false],
   ['empty prompt', [''], false],
 ] as const) linux(`kitty post-paste check handles ${kind}`, async () => {
   const f = fixture();
@@ -437,7 +374,8 @@ for (const [kind, lines, verified, messageBody = 'Next line'] of [
       await f.poll();
       expect((await f.host.inputs([id])).consumed).toEqual([{ id, clientId: id }]);
     } else {
-      expect((await f.host.inputs([id])).lost).toEqual([{ id, clientId: id }]);
+      // A paste that does not verify never presses Return: the text is left in the box, unsent.
+      expect((await f.host.inputs([id])).withdrawn).toEqual([{ id, clientId: id, reason: 'paste-unverified' }]);
     }
   } finally { await f.host.close(); f.close(); }
 });
@@ -456,32 +394,54 @@ for (const changed of ['text', 'event', 'target', 'no proof'] as const) linux(`n
     expect(f.calls.some(args => args[3] === 'send-key')).toBe(changed === 'no proof');
     f.advance(5001);
     await f.poll();
-    expect((await f.host.inputs([id])).lost).toEqual([{ id, clientId: id }]);
-    expect((await f.host.inputs([])).lost).toEqual([]);
+    if (changed === 'no proof') {
+      // The Return went out but no PreInvocation proved it: the outcome is unknown, never a retry.
+      expect((await f.host.inputs([id])).lost).toEqual([{ id, clientId: id }]);
+      expect((await f.host.inputs([])).lost).toEqual([]);
+    } else {
+      // The text changed, the event moved, or the target went away before Return: a paste that did not verify is withdrawn.
+      expect((await f.host.inputs([id])).withdrawn).toEqual([{ id, clientId: id, reason: 'paste-unverified' }]);
+    }
     expect(existsSync(`${f.base}.msg`)).toBe(false);
   } finally { await f.host.close(); f.close(); }
 });
 
-for (const winner of ['hook', 'kitty'] as const) linux(`the ${winner} wins the mailbox rename, never both`, async () => {
+linux('a kitty session types every message at once, never through the mailbox', async () => {
   const f = fixture();
   try {
     const id = randomUUID();
+    // A busy prompt keeps the message waiting in memory; the mailbox file is never written.
     f.setScreen(screen('draft'));
     await f.host.deliver(id, body, true);
     await f.poll();
+    expect(existsSync(`${f.base}.msg`)).toBe(false);
+    expect(await f.runStop()).toBeNull();
+    // Once the prompt is empty, the same message is typed as itself and the Return follows.
     f.setScreen(screen());
-    let hookReply: string | null = null;
-    if (winner === 'hook') f.beforeGetText(async () => { hookReply = await f.runStop(); });
-    else f.afterPaste(() => { expect(existsSync(`${f.base}.msg`)).toBe(false); });
     await f.poll();
-    if (winner === 'kitty') hookReply = await f.runStop();
-    expect(hookReply).toBe(winner === 'hook' ? body : null);
-    expect(f.calls.filter(args => args[3] === 'send-key')).toHaveLength(winner === 'kitty' ? 1 : 0);
-    const at = winner === 'hook' ? statSync(`${f.base}.taken`).mtimeMs : f.now();
-    f.update({ event: 'PreInvocation', state: 'working', stateAtMs: Math.ceil(at + 1) });
+    expect(f.calls.filter(args => args[3] === 'send-key')).toHaveLength(1);
+    expect(f.pasted).toEqual([body]);
+    expect(await f.runStop()).toBeNull();
+    f.update({ event: 'PreInvocation', state: 'working', stateAtMs: f.advance(150) });
     await f.poll();
     expect((await f.host.inputs([id])).consumed).toEqual([{ id, clientId: id }]);
-    expect(existsSync(`${f.base}.taken`)).toBe(false);
+  } finally { await f.host.close(); f.close(); }
+});
+
+linux('a kitty message expires with agy-not-at-stop, and closing withdraws with receiver-closed', async () => {
+  const f = fixture();
+  try {
+    const expired = randomUUID(), closing = randomUUID();
+    f.setScreen(screen('a draft'));
+    await f.host.deliver(expired, body, true);
+    f.advance(60 * 60_000);
+    await f.poll();
+    await f.host.deliver(closing, body, true);
+    await f.host.close();
+    expect((await f.host.inputs([expired, closing])).withdrawn).toEqual([
+      { id: expired, clientId: expired, reason: 'agy-not-at-stop' },
+      { id: closing, clientId: closing, reason: 'receiver-closed' },
+    ]);
   } finally { await f.host.close(); f.close(); }
 });
 
@@ -497,7 +457,7 @@ linux('a taken file without PreInvocation becomes lost; taking wins over the 60-
     f.advance(60 * 60_000 + 1);
     await f.poll();
     expect(await f.host.inputs([id, next])).toEqual({ latest: null, consumed: [],
-      lost: [{ id, clientId: id }], withdrawn: [{ id: next, clientId: next }] });
+      lost: [{ id, clientId: id }], withdrawn: [{ id: next, clientId: next, reason: 'expired-in-mailbox' }] });
     expect((await f.host.inputs([])).lost).toEqual([]);
   } finally { await f.host.close(); f.close(); }
 });
@@ -573,7 +533,7 @@ linux('sends a delivered receipt only for proven input released from hold, and a
     expect([status.get(proven), status.get(unclear), status.get(refused)]).toEqual(['accepted', 'unknown', 'dropped']);
     const receipts = () => received.join('').trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
     expect(receipts()).toHaveLength(1);
-    expect(receipts()[0]).toMatchObject({ action: 'peer_message_status', orig_msg_id: refused, status: 'dropped', drop_reason: 'delivery-refused' });
+    expect(receipts()[0]).toMatchObject({ action: 'peer_message_status', orig_msg_id: refused, status: 'dropped', drop_reason: 'expired-in-mailbox' });
 
     await bridge.setPolicy('hold');
     const held = await transmit('fourth', 'held');

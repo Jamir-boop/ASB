@@ -1,5 +1,8 @@
 export class DeliveryRefused extends Error {}
 
+// The receipt text of a typed agy message whose paste check failed: the text sits unsent in the prompt box on the PC.
+export const PASTE_UNVERIFIED = 'The text is in the session\'s prompt box on the PC, not sent. Clear or send it there.';
+
 const plainName = /^[^,\[\]\p{C}\u2028\u2029]{1,64}$/u;
 
 export const namedPeer = (name?: string): name is string => Boolean(name?.trim() && plainName.test(name));

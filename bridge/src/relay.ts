@@ -8,6 +8,8 @@ import { z } from 'zod';
 import { hopChain, inbox, maxLineLength, ownedJson, peerAddress, peers, privateDirectory, processStart, removePeerKey, senderMode, sendFrames,
   SendRefused, serializeFrame, socketPath, userFrame, uuid, writePeerKey, type Frame, type Peer } from './claude';
 import { isWindows, keyName, pidDomain } from './platform';
+import { safeAgyText } from '../../src/agy-mailbox.mjs';
+import { peerHeader } from './delivery';
 import { PLACEHOLDER } from './placeholder';
 import { bindingSchema, boundPeer, exactReceiptSchema, requestReceiver, sendBound } from './outbound';
 
@@ -389,6 +391,8 @@ async function main() {
     if (!home || !target) return notSent('target-changed');
     let reverse: Row;
     try { reverse = await reverseRow(home.path, sender); } catch { return notSent('target-unavailable'); }
+    if (target.entrypoint === 'agy-asb-bridge' && sender.agent === 'phone'
+      && !safeAgyText(`${peerHeader(sender.sessionId, reverse.record.name, undefined, 'Reply with asb-bridge send_message.')}\n${message.text}`)) return notSent('too-large');
     const frame = userFrame(target, reverse.address, reverse.record.name, sender.sessionId, message.msgId, message.text, sender.mode, null, message.hopChain);
     try { serializeFrame(frame); } catch { return notSent('too-large'); }
     // Before the write: the target can send its receipt within the 150 ms flush of sendFrames. A not-sent write

@@ -862,13 +862,13 @@ test('OpenCode install writes the plugin bundle and skill and leaves opencode.js
   const before = await snapshot(f.home);
   const result = f.run(['install', '--opencode']);
   passed(result);
-  assert.match(result.stdout, /OpenCode .*installed 0\.11\.1/);
+  assert.match(result.stdout, /OpenCode .*installed 0\.11\.2/);
   const plugin = path.join(opencodeConfig, 'plugins', 'asb-bridge');
   assert.equal(await skillState(plugin), 'ok');
   assert.equal(await skillState(path.join(opencodeConfig, 'skills/bridge')), 'ok');
   const packageJson = JSON.parse(await readFile(path.join(plugin, 'package.json'), 'utf8'));
   assert.equal(packageJson.name, 'asb-bridge');
-  assert.equal(packageJson.version, '0.11.1');
+  assert.equal(packageJson.version, '0.11.2');
   assert.equal(packageJson.type, 'module');
   const baked = JSON.parse(await readFile(path.join(plugin, 'asb-bridge.json'), 'utf8'));
   assert.equal(baked.schema, 1);
@@ -1063,7 +1063,7 @@ for (const [name, source, expected] of [
 test('sendName T5 Claude rules 4 and 7 are exact and other rules stay unchanged', async () => {
   const skill = await readFile(path.join(ROOT, 'bridge/agent-skills/claude/bridge/SKILL.md'), 'utf8');
   const unchanged = skill.slice(0, skill.indexOf('7. ')).split('\n').filter((line) => !line.startsWith('4. ')).join('\n');
-  assert.equal(digest(unchanged), '8f74476291f523b5d351ee22b19fe24d4aa4dd65c319c592df77a831904e4edc');
+  assert.equal(digest(unchanged), '253638950bed8792c6fe84e259c843ff7b2b14ff6a3df836b660783f603f7777');
   assert.equal(skill.split('\n').find((line) => line.startsWith('4. ')), "4. Send all in one message. Put more than about 2,000 characters in a file, and send the path.");
   assert.equal(skill.slice(skill.indexOf('7. ')).trimEnd(), "7. An `asb:1/...` session reference is not a `SendMessage` target. Never take an ID out of it. Send to the `Send name` of `asb agent resolve-session <reference>`. Else tell the user.");
 });

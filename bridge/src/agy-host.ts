@@ -1,9 +1,9 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { link, lstat, mkdir, readdir, rename, unlink, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { agyFocusTarget, type AgyRecord } from '../../src/antigravity-data.mjs';
-import { AGY_MAILBOX_TTL_MS, privateAgyMailbox, readAgyMailboxFile, safeAgyText } from '../../src/agy-mailbox.mjs';
+import { AGY_LISTEN_ON, agyFocusTarget, type AgyRecord } from '../../src/antigravity-data.mjs';
+import { AGY_MAILBOX_TTL_MS, privateAgyMailbox, readAgyMailboxFile, safeAgyText, typedAgyText } from '../../src/agy-mailbox.mjs';
 import { bridgeNameBase } from './claude';
 import type { Host } from './bridge';
 import type { Inputs } from './desktop-input';
@@ -12,25 +12,35 @@ import { DeliveryRefused } from './delivery';
 
 const PROOF_MS = 5_000;
 const CLAIM_MS = 10_000;
-// agy 1.5.15 showed full text up to 8 lines / 589 characters at 71 columns. The limit depends on width; the post-paste check is the real guard.
-const AGY_KITTY_MAX_LINES = 8;
-const AGY_KITTY_MAX_CHARS = 500;
 const IGNORED = /[\s│┃>›❯]/g;
-// One fixed line with no peer data. A long message cannot be typed, so this line starts a short turn whose Stop hook takes the message.
-export const AGY_NUDGE = '[ASB Bridge] A peer message is waiting. It arrives when this turn ends. Reply with only OK.';
+// The reasons of a withdrawn (never read) input: the sender learns why, not a generic refusal.
+export type WithdrawnReason = 'agy-not-at-stop' | 'expired-in-mailbox' | 'paste-unverified' | 'receiver-closed';
+// agy folds a long paste into one placeholder line in the prompt: "[Pasted text #N +Y lines]" or "[Pasted text #N C chars]".
+const PASTED_LINES = /^\[Pasted text #\d+ \+(\d+) lines?\]$/;
+const PASTED_CHARS = /^\[Pasted text #\d+ (\d+) chars?\]$/;
 export const agyReceiverError = 'This agy conversation has no active ASB receiver or another receiver already registered it.';
 
 export function agyRuntime(record: AgyRecord | undefined): Runtime {
   return { status: !record ? 'unknown' : record.background || record.state === 'working' || record.state === 'question' ? 'busy' : 'idle', mode: 'unknown' };
 }
 
+const isPromptBorder = (line: string) => /^[─━═╭╮╰╯│┃ ]{10,}$/.test(line) && /[─━═]/.test(line);
+
 export function promptZone(screen: string): string[] | null {
   const lines = screen.trimEnd().split('\n');
-  const borders = lines.flatMap((line, i) => /^[─━═╭╮╰╯│┃ ]{10,}$/.test(line) && /[─━═]/.test(line) ? [i] : []);
+  const borders = lines.flatMap((line, i) => isPromptBorder(line) ? [i] : []);
   const top = borders.at(-2), bottom = borders.at(-1);
   if (top === undefined || bottom === undefined || bottom - top < 2 || /allow calling this tool\?/i.test(screen)
     || /allow once|permission required|run this command\?|submit answers|select an option/i.test(lines.slice(top).join('\n'))) return null;
   return lines.slice(top + 1, bottom).map(line => line.replace(/^[ │┃>›❯]+/, '').replace(/[ │┃]+$/, ''));
+}
+
+// The prompt lines and the screen above the prompt border (a new turn that started there changes it).
+export function promptLayout(screen: string): { zone: string[] | null; above: string } {
+  const lines = screen.trimEnd().split('\n');
+  const zone = promptZone(screen);
+  const bottom = lines.findLastIndex(isPromptBorder);
+  return { zone, above: zone ? lines.slice(0, bottom - zone.length - 1).join('\n') : lines.join('\n') };
 }
 
 const oldEnough = (record: AgyRecord | undefined, now: number) => record && (record.event === 'Stop' || record.event === 'SessionStart')
@@ -41,7 +51,10 @@ const sameTarget = (a: AgyRecord, b: AgyRecord | undefined) => b && a.kittyPid =
 const proof = (record: AgyRecord | undefined, after: number) => record?.event === 'PreInvocation'
   && record.stateAtMs > after && record.stateAtMs <= after + PROOF_MS;
 const remove = (file: string) => unlink(file).catch(() => {});
-const tooLong = (text: string) => text.length > AGY_KITTY_MAX_CHARS || text.split('\n').length > AGY_KITTY_MAX_LINES;
+// A record with a kitty file socket (unix:/...) can be typed; any other agy session gets the mailbox and its Stop hook.
+const kittySession = (record: AgyRecord | undefined) => Boolean(record && typeof record.kittyListenOn === 'string'
+  && record.kittyListenOn.startsWith('unix:/') && AGY_LISTEN_ON.test(record.kittyListenOn));
+const collapse = (text: string) => text.replace(IGNORED, '');
 
 export async function cleanAgyMailbox(dir: string | null, id: string) {
   if (!dir || !await privateAgyMailbox(dir)) return;
@@ -52,9 +65,22 @@ export async function cleanAgyMailbox(dir: string | null, id: string) {
   }
 }
 
-function kitty(args: string[]) {
-  return new Promise<string>((resolve, reject) => execFile('kitty', args, { timeout: 3000, maxBuffer: 512 * 1024 },
-    (error, stdout) => error ? reject(error) : resolve(stdout)));
+// A kitty @ call. A text travels on stdin: kitty 0.41 parses Python escapes in positional arguments (a literal \e[201~ would
+// become a real paste end marker) and leaves them in the process command line.
+export function kitty(args: string[], input?: string): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    if (input === undefined) return execFile('kitty', args, { timeout: 3000, maxBuffer: 512 * 1024 },
+      (error, stdout) => error ? reject(error) : resolve(stdout));
+    const child = spawn('kitty', args, { stdio: ['pipe', 'pipe', 'pipe'] });
+    let stdout = '';
+    const timer = setTimeout(() => child.kill(), 3000);
+    child.stdout.on('data', (chunk) => { stdout += chunk; });
+    child.on('error', (error) => { clearTimeout(timer); reject(error); });
+    child.on('close', (code) => { clearTimeout(timer); code === 0 ? resolve(stdout) : reject(new Error(`kitty exited ${code}`)); });
+    child.stdin.on('error', reject);
+    child.stderr.resume();
+    child.stdin.end(input, 'utf8');
+  });
 }
 
 type AgyHostParts = {
@@ -68,25 +94,26 @@ type AgyHostParts = {
   wait?: (ms: number) => Promise<unknown>;
   now?: () => number;
 };
-type Waiting = { id: string; text: string; named: boolean; expires: number; published?: true; goneAt?: number; takenAt?: number; returnedAt?: number; nudged?: true };
+type Waiting = { id: string; text: string; message: boolean; expires: number; published?: true; goneAt?: number; takenAt?: number; returnedAt?: number };
 type Outcome = 'consumed' | 'lost' | 'withdrawn';
+type Settled = { id: string; clientId: string; reason?: WithdrawnReason };
 
 export function createAgyHost({ id, pid, mailbox, read, kittyDelivery, focus = agyFocusTarget, exec = kitty,
   wait = Bun.sleep, now = Date.now }: AgyHostParts): Host & { poll(record: AgyRecord | undefined): Promise<void>; close(): Promise<void> } {
   const base = mailbox && join(mailbox, id);
   const waiting: Waiting[] = [];
-  const results: Record<Outcome, Inputs['consumed']> = { consumed: [], lost: [], withdrawn: [] };
+  const results: Record<Outcome, Settled[]> = { consumed: [], lost: [], withdrawn: [] };
   const known = new Set<string>();
   let latest: Inputs['latest'] = null;
   let lastInvocation = 0;
   let closed = false;
   let firstRead = true;
 
-  const settle = (item: Waiting, outcome: Outcome) => {
+  const settle = (item: Waiting, outcome: Outcome, reason?: WithdrawnReason) => {
     waiting.splice(waiting.indexOf(item), 1);
-    const input = { id: item.id, clientId: item.id };
+    const input = { id: item.id, clientId: item.id, ...(outcome === 'withdrawn' && reason ? { reason } : {}) };
     results[outcome].push(input);
-    if (outcome === 'consumed') latest = input;
+    if (outcome === 'consumed') latest = { id: item.id, clientId: item.id };
   };
 
   async function withdraw() {
@@ -114,10 +141,10 @@ export function createAgyHost({ id, pid, mailbox, read, kittyDelivery, focus = a
     finally { await remove(temp); }
   }
 
-  async function command(record: AgyRecord, action: string, args: string[], before?: () => Promise<boolean>) {
+  async function command(record: AgyRecord, action: string, args: string[], before?: () => Promise<boolean>, input?: string) {
     const target = await focus(record);
     if (!target?.listenOn.startsWith('unix:/') || closed || (before && !await before())) throw new Error('agy kitty target changed');
-    return exec(['@', '--to', target.listenOn, action, '--match', `id:${target.windowId}`, ...args]);
+    return exec(['@', '--to', target.listenOn, action, '--match', `id:${target.windowId}`, ...args], input);
   }
 
   // The gate read of a kitty prompt: the screen, the unchanged check, and whether the prompt is empty and idle.
@@ -127,22 +154,46 @@ export function createAgyHost({ id, pid, mailbox, read, kittyDelivery, focus = a
       const current = await read();
       return sameEvent(gate, current) && Boolean(sameTarget(gate, current)) && Boolean(oldEnough(current, now()));
     };
+    // `layout`: the prompt lines and the lines above the prompt border (a turn started there).
+    const layout = (text: string) => ({ ...promptLayout(text) });
+    // The prompt layout now when it is empty and idle and the session is unchanged, else null.
     const ready = async () => {
       try {
-        const zone = promptZone(await screen());
-        return Boolean(zone && !zone.some(Boolean) && await unchanged());
-      } catch { return false; }
+        const current = layout(await screen());
+        return current.zone && !current.zone.some(Boolean) && await unchanged() ? current : null;
+      } catch { return null; }
     };
-    return { screen, unchanged, ready };
+    return { screen, unchanged, ready, layout };
   }
 
-  // Types text, checks the screen, then presses Return. It throws when a step fails; `before` tells the caller that the text was typed.
-  async function typeLine(gate: AgyRecord, text: string, p: ReturnType<typeof prompt>, before: () => Promise<boolean>, returned?: () => void) {
-    await command(gate, 'send-text', ['--bracketed-paste=enable', '--', text], before);
+  // Whether the prompt shows the whole pasted text as ONE input: the complete text (short or wrapped), or agy's one
+  // folded placeholder line with its line or character count (off by one against the brief's count is accepted).
+  function pastedAsOne(text: string, zone: string[]) {
+    const flat = collapse(text);
+    // A folded paste is one placeholder line of its own, so every text of 2+ lines gets folded and checked by its count.
+    const visible = zone.map(line => line.trim()).filter(Boolean);
+    const line = visible.length === 1 ? visible[0]! : '';
+    const folded = PASTED_LINES.exec(line);
+    if (folded) return Math.abs(Number(folded[1]) - text.split('\n').length) <= 1;
+    const sized = PASTED_CHARS.exec(line);
+    if (sized) return Math.abs(Number(sized[1]) - [...text].length) <= 1;
+    const joined = collapse(zone.join(''));
+    if (!joined) return false;
+    // A suffix or prefix alone can be a truncated paste. Require the whole text, with screen wrapping removed.
+    return flat === joined;
+  }
+
+  async function typeText(gate: AgyRecord, text: string, p: ReturnType<typeof prompt>, before: () => Promise<boolean>,
+    returned?: () => void, above = '') {
+    await command(gate, 'send-text', ['--bracketed-paste=enable', '--stdin'], before, text);
     await wait(150);
-    const pasted = promptZone(await p.screen())?.join('').replace(IGNORED, '');
-    const frame = text.split('\n')[0]!.replace(IGNORED, '');
-    if (!frame || !pasted?.startsWith(frame) || !pasted.includes(text.replace(IGNORED, ''))) {
+    let after = p.layout(await p.screen());
+    // agy can show the paste a moment later: up to three more reads within 500 ms.
+    for (let attempt = 0; attempt < 3 && after.zone && !after.zone.some(Boolean); attempt++) {
+      await wait(100);
+      after = p.layout(await p.screen());
+    }
+    if (!after.zone || collapse(above) !== collapse(after.above) || !pastedAsOne(text, after.zone)) {
       throw new Error('agy paste could not be verified');
     }
     await command(gate, 'send-key', ['enter'], async () => {
@@ -152,37 +203,27 @@ export function createAgyHost({ id, pid, mailbox, read, kittyDelivery, focus = a
     });
   }
 
+  // Types one message as itself and proves it before Return. A failure before the paste leaves it queued; a paste that did
+  // not verify leaves the text in the box unsent for the user, never a second paste.
   async function paste(item: Waiting, gate: AgyRecord): Promise<boolean> {
-    if (!kittyDelivery || !item.named || !oldEnough(gate, now()) || tooLong(item.text)) return false;
+    if (!kittyDelivery || !item.message || !oldEnough(gate, now())) return false;
     const p = prompt(gate);
-    if (!await p.ready()) return false;
+    const before = await p.ready();
+    if (!before) return false;
+    // If the session gained kitty control after the mailbox write, the hook's claim still wins.
     if (item.published) {
       if (!await withdraw()) return false;
-      delete item.published;
+      item.published = undefined;
     }
     let attempted = false;
     try {
-      await typeLine(gate, item.text, p, async () => attempted = await p.unchanged(), () => { item.returnedAt = now(); });
+      await typeText(gate, item.text, p, async () => attempted = await p.unchanged(), () => { item.returnedAt = now(); }, before.above);
     } catch {
       if (!attempted) return false;
-      settle(item, 'lost');
+      if (item.returnedAt !== undefined) return true; // Return may already have reached the prompt.
+      settle(item, 'withdrawn', 'paste-unverified');
     }
     return true;
-  }
-
-  // A long named message waits in the mailbox. One fixed line starts a short turn, and its Stop hook takes the message.
-  // The row never changes here: only followMailbox() proves the receipt.
-  async function nudge(item: Waiting, gate: AgyRecord) {
-    if (!kittyDelivery || !item.named || !tooLong(item.text) || !item.published || item.nudged
-      || item.takenAt !== undefined || item.goneAt !== undefined || item.returnedAt !== undefined || !oldEnough(gate, now())) return;
-    const p = prompt(gate);
-    if (!await p.ready()) return;
-    try {
-      await typeLine(gate, AGY_NUDGE, p, async () => {
-        if (!await p.unchanged() || !await lstat(`${base}.msg`).catch(() => null)) return false;
-        return item.nudged = true;
-      });
-    } catch { /* The message still waits for the next Stop or the 60-minute withdrawal. */ }
   }
 
   async function followMailbox(item: Waiting, record: AgyRecord | undefined) {
@@ -211,10 +252,12 @@ export function createAgyHost({ id, pid, mailbox, read, kittyDelivery, focus = a
     identity: { pid }, nameBase: cwd => bridgeNameBase('agy', undefined, cwd), extraRow: { agyConversationId: id },
     receiverError: agyReceiverError,
     async runtime() { return agyRuntime(await read()); },
-    async deliver(inputId, text, named = false) {
-      if (closed || !safeAgyText(text)) throw new DeliveryRefused('agy accepts at most 4000 characters and 40 lines, with no control characters except tab and newline.');
+    async deliver(inputId, text, message = false) {
+      if (!message && kittyDelivery && kittySession(await read())) throw new DeliveryRefused('Kitty delivery does not type idle notices.');
+      const clean = typedAgyText(text);
+      if (closed || !safeAgyText(clean)) throw new DeliveryRefused('agy accepts at most 6000 characters and 60 lines after control characters are removed.');
       known.add(inputId);
-      waiting.push({ id: inputId, text, named, expires: now() + AGY_MAILBOX_TTL_MS });
+      waiting.push({ id: inputId, text: clean, message, expires: now() + AGY_MAILBOX_TTL_MS });
       return { status: 'accepted', turnId: null };
     },
     async inputs(awaiting) {
@@ -232,8 +275,11 @@ export function createAgyHost({ id, pid, mailbox, read, kittyDelivery, focus = a
         lastInvocation = record.stateAtMs;
         latest = null;
       }
+      // A session with a kitty file socket is typed at once; any other session gets the mailbox and its Stop hook.
+      const typed = kittyDelivery && kittySession(record);
+      const reason: WithdrawnReason = typed ? 'agy-not-at-stop' : 'expired-in-mailbox';
       const item = waiting[0];
-      for (const queued of waiting.slice(1)) if (now() >= queued.expires) settle(queued, 'withdrawn');
+      for (const queued of waiting.slice(1)) if (now() >= queued.expires) settle(queued, 'withdrawn', reason);
       if (!item) return;
       if (item.returnedAt !== undefined) {
         if (proof(record, item.returnedAt)) settle(item, 'consumed');
@@ -244,18 +290,18 @@ export function createAgyHost({ id, pid, mailbox, read, kittyDelivery, focus = a
       if (now() >= item.expires) {
         if (item.published && !await withdraw()) return; // The Stop claim can win this race.
         await cleanAgyMailbox(mailbox, id);
-        settle(item, 'withdrawn');
+        settle(item, 'withdrawn', reason);
         return;
       }
       if (!record || await paste(item, record)) return;
-      if (!item.published) await publish(item);
-      else await nudge(item, record);
+      // For sessions without kitty typing, the Stop hook takes one mailbox file at a time.
+      if (!typed && !item.published) await publish(item);
     },
     async close() {
       closed = true;
       for (const item of [...waiting]) {
         const lost = item.returnedAt !== undefined || (item.published && !await withdraw());
-        settle(item, lost ? 'lost' : 'withdrawn');
+        settle(item, lost ? 'lost' : 'withdrawn', lost ? undefined : 'receiver-closed');
       }
       await cleanAgyMailbox(mailbox, id);
     },

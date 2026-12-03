@@ -10,7 +10,9 @@ const historySchema = z.object({ entitiesByKey: z.record(z.string(), turnSchema)
 })) });
 
 type Input = { id: string; clientId: string | null };
-export type Inputs = { latest: Input | null | undefined; consumed: Input[]; lost?: Input[]; withdrawn?: Input[] };
+// A withdrawn input was never read; `reason` names why (the agy host's WithdrawnReason), so the sender gets a clear receipt.
+export type Inputs = { latest: Input | null | undefined; consumed: Input[]; lost?: Input[];
+  withdrawn?: (Input & { reason?: string })[] };
 
 export function desktopInputs(state: { turns?: unknown; turnHistory?: unknown }): Inputs {
   const tail = z.array(turnSchema).safeParse(state.turns);

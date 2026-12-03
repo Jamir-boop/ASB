@@ -12,6 +12,7 @@ export type AgyRecord = Partial<AgyIdentity> & {
   kittyListenOn?: string;
 };
 export const AGY_UUID: RegExp;
+export const AGY_LISTEN_ON: RegExp;
 export function agyRecordsDir(env?: NodeJS.ProcessEnv, homeDir?: string, platform?: NodeJS.Platform): string;
 export function agyProcess(pid?: number, read?: (pid: number, name: string) => Promise<string>): Promise<AgyIdentity | null>;
 export function readAgyRecords(dataDir: string, homeDir?: string): Promise<AgyRecord[]>;

@@ -216,6 +216,34 @@ posix('a new Bridge waits for a lock that another process holds on its state dat
   }
 });
 
+linux('a message to the Phone reverse row is a success with no delivery, and it refuses idle requests', async () => {
+  const root = mkdtempSync('/tmp/uds-phone-row-');
+  const configDir = join(root, 'config');
+  mkdirSync(join(configDir, 'sessions'), { recursive: true, mode: 0o700 });
+  mkdirSync(join(root, 's'), { recursive: true, mode: 0o700 });
+  const phoneId = randomUUID();
+  // The Phone reverse row of the relay: write-only, named Phone (contract P2a). Its socket is live, as a relay row is.
+  const phoneSocket = join(root, 's', 'phone.sock');
+  const holder = net.createServer();
+  holder.listen(phoneSocket);
+  await once(holder, 'listening');
+  chmodSync(phoneSocket, 0o600);
+  writeFileSync(join(configDir, 'sessions', `${process.ppid}.json`), JSON.stringify({ pid: process.ppid, sessionId: phoneId, messagingSocketPath: phoneSocket,
+    name: 'Phone', cwd: root, peerProtocol: 1, entrypoint: 'asb-relay' }));
+  const bridge = new Bridge(randomUUID(), configDir, join(root, 'state'), join(root, 'unavailable.sock'));
+  try {
+    await bridge.start(join(root, 's'), root);
+    expect(await bridge.sendMessage(phoneId, 'hello phone')).toEqual({ messageId: null, subscriptionId: null, status: 'recorded' });
+    // No row of this Bridge keeps the text, and nothing was written to a socket.
+    expect(bridge.status().messages.filter(row => row.direction === 'out')).toEqual([]);
+    await expect(bridge.sendMessage(phoneId, undefined, true)).rejects.toThrow('Phone has no idle state. Nothing sent.');
+  } finally {
+    await bridge.close();
+    await new Promise<void>(resolve => holder.close(() => resolve()));
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 posix('close still closes the inbox after an uninstall removed the registry row', async () => {
   const root = mkdtempSync('/tmp/uds-withdrawn-');
   const configDir = join(root, 'config');

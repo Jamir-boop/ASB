@@ -3,13 +3,25 @@ import { constants, promises as fs } from 'node:fs';
 import path from 'node:path';
 import { AGY_UUID } from './antigravity-data.mjs';
 
-const MAX_BYTES = 16 * 1024;
+// Space for 6000 UTF-8 code points and the JSON wrapper.
+const MAX_BYTES = 24 * 1024;
 export const AGY_MAILBOX_TTL_MS = 60 * 60_000;
+// The one size rule of a framed agy message: a full phone message (4000 code points, files, and the Bridge header) fits.
+export const AGY_TEXT_MAX_CHARS = 6000;
+export const AGY_TEXT_MAX_LINES = 60;
 
 export function safeAgyText(text) {
-  return typeof text === 'string' && text.length > 0 && text.length <= 4000 && text.split('\n').length <= 40
-    && !/[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test(text);
+  return typeof text === 'string' && text.length > 0 && (text.length <= AGY_TEXT_MAX_CHARS || [...text].length <= AGY_TEXT_MAX_CHARS)
+    && text.split('\n').length <= AGY_TEXT_MAX_LINES && !/[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test(text);
 }
+
+// The text of a message to agy, typeable and storable: CR and CRLF become LF, every control character except tab and newline
+// (also ESC, the paste end marker) is removed, and a text that starts with / or ! (an agy command or a shell line) gets a
+// plain first line before it.
+export const typedAgyText = (text) => {
+  const clean = String(text).replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '');
+  return /^\s*[/!]/.test(clean) ? `[ASB message]\n${clean}` : clean;
+};
 
 export const agyMailboxDir = (env = process.env) => path.isAbsolute(env.XDG_RUNTIME_DIR || '')
   ? path.join(env.XDG_RUNTIME_DIR, 'asb-agy-mailbox') : null;
