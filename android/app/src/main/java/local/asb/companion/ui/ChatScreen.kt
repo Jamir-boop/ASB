@@ -8,32 +8,42 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -43,7 +53,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -78,7 +92,12 @@ import local.asb.companion.net.VoiceReply
 const val CHAT_OFF = "Turn on Send message text to phones on the PC to see the chat."
 const val CHAT_NONE = "This session has no chat to show."
 const val CHAT_FAILED = "Cannot load the chat. Retrying."
+const val CHAT_REFRESH_FAILED = "Showing the last loaded messages. Retrying."
+const val CHAT_REFRESH_CHECK = "Check that ASB runs on the PC and that the phone can reach it."
+const val CHAT_EMPTY = "No messages yet."
+const val CHAT_READ_ONLY = "Read-only on the phone."
 const val CHAT_OLDER = "Older turns are not shown."
+const val JUMP_TO_LATEST = "Jump to latest"
 
 /** The label of a phone turn on the user side. */
 const val PHONE_TURN_LABEL = "You, from the phone"
@@ -108,18 +127,26 @@ fun chatReadable(row: Thread?): Boolean = row?.provider != "antigravity"
  * failed read. The tag lives only in this screen state: it is gone when the screen closes.
  */
 internal data class ChatState(val reply: ChatReply? = null, val off: Boolean = false, val none: Boolean = false,
-    val failed: Boolean = false, val etag: String? = null)
+    val failed: Boolean = false, val etag: String? = null, val failures: Int = 0)
 
 /**
  * The state after a poll gave [result]: Off drops the text at once, NoChat and Failed keep the last turns, a failed first read
  * shows the retry note alone, and NotModified (304) keeps the last state exactly as it is (no flicker, no failed note).
  */
 internal fun chatStateAfter(state: ChatState, result: AsbApi.ChatResult): ChatState = when (result) {
-    is AsbApi.ChatResult.Shown -> ChatState(reply = result.reply, etag = result.etag)
+    is AsbApi.ChatResult.Shown -> ChatState(reply = result.reply, etag = result.etag, failures = 0)
     AsbApi.ChatResult.Off -> ChatState(off = true)
     AsbApi.ChatResult.NoChat -> ChatState(none = true)
-    AsbApi.ChatResult.Failed -> ChatState(reply = state.reply, failed = true)
+    AsbApi.ChatResult.Failed -> ChatState(reply = state.reply, failed = true, failures = state.failures + 1)
     AsbApi.ChatResult.NotModified -> state
+}
+
+/** The error banner of a failed read: first-load failure stays brief; refresh failures say the last turns stay and add a check hint after 3. */
+internal fun chatFailureNotice(state: ChatState): String? = when {
+    !state.failed -> null
+    state.reply == null -> CHAT_FAILED
+    state.failures >= 3 -> "$CHAT_REFRESH_FAILED $CHAT_REFRESH_CHECK"
+    else -> CHAT_REFRESH_FAILED
 }
 
 /**
@@ -142,6 +169,19 @@ internal fun chatPolls(initial: ChatState = ChatState(), load: suspend (String?)
  */
 fun openOnPcOffered(row: Thread?): Boolean = row != null && row.canMessage == false &&
     row.messageReason == "not-live" && row.canOpen && !row.id.startsWith("m:")
+
+/**
+ * Whether the chat top bar shows Open on PC: any local row that the PC can open (live or not). A member row shows none.
+ */
+fun chatTopBarOpenOffered(row: Thread?): Boolean =
+    row != null && row.canOpen && !row.remote && !row.id.startsWith("m:")
+
+/** The footer line when a row cannot take phone messages: read-only for non-openable `not-live` rows, else [messageReasonLine]. */
+internal fun chatFooterLine(row: Thread): String? = when {
+    row.canMessage != false -> null
+    row.messageReason == "not-live" && !openOnPcOffered(row) -> CHAT_READ_ONLY
+    else -> messageReasonLine(row.messageReason)
+}
 
 /** The composer, the field, and the mention list after an edit of the field. */
 internal data class ChatEdit(val composer: Composer, val field: TextFieldValue, val mention: Mention)
@@ -170,6 +210,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
     val context = LocalContext.current
     // The paired PC's name, as the list banner names it; a member engine's own name comes first.
     val serverName = remember(context) { Store(context).serverName }
+    var machineName by remember(engine, serverName) { mutableStateOf(serverName) }
     var state by remember(id) { mutableStateOf(ChatState()) }
     // The Open on PC button: its run, the line under it, and the `Opened on` name after a run succeeds.
     var opening by remember(id) { mutableStateOf(false) }
@@ -190,18 +231,29 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
     val composerLatest = rememberUpdatedState(composer)
     val mentionLatest = rememberUpdatedState(mention)
     val lifecycleVoice = LocalLifecycleOwner.current.lifecycle
-    // Back closes the mention list first; a second Back leaves the chat.
-    BackHandler(enabled = mention.shown) { mention = Mention(pickedToken = mention.pickedToken) }
-    BackHandler(enabled = !mention.shown, onBack = onBack)
+    val dismissMention = { mention = Mention(pickedToken = mention.pickedToken) }
+    val cancelRecording: () -> Unit = {
+        if (voiceLatest.value.phase == VoicePhase.Recording) {
+            audioLatest.value?.cancel()
+            voice = VoiceState()
+        }
+    }
+    val recording = voice.phase == VoicePhase.Recording
+    // Back closes the mention list or cancels an active recording first; a second Back leaves the chat.
+    BackHandler(enabled = mention.shown) { dismissMention() }
+    BackHandler(enabled = recording) { cancelRecording() }
+    BackHandler(enabled = !recording && !mention.shown, onBack = onBack)
     // A send restarts the poll: once at once, and once more after 2 s.
     var pollKey by remember(id) { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
     val list = rememberLazyListState()
+    val showJumpToLatest by remember(list) { derivedStateOf { list.canScrollForward } }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    // The first reply opens at its newest turn; a later poll keeps the place.
+    // The first reply opens at its newest turn; later polls follow only while the reader is at the end.
     var opened by remember(id) { mutableStateOf(false) }
     val latest = rememberUpdatedState(state)
     LaunchedEffect(engine) {
+        api.engineName(engine)?.takeIf { it.isNotBlank() }?.let { machineName = it }
         transcribe = api.transcribeAvailable(engine)
         filesAvailable = api.filesAvailable(engine)
     }
@@ -257,14 +309,24 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             // An older PC sends no chatTools flag: then the chat asks without `tools=1`.
             val tools = api.chatTools(engine)
+            var previousReply = latest.value.reply
             chatPolls(latest.value) { etag -> api.chat(id, engine, tools = tools, etag = etag) }.collect { next ->
+                val wasAtEnd = !list.canScrollForward
+                val changed = next.reply != previousReply
+                previousReply = next.reply
                 state = next
                 val turns = next.reply?.turns
-                if (turns != null && turns.isNotEmpty() && !opened) {
-                    opened = true
-                    repeat(2) { withFrameNanos {} }
-                    // The optional `more` line comes first in the list, then one item per entry.
-                    list.scrollToItem((if (next.reply.more) 1 else 0) + chatEntries(turns).lastIndex)
+                if (turns != null && turns.isNotEmpty()) {
+                    val lastItem = (if (next.reply.more) 1 else 0) + chatEntries(turns).lastIndex
+                    if (!opened) {
+                        opened = true
+                        repeat(2) { withFrameNanos {} }
+                        // The optional `more` line comes first in the list, then one item per entry.
+                        scrollToEnd(list, lastItem)
+                    } else if (wasAtEnd && changed) {
+                        repeat(2) { withFrameNanos {} }
+                        scrollToEnd(list, lastItem)
+                    }
                 }
             }
         }
@@ -310,42 +372,105 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
             }
         }
     }
+    val onOpen = {
+        if (!opening) {
+            opening = true
+            openNote = ""
+            scope.launch {
+                try {
+                    val reply = api.action(id, "open", "{}", engine)
+                    if (reply["opened"] != JsonPrimitive(true))
+                        throw AsbError.Server(OPEN_FAILED)
+                    openNote = "Opened on ${api.engineName(engine) ?: serverName.ifEmpty { "the PC" }}"
+                } catch (cause: AsbError) {
+                    openNote = cause.message.orEmpty()
+                } finally {
+                    opening = false
+                }
+            }
+        }
+    }
     val working = row?.state == "working"
+    val footerOpenOffered = row?.canMessage == false && openOnPcOffered(row)
     Scaffold(contentWindowInsets = SafeContentInsets, topBar = {
-        ChatTopBar(chatBarTitle(row), chatBarSubtitle(row), chatBarSubtitleSpeech(row), onBack)
+        ChatTopBar(
+            title = chatBarTitle(row),
+            subtitle = chatBarSubtitle(row, machineName),
+            subtitleSpeech = chatBarSubtitleSpeech(row, machineName),
+            onBack = { if (voiceLatest.value.phase == VoicePhase.Recording) cancelRecording() else onBack() },
+            showOpen = chatTopBarOpenOffered(row),
+            opening = opening,
+            onOpen = onOpen,
+        )
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).background(colors.background)) {
+            if (openNote.isNotEmpty() && !footerOpenOffered) {
+                Text(openNote, fontSize = 11.sp, color = colors.muted,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                        .semantics { liveRegion = LiveRegionMode.Polite })
+            }
+            val failureNotice = if (readable && !state.off && !state.none) chatFailureNotice(state) else null
             val notice = when {
                 // A send-only row (an agy session) has no chat to read: it says so once.
                 !readable -> SEND_ONLY_NOTE
                 state.off -> CHAT_OFF
                 state.none -> CHAT_NONE
-                state.failed -> CHAT_FAILED
-                else -> null
+                else -> failureNotice
             }
             notice?.let {
-                Text(it, fontSize = 12.sp, color = colors.muted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp)
-                    .semantics { liveRegion = LiveRegionMode.Polite })
+                Text(it, fontSize = 12.sp, color = if (failureNotice != null && it == failureNotice) colors.error else colors.muted,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp)
+                        .semantics { liveRegion = LiveRegionMode.Polite })
             }
-            state.reply?.let { reply ->
+            state.reply?.takeIf { readable && !state.off && !state.none }?.let { reply ->
                 // The weight goes on the Column's direct child; on the inner list it would not reach the Column, and the list
                 // would push the composer off the screen.
-                SelectionContainer(Modifier.weight(1f)) {
-                    LazyColumn(state = list, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        if (reply.more) item(key = "more") {
-                            Text(CHAT_OLDER, fontSize = 12.sp, color = colors.muted, modifier = Modifier.fillMaxWidth(),
-                                textAlign = TextAlign.Center)
-                        }
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    if (reply.turns.isEmpty()) {
+                        Text(CHAT_EMPTY, fontSize = 12.sp, color = colors.muted,
+                            modifier = Modifier.padding(16.dp))
+                    } else {
                         val entries = chatEntries(reply.turns)
-                        itemsIndexed(entries, key = { index, _ -> "turn$index" }) { index, entry ->
-                            if (index > 0) HorizontalDivider(Modifier.padding(bottom = 10.dp), thickness = 1.dp,
-                                color = colors.divider)
-                            when (entry) {
-                                is ChatEntry.Text -> ChatTurnRow(entry.turn, colors)
-                                is ChatEntry.Tools -> ChatToolRun(entry, entry.key in openRuns, onToggle = {
-                                    openRuns = if (entry.key in openRuns) openRuns - entry.key else openRuns + entry.key
-                                }, colors = colors)
+                        SelectionContainer(Modifier.fillMaxSize()) {
+                            LazyColumn(state = list, modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(vertical = 16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                if (reply.more) item(key = "more") {
+                                    Text(CHAT_OLDER, fontSize = 12.sp, color = colors.muted,
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                                        textAlign = TextAlign.Center)
+                                }
+                                itemsIndexed(entries, key = { index, _ -> "turn$index" }) { index, entry ->
+                                    if (index > 0) HorizontalDivider(
+                                        Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
+                                        thickness = 1.dp, color = colors.divider)
+                                    when (entry) {
+                                        is ChatEntry.Text -> ChatTurnRow(entry.turn, colors, row?.provider.orEmpty())
+                                        is ChatEntry.Tools -> Box(Modifier.padding(horizontal = 16.dp)) {
+                                            ChatToolRun(entry, entry.key in openRuns, onToggle = {
+                                                openRuns = if (entry.key in openRuns) openRuns - entry.key else openRuns + entry.key
+                                            }, colors = colors)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if (showJumpToLatest) {
+                            OutlinedButton(
+                                onClick = {
+                                    scope.launch {
+                                        scrollToEnd(list, (if (reply.more) 1 else 0) + entries.lastIndex)
+                                    }
+                                },
+                                shape = CircleShape,
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = colors.background,
+                                    contentColor = colors.accent,
+                                ),
+                                border = BorderStroke(1.dp, colors.edge),
+                                modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp).heightIn(min = 48.dp),
+                            ) {
+                                Text(JUMP_TO_LATEST, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -354,12 +479,9 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
             val canMessage = row?.canMessage
             when {
                 canMessage == true -> MessageComposer(composer, working, field, mention, atPrompt = !readable, mic = transcribe, voice = voice,
-                    voiceElapsedMs = voiceElapsed, onMic = onMic, onVoiceStop = transcribeRecording, onVoiceCancel = {
-                        voiceLatest.value.takeIf { it.phase == VoicePhase.Recording }?.let {
-                            audioLatest.value?.cancel()
-                            voice = VoiceState()
-                        }
-                    }, attach = filesAvailable && row.canAttach, onAttach = onAttach,
+                    voiceElapsedMs = voiceElapsed, onMic = onMic, onVoiceStop = transcribeRecording,
+                    onVoiceCancel = cancelRecording, onDismissMention = dismissMention,
+                    attach = filesAvailable && row.canAttach, onAttach = onAttach,
                     onRemoveAttachment = { key -> composer = composer.removeAttachment(key) },
                     onField = {
                     val edit = chatEdit(composer, mention, it, sessions)
@@ -425,32 +547,15 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                 })
                 // An older PC sends no canMessage field: no composer and no line.
                 canMessage == false -> {
-                    messageReasonLine(row.messageReason)?.let {
+                    chatFooterLine(row)?.let {
                         Text(it, fontSize = 12.sp, color = colors.muted,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp)
                                 .semantics { liveRegion = LiveRegionMode.Polite })
                     }
-                    if (openOnPcOffered(row)) {
+                    if (footerOpenOffered) {
                         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Button(onClick = {
-                                if (!opening) {
-                                    opening = true
-                                    openNote = ""
-                                    scope.launch {
-                                        try {
-                                            val reply = api.action(id, "open", "{}", engine)
-                                            if (reply["opened"] != JsonPrimitive(true))
-                                                throw AsbError.Server(OPEN_FAILED)
-                                            openNote = "Opened on ${api.engineName(engine) ?: serverName.ifEmpty { "the PC" }}"
-                                        } catch (cause: AsbError) {
-                                            openNote = cause.message.orEmpty()
-                                        } finally {
-                                            opening = false
-                                        }
-                                    }
-                                }
-                            }, enabled = !opening, shape = MaterialTheme.shapes.small,
+                            Button(onClick = onOpen, enabled = !opening, shape = MaterialTheme.shapes.small,
                                 modifier = Modifier.heightIn(min = 48.dp)) {
                                 Text(if (opening) OPENING else OPEN_ON_PC, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                             }
@@ -464,73 +569,124 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
     }
 }
 
+private suspend fun scrollToEnd(list: LazyListState, lastItem: Int) {
+    list.scrollToItem(lastItem)
+    if (list.canScrollForward) list.scrollBy(1_000_000f)
+}
+
 /** The text of a turn that the owner sent from the phone: without its first line, the `[Sent from the owner's phone ...]` line. */
 internal fun phoneTurnText(text: String): String = text.substringAfter("\n", "")
 
-/** The label above a turn: `You` for the owner, `You, from the phone`, the peer's name, or `Claude`. */
-internal fun chatTurnLabel(turn: ChatTurn): String = when {
+/** The label above a turn: `You` for the owner, `You, from the phone`, the peer's name, or the session's app. */
+internal fun chatTurnLabel(turn: ChatTurn, provider: String = ""): String = when {
     turn.fromPhone -> PHONE_TURN_LABEL
     turn.role == "peer" -> turn.name
-    turn.role == "assistant" -> "Claude"
+    turn.role == "assistant" -> when (provider) {
+        "codex" -> "Codex"
+        "opencode" -> "OpenCode"
+        "antigravity" -> "Antigravity"
+        "claude-desktop-code", "claude-code", "claude" -> "Claude"
+        else -> "Assistant"
+    }
     else -> "You"
 }
 
-/** The owner's own labels take the accent color; a peer and Claude take the muted one. */
+/** The owner's own labels take the accent color; a peer and the assistant take the muted one. */
 internal fun chatTurnLabelIsYours(turn: ChatTurn): Boolean = turn.fromPhone || turn.role == "user"
 
-/** The title of the chat top bar: the row title on one line, or [CHAT_TITLE] when the row is gone or its title is blank. */
+/** The title of the chat top bar: the row title on up to two lines, or [CHAT_TITLE] when the row is gone or its title is blank. */
 internal fun chatBarTitle(row: Thread?): String =
     row?.title?.replace(WHITESPACE, " ")?.trim()?.ifEmpty { null } ?: CHAT_TITLE
 
+private fun chatBarWhere(row: Thread, localMachine: String): List<String> = if (row.remote) {
+    listOf(row.machineName.ifEmpty { "another machine" })
+} else {
+    listOfNotNull(
+        localMachine.trim().ifEmpty { null },
+        "CLI".takeIf { row.surface == "cli" || row.inTerminal },
+    )
+}
+
 /**
- * The machine of a member row after its title, as the list shows it: its name, or `another machine` when the name is empty,
+ * The machine and surface after the title (the member's machine, or the paired PC name and `CLI` when local),
  * then ` · ` and the model label when there is one.
  */
-internal fun chatBarSubtitle(row: Thread?): String {
+internal fun chatBarSubtitle(row: Thread?, localMachine: String = ""): String {
     if (row == null) return ""
-    return listOfNotNull(rowWhere(row).second.ifEmpty { null }, modelLabel(row.model, row.effort).ifEmpty { null })
+    return (chatBarWhere(row, localMachine) + listOfNotNull(modelLabel(row.model, row.effort).ifEmpty { null }))
         .joinToString(" · ")
 }
 
-/** The same subtitle for TalkBack: the machine, then `Model <name>, effort <effort>` when the row holds one. */
-internal fun chatBarSubtitleSpeech(row: Thread?): String {
+/** The same subtitle for TalkBack: the machine and surface, then `Model <name>, effort <effort>` when the row holds one. */
+internal fun chatBarSubtitleSpeech(row: Thread?, localMachine: String = ""): String {
     if (row == null) return ""
-    return listOfNotNull(rowWhere(row).second.ifEmpty { null }, modelSpoken(row.model, row.effort).ifEmpty { null })
+    return (chatBarWhere(row, localMachine) + listOfNotNull(modelSpoken(row.model, row.effort).ifEmpty { null }))
         .joinToString(", ")
 }
 
 private val WHITESPACE = Regex("""[\u0009-\u000D\u001C-\u0020\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]+""")
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ChatTopBar(title: String, subtitle: String, subtitleSpeech: String, onBack: () -> Unit) {
+private fun ChatTopBar(
+    title: String,
+    subtitle: String,
+    subtitleSpeech: String,
+    onBack: () -> Unit,
+    showOpen: Boolean,
+    opening: Boolean,
+    onOpen: () -> Unit,
+) {
     val colors = activityColors()
-    TopAppBar(windowInsets = SafeTopBarInsets, title = {
-        Column {
-            Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (subtitle.isNotEmpty()) Text(subtitle, fontSize = 12.sp, color = colors.muted, maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                // TalkBack reads the words above; the text stays for tests and selection.
-                modifier = if (subtitleSpeech == subtitle) Modifier else Modifier.semantics {
-                    contentDescription = subtitleSpeech
-                })
+    Surface(color = colors.background, contentColor = colors.text) {
+        Row(
+            Modifier.fillMaxWidth().windowInsetsPadding(SafeTopBarInsets).heightIn(min = 64.dp)
+                .padding(horizontal = 4.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = colors.text)
+            }
+            Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
+                Text(title, fontSize = 18.sp, lineHeight = 22.sp, maxLines = 2,
+                    overflow = TextOverflow.Ellipsis, color = colors.text)
+                if (subtitle.isNotEmpty()) Text(subtitle, fontSize = 12.sp, color = colors.muted, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    // TalkBack reads the words above; the text stays for tests and selection.
+                    modifier = if (subtitleSpeech == subtitle) Modifier else Modifier.semantics {
+                        contentDescription = subtitleSpeech
+                    })
+            }
+            if (showOpen) {
+                TextButton(onClick = onOpen, enabled = !opening, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text(if (opening) OPENING else OPEN_ON_PC, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                }
+            }
         }
-    }, navigationIcon = {
-        IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
-    })
+    }
 }
 
 /**
- * One turn, full width: the label line, then the Markdown body. A turn that the owner sent from the phone keeps
- * [PHONE_TURN_LABEL] and its text without the first line. The engine text of a cut turn ends with … itself.
+ * One turn, full width: the label line, then the Markdown body. Owner turns carry a 2 dp accent rule in the leading gutter.
+ * A turn that the owner sent from the phone keeps [PHONE_TURN_LABEL] and its text without the first line. The engine text of a
+ * cut turn ends with … itself.
  */
 @Composable
-private fun ChatTurnRow(turn: ChatTurn, colors: ActivityColors) {
-    Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}) {
-        Text(chatTurnLabel(turn), fontSize = 11.sp,
-            color = if (chatTurnLabelIsYours(turn)) colors.accent else colors.muted)
-        val body = if (turn.fromPhone) phoneTurnText(turn.text) else turn.text
-        if (body.isNotEmpty() || turn.attachments.isEmpty()) ChatMarkdown(body, colors)
-        if (turn.attachments.isNotEmpty()) AttachmentChips(turn.attachments, colors)
+private fun ChatTurnRow(turn: ChatTurn, colors: ActivityColors, provider: String = "") {
+    val yours = chatTurnLabelIsYours(turn)
+    val outer = if (yours) {
+        Modifier.fillMaxWidth().padding(start = 6.dp, end = 16.dp).drawBehind {
+            drawRect(colors.accent, topLeft = Offset.Zero, size = Size(2.dp.toPx(), size.height))
+        }.padding(start = 10.dp)
+    } else {
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+    }
+    Box(outer) {
+        Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}) {
+            Text(chatTurnLabel(turn, provider), fontSize = 11.sp,
+                color = if (yours) colors.accent else colors.muted)
+            val body = if (turn.fromPhone) phoneTurnText(turn.text) else turn.text
+            if (body.isNotEmpty() || turn.attachments.isEmpty()) ChatMarkdown(body, colors)
+            if (turn.attachments.isNotEmpty()) AttachmentChips(turn.attachments, colors)
+        }
     }
 }

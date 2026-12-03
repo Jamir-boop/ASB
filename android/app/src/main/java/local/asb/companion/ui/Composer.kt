@@ -27,6 +27,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -44,6 +45,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -52,6 +54,9 @@ import kotlinx.coroutines.delay
 
 /** The engine limit of a message from the phone, in code points. */
 const val MESSAGE_LIMIT = 4_000
+
+/** The draft code-point count at which the composer starts showing the remaining-space counter. */
+internal const val MESSAGE_COUNT_SHOW = 3_600
 
 /** The red dot of a recording. */
 internal val VOICE_RED = Color(0xffe5484d)
@@ -77,6 +82,19 @@ internal fun newMessageId(random: SecureRandom = messageRandom): String =
 /** [text] cut to [limit] code points, as the engine counts; a cut never splits a surrogate pair. */
 internal fun takeCodePoints(text: String, limit: Int): String =
     if (text.codePointCount(0, text.length) <= limit) text else text.substring(0, text.offsetByCodePoints(0, limit))
+
+/** Counter line under the composer field once [draft] reaches [MESSAGE_COUNT_SHOW] code points, else null. */
+internal fun draftCountText(draft: String): String? {
+    val count = draft.codePointCount(0, draft.length)
+    return if (count >= MESSAGE_COUNT_SHOW) "$count / $MESSAGE_LIMIT" else null
+}
+
+/** True when [draft] has reached [MESSAGE_LIMIT] code points. */
+internal fun draftAtLimit(draft: String): Boolean = draft.codePointCount(0, draft.length) >= MESSAGE_LIMIT
+
+/** The static attachment limits line shown at the top of the Attach menu. */
+internal fun attachLimitsLine(): String =
+    "Up to $MAX_ATTACHMENT_COUNT files, ${MAX_ATTACHMENT_BYTES / (1024L * 1024L)} MiB each"
 
 enum class ComposerStatus { Ready, Sending, Sent, Failed, Refused }
 
@@ -197,57 +215,71 @@ internal suspend fun refreshAfterSend(refresh: () -> Unit) {
 }
 
 /**
- * The composer at the bottom of the chat: a multi-line field, the mention list under it, Send, and the state line. [field] is
- * the field's value with its cursor, which the mention list reads; [onPick] inserts a mention of one item. [mic] shows the mic
- * button (hello `transcribe` and row `canMessage`); [voice] is its state, and [voiceElapsedMs] its recorded time.
+ * The composer at the bottom of the chat: the mention list above the multi-line field, the counter and status lines, and
+ * the action row. [field] is the field's value with its cursor, which the mention list reads; [onPick] inserts a mention of
+ * one item, and [onDismissMention] closes the list. [mic] shows the mic button (hello `transcribe` and row `canMessage`);
+ * [voice] is its state, and [voiceElapsedMs] its recorded time.
  */
 @Composable
 internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFieldValue, mention: Mention,
     onField: (TextFieldValue) -> Unit, onPick: (MentionItem) -> Unit, onSend: () -> Unit, atPrompt: Boolean = false,
     mic: Boolean = false, voice: VoiceState = VoiceState(), voiceElapsedMs: Long = 0L,
     onMic: () -> Unit = {}, onVoiceStop: () -> Unit = {}, onVoiceCancel: () -> Unit = {},
-    attach: Boolean = false, onAttach: (AttachmentKind) -> Unit = {}, onRemoveAttachment: (String) -> Unit = {}) {
+    attach: Boolean = false, onAttach: (AttachmentKind) -> Unit = {}, onRemoveAttachment: (String) -> Unit = {},
+    onDismissMention: () -> Unit = {}) {
     val colors = activityColors()
     var attachMenu by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (mention.shown) MentionList(mention, colors, onPick, onDismissMention)
         OutlinedTextField(
             value = field,
             onValueChange = onField,
             enabled = !composer.locked,
+            maxLines = 6,
             label = { Text("Message") },
             textStyle = MaterialTheme.typography.bodyMedium,
+            colors = OutlinedTextFieldDefaults.colors(
+                unfocusedBorderColor = colors.edge,
+                disabledTextColor = colors.text,
+                disabledBorderColor = colors.edge,
+            ),
             modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
         )
+        draftCountText(composer.draft)?.let { count ->
+            Text(count, fontSize = 11.sp, color = if (draftAtLimit(composer.draft)) colors.error else colors.muted,
+                textAlign = TextAlign.End, modifier = Modifier.fillMaxWidth())
+        }
         if (composer.attachments.isNotEmpty()) {
             DraftAttachmentChips(composer.attachments, composer.locked, colors, onRemoveAttachment)
         }
         if (composer.attachNote.isNotEmpty()) Text(composer.attachNote, fontSize = 11.sp, color = colors.muted,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-        if (mention.shown) MentionList(mention, colors, onPick)
         if (mention.note.isNotEmpty()) Text(mention.note, fontSize = 11.sp, color = colors.muted,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         if (voice.phase == VoicePhase.Recording) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(10.dp).background(VOICE_RED, CircleShape).semantics { contentDescription = "Recording" })
+                Text("Recording", fontSize = 12.sp, color = colors.text, fontWeight = FontWeight.Medium)
                 Text(voiceTime(voiceElapsedMs), fontSize = 12.sp, color = colors.text)
                 Spacer(Modifier.weight(1f))
-                TextButton(onClick = onVoiceStop, modifier = Modifier.heightIn(min = 48.dp)) { Text("Stop") }
                 TextButton(onClick = onVoiceCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+                Button(onClick = onVoiceStop, shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Stop", fontWeight = FontWeight.Bold) }
             }
         }
         if (voice.phase == VoicePhase.Transcribing) Text(VOICE_TRANSCRIBING_LINE, fontSize = 11.sp, color = colors.muted,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         if (voice.phase == VoicePhase.Note) Text(voice.note, fontSize = 11.sp, color = colors.muted,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        composer.note(working, atPrompt)?.let { note ->
+            Text(note, fontSize = 11.sp, color = colors.muted,
+                modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite })
+        }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            val note = composer.note(working, atPrompt)
-            if (note != null) Text(note, fontSize = 11.sp, color = colors.muted, maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite })
-            else Spacer(Modifier.weight(1f))
+            Spacer(Modifier.weight(1f))
             if (attach) {
                 Box {
                     TextButton(onClick = { attachMenu = true }, enabled = !composer.locked,
@@ -255,6 +287,8 @@ internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFi
                         Text("Attach", fontSize = 13.sp)
                     }
                     DropdownMenu(expanded = attachMenu, onDismissRequest = { attachMenu = false }) {
+                        Text(attachLimitsLine(), fontSize = 11.sp, color = colors.muted,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
                         DropdownMenuItem(text = { Text("Photo") }, onClick = {
                             attachMenu = false
                             onAttach(AttachmentKind.Photo)

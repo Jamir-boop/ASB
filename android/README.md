@@ -226,9 +226,11 @@ button next to `Show messages`. The chat screen loads
 `/phone/v1/threads/<id>/chat` (30 turns) every 5 seconds while it is on screen and
 stops when it leaves. The top bar shows the row title (`Chat` when it has none) and
 the machine of a member row. Each turn uses the full width, with no bubble: a label
-(`You`, `You, from the phone`, the peer's name, or `Claude`) and the text as
+(`You`, `You, from the phone`, the peer's name, or the session's app: `Claude`,
+`Codex`, `OpenCode`, `Antigravity`, or `Assistant`) and the text as
 Markdown (headings, bold, italic, strike, inline code and code blocks, lists, task
-items, quotes, rules, and tables as written; an unclosed code block runs to the end
+items, quotes, rules, and tables with header, alignment, and horizontal scroll; an
+unclosed code block runs to the end
 of the turn). Links show but do not open, images show as their alt text, and HTML
 shows as text. The text can be selected and copied. With `more: true` the top shows
 `Older turns are not shown.` A 404 `Route is not available.` clears the turns and

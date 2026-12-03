@@ -194,7 +194,7 @@ import local.asb.companion.data.threadQuery
 
 /** The surfaces of the Messages and Usage screens, from the Board palette. */
 internal class ActivityColors(val background: Color, val track: Color, val edge: Color, val rule: Color, val text: Color,
-    val muted: Color, val accent: Color, val divider: Color, val status: Map<String, Color>, val statusText: Map<String, Color>,
+    val muted: Color, val accent: Color, val divider: Color, val error: Color, val status: Map<String, Color>, val statusText: Map<String, Color>,
     val statusWords: Map<String, Color>, val apps: Map<String, Color>, val hues: List<Color>, val tokens: Map<String, Color>,
     /** The label of a selected choice on the [track] fill: the accent with 4.5:1 on it (D17 A). */
     val choice: Color) {

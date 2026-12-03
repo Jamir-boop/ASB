@@ -132,6 +132,7 @@ internal fun activityColorsOf(palette: Palette): ActivityColors {
         muted = hexColor(palette.muted),
         accent = hexColor(palette.accent),
         divider = hexColor(palette.divider),
+        error = hexColor(statusTextOn("#f2b8b5", palette.background, palette.text)),
     )
 }
 

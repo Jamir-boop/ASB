@@ -1,5 +1,6 @@
 package local.asb.companion.ui
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -14,17 +15,28 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -50,7 +62,7 @@ internal sealed interface MdBlock {
     data class Items(val entries: List<MdEntry>) : MdBlock
     data class Quote(val blocks: List<MdBlock>) : MdBlock
     data object Rule : MdBlock
-    data class Table(val text: String) : MdBlock
+    data class Table(val headers: List<String>, val alignments: List<TextAlign>, val rows: List<List<String>>) : MdBlock
 }
 
 /** The text size of a heading of [level] 1 to 6. */
@@ -90,6 +102,9 @@ private fun mdBlocksAt(text: String, quoteDepth: Int): List<MdBlock> {
             trimmed.isEmpty() -> { flush(); i++ }
             else -> {
                 val heading = atxHeading(line.trimStart())
+                val table = if (i + 1 < lines.size && (hasUnescapedPipe(line) || hasUnescapedPipe(lines[i + 1]))) {
+                    tableHeader(line, lines[i + 1])
+                } else null
                 when {
                     heading != null -> { flush(); out += MdBlock.Heading(heading.first, heading.second); i++ }
                     isThematicBreak(trimmed) -> { flush(); out += MdBlock.Rule; i++ }
@@ -114,15 +129,15 @@ private fun mdBlocksAt(text: String, quoteDepth: Int): List<MdBlock> {
                         }
                         out += MdBlock.Items(entries)
                     }
-                    i + 1 < lines.size && line.contains('|') && isTableSeparator(lines[i + 1]) -> {
+                    table != null -> {
                         flush()
-                        val table = ArrayList<String>()
-                        table += lines[i]; i++
-                        table += lines[i]; i++
-                        while (i < lines.size && lines[i].isNotBlank() && lines[i].contains('|')) {
-                            table += lines[i]; i++
+                        i += 2
+                        val rows = ArrayList<List<String>>()
+                        while (i < lines.size && isTableBodyLine(lines[i])) {
+                            val cells = tableCells(lines[i++])
+                            rows += List(table.headers.size) { cells.getOrElse(it) { "" } }
                         }
-                        out += MdBlock.Table(table.joinToString("\n"))
+                        out += table.copy(rows = rows)
                     }
                     else -> { para += line; i++ }
                 }
@@ -167,13 +182,63 @@ internal fun isThematicBreak(line: String): Boolean {
     return compact.length >= 3 && compact.all { it == compact[0] } && compact[0] in "-*_"
 }
 
-private fun isTableSeparator(line: String): Boolean {
-    if (!line.contains('|')) return false
-    val cells = line.trim().trim('|').split('|')
-    return cells.all { cell ->
-        val dashes = cell.trim().removePrefix(":").removeSuffix(":")
-        dashes.length >= 1 && dashes.all { it == '-' }
+private fun hasUnescapedPipe(line: String): Boolean {
+    var i = 0
+    while (i < line.length) {
+        when {
+            line[i] == '\\' && i + 1 < line.length && (line[i + 1] == '|' || line[i + 1] == '\\') -> i += 2
+            line[i] == '|' -> return true
+            else -> i++
+        }
     }
+    return false
+}
+
+private fun tableCells(line: String): List<String> {
+    val text = line.trim().removePrefix("|")
+    if (text.isEmpty()) return emptyList()
+    val cells = ArrayList<String>()
+    var cell = StringBuilder()
+    var i = 0
+    while (i < text.length) {
+        val ch = text[i++]
+        when {
+            ch == '\\' && text.getOrNull(i) == '|' -> cell.append(text[i++])
+            ch == '\\' && text.getOrNull(i) == '\\' -> cell.append(ch).append(text[i++])
+            ch == '|' -> {
+                cells += cell.toString().trim()
+                if (i == text.length) return cells
+                cell = StringBuilder()
+            }
+            else -> cell.append(ch)
+        }
+    }
+    cells += cell.toString().trim()
+    return cells
+}
+
+private fun tableHeader(line: String, separator: String): MdBlock.Table? {
+    val cells = tableCells(separator)
+    if (cells.isEmpty()) return null
+    val alignments = cells.map { cell ->
+        val dashes = cell.removePrefix(":").removeSuffix(":")
+        if (dashes.isEmpty() || dashes.any { it != '-' }) return null
+        when {
+            cell.startsWith(':') && cell.endsWith(':') -> TextAlign.Center
+            cell.endsWith(':') -> TextAlign.End
+            else -> TextAlign.Start
+        }
+    }
+    val headers = tableCells(line)
+    return if (headers.isNotEmpty() && headers.size == alignments.size) {
+        MdBlock.Table(headers, alignments, emptyList())
+    } else null
+}
+
+private fun isTableBodyLine(line: String): Boolean {
+    val text = line.trim()
+    return text.isNotEmpty() && !text.startsWith('>') && atxHeading(text) == null && fenceOf(text) == null &&
+        !isThematicBreak(text) && listEntry(line) == null
 }
 
 /** One list item of [line], or null when the line is no list line; 2 or more spaces of indent is one level, at most 4. */
@@ -376,7 +441,7 @@ internal fun mdAnnotated(inline: MdInline, colors: ActivityColors): AnnotatedStr
 @Composable
 internal fun ChatMarkdown(text: String, colors: ActivityColors) {
     val blocks = remember(text) { mdBlocks(text) }
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         blocks.forEach { MdBlockView(it, colors) }
     }
 }
@@ -388,7 +453,8 @@ private fun MdBlockView(block: MdBlock, colors: ActivityColors) {
             fontWeight = FontWeight.Bold, color = colors.text)
         is MdBlock.Paragraph -> Text(mdAnnotated(mdInline(block.text), colors), fontSize = 13.sp, color = colors.text)
         is MdBlock.Code -> Box(Modifier.fillMaxWidth().background(colors.track, RoundedCornerShape(4.dp)).padding(8.dp)) {
-            Column(Modifier.horizontalScroll(rememberScrollState())) {
+            val scroll = rememberScrollState()
+            Column(Modifier.fillMaxWidth().scrollFade(scroll, colors.track).horizontalScroll(scroll)) {
                 Text(block.code, fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = colors.text, softWrap = false)
             }
         }
@@ -397,14 +463,79 @@ private fun MdBlockView(block: MdBlock, colors: ActivityColors) {
         }
         is MdBlock.Quote -> Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
             Box(Modifier.width(2.dp).fillMaxHeight().background(colors.divider))
-            Column(Modifier.padding(start = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(Modifier.padding(start = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 block.blocks.forEach { MdBlockView(it, colors) }
             }
         }
         MdBlock.Rule -> Box(Modifier.fillMaxWidth().height(1.dp).background(colors.divider))
-        is MdBlock.Table -> Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-            Text(block.text, fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = colors.text, softWrap = false)
+        is MdBlock.Table -> MdTableView(block, colors)
+    }
+}
+
+@Composable
+private fun MdTableView(table: MdBlock.Table, colors: ActivityColors) {
+    if (table.headers.isEmpty()) return
+    val scroll = rememberScrollState()
+    val columns = table.headers.size
+    val rows = remember(table) {
+        listOf(table.headers) + table.rows.map { row -> List(columns) { row.getOrElse(it) { "" } } }
+    }
+    val dividerCount = maxOf(1, rows.size - 1)
+    Layout(modifier = Modifier.fillMaxWidth().scrollFade(scroll, colors.background).horizontalScroll(scroll), content = {
+        rows.forEachIndexed { row, cells ->
+            cells.forEachIndexed { column, cell ->
+                Text(mdAnnotated(mdInline(cell), colors), fontSize = 13.sp, color = colors.text,
+                    fontWeight = if (row == 0) FontWeight.SemiBold else null,
+                    textAlign = table.alignments.getOrElse(column) { TextAlign.Start },
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+            }
         }
+        repeat(dividerCount) { HorizontalDivider(thickness = 1.dp, color = colors.edge) }
+    }) { children, constraints ->
+        val maxColumn = 240.dp.roundToPx()
+        val widths = IntArray(columns) { column ->
+            rows.indices.maxOf { row ->
+                children[row * columns + column].maxIntrinsicWidth(Constraints.Infinity).coerceAtMost(maxColumn)
+            }
+        }
+        val width = constraints.constrainWidth(widths.sum())
+        val cells = rows.indices.map { row ->
+            widths.mapIndexed { column, cellWidth ->
+                children[row * columns + column].measure(Constraints.fixedWidth(cellWidth))
+            }
+        }
+        val heights = cells.map { row -> row.maxOf { it.height } }
+        val dividerHeight = 1.dp.roundToPx().coerceAtLeast(1)
+        val dividerBase = rows.size * columns
+        val dividers = List(dividerCount) { index ->
+            children[dividerBase + index].measure(Constraints.fixed(width, dividerHeight))
+        }
+        val height = heights.sum() + dividers.sumOf { it.height }
+        layout(width, constraints.constrainHeight(height)) {
+            var y = 0
+            cells.forEachIndexed { row, line ->
+                var x = 0
+                line.forEach { cell ->
+                    cell.placeRelative(x, y)
+                    x += cell.width
+                }
+                y += heights[row]
+                if (row < dividers.size) {
+                    val divider = dividers[row]
+                    divider.placeRelative(0, y)
+                    y += divider.height
+                }
+            }
+        }
+    }
+}
+
+private fun Modifier.scrollFade(scroll: ScrollState, surface: Color): Modifier = drawWithContent {
+    drawContent()
+    if (scroll.canScrollForward && size.width > 0f) {
+        val start = (size.width - 24.dp.toPx()).coerceAtLeast(0f)
+        drawRect(Brush.horizontalGradient(listOf(surface.copy(alpha = 0f), surface), start, size.width),
+            topLeft = Offset(start, 0f), size = Size(size.width - start, size.height))
     }
 }
 

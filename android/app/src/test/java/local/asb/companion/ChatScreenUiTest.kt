@@ -33,7 +33,9 @@ import local.asb.companion.net.MemoryPaths
 import local.asb.companion.net.sha256Hex
 import local.asb.companion.net.VoiceReply
 import local.asb.companion.ui.AttachmentKind
+import local.asb.companion.ui.CHAT_EMPTY
 import local.asb.companion.ui.CHAT_FAILED
+import local.asb.companion.ui.CHAT_READ_ONLY
 import local.asb.companion.ui.MESSAGE_SENT_AT_PROMPT
 import local.asb.companion.ui.SEND_ONLY_NOTE
 import local.asb.companion.ui.ChatScreen
@@ -173,8 +175,9 @@ class ChatScreenUiTest {
         audio: VoiceAudio? = null,
         clock: () -> Long = System::currentTimeMillis,
         pickAttachments: ((AttachmentKind, (List<PickedAttachment>) -> Unit) -> Unit)? = null,
+        onBack: () -> Unit = {},
     ) = compose.setContent {
-        ChatScreen(api, "", shown.id, shown, listOf(shown, mentionRow), onBack = {},
+        ChatScreen(api, "", shown.id, shown, listOf(shown, mentionRow), onBack = onBack,
             makeVoiceAudio = { audio ?: DeviceVoiceAudio(it, api, "") },
             voiceClock = clock,
             pickAttachments = pickAttachments)
@@ -251,12 +254,14 @@ class ChatScreenUiTest {
         chatBody = """{"turns":[],"more":false}"""
         show(closed)
         compose.waitUntil(20_000) { textShown("Open on PC") }
-        compose.onNodeWithText("Open on PC").performClick()
+        // Closed local openable row shows both the top-bar action and the footer button.
+        assertEquals(2, compose.onAllNodesWithText("Open on PC").fetchSemanticsNodes().size)
+        compose.onAllNodesWithText("Open on PC")[1].performClick()
         compose.waitUntil(20_000) { textShown("Opened on the PC") }
         assertEquals(1, opens.size)
         assertEquals("POST", opens[0].method)
         assertEquals("/phone/v1/threads/local_3/open", opens[0].path)
-        // A live row would show the composer, not the button.
+        // A live row would show the composer, not the footer button.
         assertFalse(textShown("Send"))
     }
 
@@ -265,10 +270,11 @@ class ChatScreenUiTest {
         openDelayMs = 800
         show(closed)
         compose.waitUntil(20_000) { textShown("Open on PC") }
-        compose.onNodeWithText("Open on PC").performClick()
+        compose.onAllNodesWithText("Open on PC")[0].performClick()
         compose.waitUntil(20_000) { textShown("Opening…") }
-        // The button is disabled while the open runs, so a second tap cannot act.
-        compose.onNodeWithText("Opening…").assertIsNotEnabled()
+        // Both buttons are disabled while the open runs, so a second tap cannot act.
+        compose.onAllNodesWithText("Opening…")[0].assertIsNotEnabled()
+        compose.onAllNodesWithText("Opening…")[1].assertIsNotEnabled()
         compose.waitUntil(20_000) { textShown("Opened on the PC") }
         assertEquals(1, opens.size)
     }
@@ -278,27 +284,27 @@ class ChatScreenUiTest {
         openError = true
         show(closed)
         compose.waitUntil(20_000) { textShown("Open on PC") }
-        compose.onNodeWithText("Open on PC").performClick()
+        compose.onAllNodesWithText("Open on PC")[1].performClick()
         compose.waitUntil(20_000) { textShown("ASB cannot open it now.") }
         assertEquals(1, opens.size)
         // The button is back, and a second tap runs the open again.
         openError = false
-        compose.onNodeWithText("Open on PC").performClick()
+        compose.onAllNodesWithText("Open on PC")[0].performClick()
         compose.waitUntil(20_000) { textShown("Opened on the PC") }
         assertEquals(2, opens.size)
     }
 
     @Test fun noOpenButtonForAMemberRow() {
         chatBody = """{"turns":[],"more":false}"""
-        show(closed.copy(id = "m:aaaaaaaaaaaaaaaa:claude-desktop-code:1"))
-        compose.waitUntil(20_000) { textShown("Open the session on the PC to send a message.") }
+        show(closed.copy(id = "m:aaaaaaaaaaaaaaaa:claude-desktop-code:1", remote = true, machineName = "workLP"))
+        compose.waitUntil(20_000) { textShown(CHAT_READ_ONLY) }
         assertFalse(textShown("Open on PC"))
         assertEquals(0, opens.size)
     }
 
-    @Test fun noOpenButtonForARelayReason() {
+    @Test fun noFooterOpenButtonForARelayReason() {
         chatBody = """{"turns":[],"more":false}"""
-        show(closed.copy(messageReason = "relay"))
+        show(closed.copy(messageReason = "relay", canOpen = false))
         compose.waitUntil(20_000) { textShown("The ASB message relay is not running on the PC.") }
         assertFalse(textShown("Open on PC"))
         assertEquals(0, opens.size)
@@ -328,11 +334,11 @@ class ChatScreenUiTest {
         assertFalse(textShown("Answer one"))
     }
 
-    @Test fun theTopBarShowsTheModelAndEffortInTheChatTitle() {
+    @Test fun theTopBarShowsTheMachineModelAndEffortInTheChatSubtitle() {
         chatBody = textChat
         show(row.copy(model = "claude-opus-5-5[1m]", effort = "max"))
         compose.waitUntil(20_000) { textShown("Answer one") }
-        compose.onNodeWithText("Opus 5.5 · 1M · max").assertExists()
+        compose.onNodeWithText("the PC · Opus 5.5 · 1M · max").assertExists()
     }
 
     @Test fun aVoiceNoteGoesIntoTheDraftAndNeverSendsWhenThePcHasTranscribe() {
@@ -501,5 +507,65 @@ class ChatScreenUiTest {
         compose.waitUntil(20_000) { textShown("shot.png, 2 KB") }
         compose.onNodeWithText("You, from the phone").assertExists()
         compose.onNodeWithText("shot.png, 2 KB").assertExists()
+    }
+
+    @Test fun markdownTableRendersCellsWithoutSeparatorRowAndProviderLabelsShow() {
+        chatBody = """{"turns":[{"role":"assistant","text":"| ColA | ColB |\n|:---|---:|\n| alpha | 42 |","atMs":1,"cut":false}],"more":false}"""
+        show(shown = row.copy(provider = "codex"))
+        compose.waitUntil(20_000) { textShown("alpha") }
+        compose.onNodeWithText("Codex").assertExists()
+        compose.onNodeWithText("ColA").assertExists()
+        compose.onNodeWithText("ColB").assertExists()
+        compose.onNodeWithText("42").assertExists()
+        assertFalse(textShown("|:---|---:|"))
+    }
+
+    @Test fun emptyChatShowsNoMessagesYetAndLiveTopBarOpensOnPc() {
+        chatBody = """{"turns":[],"more":false}"""
+        show(shown = row.copy(canOpen = true))
+        compose.waitUntil(20_000) { textShown(CHAT_EMPTY) }
+        compose.onNodeWithText("Open on PC").performClick()
+        compose.waitUntil(20_000) { textShown("Opened on the PC") }
+        assertEquals(1, opens.size)
+    }
+
+    @Test fun mentionDismissButtonClosesListAndKeepsDraft() {
+        chatBody = textChat
+        show()
+        compose.waitUntil(20_000) { textShown("Answer one") }
+        compose.onNode(hasSetTextAction()).performTextInput("@Pix")
+        compose.waitUntil(20_000) { descriptionShown("Dismiss suggestions") }
+        compose.onNodeWithContentDescription("Dismiss suggestions").performClick()
+        assertFalse(descriptionShown("Dismiss suggestions"))
+        compose.onNode(hasSetTextAction()).assertTextContains("@Pix", substring = true)
+    }
+
+    @Test fun attachMenuShowsLimitsLineAndRunningToolShowsRunning() {
+        files = true
+        chatTools = true
+        chatBody = """{"turns":[{"role":"tool","name":"Bash","label":"run tests","state":"running","atMs":1}],"more":false}"""
+        show(shown = row.copy(canAttach = true))
+        compose.waitUntil(20_000) { descriptionShown("Attach file") }
+        compose.onNodeWithContentDescription("Attach file").performClick()
+        compose.onNodeWithText("Up to 4 files, 10 MiB each").assertExists()
+        compose.onNode(hasContentDescription("Bash, run tests, running")).assertExists()
+    }
+
+    @Test fun toolbarBackWhileRecordingCancelsAndSecondBackLeaves() {
+        transcribe = true
+        chatBody = textChat
+        Shadows.shadowOf(ApplicationProvider.getApplicationContext<Application>())
+            .grantPermissions(Manifest.permission.RECORD_AUDIO)
+        var backCalls = 0
+        val audio = FakeVoiceAudio("ignored")
+        show(audio = audio, onBack = { backCalls++ })
+        compose.waitUntil(20_000) { descriptionShown("Voice input") }
+        compose.onNodeWithContentDescription("Voice input").performClick()
+        compose.waitUntil(20_000) { textShown("Recording") }
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.waitUntil(20_000) { !textShown("Recording") }
+        assertEquals(0, backCalls)
+        compose.onNodeWithContentDescription("Back").performClick()
+        assertEquals(1, backCalls)
     }
 }

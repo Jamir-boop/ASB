@@ -14,21 +14,27 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.Locale
@@ -70,6 +76,17 @@ internal fun chatEntries(turns: List<ChatTurn>): List<ChatEntry> {
 internal fun chatRunLabel(count: Int, failed: Int): String =
     "$count tool call" + (if (count == 1) "" else "s") + if (failed > 0) ", $failed failed" else ""
 
+/** The collapsed line styled so only the failed count uses [error], and the rest stays [muted]. */
+internal fun chatRunAnnotated(count: Int, failed: Int, muted: Color, error: Color): AnnotatedString = buildAnnotatedString {
+    val calls = "$count tool call" + if (count == 1) "" else "s"
+    if (failed > 0) {
+        withStyle(SpanStyle(color = muted)) { append("$calls, ") }
+        withStyle(SpanStyle(color = error)) { append("$failed failed") }
+    } else {
+        withStyle(SpanStyle(color = muted)) { append(calls) }
+    }
+}
+
 /** The TalkBack text of the collapsed line: the label and the open state. */
 internal fun chatRunSpeech(count: Int, failed: Int, open: Boolean): String =
     chatRunLabel(count, failed) + if (open) ", expanded" else ", collapsed"
@@ -100,7 +117,7 @@ internal fun ChatToolRun(entry: ChatEntry.Tools, open: Boolean, onToggle: () -> 
     }
     Column(Modifier.fillMaxWidth()) {
         // The clickable target is the whole 48 dp line; TalkBack reads the line and the open state.
-        Text(chatRunLabel(entry.count, entry.failed), fontSize = 12.sp, color = colors.muted,
+        Row(
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 .clickable(interactionSource = null, indication = null, role = Role.Button) { onToggle() }
                 .clearAndSetSemantics {
@@ -108,7 +125,15 @@ internal fun ChatToolRun(entry: ChatEntry.Tools, open: Boolean, onToggle: () -> 
                     role = Role.Button
                     onClick { onToggle(); true }
                 }
-                .padding(vertical = 14.dp))
+                .padding(vertical = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(chatRunAnnotated(entry.count, entry.failed, colors.muted, colors.error), fontSize = 12.sp,
+                modifier = Modifier.weight(1f))
+            Icon(if (open) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                contentDescription = null, modifier = Modifier.size(18.dp), tint = colors.muted)
+        }
         if (open) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 for (turn in entry.turns) {
@@ -121,7 +146,7 @@ internal fun ChatToolRun(entry: ChatEntry.Tools, open: Boolean, onToggle: () -> 
     }
 }
 
-/** One tool item: the state icon (muted; failed in the error color), the name in monospace, and the one-line label. */
+/** One tool item: the state icon (muted; failed in the error color), the name in monospace, a running word, and the one-line label. */
 @Composable
 private fun ToolRow(turn: ChatTurn, colors: ActivityColors) {
     Row(Modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = toolRowSpeech(turn) },
@@ -133,9 +158,10 @@ private fun ToolRow(turn: ChatTurn, colors: ActivityColors) {
             else -> Icons.Default.Clear
         }
         Icon(icon, contentDescription = null, modifier = Modifier.size(14.dp),
-            tint = if (turn.state == "failed") MaterialTheme.colorScheme.error else colors.muted)
+            tint = if (turn.state == "failed") colors.error else colors.muted)
         Text(turn.name, fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = colors.text, maxLines = 1,
             overflow = TextOverflow.Ellipsis)
+        if (turn.state == "running") Text("Running", fontSize = 12.sp, color = colors.text, maxLines = 1)
         if (turn.text.isNotEmpty()) Text(turn.text, fontSize = 12.sp, color = colors.muted, maxLines = 1,
             overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
     }
