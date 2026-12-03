@@ -577,10 +577,10 @@ export function createMachineGroup({ file = groupPath(), gateway, server = () =>
           ? new Map(localRows.filter((row) => row[NEXT_STEP]).map((row) => [row.id, row[NEXT_STEP]])) : new Map();
         // Contract P2b §3 and H1: the message row fields from the member's own rows while its message flag is on; the chat flag
         // while its sendText flag is on. A Desktop app row, a Claude Code CLI row that has a reader (`chat`), or, contract H2, a
-        // local OpenCode row that has a reader (`chat`).
+        // local OpenCode row that has a reader (`chat`). Contract H3: a local Codex row that has a reader (`chat`).
         const phoneRow = (row) => !row.remote && ((row.provider === 'claude-desktop-code'
           && (row.surface === 'app' || (row.surface === 'cli' && row.chat === true)))
-          || (row.provider === 'opencode' && row.chat === true));
+          || ((row.provider === 'opencode' || row.provider === 'codex') && row.chat === true));
         const messageRows = message ? new Map(localRows.filter((row) => phoneRow(row)
           && (typeof row.canMessage === 'boolean' || row.chat === true)).map((row) => [row.id, row])) : new Map();
         const chatRows = chat ? new Set(localRows.filter((row) => phoneRow(row) && row.chat === true).map((row) => row.id)) : new Set();

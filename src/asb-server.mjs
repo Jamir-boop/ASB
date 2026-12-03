@@ -14,6 +14,8 @@ import { answersFor, checkedDecision, MAX_WAIT_MS, PROVIDERS } from './claude-qu
 import { claudeChatFile, MAX_REPLY_BYTES as CHAT_MAX_REPLY_BYTES, readClaudeChat, validChatReply } from './claude-chat.mjs';
 import { openCodeDeliverOutcome, readOpenCodeChat } from './opencode-chat.mjs';
 import { FILE_ID_RE, FILE_MISSING, formatAttachmentSize, MAX_FILES_PER_MESSAGE } from './phone-files.mjs';
+import { readCodexChat } from './codex-chat.mjs';
+import { discoverCodexStateDatabase, querySqliteJson } from './codex-data.mjs';
 import { CLI_SESSION_IDS } from './session-targets.mjs';
 
 const gzipAsync = promisify(gzip);
@@ -351,7 +353,10 @@ export function createAsbServer({
     // with the Bridge, takes a phone message; a member row (`m:`) forwards it (contract P2b §3, contracts H1 and H2).
     const thread = threadId === null ? null : await findThreadForAction(threadId);
     const openCodeRow = thread?.provider === 'opencode' && !thread.archived && !thread.remoteCache;
-    if (!thread || !(openCodeRow || thread.provider === 'claude-desktop-code'
+    // Contract H3: a local Codex row with a resolvable rollout takes a message through its Codex Bridge; an archived row and
+    // a remote-cache row are unsupported, as for OpenCode.
+    const codexRow = thread?.provider === 'codex' && !thread.archived && !thread.remoteCache;
+    if (!thread || !(openCodeRow || codexRow || thread.provider === 'claude-desktop-code'
       && (thread.surface === 'app' || (thread.surface === 'cli' && thread.chat === true)))) return MESSAGE_NOT_ROW;
     // Contract P2b §3: the member route takes a LOCAL row only; its own member row must not forward to a third machine.
     // Contract F: files are supported on LOCAL rows only, never member rows.
@@ -423,8 +428,9 @@ export function createAsbServer({
       return send(200, { sent: true });
     }
     // Contract H2: the frame of an OpenCode session lands as a synthetic message, and a Phone receipt is dropped by design,
-    // so its write proves no receipt: `unknown`, never `submitted`. The phone shows the existing unknown text.
-    const result = openCodeRow ? openCodeDeliverOutcome(outcome) : outcome;
+    // so its write proves no receipt: `unknown`, never `submitted`. Contract H3: a Codex write gives `unknown` too (a 200 does
+    // not prove that Codex loaded the thread). The phone shows the existing unknown text.
+    const result = openCodeRow || codexRow ? openCodeDeliverOutcome(outcome) : outcome;
     if (result?.outcome === 'not-sent') {
       if (result.reason === 'target-unavailable' || result.reason === 'target-changed') return fail(MESSAGE_LIVE);
       if (result.reason === 'rate-limited') return fail(MESSAGE_RATE);
@@ -503,9 +509,32 @@ export function createAsbServer({
     if (text) lines.push(text);
     return lines.join('\n');
   };
+  // The rollout path of one local Codex row (contract H3), or '' when it cannot be resolved. The rule of `src/codex-data.mjs`:
+  // the row's `rollout_path` in the source database of the source that gave the row. Read per request; it never enters a row.
+  const codexRolloutPath = async (thread) => {
+    const dataDir = thread[SOURCE_DIR];
+    // Only a thread UUID is a row of the database (the row rule of `src/switchboard.mjs`), so it holds no SQL text.
+    if (typeof dataDir !== 'string' || !dataDir || !UUID.test(String(thread.externalId))) return '';
+    try {
+      const rows = await querySqliteJson(await discoverCodexStateDatabase(dataDir),
+        `select rollout_path from threads where id = '${String(thread.externalId)}' limit 1;`);
+      const value = rows?.[0]?.rollout_path;
+      return typeof value === 'string' && value ? value : '';
+    } catch { return ''; }
+  };
   // The P1 chat reply of one local Desktop Code row, or the P1 404. The member route and the loopback route share it.
   // Contract T: `tools` adds the tool items of the transcript.
   const threadChat = async (thread, limit = 0, tools = false) => {
+    // Contract H3: a local Codex row reads its rollout tail (`readCodexChat`); a member row reaches here only through chatMember.
+    if (thread?.provider === 'codex') {
+      if (thread.remote || thread.remoteCache) return { status: 404, body: { error: 'No chat for this session.' } };
+      const rolloutPath = await codexRolloutPath(thread);
+      if (!rolloutPath) return { status: 404, body: { error: 'No chat for this session.' } };
+      try {
+        const chat = await readCodexChat(rolloutPath, { ...(limit ? { limit } : {}), ...(tools ? { tools } : {}) });
+        return { status: 200, body: { api: 1, threadId: thread.id, ...chat } };
+      } catch { return { status: 404, body: { error: 'No chat for this session.' } }; }
+    }
     // Contract H1: a Desktop app row and a Claude Code CLI row read the same transcript (`readClaudeChat`).
     // Contract H2: a local OpenCode row reads its own database (`readOpenCodeChat`); a member row reaches here only through chatMember.
     if (thread?.provider === 'opencode') {
@@ -1482,9 +1511,10 @@ export function createAsbServer({
   server.chatMember = async (threadId, { tools = false } = {}) => {
     const thread = await findThreadForAction(threadId);
     // The member runs its own chat reader for a LOCAL row with a reader (Desktop app or Claude Code CLI, contract H1; an OpenCode
-    // row, contract H2); any other row is the peer body's 404.
+    // row, contract H2; a Codex row, contract H3); any other row is the peer body's 404.
     if (!thread || thread.remote || thread.remoteCache
-      || !(thread.provider === 'opencode' || thread.provider === 'claude-desktop-code' && thread[CLI_SESSION_IDS]?.length)) {
+      || !(thread.provider === 'codex' || thread.provider === 'opencode'
+        || thread.provider === 'claude-desktop-code' && thread[CLI_SESSION_IDS]?.length)) {
       return { status: 404, body: { error: 'Thread not found' } };
     }
     return threadChat(thread, 0, tools === true);

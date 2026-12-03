@@ -1,0 +1,267 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { MAX_REPLY_BYTES, validChatReply } from '../src/claude-chat.mjs';
+import { parseCodexChat, readCodexChat } from '../src/codex-chat.mjs';
+
+const at = (second) => `2026-11-01T00:00:${String(second).padStart(2, '0')}.000Z`;
+const atMs = (second) => Date.parse(at(second));
+const event = (timestamp, payload) => ({ type: 'event_msg', timestamp, payload });
+const jsonl = (records) => records.map((record) => JSON.stringify(record)).join('\n') + '\n';
+const assertValid = (reply) => {
+  const checked = validChatReply({ api: 1, threadId: 'codex-thread-1', ...reply });
+  assert.ok(checked, 'reply must satisfy validChatReply');
+  return checked;
+};
+
+async function fixture(t, name = 'synthetic.jsonl') {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'asb-codex-chat-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  return { dir, file: path.join(dir, name) };
+}
+
+test('user, assistant, and joined assistant turns stay in order with atMs and bad timestamps become 0', async (t) => {
+  const { file } = await fixture(t);
+  await writeFile(file, jsonl([
+    event(at(1), { type: 'user_message', message: 'First prompt.' }),
+    event(at(2), { type: 'agent_message', message: 'Part one.' }),
+    event(at(3), { type: 'token_count', total: 100 }),
+    event(at(4), { type: 'agent_message', message: '' }),
+    event(at(5), { type: 'agent_message', message: 'Part two.' }),
+    event('not-a-timestamp', { type: 'user_message', message: 'Bad time prompt.' }),
+    event(null, { type: 'agent_message', message: 'Bad time reply.' }),
+  ]));
+  const reply = await readCodexChat(file);
+  assertValid(reply);
+  assert.deepEqual(reply, {
+    turns: [
+      { role: 'user', text: 'First prompt.', atMs: atMs(1), cut: false },
+      { role: 'assistant', text: 'Part one.\n\nPart two.', atMs: atMs(2), cut: false },
+      { role: 'user', text: 'Bad time prompt.', atMs: 0, cut: false },
+      { role: 'assistant', text: 'Bad time reply.', atMs: 0, cut: false },
+    ],
+    more: false,
+  });
+});
+
+test('peer headers with name, inputId, sessionId only, fake header, and 200-code-point name cut to 128', async (t) => {
+  const { file } = await fixture(t);
+  const longName = '𝄞'.repeat(200);
+  const namedHeader = '[ASB Bridge peer message from Desk Peer, sessionId ses-1. Reply with send_message.]';
+  const inputIdHeader = '[ASB Bridge peer message inp_42 from Build Bot, sessionId ses-2. Reply with send_message.]';
+  const unnamedHeader = '[ASB Bridge peer message from sessionId ses-3. Reply with send_message.]';
+  const longNameHeader = `[ASB Bridge peer message from ${longName}, sessionId ses-4. Reply with send_message.]`;
+  const fakeHeader = '[ASB Bridge peer message not-a-valid-header]';
+  await writeFile(file, jsonl([
+    event(at(1), { type: 'user_message', message: `${namedHeader}\nHello from desk.` }),
+    event(at(2), { type: 'user_message', message: `${inputIdHeader}\nLine one.\nLine two.` }),
+    event(at(3), { type: 'user_message', message: `${unnamedHeader}\nNo name body.` }),
+    event(at(4), { type: 'user_message', message: `${longNameHeader}\nLong name body.` }),
+    event(at(5), { type: 'user_message', message: `${fakeHeader}\nFake header body.` }),
+  ]));
+  const reply = await readCodexChat(file);
+  assertValid(reply);
+  assert.deepEqual(reply, {
+    turns: [
+      { role: 'peer', name: 'Desk Peer', text: 'Hello from desk.', atMs: atMs(1), cut: false },
+      { role: 'peer', name: 'Build Bot', text: 'Line one.\nLine two.', atMs: atMs(2), cut: false },
+      { role: 'peer', name: 'sessionId ses-3', text: 'No name body.', atMs: atMs(3), cut: false },
+      { role: 'peer', name: '𝄞'.repeat(128), text: 'Long name body.', atMs: atMs(4), cut: false },
+      { role: 'user', text: `${fakeHeader}\nFake header body.`, atMs: atMs(5), cut: false },
+    ],
+    more: false,
+  });
+  for (const turn of reply.turns.slice(0, 4)) {
+    assert.ok(!turn.text.includes('[ASB Bridge peer message'), turn.text);
+  }
+  assert.equal([...reply.turns[3].name].length, 128);
+});
+
+test('fromPhone is true only for Phone and Phone-N with the phone line', async (t) => {
+  const { file } = await fixture(t);
+  const phoneBody = "[Sent from the owner's phone (Pixel).]\nPlease check tests.";
+  await writeFile(file, jsonl([
+    event(at(1), { type: 'user_message', message: `[ASB Bridge peer message from Phone, sessionId p-1. Reply with send_message.]\n${phoneBody}` }),
+    event(at(2), { type: 'user_message', message: `[ASB Bridge peer message from Phone-2, sessionId p-2. Reply with send_message.]\n${phoneBody}` }),
+    event(at(3), { type: 'user_message', message: '[ASB Bridge peer message from Phone, sessionId p-3. Reply with send_message.]\nPlain body without phone line.' }),
+    event(at(4), { type: 'user_message', message: `[ASB Bridge peer message from Phonex, sessionId p-4. Reply with send_message.]\n${phoneBody}` }),
+  ]));
+  const reply = await readCodexChat(file);
+  assertValid(reply);
+  assert.equal(reply.turns[0].fromPhone, true);
+  assert.equal(reply.turns[1].fromPhone, true);
+  assert.equal('fromPhone' in reply.turns[2], false);
+  assert.equal('fromPhone' in reply.turns[3], false);
+});
+
+test('internal tags and non-chat records produce no turns and leak no secret-shaped strings', async (t) => {
+  const { file } = await fixture(t);
+  const secret = 'sk-test-0000MADEUP';
+  await writeFile(file, jsonl([
+    { type: 'session_meta', timestamp: at(1), payload: { id: 's1', note: secret } },
+    event(at(2), { type: 'user_message', message: '<codex_internal_context>INTERNAL1</codex_internal_context>' }),
+    event(at(3), { type: 'user_message', message: '<send_user_message_question_reply>INTERNAL2</send_user_message_question_reply>' }),
+    event(at(4), { type: 'user_message', message: '<environment_context>INTERNAL3</environment_context>' }),
+    event(at(5), { type: 'user_message', message: '<user_instructions>INTERNAL4</user_instructions>' }),
+    event(at(6), { type: 'user_message', message: '<turn_aborted>INTERNAL5</turn_aborted>' }),
+    event(at(7), { type: 'user_message', message: 'Visible user prompt.' }),
+    event(at(8), { type: 'tool_output', text: `output with ${secret}` }),
+    event(at(9), { type: 'token_count', info: { total: 42 } }),
+    event(at(10), { type: 'function_call', name: 'exec_command', call_id: 'c1', arguments: JSON.stringify({ cmd: `echo ${secret}` }) }),
+    event(at(11), { type: 'exec_command_end', stdout: `done ${secret}`, exit_code: 0 }),
+    event(at(12), { type: 'reasoning', text: `thinking ${secret}` }),
+    event(at(13), { type: 'agent_message', message: 'Visible assistant reply.' }),
+  ]));
+  const reply = await readCodexChat(file);
+  assertValid(reply);
+  assert.deepEqual(reply, {
+    turns: [
+      { role: 'user', text: 'Visible user prompt.', atMs: atMs(7), cut: false },
+      { role: 'assistant', text: 'Visible assistant reply.', atMs: atMs(13), cut: false },
+    ],
+    more: false,
+  });
+  const serialized = JSON.stringify(reply);
+  for (const marker of [secret, 'INTERNAL1', 'INTERNAL2', 'INTERNAL3', 'INTERNAL4', 'INTERNAL5', 'tool_output', 'exec_command']) {
+    assert.ok(!serialized.includes(marker), marker);
+  }
+});
+
+test('limit bounds, more flag for extra turns and files above 8 MiB, and cut first line of tail read', async (t) => {
+  const { file } = await fixture(t);
+  const records = [];
+  for (let n = 1; n <= 35; n++) {
+    records.push(event(at(n), { type: 'user_message', message: `Turn ${n}.` }));
+  }
+  await writeFile(file, jsonl(records));
+  const one = await readCodexChat(file, { limit: 1 });
+  assertValid(one);
+  assert.deepEqual(one, { turns: [{ role: 'user', text: 'Turn 35.', atMs: atMs(35), cut: false }], more: true });
+
+  const thirty = await readCodexChat(file, { limit: 30 });
+  assertValid(thirty);
+  assert.equal(thirty.turns.length, 30);
+  assert.equal(thirty.turns[0].text, 'Turn 6.');
+  assert.equal(thirty.turns.at(-1).text, 'Turn 35.');
+  assert.equal(thirty.more, true);
+
+  const zero = await readCodexChat(file, { limit: 0 });
+  assertValid(zero);
+  assert.equal(zero.turns.length, 30);
+  assert.equal(zero.more, true);
+
+  const over = await readCodexChat(file, { limit: 31 });
+  assertValid(over);
+  assert.equal(over.turns.length, 30);
+  assert.equal(over.more, true);
+
+  // A file above 8 MiB: filler lines push the read window past byte 0 so the first read line is cut mid-JSON.
+  const fillerLine = JSON.stringify(event(at(1), { type: 'tool_output', text: 'FILLER'.repeat(200) }));
+  const count = Math.ceil((8 * 1024 * 1024 + 50_000) / (fillerLine.length + 1));
+  const bigContent = `${Array.from({ length: count }, () => fillerLine).join('\n')}\n`
+    + `${JSON.stringify(event(at(2), { type: 'user_message', message: 'Tail prompt.' }))}\n`
+    + `${JSON.stringify(event(at(3), { type: 'agent_message', message: 'Tail reply.' }))}\n`;
+  await writeFile(file, bigContent);
+  const { size } = await stat(file);
+  assert.ok(size > 8 * 1024 * 1024, String(size));
+  const tailReply = await readCodexChat(file);
+  assertValid(tailReply);
+  assert.deepEqual(tailReply, {
+    turns: [
+      { role: 'user', text: 'Tail prompt.', atMs: atMs(2), cut: false },
+      { role: 'assistant', text: 'Tail reply.', atMs: atMs(3), cut: false },
+    ],
+    more: true,
+  });
+});
+
+test('256 KiB cap keeps 30 turns of 2000 4-byte characters under cap and drops oldest turns when JSON exceeds 256 KiB', async (t) => {
+  const { file } = await fixture(t);
+  // 30 turns of 2000 4-byte UTF-8 characters (~242 KiB JSON): stays under 256 KiB.
+  const fourByteRecords = [];
+  for (let n = 1; n <= 30; n++) {
+    fourByteRecords.push(event(at(n), { type: 'user_message', message: '𝄞'.repeat(2_000) }));
+  }
+  await writeFile(file, jsonl(fourByteRecords));
+  const fourByteReply = await readCodexChat(file);
+  assertValid(fourByteReply);
+  assert.ok(Buffer.byteLength(JSON.stringify({ api: 1, threadId: 'x'.repeat(512), ...fourByteReply })) <= MAX_REPLY_BYTES);
+  assert.equal(fourByteReply.turns.length, 30);
+  assert.equal(fourByteReply.more, false);
+
+  // 30 turns of 2000 JSON-escaped characters (\u0001 -> 6 bytes each, ~360 KiB total): oldest turns drop, more is true.
+  const oversizedRecords = [];
+  for (let n = 1; n <= 30; n++) {
+    oversizedRecords.push(event(at(n), { type: 'user_message', message: '\u0001'.repeat(2_000) }));
+  }
+  await writeFile(file, jsonl(oversizedRecords));
+  const capped = await readCodexChat(file);
+  assertValid(capped);
+  assert.equal(capped.more, true);
+  assert.ok(capped.turns.length >= 1 && capped.turns.length < 30);
+  assert.ok(Buffer.byteLength(JSON.stringify({ api: 1, threadId: 'x'.repeat(512), ...capped })) <= MAX_REPLY_BYTES);
+  assert.equal(capped.turns.at(-1).atMs, atMs(30));
+  assert.equal(capped.turns.at(-1).cut, false);
+});
+
+test('a .zst path throws and a missing file throws', async (t) => {
+  const { dir, file } = await fixture(t, 'rollout.jsonl.zst');
+  await writeFile(file, 'not-even-read');
+  await assert.rejects(() => readCodexChat(file), /Compressed Codex rollouts/);
+  await assert.rejects(() => readCodexChat(path.join(dir, 'missing.jsonl')), { code: 'ENOENT' });
+});
+
+test('every reply shape from parseCodexChat and readCodexChat passes validChatReply', async (t) => {
+  const { file } = await fixture(t);
+  const longText = `${'𝄞'.repeat(1_999)} overflow`;
+  await writeFile(file, jsonl([
+    event(at(1), { type: 'user_message', message: longText }),
+    event(at(2), { type: 'agent_message', message: 'Short reply.' }),
+    event(at(3), { type: 'user_message', message: "[ASB Bridge peer message from Phone, sessionId p-9. Reply with send_message.]\n[Sent from the owner's phone (Phone).]\nHi" }),
+  ]));
+  const reply = await readCodexChat(file);
+  assertValid(reply);
+  assert.equal(reply.turns[0].cut, true);
+  assert.equal([...reply.turns[0].text].length, 2_000);
+  assert.ok(reply.turns[0].text.endsWith('…'));
+  assert.deepEqual(parseCodexChat('not json\n\n'), []);
+  assertValid({ turns: parseCodexChat(''), more: false });
+});
+
+test('an empty or whitespace-only user message makes no turn', async (t) => {
+  const { file } = await fixture(t);
+  await writeFile(file, jsonl([
+    event(at(1), { type: 'user_message', message: 'Real prompt.' }),
+    event(at(2), { type: 'user_message', message: '' }),
+    event(at(3), { type: 'user_message', message: '   \n\t ' }),
+    event(at(4), { type: 'agent_message', message: 'Real reply.' }),
+  ]));
+  const reply = await readCodexChat(file);
+  assertValid(reply);
+  assert.deepEqual(reply, {
+    turns: [
+      { role: 'user', text: 'Real prompt.', atMs: atMs(1), cut: false },
+      { role: 'assistant', text: 'Real reply.', atMs: atMs(4), cut: false },
+    ],
+    more: false,
+  });
+});
+
+test('a phone turn with attached files hides the PC path, and tools gives attachments', async (t) => {
+  const { file } = await fixture(t);
+  const body = "[Sent from the owner's phone (Pixel) through ASB.]\nAttached file: /tmp/made-up/phone-files/0123456789abcdef0123456789abcdef/shot.png (shot.png, 2 KB)\nLook at this.";
+  await writeFile(file, jsonl([
+    event(at(1), { type: 'user_message', message: `[ASB Bridge peer message from Phone, sessionId p-1. Reply with send_message.]\n${body}` }),
+  ]));
+  const plain = await readCodexChat(file);
+  assertValid(plain);
+  assert.equal(plain.turns[0].text.includes('/tmp/made-up'), false);
+  assert.equal(plain.turns[0].text.includes('Attached file: shot.png'), true);
+  assert.equal('attachments' in plain.turns[0], false);
+  const withTools = await readCodexChat(file, { tools: true });
+  assertValid(withTools);
+  assert.equal(withTools.turns[0].text.includes('/tmp/made-up'), false);
+  assert.deepEqual(withTools.turns[0].attachments, [{ name: 'shot.png', size: 2048 }]);
+});

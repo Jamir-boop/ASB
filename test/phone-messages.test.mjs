@@ -129,7 +129,9 @@ test('the rows carry canMessage and messageReason only while the message switch 
   assert.deepEqual(await (await fixture(t, { relay: false })).row().then((value) => [value.canMessage, value.messageReason]), [false, 'relay']);
   // Other providers, a CLI row, and a member row: unsupported.
   const mixed = await fixture(t, { rows: [
-    { id: 'codex:1', externalId: MSG, provider: 'codex', providerLabel: 'Codex', surface: 'app', state: 'idle', title: 'Codex', updatedAtMs: 2_000 },
+    // A local Codex row with no rollout: archiving aside, it has no reader. Contract H3 gives a codex row with a resolvable
+    // rollout `not-live` here (the case of its own test).
+    { id: 'codex:1', externalId: MSG, provider: 'codex', providerLabel: 'Codex', surface: 'app', state: 'idle', title: 'Codex', updatedAtMs: 2_000, archived: true },
     { id: 'cli:1', externalId: CLI, provider: 'claude-desktop-code', providerLabel: 'Claude Code CLI', surface: 'cli', state: 'idle', title: 'CLI', updatedAtMs: 1_500 },
     { id: 'local:no-surface', externalId: 'local_00000000-0000-4000-8000-000000000005', provider: 'claude-desktop-code', providerLabel: 'Claude Desktop Code',
       state: 'idle', title: 'No surface', updatedAtMs: 1_400 },

@@ -2928,7 +2928,7 @@ test('contract H1: a local row with a chat reader carries chat true, and its CLI
     await new Promise((resolve) => server.close(resolve));
     return Object.fromEntries(rows.map((row) => [row.id, row]));
   };
-  // The Desktop app row and the Claude Code CLI row carry `chat: true`; the Codex row does not.
+  // The Desktop app row and the Claude Code CLI row carry `chat: true`; the Codex row has no rollout here, so no `chat`.
   const rows = await serve();
   // Both CLI row kinds read: the loader row (`source 'claude-cli'`) and the Desktop-source row (`source 'claude-desktop-code'`).
   assert.deepEqual([rows[`cli:${cliId}`].chat, rows[`desktop-cli:${desktopCliId}`].chat], [true, true]);
@@ -2938,7 +2938,8 @@ test('contract H1: a local row with a chat reader carries chat true, and its CLI
   assert.deepEqual([rows[`cli:${cliId}`].canMessage, rows[`cli:${cliId}`].messageReason], [true, undefined]);
   assert.deepEqual([rows[`desktop-cli:${desktopCliId}`].canMessage, rows[`desktop-cli:${desktopCliId}`].messageReason], [true, undefined]);
   assert.deepEqual([rows[`claude-desktop-code:${desktopId}`].canMessage, rows[`claude-desktop-code:${desktopId}`].messageReason], [false, 'not-live']);
-  assert.deepEqual([rows['codex:one'].canMessage, rows['codex:one'].messageReason], [false, 'unsupported']);
+  // Contract H3: a local Codex row is a message row, so with no live `codex-asb-bridge` record it is `not-live`.
+  assert.deepEqual([rows['codex:one'].canMessage, rows['codex:one'].messageReason], [false, 'not-live']);
   // No live `cli` record: not-live. No relay: relay. The message switch off: neither field.
   assert.deepEqual(await serve({ inboxes: [] }).then((all) => [all[`cli:${cliId}`].canMessage, all[`cli:${cliId}`].messageReason]), [false, 'not-live']);
   assert.deepEqual(await serve({ relay: false }).then((all) => [all[`cli:${cliId}`].canMessage, all[`cli:${cliId}`].messageReason]), [false, 'relay']);
