@@ -229,3 +229,22 @@ test('every reply shape from parseCodexChat and readCodexChat passes validChatRe
   assert.deepEqual(parseCodexChat('not json\n\n'), []);
   assertValid({ turns: parseCodexChat(''), more: false });
 });
+
+test('an empty or whitespace-only user message makes no turn', async (t) => {
+  const { file } = await fixture(t);
+  await writeFile(file, jsonl([
+    event(at(1), { type: 'user_message', message: 'Real prompt.' }),
+    event(at(2), { type: 'user_message', message: '' }),
+    event(at(3), { type: 'user_message', message: '   \n\t ' }),
+    event(at(4), { type: 'agent_message', message: 'Real reply.' }),
+  ]));
+  const reply = await readCodexChat(file);
+  assertValid(reply);
+  assert.deepEqual(reply, {
+    turns: [
+      { role: 'user', text: 'Real prompt.', atMs: atMs(1), cut: false },
+      { role: 'assistant', text: 'Real reply.', atMs: atMs(4), cut: false },
+    ],
+    more: false,
+  });
+});

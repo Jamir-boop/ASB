@@ -3,6 +3,7 @@
 import { cutText } from './activity-messages.mjs';
 import { fitChatTurns } from './claude-chat.mjs';
 import { readTail } from './codex-data.mjs';
+import { isPhonePeer } from './claude-data.mjs';
 
 const MAX_TURNS = 30;
 const MAX_TEXT = 2_000;
@@ -11,8 +12,6 @@ const MAX_TAIL_BYTES = 8 * 1024 * 1024;
 const PEER_PREFIX = '[ASB Bridge peer message';
 // Shape of peerHeader in bridge/src/delivery.ts: [ASB Bridge peer message[ <inputId>] from [<name>, ]sessionId <id>. <hint>]
 const PEER_HEADER = /^\[ASB Bridge peer message(?: \S+)? from (?:([^,\[\]\r\n]+), )?sessionId (\S+?)\. [^\]]+\]$/;
-const PHONE_NAME = /^Phone(-[0-9]+)?$/;
-const PHONE_LINE = "[Sent from the owner's phone (";
 const SKIPPED_USER_PREFIXES = [
   '<codex_internal_context>',
   '<send_user_message_question_reply>',
@@ -42,7 +41,7 @@ const peerTurn = (message, atMs) => {
     name,
     text,
     atMs,
-    ...(PHONE_NAME.test(name) && text.startsWith(PHONE_LINE) ? { fromPhone: true } : {}),
+    ...(isPhonePeer(name, text) ? { fromPhone: true } : {}),
   };
 };
 
@@ -64,6 +63,8 @@ export function parseCodexChat(text = '') {
     if (!payload || typeof payload !== 'object') continue;
     if (payload.type === 'user_message' && typeof payload.message === 'string') {
       const message = payload.message;
+      // An image-only prompt gives an empty text: no turn, as the Claude reader has none for a user record without text.
+      if (!message.trim()) continue;
       const atMs = recordAtMs(record);
       if (message.startsWith(PEER_PREFIX)) {
         const peer = peerTurn(message, atMs);
