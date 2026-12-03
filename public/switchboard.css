@@ -1,7 +1,7 @@
 :root { color-scheme: light dark; --bg: light-dark(#f2f0ea, #181713); --paper: light-dark(#fffdf7, #22201b); --ink: light-dark(#181713, #eeece5); --muted: light-dark(#6f6d65, #a3a095); --line: light-dark(#cfcbc0, #3a3730); --green: light-dark(#23785a, #49b88d); --amber: light-dark(#a15b12, #e69d45); --sel: light-dark(#d5e9df, #1e4235); --thumb: var(--muted); --track: var(--bg); }
 * { box-sizing: border-box; }
 html { scrollbar-color: var(--thumb) var(--track); scrollbar-width: thin; }
-body { margin: 0; background: var(--bg); color: var(--ink); font-family: "Avenir Next", "Helvetica Neue", Arial, sans-serif; font-size: .875rem; line-height: 1.4; }
+body { margin: 0; background: var(--bg); color: var(--ink); font-family: "Avenir Next", "Helvetica Neue", Arial, sans-serif; font-size: .875rem; }
 button, input, select { font: inherit; color: inherit; }
 button, select, input[type=checkbox], summary { cursor: pointer; }
 button { border: 0; }
@@ -36,7 +36,7 @@ svg { width: 1.25rem; height: 1.25rem; fill: none; stroke: currentColor; stroke-
   &[open] summary::before { transform: rotate(45deg); } }
 .project-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .project-count { font-weight: 400; color: var(--muted); margin-inline-start: auto; font-variant-numeric: tabular-nums; }
-.session { display: flex; width: 100%; gap: .75rem; padding: .75rem .1875rem; text-align: start; background: transparent; border-block-end: 1px solid var(--line); content-visibility: auto; contain-intrinsic-size: auto none auto 3.5rem;
+.session { display: flex; width: 100%; gap: .75rem; padding: .75rem .1875rem; text-align: start; background: transparent; border-block-end: 1px solid var(--line); content-visibility: auto; contain-intrinsic-size: auto none auto 2.25rem;
   &:hover { background: var(--paper); }
   &:disabled { cursor: default; & .session-title { color: var(--muted); } }
   &.opening { opacity: .5; cursor: wait; } }

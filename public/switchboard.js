@@ -44,8 +44,8 @@ function relativeTime(value) {
   return new Date(value).toLocaleDateString('en', { month: 'short', day: 'numeric', ...(age > 31_536_000_000 ? { year: 'numeric' } : {}) });
 }
 
-const fetchSignal = () => typeof AbortSignal !== 'undefined' && typeof AbortSignal?.timeout === 'function'
-  ? { signal: AbortSignal.timeout(10_000) } : {};
+const fetchSignal = (ms) => typeof AbortSignal !== 'undefined' && typeof AbortSignal?.timeout === 'function'
+  ? { signal: AbortSignal.timeout(ms) } : {};
 
 async function openSession(entry) {
   const { thread, row: button } = entry;
@@ -56,7 +56,7 @@ async function openSession(entry) {
   controls.notice.textContent = `Opening ${thread.providerLabel}…`;
   try {
     const response = await fetch(`/api/threads/${encodeURIComponent(thread.id)}/open`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}', ...fetchSignal(),
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}', ...fetchSignal(10_000),
     });
     const result = await response.json();
     if (!response.ok || !result.opened) throw new Error('The app did not open. Check its desktop link handler, then try again.');
@@ -286,7 +286,7 @@ async function refresh(force = false, background = false) {
   try {
     const response = await fetch(`/api/dashboard${force ? '?force=1' : ''}`, {
       cache: 'no-store', headers: dashboardEtag ? { 'If-None-Match': dashboardEtag } : {},
-      ...(background && !force ? { priority: 'low' } : {}), ...fetchSignal(),
+      ...(background && !force ? { priority: 'low' } : {}), ...fetchSignal(30_000),
     });
     if (response.status === 304) {
       if (!dashboard) throw new Error('Cannot load sessions. Check that ASB is running, then refresh.');

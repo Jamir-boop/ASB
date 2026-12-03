@@ -128,6 +128,12 @@ function harness(initial = board(), script = source, globals = {}) {
     },
     ...globals,
   });
+  // Node 20 lacks Map.groupBy; supply it inside the vm realm only when absent so the page needs no fallback.
+  vm.runInContext(`if (typeof Map.groupBy !== 'function') Map.groupBy = (items, key) => {
+    const groups = new Map();
+    for (const item of items) { const k = key(item); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(item); }
+    return groups;
+  };`, context);
   vm.runInContext(script, context);
   return { controls, document, window, streams, counts, requests, timers,
     evaluate: (code) => vm.runInContext(code, context),
@@ -561,31 +567,31 @@ test('app filter options come from dashboard.providers, keep selection across re
   assert.deepEqual(h.rows().map((node) => node.dataset.threadId), ['synthetic-0', 'synthetic-1']);
 });
 
-test('fetches attach AbortSignal.timeout(10_000) when available, set low priority on timer polls, and still work without AbortSignal', async () => {
+test('fetches use 30 s timeout for dashboard, 10 s for open, low priority on timer polls, and still work without AbortSignal', async () => {
   const timeouts = [];
   class FakeAbortSignal {
     static timeout(ms) { const token = { kind: 'timeout', ms }; timeouts.push(ms); return token; }
   }
   const h = harness(board(1), source, { AbortSignal: FakeAbortSignal });
   await settle();
-  assert.deepEqual(h.requests[0].signal, { kind: 'timeout', ms: 10_000 });
+  assert.deepEqual(h.requests[0].signal, { kind: 'timeout', ms: 30_000 });
   assert.equal(h.requests[0].priority, undefined);
-  // Background timer poll sets priority: 'low' and attaches the timeout signal.
+  // Background timer poll sets priority: 'low' and attaches the 30 s timeout signal.
   h.queue(response(null, '"synthetic-1"', 304));
   await h.runTimer();
   assert.equal(h.requests.at(-1).priority, 'low');
-  assert.deepEqual(h.requests.at(-1).signal, { kind: 'timeout', ms: 10_000 });
+  assert.deepEqual(h.requests.at(-1).signal, { kind: 'timeout', ms: 30_000 });
   // Forced refresh does not send low priority.
   await h.refresh(response(board(1), '"synthetic-2"'), true);
   assert.equal(h.requests.at(-1).priority, undefined);
-  assert.deepEqual(h.requests.at(-1).signal, { kind: 'timeout', ms: 10_000 });
-  // Open action attaches the timeout signal too (and triggers a follow-up refresh).
+  assert.deepEqual(h.requests.at(-1).signal, { kind: 'timeout', ms: 30_000 });
+  // Open action uses the 10 s timeout signal (and triggers a follow-up 30 s dashboard refresh).
   h.queue(response({ opened: true }));
   h.queue(response(null, '"synthetic-2"', 304));
   await h.row().emit('click');
   const openReq = h.requests.find((request) => request.url === '/api/threads/synthetic-0/open');
   assert.deepEqual(openReq?.signal, { kind: 'timeout', ms: 10_000 });
-  assert.deepEqual(timeouts, [10_000, 10_000, 10_000, 10_000, 10_000]);
+  assert.deepEqual(timeouts, [30_000, 30_000, 30_000, 10_000, 30_000]);
   // Without AbortSignal in the realm, both fetches omit signal and succeed.
   const plain = harness(board(1));
   await settle();
@@ -595,6 +601,35 @@ test('fetches attach AbortSignal.timeout(10_000) when available, set low priorit
   await plain.row().emit('click');
   const plainOpen = plain.requests.find((request) => request.url === '/api/threads/synthetic-0/open');
   assert.equal('signal' in plainOpen, false);
+});
+
+test('a dashboard reply after 12 s renders the list and a slow or timed-out refresh keeps the shown list', async () => {
+  const signals = [];
+  class ClockAbortSignal {
+    constructor(ms) { this.ms = ms; this.aborted = false; signals.push(this); }
+    static timeout(ms) { return new ClockAbortSignal(ms); }
+  }
+  const initialLoad = Promise.withResolvers();
+  const h = harness(initialLoad.promise, source, { AbortSignal: ClockAbortSignal });
+  // Advance 12 s: still well under the 30 s dashboard timeout, so the reply renders the list.
+  h.setTime(epoch + 12_000);
+  assert.equal(signals[0].ms, 30_000);
+  assert.equal(signals[0].aborted, false);
+  initialLoad.resolve(response(board(3), '"slow-1"'));
+  await settle();
+  assert.deepEqual(h.rows().map((node) => node.dataset.threadId), ['synthetic-0', 'synthetic-1', 'synthetic-2']);
+  // A slow subsequent refresh keeps the shown list while in flight and if it later times out at 30 s.
+  const slowRefresh = Promise.withResolvers();
+  h.queue(slowRefresh.promise);
+  const active = h.evaluate('refresh()');
+  h.setTime(epoch + 24_000);
+  assert.equal(h.rows().length, 3);
+  h.setTime(epoch + 42_000);
+  signals[1].aborted = true;
+  slowRefresh.reject(new DOMException('The operation was aborted due to timeout', 'TimeoutError'));
+  await active;
+  assert.deepEqual(h.rows().map((node) => node.dataset.threadId), ['synthetic-0', 'synthetic-1', 'synthetic-2']);
+  assert.ok(h.controls.notice.textContent.includes('timeout'));
 });
 
 test('Map.groupBy preserves provider, project, and sorted row order across 3 providers and 5 projects', async () => {
