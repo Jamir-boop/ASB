@@ -14,9 +14,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import local.asb.companion.ui.SessionChatButton
 import java.util.Collections
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -44,7 +46,9 @@ import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -61,6 +65,8 @@ import local.asb.companion.ui.CHAT_EMPTY
 import local.asb.companion.ui.CHAT_FAILED
 import local.asb.companion.ui.CHAT_CANNOT_REACH_PC
 import local.asb.companion.ui.DRAFT_CUT_NOTICE
+import local.asb.companion.ui.DRAFT_LIMIT
+import local.asb.companion.ui.DRAFT_OVER_LIMIT_NOTICE
 import local.asb.companion.ui.STOP_RECORDING_BACK
 import local.asb.companion.ui.Mention
 import local.asb.companion.ui.MentionItem
@@ -345,7 +351,7 @@ class ChatScreenUiTest {
         chatBody = """{"turns":[],"more":false}"""
         show(closed.copy(id = "m:aaaaaaaaaaaaaaaa:claude-desktop-code:1", remote = true, machineName = "workLP"))
         compose.waitUntil(20_000) { textShown("Read-only on the phone. Open this session on workLP to reply.") }
-        compose.onNodeWithContentDescription("More options").assertDoesNotExist()
+        compose.onNodeWithContentDescription(OPEN_ON_PC).assertDoesNotExist()
         assertFalse(textShown("Open on PC"))
         assertEquals(0, opens.size)
     }
@@ -551,6 +557,7 @@ class ChatScreenUiTest {
         )
     }
 
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
     @Test fun chatTurnShowsAttachmentChipsWithoutPcPath() {
         chatTools = true
         chatBody = """{"turns":[{"role":"peer","name":"Phone","text":"[Sent from the owner's phone (Pixel) through ASB.]",""" +
@@ -558,9 +565,13 @@ class ChatScreenUiTest {
         show()
         compose.waitUntil(20_000) { textShown("shot.png, 2 KB") }
         compose.onNodeWithText("You, from the phone").assertExists()
-        compose.onNodeWithText(ATTACHMENTS_ON_PC).assertExists()
-        val chip = compose.onNodeWithText("shot.png, 2 KB").assertExists().fetchSemanticsNode()
-        assertFalse(SemanticsActions.OnClick in chip.config)
+        for (label in listOf(ATTACHMENTS_ON_PC, "shot.png, 2 KB")) {
+            val node = compose.onNodeWithText(label, useUnmergedTree = true)
+            val layouts = mutableListOf<TextLayoutResult>()
+            node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            assertEquals(12.sp, layouts.single().layoutInput.style.fontSize)
+            assertFalse(SemanticsActions.OnClick in node.fetchSemanticsNode().config)
+        }
     }
 
     @Test fun markdownTableRendersCellsWithoutSeparatorRowAndProviderLabelsShow() {
@@ -596,8 +607,12 @@ class ChatScreenUiTest {
         compose.waitUntil(20_000) { textShown("Answer one") }
         compose.onNode(hasSetTextAction()).performTextInput("@Pix")
         compose.waitUntil(20_000) { descriptionShown("Dismiss suggestions") }
-        compose.onNodeWithText("Mention a session · 1 match").assertExists()
-        compose.onNodeWithContentDescription("Dismiss suggestions").performClick()
+        compose.onNodeWithText("Tap a session to insert · 1 match").assertExists()
+        val dismiss = compose.onNodeWithContentDescription("Dismiss suggestions")
+        val bounds = dismiss.getUnclippedBoundsInRoot()
+        assertEquals(48.dp, bounds.right - bounds.left)
+        assertEquals(48.dp, bounds.bottom - bounds.top)
+        dismiss.performClick()
         assertFalse(descriptionShown("Dismiss suggestions"))
         compose.onNode(hasSetTextAction()).assertTextContains("@Pix", substring = true)
     }
@@ -613,7 +628,7 @@ class ChatScreenUiTest {
         compose.onNodeWithText("Up to 4 files, 10 MiB each").assertExists()
     }
 
-    @Test fun toolbarBackWhileRecordingStopsIntoTheDraftWithoutADialogAndCancelStaysImmediate() {
+    @Test fun toolbarBackWhileRecordingStopsIntoTheDraftWithoutADialogAndDiscardStaysImmediate() {
         transcribe = true
         files = true
         chatBody = textChat
@@ -638,8 +653,11 @@ class ChatScreenUiTest {
         val stop = compose.onNode(hasText("Stop") and hasClickAction()).getUnclippedBoundsInRoot()
         assertTrue(stop.bottom - stop.top >= 48.dp)
 
-        // Cancel discards without transcribing or leaving.
-        compose.onNodeWithText("Cancel").performClick()
+        // Discard ends the recording without transcribing or leaving.
+        val discard = compose.onNode(hasText("Discard") and hasContentDescription("Discard recording"))
+        val discardBounds = discard.getUnclippedBoundsInRoot()
+        assertTrue(discardBounds.bottom - discardBounds.top >= 48.dp)
+        discard.performClick()
         compose.waitUntil(20_000) { !textShown("Recording") }
         assertFalse(audio.transcribed)
         assertEquals(0, backCalls)
@@ -887,7 +905,7 @@ class ChatScreenUiTest {
         // Recording hides Jump to latest; cancelling restores it.
         compose.onNodeWithContentDescription("Voice input").performClick()
         compose.waitUntil(20_000) { textShown("Recording") && !textShown(JUMP_TO_LATEST) }
-        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithContentDescription("Discard recording").performClick()
         compose.waitUntil(20_000) { textShown(JUMP_TO_LATEST) }
 
         // A new reply arriving on the next poll changes the pill to "New reply · Jump to latest" without moving the reader.
@@ -902,34 +920,85 @@ class ChatScreenUiTest {
     @Test fun topBarOffersOpenForLocalRowsAndShowsTheResultWithoutASendError() {
         chatBody = textChat
         show(row.copy(canOpen = true))
-        val more = compose.onNodeWithContentDescription("More options")
-        val bounds = more.getUnclippedBoundsInRoot()
+        val open = compose.onNodeWithContentDescription(OPEN_ON_PC)
+        val bounds = open.getUnclippedBoundsInRoot()
         assertEquals(48.dp, bounds.right - bounds.left)
         assertEquals(48.dp, bounds.bottom - bounds.top)
-        more.performClick()
-        compose.onNodeWithText(OPEN_ON_PC).performClick()
+        open.performClick()
         compose.waitUntil(20_000) { textShown("Opened on the PC") }
         assertEquals("/phone/v1/threads/local_1/open", opens.single().path)
         assertEquals(0, messages.size)
     }
 
-    @Test fun cutPasteAnnouncesOnceAndTheNextEditClearsIt() {
+    @Test fun toolbarTraversalGroupPrecedesTheTranscriptGroup() {
+        chatBody = textChat
+        show(row.copy(canOpen = true))
+        compose.waitUntil(20_000) { textShown("Answer one") && textShown("the PC") }
+        val topMatcher = SemanticsMatcher.expectValue(SemanticsProperties.TraversalIndex, -1f) and
+            SemanticsMatcher.expectValue(SemanticsProperties.IsTraversalGroup, true)
+        val top = compose.onNode(topMatcher, useUnmergedTree = true).fetchSemanticsNode()
+        val barNodes = listOf(compose.onNodeWithContentDescription("Back"), compose.onNodeWithText(row.title),
+            compose.onNodeWithText("the PC"), compose.onNodeWithContentDescription(OPEN_ON_PC))
+        val transcript = compose.onNodeWithText("Answer one").fetchSemanticsNode()
+        val body = generateSequence(transcript.parent) { it.parent }.last {
+            it.config.getOrElse(SemanticsProperties.IsTraversalGroup) { false }
+        }
+        for (item in barNodes) {
+            assertTrue(generateSequence(item.fetchSemanticsNode().parent) { it.parent }.any { it.id == top.id })
+        }
+        assertTrue(body.id != top.id)
+        assertEquals(top.parent?.id, body.parent?.id)
+        assertTrue(top.config[SemanticsProperties.TraversalIndex] < body.config.getOrElse(SemanticsProperties.TraversalIndex) { 0f })
+    }
+
+    @Test fun longPasteKeepsTheDraftAndPreventsSendingUntilShortened() {
+        show()
+        val field = compose.onNode(hasSetTextAction() and hasContentDescription("Message"), useUnmergedTree = true)
+        field.performClick()
+        compose.onNodeWithText("Message", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("Type @ to mention a session", useUnmergedTree = true).assertExists()
+        val draft = "a".repeat(MESSAGE_LIMIT + 1)
+        field.performTextInput(draft)
+        field.assertTextContains(draft)
+        val warning = compose.onNodeWithText(DRAFT_OVER_LIMIT_NOTICE).fetchSemanticsNode()
+        assertEquals(LiveRegionMode.Polite, warning.config[SemanticsProperties.LiveRegion])
+        val counter = compose.onNodeWithText("4001 / 4000").fetchSemanticsNode()
+        assertFalse(SemanticsProperties.LiveRegion in counter.config)
+        compose.onNodeWithText(DRAFT_CUT_NOTICE).assertDoesNotExist()
+        compose.onNodeWithText("Send").assertIsNotEnabled()
+        assertTrue(messages.isEmpty())
+        field.performTextInput("b")
+        assertEquals(warning.id, compose.onNodeWithText(DRAFT_OVER_LIMIT_NOTICE).fetchSemanticsNode().id)
+        compose.onNodeWithText("4002 / 4000").assertExists()
+        field.performTextReplacement("Shorter draft")
+        compose.onNodeWithText(DRAFT_OVER_LIMIT_NOTICE).assertDoesNotExist()
+        compose.onNodeWithText("Send").assertIsEnabled().performClick()
+        compose.waitUntil(20_000) { messages.size == 1 }
+        assertEquals("Shorter draft", requestText(messages.single()))
+    }
+
+    @Test fun pasteAboveTheHardLimitShowsTheCutNoticeAndCounter() {
         show()
         val field = compose.onNode(hasSetTextAction())
-        field.performClick()
-        compose.onNodeWithText("Type @ to mention a session", useUnmergedTree = true).assertExists()
-        field.performTextInput("a".repeat(MESSAGE_LIMIT + 1))
-        val warning = compose.onNodeWithText(DRAFT_CUT_NOTICE).fetchSemanticsNode()
-        assertTrue(SemanticsProperties.LiveRegion in warning.config)
-        compose.onNodeWithContentDescription(DRAFT_LIMIT_ANNOUNCEMENT).assertDoesNotExist()
+        val kept = "x".repeat(DRAFT_LIMIT)
+        field.performTextInput(kept + "extra")
+        field.assertTextContains(kept)
+        assertEquals(LiveRegionMode.Polite,
+            compose.onNodeWithText(DRAFT_CUT_NOTICE).fetchSemanticsNode().config[SemanticsProperties.LiveRegion])
+        compose.onNodeWithText("20000 / 4000").assertExists()
+        compose.onNodeWithText(DRAFT_OVER_LIMIT_NOTICE).assertExists()
+        compose.onNodeWithText("Send").assertIsNotEnabled()
         field.performTextReplacement("Shorter draft")
         compose.onNodeWithText(DRAFT_CUT_NOTICE).assertDoesNotExist()
     }
 
     @Test fun refreshFailureKeepsTheDraftEditableAndShowsTheNoteAboveSend() {
-        chatBody = textChat
+        chatTools = true
+        chatBody = """{"turns":[{"role":"assistant","text":"Answer one","atMs":1,"cut":false},{"role":"tool","name":"Bash","label":"run tests","state":"running","atMs":2}],"more":false}"""
         show()
-        compose.waitUntil(20_000) { textShown("Answer one") }
+        compose.waitUntil(20_000) { descriptionShown("Bash, run tests, running") }
+        compose.onNodeWithText("Running", useUnmergedTree = true).assertExists()
+        compose.onNodeWithContentDescription("Tool description, collapsed").assertDoesNotExist()
         compose.onNode(hasSetTextAction()).performTextInput("Draft")
         failChat = true
         compose.waitUntil(20_000) { textShown(CHAT_CANNOT_REACH_PC) }
@@ -938,6 +1007,11 @@ class ChatScreenUiTest {
         val send = compose.onNodeWithText("Send").getUnclippedBoundsInRoot()
         assertTrue(note.bottom < send.top)
         compose.onNodeWithText("Answer one").assertExists()
+        compose.onNodeWithText("Last seen running", useUnmergedTree = true).assertExists()
+        compose.onNodeWithContentDescription("Bash, run tests, Last seen running").assertExists()
+        failChat = false
+        compose.waitUntil(20_000) { descriptionShown("Bash, run tests, running") }
+        compose.onNodeWithText("Running", useUnmergedTree = true).assertExists()
     }
 
     @Test fun transcriptInsetsAndSpeakerDividerKeepTheNewSpacing() {
@@ -972,11 +1046,33 @@ class ChatScreenUiTest {
         assertTrue(code.bottom - code.top >= 48.dp)
         val thumbs = compose.onAllNodesWithTag("chat-scroll-thumb", useUnmergedTree = true)
         assertTrue(thumbs[0].getUnclippedBoundsInRoot().top >= code.bottom)
-        assertTrue(thumbs[1].getUnclippedBoundsInRoot().bottom <= table.top)
+        val tableThumb = thumbs[1].getUnclippedBoundsInRoot()
+        // The usual 10 dp block gap is followed by the table's 12 dp inset.
+        assertEquals(26.dp, tableThumb.top - thumbs[0].getUnclippedBoundsInRoot().bottom)
+        assertEquals(4.dp, table.top - tableThumb.bottom)
     }
 
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    @Test fun stoppedToolDescriptionWrapsToTwoLinesWithItsNameOnTheFirstLine() {
+    @Test fun proseKeepsItsMonospaceSizeAndTheNarrowTableAddsNoGap() {
+        chatBody = """{"turns":[{"role":"assistant","text":"A paragraph\n\n| A | B |\n|---|---|","atMs":1,"cut":false}],"more":false}"""
+        show()
+        compose.waitUntil(20_000) { textShown("A paragraph") }
+        val paragraph = compose.onNodeWithText("A paragraph", useUnmergedTree = true)
+        val layouts = mutableListOf<TextLayoutResult>()
+        paragraph.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        val style = layouts.single().layoutInput.style
+        assertEquals(FontFamily.Monospace, style.fontFamily)
+        assertEquals(0.sp, style.letterSpacing)
+        assertEquals(14.sp, style.fontSize)
+        assertEquals(22.sp, style.lineHeight)
+        compose.onAllNodesWithTag("chat-scroll-thumb", useUnmergedTree = true).assertCountEquals(0)
+        val table = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange),
+            useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertEquals(10.dp, table.top - paragraph.getUnclippedBoundsInRoot().bottom)
+    }
+
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test fun stoppedToolDescriptionWrapsToTwoLinesAndExpandsOnRequest() {
         chatTools = true
         val detail = "Long description ".repeat(20).trim()
         chatBody = """{"turns":[{"role":"tool","name":"Read","label":"$detail","state":"stopped","atMs":1}],"more":false}"""
@@ -989,6 +1085,17 @@ class ChatScreenUiTest {
         assertTrue(layouts.single().isLineEllipsized(1))
         val name = compose.onNodeWithText("Read", useUnmergedTree = true).getUnclippedBoundsInRoot()
         assertTrue(name.top < description.getUnclippedBoundsInRoot().top + 4.dp)
+        val expand = compose.onNodeWithContentDescription("Tool description, collapsed")
+        val bounds = expand.getUnclippedBoundsInRoot()
+        assertEquals(48.dp, bounds.right - bounds.left)
+        assertEquals(48.dp, bounds.bottom - bounds.top)
+        expand.performClick()
+        layouts.clear()
+        description.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        assertTrue(layouts.single().lineCount > 2)
+        assertFalse(layouts.single().hasVisualOverflow)
+        compose.onNodeWithContentDescription("Tool description, expanded").performClick()
+        expand.assertExists()
     }
 
     @Test fun clippedMentionCannotBePickedUntilFullyVisible() {

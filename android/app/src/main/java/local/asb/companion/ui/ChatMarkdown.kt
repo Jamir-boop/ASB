@@ -343,7 +343,7 @@ internal fun mdInline(text: String, depth: Int = 0): MdInline {
                 }
             }
             char == '[' && ")" !in missing -> {
-                // A link shows its text in the accent color and its URL is never tappable.
+                // A link shows its text without the destination or a click action.
                 val close = find(i + 1, "](")
                 val end = if (close < 0) -1 else find(close + 2, ")")
                 if (close < 0 || end < 0) { out.append('['); i++ } else {
@@ -433,7 +433,7 @@ private fun isAutolink(body: String): Boolean {
     return body.none { it == ' ' || it == '<' || it == '>' }
 }
 
-/** [inline] as a text style; a link is underlined in the accent color and carries no click annotation. */
+/** [inline] as text styles. Links have no styling or click action of their own. */
 internal fun mdAnnotated(inline: MdInline, colors: ActivityColors): AnnotatedString = buildAnnotatedString {
     append(inline.text)
     for (span in inline.spans) {
@@ -442,8 +442,7 @@ internal fun mdAnnotated(inline: MdInline, colors: ActivityColors): AnnotatedStr
         if (MdKind.Italic in span.kinds) style = style.copy(fontStyle = FontStyle.Italic)
         if (MdKind.Strike in span.kinds) style = style.copy(textDecoration = TextDecoration.LineThrough)
         if (MdKind.Code in span.kinds) style = style.copy(fontFamily = FontFamily.Monospace, background = colors.track)
-        if (MdKind.Link in span.kinds) style = style.copy(textDecoration = TextDecoration.Underline, color = colors.accent)
-        addStyle(style, span.start, span.end)
+        if (style != SpanStyle()) addStyle(style, span.start, span.end)
     }
 }
 
@@ -492,9 +491,10 @@ private fun MdBlockView(
 ) {
     when (block) {
         is MdBlock.Heading -> Text(mdAnnotated(mdInline(block.text), colors), fontSize = headingSizeSp(block.level).sp,
-            fontWeight = FontWeight.Bold, color = colors.text, modifier = Modifier.semantics(mergeDescendants = true) { heading() })
+            fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, letterSpacing = 0.sp,
+            color = colors.text, modifier = Modifier.semantics(mergeDescendants = true) { heading() })
         is MdBlock.Paragraph -> Text(mdAnnotated(mdInline(block.text), colors), fontSize = 14.sp, lineHeight = 22.sp,
-            color = colors.text)
+            fontFamily = FontFamily.Monospace, letterSpacing = 0.sp, color = colors.text)
         is MdBlock.Code -> Box(Modifier.fillMaxWidth().background(colors.track, RoundedCornerShape(4.dp))) {
             val scroll = rememberScrollState()
             val lineCount = codeLineCount(block.code)
@@ -550,11 +550,12 @@ private fun MdTableView(table: MdBlock.Table, colors: ActivityColors) {
     }
     val dividerCount = maxOf(1, rows.size - 1)
     Column(Modifier.fillMaxWidth()) {
-        HorizontalScrollIndicator(scroll, colors.background, colors.text, Modifier.padding(bottom = 6.dp))
+        HorizontalScrollIndicator(scroll, colors.background, colors.text, Modifier.padding(top = 12.dp, bottom = 4.dp))
         Layout(modifier = Modifier.fillMaxWidth().horizontalScroll(scroll), content = {
             rows.forEachIndexed { row, cells ->
                 cells.forEachIndexed { column, cell ->
                     Text(mdAnnotated(mdInline(cell), colors), fontSize = 13.sp, color = colors.text,
+                        fontFamily = FontFamily.Monospace, letterSpacing = 0.sp,
                         fontWeight = if (row == 0) FontWeight.SemiBold else null,
                         textAlign = table.alignments.getOrElse(column) { TextAlign.Start },
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp))
@@ -635,8 +636,9 @@ private fun HorizontalScrollIndicator(scroll: ScrollState, surface: Color, text:
 private fun MdEntryView(entry: MdEntry, colors: ActivityColors) {
     Row(Modifier.fillMaxWidth().padding(start = (entry.depth * 16).dp)) {
         val marker = entry.task?.let { if (it) "☑" else "☐" } ?: entry.marker
-        Text(marker, fontSize = 14.sp, lineHeight = 22.sp, color = colors.muted, modifier = Modifier.padding(end = 6.dp))
+        Text(marker, fontSize = 14.sp, lineHeight = 22.sp, fontFamily = FontFamily.Monospace, letterSpacing = 0.sp,
+            color = colors.muted, modifier = Modifier.padding(end = 6.dp))
         Text(mdAnnotated(mdInline(entry.text), colors), fontSize = 14.sp, lineHeight = 22.sp, color = colors.text,
-            modifier = Modifier.weight(1f))
+            fontFamily = FontFamily.Monospace, letterSpacing = 0.sp, modifier = Modifier.weight(1f))
     }
 }

@@ -231,7 +231,9 @@ loads `/phone/v1/threads/<id>/chat` (30 turns, with `tools=1` when `hello` sets
 top bar shows the row title on up to 2 lines (`Chat` when it has none), the PC
 name (with `CLI` when in a terminal or CLI) or member machine name and model label
 when present, and a 1 dp divider at the bottom. For local rows the PC can open,
-`More options` offers `Open on PC` and shows the result in the chat.
+the `Open on PC` icon button shows the result in the chat. Touch and hold the
+button or hover over it to show its label. TalkBack reads the top bar before
+the messages.
 Each turn uses 12 dp side insets, with no bubble: a label (`You`, `You, from the
 phone`, `Peer · <name>`, or the session's app: `Claude`, `Codex`, `OpenCode`,
 `Antigravity`, or `Assistant`) and the text as Markdown (headings, bold, italic,
@@ -240,19 +242,21 @@ items, quotes, rules, and tables as a grid with a bold header, row dividers,
 column alignment, Markdown in cells, and horizontal scroll; an unclosed code block
 runs to the end of the turn). Owner turns (`You` and `You, from the phone`) use
 the accent color for their label and have a 2 dp accent rule along the leading
-edge. Peer and assistant labels use the muted color. Chat prose uses 14 sp
-with a 22 sp line height. TalkBack can navigate to Markdown
+edge. Peer and assistant labels use the muted color. Chat prose uses monospace at 14 sp
+with a 22 sp line height and no extra letter spacing. TalkBack can navigate to Markdown
 headings. Code blocks over 24 lines show the first 10 and offer `Show all N
 lines`. A wide block shows a scroll indicator below it. A wide table shows its
-indicator above it. Links show but do not open, images show as their alt text,
-and HTML shows as text. The text can be selected and copied.
+indicator above it. Link labels show as text and do not open. Images show as
+their alt text, and HTML shows as text. The text can be selected and copied.
 
 Consecutive tool items collapse into one row (`N tool calls, M failed, K stopped`,
 with zero counts omitted and only the failure count in the error color). Tap the
 row to expand or collapse it. A single tool item shows directly. A running tool
-row shows an hourglass and `Running`. A stopped tool shows `Stopped` in the muted
-color. Descriptions can wrap to two lines. Sent attachments on a phone turn show
-under `View these files on the PC.` with each file's name and size.
+row shows an hourglass and `Running`. After a refresh failure, it shows
+`Last seen running` until a successful refresh. A stopped tool shows `Stopped`
+in the muted color. Descriptions show up to two lines. If more text is available,
+tap the arrow to expand or collapse the description. Sent attachments on a phone
+turn show under `View these files on the PC.` with each file's name and size at 12 sp.
 
 An empty chat shows `No messages yet.` With `more: true` the top shows `Older
 turns are not shown.` While scrolled up, `Jump to latest` shows above the composer.
@@ -274,12 +278,13 @@ With `live: false` the card shows only the question and its `unavailable` line
 (default `Open the session on the PC to answer.`). A 409 or 429 reply shows the
 PC's `error` text on the card.
 While the PC sends `canMessage: true` for the row (hello `message`), the chat screen
-has a message field at the bottom (4,000 code points, growing up to 6 lines) with
-Send. From 3,600 code points, the field shows a `N / 4000` count (in the error
-color at 4,000, where it reads `4000 / 4000 · Limit reached` and TalkBack says
-`4,000 character limit reached` once). If an edit exceeds the limit, the field
-keeps the first 4,000 code points. The composer shows `Text was cut to 4,000
-characters. Check your draft before you send it.` until the next edit. The send
+has a `Message` field at the bottom that grows up to 6 lines. From 3,600 code
+points, it shows a `N / 4000` count. At 4,000, it shows `4000 / 4000 · Limit reached`
+in the error color and TalkBack says `4,000 character limit reached` once. Above
+4,000 code points, the count uses the error color, Send is disabled, and
+`Shorten your message to 4,000 characters to send it.` appears. The field keeps
+up to 20,000 code points. If an edit exceeds that limit, the composer shows
+`Text was cut to 20,000 characters.` until the next edit. The send
 status shows on its own line above the action row:
 Sending; `Sent.` (or `Sent. The session reads it during its current work.` for a
 working row, or `Sent. The session gets it when it is at its prompt.` for a
@@ -299,7 +304,7 @@ another machine of the group. When the PC sets `files` in `hello` and the row ha
 `Photo` and `File` pickers.
 
 The empty, focused `Message` field shows `Type @ to mention a session`. Typing `@`
-opens a list above the field with a `Mention a session · N matches` header and a
+opens a list above the field with a `Tap a session to insert · N matches` header and a
 dismiss button. Back also closes it. The list shows 5 rows at a time (3 when the
 keyboard is open), with a scroll indicator when more rows match (up to 8). The
 matching part of the title is semibold. Scroll a row fully into view before you
@@ -307,10 +312,10 @@ can select it. Selecting a session inserts `@<title> (<reference>)` using
 `compactReference` (`asb:<4 hex>/<8 base32>`) when present, else the full `reference`.
 
 When the PC sets `transcribe` in `hello`, `Mic` records voice input. While you
-record, a timer, `Cancel`, and `Stop` replace the usual action row. TalkBack says
+record, a timer, `Discard`, and `Stop` replace the usual action row. TalkBack says
 `Recording started.` once. The hint reads `Stop or Back adds the text to your draft.`
 The Back button is labeled `Stop recording and add text to draft` for TalkBack.
-Stop and Back add the text to the draft without sending it. Only Cancel discards
+Stop and Back add the text to the draft without sending it. Only Discard discards
 the recording. A row of another machine shows `Chat` (and the composer) only
 when the PC sends `chat: true` for it. When `canMessage: false`, a local openable
 `not-live` row shows `Open the session on the PC to send a message.` and an `Open

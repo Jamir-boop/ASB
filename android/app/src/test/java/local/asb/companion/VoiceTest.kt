@@ -12,6 +12,7 @@ import local.asb.companion.net.pinnedClient
 import local.asb.companion.net.sha256Hex
 import local.asb.companion.net.voiceClient
 import local.asb.companion.ui.Composer
+import local.asb.companion.ui.DRAFT_LIMIT
 import local.asb.companion.ui.MESSAGE_LIMIT
 import local.asb.companion.ui.VOICE_FAILED_LINE
 import local.asb.companion.ui.VOICE_MAX_MS
@@ -96,13 +97,14 @@ class VoiceTest {
         assertEquals(empty.canSend(), empty.status == local.asb.companion.ui.ComposerStatus.Ready && empty.draft.isNotBlank())
         val typed = Composer().type("Draft text").append("Hello voice")
         assertEquals("Draft text Hello voice", typed.draft)
-        // A draft at the limit keeps only what fits; a cut never splits a surrogate pair.
-        val full = Composer().type("x".repeat(MESSAGE_LIMIT)).append(" more")
-        assertEquals(MESSAGE_LIMIT, full.draft.codePointCount(0, full.draft.length))
-        // A draft one short of the limit takes the space and no half of the astral pair after it.
-        val astral = Composer().type("😀".repeat(MESSAGE_LIMIT - 1)).append("😀😀")
-        assertEquals("😀".repeat(MESSAGE_LIMIT - 1) + " ", astral.draft)
-        assertEquals(MESSAGE_LIMIT, astral.draft.codePointCount(0, astral.draft.length))
+        // An append can take the draft above the send limit. It still keeps the text for editing.
+        val over = Composer().type("x".repeat(MESSAGE_LIMIT)).append("more")
+        assertTrue(over.draft.endsWith(" more"))
+        assertFalse(over.canSend())
+        // A draft one short of the hard limit takes only the space, with no partial surrogate pair.
+        val astral = Composer().type("😀".repeat(DRAFT_LIMIT - 1)).append("😀😀")
+        assertEquals("😀".repeat(DRAFT_LIMIT - 1) + " ", astral.draft)
+        assertTrue(astral.draftCut)
         // An edit after a Refused reply is still a new draft, so the append takes the same path.
         assertEquals(VoiceState().note(VOICE_NO_SPEECH).note, "No speech found.")
     }

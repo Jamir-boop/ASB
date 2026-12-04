@@ -269,6 +269,10 @@ class ChatToolsTest {
 
     @Test fun toolStatusWordsNameRunningFailedAndStoppedAndMarkOnlyFailedAsError() {
         assertEquals("Running", toolStatusWord("running"))
+        assertEquals("Last seen running", toolStatusWord("running", stale = true))
+        assertEquals("Failed", toolStatusWord("failed", stale = true))
+        val running = ChatTurn("tool", "Grep", "", 1, false, state = "running")
+        assertEquals("Grep, Last seen running", toolRowSpeech(running, stale = true))
         assertEquals("Failed", toolStatusWord("failed"))
         assertNull(toolStatusWord("done"))
         assertEquals("Stopped", toolStatusWord("stopped"))

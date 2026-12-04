@@ -13,6 +13,7 @@ import local.asb.companion.ui.MENTION_MAX
 import local.asb.companion.ui.MENTION_TOO_LONG
 import local.asb.companion.ui.Mention
 import local.asb.companion.ui.MentionItem
+import local.asb.companion.ui.DRAFT_LIMIT
 import local.asb.companion.ui.MESSAGE_LIMIT
 import local.asb.companion.ui.activityColorsOf
 import local.asb.companion.ui.hex
@@ -202,14 +203,15 @@ class MentionsTest {
         assertEquals("say @Fix (asb:1/a) ", mentionInsert("say @fi", mention, fix))
     }
 
-    @Test fun anInsertPastTheMessageLimitDoesNotInsert() {
+    @Test fun anInsertCanGoAboveTheSendLimitButNotTheDraftLimit() {
         val item = MentionItem("Fix", "Claude Desktop Code", "", "asb:1/a", 0, false)
         val token = mentionToken(item) + " "
-        val room = MESSAGE_LIMIT - token.codePointCount(0, token.length)
+        val room = DRAFT_LIMIT - token.codePointCount(0, token.length)
         val text = "x".repeat(room) + "@f"
         val mention = Mention(start = room, end = room + 2, query = "f")
         val next = mentionInsert(text, mention, item)
-        assertEquals(MESSAGE_LIMIT, next!!.codePointCount(0, next.length))
+        assertEquals(DRAFT_LIMIT, next!!.codePointCount(0, next.length))
+        assertFalse(Composer().type(next).canSend())
         // One more character of draft passes the limit: no insert, and the caller shows the contract note.
         val tooLong = mentionInsert("x" + text, mention.copy(start = room + 1, end = room + 3), item)
         assertNull(tooLong)
@@ -254,16 +256,21 @@ class MentionsTest {
         assertEquals("Hello", edit.composer.draft)
         assertTrue(edit.composer.canSend())
         assertEquals("Hello", edit.field.text)
-        val long = "x".repeat(MESSAGE_LIMIT + 5)
+        val over = "x".repeat(MESSAGE_LIMIT + 5)
+        val kept = chatEdit(Composer(), Mention(), TextFieldValue(over, TextRange(over.length)), emptyList())
+        assertEquals(over, kept.composer.draft)
+        assertEquals(over, kept.field.text)
+        assertFalse(kept.composer.canSend())
+        val long = "x".repeat(DRAFT_LIMIT + 5)
         val cut = chatEdit(Composer(), Mention(), TextFieldValue(long, TextRange(long.length)), emptyList())
-        assertEquals(MESSAGE_LIMIT, cut.composer.draft.length)
+        assertEquals(DRAFT_LIMIT, cut.composer.draft.length)
         assertEquals(cut.composer.draft, cut.field.text)
-        assertEquals(MESSAGE_LIMIT, cut.field.selection.end)
+        assertEquals(DRAFT_LIMIT, cut.field.selection.end)
     }
 
     @Test fun mentionHeaderFormatsSingularAndPluralMatches() {
-        assertEquals("Mention a session · 1 match", mentionHeader(1))
-        assertEquals("Mention a session · 8 matches", mentionHeader(8))
+        assertEquals("Tap a session to insert · 1 match", mentionHeader(1))
+        assertEquals("Tap a session to insert · 8 matches", mentionHeader(8))
     }
 
     @Test fun mentionScrollThumbHandlesNoOverflowAndScrollPositions() {
