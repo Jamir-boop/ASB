@@ -63,7 +63,8 @@ internal val VOICE_RED = Color(0xffe5484d)
 const val MESSAGE_SENT = "Sent."
 const val MESSAGE_SENT_WORKING = "Sent. The session reads it during its current work."
 const val MESSAGE_SENT_AT_PROMPT = "Sent. The session gets it when it is at its prompt."
-const val MESSAGE_FAILED = "Not confirmed. Retry."
+const val MESSAGE_FAILED = "Delivery not confirmed. Retry will not send a duplicate."
+const val MESSAGE_REFUSED_NOT_LIVE = "Not sent. Open the session on the PC, then try again."
 const val MESSAGE_SENDING = "Sending"
 
 /** The line of a row that cannot get a message now, by its code; `unsupported` has none, and a missing field has no composer. */
@@ -95,6 +96,16 @@ internal fun draftAtLimit(draft: String): Boolean = draft.codePointCount(0, draf
 /** The static attachment limits line shown at the top of the Attach menu. */
 internal fun attachLimitsLine(): String =
     "Up to $MAX_ATTACHMENT_COUNT files, ${MAX_ATTACHMENT_BYTES / (1024L * 1024L)} MiB each"
+
+/** Spoken recording state, quantized to 10-second steps so a polite live region announces at most once every 10 s. */
+internal fun recordingSpeech(elapsedMs: Long): String {
+    val bucket = (elapsedMs.coerceAtLeast(0L) / 10_000L) * 10L
+    val minutes = bucket / 60L
+    val seconds = bucket % 60L
+    val minWord = if (minutes == 1L) "minute" else "minutes"
+    val secWord = if (seconds == 1L) "second" else "seconds"
+    return "Recording, $minutes $minWord $seconds $secWord"
+}
 
 enum class ComposerStatus { Ready, Sending, Sent, Failed, Refused }
 
@@ -203,8 +214,10 @@ data class Composer(
         ComposerStatus.Sent -> if (atPrompt) MESSAGE_SENT_AT_PROMPT else if (working) MESSAGE_SENT_WORKING else MESSAGE_SENT
         // A failure that may have reached the session shows the server text when it has one.
         ComposerStatus.Failed -> serverText.ifBlank { MESSAGE_FAILED }
-        ComposerStatus.Refused -> serverText
+        ComposerStatus.Refused -> if (serverText == "Open the session on the PC to send a message.") MESSAGE_REFUSED_NOT_LIVE else serverText
     }
+
+    fun noteIsError(): Boolean = status == ComposerStatus.Failed || status == ComposerStatus.Refused
 }
 
 /** After Sent the chat reads at once, and once more after 2 s. */
@@ -260,9 +273,18 @@ internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFi
         if (voice.phase == VoicePhase.Recording) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(10.dp).background(VOICE_RED, CircleShape).semantics { contentDescription = "Recording" })
-                Text("Recording", fontSize = 12.sp, color = colors.text, fontWeight = FontWeight.Medium)
-                Text(voiceTime(voiceElapsedMs), fontSize = 12.sp, color = colors.text)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.semantics(mergeDescendants = true) {
+                        liveRegion = LiveRegionMode.Polite
+                        contentDescription = recordingSpeech(voiceElapsedMs)
+                    },
+                ) {
+                    Box(Modifier.size(10.dp).background(VOICE_RED, CircleShape))
+                    Text("Recording", fontSize = 12.sp, color = colors.text, fontWeight = FontWeight.Medium)
+                    Text(voiceTime(voiceElapsedMs), fontSize = 12.sp, color = colors.text)
+                }
                 Spacer(Modifier.weight(1f))
                 TextButton(onClick = onVoiceCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
                 Button(onClick = onVoiceStop, shape = RoundedCornerShape(8.dp),
@@ -274,7 +296,7 @@ internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFi
         if (voice.phase == VoicePhase.Note) Text(voice.note, fontSize = 11.sp, color = colors.muted,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         composer.note(working, atPrompt)?.let { note ->
-            Text(note, fontSize = 11.sp, color = colors.muted,
+            Text(note, fontSize = 11.sp, color = if (composer.noteIsError()) colors.error else colors.muted,
                 modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite })
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),

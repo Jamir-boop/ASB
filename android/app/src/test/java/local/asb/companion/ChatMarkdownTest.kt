@@ -8,6 +8,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import local.asb.companion.data.Palette
+import local.asb.companion.data.contrast
 import local.asb.companion.ui.MdBlock
 import local.asb.companion.ui.MdEntry
 import local.asb.companion.ui.MdKind
@@ -18,17 +19,21 @@ import local.asb.companion.ui.chatBarTitle
 import local.asb.companion.ui.chatTurnLabel
 import local.asb.companion.ui.chatTurnLabelIsYours
 import local.asb.companion.ui.headingSizeSp
+import local.asb.companion.ui.hex
 import local.asb.companion.ui.isThematicBreak
 import local.asb.companion.ui.listEntry
 import local.asb.companion.ui.mdAnnotated
 import local.asb.companion.ui.mdBlocks
 import local.asb.companion.ui.mdInline
 import local.asb.companion.ui.phoneTurnText
+import local.asb.companion.ui.scrollThumbColor
+import local.asb.companion.ui.scrollThumbRange
 import local.asb.companion.data.ChatTurn
 import local.asb.companion.data.Thread
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -283,7 +288,8 @@ class ChatMarkdownTest {
     @Test fun theTurnLabelsFollowTheRole() {
         assertEquals("You", chatTurnLabel(ChatTurn("user", "", "x", 1, false)))
         assertEquals("You, from the phone", chatTurnLabel(ChatTurn("peer", "Pixel", "x", 1, false, fromPhone = true)))
-        assertEquals("docs", chatTurnLabel(ChatTurn("peer", "docs", "x", 1, false)))
+        assertEquals("Peer · docs", chatTurnLabel(ChatTurn("peer", "docs", "x", 1, false)))
+        assertEquals("Peer", chatTurnLabel(ChatTurn("peer", "", "x", 1, false)))
         assertEquals("Claude", chatTurnLabel(ChatTurn("assistant", "", "x", 1, false), "claude-desktop-code"))
         assertEquals("Codex", chatTurnLabel(ChatTurn("assistant", "", "x", 1, false), "codex"))
         assertEquals("OpenCode", chatTurnLabel(ChatTurn("assistant", "", "x", 1, false), "opencode"))
@@ -291,8 +297,9 @@ class ChatMarkdownTest {
         assertEquals("Assistant", chatTurnLabel(ChatTurn("assistant", "", "x", 1, false)))
         assertTrue(chatTurnLabelIsYours(ChatTurn("user", "", "x", 1, false)))
         assertTrue(chatTurnLabelIsYours(ChatTurn("peer", "Pixel", "x", 1, false, fromPhone = true)))
+        assertFalse(chatTurnLabelIsYours(ChatTurn("peer", "docs", "x", 1, false)))
         assertFalse(chatTurnLabelIsYours(ChatTurn("assistant", "", "x", 1, false)))
-        assertNotEquals("docs", chatTurnLabel(ChatTurn("peer", "docs", "x", 1, false, fromPhone = true)))
+        assertNotEquals("Peer · docs", chatTurnLabel(ChatTurn("peer", "docs", "x", 1, false, fromPhone = true)))
     }
 
     @Test fun aPhoneTurnStillDropsItsFirstLine() {
@@ -338,5 +345,41 @@ class ChatMarkdownTest {
         assertEquals("", chatBarSubtitle(Thread(title = "Fix")))
         assertEquals("", chatBarSubtitle(null))
         assertEquals("Chat", CHAT_TITLE)
+    }
+
+    @Test fun horizontalScrollThumbTracksOverflowAndMeetsContrastFloor() {
+        assertNull(scrollThumbRange(0, 0, 300))
+        assertNull(scrollThumbRange(0, -1, 300))
+        assertNull(scrollThumbRange(0, Int.MAX_VALUE, 300))
+
+        val start = scrollThumbRange(0, 300, 300)!!
+        assertEquals(0f, start.first, 0.001f)
+        assertEquals(0.5f, start.second, 0.001f)
+
+        val end = scrollThumbRange(300, 300, 300)!!
+        assertEquals(0.5f, end.first, 0.001f)
+        assertEquals(1f, end.second, 0.001f)
+
+        val clamped = scrollThumbRange(0, 10_000, 100)!!
+        assertEquals(0.15f, clamped.second - clamped.first, 0.001f)
+
+        for (palette in listOf(
+            Palette(),
+            Palette(background = "#000000", text = "#ffffff", accent = "#ffb900", muted = "#bcbcbc", divider = "#030303"),
+            Palette(background = "#ffffff", text = "#111111", accent = "#0055cc", muted = "#555555", divider = "#dddddd"),
+        )) {
+            val theme = activityColorsOf(palette)
+            val tableThumb = scrollThumbColor(theme.background, theme.text)
+            val codeThumb = scrollThumbColor(theme.track, theme.text)
+            assertTrue(contrast(tableThumb.hex(), theme.background.hex()) >= 3.0)
+            assertTrue(contrast(codeThumb.hex(), theme.track.hex()) >= 3.0)
+        }
+    }
+
+    @Test fun codeBlocksUseEighteenSpLineHeightAndScrollIndicatorReplacesScrollFade() {
+        val source = java.io.File("src/main/java/local/asb/companion/ui/ChatMarkdown.kt").readText()
+        assertFalse(source.contains("scrollFade"))
+        assertTrue(source.contains("lineHeight = 18.sp"))
+        assertTrue(source.contains("HorizontalScrollIndicator("))
     }
 }

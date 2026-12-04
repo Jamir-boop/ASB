@@ -14,8 +14,10 @@ import local.asb.companion.ui.MentionItem
 import local.asb.companion.ui.MESSAGE_LIMIT
 import local.asb.companion.ui.mentionAfterEdit
 import local.asb.companion.ui.mentionCandidates
+import local.asb.companion.ui.mentionHeader
 import local.asb.companion.ui.mentionInsert
 import local.asb.companion.ui.mentionQuery
+import local.asb.companion.ui.mentionScrollThumb
 import local.asb.companion.ui.mentionTitle
 import local.asb.companion.ui.mentionToken
 import org.junit.Assert.assertEquals
@@ -212,7 +214,8 @@ class MentionsTest {
         val source = java.io.File("src/main/java/local/asb/companion/ui/Mentions.kt").readText()
         assertTrue(source.contains("clickable(role = Role.Button)"))
         assertTrue(source.contains("contentDescription = item.title"))
-        assertTrue(source.contains("plural(mention.items.size, \"session\")"))
+        assertTrue(source.contains("mentionHeader("))
+        assertTrue(source.contains("3.dp"))
         assertTrue(source.contains("Dismiss suggestions"))
         assertTrue(source.contains("48.dp"))
         val composer = java.io.File("src/main/java/local/asb/companion/ui/Composer.kt").readText()
@@ -236,5 +239,33 @@ class MentionsTest {
         assertEquals(MESSAGE_LIMIT, cut.composer.draft.length)
         assertEquals(cut.composer.draft, cut.field.text)
         assertEquals(MESSAGE_LIMIT, cut.field.selection.end)
+    }
+
+    @Test fun mentionHeaderFormatsSingularAndPluralMatches() {
+        assertEquals("Mention a session · 1 match", mentionHeader(1))
+        assertEquals("Mention a session · 8 matches", mentionHeader(8))
+    }
+
+    @Test fun mentionScrollThumbHandlesNoOverflowAndScrollPositions() {
+        assertNull(mentionScrollThumb(0, 0, 240))
+        assertNull(mentionScrollThumb(0, Int.MAX_VALUE, 240))
+        assertNull(mentionScrollThumb(0, -10, 240))
+
+        val top = mentionScrollThumb(0, 240, 240)!!
+        assertEquals(0f, top.first, 1e-5f)
+        assertEquals(0.5f, top.second, 1e-5f)
+
+        val mid = mentionScrollThumb(120, 240, 240)!!
+        assertEquals(0.25f, mid.first, 1e-5f)
+        assertEquals(0.75f, mid.second, 1e-5f)
+
+        val bottom = mentionScrollThumb(240, 240, 240)!!
+        assertEquals(0.5f, bottom.first, 1e-5f)
+        assertEquals(1f, bottom.second, 1e-5f)
+
+        val tiny = mentionScrollThumb(500, 10_000, 10)!!
+        assertTrue(tiny.first in 0f..1f)
+        assertTrue(tiny.second in 0f..1f)
+        assertEquals(0.15f, tiny.second - tiny.first, 1e-5f)
     }
 }

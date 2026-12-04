@@ -94,7 +94,7 @@ const val CHAT_FAILED = "Cannot load the chat. Retrying."
 const val CHAT_REFRESH_FAILED = "Showing the last loaded messages. Retrying."
 const val CHAT_REFRESH_CHECK = "Check that ASB runs on the PC and that the phone can reach it."
 const val CHAT_EMPTY = "No messages yet."
-const val CHAT_READ_ONLY = "Read-only on the phone."
+const val CHAT_READ_ONLY = "Read-only on the phone. To reply, use the session on the PC."
 const val CHAT_OLDER = "Older turns are not shown."
 const val JUMP_TO_LATEST = "Jump to latest"
 
@@ -126,26 +126,25 @@ fun chatReadable(row: Thread?): Boolean = row?.provider != "antigravity"
  * failed read. The tag lives only in this screen state: it is gone when the screen closes.
  */
 internal data class ChatState(val reply: ChatReply? = null, val off: Boolean = false, val none: Boolean = false,
-    val failed: Boolean = false, val etag: String? = null, val failures: Int = 0)
+    val failed: Boolean = false, val etag: String? = null)
 
 /**
  * The state after a poll gave [result]: Off drops the text at once, NoChat and Failed keep the last turns, a failed first read
  * shows the retry note alone, and NotModified (304) keeps the last state exactly as it is (no flicker, no failed note).
  */
 internal fun chatStateAfter(state: ChatState, result: AsbApi.ChatResult): ChatState = when (result) {
-    is AsbApi.ChatResult.Shown -> ChatState(reply = result.reply, etag = result.etag, failures = 0)
+    is AsbApi.ChatResult.Shown -> ChatState(reply = result.reply, etag = result.etag)
     AsbApi.ChatResult.Off -> ChatState(off = true)
     AsbApi.ChatResult.NoChat -> ChatState(none = true)
-    AsbApi.ChatResult.Failed -> ChatState(reply = state.reply, failed = true, failures = state.failures + 1)
+    AsbApi.ChatResult.Failed -> ChatState(reply = state.reply, failed = true)
     AsbApi.ChatResult.NotModified -> state
 }
 
-/** The error banner of a failed read: first-load failure stays brief; refresh failures say the last turns stay and add a check hint after 3. */
+/** The error banner of a failed read: first-load failure stays brief; refresh failures say the last turns stay and add the check hint. */
 internal fun chatFailureNotice(state: ChatState): String? = when {
     !state.failed -> null
     state.reply == null -> CHAT_FAILED
-    state.failures >= 3 -> "$CHAT_REFRESH_FAILED $CHAT_REFRESH_CHECK"
-    else -> CHAT_REFRESH_FAILED
+    else -> "$CHAT_REFRESH_FAILED $CHAT_REFRESH_CHECK"
 }
 
 /**
@@ -388,7 +387,8 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp)
                         .semantics { liveRegion = LiveRegionMode.Polite })
             }
-            state.reply?.takeIf { readable && !state.off && !state.none }?.let { reply ->
+            val reply = state.reply?.takeIf { readable && !state.off && !state.none }
+            if (reply != null) {
                 // The weight goes on the Column's direct child; on the inner list it would not reach the Column, and the list
                 // would push the composer off the screen.
                 Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -421,24 +421,30 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                                 }
                             }
                         }
-                        if (showJumpToLatest) {
-                            OutlinedButton(
-                                onClick = {
-                                    scope.launch {
-                                        scrollToEnd(list, (if (reply.more) 1 else 0) + entries.lastIndex)
-                                    }
-                                },
-                                shape = CircleShape,
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    containerColor = colors.background,
-                                    contentColor = colors.accent,
-                                ),
-                                border = BorderStroke(1.dp, colors.edge),
-                                modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp).heightIn(min = 48.dp),
-                            ) {
-                                Text(JUMP_TO_LATEST, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+            if (reply != null && reply.turns.isNotEmpty() && showJumpToLatest) {
+                val entries = chatEntries(reply.turns)
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            scope.launch {
+                                scrollToEnd(list, (if (reply.more) 1 else 0) + entries.lastIndex)
                             }
-                        }
+                        },
+                        shape = CircleShape,
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = colors.background,
+                            contentColor = colors.accent,
+                        ),
+                        border = BorderStroke(1.dp, colors.edge),
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Text(JUMP_TO_LATEST, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -560,10 +566,10 @@ private suspend fun scrollToEnd(list: LazyListState, lastItem: Int) {
 /** The text of a turn that the owner sent from the phone: without its first line, the `[Sent from the owner's phone ...]` line. */
 internal fun phoneTurnText(text: String): String = text.substringAfter("\n", "")
 
-/** The label above a turn: `You` for the owner, `You, from the phone`, the peer's name, or the session's app. */
+/** The label above a turn: `You` for the owner, `You, from the phone`, `Peer · <name>`, or the session's app. */
 internal fun chatTurnLabel(turn: ChatTurn, provider: String = ""): String = when {
     turn.fromPhone -> PHONE_TURN_LABEL
-    turn.role == "peer" -> turn.name
+    turn.role == "peer" -> if (turn.name.isBlank()) "Peer" else "Peer · ${turn.name}"
     turn.role == "assistant" -> when (provider) {
         "codex" -> "Codex"
         "opencode" -> "OpenCode"
@@ -618,24 +624,27 @@ private fun ChatTopBar(
 ) {
     val colors = activityColors()
     Surface(color = colors.background, contentColor = colors.text) {
-        Row(
-            Modifier.fillMaxWidth().windowInsetsPadding(SafeTopBarInsets).heightIn(min = 64.dp)
-                .padding(horizontal = 4.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = colors.text)
+        Column(Modifier.fillMaxWidth()) {
+            Row(
+                Modifier.fillMaxWidth().windowInsetsPadding(SafeTopBarInsets).heightIn(min = 64.dp)
+                    .padding(horizontal = 4.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = colors.text)
+                }
+                Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
+                    Text(title, fontSize = 18.sp, lineHeight = 22.sp, maxLines = 2,
+                        overflow = TextOverflow.Ellipsis, color = colors.text)
+                    if (subtitle.isNotEmpty()) Text(subtitle, fontSize = 12.sp, color = colors.muted, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        // TalkBack reads the words above; the text stays for tests and selection.
+                        modifier = if (subtitleSpeech == subtitle) Modifier else Modifier.semantics {
+                            contentDescription = subtitleSpeech
+                        })
+                }
             }
-            Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
-                Text(title, fontSize = 18.sp, lineHeight = 22.sp, maxLines = 2,
-                    overflow = TextOverflow.Ellipsis, color = colors.text)
-                if (subtitle.isNotEmpty()) Text(subtitle, fontSize = 12.sp, color = colors.muted, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    // TalkBack reads the words above; the text stays for tests and selection.
-                    modifier = if (subtitleSpeech == subtitle) Modifier else Modifier.semantics {
-                        contentDescription = subtitleSpeech
-                    })
-            }
+            HorizontalDivider(thickness = 1.dp, color = colors.divider)
         }
     }
 }

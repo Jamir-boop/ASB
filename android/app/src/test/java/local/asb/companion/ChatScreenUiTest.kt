@@ -41,11 +41,14 @@ import local.asb.companion.net.AsbApi
 import local.asb.companion.net.MemoryPaths
 import local.asb.companion.net.sha256Hex
 import local.asb.companion.net.VoiceReply
+import local.asb.companion.ui.ATTACHMENTS_ON_PC
 import local.asb.companion.ui.AttachmentKind
 import local.asb.companion.ui.CHAT_EMPTY
 import local.asb.companion.ui.CHAT_FAILED
 import local.asb.companion.ui.CHAT_READ_ONLY
 import local.asb.companion.ui.JUMP_TO_LATEST
+import local.asb.companion.ui.MESSAGE_FAILED
+import local.asb.companion.ui.MESSAGE_REFUSED_NOT_LIVE
 import local.asb.companion.ui.MESSAGE_SENT
 import local.asb.companion.ui.MESSAGE_SENT_AT_PROMPT
 import local.asb.companion.ui.SEND_ONLY_NOTE
@@ -108,6 +111,7 @@ class ChatScreenUiTest {
     private var uploadCount = 0
     private var openError = false
     private var openDelayMs = 0L
+    private var messageResponse: ((RecordedRequest) -> MockResponse)? = null
     private var chatBody = """{"turns":[],"more":false}"""
     // The chat route's reply number: a 304 while [chatNotModified], so the screen keeps its list. The ETag is fixed.
     private val chatCalls = java.util.concurrent.atomic.AtomicInteger(0)
@@ -160,7 +164,10 @@ class ChatScreenUiTest {
                                 }
                             }
                         path.endsWith("/message") ->
-                            { messages += request; MockResponse().setBody("""{"sent":true}""") }
+                            {
+                                messages += request
+                                messageResponse?.invoke(request) ?: MockResponse().setBody("""{"sent":true}""")
+                            }
                         path.endsWith("/open") ->
                             {
                                 opens += request
@@ -201,6 +208,9 @@ class ChatScreenUiTest {
 
     private fun requestText(request: RecordedRequest): String =
         (AsbJson.parseToJsonElement(request.body.readUtf8()) as JsonObject)["text"]!!.jsonPrimitive.content
+
+    private fun requestBodyJson(request: RecordedRequest): JsonObject =
+        AsbJson.parseToJsonElement(request.body.readUtf8()) as JsonObject
 
     private val textChat = """{"turns":[""" +
         """{"role":"user","text":"Ask one","atMs":1,"cut":false},""" +
@@ -358,7 +368,8 @@ class ChatScreenUiTest {
         show(audio = audio)
         compose.waitUntil(20_000) { descriptionShown("Voice input") }
         compose.onNodeWithContentDescription("Voice input").performClick()
-        compose.waitUntil(20_000) { descriptionShown("Recording") }
+        compose.waitUntil(20_000) { descriptionShown("Recording, 0 minutes 0 seconds") }
+        assertFalse(descriptionShown("Recording"))
         compose.onNodeWithText("Stop").performClick()
         compose.waitUntil(20_000) { audio.transcribed }
         compose.onNode(hasSetTextAction()).assertTextContains("Hello voice", substring = true)
@@ -377,11 +388,12 @@ class ChatScreenUiTest {
         show(audio = audio)
         compose.waitUntil(20_000) { descriptionShown("Voice input") }
         compose.onNodeWithContentDescription("Voice input").performClick()
-        compose.waitUntil(20_000) { descriptionShown("Recording") }
+        compose.waitUntil(20_000) { descriptionShown("Recording, 0 minutes 0 seconds") }
+        assertFalse(descriptionShown("Recording"))
         compose.onNodeWithText("Stop").performClick()
         compose.waitUntil(20_000) { compose.onAllNodesWithText(VOICE_NO_SPEECH).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription("Voice input").performClick()
-        compose.waitUntil(20_000) { descriptionShown("Recording") }
+        compose.waitUntil(20_000) { descriptionShown("Recording, 0 minutes 0 seconds") }
         assertEquals(2, audio.starts)
         assertEquals(0, messages.size)
     }
@@ -514,7 +526,9 @@ class ChatScreenUiTest {
         show()
         compose.waitUntil(20_000) { textShown("shot.png, 2 KB") }
         compose.onNodeWithText("You, from the phone").assertExists()
-        compose.onNodeWithText("shot.png, 2 KB").assertExists()
+        compose.onNodeWithText(ATTACHMENTS_ON_PC).assertExists()
+        val chip = compose.onNodeWithText("shot.png, 2 KB").assertExists().fetchSemanticsNode()
+        assertFalse(SemanticsActions.OnClick in chip.config)
     }
 
     @Test fun markdownTableRendersCellsWithoutSeparatorRowAndProviderLabelsShow() {
@@ -550,6 +564,7 @@ class ChatScreenUiTest {
         compose.waitUntil(20_000) { textShown("Answer one") }
         compose.onNode(hasSetTextAction()).performTextInput("@Pix")
         compose.waitUntil(20_000) { descriptionShown("Dismiss suggestions") }
+        compose.onNodeWithText("Mention a session · 1 match").assertExists()
         compose.onNodeWithContentDescription("Dismiss suggestions").performClick()
         assertFalse(descriptionShown("Dismiss suggestions"))
         compose.onNode(hasSetTextAction()).assertTextContains("@Pix", substring = true)
@@ -610,7 +625,10 @@ class ChatScreenUiTest {
         val listNode = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex))
         listNode.performScrollToIndex(0)
         compose.waitUntil(20_000) { textShown(JUMP_TO_LATEST) }
-        compose.onNodeWithText(JUMP_TO_LATEST).assertExists()
+        val listBounds = listNode.getUnclippedBoundsInRoot()
+        val jumpBounds = compose.onNodeWithText(JUMP_TO_LATEST).assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue("Expected Jump to latest (${jumpBounds.top}) below transcript (${listBounds.bottom})",
+            jumpBounds.top >= listBounds.bottom)
 
         compose.onNodeWithText(JUMP_TO_LATEST).performClick()
         compose.waitUntil(20_000) { textShown("Turn number 30") && !textShown(JUMP_TO_LATEST) }
@@ -673,5 +691,44 @@ class ChatScreenUiTest {
         assertFalse(compose.onAllNodesWithText("|:---|---:|", substring = true).fetchSemanticsNodes().isNotEmpty())
         compose.onNodeWithText("| LA | LB |").assertExists()
         compose.onNodeWithText("  |---|---|\n  | l1 | l2 |").assertExists()
+    }
+
+    @Test fun nonPhonePeerTurnShowsPeerLabel() {
+        chatBody = """{"turns":[{"role":"peer","name":"docs","text":"Checked the changelog","atMs":1,"cut":false}],"more":false}"""
+        show()
+        compose.waitUntil(20_000) { textShown("Checked the changelog") }
+        compose.onNodeWithText("Peer · docs").assertExists()
+    }
+
+    @Test fun retryAfterNotConfirmedReusesTheSameMessageIdAndRefusalShowsExpectedNote() {
+        chatBody = textChat
+        var attempt = 0
+        messageResponse = {
+            attempt++
+            when (attempt) {
+                1 -> MockResponse().setResponseCode(500).setBody("{}")
+                2 -> MockResponse().setBody("""{"sent":true}""")
+                else -> MockResponse().setResponseCode(409)
+                    .setBody("""{"error":"Open the session on the PC to send a message."}""")
+            }
+        }
+        show()
+        compose.waitUntil(20_000) { textShown("Answer one") }
+        compose.onNode(hasSetTextAction()).performTextInput("Retry me")
+        compose.onNodeWithText("Send").performClick()
+        compose.waitUntil(20_000) { textShown(MESSAGE_FAILED) && textShown("Retry") }
+        compose.onNodeWithText("Retry").performClick()
+        compose.waitUntil(20_000) { messages.size == 2 && textShown(MESSAGE_SENT) }
+        val first = requestBodyJson(messages[0])
+        val second = requestBodyJson(messages[1])
+        assertEquals(first["messageId"]!!.jsonPrimitive.content, second["messageId"]!!.jsonPrimitive.content)
+        assertEquals("Retry me", first["text"]!!.jsonPrimitive.content)
+        assertEquals("Retry me", second["text"]!!.jsonPrimitive.content)
+
+        // Not-live refusal shows the rewritten not-live note.
+        compose.onNode(hasSetTextAction()).performTextInput("Closed now")
+        compose.onNodeWithText("Send").performClick()
+        compose.waitUntil(20_000) { textShown(MESSAGE_REFUSED_NOT_LIVE) }
+        compose.onNodeWithText(MESSAGE_REFUSED_NOT_LIVE).assertExists()
     }
 }
