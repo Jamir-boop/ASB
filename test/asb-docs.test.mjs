@@ -161,7 +161,7 @@ test('documents the optional Codex hook, trust, and the phone-first limits', asy
       'Trust all and continue', 'Continue without trusting', '`PermissionRequest`', '`^Bash$`',
       'If you allow the command on the phone, Codex skips the reviewer.', 'Running hook', 'The time with the screen off is not proven.',
       'A command over 4,000 characters gets no card.', '(`0.171.0-alpha.13`) with a loopback model fixture.',
-      'The live app UI was not tested.', 'a second card can come with no alert',
+      'The live app UI was not tested.', 'alerts again for a new request',
       'up to 30 s late, or not at all']) assert.ok(doc.includes(fact), `${file}: ${fact}`);
   }
 });
