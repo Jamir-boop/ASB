@@ -9,8 +9,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setImmediate as turn } from 'node:timers/promises';
-import { autostartEntry, autostartMode, findRunningService, main as serviceMain, readServiceRuntime, serviceUnit,
-  sessionRestartReason, sessionUnitMarker, sessionUnitPath } from '../scripts/asb-service.mjs';
+import { autostartEntry, autostartMode, findRunningService, main as serviceMain, parseEngineEnvironment, readServiceRuntime,
+  serviceUnit, sessionRestartReason, sessionUnitMarker, sessionUnitPath } from '../scripts/asb-service.mjs';
 import { engineLogPath, readAsbBuild, shouldStartTray, startEngine, trayLauncher } from '../scripts/asb-engine.mjs';
 const engineUrl = new URL('../scripts/asb-engine.mjs', import.meta.url).href;
 import { createSwitchboardServer } from '../src/switchboard.mjs';
@@ -261,6 +261,18 @@ WantedBy=graphical-session.target
   assert.equal(removed.code, 0, removed.stderr);
   for (const file of [session, f.unit]) await assert.rejects(stat(file), { code: 'ENOENT' });
   assert.deepEqual(await f.systemctlCalls(), [...DETECT, ...ENABLE, ...DISABLE]);
+});
+
+test('parseEngineEnvironment keeps only the three display variables from the engine environ', () => {
+  const kept = parseEngineEnvironment(
+    'DISPLAY=:1\0WAYLAND_DISPLAY=wayland-0\0XAUTHORITY=/tmp/made-up-xauth\0ASB_TEST_SECRET=made-up\0HOME=/tmp/made-up\0',
+  );
+  assert.deepEqual(Object.keys(kept).sort(), ['DISPLAY', 'WAYLAND_DISPLAY', 'XAUTHORITY']);
+  assert.equal(kept.DISPLAY, ':1');
+  assert.equal(kept.WAYLAND_DISPLAY, 'wayland-0');
+  assert.equal(kept.XAUTHORITY, '/tmp/made-up-xauth');
+  assert.equal('ASB_TEST_SECRET' in kept, false);
+  assert.equal('HOME' in kept, false);
 });
 
 test('sessionRestartReason checks the first changed display key, then the wanted tray', () => {
