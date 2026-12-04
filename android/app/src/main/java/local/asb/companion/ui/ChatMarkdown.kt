@@ -1,5 +1,6 @@
 package local.asb.companion.ui
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -20,10 +21,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.text.AnnotatedString
@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import local.asb.companion.data.edgeColor
 
 /** A Markdown subset for chat turns: blocks to render and inline spans of the plain text. Nothing throws and nothing is dropped. */
 
@@ -454,8 +455,11 @@ private fun MdBlockView(block: MdBlock, colors: ActivityColors) {
         is MdBlock.Paragraph -> Text(mdAnnotated(mdInline(block.text), colors), fontSize = 13.sp, color = colors.text)
         is MdBlock.Code -> Box(Modifier.fillMaxWidth().background(colors.track, RoundedCornerShape(4.dp)).padding(8.dp)) {
             val scroll = rememberScrollState()
-            Column(Modifier.fillMaxWidth().scrollFade(scroll, colors.track).horizontalScroll(scroll)) {
-                Text(block.code, fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = colors.text, softWrap = false)
+            Column(Modifier.fillMaxWidth()) {
+                Column(Modifier.fillMaxWidth().horizontalScroll(scroll)) {
+                    Text(block.code, fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 18.sp, color = colors.text, softWrap = false)
+                }
+                HorizontalScrollIndicator(scroll, colors.track, colors.text)
             }
         }
         is MdBlock.Items -> Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -481,61 +485,84 @@ private fun MdTableView(table: MdBlock.Table, colors: ActivityColors) {
         listOf(table.headers) + table.rows.map { row -> List(columns) { row.getOrElse(it) { "" } } }
     }
     val dividerCount = maxOf(1, rows.size - 1)
-    Layout(modifier = Modifier.fillMaxWidth().scrollFade(scroll, colors.background).horizontalScroll(scroll), content = {
-        rows.forEachIndexed { row, cells ->
-            cells.forEachIndexed { column, cell ->
-                Text(mdAnnotated(mdInline(cell), colors), fontSize = 13.sp, color = colors.text,
-                    fontWeight = if (row == 0) FontWeight.SemiBold else null,
-                    textAlign = table.alignments.getOrElse(column) { TextAlign.Start },
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
-            }
-        }
-        repeat(dividerCount) { HorizontalDivider(thickness = 1.dp, color = colors.edge) }
-    }) { children, constraints ->
-        val maxColumn = 240.dp.roundToPx()
-        val widths = IntArray(columns) { column ->
-            rows.indices.maxOf { row ->
-                children[row * columns + column].maxIntrinsicWidth(Constraints.Infinity).coerceAtMost(maxColumn)
-            }
-        }
-        val width = constraints.constrainWidth(widths.sum())
-        val cells = rows.indices.map { row ->
-            widths.mapIndexed { column, cellWidth ->
-                children[row * columns + column].measure(Constraints.fixedWidth(cellWidth))
-            }
-        }
-        val heights = cells.map { row -> row.maxOf { it.height } }
-        val dividerHeight = 1.dp.roundToPx().coerceAtLeast(1)
-        val dividerBase = rows.size * columns
-        val dividers = List(dividerCount) { index ->
-            children[dividerBase + index].measure(Constraints.fixed(width, dividerHeight))
-        }
-        val height = heights.sum() + dividers.sumOf { it.height }
-        layout(width, constraints.constrainHeight(height)) {
-            var y = 0
-            cells.forEachIndexed { row, line ->
-                var x = 0
-                line.forEach { cell ->
-                    cell.placeRelative(x, y)
-                    x += cell.width
-                }
-                y += heights[row]
-                if (row < dividers.size) {
-                    val divider = dividers[row]
-                    divider.placeRelative(0, y)
-                    y += divider.height
+    Column(Modifier.fillMaxWidth()) {
+        Layout(modifier = Modifier.fillMaxWidth().horizontalScroll(scroll), content = {
+            rows.forEachIndexed { row, cells ->
+                cells.forEachIndexed { column, cell ->
+                    Text(mdAnnotated(mdInline(cell), colors), fontSize = 13.sp, color = colors.text,
+                        fontWeight = if (row == 0) FontWeight.SemiBold else null,
+                        textAlign = table.alignments.getOrElse(column) { TextAlign.Start },
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
                 }
             }
+            repeat(dividerCount) { HorizontalDivider(thickness = 1.dp, color = colors.edge) }
+        }) { children, constraints ->
+            val maxColumn = 240.dp.roundToPx()
+            val widths = IntArray(columns) { column ->
+                rows.indices.maxOf { row ->
+                    children[row * columns + column].maxIntrinsicWidth(Constraints.Infinity).coerceAtMost(maxColumn)
+                }
+            }
+            val width = constraints.constrainWidth(widths.sum())
+            val cells = rows.indices.map { row ->
+                widths.mapIndexed { column, cellWidth ->
+                    children[row * columns + column].measure(Constraints.fixedWidth(cellWidth))
+                }
+            }
+            val heights = cells.map { row -> row.maxOf { it.height } }
+            val dividerHeight = 1.dp.roundToPx().coerceAtLeast(1)
+            val dividerBase = rows.size * columns
+            val dividers = List(dividerCount) { index ->
+                children[dividerBase + index].measure(Constraints.fixed(width, dividerHeight))
+            }
+            val height = heights.sum() + dividers.sumOf { it.height }
+            layout(width, constraints.constrainHeight(height)) {
+                var y = 0
+                cells.forEachIndexed { row, line ->
+                    var x = 0
+                    line.forEach { cell ->
+                        cell.placeRelative(x, y)
+                        x += cell.width
+                    }
+                    y += heights[row]
+                    if (row < dividers.size) {
+                        val divider = dividers[row]
+                        divider.placeRelative(0, y)
+                        y += divider.height
+                    }
+                }
+            }
         }
+        HorizontalScrollIndicator(scroll, colors.background, colors.text)
     }
 }
 
-private fun Modifier.scrollFade(scroll: ScrollState, surface: Color): Modifier = drawWithContent {
-    drawContent()
-    if (scroll.canScrollForward && size.width > 0f) {
-        val start = (size.width - 24.dp.toPx()).coerceAtLeast(0f)
-        drawRect(Brush.horizontalGradient(listOf(surface.copy(alpha = 0f), surface), start, size.width),
-            topLeft = Offset(start, 0f), size = Size(size.width - start, size.height))
+/** The thumb start and end fractions in [0f, 1f], or null when content does not overflow. */
+internal fun scrollThumbRange(value: Int, maxValue: Int, viewport: Int): Pair<Float, Float>? {
+    if (maxValue <= 0 || maxValue == Int.MAX_VALUE) return null
+    val vp = viewport.coerceAtLeast(1)
+    val fraction = (vp.toFloat() / (vp.toFloat() + maxValue.toFloat())).coerceIn(0.15f, 1f)
+    val progress = (value.toFloat() / maxValue.toFloat()).coerceIn(0f, 1f)
+    val start = progress * (1f - fraction)
+    return start to (start + fraction)
+}
+
+/** The color of the horizontal scroll thumb: at least 3:1 contrast against [surface]. */
+internal fun scrollThumbColor(surface: Color, text: Color): Color =
+    hexColor(edgeColor(surface.hex(), text.hex(), .45, listOf(surface.hex())))
+
+@Composable
+private fun HorizontalScrollIndicator(scroll: ScrollState, surface: Color, text: Color) {
+    if (scroll.maxValue == Int.MAX_VALUE) return
+    val range = scrollThumbRange(scroll.value, scroll.maxValue, scroll.viewportSize) ?: return
+    val thumb = remember(surface, text) { scrollThumbColor(surface, text) }
+    Canvas(Modifier.fillMaxWidth().padding(top = 6.dp).height(3.dp)) {
+        drawRoundRect(
+            color = thumb,
+            topLeft = Offset(range.first * size.width, 0f),
+            size = Size((range.second - range.first) * size.width, size.height),
+            cornerRadius = CornerRadius(size.height / 2f, size.height / 2f),
+        )
     }
 }
 

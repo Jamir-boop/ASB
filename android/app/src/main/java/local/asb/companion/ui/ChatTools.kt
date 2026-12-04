@@ -16,7 +16,6 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -24,6 +23,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.Locale
 import kotlin.math.roundToInt
+import local.asb.companion.R
 import local.asb.companion.data.ChatAttachment
 import local.asb.companion.data.ChatTurn
 
@@ -151,14 +152,18 @@ internal fun ChatToolRun(entry: ChatEntry.Tools, open: Boolean, onToggle: () -> 
 private fun ToolRow(turn: ChatTurn, colors: ActivityColors) {
     Row(Modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = toolRowSpeech(turn) },
         horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-        val icon = when (turn.state) {
-            "done" -> Icons.Default.Check
-            "failed" -> Icons.Default.Warning
-            "running" -> Icons.Default.Refresh
-            else -> Icons.Default.Clear
+        if (turn.state == "running") {
+            Icon(painterResource(R.drawable.ic_tool_hourglass), contentDescription = null, modifier = Modifier.size(14.dp),
+                tint = colors.muted)
+        } else {
+            val icon = when (turn.state) {
+                "done" -> Icons.Default.Check
+                "failed" -> Icons.Default.Warning
+                else -> Icons.Default.Clear
+            }
+            Icon(icon, contentDescription = null, modifier = Modifier.size(14.dp),
+                tint = if (turn.state == "failed") colors.error else colors.muted)
         }
-        Icon(icon, contentDescription = null, modifier = Modifier.size(14.dp),
-            tint = if (turn.state == "failed") colors.error else colors.muted)
         Text(turn.name, fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = colors.text, maxLines = 1,
             overflow = TextOverflow.Ellipsis)
         if (turn.state == "running") Text("Running", fontSize = 12.sp, color = colors.text, maxLines = 1)
@@ -167,13 +172,19 @@ private fun ToolRow(turn: ChatTurn, colors: ActivityColors) {
     }
 }
 
+/** Label above the sent attachment chips so the user knows the files live on the PC. */
+internal const val ATTACHMENTS_ON_PC = "Attachments on the PC"
+
 /** The chips of the files of a phone turn: the name and the size, never a path. */
 @Composable
 internal fun AttachmentChips(items: List<ChatAttachment>, colors: ActivityColors) {
-    FlowRow(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        for (item in items) Text("${item.name}, ${fileSizeText(item.size)}", fontSize = 11.sp, color = colors.muted,
-            modifier = Modifier.border(1.dp, colors.divider, RoundedCornerShape(4.dp))
-                .padding(horizontal = 8.dp, vertical = 3.dp))
+    Column(Modifier.fillMaxWidth().padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(ATTACHMENTS_ON_PC, fontSize = 11.sp, color = colors.muted)
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            for (item in items) Text("${item.name}, ${fileSizeText(item.size)}", fontSize = 11.sp, color = colors.muted,
+                modifier = Modifier.border(1.dp, colors.divider, RoundedCornerShape(4.dp))
+                    .padding(horizontal = 8.dp, vertical = 3.dp))
+        }
     }
 }

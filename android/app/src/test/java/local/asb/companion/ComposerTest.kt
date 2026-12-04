@@ -19,11 +19,14 @@ import local.asb.companion.net.MemoryPaths
 import local.asb.companion.net.MESSAGE_IN_FLIGHT
 import local.asb.companion.net.MessageReply
 import local.asb.companion.net.sha256Hex
+import local.asb.companion.ui.ATTACH_MISSING_ERROR
 import local.asb.companion.ui.Composer
+import local.asb.companion.ui.ATTACH_MISSING_ERROR
 import local.asb.companion.ui.ComposerStatus
 import local.asb.companion.ui.MESSAGE_COUNT_SHOW
 import local.asb.companion.ui.MESSAGE_FAILED
 import local.asb.companion.ui.MESSAGE_LIMIT
+import local.asb.companion.ui.MESSAGE_REFUSED_NOT_LIVE
 import local.asb.companion.ui.MESSAGE_SENT
 import local.asb.companion.ui.MESSAGE_SENT_AT_PROMPT
 import local.asb.companion.ui.MESSAGE_SENT_WORKING
@@ -35,6 +38,7 @@ import local.asb.companion.ui.draftCountText
 import local.asb.companion.ui.messageReasonLine
 import local.asb.companion.ui.newMessageId
 import local.asb.companion.ui.phoneTurnText
+import local.asb.companion.ui.recordingSpeech
 import local.asb.companion.ui.refreshAfterSend
 import local.asb.companion.ui.takeCodePoints
 import okhttp3.mockwebserver.MockResponse
@@ -115,10 +119,10 @@ class ComposerTest {
         assertTrue(failed.canSend())
         // Retry sends the same ID.
         assertEquals(messageId, failed.sending().messageId)
-        // A refusal shows the server text and keeps the draft.
+        // A refusal shows the server text (or the rewritten not-live note) and keeps the draft.
         val refused = sending.replied(MessageReply.Refused("Open the session on the PC to send a message."))
         assertEquals(ComposerStatus.Refused, refused.status)
-        assertEquals("Open the session on the PC to send a message.", refused.note(false))
+        assertEquals(MESSAGE_REFUSED_NOT_LIVE, refused.note(false))
         assertEquals("Hello", refused.draft)
         // An edit after a refusal is a new draft with a new ID, so the PC never answers it with the old stored reply.
         val edited = refused.type("Hello again")
@@ -290,5 +294,85 @@ class ComposerTest {
 
     @Test fun theAttachLimitsLineNamesTheCountAndSize() {
         assertEquals("Up to 4 files, 10 MiB each", attachLimitsLine())
+    }
+
+    @Test fun failureAndRefusalNotesUseContractTextAndErrorTone() {
+        assertEquals("Delivery not confirmed. Retry will not send a duplicate.", MESSAGE_FAILED)
+        assertEquals("Not sent. Open the session on the PC, then try again.", MESSAGE_REFUSED_NOT_LIVE)
+        assertEquals(MESSAGE_REFUSED_NOT_LIVE,
+            Composer(status = ComposerStatus.Refused, serverText = "Open the session on the PC to send a message.").note(false))
+        // Every other refusal keeps its own server/local text and is never rewritten to the not-live text.
+        for (other in listOf(
+            "Too many messages. Try again in a minute.",
+            "The message is too long.",
+            "Route is not available.",
+            "Cannot send now: the ASB message relay is not running on the PC.",
+            "This session cannot get messages from the phone.",
+            ATTACH_MISSING_ERROR,
+            "Too many files. Try again in a minute.",
+            "Invalid message.",
+            "Cannot send now. Try again on the PC.",
+            "",
+        )) {
+            assertEquals(other, Composer(status = ComposerStatus.Refused, serverText = other).note(false))
+        }
+        assertTrue(Composer(status = ComposerStatus.Failed).noteIsError())
+        assertTrue(Composer(status = ComposerStatus.Refused).noteIsError())
+        assertFalse(Composer(status = ComposerStatus.Ready).noteIsError())
+        assertFalse(Composer(status = ComposerStatus.Sending).noteIsError())
+        assertFalse(Composer(status = ComposerStatus.Sent).noteIsError())
+    }
+
+    @Test fun eachRefusalReasonFromTheServerKeepsItsOwnTextAndOnlyNotLiveRewrites() = runBlocking {
+        val cases = listOf(
+            Triple(409, "Open the session on the PC to send a message.", MESSAGE_REFUSED_NOT_LIVE),
+            Triple(429, "Too many messages. Try again in a minute.", "Too many messages. Try again in a minute."),
+            Triple(413, "The message is too long.", "The message is too long."),
+            Triple(404, "Route is not available.", "Route is not available."),
+            Triple(409, "Cannot send now: the ASB message relay is not running on the PC.",
+                "Cannot send now: the ASB message relay is not running on the PC."),
+            Triple(409, ATTACH_MISSING_ERROR, ATTACH_MISSING_ERROR),
+            Triple(409, "This session cannot get messages from the phone.",
+                "This session cannot get messages from the phone."),
+            Triple(400, "Invalid message.", "Invalid message."),
+            Triple(409, "Cannot send now. Try again on the PC.", "Cannot send now. Try again on the PC."),
+        )
+        for ((code, serverError, expectedNote) in cases) {
+            server.enqueue(reply(code, serverError))
+            val refused = Composer(draft = "Hello", messageId = messageId).sending()
+                .replied(api().sendMessage("one", messageId, "Hello", ""))
+            assertEquals(ComposerStatus.Refused, refused.status)
+            assertTrue(refused.noteIsError())
+            assertEquals("HTTP $code ($serverError)", expectedNote, refused.note(false))
+        }
+    }
+
+    @Test fun retryAfterNotConfirmedPostsTheSameMessageId() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(500).setBody("{}"))
+        server.enqueue(MockResponse().setBody("""{"sent":true}"""))
+        val client = api()
+        val first = Composer(draft = "Check build", messageId = messageId).sending()
+        val failed = first.replied(client.sendMessage("one", first.messageId, first.draft, ""))
+        assertEquals(ComposerStatus.Failed, failed.status)
+        assertEquals(MESSAGE_FAILED, failed.note(false))
+        assertEquals(messageId, failed.messageId)
+
+        val retry = failed.sending()
+        val sent = retry.replied(client.sendMessage("one", retry.messageId, retry.draft, ""))
+        assertEquals(ComposerStatus.Sent, sent.status)
+
+        val req1 = server.takeRequest().body.readUtf8()
+        val req2 = server.takeRequest().body.readUtf8()
+        assertEquals("""{"messageId":"$messageId","text":"Check build"}""", req1)
+        assertEquals(req1, req2)
+    }
+
+    @Test fun recordingSpeechQuantizesToTenSecondSteps() {
+        assertEquals("Recording, 0 minutes 0 seconds", recordingSpeech(0L))
+        assertEquals("Recording, 0 minutes 0 seconds", recordingSpeech(4_500L))
+        assertEquals("Recording, 0 minutes 0 seconds", recordingSpeech(9_999L))
+        assertEquals("Recording, 0 minutes 10 seconds", recordingSpeech(10_000L))
+        assertEquals("Recording, 1 minute 0 seconds", recordingSpeech(60_000L))
+        assertEquals("Recording, 2 minutes 10 seconds", recordingSpeech(135_000L))
     }
 }

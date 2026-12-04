@@ -228,9 +228,9 @@ class ChatScreenTest {
         val shown = ChatState(reply = parseChat(AsbJson.parseToJsonElement(sample)))
         assertEquals(ChatState(off = true), chatStateAfter(shown, AsbApi.ChatResult.Off))
         assertEquals(ChatState(none = true), chatStateAfter(shown, AsbApi.ChatResult.NoChat))
-        assertEquals(shown.copy(failed = true, failures = 1), chatStateAfter(shown, AsbApi.ChatResult.Failed))
+        assertEquals(shown.copy(failed = true), chatStateAfter(shown, AsbApi.ChatResult.Failed))
         // A failure before any turn shows the failure alone.
-        assertEquals(ChatState(failed = true, failures = 1), chatStateAfter(ChatState(), AsbApi.ChatResult.Failed))
+        assertEquals(ChatState(failed = true), chatStateAfter(ChatState(), AsbApi.ChatResult.Failed))
     }
 
     @Test fun notModifiedKeepsTheShownStateAndATagSurvivesAFailure() {
@@ -242,7 +242,7 @@ class ChatScreenTest {
             chatStateAfter(shown, AsbApi.ChatResult.Shown(shown.reply!!, "\"next\"")))
         assertEquals(ChatState(reply = shown.reply), chatStateAfter(shown, AsbApi.ChatResult.Shown(shown.reply)))
         // A failure keeps the turns and drops the tag, so the retry is a full read.
-        assertEquals(ChatState(reply = shown.reply, failed = true, failures = 1),
+        assertEquals(ChatState(reply = shown.reply, failed = true),
             chatStateAfter(shown, AsbApi.ChatResult.Failed))
     }
 
@@ -269,7 +269,7 @@ class ChatScreenTest {
         assertEquals("Showing the last loaded messages. Retrying.", CHAT_REFRESH_FAILED)
         assertEquals("Check that ASB runs on the PC and that the phone can reach it.", CHAT_REFRESH_CHECK)
         assertEquals("No messages yet.", CHAT_EMPTY)
-        assertEquals("Read-only on the phone.", CHAT_READ_ONLY)
+        assertEquals("Read-only on the phone. To reply, use the session on the PC.", CHAT_READ_ONLY)
         assertEquals("Older turns are not shown.", CHAT_OLDER)
     }
 
@@ -287,7 +287,7 @@ class ChatScreenTest {
         assertEquals("You", chatTurnLabel(ChatTurn("user", "", "Hi", 1, false), "codex"))
         assertEquals("You, from the phone",
             chatTurnLabel(ChatTurn("peer", "Phone", "Hi", 1, false, fromPhone = true), "codex"))
-        assertEquals("docs", chatTurnLabel(ChatTurn("peer", "docs", "Hi", 1, false), "codex"))
+        assertEquals("Peer · docs", chatTurnLabel(ChatTurn("peer", "docs", "Hi", 1, false), "codex"))
     }
 
     @Test fun theTopBarSubtitleIncludesLocalMachineCliAndModel() {
@@ -310,31 +310,22 @@ class ChatScreenTest {
         assertEquals("another machine", chatBarSubtitleSpeech(Thread(title = "Fix", remote = true), "studio-pc"))
     }
 
-    @Test fun failureNoticeDistinguishesFirstLoadRefreshAndThreeFailures() {
+    @Test fun failureNoticeDistinguishesFirstLoadAndRefresh() {
         val reply = parseChat(AsbJson.parseToJsonElement(sample))!!
         // First-load failure keeps the first-load text even across retries.
         val first1 = chatStateAfter(ChatState(), AsbApi.ChatResult.Failed)
-        val first3 = chatStateAfter(chatStateAfter(first1, AsbApi.ChatResult.Failed), AsbApi.ChatResult.Failed)
+        val first2 = chatStateAfter(first1, AsbApi.ChatResult.Failed)
         assertEquals(CHAT_FAILED, chatFailureNotice(first1))
-        assertEquals(CHAT_FAILED, chatFailureNotice(first3))
-        assertEquals(3, first3.failures)
-        // Refresh failures keep the last loaded turns and add the check hint at the 3rd failure.
+        assertEquals(CHAT_FAILED, chatFailureNotice(first2))
+        // Refresh failure keeps the last loaded turns and includes the check hint from the first failure.
         val shown = ChatState(reply = reply, etag = "\"w\"")
         assertNull(chatFailureNotice(shown))
         val refresh1 = chatStateAfter(shown, AsbApi.ChatResult.Failed)
         val refresh2 = chatStateAfter(refresh1, AsbApi.ChatResult.Failed)
-        val refresh3 = chatStateAfter(refresh2, AsbApi.ChatResult.Failed)
-        val refresh4 = chatStateAfter(refresh3, AsbApi.ChatResult.Failed)
-        assertEquals(1, refresh1.failures)
-        assertEquals(CHAT_REFRESH_FAILED, chatFailureNotice(refresh1))
-        assertEquals(2, refresh2.failures)
-        assertEquals(CHAT_REFRESH_FAILED, chatFailureNotice(refresh2))
-        assertEquals(3, refresh3.failures)
-        assertEquals("$CHAT_REFRESH_FAILED $CHAT_REFRESH_CHECK", chatFailureNotice(refresh3))
-        assertTrue(chatFailureNotice(refresh4)!!.contains(CHAT_REFRESH_CHECK))
-        // A good read resets the failure count and clears the notice.
-        val recovered = chatStateAfter(refresh4, AsbApi.ChatResult.Shown(reply, "\"next\""))
-        assertEquals(0, recovered.failures)
+        assertEquals("$CHAT_REFRESH_FAILED $CHAT_REFRESH_CHECK", chatFailureNotice(refresh1))
+        assertEquals("$CHAT_REFRESH_FAILED $CHAT_REFRESH_CHECK", chatFailureNotice(refresh2))
+        // A good read clears the failed flag and the notice.
+        val recovered = chatStateAfter(refresh2, AsbApi.ChatResult.Shown(reply, "\"next\""))
         assertFalse(recovered.failed)
         assertNull(chatFailureNotice(recovered))
     }

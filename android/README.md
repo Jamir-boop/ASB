@@ -226,7 +226,7 @@ button next to `Show messages`. The chat screen loads
 `/phone/v1/threads/<id>/chat` (30 turns) every 5 seconds while it is on screen and
 stops when it leaves. The top bar shows the row title (`Chat` when it has none) and
 the machine of a member row. Each turn uses the full width, with no bubble: a label
-(`You`, `You, from the phone`, the peer's name, or the session's app: `Claude`,
+(`You`, `You, from the phone`, `Peer · <name>`, or the session's app: `Claude`,
 `Codex`, `OpenCode`, `Antigravity`, or `Assistant`) and the text as
 Markdown (headings, bold, italic, strike, inline code and code blocks, lists, task
 items, quotes, rules, and tables with header, alignment, and horizontal scroll; an
@@ -248,7 +248,7 @@ PC's `error` text on the card.
 While the PC sends `canMessage: true` for the row (hello `message`), the chat screen
 has a message field at the bottom (4,000 code points) with Send. States: Sending;
 `Sent.` (or `Sent. The session reads it during its current work.` for a working
-row), then the chat reads again at once and after 2 s; `Not confirmed. Retry.` (or
+row), then the chat reads again at once and after 2 s; `Delivery not confirmed. Retry will not send a duplicate.` (or
 the PC's `error` text when the reply has one) after a network error, a timeout, a 5xx,
 or a 409 `This message is being sent.`, because the message can have arrived (Retry
 keeps the draft and its message ID, so the session gets it only once); another 400,

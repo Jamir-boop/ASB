@@ -13,6 +13,7 @@ import local.asb.companion.data.parseChat
 import local.asb.companion.net.AsbApi
 import local.asb.companion.net.MemoryPaths
 import local.asb.companion.net.sha256Hex
+import local.asb.companion.ui.ATTACHMENTS_ON_PC
 import local.asb.companion.ui.ChatEntry
 import local.asb.companion.ui.chatEntries
 import local.asb.companion.ui.chatRunAnnotated
@@ -251,5 +252,15 @@ class ChatToolsTest {
         assertEquals("800 B", fileSizeText(800))
         assertEquals("2 KB", fileSizeText(2048))
         assertEquals("1.2 MB", fileSizeText(1_258_291))
+    }
+
+    @Test fun sentAttachmentsCarryTheOnPcLabel() {
+        assertEquals("Attachments on the PC", ATTACHMENTS_ON_PC)
+    }
+
+    @Test fun runningToolRowsUseTheHourglassIconInsteadOfRefresh() {
+        val source = java.io.File("src/main/java/local/asb/companion/ui/ChatTools.kt").readText()
+        assertTrue(source.contains("ic_tool_hourglass"))
+        assertFalse(source.contains("Icons.Default.Refresh"))
     }
 }
