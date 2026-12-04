@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -30,8 +31,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -40,7 +44,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -58,6 +61,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -68,6 +72,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -95,7 +100,9 @@ const val CHAT_FAILED = "Cannot load the chat. Retrying."
 const val CHAT_REFRESH_FAILED = "Showing the last loaded messages. Retrying."
 const val CHAT_REFRESH_CHECK = "Check that ASB runs on the PC and that the phone can reach it."
 const val CHAT_EMPTY = "No messages yet."
-const val CHAT_READ_ONLY = "Read-only on the phone. To reply, use the session on the PC."
+internal const val CHAT_CANNOT_REACH_PC = "Cannot reach the PC. Sending may fail."
+internal const val STOP_RECORDING_BACK = "Stop recording and add text to draft"
+private val TranscriptInset = 12.dp
 const val CHAT_OLDER = "Older turns are not shown."
 const val JUMP_TO_LATEST = "Jump to latest"
 internal const val JUMP_TO_LATEST_NEW_REPLY = "New reply · Jump to latest"
@@ -168,10 +175,10 @@ internal fun chatPolls(initial: ChatState = ChatState(), load: suspend (String?)
  * reason (`relay`, `unsupported`, or none from an older PC), a missing `canOpen`, and a live row show none.
  */
 fun openOnPcOffered(row: Thread?): Boolean = row != null && row.canMessage == false &&
-    row.messageReason == "not-live" && row.canOpen && !row.id.startsWith("m:")
+    row.messageReason == "not-live" && canOpenLocalChatOnPc(row)
 
-/** Whether a closed-session refusal in the composer offers Open on PC: only for a local row the PC can open. */
-internal fun refusalOpenOnPcOffered(row: Thread?): Boolean = row != null && row.canOpen && !row.id.startsWith("m:")
+/** The toolbar and a closed-session refusal offer Open on PC only for an openable local row. */
+internal fun canOpenLocalChatOnPc(row: Thread?): Boolean = row != null && row.canOpen && !row.remote && !row.id.startsWith("m:")
 
 /** True when the entry at [index] is a tool run immediately following an assistant text turn. */
 internal fun isToolRunAfterAssistant(entries: List<ChatEntry>, index: Int): Boolean =
@@ -181,9 +188,9 @@ internal fun isToolRunAfterAssistant(entries: List<ChatEntry>, index: Int): Bool
 internal fun entryShowsLeadingDivider(entries: List<ChatEntry>, index: Int): Boolean =
     index > 0 && !isToolRunAfterAssistant(entries, index)
 
-/** Start horizontal padding in dp for a tool run: 24 dp directly after an assistant turn, else 16 dp. */
+/** Start horizontal padding in dp for a tool run: 20 dp directly after an assistant turn, else 12 dp. */
 internal fun toolRunStartPaddingDp(entries: List<ChatEntry>, index: Int): Int =
-    if (isToolRunAfterAssistant(entries, index)) 24 else 16
+    TranscriptInset.value.toInt() + if (isToolRunAfterAssistant(entries, index)) 8 else 0
 
 internal fun jumpToLatestVisible(hasTurns: Boolean, canScrollForward: Boolean, mentionShown: Boolean, recording: Boolean): Boolean =
     hasTurns && canScrollForward && !mentionShown && !recording
@@ -192,9 +199,12 @@ internal fun jumpToLatestLabel(hasNewReply: Boolean): String =
     if (hasNewReply) JUMP_TO_LATEST_NEW_REPLY else JUMP_TO_LATEST
 
 /** The footer line when a row cannot take phone messages: read-only for non-openable `not-live` rows, else [messageReasonLine]. */
-internal fun chatFooterLine(row: Thread): String? = when {
+internal fun chatFooterLine(row: Thread, localMachine: String = ""): String? = when {
     row.canMessage != false -> null
-    row.messageReason == "not-live" && !openOnPcOffered(row) -> CHAT_READ_ONLY
+    row.messageReason == "not-live" && !openOnPcOffered(row) -> {
+        val name = chatMachineName(row, localMachine).ifEmpty { "the PC" }
+        "Read-only on the phone. Open this session on $name to reply."
+    }
     else -> messageReasonLine(row.messageReason)
 }
 
@@ -203,10 +213,21 @@ internal data class ChatEdit(val composer: Composer, val field: TextFieldValue, 
 
 /** An edit of the field: the composer keeps the draft (Send reads it), and the field shows the draft that the limit leaves. */
 internal fun chatEdit(composer: Composer, mention: Mention, value: TextFieldValue, sessions: List<Thread>): ChatEdit {
-    val typed = composer.type(value.text)
+    val typed = if (value.text == composer.draft) composer else composer.type(value.text)
     val field = if (typed.draft == value.text) value else value.copy(text = typed.draft,
         selection = TextRange(value.selection.end.coerceAtMost(typed.draft.length)))
     return ChatEdit(typed, field, mentionAfterEdit(mention, typed.draft, minOf(value.selection.end, typed.draft.length), sessions))
+}
+
+/** A poll that only drops old turns, adds owner turns, or changes tools is not a new reply. */
+internal fun hasNewChatReply(previous: List<ChatTurn>?, turns: List<ChatTurn>): Boolean {
+    val old = previous.orEmpty().groupingBy { it }.eachCount().toMutableMap()
+    return turns.any { turn ->
+        if (turn.fromPhone || (turn.role != "assistant" && turn.role != "peer")) return@any false
+        val count = old[turn] ?: return@any true
+        if (count == 1) old.remove(turn) else old[turn] = count - 1
+        false
+    }
 }
 
 /**
@@ -260,6 +281,19 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
     var pollKey by remember(id) { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
     val list = rememberLazyListState()
+    val keepEndOnResize = remember(list) {
+        var height = 0
+        Modifier.layout { measurable, constraints ->
+            val newHeight = constraints.maxHeight
+            // Read the old scroll state before the smaller viewport makes more content scrollable.
+            if (height > 0 && newHeight < height && !list.canScrollForward) {
+                list.layoutInfo.visibleItemsInfo.lastOrNull()?.let { list.requestScrollToItem(it.index, it.size) }
+            }
+            height = newHeight
+            val child = measurable.measure(constraints)
+            layout(child.width, child.height) { child.placeRelative(0, 0) }
+        }
+    }
     val showJumpToLatest by remember(list) { derivedStateOf { list.canScrollForward } }
     var hasNewReply by remember(id) { mutableStateOf(false) }
     LaunchedEffect(showJumpToLatest) { if (!showJumpToLatest) hasNewReply = false }
@@ -302,8 +336,9 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                 val text = reply as? VoiceReply.Text
                 if (text != null && text.text.isNotBlank()) {
                     // The text joins the draft as it is when the upload ends, through chatEdit so the composer keeps it.
-                    val next = composerLatest.value.append(text.text).draft
-                    val edit = chatEdit(composerLatest.value, mentionLatest.value,
+                    val appended = composerLatest.value.append(text.text)
+                    val next = appended.draft
+                    val edit = chatEdit(appended, mentionLatest.value,
                         TextFieldValue(next, selection = TextRange(next.length)), sessions)
                     composer = edit.composer
                     field = edit.field
@@ -364,11 +399,8 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                     } else if (wasAtEnd && changed) {
                         repeat(2) { withFrameNanos {} }
                         scrollToEnd(list, lastItem)
-                    } else if (!wasAtEnd && changed) {
-                        val prevTurns = previousTurns
-                        if (prevTurns == null || turns.size > prevTurns.size || turns.lastOrNull() != prevTurns.lastOrNull()) {
-                            hasNewReply = true
-                        }
+                    } else if (!wasAtEnd && changed && hasNewChatReply(previousTurns, turns)) {
+                        hasNewReply = true
                     }
                 }
                 if (next.reply != null) previousTurns = turns
@@ -422,6 +454,9 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
             title = chatBarTitle(row),
             subtitle = chatBarSubtitle(row, machineName),
             subtitleSpeech = chatBarSubtitleSpeech(row, machineName),
+            backDescription = if (recording) STOP_RECORDING_BACK else "Back",
+            onOpenOnPc = runOpenOnPc.takeIf { canOpenLocalChatOnPc(row) },
+            openingOnPc = opening,
             onBack = {
                 when {
                     voiceLatest.value.phase == VoicePhase.Recording -> transcribeRecording()
@@ -456,17 +491,18 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                     } else {
                         val entries = chatEntries(reply.turns)
                         SelectionContainer(Modifier.fillMaxSize()) {
-                            LazyColumn(state = list, modifier = Modifier.fillMaxSize(),
+                            LazyColumn(state = list, modifier = Modifier.fillMaxSize().then(keepEndOnResize),
                                 contentPadding = PaddingValues(vertical = 16.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 if (reply.more) item(key = "more") {
                                     Text(CHAT_OLDER, fontSize = 12.sp, color = colors.muted,
-                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = TranscriptInset),
                                         textAlign = TextAlign.Center)
                                 }
                                 itemsIndexed(entries, key = { index, _ -> "turn$index" }) { index, entry ->
                                     if (entryShowsLeadingDivider(entries, index)) HorizontalDivider(
-                                        Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
+                                        Modifier.padding(start = TranscriptInset, end = TranscriptInset,
+                                            top = if (entry is ChatEntry.Text) 6.dp else 0.dp, bottom = 10.dp),
                                         thickness = 1.dp, color = colors.divider)
                                     when (entry) {
                                         is ChatEntry.Text -> ChatTurnRow(
@@ -479,7 +515,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                                             },
                                             keyPrefix = "turn$index",
                                         )
-                                        is ChatEntry.Tools -> Box(Modifier.padding(start = toolRunStartPaddingDp(entries, index).dp, end = 16.dp)) {
+                                        is ChatEntry.Tools -> Box(Modifier.padding(start = toolRunStartPaddingDp(entries, index).dp, end = TranscriptInset)) {
                                             ChatToolRun(entry, entry.key in openRuns, onToggle = {
                                                 openRuns = if (entry.key in openRuns) openRuns - entry.key else openRuns + entry.key
                                             }, colors = colors)
@@ -494,7 +530,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
             if (reply != null && jumpToLatestVisible(reply.turns.isNotEmpty(), showJumpToLatest, mention.shown, recording)) {
                 val entries = chatEntries(reply.turns)
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                    Modifier.fillMaxWidth().padding(horizontal = TranscriptInset, vertical = 4.dp),
                     horizontalArrangement = Arrangement.End,
                 ) {
                     OutlinedButton(
@@ -520,11 +556,11 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
             val canMessage = row?.canMessage
             when {
                 canMessage == true -> MessageComposer(composer, working, field, mention, atPrompt = !readable, mic = transcribe, voice = voice,
-                    voiceElapsedMs = voiceElapsed, onMic = onMic, onVoiceStop = transcribeRecording,
+                    cannotReachPc = failureNotice != null && reply != null, voiceElapsedMs = voiceElapsed, onMic = onMic, onVoiceStop = transcribeRecording,
                     onVoiceCancel = cancelRecording, onDismissMention = dismissMention,
                     attach = filesAvailable && row.canAttach, onAttach = onAttach,
                     onRemoveAttachment = { key -> composer = composer.removeAttachment(key) },
-                    showRefusalOpen = refusalOpenOnPcOffered(row), openingOnPc = opening, openOnPcNote = openNote, onOpenOnPc = runOpenOnPc,
+                    showRefusalOpen = canOpenLocalChatOnPc(row), openingOnPc = opening, openOnPcNote = openNote, onOpenOnPc = runOpenOnPc,
                     onField = {
                     val edit = chatEdit(composer, mention, it, sessions)
                     composer = edit.composer
@@ -590,7 +626,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                 })
                 // An older PC sends no canMessage field: no composer and no line.
                 canMessage == false -> {
-                    chatFooterLine(row)?.let {
+                    chatFooterLine(row, machineName)?.let {
                         Text(it, fontSize = 12.sp, color = colors.muted,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp)
                                 .semantics { liveRegion = LiveRegionMode.Polite })
@@ -602,11 +638,14 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                                 modifier = Modifier.heightIn(min = 48.dp)) {
                                 Text(if (opening) OPENING else OPEN_ON_PC, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                             }
-                            if (openNote.isNotEmpty()) Text(openNote, fontSize = 11.sp, color = colors.muted,
-                                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                         }
                     }
                 }
+            }
+            if (canMessage != true && openNote.isNotEmpty()) {
+                Text(openNote, fontSize = 12.sp, color = colors.muted,
+                    modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)
+                        .semantics { liveRegion = LiveRegionMode.Polite })
             }
         }
     }
@@ -644,11 +683,14 @@ internal fun chatTurnLabelIsPeer(turn: ChatTurn): Boolean = !turn.fromPhone && t
 internal fun chatBarTitle(row: Thread?): String =
     row?.title?.replace(WHITESPACE, " ")?.trim()?.ifEmpty { null } ?: CHAT_TITLE
 
+private fun chatMachineName(row: Thread, localMachine: String): String =
+    (if (row.remote) row.machineName else localMachine).trim()
+
 private fun chatBarWhere(row: Thread, localMachine: String): List<String> = if (row.remote) {
-    listOf(row.machineName.ifEmpty { "another machine" })
+    listOf(chatMachineName(row, localMachine).ifEmpty { "another machine" })
 } else {
     listOfNotNull(
-        localMachine.trim().ifEmpty { null },
+        chatMachineName(row, localMachine).ifEmpty { null },
         "CLI".takeIf { row.surface == "cli" || row.inTerminal },
     )
 }
@@ -677,6 +719,9 @@ private fun ChatTopBar(
     title: String,
     subtitle: String,
     subtitleSpeech: String,
+    backDescription: String,
+    onOpenOnPc: (() -> Unit)?,
+    openingOnPc: Boolean,
     onBack: () -> Unit,
 ) {
     val colors = activityColors()
@@ -688,7 +733,7 @@ private fun ChatTopBar(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = colors.text)
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = backDescription, tint = colors.text)
                 }
                 Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
                     Text(title, fontSize = 18.sp, lineHeight = 22.sp, maxLines = 2,
@@ -699,6 +744,20 @@ private fun ChatTopBar(
                         modifier = if (subtitleSpeech == subtitle) Modifier else Modifier.semantics {
                             contentDescription = subtitleSpeech
                         })
+                }
+                if (onOpenOnPc != null) {
+                    var menu by remember { mutableStateOf(false) }
+                    Box {
+                        IconButton(onClick = { menu = true }, modifier = Modifier.size(48.dp)) {
+                            Icon(Icons.Default.MoreVert, contentDescription = "More options", tint = colors.text)
+                        }
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            DropdownMenuItem(text = { Text(OPEN_ON_PC) }, enabled = !openingOnPc, onClick = {
+                                menu = false
+                                onOpenOnPc()
+                            })
+                        }
+                    }
                 }
             }
             HorizontalDivider(thickness = 1.dp, color = colors.divider)
@@ -722,11 +781,13 @@ private fun ChatTurnRow(
 ) {
     val yours = chatTurnLabelIsYours(turn)
     val outer = if (yours) {
-        Modifier.fillMaxWidth().padding(start = 6.dp, end = 16.dp).drawBehind {
-            drawRect(colors.accent, topLeft = Offset.Zero, size = Size(2.dp.toPx(), size.height))
-        }.padding(start = 10.dp)
+        Modifier.fillMaxWidth().padding(start = 6.dp, end = TranscriptInset).drawBehind {
+            val width = 2.dp.toPx()
+            val start = if (layoutDirection == LayoutDirection.Ltr) 0f else size.width - width
+            drawRect(colors.accent, topLeft = Offset(start, 0f), size = Size(width, size.height))
+        }.padding(start = TranscriptInset - 6.dp)
     } else {
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+        Modifier.fillMaxWidth().padding(horizontal = TranscriptInset)
     }
     Box(outer) {
         Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}) {

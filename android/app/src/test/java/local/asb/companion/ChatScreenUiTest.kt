@@ -5,8 +5,12 @@ import android.app.Application
 import java.net.InetAddress
 import java.util.concurrent.TimeUnit
 import androidx.test.core.app.ApplicationProvider
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import local.asb.companion.ui.SessionChatButton
 import java.util.Collections
@@ -18,6 +22,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -26,14 +31,20 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.dp
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -48,7 +59,13 @@ import local.asb.companion.ui.ATTACHMENTS_ON_PC
 import local.asb.companion.ui.AttachmentKind
 import local.asb.companion.ui.CHAT_EMPTY
 import local.asb.companion.ui.CHAT_FAILED
-import local.asb.companion.ui.CHAT_READ_ONLY
+import local.asb.companion.ui.CHAT_CANNOT_REACH_PC
+import local.asb.companion.ui.DRAFT_CUT_NOTICE
+import local.asb.companion.ui.STOP_RECORDING_BACK
+import local.asb.companion.ui.Mention
+import local.asb.companion.ui.MentionItem
+import local.asb.companion.ui.MentionList
+import local.asb.companion.ui.activityColors
 import local.asb.companion.ui.DRAFT_LIMIT_ANNOUNCEMENT
 import local.asb.companion.ui.JUMP_TO_LATEST
 import local.asb.companion.ui.JUMP_TO_LATEST_NEW_REPLY
@@ -83,6 +100,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /**
  * The chat screen as the user uses it, on the real ChatScreen composable and a MockWebServer: the composer's Send state, the
@@ -121,7 +139,8 @@ class ChatScreenUiTest {
     private var openError = false
     private var openDelayMs = 0L
     private var messageResponse: ((RecordedRequest) -> MockResponse)? = null
-    private var chatBody = """{"turns":[],"more":false}"""
+    @Volatile private var failChat = false
+    @Volatile private var chatBody = """{"turns":[],"more":false}"""
     // The chat route's reply number: a 304 while [chatNotModified], so the screen keeps its list. The ETag is fixed.
     private val chatCalls = java.util.concurrent.atomic.AtomicInteger(0)
     private val chatIfNoneMatch = Collections.synchronizedList(mutableListOf<String?>())
@@ -166,7 +185,8 @@ class ChatScreenUiTest {
                                 chatPaths += path
                                 chatIfNoneMatch += request.getHeader("If-None-Match")
                                 chatCalls.incrementAndGet()
-                                if (chatNotModified && request.getHeader("If-None-Match") == chatEtag) {
+                                if (failChat) MockResponse().setResponseCode(503).setBody("{}")
+                                else if (chatNotModified && request.getHeader("If-None-Match") == chatEtag) {
                                     MockResponse().setResponseCode(304)
                                 } else {
                                     MockResponse().setHeader("ETag", chatEtag).setBody(chatBody)
@@ -324,7 +344,8 @@ class ChatScreenUiTest {
     @Test fun noOpenButtonForAMemberRow() {
         chatBody = """{"turns":[],"more":false}"""
         show(closed.copy(id = "m:aaaaaaaaaaaaaaaa:claude-desktop-code:1", remote = true, machineName = "workLP"))
-        compose.waitUntil(20_000) { textShown(CHAT_READ_ONLY) }
+        compose.waitUntil(20_000) { textShown("Read-only on the phone. Open this session on workLP to reply.") }
+        compose.onNodeWithContentDescription("More options").assertDoesNotExist()
         assertFalse(textShown("Open on PC"))
         assertEquals(0, opens.size)
     }
@@ -413,20 +434,22 @@ class ChatScreenUiTest {
             """{"role":"user","text":"Ask one","atMs":1,"cut":false},""" +
             """{"role":"tool","name":"Bash","label":"run the tests","state":"done","atMs":2},""" +
             """{"role":"tool","name":"Read","label":"read the notes","state":"done","atMs":3},""" +
-            """{"role":"tool","name":"Edit","label":"edit the notes","state":"done","atMs":4},""" +
+            """{"role":"tool","name":"Edit","label":"Stopped editing the notes","state":"stopped","atMs":4},""" +
             """{"role":"assistant","text":"Answer one","atMs":5,"cut":false}],"more":false}"""
         show()
         // The hello offers tools, so the app asks its chat reads with tools=1.
         compose.waitUntil(20_000) { chatPaths.any { it.contains("tools=1") } }
-        compose.waitUntil(20_000) { descriptionShown("3 tool calls, collapsed") }
+        compose.waitUntil(20_000) { descriptionShown("3 tool calls, 1 stopped, collapsed") }
+        compose.onNodeWithText("3 tool calls, 1 stopped", useUnmergedTree = true).assertExists()
         compose.onNode(hasContentDescription("Bash", substring = true)).assertDoesNotExist()
-        compose.onNodeWithContentDescription("3 tool calls, collapsed").performClick()
-        compose.onNodeWithContentDescription("3 tool calls, expanded").assertExists()
+        compose.onNodeWithContentDescription("3 tool calls, 1 stopped, collapsed").performClick()
+        compose.onNodeWithContentDescription("3 tool calls, 1 stopped, expanded").assertExists()
         compose.onNode(hasContentDescription("Bash", substring = true)).assertExists()
         compose.onNode(hasContentDescription("Read", substring = true)).assertExists()
-        compose.onNode(hasContentDescription("Edit", substring = true)).assertExists()
-        compose.onNodeWithContentDescription("3 tool calls, expanded").performClick()
-        compose.onNodeWithContentDescription("3 tool calls, collapsed").assertExists()
+        compose.onNodeWithContentDescription("Edit, Stopped editing the notes, stopped").assertExists()
+        compose.onNodeWithText("Stopped", useUnmergedTree = true).assertExists()
+        compose.onNodeWithContentDescription("3 tool calls, 1 stopped, expanded").performClick()
+        compose.onNodeWithContentDescription("3 tool calls, 1 stopped, collapsed").assertExists()
         compose.onNode(hasContentDescription("Bash", substring = true)).assertDoesNotExist()
     }
 
@@ -603,13 +626,17 @@ class ChatScreenUiTest {
         compose.onNodeWithContentDescription("Attach file").assertIsEnabled()
         compose.onNodeWithContentDescription("Voice input").performClick()
         compose.waitUntil(20_000) { textShown("Recording") && descriptionShown(VOICE_RECORDING_STARTED) }
-        // Item 14a/b/c: polite start announcement, non-live timer, hint line, Attach disabled while recording.
+        // Item 14a/b/c: polite start announcement, non-live timer, hint line, and no regular composer actions while recording.
         val startNode = compose.onNodeWithContentDescription(VOICE_RECORDING_STARTED).fetchSemanticsNode()
         assertTrue(SemanticsProperties.LiveRegion in startNode.config)
         val timerNode = compose.onNodeWithContentDescription("Recording, 0 minutes 0 seconds").fetchSemanticsNode()
         assertFalse(SemanticsProperties.LiveRegion in timerNode.config)
         compose.onNodeWithText(VOICE_STOP_HINT).assertExists()
-        compose.onNodeWithContentDescription("Attach file").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Attach file").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Voice input").assertDoesNotExist()
+        compose.onNodeWithText("Send").assertDoesNotExist()
+        val stop = compose.onNode(hasText("Stop") and hasClickAction()).getUnclippedBoundsInRoot()
+        assertTrue(stop.bottom - stop.top >= 48.dp)
 
         // Cancel discards without transcribing or leaving.
         compose.onNodeWithText("Cancel").performClick()
@@ -622,7 +649,7 @@ class ChatScreenUiTest {
         compose.waitUntil(20_000) { textShown("Recording") }
         // Addendum A: toolbar Back does what Stop does: the transcript goes into the draft, nothing is sent, the chat
         // stays open, and no confirmation dialog exists.
-        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithContentDescription(STOP_RECORDING_BACK).performClick()
         compose.waitUntil(20_000) { audio.transcribed }
         compose.onNode(hasSetTextAction()).assertTextContains("Hello back", substring = true)
         assertEquals(0, messages.size)
@@ -679,14 +706,14 @@ class ChatScreenUiTest {
         compose.waitUntil(20_000) { textShown("Answer one") }
         compose.onNodeWithText("Open the session on the PC to send a message.").assertExists()
         compose.onNodeWithText("Open on PC").assertExists()
-        compose.onNodeWithText(CHAT_READ_ONLY).assertDoesNotExist()
+        compose.onNodeWithText("Read-only on the phone. Open this session on the PC to reply.").assertDoesNotExist()
     }
 
     @Test fun notLiveUnopenableLocalRowShowsReadOnlyWithoutOpenButton() {
         chatBody = textChat
         show(closed.copy(id = "codex:1", provider = "codex", surface = "cli", canOpen = false))
         compose.waitUntil(20_000) { textShown("Answer one") }
-        compose.onNodeWithText(CHAT_READ_ONLY).assertExists()
+        compose.onNodeWithText("Read-only on the phone. Open this session on the PC to reply.").assertExists()
         compose.onNodeWithText("Open the session on the PC to send a message.").assertDoesNotExist()
         compose.onNodeWithText("Open on PC").assertDoesNotExist()
     }
@@ -799,12 +826,12 @@ class ChatScreenUiTest {
         assertEquals("Keep this draft", second["text"]!!.jsonPrimitive.content)
     }
 
-    @Test fun tallCodeBlockFoldsToSixteenLinesAndTogglesAllLines() {
+    @Test fun tallCodeBlockFoldsToTenLinesAndTogglesAllLines() {
         val code = (1..30).joinToString("\\n") { "line_$it()" }
         chatBody = """{"turns":[{"role":"assistant","text":"```kotlin\n$code\n```","atMs":1,"cut":false}],"more":false}"""
         show()
         compose.waitUntil(20_000) { textShown("Show all 30 lines") }
-        compose.onNode(hasText("line_16()", substring = true)).assertExists()
+        compose.onNode(hasText("line_10()", substring = true)).assertExists()
         assertFalse(compose.onAllNodes(hasText("line_30()", substring = true)).fetchSemanticsNodes().isNotEmpty())
 
         compose.onNodeWithText("Show all 30 lines").performClick()
@@ -870,5 +897,149 @@ class ChatScreenUiTest {
         assertTrue(SemanticsProperties.LiveRegion in newReplyNode.config)
         compose.onNodeWithText(JUMP_TO_LATEST_NEW_REPLY).performClick()
         compose.waitUntil(20_000) { textShown("Fresh reply 31") && !textShown(JUMP_TO_LATEST_NEW_REPLY) }
+    }
+
+    @Test fun topBarOffersOpenForLocalRowsAndShowsTheResultWithoutASendError() {
+        chatBody = textChat
+        show(row.copy(canOpen = true))
+        val more = compose.onNodeWithContentDescription("More options")
+        val bounds = more.getUnclippedBoundsInRoot()
+        assertEquals(48.dp, bounds.right - bounds.left)
+        assertEquals(48.dp, bounds.bottom - bounds.top)
+        more.performClick()
+        compose.onNodeWithText(OPEN_ON_PC).performClick()
+        compose.waitUntil(20_000) { textShown("Opened on the PC") }
+        assertEquals("/phone/v1/threads/local_1/open", opens.single().path)
+        assertEquals(0, messages.size)
+    }
+
+    @Test fun cutPasteAnnouncesOnceAndTheNextEditClearsIt() {
+        show()
+        val field = compose.onNode(hasSetTextAction())
+        field.performClick()
+        compose.onNodeWithText("Type @ to mention a session", useUnmergedTree = true).assertExists()
+        field.performTextInput("a".repeat(MESSAGE_LIMIT + 1))
+        val warning = compose.onNodeWithText(DRAFT_CUT_NOTICE).fetchSemanticsNode()
+        assertTrue(SemanticsProperties.LiveRegion in warning.config)
+        compose.onNodeWithContentDescription(DRAFT_LIMIT_ANNOUNCEMENT).assertDoesNotExist()
+        field.performTextReplacement("Shorter draft")
+        compose.onNodeWithText(DRAFT_CUT_NOTICE).assertDoesNotExist()
+    }
+
+    @Test fun refreshFailureKeepsTheDraftEditableAndShowsTheNoteAboveSend() {
+        chatBody = textChat
+        show()
+        compose.waitUntil(20_000) { textShown("Answer one") }
+        compose.onNode(hasSetTextAction()).performTextInput("Draft")
+        failChat = true
+        compose.waitUntil(20_000) { textShown(CHAT_CANNOT_REACH_PC) }
+        compose.onNode(hasSetTextAction()).assertIsEnabled().assertTextContains("Draft", substring = true)
+        val note = compose.onNodeWithText(CHAT_CANNOT_REACH_PC).getUnclippedBoundsInRoot()
+        val send = compose.onNodeWithText("Send").getUnclippedBoundsInRoot()
+        assertTrue(note.bottom < send.top)
+        compose.onNodeWithText("Answer one").assertExists()
+    }
+
+    @Test fun transcriptInsetsAndSpeakerDividerKeepTheNewSpacing() {
+        chatBody = textChat
+        show()
+        compose.waitUntil(20_000) { textShown("Answer one") }
+        val list = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex)).getUnclippedBoundsInRoot()
+        val owner = compose.onNodeWithText("Ask one").getUnclippedBoundsInRoot()
+        val assistant = compose.onNodeWithText("Answer one").getUnclippedBoundsInRoot()
+        for (turn in listOf(owner, assistant)) {
+            assertEquals(12.dp, turn.left - list.left)
+            assertEquals(12.dp, list.right - turn.right)
+        }
+        // Item spacing, then 6 dp above the 1 dp divider and 10 dp below it.
+        assertEquals(27.dp, assistant.top - owner.bottom)
+    }
+
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test fun headingHasSemanticsAndTheScrollThumbsSitOnOppositeSides() {
+        val chunk = "wide".repeat(45)
+        val markdown = "# Header\\n\\n```\\n$chunk\\n```\\n\\n| $chunk | $chunk | $chunk |\\n|---|---|---|"
+        chatBody = """{"turns":[{"role":"assistant","text":"$markdown","atMs":1,"cut":false}],"more":false}"""
+        show()
+        compose.waitUntil(20_000) {
+            compose.onAllNodesWithTag("chat-scroll-thumb", useUnmergedTree = true).fetchSemanticsNodes().size == 2
+        }
+        compose.onNode(hasText("Header") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)).assertExists()
+        val horizontal = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange),
+            useUnmergedTree = true)
+        val code = horizontal[0].getUnclippedBoundsInRoot()
+        val table = horizontal[1].getUnclippedBoundsInRoot()
+        assertTrue(code.bottom - code.top >= 48.dp)
+        val thumbs = compose.onAllNodesWithTag("chat-scroll-thumb", useUnmergedTree = true)
+        assertTrue(thumbs[0].getUnclippedBoundsInRoot().top >= code.bottom)
+        assertTrue(thumbs[1].getUnclippedBoundsInRoot().bottom <= table.top)
+    }
+
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test fun stoppedToolDescriptionWrapsToTwoLinesWithItsNameOnTheFirstLine() {
+        chatTools = true
+        val detail = "Long description ".repeat(20).trim()
+        chatBody = """{"turns":[{"role":"tool","name":"Read","label":"$detail","state":"stopped","atMs":1}],"more":false}"""
+        show()
+        compose.waitUntil(20_000) { descriptionShown("Read, $detail, stopped") }
+        val layouts = mutableListOf<TextLayoutResult>()
+        val description = compose.onNodeWithText(detail, useUnmergedTree = true)
+        description.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        assertEquals(2, layouts.single().lineCount)
+        assertTrue(layouts.single().isLineEllipsized(1))
+        val name = compose.onNodeWithText("Read", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertTrue(name.top < description.getUnclippedBoundsInRoot().top + 4.dp)
+    }
+
+    @Test fun clippedMentionCannotBePickedUntilFullyVisible() {
+        var picked: MentionItem? = null
+        val items = List(8) { MentionItem("Session $it", "Provider", "", "ref-$it", 0, false) }
+        compose.setContent {
+            MentionList(Mention(start = 0, items = items), activityColors(), { picked = it }, imeVisible = true)
+        }
+        val scroll = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange))
+        val halfRow = with(compose.density) { 24.dp.toPx() }
+        scroll.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, halfRow) }
+        compose.waitUntil { scroll.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value() >= halfRow }
+        compose.onNodeWithContentDescription("Session 0").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Session 3").assertDoesNotExist()
+        scroll.performTouchInput { click(Offset(center.x, halfRow / 2)) }
+        assertEquals(null, picked)
+        scroll.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, -2 * halfRow) }
+        compose.waitUntil(5_000) { descriptionShown("Session 0") }
+        val fullyVisible = compose.onNodeWithContentDescription("Session 0")
+        val bounds = fullyVisible.getUnclippedBoundsInRoot()
+        assertTrue(bounds.bottom - bounds.top >= 48.dp)
+        fullyVisible.performClick()
+        assertEquals(items[0], picked)
+    }
+
+    @Test fun transcriptStaysAtEndDuringViewportAndDraftGrowthButDoesNotMoveAReader() {
+        val turns = (1..30).joinToString(",") { n ->
+            """{"role":"assistant","text":"Turn number $n","atMs":$n,"cut":false}"""
+        }
+        chatBody = """{"turns":[$turns],"more":false}"""
+        val height = mutableStateOf(440.dp)
+        compose.setContent {
+            Box(Modifier.height(height.value)) {
+                ChatScreen(api, "", row.id, row, emptyList(), onBack = {})
+            }
+        }
+        compose.waitUntil(20_000) { textShown("Turn number 30") && !textShown(JUMP_TO_LATEST) }
+        compose.runOnIdle { height.value = 350.dp }
+        compose.onNodeWithText("Turn number 30").assertIsDisplayed()
+        compose.onNodeWithText(JUMP_TO_LATEST).assertDoesNotExist()
+        val field = compose.onNode(hasSetTextAction())
+        field.performTextInput("Draft line\n".repeat(4))
+        compose.onNodeWithText("Turn number 30").assertIsDisplayed()
+        compose.onNodeWithText(JUMP_TO_LATEST).assertDoesNotExist()
+        val list = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex))
+        list.performScrollToIndex(6)
+        compose.waitUntil(20_000) { textShown(JUMP_TO_LATEST) }
+        val turn = compose.onNodeWithText("Turn number 7")
+        val top = turn.getUnclippedBoundsInRoot().top
+        field.performTextReplacement("Draft line\n".repeat(5))
+        assertEquals(top, turn.getUnclippedBoundsInRoot().top)
+        compose.onNodeWithText(JUMP_TO_LATEST).assertIsDisplayed()
     }
 }

@@ -48,10 +48,10 @@ internal sealed interface ChatEntry {
     data class Text(val turn: ChatTurn) : ChatEntry
 
     /**
-     * A run of tool items; [count] is its true size (a `more` item adds its count), [failed] its failed items, and [key] the `atMs`
+     * A run of tool items; [count] is its true size (a `more` item adds its count), [failed] and [stopped] the counts by state, and [key] the `atMs`
      * of its first item, which stays the same while polls add items to the run.
      */
-    data class Tools(val turns: List<ChatTurn>, val count: Int, val failed: Int, val key: Long) : ChatEntry
+    data class Tools(val turns: List<ChatTurn>, val count: Int, val failed: Int, val stopped: Int, val key: Long) : ChatEntry
 }
 
 /** The turns split into text turns and tool runs, in order. */
@@ -68,29 +68,32 @@ internal fun chatEntries(turns: List<ChatTurn>): List<ChatEntry> {
         while (index < turns.size && turns[index].role == "tool") index++
         val run = turns.subList(start, index)
         entries += ChatEntry.Tools(run, run.sumOf { if (it.more > 0) it.more else 1 }, run.count { it.state == "failed" },
-            run.first().atMs)
+            run.count { it.state == "stopped" }, run.first().atMs)
     }
     return entries
 }
 
-/** `5 tool calls` or `5 tool calls, 1 failed`; a single item says `1 tool call`. */
-internal fun chatRunLabel(count: Int, failed: Int): String =
-    "$count tool call" + (if (count == 1) "" else "s") + if (failed > 0) ", $failed failed" else ""
-
-/** The collapsed line styled so only the failed count uses [error], and the rest stays [muted]. */
-internal fun chatRunAnnotated(count: Int, failed: Int, muted: Color, error: Color): AnnotatedString = buildAnnotatedString {
-    val calls = "$count tool call" + if (count == 1) "" else "s"
-    if (failed > 0) {
-        withStyle(SpanStyle(color = muted)) { append("$calls, ") }
-        withStyle(SpanStyle(color = error)) { append("$failed failed") }
-    } else {
-        withStyle(SpanStyle(color = muted)) { append(calls) }
-    }
+/** Counts for the run; omit zero counts by state. */
+internal fun chatRunLabel(count: Int, failed: Int, stopped: Int): String = buildString {
+    append(if (count == 1) "1 tool call" else "$count tool calls")
+    if (failed > 0) append(", $failed failed")
+    if (stopped > 0) append(", $stopped stopped")
 }
 
+/** The collapsed line styled so only the failed count uses [error], and the rest stays [muted]. */
+internal fun chatRunAnnotated(count: Int, failed: Int, stopped: Int, muted: Color, error: Color): AnnotatedString =
+    buildAnnotatedString {
+        withStyle(SpanStyle(color = muted)) { append(chatRunLabel(count, 0, 0)) }
+        if (failed > 0) {
+            withStyle(SpanStyle(color = muted)) { append(", ") }
+            withStyle(SpanStyle(color = error)) { append("$failed failed") }
+        }
+        if (stopped > 0) withStyle(SpanStyle(color = muted)) { append(", $stopped stopped") }
+    }
+
 /** The TalkBack text of the collapsed line: the label and the open state. */
-internal fun chatRunSpeech(count: Int, failed: Int, open: Boolean): String =
-    chatRunLabel(count, failed) + if (open) ", expanded" else ", collapsed"
+internal fun chatRunSpeech(count: Int, failed: Int, stopped: Int, open: Boolean): String =
+    chatRunLabel(count, failed, stopped) + if (open) ", expanded" else ", collapsed"
 
 /** The TalkBack text of one tool row: `<name>, <label>, <state>`, without an empty label. */
 internal fun toolRowSpeech(turn: ChatTurn): String =
@@ -99,13 +102,11 @@ internal fun toolRowSpeech(turn: ChatTurn): String =
 /** The line of a `more` item in an open run. */
 internal fun moreText(more: Int): String = "and $more more"
 
-/** A running tool row wraps its description to 2 lines; other rows stay on 1 line. */
-internal fun toolDescriptionMaxLines(state: String): Int = if (state == "running") 2 else 1
-
 /** The status word beside a tool name, or null for completed rows. */
 internal fun toolStatusWord(state: String): String? = when (state) {
     "running" -> "Running"
     "failed" -> "Failed"
+    "stopped" -> "Stopped"
     else -> null
 }
 
@@ -135,7 +136,7 @@ internal fun ChatToolRun(entry: ChatEntry.Tools, open: Boolean, onToggle: () -> 
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 .clickable(interactionSource = null, indication = null, role = Role.Button) { onToggle() }
                 .clearAndSetSemantics {
-                    contentDescription = chatRunSpeech(entry.count, entry.failed, open)
+                    contentDescription = chatRunSpeech(entry.count, entry.failed, entry.stopped, open)
                     role = Role.Button
                     onClick { onToggle(); true }
                 }
@@ -143,7 +144,7 @@ internal fun ChatToolRun(entry: ChatEntry.Tools, open: Boolean, onToggle: () -> 
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(chatRunAnnotated(entry.count, entry.failed, colors.muted, colors.error), fontSize = 12.sp,
+            Text(chatRunAnnotated(entry.count, entry.failed, entry.stopped, colors.muted, colors.error), fontSize = 12.sp,
                 modifier = Modifier.weight(1f))
             Icon(if (open) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
                 contentDescription = null, modifier = Modifier.size(18.dp), tint = colors.muted)
@@ -160,14 +161,14 @@ internal fun ChatToolRun(entry: ChatEntry.Tools, open: Boolean, onToggle: () -> 
     }
 }
 
-/** One tool item: the state icon (muted; failed in the error color), the name in monospace, a status word for running or failed, and the label. */
+/** One tool item: the state icon (muted; failed in the error color), the name in monospace, a status word when not complete, and the label. */
 @Composable
 private fun ToolRow(turn: ChatTurn, colors: ActivityColors) {
     val running = turn.state == "running"
     Row(
         Modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = toolRowSpeech(turn) },
         horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = if (running) Alignment.Top else Alignment.CenterVertically,
+        verticalAlignment = Alignment.Top,
     ) {
         Row(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -188,18 +189,23 @@ private fun ToolRow(turn: ChatTurn, colors: ActivityColors) {
             Text(turn.name, fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = colors.text, maxLines = 1,
                 overflow = TextOverflow.Ellipsis)
             toolStatusWord(turn.state)?.let { word ->
-                Text(word, fontSize = 12.sp, color = if (toolStatusIsError(turn.state)) colors.error else colors.text, maxLines = 1)
+                val color = when {
+                    toolStatusIsError(turn.state) -> colors.error
+                    turn.state == "stopped" -> colors.muted
+                    else -> colors.text
+                }
+                Text(word, fontSize = 12.sp, color = color, maxLines = 1)
             }
         }
         if (turn.text.isNotEmpty()) {
-            Text(turn.text, fontSize = 12.sp, color = colors.muted, maxLines = toolDescriptionMaxLines(turn.state),
+            Text(turn.text, fontSize = 12.sp, color = colors.muted, maxLines = 2,
                 overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
         }
     }
 }
 
 /** Label above the sent attachment chips so the user knows the files live on the PC. */
-internal const val ATTACHMENTS_ON_PC = "Attachments on the PC"
+internal const val ATTACHMENTS_ON_PC = "View these files on the PC."
 
 /** The chips of the files of a phone turn: the name and the size, never a path. */
 @Composable

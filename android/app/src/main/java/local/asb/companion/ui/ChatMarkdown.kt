@@ -32,6 +32,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -446,7 +449,7 @@ internal fun mdAnnotated(inline: MdInline, colors: ActivityColors): AnnotatedStr
 
 /** A code block taller than this folds to [CODE_FOLD_PREVIEW] lines with a button to open it. */
 internal const val CODE_FOLD_THRESHOLD = 24
-internal const val CODE_FOLD_PREVIEW = 16
+internal const val CODE_FOLD_PREVIEW = 10
 
 /** The number of lines in a code block, or 0 when it is empty. */
 internal fun codeLineCount(code: String): Int = if (code.isEmpty()) 0 else code.split('\n').size
@@ -489,10 +492,10 @@ private fun MdBlockView(
 ) {
     when (block) {
         is MdBlock.Heading -> Text(mdAnnotated(mdInline(block.text), colors), fontSize = headingSizeSp(block.level).sp,
-            fontWeight = FontWeight.Bold, color = colors.text)
+            fontWeight = FontWeight.Bold, color = colors.text, modifier = Modifier.semantics(mergeDescendants = true) { heading() })
         is MdBlock.Paragraph -> Text(mdAnnotated(mdInline(block.text), colors), fontSize = 14.sp, lineHeight = 22.sp,
             color = colors.text)
-        is MdBlock.Code -> Box(Modifier.fillMaxWidth().background(colors.track, RoundedCornerShape(4.dp)).padding(8.dp)) {
+        is MdBlock.Code -> Box(Modifier.fillMaxWidth().background(colors.track, RoundedCornerShape(4.dp))) {
             val scroll = rememberScrollState()
             val lineCount = codeLineCount(block.code)
             val foldable = lineCount > CODE_FOLD_THRESHOLD
@@ -505,16 +508,16 @@ private fun MdBlockView(
                 else localExpanded = !localExpanded
             }
             Column(Modifier.fillMaxWidth()) {
-                Column(Modifier.fillMaxWidth().horizontalScroll(scroll)) {
+                Column(Modifier.fillMaxWidth().heightIn(min = 48.dp).horizontalScroll(scroll).padding(8.dp)) {
                     Text(foldedCodeText(block.code, expanded), fontFamily = FontFamily.Monospace, fontSize = 12.sp,
                         lineHeight = 18.sp, color = colors.text, softWrap = false)
                 }
-                HorizontalScrollIndicator(scroll, colors.track, colors.text)
+                HorizontalScrollIndicator(scroll, colors.track, colors.text, Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
                 if (foldable) {
                     TextButton(
                         onClick = onToggle,
                         colors = ButtonDefaults.textButtonColors(contentColor = colors.choice),
-                        modifier = Modifier.heightIn(min = 48.dp),
+                        modifier = Modifier.padding(start = 8.dp, bottom = 8.dp).heightIn(min = 48.dp),
                     ) {
                         Text(codeFoldButtonText(lineCount, expanded), fontSize = 12.sp)
                     }
@@ -525,7 +528,7 @@ private fun MdBlockView(
             block.entries.forEach { MdEntryView(it, colors) }
         }
         is MdBlock.Quote -> Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-            Box(Modifier.width(2.dp).fillMaxHeight().background(colors.divider))
+            Box(Modifier.width(2.dp).fillMaxHeight().background(colors.edge))
             Column(Modifier.padding(start = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 block.blocks.forEachIndexed { childIndex, child ->
                     MdBlockView(child, colors, expandedCodeBlocks, onToggleCodeBlock, "$blockKey/q$childIndex")
@@ -547,6 +550,7 @@ private fun MdTableView(table: MdBlock.Table, colors: ActivityColors) {
     }
     val dividerCount = maxOf(1, rows.size - 1)
     Column(Modifier.fillMaxWidth()) {
+        HorizontalScrollIndicator(scroll, colors.background, colors.text, Modifier.padding(bottom = 6.dp))
         Layout(modifier = Modifier.fillMaxWidth().horizontalScroll(scroll), content = {
             rows.forEachIndexed { row, cells ->
                 cells.forEachIndexed { column, cell ->
@@ -594,7 +598,6 @@ private fun MdTableView(table: MdBlock.Table, colors: ActivityColors) {
                 }
             }
         }
-        HorizontalScrollIndicator(scroll, colors.background, colors.text)
     }
 }
 
@@ -613,11 +616,11 @@ internal fun scrollThumbColor(surface: Color, text: Color): Color =
     hexColor(edgeColor(surface.hex(), text.hex(), .45, listOf(surface.hex())))
 
 @Composable
-private fun HorizontalScrollIndicator(scroll: ScrollState, surface: Color, text: Color) {
+private fun HorizontalScrollIndicator(scroll: ScrollState, surface: Color, text: Color, modifier: Modifier) {
     if (scroll.maxValue == Int.MAX_VALUE) return
     val range = scrollThumbRange(scroll.value, scroll.maxValue, scroll.viewportSize) ?: return
     val thumb = remember(surface, text) { scrollThumbColor(surface, text) }
-    Canvas(Modifier.fillMaxWidth().padding(top = 6.dp).height(3.dp)) {
+    Canvas(modifier.fillMaxWidth().height(3.dp).testTag("chat-scroll-thumb")) {
         drawRoundRect(
             color = thumb,
             topLeft = Offset(range.first * size.width, 0f),

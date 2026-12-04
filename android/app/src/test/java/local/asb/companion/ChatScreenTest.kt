@@ -26,7 +26,7 @@ import local.asb.companion.ui.CHAT_NONE
 import local.asb.companion.ui.CHAT_OFF
 import local.asb.companion.ui.CHAT_OLDER
 import local.asb.companion.ui.CHAT_POLL_MS
-import local.asb.companion.ui.CHAT_READ_ONLY
+import local.asb.companion.ui.hasNewChatReply
 import local.asb.companion.ui.CHAT_REFRESH_CHECK
 import local.asb.companion.ui.CHAT_REFRESH_FAILED
 import local.asb.companion.ui.ChatEntry
@@ -52,7 +52,7 @@ import local.asb.companion.ui.jumpToLatestLabel
 import local.asb.companion.ui.jumpToLatestVisible
 import local.asb.companion.ui.messageOffered
 import local.asb.companion.ui.openOnPcOffered
-import local.asb.companion.ui.refusalOpenOnPcOffered
+import local.asb.companion.ui.canOpenLocalChatOnPc
 import local.asb.companion.ui.toolRunStartPaddingDp
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -280,7 +280,6 @@ class ChatScreenTest {
         assertEquals("Showing the last loaded messages. Retrying.", CHAT_REFRESH_FAILED)
         assertEquals("Check that ASB runs on the PC and that the phone can reach it.", CHAT_REFRESH_CHECK)
         assertEquals("No messages yet.", CHAT_EMPTY)
-        assertEquals("Read-only on the phone. To reply, use the session on the PC.", CHAT_READ_ONLY)
         assertEquals("Older turns are not shown.", CHAT_OLDER)
     }
 
@@ -350,12 +349,28 @@ class ChatScreenTest {
         assertTrue(contrast(activityColorsOf(customDark).error.hex(), customDark.background) >= 4.5)
     }
 
+    @Test fun onlyNewOrChangedAssistantAndPeerTurnsCountAsReplies() {
+        val assistant = ChatTurn("assistant", "", "start", 1, false)
+        val owner = ChatTurn("user", "", "thanks", 2, false, fromPhone = true)
+        val peer = ChatTurn("peer", "Writer", "reply", 3, false)
+        val tool = ChatTurn("tool", "Read", "file", 4, false, state = "done")
+        assertFalse(hasNewChatReply(listOf(assistant), listOf(assistant, owner, tool)))
+        assertFalse(hasNewChatReply(listOf(peer, assistant), listOf(assistant, owner)))
+        assertTrue(hasNewChatReply(listOf(assistant, owner), listOf(assistant.copy(text = "finished"), owner)))
+        assertTrue(hasNewChatReply(listOf(assistant), listOf(assistant, peer)))
+        assertTrue(hasNewChatReply(listOf(assistant), listOf(assistant, assistant)))
+    }
+
     @Test fun footerLineShowsReadOnlyWhenNotLiveRowCannotOpen() {
         val openable = Thread(id = "local_1", canMessage = false, messageReason = "not-live", canOpen = true)
         assertEquals("Open the session on the PC to send a message.", chatFooterLine(openable))
         // CLI (cannot open) and member rows show Read-only on the phone.
-        assertEquals(CHAT_READ_ONLY, chatFooterLine(openable.copy(canOpen = false, surface = "cli")))
-        assertEquals(CHAT_READ_ONLY, chatFooterLine(openable.copy(id = "m:aaaaaaaaaaaaaaaa:claude-desktop-code:1")))
+        assertEquals("Read-only on the phone. Open this session on the PC to reply.",
+            chatFooterLine(openable.copy(canOpen = false, surface = "cli")))
+        val member = openable.copy(id = "m:aaaaaaaaaaaaaaaa:claude-desktop-code:1", remote = true, machineName = "home")
+        assertEquals("Read-only on the phone. Open this session on home to reply.", chatFooterLine(member, "local"))
+        assertEquals("Read-only on the phone. Open this session on local to reply.",
+            chatFooterLine(openable.copy(canOpen = false), "local"))
         assertEquals("The ASB message relay is not running on the PC.", chatFooterLine(openable.copy(messageReason = "relay")))
         assertNull(chatFooterLine(openable.copy(messageReason = "unsupported")))
         assertNull(chatFooterLine(openable.copy(canMessage = true)))
@@ -375,24 +390,24 @@ class ChatScreenTest {
         // Entry 0: first user turn has no leading divider.
         assertFalse(isToolRunAfterAssistant(entries, 0))
         assertFalse(entryShowsLeadingDivider(entries, 0))
-        // Entry 1: tool run after user turn keeps divider and 16 dp start padding.
+        // Entry 1: tool run after user turn keeps divider and 12 dp start padding.
         assertTrue(entries[1] is ChatEntry.Tools)
         assertFalse(isToolRunAfterAssistant(entries, 1))
         assertTrue(entryShowsLeadingDivider(entries, 1))
-        assertEquals(16, toolRunStartPaddingDp(entries, 1))
+        assertEquals(12, toolRunStartPaddingDp(entries, 1))
         // Entry 2: assistant turn after tool run keeps divider.
         assertTrue(entryShowsLeadingDivider(entries, 2))
-        // Entry 3: tool run directly after assistant turn skips divider and uses 24 dp start padding.
+        // Entry 3: tool run directly after assistant turn skips divider and uses 20 dp start padding.
         assertTrue(entries[3] is ChatEntry.Tools)
         assertTrue(isToolRunAfterAssistant(entries, 3))
         assertFalse(entryShowsLeadingDivider(entries, 3))
-        assertEquals(24, toolRunStartPaddingDp(entries, 3))
+        assertEquals(20, toolRunStartPaddingDp(entries, 3))
         // Entry 4: user turn after tool run keeps divider.
         assertTrue(entryShowsLeadingDivider(entries, 4))
-        // Entry 5: tool run after user turn keeps divider and 16 dp start padding.
+        // Entry 5: tool run after user turn keeps divider and 12 dp start padding.
         assertFalse(isToolRunAfterAssistant(entries, 5))
         assertTrue(entryShowsLeadingDivider(entries, 5))
-        assertEquals(16, toolRunStartPaddingDp(entries, 5))
+        assertEquals(12, toolRunStartPaddingDp(entries, 5))
         // Entry 6: assistant turn after tool run keeps divider.
         assertTrue(entryShowsLeadingDivider(entries, 6))
     }
@@ -405,12 +420,13 @@ class ChatScreenTest {
         assertFalse(chatTurnLabelIsPeer(ChatTurn("assistant", "", "Hi", 1, false)))
     }
 
-    @Test fun refusalOpenOnPcOfferedOnlyForOpenableLocalRows() {
+    @Test fun canOpenLocalChatOnPcOnlyForOpenableLocalRows() {
         val local = Thread(id = "local_1", canOpen = true)
-        assertTrue(refusalOpenOnPcOffered(local))
-        assertFalse(refusalOpenOnPcOffered(local.copy(canOpen = false)))
-        assertFalse(refusalOpenOnPcOffered(local.copy(id = "m:aaaaaaaaaaaaaaaa:claude-desktop-code:1")))
-        assertFalse(refusalOpenOnPcOffered(null))
+        assertTrue(canOpenLocalChatOnPc(local))
+        assertFalse(canOpenLocalChatOnPc(local.copy(canOpen = false)))
+        assertFalse(canOpenLocalChatOnPc(local.copy(remote = true)))
+        assertFalse(canOpenLocalChatOnPc(local.copy(id = "m:aaaaaaaaaaaaaaaa:claude-desktop-code:1")))
+        assertFalse(canOpenLocalChatOnPc(null))
     }
 
     @Test fun jumpToLatestVisibilityAndLabel() {

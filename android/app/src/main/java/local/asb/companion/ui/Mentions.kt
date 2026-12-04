@@ -22,10 +22,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -34,12 +37,19 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.text.BreakIterator
 import java.text.Normalizer
 import java.util.Locale
 import local.asb.companion.data.Thread
@@ -112,6 +122,34 @@ private val MARKS = Regex("\\p{M}+")
 internal fun mentionFold(value: String): String =
     MARKS.replace(Normalizer.normalize(value, Normalizer.Form.NFD), "").lowercase(Locale.ROOT)
 
+/** Map an accent-insensitive title match back to whole characters in the displayed title. */
+internal fun mentionTitleMatch(title: String, query: String): AnnotatedString {
+    val folded = mentionFold(query)
+    if (folded.isEmpty()) return AnnotatedString(title)
+    val match = mentionFold(title).indexOf(folded)
+    if (match < 0) return AnnotatedString(title)
+    val chars = BreakIterator.getCharacterInstance(Locale.ROOT).apply { setText(title) }
+    var start = 0
+    var end = title.length
+    var foldedEnd = 0
+    var previous = chars.first()
+    var current = chars.next()
+    while (current != BreakIterator.DONE) {
+        foldedEnd += mentionFold(title.substring(previous, current)).length
+        if (foldedEnd <= match) start = current
+        if (foldedEnd >= match + folded.length) {
+            end = current
+            break
+        }
+        previous = current
+        current = chars.next()
+    }
+    return buildAnnotatedString {
+        append(title)
+        addStyle(SpanStyle(fontWeight = FontWeight.SemiBold), start, end)
+    }
+}
+
 /**
  * The list for [query]: each session row with a reference, matched by a case- and accent-insensitive "contains" on its shown
  * title and, for a member row, on its machine name; exact prefixes first, then the newest, at most [MENTION_MAX].
@@ -180,7 +218,7 @@ internal fun mentionMaxVisibleRows(imeVisible: Boolean): Int = if (imeVisible) 3
 @Composable
 internal fun MentionList(mention: Mention, colors: ActivityColors, onPick: (MentionItem) -> Unit,
     onDismiss: () -> Unit = {}, imeVisible: Boolean = WindowInsets.ime.getBottom(LocalDensity.current) > 0) {
-    val rowHeights = remember(mention.items) { mutableStateMapOf<Int, Int>() }
+    val rowHeights = remember { mutableStateMapOf<Int, Int>() }
     val maxRows = mentionMaxVisibleRows(imeVisible)
     val visibleCount = minOf(maxRows, mention.items.size)
     val measuredCapPx = (0 until visibleCount).sumOf { rowHeights[it] ?: 0 }
@@ -192,6 +230,17 @@ internal fun MentionList(mention: Mention, colors: ActivityColors, onPick: (Ment
     val surface = MaterialTheme.colorScheme.surfaceContainer
     val thumbColor = remember(surface, colors.text) { scrollThumbColor(surface, colors.text) }
     val scroll = rememberScrollState()
+    val fullyVisible by remember(mention.items, scroll) {
+        derivedStateOf {
+            var top = -scroll.value
+            List(mention.items.size) { index ->
+                val height = rowHeights[index] ?: 0
+                val visible = height > 0 && top >= 0 && top + height <= scroll.viewportSize
+                top += height
+                visible
+            }
+        }
+    }
     Column(
         Modifier.fillMaxWidth()
             .background(surface, RoundedCornerShape(8.dp))
@@ -207,7 +256,7 @@ internal fun MentionList(mention: Mention, colors: ActivityColors, onPick: (Ment
         }
         // The cap keeps the field and Send on the screen with the keyboard up; the list scrolls inside it.
         Box(
-            Modifier.fillMaxWidth().drawWithContent {
+            Modifier.fillMaxWidth().clipToBounds().drawWithContent {
                 drawContent()
                 mentionScrollThumb(scroll.value, scroll.maxValue, scroll.viewportSize)?.let { (start, end) ->
                     val barWidth = 3.dp.toPx()
@@ -231,11 +280,14 @@ internal fun MentionList(mention: Mention, colors: ActivityColors, onPick: (Ment
                         Modifier.fillMaxWidth()
                             .heightIn(min = 48.dp)
                             .onSizeChanged { rowHeights[index] = it.height }
-                            .clickable(role = Role.Button) { onPick(item) }
-                            .semantics(mergeDescendants = true) { contentDescription = item.title },
+                            .then(if (fullyVisible[index]) {
+                                Modifier.clickable(role = Role.Button) { onPick(item) }
+                                    .semantics(mergeDescendants = true) { contentDescription = item.title }
+                            } else Modifier.clearAndSetSemantics { hideFromAccessibility() }),
                         verticalArrangement = Arrangement.Center,
                     ) {
-                        Text(item.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp,
+                        val title = remember(item.title, mention.query) { mentionTitleMatch(item.title, mention.query) }
+                        Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp,
                             lineHeight = 18.sp)
                         val sub = listOf(item.provider, item.machine).filter { it.isNotEmpty() }.joinToString(" · ")
                         if (sub.isNotEmpty()) Text(sub, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 11.sp,
