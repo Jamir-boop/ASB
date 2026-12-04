@@ -1,6 +1,8 @@
 package local.asb.companion
 
+import local.asb.companion.data.Palette
 import local.asb.companion.data.Thread
+import local.asb.companion.data.contrast
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import local.asb.companion.ui.Composer
@@ -12,14 +14,19 @@ import local.asb.companion.ui.MENTION_TOO_LONG
 import local.asb.companion.ui.Mention
 import local.asb.companion.ui.MentionItem
 import local.asb.companion.ui.MESSAGE_LIMIT
+import local.asb.companion.ui.activityColorsOf
+import local.asb.companion.ui.hex
+import local.asb.companion.ui.hexColor
 import local.asb.companion.ui.mentionAfterEdit
 import local.asb.companion.ui.mentionCandidates
 import local.asb.companion.ui.mentionHeader
 import local.asb.companion.ui.mentionInsert
+import local.asb.companion.ui.mentionMaxVisibleRows
 import local.asb.companion.ui.mentionQuery
 import local.asb.companion.ui.mentionScrollThumb
 import local.asb.companion.ui.mentionTitle
 import local.asb.companion.ui.mentionToken
+import local.asb.companion.ui.scrollThumbColor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -267,5 +274,36 @@ class MentionsTest {
         assertTrue(tiny.first in 0f..1f)
         assertTrue(tiny.second in 0f..1f)
         assertEquals(0.15f, tiny.second - tiny.first, 1e-5f)
+    }
+
+    @Test fun mentionMaxVisibleRowsRespondsToImeVisibility() {
+        assertEquals(3, mentionMaxVisibleRows(true))
+        assertEquals(5, mentionMaxVisibleRows(false))
+    }
+
+    @Test fun mentionScrollThumbContrastMeetsThreeToOneOnSurfaceContainerAcrossPalettes() {
+        val palettes = listOf(
+            Palette(),
+            Palette(background = "#000000", text = "#ffffff", accent = "#ffb900"),
+            Palette(mode = "custom", background = "#101418", text = "#e8e4dc", accent = "#f0b45a", muted = "#8e8b85"),
+            Palette(background = "#fafafa", text = "#1c1c1e", accent = "#1a5fb4", muted = "#6e6e73"),
+        )
+        for (palette in palettes) {
+            val colors = activityColorsOf(palette)
+            val surface = hexColor(palette.highlight)
+            val thumb = scrollThumbColor(surface, colors.text)
+            val ratio = contrast(thumb.hex(), surface.hex())
+            assertTrue("Expected >= 3.0 contrast for $palette, got $ratio", ratio >= 3.0)
+        }
+    }
+
+    @Test fun mentionListSourceUsesRaisedSurfaceCenteredRowsAndLineHeights() {
+        val source = java.io.File("src/main/java/local/asb/companion/ui/Mentions.kt").readText()
+        assertTrue(source.contains("surfaceContainer"))
+        assertTrue(source.contains("scrollThumbColor(surface, colors.text)"))
+        assertTrue(source.contains("lineHeight = 18.sp"))
+        assertTrue(source.contains("lineHeight = 16.sp"))
+        assertTrue(source.contains("Arrangement.Center"))
+        assertTrue(source.contains("mentionMaxVisibleRows(imeVisible)"))
     }
 }

@@ -21,7 +21,10 @@ import local.asb.companion.ui.chatRunLabel
 import local.asb.companion.ui.chatRunSpeech
 import local.asb.companion.ui.fileSizeText
 import local.asb.companion.ui.moreText
+import local.asb.companion.ui.toolDescriptionMaxLines
 import local.asb.companion.ui.toolRowSpeech
+import local.asb.companion.ui.toolStatusIsError
+import local.asb.companion.ui.toolStatusWord
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.tls.HandshakeCertificates
@@ -262,5 +265,31 @@ class ChatToolsTest {
         val source = java.io.File("src/main/java/local/asb/companion/ui/ChatTools.kt").readText()
         assertTrue(source.contains("ic_tool_hourglass"))
         assertFalse(source.contains("Icons.Default.Refresh"))
+    }
+
+    @Test fun runningToolRowsWrapDescriptionToTwoLinesAndOtherStatesStayOneLine() {
+        assertEquals(2, toolDescriptionMaxLines("running"))
+        assertEquals(1, toolDescriptionMaxLines("done"))
+        assertEquals(1, toolDescriptionMaxLines("failed"))
+        assertEquals(1, toolDescriptionMaxLines("stopped"))
+    }
+
+    @Test fun toolStatusWordsNameRunningAndFailedOnlyAndMarkFailedAsError() {
+        assertEquals("Running", toolStatusWord("running"))
+        assertEquals("Failed", toolStatusWord("failed"))
+        assertNull(toolStatusWord("done"))
+        assertNull(toolStatusWord("stopped"))
+        assertTrue(toolStatusIsError("failed"))
+        assertFalse(toolStatusIsError("running"))
+        assertFalse(toolStatusIsError("done"))
+    }
+
+    @Test fun toolRunSummaryPaddingTouchTargetAndFailedWarningIconStayInPlace() {
+        val source = java.io.File("src/main/java/local/asb/companion/ui/ChatTools.kt").readText()
+        val runSection = source.substringAfter("internal fun ChatToolRun(").substringBefore("private fun ToolRow(")
+        assertTrue(runSection.contains("padding(vertical = 10.dp)"))
+        assertTrue(runSection.contains("heightIn(min = 48.dp)"))
+        val rowSection = source.substringAfter("private fun ToolRow(")
+        assertTrue(rowSection.contains("Icons.Default.Warning"))
     }
 }

@@ -12,7 +12,9 @@ import local.asb.companion.data.AsbJson
 import local.asb.companion.data.ChatTurn
 import local.asb.companion.data.Endpoint
 import local.asb.companion.data.Hello
+import local.asb.companion.data.Palette
 import local.asb.companion.data.Thread
+import local.asb.companion.data.contrast
 import local.asb.companion.data.parseChat
 import local.asb.companion.net.AsbApi
 import local.asb.companion.net.MemoryPaths
@@ -21,8 +23,8 @@ import local.asb.companion.net.MessageReply
 import local.asb.companion.net.sha256Hex
 import local.asb.companion.ui.ATTACH_MISSING_ERROR
 import local.asb.companion.ui.Composer
-import local.asb.companion.ui.ATTACH_MISSING_ERROR
 import local.asb.companion.ui.ComposerStatus
+import local.asb.companion.ui.DRAFT_LIMIT_ANNOUNCEMENT
 import local.asb.companion.ui.MESSAGE_COUNT_SHOW
 import local.asb.companion.ui.MESSAGE_FAILED
 import local.asb.companion.ui.MESSAGE_LIMIT
@@ -32,9 +34,14 @@ import local.asb.companion.ui.MESSAGE_SENT_AT_PROMPT
 import local.asb.companion.ui.MESSAGE_SENT_WORKING
 import local.asb.companion.ui.MESSAGE_SENDING
 import local.asb.companion.ui.PHONE_TURN_LABEL
+import local.asb.companion.ui.VOICE_RECORDING_STARTED
+import local.asb.companion.ui.VOICE_STOP_HINT
+import local.asb.companion.ui.activityColorsOf
 import local.asb.companion.ui.attachLimitsLine
+import local.asb.companion.ui.disabledSendButtonColors
 import local.asb.companion.ui.draftAtLimit
 import local.asb.companion.ui.draftCountText
+import local.asb.companion.ui.hex
 import local.asb.companion.ui.messageReasonLine
 import local.asb.companion.ui.newMessageId
 import local.asb.companion.ui.phoneTurnText
@@ -285,8 +292,9 @@ class ComposerTest {
         assertEquals("3600 / 4000", draftCountText(threshold))
         assertFalse(draftAtLimit(threshold))
         val limit = "x".repeat(MESSAGE_LIMIT)
-        assertEquals("4000 / 4000", draftCountText(limit))
+        assertEquals("4000 / 4000 · Limit reached", draftCountText(limit))
         assertTrue(draftAtLimit(limit))
+        assertEquals("4,000 character limit reached", DRAFT_LIMIT_ANNOUNCEMENT)
         val astral = "😀".repeat(MESSAGE_COUNT_SHOW)
         assertEquals("3600 / 4000", draftCountText(astral))
         assertFalse(draftAtLimit(astral))
@@ -298,9 +306,12 @@ class ComposerTest {
 
     @Test fun failureAndRefusalNotesUseContractTextAndErrorTone() {
         assertEquals("Delivery not confirmed. Retry will not send a duplicate.", MESSAGE_FAILED)
-        assertEquals("Not sent. Open the session on the PC, then try again.", MESSAGE_REFUSED_NOT_LIVE)
-        assertEquals(MESSAGE_REFUSED_NOT_LIVE,
-            Composer(status = ComposerStatus.Refused, serverText = "Open the session on the PC to send a message.").note(false))
+        assertEquals("Not sent. Open the session on the PC, then tap Send again.", MESSAGE_REFUSED_NOT_LIVE)
+        val notLive = Composer(status = ComposerStatus.Refused, serverText = "Open the session on the PC to send a message.")
+        assertTrue(notLive.isNotLiveRefusal())
+        assertEquals(MESSAGE_REFUSED_NOT_LIVE, notLive.note(false))
+        assertFalse(Composer(status = ComposerStatus.Failed, serverText = "Open the session on the PC to send a message.").isNotLiveRefusal())
+        assertFalse(Composer(status = ComposerStatus.Ready, serverText = "Open the session on the PC to send a message.").isNotLiveRefusal())
         // Every other refusal keeps its own server/local text and is never rewritten to the not-live text.
         for (other in listOf(
             "Too many messages. Try again in a minute.",
@@ -314,7 +325,9 @@ class ComposerTest {
             "Cannot send now. Try again on the PC.",
             "",
         )) {
-            assertEquals(other, Composer(status = ComposerStatus.Refused, serverText = other).note(false))
+            val composer = Composer(status = ComposerStatus.Refused, serverText = other)
+            assertFalse(composer.isNotLiveRefusal())
+            assertEquals(other, composer.note(false))
         }
         assertTrue(Composer(status = ComposerStatus.Failed).noteIsError())
         assertTrue(Composer(status = ComposerStatus.Refused).noteIsError())
@@ -367,12 +380,67 @@ class ComposerTest {
         assertEquals(req1, req2)
     }
 
-    @Test fun recordingSpeechQuantizesToTenSecondSteps() {
+    @Test fun recordingSpeechUsesExactWholeSeconds() {
+        assertEquals("Recording, 0 minutes 0 seconds", recordingSpeech(-500L))
         assertEquals("Recording, 0 minutes 0 seconds", recordingSpeech(0L))
-        assertEquals("Recording, 0 minutes 0 seconds", recordingSpeech(4_500L))
-        assertEquals("Recording, 0 minutes 0 seconds", recordingSpeech(9_999L))
+        assertEquals("Recording, 0 minutes 4 seconds", recordingSpeech(4_500L))
+        assertEquals("Recording, 0 minutes 7 seconds", recordingSpeech(7_000L))
+        assertEquals("Recording, 0 minutes 9 seconds", recordingSpeech(9_999L))
         assertEquals("Recording, 0 minutes 10 seconds", recordingSpeech(10_000L))
         assertEquals("Recording, 1 minute 0 seconds", recordingSpeech(60_000L))
-        assertEquals("Recording, 2 minutes 10 seconds", recordingSpeech(135_000L))
+        assertEquals("Recording, 1 minute 1 second", recordingSpeech(61_000L))
+        assertEquals("Recording, 2 minutes 15 seconds", recordingSpeech(135_000L))
+        assertEquals("Recording started.", VOICE_RECORDING_STARTED)
+        assertEquals("Stop adds the text to your draft.", VOICE_STOP_HINT)
+    }
+
+    @Test fun disabledSendButtonColorsKeepAtLeastFourPointFiveContrastAcrossPalettes() {
+        val palettes = listOf(
+            Palette(),
+            Palette(background = "#000000", text = "#ffffff", accent = "#ffb900"),
+            Palette(mode = "custom", background = "#101418", text = "#e8e4dc", accent = "#f0b45a", muted = "#8e8b85"),
+            Palette(background = "#fafafa", text = "#1c1c1e", accent = "#1a5fb4", muted = "#6e6e73"),
+        )
+        for (palette in palettes) {
+            val disabled = disabledSendButtonColors(activityColorsOf(palette))
+            val ratio = contrast(disabled.content.hex(), disabled.container.hex())
+            assertTrue("Expected >= 4.5 contrast for $palette, got $ratio", ratio >= 4.5)
+        }
+    }
+
+    @Test fun composerSourceWiresErrorSizeSendingProgressLimitAndVoiceAccessibility() {
+        val source = java.io.File("src/main/java/local/asb/companion/ui/Composer.kt").readText()
+        // Error note uses 13.sp with 20.sp lineHeight; non-error notes stay 11.sp.
+        assertTrue(source.contains("fontSize = 13.sp, lineHeight = 20.sp, color = colors.error"))
+        // Indeterminate progress indicator shown directly under note while Sending.
+        val noteIdx = source.indexOf("composer.note(working, atPrompt)")
+        val sendingIdx = source.indexOf("if (composer.status == ComposerStatus.Sending)")
+        val progressIdx = source.indexOf("LinearProgressIndicator(", sendingIdx)
+        assertTrue(noteIdx in 0 until sendingIdx)
+        assertTrue(progressIdx > sendingIdx)
+        // Visible draft counter is not a live region; limit announcement mounts as its own polite live region.
+        val countStart = source.indexOf("draftCountText(composer.draft)?.let")
+        val countEnd = source.indexOf("if (draftAtLimit(composer.draft))", countStart)
+        assertTrue(countStart in 0 until countEnd)
+        assertFalse(source.substring(countStart, countEnd).contains("liveRegion"))
+        assertTrue(source.contains("contentDescription = DRAFT_LIMIT_ANNOUNCEMENT"))
+        assertTrue(source.contains("contentDescription = VOICE_RECORDING_STARTED"))
+        assertTrue(source.contains("Text(VOICE_STOP_HINT, fontSize = 11.sp, color = colors.muted)"))
+        // Recording timer row keeps contentDescription without liveRegion.
+        val timerSemanticsStart = source.indexOf("modifier = Modifier.semantics(mergeDescendants = true) {")
+        assertTrue(timerSemanticsStart > 0)
+        val timerSemanticsEnd = source.indexOf("}", timerSemanticsStart)
+        val timerBlock = source.substring(timerSemanticsStart, timerSemanticsEnd)
+        assertTrue(timerBlock.contains("contentDescription = recordingSpeech(voiceElapsedMs)"))
+        assertFalse(timerBlock.contains("liveRegion"))
+        // Attach button disabled while recording.
+        assertTrue(source.contains("enabled = !composer.locked && voice.phase != VoicePhase.Recording"))
+        // Not-live refusal renders inline Open on PC button.
+        assertTrue(source.contains("if (showRefusalOpen && composer.isNotLiveRefusal())"))
+        assertTrue(source.contains("if (openingOnPc) OPENING else OPEN_ON_PC"))
+        // Disabled composer contrast wiring.
+        assertTrue(source.contains("disabledLabelColor = colors.muted"))
+        assertTrue(source.contains("disabledContentColor = colors.muted"))
+        assertTrue(source.contains("disabledSendButtonColors(colors)"))
     }
 }

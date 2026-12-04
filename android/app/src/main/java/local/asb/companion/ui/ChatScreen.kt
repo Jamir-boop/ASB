@@ -30,6 +30,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -40,6 +41,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -97,6 +99,7 @@ const val CHAT_EMPTY = "No messages yet."
 const val CHAT_READ_ONLY = "Read-only on the phone. To reply, use the session on the PC."
 const val CHAT_OLDER = "Older turns are not shown."
 const val JUMP_TO_LATEST = "Jump to latest"
+internal const val JUMP_TO_LATEST_NEW_REPLY = "New reply · Jump to latest"
 
 /** The label of a phone turn on the user side. */
 const val PHONE_TURN_LABEL = "You, from the phone"
@@ -168,6 +171,27 @@ internal fun chatPolls(initial: ChatState = ChatState(), load: suspend (String?)
 fun openOnPcOffered(row: Thread?): Boolean = row != null && row.canMessage == false &&
     row.messageReason == "not-live" && row.canOpen && !row.id.startsWith("m:")
 
+/** Whether a closed-session refusal in the composer offers Open on PC: only for a local row the PC can open. */
+internal fun refusalOpenOnPcOffered(row: Thread?): Boolean = row != null && row.canOpen && !row.id.startsWith("m:")
+
+/** True when the entry at [index] is a tool run immediately following an assistant text turn. */
+internal fun isToolRunAfterAssistant(entries: List<ChatEntry>, index: Int): Boolean =
+    index > 0 && entries[index] is ChatEntry.Tools && (entries[index - 1] as? ChatEntry.Text)?.turn?.role == "assistant"
+
+/** True when the entry at [index] draws a leading divider above it. */
+internal fun entryShowsLeadingDivider(entries: List<ChatEntry>, index: Int): Boolean =
+    index > 0 && !isToolRunAfterAssistant(entries, index)
+
+/** Start horizontal padding in dp for a tool run: 24 dp directly after an assistant turn, else 16 dp. */
+internal fun toolRunStartPaddingDp(entries: List<ChatEntry>, index: Int): Int =
+    if (isToolRunAfterAssistant(entries, index)) 24 else 16
+
+internal fun jumpToLatestVisible(hasTurns: Boolean, canScrollForward: Boolean, mentionShown: Boolean, recording: Boolean): Boolean =
+    hasTurns && canScrollForward && !mentionShown && !recording
+
+internal fun jumpToLatestLabel(hasNewReply: Boolean): String =
+    if (hasNewReply) JUMP_TO_LATEST_NEW_REPLY else JUMP_TO_LATEST
+
 /** The footer line when a row cannot take phone messages: read-only for non-openable `not-live` rows, else [messageReasonLine]. */
 internal fun chatFooterLine(row: Thread): String? = when {
     row.canMessage != false -> null
@@ -212,10 +236,13 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
     var mention by remember(id) { mutableStateOf(Mention()) }
     // The tool runs that the user opened, keyed by the `atMs` of their first item; leaving the screen forgets them.
     var openRuns by remember(id) { mutableStateOf(emptySet<Long>()) }
+    // Expanded long code blocks while this chat stays open; leaving the screen forgets them.
+    var expandedCodeBlocks by remember(id) { mutableStateOf(emptySet<String>()) }
     // The voice state, its audio, and the recording time it shows; hello `transcribe` turns the mic on.
     var voice by remember(id) { mutableStateOf(VoiceState()) }
     var voiceAudio by remember(id) { mutableStateOf<VoiceAudio?>(null) }
     var voiceElapsed by remember(id) { mutableLongStateOf(0L) }
+    var confirmDiscardRecording by remember(id) { mutableStateOf(false) }
     var transcribe by remember(id) { mutableStateOf(false) }
     var filesAvailable by remember(id) { mutableStateOf(false) }
     val voiceLatest = rememberUpdatedState(voice)
@@ -231,15 +258,36 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
         }
     }
     val recording = voice.phase == VoicePhase.Recording
-    // Back closes the mention list or cancels an active recording first; a second Back leaves the chat.
+    LaunchedEffect(recording) { if (!recording) confirmDiscardRecording = false }
+    // Back closes the mention list or asks to discard an active recording first; otherwise it leaves the chat.
     BackHandler(enabled = mention.shown) { dismissMention() }
-    BackHandler(enabled = recording) { cancelRecording() }
+    BackHandler(enabled = recording) { confirmDiscardRecording = true }
     BackHandler(enabled = !recording && !mention.shown, onBack = onBack)
     // A send restarts the poll: once at once, and once more after 2 s.
     var pollKey by remember(id) { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
     val list = rememberLazyListState()
     val showJumpToLatest by remember(list) { derivedStateOf { list.canScrollForward } }
+    var hasNewReply by remember(id) { mutableStateOf(false) }
+    LaunchedEffect(showJumpToLatest) { if (!showJumpToLatest) hasNewReply = false }
+    val runOpenOnPc: () -> Unit = {
+        if (!opening) {
+            opening = true
+            openNote = ""
+            scope.launch {
+                try {
+                    val reply = api.action(id, "open", "{}", engine)
+                    if (reply["opened"] != JsonPrimitive(true))
+                        throw AsbError.Server(OPEN_FAILED)
+                    openNote = "Opened on ${api.engineName(engine) ?: serverName.ifEmpty { "the PC" }}"
+                } catch (cause: AsbError) {
+                    openNote = cause.message.orEmpty()
+                } finally {
+                    opening = false
+                }
+            }
+        }
+    }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     // The first reply opens at its newest turn; later polls follow only while the reader is at the end.
     var opened by remember(id) { mutableStateOf(false) }
@@ -302,6 +350,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
             // An older PC sends no chatTools flag: then the chat asks without `tools=1`.
             val tools = api.chatTools(engine)
             var previousReply = latest.value.reply
+            var previousTurns = latest.value.reply?.turns
             chatPolls(latest.value) { etag -> api.chat(id, engine, tools = tools, etag = etag) }.collect { next ->
                 val wasAtEnd = !list.canScrollForward
                 val changed = next.reply != previousReply
@@ -318,8 +367,14 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                     } else if (wasAtEnd && changed) {
                         repeat(2) { withFrameNanos {} }
                         scrollToEnd(list, lastItem)
+                    } else if (!wasAtEnd && changed) {
+                        val prevTurns = previousTurns
+                        if (prevTurns == null || turns.size > prevTurns.size || turns.lastOrNull() != prevTurns.lastOrNull()) {
+                            hasNewReply = true
+                        }
                     }
                 }
+                if (next.reply != null) previousTurns = turns
             }
         }
     }
@@ -370,7 +425,13 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
             title = chatBarTitle(row),
             subtitle = chatBarSubtitle(row, machineName),
             subtitleSpeech = chatBarSubtitleSpeech(row, machineName),
-            onBack = { if (voiceLatest.value.phase == VoicePhase.Recording) cancelRecording() else onBack() },
+            onBack = {
+                when {
+                    voiceLatest.value.phase == VoicePhase.Recording -> confirmDiscardRecording = true
+                    mentionLatest.value.shown -> dismissMention()
+                    else -> onBack()
+                }
+            },
         )
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).background(colors.background)) {
@@ -407,12 +468,21 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                                         textAlign = TextAlign.Center)
                                 }
                                 itemsIndexed(entries, key = { index, _ -> "turn$index" }) { index, entry ->
-                                    if (index > 0) HorizontalDivider(
+                                    if (entryShowsLeadingDivider(entries, index)) HorizontalDivider(
                                         Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
                                         thickness = 1.dp, color = colors.divider)
                                     when (entry) {
-                                        is ChatEntry.Text -> ChatTurnRow(entry.turn, colors, row?.provider.orEmpty())
-                                        is ChatEntry.Tools -> Box(Modifier.padding(horizontal = 16.dp)) {
+                                        is ChatEntry.Text -> ChatTurnRow(
+                                            entry.turn,
+                                            colors,
+                                            row?.provider.orEmpty(),
+                                            expandedCodeBlocks = expandedCodeBlocks,
+                                            onToggleCodeBlock = { key ->
+                                                expandedCodeBlocks = if (key in expandedCodeBlocks) expandedCodeBlocks - key else expandedCodeBlocks + key
+                                            },
+                                            keyPrefix = "turn$index",
+                                        )
+                                        is ChatEntry.Tools -> Box(Modifier.padding(start = toolRunStartPaddingDp(entries, index).dp, end = 16.dp)) {
                                             ChatToolRun(entry, entry.key in openRuns, onToggle = {
                                                 openRuns = if (entry.key in openRuns) openRuns - entry.key else openRuns + entry.key
                                             }, colors = colors)
@@ -424,7 +494,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                     }
                 }
             }
-            if (reply != null && reply.turns.isNotEmpty() && showJumpToLatest) {
+            if (reply != null && jumpToLatestVisible(reply.turns.isNotEmpty(), showJumpToLatest, mention.shown, recording)) {
                 val entries = chatEntries(reply.turns)
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
@@ -434,6 +504,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                         onClick = {
                             scope.launch {
                                 scrollToEnd(list, (if (reply.more) 1 else 0) + entries.lastIndex)
+                                hasNewReply = false
                             }
                         },
                         shape = CircleShape,
@@ -442,9 +513,10 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                             contentColor = colors.accent,
                         ),
                         border = BorderStroke(1.dp, colors.edge),
-                        modifier = Modifier.heightIn(min = 48.dp),
+                        modifier = Modifier.heightIn(min = 48.dp)
+                            .then(if (hasNewReply) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier),
                     ) {
-                        Text(JUMP_TO_LATEST, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Text(jumpToLatestLabel(hasNewReply), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -455,6 +527,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                     onVoiceCancel = cancelRecording, onDismissMention = dismissMention,
                     attach = filesAvailable && row.canAttach, onAttach = onAttach,
                     onRemoveAttachment = { key -> composer = composer.removeAttachment(key) },
+                    showRefusalOpen = refusalOpenOnPcOffered(row), openingOnPc = opening, openOnPcNote = openNote, onOpenOnPc = runOpenOnPc,
                     onField = {
                     val edit = chatEdit(composer, mention, it, sessions)
                     composer = edit.composer
@@ -471,6 +544,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                     }
                 }, onSend = {
                     if (composer.canSend()) {
+                        openNote = ""
                         val attempt = composer
                         composer = composer.sending()
                         mention = Mention()
@@ -527,24 +601,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                     if (openOnPcOffered(row)) {
                         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Button(onClick = {
-                                if (!opening) {
-                                    opening = true
-                                    openNote = ""
-                                    scope.launch {
-                                        try {
-                                            val reply = api.action(id, "open", "{}", engine)
-                                            if (reply["opened"] != JsonPrimitive(true))
-                                                throw AsbError.Server(OPEN_FAILED)
-                                            openNote = "Opened on ${api.engineName(engine) ?: serverName.ifEmpty { "the PC" }}"
-                                        } catch (cause: AsbError) {
-                                            openNote = cause.message.orEmpty()
-                                        } finally {
-                                            opening = false
-                                        }
-                                    }
-                                }
-                            }, enabled = !opening, shape = MaterialTheme.shapes.small,
+                            Button(onClick = runOpenOnPc, enabled = !opening, shape = MaterialTheme.shapes.small,
                                 modifier = Modifier.heightIn(min = 48.dp)) {
                                 Text(if (opening) OPENING else OPEN_ON_PC, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                             }
@@ -555,6 +612,28 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                 }
             }
         }
+    }
+    if (confirmDiscardRecording && recording) {
+        AlertDialog(
+            onDismissRequest = { confirmDiscardRecording = false },
+            title = { Text("Discard recording?") },
+            dismissButton = {
+                TextButton(
+                    onClick = { confirmDiscardRecording = false },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) { Text("Keep recording") }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmDiscardRecording = false
+                        cancelRecording()
+                        onBack()
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) { Text("Discard") }
+            },
+        )
     }
 }
 
@@ -582,6 +661,9 @@ internal fun chatTurnLabel(turn: ChatTurn, provider: String = ""): String = when
 
 /** The owner's own labels take the accent color; a peer and the assistant take the muted one. */
 internal fun chatTurnLabelIsYours(turn: ChatTurn): Boolean = turn.fromPhone || turn.role == "user"
+
+/** Non-phone peer turns use a semibold muted label to tell them from the assistant without the owner accent rule. */
+internal fun chatTurnLabelIsPeer(turn: ChatTurn): Boolean = !turn.fromPhone && turn.role == "peer"
 
 /** The title of the chat top bar: the row title on up to two lines, or [CHAT_TITLE] when the row is gone or its title is blank. */
 internal fun chatBarTitle(row: Thread?): String =
@@ -655,7 +737,14 @@ private fun ChatTopBar(
  * cut turn ends with … itself.
  */
 @Composable
-private fun ChatTurnRow(turn: ChatTurn, colors: ActivityColors, provider: String = "") {
+private fun ChatTurnRow(
+    turn: ChatTurn,
+    colors: ActivityColors,
+    provider: String = "",
+    expandedCodeBlocks: Set<String>? = null,
+    onToggleCodeBlock: ((String) -> Unit)? = null,
+    keyPrefix: String = "",
+) {
     val yours = chatTurnLabelIsYours(turn)
     val outer = if (yours) {
         Modifier.fillMaxWidth().padding(start = 6.dp, end = 16.dp).drawBehind {
@@ -666,10 +755,13 @@ private fun ChatTurnRow(turn: ChatTurn, colors: ActivityColors, provider: String
     }
     Box(outer) {
         Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}) {
-            Text(chatTurnLabel(turn, provider), fontSize = 11.sp,
+            Text(chatTurnLabel(turn, provider), fontSize = 12.sp, lineHeight = 18.sp,
+                fontWeight = if (chatTurnLabelIsPeer(turn)) FontWeight.SemiBold else null,
                 color = if (yours) colors.accent else colors.muted)
             val body = if (turn.fromPhone) phoneTurnText(turn.text) else turn.text
-            if (body.isNotEmpty() || turn.attachments.isEmpty()) ChatMarkdown(body, colors)
+            if (body.isNotEmpty() || turn.attachments.isEmpty()) {
+                ChatMarkdown(body, colors, expandedCodeBlocks, onToggleCodeBlock, keyPrefix)
+            }
             if (turn.attachments.isNotEmpty()) AttachmentChips(turn.attachments, colors)
         }
     }

@@ -14,10 +14,15 @@ import local.asb.companion.ui.MdEntry
 import local.asb.companion.ui.MdKind
 import local.asb.companion.ui.activityColorsOf
 import local.asb.companion.ui.CHAT_TITLE
+import local.asb.companion.ui.CODE_FOLD_PREVIEW
+import local.asb.companion.ui.CODE_FOLD_THRESHOLD
 import local.asb.companion.ui.chatBarSubtitle
 import local.asb.companion.ui.chatBarTitle
 import local.asb.companion.ui.chatTurnLabel
 import local.asb.companion.ui.chatTurnLabelIsYours
+import local.asb.companion.ui.codeFoldButtonText
+import local.asb.companion.ui.codeLineCount
+import local.asb.companion.ui.foldedCodeText
 import local.asb.companion.ui.headingSizeSp
 import local.asb.companion.ui.hex
 import local.asb.companion.ui.isThematicBreak
@@ -28,6 +33,7 @@ import local.asb.companion.ui.mdInline
 import local.asb.companion.ui.phoneTurnText
 import local.asb.companion.ui.scrollThumbColor
 import local.asb.companion.ui.scrollThumbRange
+import local.asb.companion.ui.shouldFoldCode
 import local.asb.companion.data.ChatTurn
 import local.asb.companion.data.Thread
 import org.junit.Assert.assertEquals
@@ -381,5 +387,36 @@ class ChatMarkdownTest {
         assertFalse(source.contains("scrollFade"))
         assertTrue(source.contains("lineHeight = 18.sp"))
         assertTrue(source.contains("HorizontalScrollIndicator("))
+    }
+
+    @Test fun tallCodeBlocksFoldAboveTwentyFourLinesAndKeepPreviewAndButtonLabels() {
+        assertEquals(24, CODE_FOLD_THRESHOLD)
+        assertEquals(16, CODE_FOLD_PREVIEW)
+        assertEquals(0, codeLineCount(""))
+        assertEquals(1, codeLineCount("one"))
+        val twentyFour = (1..24).joinToString("\n") { "line $it" }
+        val twentyFive = (1..25).joinToString("\n") { "line $it" }
+        assertEquals(24, codeLineCount(twentyFour))
+        assertEquals(25, codeLineCount(twentyFive))
+        assertFalse(shouldFoldCode(""))
+        assertFalse(shouldFoldCode(twentyFour))
+        assertTrue(shouldFoldCode(twentyFive))
+        assertEquals(twentyFour, foldedCodeText(twentyFour, expanded = false))
+        assertEquals((1..16).joinToString("\n") { "line $it" }, foldedCodeText(twentyFive, expanded = false))
+        assertEquals(twentyFive, foldedCodeText(twentyFive, expanded = true))
+        assertEquals("Show all 60 lines", codeFoldButtonText(60, expanded = false))
+        assertEquals("Show fewer lines", codeFoldButtonText(60, expanded = true))
+    }
+
+    @Test fun proseSizesTablePaddingAndTallCodeButtonFollowTheLayoutRules() {
+        val source = java.io.File("src/main/java/local/asb/companion/ui/ChatMarkdown.kt").readText()
+        assertTrue(source.contains("is MdBlock.Paragraph -> Text(mdAnnotated(mdInline(block.text), colors), fontSize = 14.sp, lineHeight = 22.sp,"))
+        val entrySection = source.substringAfter("private fun MdEntryView(")
+        assertTrue(entrySection.contains("Text(marker, fontSize = 14.sp, lineHeight = 22.sp,"))
+        assertTrue(entrySection.contains("Text(mdAnnotated(mdInline(entry.text), colors), fontSize = 14.sp, lineHeight = 22.sp,"))
+        assertTrue(source.contains("Modifier.padding(horizontal = 6.dp, vertical = 4.dp)"))
+        assertTrue(source.contains("colors = ButtonDefaults.textButtonColors(contentColor = colors.choice)"))
+        assertTrue(source.contains("modifier = Modifier.heightIn(min = 48.dp)"))
+        assertTrue(source.contains("codeFoldButtonText(lineCount, expanded)"))
     }
 }

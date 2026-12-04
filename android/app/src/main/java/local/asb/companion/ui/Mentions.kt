@@ -1,19 +1,25 @@
 package local.asb.companion.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateMapOf
@@ -167,20 +173,30 @@ internal fun mentionScrollThumb(value: Int, maxValue: Int, viewport: Int): Pair<
     return start to (start + fraction)
 }
 
+/** Maximum rows visible in the mention list at once: 3 while the keyboard is open, 5 otherwise. */
+internal fun mentionMaxVisibleRows(imeVisible: Boolean): Int = if (imeVisible) 3 else 5
+
 /** The mention list above the composer field: a header with the count and dismiss button, then a scrolling list of item buttons. */
 @Composable
 internal fun MentionList(mention: Mention, colors: ActivityColors, onPick: (MentionItem) -> Unit,
-    onDismiss: () -> Unit = {}) {
+    onDismiss: () -> Unit = {}, imeVisible: Boolean = WindowInsets.ime.getBottom(LocalDensity.current) > 0) {
     val rowHeights = remember(mention.items) { mutableStateMapOf<Int, Int>() }
-    val visibleCount = minOf(5, mention.items.size)
+    val maxRows = mentionMaxVisibleRows(imeVisible)
+    val visibleCount = minOf(maxRows, mention.items.size)
     val measuredCapPx = (0 until visibleCount).sumOf { rowHeights[it] ?: 0 }
     val maxHeight = if (visibleCount > 0 && (0 until visibleCount).all { (rowHeights[it] ?: 0) > 0 }) {
         with(LocalDensity.current) { measuredCapPx.toDp() }
     } else {
-        240.dp
+        (maxRows * 48).dp
     }
+    val surface = MaterialTheme.colorScheme.surfaceContainer
+    val thumbColor = remember(surface, colors.text) { scrollThumbColor(surface, colors.text) }
     val scroll = rememberScrollState()
-    Column(Modifier.fillMaxWidth()) {
+    Column(
+        Modifier.fillMaxWidth()
+            .background(surface, RoundedCornerShape(8.dp))
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+    ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(mentionHeader(mention.items.size), fontSize = 11.sp, color = colors.muted,
                 modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite })
@@ -196,7 +212,7 @@ internal fun MentionList(mention: Mention, colors: ActivityColors, onPick: (Ment
                 mentionScrollThumb(scroll.value, scroll.maxValue, scroll.viewportSize)?.let { (start, end) ->
                     val barWidth = 3.dp.toPx()
                     drawRoundRect(
-                        color = colors.edge,
+                        color = thumbColor,
                         topLeft = Offset(size.width - barWidth, start * size.height),
                         size = Size(barWidth, (end - start) * size.height),
                         cornerRadius = CornerRadius(1.5.dp.toPx()),
@@ -217,11 +233,13 @@ internal fun MentionList(mention: Mention, colors: ActivityColors, onPick: (Ment
                             .onSizeChanged { rowHeights[index] = it.height }
                             .clickable(role = Role.Button) { onPick(item) }
                             .semantics(mergeDescendants = true) { contentDescription = item.title },
+                        verticalArrangement = Arrangement.Center,
                     ) {
-                        Text(item.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp)
+                        Text(item.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp,
+                            lineHeight = 18.sp)
                         val sub = listOf(item.provider, item.machine).filter { it.isNotEmpty() }.joinToString(" · ")
                         if (sub.isNotEmpty()) Text(sub, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 11.sp,
-                            color = colors.muted)
+                            lineHeight = 16.sp, color = colors.muted)
                     }
                 }
             }

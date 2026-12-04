@@ -252,11 +252,14 @@ row), then the chat reads again at once and after 2 s; `Delivery not confirmed. 
 the PC's `error` text when the reply has one) after a network error, a timeout, a 5xx,
 or a 409 `This message is being sent.`, because the message can have arrived (Retry
 keeps the draft and its message ID, so the session gets it only once); another 400,
-404, 409, 413, or 429 shows the PC's `error` text and keeps the draft. An edit makes
+404, 409, 413, or 429 shows the PC's `error` text and keeps the draft (a closed-session
+refusal shows `Not sent. Open the session on the PC, then tap Send again.` with `Open on PC`
+for an openable local row). An edit makes
 a new message ID. The send waits up to 35 s for the reply, above the PC's 25 s call
 to another machine of the group. A row of another machine shows `Chat` (and the
 composer) only when the PC sends `chat: true` for it. `canMessage: false` shows `Open the session on the PC to send a message.`
-(`not-live`) or `The ASB message relay is not running on the PC.` (`relay`). A turn
+(`not-live`, with `Open on PC` for an openable local row; `Read-only on the phone. To reply, use the session on the PC.` otherwise)
+or `The ASB message relay is not running on the PC.` (`relay`). A turn
 with `fromPhone: true` shows on the user side as `You, from the phone`, without its
 first line. The draft stays in screen memory only.
 Under the Messages status bar, a tap on the status list or its `Show meanings`
