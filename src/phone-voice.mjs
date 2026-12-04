@@ -47,15 +47,17 @@ export function parseVoiceUrl(value) {
 export const validVoiceKey = (value) => typeof value === 'string' && /^[\x20-\x7e]{1,512}$/.test(value);
 
 // The reply text: control characters removed except newline and tab, trimmed, cut to 4000 code points.
+const transcriptText = (value) => String(value).replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g, '').trim();
 export function cleanTranscript(value) {
-  const text = String(value).replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g, '').trim();
+  const text = transcriptText(value);
   const points = [...text];
   return points.length > REPLY_POINTS ? points.slice(0, REPLY_POINTS).join('') : text;
 }
 
 const validCleanupModel = (value) => typeof value === 'string' && /^[\x20-\x7e]{1,200}$/.test(value);
 const cleanupFields = ['cleanupUrl', 'cleanupModel', 'cleanupKey'];
-const emptySettings = { url: '', key: '', cleanupUrl: '', cleanupModel: '', cleanupKey: '' };
+const emptyStt = { url: '', key: '' };
+const emptyCleanup = { cleanupUrl: '', cleanupModel: '', cleanupKey: '' };
 
 const reject = (statusCode, message) => Object.assign(new Error(message), { statusCode });
 
@@ -148,57 +150,60 @@ async function callCleanup({ cleanupUrl, cleanupKey, cleanupModel }, text, timeo
   const content = value?.choices?.[0]?.message?.content;
   if (typeof content !== 'string') return null;
   const trimmed = content.trim();
-  return cleanTranscript(/^<transcript>([\s\S]*)<\/transcript>$/.exec(trimmed)?.[1] ?? trimmed);
+  const result = transcriptText(/^<transcript>([\s\S]*)<\/transcript>$/.exec(trimmed)?.[1] ?? trimmed);
+  const key = cleanupKey.trim();
+  if ((key && result.includes(key)) || [...result].length > Math.min(REPLY_POINTS, 2 * [...text].length)) return null;
+  return result;
 }
 
 export function createPhoneVoice({ settingsPath, now = Date.now, uploadMs = UPLOAD_TIMEOUT_MS, upstreamMs = UPSTREAM_TIMEOUT_MS,
   cleanupMs = CLEANUP_TIMEOUT_MS } = {}) {
   if (typeof settingsPath !== 'string' || !settingsPath) throw new Error('A voice settings path is needed.');
-  let settings = emptySettings;
-  let loaded = false;
+  const cleanupPath = path.join(path.dirname(settingsPath), 'phone-voice-cleanup.json');
+  let settings = emptyStt;
+  let cleanup = emptyCleanup;
+  let loading;
   const rate = new Map();
   const inFlight = new Set();
   const status = async () => {
     await load();
-    const { url, key, cleanupUrl, cleanupKey, cleanupModel } = settings;
+    const { url, key } = settings;
+    const { cleanupUrl, cleanupKey, cleanupModel } = cleanup;
     return { url, hasKey: key !== '', cleanupUrl, hasCleanupKey: cleanupKey !== '', cleanupModel };
   };
 
-  const validFile = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
-    && value.schema === 1
-    && Object.keys(value).every((key) => ['schema', 'sttUrl', 'sttKey', ...cleanupFields].includes(key))
+  const validFile = (value) => value?.schema === 1
+    && ['schema,sttUrl', 'schema,sttKey,sttUrl'].includes(Object.keys(value).sort().join(','))
     && parseVoiceUrl(value.sttUrl) !== ''
-    && (value.sttKey === undefined || validVoiceKey(value.sttKey))
-    && (value.cleanupUrl === undefined || (parseVoiceUrl(value.cleanupUrl) !== '' && validCleanupModel(value.cleanupModel)))
+    && (value.sttKey === undefined || validVoiceKey(value.sttKey));
+  const validCleanupFile = (value) => value?.schema === 1
+    && Object.keys(value).every((key) => key === 'schema' || cleanupFields.includes(key))
+    && (value.cleanupUrl === undefined || (parseVoiceUrl(value.cleanupUrl) !== '' && value.cleanupModel !== undefined))
     && (value.cleanupKey === undefined || validVoiceKey(value.cleanupKey))
     && (value.cleanupModel === undefined || validCleanupModel(value.cleanupModel));
 
-  async function load() {
-    if (loaded) return;
-    loaded = true;
+  async function readSettings() {
     let value;
     try { value = JSON.parse(await fs.readFile(settingsPath, 'utf8')); } catch { return; }
-    // Missing, bad, or unreadable is off, and the file is moved nowhere.
-    if (validFile(value)) settings = { url: value.sttUrl, key: value.sttKey ?? '', cleanupUrl: value.cleanupUrl ?? '',
-      cleanupKey: value.cleanupKey ?? '', cleanupModel: value.cleanupModel ?? '' };
+    if (!validFile(value)) return;
+    settings = { url: value.sttUrl, key: value.sttKey ?? '' };
+    // Invalid cleanup settings turn off cleanup, not transcription.
+    try { value = JSON.parse(await fs.readFile(cleanupPath, 'utf8')); } catch { return; }
+    if (validCleanupFile(value)) cleanup = { cleanupUrl: value.cleanupUrl ?? '', cleanupKey: value.cleanupKey ?? '',
+      cleanupModel: value.cleanupModel ?? '' };
   }
+  const load = () => loading ??= readSettings();
 
-  async function save(next) {
-    if (!next.url) {
-      await fs.rm(settingsPath, { force: true });
-      settings = emptySettings;
-      return;
-    }
-    const value = { schema: 1, sttUrl: next.url, ...(next.key ? { sttKey: next.key } : {}) };
-    for (const key of cleanupFields) if (next[key]) value[key] = next[key];
-    const temporary = `${settingsPath}.tmp`;
+  async function saveFile(file, value) {
+    const temporary = `${file}.tmp`;
     await fs.rm(temporary, { force: true });
-    await fs.mkdir(path.dirname(settingsPath), { recursive: true, mode: 0o700 });
+    const dir = path.dirname(file);
+    await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+    if (file === cleanupPath && process.platform !== 'win32') await fs.chmod(dir, 0o700);
     try {
       await fs.writeFile(temporary, JSON.stringify(value, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
-      await fs.rename(temporary, settingsPath);
+      await fs.rename(temporary, file);
     } finally { await fs.rm(temporary, { force: true }); }
-    settings = next;
   }
 
   // Keep the device in flight through both upstream calls.
@@ -214,9 +219,9 @@ export function createPhoneVoice({ settingsPath, now = Date.now, uploadMs = UPLO
     times.push(atMs);
     try {
       const start = performance.now();
-      const current = settings;
-      const raw = await callStt({ url: current.url, key: current.key, contentType, audio, timeoutMs: upstreamMs });
-      if (!current.cleanupUrl || !raw.body.text) return raw;
+      const current = cleanup;
+      const raw = await callStt({ ...settings, contentType, audio, timeoutMs: upstreamMs });
+      if (!current.cleanupUrl || current !== cleanup || !raw.body.text) return raw;
       // After upload: STT 60 s + cleanup 20 s < proxy 90 s < phone 100 s; reserve at least 1 s for the raw reply.
       const remaining = Math.floor(VOICE_PROXY_TIMEOUT_MS - 1000 - (performance.now() - start));
       if (remaining <= 0) return raw;
@@ -246,16 +251,29 @@ export function createPhoneVoice({ settingsPath, now = Date.now, uploadMs = UPLO
       if (key !== '' && !validVoiceKey(key)) throw reject(400, KEY_ERROR);
       if (!url) {
         if (cleanupFields.some((name) => body[name])) throw reject(400, 'Set a voice input URL before you set voice cleanup.');
-        await save(emptySettings);
+        await fs.rm(cleanupPath, { force: true });
+        cleanup = emptyCleanup;
+        await fs.rm(settingsPath, { force: true });
+        settings = emptyStt;
         return status();
       }
-      const cleanupUrl = body.cleanupUrl ?? settings.cleanupUrl;
-      const cleanupKey = body.cleanupKey ?? settings.cleanupKey;
-      const cleanupModel = body.cleanupModel ?? settings.cleanupModel;
+      const cleanupUrl = body.cleanupUrl ?? cleanup.cleanupUrl;
+      const cleanupKey = body.cleanupKey ?? cleanup.cleanupKey;
+      const cleanupModel = body.cleanupModel ?? cleanup.cleanupModel;
       if (cleanupUrl && !parseVoiceUrl(cleanupUrl)) throw reject(400, CLEANUP_URL_ERROR);
       if ((cleanupUrl || cleanupModel) && !validCleanupModel(cleanupModel)) throw reject(400, CLEANUP_MODEL_ERROR);
       if (cleanupKey && !validVoiceKey(cleanupKey)) throw reject(400, KEY_ERROR);
-      await save({ url, key, cleanupUrl, cleanupKey, cleanupModel });
+      if (url !== settings.url || key !== settings.key) {
+        await saveFile(settingsPath, { schema: 1, sttUrl: url, ...(key ? { sttKey: key } : {}) });
+        settings = { url, key };
+      }
+      if (cleanupFields.some((name) => body[name] !== undefined)) {
+        const next = { cleanupUrl, cleanupKey, cleanupModel };
+        const fields = cleanupFields.filter((name) => next[name]);
+        if (fields.length) await saveFile(cleanupPath, { schema: 1, ...Object.fromEntries(fields.map((name) => [name, next[name]])) });
+        else await fs.rm(cleanupPath, { force: true });
+        cleanup = next;
+      }
       return status();
     },
     receive,
