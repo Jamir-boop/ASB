@@ -21,7 +21,6 @@ import local.asb.companion.ui.chatRunLabel
 import local.asb.companion.ui.chatRunSpeech
 import local.asb.companion.ui.fileSizeText
 import local.asb.companion.ui.moreText
-import local.asb.companion.ui.toolDescriptionMaxLines
 import local.asb.companion.ui.toolRowSpeech
 import local.asb.companion.ui.toolStatusIsError
 import local.asb.companion.ui.toolStatusWord
@@ -182,28 +181,29 @@ class ChatToolsTest {
         assertEquals(listOf("Text", "Tools", "Text", "Tools", "Text"), entries.map {
             if (it is ChatEntry.Text) "Text" else "Tools"
         })
-        assertEquals(ChatEntry.Tools(listOf(tool("Read", 4), tool("Grep", 5), tool("Edit", 6)), 3, 0, 4), entries[3])
+        assertEquals(ChatEntry.Tools(listOf(tool("Read", 4), tool("Grep", 5), tool("Edit", 6)), 3, 0, 0, 4), entries[3])
         // A single item is still a run entry of size 1; the screen shows it as a row.
         assertEquals(1, (entries[1] as ChatEntry.Tools).count)
     }
 
     @Test fun theRunCountAddsTheMoreItemAndTheFailedCount() {
-        val run = listOf(tool("Bash", 1), tool("Read", 2, state = "failed"), tool("Grep", 3),
+        val run = listOf(tool("Bash", 1), tool("Read", 2, state = "failed"), tool("Grep", 3, state = "stopped"),
             ChatTurn("tool", "", "", 0, false, more = 9))
         val entry = chatEntries(run).single() as ChatEntry.Tools
         assertEquals(12, entry.count)
         assertEquals(1, entry.failed)
+        assertEquals(1, entry.stopped)
         assertEquals(1, entry.key)
-        assertEquals("12 tool calls, 1 failed", chatRunLabel(entry.count, entry.failed))
+        assertEquals("12 tool calls, 1 failed, 1 stopped", chatRunLabel(entry.count, entry.failed, entry.stopped))
     }
 
     @Test fun theCollapsedLineAndItsSpeechWords() {
-        assertEquals("5 tool calls", chatRunLabel(5, 0))
-        assertEquals("5 tool calls, 1 failed", chatRunLabel(5, 1))
-        assertEquals("2 tool calls, 2 failed", chatRunLabel(2, 2))
-        assertEquals("1 tool call", chatRunLabel(1, 0))
-        assertEquals("5 tool calls, collapsed", chatRunSpeech(5, 0, false))
-        assertEquals("5 tool calls, 1 failed, expanded", chatRunSpeech(5, 1, true))
+        assertEquals("5 tool calls", chatRunLabel(5, 0, 0))
+        assertEquals("5 tool calls, 1 failed", chatRunLabel(5, 1, 0))
+        assertEquals("2 tool calls, 2 failed", chatRunLabel(2, 2, 0))
+        assertEquals("1 tool call", chatRunLabel(1, 0, 0))
+        assertEquals("5 tool calls, collapsed", chatRunSpeech(5, 0, 0, false))
+        assertEquals("5 tool calls, 1 failed, 2 stopped, expanded", chatRunSpeech(5, 1, 2, true))
         assertEquals("and 7 more", moreText(7))
     }
 
@@ -212,8 +212,8 @@ class ChatToolsTest {
         val error = Color(0xFFF2B8B5)
 
         for (count in listOf(1, 5)) {
-            val clean = chatRunAnnotated(count, 0, muted, error)
-            assertEquals(chatRunLabel(count, 0), clean.text)
+            val clean = chatRunAnnotated(count, 0, 0, muted, error)
+            assertEquals(chatRunLabel(count, 0, 0), clean.text)
             assertEquals(1, clean.spanStyles.size)
             val span = clean.spanStyles.single()
             assertEquals(SpanStyle(color = muted), span.item)
@@ -223,12 +223,12 @@ class ChatToolsTest {
         }
 
         for ((count, failed) in listOf(5 to 1, 2 to 2)) {
-            val annotated = chatRunAnnotated(count, failed, muted, error)
-            assertEquals(chatRunLabel(count, failed), annotated.text)
-            assertEquals(2, annotated.spanStyles.size)
-            val mutedSpan = annotated.spanStyles.single { it.item == SpanStyle(color = muted) }
+            val annotated = chatRunAnnotated(count, failed, 1, muted, error)
+            assertEquals(chatRunLabel(count, failed, 1), annotated.text)
+            assertEquals(4, annotated.spanStyles.size)
             val errorSpan = annotated.spanStyles.single { it.item == SpanStyle(color = error) }
-            assertEquals("$count tool calls, ", annotated.text.substring(mutedSpan.start, mutedSpan.end))
+            assertEquals(muted, annotated.spanStyles.last().item.color)
+            assertEquals(", 1 stopped", annotated.text.substring(annotated.spanStyles.last().start))
             assertEquals("$failed failed", annotated.text.substring(errorSpan.start, errorSpan.end))
         }
     }
@@ -258,7 +258,7 @@ class ChatToolsTest {
     }
 
     @Test fun sentAttachmentsCarryTheOnPcLabel() {
-        assertEquals("Attachments on the PC", ATTACHMENTS_ON_PC)
+        assertEquals("View these files on the PC.", ATTACHMENTS_ON_PC)
     }
 
     @Test fun runningToolRowsUseTheHourglassIconInsteadOfRefresh() {
@@ -267,18 +267,12 @@ class ChatToolsTest {
         assertFalse(source.contains("Icons.Default.Refresh"))
     }
 
-    @Test fun runningToolRowsWrapDescriptionToTwoLinesAndOtherStatesStayOneLine() {
-        assertEquals(2, toolDescriptionMaxLines("running"))
-        assertEquals(1, toolDescriptionMaxLines("done"))
-        assertEquals(1, toolDescriptionMaxLines("failed"))
-        assertEquals(1, toolDescriptionMaxLines("stopped"))
-    }
-
-    @Test fun toolStatusWordsNameRunningAndFailedOnlyAndMarkFailedAsError() {
+    @Test fun toolStatusWordsNameRunningFailedAndStoppedAndMarkOnlyFailedAsError() {
         assertEquals("Running", toolStatusWord("running"))
         assertEquals("Failed", toolStatusWord("failed"))
         assertNull(toolStatusWord("done"))
-        assertNull(toolStatusWord("stopped"))
+        assertEquals("Stopped", toolStatusWord("stopped"))
+        assertFalse(toolStatusIsError("stopped"))
         assertTrue(toolStatusIsError("failed"))
         assertFalse(toolStatusIsError("running"))
         assertFalse(toolStatusIsError("done"))

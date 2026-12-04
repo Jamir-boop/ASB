@@ -25,6 +25,8 @@ import local.asb.companion.ui.mentionMaxVisibleRows
 import local.asb.companion.ui.mentionQuery
 import local.asb.companion.ui.mentionScrollThumb
 import local.asb.companion.ui.mentionTitle
+import local.asb.companion.ui.mentionTitleMatch
+import androidx.compose.ui.text.font.FontWeight
 import local.asb.companion.ui.mentionToken
 import local.asb.companion.ui.scrollThumbColor
 import org.junit.Assert.assertEquals
@@ -53,6 +55,17 @@ class MentionsTest {
         val cut = mentionTitle(astral)
         assertEquals(60, cut.codePointCount(0, cut.length))
         assertEquals(120, cut.length)
+    }
+
+    @Test fun mentionTitleHighlightsTheOriginalAccentedCharacters() {
+        val title = "🟦 Cafe\u0301 budget"
+        val highlighted = mentionTitleMatch(title, "FÉ")
+        assertEquals(title, highlighted.text)
+        val match = highlighted.spanStyles.single()
+        assertEquals(FontWeight.SemiBold, match.item.fontWeight)
+        assertEquals("fe\u0301", title.substring(match.start, match.end))
+        assertTrue(mentionTitleMatch(title, "").spanStyles.isEmpty())
+        assertTrue(mentionTitleMatch(title, "workLP").spanStyles.isEmpty())
     }
 
     @Test fun theReferenceIsCopiedExactlyFromTheRow() {

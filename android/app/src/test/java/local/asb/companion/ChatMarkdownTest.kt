@@ -353,6 +353,12 @@ class ChatMarkdownTest {
         assertEquals("Chat", CHAT_TITLE)
     }
 
+    @Test fun quoteRailUsesTheContrastEdge() {
+        val source = java.io.File("src/main/java/local/asb/companion/ui/ChatMarkdown.kt").readText()
+        val quote = source.substringAfter("is MdBlock.Quote -> Row").substringBefore("MdBlock.Rule ->")
+        assertTrue(quote.contains("fillMaxHeight().background(colors.edge)"))
+    }
+
     @Test fun horizontalScrollThumbTracksOverflowAndMeetsContrastFloor() {
         assertNull(scrollThumbRange(0, 0, 300))
         assertNull(scrollThumbRange(0, -1, 300))
@@ -391,7 +397,7 @@ class ChatMarkdownTest {
 
     @Test fun tallCodeBlocksFoldAboveTwentyFourLinesAndKeepPreviewAndButtonLabels() {
         assertEquals(24, CODE_FOLD_THRESHOLD)
-        assertEquals(16, CODE_FOLD_PREVIEW)
+        assertEquals(10, CODE_FOLD_PREVIEW)
         assertEquals(0, codeLineCount(""))
         assertEquals(1, codeLineCount("one"))
         val twentyFour = (1..24).joinToString("\n") { "line $it" }
@@ -402,7 +408,7 @@ class ChatMarkdownTest {
         assertFalse(shouldFoldCode(twentyFour))
         assertTrue(shouldFoldCode(twentyFive))
         assertEquals(twentyFour, foldedCodeText(twentyFour, expanded = false))
-        assertEquals((1..16).joinToString("\n") { "line $it" }, foldedCodeText(twentyFive, expanded = false))
+        assertEquals((1..10).joinToString("\n") { "line $it" }, foldedCodeText(twentyFive, expanded = false))
         assertEquals(twentyFive, foldedCodeText(twentyFive, expanded = true))
         assertEquals("Show all 60 lines", codeFoldButtonText(60, expanded = false))
         assertEquals("Show fewer lines", codeFoldButtonText(60, expanded = true))
@@ -415,8 +421,9 @@ class ChatMarkdownTest {
         assertTrue(entrySection.contains("Text(marker, fontSize = 14.sp, lineHeight = 22.sp,"))
         assertTrue(entrySection.contains("Text(mdAnnotated(mdInline(entry.text), colors), fontSize = 14.sp, lineHeight = 22.sp,"))
         assertTrue(source.contains("Modifier.padding(horizontal = 6.dp, vertical = 4.dp)"))
-        assertTrue(source.contains("colors = ButtonDefaults.textButtonColors(contentColor = colors.choice)"))
-        assertTrue(source.contains("modifier = Modifier.heightIn(min = 48.dp)"))
-        assertTrue(source.contains("codeFoldButtonText(lineCount, expanded)"))
+        val foldButton = source.substringAfter("if (foldable) {").substringBefore("is MdBlock.Items")
+        assertTrue(foldButton.contains("colors = ButtonDefaults.textButtonColors(contentColor = colors.choice)"))
+        assertTrue(foldButton.contains(".heightIn(min = 48.dp)"))
+        assertTrue(foldButton.contains("codeFoldButtonText(lineCount, expanded)"))
     }
 }

@@ -1,6 +1,7 @@
 package local.asb.companion.ui
 
 import java.security.SecureRandom
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -66,8 +67,10 @@ internal const val DRAFT_LIMIT_ANNOUNCEMENT = "4,000 character limit reached"
 /** Spoken once when voice recording begins. */
 internal const val VOICE_RECORDING_STARTED = "Recording started."
 
-/** Hint line shown under the recording controls explaining what Stop does. */
-internal const val VOICE_STOP_HINT = "Stop adds the text to your draft."
+/** Hint above the recording controls explaining what Stop and Back do. */
+internal const val VOICE_STOP_HINT = "Stop or Back adds the text to your draft."
+
+internal const val DRAFT_CUT_NOTICE = "Text was cut to 4,000 characters. Check your draft before you send it."
 
 /** The red dot of a recording. */
 internal val VOICE_RED = Color(0xffe5484d)
@@ -145,15 +148,17 @@ data class Composer(
     val serverText: String = "",
     val attachments: List<PickedAttachment> = emptyList(),
     val attachNote: String = "",
+    val draftCut: Boolean = false,
 ) {
     val locked: Boolean get() = status == ComposerStatus.Sending
 
     fun type(text: String): Composer {
         if (locked) return this
         val value = takeCodePoints(text, MESSAGE_LIMIT)
-        if (value == draft) return this
+        val cut = value != text
+        if (value == draft) return if (cut == draftCut) this else copy(draftCut = cut)
         // After an attempt the text is a new draft: a new ID, so the PC never answers it with the old attempt's stored reply.
-        return copy(draft = value, status = ComposerStatus.Ready, serverText = "", attachNote = "",
+        return copy(draft = value, draftCut = cut, status = ComposerStatus.Ready, serverText = "", attachNote = "",
             messageId = if (status == ComposerStatus.Ready) messageId else newMessageId())
     }
 
@@ -267,10 +272,12 @@ internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFi
     onMic: () -> Unit = {}, onVoiceStop: () -> Unit = {}, onVoiceCancel: () -> Unit = {},
     attach: Boolean = false, onAttach: (AttachmentKind) -> Unit = {}, onRemoveAttachment: (String) -> Unit = {},
     onDismissMention: () -> Unit = {}, showRefusalOpen: Boolean = false, openingOnPc: Boolean = false,
-    openOnPcNote: String = "", onOpenOnPc: () -> Unit = {}) {
+    openOnPcNote: String = "", onOpenOnPc: () -> Unit = {}, cannotReachPc: Boolean = false) {
     val colors = activityColors()
     val disabledSend = remember(colors) { disabledSendButtonColors(colors) }
     var attachMenu by remember { mutableStateOf(false) }
+    val refusalOpen = showRefusalOpen && composer.isNotLiveRefusal()
+    val recording = voice.phase == VoicePhase.Recording
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (mention.shown) MentionList(mention, colors, onPick, onDismissMention)
@@ -280,6 +287,7 @@ internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFi
             enabled = !composer.locked,
             maxLines = 6,
             label = { Text("Message") },
+            placeholder = { Text("Type @ to mention a session") },
             textStyle = MaterialTheme.typography.bodyMedium,
             colors = OutlinedTextFieldDefaults.colors(
                 unfocusedBorderColor = colors.edge,
@@ -289,15 +297,20 @@ internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFi
             ),
             modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
         )
-        draftCountText(composer.draft)?.let { count ->
-            Text(count, fontSize = 11.sp, color = if (draftAtLimit(composer.draft)) colors.error else colors.muted,
-                textAlign = TextAlign.End, modifier = Modifier.fillMaxWidth())
-        }
-        if (draftAtLimit(composer.draft)) {
-            Box(Modifier.semantics {
-                liveRegion = LiveRegionMode.Polite
-                contentDescription = DRAFT_LIMIT_ANNOUNCEMENT
-            })
+        if (composer.draftCut) {
+            Text(DRAFT_CUT_NOTICE, fontSize = 11.sp, color = colors.error,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        } else {
+            draftCountText(composer.draft)?.let { count ->
+                Text(count, fontSize = 11.sp, color = if (draftAtLimit(composer.draft)) colors.error else colors.muted,
+                    textAlign = TextAlign.End, modifier = Modifier.fillMaxWidth())
+            }
+            if (draftAtLimit(composer.draft)) {
+                Box(Modifier.semantics {
+                    liveRegion = LiveRegionMode.Polite
+                    contentDescription = DRAFT_LIMIT_ANNOUNCEMENT
+                })
+            }
         }
         if (composer.attachments.isNotEmpty()) {
             DraftAttachmentChips(composer.attachments, composer.locked, colors, onRemoveAttachment)
@@ -306,31 +319,6 @@ internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFi
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         if (mention.note.isNotEmpty()) Text(mention.note, fontSize = 11.sp, color = colors.muted,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-        if (voice.phase == VoicePhase.Recording) {
-            Box(Modifier.semantics {
-                liveRegion = LiveRegionMode.Polite
-                contentDescription = VOICE_RECORDING_STARTED
-            })
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.semantics(mergeDescendants = true) {
-                        contentDescription = recordingSpeech(voiceElapsedMs)
-                    },
-                ) {
-                    Box(Modifier.size(10.dp).background(VOICE_RED, CircleShape))
-                    Text("Recording", fontSize = 12.sp, color = colors.text, fontWeight = FontWeight.Medium)
-                    Text(voiceTime(voiceElapsedMs), fontSize = 12.sp, color = colors.text)
-                }
-                Spacer(Modifier.weight(1f))
-                TextButton(onClick = onVoiceCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
-                Button(onClick = onVoiceStop, shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Stop", fontWeight = FontWeight.Bold) }
-            }
-            Text(VOICE_STOP_HINT, fontSize = 11.sp, color = colors.muted)
-        }
         if (voice.phase == VoicePhase.Transcribing) Text(VOICE_TRANSCRIBING_LINE, fontSize = 11.sp, color = colors.muted,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         if (voice.phase == VoicePhase.Note) Text(voice.note, fontSize = 11.sp, color = colors.muted,
@@ -351,27 +339,53 @@ internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFi
                 trackColor = colors.track,
             )
         }
-        if (showRefusalOpen && composer.isNotLiveRefusal()) {
-            TextButton(
+        if (refusalOpen) {
+            Button(
                 onClick = onOpenOnPc,
                 enabled = !openingOnPc && !composer.locked,
-                colors = ButtonDefaults.textButtonColors(disabledContentColor = colors.muted),
+                shape = RoundedCornerShape(8.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.background),
                 modifier = Modifier.heightIn(min = 48.dp),
             ) {
                 Text(if (openingOnPc) OPENING else OPEN_ON_PC, fontSize = 13.sp, fontWeight = FontWeight.Bold)
             }
-            if (openOnPcNote.isNotEmpty()) {
-                Text(openOnPcNote, fontSize = 12.sp, color = colors.muted,
-                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-            }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+        if (openOnPcNote.isNotEmpty()) {
+            Text(openOnPcNote, fontSize = 12.sp, color = colors.muted,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        }
+        if (cannotReachPc) Text(CHAT_CANNOT_REACH_PC, fontSize = 12.sp, color = colors.muted)
+        if (recording) {
+            Box(Modifier.semantics {
+                liveRegion = LiveRegionMode.Polite
+                contentDescription = VOICE_RECORDING_STARTED
+            })
+            Text(VOICE_STOP_HINT, fontSize = 11.sp, color = colors.muted)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.semantics(mergeDescendants = true) {
+                        contentDescription = recordingSpeech(voiceElapsedMs)
+                    },
+                ) {
+                    Box(Modifier.size(10.dp).background(VOICE_RED, CircleShape))
+                    Text("Recording", fontSize = 12.sp, color = colors.text, fontWeight = FontWeight.Medium)
+                    Text(voiceTime(voiceElapsedMs), fontSize = 12.sp, color = colors.text)
+                }
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = onVoiceCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+                Button(onClick = onVoiceStop, shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Stop", fontSize = 13.sp, fontWeight = FontWeight.Bold) }
+            }
+        } else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Spacer(Modifier.weight(1f))
             if (attach) {
                 Box {
                     TextButton(onClick = { attachMenu = true },
-                        enabled = !composer.locked && voice.phase != VoicePhase.Recording,
+                        enabled = !composer.locked,
                         colors = ButtonDefaults.textButtonColors(disabledContentColor = colors.muted),
                         modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Attach file" }) {
                         Text("Attach", fontSize = 13.sp)
@@ -398,10 +412,10 @@ internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFi
                 Text("Mic", fontSize = 13.sp)
             }
             Button(onClick = onSend, enabled = composer.canSend(), shape = RoundedCornerShape(8.dp),
-                colors = ButtonDefaults.buttonColors(
-                    disabledContainerColor = disabledSend.container,
-                    disabledContentColor = disabledSend.content,
-                ),
+                colors = if (refusalOpen) ButtonDefaults.outlinedButtonColors(contentColor = colors.accent)
+                    else ButtonDefaults.buttonColors(disabledContainerColor = disabledSend.container,
+                        disabledContentColor = disabledSend.content),
+                border = if (refusalOpen) BorderStroke(1.dp, colors.edge) else null,
                 modifier = Modifier.heightIn(min = 48.dp)) {
                 Text(if (composer.status == ComposerStatus.Failed) "Retry" else "Send", fontSize = 13.sp,
                     fontWeight = FontWeight.Bold)

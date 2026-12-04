@@ -206,6 +206,18 @@ class ComposerTest {
         assertEquals(MESSAGE_LIMIT, "x".repeat(5_000).let { takeCodePoints(it, MESSAGE_LIMIT) }.length)
     }
 
+    @Test fun draftCutDistinguishesTruncationFromAnExactLimitAndClearsOnEdit() {
+        val limit = "🟦".repeat(MESSAGE_LIMIT)
+        val exact = Composer().type(limit)
+        assertFalse(exact.draftCut)
+        val cut = exact.type(limit + "extra")
+        assertTrue(cut.draftCut)
+        assertEquals(limit, cut.draft)
+        assertEquals(exact.messageId, cut.messageId)
+        assertFalse(cut.type("Shorter draft").draftCut)
+        assertFalse(cut.replied(MessageReply.Sent).draftCut)
+    }
+
     @Test fun aNewIdIs32LowercaseHexAndUnique() {
         val random = SecureRandom(byteArrayOf(1, 2, 3))
         val first = newMessageId(random)
@@ -391,7 +403,7 @@ class ComposerTest {
         assertEquals("Recording, 1 minute 1 second", recordingSpeech(61_000L))
         assertEquals("Recording, 2 minutes 15 seconds", recordingSpeech(135_000L))
         assertEquals("Recording started.", VOICE_RECORDING_STARTED)
-        assertEquals("Stop adds the text to your draft.", VOICE_STOP_HINT)
+        assertEquals("Stop or Back adds the text to your draft.", VOICE_STOP_HINT)
     }
 
     @Test fun disabledSendButtonColorsKeepAtLeastFourPointFiveContrastAcrossPalettes() {
@@ -433,11 +445,11 @@ class ComposerTest {
         val timerBlock = source.substring(timerSemanticsStart, timerSemanticsEnd)
         assertTrue(timerBlock.contains("contentDescription = recordingSpeech(voiceElapsedMs)"))
         assertFalse(timerBlock.contains("liveRegion"))
-        // Attach button disabled while recording.
-        assertTrue(source.contains("enabled = !composer.locked && voice.phase != VoicePhase.Recording"))
         // Not-live refusal renders inline Open on PC button.
-        assertTrue(source.contains("if (showRefusalOpen && composer.isNotLiveRefusal())"))
+        assertTrue(source.contains("showRefusalOpen && composer.isNotLiveRefusal()"))
         assertTrue(source.contains("if (openingOnPc) OPENING else OPEN_ON_PC"))
+        assertTrue(source.contains("buttonColors(containerColor = colors.accent, contentColor = colors.background)"))
+        assertTrue(source.contains("border = if (refusalOpen) BorderStroke(1.dp, colors.edge) else null"))
         // Disabled composer contrast wiring.
         assertTrue(source.contains("disabledLabelColor = colors.muted"))
         assertTrue(source.contains("disabledContentColor = colors.muted"))

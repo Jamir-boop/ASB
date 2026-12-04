@@ -230,8 +230,9 @@ loads `/phone/v1/threads/<id>/chat` (30 turns, with `tools=1` when `hello` sets
 `chatTools`) every 5 seconds while it is on screen and stops when it leaves. The
 top bar shows the row title on up to 2 lines (`Chat` when it has none), the PC
 name (with `CLI` when in a terminal or CLI) or member machine name and model label
-when present, a 1 dp divider at the bottom, and no top-bar `Open on PC` button.
-Each turn uses the full width, with no bubble: a label (`You`, `You, from the
+when present, and a 1 dp divider at the bottom. For local rows the PC can open,
+`More options` offers `Open on PC` and shows the result in the chat.
+Each turn uses 12 dp side insets, with no bubble: a label (`You`, `You, from the
 phone`, `Peer · <name>`, or the session's app: `Claude`, `Codex`, `OpenCode`,
 `Antigravity`, or `Assistant`) and the text as Markdown (headings, bold, italic,
 strike, inline code and fenced code blocks with an 18 sp line height, lists, task
@@ -239,23 +240,32 @@ items, quotes, rules, and tables as a grid with a bold header, row dividers,
 column alignment, Markdown in cells, and horizontal scroll; an unclosed code block
 runs to the end of the turn). Owner turns (`You` and `You, from the phone`) use
 the accent color for their label and have a 2 dp accent rule along the leading
-edge; peer and assistant labels use the muted color. Wide code blocks and tables
-show a horizontal scroll indicator underneath when they overflow. Links show but
-do not open, images show as their alt text, and HTML shows as text. The text can
-be selected and copied. Consecutive tool items collapse into one row (`N tool
-calls`, or `N tool calls, M failed` with the failure count in the error color)
-with a chevron to expand or collapse; a single tool item shows directly. A running
-tool row shows an hourglass icon and a visible `Running` label. Sent attachments
-on a phone turn appear under `Attachments on the PC` with each file's name and
-size. An empty chat shows `No messages yet.` With `more: true` the top shows
-`Older turns are not shown.` While scrolled up, `Jump to latest` shows in its own
-row above the composer so it never covers the chat. A 404 `Route is not available.`
+edge. Peer and assistant labels use the muted color. Chat prose uses 14 sp
+with a 22 sp line height. TalkBack can navigate to Markdown
+headings. Code blocks over 24 lines show the first 10 and offer `Show all N
+lines`. A wide block shows a scroll indicator below it. A wide table shows its
+indicator above it. Links show but do not open, images show as their alt text,
+and HTML shows as text. The text can be selected and copied.
+
+Consecutive tool items collapse into one row (`N tool calls, M failed, K stopped`,
+with zero counts omitted and only the failure count in the error color). Tap the
+row to expand or collapse it. A single tool item shows directly. A running tool
+row shows an hourglass and `Running`. A stopped tool shows `Stopped` in the muted
+color. Descriptions can wrap to two lines. Sent attachments on a phone turn show
+under `View these files on the PC.` with each file's name and size.
+
+An empty chat shows `No messages yet.` With `more: true` the top shows `Older
+turns are not shown.` While scrolled up, `Jump to latest` shows above the composer.
+It changes to `New reply · Jump to latest` only when an assistant or peer turn is
+new or changes. If you are at the end, the list stays there when the keyboard
+opens or the composer grows. A 404 `Route is not available.`
 clears the turns and shows `Turn on Send message text to phones on the PC to see
 the chat.`; a 404 `No chat for this session.` shows `This session has no chat to
 show.`; another error on first load shows `Cannot load the chat. Retrying.`, and
 from the first refresh failure after turns load it keeps the last turns and shows
 `Showing the last loaded messages. Retrying. Check that ASB runs on the PC and
-that the phone can reach it.` The turns stay in screen memory only.
+that the phone can reach it.` The composer shows `Cannot reach the PC. Sending may fail.`
+You can still edit the draft. The turns stay in screen memory only.
 A question with `kind: "next-step"` (a Claude Desktop Code next-step question) uses
 the question card with its reply labels and Other (up to 4,000 characters), each
 app action as a line `On the PC: <label>`, and the line
@@ -267,7 +277,10 @@ While the PC sends `canMessage: true` for the row (hello `message`), the chat sc
 has a message field at the bottom (4,000 code points, growing up to 6 lines) with
 Send. From 3,600 code points, the field shows a `N / 4000` count (in the error
 color at 4,000, where it reads `4000 / 4000 · Limit reached` and TalkBack says
-`4,000 character limit reached` once). The send status shows on its own line above the action row:
+`4,000 character limit reached` once). If an edit exceeds the limit, the field
+keeps the first 4,000 code points. The composer shows `Text was cut to 4,000
+characters. Check your draft before you send it.` until the next edit. The send
+status shows on its own line above the action row:
 Sending; `Sent.` (or `Sent. The session reads it during its current work.` for a
 working row, or `Sent. The session gets it when it is at its prompt.` for a
 send-only Antigravity CLI row), with a thin progress bar while it sends, then the chat reads again at once and after 2 s.
@@ -277,26 +290,33 @@ after a network error, a timeout, a 5xx, or a 409 `This message is being sent.`,
 because the message can have arrived (Retry keeps the draft and its message ID, so
 the session gets it only once); a not-live refusal (`Open the session on the PC to
 send a message.`) shows `Not sent. Open the session on the PC, then tap Send
-again.`, with an `Open on PC` button for an openable local row;
-another 400, 404, 409, 413, or 429 shows the PC's `error` text and keeps the
-draft. An edit makes a new message ID. The send waits up to 35 s for the reply,
-above the PC's 25 s call to another machine of the group. When the PC sets `files`
-in `hello` and the row has `canAttach: true`, `Attach` opens a menu headed `Up to
-4 files, 10 MiB each` with `Photo` and `File` pickers. Typing `@` opens the
-mention list above the field with a `Mention a session · N matches` header, a
-dismiss button (Back also closes it), room for 5 rows at a time (3 while the keyboard is open), and a trailing
-scroll indicator when more rows match (up to 8); picking a session inserts
-`@<title> (<reference>)` using `compactReference` (`asb:<4 hex>/<8 base32>`) when
-present, else the full `reference`. When the PC sets `transcribe` in `hello`,
-`Mic` records voice input: while active it shows `Recording` with elapsed time and
-`Stop adds the text to your draft.`, Attach is off, and TalkBack says `Recording
-started.` once. Stop and Back put the text in the draft (nothing is sent); only
-Cancel discards the recording. A row of another machine shows `Chat` (and the composer) only when the
-PC sends `chat: true` for it. When `canMessage: false`, a local openable
-`not-live` row shows `Open the session on the PC to send a message.` with an `Open
-on PC` button, a non-openable `not-live` row shows `Read-only on the phone. To
-reply, use the session on the PC.`, and `relay` shows `The ASB message relay is
-not running on the PC.` A turn with `fromPhone: true` shows on the user side as
+again.` If the PC can open the local row, `Open on PC` uses a solid accent fill
+and `Send` uses an outline until the refusal clears. Another 400, 404, 409,
+413, or 429 shows the PC's `error` text and keeps the draft. An edit makes a new
+message ID. The send waits up to 35 s for the reply, above the PC's 25 s call to
+another machine of the group. When the PC sets `files` in `hello` and the row has
+`canAttach: true`, `Attach` opens a menu headed `Up to 4 files, 10 MiB each` with
+`Photo` and `File` pickers.
+
+The empty, focused `Message` field shows `Type @ to mention a session`. Typing `@`
+opens a list above the field with a `Mention a session · N matches` header and a
+dismiss button. Back also closes it. The list shows 5 rows at a time (3 when the
+keyboard is open), with a scroll indicator when more rows match (up to 8). The
+matching part of the title is semibold. Scroll a row fully into view before you
+can select it. Selecting a session inserts `@<title> (<reference>)` using
+`compactReference` (`asb:<4 hex>/<8 base32>`) when present, else the full `reference`.
+
+When the PC sets `transcribe` in `hello`, `Mic` records voice input. While you
+record, a timer, `Cancel`, and `Stop` replace the usual action row. TalkBack says
+`Recording started.` once. The hint reads `Stop or Back adds the text to your draft.`
+The Back button is labeled `Stop recording and add text to draft` for TalkBack.
+Stop and Back add the text to the draft without sending it. Only Cancel discards
+the recording. A row of another machine shows `Chat` (and the composer) only
+when the PC sends `chat: true` for it. When `canMessage: false`, a local openable
+`not-live` row shows `Open the session on the PC to send a message.` and an `Open
+on PC` button. A non-openable `not-live` row shows `Read-only on the phone. Open
+this session on <machine> to reply.` or uses `the PC` when the name is unknown.
+`relay` shows `The ASB message relay is not running on the PC.` A turn with `fromPhone: true` shows on the user side as
 `You, from the phone`, without its first line. The draft stays in screen memory
 only.
 Under the Messages status bar, a tap on the status list or its `Show meanings`
