@@ -9738,23 +9738,32 @@ class WidgetCheck(unittest.TestCase):
         def shown(label, ring):
             self.assertEqual((badge.get_visible(), badge.get_label(), ringed()), (True, label, ring))
             self.assert_accessible_label(badge, f"Zoom {label}. Reset to 100%")
+        def wait_for_ring_to_end(started, duration):
+            deadline = started + duration + .25
+            while ringed() and time.monotonic() < deadline:
+                self.assertTrue(badge.get_visible())
+                self.drain(.005)
+            self.assertFalse(ringed())
+            elapsed = time.monotonic() - started
+            self.assertGreaterEqual(elapsed, duration - .1)
+            self.assertLessEqual(elapsed, duration + .25)
         # Ctrl+plus shows 110% with the ring, which goes after 400 ms; a new step in that time starts the 400 ms again.
         self.assertTrue(press(asb.Gdk.KEY_plus)); shown("110%", True)
         self.drain(.25); shown("110%", True)
+        started = time.monotonic()
         self.assertTrue(press(asb.Gdk.KEY_plus)); shown("125%", True)
-        self.drain(.25); shown("125%", True)
-        self.drain(.3); shown("125%", False)
+        wait_for_ring_to_end(started, .4); shown("125%", False)
         if hasattr(badge, "announce"):
             self.assertEqual(announced, [("Zoom 110%", asb.Gtk.AccessibleAnnouncementPriority.MEDIUM),
                                          ("Zoom 125%", asb.Gtk.AccessibleAnnouncementPriority.MEDIUM)])
         # A click resets to 100%: 100% with the ring for 1.5 s, then the badge hides.
+        started = time.monotonic()
         badge.emit("clicked")
         self.assertEqual(window.board_zoom, 100)
         shown("100%", True)
         self.settle(window)
         reset_size = (badge.get_width(), badge.get_height(), badge.get_pango_context().get_font_description().get_size())
-        self.drain(1.0); shown("100%", True)
-        self.drain(.6); self.assertFalse(badge.get_visible()); self.assertFalse(ringed())
+        wait_for_ring_to_end(started, 1.5); self.assertFalse(badge.get_visible())
         # Ctrl+0 the same; a step within the 1.5 s cancels the hide.
         self.assertTrue(press(asb.Gdk.KEY_minus)); self.drain(.5); shown("90%", False)
         self.assertTrue(press(asb.Gdk.KEY_0)); shown("100%", True)
@@ -9765,9 +9774,9 @@ class WidgetCheck(unittest.TestCase):
         # Enter or Space on the badge activates it as a click.
         window.set_board_zoom(150); badge.activate(); self.drain(.4)
         self.assertEqual(window.board_zoom, 100); shown("100%", True)
-        # The badge keeps its size and font at 200%, as the other toolbar buttons do.
-        window.set_board_zoom(200); self.settle(window)
-        shown("200%", True)
+        # A paint wait can outlast the ring. Check it before measuring the badge at 200%.
+        window.set_board_zoom(200); shown("200%", True)
+        self.settle(window)
         self.assertEqual((badge.get_width(), badge.get_height(), badge.get_pango_context().get_font_description().get_size()), reset_size)
         # It never covers the window controls and still shows at the narrowest toolbar.
         for width in (900, 400, 300, 160):
