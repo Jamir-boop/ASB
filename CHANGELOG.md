@@ -4,6 +4,8 @@ ASB has its own release series. The retained Agent Mission Control releases are 
 
 ## Unreleased
 
+## ASB 1.20.0 - 2026-12-04
+
 - ASB Bridge `0.11.3` includes the receiver and session reference fixes below. Run `asb bridge install --all` to update the installed homes.
 - ASB Bridge for agy: subagent hook records no longer replace the root receiver. Messages that still wait can resume after the receiver closes, before their original 60 min deadline.
 - Phone chat (council round 1): Markdown tables show as a grid (bold header, dividers, column alignment from `:---:`, Markdown in cells, horizontal scroll with an edge fade); replies are labeled by the app (Codex, OpenCode, Antigravity, Claude); owner turns have an accent rule; tool runs have a chevron, a red failure count, and a visible `Running`; the message field grows to 6 lines with a `N / 4000` count near the limit; the send status has its own line; the Attach menu shows `Up to 4 files, 10 MiB each`; the mention list sits above the field with a dismiss button; recording shows `Recording`, and Back cancels it; the top bar shows the PC name and a 2-line title; `No messages yet.`, `Read-only on the phone.`, refresh-failure texts, and `Jump to latest`.
@@ -33,6 +35,8 @@ ASB has its own release series. The retained Agent Mission Control releases are 
 - Phone: with **Send message text to phones** on, the Android app shows the chat of a Claude Desktop Code session on the paired PC (read only): the newest 30 typed prompts, assistant replies, and messages from other sessions, each cut at 2,000 characters, read again every 5 s while the screen is open. New routes `GET /api/threads/<id>/chat` and `GET /phone/v1/threads/<id>/chat`. The engine reads the transcript tail on each request and keeps nothing.
 - Linux: the `asb.service` user service no longer stops when the desktop session ends (for example after a failed remote desktop session), so the phone and the other machines of the group still reach the PC. A new `asb-session.service` restarts the engine at the next login only when the display variables changed or the tray is not running. Run `asb service install` again to update an installed service.
 - `asb doctor` (Linux): it reports an old `asb.service` that still stops with the desktop session, and Linger off. Without Linger, ASB still stops when your last session ends: run `loginctl enable-linger <user>`. After a restart, ASB still starts only after a login.
+
+See [ASB 1.20.0 release notes](docs/releases/v1.20.0.md) for downloads, upgrades, and check limits.
 
 ## ASB 1.19.0 - 2026-11-26
 
