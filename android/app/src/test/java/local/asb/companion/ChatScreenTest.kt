@@ -29,10 +29,14 @@ import local.asb.companion.ui.CHAT_POLL_MS
 import local.asb.companion.ui.CHAT_READ_ONLY
 import local.asb.companion.ui.CHAT_REFRESH_CHECK
 import local.asb.companion.ui.CHAT_REFRESH_FAILED
+import local.asb.companion.ui.ChatEntry
 import local.asb.companion.ui.ChatState
+import local.asb.companion.ui.JUMP_TO_LATEST
+import local.asb.companion.ui.JUMP_TO_LATEST_NEW_REPLY
 import local.asb.companion.ui.activityColorsOf
 import local.asb.companion.ui.chatBarSubtitle
 import local.asb.companion.ui.chatBarSubtitleSpeech
+import local.asb.companion.ui.chatEntries
 import local.asb.companion.ui.chatFailureNotice
 import local.asb.companion.ui.chatFooterLine
 import local.asb.companion.ui.chatOffered
@@ -40,9 +44,16 @@ import local.asb.companion.ui.chatPolls
 import local.asb.companion.ui.chatReadable
 import local.asb.companion.ui.chatStateAfter
 import local.asb.companion.ui.chatTurnLabel
+import local.asb.companion.ui.chatTurnLabelIsPeer
+import local.asb.companion.ui.entryShowsLeadingDivider
 import local.asb.companion.ui.hex
+import local.asb.companion.ui.isToolRunAfterAssistant
+import local.asb.companion.ui.jumpToLatestLabel
+import local.asb.companion.ui.jumpToLatestVisible
 import local.asb.companion.ui.messageOffered
 import local.asb.companion.ui.openOnPcOffered
+import local.asb.companion.ui.refusalOpenOnPcOffered
+import local.asb.companion.ui.toolRunStartPaddingDp
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.tls.HandshakeCertificates
@@ -349,5 +360,82 @@ class ChatScreenTest {
         assertNull(chatFooterLine(openable.copy(messageReason = "unsupported")))
         assertNull(chatFooterLine(openable.copy(canMessage = true)))
         assertNull(chatFooterLine(openable.copy(canMessage = null)))
+    }
+
+    @Test fun toolRunAfterAssistantSkipsDividerAndIndents() {
+        val entries = chatEntries(listOf(
+            ChatTurn("user", "", "Check tests", 1, false),
+            ChatTurn("tool", "Bash", "npm test", 2, false, state = "done"),
+            ChatTurn("assistant", "", "Checking", 3, false),
+            ChatTurn("tool", "Read", "App.kt", 4, false, state = "done"),
+            ChatTurn("user", "", "Thanks", 5, false),
+            ChatTurn("tool", "Edit", "App.kt", 6, false, state = "done"),
+            ChatTurn("assistant", "", "Done", 7, false),
+        ))
+        // Entry 0: first user turn has no leading divider.
+        assertFalse(isToolRunAfterAssistant(entries, 0))
+        assertFalse(entryShowsLeadingDivider(entries, 0))
+        // Entry 1: tool run after user turn keeps divider and 16 dp start padding.
+        assertTrue(entries[1] is ChatEntry.Tools)
+        assertFalse(isToolRunAfterAssistant(entries, 1))
+        assertTrue(entryShowsLeadingDivider(entries, 1))
+        assertEquals(16, toolRunStartPaddingDp(entries, 1))
+        // Entry 2: assistant turn after tool run keeps divider.
+        assertTrue(entryShowsLeadingDivider(entries, 2))
+        // Entry 3: tool run directly after assistant turn skips divider and uses 24 dp start padding.
+        assertTrue(entries[3] is ChatEntry.Tools)
+        assertTrue(isToolRunAfterAssistant(entries, 3))
+        assertFalse(entryShowsLeadingDivider(entries, 3))
+        assertEquals(24, toolRunStartPaddingDp(entries, 3))
+        // Entry 4: user turn after tool run keeps divider.
+        assertTrue(entryShowsLeadingDivider(entries, 4))
+        // Entry 5: tool run after user turn keeps divider and 16 dp start padding.
+        assertFalse(isToolRunAfterAssistant(entries, 5))
+        assertTrue(entryShowsLeadingDivider(entries, 5))
+        assertEquals(16, toolRunStartPaddingDp(entries, 5))
+        // Entry 6: assistant turn after tool run keeps divider.
+        assertTrue(entryShowsLeadingDivider(entries, 6))
+    }
+
+    @Test fun chatTurnLabelIsPeerOnlyForNonPhonePeers() {
+        assertTrue(chatTurnLabelIsPeer(ChatTurn("peer", "docs", "Hi", 1, false)))
+        assertTrue(chatTurnLabelIsPeer(ChatTurn("peer", "", "Hi", 1, false)))
+        assertFalse(chatTurnLabelIsPeer(ChatTurn("peer", "Phone", "Hi", 1, false, fromPhone = true)))
+        assertFalse(chatTurnLabelIsPeer(ChatTurn("user", "", "Hi", 1, false)))
+        assertFalse(chatTurnLabelIsPeer(ChatTurn("assistant", "", "Hi", 1, false)))
+    }
+
+    @Test fun refusalOpenOnPcOfferedOnlyForOpenableLocalRows() {
+        val local = Thread(id = "local_1", canOpen = true)
+        assertTrue(refusalOpenOnPcOffered(local))
+        assertFalse(refusalOpenOnPcOffered(local.copy(canOpen = false)))
+        assertFalse(refusalOpenOnPcOffered(local.copy(id = "m:aaaaaaaaaaaaaaaa:claude-desktop-code:1")))
+        assertFalse(refusalOpenOnPcOffered(null))
+    }
+
+    @Test fun jumpToLatestVisibilityAndLabel() {
+        assertTrue(jumpToLatestVisible(hasTurns = true, canScrollForward = true, mentionShown = false, recording = false))
+        assertFalse(jumpToLatestVisible(hasTurns = false, canScrollForward = true, mentionShown = false, recording = false))
+        assertFalse(jumpToLatestVisible(hasTurns = true, canScrollForward = false, mentionShown = false, recording = false))
+        assertFalse(jumpToLatestVisible(hasTurns = true, canScrollForward = true, mentionShown = true, recording = false))
+        assertFalse(jumpToLatestVisible(hasTurns = true, canScrollForward = true, mentionShown = false, recording = true))
+        assertFalse(jumpToLatestVisible(hasTurns = true, canScrollForward = true, mentionShown = true, recording = true))
+
+        assertEquals(JUMP_TO_LATEST, jumpToLatestLabel(false))
+        assertEquals("Jump to latest", jumpToLatestLabel(false))
+        assertEquals(JUMP_TO_LATEST_NEW_REPLY, jumpToLatestLabel(true))
+        assertEquals("New reply · Jump to latest", jumpToLatestLabel(true))
+    }
+
+    @Test fun chatScreenSourceKeepsRecordingBackToStopAndNoBubbles() {
+        val source = java.io.File("src/main/java/local/asb/companion/ui/ChatScreen.kt").readText()
+        // Addendum A: Back while recording does what Stop does; no confirmation dialog exists.
+        assertFalse(source.contains("Discard recording?"))
+        assertFalse(source.contains("Keep recording"))
+        assertTrue(source.contains("BackHandler(enabled = recording) { transcribeRecording() }"))
+        assertTrue(source.contains("FontWeight.SemiBold"))
+        assertTrue(source.contains("12.sp"))
+        assertTrue(source.contains("18.sp"))
+        assertFalse(source.contains("RoundedCornerShape"))
     }
 }

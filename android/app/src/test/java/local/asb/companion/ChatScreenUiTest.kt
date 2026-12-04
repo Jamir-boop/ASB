@@ -11,6 +11,7 @@ import androidx.compose.ui.graphics.Color
 import local.asb.companion.ui.SessionChatButton
 import java.util.Collections
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -19,6 +20,8 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -46,16 +49,22 @@ import local.asb.companion.ui.AttachmentKind
 import local.asb.companion.ui.CHAT_EMPTY
 import local.asb.companion.ui.CHAT_FAILED
 import local.asb.companion.ui.CHAT_READ_ONLY
+import local.asb.companion.ui.DRAFT_LIMIT_ANNOUNCEMENT
 import local.asb.companion.ui.JUMP_TO_LATEST
+import local.asb.companion.ui.JUMP_TO_LATEST_NEW_REPLY
 import local.asb.companion.ui.MESSAGE_FAILED
+import local.asb.companion.ui.MESSAGE_LIMIT
 import local.asb.companion.ui.MESSAGE_REFUSED_NOT_LIVE
 import local.asb.companion.ui.MESSAGE_SENT
 import local.asb.companion.ui.MESSAGE_SENT_AT_PROMPT
+import local.asb.companion.ui.OPEN_ON_PC
 import local.asb.companion.ui.SEND_ONLY_NOTE
 import local.asb.companion.ui.ChatScreen
 import local.asb.companion.ui.DeviceVoiceAudio
 import local.asb.companion.ui.PickedAttachment
 import local.asb.companion.ui.VOICE_NO_SPEECH
+import local.asb.companion.ui.VOICE_RECORDING_STARTED
+import local.asb.companion.ui.VOICE_STOP_HINT
 import local.asb.companion.ui.VoiceAudio
 import org.robolectric.Shadows
 import okhttp3.mockwebserver.Dispatcher
@@ -581,21 +590,50 @@ class ChatScreenUiTest {
         compose.onNodeWithText("Up to 4 files, 10 MiB each").assertExists()
     }
 
-    @Test fun toolbarBackWhileRecordingCancelsAndSecondBackLeaves() {
+    @Test fun toolbarBackWhileRecordingStopsIntoTheDraftWithoutADialogAndCancelStaysImmediate() {
         transcribe = true
+        files = true
         chatBody = textChat
         Shadows.shadowOf(ApplicationProvider.getApplicationContext<Application>())
             .grantPermissions(Manifest.permission.RECORD_AUDIO)
         var backCalls = 0
-        val audio = FakeVoiceAudio("ignored")
-        show(audio = audio, onBack = { backCalls++ })
-        compose.waitUntil(20_000) { textShown("Answer one") && descriptionShown("Voice input") }
+        val audio = FakeVoiceAudio("Hello back")
+        show(shown = row.copy(canAttach = true), audio = audio, onBack = { backCalls++ })
+        compose.waitUntil(20_000) { textShown("Answer one") && descriptionShown("Voice input") && descriptionShown("Attach file") }
+        compose.onNodeWithContentDescription("Attach file").assertIsEnabled()
+        compose.onNodeWithContentDescription("Voice input").performClick()
+        compose.waitUntil(20_000) { textShown("Recording") && descriptionShown(VOICE_RECORDING_STARTED) }
+        // Item 14a/b/c: polite start announcement, non-live timer, hint line, Attach disabled while recording.
+        val startNode = compose.onNodeWithContentDescription(VOICE_RECORDING_STARTED).fetchSemanticsNode()
+        assertTrue(SemanticsProperties.LiveRegion in startNode.config)
+        val timerNode = compose.onNodeWithContentDescription("Recording, 0 minutes 0 seconds").fetchSemanticsNode()
+        assertFalse(SemanticsProperties.LiveRegion in timerNode.config)
+        compose.onNodeWithText(VOICE_STOP_HINT).assertExists()
+        compose.onNodeWithContentDescription("Attach file").assertIsNotEnabled()
+
+        // Cancel discards without transcribing or leaving.
+        compose.onNodeWithText("Cancel").performClick()
+        compose.waitUntil(20_000) { !textShown("Recording") }
+        assertFalse(audio.transcribed)
+        assertEquals(0, backCalls)
+        compose.onNodeWithContentDescription("Attach file").assertIsEnabled()
+
         compose.onNodeWithContentDescription("Voice input").performClick()
         compose.waitUntil(20_000) { textShown("Recording") }
+        // Addendum A: toolbar Back does what Stop does: the transcript goes into the draft, nothing is sent, the chat
+        // stays open, and no confirmation dialog exists.
         compose.onNodeWithContentDescription("Back").performClick()
-        compose.waitUntil(20_000) { !textShown("Recording") }
+        compose.waitUntil(20_000) { audio.transcribed }
+        compose.onNode(hasSetTextAction()).assertTextContains("Hello back", substring = true)
+        assertEquals(0, messages.size)
         assertEquals(0, backCalls)
+        assertFalse(textShown("Recording"))
+        compose.onNode(isDialog()).assertDoesNotExist()
+        compose.onNodeWithContentDescription("Attach file").assertIsEnabled()
+
+        // A second Back, with no recording active, leaves as before.
         compose.onNodeWithContentDescription("Back").performClick()
+        compose.waitUntil(20_000) { backCalls == 1 }
         assertEquals(1, backCalls)
     }
 
@@ -730,5 +768,107 @@ class ChatScreenUiTest {
         compose.onNodeWithText("Send").performClick()
         compose.waitUntil(20_000) { textShown(MESSAGE_REFUSED_NOT_LIVE) }
         compose.onNodeWithText(MESSAGE_REFUSED_NOT_LIVE).assertExists()
+    }
+
+    @Test fun notLiveRefusalShowsOpenOnPcWhenOpenableAndKeepsDraftAndMessageId() {
+        chatBody = textChat
+        var attempt = 0
+        messageResponse = {
+            attempt++
+            if (attempt == 1) MockResponse().setResponseCode(409)
+                .setBody("""{"error":"Open the session on the PC to send a message."}""")
+            else MockResponse().setBody("""{"sent":true}""")
+        }
+        show(shown = row.copy(canOpen = true))
+        compose.waitUntil(20_000) { textShown("Answer one") }
+        compose.onNode(hasSetTextAction()).performTextInput("Keep this draft")
+        compose.onNodeWithText("Send").performClick()
+        compose.waitUntil(20_000) { textShown(MESSAGE_REFUSED_NOT_LIVE) && textShown(OPEN_ON_PC) }
+
+        compose.onNodeWithText(OPEN_ON_PC).performClick()
+        compose.waitUntil(20_000) { textShown("Opened on the PC") }
+        assertEquals(1, opens.size)
+        assertEquals("/phone/v1/threads/local_1/open", opens[0].path)
+        compose.onNode(hasSetTextAction()).assertTextContains("Keep this draft", substring = true)
+
+        compose.onNodeWithText("Send").performClick()
+        compose.waitUntil(20_000) { messages.size == 2 && textShown(MESSAGE_SENT) }
+        val first = requestBodyJson(messages[0])
+        val second = requestBodyJson(messages[1])
+        assertEquals(first["messageId"]!!.jsonPrimitive.content, second["messageId"]!!.jsonPrimitive.content)
+        assertEquals("Keep this draft", second["text"]!!.jsonPrimitive.content)
+    }
+
+    @Test fun tallCodeBlockFoldsToSixteenLinesAndTogglesAllLines() {
+        val code = (1..30).joinToString("\\n") { "line_$it()" }
+        chatBody = """{"turns":[{"role":"assistant","text":"```kotlin\n$code\n```","atMs":1,"cut":false}],"more":false}"""
+        show()
+        compose.waitUntil(20_000) { textShown("Show all 30 lines") }
+        compose.onNode(hasText("line_16()", substring = true)).assertExists()
+        assertFalse(compose.onAllNodes(hasText("line_30()", substring = true)).fetchSemanticsNodes().isNotEmpty())
+
+        compose.onNodeWithText("Show all 30 lines").performClick()
+        compose.waitUntil(20_000) { textShown("Show fewer lines") }
+        compose.onNode(hasText("line_30()", substring = true)).assertExists()
+
+        val listNode = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex))
+        repeat(3) { listNode.performTouchInput { swipeUp() } }
+        compose.onNodeWithText("Show fewer lines").assertIsDisplayed().performClick()
+        compose.waitUntil(20_000) { textShown("Show all 30 lines") }
+        assertFalse(compose.onAllNodes(hasText("line_30()", substring = true)).fetchSemanticsNodes().isNotEmpty())
+    }
+
+    @Test fun failedToolRowShowsFailedWordAndDraftLimitAnnouncesOnce() {
+        chatTools = true
+        chatBody = """{"turns":[{"role":"tool","name":"Bash","label":"run tests","state":"failed","atMs":1}],"more":false}"""
+        show()
+        compose.waitUntil(20_000) { descriptionShown("Bash, run tests, failed") }
+        compose.onNode(hasContentDescription("Bash, run tests, failed")).assertExists()
+
+        // Typing up to MESSAGE_LIMIT shows the limit counter and mounts the polite announcement without making the counter live.
+        compose.onNode(hasSetTextAction()).performTextInput("a".repeat(MESSAGE_LIMIT))
+        compose.waitUntil(20_000) { textShown("4000 / 4000 · Limit reached") }
+        val counterNode = compose.onNodeWithText("4000 / 4000 · Limit reached").fetchSemanticsNode()
+        assertFalse(SemanticsProperties.LiveRegion in counterNode.config)
+        val announceNode = compose.onNodeWithContentDescription(DRAFT_LIMIT_ANNOUNCEMENT).fetchSemanticsNode()
+        assertTrue(SemanticsProperties.LiveRegion in announceNode.config)
+    }
+
+    @Test fun jumpToLatestHidesForMentionsAndRecordingAndShowsNewReplyWhenScrolledUp() {
+        transcribe = true
+        Shadows.shadowOf(ApplicationProvider.getApplicationContext<Application>())
+            .grantPermissions(Manifest.permission.RECORD_AUDIO)
+        val turns = (1..30).joinToString(",") { n ->
+            val role = if (n % 2 == 1) "user" else "assistant"
+            """{"role":"$role","text":"Turn number $n","atMs":$n,"cut":false}"""
+        }
+        chatBody = """{"turns":[$turns],"more":false}"""
+        val audio = FakeVoiceAudio("ignored")
+        show(audio = audio)
+        compose.waitUntil(20_000) { textShown("Turn number 30") && !textShown(JUMP_TO_LATEST) }
+
+        val listNode = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex))
+        listNode.performScrollToIndex(0)
+        compose.waitUntil(20_000) { textShown(JUMP_TO_LATEST) }
+
+        // Opening mention list hides Jump to latest; dismissing restores it.
+        compose.onNode(hasSetTextAction()).performTextInput("@Pix")
+        compose.waitUntil(20_000) { descriptionShown("Dismiss suggestions") && !textShown(JUMP_TO_LATEST) }
+        compose.onNodeWithContentDescription("Dismiss suggestions").performClick()
+        compose.waitUntil(20_000) { textShown(JUMP_TO_LATEST) }
+
+        // Recording hides Jump to latest; cancelling restores it.
+        compose.onNodeWithContentDescription("Voice input").performClick()
+        compose.waitUntil(20_000) { textShown("Recording") && !textShown(JUMP_TO_LATEST) }
+        compose.onNodeWithText("Cancel").performClick()
+        compose.waitUntil(20_000) { textShown(JUMP_TO_LATEST) }
+
+        // A new reply arriving on the next poll changes the pill to "New reply · Jump to latest" without moving the reader.
+        chatBody = """{"turns":[$turns,{"role":"assistant","text":"Fresh reply 31","atMs":31,"cut":false}],"more":false}"""
+        compose.waitUntil(20_000) { textShown(JUMP_TO_LATEST_NEW_REPLY) }
+        val newReplyNode = compose.onNodeWithText(JUMP_TO_LATEST_NEW_REPLY).fetchSemanticsNode()
+        assertTrue(SemanticsProperties.LiveRegion in newReplyNode.config)
+        compose.onNodeWithText(JUMP_TO_LATEST_NEW_REPLY).performClick()
+        compose.waitUntil(20_000) { textShown("Fresh reply 31") && !textShown(JUMP_TO_LATEST_NEW_REPLY) }
     }
 }

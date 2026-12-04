@@ -266,29 +266,32 @@ PC's `error` text on the card.
 While the PC sends `canMessage: true` for the row (hello `message`), the chat screen
 has a message field at the bottom (4,000 code points, growing up to 6 lines) with
 Send. From 3,600 code points, the field shows a `N / 4000` count (in the error
-color at 4,000). The send status shows on its own line above the action row:
+color at 4,000, where it reads `4000 / 4000 · Limit reached` and TalkBack says
+`4,000 character limit reached` once). The send status shows on its own line above the action row:
 Sending; `Sent.` (or `Sent. The session reads it during its current work.` for a
 working row, or `Sent. The session gets it when it is at its prompt.` for a
-send-only Antigravity CLI row), then the chat reads again at once and after 2 s.
+send-only Antigravity CLI row), with a thin progress bar while it sends, then the chat reads again at once and after 2 s.
 Failed and refused states show in the error color: `Delivery not confirmed. Retry
 will not send a duplicate.` (or the PC's `error` text when the reply has one)
 after a network error, a timeout, a 5xx, or a 409 `This message is being sent.`,
 because the message can have arrived (Retry keeps the draft and its message ID, so
 the session gets it only once); a not-live refusal (`Open the session on the PC to
-send a message.`) shows `Not sent. Open the session on the PC, then try again.`;
+send a message.`) shows `Not sent. Open the session on the PC, then tap Send
+again.`, with an `Open on PC` button for an openable local row;
 another 400, 404, 409, 413, or 429 shows the PC's `error` text and keeps the
 draft. An edit makes a new message ID. The send waits up to 35 s for the reply,
 above the PC's 25 s call to another machine of the group. When the PC sets `files`
 in `hello` and the row has `canAttach: true`, `Attach` opens a menu headed `Up to
 4 files, 10 MiB each` with `Photo` and `File` pickers. Typing `@` opens the
 mention list above the field with a `Mention a session · N matches` header, a
-dismiss button (Back also closes it), room for 5 rows at a time, and a trailing
+dismiss button (Back also closes it), room for 5 rows at a time (3 while the keyboard is open), and a trailing
 scroll indicator when more rows match (up to 8); picking a session inserts
 `@<title> (<reference>)` using `compactReference` (`asb:<4 hex>/<8 base32>`) when
 present, else the full `reference`. When the PC sets `transcribe` in `hello`,
-`Mic` records voice input: while active it shows `Recording` with elapsed time,
-Back cancels the recording, and TalkBack announces the recording time at most
-every 10 s. A row of another machine shows `Chat` (and the composer) only when the
+`Mic` records voice input: while active it shows `Recording` with elapsed time and
+`Stop adds the text to your draft.`, Attach is off, and TalkBack says `Recording
+started.` once. Stop and Back put the text in the draft (nothing is sent); only
+Cancel discards the recording. A row of another machine shows `Chat` (and the composer) only when the
 PC sends `chat: true` for it. When `canMessage: false`, a local openable
 `not-live` row shows `Open the session on the PC to send a message.` with an `Open
 on PC` button, a non-openable `not-live` row shows `Read-only on the phone. To

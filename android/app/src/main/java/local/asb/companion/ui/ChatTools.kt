@@ -99,6 +99,19 @@ internal fun toolRowSpeech(turn: ChatTurn): String =
 /** The line of a `more` item in an open run. */
 internal fun moreText(more: Int): String = "and $more more"
 
+/** A running tool row wraps its description to 2 lines; other rows stay on 1 line. */
+internal fun toolDescriptionMaxLines(state: String): Int = if (state == "running") 2 else 1
+
+/** The status word beside a tool name, or null for completed rows. */
+internal fun toolStatusWord(state: String): String? = when (state) {
+    "running" -> "Running"
+    "failed" -> "Failed"
+    else -> null
+}
+
+/** Whether the tool status word uses the error color. */
+internal fun toolStatusIsError(state: String): Boolean = state == "failed"
+
 /** A file size for a chip: `800 B`, `2 KB`, or `1.2 MB`. */
 internal fun fileSizeText(size: Long): String = when {
     size < 1024 -> "$size B"
@@ -126,7 +139,7 @@ internal fun ChatToolRun(entry: ChatEntry.Tools, open: Boolean, onToggle: () -> 
                     role = Role.Button
                     onClick { onToggle(); true }
                 }
-                .padding(vertical = 14.dp),
+                .padding(vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -147,28 +160,41 @@ internal fun ChatToolRun(entry: ChatEntry.Tools, open: Boolean, onToggle: () -> 
     }
 }
 
-/** One tool item: the state icon (muted; failed in the error color), the name in monospace, a running word, and the one-line label. */
+/** One tool item: the state icon (muted; failed in the error color), the name in monospace, a status word for running or failed, and the label. */
 @Composable
 private fun ToolRow(turn: ChatTurn, colors: ActivityColors) {
-    Row(Modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = toolRowSpeech(turn) },
-        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (turn.state == "running") {
-            Icon(painterResource(R.drawable.ic_tool_hourglass), contentDescription = null, modifier = Modifier.size(14.dp),
-                tint = colors.muted)
-        } else {
-            val icon = when (turn.state) {
-                "done" -> Icons.Default.Check
-                "failed" -> Icons.Default.Warning
-                else -> Icons.Default.Clear
+    val running = turn.state == "running"
+    Row(
+        Modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = toolRowSpeech(turn) },
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = if (running) Alignment.Top else Alignment.CenterVertically,
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (running) {
+                Icon(painterResource(R.drawable.ic_tool_hourglass), contentDescription = null, modifier = Modifier.size(14.dp),
+                    tint = colors.muted)
+            } else {
+                val icon = when (turn.state) {
+                    "done" -> Icons.Default.Check
+                    "failed" -> Icons.Default.Warning
+                    else -> Icons.Default.Clear
+                }
+                Icon(icon, contentDescription = null, modifier = Modifier.size(14.dp),
+                    tint = if (turn.state == "failed") colors.error else colors.muted)
             }
-            Icon(icon, contentDescription = null, modifier = Modifier.size(14.dp),
-                tint = if (turn.state == "failed") colors.error else colors.muted)
+            Text(turn.name, fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = colors.text, maxLines = 1,
+                overflow = TextOverflow.Ellipsis)
+            toolStatusWord(turn.state)?.let { word ->
+                Text(word, fontSize = 12.sp, color = if (toolStatusIsError(turn.state)) colors.error else colors.text, maxLines = 1)
+            }
         }
-        Text(turn.name, fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = colors.text, maxLines = 1,
-            overflow = TextOverflow.Ellipsis)
-        if (turn.state == "running") Text("Running", fontSize = 12.sp, color = colors.text, maxLines = 1)
-        if (turn.text.isNotEmpty()) Text(turn.text, fontSize = 12.sp, color = colors.muted, maxLines = 1,
-            overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+        if (turn.text.isNotEmpty()) {
+            Text(turn.text, fontSize = 12.sp, color = colors.muted, maxLines = toolDescriptionMaxLines(turn.state),
+                overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+        }
     }
 }
 
