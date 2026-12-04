@@ -191,15 +191,15 @@ fun mentionAfterEdit(mention: Mention, text: String, cursor: Int, rows: List<Thr
 fun mentionToken(item: MentionItem): String =
     "@${mentionTitle(item.title)} (${item.compactReference.takeIf(::safeReference) ?: item.reference})"
 
-/** The draft after a pick of [item], or null when the insert would pass [MESSAGE_LIMIT]; the caller keeps the text then. */
+/** The draft after a pick of [item], or null when the insert would pass [DRAFT_LIMIT]; the caller keeps the text then. */
 fun mentionInsert(text: String, mention: Mention, item: MentionItem): String? {
     if (!mention.open) return null
     val next = text.substring(0, mention.start) + mentionToken(item) + " " + text.substring(mention.end)
-    return next.takeIf { it.codePointCount(0, it.length) <= MESSAGE_LIMIT }
+    return next.takeIf { it.codePointCount(0, it.length) <= DRAFT_LIMIT }
 }
 
 /** Header text above the mention list with the current match count. */
-internal fun mentionHeader(count: Int): String = "Mention a session · $count ${if (count == 1) "match" else "matches"}"
+internal fun mentionHeader(count: Int): String = "Tap a session to insert · $count ${if (count == 1) "match" else "matches"}"
 
 /** Normalized vertical thumb range `[start, end]` in `[0f..1f]` for the mention list scroll bar, or null when it does not scroll. */
 internal fun mentionScrollThumb(value: Int, maxValue: Int, viewport: Int): Pair<Float, Float>? {

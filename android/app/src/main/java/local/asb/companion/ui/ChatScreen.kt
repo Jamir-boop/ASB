@@ -31,19 +31,22 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -65,8 +68,10 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.font.FontWeight
@@ -466,7 +471,8 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
             },
         )
     }) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).background(colors.background)) {
+        Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).background(colors.background)
+            .semantics { isTraversalGroup = true }) {
             val failureNotice = if (readable && !state.off && !state.none) chatFailureNotice(state) else null
             val notice = when {
                 // A send-only row (an agy session) has no chat to read: it says so once.
@@ -518,7 +524,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                                         is ChatEntry.Tools -> Box(Modifier.padding(start = toolRunStartPaddingDp(entries, index).dp, end = TranscriptInset)) {
                                             ChatToolRun(entry, entry.key in openRuns, onToggle = {
                                                 openRuns = if (entry.key in openRuns) openRuns - entry.key else openRuns + entry.key
-                                            }, colors = colors)
+                                            }, colors = colors, stale = state.failed)
                                         }
                                     }
                                 }
@@ -714,6 +720,7 @@ internal fun chatBarSubtitleSpeech(row: Thread?, localMachine: String = ""): Str
 
 private val WHITESPACE = Regex("""[\u0009-\u000D\u001C-\u0020\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]+""")
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ChatTopBar(
     title: String,
@@ -725,14 +732,17 @@ private fun ChatTopBar(
     onBack: () -> Unit,
 ) {
     val colors = activityColors()
-    Surface(color = colors.background, contentColor = colors.text) {
+    Surface(color = colors.background, contentColor = colors.text, modifier = Modifier.semantics {
+        isTraversalGroup = true
+        traversalIndex = -1f
+    }) {
         Column(Modifier.fillMaxWidth()) {
             Row(
                 Modifier.fillMaxWidth().windowInsetsPadding(SafeTopBarInsets).heightIn(min = 64.dp)
                     .padding(horizontal = 4.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = onBack) {
+                IconButton(onClick = onBack, modifier = Modifier.semantics { traversalIndex = -1f }) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = backDescription, tint = colors.text)
                 }
                 Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
@@ -746,16 +756,15 @@ private fun ChatTopBar(
                         })
                 }
                 if (onOpenOnPc != null) {
-                    var menu by remember { mutableStateOf(false) }
-                    Box {
-                        IconButton(onClick = { menu = true }, modifier = Modifier.size(48.dp)) {
-                            Icon(Icons.Default.MoreVert, contentDescription = "More options", tint = colors.text)
-                        }
-                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                            DropdownMenuItem(text = { Text(OPEN_ON_PC) }, enabled = !openingOnPc, onClick = {
-                                menu = false
-                                onOpenOnPc()
-                            })
+                    TooltipBox(
+                        positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+                        tooltip = { PlainTooltip { Text(OPEN_ON_PC) } },
+                        state = rememberTooltipState(),
+                    ) {
+                        IconButton(onClick = onOpenOnPc, enabled = !openingOnPc,
+                            modifier = Modifier.size(48.dp).semantics { traversalIndex = 1f }) {
+                            Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = OPEN_ON_PC,
+                                tint = if (openingOnPc) colors.muted else colors.text)
                         }
                     }
                 }

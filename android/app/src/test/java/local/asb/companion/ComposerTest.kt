@@ -24,6 +24,7 @@ import local.asb.companion.net.sha256Hex
 import local.asb.companion.ui.ATTACH_MISSING_ERROR
 import local.asb.companion.ui.Composer
 import local.asb.companion.ui.ComposerStatus
+import local.asb.companion.ui.DRAFT_LIMIT
 import local.asb.companion.ui.DRAFT_LIMIT_ANNOUNCEMENT
 import local.asb.companion.ui.MESSAGE_COUNT_SHOW
 import local.asb.companion.ui.MESSAGE_FAILED
@@ -39,7 +40,7 @@ import local.asb.companion.ui.VOICE_STOP_HINT
 import local.asb.companion.ui.activityColorsOf
 import local.asb.companion.ui.attachLimitsLine
 import local.asb.companion.ui.disabledSendButtonColors
-import local.asb.companion.ui.draftAtLimit
+import local.asb.companion.ui.draftOverLimit
 import local.asb.companion.ui.draftCountText
 import local.asb.companion.ui.hex
 import local.asb.companion.ui.messageReasonLine
@@ -192,25 +193,26 @@ class ComposerTest {
     }
 
     @Test fun theLimitIsFourThousandCodePointsAndCountsAstralCharacters() {
-        // 4,000 astral characters are 8,000 UTF-16 units: an over-limit, not a 0-limit cut.
+        // The send limit counts code points, not UTF-16 units.
         val astral = "😀".repeat(MESSAGE_LIMIT)
         assertEquals(MESSAGE_LIMIT, astral.codePointCount(0, astral.length))
         assertEquals(2 * MESSAGE_LIMIT, astral.length)
         assertEquals(astral, takeCodePoints(astral, MESSAGE_LIMIT))
         val composer = Composer().type(astral)
         assertEquals(astral, composer.draft)
-        // One more astral character is cut whole, never as half a pair.
+        assertTrue(composer.canSend())
         val over = composer.type(astral + "😀")
-        assertEquals(astral, over.draft)
-        // A BMP text over the limit is cut at 4,000.
-        assertEquals(MESSAGE_LIMIT, "x".repeat(5_000).let { takeCodePoints(it, MESSAGE_LIMIT) }.length)
+        assertEquals(astral + "😀", over.draft)
+        assertFalse(over.draftCut)
+        assertFalse(over.canSend())
+        assertTrue(over.type(astral).canSend())
     }
 
     @Test fun draftCutDistinguishesTruncationFromAnExactLimitAndClearsOnEdit() {
-        val limit = "🟦".repeat(MESSAGE_LIMIT)
+        val limit = "🟦".repeat(DRAFT_LIMIT)
         val exact = Composer().type(limit)
         assertFalse(exact.draftCut)
-        val cut = exact.type(limit + "extra")
+        val cut = exact.type(limit + "🟦")
         assertTrue(cut.draftCut)
         assertEquals(limit, cut.draft)
         assertEquals(exact.messageId, cut.messageId)
@@ -299,17 +301,19 @@ class ComposerTest {
         assertEquals(3_600, MESSAGE_COUNT_SHOW)
         val below = "x".repeat(MESSAGE_COUNT_SHOW - 1)
         assertNull(draftCountText(below))
-        assertFalse(draftAtLimit(below))
+        assertFalse(draftOverLimit(below))
         val threshold = "x".repeat(MESSAGE_COUNT_SHOW)
         assertEquals("3600 / 4000", draftCountText(threshold))
-        assertFalse(draftAtLimit(threshold))
+        assertFalse(draftOverLimit(threshold))
         val limit = "x".repeat(MESSAGE_LIMIT)
         assertEquals("4000 / 4000 · Limit reached", draftCountText(limit))
-        assertTrue(draftAtLimit(limit))
+        assertFalse(draftOverLimit(limit))
+        assertTrue(draftOverLimit(limit + "x"))
+        assertEquals("4001 / 4000", draftCountText(limit + "x"))
         assertEquals("4,000 character limit reached", DRAFT_LIMIT_ANNOUNCEMENT)
         val astral = "😀".repeat(MESSAGE_COUNT_SHOW)
         assertEquals("3600 / 4000", draftCountText(astral))
-        assertFalse(draftAtLimit(astral))
+        assertFalse(draftOverLimit(astral))
     }
 
     @Test fun theAttachLimitsLineNamesTheCountAndSize() {
@@ -432,7 +436,7 @@ class ComposerTest {
         assertTrue(progressIdx > sendingIdx)
         // Visible draft counter is not a live region; limit announcement mounts as its own polite live region.
         val countStart = source.indexOf("draftCountText(composer.draft)?.let")
-        val countEnd = source.indexOf("if (draftAtLimit(composer.draft))", countStart)
+        val countEnd = source.indexOf("if (overLimit)", countStart)
         assertTrue(countStart in 0 until countEnd)
         assertFalse(source.substring(countStart, countEnd).contains("liveRegion"))
         assertTrue(source.contains("contentDescription = DRAFT_LIMIT_ANNOUNCEMENT"))

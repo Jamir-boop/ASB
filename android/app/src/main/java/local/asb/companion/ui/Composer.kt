@@ -57,6 +57,7 @@ import kotlinx.coroutines.delay
 
 /** The engine limit of a message from the phone, in code points. */
 const val MESSAGE_LIMIT = 4_000
+internal const val DRAFT_LIMIT = 20_000
 
 /** The draft code-point count at which the composer starts showing the remaining-space counter. */
 internal const val MESSAGE_COUNT_SHOW = 3_600
@@ -70,7 +71,8 @@ internal const val VOICE_RECORDING_STARTED = "Recording started."
 /** Hint above the recording controls explaining what Stop and Back do. */
 internal const val VOICE_STOP_HINT = "Stop or Back adds the text to your draft."
 
-internal const val DRAFT_CUT_NOTICE = "Text was cut to 4,000 characters. Check your draft before you send it."
+internal const val DRAFT_CUT_NOTICE = "Text was cut to 20,000 characters."
+internal const val DRAFT_OVER_LIMIT_NOTICE = "Shorten your message to 4,000 characters to send it."
 
 /** The red dot of a recording. */
 internal val VOICE_RED = Color(0xffe5484d)
@@ -102,14 +104,14 @@ internal fun takeCodePoints(text: String, limit: Int): String =
 internal fun draftCountText(draft: String): String? {
     val count = draft.codePointCount(0, draft.length)
     return when {
-        count >= MESSAGE_LIMIT -> "$count / $MESSAGE_LIMIT · Limit reached"
+        count == MESSAGE_LIMIT -> "$count / $MESSAGE_LIMIT · Limit reached"
         count >= MESSAGE_COUNT_SHOW -> "$count / $MESSAGE_LIMIT"
         else -> null
     }
 }
 
-/** True when [draft] has reached [MESSAGE_LIMIT] code points. */
-internal fun draftAtLimit(draft: String): Boolean = draft.codePointCount(0, draft.length) >= MESSAGE_LIMIT
+/** True when [draft] has more code points than the engine accepts. */
+internal fun draftOverLimit(draft: String): Boolean = draft.codePointCount(0, draft.length) > MESSAGE_LIMIT
 
 internal data class DisabledButtonColors(val container: Color, val content: Color)
 
@@ -154,7 +156,7 @@ data class Composer(
 
     fun type(text: String): Composer {
         if (locked) return this
-        val value = takeCodePoints(text, MESSAGE_LIMIT)
+        val value = takeCodePoints(text, DRAFT_LIMIT)
         val cut = value != text
         if (value == draft) return if (cut == draftCut) this else copy(draftCut = cut)
         // After an attempt the text is a new draft: a new ID, so the PC never answers it with the old attempt's stored reply.
@@ -231,9 +233,9 @@ data class Composer(
         null -> copy(status = ComposerStatus.Failed, attachments = attachments.map { it.copy(progress = null) })
     }
 
-    fun canSend(): Boolean = !locked && (draft.isNotBlank() || attachments.isNotEmpty())
+    fun canSend(): Boolean = !locked && !draftOverLimit(draft) && (draft.isNotBlank() || attachments.isNotEmpty())
 
-    /** A voice transcript goes into the draft, after a space when it has text, and within [MESSAGE_LIMIT]. It never sends. */
+    /** A voice transcript goes into the draft, after a space when it has text, and within [DRAFT_LIMIT]. It never sends. */
     fun append(text: String): Composer = type(if (draft.isEmpty()) text else "$draft $text")
 
     /** True only when the server refused the send because the session is not open on the PC. */
@@ -278,6 +280,8 @@ internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFi
     var attachMenu by remember { mutableStateOf(false) }
     val refusalOpen = showRefusalOpen && composer.isNotLiveRefusal()
     val recording = voice.phase == VoicePhase.Recording
+    val overLimit = draftOverLimit(composer.draft)
+    val atLimit = !overLimit && composer.draft.codePointCount(0, composer.draft.length) == MESSAGE_LIMIT
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (mention.shown) MentionList(mention, colors, onPick, onDismissMention)
@@ -300,17 +304,19 @@ internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFi
         if (composer.draftCut) {
             Text(DRAFT_CUT_NOTICE, fontSize = 11.sp, color = colors.error,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-        } else {
-            draftCountText(composer.draft)?.let { count ->
-                Text(count, fontSize = 11.sp, color = if (draftAtLimit(composer.draft)) colors.error else colors.muted,
-                    textAlign = TextAlign.End, modifier = Modifier.fillMaxWidth())
-            }
-            if (draftAtLimit(composer.draft)) {
-                Box(Modifier.semantics {
-                    liveRegion = LiveRegionMode.Polite
-                    contentDescription = DRAFT_LIMIT_ANNOUNCEMENT
-                })
-            }
+        }
+        draftCountText(composer.draft)?.let { count ->
+            Text(count, fontSize = 11.sp, color = if (overLimit || atLimit) colors.error else colors.muted,
+                textAlign = TextAlign.End, modifier = Modifier.fillMaxWidth())
+        }
+        if (overLimit) {
+            Text(DRAFT_OVER_LIMIT_NOTICE, fontSize = 11.sp, color = colors.error,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        } else if (atLimit) {
+            Box(Modifier.semantics {
+                liveRegion = LiveRegionMode.Polite
+                contentDescription = DRAFT_LIMIT_ANNOUNCEMENT
+            })
         }
         if (composer.attachments.isNotEmpty()) {
             DraftAttachmentChips(composer.attachments, composer.locked, colors, onRemoveAttachment)
@@ -375,7 +381,8 @@ internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFi
                     Text(voiceTime(voiceElapsedMs), fontSize = 12.sp, color = colors.text)
                 }
                 Spacer(Modifier.weight(1f))
-                TextButton(onClick = onVoiceCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+                TextButton(onClick = onVoiceCancel, modifier = Modifier.heightIn(min = 48.dp)
+                    .semantics { contentDescription = "Discard recording" }) { Text("Discard") }
                 Button(onClick = onVoiceStop, shape = RoundedCornerShape(8.dp),
                     modifier = Modifier.heightIn(min = 48.dp)) { Text("Stop", fontSize = 13.sp, fontWeight = FontWeight.Bold) }
             }

@@ -222,14 +222,13 @@ class ChatMarkdownTest {
         assertEquals("x", runs("` x `", MdKind.Code).single())
     }
 
-    @Test fun linksAndAutolinksShowUnderlinedAndAreNotTappable() {
+    @Test fun linksAndAutolinksShowPlainTextAndAreNotTappable() {
         assertEquals("ASB", runs("see [ASB](https://example.com)", MdKind.Link).single())
         assertEquals("https://example.com", runs("<https://example.com>", MdKind.Link).single())
         val annotated: AnnotatedString = mdAnnotated(mdInline("[ASB](https://example.com) <https://x.test>"), colors)
         assertFalse(annotated.hasLinkAnnotations(0, annotated.length))
         assertTrue(annotated.getLinkAnnotations(0, annotated.length).isEmpty())
-        val link = annotated.spanStyles.first { it.item.textDecoration == TextDecoration.Underline }
-        assertEquals(colors.accent, link.item.color)
+        assertTrue(annotated.spanStyles.isEmpty())
         // The URL is never shown, only the text.
         assertFalse(annotated.text.contains("(https://example.com)"))
     }
@@ -253,12 +252,13 @@ class ChatMarkdownTest {
     }
 
     @Test fun theStylingMatchesTheKinds() {
-        val styles = mdAnnotated(mdInline("**b** *i* ~~s~~ `c` [l](u)"), colors).spanStyles.map { it.item }
+        val styles = mdAnnotated(mdInline("**b** *i* ~~s~~ [**b** *i* `c`](u)"), colors).spanStyles.map { it.item }
         assertTrue(styles.any { it.fontWeight == FontWeight.Bold })
         assertTrue(styles.any { it.fontStyle == FontStyle.Italic })
         assertTrue(styles.any { it.textDecoration == TextDecoration.LineThrough })
         assertTrue(styles.any { it.fontFamily == FontFamily.Monospace && it.background == colors.track })
-        assertTrue(styles.any { it.color == colors.accent && it.textDecoration == TextDecoration.Underline })
+        assertTrue(styles.none { it.color == colors.accent || it.textDecoration == TextDecoration.Underline })
+        assertTrue(mdAnnotated(mdInline("[Plain](https://example.com)"), colors).spanStyles.isEmpty())
     }
 
     // Safety.
