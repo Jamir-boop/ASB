@@ -30,7 +30,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -242,7 +241,6 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
     var voice by remember(id) { mutableStateOf(VoiceState()) }
     var voiceAudio by remember(id) { mutableStateOf<VoiceAudio?>(null) }
     var voiceElapsed by remember(id) { mutableLongStateOf(0L) }
-    var confirmDiscardRecording by remember(id) { mutableStateOf(false) }
     var transcribe by remember(id) { mutableStateOf(false) }
     var filesAvailable by remember(id) { mutableStateOf(false) }
     val voiceLatest = rememberUpdatedState(voice)
@@ -258,11 +256,6 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
         }
     }
     val recording = voice.phase == VoicePhase.Recording
-    LaunchedEffect(recording) { if (!recording) confirmDiscardRecording = false }
-    // Back closes the mention list or asks to discard an active recording first; otherwise it leaves the chat.
-    BackHandler(enabled = mention.shown) { dismissMention() }
-    BackHandler(enabled = recording) { confirmDiscardRecording = true }
-    BackHandler(enabled = !recording && !mention.shown, onBack = onBack)
     // A send restarts the poll: once at once, and once more after 2 s.
     var pollKey by remember(id) { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
@@ -325,6 +318,10 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
             }
         }
     }
+    // Back stops an active recording before it dismisses mentions or leaves the chat.
+    BackHandler(enabled = mention.shown) { dismissMention() }
+    BackHandler(enabled = recording) { transcribeRecording() }
+    BackHandler(enabled = !recording && !mention.shown, onBack = onBack)
     // A recording lives only while this screen is in front: leaving it drops the recording and its file.
     LaunchedEffect(id, lifecycleVoice) {
         lifecycleVoice.repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -427,7 +424,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
             subtitleSpeech = chatBarSubtitleSpeech(row, machineName),
             onBack = {
                 when {
-                    voiceLatest.value.phase == VoicePhase.Recording -> confirmDiscardRecording = true
+                    voiceLatest.value.phase == VoicePhase.Recording -> transcribeRecording()
                     mentionLatest.value.shown -> dismissMention()
                     else -> onBack()
                 }
@@ -612,28 +609,6 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                 }
             }
         }
-    }
-    if (confirmDiscardRecording && recording) {
-        AlertDialog(
-            onDismissRequest = { confirmDiscardRecording = false },
-            title = { Text("Discard recording?") },
-            dismissButton = {
-                TextButton(
-                    onClick = { confirmDiscardRecording = false },
-                    modifier = Modifier.heightIn(min = 48.dp),
-                ) { Text("Keep recording") }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        confirmDiscardRecording = false
-                        cancelRecording()
-                        onBack()
-                    },
-                    modifier = Modifier.heightIn(min = 48.dp),
-                ) { Text("Discard") }
-            },
-        )
     }
 }
 

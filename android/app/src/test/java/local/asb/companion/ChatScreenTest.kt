@@ -427,10 +427,12 @@ class ChatScreenTest {
         assertEquals("New reply · Jump to latest", jumpToLatestLabel(true))
     }
 
-    @Test fun chatScreenSourceKeepsRecordingDialogTypographyAndNoBubbles() {
+    @Test fun chatScreenSourceKeepsRecordingBackToStopAndNoBubbles() {
         val source = java.io.File("src/main/java/local/asb/companion/ui/ChatScreen.kt").readText()
-        assertTrue(source.contains("Discard recording?"))
-        assertTrue(source.contains("Keep recording"))
+        // Addendum A: Back while recording does what Stop does; no confirmation dialog exists.
+        assertFalse(source.contains("Discard recording?"))
+        assertFalse(source.contains("Keep recording"))
+        assertTrue(source.contains("BackHandler(enabled = recording) { transcribeRecording() }"))
         assertTrue(source.contains("FontWeight.SemiBold"))
         assertTrue(source.contains("12.sp"))
         assertTrue(source.contains("18.sp"))

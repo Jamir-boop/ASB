@@ -21,6 +21,7 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -589,14 +590,14 @@ class ChatScreenUiTest {
         compose.onNodeWithText("Up to 4 files, 10 MiB each").assertExists()
     }
 
-    @Test fun toolbarBackWhileRecordingAsksToDiscardAndCancelStaysImmediate() {
+    @Test fun toolbarBackWhileRecordingStopsIntoTheDraftWithoutADialogAndCancelStaysImmediate() {
         transcribe = true
         files = true
         chatBody = textChat
         Shadows.shadowOf(ApplicationProvider.getApplicationContext<Application>())
             .grantPermissions(Manifest.permission.RECORD_AUDIO)
         var backCalls = 0
-        val audio = FakeVoiceAudio("ignored")
+        val audio = FakeVoiceAudio("Hello back")
         show(shown = row.copy(canAttach = true), audio = audio, onBack = { backCalls++ })
         compose.waitUntil(20_000) { textShown("Answer one") && descriptionShown("Voice input") && descriptionShown("Attach file") }
         compose.onNodeWithContentDescription("Attach file").assertIsEnabled()
@@ -610,26 +611,28 @@ class ChatScreenUiTest {
         compose.onNodeWithText(VOICE_STOP_HINT).assertExists()
         compose.onNodeWithContentDescription("Attach file").assertIsNotEnabled()
 
-        // Toolbar Back opens the confirmation dialog; Keep recording keeps recording and stays in chat.
-        compose.onNodeWithContentDescription("Back").performClick()
-        compose.waitUntil(20_000) { textShown("Discard recording?") }
-        compose.onNodeWithText("Keep recording").performClick()
-        compose.waitUntil(20_000) { !textShown("Discard recording?") }
-        assertTrue(textShown("Recording"))
-        assertEquals(0, backCalls)
-
-        // Explicit Cancel stays immediate without leaving the chat.
+        // Cancel discards without transcribing or leaving.
         compose.onNodeWithText("Cancel").performClick()
         compose.waitUntil(20_000) { !textShown("Recording") }
+        assertFalse(audio.transcribed)
         assertEquals(0, backCalls)
         compose.onNodeWithContentDescription("Attach file").assertIsEnabled()
 
-        // Start again, tap Back, then Discard: cancels recording and leaves the chat.
         compose.onNodeWithContentDescription("Voice input").performClick()
         compose.waitUntil(20_000) { textShown("Recording") }
+        // Addendum A: toolbar Back does what Stop does: the transcript goes into the draft, nothing is sent, the chat
+        // stays open, and no confirmation dialog exists.
         compose.onNodeWithContentDescription("Back").performClick()
-        compose.waitUntil(20_000) { textShown("Discard recording?") }
-        compose.onNodeWithText("Discard").performClick()
+        compose.waitUntil(20_000) { audio.transcribed }
+        compose.onNode(hasSetTextAction()).assertTextContains("Hello back", substring = true)
+        assertEquals(0, messages.size)
+        assertEquals(0, backCalls)
+        assertFalse(textShown("Recording"))
+        compose.onNode(isDialog()).assertDoesNotExist()
+        compose.onNodeWithContentDescription("Attach file").assertIsEnabled()
+
+        // A second Back, with no recording active, leaves as before.
+        compose.onNodeWithContentDescription("Back").performClick()
         compose.waitUntil(20_000) { backCalls == 1 }
         assertEquals(1, backCalls)
     }
