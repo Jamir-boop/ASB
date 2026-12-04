@@ -220,24 +220,42 @@ body shows six lines; `Show more` shows the rest and `Show less` folds it again.
 TalkBack names each button for its message (`Show more of the message from docs
 at 14:05`). When message text goes off on
 the PC, the open thread hides its text at the next report.
-With `sendText: true`, the panel of a local Claude Desktop Code row (and of an
-`m:` row of another machine when the PC sends `chat: true` for it) has a `Chat`
-button next to `Show messages`. The chat screen loads
-`/phone/v1/threads/<id>/chat` (30 turns) every 5 seconds while it is on screen and
-stops when it leaves. The top bar shows the row title (`Chat` when it has none) and
-the machine of a member row. Each turn uses the full width, with no bubble: a label
-(`You`, `You, from the phone`, `Peer · <name>`, or the session's app: `Claude`,
-`Codex`, `OpenCode`, `Antigravity`, or `Assistant`) and the text as
-Markdown (headings, bold, italic, strike, inline code and code blocks, lists, task
-items, quotes, rules, and tables with header, alignment, and horizontal scroll; an
-unclosed code block runs to the end
-of the turn). Links show but do not open, images show as their alt text, and HTML
-shows as text. The text can be selected and copied. With `more: true` the top shows
-`Older turns are not shown.` A 404 `Route is not available.` clears the turns and
-shows `Turn on Send message text to phones on the PC to see the chat.`; a 404
-`No chat for this session.` shows `This session has no chat to show.`; another
-error keeps the last turns and shows `Cannot load the chat. Retrying.` The turns
-stay in screen memory only.
+With `sendText: true`, the panel shows a `Chat` button under `Show messages` for
+any row whose PC sends `chat: true` (and for a local Claude Desktop Code row from
+an older PC that sends no `chat` flag). A live Antigravity CLI row (`canMessage:
+true` with no `chat`) shows a `Message` button instead: the screen makes no
+`/chat` request and shows `Chat history is not read for Antigravity CLI sessions.
+Messages are typed into the session on the PC.` For readable rows, the chat screen
+loads `/phone/v1/threads/<id>/chat` (30 turns, with `tools=1` when `hello` sets
+`chatTools`) every 5 seconds while it is on screen and stops when it leaves. The
+top bar shows the row title on up to 2 lines (`Chat` when it has none), the PC
+name (with `CLI` when in a terminal or CLI) or member machine name and model label
+when present, a 1 dp divider at the bottom, and no top-bar `Open on PC` button.
+Each turn uses the full width, with no bubble: a label (`You`, `You, from the
+phone`, `Peer · <name>`, or the session's app: `Claude`, `Codex`, `OpenCode`,
+`Antigravity`, or `Assistant`) and the text as Markdown (headings, bold, italic,
+strike, inline code and fenced code blocks with an 18 sp line height, lists, task
+items, quotes, rules, and tables as a grid with a bold header, row dividers,
+column alignment, Markdown in cells, and horizontal scroll; an unclosed code block
+runs to the end of the turn). Owner turns (`You` and `You, from the phone`) use
+the accent color for their label and have a 2 dp accent rule along the leading
+edge; peer and assistant labels use the muted color. Wide code blocks and tables
+show a horizontal scroll indicator underneath when they overflow. Links show but
+do not open, images show as their alt text, and HTML shows as text. The text can
+be selected and copied. Consecutive tool items collapse into one row (`N tool
+calls`, or `N tool calls, M failed` with the failure count in the error color)
+with a chevron to expand or collapse; a single tool item shows directly. A running
+tool row shows an hourglass icon and a visible `Running` label. Sent attachments
+on a phone turn appear under `Attachments on the PC` with each file's name and
+size. An empty chat shows `No messages yet.` With `more: true` the top shows
+`Older turns are not shown.` While scrolled up, `Jump to latest` shows in its own
+row above the composer so it never covers the chat. A 404 `Route is not available.`
+clears the turns and shows `Turn on Send message text to phones on the PC to see
+the chat.`; a 404 `No chat for this session.` shows `This session has no chat to
+show.`; another error on first load shows `Cannot load the chat. Retrying.`, and
+from the first refresh failure after turns load it keeps the last turns and shows
+`Showing the last loaded messages. Retrying. Check that ASB runs on the PC and
+that the phone can reach it.` The turns stay in screen memory only.
 A question with `kind: "next-step"` (a Claude Desktop Code next-step question) uses
 the question card with its reply labels and Other (up to 4,000 characters), each
 app action as a line `On the PC: <label>`, and the line
@@ -246,19 +264,38 @@ With `live: false` the card shows only the question and its `unavailable` line
 (default `Open the session on the PC to answer.`). A 409 or 429 reply shows the
 PC's `error` text on the card.
 While the PC sends `canMessage: true` for the row (hello `message`), the chat screen
-has a message field at the bottom (4,000 code points) with Send. States: Sending;
-`Sent.` (or `Sent. The session reads it during its current work.` for a working
-row), then the chat reads again at once and after 2 s; `Delivery not confirmed. Retry will not send a duplicate.` (or
-the PC's `error` text when the reply has one) after a network error, a timeout, a 5xx,
-or a 409 `This message is being sent.`, because the message can have arrived (Retry
-keeps the draft and its message ID, so the session gets it only once); another 400,
-404, 409, 413, or 429 shows the PC's `error` text and keeps the draft. An edit makes
-a new message ID. The send waits up to 35 s for the reply, above the PC's 25 s call
-to another machine of the group. A row of another machine shows `Chat` (and the
-composer) only when the PC sends `chat: true` for it. `canMessage: false` shows `Open the session on the PC to send a message.`
-(`not-live`) or `The ASB message relay is not running on the PC.` (`relay`). A turn
-with `fromPhone: true` shows on the user side as `You, from the phone`, without its
-first line. The draft stays in screen memory only.
+has a message field at the bottom (4,000 code points, growing up to 6 lines) with
+Send. From 3,600 code points, the field shows a `N / 4000` count (in the error
+color at 4,000). The send status shows on its own line above the action row:
+Sending; `Sent.` (or `Sent. The session reads it during its current work.` for a
+working row, or `Sent. The session gets it when it is at its prompt.` for a
+send-only Antigravity CLI row), then the chat reads again at once and after 2 s.
+Failed and refused states show in the error color: `Delivery not confirmed. Retry
+will not send a duplicate.` (or the PC's `error` text when the reply has one)
+after a network error, a timeout, a 5xx, or a 409 `This message is being sent.`,
+because the message can have arrived (Retry keeps the draft and its message ID, so
+the session gets it only once); a not-live refusal (`Open the session on the PC to
+send a message.`) shows `Not sent. Open the session on the PC, then try again.`;
+another 400, 404, 409, 413, or 429 shows the PC's `error` text and keeps the
+draft. An edit makes a new message ID. The send waits up to 35 s for the reply,
+above the PC's 25 s call to another machine of the group. When the PC sets `files`
+in `hello` and the row has `canAttach: true`, `Attach` opens a menu headed `Up to
+4 files, 10 MiB each` with `Photo` and `File` pickers. Typing `@` opens the
+mention list above the field with a `Mention a session · N matches` header, a
+dismiss button (Back also closes it), room for 5 rows at a time, and a trailing
+scroll indicator when more rows match (up to 8); picking a session inserts
+`@<title> (<reference>)` using `compactReference` (`asb:<4 hex>/<8 base32>`) when
+present, else the full `reference`. When the PC sets `transcribe` in `hello`,
+`Mic` records voice input: while active it shows `Recording` with elapsed time,
+Back cancels the recording, and TalkBack announces the recording time at most
+every 10 s. A row of another machine shows `Chat` (and the composer) only when the
+PC sends `chat: true` for it. When `canMessage: false`, a local openable
+`not-live` row shows `Open the session on the PC to send a message.` with an `Open
+on PC` button, a non-openable `not-live` row shows `Read-only on the phone. To
+reply, use the session on the PC.`, and `relay` shows `The ASB message relay is
+not running on the PC.` A turn with `fromPhone: true` shows on the user side as
+`You, from the phone`, without its first line. The draft stays in screen memory
+only.
 Under the Messages status bar, a tap on the status list or its `Show meanings`
 button shows what each status means under its word (the PC tooltip sentences); a
 second tap or `Hide meanings` hides them. TalkBack reads the sentence with each
@@ -321,10 +358,10 @@ the app on a second line. Below it are the **Unread**, **Pinned**, and **In the
 drawer** switches, **Pin order** (**Earlier** and **Later**) for a pinned row,
 and **Mark read when done** for a Working row. A control that the row does not
 allow is dimmed, TalkBack says that it is disabled, and a line under it says
-why (for example `ASB does not open CLI sessions.`). **Copy reference** copies
-the absolute reference of the row (`asb:<m>/<h>`, or `asb:1/...` from an older engine), and the button says `Copied`
-with a check for a moment, as on the PC;
-when the PC has no reference for the row, the button is dimmed with the reason.
+why (for example `ASB does not open CLI sessions.`). **Copy reference** copies `compactReference` (`asb:<4 hex>/<8 base32>`) when
+present, else the full `asb:1/...` reference, and the button says `Copied` with a
+check for a moment, as on the PC; when the PC has no reference for the row, the
+button is dimmed with the reason.
 **Mute** offers the PC times as five chips of one width, three then two (`30 min`, `1 hour`, `8 hours`, `1 day`, `Always`),
 each with the time over its end (`1 hour` over `until 22:41`; `1 day` over `until Thu`; TalkBack reads the
 full end); a muted row shows an **Unmute**
