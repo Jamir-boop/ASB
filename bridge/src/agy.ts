@@ -23,7 +23,8 @@ export function checkAgyCaller(meta: Record<string, unknown> | undefined, id: st
 }
 
 function matching(records: AgyRecord[], identity: AgyIdentity) {
-  return records.filter(row => row.agyPid === identity.agyPid && row.agyStartTicks === identity.agyStartTicks);
+  // A child shares its root's process identity, but its hook must not move the receiver.
+  return records.filter(row => !row.parentConversationId && row.agyPid === identity.agyPid && row.agyStartTicks === identity.agyStartTicks);
 }
 
 function newest(records: AgyRecord[], identity: AgyIdentity) {

@@ -15,7 +15,7 @@ import { engineRequest, engineRuntime, remotePeers, type EngineRuntime, type Rem
 
 type Message = { id: string; peer_id: string; direction: string; text: string; status: string; turn_id: string | null;
   peer_address: string | null; peer_start: string | null; from_mode: string | null; expires_at: number | null; kind: string;
-  drop_reason: string | null; status_reason: string | null };
+  drop_reason: string | null; status_reason: string | null; desktop_input_id: string | null };
 type Subscription = { id: string; peer_id: string; peer_address: string; peer_start: string | null; direction: string };
 export const policySchema = z.enum(['default', 'accept', 'hold', 'refuse']);
 type Policy = z.infer<typeof policySchema>;
@@ -42,7 +42,9 @@ const remoteRefusals: Record<'machine-offline' | 'too-large' | 'rate-limited' | 
   refused: machine => `${machine} refused the message. Nothing sent.`,
 };
 
-// The native host behind one Bridge: Codex (desktop or app-server IPC) or the OpenCode plugin.
+// A deadline marks input that the next agy receiver can deliver without a duplicate.
+export type AgyQueue = { expiresAt: number | null; checkpoint(expiresAt: number | null): void };
+
 // Policy, receipts, idle notices, limits, and hop chains stay in Bridge and do not depend on the host.
 export type Host = {
   entrypoint: 'codex-asb-bridge' | 'opencode-asb-bridge' | 'agy-asb-bridge';
@@ -56,8 +58,10 @@ export type Host = {
   receiverError: string;
   runtime(): Promise<Runtime>;
   inputs(awaiting: string[]): Promise<Inputs>;
-  deliver(inputId: string, text: string, namedMessage?: boolean): Promise<{ status: string; turnId: string | null }>;
+  deliver(inputId: string, text: string, namedMessage?: boolean, agyQueue?: AgyQueue): Promise<{ status: string; turnId: string | null }>;
 };
+
+const messageBody = (message: Message) => /^<cross-session-message\s[^>]*>\n([\s\S]*)\n<\/cross-session-message>$/.exec(message.text)?.[1] ?? message.text;
 
 // The phone reverse row of this home, by its session ID: it is write-only, so a send to it records and delivers nothing.
 const phoneRow = (configDir: string, sessionId: string) => peers(configDir).some(peer => peer.sessionId === sessionId
@@ -279,6 +283,14 @@ export class Bridge {
         extra: this.host.extraRow,
       });
       if (this.closing) throw new Error('Receiver is closing');
+      if (this.host.transport === 'agy') {
+        // Only rows with a checkpoint are safe to resume. Do not route them or admit them a second time.
+        for (const message of this.db.query<Message & { desktop_input_id: string }, []>(`SELECT * FROM messages WHERE direction='in' AND status='accepted'
+          AND expires_at IS NOT NULL AND desktop_input_id IS NOT NULL ORDER BY expires_at,rowid`).all()) {
+          if (this.closing) break;
+          await this.deliverToHost(message, message.desktop_input_id);
+        }
+      }
       for (const message of this.db.query<Message, []>("SELECT * FROM messages WHERE direction='in' AND status='pending' ORDER BY created_at,rowid").all()) {
         if (this.closing) break;
         await this.route(message);
@@ -338,13 +350,13 @@ export class Bridge {
           if (released) delivered.push(released);
         }
         this.db.run(
-          "UPDATE messages SET awaiting_input=0,native_input_id=? WHERE direction='in' AND (desktop_input_id=? OR native_input_id=?) AND status IN ('submitting','started','steered','accepted','unknown')",
+          "UPDATE messages SET awaiting_input=0,expires_at=NULL,native_input_id=? WHERE direction='in' AND (desktop_input_id=? OR native_input_id=?) AND status IN ('submitting','started','steered','accepted','unknown')",
           [input.id, input.clientId, input.id]);
       }
       for (const input of inputs.lost ?? []) this.db.run(
-        "UPDATE messages SET status='unknown',awaiting_input=0 WHERE direction='in' AND desktop_input_id=? AND status='accepted'", [input.clientId]);
+        "UPDATE messages SET status='unknown',awaiting_input=0,expires_at=NULL WHERE direction='in' AND desktop_input_id=? AND status='accepted'", [input.clientId]);
       return (inputs.withdrawn ?? []).flatMap(input => this.db.query<Message, [string, string | null]>(
-        "UPDATE messages SET status='dropped',drop_reason=?,awaiting_input=0 WHERE direction='in' AND desktop_input_id=? AND status='accepted' RETURNING *",
+        "UPDATE messages SET status='dropped',drop_reason=?,awaiting_input=0,expires_at=NULL WHERE direction='in' AND desktop_input_id=? AND status='accepted' RETURNING *",
       ).all(input.reason ?? 'delivery-refused', input.clientId));
     })();
     for (const message of delivered) await this.receipt(message, 'delivered');
@@ -779,7 +791,7 @@ export class Bridge {
   }
 
   private async deliver(message: Message) {
-    const body = /^<cross-session-message\s[^>]*>\n([\s\S]*)\n<\/cross-session-message>$/.exec(message.text)?.[1] ?? message.text;
+    const body = messageBody(message);
     if (message.kind === 'message') {
       try { await this.syncInputs(); }
       catch {
@@ -808,16 +820,24 @@ export class Bridge {
         return;
       }
     }
+    await this.deliverToHost(message, inputId, body);
+  }
+
+  private async deliverToHost(message: Message, inputId: string, body = messageBody(message)) {
     try {
       const { sessionId, name } = this.currentPeer(message);
       const embedInput = this.host.transport === 'app-server' ? inputId : undefined;
       const text = `${peerHeader(sessionId, name, embedInput, this.host.replyHint)}\n${body}`;
-      const result = await this.host.deliver(inputId, text, message.kind === 'message');
+      const agyQueue = this.host.transport === 'agy' ? {
+        expiresAt: message.expires_at,
+        checkpoint: (expiresAt: number | null) => { this.db.run('UPDATE messages SET expires_at=? WHERE id=?', [expiresAt, message.id]); },
+      } : undefined;
+      const result = await this.host.deliver(inputId, text, message.kind === 'message', agyQueue);
       this.db.run('UPDATE messages SET status=?,turn_id=? WHERE id=?', [result.status, result.turnId, message.id]);
       if (message.status === 'held' && this.host.transport !== 'agy') await this.receipt(message, 'delivered');
     } catch (error) {
       if (error instanceof DeliveryRefused) {
-        this.db.run("UPDATE messages SET status='dropped',drop_reason='delivery-refused',awaiting_input=0 WHERE id=?", [message.id]);
+        this.db.run("UPDATE messages SET status='dropped',drop_reason='delivery-refused',awaiting_input=0,expires_at=NULL WHERE id=?", [message.id]);
         await this.receipt(message, 'dropped', 'delivery-refused');
       } else this.db.run("UPDATE messages SET status='unknown' WHERE id=?", [message.id]);
     }

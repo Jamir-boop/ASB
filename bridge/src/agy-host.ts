@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { AGY_LISTEN_ON, agyFocusTarget, type AgyRecord } from '../../src/antigravity-data.mjs';
 import { AGY_MAILBOX_TTL_MS, privateAgyMailbox, readAgyMailboxFile, safeAgyText, typedAgyText } from '../../src/agy-mailbox.mjs';
 import { bridgeNameBase } from './claude';
-import type { Host } from './bridge';
+import type { AgyQueue, Host } from './bridge';
 import type { Inputs } from './desktop-input';
 import type { Runtime } from './desktop';
 import { DeliveryRefused } from './delivery';
@@ -105,7 +105,7 @@ type AgyHostParts = {
   wait?: (ms: number) => Promise<unknown>;
   now?: () => number;
 };
-type Waiting = { id: string; text: string; message: boolean; expires: number; published?: true; goneAt?: number; takenAt?: number; returnedAt?: number };
+type Waiting = { id: string; text: string; message: boolean; expires: number; checkpoint?: AgyQueue['checkpoint']; published?: true; goneAt?: number; takenAt?: number; returnedAt?: number };
 type Outcome = 'consumed' | 'lost' | 'withdrawn';
 type Settled = { id: string; clientId: string; reason?: WithdrawnReason };
 
@@ -146,7 +146,10 @@ export function createAgyHost({ id, pid, mailbox, read, kittyDelivery, focus = a
       await writeFile(temp, JSON.stringify({ id: item.id, text: item.text }), { flag: 'wx', mode: 0o600 });
       const queued = new Date(item.expires - AGY_MAILBOX_TTL_MS);
       await utimes(temp, queued, queued);
-      await link(temp, `${base}.msg`);
+      // After publication the Stop hook can claim the file. Do not replay it without a successful withdrawal.
+      item.checkpoint?.(null);
+      try { await link(temp, `${base}.msg`); }
+      catch { item.checkpoint?.(item.expires); return; }
       item.published = true;
     } catch { /* Another file or an unavailable mailbox: keep waiting. */ }
     finally { await remove(temp); }
@@ -277,10 +280,16 @@ export function createAgyHost({ id, pid, mailbox, read, kittyDelivery, focus = a
     if (item.published) {
       if (!await withdraw()) return false;
       item.published = undefined;
+      item.checkpoint?.(item.expires);
     }
     let attempted = false;
     try {
-      await typeText(gate, item.text, p, async () => attempted = await p.unchanged(), () => { item.returnedAt = now(); }, before.above);
+      await typeText(gate, item.text, p, async () => {
+        if (!await p.unchanged()) return false;
+        item.checkpoint?.(null);
+        attempted = true;
+        return true;
+      }, () => { item.returnedAt = now(); }, before.above);
     } catch {
       if (!attempted) return false;
       if (item.returnedAt !== undefined) return true; // Return may already have reached the prompt.
@@ -315,15 +324,21 @@ export function createAgyHost({ id, pid, mailbox, read, kittyDelivery, focus = a
     identity: { pid }, nameBase: cwd => bridgeNameBase('agy', undefined, cwd), extraRow: { agyConversationId: id },
     receiverError: agyReceiverError,
     async runtime() { return agyRuntime(await read()); },
-    async deliver(inputId, text, message = false) {
+    async deliver(inputId, text, message = false, queue) {
       const clean = typedAgyText(text);
       if (closed || !safeAgyText(clean)) throw new DeliveryRefused('agy accepts at most 6000 characters and 60 lines after control characters are removed.');
       known.add(inputId);
-      waiting.push({ id: inputId, text: clean, message, expires: now() + AGY_MAILBOX_TTL_MS });
+      if (queue?.expiresAt != null && now() >= queue.expiresAt) {
+        results.withdrawn.push({ id: inputId, clientId: inputId, reason: 'receiver-closed' });
+      } else {
+        const expires = queue?.expiresAt ?? now() + AGY_MAILBOX_TTL_MS;
+        queue?.checkpoint(expires);
+        waiting.push({ id: inputId, text: clean, message, expires, checkpoint: queue?.checkpoint });
+      }
       return { status: 'accepted', turnId: null };
     },
     async inputs(awaiting) {
-      // An accepted row left by an earlier receiver has no delivery proof.
+      // A row that was not restored may already have reached agy. Do not retry it.
       if (firstRead) for (const inputId of awaiting) if (!known.has(inputId)) results.lost.push({ id: inputId, clientId: inputId });
       firstRead = false;
       const { consumed, lost, withdrawn } = results;
@@ -372,9 +387,10 @@ export function createAgyHost({ id, pid, mailbox, read, kittyDelivery, focus = a
     async close() {
       closed = true;
       for (const item of [...waiting]) {
-        const lost = item.returnedAt !== undefined || (item.published && !await withdraw());
-        settle(item, lost ? 'lost' : 'withdrawn', lost ? undefined : 'receiver-closed');
+        if (item.returnedAt !== undefined || (item.published && !await withdraw())) settle(item, 'lost');
+        else if (item.published) item.checkpoint?.(item.expires);
       }
+      waiting.length = 0;
       await cleanAgyMailbox(mailbox, id);
     },
   };

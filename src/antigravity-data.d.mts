@@ -1,6 +1,7 @@
 export type AgyIdentity = { agyPid: number; agyStartTicks: string };
 export type AgyRecord = Partial<AgyIdentity> & {
   conversationId: string;
+  parentConversationId?: string;
   workspace: string;
   state: 'idle' | 'working' | 'question' | 'done' | 'failed';
   stateAtMs: number;

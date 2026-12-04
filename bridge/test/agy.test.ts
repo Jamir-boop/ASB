@@ -1,13 +1,15 @@
 import { expect, test } from 'bun:test';
+import { Database } from 'bun:sqlite';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import net from 'node:net';
 import { once } from 'node:events';
 import { agyProcess, type AgyRecord } from '../../src/antigravity-data.mjs';
-import { takeAgyMailbox } from '../../src/agy-mailbox.mjs';
+import { AGY_MAILBOX_TTL_MS, takeAgyMailbox } from '../../src/agy-mailbox.mjs';
 import { bindAgy, checkAgyCaller } from '../src/agy';
 import { agyReceiverError, agyRuntime, createAgyHost, promptZone, sameAboveTail } from '../src/agy-host';
+import { Bridge } from '../src/bridge';
 import { DeliveryRefused } from '../src/delivery';
 import { peers } from '../src/claude';
 
@@ -40,7 +42,7 @@ function fixture(kittyDelivery = true, listenOn = 'unix:/fake/kitty.sock') {
   let afterPaste: (() => void) | undefined;
   let validFocus = true;
   const runStop = () => takeAgyMailbox({ conversationId: id }, env);
-  const host = createAgyHost({ id, pid: process.pid, mailbox, now: () => time, read: async () => record,
+  const makeHost = () => createAgyHost({ id, pid: process.pid, mailbox, now: () => time, read: async () => record,
     kittyDelivery, focus: async () => { checks++; return validFocus ? { listenOn, windowId: '2' } : null; },
     exec: async (args: string[], input?: string) => {
       calls.push(args);
@@ -53,7 +55,8 @@ function fixture(kittyDelivery = true, listenOn = 'unix:/fake/kitty.sock') {
       view = screen(pasted.join(''));
       afterPaste?.();
     } });
-  return { root, mailbox, base, id, env, host, update, calls, pasted, setScreen, runStop, close: () => rmSync(root, { recursive: true, force: true }),
+  const host = makeHost();
+  return { root, mailbox, base, id, env, host, makeHost, update, calls, pasted, setScreen, runStop, close: () => rmSync(root, { recursive: true, force: true }),
     checks: () => checks, now: () => time, advance: (ms: number) => time += ms, poll: () => host.poll(record),
     beforeGetText: (fn: typeof afterRead) => { afterRead = fn; }, afterPaste: (fn: typeof afterPaste) => { afterPaste = fn; },
     invalidateTarget: () => { validFocus = false; } };
@@ -139,6 +142,143 @@ linux('two agy receivers for one conversation keep exactly one registration and 
     await loser.tick();
     expect(winner.current(meta(f.id)).session()).toEqual(inbox);
   } finally { await first.close(); await second.close(); placeholder.kill(); await placeholder.exited; f.close(); }
+});
+
+async function fixtureSender(f: ReturnType<typeof fixture>) {
+  const socket = join(f.root, 'sender.sock');
+  const sender = randomUUID();
+  const received: string[] = [];
+  const peer = net.createServer(conn => conn.on('data', chunk => received.push(chunk.toString())));
+  peer.listen(socket);
+  await once(peer, 'listening');
+  chmodSync(socket, 0o600);
+  mkdirSync(join(f.env.CLAUDE_CONFIG_DIR, 'sessions'), { recursive: true, mode: 0o700 });
+  writeFileSync(join(f.env.CLAUDE_CONFIG_DIR, 'sessions', `${process.ppid}.json`), JSON.stringify({ pid: process.ppid, name: 'Fixture', sessionId: sender,
+    messagingSocketPath: socket, cwd: f.root, peerProtocol: 1 }));
+  return {
+    async transmit(bridge: Bridge, text: string, expected = 'accepted') {
+      const id = randomUUID();
+      const conn = net.createConnection(bridge.status().replyAddress!.slice(4));
+      await once(conn, 'connect');
+      conn.end(`${JSON.stringify({ msgV: 1, type: 'user', msg_id: id, from: `uds:${socket}`, session_id: f.id, message: { role: 'user', content: text } })}\n`);
+      await once(conn, 'close');
+      const stop = Date.now() + 2000;
+      while (!bridge.status().messages.some(row => row.id === id && row.status === expected) && Date.now() < stop) await Bun.sleep(5);
+      expect(bridge.status().messages.find(row => row.id === id)?.status).toBe(expected);
+      return id;
+    },
+    receipts: () => received.join('').trim().split('\n').filter(Boolean).map(line => JSON.parse(line)),
+    close: () => new Promise<void>(resolve => peer.close(() => resolve())),
+  };
+}
+
+linux('a newer child hook record and a second server leave the root receiver and mailbox in place', async () => {
+  const f = fixture(false);
+  const sender = await fixtureSender(f);
+  const record = f.update({ event: 'PreInvocation', state: 'working' });
+  const childId = randomUUID();
+  const placeholder = Bun.spawn(['/bin/sleep', '30'], { stdout: 'ignore', stderr: 'ignore' });
+  let rows = [record];
+  const options = { identity, home: f.root, env: f.env, kittyDelivery: false, read: async () => rows, startOf: async () => '333', now: f.now };
+  const first = bindAgy(options), second = bindAgy({ ...options, pid: placeholder.pid });
+  try {
+    await first.tick();
+    const root = first.current(meta(f.id));
+    const session = root.session();
+    const id = await sender.transmit(root, body);
+    await first.tick();
+    await second.tick();
+    expect(() => second.current(meta(f.id))).toThrow(agyReceiverError);
+
+    rows = [record, { ...record, conversationId: childId, parentConversationId: f.id, stateAtMs: f.advance(30_000) }];
+    await first.tick();
+    await second.tick();
+    expect(first.current(meta(f.id))).toBe(root);
+    expect(root.session()).toEqual(session);
+    expect(() => second.current(meta(f.id))).toThrow(agyReceiverError);
+    expect(peers(f.env.CLAUDE_CONFIG_DIR).filter(p => p.entrypoint === 'agy-asb-bridge').map(p => p.sessionId)).toEqual([f.id]);
+    expect(root.status().messages.find(row => row.id === id)).toMatchObject({ status: 'accepted', drop_reason: null });
+    expect(sender.receipts()).toEqual([]);
+
+    await first.close();
+    expect(await f.runStop()).toBeNull();
+    await second.tick();
+    expect(second.current(meta(f.id)).session()).toMatchObject({ active: 1, pid: placeholder.pid });
+    expect(await f.runStop()).toContain(body);
+    expect(await f.runStop()).toBeNull();
+  } finally {
+    await first.close();
+    await second.close();
+    placeholder.kill();
+    await placeholder.exited;
+    await sender.close();
+    f.close();
+  }
+});
+
+for (const [label, expired, prove] of [
+  ['types and receipts a waiting input once', false, true],
+  ['does not retry an Enter that lacks proof', false, false],
+  ['drops an input only after its original deadline', true, false],
+] as const) linux(`a re-registered agy host ${label}`, async () => {
+  const f = fixture();
+  const sender = await fixtureSender(f);
+  const stateDir = join(f.root, 'state');
+  let host = f.host;
+  let bridge = new Bridge(f.id, f.env.CLAUDE_CONFIG_DIR, stateDir, '', host);
+  const close = async () => {
+    await host.close();
+    await bridge.updateRuntime(agyRuntime(undefined));
+    await bridge.close();
+  };
+  try {
+    await bridge.start(f.root, f.root);
+    await bridge.setPolicy('hold');
+    const id = await sender.transmit(bridge, body, 'held');
+    await bridge.setPolicy('accept');
+    expect(bridge.status().unreadCount).toBe(1);
+    expect(f.pasted).toEqual([]);
+    await close();
+    const db = new Database(join(stateDir, `${f.id}.sqlite`), { readonly: true });
+    try {
+      expect(db.query('SELECT status,expires_at,drop_reason FROM messages WHERE id=?').get(id)).toEqual({
+        status: 'accepted', expires_at: f.now() + AGY_MAILBOX_TTL_MS, drop_reason: null,
+      });
+    } finally { db.close(); }
+    expect(sender.receipts().map(r => r.status)).toEqual(['held']);
+
+    f.advance(expired ? AGY_MAILBOX_TTL_MS : 5000);
+    host = f.makeHost();
+    bridge = new Bridge(f.id, f.env.CLAUDE_CONFIG_DIR, stateDir, '', host);
+    await bridge.start(f.root, f.root);
+    const tick = async (record: AgyRecord) => {
+      await host.poll(record);
+      await bridge.updateRuntime(agyRuntime(record));
+    };
+    await tick(f.update({}));
+    if (prove) await tick(f.update({ event: 'PreInvocation', state: 'working', stateAtMs: f.advance(150) }));
+    if (expired) {
+      expect(f.calls).toEqual([]);
+      expect(bridge.status().messages.find(row => row.id === id)).toMatchObject({ status: 'dropped', drop_reason: 'receiver-closed' });
+      expect(sender.receipts()).toHaveLength(2);
+      expect(sender.receipts()[1]).toMatchObject({ orig_msg_id: id, status: 'dropped', drop_reason: 'receiver-closed' });
+    } else {
+      await close();
+      host = f.makeHost();
+      bridge = new Bridge(f.id, f.env.CLAUDE_CONFIG_DIR, stateDir, '', host);
+      await bridge.start(f.root, f.root);
+      const stateAtMs = f.now();
+      f.advance(2000);
+      f.setScreen(screen());
+      await tick(f.update({ event: 'Stop', state: 'done', stateAtMs }));
+      expect(f.pasted).toHaveLength(1);
+      expect(f.pasted[0]).toContain(body);
+      expect(f.calls.filter(args => args[3] === 'send-key')).toHaveLength(1);
+      expect(bridge.status().messages.find(row => row.id === id)?.status).toBe(prove ? 'accepted' : 'unknown');
+      expect(sender.receipts().map(r => [r.orig_msg_id, r.status])).toEqual(prove ? [[id, 'held'], [id, 'delivered']] : [[id, 'held']]);
+    }
+    expect(bridge.status().unreadCount).toBe(0);
+  } finally { await close(); await sender.close(); f.close(); }
 });
 
 linux('maps runtime, removes every prohibited control, and refuses 6001 characters and 61 lines', async () => {
@@ -555,23 +695,6 @@ linux('a kitty session types every message at once, never through the mailbox', 
   } finally { await f.host.close(); f.close(); }
 });
 
-linux('a kitty message expires with agy-not-at-stop, and closing withdraws with receiver-closed', async () => {
-  const f = fixture();
-  try {
-    const expired = randomUUID(), closing = randomUUID();
-    f.setScreen(screen('a draft'));
-    await f.host.deliver(expired, body, true);
-    f.advance(60 * 60_000);
-    await f.poll();
-    await f.host.deliver(closing, body, true);
-    await f.host.close();
-    expect((await f.host.inputs([expired, closing])).withdrawn).toEqual([
-      { id: expired, clientId: expired, reason: 'agy-not-at-stop' },
-      { id: closing, clientId: closing, reason: 'receiver-closed' },
-    ]);
-  } finally { await f.host.close(); f.close(); }
-});
-
 linux('a taken file without PreInvocation becomes lost; taking wins over the 60-minute expiry', async () => {
   const f = fixture(false);
   try {
@@ -608,35 +731,14 @@ linux('a file missing without a taken marker becomes lost only after ten seconds
 
 linux('sends a delivered receipt only for proven input released from hold, and a drop receipt for withdrawal', async () => {
   const f = fixture(false);
-  const config = f.env.CLAUDE_CONFIG_DIR;
-  const socket = join(f.root, 'sender.sock');
-  const sender = randomUUID();
-  const received: string[] = [];
-  const peer = net.createServer(conn => conn.on('data', chunk => received.push(chunk.toString())));
-  peer.listen(socket);
-  await once(peer, 'listening');
-  chmodSync(socket, 0o600);
-  mkdirSync(join(config, 'sessions'), { recursive: true, mode: 0o700 });
-  writeFileSync(join(config, 'sessions', `${process.ppid}.json`), JSON.stringify({ pid: process.ppid, name: 'Fixture', sessionId: sender,
-    messagingSocketPath: socket, cwd: f.root, peerProtocol: 1 }));
+  const sender = await fixtureSender(f);
   let record = f.update({});
   const binding = bindAgy({ identity, home: f.root, env: f.env, kittyDelivery: false, read: async () => [record],
     startOf: async () => '333', now: f.now });
   try {
     await binding.tick();
     const bridge = binding.current(meta(f.id));
-    const address = bridge.status().replyAddress!;
-    const transmit = async (text: string, expected = 'accepted') => {
-      const id = randomUUID();
-      const conn = net.createConnection(address.slice(4));
-      await once(conn, 'connect');
-      conn.end(`${JSON.stringify({ msgV: 1, type: 'user', msg_id: id, from: `uds:${socket}`, session_id: f.id, message: { role: 'user', content: text } })}\n`);
-      await once(conn, 'close');
-      const stop = Date.now() + 2000;
-      while (!bridge.status().messages.some(row => row.id === id && row.status === expected) && Date.now() < stop) await Bun.sleep(5);
-      expect(bridge.status().messages.find(row => row.id === id)?.status).toBe(expected);
-      return id;
-    };
+    const transmit = (text: string, expected?: string) => sender.transmit(bridge, text, expected);
     const proven = await transmit('first');
     const unclear = await transmit('second');
     const refused = await transmit('third');
@@ -658,7 +760,7 @@ linux('sends a delivered receipt only for proven input released from hold, and a
     expect(bridge.status().unreadCount).toBe(0);
     const status = new Map(bridge.status().messages.map(row => [row.id, row.status]));
     expect([status.get(proven), status.get(unclear), status.get(refused)]).toEqual(['accepted', 'unknown', 'dropped']);
-    const receipts = () => received.join('').trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
+    const { receipts } = sender;
     expect(receipts()).toHaveLength(1);
     expect(receipts()[0]).toMatchObject({ action: 'peer_message_status', orig_msg_id: refused, status: 'dropped', drop_reason: 'expired-in-mailbox' });
 
@@ -674,7 +776,7 @@ linux('sends a delivered receipt only for proven input released from hold, and a
     await binding.tick();
     expect(bridge.status().unreadCount).toBe(0);
     expect(receipts().map(r => [r.orig_msg_id, r.status])).toEqual([[refused, 'dropped'], [held, 'held'], [held, 'delivered']]);
-  } finally { await binding.close(); await new Promise<void>(resolve => peer.close(() => resolve())); f.close(); }
+  } finally { await binding.close(); await sender.close(); f.close(); }
 });
 
 linux('the stdio MCP entry exposes the four tools and closes on EOF without a receiver', async () => {
