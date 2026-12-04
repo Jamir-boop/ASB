@@ -203,16 +203,30 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
     finally { if (previousNode === undefined) delete process.env.ASB_NODE; else process.env.ASB_NODE = previousNode; }
     const savedFiles = previous ? [previous.launcher, path.join(dataDir, 'asb/install.json'), path.join(previous.directory, 'package.json')] : [];
     const saved = await Promise.all(savedFiles.map((file) => readFile(file)));
-    const observed = previous ? binDir : releases;
+    // Trigger in the child with a test-only fs/promises patch: fs.watch needs an inotify instance, which can fail with EMFILE.
+    // Signal after the first staged write, or after the launcher replacement when a previous install exists.
+    const trigger = previous
+      ? `if (name === 'rename' && args[1] === ${JSON.stringify(path.join(binDir, 'asb'))}) signal();`
+      : `if (name === 'writeFile' && String(args[0]).startsWith(${JSON.stringify(`${releases}/.install-`)})) signal();`;
     const script = `
-      import { watch } from 'node:fs';
-      import { install } from ${JSON.stringify(pathToFileURL(path.join(sourceRoot, 'scripts/asb-package.mjs')).href)};
-      const watcher = watch(${JSON.stringify(observed)}, (event, filename) => {
-        if (${previous ? "filename === 'asb'" : "String(filename).startsWith('.install-')"}) {
-          watcher.close();
-          process.kill(process.pid, ${JSON.stringify(signal)});
-        }
-      });
+      import fs from 'node:fs';
+      import { syncBuiltinESMExports } from 'node:module';
+      let signalled = false;
+      const signal = () => {
+        if (signalled) return;
+        signalled = true;
+        process.kill(process.pid, ${JSON.stringify(signal)});
+      };
+      for (const name of ['writeFile', 'rename']) {
+        const original = fs.promises[name];
+        fs.promises[name] = (...args) => {
+          const pending = original(...args);
+          ${trigger}
+          return pending;
+        };
+      }
+      syncBuiltinESMExports();
+      const { install } = await import(${JSON.stringify(pathToFileURL(path.join(sourceRoot, 'scripts/asb-package.mjs')).href)});
       try {
         await install({ sourceRoot: ${JSON.stringify(sourceRoot)}, dataDir: ${JSON.stringify(dataDir)}, binDir: ${JSON.stringify(binDir)},
           check: async () => ({ nodeExecutable: process.execPath, pythonExecutable: '/usr/bin/python3' }) });
@@ -221,7 +235,7 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
       } catch (error) {
         console.error(error.message);
         process.exitCode = error.signal === 'SIGINT' ? 130 : error.signal === 'SIGTERM' ? 143 : 1;
-      } finally { watcher.close(); }
+      }
     `;
     const child = spawn(process.execPath, ['--input-type=module', '-e', script], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ASB_NODE: '' } });
     t.after(() => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); });

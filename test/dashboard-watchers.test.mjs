@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import { watch } from 'node:fs';
 import fsPromises, { mkdtemp, mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -355,6 +356,21 @@ test('a changed watch path list and a restored optional path each trigger a walk
 });
 
 test('real linux watches follow a new directory, a file written into it at once, and a replaced root', { skip: process.platform !== 'linux' }, async (t) => {
+  // inotify instances are per user: open apps can use them all. Probe one watch and skip only for that limit.
+  const probeDir = await mkdtemp(path.join(os.tmpdir(), 'asb-watch-probe-'));
+  let probe;
+  try {
+    probe = watch(probeDir);
+  } catch (error) {
+    await rm(probeDir, { recursive: true, force: true });
+    if (error.code === 'EMFILE' || error.code === 'ENOSPC') {
+      t.skip(`inotify limit reached: ${error.code}`);
+      return;
+    }
+    throw error;
+  }
+  probe.close();
+  await rm(probeDir, { recursive: true, force: true });
   const f = await fixture(t, { realWatch: true });
   const dirty = () => f.performanceNow().dirty;
   const created = path.join(f.root, '2026');
