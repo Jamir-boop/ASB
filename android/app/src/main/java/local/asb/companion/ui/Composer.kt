@@ -299,7 +299,7 @@ internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFi
                 disabledBorderColor = colors.edge,
                 disabledLabelColor = colors.muted,
             ),
-            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).semantics { contentDescription = "Message" },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
         )
         if (composer.draftCut) {
             Text(DRAFT_CUT_NOTICE, fontSize = 11.sp, color = colors.error,

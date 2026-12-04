@@ -2,6 +2,8 @@ package local.asb.companion
 
 import android.Manifest
 import android.app.Application
+import android.view.View
+import android.view.accessibility.AccessibilityManager
 import java.net.InetAddress
 import java.util.concurrent.TimeUnit
 import androidx.test.core.app.ApplicationProvider
@@ -12,6 +14,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
 import local.asb.companion.ui.SessionChatButton
 import java.util.Collections
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -99,6 +102,7 @@ import okhttp3.tls.HeldCertificate
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -951,9 +955,33 @@ class ChatScreenUiTest {
         assertTrue(top.config[SemanticsProperties.TraversalIndex] < body.config.getOrElse(SemanticsProperties.TraversalIndex) { 0f })
     }
 
+    @Test fun androidMessageFieldExposesTheDraftAsEditableText() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        Shadows.shadowOf(app.getSystemService(AccessibilityManager::class.java)).setEnabled(true)
+        lateinit var view: View
+        compose.setContent {
+            view = LocalView.current
+            ChatScreen(api, "", row.id, row, listOf(row), onBack = {})
+        }
+        val field = compose.onNode(hasSetTextAction())
+        fun assertEditableText(expected: String) {
+            val id = field.fetchSemanticsNode().id
+            compose.runOnIdle {
+                val info = checkNotNull(view.accessibilityNodeProvider.createAccessibilityNodeInfo(id))
+                assertTrue(info.isEditable)
+                assertEquals(expected, info.text?.toString())
+                assertNull(info.contentDescription)
+            }
+        }
+        compose.onNodeWithText("Message", useUnmergedTree = true).assertExists()
+        assertEditableText("")
+        field.performTextInput("Typed draft")
+        assertEditableText("Typed draft")
+    }
+
     @Test fun longPasteKeepsTheDraftAndPreventsSendingUntilShortened() {
         show()
-        val field = compose.onNode(hasSetTextAction() and hasContentDescription("Message"), useUnmergedTree = true)
+        val field = compose.onNode(hasSetTextAction(), useUnmergedTree = true)
         field.performClick()
         compose.onNodeWithText("Message", useUnmergedTree = true).assertExists()
         compose.onNodeWithText("Type @ to mention a session", useUnmergedTree = true).assertExists()
