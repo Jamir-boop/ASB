@@ -151,6 +151,7 @@ async function callCleanup({ cleanupUrl, cleanupKey, cleanupModel }, text, timeo
   if (typeof content !== 'string') return null;
   const trimmed = content.trim();
   const result = transcriptText(/^<transcript>([\s\S]*)<\/transcript>$/.exec(trimmed)?.[1] ?? trimmed);
+  if (!result) return null;
   const key = cleanupKey.trim();
   if ((key && result.includes(key)) || [...result].length > Math.min(REPLY_POINTS, 2 * [...text].length)) return null;
   return result;
@@ -257,10 +258,11 @@ export function createPhoneVoice({ settingsPath, now = Date.now, uploadMs = UPLO
         settings = emptyStt;
         return status();
       }
-      const cleanupUrl = body.cleanupUrl ?? cleanup.cleanupUrl;
+      const inputCleanupUrl = body.cleanupUrl ?? cleanup.cleanupUrl;
+      const cleanupUrl = parseVoiceUrl(inputCleanupUrl);
       const cleanupKey = body.cleanupKey ?? cleanup.cleanupKey;
       const cleanupModel = body.cleanupModel ?? cleanup.cleanupModel;
-      if (cleanupUrl && !parseVoiceUrl(cleanupUrl)) throw reject(400, CLEANUP_URL_ERROR);
+      if (inputCleanupUrl && !cleanupUrl) throw reject(400, CLEANUP_URL_ERROR);
       if ((cleanupUrl || cleanupModel) && !validCleanupModel(cleanupModel)) throw reject(400, CLEANUP_MODEL_ERROR);
       if (cleanupKey && !validVoiceKey(cleanupKey)) throw reject(400, KEY_ERROR);
       if (url !== settings.url || key !== settings.key) {
