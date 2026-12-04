@@ -83,17 +83,26 @@ export async function autostartMode({ env = process.env, execFile = execFileAsyn
   return env.XDG_CURRENT_DESKTOP || env.DESKTOP_SESSION ? 'xdg' : 'none';
 }
 
-function parseEnvironment(text, separator) {
+const ENGINE_DISPLAY_KEYS = new Set(['DISPLAY', 'WAYLAND_DISPLAY', 'XAUTHORITY']);
+
+function parseEnvironment(text, separator, keys = null) {
   const env = Object.create(null);
   for (const line of text.split(separator)) {
     const equals = line.indexOf('=');
-    if (equals > 0) env[line.slice(0, equals)] = line.slice(equals + 1);
+    if (equals > 0) {
+      const key = line.slice(0, equals);
+      if (!keys || keys.has(key)) env[key] = line.slice(equals + 1);
+    }
   }
   return env;
 }
 
+export function parseEngineEnvironment(text) {
+  return parseEnvironment(text, '\0', ENGINE_DISPLAY_KEYS);
+}
+
 export function sessionRestartReason({ managerEnv, engineEnv, trayWanted, trayRunning }) {
-  for (const key of ['DISPLAY', 'WAYLAND_DISPLAY', 'XAUTHORITY']) {
+  for (const key of ENGINE_DISPLAY_KEYS) {
     if ((managerEnv[key] ?? '') !== (engineEnv[key] ?? '')) return `${key} changed`;
   }
   return trayWanted && !trayRunning ? 'tray not running' : '';
@@ -122,7 +131,7 @@ async function sessionStart({ execFile, log, readFile, readdir }) {
     const managerEnv = parseEnvironment(String(stdout ?? ''), '\n');
     const proc = `/proc/${pid}`;
     let engineEnv = {};
-    try { engineEnv = parseEnvironment(await readFile(`${proc}/environ`, 'utf8'), '\0'); } catch {}
+    try { engineEnv = parseEngineEnvironment(await readFile(`${proc}/environ`, 'utf8')); } catch {}
     const trayWanted = shouldStartTray(managerEnv, 'linux');
     const trayRunning = trayWanted && await hasTray(proc, readFile, readdir);
     const reason = sessionRestartReason({ managerEnv, engineEnv, trayWanted, trayRunning });
