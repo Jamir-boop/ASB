@@ -592,6 +592,7 @@ class WidgetCheck(unittest.TestCase):
             row = row.get_next_sibling()
         self.assertEqual([row.get_title() for row in rows], ["Allow phone access", "Port", "Send message text to phones",
                                                              "Send messages from phones", "Voice input URL", "Voice input key",
+                                                             "Voice cleanup URL", "Voice cleanup model", "Voice cleanup key",
                                                              "Answer questions from phones", "Approve requests from phones", "Phone files"])
         self.assertIs(rows[2], editor.send_text)
         self.assertIs(rows[3], editor.message_row)
@@ -683,7 +684,7 @@ class WidgetCheck(unittest.TestCase):
         # The voice rows sit right under Send messages from phones, and the subtitle is the contract text.
         self.assertIs(editor.message_row.get_next_sibling(), editor.voice_url)
         self.assertIs(editor.voice_url.get_next_sibling(), editor.voice_key)
-        self.assertIs(editor.voice_key.get_next_sibling(), editor.answer)
+        self.assertIs(editor.cleanup_key.get_next_sibling(), editor.answer)
         self.assertEqual(editor.voice_url.get_title(), "Voice input URL")
         self.assertEqual(editor.voice_key.get_title(), "Voice input key")
         self.assertIsInstance(editor.voice_key, asb.Adw.PasswordEntryRow)
@@ -748,6 +749,64 @@ class WidgetCheck(unittest.TestCase):
         self.assertTrue(editor.voice_saved.get_visible())
         self.assertEqual(editor.message.get_label(), "Saved.")
 
+    def test_phone_voice_cleanup_rows_save_and_clear(self):
+        preferences = asb.Adw.Window(application=self.application)
+        preferences.closed = False
+        self.addCleanup(preferences.destroy)
+        editor = asb.PhoneEditor(SimpleNamespace(closed=False, base="http://127.0.0.1:1"), preferences)
+        preferences.set_content(editor)
+        for left, right in zip((editor.voice_key, *editor.cleanup_rows), (*editor.cleanup_rows, editor.answer)):
+            self.assertIs(left.get_next_sibling(), right)
+        for row, title in zip(editor.cleanup_rows, ("Voice cleanup URL", "Voice cleanup model", "Voice cleanup key")):
+            self.assertEqual(row.get_title(), title)
+            self.assertFalse(row.get_visible())
+        self.assertIsInstance(editor.cleanup_key, asb.Adw.PasswordEntryRow)
+        subtitle = ("Optional. An OpenAI-compatible chat URL on 127.0.0.1 or [::1]. "
+                    "The text of each recording is cleaned before it goes into the draft.")
+        self.assertEqual(editor.cleanup_url.get_subtitle(), subtitle)
+        self.assert_accessible_label(editor.cleanup_entry, "Voice cleanup URL: " + subtitle)
+        self.assert_accessible_label(editor.cleanup_model, "Voice cleanup model")
+        self.assert_accessible_label(editor.cleanup_key, "Voice cleanup key")
+        self.assert_accessible_label(editor.cleanup_clear_key, "Clear saved voice cleanup key")
+        editor.loaded, editor.active, editor.loading = True, True, False
+        url = "http://127.0.0.1:8080/stt"
+        off = {"url": url, "hasKey": False, "cleanupUrl": "", "cleanupModel": "", "hasCleanupKey": False}
+        editor.render_voice({"voice": off})
+        self.assertTrue(all(row.get_visible() for row in editor.cleanup_rows))
+        self.assertFalse(any(row.get_sensitive() for row in editor.cleanup_rows))
+        editor.message_row.set_active(True)
+        self.assertTrue(all(row.get_sensitive() for row in editor.cleanup_rows))
+        cleanup_url = "http://127.0.0.1:8081/chat"
+        on = {**off, "cleanupUrl": cleanup_url, "cleanupModel": "model", "hasCleanupKey": True}
+        calls = []
+        with patch.object(asb, "request_async", side_effect=lambda *args: calls.append(args)):
+            editor.cleanup_entry.set_text(cleanup_url)
+            editor.cleanup_entry.emit("activate")
+            self.assertEqual(calls[-1][5], {"url": url, "cleanupUrl": cleanup_url, "cleanupModel": ""})
+            calls[-1][2](None, "Use 1 to 200 printable ASCII characters for the voice cleanup model.")
+            self.assertTrue(editor.voice_error.get_visible())
+            self.assertIn("voice cleanup model", editor.voice_error.get_label())
+            self.assertEqual(editor.cleanup_entry.get_text(), cleanup_url)
+            editor.cleanup_model.set_text("model")
+            editor.cleanup_key.set_text("secret")
+            editor.cleanup_key.emit("apply")
+            self.assertEqual(calls[-1][5], {"url": url, "cleanupUrl": cleanup_url, "cleanupModel": "model", "cleanupKey": "secret"})
+            calls[-1][2](on, None)
+            self.assertFalse(editor.voice_error.get_visible())
+            self.assertEqual(editor.cleanup_key.get_text(), "")
+            self.assertTrue(editor.cleanup_clear_key.get_visible())
+            editor.cleanup_clear_key.emit("clicked")
+            self.assertEqual(calls[-1][5], {"url": url, "cleanupKey": ""})
+            calls[-1][2]({**on, "hasCleanupKey": False}, None)
+            self.assertFalse(editor.cleanup_clear_key.get_visible())
+            editor.cleanup_entry.set_text("")
+            editor.cleanup_model.set_text("")
+            editor.cleanup_model.emit("entry-activated")
+            self.assertEqual(calls[-1][5], {"url": url, "cleanupUrl": "", "cleanupModel": ""})
+            calls[-1][2](off, None)
+        self.assertEqual(editor.cleanup_entry.get_text(), "")
+        self.assertEqual(editor.cleanup_model.get_text(), "")
+
     def test_phone_files_row_shows_summary_and_confirms_delete(self):
         preferences = asb.Adw.Window(application=self.application)
         preferences.closed = False
@@ -799,7 +858,7 @@ class WidgetCheck(unittest.TestCase):
         editor = asb.PhoneEditor(SimpleNamespace(closed=False, base="http://127.0.0.1:1"), preferences)
         preferences.set_content(editor)
         self.assertIs(editor.send_text.get_next_sibling(), editor.message_row)
-        self.assertIs(editor.voice_key.get_next_sibling(), editor.answer)
+        self.assertIs(editor.cleanup_key.get_next_sibling(), editor.answer)
         self.assertIn("asb agent claude-hook install", editor.answer.get_subtitle())
         status = {"enabled": False, "port": 4630, "bindAddresses": [], "running": False, "devices": [], "addresses": []}
         editor.render_status(status, True)

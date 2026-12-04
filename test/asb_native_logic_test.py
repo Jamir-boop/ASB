@@ -1979,10 +1979,13 @@ class PhoneChecks(unittest.TestCase):
         for name in ("settings", "apply", "pair", "retry", "message", "status_label", "fingerprint", "enabled",
                      "address_list", "address_note", "port", "send_text", "message_row", "answer", "approve", "hook_status", "devices", "empty", "pairing", "qr", "link", "copy", "qr_help",
                      "voice_url", "voice_key", "voice_saved", "voice_error",
+                     "cleanup_url", "cleanup_entry", "cleanup_model", "cleanup_key", "cleanup_clear_key",
                      "files_row", "files_summary", "files_delete"):
             setattr(editor, name, Mock())
         editor.voice_rows, editor.voice_entry = (editor.voice_url, editor.voice_key), Mock(get_text=Mock(return_value=""))
         editor.voice_supported, editor.form_voice_url = False, None
+        editor.cleanup_rows = (editor.cleanup_url, editor.cleanup_model, editor.cleanup_key)
+        editor.cleanup_supported, editor.form_cleanup = False, {}
         editor.files_supported, editor.files_count, editor.files_loading, editor.files_generation, editor.files_dialog = False, 0, False, 0, None
         editor.message_supported = True
         editor.send_text.get_active.return_value = False

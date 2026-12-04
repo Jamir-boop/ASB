@@ -1058,7 +1058,7 @@ export function createAsbServer({
         let result;
         if (phoneReadRoute && url.pathname === '/api/service') result = { service: Boolean(serviceMode), pid: process.pid };
         else if (phoneReadRoute && url.pathname === '/api/phone/files') result = await phoneGateway.files.status();
-        // The gateway never forwards this Preferences route. The voice entry carries the URL and `hasKey` only, never the key.
+        // The gateway never forwards this Preferences route. Voice status carries only key presence, never key values.
         else if (phoneReadRoute) result = { ...await phoneGateway.status(),
           ...(phoneGateway.voice ? { voice: await phoneGateway.voice.status() } : {}),
           ...(claudeHookStatus ? { claudeHook: await claudeHookStatus().catch(() => []) } : {}),
@@ -1072,7 +1072,7 @@ export function createAsbServer({
             && exactKeys(body, ['bindAddresses', 'enabled', 'port'], ['answer', 'approve', 'message', 'sendText'])
             && ['sendText', 'answer', 'approve', 'message'].every((name) => body[name] === undefined || typeof body[name] === 'boolean');
           const voiceAction = url.pathname === '/api/phone/voice';
-          const voiceFields = exactKeys(body, ['url'], ['key']) && typeof body.url === 'string' && (body.key === undefined || typeof body.key === 'string');
+          const voiceFields = exactKeys(body, ['url'], ['key', 'cleanupUrl', 'cleanupKey', 'cleanupModel']);
           if (voiceAction ? !voiceFields : url.pathname === '/api/phone/settings' ? !settingsFields : fields !== '') {
             sendJson(response, 400, { error: 'Invalid phone action.' });
             return;

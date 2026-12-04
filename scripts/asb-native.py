@@ -2043,6 +2043,8 @@ PHONE_OVERLAY_NOTE = "Install and join ZeroTier or Tailscale on this PC and the 
 VOICE_SUBTITLE = ("A local speech-to-text service (OpenAI-compatible), for the phone's mic button. Only http://127.0.0.1 or "
                   "http://[::1]. Empty: no mic button.")
 VOICE_URL_LABEL = "Voice input URL: " + VOICE_SUBTITLE
+VOICE_CLEANUP_SUBTITLE = ("Optional. An OpenAI-compatible chat URL on 127.0.0.1 or [::1]. "
+                          "The text of each recording is cleaned before it goes into the draft.")
 PHONE_FILES_SUBTITLE = "Files sent from the phone are kept on this PC for 7 days, then deleted."
 
 
@@ -6137,8 +6139,7 @@ class PhoneEditor(Gtk.Box):
             "your phone. Off by default.", sensitive=False)
         self.message_row.set_subtitle_lines(0)
         self.message_supported = False
-        # The voice input (contract, voice V1): one URL row and one key row under the message switch, then the 400 text under the row.
-        # The key row shows `Saved` when the engine has a key.
+        # The voice rows and their shared error line belong to the message switch.
         self.voice_supported = False
         self.form_voice_url = None
         # An EntryRow has no subtitle, so the URL row is an ActionRow with its subtitle and a Gtk.Entry (Enter saves).
@@ -6158,6 +6159,28 @@ class PhoneEditor(Gtk.Box):
         for row in self.voice_rows:
             row.set_sensitive(False)
         self.voice_key.connect("apply", self.save_voice)
+        self.cleanup_supported = False
+        self.form_cleanup = {}
+        self.cleanup_url = Adw.ActionRow(title="Voice cleanup URL", subtitle=VOICE_CLEANUP_SUBTITLE, use_markup=False)
+        self.cleanup_url.set_subtitle_lines(0)
+        self.cleanup_entry = Gtk.Entry(hexpand=True, valign=Gtk.Align.CENTER)
+        self.cleanup_entry.update_property([Gtk.AccessibleProperty.LABEL], ["Voice cleanup URL: " + VOICE_CLEANUP_SUBTITLE])
+        self.cleanup_url.add_suffix(self.cleanup_entry)
+        self.cleanup_model = Adw.EntryRow(title="Voice cleanup model")
+        self.cleanup_key = Adw.PasswordEntryRow(title="Voice cleanup key", show_apply_button=True)
+        self.cleanup_key.update_property([Gtk.AccessibleProperty.LABEL], ["Voice cleanup key"])
+        self.cleanup_model.update_property([Gtk.AccessibleProperty.LABEL], ["Voice cleanup model"])
+        self.cleanup_clear_key = Gtk.Button(label="Clear saved key", valign=Gtk.Align.CENTER)
+        self.cleanup_clear_key.update_property([Gtk.AccessibleProperty.LABEL], ["Clear saved voice cleanup key"])
+        self.cleanup_clear_key.set_visible(False)
+        self.cleanup_key.add_suffix(self.cleanup_clear_key)
+        self.cleanup_entry.connect("activate", self.save_cleanup)
+        self.cleanup_model.connect("entry-activated", self.save_cleanup)
+        self.cleanup_key.connect("apply", self.save_cleanup)
+        self.cleanup_clear_key.connect("clicked", lambda *_: self.save_cleanup(clear_key=True))
+        self.cleanup_rows = (self.cleanup_url, self.cleanup_model, self.cleanup_key)
+        for row in self.cleanup_rows:
+            row.set_visible(False)
         # Contract F: Phone files row with folder size/count and a confirmed Delete button.
         self.files_supported = False
         self.files_count = 0
@@ -6179,7 +6202,7 @@ class PhoneEditor(Gtk.Box):
         self.answer.connect("notify::active", self.update_hook_status)
         self.answer.connect("notify::active", self.answer_changed)
         # The voice rows sit right under Send messages from phones: the phone's mic button needs that switch.
-        for row in (self.enabled, self.port, self.send_text, self.message_row, *self.voice_rows, self.answer, self.approve, self.files_row):
+        for row in (self.enabled, self.port, self.send_text, self.message_row, *self.voice_rows, *self.cleanup_rows, self.answer, self.approve, self.files_row):
             self.settings.append(row)
         self.append(self.settings)
         self.voice_error = label("", "warning")
@@ -6291,6 +6314,9 @@ class PhoneEditor(Gtk.Box):
         for row in self.voice_rows:
             row.set_sensitive(sensitive)
         self.voice_entry.set_sensitive(sensitive)
+        for row in self.cleanup_rows:
+            row.set_visible(self.cleanup_supported)
+            row.set_sensitive(sensitive and bool(self.form_voice_url))
 
     def save_voice(self, *_args):
         if not self.loaded or self.loading or not self.active or not self.voice_supported:
@@ -6300,6 +6326,19 @@ class PhoneEditor(Gtk.Box):
         # An empty key field keeps the saved key; a typed key replaces it (the engine saves it, the field clears).
         if key:
             body["key"] = key
+        self.voice_error.set_visible(False)
+        self.request_phone("/api/phone/voice", "POST", body)
+
+    def save_cleanup(self, *_args, clear_key=False):
+        if not self.cleanup_supported or not self.cleanup_url.get_sensitive():
+            return
+        body = {"url": self.form_voice_url}
+        if clear_key:
+            body["cleanupKey"] = ""
+        else:
+            body.update(cleanupUrl=self.cleanup_entry.get_text().strip(), cleanupModel=self.cleanup_model.get_text())
+            if key := self.cleanup_key.get_text():
+                body["cleanupKey"] = key
         self.voice_error.set_visible(False)
         self.request_phone("/api/phone/voice", "POST", body)
 
@@ -6433,7 +6472,7 @@ class PhoneEditor(Gtk.Box):
         if sync_form and self.active:
             self.request_phone_files()
 
-    def render_voice(self, status):
+    def render_voice(self, status, saved=None):
         voice = status.get("voice")
         self.voice_supported = isinstance(voice, dict) and isinstance(voice.get("url"), str) and isinstance(voice.get("hasKey"), bool)
         if not self.voice_supported:
@@ -6441,11 +6480,23 @@ class PhoneEditor(Gtk.Box):
             self.voice_saved.set_visible(False)
         else:
             # An unedited field follows the server; a typed draft stays until its save.
-            if self.form_voice_url is None or self.voice_entry.get_text() == self.form_voice_url:
+            if self.form_voice_url is None or self.voice_entry.get_text() == self.form_voice_url or (saved and not any(
+                    key.startswith("cleanup") for key in saved)):
                 self.voice_entry.set_text(voice["url"])
             self.form_voice_url = voice["url"]
             self.voice_saved.set_label("Saved")
             self.voice_saved.set_visible(voice["hasKey"])
+        fields = {"cleanupUrl": self.cleanup_entry, "cleanupModel": self.cleanup_model}
+        self.cleanup_supported = (self.voice_supported and isinstance(voice.get("hasCleanupKey"), bool)
+                                  and all(isinstance(voice.get(key), str) for key in fields))
+        if self.cleanup_supported:
+            for key, entry in fields.items():
+                if not voice["url"] or key not in self.form_cleanup or entry.get_text() == self.form_cleanup[key] or (saved and key in saved):
+                    entry.set_text(voice[key])
+                self.form_cleanup[key] = voice[key]
+            self.cleanup_clear_key.set_visible(voice["hasCleanupKey"])
+        if not self.cleanup_supported or not voice["url"] or (saved and "cleanupKey" in saved):
+            self.cleanup_key.set_text("")
         self.voice_rows_changed()
 
     def render_devices(self, devices):
@@ -6493,7 +6544,7 @@ class PhoneEditor(Gtk.Box):
             pairing = route == "/api/phone/pairing"
             voice = route == "/api/phone/voice"
             if voice:
-                # The voice save reply is `{ url, hasKey }` only. A refusal shows its text under the voice row.
+                # Show the refusal under the voice rows without discarding draft edits.
                 if not error and not (isinstance(result, dict) and isinstance(result.get("url"), str)
                                       and isinstance(result.get("hasKey"), bool)):
                     error = "The phone access response is not valid. Try again."
@@ -6502,9 +6553,9 @@ class PhoneEditor(Gtk.Box):
                     self.voice_error.set_visible(True)
                     self.message.set_label("")
                 else:
-                    self.voice_key.set_text("")
-                    self.form_voice_url = None
-                    self.render_voice({"voice": result})
+                    if "key" in body or not result["url"]:
+                        self.voice_key.set_text("")
+                    self.render_voice({"voice": result}, saved=body)
                     self.message.set_label("Saved.")
                 self.update_controls()
                 return False

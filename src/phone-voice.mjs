@@ -1,14 +1,14 @@
-// Voice input of the phone (contract, voice V1): the settings file next to phone.json, the loopback URL rule, the recording body
-// rules of both transcribe routes, the per-device limits, and the one STT call. The key leaves this module only as the Bearer header
-// of that call. No audio and no transcript is kept: the reply is the only copy.
+// Phone voice settings, recording and rate limits, and loopback requests. ASB keeps no audio or transcript.
 import { randomBytes } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { CLEANUP_PROMPT } from './voice-cleanup-prompt.mjs';
 
 export const MAX_AUDIO_BYTES = 5 * 1024 * 1024;
 export const UPLOAD_TIMEOUT_MS = 60_000;
 export const UPSTREAM_TIMEOUT_MS = 60_000;
+export const CLEANUP_TIMEOUT_MS = 20_000;
 export const VOICE_PROXY_TIMEOUT_MS = 90_000;
 export const REPLY_LIMIT_BYTES = 64 * 1024;
 export const RATE_LIMIT = 6;
@@ -18,6 +18,8 @@ export const REPLY_POINTS = 4000;
 
 export const URL_ERROR = 'Use a loopback address: http://127.0.0.1:<port>/<path> or http://[::1]:<port>/<path>.';
 export const KEY_ERROR = 'Use 1 to 512 printable ASCII characters for the key.';
+export const CLEANUP_URL_ERROR = 'Use a loopback address for voice cleanup: http://127.0.0.1:<port>/<path> or http://[::1]:<port>/<path>.';
+export const CLEANUP_MODEL_ERROR = 'Use 1 to 200 printable ASCII characters for the voice cleanup model.';
 export const TOO_LONG = 'The recording is too long.';
 export const INVALID = 'Invalid recording.';
 export const UPLOAD_SLOW = 'The upload took too long.';
@@ -50,6 +52,10 @@ export function cleanTranscript(value) {
   const points = [...text];
   return points.length > REPLY_POINTS ? points.slice(0, REPLY_POINTS).join('') : text;
 }
+
+const validCleanupModel = (value) => typeof value === 'string' && /^[\x20-\x7e]{1,200}$/.test(value);
+const cleanupFields = ['cleanupUrl', 'cleanupModel', 'cleanupKey'];
+const emptySettings = { url: '', key: '', cleanupUrl: '', cleanupModel: '', cleanupKey: '' };
 
 const reject = (statusCode, message) => Object.assign(new Error(message), { statusCode });
 
@@ -87,27 +93,20 @@ export async function readTranscribeBody(request, { uploadMs = UPLOAD_TIMEOUT_MS
   return { type, audio: Buffer.concat(chunks) };
 }
 
-// One multipart POST to the STT URL: file (the name by type), model auto, response_format json, and the optional Bearer key. The
-// deadline covers the router's account fallbacks. No redirect is followed, and no upstream body, status text, or header is passed
-// on or logged: every failure becomes one of the two fixed replies.
-function callStt({ url, key, contentType, audio, timeoutMs }) {
+// No redirect, keep-alive, or upstream error details. The deadline and size cap cover the entire reply.
+function postVoice({ url, key, contentType, body, timeoutMs }) {
   const target = new URL(url);
-  const boundary = `asbvoice${randomBytes(16).toString('hex')}`;
-  const head = Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${VOICE_TYPES[contentType]}"\r\n`
-    + `Content-Type: ${contentType}\r\n\r\n`);
-  const tail = Buffer.from(`\r\n--${boundary}\r\nContent-Disposition: form-data; name="model"\r\n\r\nauto\r\n`
-    + `--${boundary}\r\nContent-Disposition: form-data; name="response_format"\r\n\r\njson\r\n--${boundary}--\r\n`);
-  const headers = { 'content-type': `multipart/form-data; boundary=${boundary}`, 'content-length': String(head.length + audio.length + tail.length) };
+  const headers = { 'content-type': contentType, 'content-length': String(body.length) };
   if (key) headers.authorization = `Bearer ${key}`;
   return new Promise((resolve) => {
     let settled = false;
-    let timer = null;
+    let timer;
     const settle = (value) => { if (settled) return; settled = true; clearTimeout(timer); resolve(value); };
-    const failed = () => settle({ status: 502, body: { error: CANNOT } });
+    const failed = () => settle({});
     const request = http.request({ hostname: target.hostname.replace(/^\[|\]$/g, ''), port: Number(target.port), path: target.pathname,
       method: 'POST', headers, agent: false }, (reply) => {
-      if (reply.statusCode === 503) { reply.resume(); settle({ status: 503, body: { error: BUSY } }); return; }
-      if (reply.statusCode !== 200) { reply.resume(); failed(); return; }
+      reply.on('error', failed);
+      if (reply.statusCode !== 200) { settle({ status: reply.statusCode }); reply.destroy(); return; }
       const chunks = [];
       let size = 0;
       reply.on('data', (chunk) => {
@@ -116,33 +115,63 @@ function callStt({ url, key, contentType, audio, timeoutMs }) {
         chunks.push(chunk);
       });
       reply.on('end', () => {
-        let value;
-        try { value = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch {}
-        if (typeof value?.text !== 'string') { failed(); return; }
-        settle({ status: 200, body: { text: cleanTranscript(value.text), cleaned: false } });
+        try { settle({ status: 200, value: JSON.parse(Buffer.concat(chunks).toString('utf8')) }); }
+        catch { failed(); }
       });
-      reply.on('error', failed);
     });
     timer = setTimeout(() => { request.destroy(); failed(); }, timeoutMs);
     timer.unref?.();
     request.on('error', failed);
-    request.end(Buffer.concat([head, audio, tail]));
+    request.end(body);
   });
 }
 
-export function createPhoneVoice({ settingsPath, now = Date.now, uploadMs = UPLOAD_TIMEOUT_MS, upstreamMs = UPSTREAM_TIMEOUT_MS } = {}) {
+async function callStt({ url, key, contentType, audio, timeoutMs }) {
+  const boundary = `asbvoice${randomBytes(16).toString('hex')}`;
+  const head = Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${VOICE_TYPES[contentType]}"\r\n`
+    + `Content-Type: ${contentType}\r\n\r\n`);
+  const tail = Buffer.from(`\r\n--${boundary}\r\nContent-Disposition: form-data; name="model"\r\n\r\nauto\r\n`
+    + `--${boundary}\r\nContent-Disposition: form-data; name="response_format"\r\n\r\njson\r\n--${boundary}--\r\n`);
+  const { status, value } = await postVoice({ url, key, contentType: `multipart/form-data; boundary=${boundary}`,
+    body: Buffer.concat([head, audio, tail]), timeoutMs });
+  if (status === 503) return { status: 503, body: { error: BUSY } };
+  if (typeof value?.text !== 'string') return { status: 502, body: { error: CANNOT } };
+  return { status: 200, body: { text: cleanTranscript(value.text), cleaned: false } };
+}
+
+async function callCleanup({ cleanupUrl, cleanupKey, cleanupModel }, text, timeoutMs) {
+  const body = Buffer.from(JSON.stringify({ model: cleanupModel, messages: [
+    { role: 'system', content: CLEANUP_PROMPT },
+    { role: 'user', content: `<transcript>\n${text}\n</transcript>\n\nOutput only the cleaned transcript.` },
+  ], temperature: 0, stream: false }));
+  const { value } = await postVoice({ url: cleanupUrl, key: cleanupKey, contentType: 'application/json', body, timeoutMs });
+  const content = value?.choices?.[0]?.message?.content;
+  if (typeof content !== 'string') return null;
+  const trimmed = content.trim();
+  return cleanTranscript(/^<transcript>([\s\S]*)<\/transcript>$/.exec(trimmed)?.[1] ?? trimmed);
+}
+
+export function createPhoneVoice({ settingsPath, now = Date.now, uploadMs = UPLOAD_TIMEOUT_MS, upstreamMs = UPSTREAM_TIMEOUT_MS,
+  cleanupMs = CLEANUP_TIMEOUT_MS } = {}) {
   if (typeof settingsPath !== 'string' || !settingsPath) throw new Error('A voice settings path is needed.');
-  let settings = { url: '', key: '' };
+  let settings = emptySettings;
   let loaded = false;
   const rate = new Map();
   const inFlight = new Set();
-  const status = async () => { await load(); return { url: settings.url, hasKey: settings.key !== '' }; };
+  const status = async () => {
+    await load();
+    const { url, key, cleanupUrl, cleanupKey, cleanupModel } = settings;
+    return { url, hasKey: key !== '', cleanupUrl, hasCleanupKey: cleanupKey !== '', cleanupModel };
+  };
 
   const validFile = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
     && value.schema === 1
-    && ['schema,sttUrl', 'schema,sttKey,sttUrl'].includes(Object.keys(value).sort().join(','))
+    && Object.keys(value).every((key) => ['schema', 'sttUrl', 'sttKey', ...cleanupFields].includes(key))
     && parseVoiceUrl(value.sttUrl) !== ''
-    && (value.sttKey === undefined || validVoiceKey(value.sttKey));
+    && (value.sttKey === undefined || validVoiceKey(value.sttKey))
+    && (value.cleanupUrl === undefined || (parseVoiceUrl(value.cleanupUrl) !== '' && validCleanupModel(value.cleanupModel)))
+    && (value.cleanupKey === undefined || validVoiceKey(value.cleanupKey))
+    && (value.cleanupModel === undefined || validCleanupModel(value.cleanupModel));
 
   async function load() {
     if (loaded) return;
@@ -150,16 +179,18 @@ export function createPhoneVoice({ settingsPath, now = Date.now, uploadMs = UPLO
     let value;
     try { value = JSON.parse(await fs.readFile(settingsPath, 'utf8')); } catch { return; }
     // Missing, bad, or unreadable is off, and the file is moved nowhere.
-    if (validFile(value)) settings = { url: value.sttUrl, key: value.sttKey ?? '' };
+    if (validFile(value)) settings = { url: value.sttUrl, key: value.sttKey ?? '', cleanupUrl: value.cleanupUrl ?? '',
+      cleanupKey: value.cleanupKey ?? '', cleanupModel: value.cleanupModel ?? '' };
   }
 
   async function save(next) {
     if (!next.url) {
-      settings = { url: '', key: '' };
       await fs.rm(settingsPath, { force: true });
+      settings = emptySettings;
       return;
     }
     const value = { schema: 1, sttUrl: next.url, ...(next.key ? { sttKey: next.key } : {}) };
+    for (const key of cleanupFields) if (next[key]) value[key] = next[key];
     const temporary = `${settingsPath}.tmp`;
     await fs.rm(temporary, { force: true });
     await fs.mkdir(path.dirname(settingsPath), { recursive: true, mode: 0o700 });
@@ -167,11 +198,10 @@ export function createPhoneVoice({ settingsPath, now = Date.now, uploadMs = UPLO
       await fs.writeFile(temporary, JSON.stringify(value, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
       await fs.rename(temporary, settingsPath);
     } finally { await fs.rm(temporary, { force: true }); }
-    settings = { url: next.url, key: next.key };
+    settings = next;
   }
 
-  // One recording after its body: the per-device rate (6 per sliding minute) and the in-flight rule, then the STT call. The reply
-  // is `{ text, cleaned: false }` or one fixed error.
+  // Keep the device in flight through both upstream calls.
   async function receive({ deviceId, contentType, audio }) {
     await load();
     const atMs = now();
@@ -182,8 +212,17 @@ export function createPhoneVoice({ settingsPath, now = Date.now, uploadMs = UPLO
     if (inFlight.has(deviceId)) return { status: 409, body: { error: IN_FLIGHT } };
     inFlight.add(deviceId);
     times.push(atMs);
-    try { return await callStt({ url: settings.url, key: settings.key, contentType, audio, timeoutMs: upstreamMs }); }
-    finally { inFlight.delete(deviceId); }
+    try {
+      const start = performance.now();
+      const current = settings;
+      const raw = await callStt({ url: current.url, key: current.key, contentType, audio, timeoutMs: upstreamMs });
+      if (!current.cleanupUrl || !raw.body.text) return raw;
+      // After upload: STT 60 s + cleanup 20 s < proxy 90 s < phone 100 s; reserve at least 1 s for the raw reply.
+      const remaining = Math.floor(VOICE_PROXY_TIMEOUT_MS - 1000 - (performance.now() - start));
+      if (remaining <= 0) return raw;
+      const text = await callCleanup(current, raw.body.text, Math.min(cleanupMs, remaining)).catch(() => null);
+      return text === null ? raw : { status: 200, body: { text, cleaned: true } };
+    } finally { inFlight.delete(deviceId); }
   }
 
   return {
@@ -193,17 +232,30 @@ export function createPhoneVoice({ settingsPath, now = Date.now, uploadMs = UPLO
     available: () => settings.url !== '',
     // The body rules of both routes; the gateway and the loopback twin read their own request with it.
     readBody: (request) => readTranscribeBody(request, { uploadMs }),
-    // `{ url: "" | <url>, key?: "" | <key> }`: "" clears the file, an omitted key keeps the saved one, "" removes it.
+    // An empty STT URL removes the file. Omitted optional values stay; empty strings remove them.
     async update(value) {
       await load();
       const body = value;
       if (body === null || typeof body !== 'object' || Array.isArray(body) || typeof body.url !== 'string'
-        || (body.key !== undefined && typeof body.key !== 'string')) throw reject(400, 'Invalid phone action.');
+        || ['key', ...cleanupFields].some((name) => body[name] !== undefined && typeof body[name] !== 'string')) {
+        throw reject(400, 'Invalid phone action.');
+      }
       const url = body.url === '' ? '' : parseVoiceUrl(body.url);
       if (!url && body.url !== '') throw reject(400, URL_ERROR);
       const key = body.key === undefined ? settings.key : body.key;
       if (key !== '' && !validVoiceKey(key)) throw reject(400, KEY_ERROR);
-      await save({ url, key: url ? key : '' });
+      if (!url) {
+        if (cleanupFields.some((name) => body[name])) throw reject(400, 'Set a voice input URL before you set voice cleanup.');
+        await save(emptySettings);
+        return status();
+      }
+      const cleanupUrl = body.cleanupUrl ?? settings.cleanupUrl;
+      const cleanupKey = body.cleanupKey ?? settings.cleanupKey;
+      const cleanupModel = body.cleanupModel ?? settings.cleanupModel;
+      if (cleanupUrl && !parseVoiceUrl(cleanupUrl)) throw reject(400, CLEANUP_URL_ERROR);
+      if ((cleanupUrl || cleanupModel) && !validCleanupModel(cleanupModel)) throw reject(400, CLEANUP_MODEL_ERROR);
+      if (cleanupKey && !validVoiceKey(cleanupKey)) throw reject(400, KEY_ERROR);
+      await save({ url, key, cleanupUrl, cleanupKey, cleanupModel });
       return status();
     },
     receive,

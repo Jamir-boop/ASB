@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { chmod, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import https from 'node:https';
@@ -15,7 +15,7 @@ import vm from 'node:vm';
 import { createAsbServer } from '../src/asb-server.mjs';
 import { createMachineGroup } from '../src/machine-group.mjs';
 import { createPhoneGateway, phoneSettingsPath } from '../src/phone-gateway.mjs';
-import { cleanTranscript, createPhoneVoice, MAX_AUDIO_BYTES, parseVoiceUrl, UPSTREAM_TIMEOUT_MS, UPLOAD_TIMEOUT_MS, validVoiceKey, URL_ERROR,
+import { CLEANUP_MODEL_ERROR, CLEANUP_TIMEOUT_MS, CLEANUP_URL_ERROR, cleanTranscript, createPhoneVoice, MAX_AUDIO_BYTES, parseVoiceUrl, REPLY_LIMIT_BYTES, UPSTREAM_TIMEOUT_MS, UPLOAD_TIMEOUT_MS, validVoiceKey, URL_ERROR,
   VOICE_PROXY_TIMEOUT_MS } from '../src/phone-voice.mjs';
 
 let hasOpenSsl = true;
@@ -25,6 +25,7 @@ const loopback = () => [{ address: '127.0.0.1', interface: 'lo', kind: 'lan' }];
 const audioOf = (tag) => Buffer.from(`${tag}-`.repeat(700));
 const TRANSCRIPT = 'Made-up speech for the stub STT server.';
 // Windows keeps no POSIX mode bits: the 0600 and unreadable checks run only on Linux and macOS.
+const cleanupOff = { cleanupUrl: '', hasCleanupKey: false, cleanupModel: '' };
 const posix = process.platform !== 'win32';
 
 async function storage(t) {
@@ -200,24 +201,24 @@ test('the key rule and the reply shaping: control characters, trim, 4000 code po
 test('the settings file is 0600, written by temp file and rename, removed on clear, and bad or missing means off with no .bad', async (t) => {
   const store = await storage(t);
   const voice = createPhoneVoice({ settingsPath: store.voicePath });
-  assert.deepEqual(await voice.status(), { url: '', hasKey: false });
-  assert.deepEqual(await voice.update({ url: 'http://127.0.0.1:8080/v1/audio/transcriptions' }), { url: 'http://127.0.0.1:8080/v1/audio/transcriptions', hasKey: false });
+  assert.deepEqual(await voice.status(), { url: '', hasKey: false, ...cleanupOff });
+  assert.deepEqual(await voice.update({ url: 'http://127.0.0.1:8080/v1/audio/transcriptions' }), { url: 'http://127.0.0.1:8080/v1/audio/transcriptions', hasKey: false, ...cleanupOff });
   if (posix) assert.equal((await stat(store.voicePath)).mode & 0o777, 0o600);
   // Written by a temp file and a rename: no temp file stays next to it.
   await assert.rejects(stat(`${store.voicePath}.tmp`), { code: 'ENOENT' });
-  assert.deepEqual(await voice.update({ url: 'http://127.0.0.1:8080/v1/audio/transcriptions', key: 'own-key' }), { url: 'http://127.0.0.1:8080/v1/audio/transcriptions', hasKey: true });
+  assert.deepEqual(await voice.update({ url: 'http://127.0.0.1:8080/v1/audio/transcriptions', key: 'own-key' }), { url: 'http://127.0.0.1:8080/v1/audio/transcriptions', hasKey: true, ...cleanupOff });
   assert.deepEqual(JSON.parse(await readFile(store.voicePath, 'utf8')), { schema: 1, sttUrl: 'http://127.0.0.1:8080/v1/audio/transcriptions', sttKey: 'own-key' });
   await voice.update({ url: 'http://[::1]:9090/other' });
-  assert.deepEqual(await voice.status(), { url: 'http://[::1]:9090/other', hasKey: true });
+  assert.deepEqual(await voice.status(), { url: 'http://[::1]:9090/other', hasKey: true, ...cleanupOff });
   await voice.update({ url: 'http://[::1]:9090/other', key: '' });
-  assert.deepEqual(await voice.status(), { url: 'http://[::1]:9090/other', hasKey: false });
+  assert.deepEqual(await voice.status(), { url: 'http://[::1]:9090/other', hasKey: false, ...cleanupOff });
   await voice.update({ url: '' });
   await assert.rejects(stat(store.voicePath), { code: 'ENOENT' });
   for (const content of ['{nope', JSON.stringify({ schema: 1, sttUrl: 'http://localhost:1/x' }), JSON.stringify({ schema: 2, sttUrl: 'http://127.0.0.1:1/x' }),
     JSON.stringify({ schema: 1, sttUrl: 'http://127.0.0.1:1/x', extra: 1 }), JSON.stringify({ schema: 1, sttUrl: 'http://127.0.0.1:1/x', sttKey: 'bad\nkey' })]) {
     await writeFile(store.voicePath, content);
     const other = createPhoneVoice({ settingsPath: store.voicePath });
-    assert.deepEqual(await other.status(), { url: '', hasKey: false }, content);
+    assert.deepEqual(await other.status(), { url: '', hasKey: false, ...cleanupOff }, content);
     await assert.rejects(stat(`${store.voicePath}.bad`), { code: 'ENOENT' });
     assert.equal(await readFile(store.voicePath, 'utf8'), content);
   }
@@ -225,7 +226,7 @@ test('the settings file is 0600, written by temp file and rename, removed on cle
   if (posix && process.getuid?.() !== 0) {
     await chmod(store.voicePath, 0o000);
     const unreadable = createPhoneVoice({ settingsPath: store.voicePath });
-    assert.deepEqual(await unreadable.status(), { url: '', hasKey: false });
+    assert.deepEqual(await unreadable.status(), { url: '', hasKey: false, ...cleanupOff });
     await chmod(store.voicePath, 0o600);
   }
   const before = await readFile(store.voicePath);
@@ -235,21 +236,28 @@ test('the settings file is 0600, written by temp file and rename, removed on cle
   assert.deepEqual(await readFile(store.voicePath), before);
 });
 
-test('the voice file never touches phone.json or phone-message.json, and only the URL and hasKey leave the module', async (t) => {
+test('the voice file never touches phone.json or phone-message.json, and neither key leaves the module in status', async (t) => {
   const { request, loopbackRequest, settingsPath, messagePath, voice } = await fixture(t);
   const phoneBefore = await readFile(settingsPath);
   const messageBefore = await readFile(messagePath);
   const reply = await loopbackRequest('/api/phone', { headers: { 'x-asb-source-token': 'voice-token' } });
-  assert.deepEqual(reply.json.voice, { url: '', hasKey: false });
+  assert.deepEqual(reply.json.voice, { url: '', hasKey: false, ...cleanupOff });
   assert.equal(reply.text.includes('sttKey'), false);
   const changed = await loopbackRequest('/api/phone/voice', { method: 'POST', body: { url: 'http://127.0.0.1:8080/x', key: 'own-key' },
     headers: { 'x-asb-source-token': 'voice-token' } });
-  assert.deepEqual([changed.status, changed.json], [200, { url: 'http://127.0.0.1:8080/x', hasKey: true }]);
+  assert.deepEqual([changed.status, changed.json], [200, { url: 'http://127.0.0.1:8080/x', hasKey: true, ...cleanupOff }]);
   assert.equal(changed.text.includes('own-key'), false);
+  const cleanup = await loopbackRequest('/api/phone/voice', { method: 'POST', body: { url: changed.json.url,
+    cleanupUrl: 'http://127.0.0.1:8081/chat', cleanupKey: 'private-cleanup-key', cleanupModel: 'stub' },
+  headers: { 'x-asb-source-token': 'voice-token' } });
+  assert.deepEqual([cleanup.status, cleanup.json], [200, { url: changed.json.url, hasKey: true,
+    cleanupUrl: 'http://127.0.0.1:8081/chat', hasCleanupKey: true, cleanupModel: 'stub' }]);
+  assert.equal(cleanup.text.includes('private-cleanup-key'), false);
   assert.equal((await loopbackRequest('/api/phone', { headers: { 'x-asb-source-token': 'voice-token' } })).text.includes('own-key'), false);
   assert.deepEqual(await readFile(settingsPath), phoneBefore);
   assert.deepEqual(await readFile(messagePath), messageBefore);
-  assert.equal(JSON.stringify(await voice.status()), '{"url":"http://127.0.0.1:8080/x","hasKey":true}');
+  assert.deepEqual(await voice.status(), cleanup.json);
+  assert.deepEqual((await loopbackRequest('/api/phone', { headers: { 'x-asb-source-token': 'voice-token' } })).json.voice, cleanup.json);
   for (const [body, error] of [[{ url: 'http://localhost:8080/x' }, URL_ERROR],
     [{ url: 'http://127.0.0.1:8080/x', key: 'bad\nkey' }, 'Use 1 to 512 printable ASCII characters for the key.'],
     [{ url: 'http://127.0.0.1:8080/x', other: 1 }, 'Invalid phone action.'], [{ url: 7 }, 'Invalid phone action.']]) {
@@ -260,6 +268,113 @@ test('the voice file never touches phone.json or phone-message.json, and only th
   assert.equal((await request('/phone/v1/voice', { method: 'POST', token: 'x', body: {} })).status, 404);
   await loopbackRequest('/api/phone/voice', { method: 'POST', body: { url: '' }, headers: { 'x-asb-source-token': 'voice-token' } });
   await assert.rejects(stat(path.join(path.dirname(settingsPath), 'phone-voice.json')), { code: 'ENOENT' });
+});
+
+test('cleanup fields validate, persist with mode 0600, and clear without exposing the key', async (t) => {
+  const { voicePath } = await storage(t);
+  const voice = createPhoneVoice({ settingsPath: voicePath });
+  const url = 'http://127.0.0.1:1/voice';
+  const cleanupUrl = 'http://[::1]:1/chat';
+  await assert.rejects(voice.update({ url: '', cleanupKey: 'secret' }), { statusCode: 400 });
+  await assert.rejects(voice.update({ url, cleanupUrl: 'http://localhost:1/x' }), { statusCode: 400, message: CLEANUP_URL_ERROR });
+  for (const cleanupModel of ['', 'é', 'x\n', 'x'.repeat(201)]) {
+    await assert.rejects(voice.update({ url, cleanupUrl, cleanupModel }), { statusCode: 400, message: CLEANUP_MODEL_ERROR });
+  }
+  await assert.rejects(voice.update({ url, cleanupKey: 'has\ttab' }), { statusCode: 400 });
+  await assert.rejects(voice.update({ url, cleanupModel: 7 }), { statusCode: 400 });
+  const cleanupModel = 'a'.repeat(200);
+  const configured = { url, hasKey: false, cleanupUrl, hasCleanupKey: true, cleanupModel };
+  assert.deepEqual(await voice.update({ url, cleanupUrl, cleanupKey: 'secret', cleanupModel }), configured);
+  assert.deepEqual(await voice.update({ url }), configured);
+  assert.deepEqual(await createPhoneVoice({ settingsPath: voicePath }).status(), configured);
+  const saved = JSON.parse(await readFile(voicePath, 'utf8'));
+  assert.deepEqual(saved, { schema: 1, sttUrl: url, cleanupUrl, cleanupKey: 'secret', cleanupModel });
+  if (posix) assert.equal((await stat(voicePath)).mode & 0o777, 0o600);
+  await assert.rejects(voice.update({ url, cleanupModel: '' }), { statusCode: 400, message: CLEANUP_MODEL_ERROR });
+  assert.deepEqual(await voice.update({ url, cleanupKey: '' }), { ...configured, hasCleanupKey: false });
+  assert.deepEqual(await voice.update({ url, cleanupUrl: '', cleanupModel: '' }), { url, hasKey: false, ...cleanupOff });
+  assert.deepEqual(JSON.parse(await readFile(voicePath, 'utf8')), { schema: 1, sttUrl: url });
+  for (const invalid of [{ ...saved, cleanupModel: undefined }, { ...saved, cleanupUrl: 'https://localhost:1/chat' },
+    { ...saved, sttUrl: undefined }, { ...saved, cleanupKey: 'bad\u0000key' }]) {
+    await writeFile(voicePath, JSON.stringify(invalid));
+    assert.deepEqual(await createPhoneVoice({ settingsPath: voicePath }).status(), { url: '', hasKey: false, ...cleanupOff });
+  }
+  await voice.update({ url, cleanupUrl, cleanupModel });
+  assert.deepEqual(await voice.update({ url: '' }), { url: '', hasKey: false, ...cleanupOff });
+  await assert.rejects(stat(voicePath), { code: 'ENOENT' });
+});
+
+const chatReply = (content) => JSON.stringify({ choices: [{ message: { content } }] });
+
+gatewayTest('the phone receives cleanup from one loopback POST with the exact prompt and optional key', async (t) => {
+  const { voice, pair, transcribe, stt, request } = await fixture(t);
+  const token = (await pair()).json.token;
+  const chat = await sttServer(t, (_req, res) => res.end(chatReply('  <transcript>\nCl\u0000eaned text.\n</transcript>  ')));
+  const cleanupUrl = new URL('/v1/chat/completions', chat.url).href;
+  const helloBefore = (await request('/phone/v1/hello', { token })).json;
+  await voice.update({ url: stt.url });
+  assert.deepEqual((await transcribe(token)).json, { text: TRANSCRIPT, cleaned: false });
+  assert.equal(chat.calls.length, 0);
+  await voice.update({ url: stt.url, cleanupUrl, cleanupModel: 'test-model', cleanupKey: 'test-key' });
+  assert.deepEqual((await transcribe(token)).json, { text: 'Cleaned text.', cleaned: true });
+  assert.equal(chat.calls.length, 1);
+  const [call] = chat.calls;
+  assert.deepEqual([call.method, call.url, call.headers['content-type'], call.headers.authorization, call.headers.connection],
+    ['POST', '/v1/chat/completions', 'application/json', 'Bearer test-key', 'close']);
+  const payload = JSON.parse(call.raw);
+  const prompt = payload.messages[0].content;
+  // Digest of the upstream cleanupPrompt after replacing {{agentName}} with Assistant.
+  assert.equal(createHash('sha256').update(prompt).digest('hex'), '98ba6e749ec81d0ed82b9eb38f0b9cf33cd21c9867a2a7778e75dc9aacf0f105');
+  assert.deepEqual(payload, { model: 'test-model', messages: [
+    { role: 'system', content: prompt },
+    { role: 'user', content: `<transcript>\n${TRANSCRIPT}\n</transcript>\n\nOutput only the cleaned transcript.` },
+  ], temperature: 0, stream: false });
+  await voice.update({ url: stt.url, cleanupKey: '' });
+  assert.deepEqual((await transcribe(token)).json, { text: 'Cleaned text.', cleaned: true });
+  assert.equal(chat.calls.length, 2);
+  assert.equal(chat.calls[1].headers.authorization, undefined);
+  assert.deepEqual((await request('/phone/v1/hello', { token })).json, { ...helloBefore, transcribe: true });
+  assert.equal((await request('/api/phone/voice', { method: 'POST', token, body: {} })).status, 404);
+});
+
+test('empty STT skips cleanup; empty cleaned content stays empty', async (t) => {
+  const { voicePath } = await storage(t);
+  const stt = await sttServer(t, (_req, res) => res.end(JSON.stringify({ text: stt.calls.length === 1 ? '  ' : 'um' })));
+  const chat = await sttServer(t, (_req, res) => res.end(chatReply('')));
+  const voice = createPhoneVoice({ settingsPath: voicePath });
+  await voice.update({ url: stt.url, cleanupUrl: chat.url, cleanupModel: 'stub' });
+  const receive = () => voice.receive({ deviceId: 'test', contentType: 'audio/mp4', audio: audioOf('test') });
+  assert.deepEqual(await receive(), { status: 200, body: { text: '', cleaned: false } });
+  assert.equal(chat.calls.length, 0);
+  assert.deepEqual(await receive(), { status: 200, body: { text: '', cleaned: true } });
+  assert.equal(chat.calls.length, 1);
+});
+
+test('every cleanup failure returns the raw STT reply', async (t) => {
+  const { voicePath } = await storage(t);
+  const stt = await sttServer(t);
+  const audio = audioOf('test');
+  for (const [name, respond] of [
+    ['non-200', (_req, res) => res.writeHead(503, { 'x-private': 'private' }).end(chatReply('private'))],
+    ['redirect', (_req, res) => res.writeHead(307, { location: stt.url }).end()],
+    ['bad JSON', (_req, res) => res.end('not JSON')],
+    ['missing choices', (_req, res) => res.end('{}')],
+    ['over cap', (_req, res) => res.end(chatReply('x'.repeat(REPLY_LIMIT_BYTES)))],
+    ['timeout', () => {}],
+    ['connection refused', null],
+  ]) {
+    await t.test(name, async (t) => {
+      const chat = respond && await sttServer(t, respond);
+      const cleanupUrl = chat?.url ?? `http://127.0.0.1:${await freePort()}/chat`;
+      const voice = createPhoneVoice({ settingsPath: voicePath, cleanupMs: name === 'timeout' ? 100 : CLEANUP_TIMEOUT_MS });
+      await voice.update({ url: stt.url, cleanupUrl, cleanupModel: 'stub' });
+      const before = stt.calls.length;
+      assert.deepEqual(await voice.receive({ deviceId: 'test', contentType: 'audio/mp4', audio }),
+        { status: 200, body: { text: TRANSCRIPT, cleaned: false } });
+      if (chat) assert.equal(chat.calls.length, 1);
+      assert.equal(stt.calls.length, before + 1);
+    });
+  }
 });
 
 gatewayTest('the voice settings are never exported to the group: no member payload has the URL or the key', async (t) => {
@@ -582,7 +697,7 @@ gatewayTest('one recording in flight per device is 409, and a second device is n
 });
 
 gatewayTest('the gateway proxy timeout for this route is 90 s, and the route carries the device for the twin', async (t) => {
-  assert.deepEqual([VOICE_PROXY_TIMEOUT_MS, UPSTREAM_TIMEOUT_MS, UPLOAD_TIMEOUT_MS], [90_000, 60_000, 60_000]);
+  assert.deepEqual([VOICE_PROXY_TIMEOUT_MS, UPSTREAM_TIMEOUT_MS, UPLOAD_TIMEOUT_MS, CLEANUP_TIMEOUT_MS], [90_000, 60_000, 60_000, 20_000]);
   const { pair, transcribe, voice, stt, gateway } = await fixture(t);
   const token = (await pair()).json.token;
   await voice.update({ url: stt.url });
