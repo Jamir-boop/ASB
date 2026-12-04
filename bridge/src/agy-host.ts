@@ -105,7 +105,8 @@ type AgyHostParts = {
   wait?: (ms: number) => Promise<unknown>;
   now?: () => number;
 };
-type Waiting = { id: string; text: string; message: boolean; expires: number; checkpoint?: AgyQueue['checkpoint']; published?: true; goneAt?: number; takenAt?: number; returnedAt?: number };
+type Waiting = { id: string; text: string; message: boolean; expires: number; checkpoint?: AgyQueue['checkpoint'];
+  published?: true; typingStarted?: true; goneAt?: number; takenAt?: number; returnedAt?: number };
 type Outcome = 'consumed' | 'lost' | 'withdrawn';
 type Settled = { id: string; clientId: string; reason?: WithdrawnReason };
 
@@ -157,7 +158,7 @@ export function createAgyHost({ id, pid, mailbox, read, kittyDelivery, focus = a
 
   async function command(record: AgyRecord, action: string, args: string[], before?: () => Promise<boolean>, input?: string) {
     const target = await focus(record);
-    if (!target?.listenOn.startsWith('unix:/') || closed || (before && !await before())) throw new Error('agy kitty target changed');
+    if (!target?.listenOn.startsWith('unix:/') || (before && !await before()) || closed) throw new Error('agy kitty target changed');
     return exec(['@', '--to', target.listenOn, action, '--match', `id:${target.windowId}`, ...args], input);
   }
 
@@ -166,7 +167,7 @@ export function createAgyHost({ id, pid, mailbox, read, kittyDelivery, focus = a
     const screen = () => command(gate, 'get-text', ['--extent', 'screen']);
     const unchanged = async () => {
       const current = await read();
-      return sameEvent(gate, current) && Boolean(sameTarget(gate, current)) && Boolean(oldEnough(current, now()));
+      return !closed && sameEvent(gate, current) && Boolean(sameTarget(gate, current)) && Boolean(oldEnough(current, now()));
     };
     // `layout`: the prompt lines and the lines above the prompt border (a turn started there).
     const layout = (text: string) => ({ ...promptLayout(text) });
@@ -282,17 +283,16 @@ export function createAgyHost({ id, pid, mailbox, read, kittyDelivery, focus = a
       item.published = undefined;
       item.checkpoint?.(item.expires);
     }
-    let attempted = false;
     try {
       await typeText(gate, item.text, p, async () => {
         if (!await p.unchanged()) return false;
         item.checkpoint?.(null);
-        attempted = true;
+        item.typingStarted = true;
         return true;
       }, () => { item.returnedAt = now(); }, before.above);
     } catch {
-      if (!attempted) return false;
-      if (item.returnedAt !== undefined) return true; // Return may already have reached the prompt.
+      if (!item.typingStarted) return false;
+      if (closed || item.returnedAt !== undefined) return true; // Return may already have reached the prompt.
       settle(item, 'withdrawn', 'paste-unverified');
     }
     return true;
@@ -387,7 +387,7 @@ export function createAgyHost({ id, pid, mailbox, read, kittyDelivery, focus = a
     async close() {
       closed = true;
       for (const item of [...waiting]) {
-        if (item.returnedAt !== undefined || (item.published && !await withdraw())) settle(item, 'lost');
+        if (item.typingStarted || (item.published && !await withdraw())) settle(item, 'lost');
         else if (item.published) item.checkpoint?.(item.expires);
       }
       waiting.length = 0;

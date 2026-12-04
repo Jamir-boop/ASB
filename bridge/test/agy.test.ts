@@ -216,11 +216,13 @@ linux('a newer child hook record and a second server leave the root receiver and
   }
 });
 
-for (const [label, expired, prove] of [
-  ['types and receipts a waiting input once', false, true],
-  ['does not retry an Enter that lacks proof', false, false],
-  ['drops an input only after its original deadline', true, false],
+for (const [label, scenario] of [
+  ['types and receipts a waiting input once', 'proven'],
+  ['does not retry an Enter that lacks proof', 'unproven'],
+  ['records unknown on close during typing and does not retry', 'typing'],
+  ['drops an input only after its original deadline', 'expired'],
 ] as const) linux(`a re-registered agy host ${label}`, async () => {
+  const expired = scenario === 'expired', prove = scenario === 'proven';
   const f = fixture();
   const sender = await fixtureSender(f);
   const stateDir = join(f.root, 'state');
@@ -255,7 +257,19 @@ for (const [label, expired, prove] of [
       await host.poll(record);
       await bridge.updateRuntime(agyRuntime(record));
     };
+    let afterClose: ReturnType<Bridge['status']> | undefined;
+    if (scenario === 'typing') f.beforeGetText(async () => {
+      if (!f.pasted.length) return;
+      f.beforeGetText(undefined);
+      await host.close();
+      await bridge.updateRuntime(agyRuntime(undefined));
+      afterClose = bridge.status();
+    });
     await tick(f.update({}));
+    if (scenario === 'typing') {
+      expect(afterClose?.messages.find(row => row.id === id)?.status).toBe('unknown');
+      expect(afterClose?.unreadCount).toBe(0);
+    }
     if (prove) await tick(f.update({ event: 'PreInvocation', state: 'working', stateAtMs: f.advance(150) }));
     if (expired) {
       expect(f.calls).toEqual([]);
@@ -273,7 +287,7 @@ for (const [label, expired, prove] of [
       await tick(f.update({ event: 'Stop', state: 'done', stateAtMs }));
       expect(f.pasted).toHaveLength(1);
       expect(f.pasted[0]).toContain(body);
-      expect(f.calls.filter(args => args[3] === 'send-key')).toHaveLength(1);
+      expect(f.calls.filter(args => args[3] === 'send-key')).toHaveLength(scenario === 'typing' ? 0 : 1);
       expect(bridge.status().messages.find(row => row.id === id)?.status).toBe(prove ? 'accepted' : 'unknown');
       expect(sender.receipts().map(r => [r.orig_msg_id, r.status])).toEqual(prove ? [[id, 'held'], [id, 'delivered']] : [[id, 'held']]);
     }
