@@ -824,16 +824,17 @@ async function waitFor(check, what) {
   for (const deadline = Date.now() + 8000; Date.now() < deadline; await delay(10)) if (await check()) return;
   assert.fail(`Timed out waiting for ${what}.`);
 }
-// Fire the sessions poll that is due and wait until the poller schedules the next one (the machine-link helper). A poll can be in
-// flight, so wait for its timer first.
-const fireSessions = async (engine) => {
-  await waitFor(() => engine.timers.pending.some((item) => [2_000, 5_000, 10_000, 30_000].includes(item.ms)), 'the sessions timer');
-  const handle = engine.timers.pending.findLast((item) => [2_000, 5_000, 10_000, 30_000].includes(item.ms));
-  engine.timers.pending.splice(engine.timers.pending.indexOf(handle), 1);
-  const count = engine.timers.pending.length;
-  handle.run();
-  await waitFor(() => engine.timers.pending.length > count, 'the next sessions poll');
-};
+// Fire the due poll timers of the engine until the check holds. The wait is for the state, not a count of rounds: the group poll
+// (30 s) has the same delay as the last sessions backoff and answers much faster than a sessions poll that builds the member's
+// list, so a count of rounds can be spent while the sessions poll is still in flight.
+const pollUntil = (engine, check, what) => waitFor(async () => {
+  if (await check()) return true;
+  for (const handle of engine.timers.pending.filter((item) => [2_000, 5_000, 10_000, 30_000].includes(item.ms))) {
+    engine.timers.pending.splice(engine.timers.pending.indexOf(handle), 1);
+    handle.run();
+  }
+  return false;
+}, what);
 
 async function engineFixture(t, name, address, options = {}) {
   const home = await mkdtemp(path.join(os.tmpdir(), `asb-p2b-${name}-`));
@@ -899,10 +900,9 @@ async function joinBoth(t, a, b) {
   const invite = await a.api('/api/group/invite', { method: 'POST', body: {} });
   assert.equal(invite.status, 200);
   assert.equal((await b.api('/api/group/join', { method: 'POST', body: { link: invite.body.link, name: 'member' } })).status, 200);
-  await waitFor(() => a.timers.pending.some((item) => [2_000, 5_000].includes(item.ms)), 'the first poll of the member');
   // An early poll can land before the member has an export (503): poll again until the member is online with its export.
-  for (let round = 0; round < 8 && !a.group.peerStates().every((state) => state.online && state.sessions); round += 1) await fireSessions(a);
-  assert.equal(a.group.peerStates().every((state) => state.online && state.sessions), true, 'the member is online with its export');
+  await pollUntil(a, () => a.group.peerStates().length === 1 && a.group.peerStates().every((state) => state.online && state.sessions),
+    'the member online with its export');
 }
 
 const askBody = () => ({ requestId: REQUEST_ID, answers: [{ selected: ['Go on'] }] });
@@ -1100,15 +1100,7 @@ tlsTest('two engines: a not-live or relay member row keeps its reason at home, a
     const all = a.group.peerStates();
     return all.length === 2 && all.every((state) => state.online && state.sessions);
   };
-  for (let round = 0; round < 12 && !(await ready()); round += 1) {
-    await waitFor(() => a.timers.pending.some((item) => [2_000, 5_000, 10_000, 30_000].includes(item.ms)), 'a sessions timer');
-    for (const handle of a.timers.pending.filter((item) => [2_000, 5_000, 10_000, 30_000].includes(item.ms))) {
-      a.timers.pending.splice(a.timers.pending.indexOf(handle), 1);
-      handle.run();
-    }
-    await waitFor(() => a.timers.pending.some((item) => [2_000, 5_000, 10_000, 30_000].includes(item.ms)), 'the next sessions poll');
-  }
-  assert.equal(await ready(), true, 'both members online with their export');
+  await pollUntil(a, ready, 'both members online with their export');
   const dashboard = (await a.api('/api/dashboard?force=1')).body;
   const row = (engine) => dashboard.threads.find((item) => item.id === memberRow(engine.machineId));
   // The member sent false with its reason: the home keeps false and the reason.
@@ -1138,8 +1130,7 @@ tlsTest('two engines: the member switch off is unsupported and 404, the member o
   // canMessage true and no chat (the member keeps its paired phone).
   const memberPort = (await b.gateway.status()).port;
   await b.gateway.updateSettings({ enabled: true, bindAddresses: ['127.0.0.24'], port: memberPort, sendText: false });
-  for (let round = 0; round < 3; round += 1) await fireSessions(a);
-  for (let round = 0; round < 3; round += 1) await fireSessions(a);
+  await pollUntil(a, () => a.group.peerStates()[0].sessions?.phoneMessages?.chat === false, 'the member flag with chat off');
   const state = a.group.peerStates()[0];
   assert.equal(state.sessions.phoneMessages.chat, false);
   assert.equal(state.sessions.phoneMessages.message, false);
@@ -1161,12 +1152,11 @@ tlsTest('two engines: the member switch off is unsupported and 404, the member o
       'x-asb-phone-device-name': encodeURIComponent(device.name) }, body: { messageId: 'b'.repeat(32), text: 'x' } })).status, 409);
   // Turn the member's switches back on and the flag returns; then stop the member: its row goes Unknown, the chat 503.
   await b.gateway.updateSettings({ enabled: true, bindAddresses: ['127.0.0.24'], port: memberPort, sendText: true, answer: true, message: true });
-  for (let round = 0; round < 3; round += 1) await fireSessions(a);
+  await pollUntil(a, () => a.group.peerStates()[0].sessions?.phoneMessages?.chat === true, 'the member flag with chat on');
   row = (await a.api('/api/dashboard?force=1')).body.threads.find((item) => item.id === memberRow(b.machineId));
   assert.equal(row.chat, true);
   await b.gateway.stop();
-  for (let round = 0; round < 4; round += 1) await fireSessions(a);
-  assert.equal(a.group.peerStates()[0].online, false);
+  await pollUntil(a, () => a.group.peerStates()[0].online === false, 'the member offline');
   const offline = await a.api(`/api/threads/${encodeURIComponent(memberRow(b.machineId))}/chat`);
   assert.deepEqual([offline.status, offline.body], [503, { error: 'Cannot load the chat. Retrying.' }]);
   const offlineMessage = await a.api(`/api/threads/${encodeURIComponent(memberRow(b.machineId))}/message`, { method: 'POST',
