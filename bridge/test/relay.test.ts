@@ -81,6 +81,10 @@ test('a forwarded message gets a refused receipt only when it was not sent', asy
   const engine = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => answer() });
   const url = `http://127.0.0.1:${engine.port}`;
   const call = engineCaller(url, SOURCE_TOKEN, 200);
+  // A port with no engine that no request uses before the last check. It listens while the engine does, so the two ports differ.
+  const unused = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response() });
+  const offline = `http://127.0.0.1:${unused.port}`;
+  await unused.stop(true);
   try {
     expect(await forwardOutcome(call('/api/relay/send', {}))).toBe('unknown');
     // The engine has the request and does not answer in time: no receipt.
@@ -92,9 +96,10 @@ test('a forwarded message gets a refused receipt only when it was not sent', asy
     answer = () => new Response('{}', { status: 403 });
     expect(await forwardOutcome(call('/api/relay/send', {}))).toBe('machine-offline');
   } finally { await engine.stop(true); }
-  // No engine at the port: the request did not go out. The stop must end first, else the closing listener can take the request.
-  // Windows refuses a loopback connection only after about 1 to 2 s; Linux refuses at once.
-  expect(await forwardOutcome(engineCaller(url, SOURCE_TOKEN, 5000)('/api/relay/send', {}))).toBe('machine-offline');
+  // No engine at the port: the request did not go out. Not the stopped engine's port: fetch can reuse a kept-alive connection to
+  // it, and a reset on that connection is no proof (unknown), as on macOS CI. Windows refuses a loopback connection only after
+  // about 1 to 2 s; Linux refuses at once.
+  expect(await forwardOutcome(engineCaller(offline, SOURCE_TOKEN, 5000)('/api/relay/send', {}))).toBe('machine-offline');
 });
 
 test('receiptParts sends valid exact IDs to one sending machine, keeps legacy IDs on the legacy path, and never sends an exact ID there', () => {
