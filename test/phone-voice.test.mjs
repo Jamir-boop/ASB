@@ -31,10 +31,12 @@ async function storage(t) {
   const home = await mkdtemp(path.join(os.tmpdir(), 'asb-voice-test-'));
   t.after(() => rm(home, { recursive: true, force: true }));
   const env = { HOME: home, XDG_CONFIG_HOME: path.join(home, 'config'), XDG_STATE_HOME: path.join(home, 'state'),
-    XDG_RUNTIME_DIR: path.join(home, 'runtime') };
+    XDG_RUNTIME_DIR: path.join(home, 'runtime'),
+    // On Windows the gateway makes its certificate with Windows PowerShell 5.1 in this env, which needs SystemRoot to start.
+    ...(process.platform === 'win32' ? { SystemRoot: process.env.SystemRoot, USERPROFILE: home, TEMP: home, TMP: home } : {}) };
   const settingsPath = phoneSettingsPath(env);
   return { home, env, settingsPath, voicePath: path.join(path.dirname(settingsPath), 'phone-voice.json'),
-    messagePath: path.join(path.dirname(settingsPath), 'phone-message.json') };
+    messagePath: path.join(path.dirname(settingsPath), 'phone-message.json'), tlsDir: path.join(home, 'tls') };
 }
 
 async function listen(server) {
