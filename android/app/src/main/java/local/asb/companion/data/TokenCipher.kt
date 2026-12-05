@@ -2,8 +2,10 @@ package local.asb.companion.data
 
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import java.security.KeyStore
 import java.util.Base64
+import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -11,7 +13,8 @@ import javax.crypto.spec.GCMParameterSpec
 
 interface TokenCipher {
     fun encrypt(token: String): String
-    fun decrypt(value: String): String
+    /** Returns null only if the token cannot be recovered. */
+    fun decrypt(value: String): String?
     fun delete()
 }
 
@@ -42,13 +45,20 @@ internal class AndroidTokenCipher : TokenCipher {
         return Base64.getEncoder().encodeToString(cipher.iv + cipher.doFinal(token.toByteArray(Charsets.UTF_8)))
     }
 
-    override fun decrypt(value: String): String {
-        val data = Base64.getDecoder().decode(value)
-        require(data.size > IV_BYTES + TAG_BITS / 8)
-        val key = checkNotNull(keyStore().getKey(ALIAS, null))
-        val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BITS, data, 0, IV_BYTES))
-        return cipher.doFinal(data, IV_BYTES, data.size - IV_BYTES).toString(Charsets.UTF_8)
+    override fun decrypt(value: String): String? {
+        val data = try { Base64.getDecoder().decode(value) }
+            catch (_: IllegalArgumentException) { return null }
+        if (data.size <= IV_BYTES + TAG_BITS / 8) return null
+        return try {
+            val key = keyStore().getKey(ALIAS, null) ?: return null
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BITS, data, 0, IV_BYTES))
+            cipher.doFinal(data, IV_BYTES, data.size - IV_BYTES).toString(Charsets.UTF_8)
+        } catch (_: KeyPermanentlyInvalidatedException) {
+            null
+        } catch (_: AEADBadTagException) {
+            null
+        }
     }
 
     override fun delete() = keyStore().deleteEntry(ALIAS)

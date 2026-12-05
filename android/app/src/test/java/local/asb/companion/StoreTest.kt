@@ -1,7 +1,10 @@
 package local.asb.companion
 
 import android.content.SharedPreferences
+import java.security.KeyStoreException
+import java.security.ProviderException
 import kotlinx.serialization.encodeToString
+import local.asb.companion.data.AndroidTokenCipher
 import local.asb.companion.data.AsbJson
 import local.asb.companion.data.Endpoint
 import local.asb.companion.data.Engine
@@ -55,6 +58,8 @@ internal class MemoryPreferences(val values: MutableMap<String, Any?> = mutableM
 internal class FakeTokenCipher : TokenCipher {
     var failEncrypt = false
     var failDecrypt = false
+    var nextDecryptError: Exception? = null
+    var decryptCalls = 0
     var wrongPlaintext = false
     var deleted = false
     override fun encrypt(token: String): String {
@@ -62,8 +67,11 @@ internal class FakeTokenCipher : TokenCipher {
         deleted = false
         return "fake:" + token.reversed()
     }
-    override fun decrypt(value: String): String {
-        check(!failDecrypt && !deleted && value.startsWith("fake:"))
+    override fun decrypt(value: String): String? {
+        decryptCalls++
+        nextDecryptError?.let { nextDecryptError = null; throw it }
+        check(!failDecrypt)
+        if (deleted || !value.startsWith("fake:")) return null
         return if (wrongPlaintext) "other" else value.removePrefix("fake:").reversed()
     }
     override fun delete() { deleted = true }
@@ -114,20 +122,60 @@ class StoreTest {
         assertEquals(token, store.token)
         preferences.values["token"] = "old"
         store.clear()
+        assertEquals("", store.token)
         assertFalse(preferences.contains("token"))
         assertFalse(preferences.contains("token_enc"))
         assertTrue(cipher.deleted)
     }
 
     @Test fun lostKeyOrBadCiphertextUnpairsWithoutAPlainFallback() {
-        for (cipher in listOf(FakeTokenCipher().apply { deleted = true }, FakeTokenCipher().apply { failDecrypt = true })) {
-            val preferences = MemoryPreferences(mutableMapOf("token_enc" to "fake:" + token, "token" to token))
+        for ((cipher, encrypted) in listOf(FakeTokenCipher().apply { deleted = true } to "fake:$token",
+            FakeTokenCipher() to "invalid")) {
+            val preferences = MemoryPreferences(mutableMapOf("token_enc" to encrypted, "token" to token))
             val store = Store(preferences, cipher)
             assertFalse(store.paired)
             assertFalse(preferences.contains("token_enc"))
             assertFalse(preferences.contains("token"))
+            assertTrue(cipher.deleted)
             assertEquals("", store.token)
         }
+    }
+
+    @Test fun invalidEncodingOrShortCiphertextDoesNotNeedTheKeystore() {
+        val cipher = AndroidTokenCipher()
+        assertNull(cipher.decrypt("not Base64!"))
+        assertNull(cipher.decrypt("AA=="))
+    }
+
+    @Test fun transientKeystoreErrorKeepsTheTokenAndTheNextReadRetries() {
+        for (error in listOf(KeyStoreException("Keystore operation failed"), ProviderException("Keystore operation failed"))) {
+            val cipher = FakeTokenCipher()
+            val encrypted = cipher.encrypt(token)
+            val preferences = MemoryPreferences(mutableMapOf("token_enc" to encrypted))
+            val store = Store(preferences, cipher)
+            cipher.nextDecryptError = error
+            assertEquals("", store.token)
+            assertEquals(encrypted, preferences.getString("token_enc", null))
+            assertFalse(cipher.deleted)
+            assertTrue(store.paired)
+            assertEquals(2, cipher.decryptCalls)
+            assertEquals(token, store.token)
+            assertEquals(2, cipher.decryptCalls)
+        }
+    }
+
+    @Test fun aNewPairingClearsTheCachedToken() {
+        val cipher = FakeTokenCipher()
+        val store = Store(MemoryPreferences(mutableMapOf("token_enc" to cipher.encrypt(token))), cipher)
+        assertEquals(token, store.token)
+        assertEquals(token, store.token)
+        assertEquals(1, cipher.decryptCalls)
+        val next = "n".repeat(43)
+        store.save(PairingInfo(listOf(lan), 4630, "ab".repeat(32), "c".repeat(27), "PC"),
+            PairReply(deviceId = "012345abcdef", token = next, serverName = "PC", api = 1))
+        assertEquals(next, store.token)
+        assertEquals(next, store.token)
+        assertEquals(2, cipher.decryptCalls)
     }
 
     @Test fun revokeDeletesBothKeysOnlyForTheCurrentPairing() {

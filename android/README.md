@@ -69,8 +69,11 @@ only an AES-256-GCM encrypted token (`token_enc`) in its private preferences.
 Android Keystore holds the key (`asb-token-v1`). Backup and device transfer
 are disabled. The app migrates an old plain token after it verifies that the
 new copy decrypts to the same token. If migration fails, the app keeps the
-pairing and tries again at the next start. If the app cannot decrypt a saved
-encrypted token, it removes it and shows the pairing screen.
+pairing and tries again at the next start. If the key is lost or the encrypted
+token is damaged, the app removes the token and shows the pairing screen.
+After a temporary Keystore error, the app keeps the saved token and tries
+again on the next read. It keeps a decrypted token in memory until pairing
+changes or the app process stops.
 
 Network and response errors keep the saved pairing. HTTP 401 marks it revoked.
 Unpair and revoke delete the token and its key. Unpair requires confirmation.
