@@ -277,6 +277,11 @@ async function engine(t, { store = createClaudeQuestions(), extraRows = [], code
 const answerRoute = (row) => `/api/threads/${encodeURIComponent(row)}/answer`;
 const codexTool = (sessionKey) => ({ provider: 'codex', sessionKey, approval: approval() });
 const openWait = async (e, body) => (await e.post('/api/agent/wait', body)).json();
+// The session asks a real AskUserQuestion (pending in the transcript); with the registry wait `input needed`, a question wait.
+const askInTranscript = (e) => appendFile(path.join(e.home, '.claude', 'projects', 'synthetic-project', `${SESSION}.jsonl`), `${JSON.stringify({
+  type: 'assistant', timestamp: new Date(Date.now() - 30_000).toISOString(), message: { role: 'assistant', stop_reason: 'tool_use', content: [{
+    type: 'tool_use', id: 'ask-1', name: 'AskUserQuestion', input: { questions: [{ question: 'Pending marker', options: [{ label: 'X' }] }] } }] } })}\n`);
+const questionWait = () => ({ status: 'waiting', waitingFor: 'input needed', statusUpdatedAt: Date.now() });
 
 test('the phone answers questions and approvals on a group member with no local phone', async (t) => {
   const home = await mkdtemp(path.join(os.tmpdir(), 'asb-member-answers-'));
@@ -818,12 +823,9 @@ test('a session with a question and an approval keeps both: both cards, each ans
   // The store clock runs `shift` ms off the real one: a request opened at -20 s is past the 10 s grace of a permission wait.
   let shift = 0, approveOn = true;
   const store = createClaudeQuestions({ now: () => Date.now() + shift });
-  const e = await engine(t, { store, approveEnabled: () => approveOn,
-    registry: { status: 'waiting', waitingFor: 'input needed', statusUpdatedAt: Date.now() } });
+  const e = await engine(t, { store, approveEnabled: () => approveOn, registry: questionWait() });
   // The session asks a real AskUserQuestion; the registry shows the question wait, which hides the permission dialog.
-  await appendFile(path.join(e.home, '.claude', 'projects', 'synthetic-project', `${SESSION}.jsonl`), `${JSON.stringify({ type: 'assistant',
-    timestamp: new Date(Date.now() - 30_000).toISOString(), message: { role: 'assistant', stop_reason: 'tool_use', content: [{ type: 'tool_use',
-      id: 'ask-1', name: 'AskUserQuestion', input: { questions: [{ question: 'Pending marker', options: [{ label: 'X' }] }] } }] } })}\n`);
+  await askInTranscript(e);
   const questions = [{ question: 'Which choice?', options: [{ label: 'A' }], multiSelect: false }];
   const ask = () => openWait(e, { provider: 'claude', sessionKey: SESSION, question: { questions } });
   const hold = (title = 'Allow Bash?') => openWait(e, { provider: 'claude', sessionKey: SESSION, approval: approval({ title }) });
@@ -894,6 +896,61 @@ test('a held wait whose client is gone closes its record after the socket grace'
   while (e.store.forSession('claude', SESSION) && Date.now() < deadline) await delay(20);
   assert.equal(e.store.forSession('claude', SESSION), null);
   assert.deepEqual(await (await e.post(`/api/agent/wait/${requestId}`)).json(), { state: 'closed' });
+});
+
+test('an approval that the owner answers on the PC during a question wait closes by the socket rule: the hook wait aborts, no next poll comes, and it closes after the socket grace', async (t) => {
+  let shift = 0;
+  const store = createClaudeQuestions({ now: () => Date.now() + shift, socketGraceMs: 100 });
+  const e = await engine(t, { store, registry: questionWait() });
+  await askInTranscript(e);
+  const questions = [{ question: 'Which choice?', options: [{ label: 'A' }], multiSelect: false }];
+  const asked = await openWait(e, { provider: 'claude', sessionKey: SESSION, question: { questions } });
+  const held = await openWait(e, { provider: 'claude', sessionKey: SESSION, approval: approval() });
+  const row = async () => (await e.rows('?text=1&force=1')).find((item) => item.id === e.row);
+  assert.equal((await row()).approval?.requestId, held.requestId);
+  // The question wait hides the permission dialog: also past the 30 s unseen grace, the reader neither keeps nor closes the approval.
+  shift = 31_000;
+  assert.equal((await row()).approval?.requestId, held.requestId);
+  // The owner answers on the PC, and Claude kills the hook: its held wait aborts, and no next poll comes.
+  const controller = new AbortController();
+  const gone = fetch(`${e.base}/api/agent/wait/${held.requestId}`, { method: 'POST', signal: controller.signal,
+    headers: { origin: e.base, 'X-ASB-Source-Token': TOKEN } }).catch(() => 'aborted');
+  await delay(50);
+  controller.abort();
+  assert.equal(await gone, 'aborted');
+  const deadline = Date.now() + 3_000;
+  while (store.forSession('claude', SESSION, 'approval') && Date.now() < deadline) await delay(20);
+  assert.equal(store.forSession('claude', SESSION, 'approval'), null);
+  // The phone list drops the approval (the question stays), and a late decision gets the closed reply.
+  const shown = await row();
+  assert.equal('approval' in shown, false);
+  assert.equal(shown.question?.requestId, asked.requestId);
+  const late = await e.post(answerRoute(e.row), { requestId: held.requestId, decision: 'allow' });
+  assert.deepEqual([late.status, await late.json()], [409, { error: 'This question is closed.' }]);
+});
+
+test('with no abort and no next poll, an approval in a question wait closes by the 60 s wait gap: at worst 65 s after its last poll (one 5 s sweep tick)', async (t) => {
+  let shift = 0;
+  const store = createClaudeQuestions({ now: () => Date.now() + shift });
+  // A 20 ms sweep tick stands in for the 5 s one; the last poll ends by its own time, so no socket close aborts it.
+  const e = await engine(t, { store, registry: questionWait(), claudeWaitMs: 50, claudeQuestionTickMs: 20 });
+  await askInTranscript(e);
+  const held = await openWait(e, { provider: 'claude', sessionKey: SESSION, approval: approval() });
+  assert.deepEqual(await (await e.post(`/api/agent/wait/${held.requestId}`)).json(), { state: 'open' });
+  const row = async () => (await e.rows('?text=1&force=1')).find((item) => item.id === e.row);
+  // The question wait keeps the reader out, so only the wait gap closes it: still open before 60 s after the last poll...
+  shift = 58_000;
+  assert.equal((await row()).approval?.requestId, held.requestId);
+  await delay(200);
+  assert.equal(store.forSession('claude', SESSION, 'approval')?.requestId, held.requestId);
+  // ...and closed at the first sweep tick past 60 s.
+  shift = 60_001;
+  const deadline = Date.now() + 3_000;
+  while (store.forSession('claude', SESSION, 'approval') && Date.now() < deadline) await delay(20);
+  assert.equal(store.forSession('claude', SESSION, 'approval'), null);
+  assert.equal('approval' in await row(), false);
+  const late = await e.post(answerRoute(e.row), { requestId: held.requestId, decision: 'allow' });
+  assert.deepEqual([late.status, await late.json()], [409, { error: 'This question is closed.' }]);
 });
 
 // The hook client against a made-up engine: `reply(route)` gives [status, body].
