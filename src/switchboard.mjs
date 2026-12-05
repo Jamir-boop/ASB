@@ -116,6 +116,7 @@ const SHARED_CLI = Symbol('ASB shared CLI session');
 const DISCARD_TASK = Symbol('ASB discard task signals');
 // A member row that shows as Unknown only because the member is offline: its state is not new, so the tracker and the sounds keep their last values.
 export const OFFLINE_MEMBER = Symbol('ASB offline member row');
+export const MEMBER_FILES = Symbol('ASB member file capability');
 const READ_FIELDS = ['questionSeen', 'questionAck', 'actionSeen', 'actionAck', 'nativeAt', 'nativeAck', 'nativeSeen',
   'discard', 'discardedAt', 'discardStart', 'discardEnd', 'discardNative', 'drawerSeen', 'drawerAsk'];
 const RETAINED_SOURCES = ['native-unread', 'observed-completion', 'observed-failure'];
@@ -1648,6 +1649,7 @@ export function createSwitchboardServer(options = {}) {
           || ((row.provider === 'opencode' || row.provider === 'codex') && row.chat === true)
           || row.provider === 'antigravity');
         row.canMessage = supported && memberValue === true;
+        if (row.canMessage && row[MEMBER_FILES]) row.canAttach = true;
         if (!supported) row.messageReason = 'unsupported';
         else if (!row.canMessage && memberReason) row.messageReason = memberReason;
       }

@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -15,6 +15,7 @@ import { useClaudeQuestionText } from '../src/claude-data.mjs';
 import { validChatReply } from '../src/claude-chat.mjs';
 import { createMachineGroup, groupPath, saveGroup } from '../src/machine-group.mjs';
 import { EXPORT_FIELDS, exportBody, exportLocalSessions, mergePeerRows, peerRequest, validExport } from '../src/machine-peers.mjs';
+import { MAX_FILE_BYTES } from '../src/phone-files.mjs';
 import { createPhoneGateway, phoneSettingsPath, phoneTlsDir } from '../src/phone-gateway.mjs';
 import { buildSwitchboardDashboard, createSwitchboardServer, NEXT_STEP } from '../src/switchboard.mjs';
 
@@ -686,7 +687,8 @@ test('the home maps a member message reply: exact 200, in-flight 409 -> 503, kno
   // The known P2 texts keep their status and text.
   for (const [status, error] of [[400, 'Invalid message.'], [404, 'Route is not available.'], [409, 'Open the session on the PC to send a message.'],
     [409, 'This session cannot get messages from the phone.'], [409, 'Cannot send now: the ASB message relay is not running on the PC.'],
-    [409, 'Cannot send now. Try again on the PC.'], [413, 'The message is too long.'], [429, 'Too many messages. Try again in a minute.']]) {
+    [409, 'Cannot send now. Try again on the PC.'], [413, 'The message is too long.'], [429, 'Too many messages. Try again in a minute.'],
+    [400, 'A file is missing. Attach it again.'], [413, 'The file is too large.'], [507, 'The phone files folder is full.']]) {
     await expect({ status, body: { error } }, status, { error });
   }
   // Another text with a known status, or an unknown status: 409.
@@ -853,7 +855,14 @@ async function engineFixture(t, name, address, options = {}) {
     addressOk: () => true, hostName: name, timers, log: () => {},
     request: async (options) => { sent.push(options); return peerRequest(options); } });
   const gateway = createPhoneGateway({ localPort: port, asbVersion: 'test', settingsPath: phoneSettingsPath(env), tlsDir: phoneTlsDir(env),
-    listAddresses: () => [{ address, interface: 'lo', kind: 'lan' }], peer: { ...group.peer },
+    listAddresses: () => [{ address, interface: 'lo', kind: 'lan' }], peer: { ...group.peer,
+      ...(options.oldFiles ? { sessions: async (etag) => {
+        const result = await group.peer.sessions('');
+        if (result.status !== 200) return result;
+        const { phoneFiles: _files, ...old } = JSON.parse(result.body);
+        const exported = exportBody(old);
+        return exported.etag === etag ? { status: 304, etag, body: '' } : { status: 200, ...exported };
+      } } : {}) },
     onPhonePaired: group.onPhonePaired, onPhoneRevoked: group.onPhoneRevoked });
   server = createSwitchboardServer({ sourceToken: token, phoneGateway: gateway, claudeQuestions: createClaudeQuestions(),
     answerEnabled: () => gateway.answerReady() === true, messageReady: () => gateway.messageReady() === true,
@@ -886,13 +895,15 @@ async function engineFixture(t, name, address, options = {}) {
   const api = (route, options = {}) => fetch(`http://127.0.0.1:${port}${route}`, { headers: { 'x-asb-source-token': token, origin: `http://127.0.0.1:${port}`,
     'content-type': 'application/json' }, ...options, ...(options.body !== undefined ? { body: typeof options.body === 'string' ? options.body : JSON.stringify(options.body) } : {}) })
     .then(async (response) => ({ status: response.status, body: await response.json().catch(() => null) }));
-  return { name, home, env, port, server, gateway, group, timers, frames, sent, fixture: { projectsDir }, api, machineId, stop };
+  const member = { addresses: [{ address, kind: 'lan' }], port: gatewayPort, certFingerprint: (await gateway.credentials()).fingerprint };
+  return { name, home, env, port, server, gateway, group, timers, frames, sent, fixture: { projectsDir }, api, machineId, member, stop };
 }
 
 // A paired phone on the home's group (the phone reaches the member through the join reply).
+const pairedToken = 'f'.repeat(43);
 async function pairPhone(a) {
   assert.equal((await a.api('/api/group/invite', { method: 'POST', body: {} })).status, 200);
-  await a.group.onPhonePaired({ id: 'a'.repeat(12), name: 'Phone', tokenSha256: 'f'.repeat(64) });
+  await a.group.onPhonePaired({ id: 'a'.repeat(12), name: 'Phone', tokenSha256: createHash('sha256').update(pairedToken).digest('hex') });
 }
 
 async function joinBoth(t, a, b) {
@@ -1134,8 +1145,9 @@ tlsTest('two engines: the member switch off is unsupported and 404, the member o
   const state = a.group.peerStates()[0];
   assert.equal(state.sessions.phoneMessages.chat, false);
   assert.equal(state.sessions.phoneMessages.message, false);
+  assert.equal(state.sessions.phoneFiles, undefined);
   let row = (await a.api('/api/dashboard?force=1')).body.threads.find((item) => item.id === memberRow(b.machineId));
-  assert.deepEqual([row.canMessage, row.messageReason, 'chat' in row], [false, 'unsupported', false]);
+  assert.deepEqual([row.canMessage, row.messageReason, 'chat' in row, 'canAttach' in row], [false, 'unsupported', false, false]);
   // The member's own switches off close the answer route on its side too (the card needs its answer switch): 409, nothing sent.
   const answers = a.sent.filter((item) => item.path === '/peer/v1/answer').length;
   const answered = await a.api(`/api/threads/${encodeURIComponent(memberRow(b.machineId))}/answer`, { method: 'POST',
@@ -1191,4 +1203,87 @@ test('contract H1: a member CLI row answers chat and takes a message with its ow
   const bare = await memberServer(t, { rows: [bareBase], liveInbox: true,
     registry: [{ entrypoint: 'cli', sessionId: CLI_SESSION, messagingSocketPath: '/synthetic/cli.sock' }] });
   assert.deepEqual(await bare.server.chatMember(`cli:${CLI_SESSION}`), { status: 404, body: { error: 'Thread not found' } });
+});
+
+const phonePost = (engine, path, body, headers = {}) => peerRequest({ member: engine.member, path, method: 'POST', body,
+  headers: { authorization: `Bearer ${pairedToken}`, ...headers }, tls: { fingerprint: 'phone' } });
+const upload = (engine, name, body) => phonePost(engine, '/phone/v1/files', body, { 'x-asb-file-name': encodeURIComponent(name) });
+const sendFiles = (home, member, messageId, files) => phonePost(home, `/phone/v1/threads/${encodeURIComponent(memberRow(member.machineId))}/message`,
+  { messageId, text: '', files });
+const memberDashboardRow = async (home, member) => (await home.api('/api/dashboard?force=1')).body.threads
+  .find((row) => row.id === memberRow(member.machineId));
+
+tlsTest('two engines: phone files are stored by the session PC and removed from the home only after confirmation', async (t) => {
+  const a = await engineFixture(t, 'files-home', '127.0.0.28');
+  const b = await engineFixture(t, 'files-member', '127.0.0.29');
+  await pairPhone(a);
+  await joinBoth(t, a, b);
+  assert.equal(a.group.peerStates()[0].sessions.phoneFiles, true);
+  assert.equal((await memberDashboardRow(a, b)).canAttach, true);
+
+  const headers = { 'x-asb-file-name': 'one.txt', 'x-asb-phone-device-id': 'a'.repeat(12) };
+  const noCertificate = await phonePost(b, '/peer/v1/files', Buffer.from('data'), headers);
+  assert.equal(noCertificate.status, 401, 'a phone token is not a member certificate');
+  const tooLarge = await peerRequest({ member: b.member, path: '/peer/v1/files', method: 'POST', headers,
+    body: Buffer.alloc(MAX_FILE_BYTES + 1), tls: await a.gateway.credentials() });
+  assert.deepEqual([tooLarge.status, tooLarge.body], [413, { error: 'The file is too large.' }]);
+  assert.deepEqual(await b.gateway.files.status(), { count: 0, bytes: 0 });
+
+  const data = Buffer.alloc(MAX_FILE_BYTES, 0x5a);
+  const first = await upload(a, '../proof.TXT', data);
+  const second = await upload(a, 'notes.md', Buffer.from('notes'));
+  assert.equal(first.status, 200);
+  assert.equal(second.status, 200);
+  const ids = [first.body.fileId, second.body.fileId];
+  const messageId = '5'.repeat(32);
+  const sent = await sendFiles(a, b, messageId, ids);
+  assert.deepEqual([sent.status, sent.body], [200, { sent: true }]);
+  assert.equal(b.frames.length, 1);
+  assert.equal(a.frames.length, 0);
+  assert.deepEqual(await readdir(a.gateway.files.dir), []);
+  const transfer = a.sent.findLast((item) => item.path === '/peer/v1/message');
+  assert.equal(transfer.body.files.length, 2);
+  assert.equal(transfer.body.files.some((id) => ids.includes(id)), false);
+  for (const [index, name, bytes] of [[0, 'proof.txt', data], [1, 'notes.md', Buffer.from('notes')]]) {
+    const dir = path.join(b.gateway.files.dir, transfer.body.files[index]);
+    const file = path.join(dir, name);
+    assert.ok(b.frames[0].message.text.includes(`Attached file: ${file} (${name}, `));
+    if (process.platform !== 'win32') {
+      assert.equal((await stat(dir)).mode & 0o777, 0o700);
+      assert.equal((await stat(file)).mode & 0o777, 0o600);
+    }
+    assert.deepEqual(await readFile(file), bytes);
+    assert.ok((await stat(path.join(dir, '.sent'))).isFile());
+  }
+  assert.equal(b.frames[0].message.text.includes(a.gateway.files.dir), false);
+  const repeat = await sendFiles(a, b, messageId, ids);
+  assert.deepEqual([repeat.status, repeat.body], [200, { sent: true }]);
+  assert.equal(b.frames.length, 1);
+  assert.equal(a.sent.filter((entry) => entry.path === '/peer/v1/files').length, 2);
+
+  const pending = await upload(a, 'pending.txt', Buffer.from('pending'));
+  assert.equal(pending.status, 200);
+  await b.gateway.stop();
+  await pollUntil(a, () => a.group.peerStates()[0].online === false, 'the files member offline');
+  const offline = await sendFiles(a, b, '6'.repeat(32), [pending.body.fileId]);
+  assert.deepEqual([offline.status, offline.body], [503, { error: 'Not confirmed. Try again: the session gets it only once.' }]);
+  assert.deepEqual(await readdir(a.gateway.files.dir), [pending.body.fileId]);
+  assert.equal(b.frames.length, 1);
+});
+
+tlsTest('two engines: a member without the file flag can message but cannot receive attachments', async (t) => {
+  const a = await engineFixture(t, 'old-files-home', '127.0.0.30');
+  const b = await engineFixture(t, 'old-files-member', '127.0.0.31', { oldFiles: true });
+  await pairPhone(a);
+  await joinBoth(t, a, b);
+  const row = await memberDashboardRow(a, b);
+  assert.equal(row.canMessage, true);
+  assert.notEqual(row.canAttach, true);
+  const uploaded = await upload(a, 'saved.txt', Buffer.from('saved'));
+  assert.equal(uploaded.status, 200);
+  const refused = await sendFiles(a, b, '7'.repeat(32), [uploaded.body.fileId]);
+  assert.deepEqual([refused.status, refused.body], [409, { error: 'This session cannot get messages from the phone.' }]);
+  assert.equal(a.sent.some((entry) => ['/peer/v1/files', '/peer/v1/message'].includes(entry.path)), false);
+  assert.deepEqual(await readdir(a.gateway.files.dir), [uploaded.body.fileId]);
+  assert.deepEqual(await b.gateway.files.status(), { count: 0, bytes: 0 });
 });
