@@ -188,6 +188,8 @@ The window needs Python 3.9, PyGObject, GTK 4.12, and Libadwaita 1.4. When the s
 - Without them, in a desktop session (for example Xfce, MATE, LXQt, Cinnamon, or a system with OpenRC, runit, or no systemd), it writes the XDG autostart entry `~/.config/autostart/asb-engine.desktop` and starts the engine. A window manager without XDG autostart must run `asb engine start` after each login. The entry has `TryExec=<launcher>`, so the desktop skips it when the launcher is gone.
 - With no desktop session (for example a server without a desktop), it changes nothing, prints the command `<launcher> engine start`, and exits with code 1.
 
+An open board stays open when you install, remove, or switch the start-at-login mode. If you remove the mode with a board open, ASB starts an engine for that board. It does not start that engine at the next login.
+
 `asb service status` shows the mode. Without `XDG_RUNTIME_DIR`, the engine keeps its runtime file in `~/.local/state/asb/run`.
 
 ### Top-bar extension (GNOME)

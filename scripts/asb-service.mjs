@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { findRunningService, readServiceRuntime } from './asb-instance.mjs';
+import { findRunningService, readServiceRuntime, requestInstance } from './asb-instance.mjs';
 import { runEngine, shouldStartTray, startEngine, stopRunning } from './asb-engine.mjs';
 import { contents, replace, safeParents } from './asb-package.mjs';
 export { readServiceRuntime, findRunningService } from './asb-instance.mjs';
@@ -174,7 +174,8 @@ async function removeEntry(file, previous, log) {
 }
 
 export async function main(args, { env = process.env, execFile = execFileAsync, platform = process.platform, log = console.log,
-  start = startEngine, stop = stopRunning, find = findRunningService, readFile = readFileAsync, readdir = readdirAsync } = {}) {
+  start = startEngine, stop = stopRunning, find = findRunningService, request = requestInstance,
+  readFile = readFileAsync, readdir = readdirAsync } = {}) {
   if (platform !== 'linux') throw new Error('The ASB user service requires Linux.');
   if (args.length !== 1 || !['run', 'install', 'uninstall', 'status', 'session-start'].includes(args[0])) {
     console.error('Usage: asb service run|install|uninstall|status|session-start');
@@ -206,13 +207,23 @@ export async function main(args, { env = process.env, execFile = execFileAsync, 
     const unit = await managedUnit(unitFile);
     const session = await managedUnit(sessionFile, sessionUnitMarker);
     const entry = await managedEntry(entryFile);
+    const running = (unit || entry) && await find(env);
+    let follow = false;
+    if (running) {
+      const reply = await request(running, '/api/agent/status');
+      if (reply.statusCode !== 200 || !Array.isArray(reply.body?.ui?.clients)) throw new Error('Cannot read ASB board status.');
+      follow = reply.body.ui.clients.length > 0;
+    }
     if (session) await removeUnit(sessionFile, session, execFile, log);
     if (unit) await removeUnit(unitFile, unit, execFile, log);
     if (entry) {
       await removeEntry(entryFile, entry, log);
-      return stopRunning(await find(env), log);
+      // The systemd disable may already have stopped the engine.
+      const code = await stop(unit ? await find(env) : running, log, { follow });
+      if (code) return code;
     }
-    if (!unit && !session) log('ASB user service is not installed.');
+    if (follow) await start({ env, execFile });
+    if (!unit && !session && !entry) log('ASB user service is not installed.');
     return 0;
   }
   // The paths first: a bad Node or launcher path changes no file and runs no systemctl.
@@ -233,7 +244,7 @@ export async function main(args, { env = process.env, execFile = execFileAsync, 
     if (entry) await removeEntry(entryFile, entry, log);
     // Any running engine stops first (detached, of the entry, or of the unit). Else the unit engine refuses the runtime record and restarts again and again.
     const running = await find(env);
-    if (running) await stop(running, log);
+    if (running) await stop(running, log, { follow: true });
     await execFile('systemctl', ['--user', 'daemon-reload']);
     await execFile('systemctl', ['--user', 'enable', '--now', 'asb.service']);
     await execFile('systemctl', ['--user', 'enable', sessionUnitName]);

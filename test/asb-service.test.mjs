@@ -11,7 +11,9 @@ import { fileURLToPath } from 'node:url';
 import { setImmediate as turn } from 'node:timers/promises';
 import { autostartEntry, autostartMode, findRunningService, main as serviceMain, parseEngineEnvironment, readServiceRuntime,
   serviceUnit, sessionRestartReason, sessionUnitMarker, sessionUnitPath } from '../scripts/asb-service.mjs';
-import { engineLogPath, readAsbBuild, shouldStartTray, startEngine, trayLauncher } from '../scripts/asb-engine.mjs';
+import { followEngine } from '../scripts/asb-desktop.mjs';
+import { requestInstance } from '../scripts/asb-instance.mjs';
+import { engineLogPath, readAsbBuild, shouldStartTray, startEngine, stopRunning, trayLauncher } from '../scripts/asb-engine.mjs';
 const engineUrl = new URL('../scripts/asb-engine.mjs', import.meta.url).href;
 import { createSwitchboardServer } from '../src/switchboard.mjs';
 import { RUNTIME_FILES } from '../scripts/asb-package.mjs';
@@ -1118,6 +1120,72 @@ test('systemd install stops a detached engine before the enable, so the unit eng
   assert.deepEqual(idle.calls, [...DETECT, ...ENABLE]);
 });
 
+for (const [command, before, after] of [
+  ['install', 'xdg', 'systemd'], ['install', 'systemd', 'xdg'],
+  ['uninstall', 'systemd', 'detached'], ['uninstall', 'xdg', 'detached'],
+]) for (const boardOpen of [true, false]) {
+  test(`${command} (${before} to ${after}) with the board ${boardOpen ? 'open' : 'closed'}`, async (t) => {
+    const f = await modeFixture(t);
+    assert.equal((await f.run(['install'], fakeSystemctl({ manager: before === 'systemd' }))).code, 0);
+    const old = { pid: 10, port: 1111, sourceToken: 'a'.repeat(64) };
+    const next = { pid: 20, port: 2222, sourceToken: 'b'.repeat(64) };
+    let running = old;
+    const events = [];
+    const manager = fakeSystemctl({ target: after === 'systemd' ? 'active' : 'inactive' });
+    const code = await serviceMain([command], {
+      env: f.env, platform: 'linux', log: () => {}, find: async () => running,
+      request: async (runtime, route) => {
+        assert.equal(runtime, old);
+        assert.equal(route, '/api/agent/status');
+        events.push('board status');
+        return { statusCode: 200, body: { ui: { clients: boardOpen ? [{ clientId: 'board' }] : [] } } };
+      },
+      execFile: async (program, args) => {
+        const reply = await manager.execFile(program, args);
+        if (args.join(' ') === '--user disable --now asb.service') {
+          events.push('disable engine');
+          running = null;
+        }
+        if (args.join(' ') === '--user enable --now asb.service') {
+          assert.equal(running, null);
+          events.push('enable engine');
+          running = next;
+        }
+        return reply;
+      },
+      stop: async (runtime, _log, { follow }) => {
+        assert.equal(runtime, old);
+        assert.equal(follow, command === 'install' || boardOpen);
+        events.push(follow ? 'handoff stop' : 'quit stop');
+        running = null;
+        return 0;
+      },
+      start: async () => {
+        assert.equal(running, null);
+        events.push('start engine');
+        running = next;
+        return next;
+      },
+    });
+    assert.equal(code, 0);
+    const expected = command === 'uninstall' ? ['board status'] : [];
+    expected.push(before === 'systemd' ? 'disable engine' : command === 'install' || boardOpen ? 'handoff stop' : 'quit stop');
+    if (after === 'systemd') expected.push('enable engine');
+    else if (command === 'install' || boardOpen) expected.push('start engine');
+    if (boardOpen) {
+      const result = await followEngine({ pid: old.pid, token: old.sourceToken }, {
+        alive: () => { throw Object.assign(new Error('gone'), { code: 'ESRCH' }); },
+        find: async () => running, marker: async () => null,
+        root: '/fake/asb', version: 'fake', status: async () => ({ rootDir: '/fake/asb', appVersion: 'fake' }),
+        sleep: async () => assert.fail('The new engine should be ready.'),
+      });
+      assert.deepEqual(result, { state: 'moved', pid: next.pid, token: next.sourceToken, url: `http://127.0.0.1:${next.port}` });
+    }
+    assert.deepEqual(events, expected);
+    assert.equal(running, command === 'install' || boardOpen ? next : null);
+  });
+}
+
 test('autostart files without the ASB marker stay: the own mode fails, the other mode goes on', async (t) => {
   const f = await modeFixture(t);
   await mkdir(path.dirname(f.entry), { recursive: true });
@@ -1201,6 +1269,31 @@ test('xdg install, status, and uninstall start and stop a real engine with only 
   } finally {
     const left = await readServiceRuntime(f.env);
     if (left) try { process.kill(left.pid, 'SIGTERM'); } catch {}
+  }
+});
+
+test('an open board follows a real engine after XDG uninstall', { timeout: 30_000 }, async (t) => {
+  const f = await fixture(t);
+  const xdg = { ASB_SYSTEMCTL_FAIL: 'show-environment', XDG_CURRENT_DESKTOP: 'XFCE' };
+  try {
+    const installed = await f.command(['install'], xdg);
+    assert.equal(installed.code, 0, installed.stderr);
+    const old = await findRunningService(f.env);
+    assert.ok(old);
+    const reply = await requestInstance(old, '/api/agent/ui', { method: 'POST',
+      body: { clientId: '12345678-1234-4123-8123-123456789abc', dirty: false, profilesRevision: null,
+        profilesVisible: false, sourcesRevision: null } });
+    assert.equal(reply.statusCode, 200);
+    const removed = await f.command(['uninstall'], xdg);
+    assert.equal(removed.code, 0, removed.stderr);
+    const next = await findRunningService(f.env);
+    assert.ok(next);
+    assert.notEqual(next.pid, old.pid);
+    const result = await followEngine({ pid: old.pid, token: old.sourceToken }, { env: f.env });
+    assert.deepEqual(result, { state: 'moved', pid: next.pid, token: next.sourceToken, url: `http://127.0.0.1:${next.port}` });
+  } finally {
+    const left = await readServiceRuntime(f.env);
+    if (left) await stopRunning(left, () => {});
   }
 });
 

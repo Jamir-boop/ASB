@@ -332,10 +332,14 @@ export async function startEngine({ env = process.env, execFile = execFileAsync,
   throw new Error(`ASB cannot start its engine. See ${where}.`);
 }
 
-export async function stopRunning(runtime, log) {
+export async function stopRunning(runtime, log, { follow = false } = {}) {
   if (!runtime) { log('ASB engine is not running.'); return 0; }
-  const reply = await requestInstance(runtime, '/api/engine/stop', { method: 'POST', body: {} });
-  if (reply.statusCode !== 200) throw new Error(reply.body?.error || `The ASB engine refused the stop (HTTP ${reply.statusCode}).`);
+  // A service handoff uses the same clean shutdown as systemd, without an explicit quit marker.
+  if (follow) process.kill(runtime.pid, 'SIGTERM');
+  else {
+    const reply = await requestInstance(runtime, '/api/engine/stop', { method: 'POST', body: {} });
+    if (reply.statusCode !== 200) throw new Error(reply.body?.error || `The ASB engine refused the stop (HTTP ${reply.statusCode}).`);
+  }
   for (const deadline = Date.now() + 10_000; Date.now() < deadline; await delay(100)) {
     try { process.kill(runtime.pid, 0); }
     catch (error) {
