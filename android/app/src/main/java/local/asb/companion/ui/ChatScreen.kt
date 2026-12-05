@@ -1,9 +1,5 @@
 package local.asb.companion.ui
 
-import android.Manifest
-import android.content.Context
-import android.content.pm.PackageManager
-import java.util.concurrent.atomic.AtomicBoolean
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -101,7 +97,6 @@ import local.asb.companion.net.AsbApi
 import local.asb.companion.net.AsbError
 import local.asb.companion.net.MessageReply
 import local.asb.companion.net.UploadReply
-import local.asb.companion.net.VoiceReply
 
 /** The words of the states of the chat screen; Off, NoChat, and Failed as the contract names them. */
 const val CHAT_OFF = "Turn on Send message text to phones on the PC to see the chat."
@@ -111,7 +106,6 @@ const val CHAT_REFRESH_FAILED = "Showing the last loaded messages. Retrying."
 const val CHAT_REFRESH_CHECK = "Check that ASB runs on the PC and that the phone can reach it."
 const val CHAT_EMPTY = "No messages yet."
 internal const val CHAT_CANNOT_REACH_PC = "Cannot reach the PC. Sending may fail."
-internal const val STOP_RECORDING_BACK = "Stop recording and add text to draft"
 private val TranscriptInset = 12.dp
 const val CHAT_OLDER = "Older turns are not shown."
 /** The last line of a turn that the engine cut. */
@@ -204,8 +198,8 @@ internal fun entryShowsLeadingDivider(entries: List<ChatEntry>, index: Int): Boo
 internal fun toolRunStartPaddingDp(entries: List<ChatEntry>, index: Int): Int =
     TranscriptInset.value.toInt() + if (isToolRunAfterAssistant(entries, index)) 8 else 0
 
-internal fun jumpToLatestVisible(hasTurns: Boolean, canScrollForward: Boolean, mentionShown: Boolean, recording: Boolean): Boolean =
-    hasTurns && canScrollForward && !mentionShown && !recording
+internal fun jumpToLatestVisible(hasTurns: Boolean, canScrollForward: Boolean, mentionShown: Boolean): Boolean =
+    hasTurns && canScrollForward && !mentionShown
 
 internal fun jumpToLatestLabel(hasNewReply: Boolean): String =
     if (hasNewReply) JUMP_TO_LATEST_NEW_REPLY else JUMP_TO_LATEST
@@ -255,13 +249,11 @@ internal fun hasNewChatReply(previous: List<ChatTurn>?, turns: List<ChatTurn>): 
  * The chat view of a Claude Desktop Code session: turns oldest first, a poll every [CHAT_POLL_MS] while the screen shows, and the
  * text in screen state only (no saved state, no file, no log). [row] is the dashboard row of the session, which offers the
  * composer while its `canMessage` is true; a null row (the row left the board) shows no composer. [sessions] is the dashboard's
- * session list, which gives the `@` mention list its rows. [makeVoiceAudio] builds the screen's mic (a fake in tests) only when
- * the first mic tap needs it.
+ * session list, which gives the `@` mention list its rows.
  */
 @Composable
 fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: List<Thread>, onBack: () -> Unit,
-    makeVoiceAudio: (Context) -> VoiceAudio = { context -> DeviceVoiceAudio(context, api, engine) },
-    voiceClock: () -> Long = System::currentTimeMillis,
+    clock: () -> Long = System::currentTimeMillis,
     pickAttachments: ((AttachmentKind, (List<PickedAttachment>) -> Unit) -> Unit)? = null) {
     val colors = activityColors()
     val context = LocalContext.current
@@ -279,26 +271,10 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
     var openRuns by remember(id) { mutableStateOf(emptySet<Long>()) }
     // Expanded long code blocks while this chat stays open; leaving the screen forgets them.
     var expandedCodeBlocks by remember(id) { mutableStateOf(emptySet<String>()) }
-    // The voice state, its audio, and the recording time it shows; hello `transcribe` turns the mic on.
-    var voice by remember(id) { mutableStateOf(VoiceState()) }
-    var voiceAudio by remember(id) { mutableStateOf<VoiceAudio?>(null) }
-    var voiceElapsed by remember(id) { mutableLongStateOf(0L) }
-    var voiceLevel by remember(id) { mutableIntStateOf(0) }
-    var transcribe by remember(id) { mutableStateOf(false) }
     var filesAvailable by remember(id) { mutableStateOf(false) }
-    val voiceLatest = rememberUpdatedState(voice)
-    val audioLatest = rememberUpdatedState(voiceAudio)
     val composerLatest = rememberUpdatedState(composer)
     val mentionLatest = rememberUpdatedState(mention)
-    val lifecycleVoice = LocalLifecycleOwner.current.lifecycle
     val dismissMention = { mention = Mention(pickedToken = mention.pickedToken) }
-    val cancelRecording: () -> Unit = {
-        if (voiceLatest.value.phase == VoicePhase.Recording) {
-            audioLatest.value?.cancel()
-            voice = VoiceState()
-        }
-    }
-    val recording = voice.phase == VoicePhase.Recording
     // A send restarts the poll: once at once, and once more after 2 s.
     var pollKey by remember(id) { mutableIntStateOf(0) }
     // The start of the newest send attempt, which a poll compares with the phone turns.
@@ -347,60 +323,10 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
     val latest = rememberUpdatedState(state)
     LaunchedEffect(engine) {
         api.engineName(engine)?.takeIf { it.isNotBlank() }?.let { machineName = it }
-        transcribe = api.transcribeAvailable(engine)
         filesAvailable = api.filesAvailable(engine)
     }
-    // One upload at a time: a second tick while the state change has not reached composition must not upload again.
-    val uploading = remember(id) { AtomicBoolean(false) }
-    // Stops the recording and uploads it; Stop and the 4 min limit both come here. A failed stop never uploads.
-    val transcribeRecording = {
-        if (voiceLatest.value.phase == VoicePhase.Recording && uploading.compareAndSet(false, true)) {
-            audioLatest.value?.stop()
-            voice = voiceLatest.value.stop()
-            scope.launch {
-                val reply = audioLatest.value?.transcribe() ?: VoiceReply.Failed()
-                val text = reply as? VoiceReply.Text
-                if (text != null && text.text.isNotBlank()) {
-                    // The text joins the draft as it is when the upload ends, through chatEdit so the composer keeps it.
-                    val appended = composerLatest.value.append(text.text)
-                    val next = appended.draft
-                    val edit = chatEdit(appended, mentionLatest.value,
-                        TextFieldValue(next, selection = TextRange(next.length)), sessions)
-                    composer = edit.composer
-                    field = edit.field
-                    mention = edit.mention
-                    voice = VoiceState()
-                } else {
-                    // The app shows `No speech found.` for an empty text; every other failure shows the server text.
-                    voice = VoiceState().note(if (text != null) VOICE_NO_SPEECH
-                        else (reply as? VoiceReply.Failed)?.message.orEmpty())
-                }
-                uploading.set(false)
-            }
-        }
-    }
-    // Back stops an active recording before it dismisses mentions or leaves the chat.
     BackHandler(enabled = mention.shown) { dismissMention() }
-    BackHandler(enabled = recording) { transcribeRecording() }
-    BackHandler(enabled = !recording && !mention.shown, onBack = onBack)
-    // A recording lives only while this screen is in front: leaving it drops the recording and its file.
-    LaunchedEffect(id, lifecycleVoice) {
-        lifecycleVoice.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            try {
-                while (true) {
-                    delay(VOICE_TICK_MS)
-                    voiceElapsed = voiceLatest.value.elapsedMs(voiceClock())
-                    voiceLevel = if (voiceLatest.value.phase == VoicePhase.Recording) audioLatest.value?.level() ?: 0 else 0
-                    if (voiceLatest.value.atLimit(voiceClock())) transcribeRecording()
-                }
-            } finally {
-                if (voiceLatest.value.phase == VoicePhase.Recording) {
-                    audioLatest.value?.cancel()
-                    voice = VoiceState()
-                }
-            }
-        }
-    }
+    BackHandler(enabled = !mention.shown, onBack = onBack)
     // A send-only row (an agy session) reads no chat: no /chat request, and the note above the composer explains it.
     val readable = chatReadable(row)
     LaunchedEffect(api, engine, id, lifecycle, pollKey, readable) {
@@ -441,29 +367,6 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
             }
         }
     }
-    // The permission is asked at the first mic tap, never at start; a denial shows the one contract line.
-    val startRecording = {
-        val audio = voiceAudio ?: makeVoiceAudio(context).also { voiceAudio = it }
-        try {
-            deleteVoiceFile(context.cacheDir)
-            audio.start()
-            voice = VoiceState().start(voiceClock())
-            voiceElapsed = 0L
-            voiceLevel = 0
-            // A recording starts a new draft, as typing does: the last send's Sent line goes; Failed and Refused stay.
-            if (composer.status == ComposerStatus.Sent) composer = composer.copy(status = ComposerStatus.Ready)
-        } catch (_: Exception) {
-            audio.cancel()
-            voice = VoiceState().note(VOICE_FAILED_LINE)
-        }
-    }
-    val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) startRecording() else voice = VoiceState().note(VOICE_PERMISSION_LINE)
-    }
-    val onMic = {
-        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) startRecording()
-        else micPermission.launch(Manifest.permission.RECORD_AUDIO)
-    }
     // System photo picker (images) and document picker (other types): no storage permission, no camera in v1.
     val photoPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickMultipleVisualMedia(MAX_ATTACHMENT_COUNT),
@@ -491,12 +394,11 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
             title = chatBarTitle(row),
             subtitle = chatBarSubtitle(row, machineName),
             subtitleSpeech = chatBarSubtitleSpeech(row, machineName),
-            backDescription = if (recording) STOP_RECORDING_BACK else "Back",
+            backDescription = "Back",
             onOpenOnPc = runOpenOnPc.takeIf { canOpenLocalChatOnPc(row) },
             openingOnPc = opening,
             onBack = {
                 when {
-                    voiceLatest.value.phase == VoicePhase.Recording -> transcribeRecording()
                     mentionLatest.value.shown -> dismissMention()
                     else -> onBack()
                 }
@@ -566,7 +468,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                     }
                 }
             }
-            if (reply != null && jumpToLatestVisible(reply.turns.isNotEmpty(), showJumpToLatest, mention.shown, recording)) {
+            if (reply != null && jumpToLatestVisible(reply.turns.isNotEmpty(), showJumpToLatest, mention.shown)) {
                 val entries = chatEntries(reply.turns)
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = TranscriptInset, vertical = 4.dp),
@@ -594,9 +496,8 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
             }
             val canMessage = row?.canMessage
             when {
-                canMessage == true -> MessageComposer(composer, working, field, mention, atPrompt = !readable, mic = transcribe, voice = voice,
-                    cannotReachPc = failureNotice != null && reply != null, voiceElapsedMs = voiceElapsed, voiceLevel = voiceLevel, onMic = onMic, onVoiceStop = transcribeRecording,
-                    onVoiceCancel = cancelRecording, onDismissMention = dismissMention,
+                canMessage == true -> MessageComposer(composer, working, field, mention, atPrompt = !readable,
+                    cannotReachPc = failureNotice != null && reply != null, onDismissMention = dismissMention,
                     attach = filesAvailable && row.canAttach, onAttach = onAttach,
                     onRemoveAttachment = { key -> composer = composer.removeAttachment(key) },
                     showRefusalOpen = canOpenLocalChatOnPc(row), openingOnPc = opening, openOnPcNote = openNote, onOpenOnPc = runOpenOnPc,
@@ -618,14 +519,14 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                     if (composer.canSend()) {
                         openNote = ""
                         val attempt = composer
-                        attemptAtMs = voiceClock()
+                        attemptAtMs = clock()
                         composer = composer.sending()
                         mention = Mention()
                         scope.launch {
                             var current = attempt
                             val fileIds = mutableListOf<String>()
                             for (item in attempt.attachments) {
-                                if (item.hasFreshUpload(voiceClock())) {
+                                if (item.hasFreshUpload(clock())) {
                                     fileIds += item.uploadedId!!
                                     continue
                                 }
@@ -642,7 +543,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                                 }
                                 when (uploaded) {
                                     is UploadReply.Uploaded -> {
-                                        val doneAt = voiceClock()
+                                        val doneAt = clock()
                                         current = current.attachmentUploaded(item.key, uploaded.fileId, doneAt)
                                         composer = current.sending()
                                         fileIds += uploaded.fileId

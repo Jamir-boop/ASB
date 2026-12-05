@@ -20,7 +20,6 @@ import { createPhoneFiles, decodeFileName, FILE_IN_FLIGHT, FILE_MISSING, FILE_TO
   FOLDER_CAP_BYTES, FOLDER_CAP_COUNT, FOLDER_FULL, formatAttachmentSize, INVALID_FILE, MAX_FILE_BYTES, readFileBody, safeFileName,
   SENT_TTL_MS, TOO_MANY_FILES, UNSENT_TTL_MS, UPLOAD_SLOW, UPLOAD_TIMEOUT_MS } from '../src/phone-files.mjs';
 import { createPhoneGateway, phoneSettingsPath } from '../src/phone-gateway.mjs';
-import { createPhoneVoice, IN_FLIGHT as VOICE_IN_FLIGHT } from '../src/phone-voice.mjs';
 import { createSwitchboardServer } from '../src/switchboard.mjs';
 import { fileTls, gatewayEnv } from './phone-tls.mjs';
 
@@ -513,19 +512,9 @@ test('claimForSend refuses duplicate IDs in one call and claims nothing', async 
 
 gatewayTest('gateway rejects a second large body from the same device with 409 before reading it, allows another device, and clears the mark', async (t) => {
   const store = await storage(t);
-  const sttServer = http.createServer((req, res) => {
-    req.resume();
-    req.on('end', () => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ text: 'ok' })); });
-  });
-  const sttPort = await listen(sttServer);
-  t.after(() => close(sttServer));
-
   let fileReadCalls = 0;
-  let voiceReadCalls = 0;
   let firstFileEntered;
   const firstFileReady = new Promise((resolve) => { firstFileEntered = resolve; });
-  let firstVoiceEntered;
-  const firstVoiceReady = new Promise((resolve) => { firstVoiceEntered = resolve; });
 
   const realFiles = createPhoneFiles({ dir: store.filesDir, sweepIntervalMs: 0 });
   const files = {
@@ -538,19 +527,6 @@ gatewayTest('gateway rejects a second large body from the same device with 409 b
       return realFiles.readBody(req);
     },
   };
-  const realVoice = createPhoneVoice({ settingsPath: path.join(path.dirname(store.settingsPath), 'phone-voice.json') });
-  await realVoice.update({ url: `http://127.0.0.1:${sttPort}/v1/audio/transcriptions` });
-  const voice = {
-    ...realVoice,
-    readBody: (req) => {
-      if (req.socket?.encrypted) {
-        voiceReadCalls += 1;
-        if (voiceReadCalls === 1) firstVoiceEntered();
-      }
-      return realVoice.readBody(req);
-    },
-  };
-
   const localPort = await freePort();
   const gateway = createPhoneGateway({
     localPort,
@@ -559,7 +535,6 @@ gatewayTest('gateway rejects a second large body from the same device with 409 b
     hostName: 'flight PC',
     listAddresses: loopback,
     files,
-    voice,
   });
   const server = createAsbServer({
     sourceToken: 'flight-token',
@@ -649,40 +624,6 @@ gatewayTest('gateway rejects a second large body from the same device with 409 b
     method: 'POST', token: tokenA, body: TINY_PNG, headers: { 'x-asb-file-name': 'after.png' },
   });
   assert.equal(phoneAAfterFile.status, 200);
-
-  // 2) /phone/v1/transcribe: open first body from Phone A (declared 2000 bytes, only 4 sent so body stays open).
-  const voiceOpen = await openRaw(
-    `POST /phone/v1/transcribe HTTP/1.1\r\nHost: 127.0.0.1:${gwPort}\r\nAuthorization: Bearer ${tokenA}\r\n`
-    + `Content-Type: audio/mp4\r\nContent-Length: 2000\r\nConnection: close\r\n\r\n1234`,
-  );
-  await firstVoiceReady;
-  assert.equal(voiceReadCalls, 1);
-
-  // Second /phone/v1/transcribe from Phone A sends ONLY headers (3 MiB declared, 0 body bytes) -> gets 409 immediately, readBody never called.
-  const voiceSecond = await openRaw(
-    `POST /phone/v1/transcribe HTTP/1.1\r\nHost: 127.0.0.1:${gwPort}\r\nAuthorization: Bearer ${tokenA}\r\n`
-    + `Content-Type: audio/mp4\r\nContent-Length: 3000000\r\nConnection: close\r\n\r\n`,
-  );
-  const voiceSecondRes = await voiceSecond.done;
-  assert.equal(voiceSecondRes.status, 409);
-  assert.ok(voiceSecondRes.text.includes(VOICE_IN_FLIGHT));
-  assert.equal(voiceReadCalls, 1);
-
-  // Phone B is NOT blocked while Phone A's transcribe body is still open.
-  const phoneBVoice = await gwReq('/phone/v1/transcribe', {
-    method: 'POST', token: tokenB, body: Buffer.from('fake-audio'), headers: { 'content-type': 'audio/mp4' },
-  });
-  assert.equal(phoneBVoice.status, 200);
-  assert.equal(voiceReadCalls, 2);
-
-  // Close Phone A's open transcribe body -> mark clears -> Phone A can transcribe again.
-  voiceOpen.socket.destroy();
-  await voiceOpen.done;
-  await delay(30);
-  const phoneAAfterVoice = await gwReq('/phone/v1/transcribe', {
-    method: 'POST', token: tokenA, body: Buffer.from('fake-audio'), headers: { 'content-type': 'audio/mp4' },
-  });
-  assert.equal(phoneAAfterVoice.status, 200);
 });
 
 gatewayTest('upload cut at 9 MiB leaves no file, 10 MiB + 1 byte gives 413, false Content-Length fails cleanly', async (t) => {
@@ -734,6 +675,37 @@ gatewayTest('upload cut at 9 MiB leaves no file, 10 MiB + 1 byte gives 413, fals
   assert.deepEqual([longHeader.status, longHeader.json], [400, { error: INVALID_FILE }]);
   assert.equal(FILES_PROXY_TIMEOUT_MS, 90_000);
   assert.equal(UPLOAD_TIMEOUT_MS, 60_000);
+});
+
+gatewayTest('voice input is gone: the transcribe and voice routes are 404, and no reply has a voice flag', async (t) => {
+  const { pair, request, loopbackRequest } = await fixture(t);
+  const token = (await pair()).json.token;
+  const source = { 'x-asb-source-token': 'files-token' };
+  const audio = { 'content-type': 'audio/mp4' };
+  for (const [route, body, headers] of [['/api/transcribe', Buffer.from('fake-audio'), audio],
+    ['/api/phone/voice', JSON.stringify({ url: 'http://127.0.0.1:8080/stt' }), { 'content-type': 'application/json' }]]) {
+    const reply = await loopbackRequest(route, { method: 'POST', body, headers: { ...source, ...headers } });
+    assert.deepEqual([reply.status, reply.json], [404, { error: 'Route is not available in ASB.' }], route);
+  }
+  const phone = await request('/phone/v1/transcribe', { method: 'POST', token, body: Buffer.from('fake-audio'), headers: audio });
+  assert.deepEqual([phone.status, phone.json], [404, { error: 'Route is not available.' }]);
+  // A 1.20.0 phone app shows its mic only when hello has `transcribe: true`; the new PC never sends the key.
+  const hello = await request('/phone/v1/hello', { token });
+  assert.equal(hello.status, 200);
+  assert.equal(Object.hasOwn(hello.json, 'transcribe'), false);
+  const status = await loopbackRequest('/api/phone', { headers: source });
+  assert.equal(status.status, 200);
+  assert.equal(Object.hasOwn(status.json, 'voice'), false);
+});
+
+gatewayTest('a 10 MiB upload goes through the gateway to /api/files and is kept whole', async (t) => {
+  const { pair, upload, files } = await fixture(t);
+  const token = (await pair()).json.token;
+  const data = Buffer.alloc(MAX_FILE_BYTES, 0x5a);
+  const reply = await upload(token, { name: 'full.bin', data });
+  assert.equal(reply.status, 200, reply.text);
+  assert.equal(reply.json.size, MAX_FILE_BYTES);
+  assert.deepEqual(await files.status(), { count: 1, bytes: MAX_FILE_BYTES });
 });
 
 gatewayTest('upload gates, hello files flag, per-device rate/in-flight limits, and Preferences routes', async (t) => {

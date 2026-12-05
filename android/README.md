@@ -326,15 +326,7 @@ cards show it (for example `Claude Desktop Code · 2h ago`). Scroll a row fully 
 can select it. Selecting a session inserts `@<title> (<reference>)` using
 `compactReference` (`asb:<4 hex>/<8 base32>`) when present, else the full `reference`.
 
-When the PC sets `transcribe` in `hello`, `Mic` records voice input. While you
-record, `Discard` (at the start of the row), a timer, and `Stop` (where `Send` was)
-replace the usual action row. The red dot next to the timer grows from 10 dp to 16 dp
-with the mic input level, so you can see that the mic hears you. A `Sent.` line of an
-earlier send goes away when a recording starts. TalkBack says
-`Recording started.` once. The hint reads `Stop or Back adds the text to your draft.`
-The Back button is labeled `Stop recording and add text to draft` for TalkBack.
-Stop and Back add the text to the draft without sending it. Only Discard discards
-the recording. A row of another machine shows `Chat` (and the composer) only
+A row of another machine shows `Chat` (and the composer) only
 when the PC sends `chat: true` for it. When `canMessage: false`, a local openable
 `not-live` row shows `Open the session on the PC to send a message.` and an `Open
 on PC` button. A non-openable `not-live` row shows `Read-only on the phone. Open

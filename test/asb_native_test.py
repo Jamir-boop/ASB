@@ -585,31 +585,15 @@ class WidgetCheck(unittest.TestCase):
         self.addCleanup(preferences.destroy)
         editor = asb.PhoneEditor(SimpleNamespace(closed=False, base="http://127.0.0.1:1"), preferences)
         preferences.set_content(editor)
-        # The switches, the voice group, the cleanup group, the voice error line, then the answer switches.
+        # One boxed list: the switches, the answer switches, and Phone files; then the hook status line.
         self.assertIs(editor.get_first_child(), editor.settings)
-        order = [editor.settings, editor.voice_group, editor.cleanup_group, editor.voice_error, editor.answer_list, editor.hook_status]
-        for left, right in zip(order, order[1:]):
-            self.assertIs(left.get_next_sibling(), right)
-        for box in (editor.settings, editor.voice_list, editor.cleanup_list, editor.answer_list):
-            self.assertIsInstance(box, asb.Gtk.ListBox)
-            self.assertTrue(box.has_css_class("boxed-list"))
+        self.assertIs(editor.settings.get_next_sibling(), editor.hook_status)
+        self.assertIsInstance(editor.settings, asb.Gtk.ListBox)
+        self.assertTrue(editor.settings.has_css_class("boxed-list"))
         rows = board_listed(editor.settings)
         self.assertEqual([row.get_title() for row in rows], ["Allow phone access", "Port", "Send message text to phones",
-                                                             "Send messages from phones"])
-        self.assertEqual(board_listed(editor.voice_list), [editor.voice_url, editor.voice_key])
-        self.assertEqual(board_listed(editor.cleanup_list), [editor.cleanup_url, editor.cleanup_model, editor.cleanup_key])
-        self.assertEqual([row.get_title() for row in board_listed(editor.answer_list)],
-                         ["Answer questions from phones", "Approve requests from phones", "Phone files"])
-        for group, heading, caption, rows_list in ((editor.voice_group, "Voice input", editor.voice_caption, editor.voice_list),
-                                                   (editor.cleanup_group, "Voice cleanup (optional)", editor.cleanup_caption,
-                                                    editor.cleanup_list)):
-            title = group.get_first_child()
-            self.assertEqual(title.get_label(), heading)
-            self.assertTrue(title.has_css_class("heading"))
-            self.assertIs(title.get_next_sibling(), caption)
-            self.assertTrue(caption.has_css_class("caption"))
-            self.assertTrue(caption.get_wrap())
-            self.assertIs(caption.get_next_sibling(), rows_list)
+                                                             "Send messages from phones", "Answer questions from phones",
+                                                             "Approve requests from phones", "Phone files"])
         self.assertIs(rows[2], editor.send_text)
         self.assertIs(rows[3], editor.message_row)
         self.assertIn("also on the other machines of the group", editor.send_text.get_subtitle())
@@ -691,218 +675,6 @@ class WidgetCheck(unittest.TestCase):
                          {"enabled": False, "bindAddresses": [], "port": 4630, "sendText": False,
                           "answer": False, "approve": False, "message": False})
 
-    def test_phone_voice_rows_follow_the_message_switch_and_save_through_the_voice_route(self):
-        preferences = asb.Adw.Window(application=self.application)
-        preferences.closed = False
-        self.addCleanup(preferences.destroy)
-        editor = asb.PhoneEditor(SimpleNamespace(closed=False, base="http://127.0.0.1:1"), preferences)
-        preferences.set_content(editor)
-        # The voice group sits right under the switch list, and its caption is the contract text.
-        self.assertIs(editor.settings.get_next_sibling(), editor.voice_group)
-        self.assertIs(board_listed(editor.settings)[-1], editor.message_row)
-        self.assertEqual(board_listed(editor.voice_list), [editor.voice_url, editor.voice_key])
-        self.assertEqual(editor.voice_url.get_title(), "Voice input URL")
-        self.assertEqual(editor.voice_key.get_title(), "Voice input key")
-        self.assertIsInstance(editor.voice_url, asb.Adw.EntryRow)
-        self.assertNotIsInstance(editor.voice_url, asb.Adw.PasswordEntryRow)
-        self.assertIsInstance(editor.voice_key, asb.Adw.PasswordEntryRow)
-        for row in editor.voice_rows:
-            self.assertTrue(row.get_show_apply_button())
-        self.assertEqual(editor.voice_url.get_input_purpose(), asb.Gtk.InputPurpose.URL)
-        self.assertFalse(hasattr(editor, "voice_entry"))
-        self.assert_accessible_label(editor.voice_url, asb.VOICE_URL_LABEL)
-        self.assertEqual(editor.voice_caption.get_label(),
-                         "A local speech-to-text service (OpenAI-compatible), for the phone's mic button. Only http://127.0.0.1 or "
-                         "http://[::1]. Empty: no mic button.")
-        status = {"enabled": False, "port": 4630, "bindAddresses": [], "running": False, "devices": [], "addresses": []}
-        # An engine without the voice field: the group stays insensitive.
-        editor.render_status(status, True)
-        for row in (editor.voice_url, editor.voice_key):
-            self.assertFalse(row.is_sensitive())
-        self.assertFalse(editor.voice_group.get_sensitive())
-        self.assertFalse(editor.voice_saved.get_visible())
-        # The engine field loads the URL; the rows work only with Send messages from phones on.
-        editor.form_loaded = None
-        with patch.object(asb, "request_async"):
-            editor.render_status({**status, "sendText": True, "message": True,
-                                  "voice": {"url": "http://127.0.0.1:8080/v1/audio/transcriptions", "hasKey": False}}, True)
-        self.assertEqual(editor.voice_url.get_text(), "http://127.0.0.1:8080/v1/audio/transcriptions")
-        self.assertTrue(editor.voice_url.is_sensitive())
-        self.assertTrue(editor.voice_key.is_sensitive())
-        self.assertFalse(editor.voice_saved.get_visible())
-        editor.message_row.set_active(False)
-        self.assertFalse(editor.voice_group.get_sensitive())
-        self.assertFalse(editor.voice_url.is_sensitive())
-        self.assertFalse(editor.voice_key.is_sensitive())
-        editor.message_row.set_active(True)
-        self.assertTrue(editor.voice_url.is_sensitive())
-        # A saved key shows `Saved`, and the key field is empty: the key never comes back.
-        editor.render_status({**status, "sendText": True, "message": True,
-                              "voice": {"url": "http://127.0.0.1:8080/v1/audio/transcriptions", "hasKey": True}}, True)
-        self.assertTrue(editor.voice_saved.get_visible())
-        self.assertEqual(editor.voice_saved.get_label(), "Saved")
-        self.assertEqual(editor.voice_key.get_text(), "")
-        # A plain URL save sends the URL only; a typed key goes with it.
-        editor.loaded, editor.active, editor.loading = True, True, False
-        editor.request_phone = Mock()
-        editor.save_voice()
-        self.assertEqual(editor.request_phone.call_args.args,
-                         ("/api/phone/voice", "POST", {"url": "http://127.0.0.1:8080/v1/audio/transcriptions"}))
-        editor.voice_key.set_text("own-key")
-        editor.save_voice()
-        self.assertEqual(editor.request_phone.call_args.args[2],
-                         {"url": "http://127.0.0.1:8080/v1/audio/transcriptions", "key": "own-key"})
-        # Each voice row saves from its own apply button and from Enter on an unedited row.
-        url = "http://127.0.0.1:8330/v1/audio/transcriptions"
-        editor.voice_key.set_text("")
-        for row, signal in ((editor.voice_url, "apply"), (editor.voice_url, "entry-activated"),
-                            (editor.voice_key, "apply"), (editor.voice_key, "entry-activated")):
-            editor.request_phone.reset_mock()
-            editor.voice_url.set_text(url)
-            row.emit(signal)
-            self.assertEqual(editor.request_phone.call_args.args, ("/api/phone/voice", "POST", {"url": url}), (row.get_title(), signal))
-        editor.voice_key.set_text("own-key")
-        editor.voice_key.emit("entry-activated")
-        self.assertEqual(editor.request_phone.call_args.args[2], {"url": url, "key": "own-key"})
-        editor.voice_url.set_text("http://127.0.0.1:8080/v1/audio/transcriptions")
-        # The 400 text shows under the voice row, and a success clears the key field and sets `Saved`.
-        error_text = "Use a loopback address: http://127.0.0.1:<port>/<path> or http://[::1]:<port>/<path>."
-        started = []
-        def run_save():
-            editor.loading = False
-            editor.request_phone = lambda *args: asb.PhoneEditor.request_phone(editor, *args)
-            with patch.object(asb, "request_async", lambda _base, _route, callback, _dispatch, *_args: started.append(callback)):
-                with patch.object(asb.GLib, "idle_add", lambda function, *args: function(*args)):
-                    editor.save_voice()
-        run_save()
-        started[-1](None, error_text)
-        self.assertTrue(editor.voice_error.get_visible())
-        self.assertEqual(editor.voice_error.get_label(), error_text)
-        self.assertEqual(editor.message.get_label(), "")
-        editor.voice_key.set_text("own-key")
-        run_save()
-        started[-1]({"url": "http://127.0.0.1:8080/v1/audio/transcriptions", "hasKey": True}, None)
-        self.assertFalse(editor.voice_error.get_visible())
-        self.assertEqual(editor.voice_key.get_text(), "")
-        self.assertTrue(editor.voice_saved.get_visible())
-        self.assertEqual(editor.message.get_label(), "Saved.")
-
-    def test_phone_voice_cleanup_rows_save_and_clear(self):
-        preferences = asb.Adw.Window(application=self.application)
-        preferences.closed = False
-        self.addCleanup(preferences.destroy)
-        editor = asb.PhoneEditor(SimpleNamespace(closed=False, base="http://127.0.0.1:1"), preferences)
-        preferences.set_content(editor)
-        self.assertIs(editor.voice_group.get_next_sibling(), editor.cleanup_group)
-        self.assertIs(editor.cleanup_group.get_next_sibling(), editor.voice_error)
-        self.assertEqual(board_listed(editor.cleanup_list), list(editor.cleanup_rows))
-        self.assertFalse(editor.cleanup_group.get_visible())
-        for row, title in zip(editor.cleanup_rows, ("Voice cleanup URL", "Voice cleanup model", "Voice cleanup key")):
-            self.assertEqual(row.get_title(), title)
-            self.assertTrue(row.get_show_apply_button())
-        self.assertIsInstance(editor.cleanup_url, asb.Adw.EntryRow)
-        self.assertEqual(editor.cleanup_url.get_input_purpose(), asb.Gtk.InputPurpose.URL)
-        self.assertIsInstance(editor.cleanup_key, asb.Adw.PasswordEntryRow)
-        self.assertFalse(hasattr(editor, "cleanup_entry"))
-        subtitle = ("Optional. An OpenAI-compatible chat URL on 127.0.0.1 or [::1]. "
-                    "The text of each recording is cleaned before it goes into the draft.")
-        self.assert_accessible_label(editor.cleanup_url, "Voice cleanup URL: " + subtitle)
-        self.assert_accessible_label(editor.cleanup_model, "Voice cleanup model")
-        self.assert_accessible_label(editor.cleanup_key, "Voice cleanup key")
-        self.assert_accessible_label(editor.cleanup_clear_key, "Clear saved voice cleanup key")
-        editor.loaded, editor.active, editor.loading = True, True, False
-        url = "http://127.0.0.1:8080/stt"
-        off = {"url": url, "hasKey": False, "cleanupUrl": "", "cleanupModel": "", "hasCleanupKey": False}
-        # Without a saved voice URL the cleanup list stays off, and the caption says why.
-        editor.message_row.set_active(True)
-        editor.render_voice({"voice": {**off, "url": ""}})
-        self.assertTrue(editor.cleanup_group.get_visible())
-        self.assertTrue(editor.cleanup_group.get_sensitive())
-        self.assertFalse(editor.cleanup_list.get_sensitive())
-        self.assertFalse(any(row.is_sensitive() for row in editor.cleanup_rows))
-        self.assertEqual(editor.cleanup_caption.get_label(), subtitle + " Save a voice input URL first.")
-        editor.message_row.set_active(False)
-        editor.render_voice({"voice": off})
-        self.assertEqual(editor.cleanup_caption.get_label(), subtitle)
-        self.assertTrue(editor.cleanup_list.get_sensitive())
-        self.assertFalse(any(row.is_sensitive() for row in editor.cleanup_rows))
-        editor.message_row.set_active(True)
-        self.assertTrue(all(row.is_sensitive() for row in editor.cleanup_rows))
-        cleanup_url = "http://127.0.0.1:8081/chat"
-        on = {**off, "cleanupUrl": cleanup_url, "cleanupModel": "model", "hasCleanupKey": True}
-        calls = []
-        with patch.object(asb, "request_async", side_effect=lambda *args: calls.append(args)):
-            editor.cleanup_url.set_text(cleanup_url)
-            editor.cleanup_url.emit("apply")
-            self.assertEqual(calls[-1][5], {"url": url, "cleanupUrl": cleanup_url, "cleanupModel": ""})
-            calls[-1][2](None, "Use 1 to 200 printable ASCII characters for the voice cleanup model.")
-            self.assertTrue(editor.voice_error.get_visible())
-            self.assertIn("voice cleanup model", editor.voice_error.get_label())
-            self.assertEqual(editor.cleanup_url.get_text(), cleanup_url)
-            for row in editor.cleanup_rows:
-                sent = len(calls)
-                row.emit("apply")
-                self.assertEqual(len(calls), sent + 1, row.get_title())
-                self.assertEqual(calls[-1][5], {"url": url, "cleanupUrl": cleanup_url, "cleanupModel": ""}, row.get_title())
-                calls[-1][2](None, "Try again.")
-            editor.cleanup_model.set_text("model")
-            editor.cleanup_key.set_text("secret")
-            editor.cleanup_key.emit("apply")
-            self.assertEqual(calls[-1][5], {"url": url, "cleanupUrl": cleanup_url, "cleanupModel": "model", "cleanupKey": "secret"})
-            calls[-1][2](on, None)
-            self.assertFalse(editor.voice_error.get_visible())
-            self.assertEqual(editor.cleanup_key.get_text(), "")
-            self.assertTrue(editor.cleanup_clear_key.get_visible())
-            editor.cleanup_clear_key.emit("clicked")
-            self.assertEqual(calls[-1][5], {"url": url, "cleanupKey": ""})
-            calls[-1][2]({**on, "hasCleanupKey": False}, None)
-            self.assertFalse(editor.cleanup_clear_key.get_visible())
-            editor.cleanup_url.set_text("")
-            editor.cleanup_model.set_text("")
-            editor.cleanup_model.emit("entry-activated")
-            self.assertEqual(calls[-1][5], {"url": url, "cleanupUrl": "", "cleanupModel": ""})
-            calls[-1][2](off, None)
-        self.assertEqual(editor.cleanup_url.get_text(), "")
-        self.assertEqual(editor.cleanup_model.get_text(), "")
-
-    def test_phone_voice_url_row_is_wide_in_the_preferences_window(self):
-        url = "http://127.0.0.1:8330/v1/audio/transcriptions"
-        voice = {"url": url, "hasKey": False, "cleanupUrl": "", "cleanupModel": "gpt-test", "hasCleanupKey": False}
-        status = {"enabled": False, "port": 4630, "bindAddresses": [], "running": False, "devices": [], "addresses": [],
-                  "sendText": True, "message": True, "voice": voice}
-        def request(_base, route, callback, _dispatch, method="GET", body=None, etag=None):
-            if route == "/api/phone":
-                callback(copy.deepcopy(status), None)
-            elif route == "/api/agent/ui":
-                callback({}, None)
-            return SimpleNamespace(join=lambda *_args: None)
-        for target, name, value in ((asb.SwitchboardWindow, "refresh", lambda *_args, **_kwargs: None),
-                                   (asb, "EventStream", lambda *_args, **_kwargs: SimpleNamespace(close=lambda: None, connected=False)),
-                                   (asb, "request_async", request)):
-            patcher = patch.object(target, name, value)
-            patcher.start()
-            self.addCleanup(patcher.stop)
-        window = asb.SwitchboardWindow(self.application, "http://127.0.0.1:1", copy.deepcopy(FIXTURE),
-                                      theme_path=False, layout_path=False)
-        self.addCleanup(window.close)
-        window.present(); self.drain(.2)
-        window.open_preferences(); self.drain(.2)
-        preferences = window.preferences_window
-        self.assertEqual(preferences.get_width(), 780)
-        preferences.show_section("phone"); self.drain(.3)
-        editor = preferences.phone_editor
-        self.assertEqual(editor.voice_url.get_text(), url)
-        self.assertTrue(editor.voice_url.is_sensitive())
-        text = editor.voice_url.get_delegate()
-        self.assertTrue(text.get_mapped())
-        self.assertGreaterEqual(text.get_width(), 300)
-        # The whole URL fits in the text area of the row, and the text area stays inside the row.
-        self.assertLessEqual(text.create_pango_layout(url).get_pixel_size()[0], text.get_width())
-        found, bounds = text.compute_bounds(editor.voice_url)
-        self.assertTrue(found)
-        self.assertGreaterEqual(bounds.origin.x, 0)
-        self.assertLessEqual(bounds.origin.x + bounds.size.width, editor.voice_url.get_width())
-
     def test_phone_files_row_shows_summary_and_confirms_delete(self):
         preferences = asb.Adw.Window(application=self.application)
         preferences.closed = False
@@ -954,8 +726,7 @@ class WidgetCheck(unittest.TestCase):
         editor = asb.PhoneEditor(SimpleNamespace(closed=False, base="http://127.0.0.1:1"), preferences)
         preferences.set_content(editor)
         self.assertIs(editor.send_text.get_next_sibling(), editor.message_row)
-        self.assertIs(editor.voice_error.get_next_sibling(), editor.answer_list)
-        self.assertIs(board_listed(editor.answer_list)[0], editor.answer)
+        self.assertIs(editor.message_row.get_next_sibling(), editor.answer)
         self.assertIn("asb agent claude-hook install", editor.answer.get_subtitle())
         status = {"enabled": False, "port": 4630, "bindAddresses": [], "running": False, "devices": [], "addresses": []}
         editor.render_status(status, True)
@@ -1052,7 +823,7 @@ class WidgetCheck(unittest.TestCase):
         self.addCleanup(preferences.destroy)
         editor = asb.PhoneEditor(SimpleNamespace(closed=False, base="http://127.0.0.1:1"), preferences)
         preferences.set_content(editor)
-        self.assertIs(editor.answer_list.get_next_sibling(), editor.hook_status)
+        self.assertIs(editor.settings.get_next_sibling(), editor.hook_status)
         status = {"enabled": False, "port": 4630, "bindAddresses": [], "running": False, "devices": [], "addresses": []}
         editor.render_status(status, True)
         self.assertFalse(editor.hook_status.get_visible())

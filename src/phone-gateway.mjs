@@ -11,7 +11,6 @@ import { createGzip } from 'node:zlib';
 import { acceptsGzip, sendJson } from './local-http.mjs';
 import { configDir, stateDir } from './platform-paths.mjs';
 import { createPhoneFiles, FILE_IN_FLIGHT, FILES_PROXY_TIMEOUT_MS } from './phone-files.mjs';
-import { createPhoneVoice, IN_FLIGHT as VOICE_IN_FLIGHT, VOICE_PROXY_TIMEOUT_MS, voicePathNextTo } from './phone-voice.mjs';
 import { scopeInput } from './session-references.mjs';
 import { MUTE_DURATIONS_MS } from './switchboard.mjs';
 import { USAGE_PERIODS } from './usage-aggregation.mjs';
@@ -19,7 +18,7 @@ import { USAGE_PERIODS } from './usage-aggregation.mjs';
 export const PHONE_API_VERSION = 1;
 export const DEFAULT_PHONE_PORT = 4630;
 // The JSON body of the phone and member routes must be complete within this time. The listener's own request timeout is longer,
-// because the voice upload gets 60 s (phone-voice.mjs UPLOAD_TIMEOUT_MS).
+// because a file upload gets 60 s (phone-files.mjs UPLOAD_TIMEOUT_MS).
 const JSON_BODY_TIMEOUT_MS = 15_000;
 const REQUEST_TIMEOUT_MS = 75_000;
 const TIMED_OUT = 'Request timed out.';
@@ -177,7 +176,7 @@ const validAnswer = (value) => typeof value?.requestId === 'string' && /^[0-9a-f
   || fields(value, ['requestId', 'decision', 'note']) && value.decision === 'deny' && typeof value.note === 'string'
     && value.note.length >= 1 && value.note.length <= 500 && !/[\x00-\x08\x0b-\x1f\x7f]/.test(value.note));
 
-// The JSON body of one route. The listener's request timeout is 75 s for the voice upload, so this reader keeps the old 15 s
+// The JSON body of one route. The listener's request timeout is 75 s for the file upload, so this reader keeps the old 15 s
 // limit for every other route: a body that is not complete in time is a 408.
 function readBody(request, limit = 64 * 1024, timeoutMs = JSON_BODY_TIMEOUT_MS) {
   return new Promise((resolve, reject) => {
@@ -202,8 +201,6 @@ function readBody(request, limit = 64 * 1024, timeoutMs = JSON_BODY_TIMEOUT_MS) 
 }
 
 export function createPhoneGateway({ localPort, asbVersion, settingsPath = phoneSettingsPath(), messagePath = settingsPath && path.join(path.dirname(settingsPath), 'phone-message.json'), tlsDir = phoneTlsDir(),
-  // The voice module is one per engine: the gateway gate and the loopback twin share its file, its rate map, and its in-flight set.
-  voicePath = settingsPath && voicePathNextTo(settingsPath), voice = null,
   filesDir = null, files = null,
   now = Date.now, openssl = 'openssl', hostName = os.hostname(), listAddresses = listPhoneAddresses,
   peer = null, onPhonePaired = () => {}, onPhoneRevoked = () => {}, onSendText = () => {}, onAnswer = () => {}, onApprove = () => {}, onMessage = () => {},
@@ -225,7 +222,7 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
   const failures = new Map();
   const sockets = new Set();
   const upstreams = new Set();
-  // Per-device mark for a large body in flight (/phone/v1/files or /phone/v1/transcribe) so a second request gets 409 before reading.
+  // Per-device mark for a large body in flight (/phone/v1/files) so a second request gets 409 before reading.
   const largeBodies = new Set();
   // The saved answer and approve switches as `onAnswer` and `onApprove` last got them.
   let answerSaved = false;
@@ -233,10 +230,6 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
   // The message switch of P2 in its own file: true only from `{ schema: 1, message: true }`. A missing, unreadable, or invalid file is
   // off, and it is moved nowhere (there is no .bad rule).
   let messageOn = false;
-  // The voice input of V1 (contract, voice): the settings file next to phone.json is read for the route gate. The loopback twin
-  // owns the limits and the STT call, and the gateway forwards one read body to it.
-  const voiceModule = voice ?? (voicePath ? createPhoneVoice({ settingsPath: voicePath, now }) : null);
-  const voiceReady = () => Boolean(voiceModule) && voiceModule.available() && messageReady();
   // Phone attachments (contract F): one store per engine under `<state dir>/phone-files`; when a test injects only `settingsPath`,
   // keep the folder next to it so tests never touch the user's real state folder.
   const resolvedFilesDir = filesDir || (settingsPath && settingsPath !== phoneSettingsPath(env, platform)
@@ -292,7 +285,6 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
     }
     loaded = true;
     await loadMessage();
-    await voiceModule?.load();
     onSendText(settings.sendText === true);
     answerChanged();
   }
@@ -656,12 +648,9 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
       : /^\/phone\/v1\/activity\/(messages|usage)$/)?.[1];
     // The chat of one session reads message text, so it has the same switch as the thread, at the match and after the token check.
     const chat = url.pathname.match(settings.sendText === true ? /^\/phone\/v1\/threads\/([^/]{1,512})\/chat$/ : /$^/)?.[1];
-    // The voice input route exists only while its URL is set and the message switch is ready (contract, voice V1), at the match and
-    // again after the token check. It is never a member route.
-    const transcribe = url.pathname === '/phone/v1/transcribe';
     // Contract F: phone file uploads exist only while `messageReady()`, at the match and again after the token check.
     const filesRoute = url.pathname === '/phone/v1/files';
-    if (!pairRoute && !hello && !dashboard && !unread && !chat && !(transcribe && voiceReady()) && !(filesRoute && filesReady())
+    if (!pairRoute && !hello && !dashboard && !unread && !chat && !(filesRoute && filesReady())
       && !(match && (match[2] === 'answer' ? answerReady() : match[2] === 'message' ? messageReady() : true)) && !activity) {
       reject(404, 'Route is not available.'); return;
     }
@@ -691,27 +680,16 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
         if (!device) { reject(401, 'This phone is not paired with ASB.'); return; }
       }
       if (response.destroyed || group !== listeners) return;
-      if (transcribe || filesRoute) {
-        if (transcribe ? !voiceReady() : !filesReady()) { reject(404, 'Route is not available.'); return; }
+      if (filesRoute) {
+        if (!filesReady()) { reject(404, 'Route is not available.'); return; }
         if (largeBodies.has(device.id)) {
           response.setHeader('connection', 'close');
           response.once('finish', () => request.socket.destroySoon());
-          sendJson(response, 409, { error: transcribe ? VOICE_IN_FLIGHT : FILE_IN_FLIGHT });
+          sendJson(response, 409, { error: FILE_IN_FLIGHT });
           return;
         }
         largeBodies.add(device.id);
         try {
-          if (transcribe) {
-            // The listener's request timeout gives this upload its 60 s (REQUEST_TIMEOUT_MS); the body rule of the route is the 60 s one.
-            let body;
-            try { body = await voiceModule.readBody(request); }
-            catch (error) { reject(error.statusCode, error.message); return; }
-            const done = responseDone(response);
-            proxy(request, response, '/api/transcribe', body.audio, false, 0, { 'content-type': body.type,
-              'x-asb-phone-device-id': device.id, 'x-asb-phone-device-name': encodeURIComponent(device.name) }, VOICE_PROXY_TIMEOUT_MS);
-            await done;
-            return;
-          }
           let body;
           try { body = await filesModule.readBody(request); }
           catch (error) { reject(error.statusCode || 400, error.message); return; }
@@ -761,7 +739,7 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
           addresses: listening(), port: settings.port, machineId,
           engines: (peer?.engines() || []).map((engine) => engine.machineId === machineId
             ? { ...engine, addresses: listening(), port: settings.port } : engine), sendText: settings.sendText === true,
-          answer: settings.answer === true, approve: settings.approve === true, message: messageReady(), chatTools: true, files: filesReady(), transcribe: voiceReady() });
+          answer: settings.answer === true, approve: settings.approve === true, message: messageReady(), chatTools: true, files: filesReady() });
       } else if (chat) {
         // The switch can go off while the phone waits for its token check.
         if (settings.sendText !== true) { reject(404, 'Route is not available.'); return; }
@@ -843,10 +821,6 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
     approveReady,
     messageReady,
     sendTextReady,
-    // The voice input of V1 (contract, voice): the one module, for the loopback twin, `/api/phone`, and the save. Its status carries
-    // the URL and `hasKey` only; the key goes only into the Bearer header of the STT call.
-    voice: voiceModule,
-    voiceReady,
     files: filesModule,
     filesReady,
     // The certificate is the machine identity, also while phone access is off: the ID is its first 16 fingerprint characters.

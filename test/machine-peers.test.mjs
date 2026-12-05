@@ -94,6 +94,15 @@ test('a received export keeps only valid rows and whitelisted fields', () => {
   assert.deepEqual([value.refreshIntervalMs, value.keys.extra, value.keys.missing, value.incoming.length], [5000, ['k'], undefined, 1]);
 });
 
+test('an export from an older member with voice fields is still accepted, and the voice fields drop', () => {
+  const exported = exportLocalSessions(boardB(), B, nowMs);
+  const plain = validExport(JSON.parse(JSON.stringify(exported)), B);
+  const older = validExport({ ...JSON.parse(JSON.stringify(exported)), transcribe: true, voice: { url: 'http://127.0.0.1:8080/stt', hasKey: true },
+    rows: exported.rows.map((row) => ({ ...row, transcribe: true })) }, B);
+  assert.deepEqual(older, plain);
+  assert.equal(older.rows.length, exported.rows.length);
+});
+
 test('the export and the merge pass the background counts, and a bad count drops the row', () => {
   const exported = exportLocalSessions(board([claude(1, { backgroundCommands: 2, backgroundAgents: 1 }), claude(2),
     { id: 'codex:x', externalId: uuid(3), provider: 'codex', title: 'Codex', backgroundCommands: 4, updatedAtMs: nowMs }], B), B, nowMs);

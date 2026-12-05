@@ -8,7 +8,7 @@ import { createPhoneGateway } from '../src/phone-gateway.mjs';
 // On Windows the gateway makes its certificate with Windows PowerShell 5.1 in this env. It gets the whole env, as from the engine:
 // with a short temp env, one certificate took 18 to 30 s on the Windows CI (the step stops at 30 s). Under test/run.mjs this env is
 // the run's temp profile (USERPROFILE, APPDATA, LOCALAPPDATA), one for all test files, so its caches are made once per run.
-// The tests pass every ASB path explicitly (settings, message, voice, files, and TLS), so no ASB path comes from the env.
+// The tests pass every ASB path explicitly (settings, message, files, and TLS), so no ASB path comes from the env.
 export const gatewayEnv = (env) => (process.platform === 'win32' ? { ...process.env, ...env } : env);
 
 // A temp TLS folder for the test file: its certificate is made before the tests and the folder goes after them. The step's
