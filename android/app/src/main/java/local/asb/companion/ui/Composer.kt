@@ -2,6 +2,7 @@ package local.asb.companion.ui
 
 import java.security.SecureRandom
 import java.util.Locale
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -43,6 +44,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import kotlin.math.roundToInt
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
@@ -50,6 +52,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import local.asb.companion.data.contrastFloor
@@ -73,12 +76,19 @@ internal const val VOICE_RECORDING_STARTED = "Recording started."
 internal const val VOICE_STOP_HINT = "Stop or Back adds the text to your draft."
 
 internal const val DRAFT_CUT_NOTICE = "Text was cut to 20,000 characters."
-internal const val DRAFT_OVER_LIMIT_NOTICE = "Shorten your message to 4,000 characters to send it."
+internal const val DRAFT_OVER_LIMIT_NOTICE = "Shorten to 4,000 characters to send."
 
 /** The red dot of a recording. */
 internal val VOICE_RED = Color(0xffe5484d)
+
+/** The highest `MediaRecorder.getMaxAmplitude` value. */
+internal const val VOICE_LEVEL_MAX = 32_767
+
+/** The size of the recording dot at mic [level]: 10 dp when silent, up to 16 dp at [VOICE_LEVEL_MAX]. */
+internal fun voiceDotSize(level: Int): Dp = 10.dp + 6.dp * (level.coerceIn(0, VOICE_LEVEL_MAX) / VOICE_LEVEL_MAX.toFloat())
+
 const val MESSAGE_SENT = "Sent."
-const val MESSAGE_SENT_WORKING = "Sent. The session reads it during its current work."
+const val MESSAGE_SENT_WORKING = "Sent. The session reads it while it works."
 const val MESSAGE_SENT_AT_PROMPT = "Sent. The session gets it when it is at its prompt."
 const val MESSAGE_FAILED = "Delivery not confirmed. Retry will not send a duplicate."
 const val MESSAGE_REFUSED_NOT_LIVE = "Not sent. Open the session on the PC, then tap Send again."
@@ -266,12 +276,12 @@ internal suspend fun refreshAfterSend(refresh: () -> Unit) {
  * The composer at the bottom of the chat: the mention list above the multi-line field, the counter and status lines, and
  * the action row. [field] is the field's value with its cursor, which the mention list reads; [onPick] inserts a mention of
  * one item, and [onDismissMention] closes the list. [mic] shows the mic button (hello `transcribe` and row `canMessage`);
- * [voice] is its state, and [voiceElapsedMs] its recorded time.
+ * [voice] is its state, [voiceElapsedMs] its recorded time, and [voiceLevel] the mic input level (0 to [VOICE_LEVEL_MAX]).
  */
 @Composable
 internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFieldValue, mention: Mention,
     onField: (TextFieldValue) -> Unit, onPick: (MentionItem) -> Unit, onSend: () -> Unit, atPrompt: Boolean = false,
-    mic: Boolean = false, voice: VoiceState = VoiceState(), voiceElapsedMs: Long = 0L,
+    mic: Boolean = false, voice: VoiceState = VoiceState(), voiceElapsedMs: Long = 0L, voiceLevel: Int = 0,
     onMic: () -> Unit = {}, onVoiceStop: () -> Unit = {}, onVoiceCancel: () -> Unit = {},
     attach: Boolean = false, onAttach: (AttachmentKind) -> Unit = {}, onRemoveAttachment: (String) -> Unit = {},
     onDismissMention: () -> Unit = {}, showRefusalOpen: Boolean = false, openingOnPc: Boolean = false,
@@ -382,7 +392,11 @@ internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFi
                         contentDescription = recordingSpeech(voiceElapsedMs)
                     },
                 ) {
-                    Box(Modifier.size(10.dp).background(VOICE_RED, CircleShape))
+                    // The dot grows with the mic level inside a fixed box, so the row never moves.
+                    val dot by animateDpAsState(voiceDotSize(voiceLevel), label = "voiceLevel")
+                    Box(Modifier.size(16.dp), contentAlignment = Alignment.Center) {
+                        Box(Modifier.size(dot).background(VOICE_RED, CircleShape).testTag("voice-level-dot"))
+                    }
                     Text("Recording", fontSize = 12.sp, color = colors.text, fontWeight = FontWeight.Medium)
                     Text(voiceTime(voiceElapsedMs), fontSize = 12.sp, color = colors.text)
                 }

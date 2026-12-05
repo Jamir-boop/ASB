@@ -68,6 +68,7 @@ import local.asb.companion.ui.ATTACHMENTS_ON_PC
 import local.asb.companion.ui.AttachmentKind
 import local.asb.companion.ui.CHAT_EMPTY
 import local.asb.companion.ui.CHAT_FAILED
+import local.asb.companion.ui.CHAT_POLL_MS
 import local.asb.companion.ui.CHAT_CANNOT_REACH_PC
 import local.asb.companion.ui.CHAT_TURN_CUT
 import local.asb.companion.ui.DRAFT_CUT_NOTICE
@@ -119,14 +120,16 @@ import org.robolectric.annotation.GraphicsMode
  * The chat screen as the user uses it, on the real ChatScreen composable and a MockWebServer: the composer's Send state, the
  * message body, the `@` mention pick, and an open tool run. Nothing touches a phone, a PC, or a file.
  */
-/** A fake mic: it records nothing and returns one made-up text. */
+/** A fake mic: it records nothing, has a set input level, and returns one made-up text. */
 private class FakeVoiceAudio(private val text: String) : VoiceAudio {
     var started = false
     var starts = 0
     @Volatile var transcribed = false
+    @Volatile var micLevel = 0
     override fun start() { started = true; starts++ }
     override fun stop() {}
     override fun cancel() {}
+    override fun level(): Int = micLevel
     override suspend fun transcribe(): VoiceReply {
         transcribed = true
         return VoiceReply.Text(text, false)
@@ -1235,12 +1238,123 @@ class ChatScreenUiTest {
             assertEquals(18.sp, style.lineHeight)
             assertEquals(0.sp, style.letterSpacing)
         }
+        // Item L1 (round 8): the shorter notice fits one line, with no orphan word on a second line.
         val notice = compose.onNodeWithText(DRAFT_OVER_LIMIT_NOTICE, useUnmergedTree = true)
         val layouts = mutableListOf<TextLayoutResult>()
         notice.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
-        assertEquals(2, layouts.single().lineCount)
+        assertEquals("width ${layouts.single().multiParagraph.width}", 1, layouts.single().lineCount)
         val bounds = notice.getUnclippedBoundsInRoot()
+        assertTrue("Expected at most 20 dp, got ${bounds.bottom - bounds.top}", bounds.bottom - bounds.top <= 20.dp)
+    }
+
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(qualifiers = "w384dp-h800dp")
+    @Test fun theMentionHeaderAndSubtitlesUseTwelveSpWithACompactLineHeight() {
+        val now = System.currentTimeMillis()
+        val items = List(8) { MentionItem("Session $it", "Claude Desktop Code", "", "ref-$it", now - 46 * 60_000L, false) }
+        compose.setContent {
+            // The composer width on a 384 dp phone: the header gets 284 dp beside its dismiss button.
+            Box(Modifier.width(352.dp)) { MentionList(Mention(start = 0, items = items, total = 12), activityColors(), {}) }
+        }
+        val header = compose.onNodeWithText("Tap a session to insert · 8 of 12 matches, type more to narrow", useUnmergedTree = true)
+        val subtitle = compose.onAllNodesWithText("Claude Desktop Code · 46m ago", useUnmergedTree = true)[0]
+        // Item L1 (round 8): 12 sp with an 18 sp line height and no extra tracking, not 11 sp on the 24 sp default.
+        val headerLayouts = mutableListOf<TextLayoutResult>()
+        header.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(headerLayouts) }
+        val subtitleLayouts = mutableListOf<TextLayoutResult>()
+        subtitle.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(subtitleLayouts) }
+        for (layout in listOf(headerLayouts.single(), subtitleLayouts.single())) {
+            assertEquals(12.sp, layout.layoutInput.style.fontSize)
+            assertEquals(18.sp, layout.layoutInput.style.lineHeight)
+            assertEquals(0.sp, layout.layoutInput.style.letterSpacing)
+        }
+        assertEquals("width ${headerLayouts.single().multiParagraph.width}", 2, headerLayouts.single().lineCount)
+        val bounds = header.getUnclippedBoundsInRoot()
         assertTrue("Expected at most 38 dp, got ${bounds.bottom - bounds.top}", bounds.bottom - bounds.top <= 38.dp)
+        // A 29-character subtitle stays whole on one line.
+        assertEquals(29, "Claude Desktop Code · 46m ago".length)
+        assertEquals(1, subtitleLayouts.single().lineCount)
+        assertFalse(subtitleLayouts.single().isLineEllipsized(0))
+    }
+
+    @Test fun aNotConfirmedReplyReadsTheChatAtOnceButARefusalDoesNot() {
+        chatBody = textChat
+        var attempt = 0
+        messageResponse = {
+            attempt++
+            if (attempt == 1) MockResponse().setResponseCode(409).setBody("""{"error":"Cannot send now."}""")
+            else MockResponse().setResponseCode(500).setBody("{}")
+        }
+        // The regular poll comes CHAT_POLL_MS after a read; every check below ends before the first one.
+        val start = compose.mainClock.currentTime
+        show()
+        compose.waitUntil(20_000) { textShown("Answer one") }
+        compose.onNode(hasSetTextAction()).performTextInput("Refuse me")
+        compose.onNodeWithText("Send").performClick()
+        compose.waitUntil(20_000) { textShown("Cannot send now.") }
+        // Item L5 (round 8): a refusal reads nothing more, also not within the 2 s that a refresh would take.
+        val refused = chatCalls.get()
+        val refusedAt = compose.mainClock.currentTime
+        compose.waitUntil(20_000) { compose.mainClock.currentTime >= refusedAt + 2_100 }
+        assertEquals(refused, chatCalls.get())
+        compose.onNodeWithText("Send").performClick()
+        compose.waitUntil(20_000) { textShown(MESSAGE_FAILED) }
+        // A not-confirmed reply reads the chat at once, so a message that arrived shows Sent without the 5 s wait.
+        compose.waitUntil(20_000) { chatCalls.get() > refused }
+        val readAt = compose.mainClock.currentTime
+        assertTrue("Read at ${readAt - start} ms", readAt - start < CHAT_POLL_MS)
+        assertTrue(textShown("Retry"))
+        compose.onNode(hasSetTextAction()).assertTextContains("Refuse me", substring = true)
+        assertEquals(2, messages.size)
+    }
+
+    @Test fun aRecordingAfterASentReplyClearsTheSentLine() {
+        transcribe = true
+        chatBody = textChat
+        Shadows.shadowOf(ApplicationProvider.getApplicationContext<Application>())
+            .grantPermissions(Manifest.permission.RECORD_AUDIO)
+        show(audio = FakeVoiceAudio("ignored"))
+        compose.waitUntil(20_000) { textShown("Answer one") && descriptionShown("Voice input") }
+        compose.onNode(hasSetTextAction()).performTextInput("Hello status")
+        compose.onNodeWithText("Send").performClick()
+        compose.waitUntil(20_000) { textShown(MESSAGE_SENT) }
+        compose.onNodeWithContentDescription("Voice input").performClick()
+        compose.waitUntil(20_000) { descriptionShown("Discard recording") }
+        // Item L5/L7 (round 8): the Sent line of the last send does not stand next to the new recording.
+        assertFalse(textShown(MESSAGE_SENT))
+        compose.onNodeWithText(VOICE_STOP_HINT).assertExists()
+    }
+
+    @Test fun theRecordingDotGrowsWithTheMicLevelAndTheRowDoesNotMove() {
+        transcribe = true
+        chatBody = textChat
+        Shadows.shadowOf(ApplicationProvider.getApplicationContext<Application>())
+            .grantPermissions(Manifest.permission.RECORD_AUDIO)
+        val audio = FakeVoiceAudio("ignored")
+        show(audio = audio, clock = { 1_000L })
+        compose.waitUntil(20_000) { textShown("Answer one") && descriptionShown("Voice input") }
+        compose.onNodeWithContentDescription("Voice input").performClick()
+        compose.waitUntil(20_000) { descriptionShown("Discard recording") }
+        val dot = compose.onNodeWithTag("voice-level-dot", useUnmergedTree = true)
+        fun dotSize() = dot.getUnclippedBoundsInRoot().let { it.right - it.left }
+        fun others() = listOf(
+            compose.onNodeWithContentDescription("Discard recording"),
+            compose.onNodeWithText("Recording", useUnmergedTree = true),
+            compose.onNodeWithText("0:00", useUnmergedTree = true),
+            compose.onNode(hasText("Stop") and hasClickAction()),
+        ).map { it.getUnclippedBoundsInRoot() }
+        // Item L7 (round 8): silence is the 10 dp dot, the loudest input the 16 dp dot, in a box that keeps the row still.
+        compose.waitForIdle()
+        assertEquals(10f, dotSize().value, 0.5f)
+        val before = others()
+        audio.micLevel = 32_767
+        compose.waitUntil(20_000) { kotlin.math.abs(dotSize().value - 16f) <= 0.5f }
+        assertEquals(before, others())
+        audio.micLevel = 0
+        compose.waitUntil(20_000) { kotlin.math.abs(dotSize().value - 10f) <= 0.5f }
+        // The timer keeps its whole-second speech and no live region.
+        val timer = compose.onNodeWithContentDescription("Recording, 0 minutes 0 seconds").fetchSemanticsNode()
+        assertFalse(SemanticsProperties.LiveRegion in timer.config)
     }
 
     @Test fun aCutTurnEndsWithTheRestOnThePcLineInItsOwnTurn() {

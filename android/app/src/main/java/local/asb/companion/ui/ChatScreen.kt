@@ -283,6 +283,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
     var voice by remember(id) { mutableStateOf(VoiceState()) }
     var voiceAudio by remember(id) { mutableStateOf<VoiceAudio?>(null) }
     var voiceElapsed by remember(id) { mutableLongStateOf(0L) }
+    var voiceLevel by remember(id) { mutableIntStateOf(0) }
     var transcribe by remember(id) { mutableStateOf(false) }
     var filesAvailable by remember(id) { mutableStateOf(false) }
     val voiceLatest = rememberUpdatedState(voice)
@@ -389,6 +390,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                 while (true) {
                     delay(VOICE_TICK_MS)
                     voiceElapsed = voiceLatest.value.elapsedMs(voiceClock())
+                    voiceLevel = if (voiceLatest.value.phase == VoicePhase.Recording) audioLatest.value?.level() ?: 0 else 0
                     if (voiceLatest.value.atLimit(voiceClock())) transcribeRecording()
                 }
             } finally {
@@ -447,6 +449,9 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
             audio.start()
             voice = VoiceState().start(voiceClock())
             voiceElapsed = 0L
+            voiceLevel = 0
+            // A recording starts a new draft, as typing does: the last send's Sent line goes; Failed and Refused stay.
+            if (composer.status == ComposerStatus.Sent) composer = composer.copy(status = ComposerStatus.Ready)
         } catch (_: Exception) {
             audio.cancel()
             voice = VoiceState().note(VOICE_FAILED_LINE)
@@ -590,7 +595,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
             val canMessage = row?.canMessage
             when {
                 canMessage == true -> MessageComposer(composer, working, field, mention, atPrompt = !readable, mic = transcribe, voice = voice,
-                    cannotReachPc = failureNotice != null && reply != null, voiceElapsedMs = voiceElapsed, onMic = onMic, onVoiceStop = transcribeRecording,
+                    cannotReachPc = failureNotice != null && reply != null, voiceElapsedMs = voiceElapsed, voiceLevel = voiceLevel, onMic = onMic, onVoiceStop = transcribeRecording,
                     onVoiceCancel = cancelRecording, onDismissMention = dismissMention,
                     attach = filesAvailable && row.canAttach, onAttach = onAttach,
                     onRemoveAttachment = { key -> composer = composer.removeAttachment(key) },
@@ -654,6 +659,9 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                                 field = TextFieldValue()
                                 mention = Mention()
                                 followSend = true
+                                refreshAfterSend { pollKey++ }
+                            } else if (reply is MessageReply.Failed) {
+                                // A not-confirmed send may have arrived: the chat reads at once, so chatShowsAttempt can show Sent.
                                 refreshAfterSend { pollKey++ }
                             }
                             // The field and its state line are the composer's; the chat itself reads again.

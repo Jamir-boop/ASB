@@ -351,7 +351,9 @@ class MentionsTest {
         assertTrue(source.contains("surfaceContainer"))
         assertTrue(source.contains("scrollThumbColor(surface, colors.text)"))
         assertTrue(source.contains("lineHeight = 18.sp"))
-        assertTrue(source.contains("lineHeight = 16.sp"))
+        // Item L1 (round 8): the header and the subtitles are 12 sp, as all other secondary chat text.
+        assertFalse(source.contains("11.sp"))
+        assertFalse(source.contains("lineHeight = 16.sp"))
         assertTrue(source.contains("Arrangement.Center"))
         assertTrue(source.contains("mentionMaxVisibleRows(imeVisible, windowHeight)"))
     }

@@ -26,6 +26,7 @@ import local.asb.companion.ui.Composer
 import local.asb.companion.ui.ComposerStatus
 import local.asb.companion.ui.DRAFT_LIMIT
 import local.asb.companion.ui.DRAFT_LIMIT_ANNOUNCEMENT
+import local.asb.companion.ui.DRAFT_OVER_LIMIT_NOTICE
 import local.asb.companion.ui.MESSAGE_COUNT_SHOW
 import local.asb.companion.ui.MESSAGE_FAILED
 import local.asb.companion.ui.MESSAGE_LIMIT
@@ -180,6 +181,10 @@ class ComposerTest {
         assertNotEquals(messageId, sent.messageId)
         assertEquals(MESSAGE_SENT, sent.note(false))
         assertEquals(MESSAGE_SENT_WORKING, sent.note(true))
+        // Item L1 (round 8): the status lines fit one 12 sp line of the phone (48 characters or fewer).
+        assertEquals("Sent. The session reads it while it works.", MESSAGE_SENT_WORKING)
+        assertEquals("Shorten to 4,000 characters to send.", DRAFT_OVER_LIMIT_NOTICE)
+        for (line in listOf(MESSAGE_SENT_WORKING, DRAFT_OVER_LIMIT_NOTICE)) assertTrue(line, line.length <= 48)
         // A send-only row (an agy session) says the message waits for the session's prompt, also while it works.
         assertEquals("Sent. The session gets it when it is at its prompt.", MESSAGE_SENT_AT_PROMPT)
         assertEquals(MESSAGE_SENT_AT_PROMPT, sent.note(false, atPrompt = true))

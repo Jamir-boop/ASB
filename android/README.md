@@ -289,20 +289,21 @@ has a `Message` field at the bottom that grows up to 6 lines. From 3,600 code
 points, it shows a `N / 4,000` count (for example `4,333 / 4,000`). At 4,000, it shows `4,000 / 4,000 · Limit reached`
 in the error color and TalkBack says `4,000 character limit reached` once. Above
 4,000 code points, the count uses the error color, Send is disabled, and
-`Shorten your message to 4,000 characters to send it.` appears. The field keeps
+`Shorten to 4,000 characters to send.` appears. The field keeps
 up to 20,000 code points. If an edit exceeds that limit, the composer shows
 `Text was cut to 20,000 characters.` until the next edit. The count and the lines
 under the field use 12 sp with an 18 sp line height (a failed or refused status
 uses 13 sp). The send
 status shows on its own line above the action row:
-Sending; `Sent.` (or `Sent. The session reads it during its current work.` for a
+Sending; `Sent.` (or `Sent. The session reads it while it works.` for a
 working row, or `Sent. The session gets it when it is at its prompt.` for a
 send-only Antigravity CLI row), with a thin progress bar while it sends, then the chat reads again at once and after 2 s.
 Failed and refused states show in the error color: `Delivery not confirmed. Retry
 will not send a duplicate.` (or the PC's `error` text when the reply has one)
 after a network error, a timeout, a 5xx, or a 409 `This message is being sent.`,
 because the message can have arrived (Retry keeps the draft and its message ID, so
-the session gets it only once). If a later chat read shows a phone turn with the same
+the session gets it only once). After such a reply the chat reads again at once and
+after 2 s. If a later chat read shows a phone turn with the same
 text, from the time of the send or later, the composer shows `Sent.` and clears the
 draft and its files without a new request; a not-live refusal (`Open the session on the PC to
 send a message.`) shows `Not sent. Open the session on the PC, then tap Send
@@ -327,7 +328,9 @@ can select it. Selecting a session inserts `@<title> (<reference>)` using
 
 When the PC sets `transcribe` in `hello`, `Mic` records voice input. While you
 record, `Discard` (at the start of the row), a timer, and `Stop` (where `Send` was)
-replace the usual action row. TalkBack says
+replace the usual action row. The red dot next to the timer grows from 10 dp to 16 dp
+with the mic input level, so you can see that the mic hears you. A `Sent.` line of an
+earlier send goes away when a recording starts. TalkBack says
 `Recording started.` once. The hint reads `Stop or Back adds the text to your draft.`
 The Back button is labeled `Stop recording and add text to draft` for TalkBack.
 Stop and Back add the text to the draft without sending it. Only Discard discards

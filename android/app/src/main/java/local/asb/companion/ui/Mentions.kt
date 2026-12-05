@@ -267,7 +267,8 @@ internal fun MentionList(mention: Mention, colors: ActivityColors, onPick: (Ment
             .padding(horizontal = 10.dp, vertical = 4.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(mentionHeader(mention.items.size, mention.total), fontSize = 11.sp, color = colors.muted,
+            Text(mentionHeader(mention.items.size, mention.total), fontSize = 12.sp, lineHeight = 18.sp,
+                letterSpacing = 0.sp, color = colors.muted,
                 modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite })
             IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.Default.Close, contentDescription = "Dismiss suggestions", tint = colors.muted,
@@ -309,8 +310,8 @@ internal fun MentionList(mention: Mention, colors: ActivityColors, onPick: (Ment
                         val title = remember(item.title, mention.query) { mentionTitleMatch(item.title, mention.query) }
                         Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp,
                             lineHeight = 18.sp)
-                        Text(mentionSubtitle(item, nowMs), maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 11.sp,
-                            lineHeight = 16.sp, color = colors.muted)
+                        Text(mentionSubtitle(item, nowMs), maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp,
+                            lineHeight = 18.sp, letterSpacing = 0.sp, color = colors.muted)
                     }
                 }
             }
