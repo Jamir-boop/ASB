@@ -122,7 +122,8 @@ class DeviceVoiceAudio(private val context: Context, private val api: AsbApi, pr
         }
     }
 
-    override fun level(): Int = recorder?.maxAmplitude ?: 0
+    // A recorder in an error state throws here; the dot then shows silence.
+    override fun level(): Int = runCatching { recorder?.maxAmplitude }.getOrNull() ?: 0
 
     override fun cancel() {
         recorder?.let {
