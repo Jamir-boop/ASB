@@ -28,8 +28,9 @@ the alerts, then each kind (`3 alerts: 1 needs input · 1 failed · 1 done`); th
 app is open, because a group with no summary is one that Android auto-groups.
 While the PC switch for message text is on, the PC sends the pending question
 (`questionText`), and the Needs input notification shows it as expanded text.
-When the switch goes off or the question is gone, the next good read posts the
-notification again without the question, with no sound and at its old time.
+When the switch goes off or the question is gone or muted, the next good read
+posts any remaining Needs input notification without the question, with no
+sound and at its old time.
 Only the private version has the question; the public version keeps `ASB` and
 the kind only: `A session needs your answer`, `A task failed`, `A task hit a
 usage limit`, or `A task is done` (the group summary and the Connection
@@ -56,6 +57,11 @@ open, its notification goes at the first read after the app goes to the
 background. A session that is missing from the read and a first read with no
 saved baseline keep their notifications. A second result of the same session
 between two reads (the mark stays set, the result time is newer) posts again.
+A new question posts a Needs input alert even while an approval stays open,
+and a new approval does the same while a question stays open. If both change
+in one read, one alert names both. Closing a request alone does not alert.
+During a timed mute, each request can alert only if the PC marks it as new
+since the start of the mute.
 A usage limit does not hide a mark: a
 task that a usage limit stops posts a Failed notification with the title
 `Usage limit` once, and the reset posts nothing. A read from an engine other

@@ -87,10 +87,10 @@ class NotificationActionsTest {
         assertNull(notificationRow(null, "key", ""))
     }
 
-    @Test fun actionMergeKeepsTheOldTimesAndRequestId() {
-        val old = mapOf("row" to Mark(BIT_DONE or BIT_FAILED or BIT_INPUT, 100, 200, "request"))
+    @Test fun actionMergeKeepsTheOldTimesAndRequestIds() {
+        val old = mapOf("row" to Mark(BIT_DONE or BIT_FAILED or BIT_INPUT, 100, 200, "approval", "question"))
         val read = Thread(id = "row", completionAtMs = 300, failedAtMs = 400)
-        assertEquals(mapOf("row" to Mark(0, 100, 200, "request")), mergeActionBaseline(old, read, 1000))
+        assertEquals(mapOf("row" to Mark(0, 100, 200, "approval", "question")), mergeActionBaseline(old, read, 1000))
     }
 
     @Test fun actionBaselineMergesByKey() {

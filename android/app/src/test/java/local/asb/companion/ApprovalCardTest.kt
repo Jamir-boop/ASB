@@ -97,8 +97,8 @@ class ApprovalCardTest {
     }
 
     @Test fun theSavedBaselineHasNoApprovalText() {
-        val saved = AsbJson.encodeToString(update(null, listOf(row("""{"id":"one","questionAttention":true,"approval":$toolJson}""")), 1000))
-        assertEquals(id, AsbJson.decodeFromString<Map<String, Mark>>(saved).getValue("one").requestId)
+        val saved = AsbJson.encodeToString(update(null, listOf(row("""{"id":"one","actionRequired":true,"approval":$toolJson}""")), 1000))
+        assertEquals(id, AsbJson.decodeFromString<Map<String, Mark>>(saved).getValue("one").approvalRequestId)
         for (text in listOf("npm test", "made-up tests", "Command")) assertFalse(text, saved.contains(text))
     }
 

@@ -1,14 +1,18 @@
 package local.asb.companion
 
+import kotlinx.serialization.encodeToString
+import local.asb.companion.data.AsbJson
 import local.asb.companion.data.Mark
 import local.asb.companion.data.PhoneApproval
 import local.asb.companion.data.PhoneQuestion
+import local.asb.companion.data.Store
 import local.asb.companion.data.Thread
 import local.asb.companion.notify.BIT_DONE
 import local.asb.companion.notify.BIT_FAILED
 import local.asb.companion.notify.BIT_INPUT
 import local.asb.companion.notify.Cleared
 import local.asb.companion.notify.Event
+import local.asb.companion.notify.InputChange
 import local.asb.companion.notify.bits
 import local.asb.companion.notify.childSpec
 import local.asb.companion.notify.cleared
@@ -49,7 +53,7 @@ class EventsTest {
     @Test fun firstRunSuppressesExistingAttention() {
         val attention = row.copy(completionAttention = true, failedAttention = true, actionRequired = true)
         assertEquals(emptyList<Event>(), diff(null, listOf(attention), now))
-        assertEquals(mapOf(row.id to Mark(7)), update(null, listOf(attention), now))
+        assertEquals(mapOf(row.id to Mark(7, approvalRequestId = "", questionRequestId = "")), update(null, listOf(attention), now))
     }
 
     @Test fun eachNewBitEmitsItsOwnEvent() {
@@ -69,11 +73,11 @@ class EventsTest {
         val previous = approval("a")
         val next = approval("b")
         val event = diff(update(null, listOf(previous), now), listOf(next), now).single()
-        assertEquals(Event(next, BIT_INPUT), event)
+        assertEquals(Event(next, BIT_INPUT, InputChange.APPROVAL), event)
         assertEquals(notificationTag(previous.key, BIT_INPUT), notificationTag(event.row.key, event.kind))
         assertEquals(notificationId(previous.key, BIT_INPUT), notificationId(event.row.key, event.kind))
-        assertFalse(childSpec(event.row, event.kind, "Test PC").onlyAlertOnce)
-        assertEquals(Mark(BIT_INPUT, requestId = "b"), update(null, listOf(next), now)[row.key])
+        assertFalse(childSpec(event.row, event.kind, "Test PC", event.inputChange).onlyAlertOnce)
+        assertEquals(Mark(BIT_INPUT, approvalRequestId = "b", questionRequestId = ""), update(null, listOf(next), now)[row.key])
     }
 
     @Test fun theSameOrEmptyApprovalIdDoesNotAlertAgain() {
@@ -89,10 +93,74 @@ class EventsTest {
     @Test fun aNewQuestionOrAnApprovalAfterAQuestionAlertsAgain() {
         val a = row.copy(questionAttention = true, question = PhoneQuestion("a", emptyList()))
         val b = a.copy(question = PhoneQuestion("b", emptyList()))
-        assertEquals(listOf(Event(b, BIT_INPUT)), diff(update(null, listOf(a), now), listOf(b), now))
-        val next = approval("c").copy(question = b.question)
-        assertEquals(listOf(Event(next, BIT_INPUT)), diff(update(null, listOf(b), now), listOf(next), now))
-        assertEquals("c", update(null, listOf(next), now)[row.key]?.requestId)
+        assertEquals(listOf(Event(b, BIT_INPUT, InputChange.QUESTION)), diff(update(null, listOf(a), now), listOf(b), now))
+        val next = withQuestion(approval("c"), "b")
+        assertEquals(listOf(Event(next, BIT_INPUT, InputChange.APPROVAL)), diff(update(null, listOf(b), now), listOf(next), now))
+    }
+
+    private fun withQuestion(row: Thread, id: String) = row.copy(questionAttention = true,
+        question = PhoneQuestion(id, emptyList()), questionText = "Question $id?")
+
+    @Test fun aQuestionCanAppearOrChangeWhileApprovalStaysOpen() {
+        val approving = approval("approve")
+        val next = withQuestion(approving, "b")
+        for (previous in listOf(approving, withQuestion(approving, "a"))) {
+            val event = diff(update(null, listOf(previous), now), listOf(next), now).single()
+            assertEquals(Event(next, BIT_INPUT, InputChange.QUESTION), event)
+            val words = childSpec(event.row, event.kind, "Test PC", event.inputChange).words
+            assertEquals("Needs your answer · Test PC", words.title)
+            assertEquals("Question b?", words.bigText)
+        }
+        val saved = update(null, listOf(next), now)
+        assertEquals(Mark(BIT_INPUT, approvalRequestId = "approve", questionRequestId = "b"), saved[row.key])
+        for (current in listOf(next, approving, withQuestion(approving, ""), withQuestion(row, "b"))) {
+            assertEquals(emptyList<Event>(), diff(saved, listOf(current), now))
+        }
+    }
+
+    @Test fun bothNewRequestsShareOneAlertWithBothTitles() {
+        val previous = withQuestion(approval("a"), "q1")
+        val next = withQuestion(approval("b"), "q2")
+        val event = diff(update(null, listOf(previous), now), listOf(next), now).single()
+        assertEquals(Event(next, BIT_INPUT, InputChange.BOTH), event)
+        val words = childSpec(event.row, event.kind, "Test PC", event.inputChange).words
+        assertEquals("Waiting for approval · Needs your answer · Test PC", words.title)
+        assertEquals("Question q2?", words.bigText)
+    }
+
+    @Test fun anOldSingleIdBaselineLearnsBothIdsWithoutPosting() {
+        val store = Store(MemoryPreferences(mutableMapOf("token" to "paired")))
+        store.saveBaselineIfPaired("paired", """{"one":{"bits":4,"requestId":"a"}}""", "")
+        val saved = store.loadBaselineIfPaired("paired", "")
+        val current = withQuestion(approval("a"), "q1")
+        assertEquals(mapOf(row.key to Mark(BIT_INPUT)), saved)
+        assertEquals(emptyList<Event>(), diff(saved, listOf(current), now))
+        store.saveBaselineIfPaired("paired", AsbJson.encodeToString(update(saved, listOf(current), now)), "")
+        val migrated = store.loadBaselineIfPaired("paired", "")
+        assertEquals(mapOf(row.key to Mark(BIT_INPUT, approvalRequestId = "a", questionRequestId = "q1")), migrated)
+        val next = withQuestion(current, "q2")
+        assertEquals(listOf(Event(next, BIT_INPUT, InputChange.QUESTION)), diff(migrated, listOf(next), now))
+    }
+
+    @Test fun timedMuteKeepsAttentionSeparateForEachKind() {
+        // The PC sends each kind's attention only if its request passes the mute cutoff.
+        val previous = withQuestion(approval("a"), "q1").copy(muted = true, mutedAtMs = now, mutedUntilMs = reset,
+            questionAttention = false, actionAttention = false)
+        val saved = update(null, listOf(previous), now)
+        val newerQuestion = withQuestion(previous, "q2")
+        val newerApproval = previous.copy(approval = approval("b").approval, actionAttention = true)
+        for ((next, change) in listOf(newerQuestion to InputChange.QUESTION, newerApproval to InputChange.APPROVAL)) {
+            val event = diff(saved, listOf(next), now).single()
+            assertEquals(Event(next, BIT_INPUT, change), event)
+            val words = childSpec(event.row, event.kind, "Test PC", event.inputChange).words
+            assertEquals(if (change == InputChange.QUESTION) "Needs your answer · Test PC" else "Waiting for approval · Test PC", words.title)
+            assertEquals(if (change == InputChange.QUESTION) "Question q2?" else null, words.bigText)
+        }
+        val onlyApproval = update(saved, listOf(newerApproval), now)
+        val hiddenReplacement = withQuestion(newerApproval, "q2").copy(questionAttention = false)
+        assertEquals(emptyList<Event>(), diff(onlyApproval, listOf(hiddenReplacement), now))
+        val unmuted = withQuestion(newerApproval, "q2").copy(muted = false)
+        assertEquals(listOf(Event(unmuted, BIT_INPUT, InputChange.QUESTION)), diff(onlyApproval, listOf(unmuted), reset))
     }
 
     @Test fun newRowsEmitInputThenFailedThenDone() {
@@ -158,7 +226,7 @@ class EventsTest {
         val done = row.copy(completionAttention = true)
         val other = Thread(id = "other", actionRequired = true)
         val baseline = update(null, listOf(done, other), now)
-        assertEquals(mapOf(row.id to Mark(BIT_DONE), other.id to Mark(BIT_INPUT)), baseline)
+        assertEquals(mapOf(row.id to Mark(BIT_DONE), other.id to Mark(BIT_INPUT, approvalRequestId = "", questionRequestId = "")), baseline)
         // A provider read fails for one scan: the row is missing but keeps its bits.
         val skipped = update(baseline, listOf(other), now)
         assertEquals(baseline, skipped)
@@ -223,7 +291,8 @@ class EventsTest {
         assertEquals(BIT_DONE, cleared.getValue(row.id).bits)
         val atReset = input.copy(limitResetsAtMs = 0, questionAttention = false, actionRequired = true)
         assertEquals(listOf(Event(atReset, BIT_INPUT)), diff(cleared, listOf(atReset), reset))
-        assertEquals(mapOf(row.id to Mark(BIT_DONE or BIT_INPUT)), update(cleared, listOf(atReset), reset))
+        assertEquals(mapOf(row.id to Mark(BIT_DONE or BIT_INPUT, approvalRequestId = "", questionRequestId = "")),
+            update(cleared, listOf(atReset), reset))
     }
 
     @Test fun archivedLimitedRowsClearAllAttention() {

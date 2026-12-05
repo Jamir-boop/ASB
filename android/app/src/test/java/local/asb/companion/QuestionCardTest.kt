@@ -92,7 +92,7 @@ class QuestionCardTest {
         val choices = QuestionCard(kept.question!!).type(question, 0, "Private Other answer")
         store.saveBaselineIfPaired("paired", saved, "")
         assertEquals(saved, Store(preferences).baseline)
-        assertEquals(id, Store(preferences).loadBaselineIfPaired("paired", "")?.getValue("one")?.requestId)
+        assertEquals(id, Store(preferences).loadBaselineIfPaired("paired", "")?.getValue("one")?.questionRequestId)
         assertSame(question, kept.question)
         assertEquals("Private Other answer", choices.other[0])
         val atRest = preferences.values.toString()

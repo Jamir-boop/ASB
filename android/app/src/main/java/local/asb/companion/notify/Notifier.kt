@@ -19,6 +19,7 @@ import local.asb.companion.AsbApp
 import local.asb.companion.MainActivity
 import local.asb.companion.R
 import local.asb.companion.data.Thread
+import local.asb.companion.ui.actionNeedsAttention
 import local.asb.companion.ui.cardTitle
 import local.asb.companion.ui.openMachine
 import local.asb.companion.ui.rowMenuActions
@@ -35,19 +36,28 @@ internal fun notificationId(id: String, kind: Int): Int = "$id:$kind".hashCode()
 internal fun notificationTag(id: String, kind: Int): String = "$id:$kind"
 
 /** The card state word and the machine, for example `Needs your answer · studio-pc`. */
-internal fun notificationTitle(row: Thread, kind: Int, serverName: String = ""): String = when (kind) {
+internal fun notificationTitle(
+    row: Thread, kind: Int, serverName: String = "", inputChange: InputChange? = null,
+): String = when (kind) {
     BIT_DONE -> "Done"
     BIT_FAILED -> if (row.lastOutcome == "limit") "Usage limit" else if (row.processEnded) "Process ended" else "Failed"
-    else -> if (row.actionRequired) "Waiting for approval" else "Needs your answer"
+    else -> when (inputChange ?: if (actionNeedsAttention(row)) InputChange.APPROVAL else InputChange.QUESTION) {
+        InputChange.APPROVAL -> "Waiting for approval"
+        InputChange.QUESTION -> "Needs your answer"
+        InputChange.BOTH -> "Waiting for approval · Needs your answer"
+    }
 } + " · " + openMachine(row, serverName)
 
 /** The words of a notification; [bigText] is the expanded text, or null for none. */
 internal data class NotificationWords(val title: String, val text: String, val subText: String = "", val bigText: String? = null)
 
-/** The private version: the card words, and the question text of a Needs input row while the PC sends it. */
-internal fun notificationWords(row: Thread, kind: Int, serverName: String): NotificationWords = NotificationWords(
-    notificationTitle(row, kind, serverName), cardTitle(row), row.sourceLabel,
-    row.questionText.takeIf { kind == BIT_INPUT && it.isNotBlank() })
+private fun Thread.notificationQuestionText(): String? =
+    questionText.takeIf { it.isNotBlank() && (!muted || questionAttention) }
+
+/** The private version: the card words, and the question text while the PC sends it. */
+internal fun notificationWords(row: Thread, kind: Int, serverName: String, inputChange: InputChange? = null): NotificationWords =
+    NotificationWords(notificationTitle(row, kind, serverName, inputChange), cardTitle(row), row.sourceLabel,
+        if (kind == BIT_INPUT && inputChange != InputChange.APPROVAL) row.notificationQuestionText() else null)
 
 /** The public version of the group summary and the connection notification. */
 internal val PUBLIC_WORDS = NotificationWords("ASB", "A session needs attention")
@@ -97,8 +107,8 @@ internal data class ChildSpec(
     val publicWhenMs: Long? get() = whenMs
 }
 
-internal fun childSpec(row: Thread, kind: Int, serverName: String): ChildSpec = ChildSpec(channelFor(kind),
-    notificationWords(row, kind, serverName), publicWords(row, kind), notificationCategory(kind), GROUP,
+internal fun childSpec(row: Thread, kind: Int, serverName: String, inputChange: InputChange? = null): ChildSpec = ChildSpec(channelFor(kind),
+    notificationWords(row, kind, serverName, inputChange), publicWords(row, kind), notificationCategory(kind), GROUP,
     listOfNotNull(("Open on PC" to "open").takeIf { row.canOpen },
         ("Mark read" to "mark-read").takeIf { rowMenuActions(row).any { it.action == "mark-read" } }))
 
@@ -111,14 +121,14 @@ internal data class ActiveChild(val tag: String, val id: Int, val hasBigText: Bo
 internal data class Repost(val child: ActiveChild, val row: Thread)
 
 /**
- * The Needs input children that show a question text while their row has none now (the PC switch is off, or the
- * question is gone). A row that is gone or no longer needs input is the cancel path, not this one. As in [cleared],
+ * The Needs input children that show a question text that is now off, gone, or muted.
+ * A row that is gone or no longer needs input is the cancel path, not this one. As in [cleared],
  * the remote rows of another engine prove nothing.
  */
 internal fun textOffReposts(active: List<ActiveChild>, threads: List<Thread>, engine: String): List<Repost> {
     val rows = threads.filter { engine.isEmpty() || !it.remote }.associateBy { notificationTag(it.key, BIT_INPUT) }
     return active.mapNotNull { child ->
-        rows[child.tag]?.takeIf { child.hasBigText && it.questionText.isBlank() && bits(it) and BIT_INPUT != 0 }
+        rows[child.tag]?.takeIf { child.hasBigText && it.notificationQuestionText() == null && bits(it) and BIT_INPUT != 0 }
             ?.let { Repost(child, it) }
     }
 }
@@ -186,7 +196,8 @@ class Notifier(private val app: AsbApp) {
             // The key, so the same session from another engine of the group replaces its notification.
             val tag = notificationTag(row.key, event.kind)
             val id = notificationId(row.key, event.kind)
-            if (show(tag, id, child(childSpec(row, event.kind, app.store.serverName), event, engine, tag, id))) children.add(tag)
+            val spec = childSpec(row, event.kind, app.store.serverName, event.inputChange)
+            if (show(tag, id, child(spec, event, engine, tag, id))) children.add(tag)
         }
         summary(children)
     }
@@ -197,7 +208,7 @@ class Notifier(private val app: AsbApp) {
      */
     fun dropQuestionText(threads: List<Thread>, engine: String) {
         // Most reads have no Needs input row without a question; this skips the binder call.
-        if (threads.none { it.questionText.isBlank() && bits(it) and BIT_INPUT != 0 }) return
+        if (threads.none { it.notificationQuestionText() == null && bits(it) and BIT_INPUT != 0 }) return
         val active = manager.activeNotifications.mapNotNull { item ->
             item.tag?.let { ActiveChild(it, item.id, item.notification.extras.getCharSequence(Notification.EXTRA_BIG_TEXT) != null,
                 item.notification.`when`, item.notification.group ?: GROUP) }
