@@ -4,7 +4,7 @@ ASB has its own release series. The retained Agent Mission Control releases are 
 
 ## Unreleased
 
-- Removed phone voice input (speech to text): the phone mic button, the Preferences > Phone voice fields, the transcribe routes, and the Android microphone permission. ASB no longer reads phone-voice.json; you can delete it.
+- Removed phone voice input (speech to text): the phone mic button, the Preferences > Phone voice fields, the transcribe routes, and the Android microphone permission. ASB no longer reads `phone-voice.json` or `phone-voice-cleanup.json` (they can hold a key); you can delete them.
 - Phone chat (council rounds 6 to 8): secondary chat and composer text is 12 sp with an 18 sp line height; tool rows are one line of name, status, and label with the arrow at the row end, and a closed tool run still shows its failed calls; table rules are lighter than the turn divider; a cut reply ends with `The rest of this reply is on the PC.`; after Sent the chat goes to the new turn; a not-confirmed send shows Sent once the chat shows it arrived (no second request); the draft count groups digits; the mention list shows the row age and `N of M matches` when cut; Open on PC uses a monitor icon.
 - Phone requests: a Claude Code session can have an open question and an open approval at the same time; the phone shows both cards (approval first), each answer goes by its own request ID, and a newer request replaces only the older one of its kind (its answer gets `Replaced by a newer request.`). Such a row asks for approval (`Waiting for approval`). A next-step card is held while the session asks a real question, and a real question next to a next-step ask shows Waiting.
 
