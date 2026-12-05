@@ -74,9 +74,14 @@ async function fixture(t, options = {}) {
     listAddresses: loopback, ...options.gateway };
   gateway = createPhoneGateway(args);
   await gateway.start();
-  const port = await freePort();
+  let port = await freePort();
   if (options.enabled !== false) {
-    const status = await gateway.updateSettings({ enabled: true, bindAddresses: ['127.0.0.1'], port });
+    let status = await gateway.updateSettings({ enabled: true, bindAddresses: ['127.0.0.1'], port });
+    // Another test process can take the port between freePort() and the gateway's listen; start again on a new port.
+    for (let tries = 0; !status.running && status.error === `Port ${port} is in use.` && tries < 5; tries += 1) {
+      port = await freePort();
+      status = await gateway.updateSettings({ enabled: true, bindAddresses: ['127.0.0.1'], port });
+    }
     assert.equal(status.running, true, status.error);
   }
   const request = (route, { method = 'GET', token, body, headers = {}, tls = {}, host = '127.0.0.1' } = {}) => new Promise((resolve, reject) => {
