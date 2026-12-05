@@ -454,4 +454,16 @@ class ChatScreenTest {
         assertTrue(source.contains("18.sp"))
         assertFalse(source.contains("RoundedCornerShape"))
     }
+
+    @Test fun openOnPcUsesTheMonitorGlyphAndKeepsItsLabel() {
+        // Item L8: a monitor outline (screen 3,4 to 21,16, stand, base) replaces the exit arrow; the button keeps its label.
+        val source = java.io.File("src/main/java/local/asb/companion/ui/ChatScreen.kt").readText()
+        assertFalse(source.contains("ExitToApp"))
+        assertTrue(source.contains("Icon(OpenOnPcIcon, contentDescription = OPEN_ON_PC,"))
+        val icon = source.substringAfter("private val OpenOnPcIcon = ").substringBefore("}.build()")
+        assertTrue(icon.contains("ImageVector.Builder(\"OpenOnPc\", 24.dp, 24.dp, 24f, 24f)"))
+        assertTrue(icon.contains("strokeLineWidth = 1.8f, strokeLineCap = StrokeCap.Round"))
+        for (step in listOf("moveTo(3f, 4f)", "horizontalLineTo(21f)", "verticalLineTo(16f)", "moveTo(12f, 16f)",
+            "verticalLineTo(20f)", "moveTo(8f, 20f)", "horizontalLineTo(16f)")) assertTrue(step, icon.contains(step))
+    }
 }

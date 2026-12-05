@@ -1,6 +1,7 @@
 package local.asb.companion.ui
 
 import java.security.SecureRandom
+import java.util.Locale
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -100,12 +101,12 @@ internal fun newMessageId(random: SecureRandom = messageRandom): String =
 internal fun takeCodePoints(text: String, limit: Int): String =
     if (text.codePointCount(0, text.length) <= limit) text else text.substring(0, text.offsetByCodePoints(0, limit))
 
-/** Counter line under the composer field once [draft] reaches [MESSAGE_COUNT_SHOW] code points, else null. */
+/** Counter line under the composer field once [draft] reaches [MESSAGE_COUNT_SHOW] code points, else null; digits grouped as in the notices. */
 internal fun draftCountText(draft: String): String? {
     val count = draft.codePointCount(0, draft.length)
     return when {
-        count == MESSAGE_LIMIT -> "$count / $MESSAGE_LIMIT · Limit reached"
-        count >= MESSAGE_COUNT_SHOW -> "$count / $MESSAGE_LIMIT"
+        count == MESSAGE_LIMIT -> String.format(Locale.US, "%,d / %,d · Limit reached", count, MESSAGE_LIMIT)
+        count >= MESSAGE_COUNT_SHOW -> String.format(Locale.US, "%,d / %,d", count, MESSAGE_LIMIT)
         else -> null
     }
 }
@@ -357,7 +358,7 @@ internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFi
             }
         }
         if (openOnPcNote.isNotEmpty()) {
-            Text(openOnPcNote, fontSize = 12.sp, color = colors.muted,
+            Text(openOnPcNote, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp, color = colors.muted,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         }
         if (cannotReachPc) Text(CHAT_CANNOT_REACH_PC, fontSize = 12.sp, color = colors.muted)

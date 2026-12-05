@@ -25,9 +25,11 @@ import local.asb.companion.ui.mentionInsert
 import local.asb.companion.ui.mentionMaxVisibleRows
 import local.asb.companion.ui.mentionQuery
 import local.asb.companion.ui.mentionScrollThumb
+import local.asb.companion.ui.mentionSubtitle
 import local.asb.companion.ui.mentionTitle
 import local.asb.companion.ui.mentionTitleMatch
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import local.asb.companion.ui.mentionToken
 import local.asb.companion.ui.scrollThumbColor
 import org.junit.Assert.assertEquals
@@ -297,8 +299,21 @@ class MentionsTest {
     }
 
     @Test fun mentionMaxVisibleRowsRespondsToImeVisibility() {
-        assertEquals(3, mentionMaxVisibleRows(true))
-        assertEquals(5, mentionMaxVisibleRows(false))
+        // Item L6: with the keyboard open a window of 800 dp or more shows 4 rows, a shorter one 3; closed always 5.
+        assertEquals(3, mentionMaxVisibleRows(true, 799.dp))
+        assertEquals(4, mentionMaxVisibleRows(true, 800.dp))
+        assertEquals(4, mentionMaxVisibleRows(true, 850.dp))
+        assertEquals(5, mentionMaxVisibleRows(false, 600.dp))
+        assertEquals(5, mentionMaxVisibleRows(false, 850.dp))
+    }
+
+    @Test fun mentionSubtitleAddsTheRowAgeAsTheCardsShowIt() {
+        val now = 10 * 3_600_000L
+        val local = MentionItem("Billing docs", "Claude Desktop Code", "", "ref", now - 2 * 3_600_000L, false)
+        assertEquals("Claude Desktop Code · 2h ago", mentionSubtitle(local, now))
+        assertEquals("Claude Desktop Code · workLP · 5m ago",
+            mentionSubtitle(local.copy(machine = "workLP", updatedAtMs = now - 5 * 60_000L), now))
+        assertEquals("Codex · Just now", mentionSubtitle(local.copy(provider = "Codex", updatedAtMs = now), now))
     }
 
     @Test fun mentionScrollThumbContrastMeetsThreeToOneOnSurfaceContainerAcrossPalettes() {
@@ -324,6 +339,6 @@ class MentionsTest {
         assertTrue(source.contains("lineHeight = 18.sp"))
         assertTrue(source.contains("lineHeight = 16.sp"))
         assertTrue(source.contains("Arrangement.Center"))
-        assertTrue(source.contains("mentionMaxVisibleRows(imeVisible)"))
+        assertTrue(source.contains("mentionMaxVisibleRows(imeVisible, windowHeight)"))
     }
 }

@@ -457,7 +457,8 @@ class ChatScreenUiTest {
         compose.onNode(hasContentDescription("Bash", substring = true)).assertExists()
         compose.onNode(hasContentDescription("Read", substring = true)).assertExists()
         compose.onNodeWithContentDescription("Edit, Stopped editing the notes, stopped").assertExists()
-        compose.onNodeWithText("Stopped", useUnmergedTree = true).assertExists()
+        // Item L4: the name, the status word, and the label are one text.
+        compose.onNodeWithText("Edit Stopped Stopped editing the notes", useUnmergedTree = true).assertExists()
         compose.onNodeWithContentDescription("3 tool calls, 1 stopped, expanded").performClick()
         compose.onNodeWithContentDescription("3 tool calls, 1 stopped, collapsed").assertExists()
         compose.onNode(hasContentDescription("Bash", substring = true)).assertDoesNotExist()
@@ -876,8 +877,8 @@ class ChatScreenUiTest {
 
         // Typing up to MESSAGE_LIMIT shows the limit counter and mounts the polite announcement without making the counter live.
         compose.onNode(hasSetTextAction()).performTextInput("a".repeat(MESSAGE_LIMIT))
-        compose.waitUntil(20_000) { textShown("4000 / 4000 · Limit reached") }
-        val counterNode = compose.onNodeWithText("4000 / 4000 · Limit reached").fetchSemanticsNode()
+        compose.waitUntil(20_000) { textShown("4,000 / 4,000 · Limit reached") }
+        val counterNode = compose.onNodeWithText("4,000 / 4,000 · Limit reached").fetchSemanticsNode()
         assertFalse(SemanticsProperties.LiveRegion in counterNode.config)
         val announceNode = compose.onNodeWithContentDescription(DRAFT_LIMIT_ANNOUNCEMENT).fetchSemanticsNode()
         assertTrue(SemanticsProperties.LiveRegion in announceNode.config)
@@ -990,14 +991,14 @@ class ChatScreenUiTest {
         field.assertTextContains(draft)
         val warning = compose.onNodeWithText(DRAFT_OVER_LIMIT_NOTICE).fetchSemanticsNode()
         assertEquals(LiveRegionMode.Polite, warning.config[SemanticsProperties.LiveRegion])
-        val counter = compose.onNodeWithText("4001 / 4000").fetchSemanticsNode()
+        val counter = compose.onNodeWithText("4,001 / 4,000").fetchSemanticsNode()
         assertFalse(SemanticsProperties.LiveRegion in counter.config)
         compose.onNodeWithText(DRAFT_CUT_NOTICE).assertDoesNotExist()
         compose.onNodeWithText("Send").assertIsNotEnabled()
         assertTrue(messages.isEmpty())
         field.performTextInput("b")
         assertEquals(warning.id, compose.onNodeWithText(DRAFT_OVER_LIMIT_NOTICE).fetchSemanticsNode().id)
-        compose.onNodeWithText("4002 / 4000").assertExists()
+        compose.onNodeWithText("4,002 / 4,000").assertExists()
         field.performTextReplacement("Shorter draft")
         compose.onNodeWithText(DRAFT_OVER_LIMIT_NOTICE).assertDoesNotExist()
         compose.onNodeWithText("Send").assertIsEnabled().performClick()
@@ -1013,7 +1014,7 @@ class ChatScreenUiTest {
         field.assertTextContains(kept)
         assertEquals(LiveRegionMode.Polite,
             compose.onNodeWithText(DRAFT_CUT_NOTICE).fetchSemanticsNode().config[SemanticsProperties.LiveRegion])
-        compose.onNodeWithText("20000 / 4000").assertExists()
+        compose.onNodeWithText("20,000 / 4,000").assertExists()
         compose.onNodeWithText(DRAFT_OVER_LIMIT_NOTICE).assertExists()
         compose.onNodeWithText("Send").assertIsNotEnabled()
         field.performTextReplacement("Shorter draft")
@@ -1025,7 +1026,7 @@ class ChatScreenUiTest {
         chatBody = """{"turns":[{"role":"assistant","text":"Answer one","atMs":1,"cut":false},{"role":"tool","name":"Bash","label":"run tests","state":"running","atMs":2}],"more":false}"""
         show()
         compose.waitUntil(20_000) { descriptionShown("Bash, run tests, running") }
-        compose.onNodeWithText("Running", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("Bash Running run tests", useUnmergedTree = true).assertExists()
         compose.onNodeWithContentDescription("Tool description, collapsed").assertDoesNotExist()
         compose.onNode(hasSetTextAction()).performTextInput("Draft")
         failChat = true
@@ -1035,11 +1036,11 @@ class ChatScreenUiTest {
         val send = compose.onNodeWithText("Send").getUnclippedBoundsInRoot()
         assertTrue(note.bottom < send.top)
         compose.onNodeWithText("Answer one").assertExists()
-        compose.onNodeWithText("Last seen running", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("Bash Last seen running run tests", useUnmergedTree = true).assertExists()
         compose.onNodeWithContentDescription("Bash, run tests, Last seen running").assertExists()
         failChat = false
         compose.waitUntil(20_000) { descriptionShown("Bash, run tests, running") }
-        compose.onNodeWithText("Running", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("Bash Running run tests", useUnmergedTree = true).assertExists()
     }
 
     @Test fun transcriptInsetsAndSpeakerDividerKeepTheNewSpacing() {
@@ -1107,16 +1108,24 @@ class ChatScreenUiTest {
         show()
         compose.waitUntil(20_000) { descriptionShown("Read, $detail, stopped") }
         val layouts = mutableListOf<TextLayoutResult>()
-        val description = compose.onNodeWithText(detail, useUnmergedTree = true)
+        // Item L4: the name, the status word, and the label are one text that wraps at the full row width.
+        val description = compose.onNodeWithText("Read Stopped $detail", useUnmergedTree = true)
         description.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
         assertEquals(2, layouts.single().lineCount)
         assertTrue(layouts.single().isLineEllipsized(1))
-        val name = compose.onNodeWithText("Read", useUnmergedTree = true).getUnclippedBoundsInRoot()
-        assertTrue(name.top < description.getUnclippedBoundsInRoot().top + 4.dp)
+        val style = layouts.single().layoutInput.style
+        assertEquals(18.sp, style.lineHeight)
+        assertEquals(0.sp, style.letterSpacing)
+        // Item L1: 2 lines at 18 sp, not the 24 sp default.
+        val text = description.getUnclippedBoundsInRoot()
+        assertTrue("Expected at most 38 dp, got ${text.bottom - text.top}", text.bottom - text.top <= 38.dp)
+        // Item L4: the arrow is the last child of the top row, so the row is 48 dp high, not 96 dp.
         val expand = compose.onNodeWithContentDescription("Tool description, collapsed")
         val bounds = expand.getUnclippedBoundsInRoot()
         assertEquals(48.dp, bounds.right - bounds.left)
         assertEquals(48.dp, bounds.bottom - bounds.top)
+        assertEquals(text.top, bounds.top)
+        assertTrue(text.right <= bounds.left)
         expand.performClick()
         layouts.clear()
         description.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
@@ -1124,6 +1133,36 @@ class ChatScreenUiTest {
         assertFalse(layouts.single().hasVisualOverflow)
         compose.onNodeWithContentDescription("Tool description, expanded").performClick()
         expand.assertExists()
+    }
+
+    @Test fun aSentMessageScrollsToTheNewPhoneTurnButAFailedOneKeepsTheReaderInPlace() {
+        val turns = (1..30).joinToString(",") { n ->
+            val role = if (n % 2 == 1) "user" else "assistant"
+            """{"role":"$role","text":"Turn number $n","atMs":$n,"cut":false}"""
+        }
+        chatBody = """{"turns":[$turns],"more":false}"""
+        var attempt = 0
+        messageResponse = {
+            attempt++
+            if (attempt == 1) MockResponse().setResponseCode(500).setBody("{}") else MockResponse().setBody("""{"sent":true}""")
+        }
+        show()
+        compose.waitUntil(20_000) { textShown("Turn number 30") && !textShown(JUMP_TO_LATEST) }
+        compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex)).performScrollToIndex(0)
+        compose.waitUntil(20_000) { textShown(JUMP_TO_LATEST) }
+        compose.onNode(hasSetTextAction()).performTextInput("Phone hello")
+        compose.onNodeWithText("Send").performClick()
+        compose.waitUntil(20_000) { textShown(MESSAGE_FAILED) && textShown("Retry") }
+        // Item L5: Failed keeps the draft and the reader where they were.
+        compose.onNodeWithText(JUMP_TO_LATEST).assertIsDisplayed()
+        compose.onNodeWithText("Turn number 1").assertIsDisplayed()
+        chatBody = """{"turns":[$turns,{"role":"peer","name":"Phone","text":"[Sent from the owner's phone (Pixel) through ASB.]\nPhone hello",""" +
+            """"atMs":31,"cut":false,"fromPhone":true}],"more":false}"""
+        compose.onNodeWithText("Retry").performClick()
+        // Sent: the list goes to the end, and the next read follows the new phone turn.
+        compose.waitUntil(20_000) { textShown(MESSAGE_SENT) && textShown("Phone hello") && !textShown(JUMP_TO_LATEST) }
+        compose.onNodeWithText("Phone hello").assertIsDisplayed()
+        compose.onNodeWithText(JUMP_TO_LATEST).assertDoesNotExist()
     }
 
     @Test fun clippedMentionCannotBePickedUntilFullyVisible() {

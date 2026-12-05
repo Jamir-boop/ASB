@@ -35,6 +35,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -47,6 +48,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.text.BreakIterator
@@ -211,15 +213,25 @@ internal fun mentionScrollThumb(value: Int, maxValue: Int, viewport: Int): Pair<
     return start to (start + fraction)
 }
 
-/** Maximum rows visible in the mention list at once: 3 while the keyboard is open, 5 otherwise. */
-internal fun mentionMaxVisibleRows(imeVisible: Boolean): Int = if (imeVisible) 3 else 5
+/** Maximum rows visible in the mention list at once: with the keyboard open 4 on a window at least 800 dp tall, else 3; 5 otherwise. */
+internal fun mentionMaxVisibleRows(imeVisible: Boolean, windowHeight: Dp): Int = when {
+    !imeVisible -> 5
+    windowHeight >= 800.dp -> 4
+    else -> 3
+}
+
+/** The second line of a mention row: the app, the member machine, and the row age as the session cards show it. */
+internal fun mentionSubtitle(item: MentionItem, nowMs: Long): String =
+    listOf(item.provider, item.machine, idleAge(item.updatedAtMs, nowMs)).filter { it.isNotEmpty() }.joinToString(" · ")
 
 /** The mention list above the composer field: a header with the count and dismiss button, then a scrolling list of item buttons. */
 @Composable
 internal fun MentionList(mention: Mention, colors: ActivityColors, onPick: (MentionItem) -> Unit,
     onDismiss: () -> Unit = {}, imeVisible: Boolean = WindowInsets.ime.getBottom(LocalDensity.current) > 0) {
     val rowHeights = remember { mutableStateMapOf<Int, Int>() }
-    val maxRows = mentionMaxVisibleRows(imeVisible)
+    val windowHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
+    val maxRows = mentionMaxVisibleRows(imeVisible, windowHeight)
+    val nowMs = System.currentTimeMillis()
     val visibleCount = minOf(maxRows, mention.items.size)
     val measuredCapPx = (0 until visibleCount).sumOf { rowHeights[it] ?: 0 }
     val maxHeight = if (visibleCount > 0 && (0 until visibleCount).all { (rowHeights[it] ?: 0) > 0 }) {
@@ -289,8 +301,7 @@ internal fun MentionList(mention: Mention, colors: ActivityColors, onPick: (Ment
                         val title = remember(item.title, mention.query) { mentionTitleMatch(item.title, mention.query) }
                         Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp,
                             lineHeight = 18.sp)
-                        val sub = listOf(item.provider, item.machine).filter { it.isNotEmpty() }.joinToString(" · ")
-                        if (sub.isNotEmpty()) Text(sub, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 11.sp,
+                        Text(mentionSubtitle(item, nowMs), maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 11.sp,
                             lineHeight = 16.sp, color = colors.muted)
                     }
                 }

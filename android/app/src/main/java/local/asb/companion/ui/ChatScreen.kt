@@ -31,7 +31,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -64,6 +63,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -323,6 +328,8 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     // The first reply opens at its newest turn; later polls follow only while the reader is at the end.
     var opened by remember(id) { mutableStateOf(false) }
+    // After a Sent reply the next read goes to the end too, so the new phone turn shows (not after Failed or Refused).
+    var followSend by remember(id) { mutableStateOf(false) }
     val latest = rememberUpdatedState(state)
     LaunchedEffect(engine) {
         api.engineName(engine)?.takeIf { it.isNotBlank() }?.let { machineName = it }
@@ -396,8 +403,9 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                 val turns = next.reply?.turns
                 if (turns != null && turns.isNotEmpty()) {
                     val lastItem = (if (next.reply.more) 1 else 0) + chatEntries(turns).lastIndex
-                    if (!opened) {
+                    if (!opened || followSend) {
                         opened = true
+                        followSend = false
                         repeat(2) { withFrameNanos {} }
                         // The optional `more` line comes first in the list, then one item per entry.
                         scrollToEnd(list, lastItem)
@@ -482,7 +490,8 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                 else -> failureNotice
             }
             notice?.let {
-                Text(it, fontSize = 12.sp, color = if (failureNotice != null && it == failureNotice) colors.error else colors.muted,
+                Text(it, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp,
+                    color = if (failureNotice != null && it == failureNotice) colors.error else colors.muted,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp)
                         .semantics { liveRegion = LiveRegionMode.Polite })
             }
@@ -492,7 +501,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                 // would push the composer off the screen.
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     if (reply.turns.isEmpty()) {
-                        Text(CHAT_EMPTY, fontSize = 12.sp, color = colors.muted,
+                        Text(CHAT_EMPTY, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp, color = colors.muted,
                             modifier = Modifier.padding(16.dp))
                     } else {
                         val entries = chatEntries(reply.turns)
@@ -501,7 +510,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                                 contentPadding = PaddingValues(vertical = 16.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 if (reply.more) item(key = "more") {
-                                    Text(CHAT_OLDER, fontSize = 12.sp, color = colors.muted,
+                                    Text(CHAT_OLDER, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp, color = colors.muted,
                                         modifier = Modifier.fillMaxWidth().padding(horizontal = TranscriptInset),
                                         textAlign = TextAlign.Center)
                                 }
@@ -624,6 +633,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                             if (reply == MessageReply.Sent) {
                                 field = TextFieldValue()
                                 mention = Mention()
+                                followSend = true
                                 refreshAfterSend { pollKey++ }
                             }
                             // The field and its state line are the composer's; the chat itself reads again.
@@ -633,7 +643,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                 // An older PC sends no canMessage field: no composer and no line.
                 canMessage == false -> {
                     chatFooterLine(row, machineName)?.let {
-                        Text(it, fontSize = 12.sp, color = colors.muted,
+                        Text(it, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp, color = colors.muted,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp)
                                 .semantics { liveRegion = LiveRegionMode.Polite })
                     }
@@ -649,7 +659,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                 }
             }
             if (canMessage != true && openNote.isNotEmpty()) {
-                Text(openNote, fontSize = 12.sp, color = colors.muted,
+                Text(openNote, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp, color = colors.muted,
                     modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)
                         .semantics { liveRegion = LiveRegionMode.Polite })
             }
@@ -763,7 +773,7 @@ private fun ChatTopBar(
                     ) {
                         IconButton(onClick = onOpenOnPc, enabled = !openingOnPc,
                             modifier = Modifier.size(48.dp).semantics { traversalIndex = 1f }) {
-                            Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = OPEN_ON_PC,
+                            Icon(OpenOnPcIcon, contentDescription = OPEN_ON_PC,
                                 tint = if (openingOnPc) colors.muted else colors.text)
                         }
                     }
@@ -773,6 +783,22 @@ private fun ChatTopBar(
         }
     }
 }
+
+// The Open on PC glyph: a monitor outline (screen and stand), 1.8 wide with round caps like FiltersIcon.
+private val OpenOnPcIcon = ImageVector.Builder("OpenOnPc", 24.dp, 24.dp, 24f, 24f).apply {
+    path(stroke = SolidColor(Color.Black), strokeLineWidth = 1.8f, strokeLineCap = StrokeCap.Round,
+        strokeLineJoin = StrokeJoin.Round) {
+        moveTo(3f, 4f)
+        horizontalLineTo(21f)
+        verticalLineTo(16f)
+        horizontalLineTo(3f)
+        close()
+        moveTo(12f, 16f)
+        verticalLineTo(20f)
+        moveTo(8f, 20f)
+        horizontalLineTo(16f)
+    }
+}.build()
 
 /**
  * One turn, full width: the label line, then the Markdown body. Owner turns carry a 2 dp accent rule in the leading gutter.

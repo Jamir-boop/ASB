@@ -151,7 +151,7 @@ internal fun ChatToolRun(entry: ChatEntry.Tools, open: Boolean, onToggle: () -> 
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(chatRunAnnotated(entry.count, entry.failed, entry.stopped, colors.muted, colors.error), fontSize = 12.sp,
-                modifier = Modifier.weight(1f))
+                lineHeight = 18.sp, letterSpacing = 0.sp, modifier = Modifier.weight(1f))
             Icon(if (open) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
                 contentDescription = null, modifier = Modifier.size(18.dp), tint = colors.muted)
         }
@@ -167,55 +167,64 @@ internal fun ChatToolRun(entry: ChatEntry.Tools, open: Boolean, onToggle: () -> 
     }
 }
 
-/** One tool item: the state icon (muted; failed in the error color), the name in monospace, a status word when not complete, and the label. */
+/**
+ * The one text of a tool row: the name in monospace, the status word when not complete (running in the accent, failed in the
+ * error color, stopped muted), and the label in the muted color, separated by spaces.
+ */
+internal fun toolRowText(turn: ChatTurn, stale: Boolean, colors: ActivityColors): AnnotatedString = buildAnnotatedString {
+    val word = toolStatusWord(turn.state, stale)
+    val wordColor = when {
+        toolStatusIsError(turn.state) -> colors.error
+        turn.state == "stopped" -> colors.muted
+        else -> colors.accent
+    }
+    listOf(turn.name to SpanStyle(color = colors.text, fontFamily = FontFamily.Monospace),
+        word.orEmpty() to SpanStyle(color = wordColor), turn.text to SpanStyle(color = colors.muted))
+        .filter { it.first.isNotEmpty() }
+        .forEachIndexed { index, (text, style) ->
+            if (index > 0) append(" ")
+            withStyle(style) { append(text) }
+        }
+}
+
+/**
+ * One tool item: the state icon (muted; failed in the error color) and [toolRowText] on up to 2 lines at the full row width, with
+ * the expand arrow at the end of the row when the text is cut.
+ */
 @Composable
 private fun ToolRow(turn: ChatTurn, colors: ActivityColors, stale: Boolean) {
-    val running = turn.state == "running"
     var expanded by remember(turn.atMs, turn.name, turn.text) { mutableStateOf(false) }
     var overflows by remember(turn.atMs, turn.name, turn.text) { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth()) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Top) {
+        // Only the icon and the text share the row speech; the arrow keeps its own semantics.
         Row(
-            Modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = toolRowSpeech(turn, stale) },
+            Modifier.weight(1f).clearAndSetSemantics { contentDescription = toolRowSpeech(turn, stale) },
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.Top,
         ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (running) {
-                    Icon(painterResource(R.drawable.ic_tool_hourglass), contentDescription = null, modifier = Modifier.size(14.dp),
-                        tint = colors.muted)
-                } else {
-                    val icon = when (turn.state) {
-                        "done" -> Icons.Default.Check
-                        "failed" -> Icons.Default.Warning
-                        else -> Icons.Default.Clear
-                    }
-                    Icon(icon, contentDescription = null, modifier = Modifier.size(14.dp),
-                        tint = if (turn.state == "failed") colors.error else colors.muted)
+            // 2 dp centers the 14 dp icon on the 18 sp first line.
+            val iconModifier = Modifier.padding(top = 2.dp).size(14.dp)
+            if (turn.state == "running") {
+                Icon(painterResource(R.drawable.ic_tool_hourglass), contentDescription = null, modifier = iconModifier,
+                    tint = colors.muted)
+            } else {
+                val icon = when (turn.state) {
+                    "done" -> Icons.Default.Check
+                    "failed" -> Icons.Default.Warning
+                    else -> Icons.Default.Clear
                 }
-                Text(turn.name, fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = colors.text, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis)
-                toolStatusWord(turn.state, stale)?.let { word ->
-                    val color = when {
-                        toolStatusIsError(turn.state) -> colors.error
-                        turn.state == "stopped" -> colors.muted
-                        else -> colors.text
-                    }
-                    Text(word, fontSize = 12.sp, color = color, maxLines = 1)
-                }
+                Icon(icon, contentDescription = null, modifier = iconModifier,
+                    tint = if (turn.state == "failed") colors.error else colors.muted)
             }
-            if (turn.text.isNotEmpty()) {
-                Text(turn.text, fontSize = 12.sp, color = colors.muted, maxLines = if (expanded) Int.MAX_VALUE else 2,
-                    overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
-                    onTextLayout = {
-                        overflows = if (expanded) it.lineCount > 2 else it.lineCount == 2 && it.isLineEllipsized(1)
-                    })
-            }
+            Text(toolRowText(turn, stale, colors), fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp,
+                color = colors.muted, maxLines = if (expanded) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+                onTextLayout = {
+                    overflows = if (expanded) it.lineCount > 2 else it.lineCount == 2 && it.isLineEllipsized(1)
+                })
         }
         if (overflows) {
-            IconButton(onClick = { expanded = !expanded }, modifier = Modifier.align(Alignment.End).size(48.dp)) {
+            IconButton(onClick = { expanded = !expanded }, modifier = Modifier.size(48.dp)) {
                 Icon(if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
                     contentDescription = if (expanded) "Tool description, expanded" else "Tool description, collapsed",
                     modifier = Modifier.size(18.dp), tint = colors.muted)
