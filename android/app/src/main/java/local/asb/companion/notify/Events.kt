@@ -18,9 +18,18 @@ fun bits(row: Thread): Int {
         (if (row.questionAttention || actionNeedsAttention(row)) BIT_INPUT else 0)
 }
 
-internal fun Thread.openRequestId(): String = approval?.requestId ?: question?.requestId ?: ""
+private fun mark(row: Thread): Mark {
+    val bits = bits(row)
+    if (bits and BIT_INPUT == 0) return Mark(bits, row.completionAtMs, row.failedAtMs)
+    // The PC applies the mute separately to each kind; an open card alone is not attention.
+    return Mark(bits, row.completionAtMs, row.failedAtMs,
+        approvalRequestId = row.approval?.requestId?.takeIf { actionNeedsAttention(row) }.orEmpty(),
+        questionRequestId = row.question?.requestId?.takeIf { row.questionAttention }.orEmpty())
+}
 
-data class Event(val row: Thread, val kind: Int)
+enum class InputChange { APPROVAL, QUESTION, BOTH }
+
+data class Event(val row: Thread, val kind: Int, val inputChange: InputChange? = null)
 
 fun diff(
     baseline: Map<String, Mark>?,
@@ -32,14 +41,25 @@ fun diff(
         for (row in threads) {
             // The key is the same on every engine of a group, so a change of engine does not post again.
             val old = baseline[row.key] ?: Mark(0)
-            val now = bits(row)
+            val next = mark(row)
+            val now = next.bits
             // A newer result time is a new result also when the mark stayed set between two reads.
             val added = (now and old.bits.inv()) or
                 (if (now and BIT_DONE != 0 && old.doneAtMs > 0 && row.completionAtMs > old.doneAtMs) BIT_DONE else 0) or
                 (if (now and BIT_FAILED != 0 && old.failedAtMs > 0 && row.failedAtMs > old.failedAtMs) BIT_FAILED else 0)
-            val requestId = row.openRequestId()
-            val newRequest = now and old.bits and BIT_INPUT != 0 && requestId.isNotEmpty() && requestId != old.requestId
-            if (added and BIT_INPUT != 0 || newRequest) add(Event(row, BIT_INPUT))
+            val inputAdded = added and BIT_INPUT != 0
+            // A legacy mark cannot say which requests were already open. Learn their IDs without replacing its alert.
+            fun changed(before: String?, after: String?): Boolean =
+                !after.isNullOrEmpty() && (inputAdded || before != null && before != after)
+            val approvalChanged = changed(old.approvalRequestId, next.approvalRequestId)
+            val questionChanged = changed(old.questionRequestId, next.questionRequestId)
+            val inputChange = when {
+                approvalChanged && questionChanged -> InputChange.BOTH
+                approvalChanged -> InputChange.APPROVAL
+                questionChanged -> InputChange.QUESTION
+                else -> null
+            }
+            if (inputAdded || inputChange != null) add(Event(row, BIT_INPUT, inputChange))
             if (added and BIT_FAILED != 0) add(Event(row, BIT_FAILED))
             if (added and BIT_DONE != 0) add(Event(row, BIT_DONE))
         }
@@ -77,5 +97,5 @@ fun update(
     threads: List<Thread>,
     nowMs: Long = System.currentTimeMillis(),
 ): Map<String, Mark> = (baseline ?: emptyMap()).toMutableMap().apply {
-    for (row in threads) put(row.key, Mark(bits(row), row.completionAtMs, row.failedAtMs, row.openRequestId()))
+    for (row in threads) put(row.key, mark(row))
 }

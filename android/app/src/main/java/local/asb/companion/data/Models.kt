@@ -339,13 +339,15 @@ object ApprovalSerializer : KSerializer<PhoneApproval?> {
         encoder.encodeSerializableValue(PhoneApproval.serializer().nullable, value)
 }
 
-/** The saved attention bits, result times (0 when unknown), and open request ID of a row. */
+/** The saved attention bits, result times (0 when unknown), and request IDs for Needs input. */
 @Serializable
 data class Mark(
     val bits: Int,
     val doneAtMs: Long = 0,
     val failedAtMs: Long = 0,
-    val requestId: String = "",
+    // A saved Needs input mark from an older app has null instead of two IDs (empty when not alerting).
+    val approvalRequestId: String? = null,
+    val questionRequestId: String? = null,
 )
 
 @Serializable

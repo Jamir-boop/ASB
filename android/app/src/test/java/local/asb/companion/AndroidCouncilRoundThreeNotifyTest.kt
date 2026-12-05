@@ -31,6 +31,12 @@ class AndroidCouncilRoundThreeNotifyTest {
         assertEquals(listOf(Repost(child(), off)), textOffReposts(listOf(child()), listOf(off), ""))
     }
 
+    @Test fun aMutedQuestionIsRemovedWhileApprovalStillNeedsAttention() {
+        val muted = asking.copy(muted = true, questionAttention = false, actionRequired = true, actionAttention = true)
+        assertEquals(listOf(Repost(child(), muted)), textOffReposts(listOf(child()), listOf(muted), ""))
+        assertNull(childSpec(muted, BIT_INPUT, "studio-pc").words.bigText)
+    }
+
     @Test fun nothingChangesWithoutABigTextOrWithAQuestion() {
         assertEquals(emptyList<Repost>(), textOffReposts(listOf(child(bigText = false)), listOf(off), ""))
         assertEquals(emptyList<Repost>(), textOffReposts(listOf(child()), listOf(asking), ""))
