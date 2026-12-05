@@ -360,7 +360,7 @@ test('the Codex chat route gives an ETag, a 304 for the same tag with no decompr
   const { decompressions } = await import('../src/codex-chat.mjs').then((module) => module.getCodexChatStats());
   const first = await live.chatRaw(row.id);
   assert.equal(first.status, 200);
-  assert.match(first.etag, /^W\/"\d+-\d+-30-0"$/);
+  assert.match(first.etag, /^W\/"[\w-]{22}-30-0"$/);
   assert.equal(JSON.stringify(first.body).includes(plain), false, 'no path in the body');
   assert.equal(first.etag.includes(THREAD), false, 'no session ID in the tag');
   assert.deepEqual(first.body.turns.map((turn) => turn.text), ['A prompt.', 'A reply.']);
@@ -387,4 +387,27 @@ test('the Codex chat route gives an ETag, a 304 for the same tag with no decompr
   const withTools = await live.chatRaw(row.id, { query: '?tools=1', ifNoneMatch: changed.etag });
   assert.equal(withTools.status, 200);
   assert.match(withTools.etag, /-30-1"$/);
+});
+
+
+test('the Codex route ignores a newest-page ETag for before and gives 400 for bad or stale cursors', async (t) => {
+  const f = await fixture(t);
+  const file = path.join(f.dataDir, 'sessions', `rollout-${THREAD}.jsonl`);
+  const records = Array.from({ length: 75 }, (_, i) => JSON.stringify(userMessage(1, `Turn ${i + 1}`))).join('\n') + '\n';
+  await writeFile(file, records);
+  seedThread(f.databasePath, THREAD, file);
+  const row = codexRow({ dataDir: f.dataDir });
+  const live = await server(t, { home: f.home, rows: [row] });
+  const first = await live.chatRaw(row.id);
+  assert.ok(first.body.older);
+  const query = `?before=${encodeURIComponent(first.body.older)}`;
+  const older = await live.chatRaw(row.id, { query, ifNoneMatch: first.etag });
+  assert.deepEqual([older.status, older.etag, older.body.turns[0].text, older.body.turns.at(-1).text], [200, null, 'Turn 16', 'Turn 45']);
+  for (const query of ['?before=bad', '?before=%0A', '?before=a&before=b']) {
+    const bad = await live.chatRaw(row.id, { query });
+    assert.deepEqual([bad.status, bad.body], [400, { error: 'Invalid chat cursor.' }]);
+  }
+  await writeFile(file, records + JSON.stringify(userMessage(2, 'Changed')) + '\n');
+  const stale = await live.chatRaw(row.id, { query });
+  assert.deepEqual([stale.status, stale.body], [400, { error: 'Invalid chat cursor.' }]);
 });

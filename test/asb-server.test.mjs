@@ -792,8 +792,14 @@ test('the chat route gives the contract body for a local Claude Desktop Code row
   const get = (threadId, query = '') => fetch(`${base}/api/threads/${encodeURIComponent(threadId)}/chat${query}`);
   const reply = await get(id, '?limit=1');
   assert.equal(reply.status, 200);
-  assert.deepEqual(await reply.json(), { api: 1, threadId: id, more: true,
+  const { older, ...newest } = await reply.json();
+  assert.ok(older);
+  assert.deepEqual(newest, { api: 1, threadId: id, more: true,
     turns: [{ role: 'assistant', text: 'Made-up reply.', atMs: Date.parse('2026-11-01T00:00:02.000Z'), cut: false }] });
+  const previous = await get(id, `?before=${encodeURIComponent(older)}`);
+  assert.equal(previous.status, 200);
+  assert.deepEqual(await previous.json(), { api: 1, threadId: id, more: false,
+    turns: [{ role: 'user', text: 'Made-up prompt.', atMs: Date.parse('2026-11-01T00:00:01.000Z'), cut: false }] });
   assert.deepEqual(await (await get(id)).json(), { api: 1, threadId: id, more: false, turns: [
     { role: 'user', text: 'Made-up prompt.', atMs: Date.parse('2026-11-01T00:00:01.000Z'), cut: false },
     { role: 'assistant', text: 'Made-up reply.', atMs: Date.parse('2026-11-01T00:00:02.000Z'), cut: false }] });

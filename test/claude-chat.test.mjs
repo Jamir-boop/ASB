@@ -4,7 +4,6 @@ import { execFileSync } from 'node:child_process';
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import * as chat from '../src/claude-chat.mjs';
 import { fitChatTurns, parseClaudeChat, readClaudeChat, validChatReply } from '../src/claude-chat.mjs';
 
 const at = (second) => `2026-11-01T00:00:${String(second).padStart(2, '0')}.000Z`;
@@ -57,7 +56,9 @@ test('the reader keeps only the newest turns of the limit and sets more when old
   const records = [];
   for (let n = 1; n <= 40; n++) records.push({ type: 'user', timestamp: at(n), message: { content: `Prompt ${n}.` } });
   await writeFile(file, jsonl(records));
-  assert.deepEqual(await readClaudeChat(file, { limit: 1 }), { turns: [{ role: 'user', text: 'Prompt 40.', atMs: atMs(40), cut: false }], more: true });
+  const { older, ...one } = await readClaudeChat(file, { limit: 1 });
+  assert.ok(older);
+  assert.deepEqual(one, { turns: [{ role: 'user', text: 'Prompt 40.', atMs: atMs(40), cut: false }], more: true });
   const newest = await readClaudeChat(file, { limit: 30 });
   assert.deepEqual(newest.turns.map((turn) => turn.text), Array.from({ length: 30 }, (_, i) => `Prompt ${i + 11}.`));
   assert.equal(newest.more, true);
@@ -94,7 +95,7 @@ test('the reply stays under 256 KiB of JSON and drops the oldest turns with more
   assert.deepEqual(fitChatTurns(small, false, measure), { turns: small, more: false });
 });
 
-test('a transcript above 8 MiB reads only its tail and sets more true', async (t) => {
+test('a transcript above 8 MiB keeps the more flag and does not expose filler', async (t) => {
   const { file } = await fixture(t);
   const filler = Array.from({ length: 12_000 }, (_, n) => ({ type: 'file-history-snapshot', snapshot: { n, blob: `OLDESTMARKER${n}`.padEnd(1000, '.') } }));
   await writeFile(file, jsonl(filler.concat([{ type: 'user', timestamp: at(2), message: { content: 'Newest prompt.' } },
@@ -109,9 +110,8 @@ test('a transcript above 8 MiB reads only its tail and sets more true', async (t
   assert.equal(reply.turns.length, 2);
 });
 
-test('the reader caches nothing and the module exports only functions', async (t) => {
+test('the reader caches no text between reads', async (t) => {
   const { file } = await fixture(t);
-  assert.deepEqual(Object.keys(chat).sort(), ['MAX_REPLY_BYTES', 'claudeChatFile', 'fitChatTurns', 'parseClaudeChat', 'readClaudeChat', 'validChatReply']);
   await writeFile(file, jsonl([{ type: 'user', timestamp: at(1), message: { content: 'First read.' } }]));
   assert.equal((await readClaudeChat(file)).turns[0].text, 'First read.');
   await writeFile(file, jsonl([{ type: 'user', timestamp: at(1), message: { content: 'Second read.' } }]));
@@ -580,4 +580,36 @@ test('the size cut measures the collapsed reply, so a run that fits only after c
   assert.equal(items.length, 13);
   assert.deepEqual(items.at(-1), { role: 'tool', more: 28 });
   assert.equal(reply.turns.length, count + 13);
+});
+
+
+test('Claude chat pages backwards, keeps tool states, and stops at the 300-turn boundary', async (t) => {
+  const { file } = await fixture(t);
+  const record = (n) => ({ type: 'user', timestamp: at(1), message: { content: `Turn ${n}` } });
+  const turns = Array.from({ length: 75 }, (_, index) => record(index + 1));
+  turns.splice(44, 0,
+    { type: 'assistant', timestamp: at(1), message: { id: 'tools', content: [{ type: 'tool_use', id: 'a', name: 'Read', input: {} }] } },
+    { type: 'user', timestamp: at(1), message: { content: [{ type: 'tool_result', tool_use_id: 'a', is_error: true }] } });
+  await writeFile(file, jsonl(turns));
+  const texts = (start, count) => Array.from({ length: count }, (_, index) => `Turn ${index + start}`);
+  const first = await readClaudeChat(file, { tools: true });
+  assert.deepEqual(first.turns.map(({ text }) => text), texts(46, 30));
+  const second = await readClaudeChat(file, { before: first.older, tools: true });
+  assert.deepEqual(second.turns.filter(({ role }) => role !== 'tool').map(({ text }) => text), texts(16, 30));
+  assert.deepEqual(second.turns.filter(({ role }) => role === 'tool').map(({ state }) => state), ['failed']);
+  assert.deepEqual((await readClaudeChat(file, { before: first.older })).turns.map(({ text }) => text), texts(16, 30));
+  const third = await readClaudeChat(file, { before: second.older, tools: true });
+  assert.deepEqual(third.turns.map(({ text }) => text), texts(1, 15));
+  assert.equal(third.older, undefined);
+  await assert.rejects(readClaudeChat(file, { before: 'bad' }), /Invalid chat cursor\./);
+  await writeFile(file, jsonl(Array.from({ length: 325 }, (_, index) => record(index + 1))));
+  await assert.rejects(readClaudeChat(file, { before: first.older }), /Invalid chat cursor\./);
+  const all = [];
+  let before;
+  do {
+    const page = await readClaudeChat(file, { before });
+    all.unshift(...page.turns.map(({ text }) => text));
+    before = page.older;
+  } while (before);
+  assert.deepEqual(all, texts(26, 300));
 });

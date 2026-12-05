@@ -12,7 +12,7 @@ import { USAGE_PERIODS } from './usage-aggregation.mjs';
 import { CLAUDE_QUESTION, MUTE_DURATIONS_MS, NEXT_STEP, QUESTION_TEXT, REAL_QUESTION, SOURCE_DIR } from './switchboard.mjs';
 import { safeAgyText } from './agy-mailbox.mjs';
 import { answersFor, checkedDecision, MAX_WAIT_MS, PROVIDERS, REPLACED_ERROR } from './claude-questions.mjs';
-import { claudeChatFile, MAX_REPLY_BYTES as CHAT_MAX_REPLY_BYTES, readClaudeChat, validChatReply } from './claude-chat.mjs';
+import { claudeChatFile, MAX_REPLY_BYTES as CHAT_MAX_REPLY_BYTES, readClaudeChat, validChatReply, validChatCursor, INVALID_CHAT_CURSOR } from './claude-chat.mjs';
 import { openCodeDeliverOutcome, readOpenCodeChat } from './opencode-chat.mjs';
 import { FILE_ID_RE, FILE_MISSING, formatAttachmentSize, MAX_FILES_PER_MESSAGE } from './phone-files.mjs';
 import { readCodexChat, readCodexChatReply } from './codex-chat.mjs';
@@ -547,16 +547,20 @@ export function createAsbServer({
   };
   // The P1 chat reply of one local Desktop Code row, or the P1 404. The member route and the loopback route share it.
   // Contract T: `tools` adds the tool items of the transcript.
-  const threadChat = async (thread, limit = 0, tools = false) => {
+  const badChatCursor = { status: 400, body: { error: INVALID_CHAT_CURSOR } };
+  const threadChat = async (thread, limit = 0, tools = false, before) => {
+    const options = { ...(limit ? { limit } : {}), tools, before };
+    const readError = (error) => (error?.message === INVALID_CHAT_CURSOR || before !== undefined && error?.code === 'ENOENT') ? badChatCursor
+      : { status: 404, body: { error: 'No chat for this session.' } };
     // Contract H3: a local Codex row reads its rollout tail (`readCodexChat`); a member row reaches here only through chatMember.
     if (thread?.provider === 'codex') {
       if (thread.remote || thread.remoteCache) return { status: 404, body: { error: 'No chat for this session.' } };
       const rolloutPath = await codexRolloutPath(thread);
       if (!rolloutPath) return { status: 404, body: { error: 'No chat for this session.' } };
       try {
-        const chat = await readCodexChat(rolloutPath, { ...(limit ? { limit } : {}), ...(tools ? { tools } : {}) });
+        const chat = await readCodexChat(rolloutPath, options);
         return { status: 200, body: { api: 1, threadId: thread.id, ...chat } };
-      } catch { return { status: 404, body: { error: 'No chat for this session.' } }; }
+      } catch (error) { return readError(error); }
     }
     // Contract H1: a Desktop app row and a Claude Code CLI row read the same transcript (`readClaudeChat`).
     // Contract H2: a local OpenCode row reads its own database (`readOpenCodeChat`); a member row reaches here only through chatMember.
@@ -566,9 +570,9 @@ export function createAsbServer({
       if (typeof dataDir !== 'string' || !dataDir) return { status: 404, body: { error: 'No chat for this session.' } };
       try {
         const chat = await readOpenCodeChat({ dbPath: path.join(dataDir, 'opencode.db'), sessionId: String(thread.externalId),
-          ...(limit ? { limit } : {}), ...(tools ? { tools } : {}) });
+          ...options });
         return { status: 200, body: { api: 1, threadId: thread.id, ...chat } };
-      } catch { return { status: 404, body: { error: 'No chat for this session.' } }; }
+      } catch (error) { return readError(error); }
     }
     const sessionIds = thread?.[CLI_SESSION_IDS];
     if (thread?.provider !== 'claude-desktop-code' || thread.remote || thread.remoteCache || !sessionIds?.length) {
@@ -579,9 +583,8 @@ export function createAsbServer({
       const source = (Array.isArray(sources) ? sources : []).find((item) => item.id === thread.sourceId);
       const file = await claudeChatFile(source?.projectsDir, sessionIds);
       if (!file) return { status: 404, body: { error: 'No chat for this session.' } };
-      return { status: 200, body: { api: 1, threadId: thread.id, ...await readClaudeChat(file, {
-        ...(limit ? { limit } : {}), ...(tools ? { tools } : {}) }) } };
-    } catch { return { status: 404, body: { error: 'No chat for this session.' } }; }
+      return { status: 200, body: { api: 1, threadId: thread.id, ...await readClaudeChat(file, options) } };
+    } catch (error) { return readError(error); }
   };
   const server = http.createServer(async (request, response) => {
     let url;
@@ -1373,14 +1376,21 @@ export function createAsbServer({
       try { threadId = decodeURIComponent(chatRoute); } catch {}
       const limit = url.searchParams.getAll('limit');
       const toolsValues = url.searchParams.getAll('tools');
+      const cursors = url.searchParams.getAll('before');
+      const before = cursors[0];
+      if (cursors.length > 1 || (before !== undefined && !validChatCursor(before))) {
+        sendJson(response, badChatCursor.status, badChatCursor.body);
+        return;
+      }
       const tools = toolsValues.length === 1 && toolsValues[0] === '1';
-      if (threadId === null || [...url.searchParams.keys()].some((name) => name !== 'limit' && name !== 'tools') || limit.length > 1
+      if (threadId === null || [...url.searchParams.keys()].some((name) => !['limit', 'tools', 'before'].includes(name)) || limit.length > 1
         || (limit.length && (!/^[1-9][0-9]?$/.test(limit[0]) || Number(limit[0]) > 30))
         || toolsValues.length > 1 || (toolsValues.length && toolsValues[0] !== '1')) {
         sendJson(response, 400, { error: 'Invalid query.' });
         return;
       }
       const noChat = () => sendJson(response, 404, { error: 'No chat for this session.' });
+      const invalidCursor = () => sendJson(response, badChatCursor.status, badChatCursor.body);
       try {
         const thread = await findThreadForAction(threadId);
         // Contract P2b §2: a member row at home only with the home sendText and the member's chat flag, forwarded and checked.
@@ -1388,32 +1398,43 @@ export function createAsbServer({
           if (!sendTextReady() || thread.chat !== true || !machineGroup?.fetchMember) { noChat(); return; }
           // Contract T: the member gets `tools=1` only when the phone asked and the member exports `phoneTools`.
           const memberTools = tools && machineGroup.phoneTools?.(thread.machineId) === true;
+          const memberOlder = machineGroup.chatOlder?.(thread.machineId) === true;
+          if (before !== undefined && !memberOlder) { invalidCursor(); return; }
           const memberThreadId = thread.id.slice(`m:${thread.machineId}:`.length);
+          const query = new URLSearchParams({ threadId: memberThreadId });
+          if (memberTools) query.set('tools', '1');
+          if (memberOlder) query.set('limit', limit[0] ?? '30');
+          if (before !== undefined) query.set('before', before);
           let reply;
-          try { reply = await machineGroup.fetchMember(thread.machineId,
-            `/peer/v1/chat?threadId=${encodeURIComponent(memberThreadId)}${memberTools ? '&tools=1' : ''}`,
+          try { reply = await machineGroup.fetchMember(thread.machineId, `/peer/v1/chat?${query}`,
             { timeoutMs: 10_000, maxBytes: CHAT_MAX_REPLY_BYTES }); } catch { reply = null; }
+          if (before !== undefined && reply?.status === 400) { invalidCursor(); return; }
           const value = reply?.status === 200 ? validChatReply(reply.body) : null;
           if (!value) { sendJson(response, 503, { error: 'Cannot load the chat. Retrying.' }); return; }
-          sendJson(response, 200, value);
+          const { older, ...chat } = value;
+          sendJson(response, 200, memberOlder && older ? value : chat);
           return;
         }
         // Contract H3b: a local Codex chat reply has a conditional ETag (the file size and change time, no text), so a phone
         // that polls an unchanged log gets a 304 and the engine reads nothing. No reader at all gives the plain 404 below.
         if (thread?.provider === 'codex' && !thread.remote && !thread.remoteCache && thread.chat) {
           const rolloutPath = await codexRolloutPath(thread);
-          if (!rolloutPath) { noChat(); return; }
+          if (!rolloutPath) { if (before !== undefined) invalidCursor(); else noChat(); return; }
           const reply = await readCodexChatReply(rolloutPath, { threadId: thread.id,
             ...(limit.length ? { limit: Number(limit[0]) } : {}), ...(tools ? { tools } : {}),
-            ifNoneMatch: request.headers['if-none-match'] ?? '' });
-          response.setHeader('ETag', reply.etag);
+            before, ifNoneMatch: request.headers['if-none-match'] ?? '' });
+          if (reply.etag) response.setHeader('ETag', reply.etag);
           if (reply.status === 304) { response.writeHead(304); response.end(); return; }
           sendJson(response, reply.status, reply.body);
           return;
         }
-        const value = await threadChat(thread, limit.length ? Number(limit[0]) : 0, tools);
-        sendJson(response, value.status, value.body);
-      } catch { noChat(); }
+        const value = await threadChat(thread, limit.length ? Number(limit[0]) : 0, tools, before);
+        if (before !== undefined && value.status === 404) invalidCursor();
+        else sendJson(response, value.status, value.body);
+      } catch (error) {
+        if (error?.message === INVALID_CHAT_CURSOR || before !== undefined && error?.code === 'ENOENT') invalidCursor();
+        else noChat();
+      }
       return;
     }
 
@@ -1524,7 +1545,7 @@ export function createAsbServer({
   if (claudeQuestions) server.answerLocalThread = (threadId, body, device) => answerThread(threadId, body, true, {}, device);
   // Contract P2b: the member routes of /peer/v1/chat and /peer/v1/message. The member's own switches gate them.
   // Contract T: `tools` adds the tool items (`/peer/v1/chat?...&tools=1`).
-  server.chatMember = async (threadId, { tools = false } = {}) => {
+  server.chatMember = async (threadId, { tools = false, limit = 0, before } = {}) => {
     const thread = await findThreadForAction(threadId);
     // The member runs its own chat reader for a LOCAL row with a reader (Desktop app or Claude Code CLI, contract H1; an OpenCode
     // row, contract H2; a Codex row, contract H3); any other row is the peer body's 404.
@@ -1533,7 +1554,7 @@ export function createAsbServer({
         || thread.provider === 'claude-desktop-code' && thread[CLI_SESSION_IDS]?.length)) {
       return { status: 404, body: { error: 'Thread not found' } };
     }
-    return threadChat(thread, 0, tools === true);
+    return threadChat(thread, limit, tools === true, before);
   };
   server.messageMember = (threadId, body, device) => messageThread(threadId, body, {}, device, true);
   server.hasOpenPhoneRequests = () => Boolean(claudeQuestions?.openRecords().length);

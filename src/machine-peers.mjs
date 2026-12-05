@@ -162,7 +162,8 @@ export function validExport(value, member) {
   // Contract T: the member's tool items of the chat. Only boolean true, and never a key of phoneMessages.
   const phoneTools = value.phoneTools === true;
   return { refreshIntervalMs: value.refreshIntervalMs === 2_000 ? 2_000 : 5_000, rows, keys, incoming,
-    ...(phoneAnswers ? { phoneAnswers } : {}), ...(phoneMessages ? { phoneMessages } : {}), ...(phoneTools ? { phoneTools } : {}) };
+    ...(phoneAnswers ? { phoneAnswers } : {}), ...(phoneMessages ? { phoneMessages } : {}), ...(phoneTools ? { phoneTools } : {}),
+    ...(value.chatOlder === true ? { chatOlder: true } : {}) };
 }
 
 // Plan 13.4.3: add the rows of each member to this engine's dashboard, in place.

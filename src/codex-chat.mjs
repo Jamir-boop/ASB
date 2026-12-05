@@ -4,8 +4,7 @@ import { createReadStream, promises as fs } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 import zlib from 'node:zlib';
 import { cutText } from './activity-messages.mjs';
-import { fitChatTurns } from './claude-chat.mjs';
-import { readTail } from './codex-data.mjs';
+import { chatBefore, chatFileIdentity, chatPage, chatSnapshotTag, CHAT_HISTORY_LIMIT, CHAT_POSITION, INVALID_CHAT_CURSOR, readChatTail } from './claude-chat.mjs';
 import { isPhonePeer } from './claude-data.mjs';
 import { applyPhoneAttachments } from './phone-files.mjs';
 
@@ -15,6 +14,7 @@ const MAX_NAME = 128;
 const MAX_TAIL_BYTES = 8 * 1024 * 1024;
 // A long log keeps only its newest turns; the reply takes the newest `limit` of them.
 const MAX_KEPT_TURNS = 200;
+const MAX_PACKED_HISTORY_BYTES = 8 * 1024 * 1024;
 // A compressed log cannot seek, so a very large one is read whole: the frame header refuses one over this cap before any
 // decompression, and a stream that still reaches it is refused too (never old turns as the newest).
 const MAX_DECOMPRESSED_BYTES = 512 * 1024 * 1024;
@@ -119,8 +119,8 @@ const keptTurn = (turn) => {
 };
 
 // The turns of one rollout, fed one line at a time, oldest first, before the limit and the size cut. Keeps the newest
-// MAX_KEPT_TURNS finished turns only. Pure: no I/O.
-function codexChatParser() {
+// `maxTurns` finished turns only. Pure: no I/O.
+function codexChatParser(maxTurns = MAX_KEPT_TURNS) {
   const turns = [];
   // The session IDs of the phone rows that wrote to this session (from their peer header): a send_message to one is a reply.
   const phoneSessions = new Set();
@@ -132,13 +132,14 @@ function codexChatParser() {
   let assistant = null;
   let assistantUnits = 0; // an upper bound of the code points of the joined assistant text
   let last = null; // the chat record accepted just before it, with its shape, for the cross-shape duplicate drop
-  const push = (turn) => {
-    turns.push(keptTurn(turn));
-    if (turns.length > MAX_KEPT_TURNS) { turns.shift(); dropped = true; }
+  let position;
+  const push = (turn, at = position) => {
+    turns.push(Object.defineProperty(keptTurn(turn), CHAT_POSITION, { value: at }));
+    if (turns.length > maxTurns) { turns.shift(); dropped = true; }
   };
   const flush = () => {
     if (!assistant) return;
-    push({ role: 'assistant', text: assistant.texts.join('\n\n'), atMs: assistant.atMs });
+    push({ role: 'assistant', text: assistant.texts.join('\n\n'), atMs: assistant.atMs }, assistant.position);
     assistant = null;
     assistantUnits = 0;
   };
@@ -172,7 +173,7 @@ function codexChatParser() {
   };
   const addAssistant = (shape, message, atMs) => {
     if (!message.length || !keep(shape, { role: 'assistant', text: message })) return;
-    if (!assistant) { assistant = { texts: [], atMs }; assistantUnits = 0; }
+    if (!assistant) { assistant = { texts: [], atMs, position }; assistantUnits = 0; }
     assistant.texts.push(message);
     assistantUnits += message.length;
     // More than 2 units per code point: past this the kept text is only the first MAX_TEXT points, so join and cut once here.
@@ -182,7 +183,8 @@ function codexChatParser() {
     }
   };
   // One rollout line; a line without a chat record marker is skipped before JSON.parse.
-  const line = (text) => {
+  const line = (text, at = 0) => {
+    position = at;
     if (!text.trim() || !RECORD_MARKER.test(text)) return;
     let record;
     try { record = JSON.parse(text); } catch { return; }
@@ -229,23 +231,21 @@ export function parseCodexChat(text = '', { tools = false } = {}) {
   return parser.finish().turns.map((turn) => applyPhoneAttachments(turn, { tools }));
 }
 
-// The bytes of the route reply, `api` and a worst-case threadId included, so the whole reply stays under the cap.
-const replyBytes = (turns, more) => Buffer.byteLength(JSON.stringify({ api: 1, threadId: 'x'.repeat(512), turns, more }));
-
 // The turns of a compressed log (`<rolloutPath>.zst`, while the plain log is gone), one line at a time through the async zstd
 // stream. Throws when the stream fails, when Node has no zstd, when the frame header gives no content size or a size over
 // MAX_DECOMPRESSED_BYTES (before any decompression), and when the stream still reaches that cap. The event loop gets a turn
 // every STREAM_YIELD_LINES lines.
 // shortcut: the frame header count covers only the first frame; a plain stream over the cap throws instead of showing old turns.
 // shortcut: a line longer than MAX_STREAM_LINE_BYTES is skipped (a huge tool output), upgrade if a chat line can be that long.
-async function readCompressedTurns(filePath) {
+async function readCompressedTurns(filePath, frameSize) {
   if (typeof zlib.createZstdDecompress !== 'function') {
     throw new Error('Compressed Codex rollouts need a Node.js with zlib zstd support (22.15 or later).');
   }
   // Refuse a huge log from its header alone: a decompression of it would block the engine and could show old turns as newest.
-  if (zstdFrameContentSize(await readZstdHeader(filePath)) > MAX_DECOMPRESSED_BYTES) throw zstdFrameError('The log is too large.');
+  if (frameSize > MAX_DECOMPRESSED_BYTES) throw zstdFrameError('The log is too large.');
   chatMetrics.decompressions += 1;
-  const parser = codexChatParser();
+  const parser = codexChatParser(CHAT_HISTORY_LIMIT + 1);
+  let lineNumber = 0;
   let decompressed = 0;
   let sinceYield = 0;
   let pending = [];
@@ -262,7 +262,8 @@ async function readCompressedTurns(filePath) {
     pendingBytes += piece.length;
   };
   const end = () => {
-    if (!skipping) parser.line(Buffer.concat(pending).toString('utf8'));
+    if (!skipping) parser.line(Buffer.concat(pending).toString('utf8'), lineNumber);
+    lineNumber++;
     skipping = false;
     pending = [];
     pendingBytes = 0;
@@ -296,71 +297,75 @@ async function readCompressedTurns(filePath) {
   }
   end();
   const { turns, dropped } = parser.finish();
-  return { turns, more: dropped };
+  return { turns, more: dropped, pageable: decompressed <= MAX_PACKED_HISTORY_BYTES };
 }
 
-// The turns of a plain log (its last 8 MiB), and `more` when the log is larger than that.
-async function readPlainTurns(filePath) {
-  const { text, size } = await readTail(filePath, MAX_TAIL_BYTES);
-  const parser = codexChatParser();
-  for (const line of text.split('\n')) parser.line(line);
-  const { turns, dropped } = parser.finish();
-  return { turns, more: dropped || size > MAX_TAIL_BYTES };
-}
-
-// One parse per rollout path at a time: a second call for the same path while one runs shares it. Nothing is kept after.
+// A simultaneous read of one compressed snapshot shares its parse. Nothing is kept after it.
 const chatReads = new Map();
-function readRolloutTurns(rolloutPath) {
-  if (chatReads.has(rolloutPath)) return chatReads.get(rolloutPath);
-  // Codex deletes the plain log when it compresses it and keeps the plain path in its database; the plain log wins when both exist.
-  const read = (async () => {
-    if (rolloutPath.toLowerCase().endsWith('.zst')) return readCompressedTurns(rolloutPath);
-    try {
-      await fs.stat(rolloutPath);
-    } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
-      const packed = `${rolloutPath}.zst`;
-      await fs.stat(packed).catch(() => { throw error; });
-      return readCompressedTurns(packed);
-    }
-    return readPlainTurns(rolloutPath);
-  })();
-  const clear = () => { if (chatReads.get(rolloutPath) === read) chatReads.delete(rolloutPath); };
+function compressedTurns(file, scope, frameSize) {
+  const key = JSON.stringify(scope);
+  if (chatReads.has(key)) return chatReads.get(key);
+  const read = readCompressedTurns(file, frameSize);
+  const clear = () => { chatReads.delete(key); };
   read.then(clear, clear);
-  chatReads.set(rolloutPath, read);
+  chatReads.set(key, read);
   return read;
 }
 
-// The reply body of the chat route: the newest `limit` turns of the rollout, and `more` when older turns exist.
-export async function readCodexChat(rolloutPath, { limit = MAX_TURNS, tools = false } = {}) {
+async function rolloutFile(rolloutPath) {
   if (typeof rolloutPath !== 'string' || !rolloutPath) throw new Error('No Codex rollout path.');
+  try { return [rolloutPath, await fs.stat(rolloutPath)]; }
+  catch (error) {
+    if (error.code !== 'ENOENT' || rolloutPath.toLowerCase().endsWith('.zst')) throw error;
+    const packed = `${rolloutPath}.zst`;
+    return [packed, await fs.stat(packed).catch(() => { throw error; })];
+  }
+}
+
+async function rolloutPage(file, stat, { limit, tools, before }) {
   const count = Number.isInteger(limit) && limit >= 1 && limit <= MAX_TURNS ? limit : MAX_TURNS;
-  const { turns, more } = await readRolloutTurns(rolloutPath);
-  // Contract F: a phone turn's `Attached file:` lines lose the PC path; with `tools` they become `attachments`.
-  const mapped = turns.map((turn) => applyPhoneAttachments(turn, { tools }));
-  return fitChatTurns(mapped.slice(-count), more || turns.length > count, replyBytes);
+  const scope = chatFileIdentity(file, stat);
+  const position = chatBefore(before, scope);
+  const page = (turns, truncated, final, pageable = true) => {
+    const mapped = turns.map((turn) => Object.defineProperty(applyPhoneAttachments(turn, { tools }),
+      CHAT_POSITION, { value: turn[CHAT_POSITION] }));
+    return chatPage(mapped, count, position, pageable ? scope : null, { truncated, final });
+  };
+  if (file.toLowerCase().endsWith('.zst')) {
+    const size = zstdFrameContentSize(await readZstdHeader(file));
+    if (position !== null && size > MAX_PACKED_HISTORY_BYTES) throw new Error(INVALID_CHAT_CURSOR);
+    const { turns, more, pageable } = await compressedTurns(file, scope, size);
+    if (position !== null && (!pageable || JSON.stringify(scope) !== JSON.stringify(chatFileIdentity(file, await fs.stat(file))))) {
+      throw new Error(INVALID_CHAT_CURSOR);
+    }
+    return page(turns, more, true, pageable);
+  }
+  return readChatTail(file, stat, MAX_TAIL_BYTES, (text, offset, truncated, final) => {
+    const parser = codexChatParser(CHAT_HISTORY_LIMIT + 1);
+    for (const line of text.split('\n')) {
+      parser.line(line, offset);
+      offset += Buffer.byteLength(line) + 1;
+    }
+    const { turns, dropped } = parser.finish();
+    return page(turns, truncated || dropped, final);
+  }, position !== null);
+}
+
+export async function readCodexChat(rolloutPath, options = {}) {
+  return rolloutPage(...await rolloutFile(rolloutPath), options);
 }
 
 // The ETag of a Codex chat reply: the file that is read (the plain log or its `.zst`), its size and change time, and the query.
 // No path, no session ID, and no text go into it, so it is safe to send to a phone.
-const chatEtag = (stat, limit, tools) => `W/"${stat.size}-${Math.trunc(stat.mtimeMs)}-${limit}-${tools ? 1 : 0}"`;
+const chatEtag = (file, stat, limit, tools) => `W/"${chatSnapshotTag(chatFileIdentity(file, stat))}-${limit}-${tools ? 1 : 0}"`;
 
 // The route answer for a local Codex row, with a conditional ETag: a `stat` of the file that the reader would read (the plain log
 // when it exists, else its `.zst`) gives the tag, `If-None-Match` equal gives 304 with no read, and a read gives 200 with the tag.
 // `threadId` is the row ID; the body and the tag never hold the rollout path. Throws when the row has no readable rollout.
-export async function readCodexChatReply(rolloutPath, { threadId, limit = MAX_TURNS, tools = false, ifNoneMatch = '' } = {}) {
-  if (typeof rolloutPath !== 'string' || !rolloutPath) throw new Error('No Codex rollout path.');
+export async function readCodexChatReply(rolloutPath, { threadId, limit = MAX_TURNS, tools = false, before, ifNoneMatch = '' } = {}) {
   const count = Number.isInteger(limit) && limit >= 1 && limit <= MAX_TURNS ? limit : MAX_TURNS;
-  // Codex deletes the plain log when it compresses it: the plain log wins when both exist, as in `readRolloutTurns`.
-  let stat;
-  try {
-    stat = await fs.stat(rolloutPath);
-  } catch (error) {
-    if (error.code !== 'ENOENT') throw error;
-    const packed = rolloutPath.toLowerCase().endsWith('.zst') ? rolloutPath : `${rolloutPath}.zst`;
-    stat = await fs.stat(packed).catch(() => { throw error; });
-  }
-  const etag = chatEtag(stat, count, tools);
-  if (ifNoneMatch === etag) return { status: 304, etag };
-  return { status: 200, etag, body: { api: 1, threadId, ...await readCodexChat(rolloutPath, { limit: count, tools }) } };
+  const [file, stat] = await rolloutFile(rolloutPath);
+  const etag = before === undefined ? chatEtag(file, stat, count, tools) : null;
+  if (etag && ifNoneMatch === etag) return { status: 304, etag };
+  return { status: 200, etag, body: { api: 1, threadId, ...await rolloutPage(file, stat, { limit: count, tools, before }) } };
 }

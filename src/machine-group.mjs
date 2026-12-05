@@ -421,7 +421,8 @@ export function createMachineGroup({ file = groupPath(), gateway, server = () =>
       return request({ member: state.member, path, tls: await tls(), lastAddress: state.lastAddress, timeoutMs,
         ...(maxBytes ? { maxBytes } : {}) });
     },
-    // Contract T: the member's last export has the tool item flag (an old member has none).
+    // Chat capabilities come from the member's last export. An older member can omit them.
+    chatOlder: (machineId) => pollers.get(machineId)?.state?.sessions?.chatOlder === true,
     phoneTools: (machineId) => pollers.get(machineId)?.state?.sessions?.phoneTools === true,
 
     invite: () => serialize(async () => {
@@ -587,7 +588,7 @@ export function createMachineGroup({ file = groupPath(), gateway, server = () =>
           && (typeof row.canMessage === 'boolean' || row.chat === true)).map((row) => [row.id, row])) : new Map();
         const chatRows = chat ? new Set(localRows.filter((row) => phoneRow(row) && row.chat === true).map((row) => row.id)) : new Set();
         // Contract T: this member's chat route takes `tools=1`. Not a phone switch and not a key of phoneMessages.
-        const payload = { ...data, ...(phoneAnswers ? { phoneAnswers } : {}), ...(phoneMessages ? { phoneMessages } : {}), phoneTools: true };
+        const payload = { ...data, ...(phoneAnswers ? { phoneAnswers } : {}), ...(phoneMessages ? { phoneMessages } : {}), phoneTools: true, chatOlder: true };
         // The flag is part of the tag base, so a switch change gives a new etag (contract P2b §0).
         const flags = JSON.stringify([phoneAnswers, phoneMessages]);
         if (exported.flags !== flags) {
@@ -616,10 +617,16 @@ export function createMachineGroup({ file = groupPath(), gateway, server = () =>
       },
       // Contract P2b §2: the chat of one local Desktop row, only while this member's sendText is on. Contract T: `tools`
       // adds the tool items.
-      chat: async (threadId, tools = false) => {
+      chat: async (threadId, tools = false, before, limit) => {
         if (typeof threadId !== 'string' || !threadId || threadId.length > 512) return reply(404, { error: 'Thread not found' });
         if (gateway().sendTextReady?.() !== true || typeof server()?.chatMember !== 'function') return reply(404, { error: 'Route is not available.' });
-        return server().chatMember(threadId, { tools: tools === true });
+        const result = await server().chatMember(threadId, { tools: tools === true, before, limit });
+        // Homes that know paging send a limit. A 1.20.0 home rejects an extra field in the reply.
+        if (limit === undefined && before === undefined && result.body?.older) {
+          const { older, ...body } = result.body;
+          return { ...result, body };
+        }
+        return result;
       },
       // Contract P2b §3: one phone message for a local row; the server runs every P2 check with the device of the body.
       message: async (value) => {

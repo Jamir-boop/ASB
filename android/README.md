@@ -227,7 +227,11 @@ true` with no `chat`) shows a `Message` button instead: the screen makes no
 `/chat` request and shows `Chat history is not read for Antigravity CLI sessions.
 Messages are typed into the session on the PC.` For readable rows, the chat screen
 loads `/phone/v1/threads/<id>/chat` (30 turns, with `tools=1` when `hello` sets
-`chatTools`) every 5 seconds while it is on screen and stops when it leaves. The
+`chatTools`) every 5 seconds while it is on screen and stops when it leaves.
+At the top of the list, `Show older turns` loads one page when the PC offers it.
+The visible turn stays in place. The app keeps at most 300 text turns while the
+chat is open, in memory only. If the page fails, tap `Cannot load older turns.
+Tap to retry.` to try again. The
 top bar shows the row title on up to 2 lines (`Chat` when it has none), the PC
 name (with `CLI` when in a terminal or CLI) or member machine name and model label
 when present, and a 1 dp divider at the bottom. For local rows the PC can open,

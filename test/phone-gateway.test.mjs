@@ -1311,20 +1311,22 @@ gatewayTest('the hello query goes to peer.seen with the caller fingerprint, and 
   assert.deepEqual(calls.map(([, params]) => params), [{}, { a: 'lan:127.0.0.9', p: '4998' }, { a: '\uFFFD%A', p: '1' }, { p: 'throw' }, { a: 'y' }]);
 });
 
-gatewayTest('the member chat route takes threadId and the one tools=1, and refuses every other query', async (t) => {
+gatewayTest('the member chat route takes threadId and checked chat query keys', async (t) => {
   const calls = [];
-  const relay = { chat: async (threadId, tools) => { calls.push([threadId, tools]); return { status: 200, body: {
+  const relay = { chat: async (...args) => { const [threadId] = args; calls.push(args); return { status: 200, body: {
     api: 1, threadId, more: false, turns: [{ role: 'tool', name: 'Bash', label: 'Made-up', state: 'done', atMs: 1 }] } }; } };
   const { peer, joiner, joinBody, code } = await peerFixture(t, { relay });
   assert.equal((await peer('/peer/v1/join', { method: 'POST', as: joiner, body: joinBody(await code()) })).status, 200);
   const ok = await peer('/peer/v1/chat?threadId=claude-desktop-code%3Alocal_x', { as: joiner });
   assert.deepEqual([ok.status, ok.json.turns[0].name], [200, 'Bash']);
-  assert.deepEqual(calls.at(-1), ['claude-desktop-code:local_x', false]);
+  assert.deepEqual(calls.at(-1), ['claude-desktop-code:local_x', false, undefined, undefined]);
   assert.equal((await peer('/peer/v1/chat?threadId=claude-desktop-code%3Alocal_x&tools=1', { as: joiner })).status, 200);
-  assert.deepEqual(calls.at(-1), ['claude-desktop-code:local_x', true]);
+  assert.deepEqual(calls.at(-1), ['claude-desktop-code:local_x', true, undefined, undefined]);
+  assert.equal((await peer('/peer/v1/chat?threadId=x&tools=1&limit=5&before=abc%2B', { as: joiner })).status, 200);
+  assert.deepEqual(calls.at(-1), ['x', true, 'abc+', 5]);
   const count = calls.length;
   for (const query of ['?tools=1', '?threadId=x&tools=0', '?threadId=x&tools=', '?threadId=x&tools=1&tools=1',
-    '?threadId=x&tools=true', '?threadId=x&extra=1']) {
+    '?threadId=x&tools=true', '?threadId=x&extra=1', '?threadId=x&before=%0A', '?threadId=x&threadId=y']) {
     assert.deepEqual([(await peer(`/peer/v1/chat${query}`, { as: joiner })).status, (await peer(`/peer/v1/chat${query}`, { as: joiner })).json],
       [400, { error: 'Invalid query.' }], query);
   }
@@ -1579,7 +1581,8 @@ gatewayTest('the session chat route is off with message text, proxies a checked 
   assert.deepEqual(records.map((record) => record.url), ['/api/threads/source%3Aid/chat']);
   records.length = 0;
   for (const query of ['?limit=0', '?limit=31', '?limit=8&limit=9', '?limit=', '?extra=1', '?limit=7&extra=1',
-    '?tools=0', '?tools=2', '?tools=', '?tools=1&tools=1', '?tools=1&extra=1', '?tools=true']) {
+    '?tools=0', '?tools=2', '?tools=', '?tools=1&tools=1', '?tools=1&extra=1', '?tools=true', '?before=', '?before=%0A', '?before=abc%0A',
+    '?before=x&before=y', `?before=${'x'.repeat(129)}`]) {
     assert.deepEqual([(await request(`${chat}${query}`, { token })).status, (await request(`${chat}${query}`, { token })).json],
       [400, { error: 'Invalid query.' }], query);
   }
@@ -1756,4 +1759,23 @@ gatewayTest('the phone dashboard route carries the model and effort of a row', a
   const token = (await pair()).json.token;
   const dashboard = (await request('/phone/v1/dashboard', { token })).json;
   assert.deepEqual([dashboard.threads[0].model, dashboard.threads[0].effort], ['claude-fable-5-dd-rekrow', 'max']);
+});
+
+
+gatewayTest('older chat reads share the per-device chat budget with the newest page', async (t) => {
+  const { gateway, request, pair, records, port, advance } = await fixture(t);
+  const token = (await pair()).json.token;
+  const other = (await pair('Another phone')).json.token;
+  await gateway.updateSettings({ enabled: true, bindAddresses: ['127.0.0.1'], port, sendText: true });
+  const chat = '/phone/v1/threads/source%3Aid/chat';
+  for (let index = 0; index < 29; index++) assert.equal((await request(chat, { token })).status, 200);
+  const older = `${chat}?limit=5&tools=1&before=abc%2B%26xyz`;
+  assert.equal((await request(older, { token })).status, 200);
+  assert.equal(records.at(-1).url, '/api/threads/source%3Aid/chat?limit=5&tools=1&before=abc%2B%26xyz');
+  assert.equal((await request(chat, { token })).status, 429);
+  assert.equal((await request(older, { token })).status, 429);
+  assert.equal(records.length, 30);
+  assert.equal((await request(older, { token: other })).status, 200);
+  advance(60_000);
+  assert.equal((await request(older, { token })).status, 200);
 });
