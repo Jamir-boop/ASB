@@ -3,6 +3,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { createPeerPoller, exportBody, exportLocalSessions, MAX_ACTIVITY_BYTES, mergePeerRows, peerRequest, validActivity } from './machine-peers.mjs';
+import { FILE_ID_RE, FILE_MISSING, readClaimedFile } from './phone-files.mjs';
 import { phoneSettingsPath, privateIPv4, tailscaleIPv4 } from './phone-gateway.mjs';
 import { REPLACED_ERROR } from './claude-questions.mjs';
 import { CLAUDE_QUESTION, localMachineName, NEXT_STEP, REAL_QUESTION } from './switchboard.mjs';
@@ -390,14 +391,32 @@ export function createMachineGroup({ file = groupPath(), gateway, server = () =>
       return reply(503, { error: 'Cannot save the answer on the session machine.' });
     },
     // Contract P2b §3: one phone message to a member's own /peer/v1/message; the member runs every P2 check on its side.
-    sendPhoneMessage: async (thread, body, device) => {
+    sendPhoneMessage: async (thread, body, device, files = []) => {
       const state = pollers.get(thread.machineId)?.state;
       if (!state?.online) return reply(503, { error: 'Not confirmed. Try again: the session gets it only once.' });
       const threadId = thread.id.slice(`m:${state.member.machineId}:`.length);
+      if (files.length && (state.sessions?.phoneFiles !== true || state.sessions?.phoneMessages?.message !== true)) {
+        return reply(409, { error: 'This session cannot get messages from the phone.' });
+      }
+      // Keep the uploads and the send inside the phone gateway's 30 s proxy timeout.
+      const deadline = performance.now() + 28_000;
       try {
-        return await request({ member: state.member, path: '/peer/v1/message', method: 'POST',
-          body: { threadId, messageId: body.messageId, text: body.text, device: { id: device.id, name: device.name } },
-          tls: await tls(), lastAddress: state.lastAddress, timeoutMs: 25_000, maxBytes: 1024 });
+        const options = { member: state.member, method: 'POST', tls: await tls(), lastAddress: state.lastAddress, maxBytes: 1024 };
+        const uploaded = [];
+        for (const file of files) {
+          const bytes = await readClaimedFile(file).catch(() => null);
+          if (!bytes) return reply(400, { error: FILE_MISSING });
+          const result = await request({ ...options, path: '/peer/v1/files', body: bytes, timeoutMs: deadline - performance.now(),
+            headers: { 'x-asb-file-name': encodeURIComponent(file.name), 'x-asb-phone-device-id': device.id } });
+          if (result.status !== 200) return result;
+          const id = result.body?.fileId;
+          if (typeof id !== 'string' || !FILE_ID_RE.test(id) || uploaded.includes(id)) throw new Error('Invalid member file ID');
+          uploaded.push(id);
+        }
+        return await request({ ...options, path: '/peer/v1/message',
+          body: { threadId, messageId: body.messageId, text: body.text, device: { id: device.id, name: device.name },
+            ...(uploaded.length ? { files: uploaded } : {}) },
+          timeoutMs: uploaded.length ? deadline - performance.now() : 25_000 });
       } catch { return reply(503, { error: 'Not confirmed. Try again: the session gets it only once.' }); }
     },
     // Contract 4, the asking side: the activity of each active member, asked in parallel (5 s timeout each), by name.
@@ -587,9 +606,11 @@ export function createMachineGroup({ file = groupPath(), gateway, server = () =>
           && (typeof row.canMessage === 'boolean' || row.chat === true)).map((row) => [row.id, row])) : new Map();
         const chatRows = chat ? new Set(localRows.filter((row) => phoneRow(row) && row.chat === true).map((row) => row.id)) : new Set();
         // Contract T: this member's chat route takes `tools=1`. Not a phone switch and not a key of phoneMessages.
-        const payload = { ...data, ...(phoneAnswers ? { phoneAnswers } : {}), ...(phoneMessages ? { phoneMessages } : {}), phoneTools: true };
+        const phoneFiles = message && phones.length > 0 && gateway().filesReady?.() === true;
+        const payload = { ...data, ...(phoneAnswers ? { phoneAnswers } : {}), ...(phoneMessages ? { phoneMessages } : {}),
+          phoneTools: true, ...(phoneFiles ? { phoneFiles } : {}) };
         // The flag is part of the tag base, so a switch change gives a new etag (contract P2b §0).
-        const flags = JSON.stringify([phoneAnswers, phoneMessages]);
+        const flags = JSON.stringify([phoneAnswers, phoneMessages, phoneFiles]);
         if (exported.flags !== flags) {
           exported.cached = exportBody(payload);
           exported.flags = flags;
@@ -622,13 +643,17 @@ export function createMachineGroup({ file = groupPath(), gateway, server = () =>
         return server().chatMember(threadId, { tools: tools === true });
       },
       // Contract P2b §3: one phone message for a local row; the server runs every P2 check with the device of the body.
-      message: async (value) => {
-        const valid = fields(value, ['threadId', 'messageId', 'text', 'device']) && typeof value.threadId === 'string' && value.threadId
+      message: async (value, caller) => {
+        const hasFiles = Object.hasOwn(Object(value), 'files');
+        const keys = ['threadId', 'messageId', 'text', 'device', ...(hasFiles ? ['files'] : [])];
+        const valid = fields(value, keys) && typeof value.threadId === 'string' && value.threadId
           && value.threadId.length <= 512;
         const device = valid ? validDevice(value.device) : null;
-        if (!valid || !device) return reply(400, { error: 'Invalid message.' });
+        if (!valid || !device || (hasFiles && !caller)) return reply(400, { error: 'Invalid message.' });
         if (gateway().messageReady?.() !== true || typeof server()?.messageMember !== 'function') return reply(404, { error: 'Route is not available.' });
-        return server().messageMember(value.threadId, { messageId: value.messageId, text: value.text }, device);
+        const body = { messageId: value.messageId, text: value.text };
+        if (!hasFiles) return server().messageMember(value.threadId, body, device);
+        return server().messageMember(value.threadId, { ...body, files: value.files }, device, `${caller}:${device.id}`);
       },
       // GET /peer/v1/activity (contract 4): this machine's local records only, never text.
       activity: async (period) => {

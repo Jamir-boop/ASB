@@ -925,7 +925,7 @@ test('chat view strips PC path on fromPhone turns, emits attachments only with t
   }), null);
 });
 
-test('canAttach is true only on local rows with canMessage true and never on member rows', async (t) => {
+test('canAttach requires a live local row or a member export that supports files', async (t) => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'asb-files-rows-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const localLive = {

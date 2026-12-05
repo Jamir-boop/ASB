@@ -10,7 +10,7 @@ import { promisify } from 'node:util';
 import { createGzip } from 'node:zlib';
 import { acceptsGzip, sendJson } from './local-http.mjs';
 import { configDir, stateDir } from './platform-paths.mjs';
-import { createPhoneFiles, FILE_IN_FLIGHT, FILES_PROXY_TIMEOUT_MS } from './phone-files.mjs';
+import { createPhoneFiles, FILE_IN_FLIGHT, FILES_PROXY_TIMEOUT_MS, INVALID_FILE } from './phone-files.mjs';
 import { scopeInput } from './session-references.mjs';
 import { MUTE_DURATIONS_MS } from './switchboard.mjs';
 import { USAGE_PERIODS } from './usage-aggregation.mjs';
@@ -222,7 +222,7 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
   const failures = new Map();
   const sockets = new Set();
   const upstreams = new Set();
-  // Per-device mark for a large body in flight (/phone/v1/files) so a second request gets 409 before reading.
+  // Per-device mark for a large upload body in flight so a second request gets 409 before reading.
   const largeBodies = new Set();
   // The saved answer and approve switches as `onAnswer` and `onApprove` last got them.
   let answerSaved = false;
@@ -523,13 +523,32 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
 
   // The member routes of the machine group; only `join` takes a certificate that is not a member's.
   async function handlePeer(request, response, group, route, reject) {
-    const method = ['join', 'leave', 'deliver', 'answer', 'message', 'v2/resolve-session', 'v2/deliver'].includes(route) ? 'POST' : 'GET';
+    const method = ['join', 'leave', 'deliver', 'answer', 'message', 'files', 'v2/resolve-session', 'v2/deliver'].includes(route) ? 'POST' : 'GET';
     if (request.method !== method) { response.setHeader('allow', method); reject(405, 'Method not allowed.'); return; }
     const raw = request.socket.getPeerCertificate(true)?.raw;
     const caller = raw ? hash(raw) : '';
     // A removed machine learns it from a member; this reply does not count toward the throttle.
     if (caller && route !== 'join' && peer.removedFingerprint(caller)) { request.resume(); sendJson(response, 410, { error: 'This machine was removed from the group.' }); return; }
     if (!caller || (route !== 'join' && !peer.memberFingerprint(caller))) { reject(401, 'This machine is not in the group.'); return; }
+    if (route === 'files') {
+      if (!filesReady()) { reject(404, 'Route is not available.'); return; }
+      const id = request.headers['x-asb-phone-device-id'];
+      if (typeof id !== 'string' || !/^[A-Za-z0-9-]{1,64}$/.test(id)) { reject(400, INVALID_FILE); return; }
+      const deviceId = `${caller}:${id}`;
+      if (largeBodies.has(deviceId)) { reject(409, FILE_IN_FLIGHT); return; }
+      largeBodies.add(deviceId);
+      try {
+        const { name, data } = await filesModule.readBody(request);
+        if (response.destroyed || group !== listeners) return;
+        if (!peer.memberFingerprint(caller)) { reject(401, 'This machine is not in the group.'); return; }
+        if (!filesReady()) { reject(404, 'Route is not available.'); return; }
+        const result = await filesModule.receive({ deviceId, rawName: name, data });
+        if (!response.destroyed) sendJson(response, result.status, result.body);
+      } catch (error) {
+        if (!response.destroyed) reject(error.statusCode || 500, error.statusCode ? error.message : INVALID_FILE);
+      } finally { largeBodies.delete(deviceId); }
+      return;
+    }
     try {
       // A relayed message can be 1 MiB of text (plan 9.7).
       const body = method === 'POST' ? await readBody(request, ['deliver', 'v2/deliver'].includes(route) ? 2 * 1024 * 1024 : 64 * 1024, jsonBodyMs) : null;
@@ -562,7 +581,7 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
         result = await peer.chat(params.get('threadId'), tools);
       } else if (route === 'message') {
         // Contract P2b §3: the exact body is the server's check (a body that is not JSON is a non-object value).
-        result = await peer.message(value);
+        result = await peer.message(value, caller);
       } else if (route === 'v2/resolve-session') result = await peer.resolveExact(value, caller);
       else if (route === 'v2/deliver') result = await peer.deliverExact(value, caller);
       else if (route === 'sessions' || route === 'activity') {
@@ -627,6 +646,10 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
     if (peerRoute && (peerRoute[1] !== 'activity' || typeof peer.activity === 'function')
       && (peerRoute[1] !== 'chat' || typeof peer.chat === 'function') && (peerRoute[1] !== 'message' || typeof peer.message === 'function')) {
       await handlePeer(request, response, group, peerRoute[1], reject);
+      return;
+    }
+    if (url.pathname === '/peer/v1/files' && typeof peer?.message === 'function') {
+      await handlePeer(request, response, group, 'files', reject);
       return;
     }
     if (url.pathname === '/peer/v1/answer' && typeof peer?.answer === 'function') {

@@ -9,12 +9,13 @@ import { DashboardSnapshot } from './dashboard-snapshot.mjs';
 import { acceptsGzip, DEFAULT_PUBLIC_DIR, exactKeys, gzipHead, gzipWithTail, parseBooleanSearchParam, readJsonBody, sendJson, serveStatic,
   threadNotFound } from './local-http.mjs';
 import { USAGE_PERIODS } from './usage-aggregation.mjs';
-import { CLAUDE_QUESTION, MUTE_DURATIONS_MS, NEXT_STEP, QUESTION_TEXT, REAL_QUESTION, SOURCE_DIR } from './switchboard.mjs';
+import { CLAUDE_QUESTION, MUTE_DURATIONS_MS, NEXT_STEP, OFFLINE_MEMBER, QUESTION_TEXT, REAL_QUESTION, SOURCE_DIR } from './switchboard.mjs';
 import { safeAgyText } from './agy-mailbox.mjs';
 import { answersFor, checkedDecision, MAX_WAIT_MS, PROVIDERS, REPLACED_ERROR } from './claude-questions.mjs';
 import { claudeChatFile, MAX_REPLY_BYTES as CHAT_MAX_REPLY_BYTES, readClaudeChat, validChatReply } from './claude-chat.mjs';
 import { openCodeDeliverOutcome, readOpenCodeChat } from './opencode-chat.mjs';
-import { FILE_ID_RE, FILE_MISSING, formatAttachmentSize, MAX_FILES_PER_MESSAGE } from './phone-files.mjs';
+import { FILE_ID_RE, FILE_IN_FLIGHT, FILE_MISSING, FILE_TOO_LARGE, FOLDER_FULL, formatAttachmentSize, INVALID_FILE,
+  MAX_FILES_PER_MESSAGE, TOO_MANY_FILES, UPLOAD_SLOW } from './phone-files.mjs';
 import { readCodexChat, readCodexChatReply } from './codex-chat.mjs';
 import { discoverCodexStateDatabase, querySqliteJson } from './codex-data.mjs';
 import { CLI_SESSION_IDS } from './session-targets.mjs';
@@ -337,12 +338,13 @@ export function createAsbServer({
   // Contract P2b §3: the home's in-flight mark of a member row, only for the call's time (two concurrent POSTs give one forward).
   const memberInFlight = new Set();
   const MESSAGE_NOT_CONFIRMED = { status: 503, body: { error: 'Not confirmed. Try again: the session gets it only once.' } };
-  // The P2 error texts that the home keeps from a member's message reply, by status; any other text or shape is a 409.
-  const MEMBER_MESSAGE_TEXTS = new Map([[400, new Set(['Invalid message.'])], [404, new Set(['Route is not available.'])],
+  // The message and file error texts that the home keeps from a member's reply, by status.
+  const MEMBER_MESSAGE_TEXTS = new Map([[400, new Set(['Invalid message.', INVALID_FILE, FILE_MISSING])], [404, new Set(['Route is not available.'])],
+    [408, new Set([UPLOAD_SLOW])], [507, new Set([FOLDER_FULL])],
     [409, new Set(['Open the session on the PC to send a message.', 'This session cannot get messages from the phone.',
-      'Cannot send now: the ASB message relay is not running on the PC.', 'Cannot send now. Try again on the PC.'])],
-    [413, new Set(['The message is too long.'])], [429, new Set(['Too many messages. Try again in a minute.'])]]);
-  async function messageThread(threadId, body, headers = {}, givenDevice = null, localOnly = false) {
+      'Cannot send now: the ASB message relay is not running on the PC.', 'Cannot send now. Try again on the PC.', FILE_IN_FLIGHT])],
+    [413, new Set(['The message is too long.', FILE_TOO_LARGE])], [429, new Set(['Too many messages. Try again in a minute.', TOO_MANY_FILES])]]);
+  async function messageThread(threadId, body, headers = {}, givenDevice = null, localOnly = false, fileDeviceId = null) {
     // 1. Switch: the loopback route checks it too (the gateway already does).
     if (!messageReady()) return { status: 404, body: { error: 'Route is not available.' } };
     // The body: `{ messageId, text, files? }`, 32 lowercase hex, optional 1..4 unique 32-hex file IDs (then text may be empty),
@@ -360,6 +362,16 @@ export function createAsbServer({
     // 2. Row: a local `claude-desktop-code` app row, a Claude Code CLI row whose reader marks it `chat`, or a local OpenCode row
     // with the Bridge, takes a phone message; a member row (`m:`) forwards it (contract P2b §3, contracts H1 and H2).
     const thread = threadId === null ? null : await findThreadForAction(threadId);
+    // Contract P2b §3: the member route takes a LOCAL row only; its own member row must not forward to a third machine.
+    if (localOnly && thread?.remote) return MESSAGE_NOT_ROW;
+    const device = givenDevice ?? answerDevice(headers);
+    const key = `${threadId}\0${body.messageId}`;
+    if (hasFiles && thread?.remote) {
+      // Cache a confirmed file send locally: a phone retry no longer has files to claim.
+      const known = messageRecord(key);
+      if (known?.deviceId === device.id && known.reply) return known.reply;
+      if (thread[OFFLINE_MEMBER]) return MESSAGE_NOT_CONFIRMED;
+    }
     const openCodeRow = thread?.provider === 'opencode' && !thread.archived && !thread.remoteCache;
     // Contract H3: a local Codex row with a resolvable rollout takes a message through its Codex Bridge; an archived row and
     // a remote-cache row are unsupported, as for OpenCode.
@@ -368,34 +380,39 @@ export function createAsbServer({
     const agyRow = thread?.provider === 'antigravity' && !thread.archived && !thread.remoteCache && thread.isSubagent !== true;
     if (!thread || !(openCodeRow || codexRow || agyRow || thread.provider === 'claude-desktop-code'
       && (thread.surface === 'app' || (thread.surface === 'cli' && thread.chat === true)))) return MESSAGE_NOT_ROW;
-    // Contract P2b §3: the member route takes a LOCAL row only; its own member row must not forward to a third machine.
-    // Contract F: files are supported on LOCAL rows only, never member rows.
-    if ((localOnly || hasFiles) && thread.remote) return MESSAGE_NOT_ROW;
-    const device = givenDevice ?? answerDevice(headers);
     if (thread.remote) {
-      // The member's own switch and live inbox are its checks; the home keeps no done list, only an in-flight mark.
-      if (thread.canMessage !== true || !machineGroup?.sendPhoneMessage) return MESSAGE_NOT_ROW;
+      if (thread.canMessage !== true || !machineGroup?.sendPhoneMessage || (hasFiles && thread.canAttach !== true)) return MESSAGE_NOT_ROW;
       const rateTimes = rateWindow(device.id);
       if (rateTimes.length >= 6) return MESSAGE_RATE;
-      const key = `${thread.id}\0${body.messageId}`;
       if (memberInFlight.has(key)) return { status: 409, body: { error: 'This message is being sent.' } };
       memberInFlight.add(key);
-      rateTimes.push(now());
-      messageRate.set(device.id, rateTimes);
+      let claimed = null;
       try {
-        const answer = await machineGroup.sendPhoneMessage(thread, { messageId: body.messageId, text }, device);
-        // Contract P2b §3: 200 only with the exact `{ sent: true }`, else the 503; a member in-flight 409 is the 503 too.
-        if (answer.status === 200) return exactKeys(answer.body, ['sent']) && answer.body.sent === true
-          ? { status: 200, body: { sent: true } } : MESSAGE_NOT_CONFIRMED;
-        if (answer.status === 503 || answer.status >= 500 || answer.body?.error === 'This message is being sent.') return MESSAGE_NOT_CONFIRMED;
-        const texts = MEMBER_MESSAGE_TEXTS.get(answer.status);
-        return texts?.has(answer.body?.error) ? { status: answer.status, body: { error: answer.body.error } }
-          : { status: 409, body: { error: 'Cannot send now. Try again on the PC.' } };
-      } catch { return MESSAGE_NOT_CONFIRMED; } finally { memberInFlight.delete(key); }
+        if (hasFiles) {
+          claimed = await phoneGateway?.files?.claimForSend(device.id, body.files);
+          if (!claimed?.ok) return { status: 400, body: { error: FILE_MISSING } };
+        }
+        // Other sends can enter the device window during the file claim.
+        const times = claimed ? rateWindow(device.id) : rateTimes;
+        if (times.length >= 6) return MESSAGE_RATE;
+        times.push(now());
+        const answer = await machineGroup.sendPhoneMessage(thread, { messageId: body.messageId, text }, device, claimed?.files);
+        if (answer.status === 200) {
+          if (!exactKeys(answer.body, ['sent']) || answer.body.sent !== true) return MESSAGE_NOT_CONFIRMED;
+          const reply = { status: 200, body: { sent: true } };
+          if (claimed) {
+            sentMessages.set(key, { atMs: now(), deviceId: device.id, reply });
+            await claimed.remove().catch(() => {});
+          }
+          return reply;
+        }
+        if (MEMBER_MESSAGE_TEXTS.get(answer.status)?.has(answer.body?.error)) return { status: answer.status, body: { error: answer.body.error } };
+        if (answer.status >= 500 || answer.body?.error === 'This message is being sent.') return MESSAGE_NOT_CONFIRMED;
+        return { status: 409, body: { error: 'Cannot send now. Try again on the PC.' } };
+      } catch { return MESSAGE_NOT_CONFIRMED; } finally { claimed?.release?.(); memberInFlight.delete(key); }
     }
     // 3. Once, keyed by (thread ID, messageId). The mark is set before the next await, so two concurrent POSTs give one relay call;
     // it goes on a check failure or not-sent. The same ID on another row is a new pair.
-    const key = `${thread.id}\0${body.messageId}`;
     const known = messageRecord(key);
     if (known) return known.inFlight ? { status: 409, body: { error: 'This message is being sent.' } } : known.reply;
     sentMessages.set(key, { atMs: now(), inFlight: true, reply: null });
@@ -409,7 +426,7 @@ export function createAsbServer({
     // 3b. Files (contract F): same device, uploaded in last 10 minutes, unused, still on disk.
     if (hasFiles) {
       if (!phoneGateway?.files) return fail({ status: 400, body: { error: FILE_MISSING } });
-      const claim = await phoneGateway.files.claimForSend(device.id, body.files);
+      const claim = await phoneGateway.files.claimForSend(fileDeviceId ?? device.id, body.files);
       if (!claim.ok) return fail({ status: 400, body: { error: FILE_MISSING } });
       claimed = claim;
     }
@@ -1535,7 +1552,7 @@ export function createAsbServer({
     }
     return threadChat(thread, 0, tools === true);
   };
-  server.messageMember = (threadId, body, device) => messageThread(threadId, body, {}, device, true);
+  server.messageMember = (threadId, body, device, fileDeviceId) => messageThread(threadId, body, {}, device, true, fileDeviceId);
   server.hasOpenPhoneRequests = () => Boolean(claudeQuestions?.openRecords().length);
   server.phoneApprovalRecentlySeen = phoneApprovalRecentlySeen;
   // The phone text switch change (`phone-text`, from the engine) drops the saved question text list, so no question text stays after it.

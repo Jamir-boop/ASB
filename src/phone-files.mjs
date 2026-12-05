@@ -245,6 +245,22 @@ async function inspectIdDir(dir, id) {
   return { id, idDir, dirMtimeMs: info.mtimeMs, file, sentAtMs };
 }
 
+// Read only the bytes validated by the claim, even if a file changes after upload.
+export async function readClaimedFile({ path: filePath, size }) {
+  const handle = await fs.open(filePath, constants.O_RDONLY | (constants.O_NOFOLLOW || 0) | (constants.O_NONBLOCK || 0));
+  try {
+    const info = await handle.stat();
+    if (!info.isFile() || info.size !== size || size < 1 || size > MAX_FILE_BYTES) return null;
+    const data = Buffer.alloc(size);
+    for (let offset = 0; offset < size;) {
+      const { bytesRead } = await handle.read(data, offset, size - offset, offset);
+      if (!bytesRead) return null;
+      offset += bytesRead;
+    }
+    return data;
+  } finally { await handle.close(); }
+}
+
 export function createPhoneFiles({
   dir,
   now = Date.now,
@@ -462,7 +478,17 @@ export function createPhoneFiles({
           } catch {}
         }
       });
-      return { ok: true, files: resolved, release, markUsed };
+      // Only the claim holder can remove copies after the receiving member confirms the send.
+      const remove = () => serialize(async () => {
+        if (settled) return;
+        try {
+          for (const { fileId } of resolved) {
+            entries.delete(fileId);
+            await safeRemoveIdDir(dir, fileId).catch(() => {});
+          }
+        } finally { release(); }
+      });
+      return { ok: true, files: resolved, release, markUsed, remove };
     });
   }
 
