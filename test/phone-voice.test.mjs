@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -27,16 +27,21 @@ const TRANSCRIPT = 'Made-up speech for the stub STT server.';
 // Windows keeps no POSIX mode bits: the 0600 and unreadable checks run only on Linux and macOS.
 const posix = process.platform !== 'win32';
 
+// One certificate for the file: on Windows each one is a Windows PowerShell run.
+const tlsDir = await mkdtemp(path.join(os.tmpdir(), 'asb-voice-tls-'));
+after(() => rm(tlsDir, { recursive: true, force: true }));
+
 async function storage(t) {
   const home = await mkdtemp(path.join(os.tmpdir(), 'asb-voice-test-'));
   t.after(() => rm(home, { recursive: true, force: true }));
   const env = { HOME: home, XDG_CONFIG_HOME: path.join(home, 'config'), XDG_STATE_HOME: path.join(home, 'state'),
-    XDG_RUNTIME_DIR: path.join(home, 'runtime'),
-    // On Windows the gateway makes its certificate with Windows PowerShell 5.1 in this env, which needs SystemRoot to start.
-    ...(process.platform === 'win32' ? { SystemRoot: process.env.SystemRoot, USERPROFILE: home, TEMP: home, TMP: home } : {}) };
+    XDG_RUNTIME_DIR: path.join(home, 'runtime') };
   const settingsPath = phoneSettingsPath(env);
-  return { home, env, settingsPath, voicePath: path.join(path.dirname(settingsPath), 'phone-voice.json'),
-    messagePath: path.join(path.dirname(settingsPath), 'phone-message.json'), tlsDir: path.join(home, 'tls') };
+  // The gateway gets every ASB path below. On Windows it runs Windows PowerShell 5.1 in this env for its certificate, so it
+  // gets the whole env, as from the engine: with only the temp keys, one certificate took 18 to 30 s on the Windows CI.
+  return { home, env: process.platform === 'win32' ? { ...process.env, ...env } : env, settingsPath,
+    voicePath: path.join(path.dirname(settingsPath), 'phone-voice.json'), messagePath: path.join(path.dirname(settingsPath), 'phone-message.json'),
+    filesDir: path.join(env.XDG_STATE_HOME, 'asb', 'phone-files'), tlsDir };
 }
 
 async function listen(server) {
