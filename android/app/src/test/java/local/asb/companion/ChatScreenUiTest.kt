@@ -20,6 +20,7 @@ import java.util.Collections
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
@@ -52,6 +53,7 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -116,7 +118,9 @@ import org.robolectric.annotation.GraphicsMode
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36], application = Application::class)
 class ChatScreenUiTest {
-    @get:Rule val compose = createComposeRule()
+    // The default unconfined dispatcher can run a Compose frame on the network coroutine's IO thread.
+    @OptIn(ExperimentalTestApi::class)
+    @get:Rule val compose = createComposeRule(effectContext = StandardTestDispatcher())
 
     private lateinit var server: MockWebServer
     private lateinit var api: AsbApi
@@ -251,7 +255,11 @@ class ChatScreenUiTest {
         show()
         compose.waitUntil(20_000) { textShown("Paged turn 60") }
         val list = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex))
-        list.performScrollToIndex(0)
+        fun scrollTo(index: Int) {
+            list.performScrollToIndex(index)
+            compose.mainClock.advanceTimeByFrame()
+        }
+        scrollTo(0)
         val turn = compose.onNodeWithText("Paged turn 31")
         compose.onNodeWithText("Show older turns").performClick()
         val retry = "Cannot load older turns. Tap to retry."
@@ -266,14 +274,13 @@ class ChatScreenUiTest {
         assertEquals(2, chatPaths.count { it.endsWith("before=a%2B%26b") })
         assertEquals(top, turn.getUnclippedBoundsInRoot().top)
         chatBody = body(32..61, "new")
-        val calls = chatCalls.get()
-        compose.waitUntil(20_000) { chatCalls.get() > calls }
-        compose.waitForIdle()
+        // A recorded request does not mean the screen has applied its response.
+        compose.waitUntil(20_000) { textShown(JUMP_TO_LATEST_NEW_REPLY) }
         assertEquals(top, turn.getUnclippedBoundsInRoot().top)
-        list.performScrollToIndex(0)
+        scrollTo(0)
         compose.onNodeWithText("Paged turn 1").assertIsDisplayed()
         compose.onNodeWithText("Show older turns").assertDoesNotExist()
-        list.performScrollToIndex(60)
+        scrollTo(60)
         compose.onNodeWithText("Paged turn 61").assertIsDisplayed()
     }
 
@@ -821,7 +828,7 @@ class ChatScreenUiTest {
 
         val listNode = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex))
         repeat(3) { listNode.performTouchInput { swipeUp() } }
-        compose.onNodeWithText("Show fewer lines").assertIsDisplayed().performClick()
+        compose.onNodeWithText("Show fewer lines").assertIsDisplayed().performSemanticsAction(SemanticsActions.OnClick)
         compose.waitUntil(20_000) { textShown("Show all 30 lines") }
         assertFalse(compose.onAllNodes(hasText("line_30()", substring = true)).fetchSemanticsNodes().isNotEmpty())
     }
@@ -925,6 +932,7 @@ class ChatScreenUiTest {
         compose.onNodeWithText("Message", useUnmergedTree = true).assertExists()
         assertEditableText("")
         field.performTextInput("Typed draft")
+        compose.mainClock.advanceTimeByFrame()
         assertEditableText("Typed draft")
     }
 
@@ -959,6 +967,7 @@ class ChatScreenUiTest {
         val field = compose.onNode(hasSetTextAction())
         val kept = "x".repeat(DRAFT_LIMIT)
         field.performTextInput(kept + "extra")
+        compose.mainClock.advanceTimeByFrame()
         field.assertTextContains(kept)
         assertEquals(LiveRegionMode.Polite,
             compose.onNodeWithText(DRAFT_CUT_NOTICE).fetchSemanticsNode().config[SemanticsProperties.LiveRegion])
@@ -966,6 +975,7 @@ class ChatScreenUiTest {
         compose.onNodeWithText(DRAFT_OVER_LIMIT_NOTICE).assertExists()
         compose.onNodeWithText("Send").assertIsNotEnabled()
         field.performTextReplacement("Shorter draft")
+        compose.mainClock.advanceTimeByFrame()
         compose.onNodeWithText(DRAFT_CUT_NOTICE).assertDoesNotExist()
     }
 
@@ -1111,6 +1121,7 @@ class ChatScreenUiTest {
         compose.waitUntil(20_000) { textShown(MESSAGE_SENT) && textShown("Phone hello") && !textShown(JUMP_TO_LATEST) }
         compose.onNodeWithText("Phone hello").assertIsDisplayed()
         compose.onNodeWithText(JUMP_TO_LATEST).assertDoesNotExist()
+        assertEquals(2, messages.size)
     }
 
     @Test fun clippedMentionCannotBePickedUntilFullyVisible() {
@@ -1170,6 +1181,7 @@ class ChatScreenUiTest {
         // A narrow screen wraps the notice to 2 lines, as the 384 dp phone does with its wider font.
         compose.setContent { Box(Modifier.width(240.dp)) { ChatScreen(api, "", row.id, row, listOf(row), onBack = {}) } }
         compose.onNode(hasSetTextAction()).performTextInput("a".repeat(MESSAGE_LIMIT + 1))
+        compose.mainClock.advanceTimeByFrame()
         // Item L1: 12 sp with an 18 sp line height and no extra tracking, not the 24 sp default line height.
         for (label in listOf(DRAFT_OVER_LIMIT_NOTICE, "4,001 / 4,000")) {
             val layouts = mutableListOf<TextLayoutResult>()

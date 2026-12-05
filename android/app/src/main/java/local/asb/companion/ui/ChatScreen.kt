@@ -398,7 +398,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
     // The first reply opens at its newest turn; later polls follow only while the reader is at the end.
     var opened by remember(id) { mutableStateOf(false) }
     // After a Sent reply the next read goes to the end too, so the new phone turn shows (not after Failed or Refused).
-    var followSend by remember(id) { mutableStateOf(false) }
+    var followSendId by remember(id) { mutableStateOf<String?>(null) }
     val latest = rememberUpdatedState(state)
     LaunchedEffect(engine) {
         api.engineName(engine)?.takeIf { it.isNotBlank() }?.let { machineName = it }
@@ -433,12 +433,13 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                 if (turns != null && turns.isNotEmpty()) {
                     val shown = history.shown(next.reply)
                     val lastItem = shown.headerCount() + chatEntries(shown.turns).lastIndex
-                    if (!opened || followSend) {
-                        opened = true
-                        followSend = false
+                    val sendToFollow = followSendId
+                    if (!opened || sendToFollow != null) {
                         repeat(2) { withFrameNanos {} }
-                        // The optional `more` line comes first in the list, then one item per entry.
                         scrollToEnd(list, lastItem)
+                        // A poll restart can cancel the scroll. Keep the request until the scroll finishes.
+                        opened = true
+                        if (followSendId == sendToFollow) followSendId = null
                     } else if (wasAtEnd && changed) {
                         repeat(2) { withFrameNanos {} }
                         scrollToEnd(list, lastItem)
@@ -691,7 +692,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                             if (reply == MessageReply.Sent) {
                                 field = TextFieldValue()
                                 mention = Mention()
-                                followSend = true
+                                followSendId = attempt.messageId
                                 refreshAfterSend { pollKey++ }
                             } else if (reply is MessageReply.Failed) {
                                 // A not-confirmed send may have arrived: the chat reads at once, so chatShowsAttempt can show Sent.
