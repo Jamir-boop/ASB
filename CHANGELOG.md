@@ -4,6 +4,8 @@ ASB has its own release series. The retained Agent Mission Control releases are 
 
 ## Unreleased
 
+- Phone voice input: Preferences > Phone can send a transcript to a loopback chat endpoint for cleanup. If cleanup fails, the raw transcript goes into the draft.
+
 ## ASB 1.20.0 - 2026-12-04
 
 - ASB Bridge `0.11.3` includes the receiver and session reference fixes below. Run `asb bridge install --all` to update the installed homes.
