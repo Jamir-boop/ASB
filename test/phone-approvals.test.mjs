@@ -2,14 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
+import { appendFile, chmod, mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import https from 'node:https';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
-import { CODEX_FIRST_MS, createClaudeQuestions, PROVIDERS } from '../src/claude-questions.mjs';
+import { CODEX_FIRST_MS, createClaudeQuestions, PROVIDERS, REPLACED_ERROR } from '../src/claude-questions.mjs';
 import { applyBridgeWaits } from '../src/codex-data.mjs';
 import { BIT_INPUT } from '../src/asb-sounds.mjs';
 import { createMachineGroup, saveGroup } from '../src/machine-group.mjs';
@@ -87,7 +87,7 @@ test('the Claude display shows each tool shape with its limits, and no content',
   }
 });
 
-test('the store checks an approval and keeps one record per session of any kind', () => {
+test('the store checks an approval and keeps one open record per session and kind', () => {
   const store = createClaudeQuestions();
   let n = 0;
   const ok = (value) => assert.ok(store.open({ provider: 'claude', sessionKey: `s-${n += 1}`, approval: value }).requestId);
@@ -106,21 +106,33 @@ test('the store checks an approval and keeps one record per session of any kind'
   assert.throws(() => store.open({ provider: 'claude', sessionKey: 'x', questions: [], approval: approval() }), { statusCode: 400 });
   assert.throws(() => store.open({ provider: 'other', sessionKey: 'x', approval: approval() }), { statusCode: 400 });
   assert.throws(() => store.open({ provider: 'claude', sessionKey: '', approval: approval() }), { statusCode: 400 });
-  // One record per (provider, session), any kind; the same key of another provider is another session.
+  // One open record per (provider, session, kind): a question and an approval of one session stay open together; the same key of
+  // another provider is another session.
   const fresh = createClaudeQuestions();
   const question = fresh.open({ provider: 'claude', sessionKey: 's', questions: [{ question: 'Q?', options: [{ label: 'A' }] }] }).requestId;
   const asked = fresh.open({ provider: 'claude', sessionKey: 's', approval: approval() }).requestId;
   fresh.open({ provider: 'codex', sessionKey: 's', approval: approval() });
-  assert.equal(fresh.forSession('claude', 's').requestId, asked);
-  assert.equal(fresh.forSession('claude', 's').kind, 'approval');
-  assert.deepEqual(fresh.forSession('claude', 's').approval, approval());
-  assert.equal(fresh.openRecords().length, 2);
-  assert.ok(fresh.wait(question, 0));
+  assert.equal(fresh.forSession('claude', 's', 'approval').requestId, asked);
+  assert.equal(fresh.forSession('claude', 's', 'question').requestId, question);
+  assert.deepEqual(fresh.forSession('claude', 's', 'approval').approval, approval());
+  assert.equal(fresh.openRecords().length, 3);
+  // A newer request replaces only the open one of its own kind, and the store keeps the mark for the answer route.
+  const newer = fresh.open({ provider: 'claude', sessionKey: 's', approval: approval({ title: 'Allow Edit?' }) }).requestId;
+  assert.equal(fresh.forSession('claude', 's', 'approval').requestId, newer);
+  assert.equal(fresh.forSession('claude', 's', 'question').requestId, question);
+  assert.deepEqual([fresh.replaced(asked), fresh.replaced(question), fresh.replaced(newer)], [true, false, false]);
+  assert.equal(fresh.answer(asked, { decision: 'allow' }), false);
+  assert.equal(fresh.openRecords().length, 3);
   // MAX_OPEN 32 for both kinds together.
-  for (let index = 0; index < 15; index += 1) fresh.open({ provider: 'claude', sessionKey: `q${index}`, questions: [{ question: 'Q?', options: [{ label: 'A' }] }] });
+  for (let index = 0; index < 14; index += 1) fresh.open({ provider: 'claude', sessionKey: `q${index}`, questions: [{ question: 'Q?', options: [{ label: 'A' }] }] });
   for (let index = 0; index < 15; index += 1) fresh.open({ provider: 'opencode', sessionKey: `a${index}`, approval: approval() });
   assert.equal(fresh.openRecords().length, 32);
   assert.throws(() => fresh.open({ provider: 'antigravity', sessionKey: 'z', approval: approval() }), { statusCode: 503 });
+  // At the limit, only a request that replaces one of its own kind opens.
+  assert.throws(() => fresh.open({ provider: 'claude', sessionKey: 'q0', approval: approval() }), { statusCode: 503 });
+  assert.equal(fresh.canOpen('claude', 'q0'), false);
+  assert.equal(fresh.canOpen('opencode', 'a0'), true);
+  assert.ok(fresh.open({ provider: 'claude', sessionKey: 'q0', questions: [{ question: 'Q?', options: [{ label: 'A' }] }] }).requestId);
   // closeAll(kind) closes only that kind.
   fresh.closeAll('approval');
   assert.deepEqual([...new Set(fresh.openRecords().map((record) => record.kind))], ['question']);
@@ -389,6 +401,29 @@ test('the phone answers questions and approvals on a group member with no local 
   assert.equal((await viewer.post(answerRoute(hostRow), decision)).status, 200);
   assert.deepEqual(await (await memberEngine.post(`/api/agent/wait/${approved.requestId}`)).json(),
     { state: 'answered', decision: decision.decision, note: decision.note });
+
+  // A question and an approval of one member session: the member exports both, the home lists both, and it forwards each answer
+  // by its own request ID, also when the two answers come close together.
+  const pair = [await open(), await openApproval()];
+  await viewer.poll();
+  const both = await row(hostRow);
+  assert.deepEqual([both.question, both.approval], [{ requestId: pair[0].requestId, questions }, { requestId: pair[1].requestId, ...approval() }]);
+  const [answeredPair, decidedPair] = await Promise.all([viewer.post(answerRoute(hostRow), answer(pair[0].requestId)),
+    delay(5).then(() => viewer.post(answerRoute(hostRow), { requestId: pair[1].requestId, decision: 'allow' }))]);
+  assert.deepEqual([answeredPair.status, decidedPair.status], [200, 200]);
+  assert.deepEqual(await (await memberEngine.post(`/api/agent/wait/${pair[0].requestId}`)).json(),
+    { state: 'answered', answers: { 'Which choice?': 'A' }, answerItems: [{ selected: ['A'] }] });
+  assert.deepEqual(await (await memberEngine.post(`/api/agent/wait/${pair[1].requestId}`)).json(), { state: 'answered', decision: 'allow' });
+  // A member request that a newer one of its kind replaced: the member's reply comes through the home.
+  const older = await open();
+  await viewer.poll();
+  const newer = await open();
+  await viewer.poll();
+  assert.equal((await row(hostRow)).question.requestId, newer.requestId);
+  const replaced = await viewer.post(answerRoute(hostRow), answer(older.requestId));
+  assert.deepEqual([replaced.status, await replaced.json()], [409, { error: REPLACED_ERROR }]);
+  memberEngine.store.close(newer.requestId);
+  await viewer.poll();
 
   const waiting = await open();
   await viewer.poll();
@@ -777,6 +812,73 @@ test('the raw registry wait, not the row state with its grace, keeps a Claude ap
   await second.post('/api/agent/wait', { provider: 'claude', sessionKey: SESSION, approval: approval() });
   await second.server.dashboardForRequest({ force: true });
   assert.equal(other.forSession('claude', SESSION).seenPending, false);
+});
+
+test('a session with a question and an approval keeps both: both cards, each answer by its own ID, replacement per kind, action attention', async (t) => {
+  // The store clock runs `shift` ms off the real one: a request opened at -20 s is past the 10 s grace of a permission wait.
+  let shift = 0, approveOn = true;
+  const store = createClaudeQuestions({ now: () => Date.now() + shift });
+  const e = await engine(t, { store, approveEnabled: () => approveOn,
+    registry: { status: 'waiting', waitingFor: 'input needed', statusUpdatedAt: Date.now() } });
+  // The session asks a real AskUserQuestion; the registry shows the question wait, which hides the permission dialog.
+  await appendFile(path.join(e.home, '.claude', 'projects', 'synthetic-project', `${SESSION}.jsonl`), `${JSON.stringify({ type: 'assistant',
+    timestamp: new Date(Date.now() - 30_000).toISOString(), message: { role: 'assistant', stop_reason: 'tool_use', content: [{ type: 'tool_use',
+      id: 'ask-1', name: 'AskUserQuestion', input: { questions: [{ question: 'Pending marker', options: [{ label: 'X' }] }] } }] } })}\n`);
+  const questions = [{ question: 'Which choice?', options: [{ label: 'A' }], multiSelect: false }];
+  const ask = () => openWait(e, { provider: 'claude', sessionKey: SESSION, question: { questions } });
+  const hold = (title = 'Allow Bash?') => openWait(e, { provider: 'claude', sessionKey: SESSION, approval: approval({ title }) });
+  const row = async () => (await e.rows('?text=1&force=1')).find((item) => item.id === e.row);
+  const post = (body) => e.post(answerRoute(e.row), body);
+  const answerOf = (requestId) => ({ requestId, answers: [{ selected: ['A'] }] });
+  // Within the grace an approval next to the question does not ask for action yet.
+  const early = await hold();
+  let shown = await row();
+  assert.deepEqual([shown.state, shown.questionPending, shown.actionRequired], ['waiting', true, false]);
+  e.store.close(early.requestId);
+  shift = -20_000;
+  const asked = await ask();
+  const held = await hold();
+  assert.deepEqual([asked.wait, held.wait], [true, true]);
+  shown = await row();
+  assert.deepEqual([shown.state, shown.questionPending, shown.actionRequired, shown.actionAttention, shown.pendingSource],
+    ['waiting', true, true, true, 'user-action']);
+  assert.deepEqual(shown.question, { requestId: asked.requestId, questions });
+  assert.deepEqual(shown.approval, { requestId: held.requestId, ...approval() });
+  // Gap 5: the question wait neither keeps nor closes the approval, also after the 30 s unseen grace.
+  shift = 15_000;
+  await row();
+  assert.deepEqual([store.forSession('claude', SESSION, 'approval')?.requestId, store.forSession('claude', SESSION, 'question')?.requestId],
+    [held.requestId, asked.requestId]);
+  shift = -20_000;
+  // Approve off with Answer on: the local row still shows the approval (read-only, its decision is refused), and the question
+  // stays answerable.
+  approveOn = false;
+  shown = await row();
+  assert.deepEqual([shown.question?.requestId, shown.approval?.requestId], [asked.requestId, held.requestId]);
+  const off = await post({ requestId: held.requestId, decision: 'allow' });
+  assert.deepEqual([off.status, await off.json()], [409, { error: 'This question is closed.' }]);
+  approveOn = true;
+  // A newer request replaces only the open one of its kind: the replaced one gets its own 409, the other kind stays.
+  const newerQuestion = await ask();
+  const replacedQuestion = await post(answerOf(asked.requestId));
+  assert.deepEqual([replacedQuestion.status, await replacedQuestion.json()], [409, { error: REPLACED_ERROR }]);
+  assert.deepEqual(await (await e.post(`/api/agent/wait/${asked.requestId}`)).json(), { state: 'closed' });
+  const newerApproval = await hold('Allow Edit?');
+  const replacedApproval = await post({ requestId: held.requestId, decision: 'deny' });
+  assert.deepEqual([replacedApproval.status, await replacedApproval.json()], [409, { error: REPLACED_ERROR }]);
+  shown = await row();
+  assert.deepEqual([shown.question?.requestId, shown.approval?.requestId, shown.approval?.title],
+    [newerQuestion.requestId, newerApproval.requestId, 'Allow Edit?']);
+  // Two answers close together, one per card: neither refuses or swallows the other.
+  const [first, second] = await Promise.all([post(answerOf(newerQuestion.requestId)),
+    delay(5).then(() => post({ requestId: newerApproval.requestId, decision: 'allow' }))]);
+  assert.deepEqual([first.status, await first.json(), second.status, await second.json()], [200, { answered: true }, 200, { answered: true }]);
+  assert.deepEqual(await (await e.post(`/api/agent/wait/${newerQuestion.requestId}`)).json(),
+    { state: 'answered', answers: { 'Which choice?': 'A' }, answerItems: [{ selected: ['A'] }] });
+  assert.deepEqual(await (await e.post(`/api/agent/wait/${newerApproval.requestId}`)).json(), { state: 'answered', decision: 'allow' });
+  // An answered request is closed, not replaced.
+  const again = await post(answerOf(newerQuestion.requestId));
+  assert.deepEqual([again.status, await again.json()], [409, { error: 'This question is closed.' }]);
 });
 
 test('a held wait whose client is gone closes its record after the socket grace', async (t) => {

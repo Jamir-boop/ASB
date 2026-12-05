@@ -4,7 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { promises as fs, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { loadCodexDashboard, applyBridgeWaits, invalidateCodexData, discoverCodexStateDatabase, querySqliteJson, retainCodexDataScopes, SESSION_MESSAGE_WINDOW_MS } from './codex-data.mjs';
-import { DEFAULT_CLAUDE_PROJECTS_DIR, defaultClaudeAppDir, invalidateClaudeData, nextStepQuestion, openClaudeThread, PERMISSION_WAIT, retainClaudeDataSources } from './claude-data.mjs';
+import { CLAUDE_APPROVAL_GRACE_MS, DEFAULT_CLAUDE_PROJECTS_DIR, defaultClaudeAppDir, invalidateClaudeData, nextStepQuestion, openClaudeThread, PERMISSION_WAIT, retainClaudeDataSources } from './claude-data.mjs';
 import { loadSwitchboardClaudeThreads, claudeRemoteDeepLink, claudeRemoteStatus,
   invalidateClaudeRemoteData, isClaudeRemoteCacheEvent, shutdownClaudeRemoteParser } from './claude-remote-data.mjs';
 import { normalizeDashboardThreads } from './insights.mjs';
@@ -92,15 +92,21 @@ export const QUESTION_TEXT = Symbol('ASB question text');
 export const QUESTION_SESSIONS = Symbol('ASB pending question sessions');
 // A local Claude row with an open permission dialog (no grace): its CLI session IDs, for the open phone approvals.
 const APPROVAL_SESSIONS = Symbol('ASB pending approval sessions');
+// A local Claude row whose live registry wait is a question (`input needed`): its CLI session IDs, for the open phone approvals.
+const QUESTION_WAIT_SESSIONS = Symbol('ASB question wait sessions');
 // A local OpenCode row whose Bridge counts an open permission request: its session ID, for the open phone approvals.
 const OPENCODE_APPROVAL_SESSIONS = Symbol('ASB pending OpenCode approval sessions');
 const OPENCODE_QUESTION_SESSIONS = Symbol('ASB pending OpenCode question sessions');
-// The open phone request of a row (`{ kind: 'question', requestId, questions }`, `{ kind: 'approval', requestId, approval }`, or null),
-// read live from the store: only `/api/dashboard?text=1` sends it.
+// The open phone requests of a row, read live from the store: a list of at most one `{ kind: 'approval', requestId, approval }`
+// and then at most one `{ kind: 'question', requestId, questions }` (a member row: its `next-step` card in place of the question).
+// Only `/api/dashboard?text=1` sends them.
 export const CLAUDE_QUESTION = Symbol('ASB open Claude question');
 // The open next-step question of a local Claude Desktop Code row (`{ requestId, kind: 'next-step', live, questions, appActions }`):
 // read live from the reader at the dashboard build, and by the answer route.
 export const NEXT_STEP = Symbol('ASB next-step question');
+// A row with a next-step card whose session also has a pending AskUserQuestion that is not a wrap-up ask: the card is held, so a
+// phone reply cannot go into that question.
+export const REAL_QUESTION = Symbol('ASB pending real AskUserQuestion');
 // A Working row whose only open ask is a wrap-up without `blocked: true`: the card shows, but the row asks for nothing. A hidden
 // field, so no row JSON, saved list, or member export carries it.
 export const ACTION_AT = Symbol('ASB required action timestamp');
@@ -427,9 +433,10 @@ export function buildSwitchboardDashboard(threads, providers = [], nowMs = Date.
         nativeUnread: thread.source === 'claude-remote-cache' && status.state === 'unknown' ? null : thread.nativeUnread ?? null,
         readStatus: thread.source === 'claude-remote-cache' && status.state === 'unknown' ? 'unknown' : thread.readStatus || 'unknown',
         questionPending: Boolean(thread.awaitingUserInput) && !pendingToolStale(thread, nowMs),
+        // A permission wait that the reader knows (past its grace) asks for action also while a question is pending.
         actionRequired: status.state === 'waiting' && (thread.source === 'claude-remote-cache'
           || (thread.pendingTools || []).some((tool) => tool.tool !== 'AskUserQuestion')
-          || (thread.awaitingPermission && !thread.awaitingUserInput)),
+          || (thread.awaitingPermission && (!thread.awaitingUserInput || Boolean(thread[PERMISSION_WAIT])))),
         lastOutcome,
         // A process end counts from the last transcript activity, as the process check does.
         failedAtMs: status.processEnded ? Number(thread.transcriptActivityAtMs || 0)
@@ -453,7 +460,11 @@ export function buildSwitchboardDashboard(threads, providers = [], nowMs = Date.
       // The first pending question with a kept text in `pendingTools` order (finishClaudeSignals sorts it newest first); a wrap-up question has none.
       const questionText = row.questionPending && (thread.pendingTools || []).find((tool) => tool.tool === 'AskUserQuestion' && typeof tool.question === 'string' && tool.question)?.question;
       if (questionText) Object.defineProperty(row, QUESTION_TEXT, { value: questionText });
-      Object.defineProperty(row, ACTION_AT, { value: Number(thread.pendingToolAtMs || 0) });
+      // With a question pending too, the time of the action alone (its permission wait or other pending tools), so a mute and the
+      // read mark judge each kind by its own time. Writable: the engine sets the time of a held phone approval (`loadDashboard`).
+      const actionAtMs = thread.awaitingUserInput ? Math.max(Number(thread.permissionAtMs || 0), ...(thread.pendingTools || [])
+        .filter((tool) => tool.tool !== 'AskUserQuestion').map((tool) => Number(tool.signalAtMs || 0))) : 0;
+      Object.defineProperty(row, ACTION_AT, { value: actionAtMs || Number(thread.pendingToolAtMs || 0), writable: true });
       Object.defineProperty(row, DISCARD_TASK, { value: status.processEnded ? { atMs: row.failedAtMs, kind: 'failed',
         rootStart: Number(thread.latestTaskStartedAtMs || thread.agentStartedAtMs || 0), rootEnd: row.failedAtMs } : {
         atMs: thread.groupTaskEndedAtMs ?? Number(thread.latestTaskEndedAtMs || (thread.lifecycleRunning === false ? thread.latestLifecycleAtMs : 0)
@@ -478,10 +489,15 @@ export function buildSwitchboardDashboard(threads, providers = [], nowMs = Date.
       else if (isCodex && thread.remote !== true && !thread.archived && thread.source !== 'claude-remote-cache'
         && typeof thread.rolloutPath === 'string' && thread.rolloutPath) row.chat = true;
       if (nextStep) Object.defineProperty(row, NEXT_STEP, { value: nextStep, configurable: true, writable: true });
+      if (nextStep && (thread.pendingTools || []).some((tool) => tool.tool === 'AskUserQuestion' && !String(tool.id).startsWith('wrap-up:'))) {
+        Object.defineProperty(row, REAL_QUESTION, { value: true });
+      }
       if (row[CLI_SESSION_IDS] && row.questionPending && (thread.pendingTools || []).some((tool) => tool.tool === 'AskUserQuestion')) {
         Object.defineProperty(row, QUESTION_SESSIONS, { value: row[CLI_SESSION_IDS] });
       }
       if (row[CLI_SESSION_IDS] && thread[PERMISSION_WAIT]) Object.defineProperty(row, APPROVAL_SESSIONS, { value: row[CLI_SESSION_IDS] });
+      // The registry has one wait field, so a question wait can hide an open permission dialog of the same session.
+      if (row[CLI_SESSION_IDS] && thread.liveWaitingFor === 'input needed') Object.defineProperty(row, QUESTION_WAIT_SESSIONS, { value: row[CLI_SESSION_IDS] });
       if (thread.provider === 'opencode' && thread[OPENCODE_APPROVAL_WAIT]) Object.defineProperty(row, OPENCODE_APPROVAL_SESSIONS, { value: [thread.externalId] });
       if (thread.provider === 'opencode' && thread[OPENCODE_QUESTION_WAIT]) Object.defineProperty(row, OPENCODE_QUESTION_SESSIONS, { value: [thread.externalId] });
       const times = rowStatusTimes(thread, row);
@@ -1558,15 +1574,28 @@ export function createSwitchboardServer(options = {}) {
       }
       // Before the merge, the rows are local only: they set the scan interval of this engine.
       const localRefreshIntervalMs = switchboardRefreshInterval(loaded);
+      const scanAtMs = (options.now ?? Date.now)();
+      let approvalDueAtMs = Infinity;
       for (const row of loaded.threads) {
         if (row.remote) continue;
         // A Claude record is for a CLI session ID; another app's record is for the row's own ID in that app.
         const keys = row[CLI_SESSION_IDS] ? row[CLI_SESSION_IDS].map((id) => ['claude', id]) : [[row.provider, row.externalId]];
+        const open = (kind) => keys.map(([provider, key]) => claudeQuestions.forSession(provider, key, kind)).find(Boolean);
         Object.defineProperty(row, CLAUDE_QUESTION, { configurable: true, get: () => {
-          const record = keys.map(([provider, key]) => claudeQuestions.forSession(provider, key)).find(Boolean);
-          return !record ? null : record.kind === 'question' ? { kind: 'question', requestId: record.requestId, questions: record.questions }
-            : { kind: 'approval', requestId: record.requestId, approval: record.approval };
+          const approval = open('approval'), question = open('question');
+          return [...(approval ? [{ kind: 'approval', requestId: approval.requestId, approval: approval.approval }] : []),
+            ...(question ? [{ kind: 'question', requestId: question.requestId, questions: question.questions }] : [])];
         } });
+        // An open approval of a Waiting row that the reader does not show as one (a question wait hides the permission dialog) asks
+        // for action too, after the same grace as a reader wait. Its time is the request's own, for the read mark and the mute.
+        const approval = row.state === 'waiting' && !row.actionRequired && open('approval');
+        if (approval && scanAtMs >= approval.createdAtMs + CLAUDE_APPROVAL_GRACE_MS) {
+          row.actionRequired = true;
+          row[ACTION_AT] = approval.createdAtMs;
+        } else if (approval) approvalDueAtMs = Math.min(approvalDueAtMs, approval.createdAtMs + CLAUDE_APPROVAL_GRACE_MS);
+      }
+      if (approvalDueAtMs < Infinity) {
+        Object.defineProperty(loaded, 'nextStatusCheckAtMs', { value: Math.min(loaded.nextStatusCheckAtMs || Infinity, approvalDueAtMs), configurable: true });
       }
       // The phone message field of P2 (contract, Row field): every row, only while the message switch is ready (an old app shows no
       // composer). Both keys are removed at each scan first: a row can be reused between scans, so an old value must not stay.
@@ -1628,7 +1657,9 @@ export function createSwitchboardServer(options = {}) {
       dashboard.sourcesRevision = sources ? appSourcesRevision(sources) : null;
       // Close the phone requests that the PC answered. The getters read the open record live, also for a cached member export.
       claudeQuestions.reconcile('claude', 'question', new Set(dashboard.threads.flatMap((row) => row[QUESTION_SESSIONS] || [])));
-      claudeQuestions.reconcile('claude', 'approval', new Set(dashboard.threads.flatMap((row) => row[APPROVAL_SESSIONS] || [])));
+      // A question wait can hide a permission dialog, so it neither keeps nor closes an open approval of its session.
+      claudeQuestions.reconcile('claude', 'approval', new Set(dashboard.threads.flatMap((row) => row[APPROVAL_SESSIONS] || [])),
+        new Set(dashboard.threads.flatMap((row) => row[QUESTION_WAIT_SESSIONS] || [])));
       claudeQuestions.reconcile('opencode', 'approval', new Set(dashboard.threads.flatMap((row) => row[OPENCODE_APPROVAL_SESSIONS] || [])));
       claudeQuestions.reconcile('opencode', 'question', new Set(dashboard.threads.flatMap((row) => row[OPENCODE_QUESTION_SESSIONS] || [])));
       claudeQuestions.reconcile('antigravity', 'question', new Set(

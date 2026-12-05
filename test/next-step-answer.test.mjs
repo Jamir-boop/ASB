@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { mkdtemp, mkdir, rm, utimes, writeFile } from 'node:fs/promises';
+import { appendFile, mkdtemp, mkdir, rm, utimes, writeFile } from 'node:fs/promises';
 import { PassThrough } from 'node:stream';
 import https from 'node:https';
 import http from 'node:http';
@@ -47,13 +47,19 @@ const wrapUp = (nowMs, offset, input, id = WRAP) => ({ type: 'assistant', timest
 const wrapResult = (nowMs, offset, id = WRAP) => ({ type: 'user', timestamp: at(nowMs, offset),
   message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'ok' }] } });
 const ACTIONS = [{ label: 'Go on' }, { label: 'Stop here' }, { label: 'Commit', action: 'commit' }];
+// A real AskUserQuestion of a later turn (an active assistant record), and its answer.
+const realAsk = (nowMs, offset) => ({ type: 'assistant', timestamp: at(nowMs, offset), message: { role: 'assistant', stop_reason: 'tool_use',
+  content: [{ type: 'tool_use', id: 'real-ask', name: 'AskUserQuestion', input: { questions: [{ question: 'Synthetic real question?', options: [{ label: 'A' }] }] } }] } });
+const realAnswer = (nowMs, offset) => ({ type: 'user', timestamp: at(nowMs, offset),
+  message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'real-ask', content: 'A' }] } });
 
 function transcript(nowMs, options = {}) {
   const ask = options.ask === undefined ? ASK : options.ask;
   return [...(options.task === false ? [] : [prompt(nowMs, -60_000)]),
     ...(ask === null ? [] : [wrapUp(nowMs, -30_000, { recap: 'Synthetic recap', ask, actions: options.actions === undefined ? ACTIONS : options.actions })]),
     ...(options.withResult === false ? [] : [wrapResult(nowMs, -20_000)]),
-    ...(options.later ? [prompt(nowMs, -10_000)] : [])];
+    ...(options.later ? [prompt(nowMs, -10_000)] : []),
+    ...(options.realAsk ? [realAsk(nowMs, -10_000)] : [])];
 }
 
 async function claudeSource(t, nowMs, options = {}) {
@@ -99,7 +105,8 @@ function deliverBoundRefusal(binding, message, nowMs = Date.now()) {
 async function rowFixture(t, options = {}) {
   const nowMs = options.nowMs ?? Date.now();
   // The transcript options (ask, actions, withResult) go to the writer; the card options stay for the engine.
-  const source = await claudeSource(t, nowMs, { ask: options.ask, actions: options.actions, withResult: options.withResult, later: options.later, name: options.name });
+  const source = await claudeSource(t, nowMs, { ask: options.ask, actions: options.actions, withResult: options.withResult, later: options.later,
+    realAsk: options.realAsk, name: options.name });
   const registry = new AppSourceRegistry({ homeDir: source.homeDir, env: {}, platform: 'linux', discoverPersonal: false });
   const state = { relay: options.relay !== false, bind: options.bind !== false, outcome: 'submitted', reason: undefined };
   const frames = [];
@@ -207,6 +214,31 @@ test('the row shows the next-step card with the contract shape, only for a local
   // An answer with the next-step request ID while the hook record is open: closed, since the hook card has its own ID now.
   assert.equal((await hooked.answer([{ selected: ['Go on'] }], {}, REQUEST_ID)).status, 409);
   assert.equal(hooked.frames.length, 0);
+});
+
+test('a real AskUserQuestion pending next to the wrap-up ask holds the next-step card and refuses its answer, with or without a hook record', async (t) => {
+  t.after(() => useClaudeQuestionText(false));
+  useClaudeQuestionText(true);
+  const held = { error: 'The session asks another question. Answer that one first.' };
+  const f = await rowFixture(t, { realAsk: true });
+  const row = (await f.rows()).find((item) => item.id === f.id);
+  assert.deepEqual([row.state, row.questionPending, row.question], ['waiting', true, undefined]);
+  const refused = await f.answer([{ selected: ['Go on'] }], {}, REQUEST_ID);
+  assert.deepEqual([refused.status, await refused.json()], [409, held]);
+  assert.equal(f.frames.length, 0);
+  // A hook record of the real question: its own card, and the next-step answer gets the same reply.
+  const store = createClaudeQuestions();
+  const hooked = await rowFixture(t, { realAsk: true, claudeQuestions: store, name: 'two' });
+  const { requestId } = store.open({ provider: 'claude', sessionKey: CLI, questions: [{ question: 'Synthetic real question?', options: [{ label: 'A' }] }] });
+  assert.equal((await hooked.card()).requestId, requestId);
+  const hookedReply = await hooked.answer([{ selected: ['Go on'] }], {}, REQUEST_ID);
+  assert.deepEqual([hookedReply.status, await hookedReply.json()], [409, held]);
+  // The real question ends: the next-step card comes back, and its answer goes out.
+  await appendFile(f.source.file, `${JSON.stringify(realAnswer(Date.now(), -5_000))}\n`);
+  const back = (await f.rows('?text=1&force=1')).find((item) => item.id === f.id);
+  assert.deepEqual([back.question?.requestId, back.question?.kind], [REQUEST_ID, 'next-step']);
+  assert.equal((await f.answer([{ selected: ['Go on'] }], {}, REQUEST_ID)).status, 200);
+  assert.equal(f.frames.length, 1);
 });
 
 test('the answer route runs the contract replies and sends one frame with the exact text', async (t) => {
