@@ -271,8 +271,22 @@ class MentionsTest {
     }
 
     @Test fun mentionHeaderFormatsSingularAndPluralMatches() {
-        assertEquals("Tap a session to insert · 1 match", mentionHeader(1))
-        assertEquals("Tap a session to insert · 8 matches", mentionHeader(8))
+        assertEquals("Tap a session to insert · 1 match", mentionHeader(1, 1))
+        assertEquals("Tap a session to insert · 8 matches", mentionHeader(8, 8))
+        // Item L6: a list cut to MENTION_MAX says so and asks for a longer query.
+        assertEquals("Tap a session to insert · 8 of 12 matches, type more to narrow", mentionHeader(8, 12))
+    }
+
+    @Test fun theMentionKeepsTheCountOfAllMatchesBeforeTheCut() {
+        val many = (1..12).map { row("cl/$it", "Bill task $it", "asb:1/$it", updatedAtMs = it * 10L) }
+        val cut = mentionAfterEdit(Mention(), "@bill", 5, many)
+        assertEquals(MENTION_MAX, cut.items.size)
+        assertEquals(12, cut.total)
+        assertEquals("Tap a session to insert · 8 of 12 matches, type more to narrow", mentionHeader(cut.items.size, cut.total))
+        val few = mentionAfterEdit(Mention(), "@bill task 1", 12, many)
+        assertEquals(4, few.items.size)
+        assertEquals(4, few.total)
+        assertEquals("Tap a session to insert · 4 matches", mentionHeader(few.items.size, few.total))
     }
 
     @Test fun mentionScrollThumbHandlesNoOverflowAndScrollPositions() {

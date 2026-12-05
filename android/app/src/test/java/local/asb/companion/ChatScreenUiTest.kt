@@ -9,6 +9,7 @@ import java.util.concurrent.TimeUnit
 import androidx.test.core.app.ApplicationProvider
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -37,6 +38,7 @@ import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
@@ -67,6 +69,7 @@ import local.asb.companion.ui.AttachmentKind
 import local.asb.companion.ui.CHAT_EMPTY
 import local.asb.companion.ui.CHAT_FAILED
 import local.asb.companion.ui.CHAT_CANNOT_REACH_PC
+import local.asb.companion.ui.CHAT_TURN_CUT
 import local.asb.companion.ui.DRAFT_CUT_NOTICE
 import local.asb.companion.ui.DRAFT_LIMIT
 import local.asb.companion.ui.DRAFT_OVER_LIMIT_NOTICE
@@ -1215,5 +1218,161 @@ class ChatScreenUiTest {
         field.performTextReplacement("Draft line\n".repeat(5))
         assertEquals(top, turn.getUnclippedBoundsInRoot().top)
         compose.onNodeWithText(JUMP_TO_LATEST).assertIsDisplayed()
+    }
+
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test fun composerSecondaryLinesShareOneSizeAndTheOverLimitNoticeStaysCompact() {
+        // A narrow screen wraps the notice to 2 lines, as the 384 dp phone does with its wider font.
+        compose.setContent { Box(Modifier.width(240.dp)) { ChatScreen(api, "", row.id, row, listOf(row), onBack = {}) } }
+        compose.onNode(hasSetTextAction()).performTextInput("a".repeat(MESSAGE_LIMIT + 1))
+        // Item L1: 12 sp with an 18 sp line height and no extra tracking, not the 24 sp default line height.
+        for (label in listOf(DRAFT_OVER_LIMIT_NOTICE, "4,001 / 4,000")) {
+            val layouts = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText(label, useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            val style = layouts.single().layoutInput.style
+            assertEquals(12.sp, style.fontSize)
+            assertEquals(18.sp, style.lineHeight)
+            assertEquals(0.sp, style.letterSpacing)
+        }
+        val notice = compose.onNodeWithText(DRAFT_OVER_LIMIT_NOTICE, useUnmergedTree = true)
+        val layouts = mutableListOf<TextLayoutResult>()
+        notice.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        assertEquals(2, layouts.single().lineCount)
+        val bounds = notice.getUnclippedBoundsInRoot()
+        assertTrue("Expected at most 38 dp, got ${bounds.bottom - bounds.top}", bounds.bottom - bounds.top <= 38.dp)
+    }
+
+    @Test fun aCutTurnEndsWithTheRestOnThePcLineInItsOwnTurn() {
+        chatBody = """{"turns":[""" +
+            """{"role":"assistant","text":"Whole answer","atMs":1,"cut":false},""" +
+            """{"role":"assistant","text":"Cut answer kno…","atMs":2,"cut":true}],"more":false}"""
+        show()
+        compose.waitUntil(20_000) { textShown("Cut answer kno…") }
+        // Item L2: one muted line, only on the cut turn, read by TalkBack with that turn.
+        compose.onAllNodesWithText(CHAT_TURN_CUT, useUnmergedTree = true).assertCountEquals(1)
+        compose.onNode(hasText("Cut answer kno…") and hasText(CHAT_TURN_CUT)).assertExists()
+        compose.onNode(hasText("Whole answer") and hasText(CHAT_TURN_CUT)).assertDoesNotExist()
+        val line = compose.onNodeWithText(CHAT_TURN_CUT, useUnmergedTree = true)
+        val layouts = mutableListOf<TextLayoutResult>()
+        line.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        val style = layouts.single().layoutInput.style
+        assertEquals(12.sp, style.fontSize)
+        assertEquals(18.sp, style.lineHeight)
+        assertEquals(0.sp, style.letterSpacing)
+        assertTrue(line.getUnclippedBoundsInRoot().top >=
+            compose.onNodeWithText("Cut answer kno…", useUnmergedTree = true).getUnclippedBoundsInRoot().bottom + 4.dp)
+    }
+
+    @Test fun aClosedRunKeepsOnlyItsFailedRowInView() {
+        chatTools = true
+        val tools = listOf("Read" to "done", "Grep" to "done", "Edit" to "done", "Glob" to "done", "Write" to "done",
+            "Bash" to "failed").mapIndexed { index, (name, state) ->
+            """{"role":"tool","name":"$name","label":"step $index","state":"$state","atMs":${index + 2}}"""
+        }
+        chatBody = """{"turns":[{"role":"user","text":"Ask one","atMs":1,"cut":false},${tools.joinToString(",")}],"more":false}"""
+        show()
+        compose.waitUntil(20_000) { descriptionShown("6 tool calls, 1 failed, collapsed") }
+        // Item L4: the closed run shows its one failed row under the line, and no other row.
+        compose.onAllNodesWithContentDescription("Bash, step 5, failed").assertCountEquals(1)
+        val others = listOf("Read", "Grep", "Edit", "Glob", "Write")
+        for (name in others) compose.onNode(hasContentDescription("$name, ", substring = true)).assertDoesNotExist()
+        val line = compose.onNodeWithContentDescription("6 tool calls, 1 failed, collapsed").getUnclippedBoundsInRoot()
+        assertTrue(compose.onNodeWithContentDescription("Bash, step 5, failed").getUnclippedBoundsInRoot().top >= line.bottom)
+        // Open: every row once, the failed row too.
+        compose.onNodeWithContentDescription("6 tool calls, 1 failed, collapsed").performClick()
+        for (name in others) compose.onNode(hasContentDescription("$name, ", substring = true)).assertExists()
+        compose.onAllNodesWithContentDescription("Bash, step 5, failed").assertCountEquals(1)
+        compose.onNodeWithContentDescription("6 tool calls, 1 failed, expanded").performClick()
+        for (name in others) compose.onNode(hasContentDescription("$name, ", substring = true)).assertDoesNotExist()
+        compose.onAllNodesWithContentDescription("Bash, step 5, failed").assertCountEquals(1)
+    }
+
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test fun theRunArrowAndASingleRowArrowShareOneColumn() {
+        chatTools = true
+        val detail = "Long description ".repeat(20).trim()
+        chatBody = """{"turns":[{"role":"tool","name":"Read","label":"$detail","state":"done","atMs":1},""" +
+            """{"role":"assistant","text":"Answer one","atMs":2,"cut":false},""" +
+            """{"role":"tool","name":"Bash","label":"run","state":"done","atMs":3},""" +
+            """{"role":"tool","name":"Grep","label":"find","state":"done","atMs":4}],"more":false}"""
+        show()
+        compose.waitUntil(20_000) { descriptionShown("Tool description, collapsed") && descriptionShown("2 tool calls, collapsed") }
+        // Item L4: both arrow centers sit 24 dp from the row end.
+        val single = compose.onNodeWithContentDescription("Tool description, collapsed").getUnclippedBoundsInRoot()
+        val run = compose.onNodeWithTag("tool-run-arrow", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val line = compose.onNodeWithContentDescription("2 tool calls, collapsed").getUnclippedBoundsInRoot()
+        val singleCenter = ((single.left + single.right) / 2).value
+        val runCenter = ((run.left + run.right) / 2).value
+        assertTrue("Expected equal centers, got $singleCenter and $runCenter", kotlin.math.abs(singleCenter - runCenter) <= 1f)
+        assertTrue(kotlin.math.abs((line.right - 24.dp).value - runCenter) <= 1f)
+    }
+
+    @Test fun aNotConfirmedSendTurnsSentWhenTheChatShowsItWithNoNewRequest() {
+        files = true
+        chatBody = textChat
+        messageResponse = { MockResponse().setResponseCode(500).setBody("{}") }
+        val png = byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4)
+        show(
+            shown = row.copy(canAttach = true),
+            clock = { 1_000L },
+            pickAttachments = { _, deliver ->
+                deliver(listOf(PickedAttachment("k1", "photo.png", png.size.toLong(), readBytes = { png })))
+            },
+        )
+        compose.waitUntil(20_000) { textShown("Answer one") && descriptionShown("Attach file") }
+        compose.onNode(hasSetTextAction()).performTextInput("Phone hello")
+        compose.onNodeWithContentDescription("Attach file").performClick()
+        compose.onNodeWithText("Photo").performClick()
+        compose.waitUntil(20_000) { textShown("photo.png, 12 B") }
+        compose.onNodeWithText("Send").performClick()
+        compose.waitUntil(20_000) { textShown(MESSAGE_FAILED) && textShown("Retry") }
+        assertEquals(1, messages.size)
+        fun phone(text: String, atMs: Int) = """{"role":"peer","name":"Phone",""" +
+            """"text":"[Sent from the owner's phone (Pixel) through ASB.]\n$text","atMs":$atMs,"cut":false,"fromPhone":true}"""
+        val base = """{"role":"user","text":"Ask one","atMs":1,"cut":false}"""
+        // Item L5 (Addendum A): the same text from before the attempt start, another text, and an owner turn change nothing.
+        chatBody = """{"turns":[$base,${phone("Phone hello", 500)},${phone("Other text", 2_000)},""" +
+            """{"role":"user","text":"Phone hello","atMs":2000,"cut":false}],"more":false}"""
+        compose.waitUntil(20_000) { textShown("Other text") }
+        compose.waitForIdle()
+        assertTrue(textShown(MESSAGE_FAILED))
+        assertTrue(textShown("Retry"))
+        assertTrue(textShown("photo.png, 12 B"))
+        // The phone turn of this attempt shows: Sent, the field and the chip clear, and no request goes out.
+        chatBody = """{"turns":[$base,${phone("Phone hello", 2_000)}],"more":false}"""
+        compose.waitUntil(20_000) { textShown(MESSAGE_SENT) }
+        assertFalse(textShown("Retry"))
+        assertFalse(textShown("photo.png, 12 B"))
+        assertEquals("", compose.onNode(hasSetTextAction()).fetchSemanticsNode()
+            .config[SemanticsProperties.EditableText].text)
+        compose.onNodeWithText("Send").assertIsNotEnabled()
+        val held = chatCalls.get()
+        compose.waitUntil(20_000) { chatCalls.get() > held }
+        compose.waitForIdle()
+        assertEquals(1, messages.size)
+        assertEquals(1, uploads.size)
+        assertTrue(textShown(MESSAGE_SENT))
+    }
+
+    @Test fun discardOpensAtTheRowStartAwayFromTheMicAndStopTakesTheSendPlace() {
+        transcribe = true
+        chatBody = textChat
+        Shadows.shadowOf(ApplicationProvider.getApplicationContext<Application>())
+            .grantPermissions(Manifest.permission.RECORD_AUDIO)
+        show(audio = FakeVoiceAudio("ignored"))
+        compose.waitUntil(20_000) { textShown("Answer one") && descriptionShown("Voice input") }
+        val mic = compose.onNodeWithContentDescription("Voice input").getUnclippedBoundsInRoot()
+        val send = compose.onNodeWithText("Send").getUnclippedBoundsInRoot()
+        compose.onNodeWithContentDescription("Voice input").performClick()
+        compose.waitUntil(20_000) { descriptionShown("Discard recording") }
+        // Item L7: a second tap where Mic was cannot discard the recording.
+        val discard = compose.onNodeWithContentDescription("Discard recording").getUnclippedBoundsInRoot()
+        assertTrue("Discard $discard overlaps Mic $mic", discard.right <= mic.left || discard.left >= mic.right)
+        assertTrue(discard.bottom - discard.top >= 48.dp)
+        val recording = compose.onNode(hasContentDescription("Recording, ", substring = true)).getUnclippedBoundsInRoot()
+        assertTrue(discard.right <= recording.left)
+        val stop = compose.onNode(hasText("Stop") and hasClickAction()).getUnclippedBoundsInRoot()
+        assertEquals(send.right, stop.right)
     }
 }

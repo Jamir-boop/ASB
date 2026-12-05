@@ -303,15 +303,16 @@ internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFi
             modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
         )
         if (composer.draftCut) {
-            Text(DRAFT_CUT_NOTICE, fontSize = 11.sp, color = colors.error,
+            Text(DRAFT_CUT_NOTICE, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp, color = colors.error,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         }
         draftCountText(composer.draft)?.let { count ->
-            Text(count, fontSize = 11.sp, color = if (overLimit || atLimit) colors.error else colors.muted,
-                textAlign = TextAlign.End, modifier = Modifier.fillMaxWidth())
+            Text(count, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp,
+                color = if (overLimit || atLimit) colors.error else colors.muted, textAlign = TextAlign.End,
+                modifier = Modifier.fillMaxWidth())
         }
         if (overLimit) {
-            Text(DRAFT_OVER_LIMIT_NOTICE, fontSize = 11.sp, color = colors.error,
+            Text(DRAFT_OVER_LIMIT_NOTICE, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp, color = colors.error,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         } else if (atLimit) {
             Box(Modifier.semantics {
@@ -322,20 +323,20 @@ internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFi
         if (composer.attachments.isNotEmpty()) {
             DraftAttachmentChips(composer.attachments, composer.locked, colors, onRemoveAttachment)
         }
-        if (composer.attachNote.isNotEmpty()) Text(composer.attachNote, fontSize = 11.sp, color = colors.muted,
-            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-        if (mention.note.isNotEmpty()) Text(mention.note, fontSize = 11.sp, color = colors.muted,
-            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-        if (voice.phase == VoicePhase.Transcribing) Text(VOICE_TRANSCRIBING_LINE, fontSize = 11.sp, color = colors.muted,
-            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-        if (voice.phase == VoicePhase.Note) Text(voice.note, fontSize = 11.sp, color = colors.muted,
-            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        if (composer.attachNote.isNotEmpty()) Text(composer.attachNote, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp,
+            color = colors.muted, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        if (mention.note.isNotEmpty()) Text(mention.note, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp,
+            color = colors.muted, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        if (voice.phase == VoicePhase.Transcribing) Text(VOICE_TRANSCRIBING_LINE, fontSize = 12.sp, lineHeight = 18.sp,
+            letterSpacing = 0.sp, color = colors.muted, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        if (voice.phase == VoicePhase.Note) Text(voice.note, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp,
+            color = colors.muted, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         composer.note(working, atPrompt)?.let { note ->
             if (composer.noteIsError()) {
                 Text(note, fontSize = 13.sp, lineHeight = 20.sp, color = colors.error,
                     modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite })
             } else {
-                Text(note, fontSize = 11.sp, color = colors.muted,
+                Text(note, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp, color = colors.muted,
                     modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite })
             }
         }
@@ -361,15 +362,19 @@ internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFi
             Text(openOnPcNote, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp, color = colors.muted,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         }
-        if (cannotReachPc) Text(CHAT_CANNOT_REACH_PC, fontSize = 12.sp, color = colors.muted)
+        if (cannotReachPc) Text(CHAT_CANNOT_REACH_PC, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp,
+            color = colors.muted)
         if (recording) {
             Box(Modifier.semantics {
                 liveRegion = LiveRegionMode.Polite
                 contentDescription = VOICE_RECORDING_STARTED
             })
-            Text(VOICE_STOP_HINT, fontSize = 11.sp, color = colors.muted)
+            Text(VOICE_STOP_HINT, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp, color = colors.muted)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
+                // Discard sits at the start, away from where Mic was, so a second tap there cannot drop the recording.
+                TextButton(onClick = onVoiceCancel, modifier = Modifier.heightIn(min = 48.dp)
+                    .semantics { contentDescription = "Discard recording" }) { Text("Discard") }
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -382,8 +387,6 @@ internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFi
                     Text(voiceTime(voiceElapsedMs), fontSize = 12.sp, color = colors.text)
                 }
                 Spacer(Modifier.weight(1f))
-                TextButton(onClick = onVoiceCancel, modifier = Modifier.heightIn(min = 48.dp)
-                    .semantics { contentDescription = "Discard recording" }) { Text("Discard") }
                 Button(onClick = onVoiceStop, shape = RoundedCornerShape(8.dp),
                     modifier = Modifier.heightIn(min = 48.dp)) { Text("Stop", fontSize = 13.sp, fontWeight = FontWeight.Bold) }
             }
@@ -399,7 +402,7 @@ internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFi
                         Text("Attach", fontSize = 13.sp)
                     }
                     DropdownMenu(expanded = attachMenu, onDismissRequest = { attachMenu = false }) {
-                        Text(attachLimitsLine(), fontSize = 11.sp, color = colors.muted,
+                        Text(attachLimitsLine(), fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp, color = colors.muted,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
                         DropdownMenuItem(text = { Text("Photo") }, onClick = {
                             attachMenu = false

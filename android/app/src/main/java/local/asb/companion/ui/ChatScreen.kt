@@ -114,6 +114,8 @@ internal const val CHAT_CANNOT_REACH_PC = "Cannot reach the PC. Sending may fail
 internal const val STOP_RECORDING_BACK = "Stop recording and add text to draft"
 private val TranscriptInset = 12.dp
 const val CHAT_OLDER = "Older turns are not shown."
+/** The last line of a turn that the engine cut. */
+internal const val CHAT_TURN_CUT = "The rest of this reply is on the PC."
 const val JUMP_TO_LATEST = "Jump to latest"
 internal const val JUMP_TO_LATEST_NEW_REPLY = "New reply · Jump to latest"
 
@@ -229,6 +231,15 @@ internal fun chatEdit(composer: Composer, mention: Mention, value: TextFieldValu
     return ChatEdit(typed, field, mentionAfterEdit(mention, typed.draft, minOf(value.selection.end, typed.draft.length), sessions))
 }
 
+/**
+ * True when [turns] show that the not-confirmed attempt of [composer], started at [startMs], arrived: a phone turn at or after
+ * the start with the same text. Only the Failed state (the one with Retry) resolves; Refused never does.
+ */
+internal fun chatShowsAttempt(composer: Composer, startMs: Long, turns: List<ChatTurn>): Boolean =
+    composer.status == ComposerStatus.Failed && turns.any {
+        it.fromPhone && it.atMs >= startMs && phoneTurnText(it.text).trim() == composer.draft.trim()
+    }
+
 /** A poll that only drops old turns, adds owner turns, or changes tools is not a new reply. */
 internal fun hasNewChatReply(previous: List<ChatTurn>?, turns: List<ChatTurn>): Boolean {
     val old = previous.orEmpty().groupingBy { it }.eachCount().toMutableMap()
@@ -289,6 +300,8 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
     val recording = voice.phase == VoicePhase.Recording
     // A send restarts the poll: once at once, and once more after 2 s.
     var pollKey by remember(id) { mutableIntStateOf(0) }
+    // The start of the newest send attempt, which a poll compares with the phone turns.
+    var attemptAtMs by remember(id) { mutableLongStateOf(0L) }
     val scope = rememberCoroutineScope()
     val list = rememberLazyListState()
     val keepEndOnResize = remember(list) {
@@ -401,6 +414,12 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                 previousReply = next.reply
                 state = next
                 val turns = next.reply?.turns
+                // The chat shows the not-confirmed message: it is Sent from that evidence alone, with no new request.
+                if (turns != null && chatShowsAttempt(composerLatest.value, attemptAtMs, turns)) {
+                    composer = composerLatest.value.replied(MessageReply.Sent)
+                    field = TextFieldValue()
+                    mention = Mention()
+                }
                 if (turns != null && turns.isNotEmpty()) {
                     val lastItem = (if (next.reply.more) 1 else 0) + chatEntries(turns).lastIndex
                     if (!opened || followSend) {
@@ -594,6 +613,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                     if (composer.canSend()) {
                         openNote = ""
                         val attempt = composer
+                        attemptAtMs = voiceClock()
                         composer = composer.sending()
                         mention = Mention()
                         scope.launch {
@@ -803,7 +823,7 @@ private val OpenOnPcIcon = ImageVector.Builder("OpenOnPc", 24.dp, 24.dp, 24f, 24
 /**
  * One turn, full width: the label line, then the Markdown body. Owner turns carry a 2 dp accent rule in the leading gutter.
  * A turn that the owner sent from the phone keeps [PHONE_TURN_LABEL] and its text without the first line. The engine text of a
- * cut turn ends with … itself.
+ * cut turn ends with … itself, and [CHAT_TURN_CUT] follows it.
  */
 @Composable
 private fun ChatTurnRow(
@@ -834,6 +854,8 @@ private fun ChatTurnRow(
                 ChatMarkdown(body, colors, expandedCodeBlocks, onToggleCodeBlock, keyPrefix)
             }
             if (turn.attachments.isNotEmpty()) AttachmentChips(turn.attachments, colors)
+            if (turn.cut) Text(CHAT_TURN_CUT, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp, color = colors.muted,
+                modifier = Modifier.padding(top = 4.dp))
         }
     }
 }

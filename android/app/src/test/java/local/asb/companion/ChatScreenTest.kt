@@ -26,6 +26,9 @@ import local.asb.companion.ui.CHAT_NONE
 import local.asb.companion.ui.CHAT_OFF
 import local.asb.companion.ui.CHAT_OLDER
 import local.asb.companion.ui.CHAT_POLL_MS
+import local.asb.companion.ui.Composer
+import local.asb.companion.ui.ComposerStatus
+import local.asb.companion.ui.chatShowsAttempt
 import local.asb.companion.ui.hasNewChatReply
 import local.asb.companion.ui.CHAT_REFRESH_CHECK
 import local.asb.companion.ui.CHAT_REFRESH_FAILED
@@ -441,6 +444,24 @@ class ChatScreenTest {
         assertEquals("Jump to latest", jumpToLatestLabel(false))
         assertEquals(JUMP_TO_LATEST_NEW_REPLY, jumpToLatestLabel(true))
         assertEquals("New reply · Jump to latest", jumpToLatestLabel(true))
+    }
+
+    @Test fun aNotConfirmedAttemptResolvesOnlyOnItsOwnPhoneTurnAfterItsStart() {
+        // Item L5 (Addendum A): the chat shows the phone turn, so the attempt is Sent with no request.
+        val failed = Composer(draft = " Phone hello ", status = ComposerStatus.Failed)
+        fun phone(text: String, atMs: Long) = ChatTurn("peer", "Phone",
+            "[Sent from the owner's phone (Pixel) through ASB.]\n$text", atMs, false, fromPhone = true)
+        assertTrue(chatShowsAttempt(failed, 1_000, listOf(phone("Phone hello", 1_000))))
+        assertTrue(chatShowsAttempt(failed, 1_000, listOf(phone("Other", 2_000), phone("Phone hello\n", 2_000))))
+        // A matching text from before the attempt start, another text, and a turn that is not from the phone do not.
+        assertFalse(chatShowsAttempt(failed, 1_000, listOf(phone("Phone hello", 999))))
+        assertFalse(chatShowsAttempt(failed, 1_000, listOf(phone("Phone hello again", 2_000))))
+        assertFalse(chatShowsAttempt(failed, 1_000, listOf(ChatTurn("user", "", "Phone hello", 2_000, false))))
+        assertFalse(chatShowsAttempt(failed, 1_000, emptyList()))
+        // Only the not-confirmed state resolves: never Refused, and not Ready, Sending, or Sent.
+        for (status in listOf(ComposerStatus.Refused, ComposerStatus.Ready, ComposerStatus.Sending, ComposerStatus.Sent)) {
+            assertFalse(status.name, chatShowsAttempt(failed.copy(status = status), 1_000, listOf(phone("Phone hello", 2_000))))
+        }
     }
 
     @Test fun chatScreenSourceKeepsRecordingBackToStopAndNoBubbles() {

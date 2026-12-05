@@ -28,6 +28,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -128,7 +129,8 @@ internal fun fileSizeText(size: Long): String = when {
 
 /**
  * A run of tool items: one collapsed line (`5 tool calls`) that a tap opens, or with its items under the line while it is open; a
- * single item is a row with no line. The line keeps a 48 dp touch target.
+ * closed run still shows its failed items under the line. A single item is a row with no line. The line keeps a 48 dp touch
+ * target.
  */
 @Composable
 internal fun ChatToolRun(entry: ChatEntry.Tools, open: Boolean, onToggle: () -> Unit, colors: ActivityColors, stale: Boolean) {
@@ -152,12 +154,16 @@ internal fun ChatToolRun(entry: ChatEntry.Tools, open: Boolean, onToggle: () -> 
         ) {
             Text(chatRunAnnotated(entry.count, entry.failed, entry.stopped, colors.muted, colors.error), fontSize = 12.sp,
                 lineHeight = 18.sp, letterSpacing = 0.sp, modifier = Modifier.weight(1f))
+            // 15 dp puts the arrow center 24 dp from the row end, as in the 48 dp arrow button of a single ToolRow.
             Icon(if (open) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                contentDescription = null, modifier = Modifier.size(18.dp), tint = colors.muted)
+                contentDescription = null, modifier = Modifier.padding(end = 15.dp).size(18.dp).testTag("tool-run-arrow"),
+                tint = colors.muted)
         }
-        if (open) {
+        // A closed run keeps its failed items in view, so the reader sees which call failed.
+        val shown = if (open) entry.turns else entry.turns.filter { it.state == "failed" }
+        if (shown.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                for (turn in entry.turns) {
+                for (turn in shown) {
                     if (turn.more > 0) Text(moreText(turn.more), fontSize = 11.sp, color = colors.muted,
                         modifier = Modifier.padding(start = 20.dp))
                     else ToolRow(turn, colors, stale)
@@ -240,10 +246,11 @@ internal const val ATTACHMENTS_ON_PC = "View these files on the PC."
 @Composable
 internal fun AttachmentChips(items: List<ChatAttachment>, colors: ActivityColors) {
     Column(Modifier.fillMaxWidth().padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(ATTACHMENTS_ON_PC, fontSize = 12.sp, color = colors.muted)
+        Text(ATTACHMENTS_ON_PC, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp, color = colors.muted)
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            for (item in items) Text("${item.name}, ${fileSizeText(item.size)}", fontSize = 12.sp, color = colors.muted,
+            for (item in items) Text("${item.name}, ${fileSizeText(item.size)}", fontSize = 12.sp, lineHeight = 18.sp,
+                letterSpacing = 0.sp, color = colors.muted,
                 modifier = Modifier.border(1.dp, colors.divider, RoundedCornerShape(4.dp))
                     .padding(horizontal = 8.dp, vertical = 3.dp))
         }
