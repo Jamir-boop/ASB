@@ -225,7 +225,7 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
   let timer = null;
   let work = Promise.resolve();
   const seenSavedAt = new Map();
-  const chatReads = new Map();
+  const olderChatReads = new Map();
   const failures = new Map();
   const sockets = new Set();
   const upstreams = new Set();
@@ -753,11 +753,13 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
         if (chat.startsWith('m:') && !sendTextReady()) { reject(404, 'Route is not available.'); return; }
         const query = chatQuery(url.searchParams);
         if (query === null) { reject(400, 'Invalid query.'); return; }
-        const time = now();
-        for (const [id, reads] of chatReads) { if (reads.at(-1) <= time - 60_000) chatReads.delete(id); }
-        const recent = (chatReads.get(device.id) ?? []).filter((at) => at > time - 60_000);
-        if (recent.length >= 30) { reject(429, 'Too many chat requests. Try again in a minute.'); return; }
-        chatReads.set(device.id, [...recent, time]);
+        if (url.searchParams.has('before')) {
+          const time = now();
+          for (const [id, reads] of olderChatReads) { if (reads.at(-1) <= time - 60_000) olderChatReads.delete(id); }
+          const recent = (olderChatReads.get(device.id) ?? []).filter((at) => at > time - 60_000);
+          if (recent.length >= 20) { reject(429, 'Too many chat requests. Try again in a minute.'); return; }
+          olderChatReads.set(device.id, [...recent, time]);
+        }
         proxy(request, response, `/api/threads/${chat}/chat${query}`, body, false, 2 * 1024 * 1024);
       } else if (activity === 'thread') {
         // The switch can go off while the phone waits for its token check.
@@ -905,7 +907,7 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
         if (typeof id !== 'string' || !/^[a-f0-9]{12}$/.test(id)) throw invalid('Invalid phone ID.');
         await save({ ...settings, devices: settings.devices.filter((device) => device.id !== id) });
         seenSavedAt.delete(id);
-        chatReads.delete(id);
+        olderChatReads.delete(id);
         return status();
       });
       await onPhoneRevoked(id);

@@ -95,13 +95,18 @@ function readTurns(database, sessionId, partsReady, { count, pageSize, maxMessag
   const key = database.prepare("pragma table_info('session_message');").all().some((row) => row.name === 'seq') ? 'seq' : 'rowid';
   const base = `select id, type, time_created, data, ${key} as sort_key from session_message
     where session_id = ? and type in ('user', 'assistant', 'synthetic')`;
-  const first = database.prepare(`${base} order by time_created desc, ${key} desc limit ?;`);
+  // Keep the same newest row for the paging chain, even if more rows are added while the phone polls.
+  const through = position?.through.split('_').map(Number);
+  if (through && (through.length !== 2 || !through.every(Number.isSafeInteger))) throw new Error(INVALID_CHAT_CURSOR);
+  const ceiling = through ? ` and (time_created < ? or (time_created = ? and ${key} <= ?))` : '';
+  const first = database.prepare(`${base}${ceiling} order by time_created desc, ${key} desc limit ?;`);
   const next = database.prepare(`${base} and (time_created < ? or (time_created = ? and ${key} < ?))
     order by time_created desc, ${key} desc limit ?;`);
   const partQuery = (ids) => database.prepare(`select message_id, type, time_created, data from session_part
     where session_id = ? and type in ('text', 'tool') and message_id in (${ids.map(() => '?').join(', ')}) order by time_created;`);
   let visible = 0;
   let read = 0, cursor = null, exhausted = false;
+  let range = position?.through ?? '';
   const page = (final) => {
     const turns = [...collected].reverse().flatMap(({ turn, parts, atMs, assistant, key }) => [
       ...(turn ? [turn] : []),
@@ -112,12 +117,16 @@ function readTurns(database, sessionId, partsReady, { count, pageSize, maxMessag
         CHAT_POSITION, { value: [key, index] });
     }));
     if (stats) stats.messagesRead = read;
-    return chatPage(turns, count, position, scope, { truncated: !exhausted, final });
+    return chatPage(turns, count, position, range ? scope : null, { truncated: !exhausted, final, through: range });
   };
   while (read < maxMessages) {
     const take = Math.min(pageSize, maxMessages - read);
-    const rows = cursor ? next.all(sessionId, cursor.time, cursor.time, cursor.key, take) : first.all(sessionId, take);
+    const rows = cursor ? next.all(sessionId, cursor.time, cursor.time, cursor.key, take)
+      : through ? first.all(sessionId, through[0], through[0], through[1], take) : first.all(sessionId, take);
     if (!rows.length) { exhausted = true; break; }
+    if (!cursor && !range && [rows[0].time_created, rows[0].sort_key].every(Number.isSafeInteger)) {
+      range = `${rows[0].time_created}_${rows[0].sort_key}`;
+    }
     read += rows.length;
     const byId = new Map();
     if (partsReady) {
@@ -131,7 +140,7 @@ function readTurns(database, sessionId, partsReady, { count, pageSize, maxMessag
       const parts = byId.get(row.id) ?? [];
       const turn = turnOf(row, parts, phoneSessions);
       if (turn) visible++;
-      if (turn || (row.type === 'assistant' && parts.length)) collected.push({ turn, parts, atMs: atMs(row.time_created), key: [row.id, row.sort_key], assistant: row.type === 'assistant' });
+      if (turn || (row.type === 'assistant' && parts.length)) collected.push({ turn, parts, atMs: atMs(row.time_created), key: [row.time_created, row.id, row.sort_key], assistant: row.type === 'assistant' });
     }
     const last = rows.at(-1);
     cursor = { time: last.time_created, key: last.sort_key };
@@ -145,10 +154,7 @@ function readTurns(database, sessionId, partsReady, { count, pageSize, maxMessag
   return page(true);
 }
 
-const databaseIdentity = async (dbPath, sessionId) => [sessionId, ...await Promise.all([dbPath, `${dbPath}-wal`].map(async (file) => {
-  try { return chatFileIdentity(file, await fs.stat(file)); }
-  catch (error) { if (file === dbPath || error.code !== 'ENOENT') throw error; return null; }
-}))];
+const databaseIdentity = async (dbPath, sessionId) => [sessionId, ...chatFileIdentity(dbPath, await fs.stat(dbPath))];
 
 // One page of the session, with up to `limit` text turns.
 // Any failure of the schema, the lock, or the read throws: the caller gives 404 `No chat for this session.`.

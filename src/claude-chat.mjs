@@ -13,26 +13,39 @@ export const CHAT_POSITION = Symbol('chat position');
 export const INVALID_CHAT_CURSOR = 'Invalid chat cursor.';
 const cursorKey = randomBytes(32);
 export const validChatCursor = (value) => typeof value === 'string' && value.length >= 1 && value.length <= 128 && !/[^\x20-\x7e]/.test(value);
-export const chatFileIdentity = (file, stat) => [file, stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs];
+export const chatFileIdentity = (file, stat) => [file, stat.dev, stat.ino];
+export const chatFileSnapshot = (file, stat) => [...chatFileIdentity(file, stat), stat.size, stat.mtimeMs, stat.ctimeMs];
 const positionTag = (turn) => createHash('sha256').update(JSON.stringify(turn[CHAT_POSITION])).digest('base64url').slice(0, 22);
+export const filePosition = (turn) => [turn[CHAT_POSITION]].flat().join('_');
 const cursorTag = (scope, position) => createHmac('sha256', cursorKey).update(JSON.stringify([scope, position])).digest('base64url');
 export const chatSnapshotTag = (scope) => cursorTag(scope, '').slice(0, 22);
 export function chatBefore(before, scope) {
   if (before === undefined) return null;
-  const [position, tag, extra] = validChatCursor(before) ? before.split('.') : [];
-  if (!/^[\w-]{22}$/.test(position ?? '') || !/^[\w-]{43}$/.test(tag ?? '') || extra !== undefined
-    || !timingSafeEqual(Buffer.from(tag), Buffer.from(cursorTag(scope, position)))) {
+  const [key, through, tag, extra] = validChatCursor(before) ? before.split('.') : [];
+  if (!/^[\w-]{1,39}$/.test(key ?? '') || !/^[\w-]{0,36}$/.test(through ?? '') || !/^[\w-]{43}$/.test(tag ?? '') || extra !== undefined
+    || !timingSafeEqual(Buffer.from(tag), Buffer.from(cursorTag(scope, `${key}.${through}`)))) {
     throw new Error(INVALID_CHAT_CURSOR);
   }
-  return position;
+  return { key, through };
+}
+
+// Read older pages against the original end of this append-only file, not the current moving tail.
+export function chatFileEnd(cursor, stat) {
+  if (cursor === null) return stat.size;
+  const end = Number(cursor.through);
+  const offset = Number(cursor.key.split('_')[0]);
+  if (!Number.isSafeInteger(end) || end > stat.size || !Number.isSafeInteger(offset) || offset < 0 || offset >= end) {
+    throw new Error(INVALID_CHAT_CURSOR);
+  }
+  return end;
 }
 
 // Null means the backwards scan still needs an anchor, more turns, or one turn of lookahead.
-export function chatPage(items, count, position, scope, { truncated = false, final = true, fit = fitChatTurns } = {}) {
+export function chatPage(items, count, position, scope, { truncated = false, final = true, fit = fitChatTurns, keyOf = positionTag, through = '' } = {}) {
   const texts = items.flatMap((item, index) => item.role === 'tool' ? [] : [index]);
   const floor = Math.max(0, texts.length - CHAT_HISTORY_LIMIT);
   const end = position === null ? texts.length
-    : texts.findIndex((index, at) => at > floor && positionTag(items[index]) === position);
+    : texts.findIndex((index, at) => at > floor && keyOf(items[index]) === position.key);
   const start = Math.max(floor, end - count);
   if (!final && (end < 0 ? texts.length <= CHAT_HISTORY_LIMIT : start === 0)) return null;
   if (end < 0) throw new Error(INVALID_CHAT_CURSOR);
@@ -41,26 +54,26 @@ export function chatPage(items, count, position, scope, { truncated = false, fin
   const result = fit(selected, truncated || start > 0, chatReplyBytes);
   const first = result.turns.find((item) => item.role !== 'tool');
   if (scope && first && texts.indexOf(items.indexOf(first)) > floor) {
-    const key = positionTag(first);
+    const key = `${keyOf(first)}.${through}`;
     result.older = `${key}.${cursorTag(scope, key)}`;
   }
   return result;
 }
 
 // Keep the usual 8 MiB fast path; only a sparse tail needs more bytes to prove there is another page.
-export async function readChatTail(file, stat, tailBytes, select, older) {
+export async function readChatTail(file, stat, tailBytes, select, older, end = stat.size) {
   const handle = await fs.open(file, 'r');
   // shortcut: leave very sparse history beyond 32 MiB unread, use a streaming backwards parser if it needs a larger window.
-  const cap = Math.min(stat.size, 4 * tailBytes);
+  const cap = Math.min(end, 4 * tailBytes);
   const identity = JSON.stringify(chatFileIdentity(file, stat));
   const check = (current) => {
-    if (identity !== JSON.stringify(chatFileIdentity(file, current))) throw new Error(INVALID_CHAT_CURSOR);
+    if (current.size < end || identity !== JSON.stringify(chatFileIdentity(file, current))) throw new Error(INVALID_CHAT_CURSOR);
   };
   try {
     if (older) check(await handle.stat());
     let bytes = Buffer.alloc(0);
-    for (let length = Math.min(stat.size, tailBytes);;) {
-      const start = stat.size - length;
+    for (let length = Math.min(end, tailBytes);;) {
+      const start = end - length;
       const prefix = Buffer.alloc(length - bytes.length);
       if (prefix.length) {
         const { bytesRead } = await handle.read(prefix, 0, prefix.length, start);
@@ -341,16 +354,18 @@ const collapseRuns = (items) => {
   return kept;
 };
 // Reserve room for the longest cursor and the route envelope.
-const chatReplyBytes = (turns, more) => Buffer.byteLength(JSON.stringify({ api: 1, threadId: 'x'.repeat(512), turns, more, older: 'x'.repeat(66) }));
+const chatReplyBytes = (turns, more) => Buffer.byteLength(JSON.stringify({ api: 1, threadId: 'x'.repeat(512), turns, more, older: 'x'.repeat(128) }));
 
 export async function readClaudeChat(filePath, { limit = MAX_TURNS, tools = false, before } = {}) {
   const count = Number.isInteger(limit) && limit >= 1 && limit <= MAX_TURNS ? limit : MAX_TURNS;
   const stat = await fs.stat(filePath);
   const scope = chatFileIdentity(filePath, stat);
   const position = chatBefore(before, scope);
+  const end = chatFileEnd(position, stat);
   return readChatTail(filePath, stat, DEFAULT_MAX_JSONL_BYTES, (text, offset, truncated, final) =>
-    chatPage(parseClaudeChat(text, { tools, offset }), count, position, scope, { truncated, final, fit: tools ? fitClaudeTools : fitChatTurns }),
-  position !== null);
+    chatPage(parseClaudeChat(text, { tools, offset }), count, position, scope, { truncated, final, keyOf: filePosition, through: String(end),
+      fit: tools ? fitClaudeTools : fitChatTurns }),
+  position !== null, end);
 }
 
 function fitClaudeTools(items, more, measure) {

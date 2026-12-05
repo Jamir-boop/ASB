@@ -4,7 +4,8 @@ import { createReadStream, promises as fs } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 import zlib from 'node:zlib';
 import { cutText } from './activity-messages.mjs';
-import { chatBefore, chatFileIdentity, chatPage, chatSnapshotTag, CHAT_HISTORY_LIMIT, CHAT_POSITION, INVALID_CHAT_CURSOR, readChatTail } from './claude-chat.mjs';
+import { chatBefore, chatFileEnd, chatFileIdentity, chatFileSnapshot, chatPage, chatSnapshotTag,
+  CHAT_HISTORY_LIMIT, CHAT_POSITION, filePosition, INVALID_CHAT_CURSOR, readChatTail } from './claude-chat.mjs';
 import { isPhonePeer } from './claude-data.mjs';
 import { applyPhoneAttachments } from './phone-files.mjs';
 
@@ -324,18 +325,21 @@ async function rolloutFile(rolloutPath) {
 
 async function rolloutPage(file, stat, { limit, tools, before }) {
   const count = Number.isInteger(limit) && limit >= 1 && limit <= MAX_TURNS ? limit : MAX_TURNS;
-  const scope = chatFileIdentity(file, stat);
+  const packed = file.toLowerCase().endsWith('.zst');
+  const scope = packed ? chatFileSnapshot(file, stat) : chatFileIdentity(file, stat);
   const position = chatBefore(before, scope);
+  const end = packed ? stat.size : chatFileEnd(position, stat);
   const page = (turns, truncated, final, pageable = true) => {
     const mapped = turns.map((turn) => Object.defineProperty(applyPhoneAttachments(turn, { tools }),
       CHAT_POSITION, { value: turn[CHAT_POSITION] }));
-    return chatPage(mapped, count, position, pageable ? scope : null, { truncated, final });
+    return chatPage(mapped, count, position, pageable ? scope : null, { truncated, final,
+      ...(packed ? {} : { keyOf: filePosition, through: String(end) }) });
   };
-  if (file.toLowerCase().endsWith('.zst')) {
+  if (packed) {
     const size = zstdFrameContentSize(await readZstdHeader(file));
     if (position !== null && size > MAX_PACKED_HISTORY_BYTES) throw new Error(INVALID_CHAT_CURSOR);
     const { turns, more, pageable } = await compressedTurns(file, scope, size);
-    if (position !== null && (!pageable || JSON.stringify(scope) !== JSON.stringify(chatFileIdentity(file, await fs.stat(file))))) {
+    if (position !== null && (!pageable || JSON.stringify(scope) !== JSON.stringify(chatFileSnapshot(file, await fs.stat(file))))) {
       throw new Error(INVALID_CHAT_CURSOR);
     }
     return page(turns, more, true, pageable);
@@ -348,7 +352,7 @@ async function rolloutPage(file, stat, { limit, tools, before }) {
     }
     const { turns, dropped } = parser.finish();
     return page(turns, truncated || dropped, final);
-  }, position !== null);
+  }, position !== null, end);
 }
 
 export async function readCodexChat(rolloutPath, options = {}) {
@@ -357,7 +361,7 @@ export async function readCodexChat(rolloutPath, options = {}) {
 
 // The ETag of a Codex chat reply: the file that is read (the plain log or its `.zst`), its size and change time, and the query.
 // No path, no session ID, and no text go into it, so it is safe to send to a phone.
-const chatEtag = (file, stat, limit, tools) => `W/"${chatSnapshotTag(chatFileIdentity(file, stat))}-${limit}-${tools ? 1 : 0}"`;
+const chatEtag = (file, stat, limit, tools) => `W/"${chatSnapshotTag(chatFileSnapshot(file, stat))}-${limit}-${tools ? 1 : 0}"`;
 
 // The route answer for a local Codex row, with a conditional ETag: a `stat` of the file that the reader would read (the plain log
 // when it exists, else its `.zst`) gives the tag, `If-None-Match` equal gives 304 with no read, and a read gives 200 with the tag.

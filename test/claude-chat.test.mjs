@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { appendFile, mkdtemp, readFile, rm, stat, truncate, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fitChatTurns, parseClaudeChat, readClaudeChat, validChatReply } from '../src/claude-chat.mjs';
@@ -594,6 +594,8 @@ test('Claude chat pages backwards, keeps tool states, and stops at the 300-turn 
   const texts = (start, count) => Array.from({ length: count }, (_, index) => `Turn ${index + start}`);
   const first = await readClaudeChat(file, { tools: true });
   assert.deepEqual(first.turns.map(({ text }) => text), texts(46, 30));
+  await appendFile(file, jsonl(Array.from({ length: 5 }, (_, index) => record(index + 76))));
+  assert.deepEqual((await readClaudeChat(file)).turns.map(({ text }) => text), texts(51, 30));
   const second = await readClaudeChat(file, { before: first.older, tools: true });
   assert.deepEqual(second.turns.filter(({ role }) => role !== 'tool').map(({ text }) => text), texts(16, 30));
   assert.deepEqual(second.turns.filter(({ role }) => role === 'tool').map(({ state }) => state), ['failed']);
@@ -602,8 +604,10 @@ test('Claude chat pages backwards, keeps tool states, and stops at the 300-turn 
   assert.deepEqual(third.turns.map(({ text }) => text), texts(1, 15));
   assert.equal(third.older, undefined);
   await assert.rejects(readClaudeChat(file, { before: 'bad' }), /Invalid chat cursor\./);
-  await writeFile(file, jsonl(Array.from({ length: 325 }, (_, index) => record(index + 1))));
+  // The anchor still exists, but the issued byte range is shorter.
+  await truncate(file, Buffer.byteLength(jsonl(turns.slice(0, 60))));
   await assert.rejects(readClaudeChat(file, { before: first.older }), /Invalid chat cursor\./);
+  await writeFile(file, jsonl(Array.from({ length: 325 }, (_, index) => record(index + 1))));
   const all = [];
   let before;
   do {

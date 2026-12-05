@@ -1762,20 +1762,24 @@ gatewayTest('the phone dashboard route carries the model and effort of a row', a
 });
 
 
-gatewayTest('older chat reads share the per-device chat budget with the newest page', async (t) => {
+gatewayTest('older chat reads have their own per-device budget and do not throttle polling', async (t) => {
   const { gateway, request, pair, records, port, advance } = await fixture(t);
   const token = (await pair()).json.token;
   const other = (await pair('Another phone')).json.token;
   await gateway.updateSettings({ enabled: true, bindAddresses: ['127.0.0.1'], port, sendText: true });
   const chat = '/phone/v1/threads/source%3Aid/chat';
-  for (let index = 0; index < 29; index++) assert.equal((await request(chat, { token })).status, 200);
   const older = `${chat}?limit=5&tools=1&before=abc%2B%26xyz`;
-  assert.equal((await request(older, { token })).status, 200);
+  for (let index = 0; index < 20; index++) {
+    if (index < 12) assert.equal((await request(chat, { token })).status, 200);
+    assert.equal((await request(older, { token })).status, 200);
+    if (index < 11) advance(5_000);
+  }
   assert.equal(records.at(-1).url, '/api/threads/source%3Aid/chat?limit=5&tools=1&before=abc%2B%26xyz');
-  assert.equal((await request(chat, { token })).status, 429);
-  assert.equal((await request(older, { token })).status, 429);
-  assert.equal(records.length, 30);
+  const refused = await request(older, { token });
+  assert.deepEqual([refused.status, refused.json], [429, { error: 'Too many chat requests. Try again in a minute.' }]);
+  assert.equal((await request(chat, { token })).status, 200);
+  assert.equal(records.length, 33);
   assert.equal((await request(older, { token: other })).status, 200);
-  advance(60_000);
+  advance(5_000);
   assert.equal((await request(older, { token })).status, 200);
 });
