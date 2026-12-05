@@ -711,13 +711,14 @@ internal fun pairCountsText(chord: Chord): String = "→ ${formatCount(chord.ab.
 /** The words of the status list button: it shows or hides the meaning under each status word. */
 internal fun meaningsButtonText(shown: Boolean): String = if (shown) "Hide meanings" else "Show meanings"
 
-/**
- * The page scroll at which a thread opens (the PC thread_stick): its newest message (the last) is in view. When the panel top to
- * the thread end fits in the viewport, the panel top goes to the viewport top; else the thread end goes to the viewport bottom.
- * All y values are in one coordinate space, as [viewportTop] and [viewportBottom].
- */
-internal fun threadOpenScroll(scroll: Int, panelTop: Float, threadBottom: Float, viewportTop: Float, viewportBottom: Float): Int =
-    (scroll + max(panelTop - viewportTop, threadBottom - viewportBottom)).roundToInt().coerceAtLeast(0)
+/** The newest message must fit below the sticky head. If too tall, show its start instead of its end. */
+internal fun threadOpenScroll(scroll: Int, panelTop: Float, newestTop: Float, newestBottom: Float,
+    viewportTop: Float, viewportBottom: Float, headHeight: Float): Int {
+    val textTop = viewportTop + headHeight
+    val delta = if (newestBottom - newestTop > viewportBottom - textTop) newestTop - textTop
+        else max(panelTop - viewportTop, newestBottom - viewportBottom)
+    return (scroll + delta).roundToInt().coerceAtLeast(0)
+}
 
 /**
  * The anchor of `Show earlier` (the PC thread_anchor): the first message of [spans] (id, top, bottom, in thread order) that is in

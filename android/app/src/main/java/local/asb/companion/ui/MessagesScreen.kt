@@ -71,6 +71,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -144,6 +145,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import local.asb.companion.R
 import local.asb.companion.data.ActivityMachine
 import local.asb.companion.data.BucketCount
@@ -434,10 +436,10 @@ fun MessagesScreen(api: AsbApi, engine: String, selected: String?, onSelect: (St
         }
     }
     Scaffold(contentWindowInsets = SafeContentInsets, topBar = { ActivityTopBar("Messages", onBack) }) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding), contentAlignment = Alignment.TopCenter) {
-            // Keyed on the buckets as bucket is: a handler from older buckets would clear a state that nothing reads.
-            Column(Modifier.widthIn(max = 840.dp).fillMaxWidth().onGloballyPositioned { strip.page = it }
-                .pointerInput(reply?.buckets) { clearOnTapOutside(strip) { bucket = null } }.verticalScroll(page)) {
+        // The viewport excludes the bars and insets. Key the tap handler on the buckets, as bucket is.
+        Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).onGloballyPositioned { strip.page = it }
+            .pointerInput(reply?.buckets) { clearOnTapOutside(strip) { bucket = null } }, contentAlignment = Alignment.TopCenter) {
+            Column(Modifier.widthIn(max = 840.dp).fillMaxWidth().verticalScroll(page)) {
                 val current = reply
                 Column(Modifier.fillMaxWidth().background(colors.background).padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -483,11 +485,11 @@ private class StripPlace {
     var page: LayoutCoordinates? = null
     var bounds = Rect.Zero
     var panel: LayoutCoordinates? = null
+    var touches = 0L
 }
 
-/** The coordinates of the shown thread and of each of its messages, for its open scroll and its Show earlier anchor. */
+/** The message coordinates for opening a thread and keeping the Show earlier anchor. */
 private class ThreadPlace {
-    var column: LayoutCoordinates? = null
     val messages = mutableMapOf<String, LayoutCoordinates>()
 }
 
@@ -495,6 +497,7 @@ private class ThreadPlace {
 private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.clearOnTapOutside(strip: StripPlace, clear: () -> Unit) {
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        strip.touches++
         var moved = false
         while (true) {
             val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
@@ -835,13 +838,6 @@ private fun MessagesContent(
                         .clearAndSetSemantics { contentDescription = label; role = Role.Button })
                 }
             }
-            // After a seat or pair is selected, the page scrolls so that the thread title (the top of the center panel) is at the top.
-            var panelTop by remember { mutableFloatStateOf(0f) }
-            val selection = selectedSeat ?: selectedChord?.key
-            LaunchedEffect(selection) {
-                val pageTop = strip.page?.takeIf { it.isAttached }?.positionInWindow()?.y ?: return@LaunchedEffect
-                if (selection != null) page.animateScrollTo((page.value + panelTop - pageTop).roundToInt().coerceAtLeast(0))
-            }
             // While its thread is in view, the head (the center panel) stays at the page viewport top by a translation, as the
             // PC keeps it out of the thread scroll; its background hides the messages under it. The 0 dp marker keeps the head's
             // own place (the translated head would give a moved place). All three are in page content coordinates.
@@ -851,7 +847,6 @@ private fun MessagesContent(
             var threadBottom by remember { mutableFloatStateOf(0f) }
             val contentY = { c: LayoutCoordinates -> strip.page?.takeIf { it.isAttached }?.localPositionOf(c, Offset.Zero)?.y?.plus(page.value) }
             Spacer(Modifier.onGloballyPositioned { c ->
-                panelTop = c.positionInWindow().y
                 strip.panel = c
                 contentY(c)?.let { headTop = it }
             })
@@ -863,6 +858,7 @@ private fun MessagesContent(
             }
             if (open) Column(Modifier.fillMaxWidth().onGloballyPositioned { c -> contentY(c)?.let { threadBottom = it + c.size.height } }) {
                 ThreadText(api, engine, reply, selectedSeat, selectedChord?.let { it.a to it.b }, seats, colors, textOn, page, strip,
+                    headHeight = { headHeight },
                     anchorTop = { anchorViewportTop(headTop - page.value, headHeight, threadBottom - page.value, 0f) }) { id, label ->
                     titles[id] ?: label.ifEmpty { UNLISTED }
                 }
@@ -1258,10 +1254,8 @@ private fun MessagesEmpty(period: String, colors: ActivityColors, onPeriod: (Str
 @Composable
 private fun ThreadText(api: AsbApi, engine: String, reply: ActivityMessages, seat: String?, pair: Pair<String, String>?,
     seats: Map<String, Seat>, colors: ActivityColors, textOn: Boolean?, page: ScrollState, strip: StripPlace,
-    anchorTop: () -> Float, title: (String, String) -> String) {
+    headHeight: () -> Float, anchorTop: () -> Float, title: (String, String) -> String) {
     var limit by remember(engine, reply.period, seat, pair) { mutableIntStateOf(THREAD_LIMIT) }
-    // The thread opens at its newest message once (the PC thread_stick); Show earlier keeps the message in view in place.
-    var opening by remember(engine, reply.period, seat, pair) { mutableStateOf(true) }
     var anchor by remember(engine, reply.period, seat, pair) { mutableStateOf<Pair<String, Float>?>(null) }
     val place = remember(engine, reply.period, seat, pair) { ThreadPlace() }
     var state by remember(engine, reply.period, seat, pair) { mutableStateOf<ThreadState>(ThreadState.Loading) }
@@ -1275,20 +1269,49 @@ private fun ThreadText(api: AsbApi, engine: String, reply: ActivityMessages, sea
         val next = loadThread({ api.messageText(engine) }) { api.activityThread(query, engine) }
         if (next !is ThreadState.Failed || state !is ThreadState.Shown) state = next
         if (next !is ThreadState.Shown) { anchor = null; return@LaunchedEffect }
-        val kept = anchor
-        if (!opening && kept == null) return@LaunchedEffect
-        opening = false
+        val kept = anchor ?: return@LaunchedEffect
         anchor = null
-        // Three frames: the new thread composes and lays out, then the Show more buttons of its cut messages lay out.
         repeat(3) { withFrameNanos {} }
         val view = strip.page?.takeIf { it.isAttached } ?: return@LaunchedEffect
-        val y = { c: LayoutCoordinates -> view.localPositionOf(c, Offset.Zero).y }
-        if (kept != null) {
-            place.messages[kept.first]?.takeIf { it.isAttached }?.let { page.scrollBy(y(it) - kept.second) }
-        } else {
-            val panel = strip.panel?.takeIf { it.isAttached } ?: return@LaunchedEffect
-            val column = place.column?.takeIf { it.isAttached } ?: return@LaunchedEffect
-            page.scrollTo(threadOpenScroll(page.value, y(panel), y(column) + column.size.height, 0f, view.size.height.toFloat()))
+        place.messages[kept.first]?.takeIf { it.isAttached }?.let {
+            page.scrollBy(view.localPositionOf(it, Offset.Zero).y - kept.second)
+        }
+    }
+    // A retry opens again; Show earlier only restores the reader's anchor.
+    LaunchedEffect(place, attempt) {
+        val touches = strip.touches
+        val loaded = snapshotFlow { state }.first { it != ThreadState.Loading }
+        if (loaded is ThreadState.Shown) {
+            // Text layout can add Show more buttons after the first placement. Wait without moving the page.
+            val start = withFrameNanos { it }
+            while (withFrameNanos { it } - start < 1_000_000_000L) {
+                if (strip.touches != touches) return@LaunchedEffect
+            }
+        }
+        var previous: Int? = null
+        while (true) {
+            withFrameNanos {}
+            if (strip.touches != touches || page.isScrollInProgress) return@LaunchedEffect
+            val view = strip.page?.takeIf { it.isAttached } ?: continue
+            val panel = strip.panel?.takeIf { it.isAttached } ?: continue
+            val visible = view.boundsInWindow()
+            if (visible.height <= 0f) continue
+            val origin = view.positionInWindow().y
+            val viewTop = visible.top - origin
+            val viewBottom = visible.bottom - origin
+            val panelTop = view.localPositionOf(panel, Offset.Zero).y
+            val newest = (state as? ThreadState.Shown)?.thread?.messages?.lastOrNull()
+            val target = if (newest != null) {
+                val message = place.messages[newest.id]?.takeIf { it.isAttached } ?: continue
+                val top = view.localPositionOf(message, Offset.Zero).y
+                threadOpenScroll(page.value, panelTop, top, top + message.size.height, viewTop, viewBottom, headHeight())
+            } else (page.value + panelTop - viewTop).roundToInt()
+            val reachable = target.coerceIn(0, page.maxValue)
+            if (reachable == previous) {
+                if (reachable != page.value) page.scrollTo(reachable)
+                break
+            }
+            previous = reachable
         }
     }
     HorizontalDivider(thickness = 1.dp, color = colors.divider)
@@ -1299,11 +1322,20 @@ private fun ThreadText(api: AsbApi, engine: String, reply: ActivityMessages, sea
         ThreadState.Loading -> note("Loading messages")
         ThreadState.Off -> note(MESSAGE_TEXT_OFF)
         ThreadState.TooLong -> StatePanel(THREAD_TOO_LONG, "Load the newest ${formatCount(THREAD_FEWER.toLong())} messages of this thread.",
-            colors, "Show fewer messages") { limit = THREAD_FEWER }
-        is ThreadState.Failed -> errorCopy(current.message, "thread").let { copy ->
-            StatePanel(copy.title, copy.sentence, colors, if (copy.retry) "Try again" else null) { attempt++ }
+            colors, "Show fewer messages") {
+            if (limit != THREAD_FEWER) {
+                state = ThreadState.Loading
+                limit = THREAD_FEWER
+                attempt++
+            }
         }
-        is ThreadState.Shown -> Column(Modifier.fillMaxWidth().onGloballyPositioned { place.column = it }.background(colors.background)
+        is ThreadState.Failed -> errorCopy(current.message, "thread").let { copy ->
+            StatePanel(copy.title, copy.sentence, colors, if (copy.retry) "Try again" else null) {
+                state = ThreadState.Loading
+                attempt++
+            }
+        }
+        is ThreadState.Shown -> Column(Modifier.fillMaxWidth().background(colors.background)
             .padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             val thread = current.thread
             val shown = thread.messages.size
