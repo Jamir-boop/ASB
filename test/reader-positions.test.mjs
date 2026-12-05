@@ -428,7 +428,7 @@ test('Codex lifecycle positions from disk give the result of a full pass after a
 // except the four text fields (`firstUserMessage`, `latestUserMessage`, `latestMeaningfulUserMessage`, `lastAgentMessage`) that the reader no longer keeps:
 // the digest is the digest of the signals of 52a1849 with these four fields removed. The signals of 93c13b5 without its two hint fields
 // (the completion hint and the message kind, which nothing read) give the digest below.
-// To measure again: ASB_HEAD_ROOT=file:///<copy of main>/ node --test --test-name-pattern="same bytes" test/reader-positions.test.mjs
+// To measure again: ASB_HEAD_ROOT=file:///<copy of main>/ node test/run.mjs --test-name-pattern="same bytes" test/reader-positions.test.mjs
 const HEAD_OFF = { lifecycleBytes: 3371140, tailBytes: 240640, digest: 'd8dbee861b019cf42dc85898ee8cf04c0ffe75f632880e4fec21a2cbe5ff6e56' };
 
 test('with no positions the Codex reader reads the same bytes and gives the same signals as before positions', async (t) => {
@@ -1185,7 +1185,7 @@ test('Claude lifecycle positions from disk give the result of a full read after 
 // no `blocked`, so those rows differ; the bytes are the same (939657). The row field `questionUnblocked` (2026-11-29) is gone:
 // the rows of 0b4dd47 with that field left out give the digest below. A real AskUserQuestion next to an unblocked wrap-up ask
 // waits (2026-12-04): two rows (r13, r28) change `questionNonBlocking` from true to false; the bytes are the same.
-// To measure again: ASB_HEAD_ROOT=file:///<copy of the same commit>/ node --test --test-name-pattern="Claude reader reads the same" test/reader-positions.test.mjs
+// To measure again: ASB_HEAD_ROOT=file:///<copy of the same commit>/ node test/run.mjs --test-name-pattern="Claude reader reads the same" test/reader-positions.test.mjs
 const CLAUDE_HEAD_OFF = { bytes: 939657, digest: 'cf749ed193d024bfb53abf58e5edf87501622b8af2ac9bdfc0572e4a5fad5260' };
 
 test('with no positions the Claude reader reads the same bytes and gives the same rows as before positions', async (t) => {

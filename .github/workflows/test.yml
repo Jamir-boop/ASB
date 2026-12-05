@@ -47,7 +47,7 @@ jobs:
         with:
           node-version: ${{ matrix.node-version }}
       # Only the platform-neutral tests (test/windows-tests.json): no POSIX modes, /bin/sh, systemctl, or Unix sockets.
-      - run: node --test --no-experimental-strip-types $(node -p "require('./test/windows-tests.json').join(' ')")
+      - run: node test/run.mjs $(node -p "require('./test/windows-tests.json').join(' ')")
         shell: bash
   bridge-windows:
     runs-on: windows-latest
@@ -80,7 +80,7 @@ jobs:
             mingw-w64-ucrt-x86_64-gtk4
             mingw-w64-ucrt-x86_64-libadwaita
       # The real launcher opens the real GTK board against a fake engine and checks its window image (not in test/windows-tests.json: that job has no GTK).
-      - run: node --test --no-experimental-strip-types test/windows-board.test.mjs
+      - run: node test/run.mjs test/windows-board.test.mjs
         env:
           ASB_BOARD_SMOKE: '1'
           ASB_PYTHON: ${{ steps.msys2.outputs.msys2-location }}\ucrt64\bin\python.exe

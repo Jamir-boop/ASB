@@ -49,5 +49,6 @@
   "test/claude-messages.test.mjs",
   "test/claude-chat.test.mjs",
   "test/phone-voice.test.mjs",
-  "test/phone-files.test.mjs"
+  "test/phone-files.test.mjs",
+  "test/test-home.test.mjs"
 ]

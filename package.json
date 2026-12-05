@@ -40,7 +40,7 @@
   ],
   "scripts": {
     "start": "node src/switchboard.mjs",
-    "test": "node --test --no-experimental-strip-types",
+    "test": "node test/run.mjs",
     "desktop": "node scripts/asb-desktop.mjs",
     "build": "node scripts/asb-package.mjs build",
     "install:user": "node scripts/asb-package.mjs install",
