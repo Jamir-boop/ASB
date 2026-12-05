@@ -28,6 +28,7 @@ import local.asb.companion.net.AnswerReply
 import local.asb.companion.net.AsbApi
 import local.asb.companion.net.AsbError
 import local.asb.companion.net.Decision
+import local.asb.companion.net.REPLACED_REQUEST
 import local.asb.companion.net.DashboardResult
 import local.asb.companion.notify.update as updateBaseline
 
@@ -206,15 +207,20 @@ class SessionsViewModel(
      */
     fun answer(id: String, requestId: String, answers: List<PhoneAnswer>, nextStep: Boolean = false,
                done: (AnswerReply?) -> Unit) =
-        sendAnswer(id, done, ::answerBanner) { api.answer(id, requestId, answers, it, nextStep) }
+        sendAnswer(id, requestId, done, ::answerBanner) { api.answer(id, requestId, answers, it, nextStep) }
 
     /** Allows or denies the open approval [requestId] of row [id], as [answer] does for a question; [plan] picks the banner words. */
     fun decide(id: String, requestId: String, decision: Decision, note: String?, plan: Boolean, done: (AnswerReply?) -> Unit) =
-        sendAnswer(id, done, { approvalBanner(it, decision, plan) }) { api.decide(id, requestId, decision, note, it) }
+        sendAnswer(id, requestId, done, { approvalBanner(it, decision, plan) }) { api.decide(id, requestId, decision, note, it) }
 
-    private fun sendAnswer(id: String, done: (AnswerReply?) -> Unit, banner: (AnswerReply) -> String?,
+    // The answers in flight, request ID -> row ID: a row with two cards sends both answers, each once.
+    private val answering = mutableMapOf<String, String>()
+
+    private fun sendAnswer(id: String, requestId: String, done: (AnswerReply?) -> Unit, banner: (AnswerReply) -> String?,
                            call: suspend (engine: String) -> AnswerReply) {
-        if (state.value.revoked || id in state.value.busyIds) { done(null); return }
+        // A row action in flight still holds the answers; another answer of the row does not.
+        if (state.value.revoked || requestId in answering || (id in state.value.busyIds && id !in answering.values)) { done(null); return }
+        answering[requestId] = id
         mutableState.update { it.copy(busyIds = it.busyIds + id) }
         viewModelScope.launch {
             var replied = false
@@ -238,7 +244,8 @@ class SessionsViewModel(
                 cause.message?.let { message -> mutableState.update { it.copy(actionErrors = it.actionErrors + (id to message)) } }
             } finally {
                 if (!replied) done(null)
-                mutableState.update { it.copy(busyIds = it.busyIds - id) }
+                answering.remove(requestId)
+                if (id !in answering.values) mutableState.update { it.copy(busyIds = it.busyIds - id) }
             }
         }
     }
@@ -313,6 +320,7 @@ class SessionsViewModel(
 fun answerBanner(reply: AnswerReply): String? = when (reply) {
     AnswerReply.Sent -> "Answer sent"
     AnswerReply.Closed -> "Answered on the PC"
+    AnswerReply.Replaced -> REPLACED_REQUEST
     // A next-step refusal stays on its card, in the PC's words, so the user can read it there.
     AnswerReply.Off, AnswerReply.Refused, is AnswerReply.Text -> null
 }

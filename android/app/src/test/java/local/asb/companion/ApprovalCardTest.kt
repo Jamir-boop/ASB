@@ -12,8 +12,10 @@ import local.asb.companion.data.QuestionOption
 import local.asb.companion.data.Thread
 import local.asb.companion.net.AnswerReply
 import local.asb.companion.net.Decision
+import local.asb.companion.net.REPLACED_REQUEST
 import local.asb.companion.notify.BIT_INPUT
 import local.asb.companion.notify.notificationTag
+import local.asb.companion.notify.notificationTitle
 import local.asb.companion.notify.update
 import local.asb.companion.ui.APPROVAL_CLOSED
 import local.asb.companion.ui.ApprovalCard
@@ -26,7 +28,11 @@ import local.asb.companion.ui.approvalBanner
 import local.asb.companion.ui.approvalHeading
 import local.asb.companion.ui.approvalLabels
 import local.asb.companion.ui.approvalWins
+import local.asb.companion.ui.answerBanner
+import local.asb.companion.ui.inspectorCards
 import local.asb.companion.ui.keptApproval
+import local.asb.companion.ui.keptQuestion
+import local.asb.companion.ui.QuestionCard
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -213,6 +219,40 @@ class ApprovalCardTest {
             """[{"question":"Pick?","options":[{"label":"A"}]}]}}""")
         assertEquals(tool, both.approval)
         assertTrue(approvalWins(keptApproval(null, both.approval), both.question))
+    }
+
+    @Test fun aRowWithALiveApprovalAndALiveQuestionShowsBothCardsApprovalFirst() {
+        val both = Thread(id = "one", approval = tool, question = question)
+        assertEquals(listOf("approval", "question"), inspectorCards(keptApproval(null, tool), keptQuestion(null, question), both))
+        // One live request: one card, as before.
+        assertEquals(listOf("approval"), inspectorCards(keptApproval(null, tool), keptQuestion(null, null), both.copy(question = null)))
+        assertEquals(listOf("question"), inspectorCards(keptApproval(null, null), keptQuestion(null, question), both.copy(approval = null)))
+        // After one of the two ends, the closed kept card gives way to the live one.
+        assertEquals(listOf("question"), inspectorCards(keptApproval(tool, null), keptQuestion(null, question), both.copy(approval = null)))
+        assertEquals(listOf("approval"), inspectorCards(keptApproval(null, tool), keptQuestion(question, null), both.copy(question = null)))
+        // Both closed: the approval card stays, as before.
+        assertEquals(listOf("approval"), inspectorCards(keptApproval(tool, null), keptQuestion(question, null), Thread(id = "one")))
+    }
+
+    @Test fun aReplacedRequestShowsItsOwnWordsAndLocksTheCard() {
+        val approvalCard = ApprovalCard(tool).arm().replied(AnswerReply.Replaced)
+        assertEquals(CardStatus.Replaced, approvalCard.status)
+        assertEquals(REPLACED_REQUEST, approvalCard.line(offline = false))
+        assertFalse(approvalCard.canDecide(offline = false))
+        val questionCard = QuestionCard(question).choose(question, 0, "A").replied(AnswerReply.Replaced)
+        assertEquals(REPLACED_REQUEST, questionCard.note(offline = false))
+        assertFalse(questionCard.canSend(question, offline = false))
+        assertEquals("Replaced by a newer request.", REPLACED_REQUEST)
+        assertEquals(REPLACED_REQUEST, answerBanner(AnswerReply.Replaced))
+        for (decision in Decision.entries) assertEquals(REPLACED_REQUEST, approvalBanner(AnswerReply.Replaced, decision, plan = false))
+    }
+
+    @Test fun aNotificationOfARowWithAQuestionAndAnApprovalSaysWaitingForApproval() {
+        val both = Thread(id = "one", state = "waiting", questionPending = true, questionAttention = true, actionRequired = true,
+            actionAttention = true, approval = tool, question = question)
+        assertEquals("Waiting for approval · the PC", notificationTitle(both, BIT_INPUT, "the PC"))
+        assertEquals("Needs your answer · the PC", notificationTitle(both.copy(actionRequired = false, actionAttention = false, approval = null),
+            BIT_INPUT, "the PC"))
     }
 
     @Test fun aNotificationTapOpensARowWithAQuestionOrAnApproval() {

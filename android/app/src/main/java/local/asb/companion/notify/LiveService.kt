@@ -101,7 +101,8 @@ internal class LiveRequestWindow {
 
     fun observe(reply: DashboardResult, elapsedMs: Long) {
         if (reply !is DashboardResult.Fetched) return
-        val ids = reply.dashboard.threads.mapNotNullTo(mutableSetOf()) { it.openRequestId().takeIf(String::isNotEmpty) }
+        // Both requests of a row with an approval and a question: a new question next to an open approval is new too.
+        val ids = reply.dashboard.threads.flatMapTo(mutableSetOf()) { listOfNotNull(it.approval?.requestId, it.question?.requestId) }
         if (ids.any { it !in previousIds }) startedAtMs = elapsedMs
         previousIds = ids
     }
