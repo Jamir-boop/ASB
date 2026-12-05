@@ -413,7 +413,7 @@ data class ChatTurn(val role: String, val name: String, val text: String, val at
 data class ChatAttachment(val name: String, val size: Long)
 
 /** The newest turns of a session's chat, oldest first; [more] means older turns exist that the reply does not hold. */
-data class ChatReply(val turns: List<ChatTurn>, val more: Boolean)
+data class ChatReply(val turns: List<ChatTurn>, val more: Boolean, val older: String? = null)
 
 private val chatRoles = setOf("user", "assistant", "peer")
 private val toolStates = setOf("done", "failed", "running", "stopped")
@@ -457,7 +457,8 @@ internal fun parseChat(value: JsonElement): ChatReply? {
         ChatTurn(role, name, text, atMs, cut, fromPhone, attachments = parseAttachments(turn["attachments"]))
     } ?: return null
     val more = (root["more"] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull ?: return null
-    return ChatReply(turns, more)
+    val older = jsonString(root["older"])?.takeIf { it.length in 1..128 && it.all { char -> char in ' '..'~' } }
+    return ChatReply(turns, more, older)
 }
 
 private val hexColor = Regex("#[0-9a-fA-F]{6}")

@@ -71,6 +71,19 @@ import org.junit.Test
 
 // The chat view (P1 contract): the strict parser, the reply mapping, the Chat button rule, and the poll state.
 class ChatScreenTest {
+    @Test fun olderHistoryCapsTextTurnsAndKeepsThePollingWindow() {
+        fun reply(first: Int, last: Int, older: String? = "cursor") = local.asb.companion.data.ChatReply(
+            (first..last).map { local.asb.companion.data.ChatTurn("user", "", "Turn $it", it.toLong(), false) },
+            more = older != null, older = older)
+        val newest = reply(301, 330)
+        var history = local.asb.companion.ui.ChatHistory()
+        for (last in 300 downTo 30 step 30) history = history.prepend(reply(last - 29, last), newest)
+        assertEquals((31..330).toList(), history.shown(newest).turns.map { it.atMs.toInt() })
+        assertNull(history.shown(newest).older)
+        val refreshed = reply(302, 331)
+        assertEquals((32..331).toList(), history.refresh(newest, refreshed).shown(refreshed).turns.map { it.atMs.toInt() })
+    }
+
     private lateinit var server: MockWebServer
     private lateinit var fingerprint: String
 

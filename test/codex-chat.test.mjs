@@ -139,7 +139,9 @@ test('limit bounds, more flag for extra turns and files above 8 MiB, and cut fir
   await writeFile(file, jsonl(records));
   const one = await readCodexChat(file, { limit: 1 });
   assertValid(one);
-  assert.deepEqual(one, { turns: [{ role: 'user', text: 'Turn 35.', atMs: atMs(35), cut: false }], more: true });
+  const { older, ...latest } = one;
+  assert.ok(older);
+  assert.deepEqual(latest, { turns: [{ role: 'user', text: 'Turn 35.', atMs: atMs(35), cut: false }], more: true });
 
   const thirty = await readCodexChat(file, { limit: 30 });
   assertValid(thirty);
@@ -583,4 +585,34 @@ test('a Bridge delivery logged as the peer_message tool output is a peer turn; o
     [['user', false], ['assistant', false], ['peer', true], ['assistant', false]]);
   assert.equal(reply.turns[2].name, 'Phone');
   assert.equal(reply.turns[2].atMs, atMs(3));
+});
+
+
+test('Codex pages across the plain tail boundary and pages a small packed rollout', async (t) => {
+  const { file } = await fixture(t);
+  const turn = (n) => event(at(1), { type: 'user_message', message: `Turn ${n}` });
+  const records = Array.from({ length: 75 }, (_, index) => turn(index + 1));
+  const filler = event(at(1), { type: 'tool_output', text: 'x'.repeat(1024 * 1024) });
+  await writeFile(file, jsonl([...records.slice(0, 45), ...Array(9).fill(filler), ...records.slice(45)]));
+  const texts = (start, count) => Array.from({ length: count }, (_, index) => `Turn ${start + index}`);
+  const check = async (read) => {
+    const first = await read();
+    assert.deepEqual(first.turns.map(({ text }) => text), texts(46, 30));
+    const second = await read(first.older);
+    assert.deepEqual(second.turns.map(({ text }) => text), texts(16, 30));
+    const third = await read(second.older);
+    assert.deepEqual(third.turns.map(({ text }) => text), texts(1, 15));
+    assert.equal(third.older, undefined);
+  };
+  await check((before) => readCodexChat(file, { before }));
+  if (!NO_ZSTD) {
+    await writeFile(`${file}.zst`, packed(jsonl(records)));
+    await check((before) => readCodexChat(`${file}.zst`, { before }));
+    const first = await readCodexChat(file);
+    await assert.rejects(readCodexChat(`${file}.zst`, { before: first.older }), /Invalid chat cursor\./);
+    await writeFile(`${file}.zst`, packed(jsonl([...Array(9).fill(filler), ...records])));
+    const large = await readCodexChat(`${file}.zst`);
+    assert.equal(large.older, undefined);
+    assert.deepEqual(large.turns.map(({ text }) => text), texts(46, 30));
+  }
 });

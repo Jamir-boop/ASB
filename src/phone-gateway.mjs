@@ -13,6 +13,7 @@ import { configDir, stateDir } from './platform-paths.mjs';
 import { createPhoneFiles, FILE_IN_FLIGHT, FILES_PROXY_TIMEOUT_MS, INVALID_FILE } from './phone-files.mjs';
 import { scopeInput } from './session-references.mjs';
 import { MUTE_DURATIONS_MS } from './switchboard.mjs';
+import { validChatCursor } from './claude-chat.mjs';
 import { USAGE_PERIODS } from './usage-aggregation.mjs';
 
 export const PHONE_API_VERSION = 1;
@@ -122,10 +123,10 @@ function threadQuery(params) {
   return new URLSearchParams([...params]).toString();
 }
 
-// The query of the chat route, rebuilt from a checked `limit` and the one `tools=1` only; null for any other query, '' with none.
+// Rebuild the chat query from its checked keys only.
 function chatQuery(params) {
   const names = [...params.keys()];
-  if (new Set(names).size !== names.length || names.some((name) => name !== 'limit' && name !== 'tools')) return null;
+  if (new Set(names).size !== names.length || names.some((name) => !['limit', 'tools', 'before'].includes(name))) return null;
   const parts = [];
   if (params.has('limit')) {
     const value = params.get('limit');
@@ -136,6 +137,11 @@ function chatQuery(params) {
   if (params.has('tools')) {
     if (params.get('tools') !== '1') return null;
     parts.push('tools=1');
+  }
+  if (params.has('before')) {
+    const before = params.get('before');
+    if (!validChatCursor(before)) return null;
+    parts.push(`before=${encodeURIComponent(before)}`);
   }
   return parts.length ? `?${parts.join('&')}` : '';
 }
@@ -228,6 +234,7 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
   let timer = null;
   let work = Promise.resolve();
   const seenSavedAt = new Map();
+  const olderChatReads = new Map();
   const failures = new Map();
   const sockets = new Set();
   const upstreams = new Set();
@@ -599,14 +606,13 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
         if (!validAnswer(value?.answer)) { reject(400, 'Invalid answer.'); return; }
         result = await peer.answer(value);
       } else if (route === 'chat') {
-        // Contract P2b §2: the query is exactly one `threadId`; contract T adds `tools=1` as the only extra key. The member
-        // checks its own switch and row.
+        // The member checks its own switch and row. The chat query has the same limits as the phone route.
         const params = new URL(request.url, 'https://asb').searchParams;
-        const names = [...params.keys()];
-        const tools = params.get('tools') === '1';
-        if (new Set(names).size !== names.length || !params.has('threadId') || names.some((name) => name !== 'threadId' && name !== 'tools')
-          || (params.has('tools') && !tools)) { reject(400, 'Invalid query.'); return; }
-        result = await peer.chat(params.get('threadId'), tools);
+        const ids = params.getAll('threadId');
+        params.delete('threadId');
+        if (ids.length !== 1 || chatQuery(params) === null) { reject(400, 'Invalid query.'); return; }
+        result = await peer.chat(ids[0], params.get('tools') === '1', params.get('before') ?? undefined,
+          params.has('limit') ? Number(params.get('limit')) : undefined);
       } else if (route === 'message') {
         // Contract P2b §3: the exact body is the server's check (a body that is not JSON is a non-object value).
         result = await peer.message(value, caller);
@@ -808,6 +814,13 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
         if (chat.startsWith('m:') && !sendTextReady()) { reject(404, 'Route is not available.'); return; }
         const query = chatQuery(url.searchParams);
         if (query === null) { reject(400, 'Invalid query.'); return; }
+        if (url.searchParams.has('before')) {
+          const time = now();
+          for (const [id, reads] of olderChatReads) { if (reads.at(-1) <= time - 60_000) olderChatReads.delete(id); }
+          const recent = (olderChatReads.get(device.id) ?? []).filter((at) => at > time - 60_000);
+          if (recent.length >= 20) { reject(429, 'Too many chat requests. Try again in a minute.'); return; }
+          olderChatReads.set(device.id, [...recent, time]);
+        }
         proxy(request, response, `/api/threads/${chat}/chat${query}`, body, false, 2 * 1024 * 1024);
       } else if (activity === 'thread') {
         // The switch can go off while the phone waits for its token check.
@@ -975,6 +988,7 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
           try { await savePermissions(next); }
           catch { permissions = next; warning = 'ASB cannot remove saved phone permissions.'; }
         }
+        olderChatReads.delete(id);
         return status();
       });
       await onPhoneRevoked(id);

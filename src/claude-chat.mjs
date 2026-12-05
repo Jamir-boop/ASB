@@ -1,12 +1,97 @@
 // The chat view of one Claude transcript (contract P1, and the tool items of contract T), read-only: the newest typed
 // prompts, assistant text, peer messages, and, with `tools`, one short line per tool call. Nothing is cached: the text
 // exists only during the call.
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import { cutText } from './activity-messages.mjs';
-import { currentClaudeRoot, DEFAULT_CLAUDE_PROJECTS_DIR, DEFAULT_MAX_JSONL_BYTES, indexClaudeProjectFiles, isPhonePeer, readTailText } from './claude-data.mjs';
+import { currentClaudeRoot, DEFAULT_CLAUDE_PROJECTS_DIR, DEFAULT_MAX_JSONL_BYTES, indexClaudeProjectFiles, isPhonePeer } from './claude-data.mjs';
 import { applyPhoneAttachments } from './phone-files.mjs';
 
 const MAX_TURNS = 30;
+export const CHAT_HISTORY_LIMIT = 300;
+export const CHAT_POSITION = Symbol('chat position');
+export const INVALID_CHAT_CURSOR = 'Invalid chat cursor.';
+const cursorKey = randomBytes(32);
+export const validChatCursor = (value) => typeof value === 'string' && value.length >= 1 && value.length <= 128 && !/[^\x20-\x7e]/.test(value);
+export const chatFileIdentity = (file, stat) => [file, stat.dev, stat.ino];
+export const chatFileSnapshot = (file, stat) => [...chatFileIdentity(file, stat), stat.size, stat.mtimeMs, stat.ctimeMs];
+const positionTag = (turn) => createHash('sha256').update(JSON.stringify(turn[CHAT_POSITION])).digest('base64url').slice(0, 22);
+export const filePosition = (turn) => [turn[CHAT_POSITION]].flat().join('_');
+const cursorTag = (scope, position) => createHmac('sha256', cursorKey).update(JSON.stringify([scope, position])).digest('base64url');
+export const chatSnapshotTag = (scope) => cursorTag(scope, '').slice(0, 22);
+export function chatBefore(before, scope) {
+  if (before === undefined) return null;
+  const [key, through, tag, extra] = validChatCursor(before) ? before.split('.') : [];
+  if (!/^[\w-]{1,39}$/.test(key ?? '') || !/^[\w-]{0,36}$/.test(through ?? '') || !/^[\w-]{43}$/.test(tag ?? '') || extra !== undefined
+    || !timingSafeEqual(Buffer.from(tag), Buffer.from(cursorTag(scope, `${key}.${through}`)))) {
+    throw new Error(INVALID_CHAT_CURSOR);
+  }
+  return { key, through };
+}
+
+// Read older pages against the original end of this append-only file, not the current moving tail.
+export function chatFileEnd(cursor, stat) {
+  if (cursor === null) return stat.size;
+  const end = Number(cursor.through);
+  const offset = Number(cursor.key.split('_')[0]);
+  if (!Number.isSafeInteger(end) || end > stat.size || !Number.isSafeInteger(offset) || offset < 0 || offset >= end) {
+    throw new Error(INVALID_CHAT_CURSOR);
+  }
+  return end;
+}
+
+// Null means the backwards scan still needs an anchor, more turns, or one turn of lookahead.
+export function chatPage(items, count, position, scope, { truncated = false, final = true, fit = fitChatTurns, keyOf = positionTag, through = '' } = {}) {
+  const texts = items.flatMap((item, index) => item.role === 'tool' ? [] : [index]);
+  const floor = Math.max(0, texts.length - CHAT_HISTORY_LIMIT);
+  const end = position === null ? texts.length
+    : texts.findIndex((index, at) => at > floor && keyOf(items[index]) === position.key);
+  const start = Math.max(floor, end - count);
+  if (!final && (end < 0 ? texts.length <= CHAT_HISTORY_LIMIT : start === 0)) return null;
+  if (end < 0) throw new Error(INVALID_CHAT_CURSOR);
+  // Keep tools between the last text in this page and the next page's first text.
+  const selected = items.slice(start > 0 || (position !== null && truncated) ? texts[start] : 0, texts[end]);
+  const result = fit(selected, truncated || start > 0, chatReplyBytes);
+  const first = result.turns.find((item) => item.role !== 'tool');
+  if (scope && first && texts.indexOf(items.indexOf(first)) > floor) {
+    const key = `${keyOf(first)}.${through}`;
+    result.older = `${key}.${cursorTag(scope, key)}`;
+  }
+  return result;
+}
+
+// Keep the usual 8 MiB fast path; only a sparse tail needs more bytes to prove there is another page.
+export async function readChatTail(file, stat, tailBytes, select, older, end = stat.size) {
+  const handle = await fs.open(file, 'r');
+  // shortcut: leave very sparse history beyond 32 MiB unread, use a streaming backwards parser if it needs a larger window.
+  const cap = Math.min(end, 4 * tailBytes);
+  const identity = JSON.stringify(chatFileIdentity(file, stat));
+  const check = (current) => {
+    if (current.size < end || identity !== JSON.stringify(chatFileIdentity(file, current))) throw new Error(INVALID_CHAT_CURSOR);
+  };
+  try {
+    if (older) check(await handle.stat());
+    let bytes = Buffer.alloc(0);
+    for (let length = Math.min(end, tailBytes);;) {
+      const start = end - length;
+      const prefix = Buffer.alloc(length - bytes.length);
+      if (prefix.length) {
+        const { bytesRead } = await handle.read(prefix, 0, prefix.length, start);
+        if (bytesRead !== prefix.length) throw new Error(older ? INVALID_CHAT_CURSOR : 'Cannot read the chat tail.');
+      }
+      bytes = Buffer.concat([prefix, bytes], length);
+      const newline = start === 0 ? -1 : bytes.indexOf(10);
+      const offset = start > 0 && newline < 0 ? length : newline + 1;
+      const result = select(bytes.subarray(offset).toString('utf8'), start + offset, start > 0, length === cap);
+      if (result) {
+        if (older) check(await fs.stat(file));
+        else if (stat.size > tailBytes) result.more = true;
+        return result;
+      }
+      length = Math.min(cap, length * 2);
+    }
+  } finally { await handle.close(); }
+}
 const MAX_TEXT = 2_000;
 const MAX_NAME = 128;
 const MAX_TOOLS = 40;
@@ -22,7 +107,6 @@ const SYSTEM_REMINDER = /<system-reminder>[\s\S]*?<\/system-reminder>/g;
 const CONTROL = /[\x00-\x1f\x7f-\x9f]/g;
 const NOT_A_PROMPT = /^<(?:task-notification|bash-input|bash-stdout|bash-stderr|scheduled-task|side-sessions-event|command-name|command-message|command-args|local-command-)/;
 const ENVELOPE_TAG = /^<cross-session-message\b([^>]*)>/;
-const TEXT_ROLES = new Set(['user', 'assistant', 'peer']);
 const TOOL_STATES = new Set(['done', 'failed', 'running', 'stopped']);
 
 const recordAtMs = (record) => {
@@ -99,9 +183,11 @@ const cleanLabel = (value) => [...String(value).replace(SYSTEM_REMINDER, '').spl
 
 // The turns of one transcript text, oldest first, before the limit and the size cut. Pure: no I/O. With `tools`, the tool
 // items of contract T are in the same list, in transcript order between the text turns, and are not shaped like a text turn.
-export function parseClaudeChat(text = '', { tools = false } = {}) {
-  const records = [];
+export function parseClaudeChat(text = '', { tools = false, offset = 0 } = {}) {
+  const records = [], positions = [];
   for (const line of String(text).split('\n')) {
+    const start = offset;
+    offset += Buffer.byteLength(line) + 1;
     if (!line.trim()) continue;
     let record;
     try { record = JSON.parse(line); } catch { continue; }
@@ -109,6 +195,7 @@ export function parseClaudeChat(text = '', { tools = false } = {}) {
     // A sidechain record is a subagent turn, in every shape: no text turn and no tool item.
     if (record.isSidechain === true) continue;
     records.push(record);
+    positions.push(start);
   }
   // The state of a tool_use: a matching tool_result is failed or done; without one, a later new prompt (a record that makes a
   // user or peer turn, so not a tool_result or a parallel-call record of the same reply) means the turn was interrupted
@@ -178,11 +265,16 @@ export function parseClaudeChat(text = '', { tools = false } = {}) {
   });
   flush();
   entries.sort((left, right) => left.pos - right.pos);
+  let last = -1, sub = 0;
   const shaped = entries.map((entry) => {
     if (entry.tool) return entry.tool;
     const turn = applyPhoneAttachments(entry.turn, { tools });
     const points = [...turn.text];
-    return { ...turn, text: cutText(turn.text), cut: points.length > MAX_TEXT };
+    const index = Math.floor(entry.pos);
+    sub = last === index ? sub + 1 : 0;
+    last = index;
+    return Object.defineProperty({ ...turn, text: cutText(turn.text), cut: points.length > MAX_TEXT },
+      CHAT_POSITION, { value: [positions[index], sub] });
   });
   return shaped;
 }
@@ -191,7 +283,8 @@ export function parseClaudeChat(text = '', { tools = false } = {}) {
 // before it forwards it.
 export function validChatReply(value) {
   if (value === null || typeof value !== 'object' || Array.isArray(value)
-    || Object.keys(value).sort().join(',') !== 'api,more,threadId,turns' || value.api !== 1
+    || !['api,more,threadId,turns', 'api,more,older,threadId,turns'].includes(Object.keys(value).sort().join(',')) || value.api !== 1
+    || (Object.hasOwn(value, 'older') && !validChatCursor(value.older))
     || typeof value.threadId !== 'string' || !value.threadId || value.threadId.length > 512
     || typeof value.more !== 'boolean' || !Array.isArray(value.turns)) return null;
   // The P1 turns: user and assistant text, or a peer message; `fromPhone` only as boolean true; optional `attachments` on a
@@ -260,24 +353,23 @@ const collapseRuns = (items) => {
   flush();
   return kept;
 };
-// The bytes of the route reply, `api` and a worst-case threadId included, so the whole reply stays under the cap.
-const replyBytes = (turns, more) => Buffer.byteLength(JSON.stringify({ api: 1, threadId: 'x'.repeat(512), turns, more }));
+// Reserve room for the longest cursor and the route envelope.
+const chatReplyBytes = (turns, more) => Buffer.byteLength(JSON.stringify({ api: 1, threadId: 'x'.repeat(512), turns, more, older: 'x'.repeat(128) }));
 
-// The reply body of the chat route: the newest `limit` turns of the transcript tail, and `more` when older turns exist in the read part.
-export async function readClaudeChat(filePath, { limit = MAX_TURNS, tools = false } = {}) {
+export async function readClaudeChat(filePath, { limit = MAX_TURNS, tools = false, before } = {}) {
   const count = Number.isInteger(limit) && limit >= 1 && limit <= MAX_TURNS ? limit : MAX_TURNS;
   const stat = await fs.stat(filePath);
-  const { text } = await readTailText(filePath, DEFAULT_MAX_JSONL_BYTES, stat);
-  const items = parseClaudeChat(text, { tools });
-  if (!tools) return fitChatTurns(items.slice(-count), items.length > count || stat.size > DEFAULT_MAX_JSONL_BYTES, replyBytes);
-  // The limit counts the text turns only; the tool items from the first kept turn on stay.
-  const textCount = items.filter((item) => TEXT_ROLES.has(item.role)).length;
+  const scope = chatFileIdentity(filePath, stat);
+  const position = chatBefore(before, scope);
+  const end = chatFileEnd(position, stat);
+  return readChatTail(filePath, stat, DEFAULT_MAX_JSONL_BYTES, (text, offset, truncated, final) =>
+    chatPage(parseClaudeChat(text, { tools, offset }), count, position, scope, { truncated, final, keyOf: filePosition, through: String(end),
+      fit: tools ? fitClaudeTools : fitChatTurns }),
+  position !== null, end);
+}
+
+function fitClaudeTools(items, more, measure) {
   let kept = items;
-  if (textCount > count) {
-    const drop = textCount - count;
-    let seen = 0;
-    kept = items.slice(items.findIndex((item) => TEXT_ROLES.has(item.role) && ++seen === drop + 1));
-  }
   // At most 40 tool items, the newest kept.
   for (let drop = kept.filter((item) => item.role === 'tool').length - MAX_TOOLS; drop > 0; drop -= 1) {
     const at = kept.findIndex((item) => item.role === 'tool');
@@ -285,9 +377,8 @@ export async function readClaudeChat(filePath, { limit = MAX_TURNS, tools = fals
   }
   // The size cut drops tool items first and then the oldest text turns; the measure is of the collapsed form, so the reply that
   // is sent never exceeds the cap after a run collapses to its `more` item.
-  const more = textCount > count || stat.size > DEFAULT_MAX_JSONL_BYTES;
   let flag = more;
-  while (kept.length && replyBytes(collapseRuns(kept), flag) > MAX_REPLY_BYTES) {
+  while (kept.length && measure(collapseRuns(kept), flag) > MAX_REPLY_BYTES) {
     const toolIndex = kept.findIndex((item) => item.role === 'tool');
     if (toolIndex >= 0) kept = [...kept.slice(0, toolIndex), ...kept.slice(toolIndex + 1)];
     else { kept = kept.slice(1); flag = true; }

@@ -380,18 +380,20 @@ class AsbApi(
      * 404 `Route is not available.` is the PC switch off; 404 `No chat for this session.` is a row with no chat; every other error
      * is Failed. The reply stays in memory.
      */
-    suspend fun chat(id: String, engine: String, limit: Int = 30, tools: Boolean = false, etag: String? = null): ChatResult {
+    suspend fun chat(id: String, engine: String, limit: Int = 30, tools: Boolean = false, etag: String? = null,
+                     before: String? = null): ChatResult {
         if (id.isEmpty() || id == "." || id == "..") return ChatResult.NoChat
         // An older PC refuses an unknown query with 400, so `tools=1` goes only while its hello had `chatTools`.
         val query = buildMap {
             put("limit", limit.coerceIn(1, 30).toString())
             if (tools) put("tools", "1")
+            if (before != null) put("before", before)
         }
         val response = try {
             // The tag belongs to this thread's chat path (`cl/1` reaches it as `cl%2F1`), so another chat never gets it.
             val segment = java.net.URLEncoder.encode(id, "UTF-8").replace("+", "%20").replace("*", "%2A").replace("%7E", "~")
-            request("threads", id, "chat", query = query, only = engine, etag = etag, etagEngine = engine,
-                etagPath = "/phone/v1/threads/$segment/chat", allowNotModified = true)
+            request("threads", id, "chat", query = query, only = engine, etag = etag.takeIf { before == null }, etagEngine = engine,
+                etagPath = "/phone/v1/threads/$segment/chat", allowNotModified = before == null, singleAttempt = before != null)
         } catch (cause: AsbError.Server) {
             return when {
                 cause.code != 404 -> ChatResult.Failed
@@ -545,6 +547,7 @@ class AsbApi(
         query: Map<String, String> = emptyMap(),
         notFound: String? = null,
         keepThrottled: Boolean = false,
+        singleAttempt: Boolean = false,
     ): Reply = withContext(Dispatchers.IO) {
         // A POST names its engine, because remote row IDs differ per engine.
         val targets = if (only != null || body != null) listOfNotNull(target(only.orEmpty())) else getOrder()
@@ -557,7 +560,7 @@ class AsbApi(
             // The away-from-home hint names every overlay of a tried engine, also when a POST tried only one endpoint.
             hints = hints + target.endpoints
             // Pairing sends no token, and the PC accepts a code one time only (a second use gets 403), so it can try the next endpoint.
-            for (endpoint in if (body != null && authenticated) target.endpoints.take(1) else target.endpoints) {
+            for (endpoint in if (singleAttempt || body != null && authenticated) target.endpoints.take(1) else target.endpoints) {
                 ensureActive()
                 tried++
                 val url = HttpUrl.Builder().scheme("https").host(endpoint.host).port(target.port).addPathSegments("phone/v1").apply {
@@ -573,7 +576,7 @@ class AsbApi(
                     if (body != null) post(body.toRequestBody("application/json; charset=utf-8".toMediaType()))
                 }.build()
                 val reply = try {
-                    send(target.client, request).copy(engine = target.id)
+                    (if (singleAttempt) call(target.client, request) else send(target.client, request)).copy(engine = target.id)
                 } catch (cause: IOException) {
                     // A pin mismatch can be another device at the same private address on this network.
                     if (pinMismatch(cause)) pinMismatches++

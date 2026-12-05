@@ -600,3 +600,27 @@ test('the locked database fails the route-shaped call at once, in well under 1 s
   db.exec('rollback');
   db.close();
 });
+
+
+test('OpenCode pages across keyset batches while new messages arrive', async (t) => {
+  const { dbPath } = await fixture(t);
+  const db = createDatabase(dbPath);
+  addSession(db, DB);
+  for (let num = 1; num <= 75; num++) addMessage(db, `m${num}`, DB, 'user', later(1), { text: `Turn ${num}` }, num);
+  db.close();
+  const read = (before) => readOpenCodeChat({ dbPath, sessionId: DB, before, pageSize: 10 });
+  const texts = (start, count) => Array.from({ length: count }, (_, index) => `Turn ${start + index}`);
+  const first = await read();
+  assert.deepEqual(first.turns.map(({ text }) => text), texts(46, 30));
+  const writer = new DatabaseSync(dbPath);
+  try {
+    for (let num = 76; num <= 80; num++) addMessage(writer, `m${num}`, DB, 'user', later(1), { text: `Turn ${num}` }, num);
+  } finally { writer.close(); }
+  assert.deepEqual((await read()).turns.map(({ text }) => text), texts(51, 30));
+  const second = await read(first.older);
+  assert.deepEqual(second.turns.map(({ text }) => text), texts(16, 30));
+  const third = await read(second.older);
+  assert.deepEqual(third.turns.map(({ text }) => text), texts(1, 15));
+  assert.equal(third.older, undefined);
+  await assert.rejects(readOpenCodeChat({ dbPath, sessionId: OTHER_DB, before: first.older }), /Invalid chat cursor\./);
+});

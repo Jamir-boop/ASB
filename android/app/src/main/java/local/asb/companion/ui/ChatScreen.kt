@@ -39,6 +39,7 @@ import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TooltipBox
 import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.rememberTooltipState
@@ -67,6 +68,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.isTraversalGroup
@@ -153,6 +155,65 @@ internal fun chatStateAfter(state: ChatState, result: AsbApi.ChatResult): ChatSt
     AsbApi.ChatResult.NoChat -> ChatState(none = true)
     AsbApi.ChatResult.Failed -> ChatState(reply = state.reply, failed = true)
     AsbApi.ChatResult.NotModified -> state
+}
+
+private const val CHAT_HISTORY_LIMIT = 300
+
+internal data class ChatHistory(val prefix: List<ChatTurn> = emptyList(), val older: String? = null,
+    val more: Boolean = false) {
+    fun shown(newest: ChatReply): ChatReply = if (prefix.isEmpty()) newest else ChatReply(prefix + newest.turns, more, older)
+
+    fun prepend(page: ChatReply, newest: ChatReply): ChatHistory =
+        copy(prefix = page.turns + prefix, older = page.older, more = page.more).fit(newest)
+
+    fun refresh(previous: ChatReply?, newest: ChatReply): ChatHistory {
+        if (prefix.isEmpty() || previous == null) return this
+        val old = previous.turns.filter { it.role != "tool" }
+        val new = newest.turns.filter { it.role != "tool" }
+        // Keep the turns that just fell off the polling window, but let the new reply replace overlapping turns and tools.
+        val overlap = (minOf(old.size, new.size) downTo 1).firstOrNull { old.takeLast(it) == new.take(it) }
+        val moved = if (overlap != null) {
+            var texts = old.size - overlap
+            previous.turns.takeWhile { it.role == "tool" || texts-- > 0 }
+        } else emptyList()
+        return copy(prefix = prefix + moved).fit(newest)
+    }
+
+    private fun fit(newest: ChatReply): ChatHistory {
+        var drop = prefix.count { it.role != "tool" } + newest.turns.count { it.role != "tool" } - CHAT_HISTORY_LIMIT
+        if (drop < 0) return this
+        if (drop == 0) return copy(older = null, more = more || older != null)
+        val index = prefix.indexOfFirst { it.role != "tool" && drop-- == 0 }
+        return copy(prefix = if (index >= 0) prefix.drop(index) else emptyList(), older = null, more = true)
+    }
+}
+
+private fun chatEntryKeys(entries: List<ChatEntry>): List<String> {
+    val seen = mutableMapOf<Int, Int>()
+    return entries.asReversed().map { entry ->
+        val key = if (entry is ChatEntry.Tools) entry.key.hashCode() else entry.hashCode()
+        val occurrence = seen.getOrDefault(key, 0)
+        seen[key] = occurrence + 1
+        "turn:$key:$occurrence"
+    }.asReversed()
+}
+
+private val turnDividerThickness = 1.dp
+private val turnDividerBottom = 10.dp
+private fun turnDividerTop(entry: ChatEntry) = if (entry is ChatEntry.Text) 6.dp else 0.dp
+
+private fun ChatReply.headerCount(): Int = if (older != null || more) 1 else 0
+
+@Composable
+private fun OlderTurnsButton(loading: Boolean, failed: Boolean, colors: ActivityColors, onClick: () -> Unit) {
+    TextButton(onClick = onClick, enabled = !loading, modifier = Modifier.fillMaxWidth()) {
+        Text(when {
+            loading -> "Loading..."
+            failed -> "Cannot load older turns. Tap to retry."
+            else -> "Show older turns"
+        }, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp,
+            color = if (failed && !loading) colors.error else colors.accent)
+    }
 }
 
 /** The error banner of a failed read: first-load failure stays brief; refresh failures say the last turns stay and add the check hint. */
@@ -260,7 +321,11 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
     // The paired PC's name, as the list banner names it; a member engine's own name comes first.
     val serverName = remember(context) { Store(context).serverName }
     var machineName by remember(engine, serverName) { mutableStateOf(serverName) }
-    var state by remember(id) { mutableStateOf(ChatState()) }
+    var state by remember(id, engine) { mutableStateOf(ChatState()) }
+    var history by remember(id, engine) { mutableStateOf(ChatHistory()) }
+    var loadingOlder by remember(id, engine) { mutableStateOf(false) }
+    var failedOlder by remember(id, engine) { mutableStateOf(false) }
+    var chatTools by remember(id, engine) { mutableStateOf(false) }
     // The Open on PC button: its run, the line under it, and the `Opened on` name after a run succeeds.
     var opening by remember(id) { mutableStateOf(false) }
     var openNote by remember(id) { mutableStateOf("") }
@@ -334,11 +399,14 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             // An older PC sends no chatTools flag: then the chat asks without `tools=1`.
             val tools = api.chatTools(engine)
+            chatTools = tools
             var previousReply = latest.value.reply
             var previousTurns = latest.value.reply?.turns
             chatPolls(latest.value) { etag -> api.chat(id, engine, tools = tools, etag = etag) }.collect { next ->
                 val wasAtEnd = !list.canScrollForward
                 val changed = next.reply != previousReply
+                if (next.reply == null) history = ChatHistory()
+                else if (changed) history = history.refresh(previousReply, next.reply)
                 previousReply = next.reply
                 state = next
                 val turns = next.reply?.turns
@@ -349,7 +417,8 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                     mention = Mention()
                 }
                 if (turns != null && turns.isNotEmpty()) {
-                    val lastItem = (if (next.reply.more) 1 else 0) + chatEntries(turns).lastIndex
+                    val shown = history.shown(next.reply)
+                    val lastItem = shown.headerCount() + chatEntries(shown.turns).lastIndex
                     if (!opened || followSend) {
                         opened = true
                         followSend = false
@@ -364,6 +433,44 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                     }
                 }
                 if (next.reply != null) previousTurns = turns
+            }
+        }
+    }
+    val density = LocalDensity.current
+    val loadOlder: () -> Unit = {
+        val requested = state.reply
+        val before = requested?.let(history::shown)?.older
+        if (before != null && !loadingOlder) {
+            loadingOlder = true
+            scope.launch {
+                try {
+                    val result = api.chat(id, engine, tools = chatTools, before = before)
+                    val newest = state.reply
+                    if (newest != null && result is AsbApi.ChatResult.Shown) {
+                        val old = history.shown(newest)
+                        val anchor = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index >= old.headerCount() }
+                        history = history.prepend(result.reply, requested).refresh(requested, newest)
+                        val shown = history.shown(newest)
+                        if (anchor != null) {
+                            val beforeEntries = chatEntries(old.turns)
+                            val afterEntries = chatEntries(shown.turns)
+                            val index = chatEntryKeys(afterEntries).indexOfFirst { it == anchor.key }
+                            if (index >= 0) {
+                                val formerIndex = anchor.index - old.headerCount()
+                                val hadDivider = formerIndex in beforeEntries.indices && entryShowsLeadingDivider(beforeEntries, formerIndex)
+                                val hasDivider = entryShowsLeadingDivider(afterEntries, index)
+                                val divider = with(density) {
+                                    turnDividerTop(afterEntries[index]).roundToPx() + turnDividerBottom.roundToPx() + turnDividerThickness.roundToPx()
+                                }
+                                val shift = if (hadDivider == hasDivider) 0 else if (hasDivider) divider else -divider
+                                list.requestScrollToItem(index + shown.headerCount(), shift - anchor.offset)
+                            }
+                        }
+                        failedOlder = false
+                    } else failedOlder = true
+                } finally {
+                    loadingOlder = false
+                }
             }
         }
     }
@@ -421,7 +528,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp)
                         .semantics { liveRegion = LiveRegionMode.Polite })
             }
-            val reply = state.reply?.takeIf { readable && !state.off && !state.none }
+            val reply = state.reply?.takeIf { readable && !state.off && !state.none }?.let(history::shown)
             if (reply != null) {
                 // The weight goes on the Column's direct child; on the inner list it would not reach the Column, and the list
                 // would push the composer off the screen.
@@ -430,21 +537,24 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                         Text(CHAT_EMPTY, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp, color = colors.muted,
                             modifier = Modifier.padding(16.dp))
                     } else {
-                        val entries = chatEntries(reply.turns)
+                        val entries = remember(reply.turns) { chatEntries(reply.turns) }
+                        val keys = remember(entries) { chatEntryKeys(entries) }
                         SelectionContainer(Modifier.fillMaxSize()) {
                             LazyColumn(state = list, modifier = Modifier.fillMaxSize().then(keepEndOnResize),
                                 contentPadding = PaddingValues(vertical = 16.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                if (reply.more) item(key = "more") {
+                                if (reply.older != null) item(key = "more") {
+                                    OlderTurnsButton(loadingOlder, failedOlder, colors, loadOlder)
+                                } else if (reply.more) item(key = "more") {
                                     Text(CHAT_OLDER, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp, color = colors.muted,
                                         modifier = Modifier.fillMaxWidth().padding(horizontal = TranscriptInset),
                                         textAlign = TextAlign.Center)
                                 }
-                                itemsIndexed(entries, key = { index, _ -> "turn$index" }) { index, entry ->
+                                itemsIndexed(entries, key = { index, _ -> keys[index] }) { index, entry ->
                                     if (entryShowsLeadingDivider(entries, index)) HorizontalDivider(
                                         Modifier.padding(start = TranscriptInset, end = TranscriptInset,
-                                            top = if (entry is ChatEntry.Text) 6.dp else 0.dp, bottom = 10.dp),
-                                        thickness = 1.dp, color = colors.divider)
+                                            top = turnDividerTop(entry), bottom = turnDividerBottom),
+                                        thickness = turnDividerThickness, color = colors.divider)
                                     when (entry) {
                                         is ChatEntry.Text -> ChatTurnRow(
                                             entry.turn,
@@ -454,7 +564,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                                             onToggleCodeBlock = { key ->
                                                 expandedCodeBlocks = if (key in expandedCodeBlocks) expandedCodeBlocks - key else expandedCodeBlocks + key
                                             },
-                                            keyPrefix = "turn$index",
+                                            keyPrefix = keys[index],
                                         )
                                         is ChatEntry.Tools -> Box(Modifier.padding(start = toolRunStartPaddingDp(entries, index).dp, end = TranscriptInset)) {
                                             ChatToolRun(entry, entry.key in openRuns, onToggle = {
@@ -477,7 +587,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                     OutlinedButton(
                         onClick = {
                             scope.launch {
-                                scrollToEnd(list, (if (reply.more) 1 else 0) + entries.lastIndex)
+                                scrollToEnd(list, reply.headerCount() + entries.lastIndex)
                                 hasNewReply = false
                             }
                         },

@@ -129,6 +129,7 @@ class ChatScreenUiTest {
     private var openError = false
     private var openDelayMs = 0L
     private var messageResponse: ((RecordedRequest) -> MockResponse)? = null
+    @Volatile private var olderBody: String? = null
     @Volatile private var failChat = false
     @Volatile private var chatBody = """{"turns":[],"more":false}"""
     // The chat route's reply number: a 304 while [chatNotModified], so the screen keeps its list. The ETag is fixed.
@@ -176,7 +177,9 @@ class ChatScreenUiTest {
                                 chatPaths += path
                                 chatIfNoneMatch += request.getHeader("If-None-Match")
                                 chatCalls.incrementAndGet()
-                                if (failChat) MockResponse().setResponseCode(503).setBody("{}")
+                                if (path.contains("before=")) {
+                                    olderBody?.let { MockResponse().setBody(it) } ?: MockResponse().setResponseCode(503)
+                                } else if (failChat) MockResponse().setResponseCode(503).setBody("{}")
                                 else if (chatNotModified && request.getHeader("If-None-Match") == chatEtag) {
                                     MockResponse().setResponseCode(304)
                                 } else {
@@ -233,6 +236,44 @@ class ChatScreenUiTest {
     private val textChat = """{"turns":[""" +
         """{"role":"user","text":"Ask one","atMs":1,"cut":false},""" +
         """{"role":"assistant","text":"Answer one","atMs":2,"cut":false}],"more":false}"""
+
+    @Test fun olderTurnsRetryKeepsTheVisibleTurnAndSurvivesAPoll() {
+        fun body(range: IntRange, cursor: String? = null): String {
+            val turns = range.joinToString(",") { n ->
+                """{"role":"assistant","text":"Paged turn $n","atMs":$n,"cut":false}"""
+            }
+            val older = cursor?.let { """, "older":"$it"""" }.orEmpty()
+            return """{"turns":[$turns],"more":${cursor != null}$older}"""
+        }
+        chatBody = body(31..60, "a+&b")
+        show()
+        compose.waitUntil(20_000) { textShown("Paged turn 60") }
+        val list = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex))
+        list.performScrollToIndex(0)
+        val turn = compose.onNodeWithText("Paged turn 31")
+        compose.onNodeWithText("Show older turns").performClick()
+        val retry = "Cannot load older turns. Tap to retry."
+        compose.waitUntil(20_000) { textShown(retry) }
+        assertEquals(1, chatPaths.count { it.endsWith("before=a%2B%26b") })
+        olderBody = body(1..30)
+        val top = turn.getUnclippedBoundsInRoot().top
+        compose.onNodeWithText(retry).performClick()
+        compose.waitUntil(20_000) { !textShown("Loading...") }
+        turn.assertIsDisplayed()
+        // The turn, not the button, stays at the same position when the header goes away.
+        assertEquals(2, chatPaths.count { it.endsWith("before=a%2B%26b") })
+        assertEquals(top, turn.getUnclippedBoundsInRoot().top)
+        chatBody = body(32..61, "new")
+        val calls = chatCalls.get()
+        compose.waitUntil(20_000) { chatCalls.get() > calls }
+        compose.waitForIdle()
+        assertEquals(top, turn.getUnclippedBoundsInRoot().top)
+        list.performScrollToIndex(0)
+        compose.onNodeWithText("Paged turn 1").assertIsDisplayed()
+        compose.onNodeWithText("Show older turns").assertDoesNotExist()
+        list.performScrollToIndex(60)
+        compose.onNodeWithText("Paged turn 61").assertIsDisplayed()
+    }
 
     @Test fun anEmptyFieldDisablesSendAndAClickPostsTheExactText() {
         chatBody = textChat

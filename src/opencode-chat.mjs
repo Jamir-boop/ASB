@@ -1,9 +1,10 @@
 // The chat view of one OpenCode session (contract P1), read-only: the newest user prompts, assistant text, and Bridge peer
 // messages of the row's own database. Nothing is cached: the text exists only during the call, and any missing table or column,
 // lock, or other error throws, so the route answers 404 and never retries.
+import { promises as fs } from 'node:fs';
 import { loadNativeSqlite } from './codex-data.mjs';
 import { cutText } from './activity-messages.mjs';
-import { fitChatTurns } from './claude-chat.mjs';
+import { chatBefore, chatFileIdentity, chatPage, CHAT_POSITION, INVALID_CHAT_CURSOR } from './claude-chat.mjs';
 import { isPhonePeer } from './claude-data.mjs';
 import { applyPhoneAttachments } from './phone-files.mjs';
 
@@ -85,7 +86,7 @@ const phoneReplyTexts = (parts, phoneSessions) => parts.map(json).flatMap((data)
 
 // The turns of one session, oldest first, and whether older turns may exist. Reads newest first in pages, so a long session
 // never loads whole: at most `maxMessages` message rows and the parts of those pages only.
-function readTurns(database, sessionId, partsReady, { count, pageSize, maxMessages, stats }) {
+function readTurns(database, sessionId, partsReady, { count, pageSize, maxMessages, stats, scope, position, tools }) {
   // The phone rows that wrote to this session (their peer headers); the query reads newest first, so collect them in a first
   // pass and resolve the replies in a second one over the same collected turns.
   const phoneSessions = new Set();
@@ -94,17 +95,38 @@ function readTurns(database, sessionId, partsReady, { count, pageSize, maxMessag
   const key = database.prepare("pragma table_info('session_message');").all().some((row) => row.name === 'seq') ? 'seq' : 'rowid';
   const base = `select id, type, time_created, data, ${key} as sort_key from session_message
     where session_id = ? and type in ('user', 'assistant', 'synthetic')`;
-  const first = database.prepare(`${base} order by time_created desc, ${key} desc limit ?;`);
+  // Keep the same newest row for the paging chain, even if more rows are added while the phone polls.
+  const through = position?.through.split('_').map(Number);
+  if (through && (through.length !== 2 || !through.every(Number.isSafeInteger))) throw new Error(INVALID_CHAT_CURSOR);
+  const ceiling = through ? ` and (time_created < ? or (time_created = ? and ${key} <= ?))` : '';
+  const first = database.prepare(`${base}${ceiling} order by time_created desc, ${key} desc limit ?;`);
   const next = database.prepare(`${base} and (time_created < ? or (time_created = ? and ${key} < ?))
     order by time_created desc, ${key} desc limit ?;`);
   const partQuery = (ids) => database.prepare(`select message_id, type, time_created, data from session_part
     where session_id = ? and type in ('text', 'tool') and message_id in (${ids.map(() => '?').join(', ')}) order by time_created;`);
   let visible = 0;
   let read = 0, cursor = null, exhausted = false;
-  while (visible < count + 1 && read < maxMessages) {
+  let range = position?.through ?? '';
+  const page = (final) => {
+    const turns = [...collected].reverse().flatMap(({ turn, parts, atMs, assistant, key }) => [
+      ...(turn ? [turn] : []),
+      ...(assistant ? phoneReplyTexts(parts, phoneSessions).map((text) => ({ role: 'assistant', text, atMs })) : []),
+    ].map((raw, index) => {
+      const shaped = applyPhoneAttachments(raw, { tools });
+      return Object.defineProperty({ ...shaped, text: cutText(shaped.text), cut: [...shaped.text].length > MAX_TEXT },
+        CHAT_POSITION, { value: [key, index] });
+    }));
+    if (stats) stats.messagesRead = read;
+    return chatPage(turns, count, position, range ? scope : null, { truncated: !exhausted, final, through: range });
+  };
+  while (read < maxMessages) {
     const take = Math.min(pageSize, maxMessages - read);
-    const rows = cursor ? next.all(sessionId, cursor.time, cursor.time, cursor.key, take) : first.all(sessionId, take);
+    const rows = cursor ? next.all(sessionId, cursor.time, cursor.time, cursor.key, take)
+      : through ? first.all(sessionId, through[0], through[0], through[1], take) : first.all(sessionId, take);
     if (!rows.length) { exhausted = true; break; }
+    if (!cursor && !range && [rows[0].time_created, rows[0].sort_key].every(Number.isSafeInteger)) {
+      range = `${rows[0].time_created}_${rows[0].sort_key}`;
+    }
     read += rows.length;
     const byId = new Map();
     if (partsReady) {
@@ -118,29 +140,29 @@ function readTurns(database, sessionId, partsReady, { count, pageSize, maxMessag
       const parts = byId.get(row.id) ?? [];
       const turn = turnOf(row, parts, phoneSessions);
       if (turn) visible++;
-      if (turn || (row.type === 'assistant' && parts.length)) collected.push({ turn, parts, atMs: atMs(row.time_created), assistant: row.type === 'assistant' });
+      if (turn || (row.type === 'assistant' && parts.length)) collected.push({ turn, parts, atMs: atMs(row.time_created), key: [row.time_created, row.id, row.sort_key], assistant: row.type === 'assistant' });
     }
     const last = rows.at(-1);
     cursor = { time: last.time_created, key: last.sort_key };
-    if (rows.length < take) exhausted = true;
+    exhausted = rows.length < take;
+    if (exhausted) break;
+    if (visible >= count + 1) {
+      const result = page(position === null);
+      if (result) return result;
+    }
   }
-  if (stats) stats.messagesRead = read;
-  // Keep the order of the original rows, including equal timestamps and assistant messages with tool parts only.
-  const turns = collected.reverse().flatMap(({ turn, parts, atMs, assistant }) => [
-    ...(turn ? [turn] : []),
-    ...(assistant ? phoneReplyTexts(parts, phoneSessions).map((text) => ({ role: 'assistant', text, atMs })) : []),
-  ]);
-  return { turns, more: turns.length > count || !exhausted };
+  return page(true);
 }
 
-// The bytes of the route reply, `api` and a worst-case threadId included, so the whole reply stays under the cap.
-const replyBytes = (turns, more) => Buffer.byteLength(JSON.stringify({ api: 1, threadId: 'x'.repeat(512), turns, more }));
+const databaseIdentity = async (dbPath, sessionId) => [sessionId, ...chatFileIdentity(dbPath, await fs.stat(dbPath))];
 
-// The reply body of the chat route: the newest `limit` turns of the session, and `more` when older turns exist.
+// One page of the session, with up to `limit` text turns.
 // Any failure of the schema, the lock, or the read throws: the caller gives 404 `No chat for this session.`.
-export async function readOpenCodeChat({ dbPath, sessionId, limit = MAX_TURNS, tools = false, pageSize = PAGE_SIZE, maxMessages = MAX_MESSAGES, stats = null } = {}) {
+export async function readOpenCodeChat({ dbPath, sessionId, limit = MAX_TURNS, tools = false, before, pageSize = PAGE_SIZE, maxMessages = MAX_MESSAGES, stats = null } = {}) {
   if (typeof dbPath !== 'string' || !dbPath || RUNE_DIR.test(dbPath)) throw new Error('No OpenCode chat database.');
   if (typeof sessionId !== 'string' || !sessionId) throw new Error('No OpenCode session.');
+  const scope = await databaseIdentity(dbPath, sessionId);
+  const position = chatBefore(before, scope);
   const sqlite = await loadNativeSqlite();
   if (!sqlite?.DatabaseSync) throw new Error('No SQLite reader.');
   const database = new sqlite.DatabaseSync(dbPath, { readOnly: true, timeout: BUSY_MS });
@@ -157,14 +179,12 @@ export async function readOpenCodeChat({ dbPath, sessionId, limit = MAX_TURNS, t
     if (!MESSAGE_COLUMNS.every((name) => message.has(name))) throw new Error('OpenCode schema mismatch.');
     const part = tables.has('session_part') ? columns('session_part') : null;
     const partsReady = part != null && PART_COLUMNS.every((name) => part.has(name));
-    read = readTurns(database, sessionId, partsReady, { count, pageSize: size, maxMessages: cap, stats });
+    read = readTurns(database, sessionId, partsReady, { count, pageSize: size, maxMessages: cap, stats, scope, position, tools });
   } finally { database.close(); }
-  const shaped = read.turns.slice(-count).map((raw) => {
-    const turn = applyPhoneAttachments(raw, { tools });
-    const points = [...turn.text];
-    return { ...turn, text: cutText(turn.text), cut: points.length > MAX_TEXT };
-  });
-  return fitChatTurns(shaped, read.more, replyBytes);
+  if (position !== null && JSON.stringify(scope) !== JSON.stringify(await databaseIdentity(dbPath, sessionId))) {
+    throw new Error(INVALID_CHAT_CURSOR);
+  }
+  return read;
 }
 
 // The deliver result of a send to an OpenCode session: the frame lands as a synthetic message, and a Phone receipt is

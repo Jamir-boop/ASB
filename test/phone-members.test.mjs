@@ -1080,6 +1080,15 @@ tlsTest('two engines: a member answer with the device, the member chat, one mess
   assert.equal(chat.status, 200);
   assert.deepEqual([chat.body.api, chat.body.threadId], [1, `claude-desktop-code:${LOCAL}`]);
   assert.deepEqual(chat.body.turns.map((turn) => turn.text), ['Synthetic task', 'Synthetic final reply.']);
+  assert.equal(a.group.peerStates()[0].sessions.chatOlder, true);
+  const memberChat = `/api/threads/${encodeURIComponent(memberRow(b.machineId))}/chat`;
+  const latest = await a.api(`${memberChat}?limit=1`);
+  assert.equal(latest.status, 200);
+  assert.ok(latest.body.older);
+  const earlier = await a.api(`${memberChat}?before=${encodeURIComponent(latest.body.older)}`);
+  assert.equal(earlier.status, 200);
+  assert.deepEqual(earlier.body.turns.map((turn) => turn.text), ['Synthetic task']);
+  assert.equal(earlier.body.older, undefined);
   // One message: the member's frame with the device name; the same messageId again is the member's stored 200, no second frame.
   const messageId = 'a'.repeat(32);
   const message = (text) => a.api(`/api/threads/${encodeURIComponent(memberRow(b.machineId))}/message`, { method: 'POST',
@@ -1286,4 +1295,37 @@ tlsTest('two engines: a member without the file flag can message but cannot rece
   assert.equal(a.sent.some((entry) => ['/peer/v1/files', '/peer/v1/message'].includes(entry.path)), false);
   assert.deepEqual(await readdir(a.gateway.files.dir), [uploaded.body.fileId]);
   assert.deepEqual(await b.gateway.files.status(), { count: 0, bytes: 0 });
+});
+
+
+test('the home exposes and forwards chat cursors only with member paging support', async (t) => {
+  const { createAsbServer } = await import('../src/asb-server.mjs');
+  const forwarded = [];
+  const row = { id: 'm:0123456789abcdef:claude-desktop-code:local_x', machineId: '0123456789abcdef', provider: 'claude-desktop-code',
+    surface: 'app', remote: true, title: 'Member', updatedAtMs: 1, chat: true };
+  let supported = false;
+  const server = createAsbServer({ sourceToken: TOKEN, dashboardWatchPaths: [], loadDashboard: async () => ({ threads: [row], providers: [] }),
+    sendTextReady: () => true,
+    machineGroup: { chatOlder: () => supported,
+      fetchMember: async (_, route) => {
+        forwarded.push(route);
+        if (route.includes('before=stale')) return { status: 400, body: { error: 'Invalid chat cursor.' } };
+        return { status: 200, body: { api: 1, threadId: 'claude-desktop-code:local_x', more: true, older: 'cursor',
+          turns: [{ role: 'user', text: 'Made-up turn.', atMs: 1, cut: false }] } };
+      } } });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); return new Promise((resolve) => server.close(resolve)); });
+  const read = async (query = '') => {
+    const res = await fetch(`http://127.0.0.1:${server.address().port}/api/threads/${encodeURIComponent(row.id)}/chat${query}`);
+    return [res.status, await res.json()];
+  };
+  assert.equal((await read())[1].older, undefined);
+  assert.equal(forwarded.at(-1), '/peer/v1/chat?threadId=claude-desktop-code%3Alocal_x');
+  assert.deepEqual(await read('?before=cursor'), [400, { error: 'Invalid chat cursor.' }]);
+  assert.equal(forwarded.length, 1);
+  supported = true;
+  assert.equal((await read())[1].older, 'cursor');
+  assert.equal((await read('?limit=5&before=cursor'))[0], 200);
+  assert.equal(forwarded.at(-1), '/peer/v1/chat?threadId=claude-desktop-code%3Alocal_x&limit=5&before=cursor');
+  assert.deepEqual(await read('?before=stale'), [400, { error: 'Invalid chat cursor.' }]);
 });
