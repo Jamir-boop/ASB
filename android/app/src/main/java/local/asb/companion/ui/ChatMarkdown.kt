@@ -540,6 +540,12 @@ private fun MdBlockView(
     }
 }
 
+/**
+ * The color of table rule [index] (0 is under the header): never stronger than the turn [divider], so a full-color rule always
+ * starts a new turn.
+ */
+internal fun tableRuleColor(index: Int, divider: Color): Color = if (index == 0) divider else divider.copy(alpha = .45f)
+
 @Composable
 private fun MdTableView(table: MdBlock.Table, colors: ActivityColors) {
     if (table.headers.isEmpty()) return
@@ -561,7 +567,7 @@ private fun MdTableView(table: MdBlock.Table, colors: ActivityColors) {
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp))
                 }
             }
-            repeat(dividerCount) { HorizontalDivider(thickness = 1.dp, color = colors.edge) }
+            repeat(dividerCount) { HorizontalDivider(thickness = 1.dp, color = tableRuleColor(it, colors.divider)) }
         }) { children, constraints ->
             val maxColumn = 240.dp.roundToPx()
             val widths = IntArray(columns) { column ->

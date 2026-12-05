@@ -35,6 +35,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -47,6 +48,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.text.BreakIterator
@@ -93,6 +95,8 @@ data class Mention(
     val pickedToken: String = "",
     /** A line under the field, for a pick that would pass the message limit. */
     val note: String = "",
+    /** How many sessions matched before the cut to [MENTION_MAX]. */
+    val total: Int = 0,
 ) {
     val open: Boolean get() = start >= 0
 
@@ -154,7 +158,10 @@ internal fun mentionTitleMatch(title: String, query: String): AnnotatedString {
  * The list for [query]: each session row with a reference, matched by a case- and accent-insensitive "contains" on its shown
  * title and, for a member row, on its machine name; exact prefixes first, then the newest, at most [MENTION_MAX].
  */
-fun mentionCandidates(rows: List<Thread>, query: String): List<MentionItem> {
+fun mentionCandidates(rows: List<Thread>, query: String): List<MentionItem> = mentionMatches(rows, query).take(MENTION_MAX)
+
+/** Every match of [mentionCandidates], before the cut to [MENTION_MAX]. */
+internal fun mentionMatches(rows: List<Thread>, query: String): List<MentionItem> {
     val folded = mentionFold(query)
     return rows.mapNotNull { row ->
         val compact = row.compactReference.takeIf(::safeReference).orEmpty()
@@ -165,7 +172,7 @@ fun mentionCandidates(rows: List<Thread>, query: String): List<MentionItem> {
         if (folded.isNotEmpty() && !titleFold.contains(folded) && !mentionFold(machine).contains(folded)) return@mapNotNull null
         MentionItem(title, row.providerLabel.ifEmpty { row.provider }, machine, row.reference, row.updatedAtMs,
             folded.isNotEmpty() && titleFold.startsWith(folded), compact)
-    }.sortedWith(compareByDescending<MentionItem> { it.prefix }.thenByDescending { it.updatedAtMs }).take(MENTION_MAX)
+    }.sortedWith(compareByDescending<MentionItem> { it.prefix }.thenByDescending { it.updatedAtMs })
 }
 
 /**
@@ -178,13 +185,14 @@ fun mentionAfterEdit(mention: Mention, text: String, cursor: Int, rows: List<Thr
     val token = mentionQuery(text, cursor)
     if (token == null || (picked.isNotEmpty() && text.startsWith(picked, token.first))) return Mention(pickedToken = picked)
     val (at, query) = token
-    val items = mentionCandidates(rows, query)
+    val matches = mentionMatches(rows, query)
+    val items = matches.take(MENTION_MAX)
     if (items.isEmpty()) {
         val matchedAt = if (at == mention.start) mention.matchedAt else query.length
         return if (query.length - matchedAt >= MENTION_GIVE_UP) Mention(pickedToken = picked)
         else Mention(at, cursor, query, matchedAt, pickedToken = picked)
     }
-    return Mention(at, cursor, query, query.length, items, pickedToken = picked)
+    return Mention(at, cursor, query, query.length, items, pickedToken = picked, total = matches.size)
 }
 
 /** The mention token of a pick of [item]: `@<title> (<reference>)`, using the compact reference when safe, else the full one. */
@@ -198,8 +206,10 @@ fun mentionInsert(text: String, mention: Mention, item: MentionItem): String? {
     return next.takeIf { it.codePointCount(0, it.length) <= DRAFT_LIMIT }
 }
 
-/** Header text above the mention list with the current match count. */
-internal fun mentionHeader(count: Int): String = "Tap a session to insert · $count ${if (count == 1) "match" else "matches"}"
+/** Header text above the mention list: the [shown] count, and `<shown> of <total>` with a hint when the list is cut. */
+internal fun mentionHeader(shown: Int, total: Int): String =
+    if (total > shown) "Tap a session to insert · $shown of $total matches, type more to narrow"
+    else "Tap a session to insert · $shown ${if (shown == 1) "match" else "matches"}"
 
 /** Normalized vertical thumb range `[start, end]` in `[0f..1f]` for the mention list scroll bar, or null when it does not scroll. */
 internal fun mentionScrollThumb(value: Int, maxValue: Int, viewport: Int): Pair<Float, Float>? {
@@ -211,15 +221,25 @@ internal fun mentionScrollThumb(value: Int, maxValue: Int, viewport: Int): Pair<
     return start to (start + fraction)
 }
 
-/** Maximum rows visible in the mention list at once: 3 while the keyboard is open, 5 otherwise. */
-internal fun mentionMaxVisibleRows(imeVisible: Boolean): Int = if (imeVisible) 3 else 5
+/** Maximum rows visible in the mention list at once: with the keyboard open 4 on a window at least 800 dp tall, else 3; 5 otherwise. */
+internal fun mentionMaxVisibleRows(imeVisible: Boolean, windowHeight: Dp): Int = when {
+    !imeVisible -> 5
+    windowHeight >= 800.dp -> 4
+    else -> 3
+}
+
+/** The second line of a mention row: the app, the member machine, and the row age as the session cards show it. */
+internal fun mentionSubtitle(item: MentionItem, nowMs: Long): String =
+    listOf(item.provider, item.machine, idleAge(item.updatedAtMs, nowMs)).filter { it.isNotEmpty() }.joinToString(" · ")
 
 /** The mention list above the composer field: a header with the count and dismiss button, then a scrolling list of item buttons. */
 @Composable
 internal fun MentionList(mention: Mention, colors: ActivityColors, onPick: (MentionItem) -> Unit,
     onDismiss: () -> Unit = {}, imeVisible: Boolean = WindowInsets.ime.getBottom(LocalDensity.current) > 0) {
     val rowHeights = remember { mutableStateMapOf<Int, Int>() }
-    val maxRows = mentionMaxVisibleRows(imeVisible)
+    val windowHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
+    val maxRows = mentionMaxVisibleRows(imeVisible, windowHeight)
+    val nowMs = System.currentTimeMillis()
     val visibleCount = minOf(maxRows, mention.items.size)
     val measuredCapPx = (0 until visibleCount).sumOf { rowHeights[it] ?: 0 }
     val maxHeight = if (visibleCount > 0 && (0 until visibleCount).all { (rowHeights[it] ?: 0) > 0 }) {
@@ -247,7 +267,8 @@ internal fun MentionList(mention: Mention, colors: ActivityColors, onPick: (Ment
             .padding(horizontal = 10.dp, vertical = 4.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(mentionHeader(mention.items.size), fontSize = 11.sp, color = colors.muted,
+            Text(mentionHeader(mention.items.size, mention.total), fontSize = 12.sp, lineHeight = 18.sp,
+                letterSpacing = 0.sp, color = colors.muted,
                 modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite })
             IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.Default.Close, contentDescription = "Dismiss suggestions", tint = colors.muted,
@@ -289,9 +310,8 @@ internal fun MentionList(mention: Mention, colors: ActivityColors, onPick: (Ment
                         val title = remember(item.title, mention.query) { mentionTitleMatch(item.title, mention.query) }
                         Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp,
                             lineHeight = 18.sp)
-                        val sub = listOf(item.provider, item.machine).filter { it.isNotEmpty() }.joinToString(" · ")
-                        if (sub.isNotEmpty()) Text(sub, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 11.sp,
-                            lineHeight = 16.sp, color = colors.muted)
+                        Text(mentionSubtitle(item, nowMs), maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp,
+                            lineHeight = 18.sp, letterSpacing = 0.sp, color = colors.muted)
                     }
                 }
             }

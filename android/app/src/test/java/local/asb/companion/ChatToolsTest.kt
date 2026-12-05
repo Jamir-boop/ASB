@@ -2,6 +2,8 @@ package local.asb.companion
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.font.FontFamily
+import local.asb.companion.data.Palette
 import java.net.InetAddress
 import kotlinx.coroutines.runBlocking
 import local.asb.companion.data.AsbJson
@@ -21,7 +23,9 @@ import local.asb.companion.ui.chatRunLabel
 import local.asb.companion.ui.chatRunSpeech
 import local.asb.companion.ui.fileSizeText
 import local.asb.companion.ui.moreText
+import local.asb.companion.ui.activityColorsOf
 import local.asb.companion.ui.toolRowSpeech
+import local.asb.companion.ui.toolRowText
 import local.asb.companion.ui.toolStatusIsError
 import local.asb.companion.ui.toolStatusWord
 import okhttp3.mockwebserver.MockResponse
@@ -280,6 +284,23 @@ class ChatToolsTest {
         assertTrue(toolStatusIsError("failed"))
         assertFalse(toolStatusIsError("running"))
         assertFalse(toolStatusIsError("done"))
+    }
+
+    @Test fun toolRowTextIsTheNameTheStatusWordAndTheLabelInTheirColors() {
+        val colors = activityColorsOf(Palette())
+        fun spans(turn: ChatTurn, stale: Boolean = false) = toolRowText(turn, stale, colors).let { text ->
+            text.spanStyles.map { text.text.substring(it.start, it.end) to it.item }
+        }
+        val running = ChatTurn("tool", "Bash", "run tests", 1, false, state = "running")
+        assertEquals("Bash Running run tests", toolRowText(running, false, colors).text)
+        assertEquals(listOf("Bash" to SpanStyle(color = colors.text, fontFamily = FontFamily.Monospace),
+            "Running" to SpanStyle(color = colors.accent), "run tests" to SpanStyle(color = colors.muted)), spans(running))
+        assertEquals("Bash Last seen running run tests", toolRowText(running, true, colors).text)
+        assertEquals(colors.error, spans(running.copy(state = "failed"))[1].second.color)
+        assertEquals(colors.muted, spans(running.copy(state = "stopped"))[1].second.color)
+        // A done row has no status word, and an empty label adds no trailing space.
+        assertEquals("Bash run tests", toolRowText(running.copy(state = "done"), false, colors).text)
+        assertEquals("Grep Failed", toolRowText(ChatTurn("tool", "Grep", "", 1, false, state = "failed"), false, colors).text)
     }
 
     @Test fun toolRunSummaryPaddingTouchTargetAndFailedWarningIconStayInPlace() {

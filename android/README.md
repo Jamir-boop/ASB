@@ -231,14 +231,14 @@ loads `/phone/v1/threads/<id>/chat` (30 turns, with `tools=1` when `hello` sets
 top bar shows the row title on up to 2 lines (`Chat` when it has none), the PC
 name (with `CLI` when in a terminal or CLI) or member machine name and model label
 when present, and a 1 dp divider at the bottom. For local rows the PC can open,
-the `Open on PC` icon button shows the result in the chat. Touch and hold the
+the `Open on PC` icon button (a monitor outline) shows the result in the chat. Touch and hold the
 button or hover over it to show its label. TalkBack reads the top bar before
 the messages.
 Each turn uses 12 dp side insets, with no bubble: a label (`You`, `You, from the
 phone`, `Peer · <name>`, or the session's app: `Claude`, `Codex`, `OpenCode`,
 `Antigravity`, or `Assistant`) and the text as Markdown (headings, bold, italic,
 strike, inline code and fenced code blocks with an 18 sp line height, lists, task
-items, quotes, rules, and tables as a grid with a bold header, row dividers,
+items, quotes, rules, and tables as a grid with a bold header, row dividers fainter than the turn divider,
 column alignment, Markdown in cells, and horizontal scroll; an unclosed code block
 runs to the end of the turn). Owner turns (`You` and `You, from the phone`) use
 the accent color for their label and have a 2 dp accent rule along the leading
@@ -247,22 +247,29 @@ with a 22 sp line height and no extra letter spacing. TalkBack can navigate to M
 headings. Code blocks over 24 lines show the first 10 and offer `Show all N
 lines`. A wide block shows a scroll indicator below it. A wide table shows its
 indicator above it. Link labels show as text and do not open. Images show as
-their alt text, and HTML shows as text. The text can be selected and copied.
+their alt text, and HTML shows as text. The text can be selected and copied. A
+turn that the PC cut ends with the muted line `The rest of this reply is on the PC.`,
+which TalkBack reads with the turn.
 
 Consecutive tool items collapse into one row (`N tool calls, M failed, K stopped`,
 with zero counts omitted and only the failure count in the error color). Tap the
-row to expand or collapse it. A single tool item shows directly. A running tool
-row shows an hourglass and `Running`. After a refresh failure, it shows
-`Last seen running` until a successful refresh. A stopped tool shows `Stopped`
-in the muted color. Descriptions show up to two lines. If more text is available,
-tap the arrow to expand or collapse the description. Sent attachments on a phone
+row to expand or collapse it. A collapsed row still shows its failed tool items under
+it. A single tool item shows directly. A tool row is one
+12 sp text with an 18 sp line height: the name in monospace, the status word, and the
+description in the muted color. A running tool row shows an hourglass and `Running` in
+the accent color. After a refresh failure, it shows `Last seen running` until a
+successful refresh. A stopped tool shows `Stopped` in the muted color. The text shows up
+to two lines at the full row width. If more text is available, tap the arrow at the end
+of the row to expand or collapse it. This arrow and the arrow of a collapsed row are in
+the same column. Sent attachments on a phone
 turn show under `View these files on the PC.` with each file's name and size at 12 sp.
 
 An empty chat shows `No messages yet.` With `more: true` the top shows `Older
 turns are not shown.` While scrolled up, `Jump to latest` shows above the composer.
 It changes to `New reply · Jump to latest` only when an assistant or peer turn is
 new or changes. If you are at the end, the list stays there when the keyboard
-opens or the composer grows. A 404 `Route is not available.`
+opens or the composer grows. After `Sent.`, the list goes to the end so that the new
+phone turn shows; a failed or refused send does not move it. A 404 `Route is not available.`
 clears the turns and shows `Turn on Send message text to phones on the PC to see
 the chat.`; a 404 `No chat for this session.` shows `This session has no chat to
 show.`; another error on first load shows `Cannot load the chat. Retrying.`, and
@@ -279,21 +286,26 @@ With `live: false` the card shows only the question and its `unavailable` line
 PC's `error` text on the card.
 While the PC sends `canMessage: true` for the row (hello `message`), the chat screen
 has a `Message` field at the bottom that grows up to 6 lines. From 3,600 code
-points, it shows a `N / 4000` count. At 4,000, it shows `4000 / 4000 · Limit reached`
+points, it shows a `N / 4,000` count (for example `4,333 / 4,000`). At 4,000, it shows `4,000 / 4,000 · Limit reached`
 in the error color and TalkBack says `4,000 character limit reached` once. Above
 4,000 code points, the count uses the error color, Send is disabled, and
-`Shorten your message to 4,000 characters to send it.` appears. The field keeps
+`Shorten to 4,000 characters to send.` appears. The field keeps
 up to 20,000 code points. If an edit exceeds that limit, the composer shows
-`Text was cut to 20,000 characters.` until the next edit. The send
+`Text was cut to 20,000 characters.` until the next edit. The count and the lines
+under the field use 12 sp with an 18 sp line height (a failed or refused status
+uses 13 sp). The send
 status shows on its own line above the action row:
-Sending; `Sent.` (or `Sent. The session reads it during its current work.` for a
+Sending; `Sent.` (or `Sent. The session reads it while it works.` for a
 working row, or `Sent. The session gets it when it is at its prompt.` for a
 send-only Antigravity CLI row), with a thin progress bar while it sends, then the chat reads again at once and after 2 s.
 Failed and refused states show in the error color: `Delivery not confirmed. Retry
 will not send a duplicate.` (or the PC's `error` text when the reply has one)
 after a network error, a timeout, a 5xx, or a 409 `This message is being sent.`,
 because the message can have arrived (Retry keeps the draft and its message ID, so
-the session gets it only once); a not-live refusal (`Open the session on the PC to
+the session gets it only once). After such a reply the chat reads again at once and
+after 2 s. If a later chat read shows a phone turn with the same
+text, from the time of the send or later, the composer shows `Sent.` and clears the
+draft and its files without a new request; a not-live refusal (`Open the session on the PC to
 send a message.`) shows `Not sent. Open the session on the PC, then tap Send
 again.` If the PC can open the local row, `Open on PC` uses a solid accent fill
 and `Send` uses an outline until the refusal clears. Another 400, 404, 409,
@@ -305,14 +317,20 @@ another machine of the group. When the PC sets `files` in `hello` and the row ha
 
 The empty, focused `Message` field shows `Type @ to mention a session`. Typing `@`
 opens a list above the field with a `Tap a session to insert · N matches` header and a
-dismiss button. Back also closes it. The list shows 5 rows at a time (3 when the
-keyboard is open), with a scroll indicator when more rows match (up to 8). The
-matching part of the title is semibold. Scroll a row fully into view before you
+dismiss button. When more than 8 sessions match, the header reads, for example,
+`Tap a session to insert · 8 of 12 matches, type more to narrow`. Back also closes it. The list shows 5 rows at a time (with the
+keyboard open, 4 on a window at least 800 dp tall, else 3), with a scroll indicator
+when more rows match (up to 8). The matching part of the title is semibold. Under
+the title, each row shows the app, the member machine, and the row age as the session
+cards show it (for example `Claude Desktop Code · 2h ago`). Scroll a row fully into view before you
 can select it. Selecting a session inserts `@<title> (<reference>)` using
 `compactReference` (`asb:<4 hex>/<8 base32>`) when present, else the full `reference`.
 
 When the PC sets `transcribe` in `hello`, `Mic` records voice input. While you
-record, a timer, `Discard`, and `Stop` replace the usual action row. TalkBack says
+record, `Discard` (at the start of the row), a timer, and `Stop` (where `Send` was)
+replace the usual action row. The red dot next to the timer grows from 10 dp to 16 dp
+with the mic input level, so you can see that the mic hears you. A `Sent.` line of an
+earlier send goes away when a recording starts. TalkBack says
 `Recording started.` once. The hint reads `Stop or Back adds the text to your draft.`
 The Back button is labeled `Stop recording and add text to draft` for TalkBack.
 Stop and Back add the text to the draft without sending it. Only Discard discards

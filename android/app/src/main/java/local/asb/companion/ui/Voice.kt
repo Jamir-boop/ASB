@@ -74,6 +74,9 @@ interface VoiceAudio {
     /** Stops and deletes the recording. */
     fun cancel()
 
+    /** The peak mic input level since the last call, 0 to 32767; 0 when not recording. */
+    fun level(): Int
+
     /** Uploads the recording, deletes it, and gives the text or a failure. */
     suspend fun transcribe(): VoiceReply
 }
@@ -118,6 +121,8 @@ class DeviceVoiceAudio(private val context: Context, private val api: AsbApi, pr
             recorder.release()
         }
     }
+
+    override fun level(): Int = recorder?.maxAmplitude ?: 0
 
     override fun cancel() {
         recorder?.let {

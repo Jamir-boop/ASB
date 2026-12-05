@@ -26,6 +26,7 @@ import local.asb.companion.ui.Composer
 import local.asb.companion.ui.ComposerStatus
 import local.asb.companion.ui.DRAFT_LIMIT
 import local.asb.companion.ui.DRAFT_LIMIT_ANNOUNCEMENT
+import local.asb.companion.ui.DRAFT_OVER_LIMIT_NOTICE
 import local.asb.companion.ui.MESSAGE_COUNT_SHOW
 import local.asb.companion.ui.MESSAGE_FAILED
 import local.asb.companion.ui.MESSAGE_LIMIT
@@ -180,6 +181,10 @@ class ComposerTest {
         assertNotEquals(messageId, sent.messageId)
         assertEquals(MESSAGE_SENT, sent.note(false))
         assertEquals(MESSAGE_SENT_WORKING, sent.note(true))
+        // Item L1 (round 8): the status lines fit one 12 sp line of the phone (48 characters or fewer).
+        assertEquals("Sent. The session reads it while it works.", MESSAGE_SENT_WORKING)
+        assertEquals("Shorten to 4,000 characters to send.", DRAFT_OVER_LIMIT_NOTICE)
+        for (line in listOf(MESSAGE_SENT_WORKING, DRAFT_OVER_LIMIT_NOTICE)) assertTrue(line, line.length <= 48)
         // A send-only row (an agy session) says the message waits for the session's prompt, also while it works.
         assertEquals("Sent. The session gets it when it is at its prompt.", MESSAGE_SENT_AT_PROMPT)
         assertEquals(MESSAGE_SENT_AT_PROMPT, sent.note(false, atPrompt = true))
@@ -303,16 +308,16 @@ class ComposerTest {
         assertNull(draftCountText(below))
         assertFalse(draftOverLimit(below))
         val threshold = "x".repeat(MESSAGE_COUNT_SHOW)
-        assertEquals("3600 / 4000", draftCountText(threshold))
+        assertEquals("3,600 / 4,000", draftCountText(threshold))
         assertFalse(draftOverLimit(threshold))
         val limit = "x".repeat(MESSAGE_LIMIT)
-        assertEquals("4000 / 4000 · Limit reached", draftCountText(limit))
+        assertEquals("4,000 / 4,000 · Limit reached", draftCountText(limit))
         assertFalse(draftOverLimit(limit))
         assertTrue(draftOverLimit(limit + "x"))
-        assertEquals("4001 / 4000", draftCountText(limit + "x"))
+        assertEquals("4,001 / 4,000", draftCountText(limit + "x"))
         assertEquals("4,000 character limit reached", DRAFT_LIMIT_ANNOUNCEMENT)
         val astral = "😀".repeat(MESSAGE_COUNT_SHOW)
-        assertEquals("3600 / 4000", draftCountText(astral))
+        assertEquals("3,600 / 4,000", draftCountText(astral))
         assertFalse(draftOverLimit(astral))
     }
 
@@ -426,7 +431,7 @@ class ComposerTest {
 
     @Test fun composerSourceWiresErrorSizeSendingProgressLimitAndVoiceAccessibility() {
         val source = java.io.File("src/main/java/local/asb/companion/ui/Composer.kt").readText()
-        // Error note uses 13.sp with 20.sp lineHeight; non-error notes stay 11.sp.
+        // Error note uses 13.sp with 20.sp lineHeight; non-error notes use 12.sp with an 18.sp lineHeight.
         assertTrue(source.contains("fontSize = 13.sp, lineHeight = 20.sp, color = colors.error"))
         // Indeterminate progress indicator shown directly under note while Sending.
         val noteIdx = source.indexOf("composer.note(working, atPrompt)")
@@ -441,7 +446,10 @@ class ComposerTest {
         assertFalse(source.substring(countStart, countEnd).contains("liveRegion"))
         assertTrue(source.contains("contentDescription = DRAFT_LIMIT_ANNOUNCEMENT"))
         assertTrue(source.contains("contentDescription = VOICE_RECORDING_STARTED"))
-        assertTrue(source.contains("Text(VOICE_STOP_HINT, fontSize = 11.sp, color = colors.muted)"))
+        assertTrue(source.contains("Text(VOICE_STOP_HINT, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp, color = colors.muted)"))
+        // Item L1: no composer line keeps the 11 sp size without a line height.
+        val composer = source.substringAfter("internal fun MessageComposer(").substringBefore("private fun DraftAttachmentChips(")
+        assertFalse(composer.contains("fontSize = 11.sp"))
         // Recording timer row keeps contentDescription without liveRegion.
         val timerSemanticsStart = source.indexOf("modifier = Modifier.semantics(mergeDescendants = true) {")
         assertTrue(timerSemanticsStart > 0)

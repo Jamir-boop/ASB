@@ -34,6 +34,7 @@ import local.asb.companion.ui.phoneTurnText
 import local.asb.companion.ui.scrollThumbColor
 import local.asb.companion.ui.scrollThumbRange
 import local.asb.companion.ui.shouldFoldCode
+import local.asb.companion.ui.tableRuleColor
 import local.asb.companion.data.ChatTurn
 import local.asb.companion.data.Thread
 import org.junit.Assert.assertEquals
@@ -351,6 +352,20 @@ class ChatMarkdownTest {
         assertEquals("", chatBarSubtitle(Thread(title = "Fix")))
         assertEquals("", chatBarSubtitle(null))
         assertEquals("Chat", CHAT_TITLE)
+    }
+
+    @Test fun tableRulesAreNeverStrongerThanTheTurnDivider() {
+        // Item L3: the header rule uses the divider color at most; the row rules are fainter.
+        for (palette in listOf(Palette(), Palette(background = "#ffffff", text = "#111111", divider = "#dddddd"))) {
+            val divider = activityColorsOf(palette).divider
+            assertEquals(divider, tableRuleColor(0, divider))
+            assertEquals(divider.copy(alpha = .45f), tableRuleColor(1, divider))
+            assertEquals(divider.copy(alpha = .45f), tableRuleColor(5, divider))
+        }
+        val source = java.io.File("src/main/java/local/asb/companion/ui/ChatMarkdown.kt").readText()
+        val table = source.substringAfter("private fun MdTableView(").substringBefore("internal fun scrollThumbRange(")
+        assertTrue(table.contains("color = tableRuleColor(it, colors.divider)"))
+        assertFalse(table.contains("colors.edge"))
     }
 
     @Test fun quoteRailUsesTheContrastEdge() {

@@ -25,9 +25,11 @@ import local.asb.companion.ui.mentionInsert
 import local.asb.companion.ui.mentionMaxVisibleRows
 import local.asb.companion.ui.mentionQuery
 import local.asb.companion.ui.mentionScrollThumb
+import local.asb.companion.ui.mentionSubtitle
 import local.asb.companion.ui.mentionTitle
 import local.asb.companion.ui.mentionTitleMatch
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import local.asb.companion.ui.mentionToken
 import local.asb.companion.ui.scrollThumbColor
 import org.junit.Assert.assertEquals
@@ -269,8 +271,22 @@ class MentionsTest {
     }
 
     @Test fun mentionHeaderFormatsSingularAndPluralMatches() {
-        assertEquals("Tap a session to insert · 1 match", mentionHeader(1))
-        assertEquals("Tap a session to insert · 8 matches", mentionHeader(8))
+        assertEquals("Tap a session to insert · 1 match", mentionHeader(1, 1))
+        assertEquals("Tap a session to insert · 8 matches", mentionHeader(8, 8))
+        // Item L6: a list cut to MENTION_MAX says so and asks for a longer query.
+        assertEquals("Tap a session to insert · 8 of 12 matches, type more to narrow", mentionHeader(8, 12))
+    }
+
+    @Test fun theMentionKeepsTheCountOfAllMatchesBeforeTheCut() {
+        val many = (1..12).map { row("cl/$it", "Bill task $it", "asb:1/$it", updatedAtMs = it * 10L) }
+        val cut = mentionAfterEdit(Mention(), "@bill", 5, many)
+        assertEquals(MENTION_MAX, cut.items.size)
+        assertEquals(12, cut.total)
+        assertEquals("Tap a session to insert · 8 of 12 matches, type more to narrow", mentionHeader(cut.items.size, cut.total))
+        val few = mentionAfterEdit(Mention(), "@bill task 1", 12, many)
+        assertEquals(4, few.items.size)
+        assertEquals(4, few.total)
+        assertEquals("Tap a session to insert · 4 matches", mentionHeader(few.items.size, few.total))
     }
 
     @Test fun mentionScrollThumbHandlesNoOverflowAndScrollPositions() {
@@ -297,8 +313,21 @@ class MentionsTest {
     }
 
     @Test fun mentionMaxVisibleRowsRespondsToImeVisibility() {
-        assertEquals(3, mentionMaxVisibleRows(true))
-        assertEquals(5, mentionMaxVisibleRows(false))
+        // Item L6: with the keyboard open a window of 800 dp or more shows 4 rows, a shorter one 3; closed always 5.
+        assertEquals(3, mentionMaxVisibleRows(true, 799.dp))
+        assertEquals(4, mentionMaxVisibleRows(true, 800.dp))
+        assertEquals(4, mentionMaxVisibleRows(true, 850.dp))
+        assertEquals(5, mentionMaxVisibleRows(false, 600.dp))
+        assertEquals(5, mentionMaxVisibleRows(false, 850.dp))
+    }
+
+    @Test fun mentionSubtitleAddsTheRowAgeAsTheCardsShowIt() {
+        val now = 10 * 3_600_000L
+        val local = MentionItem("Billing docs", "Claude Desktop Code", "", "ref", now - 2 * 3_600_000L, false)
+        assertEquals("Claude Desktop Code · 2h ago", mentionSubtitle(local, now))
+        assertEquals("Claude Desktop Code · workLP · 5m ago",
+            mentionSubtitle(local.copy(machine = "workLP", updatedAtMs = now - 5 * 60_000L), now))
+        assertEquals("Codex · Just now", mentionSubtitle(local.copy(provider = "Codex", updatedAtMs = now), now))
     }
 
     @Test fun mentionScrollThumbContrastMeetsThreeToOneOnSurfaceContainerAcrossPalettes() {
@@ -322,8 +351,10 @@ class MentionsTest {
         assertTrue(source.contains("surfaceContainer"))
         assertTrue(source.contains("scrollThumbColor(surface, colors.text)"))
         assertTrue(source.contains("lineHeight = 18.sp"))
-        assertTrue(source.contains("lineHeight = 16.sp"))
+        // Item L1 (round 8): the header and the subtitles are 12 sp, as all other secondary chat text.
+        assertFalse(source.contains("11.sp"))
+        assertFalse(source.contains("lineHeight = 16.sp"))
         assertTrue(source.contains("Arrangement.Center"))
-        assertTrue(source.contains("mentionMaxVisibleRows(imeVisible)"))
+        assertTrue(source.contains("mentionMaxVisibleRows(imeVisible, windowHeight)"))
     }
 }

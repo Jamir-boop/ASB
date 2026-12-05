@@ -31,7 +31,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -64,6 +63,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -109,6 +114,8 @@ internal const val CHAT_CANNOT_REACH_PC = "Cannot reach the PC. Sending may fail
 internal const val STOP_RECORDING_BACK = "Stop recording and add text to draft"
 private val TranscriptInset = 12.dp
 const val CHAT_OLDER = "Older turns are not shown."
+/** The last line of a turn that the engine cut. */
+internal const val CHAT_TURN_CUT = "The rest of this reply is on the PC."
 const val JUMP_TO_LATEST = "Jump to latest"
 internal const val JUMP_TO_LATEST_NEW_REPLY = "New reply · Jump to latest"
 
@@ -224,6 +231,15 @@ internal fun chatEdit(composer: Composer, mention: Mention, value: TextFieldValu
     return ChatEdit(typed, field, mentionAfterEdit(mention, typed.draft, minOf(value.selection.end, typed.draft.length), sessions))
 }
 
+/**
+ * True when [turns] show that the not-confirmed attempt of [composer], started at [startMs], arrived: a phone turn at or after
+ * the start with the same text. Only the Failed state (the one with Retry) resolves; Refused never does.
+ */
+internal fun chatShowsAttempt(composer: Composer, startMs: Long, turns: List<ChatTurn>): Boolean =
+    composer.status == ComposerStatus.Failed && turns.any {
+        it.fromPhone && it.atMs >= startMs && phoneTurnText(it.text).trim() == composer.draft.trim()
+    }
+
 /** A poll that only drops old turns, adds owner turns, or changes tools is not a new reply. */
 internal fun hasNewChatReply(previous: List<ChatTurn>?, turns: List<ChatTurn>): Boolean {
     val old = previous.orEmpty().groupingBy { it }.eachCount().toMutableMap()
@@ -267,6 +283,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
     var voice by remember(id) { mutableStateOf(VoiceState()) }
     var voiceAudio by remember(id) { mutableStateOf<VoiceAudio?>(null) }
     var voiceElapsed by remember(id) { mutableLongStateOf(0L) }
+    var voiceLevel by remember(id) { mutableIntStateOf(0) }
     var transcribe by remember(id) { mutableStateOf(false) }
     var filesAvailable by remember(id) { mutableStateOf(false) }
     val voiceLatest = rememberUpdatedState(voice)
@@ -284,6 +301,8 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
     val recording = voice.phase == VoicePhase.Recording
     // A send restarts the poll: once at once, and once more after 2 s.
     var pollKey by remember(id) { mutableIntStateOf(0) }
+    // The start of the newest send attempt, which a poll compares with the phone turns.
+    var attemptAtMs by remember(id) { mutableLongStateOf(0L) }
     val scope = rememberCoroutineScope()
     val list = rememberLazyListState()
     val keepEndOnResize = remember(list) {
@@ -323,6 +342,8 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     // The first reply opens at its newest turn; later polls follow only while the reader is at the end.
     var opened by remember(id) { mutableStateOf(false) }
+    // After a Sent reply the next read goes to the end too, so the new phone turn shows (not after Failed or Refused).
+    var followSend by remember(id) { mutableStateOf(false) }
     val latest = rememberUpdatedState(state)
     LaunchedEffect(engine) {
         api.engineName(engine)?.takeIf { it.isNotBlank() }?.let { machineName = it }
@@ -369,6 +390,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                 while (true) {
                     delay(VOICE_TICK_MS)
                     voiceElapsed = voiceLatest.value.elapsedMs(voiceClock())
+                    voiceLevel = if (voiceLatest.value.phase == VoicePhase.Recording) audioLatest.value?.level() ?: 0 else 0
                     if (voiceLatest.value.atLimit(voiceClock())) transcribeRecording()
                 }
             } finally {
@@ -394,10 +416,17 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                 previousReply = next.reply
                 state = next
                 val turns = next.reply?.turns
+                // The chat shows the not-confirmed message: it is Sent from that evidence alone, with no new request.
+                if (turns != null && chatShowsAttempt(composerLatest.value, attemptAtMs, turns)) {
+                    composer = composerLatest.value.replied(MessageReply.Sent)
+                    field = TextFieldValue()
+                    mention = Mention()
+                }
                 if (turns != null && turns.isNotEmpty()) {
                     val lastItem = (if (next.reply.more) 1 else 0) + chatEntries(turns).lastIndex
-                    if (!opened) {
+                    if (!opened || followSend) {
                         opened = true
+                        followSend = false
                         repeat(2) { withFrameNanos {} }
                         // The optional `more` line comes first in the list, then one item per entry.
                         scrollToEnd(list, lastItem)
@@ -420,6 +449,9 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
             audio.start()
             voice = VoiceState().start(voiceClock())
             voiceElapsed = 0L
+            voiceLevel = 0
+            // A recording starts a new draft, as typing does: the last send's Sent line goes; Failed and Refused stay.
+            if (composer.status == ComposerStatus.Sent) composer = composer.copy(status = ComposerStatus.Ready)
         } catch (_: Exception) {
             audio.cancel()
             voice = VoiceState().note(VOICE_FAILED_LINE)
@@ -482,7 +514,8 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                 else -> failureNotice
             }
             notice?.let {
-                Text(it, fontSize = 12.sp, color = if (failureNotice != null && it == failureNotice) colors.error else colors.muted,
+                Text(it, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp,
+                    color = if (failureNotice != null && it == failureNotice) colors.error else colors.muted,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp)
                         .semantics { liveRegion = LiveRegionMode.Polite })
             }
@@ -492,7 +525,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                 // would push the composer off the screen.
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     if (reply.turns.isEmpty()) {
-                        Text(CHAT_EMPTY, fontSize = 12.sp, color = colors.muted,
+                        Text(CHAT_EMPTY, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp, color = colors.muted,
                             modifier = Modifier.padding(16.dp))
                     } else {
                         val entries = chatEntries(reply.turns)
@@ -501,7 +534,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                                 contentPadding = PaddingValues(vertical = 16.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 if (reply.more) item(key = "more") {
-                                    Text(CHAT_OLDER, fontSize = 12.sp, color = colors.muted,
+                                    Text(CHAT_OLDER, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp, color = colors.muted,
                                         modifier = Modifier.fillMaxWidth().padding(horizontal = TranscriptInset),
                                         textAlign = TextAlign.Center)
                                 }
@@ -562,7 +595,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
             val canMessage = row?.canMessage
             when {
                 canMessage == true -> MessageComposer(composer, working, field, mention, atPrompt = !readable, mic = transcribe, voice = voice,
-                    cannotReachPc = failureNotice != null && reply != null, voiceElapsedMs = voiceElapsed, onMic = onMic, onVoiceStop = transcribeRecording,
+                    cannotReachPc = failureNotice != null && reply != null, voiceElapsedMs = voiceElapsed, voiceLevel = voiceLevel, onMic = onMic, onVoiceStop = transcribeRecording,
                     onVoiceCancel = cancelRecording, onDismissMention = dismissMention,
                     attach = filesAvailable && row.canAttach, onAttach = onAttach,
                     onRemoveAttachment = { key -> composer = composer.removeAttachment(key) },
@@ -585,6 +618,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                     if (composer.canSend()) {
                         openNote = ""
                         val attempt = composer
+                        attemptAtMs = voiceClock()
                         composer = composer.sending()
                         mention = Mention()
                         scope.launch {
@@ -624,6 +658,10 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                             if (reply == MessageReply.Sent) {
                                 field = TextFieldValue()
                                 mention = Mention()
+                                followSend = true
+                                refreshAfterSend { pollKey++ }
+                            } else if (reply is MessageReply.Failed) {
+                                // A not-confirmed send may have arrived: the chat reads at once, so chatShowsAttempt can show Sent.
                                 refreshAfterSend { pollKey++ }
                             }
                             // The field and its state line are the composer's; the chat itself reads again.
@@ -633,7 +671,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                 // An older PC sends no canMessage field: no composer and no line.
                 canMessage == false -> {
                     chatFooterLine(row, machineName)?.let {
-                        Text(it, fontSize = 12.sp, color = colors.muted,
+                        Text(it, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp, color = colors.muted,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp)
                                 .semantics { liveRegion = LiveRegionMode.Polite })
                     }
@@ -649,7 +687,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                 }
             }
             if (canMessage != true && openNote.isNotEmpty()) {
-                Text(openNote, fontSize = 12.sp, color = colors.muted,
+                Text(openNote, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp, color = colors.muted,
                     modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)
                         .semantics { liveRegion = LiveRegionMode.Polite })
             }
@@ -763,7 +801,7 @@ private fun ChatTopBar(
                     ) {
                         IconButton(onClick = onOpenOnPc, enabled = !openingOnPc,
                             modifier = Modifier.size(48.dp).semantics { traversalIndex = 1f }) {
-                            Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = OPEN_ON_PC,
+                            Icon(OpenOnPcIcon, contentDescription = OPEN_ON_PC,
                                 tint = if (openingOnPc) colors.muted else colors.text)
                         }
                     }
@@ -774,10 +812,26 @@ private fun ChatTopBar(
     }
 }
 
+// The Open on PC glyph: a monitor outline (screen and stand), 1.8 wide with round caps like FiltersIcon.
+private val OpenOnPcIcon = ImageVector.Builder("OpenOnPc", 24.dp, 24.dp, 24f, 24f).apply {
+    path(stroke = SolidColor(Color.Black), strokeLineWidth = 1.8f, strokeLineCap = StrokeCap.Round,
+        strokeLineJoin = StrokeJoin.Round) {
+        moveTo(3f, 4f)
+        horizontalLineTo(21f)
+        verticalLineTo(16f)
+        horizontalLineTo(3f)
+        close()
+        moveTo(12f, 16f)
+        verticalLineTo(20f)
+        moveTo(8f, 20f)
+        horizontalLineTo(16f)
+    }
+}.build()
+
 /**
  * One turn, full width: the label line, then the Markdown body. Owner turns carry a 2 dp accent rule in the leading gutter.
  * A turn that the owner sent from the phone keeps [PHONE_TURN_LABEL] and its text without the first line. The engine text of a
- * cut turn ends with … itself.
+ * cut turn ends with … itself, and [CHAT_TURN_CUT] follows it.
  */
 @Composable
 private fun ChatTurnRow(
@@ -808,6 +862,8 @@ private fun ChatTurnRow(
                 ChatMarkdown(body, colors, expandedCodeBlocks, onToggleCodeBlock, keyPrefix)
             }
             if (turn.attachments.isNotEmpty()) AttachmentChips(turn.attachments, colors)
+            if (turn.cut) Text(CHAT_TURN_CUT, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp, color = colors.muted,
+                modifier = Modifier.padding(top = 4.dp))
         }
     }
 }

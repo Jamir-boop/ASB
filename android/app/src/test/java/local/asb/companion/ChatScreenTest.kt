@@ -26,6 +26,9 @@ import local.asb.companion.ui.CHAT_NONE
 import local.asb.companion.ui.CHAT_OFF
 import local.asb.companion.ui.CHAT_OLDER
 import local.asb.companion.ui.CHAT_POLL_MS
+import local.asb.companion.ui.Composer
+import local.asb.companion.ui.ComposerStatus
+import local.asb.companion.ui.chatShowsAttempt
 import local.asb.companion.ui.hasNewChatReply
 import local.asb.companion.ui.CHAT_REFRESH_CHECK
 import local.asb.companion.ui.CHAT_REFRESH_FAILED
@@ -443,6 +446,24 @@ class ChatScreenTest {
         assertEquals("New reply · Jump to latest", jumpToLatestLabel(true))
     }
 
+    @Test fun aNotConfirmedAttemptResolvesOnlyOnItsOwnPhoneTurnAfterItsStart() {
+        // Item L5 (Addendum A): the chat shows the phone turn, so the attempt is Sent with no request.
+        val failed = Composer(draft = " Phone hello ", status = ComposerStatus.Failed)
+        fun phone(text: String, atMs: Long) = ChatTurn("peer", "Phone",
+            "[Sent from the owner's phone (Pixel) through ASB.]\n$text", atMs, false, fromPhone = true)
+        assertTrue(chatShowsAttempt(failed, 1_000, listOf(phone("Phone hello", 1_000))))
+        assertTrue(chatShowsAttempt(failed, 1_000, listOf(phone("Other", 2_000), phone("Phone hello\n", 2_000))))
+        // A matching text from before the attempt start, another text, and a turn that is not from the phone do not.
+        assertFalse(chatShowsAttempt(failed, 1_000, listOf(phone("Phone hello", 999))))
+        assertFalse(chatShowsAttempt(failed, 1_000, listOf(phone("Phone hello again", 2_000))))
+        assertFalse(chatShowsAttempt(failed, 1_000, listOf(ChatTurn("user", "", "Phone hello", 2_000, false))))
+        assertFalse(chatShowsAttempt(failed, 1_000, emptyList()))
+        // Only the not-confirmed state resolves: never Refused, and not Ready, Sending, or Sent.
+        for (status in listOf(ComposerStatus.Refused, ComposerStatus.Ready, ComposerStatus.Sending, ComposerStatus.Sent)) {
+            assertFalse(status.name, chatShowsAttempt(failed.copy(status = status), 1_000, listOf(phone("Phone hello", 2_000))))
+        }
+    }
+
     @Test fun chatScreenSourceKeepsRecordingBackToStopAndNoBubbles() {
         val source = java.io.File("src/main/java/local/asb/companion/ui/ChatScreen.kt").readText()
         // Addendum A: Back while recording does what Stop does; no confirmation dialog exists.
@@ -453,5 +474,17 @@ class ChatScreenTest {
         assertTrue(source.contains("12.sp"))
         assertTrue(source.contains("18.sp"))
         assertFalse(source.contains("RoundedCornerShape"))
+    }
+
+    @Test fun openOnPcUsesTheMonitorGlyphAndKeepsItsLabel() {
+        // Item L8: a monitor outline (screen 3,4 to 21,16, stand, base) replaces the exit arrow; the button keeps its label.
+        val source = java.io.File("src/main/java/local/asb/companion/ui/ChatScreen.kt").readText()
+        assertFalse(source.contains("ExitToApp"))
+        assertTrue(source.contains("Icon(OpenOnPcIcon, contentDescription = OPEN_ON_PC,"))
+        val icon = source.substringAfter("private val OpenOnPcIcon = ").substringBefore("}.build()")
+        assertTrue(icon.contains("ImageVector.Builder(\"OpenOnPc\", 24.dp, 24.dp, 24f, 24f)"))
+        assertTrue(icon.contains("strokeLineWidth = 1.8f, strokeLineCap = StrokeCap.Round"))
+        for (step in listOf("moveTo(3f, 4f)", "horizontalLineTo(21f)", "verticalLineTo(16f)", "moveTo(12f, 16f)",
+            "verticalLineTo(20f)", "moveTo(8f, 20f)", "horizontalLineTo(16f)")) assertTrue(step, icon.contains(step))
     }
 }
