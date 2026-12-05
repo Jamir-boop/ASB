@@ -9,9 +9,9 @@ import { DashboardSnapshot } from './dashboard-snapshot.mjs';
 import { acceptsGzip, DEFAULT_PUBLIC_DIR, exactKeys, gzipHead, gzipWithTail, parseBooleanSearchParam, readJsonBody, sendJson, serveStatic,
   threadNotFound } from './local-http.mjs';
 import { USAGE_PERIODS } from './usage-aggregation.mjs';
-import { CLAUDE_QUESTION, MUTE_DURATIONS_MS, NEXT_STEP, QUESTION_TEXT, SOURCE_DIR } from './switchboard.mjs';
+import { CLAUDE_QUESTION, MUTE_DURATIONS_MS, NEXT_STEP, QUESTION_TEXT, REAL_QUESTION, SOURCE_DIR } from './switchboard.mjs';
 import { safeAgyText } from './agy-mailbox.mjs';
-import { answersFor, checkedDecision, MAX_WAIT_MS, PROVIDERS } from './claude-questions.mjs';
+import { answersFor, checkedDecision, MAX_WAIT_MS, PROVIDERS, REPLACED_ERROR } from './claude-questions.mjs';
 import { claudeChatFile, MAX_REPLY_BYTES as CHAT_MAX_REPLY_BYTES, readClaudeChat, validChatReply } from './claude-chat.mjs';
 import { openCodeDeliverOutcome, readOpenCodeChat } from './opencode-chat.mjs';
 import { FILE_ID_RE, FILE_MISSING, formatAttachmentSize, MAX_FILES_PER_MESSAGE } from './phone-files.mjs';
@@ -63,26 +63,30 @@ function listEntry(text, palette, content, tagPrefix = '') {
   return { text, palette, list, etag: `"${createHash('sha256').update(tagPrefix + list).digest('base64url')}"` };
 }
 
-// A hash of the kept question texts and the open phone question IDs of the rows with their row IDs (a hash, so the entry holds no
+// A hash of the kept question texts and the open phone request IDs of the rows with their row IDs (a hash, so the entry holds no
 // second copy), or '' when no row has one. A request ID stands for its questions, which never change.
-function questionTexts(dashboard, phoneRequest) {
-  const rows = (dashboard.threads || []).map((row) => [row.id, row[QUESTION_TEXT] || '', phoneRequest(row)?.requestId || ''])
+function questionTexts(dashboard, phoneRequests) {
+  const rows = (dashboard.threads || []).map((row) => [row.id, row[QUESTION_TEXT] || '', phoneRequests(row).map((request) => request.requestId).join(',')])
     .filter(([, text, requestId]) => text || requestId);
   return rows.length ? createHash('sha256').update(JSON.stringify(rows)).digest('base64url') : '';
 }
 
-// The list text with `questionText` on each row that has a kept question text, and `question` or `approval` on each row with an open
-// phone request of that kind.
-function questionListText(dashboard, phoneRequest) {
+// The list text with `questionText` on each row that has a kept question text, and `question` and `approval` on each row with an
+// open phone request of that kind (a row can have both).
+function questionListText(dashboard, phoneRequests) {
   const { generatedAtMs: _, performance: __, ...rest } = dashboard;
   return JSON.stringify({ ...rest, threads: dashboard.threads.map((row) => {
-    const request = phoneRequest(row);
-    const field = !request ? {} : request.kind === 'next-step'
-      ? { question: { requestId: request.requestId, kind: 'next-step', live: request.live, questions: request.questions, appActions: request.appActions,
-        ...(request.live ? {} : { unavailable: request.unavailable }) } }
-      : request.kind === 'question' ? { question: { requestId: request.requestId, questions: request.questions } }
-        : { approval: { requestId: request.requestId, ...request.approval } };
-    return row[QUESTION_TEXT] || request ? { ...row, ...(row[QUESTION_TEXT] ? { questionText: row[QUESTION_TEXT] } : {}), ...field } : row;
+    const requests = phoneRequests(row);
+    const question = requests.find((request) => request.kind !== 'approval');
+    const approval = requests.find((request) => request.kind === 'approval');
+    const field = {
+      ...(!question ? {} : question.kind === 'next-step'
+        ? { question: { requestId: question.requestId, kind: 'next-step', live: question.live, questions: question.questions, appActions: question.appActions,
+          ...(question.live ? {} : { unavailable: question.unavailable }) } }
+        : { question: { requestId: question.requestId, questions: question.questions } }),
+      ...(approval ? { approval: { requestId: approval.requestId, ...approval.approval } } : {}),
+    };
+    return row[QUESTION_TEXT] || requests.length ? { ...row, ...(row[QUESTION_TEXT] ? { questionText: row[QUESTION_TEXT] } : {}), ...field } : row;
   }), summary: { ...(rest.summary || {}) } });
 }
 
@@ -208,23 +212,26 @@ export function createAsbServer({
   const findThreadForAction = async (threadId, force = false) => (await dashboardForRequest({ force })).threads?.find((thread) => thread.id === threadId) || null;
   // A next-step question uses the answer switch, like a question.
   const answerSwitch = (kind) => kind === 'approval' ? approveEnabled() : answerEnabled();
-  // The open phone request of a row: its hook record, else the row's next-step card while the answer switch is on.
-  const phoneRequest = (row) => {
-    const record = row[CLAUDE_QUESTION];
-    if (record) return !row.remote || answerSwitch(record.kind) ? record : null;
+  // The open phone requests of a row: its hook records (an approval first, then a question), else the row's next-step card while the
+  // answer switch is on and the session asks no real AskUserQuestion (the card would answer the wrong question).
+  const phoneRequests = (row) => {
+    const records = row[CLAUDE_QUESTION] || [];
+    if (records.length) return records.filter((record) => !row.remote || answerSwitch(record.kind));
     // A next-step card of a local row, from the build; a member row's card is its own record above.
-    return row[NEXT_STEP]?.kind === 'next-step' && answerEnabled() ? row[NEXT_STEP] : null;
+    return row[NEXT_STEP]?.kind === 'next-step' && !row[REAL_QUESTION] && answerEnabled() ? [row[NEXT_STEP]] : [];
   };
   // The next-step card of a row, for the answer route: a local row's symbol, or a member's card. An open hook record takes the row
   // (contract, Row field: the card exists only without one), so its answer route wins.
   const nextStepCard = (row) => {
-    const hook = row[CLAUDE_QUESTION];
-    if (hook && hook.kind !== 'next-step') return null;
-    const next = row[NEXT_STEP] || hook;
+    const hooks = row[CLAUDE_QUESTION] || [];
+    if (hooks.some((record) => record.kind !== 'next-step')) return null;
+    const next = row[NEXT_STEP] || hooks[0];
     return next?.kind === 'next-step' ? next : null;
   };
   const phoneApprovalRecentlySeen = async () => approveEnabled() && await phoneSeenWithin(60_000);
   const closedAnswer = { status: 409, body: { error: 'This question is closed.' } };
+  const replacedAnswer = { status: 409, body: { error: REPLACED_ERROR } };
+  const nextStepHeld = { status: 409, body: { error: 'The session asks another question. Answer that one first.' } };
   const invalidAnswer = { status: 400, body: { error: 'Invalid answer.' } };
   const agyUnavailable = { status: 409, body: { error: 'Cannot answer in agy now. Answer on the PC.' } };
   // The reply of one next-step answer, or null: exactly one selected label of the card, or `other` with 1 to 4000 code points
@@ -456,6 +463,8 @@ export function createAsbServer({
     const thread = await findThreadForAction(threadId, kind === 'approval' && !memberRow);
     if (!thread) return localOnly || memberRow ? closedAnswer : { status: 404, body: { error: 'Thread not found' } };
     if (localOnly && thread.remote) return closedAnswer;
+    // A next-step card while the session asks a real AskUserQuestion: the reply would go into that question.
+    if (kind === 'question' && thread[REAL_QUESTION] && thread[NEXT_STEP]?.requestId === body.requestId) return nextStepHeld;
     // A next-step question: the answer is the reply text, and its checks run in the contract order. A member's card goes to the
     // member's own route, which runs the same checks with its own switch, liveness, relay, and in-flight list.
     const nextStep = kind === 'question' && answerEnabled() ? nextStepCard(thread) : null;
@@ -466,8 +475,14 @@ export function createAsbServer({
       if (thread.remote) return machineGroup?.answerMember?.(thread, body, givenDevice ?? answerDevice(headers)) ?? closedAnswer;
       return answerNextStep(thread, nextStep, reply, body.requestId, givenDevice ?? answerDevice(headers));
     }
-    const open = answerSwitch(kind) ? thread[CLAUDE_QUESTION] : null;
-    if (open?.kind !== kind || open.requestId !== body.requestId) return closedAnswer;
+    // A row can have an open question and an open approval: the request ID and its kind pick one.
+    const requests = answerSwitch(kind) ? thread[CLAUDE_QUESTION] || [] : [];
+    const open = requests.find((record) => record.kind === kind && record.requestId === body.requestId);
+    if (!open) {
+      // A member keeps its own records: with another open request of this kind there, the member says if this one was replaced.
+      if (thread.remote && requests.some((record) => record.kind === kind)) return machineGroup?.answerMember?.(thread, body) ?? closedAnswer;
+      return claudeQuestions?.replaced(body.requestId) ? replacedAnswer : closedAnswer;
+    }
     const { requestId, ...decision } = body;
     const answer = kind === 'question' ? answersFor(open.questions, body.answers) : checkedDecision(open.approval, decision);
     if (!answer) return invalidAnswer;
@@ -488,7 +503,8 @@ export function createAsbServer({
       }
       stopAgyWatcher(requestId);
     }
-    return claudeQuestions.answer(requestId, answer) ? { status: 200, body: { answered: true } } : closedAnswer;
+    return claudeQuestions.answer(requestId, answer) ? { status: 200, body: { answered: true } }
+      : claudeQuestions.replaced(requestId) ? replacedAnswer : closedAnswer;
   }
   // The one binder of the next-step answer: the engine's own (from the rows), a test's, or none.
   const bindTarget = typeof bindMemberTarget === 'function' ? bindMemberTarget : async () => ({ ok: false, code: 'target-unavailable' });
@@ -1324,11 +1340,11 @@ export function createAsbServer({
         // question text it is the plain list. Without `text=1` the reply is the same as before.
         const text = snapshot.listText(dashboard);
         if (savedList?.text !== text || savedList.palette !== palette) savedList = listEntry(text, palette, text);
-        const questions = url.searchParams.get('text') === '1' ? questionTexts(dashboard, phoneRequest) : '';
+        const questions = url.searchParams.get('text') === '1' ? questionTexts(dashboard, phoneRequests) : '';
         // No question is pending now: an answered question does not stay in the saved list and its gzip.
         if (url.searchParams.get('text') === '1' && !questions) savedTextList = null;
         if (questions && (savedTextList?.text !== text || savedTextList.palette !== palette || savedTextList.questions !== questions)) {
-          savedTextList = { ...listEntry(text, palette, questionListText(dashboard, phoneRequest), 'text=1\0'), questions };
+          savedTextList = { ...listEntry(text, palette, questionListText(dashboard, phoneRequests), 'text=1\0'), questions };
         }
         const entry = questions ? savedTextList : savedList;
         const { list, etag } = entry;

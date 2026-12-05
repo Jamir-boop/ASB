@@ -1761,12 +1761,7 @@ private fun SessionInspector(
                     .semantics { paneTitle = title },
             ) {
                 Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(12.dp)) {
-                    if (approvalWins(approvalCard, row.question)) {
-                        ApprovalCardPanel(row.id, approvalCard.approval!!, approvalCard.closed, offline, viewModel, text, muted, group,
-                            onDismiss)
-                    } else questionCard.question?.let {
-                        QuestionCardPanel(row.id, it, questionCard.closed, offline, viewModel, text, muted, group, onDismiss)
-                    }
+                    InspectorRequestCards(row, approvalCard, questionCard, offline, viewModel, text, muted, group, onDismiss)
                     Column(
                         Modifier.padding(start = 2.dp, end = 2.dp, bottom = 12.dp).semantics(mergeDescendants = true) { },
                         verticalArrangement = Arrangement.spacedBy(3.dp),
@@ -1936,6 +1931,22 @@ private fun SessionInspector(
             }
         },
     )
+}
+
+/**
+ * The request cards at the top of the inspector, in [inspectorCards] order: the approval card, then the question card. With both, an
+ * answer closes the inspector only when the row has no other live request.
+ */
+@Composable
+internal fun InspectorRequestCards(
+    row: Thread, approvalCard: KeptApproval, questionCard: KeptCard, offline: Boolean, viewModel: SessionsViewModel,
+    text: Color, muted: Color, group: String, onDismiss: () -> Unit,
+) {
+    val cards = inspectorCards(approvalCard, questionCard, row)
+    if ("approval" in cards) ApprovalCardPanel(row.id, approvalCard.approval!!, approvalCard.closed, offline, viewModel, text, muted,
+        group) { if (row.question == null) onDismiss() }
+    if ("question" in cards) QuestionCardPanel(row.id, questionCard.question!!, questionCard.closed, offline, viewModel, text, muted,
+        group) { if (row.approval == null) onDismiss() }
 }
 
 /** The question card at the top of the inspector; [QuestionCard] holds its logic, and its choices live in this screen only. */

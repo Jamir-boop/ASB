@@ -11,6 +11,7 @@ import { gzipSync } from 'node:zlib';
 import { addressOrder, closePeerAgents, createPeerPoller, EXPORT_FIELDS, exportBody, exportLocalSessions, MAX_ACTIVITY_BYTES, MAX_REPLY_BYTES, mergePeerRows,
   PEER_IDLE_SOCKET_MS, peerRequest, validExport } from '../src/machine-peers.mjs';
 import { ACTION_AT, buildSwitchboardDashboard, OFFLINE_MEMBER, PendingTracker, QUESTION_AT } from '../src/switchboard.mjs';
+import { PERMISSION_WAIT } from '../src/claude-data.mjs';
 
 let hasOpenSsl = true;
 try { execFileSync('openssl', ['version'], { stdio: 'ignore' }); } catch { hasOpenSsl = false; }
@@ -322,6 +323,37 @@ test('the export sends the time of a permission request only while it is open, a
     const row = await observe(tracker, requesting(requestedAt), old);
     assert.deepEqual([row.muted, row.actionAttention, row.pending, row.pendingSource],
       [true, expected, expected, expected ? 'user-action' : '']);
+  }
+});
+
+test('a row with a question and a permission wait sends both times, and a mute judges each kind by its own time', async () => {
+  // One session asks a question at `questionAt` and waits for a permission (past its grace) since `actionAt`.
+  const both = (questionAt, actionAt) => claude(1, { lifecycleRunning: true, agentActivityAtMs: Math.max(questionAt, actionAt),
+    awaitingPermission: true, [PERMISSION_WAIT]: true, permissionAtMs: actionAt, pendingToolAtMs: Math.max(questionAt, actionAt),
+    pendingToolCount: 1, pendingTools: [{ tool: 'AskUserQuestion', signalAtMs: questionAt }], awaitingUserInput: true, latestUserQuestionAtMs: questionAt });
+  const [exported] = exportLocalSessions(board([both(nowMs - 3000, nowMs - 2000)], B), B, nowMs).rows;
+  assert.deepEqual([exported.questionPending, exported.actionRequired, exported.questionAtMs, exported.actionAtMs],
+    [true, true, nowMs - 3000, nowMs - 2000]);
+  // The newer question does not move the time of the older permission wait.
+  assert.equal(exportLocalSessions(board([both(nowMs - 1000, nowMs - 2000)], B), B, nowMs).rows[0].actionAtMs, nowMs - 2000);
+  const memberId = `m:${B.machineId}:claude-desktop-code:${local(1)}`;
+  const views = {
+    local: async (tracker, thread) => (await tracker.observe(board([thread], B))).threads[0],
+    member: async (tracker, thread) => {
+      const sessions = JSON.parse(exportBody(exportLocalSessions(board([thread], B), B, nowMs)).body);
+      const merged = await tracker.observe(mergePeerRows(board([], A), [peerState(sessions)], A, nowMs));
+      return merged.threads.find((row) => row.id === memberId);
+    },
+  };
+  for (const [name, observe] of Object.entries(views)) {
+    // Muted at -20 s: an approval after the mute next to an older question shows only the approval, and the reverse only the question.
+    for (const [questionAt, actionAt, question, action] of [[nowMs - 30_000, nowMs - 10_000, false, true], [nowMs - 10_000, nowMs - 30_000, true, false]]) {
+      const tracker = new PendingTracker(false);
+      await tracker.setMuted(await observe(tracker, claude(1)), true, 0, nowMs - 20_000);
+      const row = await observe(tracker, both(questionAt, actionAt));
+      assert.deepEqual([row.muted, row.state, row.questionPending, row.actionRequired, row.questionAttention, row.actionAttention, row.pendingSource],
+        [true, 'waiting', true, true, question, action, action ? 'user-action' : 'user-question'], `${name} ${questionAt} ${actionAt}`);
+    }
   }
 });
 

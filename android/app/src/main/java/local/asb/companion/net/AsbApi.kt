@@ -71,6 +71,8 @@ sealed class AnswerReply {
     data object Closed : AnswerReply()
     data object Off : AnswerReply()
     data object Refused : AnswerReply()
+    /** A newer request of the same kind replaced this one on the PC. */
+    data object Replaced : AnswerReply()
     /** A 409 or 429 of a next-step answer: the server text, shown as it is. */
     data class Text(val message: String) : AnswerReply()
 }
@@ -127,6 +129,9 @@ fun voiceClient(base: OkHttpClient): OkHttpClient = base.newBuilder().readTimeou
 
 // The gateway text of a route that the PC switches turned off; every other 404 means the row is gone.
 const val ROUTE_NOT_AVAILABLE = "Route is not available."
+
+/** The PC's 409 text for an answer to a request that a newer request of the same kind and session replaced. */
+const val REPLACED_REQUEST = "Replaced by a newer request."
 
 // The gateway text of a row that has no chat to show (a member row, another provider, an unknown ID).
 const val NO_CHAT = "No chat for this session."
@@ -296,7 +301,8 @@ class AsbApi(
             when (cause.code) {
                 // A next-step answer has more 409 causes than a closed one (already answered, no live session), and its
                 // 429 has its own words: the PC's text fits them all. The hook kinds keep their mapping.
-                409 -> if (nextStep) AnswerReply.Text(cause.message ?: "") else AnswerReply.Closed
+                409 -> if (cause.message == REPLACED_REQUEST) AnswerReply.Replaced
+                    else if (nextStep) AnswerReply.Text(cause.message ?: "") else AnswerReply.Closed
                 429 -> if (nextStep) AnswerReply.Text(cause.message ?: "") else throw cause
                 400 -> AnswerReply.Refused
                 404 -> if (cause.message == ROUTE_NOT_AVAILABLE) AnswerReply.Off else AnswerReply.Closed

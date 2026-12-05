@@ -1194,6 +1194,25 @@ test('a Claude wrap-up ends the turn in the lifecycle-only scan of a large file 
   assert.deepEqual([thread.lifecycleRunning, buildSwitchboardDashboard([thread], [], resumeNowMs).threads[0].state], [false, 'waiting']);
 });
 
+test('a real AskUserQuestion next to an unblocked wrap-up ask waits while the turn runs; the ask alone and a linked child stay Working', async (t) => {
+  const peer = resumeEvent('user', -30_000, { origin: { kind: 'peer', name: 'assistant', body: 'Hello.' }, message: { content: 'A peer message.' } });
+  const realAsk = (offset) => resumeEvent('assistant', offset, { message: { stop_reason: 'tool_use', content: [{ type: 'tool_use', id: `ask${offset}`,
+    name: 'AskUserQuestion', input: { questions: [{ question: 'SYNTHETIC_REAL?', options: [{ label: 'A' }] }] } }] } });
+  const state = (thread) => buildSwitchboardDashboard([thread], [], resumeNowMs).threads[0];
+  // The wrap-up ask alone while a peer turn runs: Working, as before.
+  const alone = await (await signalFixture(t, [resumePrompt(-50_000), ...wrapUp(-40_000, 'wrap', 'SYNTHETIC_ASK?'), peer])).load();
+  assert.deepEqual([alone.lifecycleRunning, alone.pendingToolCount, alone.questionNonBlocking, state(alone).state], [true, 1, true, 'working']);
+  // A real AskUserQuestion of that turn next to it: the owner must answer, so Waiting.
+  const both = await (await signalFixture(t, [resumePrompt(-50_000), ...wrapUp(-40_000, 'wrap', 'SYNTHETIC_ASK?'), peer, realAsk(-20_000)])).load();
+  assert.deepEqual([both.lifecycleRunning, both.pendingToolCount, both.questionNonBlocking], [true, 2, false]);
+  assert.deepEqual([state(both).state, state(both).questionPending, state(both).actionRequired], ['waiting', true, false]);
+  // The linked-child rule is unchanged: a real question next to the wrap-up ask while a child works keeps the group Working.
+  const { projectsDir, step } = await resumeFixture(t, 'kid', resumeLaunch('kid'), [resumeMessage(-48_900), resumeWork(-48_500)]);
+  assert.equal((await step([...wrapUp(-40_000, 'wrap', 'SYNTHETIC_ASK?'), realAsk(-39_000)]))[1], 'working');
+  const child = await observeFixture(projectsDir);
+  assert.deepEqual([child.thread.pendingToolCount, child.thread.questionNonBlocking, child.row.state], [2, true, 'working']);
+});
+
 test('a wake after a Claude wrap-up question starts a turn and keeps the open ask', async (t) => {
   // Rule (d1): a peer message or a task notification starts a turn without an answer, so the app keeps its next-step box.
   const peerRecord = (origin) => resumeEvent('user', -30_000, { origin, message: { content: 'A peer message.' } });

@@ -5,6 +5,7 @@ import local.asb.companion.data.PhoneQuestion
 import local.asb.companion.data.Thread
 import local.asb.companion.net.AnswerReply
 import local.asb.companion.net.Decision
+import local.asb.companion.net.REPLACED_REQUEST
 
 /** The engine limit of the deny note, in UTF-16 units (String.length), as the engine counts. */
 const val NOTE_LIMIT = 500
@@ -22,6 +23,16 @@ fun keptApproval(kept: PhoneApproval?, live: PhoneApproval?): KeptApproval =
 fun approvalWins(approval: KeptApproval, liveQuestion: PhoneQuestion?): Boolean =
     approval.approval != null && (!approval.closed || liveQuestion == null)
 
+/**
+ * The inspector cards of a row, in order: the approval card, then the question card. Both show while the row has a live approval
+ * and a live question; else one card, by [approvalWins].
+ */
+fun inspectorCards(approval: KeptApproval, question: KeptCard, row: Thread): List<String> {
+    val approvalShown = approvalWins(approval, row.question)
+    val questionShown = question.question != null && (!approvalShown || (row.approval != null && row.question != null))
+    return listOfNotNull("approval".takeIf { approvalShown }, "question".takeIf { questionShown })
+}
+
 /** The outlined (deny) and the filled (allow) button labels of a kind. */
 data class ApprovalLabels(val deny: String, val allow: String)
 
@@ -37,7 +48,8 @@ fun approvalHeading(approval: PhoneApproval): String = "Approval request: ${appr
 data class ApprovalCard(val requestId: String, val note: String = "", val status: CardStatus = CardStatus.Ready, val armed: Boolean = false) {
     constructor(approval: PhoneApproval) : this(approval.requestId)
 
-    val locked: Boolean get() = status == CardStatus.Sending || status == CardStatus.Sent || status == CardStatus.Closed
+    val locked: Boolean get() = status == CardStatus.Sending || status == CardStatus.Sent || status == CardStatus.Closed ||
+        status == CardStatus.Replaced
 
     fun type(text: String): ApprovalCard {
         if (locked) return this
@@ -64,6 +76,7 @@ data class ApprovalCard(val requestId: String, val note: String = "", val status
         // The request is over, so the typed note goes too.
         AnswerReply.Sent -> copy(status = CardStatus.Sent, note = "")
         AnswerReply.Closed -> copy(status = CardStatus.Closed, note = "")
+        AnswerReply.Replaced -> copy(status = CardStatus.Replaced, note = "")
         AnswerReply.Off -> copy(status = CardStatus.Off)
         AnswerReply.Refused -> copy(status = CardStatus.Refused)
         // Only a next-step question reply carries the PC's text, never an approval.
@@ -76,6 +89,7 @@ data class ApprovalCard(val requestId: String, val note: String = "", val status
         status == CardStatus.Sending -> "Sending"
         status == CardStatus.Sent -> "Sent"
         status == CardStatus.Closed -> "Answered on the PC"
+        status == CardStatus.Replaced -> REPLACED_REQUEST
         offline -> "Offline"
         status == CardStatus.Off -> "Approvals are off on the PC."
         status == CardStatus.Refused -> "The PC did not take this answer."

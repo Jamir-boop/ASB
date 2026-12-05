@@ -1183,9 +1183,10 @@ test('Claude lifecycle positions from disk give the result of a full read after 
 // the two current turn times, and the message kind, which nothing read) give the digest below.
 // The wrap-up rule of 2026-11-28 keeps an open ask through a peer message or a task notification and clears it on an ask with
 // no `blocked`, so those rows differ; the bytes are the same (939657). The row field `questionUnblocked` (2026-11-29) is gone:
-// the rows of 0b4dd47 with that field left out give the digest below.
+// the rows of 0b4dd47 with that field left out give the digest below. A real AskUserQuestion next to an unblocked wrap-up ask
+// waits (2026-12-04): two rows (r13, r28) change `questionNonBlocking` from true to false; the bytes are the same.
 // To measure again: ASB_HEAD_ROOT=file:///<copy of the same commit>/ node --test --test-name-pattern="Claude reader reads the same" test/reader-positions.test.mjs
-const CLAUDE_HEAD_OFF = { bytes: 939657, digest: '9a5ef2e3df61db7c06d99fe7d4434e1120795d541e576dcdcf3de3cae2af82f5' };
+const CLAUDE_HEAD_OFF = { bytes: 939657, digest: 'cf749ed193d024bfb53abf58e5edf87501622b8af2ac9bdfc0572e4a5fad5260' };
 
 test('with no positions the Claude reader reads the same bytes and gives the same rows as before positions', async (t) => {
   const home = await temporaryDirectory(t);

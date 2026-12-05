@@ -193,6 +193,46 @@ function validExportAb29581(value, member) {
     ? { api: 1, device: messages.device, chat: messages.chat, message: messages.message } : null;
   return { refreshIntervalMs: value.refreshIntervalMs === 2_000 ? 2_000 : 5_000, rows, keys, incoming, ...(phoneMessages ? { phoneMessages } : {}) };
 }
+// The 0057624 (ASB 1.20.0, main before 2026-12-04) validExport, copied from `git show 0057624:src/machine-peers.mjs`: the rule of a
+// home from before a row could carry `phoneQuestion`. Its checkedPhoneRequest is the f44b1df rule above (the same checks).
+function validExport120(value, member) {
+  const BOOLEAN = (item) => typeof item === 'boolean';
+  const NUMBER = (item) => typeof item === 'number' && Number.isFinite(item);
+  const fields = (item, names) => item !== null && typeof item === 'object' && !Array.isArray(item)
+    && Object.keys(item).sort().join(',') === [...names].sort().join(',');
+  const MESSAGE_FIELDS = new Set(['canMessage', 'messageReason']);
+  const OPTIONAL_FIELDS = new Set(['model', 'effort']);
+  const pick = (row) => Object.fromEntries(Object.keys(EXPORT_FIELDS).filter((key) => row[key] !== undefined && !MESSAGE_FIELDS.has(key)
+    && !(OPTIONAL_FIELDS.has(key) && !EXPORT_FIELDS[key](row[key])))
+    .map((key) => [key, typeof row[key] === 'string' ? row[key].toWellFormed() : row[key]]));
+  if (!value || typeof value !== 'object' || value.api !== 1 || value.machineId !== member.machineId || !Array.isArray(value.rows)
+    || value.rows.length > 5000 || !value.keys || typeof value.keys !== 'object' || Array.isArray(value.keys) || !Array.isArray(value.incoming)) return null;
+  const rows = value.rows.filter((row) => row && typeof row === 'object' && typeof row.id === 'string' && row.id && row.id.length <= 512
+    && Object.keys(EXPORT_FIELDS).every((key) => MESSAGE_FIELDS.has(key) || OPTIONAL_FIELDS.has(key)
+      || row[key] === undefined || EXPORT_FIELDS[key](row[key]))).map((row) => {
+    const phoneRequest = oldCheckedPhoneRequest44(row.phoneRequest);
+    return { ...pick(row), ...(BOOLEAN(row.canMessage) ? { canMessage: row.canMessage } : {}),
+      ...(['unsupported', 'not-live', 'relay'].includes(row.messageReason) ? { messageReason: row.messageReason } : {}),
+      ...(row.chat === true ? { chat: true } : {}),
+      ...(phoneRequest ? { phoneRequest } : {}) };
+  });
+  const ids = new Set(rows.map((row) => row.id));
+  const keys = Object.fromEntries(Object.entries(value.keys).filter(([id, list]) => ids.has(id) && Array.isArray(list))
+    .map(([id, list]) => [id, list.filter((key) => typeof key === 'string' && key && key.length <= 300).slice(0, 64)]));
+  const incoming = value.incoming.filter((message) => message && ids.has(message.to) && typeof message.from === 'string'
+    && message.from && message.from.length <= 300 && NUMBER(message.atMs)).slice(0, 500)
+    .map(({ to, from, atMs }) => ({ to, from, atMs }));
+  const phoneAnswers = value.phoneAnswers && BOOLEAN(value.phoneAnswers.approve) && BOOLEAN(value.phoneAnswers.recent)
+    ? { approve: value.phoneAnswers.approve, recent: value.phoneAnswers.recent } : null;
+  const messages = value.phoneMessages;
+  const phoneMessages = fields(messages, ['api', 'device', 'chat', 'message']) && messages.api === 1
+    && BOOLEAN(messages.device) && BOOLEAN(messages.chat) && BOOLEAN(messages.message)
+    ? { api: 1, device: messages.device, chat: messages.chat, message: messages.message } : null;
+  const phoneTools = value.phoneTools === true;
+  return { refreshIntervalMs: value.refreshIntervalMs === 2_000 ? 2_000 : 5_000, rows, keys, incoming,
+    ...(phoneAnswers ? { phoneAnswers } : {}), ...(phoneMessages ? { phoneMessages } : {}), ...(phoneTools ? { phoneTools } : {}) };
+}
+
 test('the member flag: exact shape only, its own switches, a paired phone, and a new etag on a switch change', () => {
   const self = { machineId: MEMBER, name: 'member' };
   const exported = exportLocalSessions({ threads: [desktopRow({ canMessage: true })], messages: [] }, self, 1_000);
@@ -682,6 +722,33 @@ test('validExport accepts a messageReason only from the three P2 values and drop
     assert.equal(kept.canMessage, false, String(bad));
     assert.equal('messageReason' in kept, false, String(bad));
   }
+});
+
+test('a member row with an approval phoneRequest and a phoneQuestion passes the 1.20.0 home rule unchanged, and that home keeps the approval only', () => {
+  const self = { machineId: MEMBER, name: 'member' };
+  const exported = exportLocalSessions({ threads: [desktopRow()], messages: [] }, self, 1_000);
+  const approval = { kind: 'approval', requestId: 'a'.repeat(32),
+    approval: checkedApproval({ kind: 'tool', title: 'Allow Bash?', display: [{ label: 'Command', text: 'echo synthetic', mono: true }], note: true }) };
+  const question = { kind: 'question', requestId: 'c'.repeat(32), questions: checkedQuestions([{ question: 'Which choice?', options: [{ label: 'A' }] }]) };
+  assert.ok(approval.approval && question.questions);
+  const value = { ...exported, rows: [{ ...exported.rows[0], phoneRequest: approval, phoneQuestion: question }],
+    phoneAnswers: { approve: true, recent: true } };
+  const without = { ...value, rows: [{ ...exported.rows[0], phoneRequest: approval }] };
+  // The 1.20.0 home: the row and the export pass, the same as with no phoneQuestion, and only the approval stays.
+  const old = validExport120(value, { machineId: MEMBER });
+  assert.deepEqual(old, validExport120(without, { machineId: MEMBER }));
+  assert.deepEqual(old.rows.map((row) => row.id), [exported.rows[0].id]);
+  assert.deepEqual(old.rows[0].phoneRequest, approval);
+  assert.equal('phoneQuestion' in old.rows[0], false);
+  // The older rule sets too.
+  for (const checked of [oldCheckedPhoneRequest119, oldCheckedPhoneRequest44]) {
+    assert.deepEqual(oldValidExport(value, { machineId: MEMBER }, checked).rows[0].phoneRequest, approval);
+  }
+  // This home keeps both, and drops a question that does not go with an approval.
+  const accepted = validExport(value, { machineId: MEMBER }).rows[0];
+  assert.deepEqual([accepted.phoneRequest, accepted.phoneQuestion], [approval, question]);
+  const alone = validExport({ ...value, rows: [{ ...exported.rows[0], phoneRequest: question, phoneQuestion: question }] }, { machineId: MEMBER }).rows[0];
+  assert.deepEqual([alone.phoneRequest, alone.phoneQuestion], [question, undefined]);
 });
 
 test('old homes keep the phoneMessages flag and the new row fields: every row and the export stay with both rule sets', () => {

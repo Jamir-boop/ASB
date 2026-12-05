@@ -415,7 +415,8 @@ Send stays off until each question has an answer, and while Offline. A tap on
 the Needs input notification of that row opens its inspector. After Send,
 `Answer sent` or `Answered on the PC` shows as a banner and the inspector closes;
 `Answers are off on the PC.` and `The PC did not take this answer.` stay on the
-card. `Answer sent` means that the hook on the PC has the answer, not that
+card. `Replaced by a newer request.` shows as a banner when a newer question
+replaced this one on the PC. `Answer sent` means that the hook on the PC has the answer, not that
 Claude took it: a PC answer at the same moment wins. The question and the
 answer stay in memory only. When the question leaves the row while the
 inspector is open (answered on the PC, for example), the card stays in place
@@ -439,7 +440,16 @@ planning)` on a plan card; the note goes only with a deny. The buttons arm one
 second after the card opens, so a new request does not replace a control under
 the finger. After a decision, `Sending`, then `Sent` or `Answered on the PC`
 shows; `Approvals are off on the PC.` and `The PC did not take this answer.` stay
-on the card. The card and the decision stay in memory only. After a sent decision, the list shows the banner `Allowed`, `Denied`, `Plan approved`, or `Kept planning`.
+on the card. `Replaced by a newer request.` shows when a newer approval
+replaced this one on the PC. The card and the decision stay in memory only. After a sent decision, the list shows the banner `Allowed`, `Denied`, `Plan approved`, or `Kept planning`.
+
+A row with an open approval and an open question shows both cards, the approval
+card first, and each posts its own answer (two answers of one row go out one
+after the other, each once). The inspector closes after an answer only when the
+row has no other live request; the notification title is `Waiting for approval`.
+A row with one request keeps one card. While **Approve requests from phones** is
+off, the approval card stays read-only (`Approvals are off on the PC.`) and the
+question card stays answerable.
 
 The PC wins: when you answer on the PC, the card closes in place at the next
 phone read with the line `This request is closed.` and both buttons off (at most

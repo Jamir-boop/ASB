@@ -1060,7 +1060,7 @@ export function applyClaudeBackground(thread, record) {
     ...(Number.isFinite(checkAtMs) ? { backgroundCheckAtMs: checkAtMs } : {}) };
 }
 
-const CLAUDE_APPROVAL_GRACE_MS = 10_000;
+export const CLAUDE_APPROVAL_GRACE_MS = 10_000;
 // A session whose permission dialog is open now, with no grace: the raw registry wait or an open app-log approval. Only the phone
 // approval records read it (src/claude-questions.mjs); as a symbol it is in no row JSON.
 export const PERMISSION_WAIT = Symbol('ASB raw Claude permission wait');
@@ -1079,9 +1079,10 @@ export function applyLiveClaudeStatus(thread, records, nowMs) {
   }
   // Scan time is not a request start and would change on every read.
   const atMs = Math.max(0, record.statusUpdatedAt || 0);
+  // `permissionAtMs`: the time of the permission wait alone, so a pending question does not move it.
   return { ...thread, ...raw, awaitingPermission: true, questionNonBlocking: false,
     pendingToolAtMs: Math.max(thread.pendingToolAtMs || 0, atMs), liveWaitingFor: record.waitingFor || 'permission prompt',
-    ...(input ? { awaitingUserInput: true, latestUserQuestionAtMs: Math.max(thread.latestUserQuestionAtMs || 0, atMs) } : {}) };
+    ...(input ? { awaitingUserInput: true, latestUserQuestionAtMs: Math.max(thread.latestUserQuestionAtMs || 0, atMs) } : { permissionAtMs: atMs }) };
 }
 
 // liveSinceMs is the start of the chat's live process: a request before it belongs to an older process.
@@ -1100,7 +1101,8 @@ export function applyClaudeAppApproval(thread, approvals, nowMs, liveSinceMs = 0
   if (nowMs - request.atMs < CLAUDE_APPROVAL_GRACE_MS) return { ...thread, [PERMISSION_WAIT]: true, approvalCheckAtMs: request.atMs + CLAUDE_APPROVAL_GRACE_MS };
   // Only the log shows the answer, so check again every 5 s while the wait shows.
   return { ...thread, [PERMISSION_WAIT]: true, awaitingPermission: true, questionNonBlocking: false, approvalCheckAtMs: nowMs + 5_000,
-    pendingToolAtMs: Math.max(thread.pendingToolAtMs || 0, request.atMs), liveWaitingFor: 'permission prompt' };
+    pendingToolAtMs: Math.max(thread.pendingToolAtMs || 0, request.atMs), permissionAtMs: Math.max(thread.permissionAtMs || 0, request.atMs),
+    liveWaitingFor: 'permission prompt' };
 }
 
 function dedupeClaudeDesktopCodeThreads(threads) {
@@ -1631,10 +1633,11 @@ export async function readClaudeRootSignals(entry, subagents, options, agentLogs
   const running = active.length ? true : unknown ? undefined : root.running;
   // A Monitor with no end record stops at its deadline.
   const openShells = [...shells.values()].filter((shell) => !shell.deadlineMs || shell.deadlineMs > nowMs);
-  // An open wrap-up ask whose input has `blocked: true`, and one without it: the second asks for nothing while a turn runs.
+  // An open wrap-up ask whose input has `blocked: true`, and one without it: the second asks for nothing while a turn runs, but only
+  // when every pending tool is a wrap-up ask (a real AskUserQuestion next to it waits for the owner).
   const wrapUpTools = signals.pendingTools.filter((tool) => tool.tool === 'AskUserQuestion' && String(tool.id).startsWith('wrap-up:'));
   const blockedWrapUp = wrapUpTools.some((tool) => root.wrapUps.get(String(tool.id).slice('wrap-up:'.length)) === 2);
-  const unblockedWrapUp = wrapUpTools.length > 0 && !blockedWrapUp;
+  const unblockedWrapUp = wrapUpTools.length > 0 && wrapUpTools.length === signals.pendingTools.length && !blockedWrapUp;
   return {
     signals: { ...signals,
       // Only AskUserQuestion is pending and a linked child has recent open work: the question does not stop the group. A wrap-up

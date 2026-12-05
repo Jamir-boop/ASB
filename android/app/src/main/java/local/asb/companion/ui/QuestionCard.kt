@@ -3,6 +3,7 @@ package local.asb.companion.ui
 import local.asb.companion.data.PhoneAnswer
 import local.asb.companion.data.PhoneQuestion
 import local.asb.companion.net.AnswerReply
+import local.asb.companion.net.REPLACED_REQUEST
 
 /** The engine limit of the Other text, in UTF-16 units (String.length), as the engine counts. */
 const val OTHER_LIMIT = 2_000
@@ -38,7 +39,7 @@ data class KeptCard(val question: PhoneQuestion?, val closed: Boolean)
 fun keptQuestion(kept: PhoneQuestion?, live: PhoneQuestion?): KeptCard =
     KeptCard(live ?: kept, closed = live == null && kept != null)
 
-enum class CardStatus { Ready, Sending, Sent, Closed, Off, Refused, ServerText }
+enum class CardStatus { Ready, Sending, Sent, Closed, Replaced, Off, Refused, ServerText }
 
 /**
  * The question card of the inspector: the chosen labels and the Other text of each question, in memory only.
@@ -54,7 +55,8 @@ data class QuestionCard(
     constructor(question: PhoneQuestion) : this(question.requestId, question.questions.map { emptyList() }, question.questions.map { "" })
 
     /** The choices cannot change while the answer is sent or after the PC has it. */
-    val locked: Boolean get() = status == CardStatus.Sending || status == CardStatus.Sent || status == CardStatus.Closed
+    val locked: Boolean get() = status == CardStatus.Sending || status == CardStatus.Sent || status == CardStatus.Closed ||
+        status == CardStatus.Replaced
 
     fun choose(question: PhoneQuestion, index: Int, label: String): QuestionCard {
         if (locked) return this
@@ -105,6 +107,7 @@ data class QuestionCard(
         null -> CardStatus.Ready
         AnswerReply.Sent -> CardStatus.Sent
         AnswerReply.Closed -> CardStatus.Closed
+        AnswerReply.Replaced -> CardStatus.Replaced
         AnswerReply.Off -> CardStatus.Off
         AnswerReply.Refused -> CardStatus.Refused
         is AnswerReply.Text -> CardStatus.ServerText
@@ -116,6 +119,7 @@ data class QuestionCard(
         status == CardStatus.Sending -> "Sending"
         status == CardStatus.Sent -> "Sent"
         status == CardStatus.Closed -> "Answered on the PC"
+        status == CardStatus.Replaced -> REPLACED_REQUEST
         offline -> "Offline"
         status == CardStatus.Off -> "Answers are off on the PC."
         status == CardStatus.Refused -> "The PC did not take this answer."

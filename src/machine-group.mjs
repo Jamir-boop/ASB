@@ -4,7 +4,8 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { createPeerPoller, exportBody, exportLocalSessions, MAX_ACTIVITY_BYTES, mergePeerRows, peerRequest, validActivity } from './machine-peers.mjs';
 import { phoneSettingsPath, privateIPv4, tailscaleIPv4 } from './phone-gateway.mjs';
-import { CLAUDE_QUESTION, localMachineName, NEXT_STEP } from './switchboard.mjs';
+import { REPLACED_ERROR } from './claude-questions.mjs';
+import { CLAUDE_QUESTION, localMachineName, NEXT_STEP, REAL_QUESTION } from './switchboard.mjs';
 import { USAGE_PERIODS } from './usage-aggregation.mjs';
 
 export const GROUP_SCHEMA = 1;
@@ -383,8 +384,8 @@ export function createMachineGroup({ file = groupPath(), gateway, server = () =>
           tls: await tls(), lastAddress: state.lastAddress, timeoutMs: 25_000, maxBytes: 1024 });
         if (result.status === 200 && result.body?.answered === true) return reply(200, { answered: true });
         if (result.status === 400) return reply(400, { error: 'Invalid answer.' });
-        if ([404, 409, 410].includes(result.status)) return result.status === 409 && result.body?.error === 'Cannot answer in agy now. Answer on the PC.'
-          ? reply(409, { error: result.body.error }) : closed();
+        if ([404, 409, 410].includes(result.status)) return result.status === 409
+          && ['Cannot answer in agy now. Answer on the PC.', REPLACED_ERROR].includes(result.body?.error) ? reply(409, { error: result.body.error }) : closed();
       } catch {}
       return reply(503, { error: 'Cannot save the answer on the session machine.' });
     },
@@ -567,14 +568,15 @@ export function createMachineGroup({ file = groupPath(), gateway, server = () =>
         // Open records can change between dashboard scans. Add them only to the peer reply, not the cached export.
         if (answer && phones.length && asb?.hasOpenPhoneRequests?.()) {
           for (const row of localRows) {
-            const record = row[CLAUDE_QUESTION];
-            if (!row.remote && !row.remoteCache && !row.archived && record && (record.kind === 'question' || approve)) requests.set(row.id, record);
+            const records = (row[CLAUDE_QUESTION] || []).filter((record) => record.kind === 'question' || approve);
+            if (!row.remote && !row.remoteCache && !row.archived && records.length) requests.set(row.id, records);
           }
         }
         // The next-step cards need this member's answer switch and a paired phone in the group: with neither, the export has none.
-        // The row symbols live on the dashboard rows, not on the picked export rows, so the card comes from `localRows`.
+        // The row symbols live on the dashboard rows, not on the picked export rows, so the card comes from `localRows`. A card whose
+        // session asks a real AskUserQuestion stays out, as on the local list.
         const cards = answer && phones.length
-          ? new Map(localRows.filter((row) => row[NEXT_STEP]).map((row) => [row.id, row[NEXT_STEP]])) : new Map();
+          ? new Map(localRows.filter((row) => row[NEXT_STEP] && !row[REAL_QUESTION]).map((row) => [row.id, row[NEXT_STEP]])) : new Map();
         // Contract P2b §3 and H1: the message row fields from the member's own rows while its message flag is on; the chat flag
         // while its sendText flag is on. A Desktop app row, a Claude Code CLI row that has a reader (`chat`), or, contract H2, a
         // local OpenCode row that has a reader (`chat`). Contract H3: a local Codex row that has a reader (`chat`).
@@ -594,7 +596,9 @@ export function createMachineGroup({ file = groupPath(), gateway, server = () =>
         }
         const rows = requests.size || cards.size || messageRows.size || chatRows.size
           ? data.rows.map((row) => ({ ...row,
-            ...(requests.has(row.id) ? { phoneRequest: requests.get(row.id) } : cards.has(row.id) ? { phoneRequest: cards.get(row.id) } : {}),
+            // The first request (the approval when there are two, which an older phone PC shows), and the question as `phoneQuestion`.
+            ...(requests.has(row.id) ? { phoneRequest: requests.get(row.id)[0], ...(requests.get(row.id)[1] ? { phoneQuestion: requests.get(row.id)[1] } : {}) }
+              : cards.has(row.id) ? { phoneRequest: cards.get(row.id) } : {}),
             ...(messageRows.has(row.id) ? { ...(typeof messageRows.get(row.id).canMessage === 'boolean' ? { canMessage: messageRows.get(row.id).canMessage } : {}),
               ...(typeof messageRows.get(row.id).messageReason === 'string' ? { messageReason: messageRows.get(row.id).messageReason } : {}) } : {}),
             ...(chatRows.has(row.id) ? { chat: true } : {}) }))

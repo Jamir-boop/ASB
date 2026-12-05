@@ -1,10 +1,12 @@
 import { randomBytes as cryptoRandomBytes } from 'node:crypto';
 
 // The open questions and approvals that an agent client holds for the phone.
-// One store for every app: a record is for one `(provider, sessionKey)`. Memory only.
+// One store for every app: an open record is for one `(provider, sessionKey, kind)`. Memory only.
 export const MAX_WAIT_MS = 25_000;
 export const CODEX_FIRST_MS = 28_000;
 export const PROVIDERS = ['claude', 'codex', 'opencode', 'antigravity'];
+// The 409 text of an answer to a request that a newer request of its session and kind replaced.
+export const REPLACED_ERROR = 'Replaced by a newer request.';
 const MAX_OPEN = 32;
 const UNSEEN_GRACE_MS = 30_000;
 const WAIT_GAP_MS = 60_000;
@@ -117,19 +119,20 @@ export function createClaudeQuestions({ now = Date.now, randomBytes = cryptoRand
     return record?.state === 'open';
   };
   const openList = () => [...records.values()].filter(isOpen);
-  const sameSession = (record, provider, sessionKey) => record.provider === provider && record.sessionKey === sessionKey;
-  const hasRoom = (open, provider, sessionKey) => open.length < MAX_OPEN || open.some((record) => sameSession(record, provider, sessionKey));
+  // A session can have one open question and one open approval: a new request replaces only the open one of its own kind.
+  const sameSlot = (record, provider, sessionKey, kind) => record.provider === provider && record.sessionKey === sessionKey && record.kind === kind;
+  const hasRoom = (open, provider, sessionKey, kind) => open.length < MAX_OPEN || open.some((record) => sameSlot(record, provider, sessionKey, kind));
 
   return {
     onCodexChange(listener) {
       codexListeners.add(listener);
       return () => codexListeners.delete(listener);
     },
-    // Check admission without opening or closing any request.
+    // Check admission of an approval without opening or closing any request.
     canOpen(provider, sessionKey) {
       const atMs = now();
       const open = [...records.values()].filter((record) => record.state === 'open' && !(record.deadlineAtMs <= atMs));
-      return hasRoom(open, provider, sessionKey);
+      return hasRoom(open, provider, sessionKey, 'approval');
     },
     // `{ provider, sessionKey, questions }` or `{ provider, sessionKey, approval }`.
     open({ provider, sessionKey, questions, approval }) {
@@ -139,8 +142,8 @@ export function createClaudeQuestions({ now = Date.now, randomBytes = cryptoRand
       const payload = kind === 'question' ? checkedQuestions(questions) : questions === undefined ? checkedApproval(approval) : null;
       if (!payload) throw fail(400, kind === 'question' ? 'Invalid question.' : 'Invalid approval.');
       const open = openList();
-      if (!hasRoom(open, provider, sessionKey)) throw fail(503, 'Too many open questions.');
-      for (const record of open) if (sameSession(record, provider, sessionKey)) end(record, 'closed');
+      if (!hasRoom(open, provider, sessionKey, kind)) throw fail(503, 'Too many open questions.');
+      for (const record of open) if (sameSlot(record, provider, sessionKey, kind)) { record.replaced = true; end(record, 'closed'); }
       let requestId;
       do requestId = randomBytes(16).toString('hex'); while (records.has(requestId));
       const atMs = now();
@@ -213,19 +216,23 @@ export function createClaudeQuestions({ now = Date.now, randomBytes = cryptoRand
       changed(record);
       return true;
     },
-    forSession(provider, sessionKey) {
+    // The open record of a session; with `kind`, only of that kind.
+    forSession(provider, sessionKey, kind) {
       prune();
-      return openList().find((record) => record.provider === provider && record.sessionKey === sessionKey
+      return openList().find((record) => record.provider === provider && record.sessionKey === sessionKey && (kind === undefined || record.kind === kind)
         && !(record.provider === 'antigravity' && record.kind === 'approval' && record.onScreen !== true)) || null;
     },
+    // True for a kept record that a newer request of its session and kind closed (kept 60 s, as every ended record).
+    replaced(requestId) { prune(); return records.get(requestId)?.replaced === true; },
     openRecords() { prune(); return openList(); },
     hasRecords() { prune(); return records.size > 0; },
-    // `pendingSessions`: the session keys of `provider` whose app shows a pending request of `kind` now.
-    reconcile(provider, kind, pendingSessions) {
+    // `pendingSessions`: the session keys of `provider` whose app shows a pending request of `kind` now. `unknownSessions`: the
+    // session keys whose app state cannot show it now; their records stay as they are.
+    reconcile(provider, kind, pendingSessions, unknownSessions = new Set()) {
       for (const record of openList()) {
         if (record.provider !== provider || record.kind !== kind) continue;
         if (pendingSessions.has(record.sessionKey)) record.seenPending = true;
-        else if (record.seenPending || now() - record.createdAtMs > UNSEEN_GRACE_MS) end(record, 'closed');
+        else if (!unknownSessions.has(record.sessionKey) && (record.seenPending || now() - record.createdAtMs > UNSEEN_GRACE_MS)) end(record, 'closed');
       }
       prune();
     },

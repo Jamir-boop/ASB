@@ -41,6 +41,7 @@ import local.asb.companion.data.QuestionItem
 import local.asb.companion.data.QuestionOption
 import local.asb.companion.data.Store
 import local.asb.companion.net.AnswerReply
+import local.asb.companion.net.REPLACED_REQUEST
 import local.asb.companion.net.AsbApi
 import local.asb.companion.net.MemoryEngines
 import local.asb.companion.net.MemoryPaths
@@ -832,6 +833,50 @@ class SessionsViewModelTest {
             server.takeRequest()
             if (refetch) server.takeRequest()
         }
+    }
+
+    @Test fun aRowWithTwoCardsSendsBothAnswersEachOnceByItsRequestId() = runBlocking {
+        val question = PhoneQuestion("a".repeat(32), listOf(QuestionItem("Pick one?", "", listOf(QuestionOption("A")))))
+        val approval = PhoneApproval("c".repeat(32), "tool", "Run a command?", listOf(ApprovalItem("Command", "echo made-up", mono = true)))
+        val dashboard = Dashboard(1, threads = listOf(Thread(id = "one", question = question, approval = approval)))
+        val model = model()
+        load(model, dashboard)
+        val release = CountDownLatch(1)
+        val answers = java.util.Collections.synchronizedList(mutableListOf<String>())
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
+                "/phone/v1/threads/one/answer" -> {
+                    val body = request.body.readUtf8()
+                    answers += body
+                    // The question answer is still in flight when the approval answer comes.
+                    if (body.contains(question.requestId)) assertTrue(release.await(5, TimeUnit.SECONDS))
+                    if (body.contains(approval.requestId) && answers.count { it.contains(approval.requestId) } > 1) {
+                        MockResponse().setResponseCode(409).setBody("""{"error":"$REPLACED_REQUEST"}""")
+                    } else MockResponse().setBody("""{"answered":true}""")
+                }
+                else -> response(dashboard)
+            }
+        }
+        val replies = java.util.Collections.synchronizedList(mutableListOf<Pair<String, AnswerReply?>>())
+        model.answer("one", question.requestId, listOf(PhoneAnswer(listOf("A")))) { replies += "question" to it }
+        await { answers.size == 1 }
+        // The same request again while it is in flight: refused here, never sent twice.
+        model.answer("one", question.requestId, listOf(PhoneAnswer(listOf("A")))) { replies += "again" to it }
+        // The other card of the row is not refused or swallowed: it waits for the first answer and then goes out.
+        model.decide("one", approval.requestId, Decision.Allow, null, false) { replies += "approval" to it }
+        assertEquals(listOf<Pair<String, AnswerReply?>>("again" to null), replies.toList())
+        assertEquals(setOf("one"), model.state.value.busyIds)
+        release.countDown()
+        await { replies.size == 3 && model.state.value.busyIds.isEmpty() }
+        assertEquals(listOf("again" to null, "question" to AnswerReply.Sent, "approval" to AnswerReply.Sent), replies.toList())
+        assertEquals(2, answers.size)
+        assertTrue(answers[0].contains(question.requestId) && answers[1].contains(approval.requestId))
+        assertEquals("Allowed", model.state.value.banner)
+        // A replaced request gets its own words, not Answered on the PC.
+        model.decide("one", approval.requestId, Decision.Allow, null, false) { replies += "replaced" to it }
+        await { replies.size == 4 && model.state.value.busyIds.isEmpty() }
+        assertEquals("replaced" to AnswerReply.Replaced, replies.last())
+        assertEquals(REPLACED_REQUEST, model.state.value.banner)
     }
 
     @Test fun aDecisionLeavesItsBannerAndNoApprovalTextInTheSavedStore() = runBlocking {

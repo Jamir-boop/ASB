@@ -5,6 +5,7 @@ ASB has its own release series. The retained Agent Mission Control releases are 
 ## Unreleased
 
 - Phone voice input: Preferences > Phone can send a transcript to a loopback chat endpoint for cleanup. If cleanup fails, the raw transcript goes into the draft.
+- Phone requests: a Claude Code session can have an open question and an open approval at the same time; the phone shows both cards (approval first), each answer goes by its own request ID, and a newer request replaces only the older one of its kind (its answer gets `Replaced by a newer request.`). Such a row asks for approval (`Waiting for approval`). A next-step card is held while the session asks a real question, and a real question next to a next-step ask shows Waiting.
 
 ## ASB 1.20.0 - 2026-12-04
 

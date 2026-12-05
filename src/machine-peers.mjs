@@ -138,11 +138,13 @@ export function validExport(value, member) {
     && Object.keys(EXPORT_FIELDS).every((key) => MESSAGE_FIELDS.has(key) || OPTIONAL_FIELDS.has(key)
       || row[key] === undefined || EXPORT_FIELDS[key](row[key]))).map((row) => {
     const phoneRequest = checkedPhoneRequest(row.phoneRequest);
+    // A second request goes only with an approval: the open question of the same session.
+    const phoneQuestion = phoneRequest?.kind === 'approval' && row.phoneQuestion?.kind === 'question' ? checkedPhoneRequest(row.phoneQuestion) : null;
     // A bad message field drops only that field.
     return { ...pick(row), ...(BOOLEAN(row.canMessage) ? { canMessage: row.canMessage } : {}),
       ...(['unsupported', 'not-live', 'relay'].includes(row.messageReason) ? { messageReason: row.messageReason } : {}),
       ...(row.chat === true ? { chat: true } : {}),
-      ...(phoneRequest ? { phoneRequest } : {}) };
+      ...(phoneRequest ? { phoneRequest } : {}), ...(phoneQuestion ? { phoneQuestion } : {}) };
   });
   const ids = new Set(rows.map((row) => row.id));
   const keys = Object.fromEntries(Object.entries(value.keys).filter(([id, list]) => ids.has(id) && Array.isArray(list))
@@ -176,7 +178,7 @@ export function mergePeerRows(dashboard, peerStates, self, nowMs = Date.now()) {
     if (offline && nowMs - peer.lastOkAtMs >= OFFLINE_KEEP_MS) continue;
     const rowId = (id) => `m:${member.machineId}:${id}`;
     const flags = offline ? null : sessions.phoneMessages;
-    for (const { referenceScope, referenceUnavailable, questionAtMs, actionAtMs, phoneRequest, canMessage, messageReason, chat, ...row } of sessions.rows) {
+    for (const { referenceScope, referenceUnavailable, questionAtMs, actionAtMs, phoneRequest, phoneQuestion, canMessage, messageReason, chat, ...row } of sessions.rows) {
       // The machine comes only from the pinned member; a member with no scope tag is an older ASB.
       // A member-sent code only blocks: with no tag, 'ambiguous-source' (a shared CLI row) replaces 'old-peer'.
       const reference = !referenceScope && referenceUnavailable === 'ambiguous-source' ? { referenceUnavailable }
@@ -200,7 +202,7 @@ export function mergePeerRows(dashboard, peerStates, self, nowMs = Date.now()) {
         ...(memberChat ? { chat: true } : {}),
         ...(offline ? { state: 'unknown', reason: `${member.name} is not reachable.`, workingSinceMs: 0, [OFFLINE_MEMBER]: true } : {}) },
       { [QUESTION_AT]: { value: questionAtMs || 0 }, [ACTION_AT]: { value: actionAtMs || 0 },
-        [CLAUDE_QUESTION]: { value: offline ? null : phoneRequest } }));
+        [CLAUDE_QUESTION]: { value: offline ? [] : [phoneRequest, phoneQuestion].filter(Boolean) } }));
     }
     for (const [id, keys] of Object.entries(sessions.keys)) peerKeys.push([rowId(id), keys]);
     for (const message of sessions.incoming) peerIncoming.push({ ...message, to: rowId(message.to) });
