@@ -7,42 +7,32 @@ import local.asb.companion.data.periodLabel
 import local.asb.companion.data.periodShortLabel
 import local.asb.companion.data.USAGE_APP_ORDER
 import local.asb.companion.data.ActivityMachine
+import local.asb.companion.data.ActivityBuckets
 import local.asb.companion.data.CostParts
 import local.asb.companion.data.UsageRecord
-import local.asb.companion.data.appKey
 import local.asb.companion.data.appLabel
 import local.asb.companion.data.usageAppKey
 import local.asb.companion.data.makerRows
 import local.asb.companion.ui.appMark
-import local.asb.companion.data.ActivityMessages
 import local.asb.companion.data.ActivityUsage
 import local.asb.companion.data.AsbJson
-import local.asb.companion.data.Chord
-import local.asb.companion.data.MachineRow
 import local.asb.companion.data.Metric
 import local.asb.companion.data.TokenParts
-import local.asb.companion.data.activeSeats
 import local.asb.companion.data.appRows
-import local.asb.companion.data.arrivals
 import local.asb.companion.data.chartBars
 import local.asb.companion.data.chartLabelShown
 import local.asb.companion.data.chartSeries
-import local.asb.companion.data.chords
-import local.asb.companion.data.circleOrder
 import local.asb.companion.data.costShares
-import local.asb.companion.data.ledger
 import local.asb.companion.data.machineHue
 import local.asb.companion.data.machineRows
 import local.asb.companion.data.modelRows
-import local.asb.companion.data.newestMessage
 import local.asb.companion.data.niceStep
 import local.asb.companion.data.roundArcs
-import local.asb.companion.data.seatCounts
-import local.asb.companion.data.seatedSeats
 import local.asb.companion.data.toggleMachine
 import local.asb.companion.data.tokenShares
 import local.asb.companion.data.unpricedNote
 import local.asb.companion.data.usageFigures
+import local.asb.companion.data.usageBucketRunning
 import local.asb.companion.data.usageRefreshMs
 import local.asb.companion.data.keptUsage
 import local.asb.companion.data.usageTotals
@@ -58,149 +48,23 @@ class ActivityTest {
     private val base = 1_793_000_000_000L
     private val day = 86_400_000L
 
-    // Three machines, all five statuses, an Other endpoint, and a pair whose every message is not-sent.
-    private val messagesJson = """
-        {"period":"7d","nowMs":${base + 7 * day},"future":1,
-         "buckets":{"unit":"day","startsMs":[${(0..6).joinToString(",") { (base + it * day).toString() }}]},
-         "machines":[
-           {"machineId":"m1","name":"Alpha","self":true,"state":"local","lastReportAtMs":0},
-           {"machineId":"m2","name":"Beta","state":"online","lastReportAtMs":0},
-           {"machineId":"m3","name":"Gamma","state":"offline","lastReportAtMs":${base + day}}],
-         "seats":[
-           {"id":"b1","title":"Beta one","app":"opencode","machineId":"m2","order":0},
-           {"id":"a2","title":"Alpha two","app":"claude","machineId":"m1","order":1},
-           {"id":"c1","title":"Gamma one","app":"codex","machineId":"m3","order":0},
-           {"id":"unknown:m1","title":"Other sessions","app":"","machineId":"m1","order":2},
-           {"id":"a1","title":"Alpha one","app":"codex","machineId":"m1","order":0},
-           {"id":"b2","title":"Beta two","app":"claude","machineId":"m2","order":1}],
-         "messages":[
-           ${msg("x1", "a1", "b1", 0, "accepted")},
-           ${msg("x2", "b1", "a1", 1, "written")},
-           ${msg("x3", "a2", "b2", 2, "held")},
-           ${msg("x4", "a1", "c1", 3, "not-sent")},
-           ${msg("x5", "a1", "c1", 4, "not-sent")},
-           ${msg("x6", "b2", "unknown:m1", 5, "unknown")},
-           ${msg("x7", "a1", "a2", 6, "accepted")},
-           ${msg("x8", "c1", "b1", 6, "accepted", 1000)}],
-         "truncated":false}
-    """.trimIndent()
-
-    private fun msg(id: String, from: String, to: String, bucket: Int, status: String, extra: Long = 0) =
-        """{"id":"$id","from":"$from","to":"$to","atMs":${base + bucket * day + 3_600_000 + extra},"status":"$status","reason":"","local":true}"""
-
-    private val messages = AsbJson.decodeFromString<ActivityMessages>(messagesJson)
-
-    @Test fun messagesReplyDecodes() {
-        // The engine still sends buckets (contract 9); the reply parses without the field.
-        assertTrue(messagesJson.contains("\"buckets\""))
-        assertEquals(8, messages.messages.size)
-        assertEquals("not-sent", messages.messages[3].status)
-        assertEquals(base + day, messages.machines[2].lastReportAtMs)
-        assertEquals(ActivityMessages(), AsbJson.decodeFromString<ActivityMessages>("{}"))
-    }
-
-    @Test fun ledgerCountsEveryMessageConsistently() {
-        val ledger = ledger(messages)
-        val total = messages.messages.size
-        assertEquals(8, ledger.total)
-        assertEquals(listOf("accepted" to 3, "written" to 1, "held" to 1, "not-sent" to 2, "unknown" to 1), ledger.byStatus)
-        assertEquals(total, ledger.byStatus.sumOf { it.second })
-        // Codex, Claude Code, OpenCode, and Other because one endpoint has no app.
-        assertEquals(listOf("codex", "claude", "opencode", ""), ledger.apps)
-        assertEquals(listOf(
-            listOf(2, 1, 2, 0),
-            listOf(0, 1, 0, 1),
-            listOf(1, 0, 0, 0),
-            listOf(0, 0, 0, 0),
-        ), ledger.matrix)
-        assertEquals(total, ledger.matrix.sumOf { it.sum() })
-        assertEquals(6, ledger.appPairs)
-        assertEquals(listOf(
-            MachineRow(listOf("m1", "m2"), "Alpha ⇄ Beta", 4),
-            MachineRow(listOf("m1", "m3"), "Alpha ⇄ Gamma", 2),
-            MachineRow(listOf("m2", "m3"), "Beta ⇄ Gamma", 1),
-            // Only rows above 0: no Beta or Gamma row.
-            MachineRow(listOf("m1"), "Alpha", 1),
-        ), ledger.machineRows)
-        assertEquals(total, ledger.machineRows.sumOf { it.count })
-        assertEquals(listOf("x8", "x7", "x6", "x5", "x4", "x3"), ledger.recent.map { it.id })
-        assertEquals("x8", newestMessage(messages.messages)?.id)
-        // Each seat's sent and received match the records.
-        val counts = seatCounts(messages.messages)
-        for (seat in messages.seats) {
-            assertEquals(seat.id, messages.messages.count { it.from == seat.id }, counts[seat.id]?.sent ?: 0)
-            assertEquals(seat.id, messages.messages.count { it.to == seat.id }, counts[seat.id]?.received ?: 0)
-        }
-        assertEquals(total, counts.values.sumOf { it.sent })
-        assertEquals(total, counts.values.sumOf { it.received })
-    }
-
-    @Test fun noOtherRowWithoutAnEndpointWithoutApp() {
-        val plain = messages.copy(messages = messages.messages.filter { it.id != "x6" })
-        assertEquals(listOf("codex", "claude", "opencode"), ledger(plain).apps)
-        assertEquals(7, ledger(plain).matrix.sumOf { it.sum() })
-    }
-
-    @Test fun chordsJoinSeatedPairsAndMarkTheNotSentOnlyPair() {
-        assertEquals(listOf("a1", "a2", "unknown:m1", "b1", "b2", "c1"), circleOrder(messages).map { it.id })
-        val seated = seatedSeats(messages, null)
-        assertEquals(6, seated.size)
-        assertEquals(setOf(
-            Chord("a1", "b1", 1, 1, false),
-            Chord("a2", "b2", 1, 0, false),
-            Chord("a1", "c1", 2, 0, true, 2, 0),
-            Chord("unknown:m1", "b2", 0, 1, false),
-            Chord("a1", "a2", 1, 0, false),
-            Chord("b1", "c1", 0, 1, false),
-        ), chords(messages.messages, seated).toSet())
-        // A pair with one sent message among not-sent ones is not bad.
-        val mixed = messages.messages + messages.messages[0].copy(id = "x9", from = "c1", to = "a1", status = "accepted")
-        assertFalse(chords(mixed, seated).single { it.key == "a1|c1" }.bad)
-        // It is mixed: its a1 to c1 direction has the not-sent receiver end.
-        assertEquals(Chord("a1", "c1", 2, 1, false, 2, 0), chords(mixed, seated).single { it.key == "a1|c1" })
-        assertTrue(chords(mixed, seated).single { it.key == "a1|c1" }.mixed)
-        assertFalse(chords(messages.messages, seated).any { it.mixed })
-        // Only seated seats get chords.
-        val two = seated.filter { it.id in setOf("a1", "b1") }
-        assertEquals(listOf("a1|b1"), chords(messages.messages, two).map { it.key })
-    }
-
-    // Seats p1..p7 on m1 and q1..q7 on m2; m2 is first in the reply, so q1..q7 come first on the circle.
-    private val many: ActivityMessages = run {
-        val seats = (1..7).flatMap { i ->
-            listOf("""{"id":"p$i","title":"P $i","app":"codex","machineId":"m1","order":${i - 1}}""",
-                """{"id":"q$i","title":"Q $i","app":"claude","machineId":"m2","order":${i - 1}}""")
-        }
-        val pairs = listOf("p1" to "p2", "p3" to "p4", "p5" to "p6", "p7" to "q1", "q2" to "q3", "q4" to "q5", "q6" to "q7")
-        val list = pairs.mapIndexed { i, (from, to) ->
-            """{"id":"k$i","from":"$from","to":"$to","atMs":${base + (i + 1) * 10_000},"status":"accepted"}"""
-        }
-        AsbJson.decodeFromString("""{"machines":[{"machineId":"m2","name":"Two"},{"machineId":"m1","name":"One"}],
-            "seats":[${seats.joinToString(",")}],"messages":[${list.joinToString(",")}]}""")
-    }
-
-    @Test fun twelveSeatsGoToTheMostRecentAndTheSelectedSessionKeepsItsSeat() {
-        assertEquals((1..7).map { "q$it" } + (1..7).map { "p$it" }, circleOrder(many).map { it.id })
-        assertEquals(14, activeSeats(many).size)
-        assertEquals((1..7).map { "q$it" } + listOf("p3", "p4", "p5", "p6", "p7"), seatedSeats(many, null).map { it.id })
-        // p1 is the oldest; selected, it keeps a seat, and p4 loses the tie with p3 (p3 comes first on the circle).
-        assertEquals((1..7).map { "q$it" } + listOf("p1", "p3", "p5", "p6", "p7"), seatedSeats(many, "p1").map { it.id })
-        // A selected ID without a seat changes nothing.
-        assertEquals(seatedSeats(many, null), seatedSeats(many, "zz"))
-        // A tie across machines: q1 and p7 both at 40 s; q1 comes first on the circle.
-        val seven = seatedSeats(many, null, limit = 7).map { it.id }
-        assertTrue("q1" in seven)
-        assertFalse("p7" in seven)
-        assertEquals(8, seatedSeats(many, null, limit = 8).size)
-    }
-
-    @Test fun arrivalsAreNewIdsWithin120SecondsOldestFirst() {
-        val now = base + 1_000_000
-        fun m(id: String, ago: Long) = messages.messages[0].copy(id = id, atMs = now - ago)
-        val list = listOf(m("old", 200_000), m("seen", 10_000), m("late", 10_000), m("edge", 120_000), m("early", 60_000), m("past", 120_001))
-        assertEquals(listOf("edge", "early", "late"), arrivals(setOf("seen"), list, now).map { it.id })
-        // The first reply has no arrivals.
-        assertEquals(emptyList<String>(), arrivals(null, list, now).map { it.id })
+    @Test fun theLastBucketIsPartialWhileItHoldsNow() {
+        val hour = 3_600_000L
+        val hourly = ActivityUsage(buckets = ActivityBuckets("hour", listOf(0L, hour)))
+        assertTrue(usageBucketRunning(hourly.copy(nowMs = hour)))
+        assertTrue(usageBucketRunning(hourly.copy(nowMs = 2 * hour - 1)))
+        assertFalse(usageBucketRunning(hourly.copy(nowMs = 2 * hour)))
+        assertFalse(usageBucketRunning(hourly.copy(nowMs = hour - 1)))
+        val daily = ActivityUsage(buckets = ActivityBuckets("day", listOf(0L, day)))
+        assertTrue(usageBucketRunning(daily.copy(nowMs = 2 * day - 1)))
+        assertFalse(usageBucketRunning(daily.copy(nowMs = 2 * day)))
+        // The reply can specify a shorter day over a daylight saving change.
+        val end = day + 23 * hour
+        val shortened = daily.copy(buckets = daily.buckets.copy(endMs = end))
+        assertFalse(usageBucketRunning(shortened.copy(nowMs = end)))
+        assertTrue(usageBucketRunning(shortened.copy(nowMs = end - 1)))
+        assertNull(daily.buckets.endMs)
+        assertFalse(usageBucketRunning(ActivityUsage()))
     }
 
     @Test fun machineHuesRepeatInMachineOrder() {
@@ -370,7 +234,7 @@ class ActivityTest {
         assertEquals(base, usage.prices.fetchedAtMs)
     }
 
-    @Test fun usageAppsExtendUsageWithoutChangingMessages() {
+    @Test fun usageAppsExtendTheChartOrder() {
         val apps = listOf("codex", "claude", "grok", "pi", "cursor", "antigravity")
         val reply = usage.copy(records = apps.map { UsageRecord(machineId = "m1", app = it, tokens = TokenParts(output = 100)) })
         val totals = usageTotals(reply)
@@ -388,12 +252,8 @@ class ActivityTest {
         assertEquals(APP_ORDER, usageTotals(reply.copy(records = reply.records.map { it.copy(tokens = TokenParts(), app = "pi") })).apps)
         for (app in listOf("antigravity", "grok", "pi")) {
             assertEquals(app, usageAppKey(app))
-            assertEquals("", appKey(app))
         }
         assertEquals("", usageAppKey("cursor"))
-        assertEquals(listOf("codex", "claude", "opencode", ""), ledger(messages).apps)
-        val unknownApps = messages.copy(seats = messages.seats.map { if (it.app == "") it.copy(app = "pi") else it })
-        assertEquals(ledger(messages), ledger(unknownApps))
     }
 
     @Test fun usageAppMarksKeepExistingMarks() {

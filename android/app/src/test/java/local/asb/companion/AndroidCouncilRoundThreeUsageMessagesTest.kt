@@ -1,9 +1,6 @@
 package local.asb.companion
 
-import local.asb.companion.data.STATUS_TIPS
-import local.asb.companion.data.statusDescription
 import local.asb.companion.ui.BarGeom
-import local.asb.companion.ui.messageFoldName
 import local.asb.companion.ui.scrubIndex
 import local.asb.companion.ui.usageEmptyWords
 import org.junit.Assert.assertEquals
@@ -33,21 +30,4 @@ class AndroidCouncilRoundThreeUsageMessagesTest {
         assertEquals("No usage in the last 90 days" to "Show all time", usageEmptyWords("90d"))
     }
 
-    @Test fun foldNamesNameTheMessage() {
-        assertEquals("Show more of the message from docs at 14:05", messageFoldName(true, "docs", "14:05"))
-        assertEquals("Show less of the message from docs at 14:05", messageFoldName(false, "docs", "14:05"))
-    }
-
-    @Test fun statusSentencesAreThePcDictionary() {
-        // scripts/asb-native.py MESSAGE_STATUS_TIPS
-        assertEquals(mapOf(
-            "accepted" to "The receiving session took the message.",
-            "written" to "ASB sent the message to the receiver. No receipt came back.",
-            "held" to "The receiver holds the message until its receive setting accepts it.",
-            "not-sent" to "ASB did not send the message. The thread shows the reason.",
-            "unknown" to "The message can have gone out, but ASB has no proof.",
-        ), STATUS_TIPS)
-        assertEquals("On hold. The receiver holds the message until its receive setting accepts it.", statusDescription("held"))
-        assertEquals("Status unknown. The message can have gone out, but ASB has no proof.", statusDescription("lost"))
-    }
 }

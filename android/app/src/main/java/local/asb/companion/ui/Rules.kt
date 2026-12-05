@@ -405,8 +405,8 @@ fun chatOffered(row: Thread, sendText: Boolean?): Boolean =
     sendText == true && (row.chat == true || (row.provider == "claude-desktop-code" && !row.id.startsWith("m:")))
 
 /**
- * The row panel shows `Message` for a live Antigravity CLI (agy) row: it takes a phone message, but it has no chat to read, so
- * the same screen opens with the field only. A row that already offers Chat shows no second button for it.
+ * The card tap offers `Message` for a live Antigravity CLI (agy) row: it takes a phone message, but it has no chat to read, so
+ * the same screen opens with the field only. A row that already offers chat uses that action instead.
  */
 fun messageOffered(row: Thread, sendText: Boolean?): Boolean =
     sendText == true && row.provider == "antigravity" && row.canMessage == true && !chatOffered(row, sendText)
@@ -434,7 +434,7 @@ fun rowPanelControls(row: Thread): Map<String, PanelControl> {
 fun panelFocusReturn(key: String?, controls: Map<String, PanelControl>): String? = when (key) {
     null -> null
     "earlier", "later" -> key.takeIf { "order" in controls }
-    // Mute and Unmute always show; a mute time goes back to the Unmute row, and Unmute to the first time.
+    // A mute choice returns to the Mute row.
     "mute" -> key
     else -> if (key.startsWith("mute:")) "mute" else key.takeIf { controls[key]?.action != null }
 }
@@ -745,7 +745,7 @@ fun openMachine(row: Thread, serverName: String): String =
 /** The first line of the inspector Open button; the app is the second line. */
 fun openLabel(row: Thread, serverName: String): String = "Open on ${openMachine(row, serverName)}"
 
-/** Why the inspector Open button is dimmed, else "" (the same words as the tap on the card). */
+/** Why the inspector Open button is dimmed, else "". */
 fun openReason(row: Thread): String = when {
     row.canOpen -> ""
     row.remote -> "Open it on ${row.machineName.ifEmpty { "another machine" }}."

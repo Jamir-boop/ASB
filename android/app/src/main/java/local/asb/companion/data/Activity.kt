@@ -16,7 +16,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.JsonTransformingSerializer
 
-// The Messages and Usage replies (activity contract 2.1 and 2.3) and their pure rules (contract 5).
+// The Usage reply and its pure rules.
 
 @Serializable
 data class ActivityBuckets(
@@ -35,46 +35,6 @@ data class ActivityMachine(
     val self: Boolean = false,
     val state: String = "offline",
     @Serializable(with = MillisSerializer::class) val lastReportAtMs: Long = 0,
-)
-
-@Serializable
-data class Seat(
-    val id: String = "",
-    val title: String = "",
-    val app: String = "",
-    val machineId: String = "",
-    val order: Int = 0,
-)
-
-@Serializable
-data class ActivityMessage(
-    val id: String = "",
-    val from: String = "",
-    val to: String = "",
-    @Serializable(with = MillisSerializer::class) val atMs: Long = 0,
-    val status: String = "unknown",
-    val reason: String = "",
-    val local: Boolean = false,
-    /** The session names of an unknown end (`unknown:<machine>`), from the message. */
-    val fromLabel: String = "",
-    val toLabel: String = "",
-    /** The message text: only in a thread reply (null when ASB has no copy); it stays in memory. */
-    val text: String? = null,
-)
-
-/** A thread reply (GET /phone/v1/activity/thread): the newest messages, oldest first, and the count of all of them. */
-@Serializable
-data class ActivityThread(val total: Int = 0, val messages: List<ActivityMessage> = emptyList())
-
-@Serializable
-data class ActivityMessages(
-    val period: String = "7d",
-    @Serializable(with = MillisSerializer::class) val nowMs: Long = 0,
-    val machines: List<ActivityMachine> = emptyList(),
-    val seats: List<Seat> = emptyList(),
-    val messages: List<ActivityMessage> = emptyList(),
-    val truncated: Boolean = false,
-    val buckets: ActivityBuckets = ActivityBuckets(),
 )
 
 @Serializable
@@ -157,40 +117,16 @@ data class UsageSessions(
     val none: Map<String, UsageNone> = emptyMap(),
 )
 
-val MESSAGE_PERIODS = listOf("24h", "7d", "30d")
 val USAGE_PERIODS = listOf("24h", "7d", "30d", "90d", "all")
-const val SEAT_LIMIT = 12
-const val ARRIVAL_WINDOW_MS = 120_000L
 
-/** The apps in matrix and chart order; "" is Other. */
+/** The apps in chart order; "" is Other. */
 val APP_ORDER = listOf("codex", "claude", "opencode")
 val USAGE_APP_ORDER = APP_ORDER + listOf("antigravity", "grok", "pi")
-val STATUS_ORDER = listOf("accepted", "written", "held", "not-sent", "unknown")
 
 val MACHINE_HUES = listOf("#b692c3", "#7cc48a", "#00898a", "#d6a15e", "#e38fb0", "#b4b86c")
 val APP_COLORS = mapOf("codex" to "#c9ccd1", "claude" to "#d97757", "opencode" to "#7d848c",
     "antigravity" to "#4f8fe0", "grok" to "#e8e46a", "pi" to "#c678dd", "" to "#5d6268")
-val STATUS_COLORS = mapOf("accepted" to "#c9ccd1", "written" to "#8c929a", "held" to "#e0b45a",
-    "not-sent" to "#f5a090", "unknown" to "#5d6268")
 val TOKEN_TYPES = listOf("cacheRead" to "Cache read", "cacheWrite" to "Cache write", "uncached" to "Uncached input", "output" to "Output")
-
-/** The status meanings, as the PC MESSAGE_STATUS_TIPS. */
-val STATUS_TIPS = mapOf(
-    "accepted" to "The receiving session took the message.",
-    "written" to "ASB sent the message to the receiver. No receipt came back.",
-    "held" to "The receiver holds the message until its receive setting accepts it.",
-    "not-sent" to "ASB did not send the message. The thread shows the reason.",
-    "unknown" to "The message can have gone out, but ASB has no proof.",
-)
-
-/** Port of chord_gray: the weakest mix of text into the background, from 40%, with 3:1 on the background and every fill. */
-fun chordGray(background: String, text: String, fills: List<String>): String {
-    for (percent in 40..100) {
-        val value = mixColor(background, text, percent / 100.0)
-        if ((listOf(background) + fills).all { contrast(value, it) >= 3 }) return value
-    }
-    return text
-}
 
 fun periodLabel(period: String): String = when (period) {
     "24h" -> "24 hours"
@@ -214,48 +150,7 @@ fun appLabel(app: String): String = when (app) {
     else -> "Other"
 }
 
-/** An app outside the three known ones counts as Other (""). */
-fun appKey(app: String): String = if (app in APP_ORDER) app else ""
-
 fun usageAppKey(app: String): String = if (app in USAGE_APP_ORDER) app else ""
-
-fun statusLabel(status: String): String = when (status) {
-    "accepted" -> "Accepted"
-    "written" -> "No receipt"
-    "held" -> "On hold"
-    "not-sent" -> "Not sent"
-    else -> "Status unknown"
-}
-
-fun statusKey(status: String): String = if (status in STATUS_ORDER) status else "unknown"
-
-/** The TalkBack text of a status mark: `On hold. The receiver holds the message until its receive setting accepts it.` */
-fun statusDescription(status: String): String = "${statusLabel(status)}. ${STATUS_TIPS.getValue(statusKey(status))}"
-
-/**
- * Port of message_failure_reason: with a known name of the receiver machine (the machineId of the `to` seat, or the ID after
- * `unknown:`), Machine offline becomes `Desk was not reachable` and Refused becomes `Refused by Desk`; else the reason stays.
- */
-fun messageFailureReason(message: ActivityMessage, seats: Map<String, Seat> = emptyMap(), machines: List<ActivityMachine> = emptyList()): String {
-    val machineId = seats[message.to]?.machineId?.takeIf { it.isNotEmpty() } ?: message.to.removePrefix("unknown:").takeIf { message.to.startsWith("unknown:") }
-    val name = machines.firstOrNull { it.machineId == machineId }?.name?.takeIf { it.isNotEmpty() } ?: return message.reason
-    return when (message.reason) {
-        "Machine offline" -> "$name was not reachable"
-        "Refused" -> "Refused by $name"
-        else -> message.reason
-    }
-}
-
-/** Port of message_status_label: the status name; a not-sent message adds its reason (Not sent · Desk was not reachable). */
-fun messageStatusLabel(message: ActivityMessage, seats: Map<String, Seat> = emptyMap(), machines: List<ActivityMachine> = emptyList()): String =
-    if (statusKey(message.status) == "not-sent" && message.reason.isNotEmpty()) "Not sent · ${messageFailureReason(message, seats, machines)}"
-    else statusLabel(message.status)
-
-/**
- * Port of message_bucket_partial: the last bucket holds nowMs (the current hour or day, which is not complete). Its end is
- * [ActivityBuckets.endMs], or without it an hour or a day after its start.
- */
-fun messageBucketPartial(reply: ActivityMessages): Boolean = bucketRunning(reply.buckets, reply.nowMs)
 
 /**
  * The last bucket of [buckets] is still running: it holds [nowMs]. Its end is [ActivityBuckets.endMs], or without it an hour,
@@ -275,271 +170,7 @@ fun bucketRunning(buckets: ActivityBuckets, nowMs: Long): Boolean {
 /** The Usage chart's last bucket is lighter and says so far while it is still running (All time too: its last bucket holds now, as on the PC). */
 fun usageBucketRunning(reply: ActivityUsage): Boolean = bucketRunning(reply.buckets, reply.nowMs)
 
-/** Port of offline_band_color: the offline machine band, the [hue] mixed 55% toward [win], or less, as far as keeps 3:1 on [win]. */
-fun offlineBandColor(win: String, hue: String): String =
-    (45..100).map { mixColor(win, hue, it / 100.0) }.firstOrNull { contrast(it, win) >= 3 } ?: hue
-
-/**
- * Port of offline_ring_color: the rest ring of an offline pin, the full machine [hue] moved toward [text] until it has 3:1 on the
- * sector tint of its machine (the hue 3% into [win]).
- */
-fun offlineRingColor(win: String, text: String, hue: String): String = contrastFloor(hue, text, mixColor(win, hue, .03), 3.0)
-
-/**
- * Port of thread_counts for a time thread: the messages of each chord in [chords] (by its key) in count strip bucket [index]
- * (from its start to the next start, or to [ActivityBuckets.endMs], or an hour or a day after its start for the last bucket).
- */
-fun bucketPairCounts(reply: ActivityMessages, index: Int, chords: List<Chord>): Map<String, Int> {
-    val starts = reply.buckets.startsMs
-    val start = starts.getOrNull(index) ?: return emptyMap()
-    val end = starts.getOrNull(index + 1) ?: reply.buckets.endMs ?: (start + if (reply.buckets.unit == "hour") 3_600_000L else 86_400_000L)
-    val keys = chords.associate { setOf(it.a, it.b) to it.key }
-    val counts = chords.associate { it.key to 0 }.toMutableMap()
-    for (m in reply.messages) {
-        if (m.atMs !in start until end) continue
-        val key = keys[setOf(m.from, m.to)] ?: continue
-        counts[key] = counts.getValue(key) + 1
-    }
-    return counts
-}
-
-/** One count strip bucket: its start, its messages, and its not-sent messages. */
-data class BucketCount(val startMs: Long, val count: Int, val bad: Int)
-
-/**
- * Port of message_buckets: a message goes in the last bucket whose start is at or before its time, so the local starts of the reply
- * decide each bucket; a message before the first start counts in none.
- */
-fun messageBuckets(reply: ActivityMessages): List<BucketCount> {
-    val starts = reply.buckets.startsMs
-    val counts = IntArray(starts.size)
-    val bad = IntArray(starts.size)
-    for (m in reply.messages) {
-        // binarySearch gives the index of an equal start, else -(insertion point) - 1.
-        val found = starts.binarySearch(m.atMs)
-        val index = if (found >= 0) starts.lastIndexOf(m.atMs) else -found - 2
-        if (index < 0) continue
-        counts[index]++
-        if (statusKey(m.status) == "not-sent") bad[index]++
-    }
-    return starts.mapIndexed { i, start -> BucketCount(start, counts[i], bad[i]) }
-}
-
-/** The hue of the machine at [index] in machine order; the list repeats. */
 fun machineHue(index: Int): String = MACHINE_HUES[index.coerceAtLeast(0) % MACHINE_HUES.size]
-
-// ---------- Messages ----------
-
-const val UNLISTED = "Unlisted sessions"
-
-/** Port of unlisted_name: the name of a seat of sessions that are not cards: its one label, the count of its labels, or Unlisted sessions. */
-fun unlistedName(labels: List<String>): String = when (labels.size) {
-    0 -> UNLISTED
-    1 -> labels[0]
-    else -> "${labels.size} unlisted sessions"
-}
-
-/**
- * The name of each seat: an `unknown:` seat is named from the fromLabel and toLabel of its messages ([unlistedName]); another
- * seat by its title, or Unlisted sessions.
- */
-fun seatTitles(reply: ActivityMessages): Map<String, String> = reply.seats.associate { seat ->
-    seat.id to if (seat.id.startsWith("unknown:")) {
-        unlistedName(reply.messages.flatMap { m -> listOf(m.from to m.fromLabel, m.to to m.toLabel) }
-            .filter { it.first == seat.id && it.second.isNotEmpty() }.map { it.second }.distinct())
-    } else seat.title.ifEmpty { UNLISTED }
-}
-
-/** The first thread page and the most that Show earlier asks for (the gateway allows at most 200). */
-const val THREAD_LIMIT = 100
-const val THREAD_MAX = 200
-/** The thread page that Show fewer messages asks for after the gateway refused a reply as too large. */
-const val THREAD_FEWER = 50
-
-const val MESSAGE_TEXT_OFF = "Message text is off on the PC. Turn it on in ASB Preferences > Phone."
-
-/** Port of message_no_text: the body of a thread message with no text copy. */
-const val MESSAGE_NO_TEXT = "Text not available"
-
-/**
- * The thread query of a selection, as the PC fetch_thread: `seat=` for a seat, `a=` and `b=` for a chord, with the period and the
- * [limit]; null with no selection.
- */
-fun threadQuery(period: String, seat: String?, pair: Pair<String, String>?, limit: Int): Map<String, String>? {
-    val selector = when {
-        pair != null -> mapOf("a" to pair.first, "b" to pair.second)
-        seat != null -> mapOf("seat" to seat)
-        else -> return null
-    }
-    return mapOf("period" to period) + selector + ("limit" to limit.toString())
-}
-
-/** One Busiest pairs row: [a] first on the circle, [n] messages both ways, [bad] not sent, [last] the newest message time. */
-data class BusyPair(val a: String, val b: String, val n: Int, val bad: Int, val last: Long) {
-    val key: String get() = "$a|$b"
-}
-
-/**
- * Port of messages_view busiest: the 5 pairs with the most messages (both directions, seated or not, a session to itself not
- * counted), high to low; a tie goes to the newer newest message, then to circle order.
- */
-fun busiestPairs(reply: ActivityMessages, limit: Int = 5): List<BusyPair> {
-    val position = circleOrder(reply).mapIndexed { i, seat -> seat.id to i }.toMap()
-    val rank = { id: String -> position[id] ?: position.size }
-    val pairs = LinkedHashMap<Pair<String, String>, BusyPair>()
-    for (m in reply.messages) {
-        if (m.from == m.to) continue
-        val (a, b) = listOf(m.from, m.to).sortedWith(compareBy({ rank(it) }, { it })).let { it[0] to it[1] }
-        val old = pairs[a to b] ?: BusyPair(a, b, 0, 0, m.atMs)
-        pairs[a to b] = old.copy(n = old.n + 1, bad = old.bad + if (statusKey(m.status) == "not-sent") 1 else 0, last = max(old.last, m.atMs))
-    }
-    return pairs.values.sortedWith(compareBy({ -it.n }, { -it.last }, { rank(it.a) }, { rank(it.b) })).take(limit)
-}
-
-/** Seats in circle order: machines in reply order, then seat `order`; a seat of an unlisted machine goes last. */
-fun circleOrder(reply: ActivityMessages): List<Seat> {
-    val machineIndex = reply.machines.mapIndexed { index, machine -> machine.machineId to index }.toMap()
-    return reply.seats.withIndex().sortedWith(compareBy<IndexedValue<Seat>>(
-        { machineIndex[it.value.machineId] ?: Int.MAX_VALUE }, { it.value.order }, { it.index })).map { it.value }
-}
-
-/** The activity time of each seat: its newest message (sent or received, any status). */
-fun activityTimes(messages: List<ActivityMessage>): Map<String, Long> {
-    val times = HashMap<String, Long>()
-    for (message in messages) for (id in listOf(message.from, message.to)) {
-        if ((times[id] ?: Long.MIN_VALUE) < message.atMs) times[id] = message.atMs
-    }
-    return times
-}
-
-/** The seats with a message in the period, in circle order. */
-fun activeSeats(reply: ActivityMessages): List<Seat> {
-    val times = activityTimes(reply.messages)
-    return circleOrder(reply).filter { it.id in times }
-}
-
-/** The seated set in circle order: [selected] (when it has a seat) plus the most recent others, up to [limit]. */
-fun seatedSeats(reply: ActivityMessages, selected: String?, limit: Int = SEAT_LIMIT): List<Seat> {
-    val times = activityTimes(reply.messages)
-    val circle = circleOrder(reply).filter { it.id in times }
-    val keep = circle.filter { it.id == selected }.take(1)
-    // A stable sort keeps the circle order for equal times.
-    val others = circle.filter { it.id != selected }.sortedByDescending { times.getValue(it.id) }
-    val chosen = (keep + others.take(max(0, limit - keep.size))).map { it.id }.toSet()
-    return circle.filter { it.id in chosen }
-}
-
-/** The messages a seat sent and received; [badSent] and [badReceived] count the not-sent ones. */
-data class SeatCount(val sent: Int = 0, val received: Int = 0, val badSent: Int = 0, val badReceived: Int = 0)
-
-fun seatCounts(messages: List<ActivityMessage>): Map<String, SeatCount> {
-    val counts = HashMap<String, SeatCount>()
-    for (message in messages) {
-        val bad = if (statusKey(message.status) == "not-sent") 1 else 0
-        counts[message.from] = counts[message.from].orEmpty().let { it.copy(sent = it.sent + 1, badSent = it.badSent + bad) }
-        counts[message.to] = counts[message.to].orEmpty().let { it.copy(received = it.received + 1, badReceived = it.badReceived + bad) }
-    }
-    return counts
-}
-
-private fun SeatCount?.orEmpty() = this ?: SeatCount()
-
-/**
- * One chord: [a] comes first on the circle; [ab] counts a to b, [ba] b to a; [badAb] and [badBa] count the not-sent messages of
- * each direction.
- */
-data class Chord(val a: String, val b: String, val ab: Int, val ba: Int, val bad: Boolean, val badAb: Int = 0, val badBa: Int = 0) {
-    val n: Int get() = ab + ba
-    val key: String get() = "$a|$b"
-    /** Some messages are not sent and some are: the chord draws a not-sent receiver end. */
-    val mixed: Boolean get() = !bad && badAb + badBa > 0
-}
-
-/** One chord per unordered pair of seated seats with messages; [Chord.bad] when every message is not-sent. */
-fun chords(messages: List<ActivityMessage>, seated: List<Seat>): List<Chord> {
-    val index = seated.mapIndexed { i, seat -> seat.id to i }.toMap()
-    data class Tally(var ab: Int = 0, var ba: Int = 0, var badAb: Int = 0, var badBa: Int = 0)
-    val pairs = LinkedHashMap<Pair<String, String>, Tally>()
-    for (message in messages) {
-        val i = index[message.from] ?: continue
-        val j = index[message.to] ?: continue
-        if (i == j) continue
-        val key = if (i < j) message.from to message.to else message.to to message.from
-        val tally = pairs.getOrPut(key) { Tally() }
-        val forward = message.from == key.first
-        if (forward) tally.ab++ else tally.ba++
-        if (statusKey(message.status) == "not-sent") { if (forward) tally.badAb++ else tally.badBa++ }
-    }
-    return pairs.map { (key, t) -> Chord(key.first, key.second, t.ab, t.ba, t.badAb + t.badBa == t.ab + t.ba, t.badAb, t.badBa) }
-}
-
-data class MachineRow(val machineIds: List<String>, val label: String, val count: Int)
-
-data class Ledger(
-    val total: Int,
-    /** Every status in [STATUS_ORDER] with its count (0 included). */
-    val byStatus: List<Pair<String, Int>>,
-    /** The matrix rows and columns: the three apps, plus "" (Other) when an endpoint has no app. */
-    val apps: List<String>,
-    /** matrix[from][to] in [apps] order. */
-    val matrix: List<List<Int>>,
-    val appPairs: Int,
-    val machineRows: List<MachineRow>,
-    /** The 6 newest messages, newest first. */
-    val recent: List<ActivityMessage>,
-)
-
-/** The ledger counts every message of the reply (contract 5). */
-fun ledger(reply: ActivityMessages): Ledger {
-    val seats = reply.seats.associateBy { it.id }
-    val app = { id: String -> appKey(seats[id]?.app.orEmpty()) }
-    val messages = reply.messages
-    val byStatus = STATUS_ORDER.associateWith { 0 }.toMutableMap()
-    for (message in messages) byStatus[statusKey(message.status)] = byStatus.getValue(statusKey(message.status)) + 1
-    val other = messages.any { app(it.from) == "" || app(it.to) == "" }
-    val apps = APP_ORDER + if (other) listOf("") else emptyList()
-    val matrix = List(apps.size) { IntArray(apps.size) }
-    for (message in messages) matrix[apps.indexOf(app(message.from))][apps.indexOf(app(message.to))]++
-    val machineIds = reply.machines.map { it.machineId }
-    val names = reply.machines.associate { it.machineId to it.name }
-    val machineCounts = HashMap<List<String>, Int>()
-    for (message in messages) {
-        val a = seats[message.from]?.machineId ?: continue
-        val b = seats[message.to]?.machineId ?: continue
-        val key = if (a == b) listOf(a) else listOf(a, b).sortedBy { machineIds.indexOf(it).let { i -> if (i < 0) Int.MAX_VALUE else i } }
-        machineCounts[key] = (machineCounts[key] ?: 0) + 1
-    }
-    val pairKeys = machineCounts.keys.filter { it.size == 2 }
-        .sortedWith(compareBy({ order(machineIds, it[0]) }, { order(machineIds, it[1]) }))
-    val singleKeys = machineCounts.keys.filter { it.size == 1 }.sortedBy { order(machineIds, it[0]) }
-    val machineRows = (pairKeys + singleKeys).map { ids ->
-        MachineRow(ids, ids.joinToString(" ⇄ ") { names[it] ?: it }, machineCounts.getValue(ids))
-    }
-    return Ledger(
-        total = messages.size,
-        byStatus = STATUS_ORDER.map { it to byStatus.getValue(it) },
-        apps = apps,
-        matrix = matrix.map { it.toList() },
-        appPairs = matrix.sumOf { row -> row.count { it > 0 } },
-        machineRows = machineRows,
-        recent = messages.withIndex().sortedWith(compareBy({ it.value.atMs }, { it.index })).map { it.value }.takeLast(6).reversed(),
-    )
-}
-
-private fun order(ids: List<String>, id: String): Int = ids.indexOf(id).let { if (it < 0) Int.MAX_VALUE else it }
-
-/** The newest message, or null. */
-fun newestMessage(messages: List<ActivityMessage>): ActivityMessage? = messages.withIndex()
-    .maxWithOrNull(compareBy({ it.value.atMs }, { it.index }))?.value
-
-/** Ids not in [previous] with a time within 120 s of [nowMs], oldest first; null [previous] (first reply) has none. */
-fun arrivals(previous: Set<String>?, messages: List<ActivityMessage>, nowMs: Long): List<ActivityMessage> {
-    if (previous == null) return emptyList()
-    return messages.filter { it.id !in previous && kotlin.math.abs(nowMs - it.atMs) <= ARRIVAL_WINDOW_MS }
-        .withIndex().sortedWith(compareBy({ it.value.atMs }, { it.index })).map { it.value }
-}
-
-// ---------- Usage ----------
 
 enum class Metric { COST, TOKENS }
 

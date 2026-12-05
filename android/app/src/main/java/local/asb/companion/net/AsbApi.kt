@@ -24,8 +24,6 @@ import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
-import local.asb.companion.data.ActivityMessages
-import local.asb.companion.data.ActivityThread
 import local.asb.companion.data.ActivityUsage
 import local.asb.companion.data.AsbJson
 import local.asb.companion.data.ChatReply
@@ -34,7 +32,6 @@ import local.asb.companion.data.Endpoint
 import local.asb.companion.data.Engine
 import local.asb.companion.data.ErrorReply
 import local.asb.companion.data.Hello
-import local.asb.companion.data.MESSAGE_PERIODS
 import local.asb.companion.data.PairReply
 import local.asb.companion.data.PairingInfo
 import local.asb.companion.data.PhoneAnswer
@@ -125,7 +122,7 @@ const val REPLACED_REQUEST = "Replaced by a newer request."
 const val NO_CHAT = "No chat for this session."
 
 // An engine without the activity routes answers 404.
-const val OLDER_ENGINE = "This PC runs an older ASB. Update ASB on the PC to see messages and usage."
+const val OLDER_ENGINE = "This PC runs an older ASB. Update ASB on the PC to see usage."
 
 fun offlineMessage(overlays: List<String>): String =
     if (overlays.isEmpty()) "Could not reach ASB. Check the PC and Wi-Fi, then try again."
@@ -303,13 +300,6 @@ class AsbApi(
         request("settings", "unread", body = body.toString(), only = engine)
     }
 
-    /** The Messages view of [engine], the engine of the dashboard on screen, so seat IDs equal its row IDs. */
-    suspend fun activityMessages(period: String, engine: String): ActivityMessages {
-        if (period !in MESSAGE_PERIODS) throw AsbError.Server("Invalid period.")
-        return decode(request("activity", "messages", query = mapOf("period" to period), only = engine,
-            notFound = OLDER_ENGINE).body)
-    }
-
     /**
      * Whether the PC switch for message text is on for [engine] (hello `sendText`); null from an older PC that has no such switch.
      */
@@ -317,17 +307,6 @@ class AsbApi(
         val body = request("hello", only = engine).body
         validHello(body) ?: invalidReply()
         return (decode<JsonObject>(body)["sendText"] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull
-    }
-
-    /**
-     * The messages with their text of one thread of [engine] ([threadQuery]). The reply stays in memory: the caller keeps it in
-     * screen state only. Every reply but 200 is an error, never an empty thread.
-     */
-    suspend fun activityThread(query: Map<String, String>, engine: String): ActivityThread {
-        if (query["period"] !in MESSAGE_PERIODS) throw AsbError.Server("Invalid period.")
-        val response = request("activity", "thread", query = query, only = engine, notFound = OLDER_ENGINE)
-        if (response.code != 200) invalidReply()
-        return withContext(Dispatchers.Default) { decode<ActivityThread>(response.body) }
     }
 
     suspend fun activityUsage(period: String, engine: String): ActivityUsage {

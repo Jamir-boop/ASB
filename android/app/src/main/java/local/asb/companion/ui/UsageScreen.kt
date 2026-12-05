@@ -54,6 +54,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -214,7 +215,7 @@ fun UsageScreen(api: AsbApi, engine: String, onBack: () -> Unit) {
                 }
                 HorizontalDivider(thickness = 1.dp, color = colors.divider)
                 when {
-                    current == null && error != null -> ActivityError(error.orEmpty(), "usage", colors) { attempt++ }
+                    current == null && error != null -> ActivityError(error.orEmpty(), colors) { attempt++ }
                     current == null -> ActivityLoading()
                     current.records.isEmpty() -> UsageEmpty(period, colors) { period = "all" }
                     else -> {
@@ -387,6 +388,16 @@ private fun FactsText(line: String, style: TextStyle, modifier: Modifier = Modif
             factLines(line, width) { measurer.measure(it, style, maxLines = 1, softWrap = false).size.width.toFloat() }.joinToString("\n")
         }
         Text(text, style = style)
+    }
+}
+
+/** A ring sector from [a0] to [a1] degrees; a full ring is two halves, as the preview draws it. */
+private fun sectorPath(c: Offset, r0: Float, r1: Float, a0: Float, a1: Float): Path = Path().apply {
+    val parts = if (a1 - a0 >= 359.99f) listOf(a0 to a0 + 180, a0 + 180 to a0 + 360) else listOf(a0 to a1)
+    for ((from, to) in parts) {
+        arcTo(Rect(c, r1), from, to - from, true)
+        if (r0 > 0) arcTo(Rect(c, r0), to, from - to, false) else lineTo(c.x, c.y)
+        close()
     }
 }
 
@@ -802,6 +813,8 @@ internal fun sessionScope(period: String, metric: Metric, on: List<String>): Lis
 
 /** The TalkBack name of the rest row button: `Show 8 more sessions` (the count of the next step). */
 internal fun moreSessionsLabel(next: Int): String = "Show $next more session${if (next == 1) "" else "s"}"
+
+internal val NAME_OVERFLOW = TextOverflow.Ellipsis
 
 /** The Sessions table, in the Models columns: the top sessions, then the muted rest row; each row is one TalkBack node. */
 @Composable

@@ -3,25 +3,15 @@ package local.asb.companion
 import androidx.compose.ui.geometry.Offset
 import java.time.Instant
 import java.util.TimeZone
-import kotlinx.coroutines.runBlocking
-import local.asb.companion.data.ActivityThread
-import local.asb.companion.data.MESSAGE_TEXT_OFF
 import local.asb.companion.data.Metric
 import local.asb.companion.data.niceStep
-import local.asb.companion.data.threadQuery
 import local.asb.companion.data.usageChartAxis
-import local.asb.companion.net.OLDER_ENGINE
-import local.asb.companion.ui.ThreadState
 import local.asb.companion.ui.barDescription
 import local.asb.companion.ui.chartSummary
 import local.asb.companion.ui.evenAxisLabels
-import local.asb.companion.ui.loadThread
-import local.asb.companion.ui.stripScale
 import local.asb.companion.ui.tipPlace
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Assert.fail
 import org.junit.Test
 
 // Android council round 1, brief D: the Usage chart (headroom, even ticks, the tooltip place, TalkBack), the Messages strip scale,
@@ -92,24 +82,4 @@ class ChartsAndThreadTest {
             barDescription("Mon 22:00", "\$1.20", listOf("Claude Code" to "\$1.00", "Codex" to "\$0.20")))
     }
 
-    @Test fun theStripShowsItsScale() {
-        assertEquals("max 48/day", stripScale(48, "day"))
-        assertEquals("max 1,200/hour", stripScale(1200, "hour"))
-    }
-
-    @Test fun threadQueryFollowsThePcThreadView() {
-        assertEquals(mapOf("period" to "7d", "seat" to "s1", "limit" to "100"), threadQuery("7d", "s1", null, 100))
-        assertEquals(mapOf("period" to "24h", "a" to "s1", "b" to "s2", "limit" to "200"), threadQuery("24h", null, "s1" to "s2", 200))
-        // A chord wins over a seat (the screen keeps only one), and no selection has no query.
-        assertEquals(listOf("period", "a", "b", "limit"), threadQuery("7d", "s1", "s1" to "s2", 100)!!.keys.toList())
-        assertNull(threadQuery("7d", null, null, 100))
-    }
-
-    @Test fun theOffSwitchMakesNoThreadRequest() = runBlocking {
-        val noRequest: suspend () -> ActivityThread = { fail("No thread request with the switch off"); ActivityThread() }
-        assertEquals(ThreadState.Off, loadThread({ false }, noRequest))
-        // An older PC has no switch: the older-PC message, and no request.
-        assertEquals(ThreadState.Failed(OLDER_ENGINE), loadThread({ null }, noRequest))
-        assertEquals("Message text is off on the PC. Turn it on in ASB Preferences > Phone.", MESSAGE_TEXT_OFF)
-    }
 }

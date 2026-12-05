@@ -73,7 +73,6 @@ import local.asb.companion.notify.Notifier
 import local.asb.companion.ui.AsbTheme
 import local.asb.companion.ui.ChatScreen
 import local.asb.companion.ui.EndpointList
-import local.asb.companion.ui.MessagesScreen
 import local.asb.companion.ui.UsageScreen
 import local.asb.companion.ui.PairScreen
 import local.asb.companion.ui.PairingViewModel
@@ -183,7 +182,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Screen { VERIFY, SESSIONS, CONNECTION, MESSAGES, CHAT, USAGE }
+private enum class Screen { VERIFY, SESSIONS, CONNECTION, CHAT, USAGE }
 
 @Composable
 private fun PairedApp(
@@ -200,9 +199,6 @@ private fun PairedApp(
     val api = remember(deviceId, token) { app.api() }
     var screen by rememberSaveable(deviceId) { mutableStateOf(Screen.VERIFY) }
     var serverName by rememberSaveable(deviceId) { mutableStateOf(store.serverName) }
-    // The session that Show messages selected; it keeps its seat in Messages.
-    var messagesSeat by rememberSaveable(deviceId) { mutableStateOf<String?>(null) }
-    // The row that Chat selected.
     var chatRow by rememberSaveable(deviceId) { mutableStateOf<String?>(null) }
     // A tap that comes while another screen shows opens the app as before, with no inspector.
     LaunchedEffect(questionTap) {
@@ -246,12 +242,10 @@ private fun PairedApp(
             sessionsModel.viewModelScope.cancel()
             onUnpair()
         }
-        // Messages and Usage ask the engine of the dashboard on screen, so their seat IDs are its row IDs.
+        // Chat and Usage read from the engine that supplied the dashboard.
         val sessionState = sessionsModel.state.collectAsStateWithLifecycle().value
         val engine = sessionState.engine
-        if (screen == Screen.MESSAGES) {
-            MessagesScreen(api, engine, messagesSeat, onSelect = { messagesSeat = it }, onBack = { screen = Screen.SESSIONS })
-        } else if (screen == Screen.CHAT && chatRow != null) {
+        if (screen == Screen.CHAT && chatRow != null) {
             // The dashboard row gives the composer its canMessage and its state; a row that leaves the board drops the composer.
             val chatThread = sessionState.dashboard?.threads?.firstOrNull { it.id == chatRow }
             ChatScreen(api, engine, chatRow!!, chatThread, sessionState.dashboard?.threads.orEmpty(),
@@ -278,7 +272,6 @@ private fun PairedApp(
         } else {
             SessionsScreen(sessionsModel, serverName, cardTextScale = app.textScale, backgroundCounts = app.backgroundCounts,
                 onSettings = { screen = Screen.CONNECTION },
-                onMessages = { messagesSeat = it; screen = Screen.MESSAGES },
                 onChat = { chatRow = it; screen = Screen.CHAT },
                 onUsage = { screen = Screen.USAGE },
                 onPairAgain = unpair,

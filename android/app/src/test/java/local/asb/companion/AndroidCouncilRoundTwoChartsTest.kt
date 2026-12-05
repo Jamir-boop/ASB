@@ -4,29 +4,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import java.time.Instant
 import java.util.TimeZone
 import local.asb.companion.data.ActivityMachine
-import local.asb.companion.data.ActivityMessage
-import local.asb.companion.data.ActivityThread
-import local.asb.companion.data.THREAD_FEWER
-import local.asb.companion.data.THREAD_LIMIT
-import local.asb.companion.data.THREAD_MAX
-import local.asb.companion.data.threadQuery
 import local.asb.companion.net.OLDER_ENGINE
 import local.asb.companion.ui.BarGeom
 import local.asb.companion.ui.NAME_OVERFLOW
-import local.asb.companion.ui.THREAD_TOO_LONG
-import local.asb.companion.ui.ThreadState
 import local.asb.companion.ui.barDescription
 import local.asb.companion.ui.errorCopy
 import local.asb.companion.ui.formatDateYear
 import local.asb.companion.ui.hourText
-import local.asb.companion.ui.loadThread
 import local.asb.companion.ui.machineStateLine
-import local.asb.companion.ui.messageMaxLines
-import local.asb.companion.ui.polledThread
-import local.asb.companion.ui.threadCountText
 import local.asb.companion.ui.tipPlace
 import local.asb.companion.ui.tooltipTitle
-import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -114,44 +101,17 @@ class AndroidCouncilRoundTwoChartsTest {
             machineStateLine(ActivityMachine(state = "offline", lastReportAtMs = at("2026-10-25T14:30:00Z")), now))
     }
 
-    @Test fun aMessageShowsSixLinesUntilShowMore() {
-        assertEquals(6, messageMaxLines(expanded = false))
-        assertEquals(Int.MAX_VALUE, messageMaxLines(expanded = true))
-    }
-
     @Test fun sessionNamesAreCutAtTheEnd() {
         assertEquals(TextOverflow.Ellipsis, NAME_OVERFLOW)
     }
 
-    @Test fun aPollWithTheSwitchOffHoldsNoText() {
-        val shown = ThreadState.Shown(ActivityThread(1, listOf(ActivityMessage(id = "m1", text = "synthetic text"))))
-        val after = polledThread(shown, textOn = false)
-        assertEquals(ThreadState.Off, after)
-        assertFalse(after.toString().contains("synthetic text"))
-        assertEquals(shown, polledThread(shown, textOn = true))
-        assertEquals(shown, polledThread(shown, textOn = null))
-    }
-
-    @Test fun aTooLargeThreadOffersFewerMessages() = runBlocking {
-        val tooLarge = loadThread({ true }) { throw local.asb.companion.net.AsbError.Server("The ASB reply is too large.") }
-        assertEquals(ThreadState.TooLong, tooLarge)
-        assertEquals("This thread is too long to load.", THREAD_TOO_LONG)
-        assertEquals(50, THREAD_FEWER)
-        assertEquals("50", threadQuery("7d", "a", null, THREAD_FEWER)!!["limit"])
-    }
-
     @Test fun theOlderPcHasNoRetryAndNamesItsScreen() {
-        val messages = errorCopy(OLDER_ENGINE, "messages")
-        assertEquals("Update ASB on the PC to see messages.", messages.sentence)
-        assertFalse(messages.retry)
-        assertEquals("Update ASB on the PC to see usage.", errorCopy(OLDER_ENGINE, "usage").sentence)
+        val usage = errorCopy(OLDER_ENGINE)
+        assertEquals("Update ASB on the PC to see usage.", usage.sentence)
+        assertFalse(usage.retry)
         assertEquals("Update ASB on the PC to see All time.",
-            errorCopy("This PC runs an older ASB. Update ASB on the PC to see All time.", "usage").sentence)
-        assertTrue(errorCopy("Could not reach ASB. Check the PC and Wi-Fi, then try again.", "usage").retry)
+            errorCopy("This PC runs an older ASB. Update ASB on the PC to see All time.").sentence)
+        assertTrue(errorCopy("Could not reach ASB. Check the PC and Wi-Fi, then try again.").retry)
     }
 
-    @Test fun theCutThreadSaysWhereTheRestIs() {
-        assertEquals("Newest 100 of 230", threadCountText(100, 230, THREAD_LIMIT))
-        assertEquals("Newest 200 of 230. The PC thread view shows all.", threadCountText(200, 230, THREAD_MAX))
-    }
 }

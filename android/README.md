@@ -198,56 +198,20 @@ the machine name or `CLI` before the age, and a tap says where the session
 runs. Settings > Connection lists the machines with Online or Offline and marks
 the one in use.
 
-## Messages and Usage
+## Usage and chat
 
-The **Messages** and **Usage** screens show the agent messages and the token
-usage of all machines of the group. Open them from the ⋮
-main menu of the sessions screen (**Messages**, **Usage**, **Settings**).
-**Show messages** in the session panel opens Messages with that session
-selected. Messages counts the Claude Code and ASB Bridge messages. It shows the
-round table of the 12 most recent sessions (TalkBack reaches each seat in circle
-order), the selected seat or pair, and the ledger. A seat label never sits on a
-chord: with no free place it hides, and the panel under the table names the
-selected seat with its Outgoing and Incoming counts. The per-day (or per-hour)
-line under the Messages total shows its scale (`max 48/day`). Busiest pairs
-names are cut at their end, and each row is at least 48 dp high. A selected pair
-shows its counts on one line (`→ 115  ← 115`). Usage shows the cost and the tokens by machine, app, model, provider, and session,
-for periods up to `All time`, with the price line in the top bar and `Reading usage` while the PC reads the transcripts.
-Messages first opens on `24 hours`, and Usage on `All time`. Each screen keeps
-the chosen period over a rotation.
-The screens read `/phone/v1/activity/messages` and `/phone/v1/activity/usage`
-every 10 seconds while they show (Usage `All time`: every 60 seconds). Usage
-reads every 2 seconds while the scan runs or the prices load. When the PC runs an
-older ASB, `All time` shows
-`This PC runs an older ASB. Update ASB on the PC to see All time.`
-The Messages and Usage reports have counts, statuses, session titles, and token
-usage, never message text: the gateway asks the PC for the messages with `text=0`.
-The gateway has the thread route `/phone/v1/activity/thread` (with message text)
-only while the PC owner turns on the PC switch for message text (off by default);
-`hello` reports it as `sendText`. When a seat or a pair is selected, the phone
-asks the hello of that engine first. With `sendText: true`, it loads the thread
-as the PC thread view does (`seat=` or `a=` and `b=`, the period, `limit=100`)
-and shows each message with its from and to names, its time, its status when it
-is not accepted, and its text (`Text not available` without a copy), newest
-last. When the layout is stable, the page goes to the newest message once. If the
-message does not fit below the thread head, the page shows its start. A touch
-cancels this move. The thread head (the seat or the pair) stays at the top of
-the screen while the thread is in view. `Show earlier` loads
-up to 200 and keeps the message in view in its place. The text stays in screen memory only: never
-in the saved settings, a file, or a log. With the switch off, the thread shows
-`Message text is off on the PC. Turn it on in ASB Preferences > Phone.` and makes
-no thread request. A PC with no switch (older ASB) or a 404 shows the older-PC
-message, and every other error reply (for example the gateway 502
-`The ASB reply is too large.`) shows its error, never an empty thread. A thread
-that is too long to load offers `Show fewer messages` (the newest 50). A message
-body shows six lines; `Show more` shows the rest and `Show less` folds it again.
-TalkBack names each button for its message (`Show more of the message from docs
-at 14:05`). When message text goes off on
-the PC, the open thread hides its text at the next report.
-With `sendText: true`, the panel shows a `Chat` button under `Show messages` for
-any row whose PC sends `chat: true` (and for a local Claude Desktop Code row from
-an older PC that sends no `chat` flag). A live Antigravity CLI row (`canMessage:
-true` with no `chat`) shows a `Message` button instead: the screen makes no
+Open **Usage** from the ⋮ main menu. It shows the cost and tokens by machine,
+app, model, provider, and session, with prices in the top bar. It starts on
+**All time** and keeps the chosen period after a rotation. The screen reads
+`/phone/v1/activity/usage` every 10 seconds while it shows, every 60 seconds for
+**All time**, or every 2 seconds while the scan runs or prices load. An older PC
+can show `This PC runs an older ASB. Update ASB on the PC to see All time.`
+The agent-to-agent **Messages** window is available on the PC board only.
+
+Tap a session card to open its chat if message text is on (`sendText: true`)
+and the row offers chat (`chat: true`, or a local Claude Desktop Code row on an
+older PC). With message text on, tap a live Antigravity CLI card with
+`canMessage: true` and no chat to send a message. In that case the screen makes no
 `/chat` request and shows `Chat history is not read for Antigravity CLI sessions.
 Messages are typed into the session on the PC.` For readable rows, the chat screen
 loads `/phone/v1/threads/<id>/chat` (30 turns, with `tools=1` when `hello` sets
@@ -423,24 +387,29 @@ message lights draw under the card text, so they never cover it. The stage
 below the choices shows this motion. With animations off, the 2 marks light
 instead.
 
-Touch and hold a card to open the session inspector at that point. It shows
-the provider, folder, title, and state, and an **Open on <machine>** button with
-the app on a second line. Below it are the **Unread**, **Pinned**, and **In the
-drawer** switches, **Pin order** (**Earlier** and **Later**) for a pinned row,
-and **Mark read when done** for a Working row. A control that the row does not
+Touch and hold a card to open the session inspector at that point. If the card
+does not offer chat or messaging, a tap opens the same inspector. A card tap
+never opens the session on the PC. The inspector shows
+the provider, folder, title, and state, and an `Open on <machine>` button with
+the app on a second line. Next are **Copy reference** and the controls for
+**Unread**, **Mute**, **Pinned**, and **In the drawer**. A pinned row also shows
+**Pin order** (**Earlier** and **Later**). A Working row also shows **Mark read
+when done**. A control that the row does not
 allow is dimmed, TalkBack says that it is disabled, and a line under it says
 why (for example `ASB does not open CLI sessions.`). **Copy reference** copies `compactReference` (`asb:<4 hex>/<8 base32>`) when
 present, else the full `asb:1/...` reference, and the button says `Copied` with a
 check for a moment, as on the PC; when the PC has no reference for the row, the
 button is dimmed with the reason.
-**Mute** offers the PC times as five chips of one width, three then two (`30 min`, `1 hour`, `8 hours`, `1 day`, `Always`),
-each with the time over its end (`1 hour` over `until 22:41`; `1 day` over `until Thu`; TalkBack reads the
-full end); a muted row shows an **Unmute**
-button with `Muted until 14:30` (or `Muted`), and its card shows the muted bell and
-`Muted until 14:30` (or `Muted`) after the folder. The inspector
-stays open after a change and shows the new row data. An action error shows
-as a caption below the switches; other messages show in the message pill over the
-panel. After Mute or Unmute the panel keeps its top edge. Back, a tap outside, Open, or the row leaving the list closes it.
+The **Mute** row shows `Off`, `Until` with an end time, or `Always`. Tap it to
+open the Mute page in the same popup. It offers `30 min`, `1 hour`, `8 hours`,
+`1 day`, and `Always`. Timed choices show the end on a second line. **Unmute**
+shows only while the row is muted. Select a time or **Unmute** to apply it and
+return to the inspector. Back returns without a change. The card still shows
+the muted bell and `Muted until 14:30` (or `Muted`) after the folder.
+The inspector stays open after a change. An action error shows as a caption
+below the switches. Other messages show in the message pill over the panel.
+On the main inspector page, Back or a tap outside closes the inspector.
+Open or the row leaving the list also closes it.
 
 After a good Open, `Opened on <PC>` shows in a small dark pill under the top
 bar (and its band and chip row). All other messages and errors show in the same

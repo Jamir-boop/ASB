@@ -10,12 +10,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
-import local.asb.companion.ui.SessionChatButton
 import java.util.Collections
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
@@ -32,6 +29,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -320,13 +318,7 @@ class ChatScreenUiTest {
                 UndeliveredMessage(120000, "expired-in-mailbox", "New preview"),
                 UndeliveredMessage(60000, "agy-not-at-stop", "Old preview"),
             ))
-        compose.setContent {
-            val open = remember { mutableStateOf(false) }
-            if (open.value) ChatScreen(api, "", agy.id, agy, listOf(agy), onBack = {})
-            else SessionChatButton(agy, true, Color.Gray, Color.Blue) { open.value = true }
-        }
-        compose.onNodeWithText("Chat").assertDoesNotExist()
-        compose.onNodeWithText("Message").performClick()
+        compose.setContent { ChatScreen(api, "", agy.id, agy, listOf(agy), onBack = {}) }
         compose.waitUntil(20_000) { textShown(SEND_ONLY_NOTE) }
         val notes = undeliveredNotes(agy)
         val oldNote = compose.onNodeWithText(notes[0]).assertIsDisplayed().getUnclippedBoundsInRoot()
@@ -337,7 +329,8 @@ class ChatScreenUiTest {
         assertEquals(0, chatCalls.get())
         assertEquals(0, chatPaths.size)
         compose.onNode(hasSetTextAction()).performTextInput("Hello agy")
-        compose.onNodeWithText("Send").assertIsEnabled()
+        // The send-only note can show before hello has enabled Send.
+        compose.waitUntil(20_000) { compose.onAllNodes(hasText("Send") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Send").performClick()
         compose.waitUntil(20_000) { messages.isNotEmpty() }
         assertEquals("/phone/v1/threads/agy:88888888-8888-4888-8888-888888888888/message", messages[0].path)

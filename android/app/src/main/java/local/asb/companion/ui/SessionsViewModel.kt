@@ -121,15 +121,10 @@ class SessionsViewModel(
         }
     }
 
-    /** Reads the PC switch for message text of the engine on screen, for the Chat button of the row panel. */
-    fun refreshSendText() {
-        if (state.value.revoked) return
-        viewModelScope.launch {
-            try {
-                val value = api.messageText(state.value.engine)
-                mutableState.update { it.copy(sendText = value) }
-            } catch (_: AsbError) {}
-        }
+    /** Reads the message text switch before the cards offer chat for this engine. */
+    suspend fun refreshSendText(engine: String) {
+        val value = try { api.messageText(engine) } catch (_: AsbError) { null }
+        mutableState.update { if (it.engine == engine) it.copy(sendText = value) else it }
     }
 
     fun refresh() {
@@ -286,6 +281,7 @@ class SessionsViewModel(
                     // A row that leaves the board or changes state loses its action error, as on the desktop.
                     val kept = old.actionErrors.filterKeys { id -> id in now && now[id] == before[id] }
                     old.copy(dashboard = dashboard, offline = false, path = api.endpoint?.kind, engine = engine,
+                        sendText = old.sendText.takeIf { engine == old.engine },
                         lastUpdateMs = if (dashboard != null) System.currentTimeMillis() else old.lastUpdateMs,
                         // A poll that ends an offline state (a dashboard failure, or an action that could not reach
                         // ASB) clears its stale message; another action error stays for its snackbar until its row error goes.

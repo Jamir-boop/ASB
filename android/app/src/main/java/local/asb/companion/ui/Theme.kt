@@ -45,7 +45,6 @@ import local.asb.companion.R
 import androidx.compose.ui.graphics.toArgb
 import local.asb.companion.data.APP_COLORS
 import local.asb.companion.data.MACHINE_HUES
-import local.asb.companion.data.STATUS_COLORS
 import local.asb.companion.data.accentGuard
 import local.asb.companion.data.statusTextOn
 import local.asb.companion.data.Palette
@@ -107,19 +106,13 @@ internal fun suggestedPillStyle(colors: ActivityColors) = ChoiceStyle(colors.acc
 internal val SUGGESTED_PILL_SHAPE = CircleShape
 internal const val SUGGESTED_PILL_MIN_HEIGHT = 48
 
-// Other and Unknown (#5d6268) move toward the text until they have 3:1 on the background; then each data color too near the
+// Other (#5d6268) moves toward the text until it has 3:1 on the background; then each data color too near the
 // accent changes only its lightness (the PC accent_guard).
 internal fun activityColorsOf(palette: Palette): ActivityColors {
     val floor = contrastFloor(APP_COLORS.getValue(""), palette.text, palette.background, 3.0)
     val guard = { color: String -> hexColor(accentGuard(color, palette.accent, palette.background)) }
     val track = mixColor(palette.background, palette.text, .17)
-    val status = STATUS_COLORS.mapValues { (key, color) -> guard(if (key == "unknown") floor else color) }
-    val statusText = status + mapOf("accepted" to guard(palette.muted), "written" to guard("#959ba3"))
     return ActivityColors(
-        status = status,
-        statusText = statusText,
-        // Status words drawn as text: 4.5:1 on the background (the PC status_text_on).
-        statusWords = statusText.mapValues { hexColor(statusTextOn(it.value.hex(), palette.background, palette.text)) },
         apps = APP_COLORS.mapValues { (key, color) -> guard(if (key == "") floor else color) },
         hues = MACHINE_HUES.map(guard),
         tokens = usageTokenRamp(palette.accent, palette.background).mapValues { hexColor(it.value) },

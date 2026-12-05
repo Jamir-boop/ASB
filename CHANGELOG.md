@@ -4,11 +4,12 @@ ASB has its own release series. The retained Agent Mission Control releases are 
 
 ## Unreleased
 
+- Phone: tap a card to open chat or the session menu. Hold a card for `Open on <machine>` and the new Mute page. The agent-to-agent Messages window stays on the PC only.
+
 - Phone: a local Antigravity CLI message that ASB Bridge `0.11.4` reports as dropped shows `Not delivered` above the message field, with its reason and a short preview.
 
 - On Linux, an open board stays open when you install, remove, or switch the engine start-at-login mode.
 - Phone: a new question alerts even when the same session still waits for approval, and a new approval alerts while a question stays open. If both change in one check, one alert shows both.
-- Android Messages opens a thread at the newest message after its layout is stable. A touch cancels the automatic scroll.
 - Attach files to phone messages for live sessions on other PCs that support attachments. The session PC stores the files, and the home PC removes its copies after confirmation.
 - Phone pairing tokens now use Android Keystore. In Preferences > Phone, you can limit answers, approvals, and messages for each paired phone.
 - Phone chat: tap `Show older turns` to load another page, up to 300 text turns in memory.

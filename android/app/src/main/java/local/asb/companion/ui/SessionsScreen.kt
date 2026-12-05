@@ -13,8 +13,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -96,6 +94,8 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
@@ -142,6 +142,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -238,7 +239,6 @@ fun SessionsScreen(
     cardTextScale: Float,
     backgroundCounts: Boolean,
     onSettings: () -> Unit,
-    onMessages: (String?) -> Unit,
     onChat: (String) -> Unit,
     onUsage: () -> Unit,
     onPairAgain: () -> Unit,
@@ -511,9 +511,9 @@ fun SessionsScreen(
     LaunchedEffect(inspector, inspectorRow) {
         if (inspector != null && inspectorRow == null) inspector = null
     }
-    // The Chat button of the panel reads the PC switch for message text.
-    LaunchedEffect(inspector, state.engine) {
-        if (inspector != null) viewModel.refreshSendText()
+    if (state.dashboard != null && !state.offline && !state.revoked) {
+        val engine = state.engine
+        PollWhileResumed(viewModel, engine, intervalMs = { 5_000L }) { viewModel.refreshSendText(engine) }
     }
     // A notification tap opens the inspector of its row after the next dashboard read, only while that row of the list on
     // screen has an open question. The panel anchors at the top left of the safe area, as the card can be off screen.
@@ -559,7 +559,8 @@ fun SessionsScreen(
             onProviderCenter = { center -> providerCenters[row.id] = center },
             onCardBounds = { bounds -> cardBounds[row.id] = bounds },
             workingAlpha = workingAlpha,
-            onOpen = { viewModel.action(row.id, "open") },
+            sendText = state.sendText,
+            onChat = { keyboard?.hide(); onChat(row.id) },
             onActions = { point -> keyboard?.hide(); inspector = row.id to point },
             onCorner = { action -> viewModel.action(row.id, action) },
             folder = pathMatch(row, state.filter.query),
@@ -777,7 +778,6 @@ fun SessionsScreen(
             Box {
                 IconButton(onClick = { mainMenu = true }) { Icon(Icons.Default.MoreVert, contentDescription = "Main menu") }
                 DropdownMenu(expanded = mainMenu, onDismissRequest = { mainMenu = false }) {
-                    DropdownMenuItem(text = { Text("Messages") }, onClick = { mainMenu = false; onMessages(null) })
                     DropdownMenuItem(text = { Text("Usage") }, onClick = { mainMenu = false; onUsage() })
                     HorizontalDivider()
                     DropdownMenuItem(text = { Text("Settings") }, onClick = { mainMenu = false; onSettings() })
@@ -1028,10 +1028,7 @@ fun SessionsScreen(
         serverName = serverName,
         viewModel = viewModel,
         windowSize = IntSize(constraints.maxWidth, constraints.maxHeight),
-        sendText = state.sendText,
         onOpen = { inspector = null; viewModel.action(inspectorRow.id, "open") },
-        onShowMessages = { inspector = null; onMessages(inspectorRow.id) },
-        onChat = { inspector = null; onChat(inspectorRow.id) },
         onDismiss = { inspector = null },
     )
     // Created after the inspector popup, so its window is above the panel; only while a message shows, so it takes no taps.
@@ -1205,7 +1202,7 @@ internal fun indicatorMeaning(row: Thread, indicator: String): String = when (in
 @Composable
 private fun SessionCard(
     row: Thread, comfortable: Boolean, showBackground: Boolean, drawerView: Boolean, busy: Boolean, opening: Boolean, confirmed: Boolean,
-    nowMs: Long, messageLit: Boolean, onProviderCenter: (Offset) -> Unit, onOpen: () -> Unit, onActions: (Offset) -> Unit,
+    nowMs: Long, messageLit: Boolean, onProviderCenter: (Offset) -> Unit, sendText: Boolean?, onChat: () -> Unit, onActions: (Offset) -> Unit,
     onCorner: (String) -> Unit, onCardBounds: (androidx.compose.ui.geometry.Rect) -> Unit, workingAlpha: () -> Float,
     modifier: Modifier = Modifier,
     /** The time a Working duration counts to (see [workingClockMs]); [nowMs] while Live. */
@@ -1218,12 +1215,23 @@ private fun SessionCard(
     val palette = LocalPalette.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    // The inspector opens at the long-press point; a long click with no touch (accessibility) uses the card center.
+    // With no touch point (for example, TalkBack), the inspector opens at the card center.
     val coordinates = remember { mutableStateOf<LayoutCoordinates?>(null) }
     val press = remember { mutableStateOf<Offset?>(null) }
     LaunchedEffect(interaction) {
-        interaction.interactions.collect { press.value = (it as? PressInteraction.Press)?.pressPosition }
+        interaction.interactions.collect {
+            if (it is PressInteraction.Press) press.value = it.pressPosition
+            if (it is PressInteraction.Cancel) press.value = null
+        }
     }
+    fun openInspector() {
+        coordinates.value?.takeIf { it.isAttached }?.let { placed ->
+            onActions(placed.localToWindow(press.value ?: Offset(placed.size.width / 2f, placed.size.height / 2f)))
+        }
+        press.value = null
+    }
+    val chat = chatOffered(row, sendText)
+    val message = messageOffered(row, sendText)
     val tones = cardTones(palette, row, comfortable, drawerView, pressed, nowMs, offline)
     val left = limitLeft(row, nowMs)
     val limited = left > 0
@@ -1266,14 +1274,17 @@ private fun SessionCard(
             indication = remember(palette.highlight) { HighlightIndication(hexColor(palette.highlight)) },
             enabled = !busy,
             role = Role.Button,
-            onClickLabel = if (row.canOpen) "Open on PC" else "Show link information",
-            onLongClickLabel = "Open session inspector",
-            onLongClick = {
-                val placed = coordinates.value?.takeIf { it.isAttached }
-                if (placed != null) onActions(placed.localToWindow(
-                    press.value ?: Offset(placed.size.width / 2f, placed.size.height / 2f)))
+            onClickLabel = when {
+                chat -> "Open chat"
+                message -> "Message"
+                else -> "Open session menu"
             },
-            onClick = onOpen,
+            onLongClickLabel = "Open session inspector",
+            onLongClick = ::openInspector,
+            onClick = {
+                if (chat || message) { press.value = null; onChat() }
+                else openInspector()
+            },
         )
     val mark: @Composable () -> Unit = {
         ProviderMark(row, limited, messageLit, palette, Modifier.onGloballyPositioned {
@@ -1657,29 +1668,14 @@ private val INSPECTOR_SHADOW_ROOM = 8.dp
 private val INSPECTOR_MARGIN = 16.dp
 
 /**
- * The session inspector (desktop row panel, option E): a focusable popup at the long-press point. Back and an
- * outside tap close it. Every change uses the existing actions; the panel stays open and shows the current row.
+ * The inspector is a focusable popup at the touch point. A dismissal returns from Mute or closes the main page.
+ * Actions keep the inspector open on the current row.
  */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-internal fun SessionChatButton(row: Thread, sendText: Boolean?, divider: Color, accent: Color, onClick: () -> Unit) {
-    val chat = chatOffered(row, sendText)
-    if (!chat && !messageOffered(row, sendText)) return
-    Spacer(Modifier.height(8.dp))
-    OutlinedButton(onClick = onClick, shape = RoundedCornerShape(8.dp),
-        border = androidx.compose.foundation.BorderStroke(1.dp, divider),
-        colors = ButtonDefaults.outlinedButtonColors(contentColor = accent),
-        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-        Text(if (chat) "Chat" else "Message", fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1,
-            overflow = TextOverflow.Ellipsis)
-    }
-}
-
 @Composable
 private fun SessionInspector(
     row: Thread, point: Offset, busy: Boolean, error: String?, offline: Boolean, nowMs: Long, workingNowMs: Long,
     serverName: String, viewModel: SessionsViewModel,
-    windowSize: IntSize, sendText: Boolean?, onOpen: () -> Unit, onShowMessages: () -> Unit, onChat: () -> Unit,
+    windowSize: IntSize, onOpen: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val density = LocalDensity.current
@@ -1703,6 +1699,9 @@ private fun SessionInspector(
     val focusers = remember(row.id) { mutableMapOf<String, FocusRequester>() }
     var focused by remember(row.id) { mutableStateOf<String?>(null) }
     var refocus by remember(row.id) { mutableStateOf<String?>(null) }
+    var mutePage by remember(row.id) { mutableStateOf(false) }
+    val inspectorScroll = rememberScrollState()
+    fun closeMute() { mutePage = false; refocus = "mute" }
     fun focusable(key: String) = Modifier.focusRequester(focusers.getOrPut(key) { FocusRequester() })
         .onFocusChanged { if (it.isFocused) focused = key else if (focused == key) focused = null }
     fun started(key: String): Boolean {
@@ -1716,13 +1715,20 @@ private fun SessionInspector(
     var keptRequest by remember(row.id) { mutableStateOf<PhoneApproval?>(null) }
     val approvalCard = keptApproval(keptRequest, row.approval)
     SideEffect { row.approval?.let { keptRequest = it } }
+    // Keep request drafts while the Mute page replaces the main inspector content.
+    val questionDraft = remember(row.id, questionCard.question?.requestId) {
+        questionCard.question?.let { mutableStateOf(QuestionCard(it)) }
+    }
+    val approvalDraft = remember(row.id, approvalCard.approval?.requestId) {
+        approvalCard.approval?.let { mutableStateOf(ApprovalCard(it)) }
+    }
     val controls = rowPanelControls(row)
-    LaunchedEffect(row, busy, refocus) {
+    LaunchedEffect(row, busy, refocus, mutePage) {
         if (!busy) {
             chosen.clear()
             val key = panelFocusReturn(refocus, controls)
             refocus = null
-            if (key != null) focusers[key]?.requestFocus()
+            if (!mutePage && key != null) focusers[key]?.requestFocus()
         }
     }
     fun change(key: String, value: Boolean, action: String?) {
@@ -1751,7 +1757,7 @@ private fun SessionInspector(
     val shape = RoundedCornerShape(12.dp)
     Popup(
         popupPositionProvider = remember(point, safe) { InspectorPosition(point, safe) },
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (mutePage) closeMute() else onDismiss() },
         properties = PopupProperties(focusable = true),
         content = {
             Column(
@@ -1760,8 +1766,43 @@ private fun SessionInspector(
                     .background(hexColor(surface), shape).border(1.dp, hexColor(ring), shape)
                     .semantics { paneTitle = title },
             ) {
-                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(12.dp)) {
-                    InspectorRequestCards(row, approvalCard, questionCard, offline, viewModel, text, muted, group, onDismiss)
+                if (mutePage) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = ::closeMute) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = text)
+                        }
+                        Text("Mute", style = MaterialTheme.typography.titleMedium, color = text, modifier = Modifier.semantics { heading() })
+                    }
+                    Column(
+                        Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
+                            .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        for (choices in muteChoiceRows(MUTE_CHOICES)) {
+                            Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                for ((words, duration) in choices) {
+                                    MuteChip(muteChoiceLines(words, duration, nowMs), muteChoiceDescription(words, duration, nowMs),
+                                        hexColor(move), text, !busy, Modifier.weight(1f).fillMaxHeight()) {
+                                        viewModel.action(row.id, "mute", muteBody(duration))
+                                        closeMute()
+                                    }
+                                }
+                                repeat(3 - choices.size) { Spacer(Modifier.weight(1f)) }
+                            }
+                        }
+                        if (muteActive(row, nowMs)) OutlinedButton(onClick = {
+                            viewModel.action(row.id, "unmute")
+                            closeMute()
+                        }, enabled = !busy, shape = RoundedCornerShape(8.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, hexColor(palette.divider)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = hexColor(palette.accent)),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                            Text("Unmute", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                } else Column(Modifier.weight(1f, fill = false).verticalScroll(inspectorScroll).padding(12.dp)) {
+                    InspectorRequestCards(row, approvalCard, questionCard, offline, viewModel, text, muted, group,
+                        approvalDraft, questionDraft, onDismiss)
                     Column(
                         Modifier.padding(start = 2.dp, end = 2.dp, bottom = 12.dp).semantics(mergeDescendants = true) { },
                         verticalArrangement = Arrangement.spacedBy(3.dp),
@@ -1805,16 +1846,6 @@ private fun SessionInspector(
                         Text(it, fontSize = 11.sp, lineHeight = CAPTION_LINE_HEIGHT.sp, color = muted,
                             modifier = Modifier.padding(start = 2.dp, end = 2.dp, top = 4.dp))
                     }
-                    Spacer(Modifier.height(8.dp))
-                    // Open is the only filled button; Show messages is outlined in the divider color with the label in the accent.
-                    OutlinedButton(onClick = onShowMessages, shape = buttonShape,
-                        border = androidx.compose.foundation.BorderStroke(1.dp, hexColor(palette.divider)),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = hexColor(palette.accent)),
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                        Text("Show messages", fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1,
-                            overflow = TextOverflow.Ellipsis)
-                    }
-                    SessionChatButton(row, sendText, hexColor(palette.divider), hexColor(palette.accent), onChat)
                     Spacer(Modifier.height(8.dp))
                     // As the board Copy Absolute: the asb:1/ reference of the row, or a disabled button with the reason.
                     val (reference, copyReason) = copyReference(row)
@@ -1865,41 +1896,25 @@ private fun SessionInspector(
                             }
                         }
                         switch("unread", "Unread", rowPanelNote(row))
-                        // As the board row panel: Mute after Read, with its times; a muted row offers Unmute and its end.
                         item {
-                            val muteText = muteFlagText(row, nowMs)
-                            if (muteText.isNotEmpty()) Column(
-                                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            val muteState = when {
+                                !muteActive(row, nowMs) -> "Off"
+                                row.mutedUntilMs <= 0 -> "Always"
+                                else -> "Until ${muteEndText(row.mutedUntilMs - nowMs, nowMs)}"
+                            }
+                            Row(
+                                Modifier.fillMaxWidth().heightIn(min = 48.dp).then(focusable("mute"))
+                                    .clickable(role = Role.Button) { mutePage = true }
+                                    .semantics { contentDescription = "Mute, $muteState" }
+                                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                OutlinedButton(onClick = { viewModel.action(row.id, "unmute"); started("mute") }, enabled = !busy,
-                                    shape = RoundedCornerShape(8.dp), border = androidx.compose.foundation.BorderStroke(1.dp, hexColor(palette.divider)),
-                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = hexColor(palette.accent)),
-                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).then(focusable("mute"))) {
-                                    Text("Unmute", fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                                }
-                                Text(muteText, fontSize = 11.sp, lineHeight = CAPTION_LINE_HEIGHT.sp, color = muted)
-                            } else Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 7.dp, bottom = 8.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text("Mute", fontSize = 13.sp, lineHeight = TITLE_LINE_HEIGHT.sp, color = text)
-                                // Five chips of one width in rows of three: 3 then 2.
-                                muteChoiceRows(MUTE_CHOICES.withIndex().toList()).forEach { choices ->
-                                    // IntrinsicSize.Min gives each chip of a row the height of the tallest one.
-                                    Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        choices.forEach { (index, choice) ->
-                                            val (words, duration) = choice
-                                            // The first time has the key of the Unmute row, so the focus moves between them.
-                                            val key = if (index == 0) "mute" else "mute:$words"
-                                            MuteChip(muteChoiceLines(words, duration, nowMs),
-                                                muteChoiceDescription(words, duration, nowMs),
-                                                hexColor(move), text, !busy,
-                                                Modifier.weight(1f).fillMaxHeight().then(focusable(key))) {
-                                                viewModel.action(row.id, "mute", muteBody(duration)); started(key)
-                                            }
-                                        }
-                                        repeat(3 - choices.size) { Spacer(Modifier.weight(1f)) }
-                                    }
-                                }
+                                Text("Mute", fontSize = 13.sp, color = text, modifier = Modifier.weight(1f).clearAndSetSemantics { })
+                                Text(muteState, fontSize = 13.sp, color = muted, textAlign = TextAlign.End,
+                                    modifier = Modifier.clearAndSetSemantics { })
+                                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = muted,
+                                    modifier = Modifier.size(20.dp))
                             }
                         }
                         switch("pinned", "Pinned")
@@ -1940,22 +1955,24 @@ private fun SessionInspector(
 @Composable
 internal fun InspectorRequestCards(
     row: Thread, approvalCard: KeptApproval, questionCard: KeptCard, offline: Boolean, viewModel: SessionsViewModel,
-    text: Color, muted: Color, group: String, onDismiss: () -> Unit,
+    text: Color, muted: Color, group: String, approvalDraft: MutableState<ApprovalCard>? = null,
+    questionDraft: MutableState<QuestionCard>? = null, onDismiss: () -> Unit,
 ) {
     val cards = inspectorCards(approvalCard, questionCard, row)
     if ("approval" in cards) ApprovalCardPanel(row.id, approvalCard.approval!!, approvalCard.closed, offline, viewModel, text, muted,
-        group) { if (row.question == null) onDismiss() }
+        group, approvalDraft) { if (row.question == null) onDismiss() }
     if ("question" in cards) QuestionCardPanel(row.id, questionCard.question!!, questionCard.closed, offline, viewModel, text, muted,
-        group) { if (row.approval == null) onDismiss() }
+        group, questionDraft) { if (row.approval == null) onDismiss() }
 }
 
 /** The question card at the top of the inspector; [QuestionCard] holds its logic, and its choices live in this screen only. */
 @Composable
 private fun QuestionCardPanel(
     rowId: String, question: PhoneQuestion, closed: Boolean, offline: Boolean, viewModel: SessionsViewModel,
-    text: Color, muted: Color, group: String, onDone: () -> Unit,
+    text: Color, muted: Color, group: String, draft: MutableState<QuestionCard>?, onDone: () -> Unit,
 ) {
-    var card by remember(rowId, question.requestId) { mutableStateOf(QuestionCard(question)) }
+    val cardState: MutableState<QuestionCard> = draft ?: remember(rowId, question.requestId) { mutableStateOf(QuestionCard(question)) }
+    var card by cardState
     val keyboard = LocalSoftwareKeyboardController.current
     val enabled = !closed && !card.locked
     val nextStep = question.kind == "next-step"
@@ -2054,9 +2071,10 @@ private fun QuestionCardPanel(
 @Composable
 private fun ApprovalCardPanel(
     rowId: String, approval: PhoneApproval, closed: Boolean, offline: Boolean, viewModel: SessionsViewModel,
-    text: Color, muted: Color, group: String, onDone: () -> Unit,
+    text: Color, muted: Color, group: String, draft: MutableState<ApprovalCard>?, onDone: () -> Unit,
 ) {
-    var card by remember(rowId, approval.requestId) { mutableStateOf(ApprovalCard(approval)) }
+    val cardState: MutableState<ApprovalCard> = draft ?: remember(rowId, approval.requestId) { mutableStateOf(ApprovalCard(approval)) }
+    var card by cardState
     val keyboard = LocalSoftwareKeyboardController.current
     val labels = approvalLabels(approval)
     LaunchedEffect(approval.requestId) {
