@@ -7218,9 +7218,10 @@ class WidgetCheck(unittest.TestCase):
         with patch.object(window, "fill_columns", record):
             wait_for_fill()
         self.assertEqual(paints[0][1], {first, first + 1})
-        self.assertTrue(set(range(first, last)) <= paints[3][1])
         self.assertEqual(len({frame for frame, _number in fills}), len(fills))
         self.assertEqual([number for _frame, number in fills[:3]], list(range(first + 2, last)))
+        # A fill shows in the next frame's paint. Count by frame, not by paint: a compositor paint can come between fills.
+        self.assertTrue(set(range(first, last)) <= next(columns for frame, columns in paints if frame > fills[2][0]))
         self.assert_columns_filled(window)
 
     def test_view_change_scroll_clamp_keeps_the_remaining_columns_queued(self):
