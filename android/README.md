@@ -325,7 +325,12 @@ uses 13 sp). The send
 status shows on its own line above the action row:
 Sending; `Sent.` (or `Sent. The session reads it while it works.` for a
 working row, or `Sent. The session gets it when it is at its prompt.` for a
-send-only Antigravity CLI row), with a thin progress bar while it sends, then the chat reads again at once and after 2 s.
+send-only Antigravity CLI row). A thin progress bar shows during the send. If the session has a chat, the app reads it again at once and after 2 s.
+
+A local agy session has no chat to read. With Bridge `0.11.4` or later, a reported drop shows
+`Not delivered` above the message field, with the time, reason, and a short preview. The screen
+shows up to five notes for 24 hours, newest last. TalkBack reads each note as one item.
+
 Failed and refused states show in the error color: `Delivery not confirmed. Retry
 will not send a duplicate.` (or the PC's `error` text when the reply has one)
 after a network error, a timeout, a 5xx, or a 409 `This message is being sent.`,

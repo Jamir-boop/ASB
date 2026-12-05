@@ -10,7 +10,7 @@ import { acceptsGzip, DEFAULT_PUBLIC_DIR, exactKeys, gzipHead, gzipWithTail, par
   threadNotFound } from './local-http.mjs';
 import { USAGE_PERIODS } from './usage-aggregation.mjs';
 import { CLAUDE_QUESTION, MUTE_DURATIONS_MS, NEXT_STEP, OFFLINE_MEMBER, QUESTION_TEXT, REAL_QUESTION, SOURCE_DIR } from './switchboard.mjs';
-import { safeAgyText } from './agy-mailbox.mjs';
+import { AGY_MAILBOX_TTL_MS, safeAgyText } from './agy-mailbox.mjs';
 import { answersFor, checkedDecision, MAX_WAIT_MS, PROVIDERS, REPLACED_ERROR } from './claude-questions.mjs';
 import { claudeChatFile, MAX_REPLY_BYTES as CHAT_MAX_REPLY_BYTES, readClaudeChat, validChatReply, validChatCursor, INVALID_CHAT_CURSOR } from './claude-chat.mjs';
 import { openCodeDeliverOutcome, readOpenCodeChat } from './opencode-chat.mjs';
@@ -74,13 +74,15 @@ function questionTexts(dashboard, phoneRequests) {
 
 // The list text with `questionText` on each row that has a kept question text, and `question` and `approval` on each row with an
 // open phone request of that kind (a row can have both).
-function questionListText(dashboard, phoneRequests, hideMessage = false) {
+function questionListText(dashboard, phoneRequests, hideMessage, drops) {
   const { generatedAtMs: _, performance: __, ...rest } = dashboard;
   return JSON.stringify({ ...rest, threads: dashboard.threads.map((row) => {
     const requests = phoneRequests(row);
     const question = requests.find((request) => request.kind !== 'approval');
     const approval = requests.find((request) => request.kind === 'approval');
+    const undelivered = row.provider === 'antigravity' && !row.remote && !row.remoteCache ? drops?.get(row.id) : null;
     const field = {
+      ...(undelivered?.length ? { undelivered } : {}),
       ...(!question ? {} : question.kind === 'next-step'
         ? { question: { requestId: question.requestId, kind: 'next-step', live: question.live, questions: question.questions, appActions: question.appActions,
           ...(question.live ? {} : { unavailable: question.unavailable }) } }
@@ -313,8 +315,33 @@ export function createAsbServer({
     return { status: 200, body: { answered: true } };
   }
   // The messages of phones on the way out (contract P2): once per (thread, messageId), a rate of 6 a minute per device, a live
-  // inbox and a running relay, then one `/deliver-bound` with the Phone sender. No text is kept: only the pair and its reply.
+  // inbox and a running relay, then one `/deliver-bound` with the Phone sender.
   const sentMessages = new Map();
+  // agy drops can arrive after the send reply. Keep only a short preview, never the framed message or an attachment path.
+  const agyPhoneSends = new Map();
+  const undelivered = new Map();
+  const NOTE_TTL_MS = 24 * 60 * 60_000;
+  const pruneAgyNotes = () => {
+    const atMs = now();
+    for (const [id, sent] of agyPhoneSends) if (sent.expires <= atMs) agyPhoneSends.delete(id);
+    for (const [id, notes] of undelivered) {
+      const kept = notes.filter((note) => note.atMs + NOTE_TTL_MS > atMs);
+      if (kept.length === notes.length) continue;
+      if (kept.length) undelivered.set(id, kept);
+      else undelivered.delete(id);
+      savedTextLists.clear();
+    }
+  };
+  const agyDrop = (msgId, reason) => {
+    pruneAgyNotes();
+    const sent = agyPhoneSends.get(msgId);
+    if (!sent) return;
+    agyPhoneSends.delete(msgId);
+    const note = { atMs: now(), reason, preview: sent.preview };
+    undelivered.set(sent.threadId, [note, ...(undelivered.get(sent.threadId) ?? [])].slice(0, 5));
+    savedTextLists.clear();
+  };
+  const noteSweep = setInterval(pruneAgyNotes, 60_000).unref();
   const messageRate = new Map();
   const MESSAGE_LIVE = { status: 409, body: { error: 'Open the session on the PC to send a message.' } };
   const MESSAGE_RATE = { status: 429, body: { error: 'Too many messages. Try again in a minute.' } };
@@ -363,7 +390,8 @@ export function createAsbServer({
       || !body.files.every((id) => typeof id === 'string' && FILE_ID_RE.test(id))
       || new Set(body.files).size !== body.files.length)) return invalidMessage;
     const text = body.text.trim();
-    const points = [...text].length;
+    const characters = [...text];
+    const points = characters.length;
     if (points > 4000) return { status: 413, body: { error: 'The message is too long.' } };
     if (points < 1 && !hasFiles) return invalidMessage;
     // 2. Row: a local `claude-desktop-code` app row, a Claude Code CLI row whose reader marks it `chat`, or a local OpenCode row
@@ -455,20 +483,30 @@ export function createAsbServer({
     if (!(relayRunning || (() => machineRelay?.running?.() === true))()) return fail(MESSAGE_NO_RELAY);
     times.push(now());
     messageRate.set(device.id, times);
+    // Retain the preview before the write: a drop can reach the engine before the relay replies.
+    if (agyRow && !localOnly) {
+      pruneAgyNotes();
+      const head = points <= 60 ? text : characters.slice(0, 57).join('');
+      const cut = points <= 60 || /\s/.test(characters[57]) ? head : head.replace(/\s+\S*$/, '') || head;
+      const preview = cut.trimEnd().replace(/\s+/g, ' ') + (points > 60 ? '...' : '');
+      agyPhoneSends.set(msgId, { threadId, preview, expires: now() + AGY_MAILBOX_TTL_MS + 180_000 });
+      while (agyPhoneSends.size > 1024) agyPhoneSends.delete(agyPhoneSends.keys().next().value);
+    }
     // 7. Deliver: one `/deliver-bound`, and the mark stays for an unknown outcome (the text can have gone out).
     let outcome;
     try { outcome = await machineRelay.deliverBoundPhone(bound.binding, sender, message); }
     catch (error) {
       // A refused request before any write is a relay that cannot run; an unknown error can have sent the text, so keep the mark.
-      if ([400, 401, 404].includes(error?.status)) return fail(MESSAGE_NO_RELAY);
+      if ([400, 401, 404].includes(error?.status)) { agyPhoneSends.delete(msgId); return fail(MESSAGE_NO_RELAY); }
       await claimed?.markUsed();
       return send(200, { sent: true });
     }
-    // Contract H2: the frame of an OpenCode session lands as a synthetic message, and a Phone receipt is dropped by design,
+    // Contract H2: the frame of an OpenCode session lands as a synthetic message, and its Phone receipt is dropped by design,
     // so its write proves no receipt: `unknown`, never `submitted`. Contract H3: a Codex write gives `unknown` too (a 200 does
     // not prove that Codex loaded the thread). The phone shows the existing unknown text.
     const result = openCodeRow || codexRow || agyRow ? openCodeDeliverOutcome(outcome) : outcome;
     if (result?.outcome === 'not-sent') {
+      agyPhoneSends.delete(msgId);
       if (result.reason === 'target-unavailable' || result.reason === 'target-changed') return fail(MESSAGE_LIVE);
       if (agyRow && result.reason === 'too-large') return fail({ status: 413, body: { error: 'The message is too long.' } });
       if (result.reason === 'rate-limited') return fail(MESSAGE_RATE);
@@ -1187,7 +1225,7 @@ export function createAsbServer({
         if (relayRoute === 'homes') sendJson(response, 200, await machineRelay.homes(await readSources()));
         else if (relayRoute === 'remote-peers') sendJson(response, 200, machineRelay.remotePeers());
         else if (relayRoute === 'receipt') {
-          const result = await machineRelay.sendReceipt(await readBody(request, 64 * 1024));
+          const result = await machineRelay.sendReceipt(await readBody(request, 64 * 1024), agyDrop);
           sendJson(response, result.status, result.body);
         } else {
           const result = await machineRelay.send(await readBody(request, 2 * 1024 * 1024));
@@ -1361,9 +1399,8 @@ export function createAsbServer({
         // The rows can change in place between scans, and each such change moves the snapshot revision, so the snapshot makes the list
         // text again. The saved list and its tag are for one list text and one palette: a scan with the same content keeps them.
         const { generatedAtMs } = dashboard;
-        // `text=1` (only the phone gateway, while its text switch is on) adds `questionText` to the rows with a kept question text.
-        // It has its own saved list and tag, kept while the list text, the palette, and the question texts stay the same. With no
-        // question text it is the plain list. Without `text=1` the reply is the same as before.
+        // The phone gateway asks for `text=1` while the text switch is on. That reply can add request cards, question text,
+        // and agy drop notes. It has its own saved list and tag. The plain reply never includes the extra text.
         const text = snapshot.listText(dashboard);
         if (savedList?.text !== text || savedList.palette !== palette) {
           savedList = listEntry(text, palette, text);
@@ -1376,15 +1413,17 @@ export function createAsbServer({
           const hideApprove = Boolean(phoneDenial(request.headers, 'approve'));
           const hideMessage = Boolean(phoneDenial(request.headers, 'message'));
           const requests = (row) => phoneRequests(row).filter(({ kind }) => kind === 'approval' ? !hideApprove : !hideAnswer);
-          const key = `${+hideAnswer}${+hideApprove}${+hideMessage}`;
+          pruneAgyNotes();
+          const drops = sendTextReady() && undelivered.size ? undelivered : null;
+          const key = `${+hideAnswer}${+hideApprove}${+hideMessage}${+Boolean(drops)}`;
           const questions = questionTexts(dashboard, phoneRequests);
           if (savedQuestions !== questions) {
             savedQuestions = questions;
             savedTextLists.clear();
           }
-          if (questions || hideMessage) {
+          if (questions || hideMessage || drops) {
             if (!savedTextLists.has(key)) {
-              savedTextLists.set(key, listEntry(text, palette, questionListText(dashboard, requests, hideMessage), 'text=1\0'));
+              savedTextLists.set(key, listEntry(text, palette, questionListText(dashboard, requests, hideMessage, drops), 'text=1\0'));
             }
             entry = savedTextLists.get(key);
           }
@@ -1575,6 +1614,7 @@ export function createAsbServer({
   snapshot.attach(server);
   const stopCodexChanges = claudeQuestions?.onCodexChange(() => invalidateDashboard('asb-agent-wait', { hard: false }));
   server.once('close', () => {
+    clearInterval(noteSweep);
     clearInterval(questionTimer);
     questionTimer = null;
     stopCodexChanges?.();

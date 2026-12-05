@@ -3,7 +3,7 @@
 // with no member while a phone path is ready, and the chat marks a phone turn. Made-up data only.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import https from 'node:https';
@@ -61,10 +61,12 @@ async function fixture(t, options = {}) {
     sourceId: 'claude-desktop-code', sourceName: 'claude-desktop-code', updatedAtMs: 1_000 + index });
   const rows = options.rows ?? [desktop(1), desktop(2)];
   const state = { relay: options.relay !== false, bind: options.bind !== false, outcome: 'submitted', reason: undefined, reads: 0, slowMs: 0,
-    message: options.message !== false };
+    message: options.message !== false, sendText: true };
   const frames = [];
   const bindings = [];
+  const { sendReceipt } = createRelaySupervisor({ group: { self: () => ({ machineId: MACHINE }), peerStates: () => [] } });
   const machineRelay = {
+    sendReceipt,
     running: () => state.relay,
     deliverBoundPhone: async (binding, sender, message) => {
       // One turn of the loop between the bind and the write, so a second POST can reach the in-flight check in between.
@@ -87,6 +89,7 @@ async function fixture(t, options = {}) {
   const server = createSwitchboardServer({ sourceToken: TOKEN, pendingStatePath: false, palettePath: '', dashboardWatchPaths: [],
     sourceRegistry: registry, machineIdentity: () => ({ machineId: MACHINE, machineName: 'synthetic-pc' }), referenceScopes: () => () => SCOPE,
     machineRelay, messageReady: () => state.message, readClaudeRegistryFolder: liveInboxRead,
+    ...(options.now ? { now: options.now } : {}), sendTextReady: () => state.sendText,
     onMessage: (on) => { state.message = on; },
     bindMemberTarget: async (request) => {
       bindings.push(request);
@@ -175,6 +178,65 @@ test('an agy row can message while its Bridge receiver is live, and the route fr
   assert.equal(maxLines.status, 200);
   const tooLong = await withInbox.send(newMessage({ messageId: 'c'.repeat(32), text: Array(59).fill('x').join('\n') }));
   assert.deepEqual([tooLong.status, await tooLong.json()], [413, { error: 'The message is too long.' }]);
+});
+
+test('local agy drops use exact Phone message IDs, change the text dashboard ETag, and expire', async (t) => {
+  const agyId = randomUUID();
+  const row = { id: `agy:${agyId}`, externalId: agyId, provider: 'antigravity', surface: 'cli',
+    state: 'idle', title: 'Synthetic agy', updatedAtMs: 1_200 };
+  let at = Date.now();
+  const f = await fixture(t, { rows: [row], now: () => at, inboxRecords: [{ entrypoint: 'agy-asb-bridge', sessionId: agyId }] });
+  const dashboard = (tag = '', query = '?text=1') => fetch(`${f.base}/api/dashboard${query}`, { headers: { 'if-none-match': tag } });
+  const receipt = (id, status = 'dropped', machineId = MACHINE) => fetch(`${f.base}/api/relay/receipt`, {
+    method: 'POST', headers: { origin: f.base, 'content-type': 'application/json', 'x-asb-source-token': TOKEN },
+    body: JSON.stringify({ machineId, control: { action: 'peer_message_status', orig_msg_id: id, status, drop_reason: 'expired-in-mailbox' } }),
+  });
+  const first = await dashboard();
+  const firstTag = first.headers.get('etag');
+  const [before] = (await first.json()).threads;
+  assert.equal(before.undelivered, undefined);
+  assert.equal((await fetch(`${f.base}/api/threads/${encodeURIComponent(row.id)}/chat`)).status, 404);
+
+  for (let i = 0; i < 6; i++) {
+    const text = `${i} ${'abcdefghij '.repeat(5)}word-that-does-not-fit`;
+    assert.equal((await f.send(newMessage({ text, messageId: i.toString().repeat(32) }))).status, 200);
+  }
+  const verified = f.frames.map(({ message }) => message.msgId);
+  assert.equal((await receipt(randomUUID())).status, 200);
+  assert.equal((await receipt(verified[0], 'delivered')).status, 200);
+  assert.equal((await receipt(verified[0], 'dropped', 'f'.repeat(16))).status, 200);
+  assert.equal((await dashboard(firstTag)).status, 304);
+  at += 60 * 60_000;
+  const oldestDrop = at;
+  for (const id of verified) {
+    assert.equal((await receipt(id)).status, 200);
+    at++;
+  }
+  assert.equal((await receipt(verified[2])).status, 200, 'a duplicate cannot add another note');
+  const changed = await dashboard(firstTag);
+  assert.equal(changed.status, 200);
+  const noteTag = changed.headers.get('etag');
+  assert.notEqual(noteTag, firstTag);
+  const [after] = (await changed.json()).threads;
+  assert.deepEqual(after.undelivered, [5, 4, 3, 2, 1].map((i) => ({ atMs: oldestDrop + i, reason: 'expired-in-mailbox',
+    preview: `${i} ${'abcdefghij '.repeat(5).trimEnd()}...` })));
+  assert.deepEqual([after.state, after.pending], [before.state, before.pending]);
+  assert.equal((await dashboard(noteTag)).status, 304);
+  assert.equal((await f.rowsOf())[0].undelivered, undefined);
+  f.state.sendText = false;
+  const hidden = await dashboard(noteTag);
+  assert.equal(hidden.status, 200);
+  assert.equal((await hidden.json()).threads[0].undelivered, undefined);
+  f.state.sendText = true;
+  assert.equal((await dashboard(noteTag)).status, 304);
+  at = oldestDrop + 1 + 24 * 60 * 60_000;
+  const expired = await dashboard(noteTag);
+  assert.equal(expired.status, 200);
+  assert.equal((await expired.json()).threads[0].undelivered.length, 4);
+  at += 4;
+  const empty = await dashboard(noteTag);
+  assert.equal(empty.status, 200);
+  assert.equal((await empty.json()).threads[0].undelivered, undefined);
 });
 
 test('50 Desktop rows take one registry read per scan', async (t) => {

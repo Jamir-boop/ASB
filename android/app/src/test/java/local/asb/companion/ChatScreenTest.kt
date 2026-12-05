@@ -57,6 +57,8 @@ import local.asb.companion.ui.messageOffered
 import local.asb.companion.ui.openOnPcOffered
 import local.asb.companion.ui.canOpenLocalChatOnPc
 import local.asb.companion.ui.toolRunStartPaddingDp
+import local.asb.companion.ui.formatTime
+import local.asb.companion.ui.undeliveredNotes
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.tls.HandshakeCertificates
@@ -82,6 +84,25 @@ class ChatScreenTest {
         assertNull(history.shown(newest).older)
         val refreshed = reply(302, 331)
         assertEquals((32..331).toList(), history.refresh(newest, refreshed).shown(refreshed).turns.map { it.atMs.toInt() })
+    }
+
+    @Test fun undeliveredNotesDecodeFromTheDashboardRowAndShowOldestFirst() {
+        val old = AsbJson.decodeFromString<Thread>("""{"id":"agy:1","provider":"antigravity"}""")
+        assertTrue(undeliveredNotes(old).isEmpty())
+        val row = AsbJson.decodeFromString<Thread>("""{"id":"agy:1","provider":"antigravity","undelivered":[
+            {"atMs":300000,"reason":"other","preview":"five"},
+            {"atMs":240000,"reason":"receiver-closed","preview":"four"},
+            {"atMs":180000,"reason":"paste-unverified","preview":"three"},
+            {"atMs":120000,"reason":"expired-in-mailbox","preview":"two"},
+            {"atMs":60000,"reason":"agy-not-at-stop","preview":"one"}]}""")
+        assertEquals(listOf(
+            "Not delivered at ${formatTime(60000)}: The session was not waiting for input.\n\"one\"",
+            "Not delivered at ${formatTime(120000)}: The session did not stop within an hour.\n\"two\"",
+            "Not delivered at ${formatTime(180000)}: The text could not be checked in the terminal.\n\"three\"",
+            "Not delivered at ${formatTime(240000)}: The session closed before it read the message.\n\"four\"",
+            "Not delivered at ${formatTime(300000)}: The session did not take the message.\n\"five\"",
+        ), undeliveredNotes(row))
+        assertTrue(undeliveredNotes(row.copy(remote = true)).isEmpty())
     }
 
     private lateinit var server: MockWebServer

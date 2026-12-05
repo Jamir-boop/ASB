@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { hopChain, inbox, peers, processStart, sendFrames, socketPath, userFrame, type Frame } from '../src/claude';
 import { outboundServer, type ExactReceipt } from '../src/outbound';
-import { engineCaller, forwardOutcome, phoneName, proxyName, proxyPlan, receiptParts, type ExactEntry, type Home, type RemotePeer } from '../src/relay';
+import { agyPhoneDrop, engineCaller, forwardOutcome, phoneName, proxyName, proxyPlan, receiptParts, type ExactEntry, type Home, type RemotePeer } from '../src/relay';
 // Linux only: the engine starts the relay only on Linux and Windows, and this test uses Unix sockets and the `cat` placeholder from PATH.
 const linux = test.skipIf(process.platform !== 'linux');
 
@@ -142,6 +142,33 @@ test('receiptParts sends valid exact IDs to one sending machine, keeps legacy ID
   // An exact ID in a legacy frame never goes legacy, even when it is not valid.
   expect(parts(frame({ orig_msg_id: l1, status: 'dropped', dropped_msg_ids: [x, l1] }), 'other-row')).toEqual({
     legacy: { action: 'peer_message_status', orig_msg_id: l1, status: 'dropped', dropped_msg_ids: [l1] } });
+});
+
+test('only the matched agy Phone drop and its reverse row survive through the mailbox deadline', () => {
+  const orig = randomUUID();
+  const machineId = 'a'.repeat(16);
+  const sessionId = randomUUID();
+  const rowKey = 'phone-row';
+  const atMs = 1000;
+  const now = atMs + 60 * 60_000;
+  const entry = { rowKey, machineId, atMs, pid: 1, procStart: 'first', messagingSocketPath: '/first.sock', agyPhoneSession: sessionId };
+  const writer = { entrypoint: 'agy-asb-bridge', sessionId };
+  const frame = { msgV: 1, action: 'peer_message_status', status: 'dropped', orig_msg_id: orig, drop_reason: 'receiver-closed',
+    dropped_msg_ids: [orig, randomUUID()] } as Parameters<typeof agyPhoneDrop>[0];
+  const exact = new Map([[orig, entry]]);
+  expect(agyPhoneDrop(frame, rowKey, writer, exact, now)).toEqual({ machineId, control: { action: 'peer_message_status', status: 'dropped',
+    orig_msg_id: orig, drop_reason: 'receiver-closed' } });
+  expect(agyPhoneDrop({ ...frame, orig_msg_id: randomUUID() }, rowKey, writer, exact, now)).toBeUndefined();
+  expect(agyPhoneDrop(frame, 'different-phone-row', writer, exact, now)).toBeUndefined();
+  expect(agyPhoneDrop(frame, rowKey, { ...writer, sessionId: randomUUID() }, exact, now)).toBeUndefined();
+  expect(agyPhoneDrop(frame, rowKey, { ...writer, entrypoint: 'cli' }, exact, now)).toBeUndefined();
+  expect(agyPhoneDrop(frame, rowKey, writer, exact, now + 120_000)).toBeUndefined();
+  const peer = { ...remotePeer('claude', false), machineId, agent: 'phone' as const, name: 'Phone' };
+  const need = { home: '/test', machineId, sessionId: peer.sessionId, atMs, peer };
+  const homes = [home('/test', 'auto', false)];
+  expect(proxyPlan(homes, [], [need], now).get('/test')).toEqual([]);
+  expect(proxyPlan(homes, [], [{ ...need, agyPhoneUntil: now + 120_000 }], now).get('/test')).toEqual([peer]);
+  expect(proxyPlan(homes, [], [{ ...need, agyPhoneUntil: now }], now).get('/test')).toEqual([]);
 });
 
 test('the relay refuses an invalid environment', async () => {
@@ -464,7 +491,7 @@ linux.each([false, true])('/deliver-bound writes one frame to the bound record o
   }
 }, 30_000);
 
-linux('/deliver-bound with a phone sender writes a Phone row frame with no from-mode, and a frame on that row is dropped', async () => {
+linux.each(['cli', 'agy-asb-bridge'])('/deliver-bound from Phone is write-only except for exact agy drop receipts (%s)', async (entrypoint) => {
   const root = mkdtempSync('/tmp/asb-relay-phone-');
   mkdirSync(join(root, 'claude', 'sessions'), { recursive: true, mode: 0o700 });
   mkdirSync(join(root, 's'), { mode: 0o700 });
@@ -481,7 +508,7 @@ linux('/deliver-bound with a phone sender writes a Phone row frame with no from-
     sends.push(await request.json());
     return Response.json({ ok: true, outcome: 'socket-written' });
   } });
-  const target = await agent(home1, join(root, 's'), 'cli-one', 'cli');
+  const target = await agent(home1, join(root, 's'), 'cli-one', entrypoint);
   const row = peers(home1).find(peer => peer.entrypoint !== 'asb-relay')!;
   let relay: Relay | undefined;
   try {
@@ -515,13 +542,19 @@ linux('/deliver-bound with a phone sender writes a Phone row frame with no from-
     expect(secondFrame.type === 'user' && secondFrame.message.content).toContain('from-name="Phone-2"');
     const sentBefore = sends.length;
 
-    // A frame that arrives on a Phone row is dropped: no forward, no receipt, nothing sent anywhere.
+    // Phone rows never forward user frames, delivery confirmations or unrelated drops.
     await sendFrames(home1, firstRow, [userFrame(firstRow, target.address, 'cli-one', target.sessionId, randomUUID(), 'answer', 'prompting', null, [])]);
     await sendFrames(home1, firstRow, [{ msgV: 1, type: 'control', msg_id: randomUUID(), from: target.address, session_id: first.sessionId,
       action: 'peer_message_status', orig_msg_id: firstId, status: 'delivered' }]);
+    const drop = { msgV: 1, type: 'control', msg_id: randomUUID(), from: target.address, session_id: first.sessionId,
+      action: 'peer_message_status', orig_msg_id: firstId, status: 'dropped', drop_reason: 'paste-unverified' } as const;
+    await sendFrames(home1, firstRow, [{ ...drop, orig_msg_id: secondId }, { ...drop, drop_reason: 'queue-full' }, drop]);
+    if (entrypoint === 'agy-asb-bridge') await until(() => receipts.length);
     await Bun.sleep(300);
     expect(sends).toHaveLength(sentBefore);
-    expect(receipts).toEqual([]);
+    expect(receipts).toEqual(entrypoint === 'agy-asb-bridge' ? [{ machineId: first.machineId, control: {
+      action: drop.action, status: drop.status, orig_msg_id: firstId, drop_reason: drop.drop_reason,
+    } }] : []);
 
     // A non-phone reverse row still forwards as before: the target writes to it and the engine gets the send.
     const claudeId = randomUUID();

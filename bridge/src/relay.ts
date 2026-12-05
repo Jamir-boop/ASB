@@ -8,7 +8,7 @@ import { z } from 'zod';
 import { hopChain, inbox, maxLineLength, ownedJson, peerAddress, peers, privateDirectory, processStart, removePeerKey, senderMode, sendFrames,
   SendRefused, serializeFrame, socketPath, userFrame, uuid, writePeerKey, type Frame, type Peer } from './claude';
 import { isWindows, keyName, pidDomain } from './platform';
-import { safeAgyText } from '../../src/agy-mailbox.mjs';
+import { AGY_MAILBOX_TTL_MS, safeAgyText } from '../../src/agy-mailbox.mjs';
 import { peerHeader } from './delivery';
 import { PLACEHOLDER } from './placeholder';
 import { bindingSchema, boundPeer, exactReceiptSchema, requestReceiver, sendBound } from './outbound';
@@ -38,7 +38,7 @@ const sendReplySchema = z.union([z.strictObject({ ok: z.literal(true), outcome: 
 export type Home = z.infer<typeof homeSchema>;
 export type RemotePeer = z.infer<typeof remoteSchema>;
 // `peer` is the data of the last delivery that needed the row, for a sender that is not listed yet.
-export type ReverseNeed = { home: string; machineId: string; sessionId: string; atMs: number; peer: RemotePeer };
+export type ReverseNeed = { home: string; machineId: string; sessionId: string; atMs: number; peer: RemotePeer; agyPhoneUntil?: number };
 type Reply = z.infer<typeof replySchema>;
 // The body of POST /deliver-bound: the engine's own binding of one exact member send (src/machine-relay.mjs).
 const deliverBoundSchema = z.strictObject({ binding: bindingSchema, sender: senderSchema, message: messageSchema });
@@ -49,10 +49,23 @@ type BoundReply = { outcome: 'submitted' | 'unknown' } | { outcome: 'not-sent'; 
 // The last exact member sends of this relay (oldest out first), and the window of their receipts.
 const EXACT_IDS = 1024;
 const EXACT_RECEIPT_MS = 30 * 60_000;
+const AGY_PHONE_RECEIPT_MS = AGY_MAILBOX_TTL_MS + 120_000;
+const AGY_DROP_REASONS = new Set(['agy-not-at-stop', 'expired-in-mailbox', 'paste-unverified', 'receiver-closed']);
 // One exact member send: the reverse row that got the frame, the sending machine, and the bound target process.
-export type ExactEntry = { rowKey: string; machineId: string; pid: number; procStart: string; messagingSocketPath: string; atMs: number };
+export type ExactEntry = { rowKey: string; machineId: string; pid: number; procStart: string; messagingSocketPath: string; atMs: number; agyPhoneSession?: string };
 type StatusFrame = Extract<Frame, { action: 'peer_message_status' }>;
 type Control = Record<string, unknown> & { orig_msg_id: string };
+
+export function agyPhoneDrop(frame: StatusFrame, rowKey: string, writer: Pick<Peer, 'entrypoint' | 'sessionId'>,
+  exact: ReadonlyMap<string, ExactEntry>, nowMs: number) {
+  const { action, orig_msg_id, status, drop_reason } = frame;
+  const entry = exact.get(orig_msg_id);
+  // A restarted receiver can still withdraw an input for the same agy conversation.
+  if (status !== 'dropped' || !drop_reason || !AGY_DROP_REASONS.has(drop_reason) || writer.entrypoint !== 'agy-asb-bridge'
+    || !entry?.agyPhoneSession || entry.agyPhoneSession !== writer.sessionId || entry.rowKey !== rowKey
+    || nowMs - entry.atMs >= AGY_PHONE_RECEIPT_MS) return;
+  return { machineId: entry.machineId, control: { action, orig_msg_id, status, drop_reason } };
+}
 
 // Splits one receipt frame into its exact part (for one sending machine) and its legacy part. An exact ID never goes on
 // the legacy path: an exact ID that is not valid is dropped. `writer` is the verified local session that wrote the frame.
@@ -134,7 +147,8 @@ export function proxyPlan(homes: Home[], remote: RemotePeer[], reverse: ReverseN
     const reverseRows = reverse.filter(need => need.home === home.path).flatMap(need => {
       const listed = remote.find(peer => peer.machineId === need.machineId && peer.sessionId === need.sessionId);
       // A phone row keeps its phone rules even if a listing names the same session.
-      return nowMs - need.atMs < (listed ? REVERSE_MS : UNLISTED_MS) ? [need.peer.agent === 'phone' ? need.peer : listed ?? need.peer] : [];
+      if ((need.agyPhoneUntil ?? 0) <= nowMs && nowMs - need.atMs >= (listed ? REVERSE_MS : UNLISTED_MS)) return [];
+      return [need.peer.agent === 'phone' ? need.peer : listed ?? need.peer];
     });
     const needed = new Set(reverseRows.map(peer => rowKey(home.path, peer.machineId, peer.sessionId)));
     const isNeeded = (peer: RemotePeer) => needed.has(rowKey(home.path, peer.machineId, peer.sessionId));
@@ -331,8 +345,15 @@ async function main() {
   };
 
   async function forward(row: Row, frame: Frame) {
-    // A Phone reverse row is write-only: its frames go nowhere, also not as receipts (contract P2a).
-    if (row.peer.agent === 'phone') return;
+    // A Phone reverse row is write-only except for an exact agy drop receipt.
+    if (row.peer.agent === 'phone') {
+      if (frame.type !== 'control' || frame.action !== 'peer_message_status' || frame.status !== 'dropped'
+        || !exactIds.get(frame.orig_msg_id)?.agyPhoneSession) return;
+      const writer = await findSender(row.home, frame.from);
+      const receipt = writer && agyPhoneDrop(frame, row.key, writer, exactIds, Date.now());
+      if (receipt) await call('/api/relay/receipt', receipt).catch(() => {});
+      return;
+    }
     if (frame.type === 'control' && frame.action !== 'peer_message_status') return;
     const sender = await findSender(row.home, frame.from);
     if (!sender) return;
@@ -391,14 +412,15 @@ async function main() {
     if (!home || !target) return notSent('target-changed');
     let reverse: Row;
     try { reverse = await reverseRow(home.path, sender); } catch { return notSent('target-unavailable'); }
-    if (target.entrypoint === 'agy-asb-bridge' && sender.agent === 'phone'
-      && !safeAgyText(`${peerHeader(sender.sessionId, reverse.record.name, undefined, 'Reply with asb-bridge send_message.')}\n${message.text}`)) return notSent('too-large');
+    const agyPhone = target.entrypoint === 'agy-asb-bridge' && sender.agent === 'phone';
+    if (agyPhone && !safeAgyText(`${peerHeader(sender.sessionId, reverse.record.name, undefined, 'Reply with asb-bridge send_message.')}\n${message.text}`)) return notSent('too-large');
     const frame = userFrame(target, reverse.address, reverse.record.name, sender.sessionId, message.msgId, message.text, sender.mode, null, message.hopChain);
     try { serializeFrame(frame); } catch { return notSent('too-large'); }
     // Before the write: the target can send its receipt within the 150 ms flush of sendFrames. A not-sent write
     // gives the target no frame, so no receipt with this ID comes.
     keepExact(message.msgId, { rowKey: reverse.key, machineId: sender.machineId, pid: binding.pid, procStart: binding.procStart,
-      messagingSocketPath: binding.messagingSocketPath, atMs: Date.now() });
+      messagingSocketPath: binding.messagingSocketPath, atMs: Date.now(),
+      ...(agyPhone && sender.machineId === self.machineId ? { agyPhoneSession: target.sessionId } : {}) });
     try { await sendBound(home.path, binding, [frame], () => !closing); }
     catch (error) {
       if (!(error instanceof SendRefused)) return { outcome: 'unknown' };
@@ -495,8 +517,17 @@ async function main() {
       if (Date.now() - lastOkAtMs >= 30_000) await serialize(async () => { for (const row of [...rows.values()]) await removeRow(row); });
       return;
     }
-    for (const [key, need] of needs) if (Date.now() - need.atMs >= REVERSE_MS) needs.delete(key);
-    await serialize(() => apply(proxyPlan(self.homes, remote, [...needs.values()])));
+    await serialize(() => {
+      const now = Date.now();
+      const agyPhoneDeadlines = new Map<string, number>();
+      for (const entry of exactIds.values()) {
+        const until = entry.atMs + AGY_PHONE_RECEIPT_MS;
+        if (entry.agyPhoneSession && until > (agyPhoneDeadlines.get(entry.rowKey) ?? now)) agyPhoneDeadlines.set(entry.rowKey, until);
+      }
+      for (const [key, need] of needs) if (now - need.atMs >= REVERSE_MS && !agyPhoneDeadlines.has(key)) needs.delete(key);
+      const reverse = [...needs].map(([key, need]) => ({ ...need, agyPhoneUntil: agyPhoneDeadlines.get(key) }));
+      return apply(proxyPlan(self.homes, remote, reverse, now));
+    });
   }
   const loop = async () => {
     await tick().catch(() => log('ASB relay: cannot update the proxy rows.'));

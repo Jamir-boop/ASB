@@ -23,6 +23,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
@@ -137,6 +139,18 @@ const val SEND_ONLY_NOTE = "Chat history is not read for Antigravity CLI session
  * Whether the screen shows a chat to read. An agy row (`antigravity`) opens this screen to send only: ASB reads no agy chat.
  */
 fun chatReadable(row: Thread?): Boolean = row?.provider != "antigravity"
+
+internal fun undeliveredNotes(row: Thread?): List<String> = if (row?.provider != "antigravity" || row.remote) emptyList()
+else row.undelivered.asReversed().map { note ->
+    val reason = when (note.reason) {
+        "agy-not-at-stop" -> "The session was not waiting for input."
+        "expired-in-mailbox" -> "The session did not stop within an hour."
+        "paste-unverified" -> "The text could not be checked in the terminal."
+        "receiver-closed" -> "The session closed before it read the message."
+        else -> "The session did not take the message."
+    }
+    "Not delivered at ${formatTime(note.atMs)}: $reason\n\"${note.preview}\""
+}
 
 /**
  * What the screen shows: the last good [reply] (turns and more) and the ETag of its 200 reply, the switch off, no chat, or a
@@ -602,6 +616,14 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                     ) {
                         Text(jumpToLatestLabel(hasNewReply), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     }
+                }
+            }
+            val notes = undeliveredNotes(row)
+            if (notes.isNotEmpty()) {
+                Column(Modifier.weight(1f, fill = false).fillMaxWidth()
+                    .verticalScroll(rememberScrollState(), reverseScrolling = true).padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (note in notes) Text(note, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp, color = colors.muted)
                 }
             }
             val canMessage = row?.canMessage

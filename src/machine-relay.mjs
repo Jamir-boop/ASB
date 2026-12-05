@@ -500,12 +500,14 @@ export function createRelaySupervisor({ group, port, sourceToken, root = ROOT, e
       return { peers: others().filter(online).flatMap((state) => lists.get(state.member.machineId).peers.map((peer) => ({
         machineId: state.member.machineId, machineName: state.member.name, online: true, ...peer }))) };
     },
-    // POST /api/relay/receipt: the receipt of an exact send to this machine goes back to the sending member only, as one
-    // control POST. No v1 request. `sent` says that the request went out.
-    async sendReceipt(body) {
+    // POST /api/relay/receipt: a local Phone drop stays here; an exact member receipt goes to that member in one control POST.
+    // No v1 request. `sent` says that the request went out.
+    async sendReceipt(body, onPhoneDrop) {
       if (!validReceiptBody(body)) return INVALID;
-      // The receipt of a phone answer names this machine as its sender: there is no member to send it to.
-      if (body.machineId === selfId()) return { status: 200, body: { sent: false } };
+      if (body.machineId === selfId()) {
+        if (body.control.status === 'dropped' && body.control.drop_reason) onPhoneDrop?.(body.control.orig_msg_id, body.control.drop_reason);
+        return { status: 200, body: { sent: false } };
+      }
       const state = others().find((item) => item.member.machineId === body.machineId);
       if (!state?.online) return { status: 200, body: { sent: false } };
       try {

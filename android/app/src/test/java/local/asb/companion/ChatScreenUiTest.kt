@@ -58,6 +58,8 @@ import kotlinx.serialization.json.jsonPrimitive
 import local.asb.companion.data.AsbJson
 import local.asb.companion.data.Endpoint
 import local.asb.companion.data.Thread
+import local.asb.companion.data.UndeliveredMessage
+import local.asb.companion.ui.undeliveredNotes
 import local.asb.companion.net.AsbApi
 import local.asb.companion.net.MemoryPaths
 import local.asb.companion.net.sha256Hex
@@ -307,7 +309,10 @@ class ChatScreenUiTest {
     @Test fun aSendOnlyAgyRowAsksNoChatAndPostsTheMessageFromItsComposer() {
         // A live agy row: no chat reader (chat is absent), canMessage true.
         val agy = Thread(id = "agy:88888888-8888-4888-8888-888888888888", provider = "antigravity", title = "Made-up agy",
-            state = "idle", canMessage = true)
+            state = "idle", canMessage = true, undelivered = listOf(
+                UndeliveredMessage(120000, "expired-in-mailbox", "New preview"),
+                UndeliveredMessage(60000, "agy-not-at-stop", "Old preview"),
+            ))
         compose.setContent {
             val open = remember { mutableStateOf(false) }
             if (open.value) ChatScreen(api, "", agy.id, agy, listOf(agy), onBack = {})
@@ -316,6 +321,11 @@ class ChatScreenUiTest {
         compose.onNodeWithText("Chat").assertDoesNotExist()
         compose.onNodeWithText("Message").performClick()
         compose.waitUntil(20_000) { textShown(SEND_ONLY_NOTE) }
+        val notes = undeliveredNotes(agy)
+        val oldNote = compose.onNodeWithText(notes[0]).assertIsDisplayed().getUnclippedBoundsInRoot()
+        val newNote = compose.onNodeWithText(notes[1]).assertIsDisplayed().getUnclippedBoundsInRoot()
+        val composer = compose.onNode(hasSetTextAction()).getUnclippedBoundsInRoot()
+        assertTrue(oldNote.top < newNote.top && newNote.top < composer.top)
         // No /chat request at all: the screen is send-only.
         assertEquals(0, chatCalls.get())
         assertEquals(0, chatPaths.size)

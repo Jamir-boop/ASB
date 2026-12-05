@@ -4,6 +4,8 @@ ASB has its own release series. The retained Agent Mission Control releases are 
 
 ## Unreleased
 
+- Phone: a local Antigravity CLI message that ASB Bridge `0.11.4` reports as dropped shows `Not delivered` above the message field, with its reason and a short preview.
+
 - On Linux, an open board stays open when you install, remove, or switch the engine start-at-login mode.
 - Phone: a new question alerts even when the same session still waits for approval, and a new approval alerts while a question stays open. If both change in one check, one alert shows both.
 - Android Messages opens a thread at the newest message after its layout is stable. A touch cancels the automatic scroll.
