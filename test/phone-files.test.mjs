@@ -1,4 +1,4 @@
-import test, { after } from 'node:test';
+import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -22,6 +22,7 @@ import { createPhoneFiles, decodeFileName, FILE_IN_FLIGHT, FILE_MISSING, FILE_TO
 import { createPhoneGateway, phoneSettingsPath } from '../src/phone-gateway.mjs';
 import { createPhoneVoice, IN_FLIGHT as VOICE_IN_FLIGHT } from '../src/phone-voice.mjs';
 import { createSwitchboardServer } from '../src/switchboard.mjs';
+import { fileTls, gatewayEnv } from './phone-tls.mjs';
 
 let hasOpenSsl = true;
 try { execFileSync('openssl', ['version'], { stdio: 'ignore' }); } catch { hasOpenSsl = false; }
@@ -53,9 +54,7 @@ async function freePort() {
   return port;
 }
 
-// One certificate for the file: on Windows each one is a Windows PowerShell run.
-const tlsDir = await mkdtemp(path.join(os.tmpdir(), 'asb-files-tls-'));
-after(() => rm(tlsDir, { recursive: true, force: true }));
+const certificate = fileTls('asb-files-tls-');
 
 async function storage(t) {
   const home = await mkdtemp(path.join(os.tmpdir(), 'asb-files-test-'));
@@ -69,13 +68,11 @@ async function storage(t) {
   const settingsPath = phoneSettingsPath(env);
   return {
     home,
-    // The gateway gets every ASB path below. On Windows it runs Windows PowerShell 5.1 in this env for its certificate, so it
-    // gets the whole env, as from the engine: with only the temp keys, one certificate took 18 to 30 s on the Windows CI.
-    env: process.platform === 'win32' ? { ...process.env, ...env } : env,
+    env: gatewayEnv(env),
     settingsPath,
     messagePath: path.join(path.dirname(settingsPath), 'phone-message.json'),
     filesDir: path.join(env.XDG_STATE_HOME, 'asb', 'phone-files'),
-    tlsDir,
+    tlsDir: certificate.dir,
   };
 }
 
