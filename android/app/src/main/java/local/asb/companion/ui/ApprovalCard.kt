@@ -45,7 +45,8 @@ fun approvalHeading(approval: PhoneApproval): String = "Approval request: ${appr
 /**
  * The approval card of the inspector: the typed deny note and the state, in memory only.
  */
-data class ApprovalCard(val requestId: String, val note: String = "", val status: CardStatus = CardStatus.Ready, val armed: Boolean = false) {
+data class ApprovalCard(val requestId: String, val note: String = "", val status: CardStatus = CardStatus.Ready, val armed: Boolean = false,
+    val serverText: String = "") {
     constructor(approval: PhoneApproval) : this(approval.requestId)
 
     val locked: Boolean get() = status == CardStatus.Sending || status == CardStatus.Sent || status == CardStatus.Closed ||
@@ -93,6 +94,7 @@ data class ApprovalCard(val requestId: String, val note: String = "", val status
         offline -> "Offline"
         status == CardStatus.Off -> "Approvals are off on the PC."
         status == CardStatus.Refused -> "The PC did not take this answer."
+        status == CardStatus.ServerText -> serverText
         else -> null
     }
 
@@ -102,7 +104,7 @@ data class ApprovalCard(val requestId: String, val note: String = "", val status
 }
 
 /**
- * The row whose inspector a notification tap opens: a row with an open question or approval.
+ * The row whose chat or inspector a notification tap opens: a row with an open question or approval.
  */
 fun answerRowToOpen(tag: String, rows: List<Thread>): Thread? {
     val key = tag.substringBeforeLast(':', "").ifEmpty { return null }

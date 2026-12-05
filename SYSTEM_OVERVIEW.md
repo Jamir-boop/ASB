@@ -896,7 +896,14 @@ Android card taps: `SessionsScreen` opens chat when the dashboard engine has
 `sendText` on and `chatOffered` applies. The list reads that engine’s switch
 from hello every 5 seconds while the list is in view. `messageOffered` opens the send-only
 chat for an eligible Antigravity CLI row. Other taps and all holds open the
-inspector. Open on the PC stays an explicit action in the inspector or chat.
+inspector. A Needs input notification uses the same tap rule after a fresh
+list read. The shared panels in `ui/RequestCards.kt` show requests at the end
+of chat, approval first, above the composer. The inspector shows them only
+for rows without chat or messaging. Chat keeps each draft and result by
+request ID in memory above the chat and dashboard polls. A reply that the
+chat shows as a Phone turn replaces its next-step result card. Submission
+does not change the answer route or body. Open on the PC stays an explicit
+action in the inspector or chat.
 Mute has its own page in the same inspector popup. The phone menu has Usage
 and Settings, not Messages. The PC Messages window and the activity routes
 stay. The card message light still uses the dashboard `messages` row ID pairs

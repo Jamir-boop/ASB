@@ -77,6 +77,7 @@ import local.asb.companion.ui.UsageScreen
 import local.asb.companion.ui.PairScreen
 import local.asb.companion.ui.PairingViewModel
 import local.asb.companion.ui.QuestionTap
+import local.asb.companion.ui.SessionDashboardPoll
 import local.asb.companion.ui.SessionsScreen
 import local.asb.companion.ui.SessionsViewModel
 import local.asb.companion.ui.SettingsScreen
@@ -245,11 +246,12 @@ private fun PairedApp(
         // Chat and Usage read from the engine that supplied the dashboard.
         val sessionState = sessionsModel.state.collectAsStateWithLifecycle().value
         val engine = sessionState.engine
-        if (screen == Screen.CHAT && chatRow != null) {
+        if (screen == Screen.SESSIONS || screen == Screen.CHAT) SessionDashboardPoll(sessionsModel)
+        if (screen == Screen.CHAT && chatRow != null && !sessionState.revoked) {
             // The dashboard row gives the composer its canMessage and its state; a row that leaves the board drops the composer.
             val chatThread = sessionState.dashboard?.threads?.firstOrNull { it.id == chatRow }
             ChatScreen(api, engine, chatRow!!, chatThread, sessionState.dashboard?.threads.orEmpty(),
-                onBack = { screen = Screen.SESSIONS })
+                onBack = { screen = Screen.SESSIONS }, requestModel = sessionsModel, offline = sessionState.offline)
         } else if (screen == Screen.USAGE) {
             UsageScreen(api, engine, onBack = { screen = Screen.SESSIONS })
         } else if (screen == Screen.CONNECTION) {

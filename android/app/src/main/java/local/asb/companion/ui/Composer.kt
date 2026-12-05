@@ -249,7 +249,8 @@ internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFi
     onField: (TextFieldValue) -> Unit, onPick: (MentionItem) -> Unit, onSend: () -> Unit, atPrompt: Boolean = false,
     attach: Boolean = false, onAttach: (AttachmentKind) -> Unit = {}, onRemoveAttachment: (String) -> Unit = {},
     onDismissMention: () -> Unit = {}, showRefusalOpen: Boolean = false, openingOnPc: Boolean = false,
-    openOnPcNote: String = "", onOpenOnPc: () -> Unit = {}, cannotReachPc: Boolean = false) {
+    openOnPcNote: String = "", onOpenOnPc: () -> Unit = {}, cannotReachPc: Boolean = false,
+    messageLabel: String = "Message") {
     val colors = activityColors()
     val disabledSend = remember(colors) { disabledSendButtonColors(colors) }
     var attachMenu by remember { mutableStateOf(false) }
@@ -264,7 +265,7 @@ internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFi
             onValueChange = onField,
             enabled = !composer.locked,
             maxLines = 6,
-            label = { Text("Message") },
+            label = { Text(messageLabel) },
             placeholder = { Text("Type @ to mention a session") },
             textStyle = MaterialTheme.typography.bodyMedium,
             colors = OutlinedTextFieldDefaults.colors(

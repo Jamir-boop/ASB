@@ -47,7 +47,7 @@ The Android app can answer questions from the Codex app, Codex CLI, Claude Deskt
 
 1. In Preferences > Phone, turn on **Send message text to phones**, then **Answer questions from phones** (off by default). Phone access must be on. Pair a phone with this PC or another machine in its group.
 2. Run `asb agent claude-hook install` for Claude, `asb agent agy-hook install` for agy, or `asb bridge install --opencode` for OpenCode 2. The Claude install adds one hook to the Claude settings of each Claude profile that ASB reads, and keeps the old file as `settings.json.asb-backup`. `asb agent claude-hook status` shows the state, and `asb agent claude-hook remove` takes the hook out.
-3. Update the phone app: the question card is in the app from this build on. A tap on a Needs input notification opens it.
+3. Update the phone app. Questions and approvals show at the end of the session chat, above the message field. When the session offers no chat or messaging, they show in the session inspector. A Needs input notification opens the same view as a tap on the session card.
 
 A Claude Desktop Code session can also end its turn with a next-step question (the question and buttons under its last message). The phone shows it as a card with the reply buttons and an Other field, and sends your reply into the live session as a message from `Phone`. The steps that the app itself does (for example Commit) show as `On the PC: <label>` lines. The session must be open on the PC. Claude sessions in bypass mode take phone messages only with crossSessionInbound set to accept; else Claude holds them for review on the PC. The ASB message relay sends the reply, so the PC needs Bun.
 

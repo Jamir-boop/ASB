@@ -55,6 +55,7 @@ data class UiState(
     val lastUpdateMs: Long = 0,
     /** The PC switch for message text on the engine on screen; null before a read or from an older PC. */
     val sendText: Boolean? = null,
+    val sendTextRead: Boolean = false,
 )
 
 class SessionsViewModel(
@@ -124,7 +125,7 @@ class SessionsViewModel(
     /** Reads the message text switch before the cards offer chat for this engine. */
     suspend fun refreshSendText(engine: String) {
         val value = try { api.messageText(engine) } catch (_: AsbError) { null }
-        mutableState.update { if (it.engine == engine) it.copy(sendText = value) else it }
+        mutableState.update { if (it.engine == engine) it.copy(sendText = value, sendTextRead = true) else it }
     }
 
     fun refresh() {
@@ -198,20 +199,22 @@ class SessionsViewModel(
 
     /**
      * Sends [answers] to the open question [requestId] of row [id] on the engine on screen. [done] gets the reply before the board
-     * refresh, or null after an error (the row error shows it, as for the other actions).
+     * refresh. In chat [resultOnCard] selects the card, and [onError] gives it the error text.
      */
     fun answer(id: String, requestId: String, answers: List<PhoneAnswer>, nextStep: Boolean = false,
-               done: (AnswerReply?) -> Unit) =
-        sendAnswer(id, requestId, done, ::answerBanner) { api.answer(id, requestId, answers, it, nextStep) }
+               resultOnCard: (() -> Boolean)? = null, onError: (String) -> Unit = {}, done: (AnswerReply?) -> Unit) =
+        sendAnswer(id, requestId, resultOnCard, onError, done, ::answerBanner) { api.answer(id, requestId, answers, it, nextStep) }
 
     /** Allows or denies the open approval [requestId] of row [id], as [answer] does for a question; [plan] picks the banner words. */
-    fun decide(id: String, requestId: String, decision: Decision, note: String?, plan: Boolean, done: (AnswerReply?) -> Unit) =
-        sendAnswer(id, requestId, done, { approvalBanner(it, decision, plan) }) { api.decide(id, requestId, decision, note, it) }
+    fun decide(id: String, requestId: String, decision: Decision, note: String?, plan: Boolean,
+               resultOnCard: (() -> Boolean)? = null, onError: (String) -> Unit = {}, done: (AnswerReply?) -> Unit) =
+        sendAnswer(id, requestId, resultOnCard, onError, done, { approvalBanner(it, decision, plan) }) { api.decide(id, requestId, decision, note, it) }
 
     // The answers in flight, request ID -> row ID: a row with two cards sends both answers, each once.
     private val answering = mutableMapOf<String, String>()
 
-    private fun sendAnswer(id: String, requestId: String, done: (AnswerReply?) -> Unit, banner: (AnswerReply) -> String?,
+    private fun sendAnswer(id: String, requestId: String, resultOnCard: (() -> Boolean)?, onError: (String) -> Unit,
+                           done: (AnswerReply?) -> Unit, banner: (AnswerReply) -> String?,
                            call: suspend (engine: String) -> AnswerReply) {
         // A row action in flight still holds the answers; another answer of the row does not.
         if (state.value.revoked || requestId in answering || (id in state.value.busyIds && id !in answering.values)) { done(null); return }
@@ -224,8 +227,15 @@ class SessionsViewModel(
                     if (state.value.revoked) return@withLock
                     val reply = call(state.value.engine)
                     currentCoroutineContext().ensureActive()
-                    // The next read drops the answered question and its card, so the banner keeps the result in view.
-                    banner(reply)?.let { banner -> mutableState.update { it.copy(banner = banner) } }
+                    // The inspector can close after a reply. In chat the result stays on the card instead.
+                    if (resultOnCard?.invoke() != true) {
+                        val message = banner(reply) ?: if (resultOnCard != null) when (reply) {
+                            is AnswerReply.Text -> reply.message
+                            AnswerReply.Off -> "The PC does not allow this answer."
+                            else -> "The PC did not take this answer."
+                        } else null
+                        if (message != null) showBanner(message)
+                    }
                     mutableState.update { it.copy(actionErrors = it.actionErrors - id,
                         lastError = it.lastError.takeIf { e -> e != it.actionErrors[id] }) }
                     replied = true
@@ -235,8 +245,12 @@ class SessionsViewModel(
                 }
             } catch (cause: AsbError) {
                 currentCoroutineContext().ensureActive()
-                showError(cause)
-                cause.message?.let { message -> mutableState.update { it.copy(actionErrors = it.actionErrors + (id to message)) } }
+                if (resultOnCard?.invoke() == true && cause !== AsbError.NotPaired) {
+                    onError(cause.message ?: "The PC did not take this answer.")
+                } else {
+                    showError(cause)
+                    cause.message?.let { message -> mutableState.update { it.copy(actionErrors = it.actionErrors + (id to message)) } }
+                }
             } finally {
                 if (!replied) done(null)
                 answering.remove(requestId)
@@ -282,6 +296,7 @@ class SessionsViewModel(
                     val kept = old.actionErrors.filterKeys { id -> id in now && now[id] == before[id] }
                     old.copy(dashboard = dashboard, offline = false, path = api.endpoint?.kind, engine = engine,
                         sendText = old.sendText.takeIf { engine == old.engine },
+                        sendTextRead = engine == old.engine && old.sendTextRead,
                         lastUpdateMs = if (dashboard != null) System.currentTimeMillis() else old.lastUpdateMs,
                         // A poll that ends an offline state (a dashboard failure, or an action that could not reach
                         // ASB) clears its stale message; another action error stays for its snackbar until its row error goes.

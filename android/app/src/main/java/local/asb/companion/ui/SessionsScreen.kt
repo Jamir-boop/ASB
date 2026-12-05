@@ -126,12 +126,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.foundation.selection.selectableGroup
 import local.asb.companion.data.PhoneQuestion
 import local.asb.companion.data.PhoneApproval
-import local.asb.companion.net.Decision
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -142,7 +138,6 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -188,6 +183,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import local.asb.companion.R
@@ -230,6 +226,15 @@ import local.asb.companion.data.mixColor
 import local.asb.companion.data.luminance
 import local.asb.companion.data.readableColor
 import kotlin.math.roundToInt
+
+/** Keep the same dashboard read alive when the list opens or closes a chat. */
+@Composable
+internal fun SessionDashboardPoll(viewModel: SessionsViewModel) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(viewModel, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { viewModel.poll() }
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -387,7 +392,7 @@ fun SessionsScreen(
     LaunchedEffect(viewModel, lifecycleOwner, state.revoked) {
         if (!state.revoked) lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             try {
-                viewModel.poll()
+                awaitCancellation()
             } finally {
                 motionGeneration++
                 flights = emptyList()
@@ -515,13 +520,17 @@ fun SessionsScreen(
         val engine = state.engine
         PollWhileResumed(viewModel, engine, intervalMs = { 5_000L }) { viewModel.refreshSendText(engine) }
     }
-    // A notification tap opens the inspector of its row after the next dashboard read, only while that row of the list on
-    // screen has an open question. The panel anchors at the top left of the safe area, as the card can be off screen.
-    LaunchedEffect(questionTap, state.lastUpdateMs) {
+    // A notification tap uses the same destination as a card tap, after a fresh list and its engine's text switch.
+    LaunchedEffect(questionTap, state.lastUpdateMs, state.sendTextRead) {
         val tap = questionTap ?: return@LaunchedEffect
         if (state.lastUpdateMs <= tap.atMs) return@LaunchedEffect
-        answerRowToOpen(tap.tag, rows)?.let { keyboard?.hide(); inspector = it.id to Offset.Zero }
+        val row = answerRowToOpen(tap.tag, threads)
+        if (row != null && opensPhoneChat(row, true) && !state.sendTextRead) return@LaunchedEffect
         onQuestionTapDone()
+        if (row != null) {
+            keyboard?.hide()
+            if (opensPhoneChat(row, state.sendText)) onChat(row.id) else inspector = row.id to Offset.Zero
+        }
     }
     LaunchedEffect(state.lastError) {
         state.lastError?.let { message ->
@@ -1019,6 +1028,7 @@ fun SessionsScreen(
     )
     if (inspectorOpen && inspectorRow != null) SessionInspector(
         row = inspectorRow,
+        showRequests = !opensPhoneChat(inspectorRow, state.sendText),
         point = inspector?.second ?: Offset.Zero,
         busy = inspectorRow.id in state.busyIds,
         error = state.actionErrors[inspectorRow.id],
@@ -1282,7 +1292,7 @@ private fun SessionCard(
             onLongClickLabel = "Open session inspector",
             onLongClick = ::openInspector,
             onClick = {
-                if (chat || message) { press.value = null; onChat() }
+                if (opensPhoneChat(row, sendText)) { press.value = null; onChat() }
                 else openInspector()
             },
         )
@@ -1673,7 +1683,7 @@ private val INSPECTOR_MARGIN = 16.dp
  */
 @Composable
 private fun SessionInspector(
-    row: Thread, point: Offset, busy: Boolean, error: String?, offline: Boolean, nowMs: Long, workingNowMs: Long,
+    row: Thread, showRequests: Boolean, point: Offset, busy: Boolean, error: String?, offline: Boolean, nowMs: Long, workingNowMs: Long,
     serverName: String, viewModel: SessionsViewModel,
     windowSize: IntSize, onOpen: () -> Unit,
     onDismiss: () -> Unit,
@@ -1709,12 +1719,12 @@ private fun SessionInspector(
         if (pending && focused == key) refocus = key
         return pending
     }
-    var kept by remember(row.id) { mutableStateOf<PhoneQuestion?>(null) }
+    var kept by remember(row.id, showRequests) { mutableStateOf<PhoneQuestion?>(null) }
     val questionCard = keptQuestion(kept, row.question)
-    SideEffect { row.question?.let { kept = it } }
-    var keptRequest by remember(row.id) { mutableStateOf<PhoneApproval?>(null) }
+    SideEffect { if (showRequests) row.question?.let { kept = it } }
+    var keptRequest by remember(row.id, showRequests) { mutableStateOf<PhoneApproval?>(null) }
     val approvalCard = keptApproval(keptRequest, row.approval)
-    SideEffect { row.approval?.let { keptRequest = it } }
+    SideEffect { if (showRequests) row.approval?.let { keptRequest = it } }
     // Keep request drafts while the Mute page replaces the main inspector content.
     val questionDraft = remember(row.id, questionCard.question?.requestId) {
         questionCard.question?.let { mutableStateOf(QuestionCard(it)) }
@@ -1801,7 +1811,7 @@ private fun SessionInspector(
                         }
                     }
                 } else Column(Modifier.weight(1f, fill = false).verticalScroll(inspectorScroll).padding(12.dp)) {
-                    InspectorRequestCards(row, approvalCard, questionCard, offline, viewModel, text, muted, group,
+                    if (showRequests) InspectorRequestCards(row, approvalCard, questionCard, offline, viewModel, text, muted, hexColor(group),
                         approvalDraft, questionDraft, onDismiss)
                     Column(
                         Modifier.padding(start = 2.dp, end = 2.dp, bottom = 12.dp).semantics(mergeDescendants = true) { },
@@ -1948,204 +1958,6 @@ private fun SessionInspector(
     )
 }
 
-/**
- * The request cards at the top of the inspector, in [inspectorCards] order: the approval card, then the question card. With both, an
- * answer closes the inspector only when the row has no other live request.
- */
-@Composable
-internal fun InspectorRequestCards(
-    row: Thread, approvalCard: KeptApproval, questionCard: KeptCard, offline: Boolean, viewModel: SessionsViewModel,
-    text: Color, muted: Color, group: String, approvalDraft: MutableState<ApprovalCard>? = null,
-    questionDraft: MutableState<QuestionCard>? = null, onDismiss: () -> Unit,
-) {
-    val cards = inspectorCards(approvalCard, questionCard, row)
-    if ("approval" in cards) ApprovalCardPanel(row.id, approvalCard.approval!!, approvalCard.closed, offline, viewModel, text, muted,
-        group, approvalDraft) { if (row.question == null) onDismiss() }
-    if ("question" in cards) QuestionCardPanel(row.id, questionCard.question!!, questionCard.closed, offline, viewModel, text, muted,
-        group, questionDraft) { if (row.approval == null) onDismiss() }
-}
-
-/** The question card at the top of the inspector; [QuestionCard] holds its logic, and its choices live in this screen only. */
-@Composable
-private fun QuestionCardPanel(
-    rowId: String, question: PhoneQuestion, closed: Boolean, offline: Boolean, viewModel: SessionsViewModel,
-    text: Color, muted: Color, group: String, draft: MutableState<QuestionCard>?, onDone: () -> Unit,
-) {
-    val cardState: MutableState<QuestionCard> = draft ?: remember(rowId, question.requestId) { mutableStateOf(QuestionCard(question)) }
-    var card by cardState
-    val keyboard = LocalSoftwareKeyboardController.current
-    val enabled = !closed && !card.locked
-    val nextStep = question.kind == "next-step"
-    Column(
-        Modifier.fillMaxWidth().padding(bottom = 12.dp).clip(RoundedCornerShape(10.dp)).background(hexColor(group))
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        // A next-step question that the PC cannot take now shows only its words and why: no control that can only fail.
-        if (nextStepBlocked(question)) {
-            question.questions.forEach { item ->
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    if (item.header.isNotEmpty()) Text(item.header, fontSize = 11.sp, lineHeight = CAPTION_LINE_HEIGHT.sp, color = muted)
-                    Text(item.question, fontSize = 13.sp, lineHeight = TITLE_LINE_HEIGHT.sp, fontWeight = FontWeight.Bold, color = text)
-                }
-            }
-            Text(nextStepUnavailable(question), fontSize = 11.sp, lineHeight = CAPTION_LINE_HEIGHT.sp,
-                color = muted, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-            return@Column
-        }
-        question.questions.forEachIndexed { index, item ->
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                if (item.header.isNotEmpty()) Text(item.header, fontSize = 11.sp, lineHeight = CAPTION_LINE_HEIGHT.sp, color = muted)
-                Text(item.question, fontSize = 13.sp, lineHeight = TITLE_LINE_HEIGHT.sp, fontWeight = FontWeight.Bold, color = text)
-            }
-            Column(Modifier.selectableGroup()) {
-                for (option in item.options) {
-                    val checked = option.label in card.selected[index]
-                    val choose = { card = card.choose(question, index, option.label) }
-                    // One node per option: its control, label, and description merge, so TalkBack reads them together.
-                    Row(
-                        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(6.dp))
-                            .then(if (item.multiSelect) Modifier.toggleable(checked, enabled = enabled, role = Role.Checkbox) { choose() }
-                                else Modifier.selectable(checked, enabled = enabled, role = Role.RadioButton, onClick = choose))
-                            .padding(vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (item.multiSelect) Checkbox(checked = checked, onCheckedChange = null, enabled = enabled)
-                        else RadioButton(selected = checked, onClick = null, enabled = enabled)
-                        Column(Modifier.weight(1f)) {
-                            Text(option.label, fontSize = 13.sp, lineHeight = TITLE_LINE_HEIGHT.sp, color = text)
-                            if (option.description.isNotEmpty()) Text(option.description, fontSize = 11.sp,
-                                lineHeight = CAPTION_LINE_HEIGHT.sp, color = muted)
-                        }
-                    }
-                }
-            }
-            if (item.allowOther) OutlinedTextField(
-                value = card.other[index],
-                onValueChange = { card = card.type(question, index, it) },
-                enabled = enabled,
-                label = { Text("Other") },
-                textStyle = MaterialTheme.typography.bodyMedium,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { keyboard?.hide() }),
-                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
-            )
-        }
-        // The steps that the agent can do itself on the PC, as plain lines: they are not choices.
-        if (nextStep) {
-            for (line in nextStepActionLines(question)) Text(line, fontSize = 11.sp,
-                lineHeight = CAPTION_LINE_HEIGHT.sp, color = muted)
-            Text(NEXT_STEP_HELP, fontSize = 11.sp, lineHeight = CAPTION_LINE_HEIGHT.sp, color = muted)
-        }
-        card.note(offline, closed)?.let {
-            Text(it, fontSize = 11.sp, lineHeight = CAPTION_LINE_HEIGHT.sp, color = muted, maxLines = 2,
-                overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-        }
-        val answers = card.answers(question)
-        Button(
-            onClick = {
-                if (answers != null) {
-                    keyboard?.hide()
-                    card = card.sending()
-                    viewModel.answer(rowId, card.requestId, answers, nextStep) { reply ->
-                        card = card.replied(reply)
-                        // The banner says the result after the inspector closes.
-                        if (reply != null && answerBanner(reply) != null) onDone()
-                    }
-                }
-            },
-            enabled = card.canSend(question, offline, closed),
-            shape = RoundedCornerShape(8.dp),
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                .then(card.sendDescription(question, closed)?.let { description ->
-                    Modifier.semantics { contentDescription = description }
-                } ?: Modifier),
-        ) {
-            Text("Send", fontSize = 13.sp, fontWeight = FontWeight.Bold)
-        }
-    }
-}
-
-/** The approval card at the top of the inspector; [ApprovalCard] holds its logic, and its note lives in this screen only. */
-@Composable
-private fun ApprovalCardPanel(
-    rowId: String, approval: PhoneApproval, closed: Boolean, offline: Boolean, viewModel: SessionsViewModel,
-    text: Color, muted: Color, group: String, draft: MutableState<ApprovalCard>?, onDone: () -> Unit,
-) {
-    val cardState: MutableState<ApprovalCard> = draft ?: remember(rowId, approval.requestId) { mutableStateOf(ApprovalCard(approval)) }
-    var card by cardState
-    val keyboard = LocalSoftwareKeyboardController.current
-    val labels = approvalLabels(approval)
-    LaunchedEffect(approval.requestId) {
-        // A new request must not replace a control under the finger with an active approval button.
-        delay(1_000)
-        card = card.arm()
-    }
-    val enabled = card.canDecide(offline, closed, card.armed)
-    fun decide(decision: Decision) {
-        keyboard?.hide()
-        val note = card.noteFor(approval, decision)
-        card = card.sending()
-        viewModel.decide(rowId, card.requestId, decision, note, approval.kind == "plan") { reply ->
-            card = card.replied(reply)
-            // The banner says the result after the inspector closes.
-            if (reply != null && answerBanner(reply) != null) onDone()
-        }
-    }
-    Column(
-        Modifier.fillMaxWidth().padding(bottom = 12.dp).clip(RoundedCornerShape(10.dp)).background(hexColor(group))
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Column(Modifier.semantics(mergeDescendants = true) { }, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(approval.title, fontSize = 13.sp, lineHeight = TITLE_LINE_HEIGHT.sp, fontWeight = FontWeight.Bold, color = text,
-                modifier = Modifier.semantics { contentDescription = approvalHeading(approval) })
-            for (item in approval.display) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(item.label, fontSize = 11.sp, lineHeight = CAPTION_LINE_HEIGHT.sp, color = muted)
-                    Text(item.text, fontSize = 12.sp, lineHeight = TITLE_LINE_HEIGHT.sp, color = text,
-                        fontFamily = if (item.mono) FontFamily.Monospace else null)
-                }
-            }
-        }
-        if (approval.note) OutlinedTextField(
-            value = card.note,
-            onValueChange = { card = card.type(it) },
-            enabled = !closed && !card.locked && !offline,
-            label = { Text(noteLabel(approval)) },
-            textStyle = MaterialTheme.typography.bodyMedium,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = { keyboard?.hide() }),
-            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
-        )
-        card.line(offline, closed)?.let {
-            Text(it, fontSize = 11.sp, lineHeight = CAPTION_LINE_HEIGHT.sp, color = muted,
-                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(
-                onClick = { decide(Decision.Deny) },
-                enabled = enabled,
-                shape = RoundedCornerShape(8.dp),
-                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-            ) {
-                Text(labels.deny, fontSize = 13.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-            }
-            Button(
-                onClick = { decide(Decision.Allow) },
-                enabled = enabled,
-                shape = RoundedCornerShape(8.dp),
-                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                    .then(card.allowDescription(approval, closed)?.let { description ->
-                        Modifier.semantics { contentDescription = description }
-                    } ?: Modifier),
-            ) {
-                Text(labels.allow, fontSize = 13.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-            }
-        }
-    }
-}
 
 @Composable
 private fun PanelSwitch(

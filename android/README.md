@@ -417,30 +417,34 @@ pill; while the Offline band shows, the pill does not repeat its error, and whil
 the inspector is open, the pill shows over it. A tap closes it. The
 inspector has a scrim behind it.
 
-When the PC has an open Claude Code question for the row (the PC switches
-**Send message text to phones** and **Answer questions from phones** on, and
-the hook from `asb agent claude-hook install`), the inspector shows a question
-card: for each question the header, the text, and the options with their
-descriptions (one choice, or several for a multi-select question), one
-**Other** text field when allowed, and one **Send** for the whole card.
-Send stays off until each question has an answer, and while Offline. A tap on
-the Needs input notification of that row opens its inspector. After Send,
-`Answer sent` or `Answered on the PC` shows as a banner and the inspector closes;
-`Answers are off on the PC.` and `The PC did not take this answer.` stay on the
-card. `Replaced by a newer request.` shows as a banner when a newer question
-replaced this one on the PC. `Answer sent` means that the hook on the PC has the answer, not that
-Claude took it: a PC answer at the same moment wins. The question and the
-answer stay in memory only. When the question leaves the row while the
-inspector is open (answered on the PC, for example), the card stays in place
-with its controls off and the line `This question is closed.` until the
-inspector closes, so the controls below it do not move. The card is checked
-on a real phone (a test copy of the app) and end to end with a desktop Code
-session; TalkBack is not checked on a device.
+The phone shows questions and approvals at the end of chat, above the message
+field. Open the chat to see the current request. If a request arrives while
+you read older turns, **New reply · Jump to latest** takes you to the request.
+A tap on a Needs input notification opens the same chat. For rows that do not
+offer chat or messaging, the requests show in the session inspector instead.
+
+With **Send message text to phones** and **Answer questions from phones** on,
+a question card shows each question, its options and their descriptions, and
+an **Other** field when allowed. Some questions accept more than one choice.
+**Send** on the card sends the answer. The separate **Message (not the answer)**
+field sends a chat message. The answer button stays off until
+all questions have an answer and the phone is online. Drafts stay in memory,
+including during refreshes, until a newer request replaces the card or you
+close the chat.
+
+In chat the answer result stays on the card, not in a list banner. A request
+that clears stays closed with its result or closed line. A sent next-step card
+gives way to its reply when it shows as a Phone turn. In the inspector,
+`Answer sent`, `Answered on the PC`, or `Replaced by a newer request.` can show
+in a list banner. `Answer sent` means the hook has the answer, not that Claude took it. A PC
+answer at the same moment wins. The inspector card was checked on a real
+phone (a test copy of the app) and with a desktop Code session. TalkBack has
+not been checked on a device.
 
 When the PC has an open Claude Code approval for the row (the PC switches
 **Send message text to phones**, **Answer questions from phones**, and
 **Approve requests from phones** on, and the hook from `asb agent claude-hook
-install`), the inspector shows an approval card. The card shows the title
+install`), the phone shows an approval card. The card shows the title
 (`Allow <tool>?`, or `Approve this plan?` for a plan) and the display lines that
 the PC sends: for a tool the command, file, URL, or query, or for an MCP tool the
 server name and the input key names; for a plan the plan text and `After
@@ -449,11 +453,14 @@ outlined deny button (`Deny`, or `Keep planning` for a plan) and the filled allo
 button (`Allow once`, or `Approve plan`). The note field says `Note for the agent
 (sent with Deny)` on a tool card and `Note for the agent (sent with Keep
 planning)` on a plan card; the note goes only with a deny. The buttons arm one
-second after the card opens, so a new request does not replace a control under
-the finger. After a decision, `Sending`, then `Sent` or `Answered on the PC`
-shows; `Approvals are off on the PC.` and `The PC did not take this answer.` stay
-on the card. `Replaced by a newer request.` shows when a newer approval
-replaced this one on the PC. The card and the decision stay in memory only. After a sent decision, the list shows the banner `Allowed`, `Denied`, `Plan approved`, or `Kept planning`.
+second after the card comes into view. This wait starts again if the chat
+scrolls to a request or the keyboard moves the card. After a decision, the
+card shows `Sending`, then `Sent` or `Answered on the PC`.
+`Approvals are off on the PC.` and `The PC did not take this answer.` stay on
+the card. `Replaced by a newer request.` shows when a newer approval
+replaced this one on the PC. The card and the decision stay in memory only.
+After a decision from the inspector, the list can show `Allowed`, `Denied`,
+`Plan approved`, or `Kept planning`.
 
 A row with an open approval and an open question shows both cards, the approval
 card first, and each posts its own answer (two answers of one row go out one

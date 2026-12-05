@@ -4,6 +4,8 @@ ASB has its own release series. The retained Agent Mission Control releases are 
 
 ## Unreleased
 
+- Phone: answer questions and approvals at the end of chat. Needs input notifications open the request there, or in the session menu when chat and messaging are not available.
+
 - Phone: tap a card to open chat or the session menu. Hold a card for `Open on <machine>` and the new Mute page. The agent-to-agent Messages window stays on the PC only.
 
 - Phone: a local Antigravity CLI message that ASB Bridge `0.11.4` reports as dropped shows `Not delivered` above the message field, with its reason and a short preview.

@@ -1,0 +1,291 @@
+package local.asb.companion.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
+import local.asb.companion.data.PhoneApproval
+import local.asb.companion.data.PhoneQuestion
+import local.asb.companion.data.Thread
+import local.asb.companion.net.Decision
+import local.asb.companion.net.AnswerReply
+
+private data class RequestArrival(val placement: Modifier = Modifier, val heading: Modifier = Modifier)
+
+@Composable
+private fun requestArrival(announced: MutableState<Boolean>?): RequestArrival {
+    val announce = remember(announced) { announced != null && !announced.value }
+    return if (!announce) RequestArrival() else RequestArrival(
+        Modifier.onGloballyPositioned { if (!it.boundsInWindow().isEmpty) announced?.value = true },
+        Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+    )
+}
+
+/**
+ * The request cards at the top of the inspector, in [inspectorCards] order: the approval card, then the question card. With both, an
+ * answer closes the inspector only when the row has no other live request.
+ */
+@Composable
+internal fun InspectorRequestCards(
+    row: Thread, approvalCard: KeptApproval, questionCard: KeptCard, offline: Boolean, viewModel: SessionsViewModel,
+    text: Color, muted: Color, group: Color, approvalDraft: MutableState<ApprovalCard>? = null,
+    questionDraft: MutableState<QuestionCard>? = null, onDismiss: () -> Unit,
+) {
+    val cards = inspectorCards(approvalCard, questionCard, row)
+    if ("approval" in cards) ApprovalCardPanel(row.id, approvalCard.approval!!, approvalCard.closed, offline, viewModel, text, muted,
+        group, approvalDraft) { if (row.question == null) onDismiss() }
+    if ("question" in cards) QuestionCardPanel(row.id, questionCard.question!!, questionCard.closed, offline, viewModel, text, muted,
+        group, questionDraft) { if (row.approval == null) onDismiss() }
+}
+
+/** The shared question panel; [QuestionCard] holds its logic, and its choices live in this screen only. */
+@Composable
+internal fun QuestionCardPanel(
+    rowId: String, question: PhoneQuestion, closed: Boolean, offline: Boolean, viewModel: SessionsViewModel,
+    text: Color, muted: Color, group: Color, draft: MutableState<QuestionCard>?,
+    showResultOnCard: (() -> Boolean)? = null, announced: MutableState<Boolean>? = null,
+    onPost: () -> Unit = {}, onDone: () -> Unit,
+) {
+    val cardState: MutableState<QuestionCard> = draft ?: remember(rowId, question.requestId) { mutableStateOf(QuestionCard(question)) }
+    var card by cardState
+    val keyboard = LocalSoftwareKeyboardController.current
+    val inChat = showResultOnCard != null
+    val enabled = !closed && !card.locked && (!inChat || card.status == CardStatus.Ready)
+    val arrival = requestArrival(announced)
+    val nextStep = question.kind == "next-step"
+    Column(
+        Modifier.fillMaxWidth().then(arrival.placement).padding(bottom = 12.dp).clip(RoundedCornerShape(10.dp)).background(group)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        // A next-step question that the PC cannot take now shows only its words and why: no control that can only fail.
+        if (nextStepBlocked(question) && (!inChat || card.status == CardStatus.Ready)) {
+            question.questions.forEachIndexed { index, item ->
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    if (item.header.isNotEmpty()) Text(item.header, fontSize = 11.sp, lineHeight = CAPTION_LINE_HEIGHT.sp, color = muted)
+                    Text(item.question, fontSize = 13.sp, lineHeight = TITLE_LINE_HEIGHT.sp, fontWeight = FontWeight.Bold, color = text,
+                        modifier = if (index == 0) arrival.heading else Modifier)
+                }
+            }
+            Text(if (closed && inChat) QUESTION_CLOSED else nextStepUnavailable(question),
+                fontSize = 11.sp, lineHeight = CAPTION_LINE_HEIGHT.sp,
+                color = muted, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            return@Column
+        }
+        question.questions.forEachIndexed { index, item ->
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                if (item.header.isNotEmpty()) Text(item.header, fontSize = 11.sp, lineHeight = CAPTION_LINE_HEIGHT.sp, color = muted)
+                Text(item.question, fontSize = 13.sp, lineHeight = TITLE_LINE_HEIGHT.sp, fontWeight = FontWeight.Bold, color = text,
+                    modifier = if (index == 0) arrival.heading else Modifier)
+            }
+            Column(Modifier.selectableGroup()) {
+                for (option in item.options) {
+                    val checked = option.label in card.selected[index]
+                    val choose = { card = card.choose(question, index, option.label) }
+                    // One node per option: its control, label, and description merge, so TalkBack reads them together.
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(6.dp))
+                            .then(if (item.multiSelect) Modifier.toggleable(checked, enabled = enabled, role = Role.Checkbox) { choose() }
+                                else Modifier.selectable(checked, enabled = enabled, role = Role.RadioButton, onClick = choose))
+                            .padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (item.multiSelect) Checkbox(checked = checked, onCheckedChange = null, enabled = enabled)
+                        else RadioButton(selected = checked, onClick = null, enabled = enabled)
+                        Column(Modifier.weight(1f)) {
+                            Text(option.label, fontSize = 13.sp, lineHeight = TITLE_LINE_HEIGHT.sp, color = text)
+                            if (option.description.isNotEmpty()) Text(option.description, fontSize = 11.sp,
+                                lineHeight = CAPTION_LINE_HEIGHT.sp, color = muted)
+                        }
+                    }
+                }
+            }
+            if (item.allowOther) OutlinedTextField(
+                value = card.other[index],
+                onValueChange = { card = card.type(question, index, it) },
+                enabled = enabled,
+                label = { Text("Other") },
+                textStyle = MaterialTheme.typography.bodyMedium,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { keyboard?.hide() }),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+            )
+        }
+        // The steps that the agent can do itself on the PC, as plain lines: they are not choices.
+        if (nextStep) {
+            for (line in nextStepActionLines(question)) Text(line, fontSize = 11.sp,
+                lineHeight = CAPTION_LINE_HEIGHT.sp, color = muted)
+            Text(NEXT_STEP_HELP, fontSize = 11.sp, lineHeight = CAPTION_LINE_HEIGHT.sp, color = muted)
+        }
+        val note = if (inChat && card.status == CardStatus.Closed) QUESTION_CLOSED else card.note(offline && (!inChat || card.status == CardStatus.Ready),
+            closed = closed && (!inChat || card.status == CardStatus.Ready))
+        note?.let {
+            Text(it, fontSize = 11.sp, lineHeight = CAPTION_LINE_HEIGHT.sp, color = muted, maxLines = 2,
+                overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        }
+        val answers = card.answers(question)
+        Button(
+            onClick = {
+                if (answers != null && card.canSend(question, offline, closed) && (!inChat || card.status == CardStatus.Ready)) {
+                    keyboard?.hide()
+                    onPost()
+                    card = card.sending()
+                    viewModel.answer(rowId, card.requestId, answers, nextStep, showResultOnCard,
+                        onError = { card = card.replied(AnswerReply.Text(it)) }) { reply ->
+                        if (reply != null || card.status == CardStatus.Sending) card = card.replied(reply)
+                        // The banner says the result after the inspector closes.
+                        if (reply != null && answerBanner(reply) != null) onDone()
+                    }
+                }
+            },
+            enabled = enabled && card.canSend(question, offline, closed),
+            shape = RoundedCornerShape(8.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                .then(card.sendDescription(question, closed)?.let { description ->
+                    Modifier.semantics { contentDescription = description }
+                } ?: Modifier),
+        ) {
+            Text("Send", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+/** The shared approval panel; [ApprovalCard] holds its logic, and its note lives in this screen only. */
+@Composable
+internal fun ApprovalCardPanel(
+    rowId: String, approval: PhoneApproval, closed: Boolean, offline: Boolean, viewModel: SessionsViewModel,
+    text: Color, muted: Color, group: Color, draft: MutableState<ApprovalCard>?,
+    showResultOnCard: (() -> Boolean)? = null, announced: MutableState<Boolean>? = null,
+    armEpoch: Int = 0, onDone: () -> Unit,
+) {
+    val cardState: MutableState<ApprovalCard> = draft ?: remember(rowId, approval.requestId) { mutableStateOf(ApprovalCard(approval)) }
+    var card by cardState
+    val keyboard = LocalSoftwareKeyboardController.current
+    val labels = approvalLabels(approval)
+    val inChat = showResultOnCard != null
+    val arrival = requestArrival(announced)
+    var visible by remember(approval.requestId) { mutableStateOf(!inChat) }
+    var armedEpoch by remember(approval.requestId) { mutableIntStateOf(-1) }
+    LaunchedEffect(approval.requestId, visible, armEpoch) {
+        armedEpoch = -1
+        if (visible) {
+            // Do not enable a button at a new position under a finger.
+            delay(1_000)
+            card = card.arm()
+            armedEpoch = armEpoch
+        }
+    }
+    val editable = !closed && !card.locked && !offline && (!inChat || card.status == CardStatus.Ready)
+    val enabled = editable && card.armed && visible && armedEpoch == armEpoch
+    fun decide(decision: Decision) {
+        if (!enabled || !card.canDecide(offline, closed) || (inChat && card.status != CardStatus.Ready)) return
+        keyboard?.hide()
+        val note = card.noteFor(approval, decision)
+        card = card.sending()
+        viewModel.decide(rowId, card.requestId, decision, note, approval.kind == "plan", showResultOnCard,
+            onError = { card = card.copy(status = CardStatus.ServerText, serverText = it) }) { reply ->
+            if (reply != null || card.status == CardStatus.Sending) card = card.replied(reply)
+            // The banner says the result after the inspector closes.
+            if (reply != null && answerBanner(reply) != null) onDone()
+        }
+    }
+    Column(
+        Modifier.fillMaxWidth().then(arrival.placement)
+            .then(if (inChat) Modifier.onGloballyPositioned { visible = !it.boundsInWindow().isEmpty } else Modifier)
+            .padding(bottom = 12.dp).clip(RoundedCornerShape(10.dp)).background(group)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Column(Modifier.semantics(mergeDescendants = true) { }, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(approval.title, fontSize = 13.sp, lineHeight = TITLE_LINE_HEIGHT.sp, fontWeight = FontWeight.Bold, color = text,
+                modifier = arrival.heading.semantics { contentDescription = approvalHeading(approval) })
+            for (item in approval.display) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(item.label, fontSize = 11.sp, lineHeight = CAPTION_LINE_HEIGHT.sp, color = muted)
+                    Text(item.text, fontSize = 12.sp, lineHeight = TITLE_LINE_HEIGHT.sp, color = text,
+                        fontFamily = if (item.mono) FontFamily.Monospace else null)
+                }
+            }
+        }
+        if (approval.note) OutlinedTextField(
+            value = card.note,
+            onValueChange = { card = card.type(it) },
+            enabled = editable,
+            label = { Text(noteLabel(approval)) },
+            textStyle = MaterialTheme.typography.bodyMedium,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { keyboard?.hide() }),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+        )
+        card.line(offline && (!inChat || card.status == CardStatus.Ready), closed && (!inChat || card.status == CardStatus.Ready))?.let {
+            Text(it, fontSize = 11.sp, lineHeight = CAPTION_LINE_HEIGHT.sp, color = muted,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(
+                onClick = { decide(Decision.Deny) },
+                enabled = enabled,
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+            ) {
+                Text(labels.deny, fontSize = 13.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+            }
+            Button(
+                onClick = { decide(Decision.Allow) },
+                enabled = enabled,
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                    .then(card.allowDescription(approval, closed)?.let { description ->
+                        Modifier.semantics { contentDescription = description }
+                    } ?: Modifier),
+            ) {
+                Text(labels.allow, fontSize = 13.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+            }
+        }
+    }
+}

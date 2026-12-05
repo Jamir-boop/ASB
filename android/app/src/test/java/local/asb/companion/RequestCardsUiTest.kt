@@ -99,7 +99,7 @@ class RequestCardsUiTest {
             // The inspector stacks the cards in a scrolling column.
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 InspectorRequestCards(shown, keptApproval(null, shown.approval), keptQuestion(null, shown.question), false, model,
-                    Color.Black, Color.DarkGray, "#eeeeee") { dismissed += 1 }
+                    Color.Black, Color.DarkGray, Color(0xffeeeeee)) { dismissed += 1 }
             }
         }
         // The approval buttons work 1 s after the card shows.

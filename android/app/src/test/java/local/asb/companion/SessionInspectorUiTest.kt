@@ -42,10 +42,14 @@ import local.asb.companion.data.Thread
 import local.asb.companion.net.AsbApi
 import local.asb.companion.net.MemoryPaths
 import local.asb.companion.net.sha256Hex
+import local.asb.companion.notify.BIT_INPUT
+import local.asb.companion.notify.notificationTag
+import local.asb.companion.ui.QuestionTap
 import local.asb.companion.ui.AsbTheme
 import local.asb.companion.ui.ChatScreen
 import local.asb.companion.ui.CHAT_EMPTY
 import local.asb.companion.ui.SEND_ONLY_NOTE
+import local.asb.companion.ui.SessionDashboardPoll
 import local.asb.companion.ui.SessionsScreen
 import local.asb.companion.ui.SessionsViewModel
 import local.asb.companion.ui.muteEndText
@@ -82,6 +86,8 @@ class SessionInspectorUiTest {
         surface = "cli", chat = null, canOpen = false)
     @Volatile private var row = chat
     @Volatile private var sendText = true
+    private var tapsHandled = 0
+    private val question = PhoneQuestion("a".repeat(32), listOf(QuestionItem("Test question?", "", listOf(QuestionOption("Yes")))))
     private val actions = Collections.synchronizedList(mutableListOf<Pair<String, String>>())
 
     @Before fun start() {
@@ -117,16 +123,20 @@ class SessionInspectorUiTest {
 
     @After fun stop() = server.shutdown()
 
-    private fun show(shown: Thread = chat, text: Boolean = true) {
+    private fun show(shown: Thread = chat, text: Boolean = true, tap: Boolean = false) {
         row = shown
         sendText = text
         compose.setContent {
             AsbTheme(Palette()) {
+                SessionDashboardPoll(model)
                 var selected by remember { mutableStateOf<String?>(null) }
+                var pending by remember { mutableStateOf(if (tap) QuestionTap(notificationTag(shown.key, BIT_INPUT), System.currentTimeMillis()) else null) }
                 val id = selected
                 if (id == null) SessionsScreen(model, "Test PC", cardTextScale = 1f, backgroundCounts = false,
-                    onSettings = {}, onUsage = {}, onPairAgain = {}, onChat = { selected = it })
-                else ChatScreen(api, "", id, shown.takeIf { it.id == id }, listOf(shown), onBack = { selected = null })
+                    onSettings = {}, onUsage = {}, onPairAgain = {}, onChat = { selected = it },
+                    questionTap = pending, onQuestionTapDone = { tapsHandled++; pending = null })
+                else ChatScreen(api, "", id, shown.takeIf { it.id == id }, listOf(shown), onBack = { selected = null },
+                    requestModel = model)
             }
         }
         waitFor { model.state.value.sendText == text }
@@ -241,14 +251,41 @@ class SessionInspectorUiTest {
     }
 
     @Test fun aQuestionChoiceSurvivesTheMutePage() {
-        val question = PhoneQuestion("a".repeat(32), listOf(QuestionItem("Test question?", "", listOf(QuestionOption("Yes")))))
-        show(chat.copy(state = "waiting", questionPending = true, question = question))
-        card("Open chat").performTouchInput { longClick() }
+        show(chat.copy(state = "waiting", questionPending = true, question = question), text = false)
+        card("Open session menu").performTouchInput { longClick() }
         compose.onNodeWithText("Yes").performScrollTo().performClick()
         mute("Off").performScrollTo().performClick()
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Yes").assertIsSelected()
         assertTrue(actions.isEmpty())
+    }
+
+    @Test fun holdOnAChatRowDoesNotShowItsRequest() {
+        show(chat.copy(question = question))
+        card("Open chat").performTouchInput { longClick() }
+        waitForText("Copy reference")
+        compose.onNodeWithText("Test question?").assertDoesNotExist()
+    }
+
+    @Test fun holdOnASendOnlyRowDoesNotShowItsRequest() {
+        show(agy.copy(question = question))
+        card("Message").performTouchInput { longClick() }
+        waitForText("Copy reference")
+        compose.onNodeWithText("Test question?").assertDoesNotExist()
+    }
+
+    @Test fun aNotificationTapBeforeTheDashboardOpensChatWhenOffered() {
+        show(chat.copy(question = question), tap = true)
+        waitForText("Test question?")
+        compose.onNodeWithText("Copy reference").assertDoesNotExist()
+        assertEquals(1, tapsHandled)
+    }
+
+    @Test fun aNotificationTapOpensTheInspectorWithoutChatOrMessage() {
+        show(viewOnly.copy(question = question), tap = true)
+        waitForText("Test question?")
+        compose.onNodeWithText("Copy reference").assertExists()
+        assertEquals(1, tapsHandled)
     }
 
     @Test fun mainMenuKeepsUsageAndSettingsButNotMessages() {

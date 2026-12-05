@@ -7,6 +7,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,6 +29,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
@@ -46,6 +49,8 @@ import androidx.compose.material3.TooltipBox
 import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -69,6 +74,8 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -94,6 +101,8 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonPrimitive
 import local.asb.companion.data.ChatReply
+import local.asb.companion.data.PhoneApproval
+import local.asb.companion.data.PhoneQuestion
 import local.asb.companion.data.ChatTurn
 import local.asb.companion.data.Store
 import local.asb.companion.data.Thread
@@ -329,7 +338,8 @@ internal fun hasNewChatReply(previous: List<ChatTurn>?, turns: List<ChatTurn>): 
 @Composable
 fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: List<Thread>, onBack: () -> Unit,
     clock: () -> Long = System::currentTimeMillis,
-    pickAttachments: ((AttachmentKind, (List<PickedAttachment>) -> Unit) -> Unit)? = null) {
+    pickAttachments: ((AttachmentKind, (List<PickedAttachment>) -> Unit) -> Unit)? = null,
+    requestModel: SessionsViewModel? = null, offline: Boolean = false) {
     val colors = activityColors()
     val context = LocalContext.current
     // The paired PC's name, as the list banner names it; a member engine's own name comes first.
@@ -360,12 +370,64 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
     var attemptAtMs by remember(id) { mutableLongStateOf(0L) }
     val scope = rememberCoroutineScope()
     val list = rememberLazyListState()
+    var fingerDown by remember(list) { mutableStateOf(false) }
+    var armEpoch by remember(list) { mutableIntStateOf(0) }
+    val kept = remember(id, engine) { ChatRequests() }
+    val approval = row?.approval ?: kept.approval
+    val question = row?.question ?: kept.question
+    val approvalDraft = remember(id, engine, approval?.requestId) { approval?.let { mutableStateOf(ApprovalCard(it)) } }
+    val questionDraft = remember(id, engine, question?.requestId) { question?.let { mutableStateOf(QuestionCard(it)) } }
+    val approvalAnnounced = remember(approvalDraft) { mutableStateOf(false) }
+    val questionAnnounced = remember(questionDraft) { mutableStateOf(false) }
+    var nextStepAfter by remember(questionDraft) { mutableLongStateOf(Long.MAX_VALUE) }
+    var nextStepDelivered by remember(questionDraft) { mutableStateOf(false) }
+    val phoneAnswerShown = nextStepDelivered || (question?.kind == "next-step" && questionDraft?.value?.status == CardStatus.Sent &&
+        state.reply?.turns.orEmpty().any { it.isNextStepAnswer(question, nextStepAfter) })
+    val approvalKey = approval?.let { "approval:${it.requestId}" }.takeIf { requestModel != null }
+    val questionKey = question?.let { "question:${it.requestId}" }.takeIf { requestModel != null && !phoneAnswerShown }
+    val requestKeys = listOfNotNull(approvalKey, questionKey)
+    val liveRequestKeys = listOfNotNull(approvalKey.takeIf { row?.approval != null }, questionKey.takeIf { row?.question != null })
+    val latestRequestKeys by rememberUpdatedState(requestKeys)
+    val active = remember(kept) { mutableStateOf(false) }
+    DisposableEffect(kept) {
+        active.value = true
+        onDispose { active.value = false }
+    }
+    val newRequests = liveRequestKeys.filterNot { it in kept.liveKeys }
+    // Read the previous list layout before the new items make it scrollable.
+    val followArrival = !list.canScrollForward && !fingerDown && !list.isScrollInProgress
+    SideEffect {
+        if (phoneAnswerShown) nextStepDelivered = true
+        kept.liveKeys = liveRequestKeys
+        kept.approval = row?.approval ?: kept.approval
+        kept.question = row?.question ?: kept.question
+    }
+    val listTouch = Modifier.pointerInput(list) {
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            fingerDown = true
+            try {
+                do { val event = awaitPointerEvent(PointerEventPass.Initial) } while (event.changes.any { it.pressed })
+            } finally { fingerDown = false }
+        }
+    }
+    suspend fun scrollToLatest(requestKey: String? = latestRequestKeys.firstOrNull()) {
+        val keys = latestRequestKeys
+        val count = list.layoutInfo.totalItemsCount
+        if (count == 0) return
+        val requestIndex = keys.indexOf(requestKey)
+        if (requestIndex >= 0 && count >= keys.size) {
+            armEpoch++
+            list.scrollToItem(count - keys.size + requestIndex)
+        } else scrollToEnd(list, count - 1)
+    }
     val keepEndOnResize = remember(list) {
         var height = 0
         Modifier.layout { measurable, constraints ->
             val newHeight = constraints.maxHeight
+            if (height > 0 && newHeight != height && latestRequestKeys.isNotEmpty()) armEpoch++
             // Read the old scroll state before the smaller viewport makes more content scrollable.
-            if (height > 0 && newHeight < height && !list.canScrollForward) {
+            if (height > 0 && newHeight < height && !list.canScrollForward && !fingerDown && latestRequestKeys.isEmpty()) {
                 list.layoutInfo.visibleItemsInfo.lastOrNull()?.let { list.requestScrollToItem(it.index, it.size) }
             }
             height = newHeight
@@ -376,6 +438,17 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
     val showJumpToLatest by remember(list) { derivedStateOf { list.canScrollForward } }
     var hasNewReply by remember(id) { mutableStateOf(false) }
     LaunchedEffect(showJumpToLatest) { if (!showJumpToLatest) hasNewReply = false }
+    var jumpRequest by remember(kept) { mutableStateOf<String?>(null) }
+    LaunchedEffect(liveRequestKeys) {
+        if (newRequests.isEmpty()) return@LaunchedEffect
+        val target = newRequests.first()
+        repeat(2) { withFrameNanos {} }
+        if (followArrival && !fingerDown && !list.isScrollInProgress) scrollToLatest(target)
+        else if (list.canScrollForward) {
+            jumpRequest = target
+            hasNewReply = true
+        }
+    }
     val runOpenOnPc: () -> Unit = {
         if (!opening) {
             opening = true
@@ -431,18 +504,15 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                     mention = Mention()
                 }
                 if (turns != null && turns.isNotEmpty()) {
-                    val shown = history.shown(next.reply)
-                    val lastItem = shown.headerCount() + chatEntries(shown.turns).lastIndex
                     val sendToFollow = followSendId
-                    if (!opened || sendToFollow != null) {
+                    if (!opened || sendToFollow != null || (wasAtEnd && changed && latestRequestKeys.isEmpty())) {
                         repeat(2) { withFrameNanos {} }
-                        scrollToEnd(list, lastItem)
-                        // A poll restart can cancel the scroll. Keep the request until the scroll finishes.
-                        opened = true
-                        if (followSendId == sendToFollow) followSendId = null
-                    } else if (wasAtEnd && changed) {
-                        repeat(2) { withFrameNanos {} }
-                        scrollToEnd(list, lastItem)
+                        if (!fingerDown && !list.isScrollInProgress) {
+                            scrollToLatest()
+                            // A poll restart can cancel the scroll. Keep the request until the scroll finishes.
+                            opened = true
+                            if (followSendId == sendToFollow) followSendId = null
+                        } else if (changed && hasNewChatReply(previousTurns, turns)) hasNewReply = true
                     } else if (!wasAtEnd && changed && hasNewChatReply(previousTurns, turns)) {
                         hasNewReply = true
                     }
@@ -544,23 +614,31 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                         .semantics { liveRegion = LiveRegionMode.Polite })
             }
             val reply = state.reply?.takeIf { readable && !state.off && !state.none }?.let(history::shown)
-            if (reply != null) {
+            val notes = undeliveredNotes(row)
+            if (notes.isNotEmpty() && requestKeys.isEmpty()) {
+                Column(Modifier.weight(1f, fill = false).fillMaxWidth()
+                    .verticalScroll(rememberScrollState(), reverseScrolling = true).padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (note in notes) Text(note, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp, color = colors.muted)
+                }
+            }
+            if (reply != null || requestKeys.isNotEmpty()) {
                 // The weight goes on the Column's direct child; on the inner list it would not reach the Column, and the list
                 // would push the composer off the screen.
                 Box(Modifier.weight(1f).fillMaxWidth()) {
-                    if (reply.turns.isEmpty()) {
+                    if (reply != null && reply.turns.isEmpty() && requestKeys.isEmpty()) {
                         Text(CHAT_EMPTY, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp, color = colors.muted,
                             modifier = Modifier.padding(16.dp))
                     } else {
-                        val entries = remember(reply.turns) { chatEntries(reply.turns) }
+                        val entries = remember(reply?.turns) { chatEntries(reply?.turns.orEmpty()) }
                         val keys = remember(entries) { chatEntryKeys(entries) }
                         SelectionContainer(Modifier.fillMaxSize()) {
-                            LazyColumn(state = list, modifier = Modifier.fillMaxSize().then(keepEndOnResize),
+                            LazyColumn(state = list, modifier = Modifier.fillMaxSize().then(keepEndOnResize).then(listTouch),
                                 contentPadding = PaddingValues(vertical = 16.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                if (reply.older != null) item(key = "more") {
+                                if (reply?.older != null) item(key = "more") {
                                     OlderTurnsButton(loadingOlder, failedOlder, colors, loadOlder)
-                                } else if (reply.more) item(key = "more") {
+                                } else if (reply?.more == true) item(key = "more") {
                                     Text(CHAT_OLDER, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp, color = colors.muted,
                                         modifier = Modifier.fillMaxWidth().padding(horizontal = TranscriptInset),
                                         textAlign = TextAlign.Center)
@@ -588,13 +666,40 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                                         }
                                     }
                                 }
+                                // Send-only notes stay above the composer, before any requests.
+                                if (notes.isNotEmpty()) item(key = "undelivered") {
+                                    Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        for (note in notes) Text(note, fontSize = 12.sp, lineHeight = 18.sp,
+                                            letterSpacing = 0.sp, color = colors.muted)
+                                    }
+                                }
+                                if (approvalKey != null && approval != null && requestModel != null) item(approvalKey) {
+                                    DisableSelection {
+                                        Box(Modifier.padding(horizontal = TranscriptInset)) {
+                                            ApprovalCardPanel(id, approval, row?.approval == null, offline, requestModel,
+                                                colors.text, colors.muted, colors.track, approvalDraft,
+                                                showResultOnCard = { active.value && approvalKey in latestRequestKeys },
+                                                announced = approvalAnnounced, armEpoch = armEpoch, onDone = {})
+                                        }
+                                    }
+                                }
+                                if (questionKey != null && question != null && requestModel != null) item(questionKey) {
+                                    DisableSelection {
+                                        Box(Modifier.padding(horizontal = TranscriptInset)) {
+                                            QuestionCardPanel(id, question, row?.question == null, offline, requestModel,
+                                                colors.text, colors.muted, colors.track, questionDraft,
+                                                showResultOnCard = { active.value && questionKey in latestRequestKeys },
+                                                announced = questionAnnounced, onDone = {},
+                                                onPost = { nextStepAfter = state.reply?.turns?.maxOfOrNull { it.atMs } ?: Long.MIN_VALUE })
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
-            if (reply != null && jumpToLatestVisible(reply.turns.isNotEmpty(), showJumpToLatest, mention.shown)) {
-                val entries = chatEntries(reply.turns)
+            if (jumpToLatestVisible(reply?.turns.orEmpty().isNotEmpty() || requestKeys.isNotEmpty(), showJumpToLatest, mention.shown)) {
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = TranscriptInset, vertical = 4.dp),
                     horizontalArrangement = Arrangement.End,
@@ -602,7 +707,8 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                     OutlinedButton(
                         onClick = {
                             scope.launch {
-                                scrollToEnd(list, reply.headerCount() + entries.lastIndex)
+                                scrollToLatest(jumpRequest?.takeIf { it in requestKeys } ?: requestKeys.firstOrNull())
+                                jumpRequest = null
                                 hasNewReply = false
                             }
                         },
@@ -619,17 +725,10 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                     }
                 }
             }
-            val notes = undeliveredNotes(row)
-            if (notes.isNotEmpty()) {
-                Column(Modifier.weight(1f, fill = false).fillMaxWidth()
-                    .verticalScroll(rememberScrollState(), reverseScrolling = true).padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (note in notes) Text(note, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp, color = colors.muted)
-                }
-            }
             val canMessage = row?.canMessage
             when {
                 canMessage == true -> MessageComposer(composer, working, field, mention, atPrompt = !readable,
+                    messageLabel = if (row.question != null && questionKey != null) "Message (not the answer)" else "Message",
                     cannotReachPc = failureNotice != null && reply != null, onDismissMention = dismissMention,
                     attach = filesAvailable && row.canAttach, onAttach = onAttach,
                     onRemoveAttachment = { key -> composer = composer.removeAttachment(key) },
@@ -727,6 +826,20 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
             }
         }
     }
+}
+
+// Last live payloads and arrival IDs. The drafts are separate state cells keyed by request ID above the lazy list.
+private class ChatRequests {
+    var approval: PhoneApproval? = null
+    var question: PhoneQuestion? = null
+    var liveKeys: List<String> = emptyList()
+}
+
+private fun ChatTurn.isNextStepAnswer(question: PhoneQuestion, after: Long): Boolean {
+    if (!fromPhone || atMs <= after) return false
+    val ask = question.questions.firstOrNull()?.question?.replace('\n', ' ')?.replace('\t', ' ')?.trim() ?: return false
+    val head = ask.take(ask.offsetByCodePoints(0, minOf(200, ask.codePointCount(0, ask.length))))
+    return text.substringBefore('\n').endsWith(" through ASB. It answers your question: \"$head\"]")
 }
 
 private suspend fun scrollToEnd(list: LazyListState, lastItem: Int) {

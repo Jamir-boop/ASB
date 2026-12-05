@@ -411,6 +411,9 @@ fun chatOffered(row: Thread, sendText: Boolean?): Boolean =
 fun messageOffered(row: Thread, sendText: Boolean?): Boolean =
     sendText == true && row.provider == "antigravity" && row.canMessage == true && !chatOffered(row, sendText)
 
+/** The destination shared by a card tap and a notification tap. */
+internal fun opensPhoneChat(row: Thread, sendText: Boolean?): Boolean = chatOffered(row, sendText) || messageOffered(row, sendText)
+
 /** One row panel control: its state, and the action a change runs, or null when the change is not offered. */
 data class PanelControl(val on: Boolean, val action: String?)
 
