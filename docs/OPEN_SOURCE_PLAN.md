@@ -2,6 +2,19 @@
 
 ## Latest publication
 
+ASB [1.20.0](https://github.com/Jamir-boop/ASB/releases/tag/v1.20.0) was published on `2026-12-04` (Lima). Its source and tag use commit [209fe14](https://github.com/Jamir-boop/ASB/commit/209fe14126e3b71bd550061df731470f3b9c9414). ASB Bridge is `0.11.3` in this release. The Android app is still `0.1.0` (version code 1), and the release has no APK file.
+
+- Uploaded `asb_1.20.0_all.deb`, `asb-1.20.0-1.noarch.rpm`, `asb-1.20.0-linux.tar.gz`, `PKGBUILD`, and `SHA256SUMS`. They are the `dist` artifact of the [Distros run](https://github.com/Jamir-boop/ASB/actions/runs/47463087765) of the release commit. All five downloads matched those CI files byte-for-byte, and `SHA256SUMS` passed. The `asb-linux` artifact of the [Test run](https://github.com/Jamir-boop/ASB/actions/runs/47463084421) was byte-equal to them. A local build from a clean export made the same `.deb`, archive, and `PKGBUILD` bytes.
+- The first CI run on `0057624` (the version change) failed in tests only. Seven test-only commits fixed them (`37625fb` to `209fe14`; no runtime file changed): a Node 22 event-loop check in `phone-files`, a Windows path in the Rune detection test, a macOS port check in the Bridge relay test, a timing check of the board zoom ring, and the phone gateway tests on Windows (their certificate step now gets the full environment, and each test file makes one certificate). These two phone test files also used the real phone certificate folder of the test machine before; they now use their own temp folders.
+- CI on the release commit passed: Test (6 jobs), Distros (32 jobs), and the [Bridge run](https://github.com/Jamir-boop/ASB/actions/runs/47463091009). CI on the tag passed: [Test](https://github.com/Jamir-boop/ASB/actions/runs/47466294434), [Bridge](https://github.com/Jamir-boop/ASB/actions/runs/47466294358), and [Distros](https://github.com/Jamir-boop/ASB/actions/runs/47466294386) (32 jobs).
+- Each package payload had 141 runtime files, all matching source bytes and modes, and the RPM had the same files as the `.deb`, except the license path. A disposable home installed the `1.19.0` CI archive, then the `1.20.0` archive of the local build: the upgrade kept the settings, and the uninstall removed the launcher and the release folder.
+- Local checks are in the [release notes](releases/v1.20.0.md). The npm pack of the release commit has 149 files.
+- After the publication, the Linux test machine installed the release commit: its 141 runtime files matched the source, and its engine and board started from the `1.20.0` folder. `asb bridge status` showed ASB Bridge `0.11.3` as current in both Codex homes and OpenCode, and the Bridge skill as current in the Claude home. One Windows test machine installed the npm pack of the release commit, and its engine runs `1.20.0` with ASB Bridge `0.11.3` current in both Codex homes and OpenCode and a current Claude skill; the second Windows test machine was offline.
+- The release text is the notes file with its relative links made absolute at the `v1.20.0` tag. All 10 web links of the release page returned HTTP `200`.
+- A privacy scan of the 24253 lines added since `v1.19.0` found no private addresses of the test machines, keys, or tokens. Its 34 private IPv4 hits are made-up test addresses (`192.168.50.4`, `10.147.17.x`, `192.168.1.x`, `192.168.0.1`), and its 8 desktop session ID hits are made-up test IDs (`local_00000000-...` and `local_22222222-...`).
+
+## Earlier publications
+
 ASB [1.19.0](https://github.com/Jamir-boop/ASB/releases/tag/v1.19.0) was published on `2026-11-26` (Lima). Its source and tag use commit [02c2ce3](https://github.com/Jamir-boop/ASB/commit/02c2ce36cfa9dd099c716a46f7ec370134932a62). ASB Bridge is `0.11.0` in this release. The Android app is still `0.1.0` (version code 1), and the release has no APK file.
 
 - Uploaded `asb_1.19.0_all.deb`, `asb-1.19.0-1.noarch.rpm`, `asb-1.19.0-linux.tar.gz`, `PKGBUILD`, and `SHA256SUMS`. They are the `dist` artifact of the [Distros run](https://github.com/Jamir-boop/ASB/actions/runs/45886845199) of the release commit. All five downloads matched those CI files byte-for-byte, and `SHA256SUMS` passed. The `asb-linux` artifact of the [Test run](https://github.com/Jamir-boop/ASB/actions/runs/45886840985) was byte-equal to them. A local build from a clean export made the same `.deb`, archive, and `PKGBUILD` bytes.
@@ -12,8 +25,6 @@ ASB [1.19.0](https://github.com/Jamir-boop/ASB/releases/tag/v1.19.0) was publish
 - The test phone runs the Android build of `607c553`.
 - The release text is the notes file with its relative links made absolute at the `v1.19.0` tag. All 10 web links of the release page returned HTTP `200`.
 - A privacy scan of the 2823 lines added since `v1.18.0` found no private addresses, keys, or tokens. Its 5 desktop session ID hits are the made-up test ID `local_00000000-0000-4000-8000-000000000001`.
-
-## Earlier publications
 
 ASB [1.18.0](https://github.com/Jamir-boop/ASB/releases/tag/v1.18.0) was published on `2026-11-25` (Lima). Its source and tag use commit [870bedb](https://github.com/Jamir-boop/ASB/commit/870bedbfc511ebaf066fb77ffa0cb8a12fdd4d10). ASB Bridge is `0.11.0` in this release. The Android app is still `0.1.0` (version code 1), and the release has no APK file.
 
