@@ -36,8 +36,6 @@ import local.asb.companion.ui.MESSAGE_SENT_AT_PROMPT
 import local.asb.companion.ui.MESSAGE_SENT_WORKING
 import local.asb.companion.ui.MESSAGE_SENDING
 import local.asb.companion.ui.PHONE_TURN_LABEL
-import local.asb.companion.ui.VOICE_RECORDING_STARTED
-import local.asb.companion.ui.VOICE_STOP_HINT
 import local.asb.companion.ui.activityColorsOf
 import local.asb.companion.ui.attachLimitsLine
 import local.asb.companion.ui.disabledSendButtonColors
@@ -47,7 +45,6 @@ import local.asb.companion.ui.hex
 import local.asb.companion.ui.messageReasonLine
 import local.asb.companion.ui.newMessageId
 import local.asb.companion.ui.phoneTurnText
-import local.asb.companion.ui.recordingSpeech
 import local.asb.companion.ui.refreshAfterSend
 import local.asb.companion.ui.takeCodePoints
 import okhttp3.mockwebserver.MockResponse
@@ -401,20 +398,6 @@ class ComposerTest {
         assertEquals(req1, req2)
     }
 
-    @Test fun recordingSpeechUsesExactWholeSeconds() {
-        assertEquals("Recording, 0 minutes 0 seconds", recordingSpeech(-500L))
-        assertEquals("Recording, 0 minutes 0 seconds", recordingSpeech(0L))
-        assertEquals("Recording, 0 minutes 4 seconds", recordingSpeech(4_500L))
-        assertEquals("Recording, 0 minutes 7 seconds", recordingSpeech(7_000L))
-        assertEquals("Recording, 0 minutes 9 seconds", recordingSpeech(9_999L))
-        assertEquals("Recording, 0 minutes 10 seconds", recordingSpeech(10_000L))
-        assertEquals("Recording, 1 minute 0 seconds", recordingSpeech(60_000L))
-        assertEquals("Recording, 1 minute 1 second", recordingSpeech(61_000L))
-        assertEquals("Recording, 2 minutes 15 seconds", recordingSpeech(135_000L))
-        assertEquals("Recording started.", VOICE_RECORDING_STARTED)
-        assertEquals("Stop or Back adds the text to your draft.", VOICE_STOP_HINT)
-    }
-
     @Test fun disabledSendButtonColorsKeepAtLeastFourPointFiveContrastAcrossPalettes() {
         val palettes = listOf(
             Palette(),
@@ -429,7 +412,7 @@ class ComposerTest {
         }
     }
 
-    @Test fun composerSourceWiresErrorSizeSendingProgressLimitAndVoiceAccessibility() {
+    @Test fun composerSourceWiresErrorSizeSendingProgressAndLimit() {
         val source = java.io.File("src/main/java/local/asb/companion/ui/Composer.kt").readText()
         // Error note uses 13.sp with 20.sp lineHeight; non-error notes use 12.sp with an 18.sp lineHeight.
         assertTrue(source.contains("fontSize = 13.sp, lineHeight = 20.sp, color = colors.error"))
@@ -445,18 +428,9 @@ class ComposerTest {
         assertTrue(countStart in 0 until countEnd)
         assertFalse(source.substring(countStart, countEnd).contains("liveRegion"))
         assertTrue(source.contains("contentDescription = DRAFT_LIMIT_ANNOUNCEMENT"))
-        assertTrue(source.contains("contentDescription = VOICE_RECORDING_STARTED"))
-        assertTrue(source.contains("Text(VOICE_STOP_HINT, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp, color = colors.muted)"))
         // Item L1: no composer line keeps the 11 sp size without a line height.
         val composer = source.substringAfter("internal fun MessageComposer(").substringBefore("private fun DraftAttachmentChips(")
         assertFalse(composer.contains("fontSize = 11.sp"))
-        // Recording timer row keeps contentDescription without liveRegion.
-        val timerSemanticsStart = source.indexOf("modifier = Modifier.semantics(mergeDescendants = true) {")
-        assertTrue(timerSemanticsStart > 0)
-        val timerSemanticsEnd = source.indexOf("}", timerSemanticsStart)
-        val timerBlock = source.substring(timerSemanticsStart, timerSemanticsEnd)
-        assertTrue(timerBlock.contains("contentDescription = recordingSpeech(voiceElapsedMs)"))
-        assertFalse(timerBlock.contains("liveRegion"))
         // Not-live refusal renders inline Open on PC button.
         assertTrue(source.contains("showRefusalOpen && composer.isNotLiveRefusal()"))
         assertTrue(source.contains("if (openingOnPc) OPENING else OPEN_ON_PC"))

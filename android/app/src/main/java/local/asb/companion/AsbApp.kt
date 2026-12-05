@@ -22,7 +22,6 @@ import local.asb.companion.net.pinnedConnections
 import local.asb.companion.notify.CheckWorker
 import local.asb.companion.notify.LiveUpdate
 import local.asb.companion.notify.Notifier
-import local.asb.companion.ui.deleteVoiceFile
 
 class AsbApp : Application() {
     val store by lazy { Store(this) }
@@ -46,8 +45,6 @@ class AsbApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        // A recording of a killed process stays in the cache dir: delete it at every start.
-        deleteVoiceFile(cacheDir)
         palette = store.palette ?: Palette()
         textScale = store.textScale
         backgroundCounts = store.backgroundCounts

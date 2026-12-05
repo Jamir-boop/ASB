@@ -433,12 +433,10 @@ class ChatScreenTest {
     }
 
     @Test fun jumpToLatestVisibilityAndLabel() {
-        assertTrue(jumpToLatestVisible(hasTurns = true, canScrollForward = true, mentionShown = false, recording = false))
-        assertFalse(jumpToLatestVisible(hasTurns = false, canScrollForward = true, mentionShown = false, recording = false))
-        assertFalse(jumpToLatestVisible(hasTurns = true, canScrollForward = false, mentionShown = false, recording = false))
-        assertFalse(jumpToLatestVisible(hasTurns = true, canScrollForward = true, mentionShown = true, recording = false))
-        assertFalse(jumpToLatestVisible(hasTurns = true, canScrollForward = true, mentionShown = false, recording = true))
-        assertFalse(jumpToLatestVisible(hasTurns = true, canScrollForward = true, mentionShown = true, recording = true))
+        assertTrue(jumpToLatestVisible(hasTurns = true, canScrollForward = true, mentionShown = false))
+        assertFalse(jumpToLatestVisible(hasTurns = false, canScrollForward = true, mentionShown = false))
+        assertFalse(jumpToLatestVisible(hasTurns = true, canScrollForward = false, mentionShown = false))
+        assertFalse(jumpToLatestVisible(hasTurns = true, canScrollForward = true, mentionShown = true))
 
         assertEquals(JUMP_TO_LATEST, jumpToLatestLabel(false))
         assertEquals("Jump to latest", jumpToLatestLabel(false))
@@ -464,12 +462,8 @@ class ChatScreenTest {
         }
     }
 
-    @Test fun chatScreenSourceKeepsRecordingBackToStopAndNoBubbles() {
+    @Test fun chatScreenSourceHasNoBubbles() {
         val source = java.io.File("src/main/java/local/asb/companion/ui/ChatScreen.kt").readText()
-        // Addendum A: Back while recording does what Stop does; no confirmation dialog exists.
-        assertFalse(source.contains("Discard recording?"))
-        assertFalse(source.contains("Keep recording"))
-        assertTrue(source.contains("BackHandler(enabled = recording) { transcribeRecording() }"))
         assertTrue(source.contains("FontWeight.SemiBold"))
         assertTrue(source.contains("12.sp"))
         assertTrue(source.contains("18.sp"))

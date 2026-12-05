@@ -96,12 +96,6 @@ sealed interface MessageReply {
 /** The 409 text of a send that is already in flight on the PC; the member's own in-flight text is the same. */
 const val MESSAGE_IN_FLIGHT = "This message is being sent."
 
-/** What the voice upload gave: the text (V1 has `cleaned: false`), or a failure with the server text when it had one. */
-sealed interface VoiceReply {
-    data class Text(val text: String, val cleaned: Boolean) : VoiceReply
-    data class Failed(val message: String = "") : VoiceReply
-}
-
 /** What a phone file upload gave: the stored ID, safe name, and byte size on the PC, or a failure text. */
 sealed interface UploadReply {
     data class Uploaded(val fileId: String, val name: String, val size: Long) : UploadReply
@@ -120,12 +114,6 @@ internal fun encodeFileNameHeader(name: String): String {
     }
     return out.toString()
 }
-
-/**
- * The client of the one voice upload: the pinned client with a 100 s read timeout (the STT 60 s + V2 clean-up 20 s chain,
- * the gateway's 90 s for this route). Every other call keeps the 35 s default.
- */
-fun voiceClient(base: OkHttpClient): OkHttpClient = base.newBuilder().readTimeout(100, TimeUnit.SECONDS).build()
 
 // The gateway text of a route that the PC switches turned off; every other 404 means the row is gone.
 const val ROUTE_NOT_AVAILABLE = "Route is not available."
@@ -183,7 +171,6 @@ class AsbApi(
     private val onNotPaired: () -> Unit = {},
 ) {
     private val client = pinnedClient(fingerprint)
-    private val voice = voiceClient(client)
     private val fileUpload = client.newBuilder().readTimeout(100, TimeUnit.SECONDS).writeTimeout(65, TimeUnit.SECONDS).build()
     private val clients = mutableMapOf(fingerprint to client)
     @Volatile private var pairedTriedAtMs: Long? = null
@@ -379,16 +366,6 @@ class AsbApi(
     }
 
     /**
-     * Whether the voice route of [engine] is available (hello `transcribe`). False from an older PC and on any error, so the
-     * mic button shows only when the PC can take a recording.
-     */
-    suspend fun transcribeAvailable(engine: String): Boolean = try {
-        validHello(request("hello", only = engine).body)?.transcribe ?: false
-    } catch (_: AsbError) {
-        false
-    }
-
-    /**
      * Whether the file upload route of [engine] is available (hello `files`). False from an older PC and on any error, so the
      * attach button shows only when the PC accepts files.
      */
@@ -432,34 +409,6 @@ class AsbApi(
     }
 
     private data class Reply(val code: Int, val body: String, val etag: String?, val engine: String = "")
-
-    /**
-     * Uploads the AAC/MP4 recording [audio] for [engine] to `POST phone/v1/transcribe` as the raw body (`audio/mp4`), through the
-     * one client with the 100 s read timeout. The audio goes in the request body only: never to a file, a log, or another route.
-     * Every error is Failed with the server text when it has one, else empty. Never retried.
-     */
-    suspend fun transcribe(engine: String, audio: ByteArray): VoiceReply = withContext(Dispatchers.IO) {
-        val target = target(engine) ?: return@withContext VoiceReply.Failed()
-        val endpoint = target.endpoints.firstOrNull() ?: return@withContext VoiceReply.Failed()
-        val url = HttpUrl.Builder().scheme("https").host(endpoint.host).port(target.port)
-            .addPathSegments("phone/v1/transcribe").build()
-        val request = Request.Builder().url(url).header("Authorization", "Bearer $token")
-            .post(audio.toRequestBody("audio/mp4".toMediaType())).build()
-        val reply = try {
-            call(voice, request)
-        } catch (_: IOException) {
-            return@withContext VoiceReply.Failed()
-        }
-        if (reply.code !in 200..299) {
-            val error = try { AsbJson.decodeFromString<ErrorReply>(reply.body) } catch (_: SerializationException) { ErrorReply() }
-            return@withContext VoiceReply.Failed((error.error.ifBlank { error.detail }).replace(token, "[removed]"))
-        }
-        val parsed = try { AsbJson.parseToJsonElement(reply.body) } catch (_: SerializationException) { null } as? JsonObject
-            ?: return@withContext VoiceReply.Failed()
-        val text = (parsed["text"] as? JsonPrimitive)?.takeIf { it.isString } ?: return@withContext VoiceReply.Failed()
-        val cleaned = (parsed["cleaned"] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull ?: false
-        VoiceReply.Text(text.content, cleaned)
-    }
 
     /**
      * Uploads one raw file to `POST phone/v1/files` on [engine] with percent-encoded `X-ASB-File-Name`, reporting upload

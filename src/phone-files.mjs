@@ -130,7 +130,7 @@ export function applyPhoneAttachments(turn, { tools = false } = {}) {
   return { ...turn, text: kept.join('\n'), ...(tools ? { attachments } : {}) };
 }
 
-// Raw upload body reader (voice body rules, 10 MiB cap, X-ASB-File-Name check before any body byte).
+// Raw upload body reader (Content-Length check, 60 s upload, 10 MiB cap, X-ASB-File-Name check before any body byte).
 export async function readFileBody(request, { uploadMs = UPLOAD_TIMEOUT_MS, maxBytes = MAX_FILE_BYTES } = {}) {
   const rawHeader = request.headers['x-asb-file-name'];
   const name = decodeFileName(rawHeader);

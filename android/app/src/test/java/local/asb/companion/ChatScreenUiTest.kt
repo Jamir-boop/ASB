@@ -1,6 +1,5 @@
 package local.asb.companion
 
-import android.Manifest
 import android.app.Application
 import android.view.View
 import android.view.accessibility.AccessibilityManager
@@ -28,7 +27,6 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
-import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -63,7 +61,6 @@ import local.asb.companion.data.Thread
 import local.asb.companion.net.AsbApi
 import local.asb.companion.net.MemoryPaths
 import local.asb.companion.net.sha256Hex
-import local.asb.companion.net.VoiceReply
 import local.asb.companion.ui.ATTACHMENTS_ON_PC
 import local.asb.companion.ui.AttachmentKind
 import local.asb.companion.ui.CHAT_EMPTY
@@ -74,7 +71,6 @@ import local.asb.companion.ui.CHAT_TURN_CUT
 import local.asb.companion.ui.DRAFT_CUT_NOTICE
 import local.asb.companion.ui.DRAFT_LIMIT
 import local.asb.companion.ui.DRAFT_OVER_LIMIT_NOTICE
-import local.asb.companion.ui.STOP_RECORDING_BACK
 import local.asb.companion.ui.Mention
 import local.asb.companion.ui.MentionItem
 import local.asb.companion.ui.MentionList
@@ -90,12 +86,7 @@ import local.asb.companion.ui.MESSAGE_SENT_AT_PROMPT
 import local.asb.companion.ui.OPEN_ON_PC
 import local.asb.companion.ui.SEND_ONLY_NOTE
 import local.asb.companion.ui.ChatScreen
-import local.asb.companion.ui.DeviceVoiceAudio
 import local.asb.companion.ui.PickedAttachment
-import local.asb.companion.ui.VOICE_NO_SPEECH
-import local.asb.companion.ui.VOICE_RECORDING_STARTED
-import local.asb.companion.ui.VOICE_STOP_HINT
-import local.asb.companion.ui.VoiceAudio
 import org.robolectric.Shadows
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
@@ -120,22 +111,6 @@ import org.robolectric.annotation.GraphicsMode
  * The chat screen as the user uses it, on the real ChatScreen composable and a MockWebServer: the composer's Send state, the
  * message body, the `@` mention pick, and an open tool run. Nothing touches a phone, a PC, or a file.
  */
-/** A fake mic: it records nothing, has a set input level, and returns one made-up text. */
-private class FakeVoiceAudio(private val text: String) : VoiceAudio {
-    var started = false
-    var starts = 0
-    @Volatile var transcribed = false
-    @Volatile var micLevel = 0
-    override fun start() { started = true; starts++ }
-    override fun stop() {}
-    override fun cancel() {}
-    override fun level(): Int = micLevel
-    override suspend fun transcribe(): VoiceReply {
-        transcribed = true
-        return VoiceReply.Text(text, false)
-    }
-}
-
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36], application = Application::class)
 class ChatScreenUiTest {
@@ -148,7 +123,6 @@ class ChatScreenUiTest {
     private val chatPaths = Collections.synchronizedList(mutableListOf<String>())
     private val opens = Collections.synchronizedList(mutableListOf<RecordedRequest>())
     private var chatTools = false
-    private var transcribe = false
     private var files = false
     private var failUploadOnCall = 0
     private var uploadCount = 0
@@ -183,8 +157,9 @@ class ChatScreenUiTest {
                 override fun dispatch(request: RecordedRequest): MockResponse {
                     val path = request.path.orEmpty()
                     return when {
+                        // A 1.20.0 PC still sends `transcribe`; this app ignores the key.
                         path == "/phone/v1/hello" -> MockResponse().setBody(
-                            """{"api":1,"deviceId":"0123456789ab","chatTools":$chatTools,"transcribe":$transcribe,"files":$files}""")
+                            """{"api":1,"deviceId":"0123456789ab","chatTools":$chatTools,"transcribe":true,"files":$files}""")
                         path == "/phone/v1/files" -> {
                             uploads += request
                             val call = ++uploadCount
@@ -235,14 +210,12 @@ class ChatScreenUiTest {
 
     private fun show(
         shown: Thread = row,
-        audio: VoiceAudio? = null,
         clock: () -> Long = System::currentTimeMillis,
         pickAttachments: ((AttachmentKind, (List<PickedAttachment>) -> Unit) -> Unit)? = null,
         onBack: () -> Unit = {},
     ) = compose.setContent {
         ChatScreen(api, "", shown.id, shown, listOf(shown, mentionRow), onBack = onBack,
-            makeVoiceAudio = { audio ?: DeviceVoiceAudio(it, api, "") },
-            voiceClock = clock,
+            clock = clock,
             pickAttachments = pickAttachments)
     }
 
@@ -403,45 +376,6 @@ class ChatScreenUiTest {
         show(row.copy(model = "claude-opus-5-5[1m]", effort = "max"))
         compose.waitUntil(20_000) { textShown("Answer one") }
         compose.onNodeWithText("the PC · Opus 5.5 · 1M · max").assertExists()
-    }
-
-    @Test fun aVoiceNoteGoesIntoTheDraftAndNeverSendsWhenThePcHasTranscribe() {
-        transcribe = true
-        chatBody = textChat
-        Shadows.shadowOf(ApplicationProvider.getApplicationContext<Application>())
-            .grantPermissions(Manifest.permission.RECORD_AUDIO)
-        val audio = FakeVoiceAudio("Hello voice")
-        show(audio = audio)
-        compose.waitUntil(20_000) { descriptionShown("Voice input") }
-        compose.onNodeWithContentDescription("Voice input").performClick()
-        compose.waitUntil(20_000) { descriptionShown("Recording, 0 minutes 0 seconds") }
-        assertFalse(descriptionShown("Recording"))
-        compose.onNodeWithText("Stop").performClick()
-        compose.waitUntil(20_000) { audio.transcribed }
-        compose.onNode(hasSetTextAction()).assertTextContains("Hello voice", substring = true)
-        compose.onNodeWithText("Send").assertIsEnabled()
-        // The transcript went into the draft only: nothing was sent.
-        assertEquals(0, messages.size)
-        assertTrue(audio.started)
-    }
-
-    @Test fun afterNoSpeechTheNoteShowsAndTheMicStartsANewRecording() {
-        transcribe = true
-        chatBody = textChat
-        Shadows.shadowOf(ApplicationProvider.getApplicationContext<Application>())
-            .grantPermissions(Manifest.permission.RECORD_AUDIO)
-        val audio = FakeVoiceAudio("")
-        show(audio = audio)
-        compose.waitUntil(20_000) { descriptionShown("Voice input") }
-        compose.onNodeWithContentDescription("Voice input").performClick()
-        compose.waitUntil(20_000) { descriptionShown("Recording, 0 minutes 0 seconds") }
-        assertFalse(descriptionShown("Recording"))
-        compose.onNodeWithText("Stop").performClick()
-        compose.waitUntil(20_000) { compose.onAllNodesWithText(VOICE_NO_SPEECH).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithContentDescription("Voice input").performClick()
-        compose.waitUntil(20_000) { descriptionShown("Recording, 0 minutes 0 seconds") }
-        assertEquals(2, audio.starts)
-        assertEquals(0, messages.size)
     }
 
     @Test fun aToolRunOpensWithThreeNamesAndClosesAgain() {
@@ -639,58 +573,25 @@ class ChatScreenUiTest {
         compose.onNodeWithText("Up to 4 files, 10 MiB each").assertExists()
     }
 
-    @Test fun toolbarBackWhileRecordingStopsIntoTheDraftWithoutADialogAndDiscardStaysImmediate() {
-        transcribe = true
+    @Test fun aPcHelloWithTranscribeShowsNoMicAndTheFilesFlagStillWorks() {
         files = true
         chatBody = textChat
-        Shadows.shadowOf(ApplicationProvider.getApplicationContext<Application>())
-            .grantPermissions(Manifest.permission.RECORD_AUDIO)
+        show(shown = row.copy(canAttach = true))
+        // The hello of this test has `transcribe: true`, as a 1.20.0 PC sends it: it parses, and no mic shows.
+        compose.waitUntil(20_000) { textShown("Answer one") && descriptionShown("Attach file") }
+        assertFalse(descriptionShown("Voice input"))
+        assertFalse(textShown("Mic"))
+        compose.onNodeWithText("Send").assertExists()
+    }
+
+    @Test fun toolbarBackLeavesTheChatWithoutADialog() {
+        chatBody = textChat
         var backCalls = 0
-        val audio = FakeVoiceAudio("Hello back")
-        show(shown = row.copy(canAttach = true), audio = audio, onBack = { backCalls++ })
-        compose.waitUntil(20_000) { textShown("Answer one") && descriptionShown("Voice input") && descriptionShown("Attach file") }
-        compose.onNodeWithContentDescription("Attach file").assertIsEnabled()
-        compose.onNodeWithContentDescription("Voice input").performClick()
-        compose.waitUntil(20_000) { textShown("Recording") && descriptionShown(VOICE_RECORDING_STARTED) }
-        // Item 14a/b/c: polite start announcement, non-live timer, hint line, and no regular composer actions while recording.
-        val startNode = compose.onNodeWithContentDescription(VOICE_RECORDING_STARTED).fetchSemanticsNode()
-        assertTrue(SemanticsProperties.LiveRegion in startNode.config)
-        val timerNode = compose.onNodeWithContentDescription("Recording, 0 minutes 0 seconds").fetchSemanticsNode()
-        assertFalse(SemanticsProperties.LiveRegion in timerNode.config)
-        compose.onNodeWithText(VOICE_STOP_HINT).assertExists()
-        compose.onNodeWithContentDescription("Attach file").assertDoesNotExist()
-        compose.onNodeWithContentDescription("Voice input").assertDoesNotExist()
-        compose.onNodeWithText("Send").assertDoesNotExist()
-        val stop = compose.onNode(hasText("Stop") and hasClickAction()).getUnclippedBoundsInRoot()
-        assertTrue(stop.bottom - stop.top >= 48.dp)
-
-        // Discard ends the recording without transcribing or leaving.
-        val discard = compose.onNode(hasText("Discard") and hasContentDescription("Discard recording"))
-        val discardBounds = discard.getUnclippedBoundsInRoot()
-        assertTrue(discardBounds.bottom - discardBounds.top >= 48.dp)
-        discard.performClick()
-        compose.waitUntil(20_000) { !textShown("Recording") }
-        assertFalse(audio.transcribed)
-        assertEquals(0, backCalls)
-        compose.onNodeWithContentDescription("Attach file").assertIsEnabled()
-
-        compose.onNodeWithContentDescription("Voice input").performClick()
-        compose.waitUntil(20_000) { textShown("Recording") }
-        // Addendum A: toolbar Back does what Stop does: the transcript goes into the draft, nothing is sent, the chat
-        // stays open, and no confirmation dialog exists.
-        compose.onNodeWithContentDescription(STOP_RECORDING_BACK).performClick()
-        compose.waitUntil(20_000) { audio.transcribed }
-        compose.onNode(hasSetTextAction()).assertTextContains("Hello back", substring = true)
-        assertEquals(0, messages.size)
-        assertEquals(0, backCalls)
-        assertFalse(textShown("Recording"))
-        compose.onNode(isDialog()).assertDoesNotExist()
-        compose.onNodeWithContentDescription("Attach file").assertIsEnabled()
-
-        // A second Back, with no recording active, leaves as before.
+        show(onBack = { backCalls++ })
+        compose.waitUntil(20_000) { textShown("Answer one") }
         compose.onNodeWithContentDescription("Back").performClick()
         compose.waitUntil(20_000) { backCalls == 1 }
-        assertEquals(1, backCalls)
+        compose.onNode(isDialog()).assertDoesNotExist()
     }
 
     @Test fun sentStatusLineAppearsAboveTheActionRow() {
@@ -890,17 +791,13 @@ class ChatScreenUiTest {
         assertTrue(SemanticsProperties.LiveRegion in announceNode.config)
     }
 
-    @Test fun jumpToLatestHidesForMentionsAndRecordingAndShowsNewReplyWhenScrolledUp() {
-        transcribe = true
-        Shadows.shadowOf(ApplicationProvider.getApplicationContext<Application>())
-            .grantPermissions(Manifest.permission.RECORD_AUDIO)
+    @Test fun jumpToLatestHidesForMentionsAndShowsNewReplyWhenScrolledUp() {
         val turns = (1..30).joinToString(",") { n ->
             val role = if (n % 2 == 1) "user" else "assistant"
             """{"role":"$role","text":"Turn number $n","atMs":$n,"cut":false}"""
         }
         chatBody = """{"turns":[$turns],"more":false}"""
-        val audio = FakeVoiceAudio("ignored")
-        show(audio = audio)
+        show()
         compose.waitUntil(20_000) { textShown("Turn number 30") && !textShown(JUMP_TO_LATEST) }
 
         val listNode = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex))
@@ -911,12 +808,6 @@ class ChatScreenUiTest {
         compose.onNode(hasSetTextAction()).performTextInput("@Pix")
         compose.waitUntil(20_000) { descriptionShown("Dismiss suggestions") && !textShown(JUMP_TO_LATEST) }
         compose.onNodeWithContentDescription("Dismiss suggestions").performClick()
-        compose.waitUntil(20_000) { textShown(JUMP_TO_LATEST) }
-
-        // Recording hides Jump to latest; cancelling restores it.
-        compose.onNodeWithContentDescription("Voice input").performClick()
-        compose.waitUntil(20_000) { textShown("Recording") && !textShown(JUMP_TO_LATEST) }
-        compose.onNodeWithContentDescription("Discard recording").performClick()
         compose.waitUntil(20_000) { textShown(JUMP_TO_LATEST) }
 
         // A new reply arriving on the next poll changes the pill to "New reply · Jump to latest" without moving the reader.
@@ -1308,55 +1199,6 @@ class ChatScreenUiTest {
         assertEquals(2, messages.size)
     }
 
-    @Test fun aRecordingAfterASentReplyClearsTheSentLine() {
-        transcribe = true
-        chatBody = textChat
-        Shadows.shadowOf(ApplicationProvider.getApplicationContext<Application>())
-            .grantPermissions(Manifest.permission.RECORD_AUDIO)
-        show(audio = FakeVoiceAudio("ignored"))
-        compose.waitUntil(20_000) { textShown("Answer one") && descriptionShown("Voice input") }
-        compose.onNode(hasSetTextAction()).performTextInput("Hello status")
-        compose.onNodeWithText("Send").performClick()
-        compose.waitUntil(20_000) { textShown(MESSAGE_SENT) }
-        compose.onNodeWithContentDescription("Voice input").performClick()
-        compose.waitUntil(20_000) { descriptionShown("Discard recording") }
-        // Item L5/L7 (round 8): the Sent line of the last send does not stand next to the new recording.
-        assertFalse(textShown(MESSAGE_SENT))
-        compose.onNodeWithText(VOICE_STOP_HINT).assertExists()
-    }
-
-    @Test fun theRecordingDotGrowsWithTheMicLevelAndTheRowDoesNotMove() {
-        transcribe = true
-        chatBody = textChat
-        Shadows.shadowOf(ApplicationProvider.getApplicationContext<Application>())
-            .grantPermissions(Manifest.permission.RECORD_AUDIO)
-        val audio = FakeVoiceAudio("ignored")
-        show(audio = audio, clock = { 1_000L })
-        compose.waitUntil(20_000) { textShown("Answer one") && descriptionShown("Voice input") }
-        compose.onNodeWithContentDescription("Voice input").performClick()
-        compose.waitUntil(20_000) { descriptionShown("Discard recording") }
-        val dot = compose.onNodeWithTag("voice-level-dot", useUnmergedTree = true)
-        fun dotSize() = dot.getUnclippedBoundsInRoot().let { it.right - it.left }
-        fun others() = listOf(
-            compose.onNodeWithContentDescription("Discard recording"),
-            compose.onNodeWithText("Recording", useUnmergedTree = true),
-            compose.onNodeWithText("0:00", useUnmergedTree = true),
-            compose.onNode(hasText("Stop") and hasClickAction()),
-        ).map { it.getUnclippedBoundsInRoot() }
-        // Item L7 (round 8): silence is the 10 dp dot, the loudest input the 16 dp dot, in a box that keeps the row still.
-        compose.waitForIdle()
-        assertEquals(10f, dotSize().value, 0.5f)
-        val before = others()
-        audio.micLevel = 32_767
-        compose.waitUntil(20_000) { kotlin.math.abs(dotSize().value - 16f) <= 0.5f }
-        assertEquals(before, others())
-        audio.micLevel = 0
-        compose.waitUntil(20_000) { kotlin.math.abs(dotSize().value - 10f) <= 0.5f }
-        // The timer keeps its whole-second speech and no live region.
-        val timer = compose.onNodeWithContentDescription("Recording, 0 minutes 0 seconds").fetchSemanticsNode()
-        assertFalse(SemanticsProperties.LiveRegion in timer.config)
-    }
-
     @Test fun aCutTurnEndsWithTheRestOnThePcLineInItsOwnTurn() {
         chatBody = """{"turns":[""" +
             """{"role":"assistant","text":"Whole answer","atMs":1,"cut":false},""" +
@@ -1467,26 +1309,5 @@ class ChatScreenUiTest {
         assertEquals(1, messages.size)
         assertEquals(1, uploads.size)
         assertTrue(textShown(MESSAGE_SENT))
-    }
-
-    @Test fun discardOpensAtTheRowStartAwayFromTheMicAndStopTakesTheSendPlace() {
-        transcribe = true
-        chatBody = textChat
-        Shadows.shadowOf(ApplicationProvider.getApplicationContext<Application>())
-            .grantPermissions(Manifest.permission.RECORD_AUDIO)
-        show(audio = FakeVoiceAudio("ignored"))
-        compose.waitUntil(20_000) { textShown("Answer one") && descriptionShown("Voice input") }
-        val mic = compose.onNodeWithContentDescription("Voice input").getUnclippedBoundsInRoot()
-        val send = compose.onNodeWithText("Send").getUnclippedBoundsInRoot()
-        compose.onNodeWithContentDescription("Voice input").performClick()
-        compose.waitUntil(20_000) { descriptionShown("Discard recording") }
-        // Item L7: a second tap where Mic was cannot discard the recording.
-        val discard = compose.onNodeWithContentDescription("Discard recording").getUnclippedBoundsInRoot()
-        assertTrue("Discard $discard overlaps Mic $mic", discard.right <= mic.left || discard.left >= mic.right)
-        assertTrue(discard.bottom - discard.top >= 48.dp)
-        val recording = compose.onNode(hasContentDescription("Recording, ", substring = true)).getUnclippedBoundsInRoot()
-        assertTrue(discard.right <= recording.left)
-        val stop = compose.onNode(hasText("Stop") and hasClickAction()).getUnclippedBoundsInRoot()
-        assertEquals(send.right, stop.right)
     }
 }
