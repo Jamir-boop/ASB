@@ -579,6 +579,45 @@ class WidgetCheck(unittest.TestCase):
             self.assertIsNot(editor.remove_buttons[0], button)
             row, button = editor.devices.get_row_at_index(0), editor.remove_buttons[0]
 
+    def test_phone_device_switches_use_saved_global_flags_and_post_exact_permissions(self):
+        preferences = asb.Adw.Window(application=self.application)
+        preferences.closed = False
+        self.addCleanup(preferences.destroy)
+        editor = asb.PhoneEditor(SimpleNamespace(closed=False, base="http://127.0.0.1:1"), preferences)
+        preferences.set_content(editor)
+        editor.active = True
+        device = {"id": "012345abcdef", "name": "Pixel", "answer": True, "approve": True, "message": True}
+        status = {"devices": [device], "addresses": [], "answer": True, "approve": False, "message": True}
+        editor.render_status(status)
+        editor.update_controls()
+        switches = editor.device_switches[device["id"]]
+        row = editor.devices.get_row_at_index(0)
+        self.assertEqual(row.get_title(), "Pixel")
+        for key, title in (("answer", "Answer questions from phones"), ("approve", "Approve requests from phones"),
+                           ("message", "Send messages from phones")):
+            row = row.get_next_sibling()
+            self.assertIs(row, switches[key])
+            self.assertEqual(row.get_title(), title)
+            self.assertTrue(row.get_active())
+            self.assertEqual(row.get_sensitive(), status[key])
+        posted = []
+        with patch.object(asb, "request_async",
+                          lambda _base, route, callback, _dispatch, method, body: posted.append((route, method, body, callback))):
+            switches["answer"].set_active(False)
+            self.assertEqual(posted[0][:3], ("/api/phone/devices/012345abcdef/permissions", "POST",
+                                            {"answer": False, "approve": True, "message": True}))
+            self.assertFalse(switches["message"].get_sensitive())
+            posted[0][3](None, "Cannot save.")
+            self.assertTrue(switches["answer"].get_active())
+            switches["answer"].set_active(False)
+            posted[1][3]({**status, "devices": [{**device, "answer": False}]}, None)
+        self.assertEqual(len(posted), 2)
+        self.assertFalse(switches["answer"].get_active())
+        self.assertEqual(editor.message.get_label(), "Saved.")
+        editor.render_status({**status, "answer": False, "message": False, "devices": [{**device, "answer": False}]})
+        editor.update_controls()
+        self.assertTrue(all(not switch.get_sensitive() for switch in switches.values()))
+
     def test_phone_send_text_switch_starts_off_and_an_edit_stays_unsaved(self):
         preferences = asb.Adw.Window(application=self.application)
         preferences.closed = False

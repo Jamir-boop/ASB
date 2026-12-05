@@ -70,12 +70,28 @@ because that engine starts the row of such a session with no mark. A read from
 the paired PC cancels them like the notifications of local sessions. The
 session screen cancels nothing.
 
-Pairing uses TLS 1.3 and the SHA-256 of the full certificate. The app stores
-the paired token in one private SharedPreferences file. Backup and device
-transfer are disabled. Network and response errors keep the saved pairing;
-HTTP 401 marks it revoked. Unpair requires confirmation. The app sends no
-bearer token on the pairing route, follows no redirects, and cancels network
-calls when their coroutine is canceled. Pairing links and tokens are not logged.
+Pairing uses TLS 1.3 and the SHA-256 of the full certificate. The app saves
+only an AES-256-GCM encrypted token (`token_enc`) in its private preferences.
+Android Keystore holds the key (`asb-token-v1`). Backup and device transfer
+are disabled. The app migrates an old plain token after it verifies that the
+new copy decrypts to the same token. If migration fails, the app keeps the
+pairing and tries again at the next start. If the key is lost or the encrypted
+token is damaged, the app removes the token and shows the pairing screen.
+After a temporary Keystore error, the app keeps the saved token and tries
+again on the next read. It keeps a decrypted token in memory until pairing
+changes or the app process stops.
+
+Network and response errors keep the saved pairing. HTTP 401 marks it revoked.
+Unpair and revoke delete the token and its key. Unpair requires confirmation.
+The app sends no bearer token on the pairing route and follows no redirects.
+It cancels network calls when their coroutine is canceled. The app does not log
+pairing links or tokens.
+
+The PC can limit actions for each phone in Preferences > Phone. A question or
+next-step answer needs the answer permission. An approval needs the answer
+and approval permissions. A free message or file upload needs the message
+permission. The PC's global switches still apply.
+
 The pairing input, confirmation, and running request survive screen rotation.
 Back cancels the request. Unpair resets the retained pairing flow before a new
 pairing starts; an old response cannot save credentials into that new flow.

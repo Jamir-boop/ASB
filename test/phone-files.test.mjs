@@ -20,7 +20,8 @@ import { createPhoneFiles, decodeFileName, FILE_IN_FLIGHT, FILE_MISSING, FILE_TO
   FOLDER_CAP_BYTES, FOLDER_CAP_COUNT, FOLDER_FULL, formatAttachmentSize, INVALID_FILE, MAX_FILE_BYTES, readFileBody, safeFileName,
   SENT_TTL_MS, TOO_MANY_FILES, UNSENT_TTL_MS, UPLOAD_SLOW, UPLOAD_TIMEOUT_MS } from '../src/phone-files.mjs';
 import { createPhoneGateway, phoneSettingsPath } from '../src/phone-gateway.mjs';
-import { createSwitchboardServer } from '../src/switchboard.mjs';
+import { createClaudeQuestions } from '../src/claude-questions.mjs';
+import { CLAUDE_QUESTION, NEXT_STEP, createSwitchboardServer } from '../src/switchboard.mjs';
 import { fileTls, gatewayEnv } from './phone-tls.mjs';
 
 let hasOpenSsl = true;
@@ -81,6 +82,7 @@ async function fixture(t, {
   folderCapBytes,
   writeFileBytes = null,
   threads = null,
+  claudeQuestions = null,
   deliver = null,
   relayRunning = true,
   bindOk = true,
@@ -133,6 +135,9 @@ async function fixture(t, {
   const server = createAsbServer({
     sourceToken: 'files-token',
     phoneGateway: gateway,
+    claudeQuestions,
+    answerEnabled: gateway.answerReady,
+    approveEnabled: gateway.approveReady,
     messageReady: () => gateway.messageReady() === true,
     sendTextReady: () => gateway.sendTextReady() === true,
     machineRelay,
@@ -696,6 +701,97 @@ gatewayTest('voice input is gone: the transcribe and voice routes are 404, and n
   const status = await loopbackRequest('/api/phone', { headers: source });
   assert.equal(status.status, 200);
   assert.equal(Object.hasOwn(status.json, 'voice'), false);
+});
+
+gatewayTest('device rights govern phone and loopback actions and what the phone UI receives', async (t) => {
+  const claudeQuestions = createClaudeQuestions();
+  const questions = [{ header: 'Choice', question: 'Choose one?', options: ['A', 'B'].map((label) => ({ label, description: '' })), multiSelect: false }];
+  const slot = { provider: 'claude', sessionKey: 'synthetic' };
+  const question = claudeQuestions.open({ ...slot, questions });
+  const approval = claudeQuestions.open({ ...slot, approval: { kind: 'tool', title: 'Allow?', display: [], note: false } });
+  const row = { id: 'question', provider: 'claude-desktop-code', surface: 'app', canMessage: true,
+    reference: 'asb:1/m/s/t/claude:local-1', [CLAUDE_QUESTION]: claudeQuestions.openRecords() };
+  const next = { id: 'next', provider: row.provider, surface: row.surface, reference: row.reference,
+    [NEXT_STEP]: { kind: 'next-step', requestId: 'f'.repeat(32), questions, ask: 'Choose one?', live: true, appActions: [] } };
+  const { pair, upload, request, loopbackRequest, gateway, base, delivered } = await fixture(t, { claudeQuestions, threads: [row, next] });
+  const global = { ...base, sendText: true, answer: true, approve: true, message: true };
+  await gateway.updateSettings(global);
+  const { token, deviceId } = (await pair('Restricted')).json;
+  const other = (await pair('Unrestricted')).json;
+  const source = { 'x-asb-source-token': 'files-token' };
+  const device = { 'x-asb-phone-device-id': deviceId };
+  const permissions = `/api/phone/devices/${deviceId}/permissions`;
+  const all = { answer: true, approve: true, message: true };
+  const set = (flags, headers = source) => loopbackRequest(permissions, { method: 'POST', body: { ...all, ...flags }, headers });
+  const status = (await loopbackRequest('/api/phone', { headers: source })).json;
+  const flags = ({ answer, approve, message }) => ({ answer, approve, message });
+  assert.deepEqual(status.devices.map(flags), [all, all]);
+  assert.equal((await set({ answer: false }, {})).status, 403);
+  for (const body of [{ answer: true }, { ...all, approve: 1 }, { ...all, extra: true }]) {
+    assert.equal((await loopbackRequest(permissions, { method: 'POST', body, headers: source })).status, 400);
+  }
+  assert.equal((await request(permissions, { method: 'POST', token, body: all })).status, 404);
+  const put = (route, body, headers = {}) => request(`/phone/v1${route}`, { method: 'POST', token, body, headers });
+  const deny = async (route, body, error, headers = {}) => {
+    const phone = await put(route, body, { ...headers, 'x-asb-phone-device-id': other.deviceId });
+    const local = await loopbackRequest(`/api${route}`, { method: 'POST', body, headers: { ...headers, ...device } });
+    assert.deepEqual([phone.status, phone.json], [403, { error }]);
+    assert.deepEqual([local.status, local.json], [403, { error }]);
+  };
+  const hello = async (bearer) => {
+    const { answer, approve, message, files } = (await request('/phone/v1/hello', { token: bearer })).json;
+    return { answer, approve, message, files };
+  };
+  const opt = { selected: ['A'] };
+  const answer = (requestId) => ({ requestId, answers: [opt] });
+  const decision = { requestId: approval.requestId, decision: 'allow' };
+  const message = { messageId: 'a'.repeat(32), text: 'Synthetic message' };
+  const dash = (bearer, headers) => request('/phone/v1/dashboard', { token: bearer, headers });
+  const unrestricted = await dash(other.token);
+  assert.equal(unrestricted.json.threads[0].question.requestId, question.requestId);
+  assert.equal(unrestricted.json.threads[0].approval.requestId, approval.requestId);
+  await t.test('question answer needs answer', async () => {
+    assert.equal((await set({ answer: false })).status, 200);
+    await deny('/threads/question/answer', answer(question.requestId), 'This phone may not answer questions.');
+  });
+  await t.test('approval needs both approve and answer', async () => {
+    await deny('/threads/question/answer', decision, 'This phone may not approve requests.');
+    assert.deepEqual(await hello(token), { ...all, answer: false, approve: false, files: true });
+    assert.equal((await set({ approve: false })).status, 200);
+    await deny('/threads/question/answer', decision, 'This phone may not approve requests.');
+    assert.deepEqual(await hello(token), { ...all, approve: false, files: true });
+  });
+  await t.test('free message needs message', async () => {
+    const changed = await set({ answer: false, message: false });
+    assert.deepEqual(flags(changed.json.devices[0]), { ...all, answer: false, message: false });
+    await deny('/threads/question/message', message, 'This phone may not send messages.');
+  });
+  await t.test('file upload needs message', async () => {
+    await deny('/files', TINY_PNG, 'This phone may not send messages.', { 'x-asb-file-name': 'a.png' });
+    assert.equal((await upload(other.token)).status, 200);
+  });
+  assert.deepEqual(await hello(token), { answer: false, approve: false, message: false, files: false });
+  assert.deepEqual(await hello(other.token), { ...all, files: true });
+  const restricted = await dash(token, { 'if-none-match': unrestricted.headers.etag });
+  assert.equal(restricted.status, 200);
+  assert.notEqual(restricted.headers.etag, unrestricted.headers.etag);
+  assert.equal(restricted.json.threads[0].question, undefined);
+  assert.equal(restricted.json.threads[0].approval, undefined);
+  assert.equal(restricted.json.threads[0].canMessage, false);
+  assert.equal(restricted.json.threads[1].question, undefined);
+  assert.equal((await dash(token, { 'if-none-match': restricted.headers.etag })).status, 304);
+  assert.equal((await dash(other.token, { 'if-none-match': unrestricted.headers.etag })).status, 304);
+  await t.test('next-step answer needs answer but not message', async () => {
+    await deny('/threads/next/answer', answer(next[NEXT_STEP].requestId), 'This phone may not answer questions.');
+    assert.equal((await set({ message: false })).status, 200);
+    assert.equal((await put('/threads/next/answer', answer(next[NEXT_STEP].requestId))).status, 200);
+    assert.equal(delivered.length, 1);
+  });
+  assert.equal((await put('/threads/question/answer', answer(question.requestId))).status, 200);
+  assert.equal((await put('/threads/question/answer', decision)).status, 200);
+  assert.equal((await request('/phone/v1/threads/question/message', { method: 'POST', token: other.token, body: message })).status, 200);
+  await gateway.updateSettings({ ...global, answer: false, approve: false, message: false });
+  assert.deepEqual(await hello(other.token), { answer: false, approve: false, message: false, files: false });
 });
 
 gatewayTest('a 10 MiB upload goes through the gateway to /api/files and is kept whole', async (t) => {
