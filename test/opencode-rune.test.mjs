@@ -24,8 +24,12 @@ async function desktopFile(t, root, name, mimeType, extra = '') {
   await writeFile(path.join(folder, `${name}.desktop`), `[Desktop Entry]\nType=Application\nName=${name}\nExec=/made-up/${name} %u\n${mimeType}\n${extra}`);
   return folder;
 }
-const readDir = (folder) => import('node:fs/promises').then(({ readdir }) => readdir(folder));
-const readFile = (file) => import('node:fs/promises').then(({ readFile: read }) => read(file, 'utf8'));
+// XDG_DATA_DIRS is a ':' list, so on the Windows CI it can name a temp folder only without its drive ('C:'); the readers put the
+// temp drive back. On Linux the root is '/' and both are no-ops.
+const tempRoot = path.parse(os.tmpdir()).root;
+const withoutDrive = (dir) => path.sep + path.relative(tempRoot, dir);
+const readDir = (folder) => import('node:fs/promises').then(({ readdir }) => readdir(path.resolve(tempRoot, folder)));
+const readFile = (file) => import('node:fs/promises').then(({ readFile: read }) => read(path.resolve(tempRoot, file), 'utf8'));
 
 // Detection with made-up application folders only: no real folder and no real user data.
 const detect = (env) => findOpenCodeRuneHandler({ env, homeDir: '/made-up/home', platform: 'linux', readDir, readFile });
@@ -34,7 +38,7 @@ test('detection finds each Rune channel scheme, prefers stable, beta, dev, local
   const home = await temp(t);
   const system = await temp(t, 'asb-rune-system-');
   await desktopFile(t, path.join(home, 'data'), 'rune', 'MimeType=x-scheme-handler/opencode-rune;');
-  assert.equal(await detect({ XDG_DATA_HOME: path.join(home, 'data'), XDG_DATA_DIRS: system }), 'opencode-rune');
+  assert.equal(await detect({ XDG_DATA_HOME: path.join(home, 'data'), XDG_DATA_DIRS: withoutDrive(system) }), 'opencode-rune');
   // Each channel alone, then all four together: the preference order is stable, beta, dev, local.
   for (const scheme of RUNE_SCHEMES) {
     const root = await temp(t);
@@ -46,7 +50,7 @@ test('detection finds each Rune channel scheme, prefers stable, beta, dev, local
   assert.equal(await detect({ XDG_DATA_HOME: all }), 'opencode-rune-stable');
   // A scheme only in XDG_DATA_DIRS counts, with the default joined folder.
   await desktopFile(t, system, 'system-rune', 'MimeType=x-scheme-handler/opencode-rune-beta;');
-  assert.equal(await detect({ XDG_DATA_HOME: path.join(home, 'empty'), XDG_DATA_DIRS: system }), 'opencode-rune-beta');
+  assert.equal(await detect({ XDG_DATA_HOME: path.join(home, 'empty'), XDG_DATA_DIRS: withoutDrive(system) }), 'opencode-rune-beta');
   assert.deepEqual(RUNE_SCHEMES, ['opencode-rune-stable', 'opencode-rune-beta', 'opencode-rune', 'opencode-rune-dev']);
 });
 
