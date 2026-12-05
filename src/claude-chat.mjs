@@ -70,7 +70,8 @@ export async function readChatTail(file, stat, tailBytes, select, older, end = s
     if (current.size < end || identity !== JSON.stringify(chatFileIdentity(file, current))) throw new Error(INVALID_CHAT_CURSOR);
   };
   try {
-    if (older) check(await handle.stat());
+    // A path stat, as the cursor scope and the later check: Windows CI on Node 22.13 rejected the same file by its handle stat.
+    if (older) check(await fs.stat(file));
     let bytes = Buffer.alloc(0);
     for (let length = Math.min(end, tailBytes);;) {
       const start = end - length;
