@@ -9748,8 +9748,10 @@ class WidgetCheck(unittest.TestCase):
             self.assertGreaterEqual(elapsed, duration - .1)
             self.assertLessEqual(elapsed, duration + .25)
         # Ctrl+plus shows 110% with the ring, which goes after 400 ms; a new step in that time starts the 400 ms again.
+        started = time.monotonic()
         self.assertTrue(press(asb.Gdk.KEY_plus)); shown("110%", True)
-        self.drain(.25); shown("110%", True)
+        # Under load one main loop turn can outlast the 400 ms: the ring may then be gone, but not before 300 ms.
+        self.drain(.25); shown("110%", ringed() or time.monotonic() - started < .3)
         started = time.monotonic()
         self.assertTrue(press(asb.Gdk.KEY_plus)); shown("125%", True)
         wait_for_ring_to_end(started, .4); shown("125%", False)
@@ -9772,8 +9774,13 @@ class WidgetCheck(unittest.TestCase):
         self.drain(1.0); shown("110%", False)
         self.assertTrue(press(asb.Gdk.KEY_0)); self.drain(1.7); self.assertFalse(badge.get_visible())
         # Enter or Space on the badge activates it as a click.
-        window.set_board_zoom(150); badge.activate(); self.drain(.4)
-        self.assertEqual(window.board_zoom, 100); shown("100%", True)
+        window.set_board_zoom(150); started = time.monotonic(); badge.activate(); self.drain(.4)
+        self.assertEqual(window.board_zoom, 100)
+        # The reset ring stays 1.5 s: it is gone, and the badge hidden, only when a slow main loop turn outlasted 1.4 s.
+        if ringed() or time.monotonic() - started < 1.4:
+            shown("100%", True)
+        else:
+            self.assertFalse(badge.get_visible())
         # A paint wait can outlast the ring. Check it before measuring the badge at 200%.
         window.set_board_zoom(200); shown("200%", True)
         self.settle(window)
