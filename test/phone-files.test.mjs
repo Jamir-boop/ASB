@@ -303,9 +303,12 @@ test('readFileBody rejects false Content-Length (too short and too long), >10 Mi
   streamedOver.emit('data', Buffer.alloc(7, 1));
   await assert.rejects(streamedPromise, { statusCode: 413, message: FILE_TOO_LARGE });
 
-  // Slow upload timeout -> 408.
+  // Slow upload timeout -> 408. The upload timer is unref'd and this fake request has no socket, so a ref'd timer stands in
+  // for the request socket; without it the loop empties and the Node 20/22 test runner cancels the rest of the file.
   const slow = fakeReq({ 'x-asb-file-name': 'a.txt' });
+  const socketStandIn = setTimeout(() => {}, 1000);
   await assert.rejects(readFileBody(slow, { uploadMs: 30 }), { statusCode: 408, message: UPLOAD_SLOW });
+  clearTimeout(socketStandIn);
 });
 
 test('symlink planted as an ID folder or as phone-files itself is never followed by sweep or deleteAll', {
