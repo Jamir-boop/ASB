@@ -207,8 +207,10 @@ asks the hello of that engine first. With `sendText: true`, it loads the thread
 as the PC thread view does (`seat=` or `a=` and `b=`, the period, `limit=100`)
 and shows each message with its from and to names, its time, its status when it
 is not accepted, and its text (`Text not available` without a copy), newest
-last. A thread opens at its newest message, as on the PC, and its head (the seat or the pair) stays at the
-top of the screen while the thread is in view; `Show earlier` loads
+last. When the layout is stable, the page goes to the newest message once. If the
+message does not fit below the thread head, the page shows its start. A touch
+cancels this move. The thread head (the seat or the pair) stays at the top of
+the screen while the thread is in view. `Show earlier` loads
 up to 200 and keeps the message in view in its place. The text stays in screen memory only: never
 in the saved settings, a file, or a log. With the switch off, the thread shows
 `Message text is off on the PC. Turn it on in ASB Preferences > Phone.` and makes

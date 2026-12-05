@@ -40,11 +40,13 @@ class AndroidCouncilRoundFourUsageMessagesTest {
 
     @Test fun threadOpensAtTheNewestMessage() {
         // The panel to the thread end fits: the panel top goes to the viewport top.
-        assertEquals(500, threadOpenScroll(300, 200f, 700f, 0f, 800f))
+        assertEquals(500, threadOpenScroll(300, 200f, 600f, 700f, 0f, 800f, 100f))
         // A long thread: its end (the newest message) goes to the viewport bottom.
-        assertEquals(1700, threadOpenScroll(300, 200f, 2200f, 0f, 800f))
+        assertEquals(1700, threadOpenScroll(300, 200f, 2100f, 2200f, 0f, 800f, 100f))
+        // A message taller than the area below the head starts directly below it.
+        assertEquals(1730, threadOpenScroll(300, 200f, 1600f, 2400f, 70f, 800f, 100f))
         // Never above the page top.
-        assertEquals(0, threadOpenScroll(0, -50f, 300f, 0f, 800f))
+        assertEquals(0, threadOpenScroll(0, -50f, 200f, 300f, 0f, 800f, 100f))
     }
 
     @Test fun showEarlierKeepsTheMessageInView() {
