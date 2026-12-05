@@ -6142,31 +6142,25 @@ class PhoneEditor(Gtk.Box):
         # The voice rows and their shared error line belong to the message switch.
         self.voice_supported = False
         self.form_voice_url = None
-        # An EntryRow has no subtitle, so the URL row is an ActionRow with its subtitle and a Gtk.Entry (Enter saves).
-        self.voice_url = Adw.ActionRow(title="Voice input URL", subtitle=VOICE_SUBTITLE, use_markup=False)
-        self.voice_url.set_subtitle_lines(0)
-        self.voice_entry = Gtk.Entry(hexpand=True, valign=Gtk.Align.CENTER)
-        self.voice_entry.update_property([Gtk.AccessibleProperty.LABEL], [VOICE_URL_LABEL])
-        self.voice_entry.connect("activate", self.save_voice)
-        self.voice_url.add_suffix(self.voice_entry)
-        self.voice_key = Adw.PasswordEntryRow(title="Voice input key")
+        self.voice_url = Adw.EntryRow(title="Voice input URL", show_apply_button=True, input_purpose=Gtk.InputPurpose.URL)
+        self.voice_url.update_property([Gtk.AccessibleProperty.LABEL], [VOICE_URL_LABEL])
+        self.voice_key = Adw.PasswordEntryRow(title="Voice input key", show_apply_button=True)
         self.voice_saved = label("", "caption")
         self.voice_saved.set_valign(Gtk.Align.CENTER)
         self.voice_saved.update_property([Gtk.AccessibleProperty.LABEL], ["Voice input key saved"])
         self.voice_saved.set_visible(False)
         self.voice_key.add_suffix(self.voice_saved)
         self.voice_rows = (self.voice_url, self.voice_key)
+        # Enter on an edited row emits apply, Enter on an unedited row emits entry-activated: both save.
         for row in self.voice_rows:
-            row.set_sensitive(False)
-        self.voice_key.connect("apply", self.save_voice)
+            row.connect("apply", self.save_voice)
+            row.connect("entry-activated", self.save_voice)
+        self.voice_group, self.voice_caption, self.voice_list = self.voice_section("Voice input", VOICE_SUBTITLE, self.voice_rows)
         self.cleanup_supported = False
         self.form_cleanup = {}
-        self.cleanup_url = Adw.ActionRow(title="Voice cleanup URL", subtitle=VOICE_CLEANUP_SUBTITLE, use_markup=False)
-        self.cleanup_url.set_subtitle_lines(0)
-        self.cleanup_entry = Gtk.Entry(hexpand=True, valign=Gtk.Align.CENTER)
-        self.cleanup_entry.update_property([Gtk.AccessibleProperty.LABEL], ["Voice cleanup URL: " + VOICE_CLEANUP_SUBTITLE])
-        self.cleanup_url.add_suffix(self.cleanup_entry)
-        self.cleanup_model = Adw.EntryRow(title="Voice cleanup model")
+        self.cleanup_url = Adw.EntryRow(title="Voice cleanup URL", show_apply_button=True, input_purpose=Gtk.InputPurpose.URL)
+        self.cleanup_url.update_property([Gtk.AccessibleProperty.LABEL], ["Voice cleanup URL: " + VOICE_CLEANUP_SUBTITLE])
+        self.cleanup_model = Adw.EntryRow(title="Voice cleanup model", show_apply_button=True)
         self.cleanup_key = Adw.PasswordEntryRow(title="Voice cleanup key", show_apply_button=True)
         self.cleanup_key.update_property([Gtk.AccessibleProperty.LABEL], ["Voice cleanup key"])
         self.cleanup_model.update_property([Gtk.AccessibleProperty.LABEL], ["Voice cleanup model"])
@@ -6174,13 +6168,14 @@ class PhoneEditor(Gtk.Box):
         self.cleanup_clear_key.update_property([Gtk.AccessibleProperty.LABEL], ["Clear saved voice cleanup key"])
         self.cleanup_clear_key.set_visible(False)
         self.cleanup_key.add_suffix(self.cleanup_clear_key)
-        self.cleanup_entry.connect("activate", self.save_cleanup)
-        self.cleanup_model.connect("entry-activated", self.save_cleanup)
-        self.cleanup_key.connect("apply", self.save_cleanup)
-        self.cleanup_clear_key.connect("clicked", lambda *_: self.save_cleanup(clear_key=True))
         self.cleanup_rows = (self.cleanup_url, self.cleanup_model, self.cleanup_key)
         for row in self.cleanup_rows:
-            row.set_visible(False)
+            row.connect("apply", self.save_cleanup)
+            row.connect("entry-activated", self.save_cleanup)
+        self.cleanup_clear_key.connect("clicked", lambda *_: self.save_cleanup(clear_key=True))
+        self.cleanup_group, self.cleanup_caption, self.cleanup_list = self.voice_section(
+            "Voice cleanup (optional)", VOICE_CLEANUP_SUBTITLE, self.cleanup_rows)
+        self.cleanup_group.set_visible(False)
         # Contract F: Phone files row with folder size/count and a confirmed Delete button.
         self.files_supported = False
         self.files_count = 0
@@ -6201,16 +6196,20 @@ class PhoneEditor(Gtk.Box):
         self.message_row.connect("notify::active", self.voice_rows_changed)
         self.answer.connect("notify::active", self.update_hook_status)
         self.answer.connect("notify::active", self.answer_changed)
-        # The voice rows sit right under Send messages from phones: the phone's mic button needs that switch.
-        for row in (self.enabled, self.port, self.send_text, self.message_row, *self.voice_rows, *self.cleanup_rows, self.answer, self.approve, self.files_row):
+        for row in (self.enabled, self.port, self.send_text, self.message_row):
             self.settings.append(row)
-        self.append(self.settings)
+        self.answer_list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+        self.answer_list.add_css_class("boxed-list")
+        for row in (self.answer, self.approve, self.files_row):
+            self.answer_list.append(row)
         self.voice_error = label("", "warning")
         self.voice_error.set_wrap(True)
         self.voice_error.set_max_width_chars(64)
         self.voice_error.set_xalign(0)
         self.voice_error.set_visible(False)
-        self.append(self.voice_error)
+        # The voice groups sit right under Send messages from phones: the phone's mic button needs that switch.
+        for widget in (self.settings, self.voice_group, self.cleanup_group, self.voice_error, self.answer_list):
+            self.append(widget)
         self.hook_status = label("", "caption")
         self.hook_status.set_wrap(True)
         self.hook_status.set_max_width_chars(64)
@@ -6274,6 +6273,28 @@ class PhoneEditor(Gtk.Box):
         self.append(self.empty)
         self.update_controls()
 
+    @staticmethod
+    def voice_section(title, text, rows):
+        group = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        group.append(label(title, "heading"))
+        caption = label(text, "caption")
+        caption.set_wrap(True)
+        caption.set_max_width_chars(64)
+        group.append(caption)
+        rows_list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+        rows_list.add_css_class("boxed-list")
+        for row in rows:
+            rows_list.append(row)
+        group.append(rows_list)
+        return group, caption, rows_list
+
+    @staticmethod
+    def set_row_text(row, text):
+        # Adw 1.7 shows the apply button after any text change, also one from code; a saved value is not an edit.
+        row.set_show_apply_button(False)
+        row.set_text(text)
+        row.set_show_apply_button(True)
+
     def set_active(self, active):
         active = bool(active and not self.closed and not self.owner.closed and not self.preferences.closed)
         if self.active == active:
@@ -6311,17 +6332,16 @@ class PhoneEditor(Gtk.Box):
     def voice_rows_changed(self, *_args):
         # The voice rows work only while Send messages from phones is on; an engine without the voice field shows them insensitive.
         sensitive = self.loaded and not self.loading and not self.closed and self.voice_supported and self.message_row.get_active()
-        for row in self.voice_rows:
-            row.set_sensitive(sensitive)
-        self.voice_entry.set_sensitive(sensitive)
-        for row in self.cleanup_rows:
-            row.set_visible(self.cleanup_supported)
-            row.set_sensitive(sensitive and bool(self.form_voice_url))
+        self.voice_group.set_sensitive(sensitive)
+        self.cleanup_group.set_visible(self.cleanup_supported)
+        self.cleanup_group.set_sensitive(sensitive)
+        self.cleanup_list.set_sensitive(bool(self.form_voice_url))
+        self.cleanup_caption.set_label(VOICE_CLEANUP_SUBTITLE + ("" if self.form_voice_url else " Save a voice input URL first."))
 
     def save_voice(self, *_args):
         if not self.loaded or self.loading or not self.active or not self.voice_supported:
             return
-        body = {"url": self.voice_entry.get_text().strip()}
+        body = {"url": self.voice_url.get_text().strip()}
         key = self.voice_key.get_text()
         # An empty key field keeps the saved key; a typed key replaces it (the engine saves it, the field clears).
         if key:
@@ -6330,13 +6350,13 @@ class PhoneEditor(Gtk.Box):
         self.request_phone("/api/phone/voice", "POST", body)
 
     def save_cleanup(self, *_args, clear_key=False):
-        if not self.cleanup_supported or not self.cleanup_url.get_sensitive():
+        if not self.cleanup_supported or not (self.cleanup_group.get_sensitive() and self.cleanup_list.get_sensitive()):
             return
         body = {"url": self.form_voice_url}
         if clear_key:
             body["cleanupKey"] = ""
         else:
-            body.update(cleanupUrl=self.cleanup_entry.get_text().strip(), cleanupModel=self.cleanup_model.get_text())
+            body.update(cleanupUrl=self.cleanup_url.get_text().strip(), cleanupModel=self.cleanup_model.get_text())
             if key := self.cleanup_key.get_text():
                 body["cleanupKey"] = key
         self.voice_error.set_visible(False)
@@ -6350,8 +6370,9 @@ class PhoneEditor(Gtk.Box):
 
     def update_controls(self):
         ready = self.loaded and not self.loading and not self.closed
-        self.settings.set_sensitive(ready)
-        self.address_list.set_sensitive(ready)
+        # The voice groups follow ready in voice_rows_changed.
+        for widget in (self.settings, self.answer_list, self.address_list):
+            widget.set_sensitive(ready)
         self.apply.set_sensitive(ready)
         self.pair.set_sensitive(ready and bool(self.status.get("running")))
         self.retry.set_sensitive(not self.loading and not self.closed)
@@ -6476,27 +6497,27 @@ class PhoneEditor(Gtk.Box):
         voice = status.get("voice")
         self.voice_supported = isinstance(voice, dict) and isinstance(voice.get("url"), str) and isinstance(voice.get("hasKey"), bool)
         if not self.voice_supported:
-            self.voice_key.set_text("")
+            self.set_row_text(self.voice_key, "")
             self.voice_saved.set_visible(False)
         else:
             # An unedited field follows the server; a typed draft stays until its save.
-            if self.form_voice_url is None or self.voice_entry.get_text() == self.form_voice_url or (saved and not any(
+            if self.form_voice_url is None or self.voice_url.get_text() == self.form_voice_url or (saved and not any(
                     key.startswith("cleanup") for key in saved)):
-                self.voice_entry.set_text(voice["url"])
+                self.set_row_text(self.voice_url, voice["url"])
             self.form_voice_url = voice["url"]
             self.voice_saved.set_label("Saved")
             self.voice_saved.set_visible(voice["hasKey"])
-        fields = {"cleanupUrl": self.cleanup_entry, "cleanupModel": self.cleanup_model}
+        fields = {"cleanupUrl": self.cleanup_url, "cleanupModel": self.cleanup_model}
         self.cleanup_supported = (self.voice_supported and isinstance(voice.get("hasCleanupKey"), bool)
                                   and all(isinstance(voice.get(key), str) for key in fields))
         if self.cleanup_supported:
             for key, entry in fields.items():
                 if not voice["url"] or key not in self.form_cleanup or entry.get_text() == self.form_cleanup[key] or (saved and key in saved):
-                    entry.set_text(voice[key])
+                    self.set_row_text(entry, voice[key])
                 self.form_cleanup[key] = voice[key]
             self.cleanup_clear_key.set_visible(voice["hasCleanupKey"])
         if not self.cleanup_supported or not voice["url"] or (saved and "cleanupKey" in saved):
-            self.cleanup_key.set_text("")
+            self.set_row_text(self.cleanup_key, "")
         self.voice_rows_changed()
 
     def render_devices(self, devices):
@@ -6554,7 +6575,7 @@ class PhoneEditor(Gtk.Box):
                     self.message.set_label("")
                 else:
                     if "key" in body or not result["url"]:
-                        self.voice_key.set_text("")
+                        self.set_row_text(self.voice_key, "")
                     self.render_voice({"voice": result}, saved=body)
                     self.message.set_label("Saved.")
                 self.update_controls()
