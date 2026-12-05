@@ -9,6 +9,7 @@ import local.asb.companion.data.Mark
 import local.asb.companion.data.PairReply
 import local.asb.companion.data.PairingInfo
 import local.asb.companion.data.Store
+import local.asb.companion.data.TokenCipher
 import local.asb.companion.notify.BIT_DONE
 import local.asb.companion.notify.BIT_FAILED
 import org.junit.Assert.assertEquals
@@ -51,10 +52,97 @@ internal class MemoryPreferences(val values: MutableMap<String, Any?> = mutableM
     }
 }
 
+internal class FakeTokenCipher : TokenCipher {
+    var failEncrypt = false
+    var failDecrypt = false
+    var wrongPlaintext = false
+    var deleted = false
+    override fun encrypt(token: String): String {
+        check(!failEncrypt)
+        deleted = false
+        return "fake:" + token.reversed()
+    }
+    override fun decrypt(value: String): String {
+        check(!failDecrypt && !deleted && value.startsWith("fake:"))
+        return if (wrongPlaintext) "other" else value.removePrefix("fake:").reversed()
+    }
+    override fun delete() { deleted = true }
+}
+
+// The same in-memory Store fixture is used by the JVM API and view-model tests.
+internal fun Store(preferences: MemoryPreferences) = Store(preferences, FakeTokenCipher())
+
 class StoreTest {
     private val token = "t".repeat(43)
     private val lan = Endpoint("lan", "192.168.50.4")
     private val zerotier = Endpoint("zerotier", "10.147.17.4")
+
+    @Test fun migratesTheLegacyTokenOnFirstRead() {
+        val preferences = MemoryPreferences(mutableMapOf("token" to token))
+        val cipher = FakeTokenCipher()
+        assertEquals(token, Store(preferences, cipher).token)
+        assertEquals(mapOf("token_enc" to cipher.encrypt(token)), preferences.values)
+        assertEquals(token, Store(preferences, cipher).token)
+    }
+
+    @Test fun failedMigrationKeepsThePairingAndRetriesOnNextStart() {
+        for (cipher in listOf(FakeTokenCipher().apply { failEncrypt = true },
+            FakeTokenCipher().apply { failDecrypt = true }, FakeTokenCipher().apply { wrongPlaintext = true })) {
+            val preferences = MemoryPreferences(mutableMapOf("token" to token))
+            val store = Store(preferences, cipher)
+            assertEquals(token, store.token)
+            assertEquals(mapOf("token" to token), preferences.values)
+            cipher.failEncrypt = false
+            cipher.failDecrypt = false
+            cipher.wrongPlaintext = false
+            assertEquals(token, store.token)
+            assertTrue(preferences.contains("token"))
+            assertEquals(token, Store(preferences, cipher).token)
+            assertFalse(preferences.contains("token"))
+            assertTrue(preferences.contains("token_enc"))
+        }
+    }
+
+    @Test fun pairingWritesOnlyCiphertextAndUnpairDeletesTheKey() {
+        val preferences = MemoryPreferences(mutableMapOf("token" to "old"))
+        val cipher = FakeTokenCipher()
+        val store = Store(preferences, cipher)
+        store.save(PairingInfo(listOf(lan), 4630, "ab".repeat(32), "c".repeat(27), "PC"),
+            PairReply(deviceId = "012345abcdef", token = token, serverName = "PC", api = 1))
+        assertFalse(preferences.contains("token"))
+        assertTrue(preferences.contains("token_enc"))
+        assertEquals(token, store.token)
+        preferences.values["token"] = "old"
+        store.clear()
+        assertFalse(preferences.contains("token"))
+        assertFalse(preferences.contains("token_enc"))
+        assertTrue(cipher.deleted)
+    }
+
+    @Test fun lostKeyOrBadCiphertextUnpairsWithoutAPlainFallback() {
+        for (cipher in listOf(FakeTokenCipher().apply { deleted = true }, FakeTokenCipher().apply { failDecrypt = true })) {
+            val preferences = MemoryPreferences(mutableMapOf("token_enc" to "fake:" + token, "token" to token))
+            val store = Store(preferences, cipher)
+            assertFalse(store.paired)
+            assertFalse(preferences.contains("token_enc"))
+            assertFalse(preferences.contains("token"))
+            assertEquals("", store.token)
+        }
+    }
+
+    @Test fun revokeDeletesBothKeysOnlyForTheCurrentPairing() {
+        val preferences = MemoryPreferences(mutableMapOf("token" to token))
+        val cipher = FakeTokenCipher()
+        val store = Store(preferences, cipher)
+        assertFalse(store.revokeIfPaired("old"))
+        assertEquals(token, store.token)
+        assertTrue(store.revokeIfPaired(token))
+        assertTrue(store.revoked)
+        assertFalse(store.paired)
+        assertFalse(preferences.contains("token"))
+        assertFalse(preferences.contains("token_enc"))
+        assertTrue(cipher.deleted)
+    }
 
     @Test fun savedSingleHostReadsAsOneLanEndpoint() {
         val preferences = MemoryPreferences(mutableMapOf("host" to "192.168.50.4", "port" to 4630, "token" to token))

@@ -6,10 +6,13 @@ import androidx.core.content.edit
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
+import local.asb.companion.net.AsbError
 import local.asb.companion.ui.zoomLevel
 
-class Store(private val preferences: SharedPreferences) {
-    constructor(context: Context) : this(context.getSharedPreferences("asb", Context.MODE_PRIVATE))
+class Store(private val preferences: SharedPreferences, private val tokenCipher: TokenCipher) {
+    constructor(context: Context) : this(context.getSharedPreferences("asb", Context.MODE_PRIVATE), AndroidTokenCipher())
+
+    private var migrationFailed = false
 
     // A pairing from before version 2 links saved one "host"; it reads as one lan endpoint.
     val endpoints: List<Endpoint> get() = preferences.getString("endpoints", null)?.let {
@@ -21,7 +24,39 @@ class Store(private val preferences: SharedPreferences) {
     }?.takeIf { it in endpoints }
     val port: Int get() = preferences.getInt("port", 4630)
     val fingerprint: String get() = preferences.getString("fingerprint", "").orEmpty()
-    val token: String get() = preferences.getString("token", "").orEmpty()
+    val token: String @Synchronized get() {
+        if (revoked) {
+            if (preferences.contains("token") || preferences.contains("token_enc")) {
+                removeToken(preferences.edit()).commit()
+                deleteTokenKey()
+            }
+            return ""
+        }
+        if (preferences.contains("token_enc")) {
+            try {
+                return tokenCipher.decrypt(checkNotNull(preferences.getString("token_enc", null)))
+            } catch (_: Exception) {
+                removeToken(preferences.edit()).commit()
+                deleteTokenKey()
+                return ""
+            }
+        }
+        val plain = preferences.getString("token", "").orEmpty()
+        if (plain.isNotEmpty() && !migrationFailed) {
+            try {
+                val encrypted = tokenCipher.encrypt(plain)
+                check(tokenCipher.decrypt(encrypted) == plain)
+                if (!preferences.edit().putString("token_enc", encrypted).remove("token").commit()) {
+                    // Android changes the in-memory preferences even when the write fails.
+                    preferences.edit().remove("token_enc").putString("token", plain).commit()
+                    migrationFailed = true
+                }
+            } catch (_: Exception) {
+                migrationFailed = true
+            }
+        }
+        return plain
+    }
     val deviceId: String get() = preferences.getString("deviceId", "").orEmpty()
     val serverName: String get() = preferences.getString("serverName", "").orEmpty()
     val paired: Boolean get() = token.isNotEmpty()
@@ -38,9 +73,7 @@ class Store(private val preferences: SharedPreferences) {
     }?.takeIf { endpoint -> engines.firstOrNull { it.machineId == currentEngine }?.addresses.orEmpty().contains(endpoint) }
     var etag: String? = null
 
-    var revoked: Boolean
-        get() = preferences.getBoolean("revoked", false)
-        set(value) { preferences.edit().putBoolean("revoked", value).apply() }
+    val revoked: Boolean get() = preferences.getBoolean("revoked", false)
     var baseline: String?
         get() = preferences.getString("baseline", null)
         set(value) { preferences.edit().putString("baseline", value).apply() }
@@ -97,13 +130,16 @@ class Store(private val preferences: SharedPreferences) {
 
     @Synchronized
     fun save(info: PairingInfo, reply: PairReply) {
-        preferences.edit()
+        val encrypted = try { tokenCipher.encrypt(reply.token) }
+            catch (_: Exception) { throw AsbError.Server("Cannot save the pairing token.") }
+        val saved = preferences.edit()
             .remove("host")
             .putString("endpoints", AsbJson.encodeToString(info.addresses))
             .remove("currentEndpoint")
             .putInt("port", info.port)
             .putString("fingerprint", info.fingerprint)
-            .putString("token", reply.token)
+            .remove("token")
+            .putString("token_enc", encrypted)
             .putString("deviceId", reply.deviceId)
             .putString("serverName", reply.serverName)
             .putBoolean("revoked", false)
@@ -112,13 +148,26 @@ class Store(private val preferences: SharedPreferences) {
             .remove("engines")
             .remove("currentEngine")
             .remove("currentEngineEndpoint")
-            .apply()
+            .commit()
+        if (!saved) {
+            clear()
+            throw AsbError.Server("Cannot save the pairing token.")
+        }
         etag = null
     }
 
     @Synchronized
-    fun revokeIfPaired(token: String) {
-        if (token.isNotEmpty() && this.token == token) revoked = true
+    fun revokeIfPaired(token: String): Boolean {
+        if (token.isEmpty() || this.token != token) return false
+        removeToken(preferences.edit()).putBoolean("revoked", true).commit()
+        deleteTokenKey()
+        return true
+    }
+
+    private fun removeToken(editor: SharedPreferences.Editor) = editor.remove("token").remove("token_enc")
+
+    private fun deleteTokenKey() {
+        try { tokenCipher.delete() } catch (_: Exception) { /* The token is no longer saved. */ }
     }
 
     @Synchronized
@@ -197,7 +246,8 @@ class Store(private val preferences: SharedPreferences) {
             .putBoolean("notifyInput", notifyInput)
             .putBoolean("liveNotification", liveNotification)
             .putBoolean("useCameraArea", useCameraArea)
-            .apply()
+            .commit()
+        deleteTokenKey()
         etag = null
     }
 }

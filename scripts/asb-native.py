@@ -6101,12 +6101,16 @@ class AppSourcesEditor(Gtk.Box):
 
 
 class PhoneEditor(Gtk.Box):
+    DEVICE_SWITCHES = {"answer": "Answer questions from phones", "approve": "Approve requests from phones",
+                       "message": "Send messages from phones"}
+
     def __init__(self, owner, preferences):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         self.owner, self.preferences, self.base = owner, preferences, owner.base
         self.closed = self.active = self.loaded = self.loading = self.poll_loading = False
         self.generation, self.poll_timer, self.form_loaded = 0, None, None
         self.status, self.address_checks, self.remove_buttons, self.devices_shown = {}, {}, [], None
+        self.device_switches = {}
         self.pairing_uri, self.expires_at, self.pair_device_ids, self.matrix = "", 0, set(), None
         self.settings = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
         self.settings.add_css_class("boxed-list")
@@ -6266,6 +6270,11 @@ class PhoneEditor(Gtk.Box):
         self.retry.set_sensitive(not self.loading and not self.closed)
         for button in self.remove_buttons:
             button.set_sensitive(ready)
+        for device in self.status.get("devices", []):
+            for key, switch in self.device_switches.get(device["id"], {}).items():
+                switch.set_sensitive(ready and key in device and self.status.get(key, False))
+                if ready:
+                    switch.set_active(device.get(key, True))
         self.files_row.set_sensitive(ready and self.files_supported)
         self.files_delete.set_sensitive(ready and self.files_supported and self.files_count > 0 and not self.files_loading)
 
@@ -6384,6 +6393,7 @@ class PhoneEditor(Gtk.Box):
             self.devices.remove(child)
             child = self.devices.get_first_child()
         self.remove_buttons = []
+        self.device_switches = {}
         for device in devices:
             created = device.get("createdAtMs", 0)
             date = time.strftime("%Y-%m-%d", time.localtime(created / 1000)) if created else "Unknown"
@@ -6396,6 +6406,23 @@ class PhoneEditor(Gtk.Box):
             row.add_suffix(remove)
             self.remove_buttons.append(remove)
             self.devices.append(row)
+            switches = self.device_switches[device["id"]] = {}
+            for key, title in self.DEVICE_SWITCHES.items():
+                switch = Adw.SwitchRow(title=title, active=device.get(key, True), margin_start=16)
+                switch.update_property([Gtk.AccessibleProperty.LABEL], [title + " (" + device["name"] + ")"])
+                switch.connect("notify::active", self.device_permission_changed, device["id"], key)
+                self.devices.append(switch)
+                switches[key] = switch
+
+    def device_permission_changed(self, switch, _property, identity, key):
+        if not self.loaded or self.loading or not self.active or not switch.get_sensitive():
+            return
+        device = next((item for item in self.status["devices"] if item["id"] == identity), None)
+        if device is None or switch.get_active() == device.get(key, True):
+            return
+        flags = {name: device.get(name, True) for name in self.DEVICE_SWITCHES}
+        flags[key] = switch.get_active()
+        self.request_phone("/api/phone/devices/" + quote(identity, safe="") + "/permissions", "POST", flags)
 
     def request_phone(self, route="/api/phone", method="GET", body=None, poll=False):
         if self.closed or self.owner.closed or not self.active or self.loading or (poll and self.poll_loading):
@@ -6438,7 +6465,7 @@ class PhoneEditor(Gtk.Box):
                     self.form_loaded = None  # The saved values replace the edits.
                 self.render_status(result, sync_form and not poll)
                 if not poll:
-                    feedback = "Saved." if route == "/api/phone/settings" else "Phone removed." if method == "POST" else ""
+                    feedback = "Phone removed." if route.endswith("/revoke") else "Saved." if method == "POST" else ""
                     self.message.set_label(" ".join(filter(None, (feedback, result.get("warning", "")))))
                 if poll:
                     self.message.set_label(result.get("warning", ""))

@@ -23,8 +23,9 @@ import local.asb.companion.notify.CheckWorker
 import local.asb.companion.notify.LiveUpdate
 import local.asb.companion.notify.Notifier
 
-class AsbApp : Application() {
-    val store by lazy { Store(this) }
+open class AsbApp : Application() {
+    val store by lazy { createStore() }
+    internal open fun createStore() = Store(this)
     val notifier by lazy { Notifier(this) }
     val notificationMutex = Mutex()
     @Volatile var resumed = false
@@ -121,7 +122,9 @@ class AsbApp : Application() {
                 set(value) = store.saveCurrentEngineIfPaired(token, store.currentEngine, value)
         }
         AsbApi(paths, store.port, store.fingerprint, token, engines) {
-            store.revokeIfPaired(token)
+            synchronized(store) {
+                if (store.revokeIfPaired(token)) notifier.postRevoked()
+            }
         }
     }
 }

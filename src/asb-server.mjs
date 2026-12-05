@@ -73,7 +73,7 @@ function questionTexts(dashboard, phoneRequests) {
 
 // The list text with `questionText` on each row that has a kept question text, and `question` and `approval` on each row with an
 // open phone request of that kind (a row can have both).
-function questionListText(dashboard, phoneRequests) {
+function questionListText(dashboard, phoneRequests, hideMessage = false) {
   const { generatedAtMs: _, performance: __, ...rest } = dashboard;
   return JSON.stringify({ ...rest, threads: dashboard.threads.map((row) => {
     const requests = phoneRequests(row);
@@ -85,8 +85,9 @@ function questionListText(dashboard, phoneRequests) {
           ...(question.live ? {} : { unavailable: question.unavailable }) } }
         : { question: { requestId: question.requestId, questions: question.questions } }),
       ...(approval ? { approval: { requestId: approval.requestId, ...approval.approval } } : {}),
+      ...(hideMessage && row.canMessage === true ? { canMessage: false } : {}),
     };
-    return row[QUESTION_TEXT] || requests.length ? { ...row, ...(row[QUESTION_TEXT] ? { questionText: row[QUESTION_TEXT] } : {}), ...field } : row;
+    return row[QUESTION_TEXT] || Object.keys(field).length ? { ...row, ...(row[QUESTION_TEXT] ? { questionText: row[QUESTION_TEXT] } : {}), ...field } : row;
   }), summary: { ...(rest.summary || {}) } });
 }
 
@@ -161,7 +162,8 @@ export function createAsbServer({
   let dashboardNotModified = 0;
   let compressedLists = 0;
   let savedList = null;
-  let savedTextList = null;
+  const savedTextLists = new Map();
+  let savedQuestions = '';
   const uiClients = new Map();
   const closedUiClients = new Map();
   // Client ID -> its open event streams (`/api/events?ui=<clientId>`): the engine keeps such a client with no repeated report.
@@ -342,9 +344,14 @@ export function createAsbServer({
     [409, new Set(['Open the session on the PC to send a message.', 'This session cannot get messages from the phone.',
       'Cannot send now: the ASB message relay is not running on the PC.', 'Cannot send now. Try again on the PC.'])],
     [413, new Set(['The message is too long.'])], [429, new Set(['Too many messages. Try again in a minute.'])]]);
+  const phoneDenial = (headers, right) => phoneGateway?.deviceDenial?.(answerDevice(headers).id, right);
+  const forbiddenPhoneAction = (error) => ({ status: 403, body: { error } });
+
   async function messageThread(threadId, body, headers = {}, givenDevice = null, localOnly = false) {
     // 1. Switch: the loopback route checks it too (the gateway already does).
     if (!messageReady()) return { status: 404, body: { error: 'Route is not available.' } };
+    const denied = !localOnly && phoneDenial(headers, 'message');
+    if (denied) return forbiddenPhoneAction(denied);
     // The body: `{ messageId, text, files? }`, 32 lowercase hex, optional 1..4 unique 32-hex file IDs (then text may be empty),
     // and after trim up to 4000 code points with no control character but newline and tab. Above 4000: 413; any other bad shape: 400.
     if (!exactKeys(body, ['messageId', 'text'], ['files']) || typeof body.messageId !== 'string' || !/^[0-9a-f]{32}$/.test(body.messageId)
@@ -458,6 +465,8 @@ export function createAsbServer({
     const kind = exactKeys(body, ['requestId', 'answers']) ? 'question'
       : exactKeys(body, ['requestId', 'decision'], ['note']) ? 'approval' : '';
     if (threadId === null || !kind || typeof body.requestId !== 'string') return invalidAnswer;
+    const denied = !localOnly && phoneDenial(headers, kind === 'approval' ? 'approve' : 'answer');
+    if (denied) return forbiddenPhoneAction(denied);
     const memberRow = /^m:[a-f0-9]{16}:/.test(threadId);
     // On the session PC, a fresh scan closes an approval that the PC already answered.
     const thread = await findThreadForAction(threadId, kind === 'approval' && !memberRow);
@@ -602,8 +611,9 @@ export function createAsbServer({
     const phoneReadRoute = phoneGateway && (['/api/phone', '/api/service'].includes(url.pathname)
       || (Boolean(phoneGateway.files) && url.pathname === '/api/phone/files'));
     const phoneRevoke = phoneGateway && url.pathname.match(/^\/api\/phone\/devices\/([a-f0-9]{12})\/revoke$/);
+    const phonePermissions = phoneGateway && url.pathname.match(/^\/api\/phone\/devices\/([a-f0-9]{12})\/permissions$/);
     const phoneActionRoute = phoneGateway && (['/api/phone/settings', '/api/phone/pairing'].includes(url.pathname)
-      || (Boolean(phoneGateway.files) && url.pathname === '/api/phone/files/delete') || Boolean(phoneRevoke));
+      || (Boolean(phoneGateway.files) && url.pathname === '/api/phone/files/delete') || Boolean(phoneRevoke || phonePermissions));
     const groupRoute = machineGroup && url.pathname.match(/^\/api\/group(?:\/(invite|join|remove|leave))?$/);
     const bridgeRoute = bridgeCoverage && url.pathname.match(/^\/api\/bridge(?:\/(install))?$/);
     // The receipt route exists only when the relay can send exact receipts.
@@ -1083,7 +1093,9 @@ export function createAsbServer({
           const settingsFields = url.pathname === '/api/phone/settings'
             && exactKeys(body, ['bindAddresses', 'enabled', 'port'], ['answer', 'approve', 'message', 'sendText'])
             && ['sendText', 'answer', 'approve', 'message'].every((name) => body[name] === undefined || typeof body[name] === 'boolean');
-          if (url.pathname === '/api/phone/settings' ? !settingsFields : fields !== '') {
+          const permissionFields = phonePermissions && exactKeys(body, ['answer', 'approve', 'message'])
+            && Object.values(body).every((value) => typeof value === 'boolean');
+          if (url.pathname === '/api/phone/settings' ? !settingsFields : phonePermissions ? !permissionFields : fields !== '') {
             sendJson(response, 400, { error: 'Invalid phone action.' });
             return;
           }
@@ -1096,6 +1108,8 @@ export function createAsbServer({
               return;
             }
             result = await phoneGateway.updateSettings(body);
+          } else if (phonePermissions) {
+            result = await phoneGateway.updateDevicePermissions(phonePermissions[1], body);
           } else if (url.pathname === '/api/phone/files/delete') {
             result = await phoneGateway.files.deleteAll();
           } else result = phoneRevoke ? await phoneGateway.revokeDevice(phoneRevoke[1]) : await phoneGateway.createPairing();
@@ -1331,14 +1345,30 @@ export function createAsbServer({
         // It has its own saved list and tag, kept while the list text, the palette, and the question texts stay the same. With no
         // question text it is the plain list. Without `text=1` the reply is the same as before.
         const text = snapshot.listText(dashboard);
-        if (savedList?.text !== text || savedList.palette !== palette) savedList = listEntry(text, palette, text);
-        const questions = url.searchParams.get('text') === '1' ? questionTexts(dashboard, phoneRequests) : '';
-        // No question is pending now: an answered question does not stay in the saved list and its gzip.
-        if (url.searchParams.get('text') === '1' && !questions) savedTextList = null;
-        if (questions && (savedTextList?.text !== text || savedTextList.palette !== palette || savedTextList.questions !== questions)) {
-          savedTextList = { ...listEntry(text, palette, questionListText(dashboard, phoneRequests), 'text=1\0'), questions };
+        if (savedList?.text !== text || savedList.palette !== palette) {
+          savedList = listEntry(text, palette, text);
+          savedTextLists.clear();
         }
-        const entry = questions ? savedTextList : savedList;
+        let entry = savedList;
+        if (url.searchParams.get('text') === '1') {
+          // The phone UI takes request cards and canMessage from these rows, not from hello. Cache by rights, never by device.
+          const hideAnswer = Boolean(phoneDenial(request.headers, 'answer'));
+          const hideApprove = Boolean(phoneDenial(request.headers, 'approve'));
+          const hideMessage = Boolean(phoneDenial(request.headers, 'message'));
+          const requests = (row) => phoneRequests(row).filter(({ kind }) => kind === 'approval' ? !hideApprove : !hideAnswer);
+          const key = `${+hideAnswer}${+hideApprove}${+hideMessage}`;
+          const questions = questionTexts(dashboard, phoneRequests);
+          if (savedQuestions !== questions) {
+            savedQuestions = questions;
+            savedTextLists.clear();
+          }
+          if (questions || hideMessage) {
+            if (!savedTextLists.has(key)) {
+              savedTextLists.set(key, listEntry(text, palette, questionListText(dashboard, requests, hideMessage), 'text=1\0'));
+            }
+            entry = savedTextLists.get(key);
+          }
+        }
         const { list, etag } = entry;
         const headers = { etag, 'cache-control': 'no-store' };
         const gzip = acceptsGzip(request.headers['accept-encoding']);
@@ -1436,6 +1466,8 @@ export function createAsbServer({
     if (filesRoute) {
       response.setHeader('Cache-Control', 'no-store');
       if (!messageReady()) { sendJson(response, 404, { error: 'Route is not available.' }); return; }
+      const denied = phoneDenial(request.headers, 'message');
+      if (denied) { sendJson(response, 403, { error: denied }); return; }
       let body;
       try { body = await phoneGateway.files.readBody(request); }
       catch (error) { sendJson(response, error.statusCode || 400, { error: error.message }); return; }
@@ -1540,7 +1572,7 @@ export function createAsbServer({
   server.phoneApprovalRecentlySeen = phoneApprovalRecentlySeen;
   // The phone text switch change (`phone-text`, from the engine) drops the saved question text list, so no question text stays after it.
   server.invalidateDashboard = (reason, options) => {
-    if (reason === 'phone-text') savedTextList = null;
+    if (reason === 'phone-text') savedTextLists.clear();
     return invalidateDashboard(reason, options);
   };
   return server;

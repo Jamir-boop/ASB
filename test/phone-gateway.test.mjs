@@ -122,6 +122,55 @@ test('phone defaults keep the listener off and paths use HOME when XDG_CONFIG_HO
   assert.ok(RUNTIME_FILES.includes('src/phone-gateway.mjs'));
 });
 
+test('per-phone defaults, strict device file, private writes, restart and revoke', async (t) => {
+  const store = await storage(t);
+  const devicesPath = path.join(path.dirname(store.settingsPath), 'phone-devices.json');
+  const id = '012345abcdef';
+  const device = { id, name: 'Phone', tokenSha256: sha256('synthetic'), createdAtMs: 1, lastSeenAtMs: 0 };
+  const original = settings({ devices: [device] });
+  await mkdir(path.dirname(store.settingsPath), { recursive: true });
+  await writeFile(store.settingsPath, JSON.stringify(original));
+  const create = () => createPhoneGateway({ localPort: 12345, asbVersion: '1.8.1', ...store, listAddresses: () => [] });
+  const on = { answer: true, approve: true, message: true };
+  const off = { answer: false, approve: false, message: false };
+  const visible = { id, name: device.name, createdAtMs: 1, lastSeenAtMs: 0 };
+  assert.deepEqual((await create().status()).devices, [{ ...visible, ...on }]);
+  for (const bad of ['{', JSON.stringify({ schema: 2, devices: { [id]: off } }),
+    JSON.stringify({ schema: 1, devices: { [id]: { ...off, answer: 1 } } }),
+    JSON.stringify({ schema: 1, devices: { [id]: { 'answer,approve,message': false } } })]) {
+    await writeFile(devicesPath, bad);
+    assert.deepEqual((await create().status()).devices, [{ ...visible, ...on }]);
+  }
+  const gateway = create();
+  await assert.rejects(gateway.updateDevicePermissions('000000000000', on), { statusCode: 400 });
+  await assert.rejects(gateway.updateDevicePermissions(id, { ...off, extra: false }), { statusCode: 400 });
+  assert.deepEqual((await gateway.updateDevicePermissions(id, off)).devices, [{ ...visible, ...off }]);
+  assert.deepEqual(JSON.parse(await readFile(devicesPath, 'utf8')), { schema: 1, devices: { [id]: off } });
+  if (process.platform !== 'win32') assert.equal((await stat(devicesPath)).mode & 0o777, 0o600);
+  assert.deepEqual(JSON.parse(await readFile(store.settingsPath, 'utf8')), original);
+  const restarted = create();
+  assert.deepEqual((await restarted.status()).devices, [{ ...visible, ...off }]);
+  assert.deepEqual((await restarted.revokeDevice(id)).devices, []);
+  assert.deepEqual(JSON.parse(await readFile(devicesPath, 'utf8')), { schema: 1, devices: {} });
+});
+
+gatewayTest('revoking a phone stops an upload that already passed authorization', async (t) => {
+  let endRead;
+  let enteredRead;
+  const reading = new Promise((resolve) => { enteredRead = resolve; });
+  const files = { start() {}, stop() {}, readBody: () => new Promise((resolve) => { endRead = resolve; enteredRead(); }) };
+  const { gateway, request, pair, port, records } = await fixture(t, { gateway: { files } });
+  await gateway.updateSettings({ enabled: true, bindAddresses: ['127.0.0.1'], port, sendText: true, message: true });
+  const { token, deviceId } = (await pair()).json;
+  const upload = request('/phone/v1/files', { method: 'POST', token, body: Buffer.from('synthetic') });
+  await Promise.race([reading, upload.then(() => assert.fail('The upload ended before it read the file.'))]);
+  await gateway.revokeDevice(deviceId);
+  endRead({ data: Buffer.from('synthetic'), rawHeader: 'a.txt' });
+  const reply = await upload;
+  assert.deepEqual([reply.status, reply.json], [401, { error: 'This phone is not paired with ASB.' }]);
+  assert.deepEqual(records, []);
+});
+
 test('invalid phone settings replace phone.json.bad and set a warning', async (t) => {
   const store = await storage(t);
   await mkdir(path.dirname(store.settingsPath), { recursive: true });
@@ -276,7 +325,8 @@ gatewayTest('the route allowlist blocks other APIs and checks methods before bea
     assert.equal(response.status, 404, route);
     assert.equal(response.json.error, 'Route is not available.');
   }
-  for (const route of ['/api/sources', '/api/phone', '/api/phone/settings', '/api/palette', '/api/panel', '/phone/v1/panel',
+  for (const route of ['/api/sources', '/api/phone', '/api/phone/settings', '/api/phone/devices/012345abcdef/permissions',
+    '/phone/v1/devices/012345abcdef/permissions', '/api/palette', '/api/panel', '/phone/v1/panel',
     '/api/agent/status', '/api/agent/ui', '/phone/v1/agent/status', '/phone/v1/agent/ui', '/api/engine/stop', '/phone/v1/engine/stop', '/api/engine/show-window', '/phone/v1/engine/show-window',
     '/api/agent/resolve-session', '/phone/v1/agent/resolve-session', '/api/agent/resolve-bound', '/phone/v1/agent/resolve-bound',
     '/api/agent/list-references', '/phone/v1/agent/list-references',

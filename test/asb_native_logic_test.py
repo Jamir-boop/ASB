@@ -2079,7 +2079,8 @@ class PhoneChecks(unittest.TestCase):
         token = "cd" * 32
         routes = (("/api/phone", "GET"), ("/api/phone?force=1", "GET"), ("/api/phone/files", "GET"),
                   ("/api/phone/settings", "POST"), ("/api/phone/pairing", "POST"), ("/api/phone/files/delete", "POST"),
-                  ("/api/phone/devices/a/revoke", "POST"), ("/api/service", "GET"))
+                  ("/api/phone/devices/a/revoke", "POST"), ("/api/phone/devices/012345abcdef/permissions", "POST"),
+                  ("/api/service", "GET"))
         for route, method in routes:
             with self.subTest(route=route):
                 transport = Mock(open=Mock(side_effect=lambda *_args, **_kwargs: Reply(b'{"enabled": false}')))
@@ -2199,7 +2200,7 @@ class PhoneChecks(unittest.TestCase):
                               AccessibleProperty=SimpleNamespace(LABEL=0, DESCRIPTION=1, KEY_SHORTCUTS=3))
         editor.enabled.get_active.return_value, editor.port.get_value.return_value = True, 4630
         editor.address_list.get_first_child.side_effect = [Mock(), None, None, None]
-        with patch.dict(SCOPE, {"Gtk": gtk, "Adw": SimpleNamespace(ActionRow=Mock(return_value=row))}):
+        with patch.dict(SCOPE, {"Gtk": gtk, "Adw": SimpleNamespace(ActionRow=Mock(return_value=row), SwitchRow=Mock())}):
             editor.render_status(self.status(devices=[device]))
             editor.enabled.set_active.assert_not_called()
             editor.address_list.append.assert_not_called()
@@ -2240,10 +2241,11 @@ class PhoneChecks(unittest.TestCase):
                               AccessibleProperty=SimpleNamespace(LABEL=0, DESCRIPTION=1, KEY_SHORTCUTS=3))
         rows = Mock(side_effect=lambda **kwargs: Mock(title=kwargs["title"]))
         appended = lambda: [call.args[0] for call in editor.devices.append.call_args_list]
-        with patch.dict(SCOPE, {"Gtk": gtk, "Adw": SimpleNamespace(ActionRow=rows)}):
+        with patch.dict(SCOPE, {"Gtk": gtk, "Adw": SimpleNamespace(ActionRow=rows, SwitchRow=rows)}):
             editor.render_status(self.status(devices=devices))
             shown, buttons = appended(), list(editor.remove_buttons)
-            self.assertEqual([row.title for row in shown], ["Test phone", "Test tablet"])
+            switch_titles = list(editor.DEVICE_SWITCHES.values())
+            self.assertEqual([row.title for row in shown], ["Test phone", *switch_titles, "Test tablet", *switch_titles])
             self.assertEqual(len(buttons), 2)
             # The pairing poll gives the same devices: no row and no Remove button is made again.
             editor.render_status(self.status(devices=copy.deepcopy(devices)))
@@ -2257,7 +2259,7 @@ class PhoneChecks(unittest.TestCase):
             for changed in ({**devices[0], "lastSeenAtMs": NOW}, {**devices[0], "name": "Test phone 2"}):
                 count = rows.call_count
                 editor.render_status(self.status(devices=[changed, devices[1]]))
-                self.assertEqual(rows.call_count, count + 2)
+                self.assertEqual(rows.call_count, count + 2 * (1 + len(switch_titles)))
                 self.assertTrue(all(new is not old for new, old in zip(editor.remove_buttons, buttons)))
                 buttons = list(editor.remove_buttons)
 

@@ -144,6 +144,15 @@ const validAddresses = (value) => Array.isArray(value) && value.length <= 8
   && value.every((address) => typeof address === 'string') && new Set(value).size === value.length;
 
 const SWITCHES = ['sendText', 'answer', 'approve'];
+const DEVICE_DEFAULTS = { answer: true, approve: true, message: true };
+const DEVICE_ERRORS = {
+  answer: 'This phone may not answer questions.',
+  approve: 'This phone may not approve requests.',
+  message: 'This phone may not send messages.',
+};
+const validDeviceId = (id) => typeof id === 'string' && /^[a-f0-9]{12}$/.test(id);
+const validPermissions = (value) => fields(value, Object.keys(DEVICE_DEFAULTS))
+  && ['answer', 'approve', 'message'].every((name) => typeof value[name] === 'boolean');
 
 function validSettings(value) {
   return (value?.schema === 1 ? fields(value, ['schema', 'enabled', 'bindAddress', 'port', 'devices']) && typeof value.bindAddress === 'string'
@@ -230,6 +239,13 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
   // The message switch of P2 in its own file: true only from `{ schema: 1, message: true }`. A missing, unreadable, or invalid file is
   // off, and it is moved nowhere (there is no .bad rule).
   let messageOn = false;
+  const devicesPath = settingsPath && path.join(path.dirname(settingsPath), 'phone-devices.json');
+  let permissions = new Map();
+  const devicePermissions = (id) => permissions.get(id) ?? DEVICE_DEFAULTS;
+  const deviceDenial = (id, right) => {
+    const flags = devicePermissions(id);
+    return !flags[right] || (right === 'approve' && !flags.answer) ? DEVICE_ERRORS[right] : null;
+  };
   // Phone attachments (contract F): one store per engine under `<state dir>/phone-files`; when a test injects only `settingsPath`,
   // keep the folder next to it so tests never touch the user's real state folder.
   const resolvedFilesDir = filesDir || (settingsPath && settingsPath !== phoneSettingsPath(env, platform)
@@ -249,16 +265,34 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
     messageOn = fields(value, ['schema', 'message']) && value.schema === 1 && value.message === true;
   }
 
+  async function writePrivateJson(file, value) {
+    const temporary = `${file}.tmp`;
+    await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+    await fs.rm(temporary, { force: true });
+    try {
+      await fs.writeFile(temporary, JSON.stringify(value, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+      await fs.rename(temporary, file);
+    } finally { await fs.rm(temporary, { force: true }); }
+  }
+
   async function saveMessage(on) {
-    if (on) {
-      const temporary = `${messagePath}.tmp`;
-      await fs.mkdir(path.dirname(messagePath), { recursive: true, mode: 0o700 });
-      await fs.rm(temporary, { force: true });
-      try {
-        await fs.writeFile(temporary, JSON.stringify({ schema: 1, message: true }, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
-        await fs.rename(temporary, messagePath);
-      } finally { await fs.rm(temporary, { force: true }); }
-    } else await fs.rm(messagePath, { force: true });
+    if (on) await writePrivateJson(messagePath, { schema: 1, message: true });
+    else await fs.rm(messagePath, { force: true });
+  }
+
+  async function loadPermissions() {
+    let value;
+    try { value = JSON.parse(await fs.readFile(devicesPath, 'utf8')); } catch { return; }
+    if (!fields(value, ['schema', 'devices']) || value.schema !== 1 || !value.devices
+      || typeof value.devices !== 'object' || Array.isArray(value.devices)) return;
+    const entries = Object.entries(value.devices);
+    if (!entries.every(([id, flags]) => validDeviceId(id) && validPermissions(flags))) return;
+    permissions = new Map(entries.filter(([id]) => settings.devices.some((device) => device.id === id)));
+  }
+
+  async function savePermissions(next) {
+    await writePrivateJson(devicesPath, { schema: 1, devices: Object.fromEntries(next) });
+    permissions = next;
   }
   const serialize = (action) => {
     const result = work.catch(() => {}).then(action);
@@ -285,21 +319,15 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
     }
     loaded = true;
     await loadMessage();
+    await loadPermissions();
     onSendText(settings.sendText === true);
     answerChanged();
   }
 
   async function save(next = settings) {
-    const temporary = `${settingsPath}.tmp`;
-    await fs.mkdir(path.dirname(settingsPath), { recursive: true, mode: 0o700 });
-    await fs.rm(temporary, { force: true });
-    try {
-      const { sendText, answer, approve, ...rest } = next;
-      await fs.writeFile(temporary, JSON.stringify({ ...rest, ...(sendText === true ? { sendText } : {}), ...(answer === true ? { answer } : {}),
-        ...(approve === true ? { approve } : {}) }, null, 2) + '\n',
-        { flag: 'wx', mode: 0o600 });
-      await fs.rename(temporary, settingsPath);
-    } finally { await fs.rm(temporary, { force: true }); }
+    const { sendText, answer, approve, ...rest } = next;
+    await writePrivateJson(settingsPath, { ...rest, ...(sendText === true ? { sendText } : {}), ...(answer === true ? { answer } : {}),
+      ...(approve === true ? { approve } : {}) });
     settings = next;
     dirty = false;
     onSendText(settings.sendText === true);
@@ -331,7 +359,7 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
       answer: settings.answer === true, approve: settings.approve === true, message: messageOn,
       addresses: listAddresses().map(({ address, interface: name, kind }) => ({ address, interface: name, kind })),
       listening: listening(), running: listening().length > 0, error, warning, fingerprint,
-      devices: settings.devices.map(({ id, name, createdAtMs, lastSeenAtMs }) => ({ id, name, createdAtMs, lastSeenAtMs })),
+      devices: settings.devices.map(({ id, name, createdAtMs, lastSeenAtMs }) => ({ id, name, createdAtMs, lastSeenAtMs, ...devicePermissions(id) })),
       pairing: { expiresAtMs: activePairing()?.expiresAtMs || 0 } };
   }
 
@@ -650,6 +678,7 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
     const chat = url.pathname.match(settings.sendText === true ? /^\/phone\/v1\/threads\/([^/]{1,512})\/chat$/ : /$^/)?.[1];
     // Contract F: phone file uploads exist only while `messageReady()`, at the match and again after the token check.
     const filesRoute = url.pathname === '/phone/v1/files';
+    // PC device settings, including /api/phone/devices/<id>/permissions, are not on this allowlist.
     if (!pairRoute && !hello && !dashboard && !unread && !chat && !(filesRoute && filesReady())
       && !(match && (match[2] === 'answer' ? answerReady() : match[2] === 'message' ? messageReady() : true)) && !activity) {
       reject(404, 'Route is not available.'); return;
@@ -680,8 +709,13 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
         if (!device) { reject(401, 'This phone is not paired with ASB.'); return; }
       }
       if (response.destroyed || group !== listeners) return;
+      // A revoke removes the saved permissions. A request that already authenticated must not fall back to the default flags.
+      const pairingRemoved = () => device?.tokenSha256 && !settings.devices.includes(device);
+      if (pairingRemoved()) { reject(401, 'This phone is not paired with ASB.'); return; }
       if (filesRoute) {
         if (!filesReady()) { reject(404, 'Route is not available.'); return; }
+        const denied = deviceDenial(device.id, 'message');
+        if (denied) { reject(403, denied); return; }
         if (largeBodies.has(device.id)) {
           response.setHeader('connection', 'close');
           response.once('finish', () => request.socket.destroySoon());
@@ -693,6 +727,7 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
           let body;
           try { body = await filesModule.readBody(request); }
           catch (error) { reject(error.statusCode || 400, error.message); return; }
+          if (pairingRemoved()) { reject(401, 'This phone is not paired with ASB.'); return; }
           // Forward only X-ASB-File-Name (plus internal device headers); Content-Type from the phone is never trusted.
           const done = responseDone(response);
           proxy(request, response, '/api/files', body.data, false, 0, {
@@ -707,6 +742,7 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
         }
       }
       const body = request.method === 'POST' ? await readBody(request, 64 * 1024, jsonBodyMs) : null;
+      if (pairingRemoved()) { reject(401, 'This phone is not paired with ASB.'); return; }
       if (pairRoute) {
         let value;
         try { value = JSON.parse(body.toString('utf8')); } catch {}
@@ -739,7 +775,9 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
           addresses: listening(), port: settings.port, machineId,
           engines: (peer?.engines() || []).map((engine) => engine.machineId === machineId
             ? { ...engine, addresses: listening(), port: settings.port } : engine), sendText: settings.sendText === true,
-          answer: settings.answer === true, approve: settings.approve === true, message: messageReady(), chatTools: true, files: filesReady() });
+          answer: answerReady() && !deviceDenial(device.id, 'answer'), approve: approveReady() && !deviceDenial(device.id, 'approve'),
+          message: messageReady() && !deviceDenial(device.id, 'message'), chatTools: true,
+          files: filesReady() && !deviceDenial(device.id, 'message') });
       } else if (chat) {
         // The switch can go off while the phone waits for its token check.
         if (settings.sendText !== true) { reject(404, 'Route is not available.'); return; }
@@ -771,11 +809,18 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
           let value;
           try { value = JSON.parse(body.toString('utf8')); } catch {}
           // A decision needs the approve switch, an answer the answer switch; a switch can go off while the phone waits for its token check.
-          if (!(Object.hasOwn(Object(value), 'decision') ? approveReady() : answerReady())) { reject(404, 'Route is not available.'); return; }
+          const approval = Object.hasOwn(Object(value), 'decision');
+          if (!(approval ? approveReady() : answerReady())) { reject(404, 'Route is not available.'); return; }
           if (!validAnswer(value)) { reject(400, 'Invalid answer.'); return; }
+          const denied = deviceDenial(device.id, approval ? 'approve' : 'answer');
+          if (denied) { reject(403, denied); return; }
         }
         // A message needs the message switch; it can go off while the phone waits for its token check. The engine checks the body.
-        if (match?.[2] === 'message' && !messageReady()) { reject(404, 'Route is not available.'); return; }
+        if (match?.[2] === 'message') {
+          if (!messageReady()) { reject(404, 'Route is not available.'); return; }
+          const denied = deviceDenial(device.id, 'message');
+          if (denied) { reject(403, denied); return; }
+        }
         // Only with the text switch on does the dashboard carry the question text of a waiting Claude session.
         const query = [url.searchParams.get('force') === '1' ? 'force=1' : '', settings.sendText === true ? 'text=1' : ''].filter(Boolean).join('&');
         const target = dashboard ? `/api/dashboard${query ? `?${query}` : ''}`
@@ -783,9 +828,8 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
         // An open from the phone sends no activation token (brief WA item 5): the engine's spawn must not raise a window for a
         // phone request. A phone token is dropped here, not an error.
         const forwardBody = match?.[2] === 'open' ? null : body;
-        // The answer and message routes set the paired phone themselves, so the engine frames the reply with its name; any copies
-        // from the phone are dropped.
-        proxy(request, response, target, forwardBody, dashboard, 0, match?.[2] === 'answer' || match?.[2] === 'message'
+        // Phone identity comes from the bearer token, never from a header supplied by the phone.
+        proxy(request, response, target, forwardBody, dashboard, 0, dashboard || match?.[2] === 'answer' || match?.[2] === 'message'
           ? { 'x-asb-phone-device-id': device.id, 'x-asb-phone-device-name': encodeURIComponent(device.name) } : null);
       }
     } catch (cause) {
@@ -823,6 +867,7 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
     sendTextReady,
     files: filesModule,
     filesReady,
+    deviceDenial,
     // The certificate is the machine identity, also while phone access is off: the ID is its first 16 fingerprint characters.
     identity: () => serialize(async () => {
       try { await certificate(); } catch { return ''; }
@@ -888,12 +933,25 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
       return { uri: `asb://pair?${Object.entries(values).map(([key, value]) => `${key}=${encodeURIComponent(value)}`).join('&')}`,
         expiresAtMs: pairing.expiresAtMs };
     }),
+    updateDevicePermissions: (id, flags) => serialize(async () => {
+      await load();
+      if (!settings.devices.some((device) => device.id === id)) throw invalid('This phone is not paired with ASB.');
+      if (!validPermissions(flags)) throw invalid('Invalid phone permissions.');
+      await savePermissions(new Map(permissions).set(id, { ...flags }));
+      return status();
+    }),
     revokeDevice: async (id) => {
       const result = await serialize(async () => {
         await load();
-        if (typeof id !== 'string' || !/^[a-f0-9]{12}$/.test(id)) throw invalid('Invalid phone ID.');
+        if (!validDeviceId(id)) throw invalid('Invalid phone ID.');
         await save({ ...settings, devices: settings.devices.filter((device) => device.id !== id) });
         seenSavedAt.delete(id);
+        if (permissions.has(id)) {
+          const next = new Map(permissions);
+          next.delete(id);
+          try { await savePermissions(next); }
+          catch { permissions = next; warning = 'ASB cannot remove saved phone permissions.'; }
+        }
         return status();
       });
       await onPhoneRevoked(id);
