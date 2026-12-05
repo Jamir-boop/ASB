@@ -778,9 +778,9 @@ function raiseWindow({ kittyPid, title }) {
 }
 
 // The `asb-raise` data of an app launch (brief OR item 1a): the one desktop file that the GNOME Shell extension raises, else none.
-async function raiseApp({ launcher, provider }, options) {
+async function raiseApp({ launcher, provider, linkType }, options) {
   try {
-    const id = await findDesktopAppId({ launcher: launcher || '', provider },
+    const id = await findDesktopAppId({ launcher: launcher || '', provider, linkType },
       { env: options.env ?? process.env, homeDir: options.homeDir ?? os.homedir(), platform: options.platform ?? process.platform });
     return id ? { raise: { app: id } } : {};
   } catch {
@@ -813,7 +813,9 @@ export async function openSwitchboardThread(thread, options = {}) {
     // The row says that it opens in Rune: the same cached handler must still be there, so a profile save that clears it keeps the refusal.
     if (thread.opensInRune === true) {
       const scheme = await openCodeRuneScheme({ ...options, platform: options.platform ?? process.platform });
-      if (openCodeRuneRow(thread, scheme)) return openThreadInRune(thread, { ...options, scheme });
+      if (openCodeRuneRow(thread, scheme)) {
+        return { ...await openThreadInRune(thread, { ...options, scheme }), ...await raiseApp({ linkType: `x-scheme-handler/${scheme}` }, options) };
+      }
     }
     throw new Error('OpenCode cannot open one session from a link.');
   }

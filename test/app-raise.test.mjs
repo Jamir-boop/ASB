@@ -107,6 +107,24 @@ test('the open of a launcher row and of a deep link carry the raise app id', asy
   await assert.rejects(openSwitchboardThread({ ...codex, canOpen: false }, opener));
 });
 
+test('the open of an OpenCode Rune row carries the raise id of the file that registers its scheme', async (t) => {
+  const home = await folder(t);
+  await desktop(home, 'opencode-rune.desktop', 'MimeType=x-scheme-handler/opencode-rune;\nExec=/made-up/opencode-rune %u\n');
+  await desktop(home, 'org.example.rune-beta.desktop', 'MimeType=x-scheme-handler/opencode-rune-beta;\nExec=/made-up/beta %u\n');
+  invalidateDesktopApps();
+  const links = [];
+  const opener = (scheme) => ({ platform: 'linux', env: { XDG_DATA_HOME: home, XDG_DATA_DIRS: '/made-up/dirs' },
+    findRune: async () => scheme, runCommand: async (_command, args) => { links.push(args.at(-1)); } });
+  const rune = { id: 'opencode:ses_x', externalId: 'ses_x', provider: 'opencode', canOpen: true, opensInRune: true };
+  assert.deepEqual(await openSwitchboardThread(rune, opener('opencode-rune')),
+    { opened: true, method: 'opencode-rune', raise: { app: 'opencode-rune.desktop' } });
+  assert.deepEqual((await openSwitchboardThread(rune, opener('opencode-rune-beta'))).raise, { app: 'org.example.rune-beta.desktop' });
+  // No file registers the scheme: the open still works, with no raise.
+  const plain = await openSwitchboardThread(rune, opener('opencode-rune-dev'));
+  assert.deepEqual(plain, { opened: true, method: 'opencode-rune' });
+  assert.deepEqual(links, ['opencode-rune://session?id=ses_x', 'opencode-rune-beta://session?id=ses_x', 'opencode-rune-dev://session?id=ses_x']);
+});
+
 test('a two-claim link type takes the user default from the mimeapps.list files', async (t) => {
   const home = await folder(t), config = await folder(t), configDirs = await folder(t), system = await folder(t);
   await desktop(home, 'a.desktop', 'MimeType=x-scheme-handler/codex;\n');
