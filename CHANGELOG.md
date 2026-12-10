@@ -4,6 +4,7 @@ ASB has its own release series. The retained Agent Mission Control releases are 
 
 ## Unreleased
 
+- ASB Bridge `0.11.5`: a live agy session keeps one receiver and one send name, so a message no longer gets lost while it registers again. `asb bridge status` now says `agy: update needed (installed <old>, package <new>)` for an old agy bundle. A running agy session keeps its old Bridge until you run `asb bridge install --agy` and restart the session.
 - Removed: the web (browser) version of the board. Use the board window, the top-bar menu, or the phone.
 - On GNOME, opening an OpenCode session in OpenCode Rune now raises the running Rune window, as the Codex and Claude opens do (with the top-bar extension).
 
