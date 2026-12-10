@@ -19,14 +19,7 @@ import { createRelaySupervisor } from '../src/machine-relay.mjs';
 import { createPhoneGateway } from '../src/phone-gateway.mjs';
 import { buildSwitchboardDashboard, createSwitchboardServer, loadSwitchboardDashboard, NEXT_STEP } from '../src/switchboard.mjs';
 import { createMachineGroup, saveGroup } from '../src/machine-group.mjs';
-
-async function freePort() {
-  const server = http.createServer();
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const { port } = server.address();
-  await new Promise((resolve) => server.close(resolve));
-  return port;
-}
+import { freePort, phoneSessionId } from './helpers.mjs';
 
 const TOKEN = 'c'.repeat(64);
 const MACHINE = '0123456789abcdef';
@@ -82,14 +75,6 @@ async function claudeSource(t, nowMs, options = {}) {
 }
 
 // The engine-side identity of a phone: the same shape that the answer route builds.
-const phoneSessionId = (deviceId) => {
-  const hex = createHash('sha256').update(`phone\0${deviceId}`).digest('hex').slice(0, 32).split('');
-  hex[12] = '4';
-  hex[16] = '8';
-  const text = hex.join('');
-  return `${text.slice(0, 8)}-${text.slice(8, 12)}-${text.slice(12, 16)}-${text.slice(16, 20)}-${text.slice(20, 32)}`;
-};
-
 // The rules that relay.js `deliverBound` checks before its write (bridge/src/relay.ts 366-400, bridge/src/outbound.ts `boundFrames`,
 // `boundPeer`, `sendBound`): the first frame's ID is the binding's ID (so the message and the binding agree), the binding is not
 // expired, and its bound fields are a live record's. A refusal is `not-sent` with the code that the route maps.

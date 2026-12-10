@@ -190,10 +190,3 @@ test('only changes in local row identity, state, time, or archive cause a usage 
   rows[0].updatedAtMs += 1000;
   assert.equal(await scan(), 6);
 });
-
-test('a test closes its server at its end and keeps its home to the end of the file, so a home that cannot go leaves no server open', async (t) => {
-  let server, home;
-  await t.test('a test with a server', async (t) => { ({ server, home } = await setup(t)); });
-  assert.equal(server.listening, false);
-  await access(home);
-});

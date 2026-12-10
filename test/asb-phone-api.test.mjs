@@ -201,7 +201,9 @@ test('phone POST bodies reject malformed JSON, non-objects and unknown fields', 
     }
   }
   assert.deepEqual(calls, []);
-  assert.equal((await request('/api/phone/devices/../revoke', { method: 'POST' })).status, 404);
+  for (const route of ['/api/transcribe', '/api/phone/voice', '/api/phone/devices/../revoke']) {
+    assert.equal((await request(route, { method: 'POST' })).status, 404, route);
+  }
   assert.equal((await request('/api/phone/devices/ABCDEF123456/revoke', { method: 'POST' })).status, 404);
 });
 

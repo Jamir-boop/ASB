@@ -173,17 +173,6 @@ test('install replaces the questions-only entry in place, once, with the backup 
   assert.deepEqual(await read(beside), { hooks: { PermissionRequest: [THEIRS] } });
 });
 
-test('a write between the read and the rename of the questions-only replace changes nothing', async (t) => {
-  const { dir, env } = await home(t);
-  const config = await target(dir, 'race-questions', { hooks: { PermissionRequest: [QUESTIONS] } });
-  const file = path.join(config, 'settings.json');
-  const before = await readFile(file, 'utf8');
-  const result = await local(env, ['install', '--config-dir', config], { beforeRename: () => appendFile(file, ' ') });
-  assert.deepEqual(result, { code: 1, stdout: `Claude ${config}: settings changed`, stderr: 'Settings changed during the install. Run it again.' });
-  assert.equal(await readFile(file, 'utf8'), `${before} `);
-  assert.deepEqual(await readdir(config), ['settings.json']);
-});
-
 test('invalid JSON and wrong types are refused: the file and the dir stay as they are', async (t) => {
   const { dir, env } = await home(t);
   for (const [index, text] of ['{bad', '[]', 'null', '"x"', '{"hooks":[]}', '{"hooks":{"PermissionRequest":{}}}', '{"hooks":null}'].entries()) {

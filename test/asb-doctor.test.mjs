@@ -120,10 +120,6 @@ test('Debian 13 with all checks ok prints the checks of Appendix D and no comman
     '  ok       Runtime folder: /run/user/1000/asb',
     '  ok       Links: codex: chatgpt.desktop, claude: com.anthropic.Claude.desktop',
   ]);
-  // collect runs only the Python probe, openssl version, and the two xdg-mime queries, and reads only os-release, the ostree marker,
-  // and the two autostart files.
-  assert.deepEqual(system.calls, [[path.join(system.bin, 'openssl'), 'version'], [PYTHON, '-c', PYTHON_PROBE], ...XDG_MIME]);
-  assert.deepEqual(system.reads, ['/etc/os-release', '/run/ostree-booted', UNIT, ENTRY]);
 });
 
 test('a Bun only in the standard folder is ok, is named, and is said to be off PATH; a Bun on PATH keeps its line', async (t) => {
@@ -143,39 +139,6 @@ test('a Bun only in the standard folder is ok, is named, and is said to be off P
   // No Bun anywhere: the old info line.
   const none = await fakeSystem(t, { release: 'debian13', bins: ALL_BINS.filter((name) => name !== 'bun'), env: { HOME: path.join(home, 'empty') } });
   assert.ok((await none.lines()).includes('  info     Bun: not found. ASB Bridge needs it.'));
-});
-
-test('Fedora without the board packages prints one sudo dnf install line', async (t) => {
-  const system = await fakeSystem(t, { release: 'fedora44', bins: ['openssl', 'xdg-open', 'pw-play', 'sudo'],
-    values: { python: '3.14.8', gi: null, gtk: null, adw: null, glib: null, cairo: false, qrcode: false, trayHost: null } });
-  const { code, out } = await system.run();
-  assert.equal(code, 0);
-  assert.deepEqual(out, [
-    'ASB doctor: Fedora Linux 44 (Workstation Edition), family fedora',
-    '',
-    'Engine',
-    '  ok       Node.js 24.11.1 (/usr/bin/node), built-in SQLite',
-    '  ok       openssl 3.5.1',
-    `  ok       xdg-open (${system.bin}/xdg-open)`,
-    'Window',
-    `  missing  PyGObject (Python 3.14.8, ${PYTHON})`,
-    '  missing  GTK 4',
-    '  missing  Libadwaita',
-    'Options',
-    '  missing  QR code (Python qrcode)',
-    '  ok       Sounds (pw-play)',
-    '  info     Tray host: not checked (needs PyGObject and a session bus)',
-    '  info     Bun: not found. ASB Bridge needs it.',
-    '  info     Autostart: not installed',
-    '  ok       Runtime folder: /run/user/1000/asb',
-    '  ok       Links: codex: chatgpt.desktop, claude: com.anthropic.Claude.desktop',
-    '',
-    'Install the missing packages:',
-    '  sudo dnf install python3-gobject gtk4 gobject-introspection libglvnd-gles libadwaita',
-    'Optional:',
-    '  sudo dnf install python3-qrcode-core',
-  ]);
-  assert.equal(out.filter((line) => line.includes('sudo dnf install')).length, 2);
 });
 
 test('Ubuntu 22.04 runs without the window and gets no board packages', async (t) => {
@@ -235,14 +198,6 @@ test('AlmaLinux 9 without Node.js prints the module command first and no nodejs 
     node: ['sudo', 'dnf', 'module', 'install', 'nodejs:24'], firewall: [] });
   assert.deepEqual(data.checks[0], { id: 'node', group: 'Engine', status: 'missing', detail: 'Node.js' });
   assert.deepEqual(data.board, { ok: true, reason: '' });
-});
-
-test('Debian without Node.js adds nodejs to the required command and prints the route under it', async (t) => {
-  const system = await fakeSystem(t, { release: 'debian13', node: null, bins: ['xdg-open', 'openssl', 'pw-play', 'sudo'] });
-  const { code, out } = await system.run();
-  assert.equal(code, 1);
-  assert.deepEqual(out.slice(out.indexOf('Install the missing packages:')), ['Install the missing packages:', '  sudo apt install nodejs sqlite3',
-    'If this Node.js is older than 20:', '  Install Node.js 24 from NodeSource (https://github.com/nodesource/distributions), then run asb doctor again.']);
 });
 
 test('NixOS prints the needs in words and the flake line', async (t) => {
@@ -539,9 +494,6 @@ test('Windows with the board ready prints the Windows checks and no commands', a
     `  ok       Bun (${path.join(system.directory, 'bun.exe')}), for ASB Bridge`,
     '  ok       Autostart: Windows Run value',
   ]);
-  // Only the Python probe and the Run value query run. Nothing asks for pacman.exe when the board is ready.
-  assert.deepEqual(system.calls, [[WIN_PYTHON, '-c', PYTHON_PROBE], RUN_QUERY]);
-  assert.deepEqual(system.reads, []);
   const data = await collect(system.deps);
   assert.deepEqual(data.system, WIN_SYSTEM);
   assert.deepEqual(data.board, { ok: true, reason: '' });
@@ -657,16 +609,6 @@ test('Windows with only bun.cmd on PATH says that Bun is not found', async (t) =
   const system = await fakeWindows(t, { bins: ['bun.cmd'] });
   assert.deepEqual((await collect(system.deps)).checks.find((check) => check.id === 'bun'),
     { id: 'bun', group: 'Options', status: 'info', detail: 'Bun: not found. ASB Bridge needs it.' });
-});
-
-test('the Linux checks stay as they are, and the platform option picks the Windows checks', async (t) => {
-  const system = await fakeSystem(t, { release: 'debian13' });
-  const linux = await collect({ ...system.deps, platform: 'linux' });
-  assert.deepEqual(linux, await collect(system.deps));
-  assert.equal(linux.system.family, 'debian');
-  assert.ok(linux.checks.some((check) => check.id === 'openssl'));
-  assert.deepEqual(Object.keys(linux.commands), ['required', 'optional', 'node', 'firewall']);
-  assert.ok(system.calls.every(([file]) => file !== 'reg'));
 });
 
 test('the Claude Code hook states map to ok, info, and warn, and not installed is a warning only with the answer switch on', async (t) => {

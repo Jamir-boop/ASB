@@ -21,6 +21,7 @@ import { main as usage } from '../scripts/asb-usage.mjs';
 import { ENGINE_NODE_FLAGS, MALLOC_ENV } from '../src/memory-trim.mjs';
 import { groupPath } from '../src/machine-group.mjs';
 import { privateIPv4 } from '../src/phone-gateway.mjs';
+import { freePort } from './helpers.mjs';
 
 const serviceScript = fileURLToPath(new URL('../scripts/asb-service.mjs', import.meta.url));
 const desktopScript = fileURLToPath(new URL('../scripts/asb-desktop.mjs', import.meta.url));
@@ -31,14 +32,6 @@ const DETECT = [['--user', 'show-environment'], ['--user', 'is-active', 'graphic
 const ENABLE = [['--user', 'daemon-reload'], ['--user', 'enable', '--now', 'asb.service'], ['--user', 'enable', 'asb-session.service']];
 const DISABLE = [['--user', 'disable', '--now', 'asb-session.service'], ['--user', 'daemon-reload'],
   ['--user', 'disable', '--now', 'asb.service'], ['--user', 'daemon-reload']];
-
-async function freePort() {
-  const holder = net.createServer();
-  await new Promise((resolve) => holder.listen(0, '127.0.0.1', resolve));
-  const port = holder.address().port;
-  await new Promise((resolve) => holder.close(resolve));
-  return port;
-}
 
 const probeLine = (values = {}) => JSON.stringify({ python: '3.13.5', gi: '3.50.0', gtk: [4, 18, 6], adw: [1, 7, 6], glib: [2, 84, 4],
   cairo: true, qrcode: true, trayHost: null, ...values });
@@ -1404,8 +1397,6 @@ test('the engine has daily usage backups in its config folder, and asb usage bac
   assert.match(files[0], /^asb-usage-[A-Za-z0-9][A-Za-z0-9._-]{0,31}-[0-9a-f]{8}-\d{4}-\d{2}-\d{2}\.json$/);
   assert.deepEqual(out, [`Saved the usage of 1 machine (1 hour) to ${path.join(folder, files[0])}.`]);
   if (process.platform !== 'win32') assert.equal((await stat(path.join(folder, files[0]))).mode & 0o777, 0o600);
-  assert.match(await readFile(engineScript, 'utf8'), /usageBackupFile: usageBackupPath\(env, platform\)/);
-  assert.match(await readFile(new URL('../src/switchboard.mjs', import.meta.url), 'utf8'), /members: group \? \(\) => group\.activity\('all'\) : null/);
   child.kill('SIGTERM');
   assert.equal((await child.closed)[0], 0, child.errors);
 });

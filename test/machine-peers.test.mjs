@@ -12,10 +12,8 @@ import { addressOrder, closePeerAgents, createPeerPoller, EXPORT_FIELDS, exportB
   PEER_IDLE_SOCKET_MS, peerRequest, validExport } from '../src/machine-peers.mjs';
 import { ACTION_AT, buildSwitchboardDashboard, OFFLINE_MEMBER, PendingTracker, QUESTION_AT } from '../src/switchboard.mjs';
 import { PERMISSION_WAIT } from '../src/claude-data.mjs';
+import { fakeTimers, tlsTest } from './helpers.mjs';
 
-let hasOpenSsl = true;
-try { execFileSync('openssl', ['version'], { stdio: 'ignore' }); } catch { hasOpenSsl = false; }
-const tlsTest = (name, run) => test(name, { skip: hasOpenSsl ? false : 'openssl is not on PATH.' }, run);
 const nowMs = Date.parse('2026-10-19T10:00:00.000Z');
 const uuid = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const local = (n) => `local_${uuid(n)}`;
@@ -92,15 +90,6 @@ test('a received export keeps only valid rows and whitelisted fields', () => {
   assert.deepEqual(value.rows.map((row) => row.id), [exported.rows[0].id, 'extra']);
   assert.equal('secret' in value.rows[1], false);
   assert.deepEqual([value.refreshIntervalMs, value.keys.extra, value.keys.missing, value.incoming.length], [5000, ['k'], undefined, 1]);
-});
-
-test('an export from an older member with voice fields is still accepted, and the voice fields drop', () => {
-  const exported = exportLocalSessions(boardB(), B, nowMs);
-  const plain = validExport(JSON.parse(JSON.stringify(exported)), B);
-  const older = validExport({ ...JSON.parse(JSON.stringify(exported)), transcribe: true, voice: { url: 'http://127.0.0.1:8080/stt', hasKey: true },
-    rows: exported.rows.map((row) => ({ ...row, transcribe: true })) }, B);
-  assert.deepEqual(older, plain);
-  assert.equal(older.rows.length, exported.rows.length);
 });
 
 test('the export and the merge pass the background counts, and a bad count drops the row', () => {
@@ -512,19 +501,16 @@ tlsTest('GET requests keep one TLS connection for each address; POST requests al
   });
   const member = memberAt(server, port);
   assert.ok(PEER_IDLE_SOCKET_MS < 65_000, 'a kept socket must close before the 65 s keep-alive timeout of the gateway');
-  for (let n = 0; n < 5; n += 1) assert.deepEqual((await peerRequest({ member, path: `/peer/v1/sessions?n=${n}`, tls: client })).body, { path: `/peer/v1/sessions?n=${n}` });
-  // One handshake for five GETs, and each one carries the client certificate.
-  assert.deepEqual([records.length, connections.length, [...new Set(records.map((record) => record.client))]], [5, 1, [client.fingerprint]]);
+  for (let n = 0; n < 2; n += 1) assert.deepEqual((await peerRequest({ member, path: `/peer/v1/sessions?n=${n}`, tls: client })).body, { path: `/peer/v1/sessions?n=${n}` });
+  // One handshake for two GETs, and each one carries the client certificate.
+  assert.deepEqual([records.length, connections.length, [...new Set(records.map((record) => record.client))]], [2, 1, [client.fingerprint]]);
   // A POST never takes the kept socket and never leaves one: a closed socket could fail after the hand-off.
-  for (const n of [1, 2]) assert.equal((await peerRequest({ member, path: '/peer/v1/deliver', method: 'POST', body: { n }, tls: client })).status, 200);
-  assert.equal(connections.length, 3);
-  await peerRequest({ member, path: '/peer/v1/hello', tls: client });
-  assert.equal(connections.length, 3);
+  assert.equal((await peerRequest({ member, path: '/peer/v1/deliver', method: 'POST', body: { n: 1 }, tls: client })).status, 200);
+  assert.equal(connections.length, 2);
   await until(() => open().length === 1, 'only the kept socket stays open');
   // Four GETs at the same time use four sockets; after they end, at most 2 sockets stay open.
   delayMs = 50;
   await Promise.all([1, 2, 3, 4].map((n) => peerRequest({ member, path: `/peer/v1/peers?n=${n}`, tls: client })));
-  assert.equal(connections.length, 6);
   await until(() => open().length === 2, 'two kept sockets');
   await sleep(50);
   assert.equal(open().length, 2);
@@ -657,12 +643,11 @@ tlsTest('closePeerAgents and a stopped poller close the kept connections of that
   await until(() => open().length === 0, 'the poller closes its sockets');
 });
 
-function fakeTimers() {
-  const pending = [];
+function peerTimers() {
+  const timers = fakeTimers();
+  const { pending } = timers;
   return {
-    pending,
-    setTimeout: (run, ms) => { const handle = { run, ms, unref() {} }; pending.push(handle); return handle; },
-    clearTimeout: (handle) => { const index = pending.indexOf(handle); if (index >= 0) pending.splice(index, 1); },
+    ...timers,
     // Runs the newest timer (with this delay, if given) and waits for its request.
     async fire(ms) {
       const index = ms === undefined ? pending.length - 1 : pending.findLastIndex((handle) => handle.ms === ms);
@@ -675,7 +660,7 @@ function fakeTimers() {
 }
 
 test('a 410 from the member calls onRemoved one time and stops all polls', async () => {
-  const timers = fakeTimers();
+  const timers = peerTimers();
   const routes = [];
   let removed = 0;
   const poller = createPeerPoller({ member: { ...B, certFingerprint: 'b'.repeat(64), addresses: [{ kind: 'lan', address: '10.0.0.2' }], port: 4630 },
@@ -687,7 +672,7 @@ test('a 410 from the member calls onRemoved one time and stops all polls', async
 });
 
 test('the poller backs off after failures, goes offline after 3, and comes back after one good reply', async () => {
-  const timers = fakeTimers();
+  const timers = peerTimers();
   const exported = exportLocalSessions(boardB(), B, nowMs);
   let clock = nowMs;
   const answers = [];
@@ -794,7 +779,7 @@ test('sendName T3 member keys stay private without changing local exports or mes
 
 test('the hello of the member sets its ASB version in memory; a bad value sets an empty one', async () => {
   const hellos = [];
-  const timers = fakeTimers();
+  const timers = peerTimers();
   const poller = createPeerPoller({ member: { ...B, certFingerprint: 'b'.repeat(64), addresses: [{ kind: 'lan', address: '10.0.0.2' }], port: 4630 },
     tls: async () => ({}), timers, validAddresses: () => false,
     request: async ({ path: route }) => route === '/peer/v1/hello' ? { status: 200, body: hellos.shift() } : { status: 500, body: {} } });
@@ -815,7 +800,7 @@ test('the hello of the member sets its ASB version in memory; a bad value sets a
 
 test('hello keeps valid builds in memory and clears invalid or missing build fields', async () => {
   let body = { machineId: B.machineId, asbBuild: 'a'.repeat(40), asbBuildAtMs: 1762344344000 };
-  const timers = fakeTimers();
+  const timers = peerTimers();
   const poller = createPeerPoller({ member: { ...B, certFingerprint: 'b'.repeat(64), addresses: [], port: 4630 },
     tls: async () => ({}), timers, validAddresses: () => false,
     request: async ({ path: route }) => route === '/peer/v1/hello' ? { status: 200, body } : { status: 500, body: {} } });

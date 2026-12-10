@@ -16,10 +16,8 @@ import { RUNTIME_FILES } from '../scripts/asb-package.mjs';
 import { createMachineGroup } from '../src/machine-group.mjs';
 import { closePeerAgents, PEER_IDLE_SOCKET_MS, peerRequest } from '../src/machine-peers.mjs';
 import { buildSwitchboardDashboard } from '../src/switchboard.mjs';
+import { listen, close, freePort, tlsTest as gatewayTest } from './helpers.mjs';
 
-let hasOpenSsl = true;
-try { execFileSync('openssl', ['version'], { stdio: 'ignore' }); } catch { hasOpenSsl = false; }
-const gatewayTest = (name, run) => test(name, { skip: hasOpenSsl ? false : 'openssl is not on PATH.' }, run);
 const sha256 = (text) => createHash('sha256').update(text).digest('hex');
 const settings = (extra = {}) => ({ schema: 2, enabled: false, bindAddresses: [], port: DEFAULT_PHONE_PORT, devices: [], ...extra });
 const loopback = () => [{ address: '127.0.0.1', interface: 'lo', kind: 'lan' }];
@@ -30,24 +28,6 @@ async function storage(t, cleanup = true) {
   const env = { HOME: home, XDG_CONFIG_HOME: path.join(home, 'config'), XDG_STATE_HOME: path.join(home, 'state'),
     XDG_RUNTIME_DIR: path.join(home, 'runtime') };
   return { home, env, settingsPath: phoneSettingsPath(env), tlsDir: phoneTlsDir(env) };
-}
-
-async function listen(server) {
-  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
-  return server.address().port;
-}
-
-async function close(server) {
-  const closed = new Promise((resolve) => server.close(resolve));
-  server.closeAllConnections?.();
-  await closed;
-}
-
-async function freePort() {
-  const server = net.createServer();
-  const port = await listen(server);
-  await close(server);
-  return port;
 }
 
 async function fixture(t, options = {}) {
@@ -325,7 +305,7 @@ gatewayTest('the route allowlist blocks other APIs and checks methods before bea
   const token = (await pair()).json.token;
   for (const route of ['/phone/v1/sources', '/api/dashboard', '/api/palette', '/phone/v1/palette', '/phone/v1/threads/x/delete', '/phone/v1/threads/x/mutes', '/phone/v1/settings/phone',
     '/phone/v1/threads//open', `/phone/v1/threads/${'x'.repeat(513)}/open`, '/phone/v1/threads/x/y/open', '/phone/v1/events', '/api/events',
-    '/phone/v1/settings/raise']) {
+    '/phone/v1/settings/raise', '/phone/v1/transcribe']) {
     const response = await request(route, { method: 'POST', token, body: {} });
     assert.equal(response.status, 404, route);
     assert.equal(response.json.error, 'Route is not available.');

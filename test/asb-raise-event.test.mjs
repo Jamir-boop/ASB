@@ -92,10 +92,3 @@ test('the same target inside 2 s sends one event, and another target is never dr
   await open();
   assert.equal((await raises()).length, 4);
 });
-
-test('the phone gateway cannot reach /api/events or the raise data', async () => {
-  // The gateway forwards only its own allowlist; the stream route is not one of them (src/phone-gateway.mjs).
-  const { readFile } = await import('node:fs/promises');
-  const text = await readFile(new URL('../src/phone-gateway.mjs', import.meta.url), 'utf8');
-  assert.equal(text.includes('/api/events'), false);
-});

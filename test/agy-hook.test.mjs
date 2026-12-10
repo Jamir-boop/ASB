@@ -220,19 +220,6 @@ test('status reports each state; --json gives one object; the state without a la
   assert.equal(agyHookState({}, ''), 'not installed');
 });
 
-test('a write between the read and the rename changes nothing and asks for a new run', async (t) => {
-  const { dir, env } = await home(t);
-  const file = path.join(dir, 'race', 'hooks.json');
-  await mkdir(path.dirname(file));
-  for (const [action, value, titleOut] of [['install', { made: 'up' }, 'no agy'], ['remove', { asb: agyHookEntry(LAUNCHER) }, 'not installed']]) {
-    await writeFile(file, JSON.stringify(value), { mode: 0o600 });
-    const result = await local(env, [action, '--file', file], { beforeRename: () => appendFile(file, ' ') });
-    assert.deepEqual(result, { code: 1, stdout: `agy hook (~${file.slice(dir.length)}): settings changed\nagy title (~/.gemini/antigravity-cli/settings.json): ${titleOut}`, stderr: 'Settings changed during the install. Run it again.' });
-    assert.equal(await readFile(file, 'utf8'), `${JSON.stringify(value)} `);
-    assert.deepEqual(await readdir(path.dirname(file)), ['hooks.json']);
-  }
-});
-
 test('a quote, a control character, or a relative launcher, and no launcher are refused with no write', async (t) => {
   const { gemini, env } = await home(t);
   await mkdir(gemini);

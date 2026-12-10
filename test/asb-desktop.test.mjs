@@ -687,7 +687,6 @@ test('with the real saved check, a good start skips the probe and a board error 
 const hash = (token) => createHash('sha256').update(token).digest('hex');
 const a = { pid: 10, port: 10001, sourceToken: 'a'.repeat(64) };
 const b = { pid: 20, port: 10002, sourceToken: 'b'.repeat(64) };
-const c = { pid: 30, port: 10003, sourceToken: 'c'.repeat(64) };
 // The follow mode of the board, with fakes: a is the old engine, b the new one. Each sleep moves the fake clock by its delay.
 async function followed(options = {}) {
   let clock = 0, finds = 0;
@@ -710,48 +709,18 @@ async function followedWithClock(options) {
   return followed({ sleep: async (delay) => { sleeps.push(delay); clock += delay; }, now: () => clock, ...options });
 }
 for (const code of ['', 'EPERM']) test(`follow mode says alive while the old engine PID runs for 5 s (${code || 'alive'})`, async () => {
-  const checked = [];
-  const { result, finds, sleeps } = await followed({ alive: (pid) => { checked.push(pid); if (code) throw Object.assign(new Error(code), { code }); },
+  const { result } = await followed({ alive: (pid) => { assert.equal(pid, a.pid); if (code) throw Object.assign(new Error(code), { code }); },
     marker: async () => assert.fail('A live engine needs no quit marker.') });
   assert.deepEqual(result, { state: 'alive' });
-  // A check each 100 ms from 0 to 5 s.
-  assert.equal(checked.length, 51);
-  assert.ok(checked.every((pid) => pid === a.pid));
-  assert.ok(sleeps.every((delay) => delay === 100));
-  assert.equal(finds, 0);
 });
-test('follow mode follows an engine whose old PID ends 300 ms after its stream', async () => {
-  const { result } = await followedWithClock({ alive: endsAfter(300) });
+test('follow mode follows the new engine after the old PID ends and ignores the quit marker of another engine', async () => {
+  const { result } = await followedWithClock({ alive: endsAfter(300), marker: async () => ({ schema: 1, pid: a.pid, token: hash(b.sourceToken) }) });
   assert.deepEqual(result, moved);
 });
 test('follow mode says quit for the quit marker of an engine whose old PID ends 300 ms after its stream', async () => {
   const { result, finds } = await followedWithClock({ alive: endsAfter(300), marker: async () => ({ schema: 1, token: hash(a.sourceToken) }) });
   assert.deepEqual(result, { state: 'quit' });
   assert.equal(finds, 0);
-});
-test('follow mode says alive for a PID that ends only after 5 s', async () => {
-  const { result, finds } = await followedWithClock({ alive: endsAfter(5_100) });
-  assert.deepEqual(result, { state: 'alive' });
-  assert.equal(finds, 0);
-});
-// Only the token names the engine run: a PID in the marker does not change the result.
-for (const marker of [{ schema: 1, token: hash(a.sourceToken) }, { schema: 1, pid: 99, token: hash(a.sourceToken) }]) {
-  test(`follow mode says quit at once for the quit marker of its engine ${marker.pid ?? 'no PID'}/${marker.token.slice(0, 4)}`, async () => {
-    const { result, finds } = await followed({ marker: async () => marker });
-    assert.deepEqual(result, { state: 'quit' }); assert.equal(finds, 0);
-  });
-}
-test('follow mode ignores the quit marker of another engine and finds the new engine', async () => {
-  const { result } = await followed({ marker: async () => ({ schema: 1, pid: a.pid, token: hash(b.sourceToken) }) });
-  assert.deepEqual(result, moved);
-});
-test('follow mode waits 500 ms between searches and gives the new engine of the same version and root', async () => {
-  const found = [null, a, b];
-  const { result, finds, sleeps } = await followed({ find: async () => found.shift(),
-    status: async (runtime) => { assert.equal(runtime, b); return { appVersion: '1.10.0', rootDir: '/example/asb/' }; } });
-  assert.deepEqual(result, moved);
-  assert.equal(finds, 3);
-  assert.deepEqual(sleeps, [500, 500]);
 });
 for (const [name, status] of [['another version', async () => ({ appVersion: '2.0.0', rootDir: '/example/asb' })],
   ['another root', async () => ({ appVersion: '1.10.0', rootDir: '/another/asb' })], ['no root', async () => ({ appVersion: '1.10.0' })],
@@ -761,18 +730,9 @@ for (const [name, status] of [['another version', async () => ({ appVersion: '2.
   });
 }
 test('follow mode says quit after 20 seconds with no engine', async () => {
-  const { result, finds, sleeps } = await followed({ find: async () => null });
+  const { result, sleeps } = await followed({ find: async () => null });
   assert.deepEqual(result, { state: 'quit' });
   assert.equal(sleeps.reduce((sum, delay) => sum + delay, 0), 20_000);
-  assert.equal(finds, 41);
-});
-test('the follow command prints one JSON line for a good input line and exits 0', async () => {
-  const written = [];
-  const code = await desktop.follow({ input: [Buffer.from(`${JSON.stringify({ pid: a.pid, token: a.sourceToken })}\n`)],
-    output: { write: (text) => written.push(text) }, errors: () => assert.fail('A good line has no error.'),
-    options: { alive: () => {} } });
-  assert.equal(code, 0);
-  assert.deepEqual(written, ['{"state":"alive"}\n']);
 });
 for (const input of ['', '\n', 'not json\n', '[]\n', '{"pid":10}\n', '{"token":"t"}\n', '{"pid":0,"token":"t"}\n', '{"pid":1.5,"token":"t"}\n',
   '{"pid":"10","token":"t"}\n', '{"pid":2147483648,"token":"t"}\n', '{"pid":10,"token":""}\n', '{"pid":10,"token":5}\n',

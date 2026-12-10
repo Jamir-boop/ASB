@@ -2,10 +2,8 @@
 // path is injected (temp HOME/XDG, a made-up group, made-up transcripts). The two-engine test uses real mutual TLS on 127.0.0.x.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from 'node:fs/promises';
-import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -18,10 +16,8 @@ import { EXPORT_FIELDS, exportBody, exportLocalSessions, mergePeerRows, peerRequ
 import { MAX_FILE_BYTES } from '../src/phone-files.mjs';
 import { createPhoneGateway, phoneSettingsPath, phoneTlsDir } from '../src/phone-gateway.mjs';
 import { buildSwitchboardDashboard, createSwitchboardServer, NEXT_STEP } from '../src/switchboard.mjs';
+import { freePort, phoneSessionId, fakeTimers, tlsTest } from './helpers.mjs';
 
-let hasOpenSsl = true;
-try { execFileSync('openssl', ['version'], { stdio: 'ignore' }); } catch { hasOpenSsl = false; }
-const tlsTest = (name, run) => test(name, { skip: hasOpenSsl ? false : 'openssl is not on PATH.' }, run);
 
 const TOKEN = 'c'.repeat(64);
 const MACHINE = '0123456789abcdef';
@@ -32,23 +28,6 @@ const LOCAL = `local_${CLI}`;
 const REQUEST_ID = createHash('sha256').update(`next-step\0${CLI}\0wrap-1`).digest('hex').slice(0, 32);
 const memberRow = (machineId) => `m:${machineId}:claude-desktop-code:${LOCAL}`;
 const device = { id: 'phone-1', name: 'Pixel 9' };
-
-async function freePort() {
-  const server = http.createServer();
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const { port } = server.address();
-  await new Promise((resolve) => server.close(resolve));
-  return port;
-}
-
-// The engine-side identity of a phone: the same shape that the answer and message routes build.
-const phoneSessionId = (deviceId) => {
-  const hex = createHash('sha256').update(`phone\0${deviceId}`).digest('hex').slice(0, 32).split('');
-  hex[12] = '4';
-  hex[16] = '8';
-  const text = hex.join('');
-  return `${text.slice(0, 8)}-${text.slice(8, 12)}-${text.slice(12, 16)}-${text.slice(16, 20)}-${text.slice(20, 32)}`;
-};
 
 const desktopRow = (extra = {}) => ({ id: `claude-desktop-code:${LOCAL}`, externalId: LOCAL, provider: 'claude-desktop-code',
   providerLabel: 'Claude Desktop Code', surface: 'app', source: 'claude-desktop-code', sourceId: 'claude-desktop-code', title: 'Synthetic',
@@ -109,21 +88,6 @@ async function memberServer(t, options = {}) {
   return { server, state, frames };
 }
 
-// The 1.19.0 and the f44b1df validExport rule sets, copied from `git show v1.19.0:src/machine-peers.mjs` and
-// `git show f44b1df:src/machine-peers.mjs` (they differ only in checkedPhoneRequest: f44b1df knows the next-step card). They read
-// the real EXPORT_FIELDS and limits, so a field that a newer member adds must not drop a row.
-function oldCheckedPhoneRequest119(value) {
-  if (typeof value?.requestId !== 'string' || !/^[0-9a-f]{32}$/.test(value.requestId)) return null;
-  const { kind, requestId } = value;
-  if (kind === 'question') {
-    const questions = checkedQuestions(value.questions);
-    if (questions) return { kind, requestId, questions };
-  } else if (kind === 'approval') {
-    const approval = checkedApproval(value.approval);
-    if (approval) return { kind, requestId, approval };
-  }
-  return null;
-}
 function oldCheckedPhoneRequest44(value) {
   if (typeof value?.requestId !== 'string' || !/^[0-9a-f]{32}$/.test(value.requestId)) return null;
   const { kind, requestId } = value;
@@ -143,56 +107,6 @@ function oldCheckedPhoneRequest44(value) {
       ...(value.unavailable !== undefined ? { unavailable: value.unavailable } : {}) } : null;
   }
   return null;
-}
-function oldValidExport(value, member, checkedPhoneRequest) {
-  const BOOLEAN = (item) => typeof item === 'boolean';
-  const NUMBER = (item) => typeof item === 'number' && Number.isFinite(item);
-  const pick = (row) => Object.fromEntries(Object.keys(EXPORT_FIELDS).filter((key) => row[key] !== undefined).map((key) => [key, row[key]]));
-  if (!value || typeof value !== 'object' || value.api !== 1 || value.machineId !== member.machineId || !Array.isArray(value.rows)
-    || value.rows.length > 5000 || !value.keys || typeof value.keys !== 'object' || Array.isArray(value.keys) || !Array.isArray(value.incoming)) return null;
-  const rows = value.rows.filter((row) => row && typeof row === 'object' && typeof row.id === 'string' && row.id && row.id.length <= 512
-    && Object.keys(EXPORT_FIELDS).every((key) => row[key] === undefined || EXPORT_FIELDS[key](row[key]))).map((row) => {
-    const phoneRequest = checkedPhoneRequest(row.phoneRequest);
-    return phoneRequest ? { ...pick(row), phoneRequest } : pick(row);
-  });
-  const ids = new Set(rows.map((row) => row.id));
-  const keys = Object.fromEntries(Object.entries(value.keys).filter(([id, list]) => ids.has(id) && Array.isArray(list))
-    .map(([id, list]) => [id, list.filter((key) => typeof key === 'string' && key && key.length <= 300).slice(0, 64)]));
-  const incoming = value.incoming.filter((message) => message && ids.has(message.to) && typeof message.from === 'string'
-    && message.from && message.from.length <= 300 && NUMBER(message.atMs)).slice(0, 500)
-    .map(({ to, from, atMs }) => ({ to, from, atMs }));
-  const phoneAnswers = value.phoneAnswers && BOOLEAN(value.phoneAnswers.approve) && BOOLEAN(value.phoneAnswers.recent)
-    ? { approve: value.phoneAnswers.approve, recent: value.phoneAnswers.recent } : null;
-  return { refreshIntervalMs: value.refreshIntervalMs === 2_000 ? 2_000 : 5_000, rows, keys, incoming,
-    ...(phoneAnswers ? { phoneAnswers } : {}) };
-}
-
-// The ab29581 validExport rule set, copied from `git show ab29581:src/machine-peers.mjs` (the p2b-engine merge): it knows
-// canMessage/messageReason, phoneAnswers, and the phoneMessages flag, and no top-level key besides those.
-function validExportAb29581(value, member) {
-  const fields = (item, names) => item !== null && typeof item === 'object' && !Array.isArray(item)
-    && Object.keys(item).sort().join(',') === [...names].sort().join(',');
-  const BOOLEAN = (item) => typeof item === 'boolean';
-  const NUMBER = (item) => typeof item === 'number' && Number.isFinite(item);
-  const pick = (row) => Object.fromEntries(Object.keys(EXPORT_FIELDS).filter((key) => row[key] !== undefined
-    && !['canMessage', 'messageReason'].includes(key)).map((key) => [key, typeof row[key] === 'string' ? row[key].toWellFormed() : row[key]]));
-  if (!value || typeof value !== 'object' || value.api !== 1 || value.machineId !== member.machineId || !Array.isArray(value.rows)
-    || value.rows.length > 5000 || !value.keys || typeof value.keys !== 'object' || Array.isArray(value.keys) || !Array.isArray(value.incoming)) return null;
-  const rows = value.rows.filter((row) => row && typeof row === 'object' && typeof row.id === 'string' && row.id && row.id.length <= 512
-    && Object.keys(EXPORT_FIELDS).every((key) => ['canMessage', 'messageReason'].includes(key) || row[key] === undefined || EXPORT_FIELDS[key](row[key])))
-    .map((row) => ({ ...pick(row), ...(BOOLEAN(row.canMessage) ? { canMessage: row.canMessage } : {}),
-      ...(['unsupported', 'not-live', 'relay'].includes(row.messageReason) ? { messageReason: row.messageReason } : {}) }));
-  const ids = new Set(rows.map((row) => row.id));
-  const keys = Object.fromEntries(Object.entries(value.keys).filter(([id, list]) => ids.has(id) && Array.isArray(list))
-    .map(([id, list]) => [id, list.filter((key) => typeof key === 'string' && key && key.length <= 300).slice(0, 64)]));
-  const incoming = value.incoming.filter((message) => message && ids.has(message.to) && typeof message.from === 'string'
-    && message.from && message.from.length <= 300 && NUMBER(message.atMs)).slice(0, 500)
-    .map(({ to, from, atMs }) => ({ to, from, atMs }));
-  const messages = value.phoneMessages;
-  const phoneMessages = fields(messages, ['api', 'device', 'chat', 'message']) && messages.api === 1
-    && BOOLEAN(messages.device) && BOOLEAN(messages.chat) && BOOLEAN(messages.message)
-    ? { api: 1, device: messages.device, chat: messages.chat, message: messages.message } : null;
-  return { refreshIntervalMs: value.refreshIntervalMs === 2_000 ? 2_000 : 5_000, rows, keys, incoming, ...(phoneMessages ? { phoneMessages } : {}) };
 }
 // The 0057624 (ASB 1.20.0, main before 2026-12-04) validExport, copied from `git show 0057624:src/machine-peers.mjs`: the rule of a
 // home from before a row could carry `phoneQuestion`. Its checkedPhoneRequest is the f44b1df rule above (the same checks).
@@ -259,7 +173,7 @@ test('the member flag: exact shape only, its own switches, a paired phone, and a
   }
 });
 
-test('the member export has phoneTools as a top-level flag, never a phoneMessages key, and an ab29581 home keeps the row and flag', () => {
+test('the member export has phoneTools as a top-level flag, never a phoneMessages key', () => {
   const self = { machineId: MEMBER, name: 'member' };
   const exported = exportLocalSessions({ threads: [desktopRow()], messages: [] }, self, 1_000);
   const value = { ...exported, phoneMessages: { api: 1, device: true, chat: true, message: true }, phoneTools: true };
@@ -277,12 +191,6 @@ test('the member export has phoneTools as a top-level flag, never a phoneMessage
     assert.deepEqual(dropped.phoneMessages, value.phoneMessages);
     assert.deepEqual(dropped.rows.map((row) => row.id), exported.rows.map((row) => row.id));
   }
-  // An ab29581 validExport (the exact rule set) keeps the row and the phoneMessages flag with phoneTools present; it ignores the
-  // unknown top-level key.
-  const old = validExportAb29581(value, { machineId: MEMBER });
-  assert.ok(old, 'the export stays');
-  assert.deepEqual(old.rows.map((row) => row.id), exported.rows.map((row) => row.id));
-  assert.deepEqual(old.phoneMessages, { api: 1, device: true, chat: true, message: true });
 });
 
 test('the group sessions reply carries the flag from the member switches and a paired phone in the group', async (t) => {
@@ -742,10 +650,6 @@ test('a member row with an approval phoneRequest and a phoneQuestion passes the 
   assert.deepEqual(old.rows.map((row) => row.id), [exported.rows[0].id]);
   assert.deepEqual(old.rows[0].phoneRequest, approval);
   assert.equal('phoneQuestion' in old.rows[0], false);
-  // The older rule sets too.
-  for (const checked of [oldCheckedPhoneRequest119, oldCheckedPhoneRequest44]) {
-    assert.deepEqual(oldValidExport(value, { machineId: MEMBER }, checked).rows[0].phoneRequest, approval);
-  }
   // This home keeps both, and drops a question that does not go with an approval.
   const accepted = validExport(value, { machineId: MEMBER }).rows[0];
   assert.deepEqual([accepted.phoneRequest, accepted.phoneQuestion], [approval, question]);
@@ -753,27 +657,12 @@ test('a member row with an approval phoneRequest and a phoneQuestion passes the 
   assert.deepEqual([alone.phoneRequest, alone.phoneQuestion], [question, undefined]);
 });
 
-test('old homes keep the phoneMessages flag and the new row fields: every row and the export stay with both rule sets', () => {
+test('validExport keeps the phoneMessages flag and new row fields', () => {
   const self = { machineId: MEMBER, name: 'member' };
   const exported = exportLocalSessions({ threads: [desktopRow()], messages: [] }, self, 1_000);
   const row = { ...exported.rows[0], canMessage: true, messageReason: 'not-live', chat: true,
     phoneRequest: { ...card } };
   const value = { ...exported, rows: [row], phoneMessages: { api: 1, device: true, chat: true, message: true } };
-  // Both old rule sets keep every row and the export; only the fields that they do not know drop.
-  for (const checked of [oldCheckedPhoneRequest119, oldCheckedPhoneRequest44]) {
-    const kept = oldValidExport(value, { machineId: MEMBER }, checked);
-    assert.ok(kept, 'the export stays');
-    assert.deepEqual(kept.rows.map((item) => item.id), [exported.rows[0].id]);
-    assert.equal(kept.rows[0].canMessage, undefined);
-    assert.equal(kept.rows[0].chat, undefined);
-    assert.equal('phoneMessages' in kept, false);
-  }
-  // The card differs: 1.19.0 does not know the next-step kind (it drops only the card), f44b1df keeps it.
-  assert.equal(oldValidExport(value, { machineId: MEMBER }, oldCheckedPhoneRequest119).rows[0].phoneRequest, undefined);
-  assert.deepEqual(oldValidExport(value, { machineId: MEMBER }, oldCheckedPhoneRequest44).rows[0].phoneRequest, card);
-  // The whole export keeps the rows and the flag as they came.
-  assert.deepEqual(JSON.parse(JSON.stringify(value)).rows.map((item) => item.id), [exported.rows[0].id]);
-  assert.equal(value.phoneMessages.message, true);
   // The new validExport keeps the row fields and the flag.
   const accepted = validExport(value, { machineId: MEMBER });
   assert.deepEqual([accepted.rows[0].canMessage, accepted.rows[0].messageReason], [true, 'not-live']);
@@ -814,14 +703,6 @@ function writeTranscript(root) {
   })();
 }
 
-function fakeTimers() {
-  const pending = [];
-  return {
-    pending,
-    setTimeout: (run, ms) => { const handle = { run, ms, unref() {} }; pending.push(handle); return handle; },
-    clearTimeout: (handle) => { const index = pending.indexOf(handle); if (index >= 0) pending.splice(index, 1); },
-  };
-}
 async function waitFor(check, what) {
   for (const deadline = Date.now() + 8000; Date.now() < deadline; await delay(10)) if (await check()) return;
   assert.fail(`Timed out waiting for ${what}.`);

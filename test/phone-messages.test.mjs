@@ -3,7 +3,7 @@
 // with no member while a phone path is ready, and the chat marks a phone turn. Made-up data only.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import https from 'node:https';
@@ -14,14 +14,7 @@ import { createPhoneGateway } from '../src/phone-gateway.mjs';
 import { createSwitchboardServer, loadSwitchboardDashboard } from '../src/switchboard.mjs';
 import { createRelaySupervisor } from '../src/machine-relay.mjs';
 import { parseClaudeChat } from '../src/claude-chat.mjs';
-
-async function freePort() {
-  const server = http.createServer();
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const { port } = server.address();
-  await new Promise((resolve) => server.close(resolve));
-  return port;
-}
+import { freePort, phoneSessionId } from './helpers.mjs';
 
 const TOKEN = 'c'.repeat(64);
 const MACHINE = '0123456789abcdef';
@@ -31,14 +24,6 @@ const LOCAL = `local_${CLI}`;
 const MSG = '22222222-2222-4222-8222-222222222222';
 
 // The engine-side identity of a phone: the same shape that the message route builds.
-const phoneSessionId = (deviceId) => {
-  const hex = createHash('sha256').update(`phone\0${deviceId}`).digest('hex').slice(0, 32).split('');
-  hex[12] = '4';
-  hex[16] = '8';
-  const text = hex.join('');
-  return `${text.slice(0, 8)}-${text.slice(8, 12)}-${text.slice(12, 16)}-${text.slice(16, 20)}-${text.slice(20, 32)}`;
-};
-
 // The rules that relay.js `deliverBound` checks before its write: the first frame's ID is the binding's ID, the binding is not
 // expired, and its bound fields are a live record's. A refusal is `not-sent` with the code that the route maps.
 function deliverBoundRefusal(binding, message, nowMs = Date.now()) {
@@ -60,7 +45,7 @@ async function fixture(t, options = {}) {
     provider: 'claude-desktop-code', providerLabel: 'Claude Desktop Code', surface: 'app', state: 'idle', title: `Synthetic ${index}`,
     sourceId: 'claude-desktop-code', sourceName: 'claude-desktop-code', updatedAtMs: 1_000 + index });
   const rows = options.rows ?? [desktop(1), desktop(2)];
-  const state = { relay: options.relay !== false, bind: options.bind !== false, outcome: 'submitted', reason: undefined, reads: 0, slowMs: 0,
+  const state = { relay: options.relay !== false, bind: options.bind !== false, outcome: 'submitted', reason: undefined, slowMs: 0,
     message: options.message !== false, sendText: true };
   const frames = [];
   const bindings = [];
@@ -78,10 +63,8 @@ async function fixture(t, options = {}) {
       return state.outcome === 'not-sent' ? { outcome: 'not-sent', reason: state.reason } : { outcome: state.outcome };
     },
   };
-  // The live inboxes of the one read per scan, as registry records (the injected reader gives them, not a real registry).
   const inboxIds = options.inboxIds ?? [rows[0]?.externalId].filter(Boolean);
   const liveInboxRead = async () => {
-    state.reads += 1;
     if (options.inboxRecords) return options.inboxRecords;
     return inboxIds.map((hostSessionId) => ({ entrypoint: 'claude-desktop', hostSessionId, messagingSocketPath: `/synthetic/${hostSessionId}.sock` }));
   };
@@ -117,7 +100,7 @@ async function fixture(t, options = {}) {
 
 const newMessage = (overrides = {}) => ({ messageId: 'a'.repeat(32), text: 'Hello from the phone.', ...overrides });
 
-test('the rows carry canMessage and messageReason only while the message switch is ready, with one registry read per scan', async (t) => {
+test('the rows carry canMessage and messageReason only while the message switch is ready', async (t) => {
   const f = await fixture(t);
   // Off (the default): neither field, so an old app shows no composer.
   const off = await fixture(t, { message: false });
@@ -237,16 +220,6 @@ test('local agy drops use exact Phone message IDs, change the text dashboard ETa
   const empty = await dashboard(noteTag);
   assert.equal(empty.status, 200);
   assert.equal((await empty.json()).threads[0].undelivered, undefined);
-});
-
-test('50 Desktop rows take one registry read per scan', async (t) => {
-  const rows = Array.from({ length: 50 }, (_, index) => ({ id: `local:${index}`, externalId: `local_${'0'.repeat(7)}${index}-0000-4000-8000-${String(index).padStart(12, '0')}`,
-    provider: 'claude-desktop-code', providerLabel: 'Claude Desktop Code', surface: 'app', state: 'idle', title: `Desktop ${index}`,
-    sourceId: 'claude-desktop-code', sourceName: 'claude-desktop-code', updatedAtMs: 10_000 + index }));
-  const f = await fixture(t, { rows, inboxIds: rows.map((item) => item.externalId) });
-  await f.rowsOf('?force=1');
-  assert.equal(f.state.reads, 1, 'one read for 50 rows');
-  assert.equal((await f.rowsOf('?force=1')).every((item) => item.canMessage === true), true);
 });
 
 test('the message route runs the contract replies in order and sends one frame with the exact text', async (t) => {

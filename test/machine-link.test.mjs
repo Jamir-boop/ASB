@@ -1,9 +1,6 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -13,9 +10,8 @@ import { peerRequest } from '../src/machine-peers.mjs';
 import { createRelaySupervisor } from '../src/machine-relay.mjs';
 import { createPhoneGateway, phoneSettingsPath, phoneTlsDir } from '../src/phone-gateway.mjs';
 import { buildSwitchboardDashboard, createSwitchboardServer } from '../src/switchboard.mjs';
+import { freePort, fakeTimers, tlsTest } from './helpers.mjs';
 
-let hasOpenSsl = true;
-try { execFileSync('openssl', ['version'], { stdio: 'ignore' }); } catch { hasOpenSsl = false; }
 const uuid = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const local = (n) => `local_${uuid(n)}`;
 
@@ -24,21 +20,12 @@ async function waitFor(check, what) {
   assert.fail(`Timed out waiting for ${what}.`);
 }
 
-async function freePort() {
-  const server = net.createServer();
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const { port } = server.address();
-  await new Promise((resolve) => server.close(resolve));
-  return port;
-}
-
 // The pollers run on these timers; a test fires the sessions poll and waits until the poller schedules the next one.
-function fakeTimers() {
-  const pending = [];
+function linkTimers() {
+  const timers = fakeTimers();
+  const { pending } = timers;
   return {
-    pending,
-    setTimeout: (run, ms) => { const handle = { run, ms, unref() {} }; pending.push(handle); return handle; },
-    clearTimeout: (handle) => { const index = pending.indexOf(handle); if (index >= 0) pending.splice(index, 1); },
+    ...timers,
     async fireSessions() {
       const handle = pending.findLast((item) => [2000, 5000, 10_000].includes(item.ms));
       assert.ok(handle, `no sessions timer in ${pending.map((item) => item.ms)}`);
@@ -54,7 +41,7 @@ async function engine(t, name, address, clock, peer = {}) {
   const home = await mkdtemp(path.join(os.tmpdir(), `asb-link-${name}-`));
   t.after(() => rm(home, { recursive: true, force: true }));
   const env = { HOME: home, XDG_CONFIG_HOME: path.join(home, 'config') };
-  const timers = fakeTimers();
+  const timers = linkTimers();
   const sounds = [];
   const logs = [];
   const fixture = { threads: [] };
@@ -101,7 +88,7 @@ const working = (n, nowMs, extra = {}) => ({ id: `claude-desktop-code:${local(n)
 const done = (n, nowMs, extra = {}) => ({ ...working(n, nowMs, extra), lifecycleRunning: false, latestLifecycleKind: 'task_complete',
   latestLifecycleAtMs: nowMs - 500, latestTaskEndedAtMs: nowMs - 500, latestAgentFinalAtMs: nowMs - 500, updatedAtMs: nowMs - 500 });
 
-test('two engines join one group and show each other\'s sessions as remote cards', { skip: hasOpenSsl ? false : 'openssl is not on PATH.' }, async (t) => {
+tlsTest('two engines join one group and show each other\'s sessions as remote cards', async (t) => {
   const clock = { now: Date.now() };
   const a = await engine(t, 'engine-a', '127.0.0.2', clock);
   const b = await engine(t, 'engine-b', '127.0.0.3', clock);
@@ -226,7 +213,7 @@ test('two engines join one group and show each other\'s sessions as remote cards
 });
 
 // Finding 5: a member that cannot reach the new port of another member learns it from the next hello of that member.
-test('a member learns the new port of another member from its hello and reaches it again', { skip: hasOpenSsl ? false : 'openssl is not on PATH.' }, async (t) => {
+tlsTest('a member learns the new port of another member from its hello and reaches it again', async (t) => {
   const clock = { now: Date.now() };
   const desk = await engine(t, 'desk', '127.0.0.11', clock);
   const laptop = await engine(t, 'laptop', '127.0.0.12', clock);
@@ -257,7 +244,7 @@ test('a member learns the new port of another member from its hello and reaches 
 });
 
 // Exact member sends over real mutual TLS: the sender's resolve, then one deliver, with the v2 functions of the member.
-test('an exact member send asks an old member once with no text, and a new member gets one resolve and one deliver', { skip: hasOpenSsl ? false : 'openssl is not on PATH.' }, async (t) => {
+tlsTest('an exact member send asks an old member once with no text, and a new member gets one resolve and one deliver', async (t) => {
   const clock = { now: Date.now() };
   const calls = [];
   const a = await engine(t, 'engine-a', '127.0.0.5', clock);
@@ -299,7 +286,7 @@ test('an exact member send asks an old member once with no text, and a new membe
 });
 
 // Exact member receipts over real mutual TLS: the target member sends the control variant of /peer/v2/deliver back.
-test('a receipt control from the target member reaches the outbox of the sending task once; another member or an unknown ID writes nothing', { skip: hasOpenSsl ? false : 'openssl is not on PATH.' }, async (t) => {
+tlsTest('a receipt control from the target member reaches the outbox of the sending task once; another member or an unknown ID writes nothing', async (t) => {
   const clock = { now: Date.now() };
   const writes = [];
   let relay;

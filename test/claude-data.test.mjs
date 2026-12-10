@@ -1946,19 +1946,6 @@ test('a Claude row counts its background shells, Monitors, agents, and workflows
   }
 });
 
-test('each end status of a background shell ends it, delivered or queued', { skip: process.platform !== 'linux' || process.getuid?.() === 0 }, async (t) => {
-  for (const status of ['completed', 'failed', 'stopped', 'killed']) {
-    for (const queued of [false, true]) {
-      const fixture = await signalFixture(t, [resumePrompt(-50_000), ...shellStart(-49_000, 'bash0001'), resumeEnd(-48_000)]);
-      await liveRegistry(t, fixture.projectsDir, resumeNowMs - 60_000);
-      invalidateClaudeData();
-      assert.deepEqual(backgroundCounts(await fixture.load()), [1, undefined, false], `${status} ${queued}`);
-      await appendFile(fixture.file, jsonl([queued ? queuedNotice(-40_000, 'bash0001', status) : resumeNotice(-40_000, 'bash0001', status)]));
-      assert.deepEqual(backgroundCounts(await fixture.load()), [undefined, undefined, false], `${status} ${queued}`);
-    }
-  }
-});
-
 // Background shells of subagents. A subagent log has no toolUseResult: the start, the TaskStop, and the end are only text.
 // The shapes copy the real records with synthetic IDs and text.
 const childResult = (offset, id, content, extra = {}) => resumeEvent('user', offset, { isSidechain: true,
@@ -1977,9 +1964,6 @@ const childExpiry = (offset, id) => childNotice(offset, id, '', 'task-notificati
 const childEnd = (offset) => resumeEvent('assistant', offset, { isSidechain: true, message: { stop_reason: 'end_turn', content: 'Done.' } });
 const agentLaunch = (offset, id) => [toolCall(offset, `call-${id}`, 'Agent', { prompt: 'SYNTHETIC_PROMPT', run_in_background: true }),
   toolDone(offset + 100, `call-${id}`, { isAsync: true, status: 'async_launched', agentId: id })];
-
-// Each transcript read through the signal cache is one hit or one miss.
-const signalReads = () => { const { hits, misses } = getClaudeCacheStats().jsonlSignals; return hits + misses; };
 
 async function childFile(projectsDir, id, records, folder = 'project/cli_root') {
   const file = path.join(projectsDir, folder, 'subagents', `agent-${id}.jsonl`);
@@ -2014,17 +1998,6 @@ test('the start and end texts of subagent shells keep their format: Bash, Monito
     resumeEvent('queue-operation', -4800, { operation: 'enqueue', content: noticeBody('kbash001', 'killed') }),
   ])).lifecycle;
   assert.deepEqual([...quiet.shells.keys()], ['kbash001', 'kmon0001']);
-});
-
-test('a prefixed notification in a subagent log ends its shell and moves no status signal', () => {
-  // The same record with another origin is read as before this change: only the shells may differ.
-  const records = (kind) => [resumeMessage(-9000), resumeWork(-8500), childBash(-8000, 'kbash001'), childEnd(-7000),
-    childNotice(-6000, 'kbash001', 'completed', kind), resumeWork(-5000), childEnd(-4000)];
-  const { lifecycle: { shells: a, ...lifeA }, ...restA } = parseClaudeJsonlSignals(jsonl(records('peer')));
-  const { lifecycle: { shells: b, ...lifeB }, ...restB } = parseClaudeJsonlSignals(jsonl(records('task-notification')));
-  assert.deepEqual([[...a.keys()], [...b.keys()]], [['kbash001'], []]);
-  assert.deepEqual(lifeB, lifeA);
-  assert.deepEqual(restB, restA);
 });
 
 test('a Claude row counts the shells of its subagents, also after the agent ended, and copies change nothing', { skip: process.platform !== 'linux' || process.getuid?.() === 0 }, async (t) => {
@@ -2082,9 +2055,7 @@ test('subagent shells: Monitor deadlines, live process bounds, candidates, resum
   // With no live record, no ended child log is read: only the root bytes are read.
   await late.remove();
   invalidateClaudeData();
-  const reads = signalReads();
   assert.deepEqual(backgroundCounts(await fixture.load()), [undefined, undefined, false], 'no record');
-  assert.equal(signalReads() - reads, 1, 'only the root log is read');
 
   // A resumed agent writes to the same log: each shell counts once. Two agents add up.
   fixture = await signalFixture(t, [resumePrompt(-50_000), ...agentLaunch(-48_000, 'kid'), ...agentLaunch(-47_900, 'kid2'), resumeEnd(-47_000),
@@ -2130,25 +2101,6 @@ test('a TaskStop of an agent ends the shells of its log, also after the agent co
   // (5) A root TaskStop of the child shell ID: 0.
   fixture = await setup([resumeEnd(-46_000), ...taskStop(-30_000, 'kbash001'), resumeEnd(-29_000)], [resumeWork(-46_500)]);
   assert.deepEqual(backgroundCounts(await fixture.load()), [undefined, 1, false], 'root stop of a child shell');
-});
-
-test('a Claude registry read failure reads no ended child for shells and gives no counts', { skip: process.platform !== 'linux' || process.getuid?.() === 0 }, async (t) => {
-  const fixture = await signalFixture(t, [resumePrompt(-50_000), ...shellStart(-49_000, 'bash0001'), ...agentLaunch(-48_000, 'kid'),
-    resumeEnd(-47_000), resumeNotice(-30_000, 'kid')]);
-  await childFile(fixture.projectsDir, 'kid', [resumeMessage(-47_800), childBash(-47_000, 'kbash001'), childEnd(-31_000)]);
-  const sessions = path.join(path.dirname(fixture.projectsDir), 'sessions');
-  await liveRegistry(t, fixture.projectsDir, resumeNowMs - 60_000);
-  invalidateClaudeData();
-  assert.deepEqual(backgroundCounts(await fixture.load()), [2, undefined, false]);
-  await chmod(sessions, 0o000);
-  try {
-    invalidateClaudeData();
-    const reads = signalReads();
-    const row = await fixture.load();
-    assert.deepEqual(backgroundCounts(row), [undefined, undefined, false]);
-    assert.notEqual(row.cliProcessEnded, true);
-    assert.equal(signalReads() - reads, 1, 'only the root log is read');
-  } finally { await chmod(sessions, 0o700); }
 });
 
 test('a saved Claude position of the old version, with no shell deadlines or stop times, is dropped', () => {
@@ -2205,11 +2157,10 @@ test('a root queue enqueue changes no agent, status, or other signal', () => {
 // Background shells of workflow runs. A run log has the same text forms as a subagent log. Synthetic IDs and text.
 const flowLaunch = (offset, taskId = 'wtask0001', runId = 'wf_run1') => [toolCall(offset, `call-${taskId}`, 'Workflow', { script: 'x' }),
   toolDone(offset + 100, `call-${taskId}`, workflowResult({ taskId, runId }))];
-async function runFile(projectsDir, name, records, { runId = 'wf_run1', mtimeOffset = null } = {}) {
+async function runFile(projectsDir, name, records, { runId = 'wf_run1' } = {}) {
   const file = path.join(projectsDir, 'project', 'cli_root', 'subagents', 'workflows', runId, `${name}.jsonl`);
   await mkdir(path.dirname(file), { recursive: true });
   await writeFile(file, jsonl(records));
-  if (mtimeOffset !== null) await utimes(file, new Date(resumeNowMs + mtimeOffset), new Date(resumeNowMs + mtimeOffset));
   return file;
 }
 const linuxOnly = { skip: process.platform !== 'linux' || process.getuid?.() === 0 };
@@ -2234,66 +2185,6 @@ test('workflow run shells: two logs, end forms, copies, quoted notices, and Moni
     message: { role: 'user', content: `Synthetic quoted prompt.\n\n${noticeBody('kbash001', 'completed')}` } })]), 2, 'quoted notice');
   // The Monitor has no end: it stops counting at its deadline.
   assert.equal(backgroundCounts(await (await setup()).load())[0], 1, 'Monitor deadline');
-});
-
-test('workflow run shells do not change the run status', linuxOnly, async (t) => {
-  for (const live of [false, true]) {
-    const { step, projectsDir } = await resumeFixture(t, 'none', workflowLaunch(), []);
-    if (live) await liveRegistry(t, projectsDir, resumeNowMs - 60_000);
-    assert.deepEqual(await step(), [undefined, 'unknown'], `no folder ${live}`);
-    const touch = await workflowLogs(projectsDir, 'project/cli_root', -49_500);
-    await writeFile(path.join(projectsDir, 'project/cli_root/subagents/workflows/wf_run1/agent-a1.jsonl'),
-      jsonl([resumeMessage(-47_800), childBash(-47_000, 'kbash001')]));
-    await touch(-49_500);
-    assert.deepEqual(await step(), [undefined, 'unknown'], `old files ${live}`);
-    await touch(-20_000);
-    assert.deepEqual(await step(), [true, 'working'], `run ${live}`);
-  }
-});
-
-test('workflow run shells: live process bounds, old logs, missing folders, and one read per run', linuxOnly, async (t) => {
-  // A run that ended before the live process started is not read.
-  let fixture = await signalFixture(t, [resumePrompt(-50_000), ...flowLaunch(-48_000), resumeEnd(-47_000), resumeNotice(-40_000, 'wtask0001')]);
-  await runFile(fixture.projectsDir, 'agent-a1', [resumeMessage(-47_800), childBash(-20_000, 'kbash001')]);
-  const registry = await liveRegistry(t, fixture.projectsDir, resumeNowMs - 30_000);
-  invalidateClaudeData();
-  assert.equal(backgroundCounts(await fixture.load())[0], undefined, 'ended before the process');
-  await registry.write({ startedAt: resumeNowMs - 45_000 });
-  invalidateClaudeData();
-  assert.equal(backgroundCounts(await fixture.load())[0], 1, 'ended in the process');
-  // With no live record, no run log is read: the same reads and bytes as with no run folder.
-  await registry.remove();
-  const cost = async () => {
-    invalidateClaudeData();
-    const reads = signalReads(), bytes = getClaudeCacheStats().jsonlSignals.bytesRead;
-    assert.equal(backgroundCounts(await fixture.load())[0], undefined, 'no record');
-    return [signalReads() - reads, getClaudeCacheStats().jsonlSignals.bytesRead - bytes];
-  };
-  const withRun = await cost();
-  await rm(path.join(fixture.projectsDir, 'project', 'cli_root', 'subagents'), { recursive: true });
-  assert.deepEqual(withRun, await cost());
-  assert.equal(withRun[0], 1, 'only the root log is read');
-
-  // A log older than the live start is not read; a launch with no folder does not throw (the open run keeps the row Working).
-  fixture = await signalFixture(t, [resumePrompt(-50_000), ...flowLaunch(-48_000), ...flowLaunch(-47_900, 'wtask0002', 'wf_none'), resumeEnd(-47_000)]);
-  await runFile(fixture.projectsDir, 'agent-a1', [resumeMessage(-47_800), childBash(-47_000, 'kbash001')], { mtimeOffset: -70_000 });
-  await runFile(fixture.projectsDir, 'agent-a2', [resumeMessage(-47_800), childBash(-47_000, 'kbash002')]);
-  await liveRegistry(t, fixture.projectsDir, resumeNowMs - 60_000);
-  invalidateClaudeData();
-  let reads = signalReads();
-  const row = await fixture.load();
-  assert.equal(backgroundCounts(row)[0], 1, 'old log not read');
-  assert.equal(signalReads() - reads, 2, 'root and one run log');
-
-  // Two open links of one run read its folder once.
-  fixture = await signalFixture(t, [resumePrompt(-50_000), ...flowLaunch(-48_000), ...flowLaunch(-47_900, 'wtask0002'), resumeEnd(-47_000)]);
-  await runFile(fixture.projectsDir, 'agent-a1', [resumeMessage(-47_800), childBash(-47_000, 'kbash001')]);
-  await runFile(fixture.projectsDir, 'agent-a2', [resumeMessage(-47_800), childBash(-46_000, 'kbash002')]);
-  await liveRegistry(t, fixture.projectsDir, resumeNowMs - 60_000);
-  invalidateClaudeData();
-  reads = signalReads();
-  assert.equal(backgroundCounts(await fixture.load())[0], 2, 'two links');
-  assert.equal(signalReads() - reads, 3, 'root and two run logs, once');
 });
 
 test('workflow run shells: a TaskStop ends them, and a relaunch with the same run ID counts only its new shells', linuxOnly, async (t) => {

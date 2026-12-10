@@ -1,12 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import https from 'node:https';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -23,10 +21,8 @@ import { createPhoneGateway, phoneSettingsPath } from '../src/phone-gateway.mjs'
 import { createClaudeQuestions } from '../src/claude-questions.mjs';
 import { CLAUDE_QUESTION, NEXT_STEP, createSwitchboardServer } from '../src/switchboard.mjs';
 import { fileTls, gatewayEnv } from './phone-tls.mjs';
+import { listen, close, freePort, tlsTest as gatewayTest } from './helpers.mjs';
 
-let hasOpenSsl = true;
-try { execFileSync('openssl', ['version'], { stdio: 'ignore' }); } catch { hasOpenSsl = false; }
-const gatewayTest = (name, run) => test(name, { skip: hasOpenSsl ? false : 'openssl is not on PATH.' }, run);
 const loopback = () => [{ address: '127.0.0.1', interface: 'lo', kind: 'lan' }];
 const posix = process.platform !== 'win32';
 // Minimal valid 1x1 PNG header + bytes (made-up test fixture, never real user data).
@@ -35,24 +31,6 @@ const TINY_PNG = Buffer.from([
   0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
   0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
 ]);
-
-async function listen(server) {
-  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
-  return server.address().port;
-}
-
-async function close(server) {
-  const closed = new Promise((resolve) => server.close(resolve));
-  server.closeAllConnections?.();
-  await closed;
-}
-
-async function freePort() {
-  const server = net.createServer();
-  const port = await listen(server);
-  await close(server);
-  return port;
-}
 
 const certificate = fileTls('asb-files-tls-');
 
@@ -680,27 +658,6 @@ gatewayTest('upload cut at 9 MiB leaves no file, 10 MiB + 1 byte gives 413, fals
   assert.deepEqual([longHeader.status, longHeader.json], [400, { error: INVALID_FILE }]);
   assert.equal(FILES_PROXY_TIMEOUT_MS, 90_000);
   assert.equal(UPLOAD_TIMEOUT_MS, 60_000);
-});
-
-gatewayTest('voice input is gone: the transcribe and voice routes are 404, and no reply has a voice flag', async (t) => {
-  const { pair, request, loopbackRequest } = await fixture(t);
-  const token = (await pair()).json.token;
-  const source = { 'x-asb-source-token': 'files-token' };
-  const audio = { 'content-type': 'audio/mp4' };
-  for (const [route, body, headers] of [['/api/transcribe', Buffer.from('fake-audio'), audio],
-    ['/api/phone/voice', JSON.stringify({ url: 'http://127.0.0.1:8080/stt' }), { 'content-type': 'application/json' }]]) {
-    const reply = await loopbackRequest(route, { method: 'POST', body, headers: { ...source, ...headers } });
-    assert.deepEqual([reply.status, reply.json], [404, { error: 'Route is not available in ASB.' }], route);
-  }
-  const phone = await request('/phone/v1/transcribe', { method: 'POST', token, body: Buffer.from('fake-audio'), headers: audio });
-  assert.deepEqual([phone.status, phone.json], [404, { error: 'Route is not available.' }]);
-  // A 1.20.0 phone app shows its mic only when hello has `transcribe: true`; the new PC never sends the key.
-  const hello = await request('/phone/v1/hello', { token });
-  assert.equal(hello.status, 200);
-  assert.equal(Object.hasOwn(hello.json, 'transcribe'), false);
-  const status = await loopbackRequest('/api/phone', { headers: source });
-  assert.equal(status.status, 200);
-  assert.equal(Object.hasOwn(status.json, 'voice'), false);
 });
 
 gatewayTest('device rights govern phone and loopback actions and what the phone UI receives', async (t) => {

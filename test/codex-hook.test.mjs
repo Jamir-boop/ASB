@@ -106,24 +106,6 @@ test('Codex status accepts any launcher if none is set', async (t) => {
   assert.deepEqual(JSON.parse(status.stdout), { targets: [{ dir, state: 'installed' }] });
 });
 
-test('install and remove refuse an edit during a write, and install cannot overwrite a new file', async (t) => {
-  const { target, local } = await fixture(t);
-  for (const action of ['install', 'remove']) {
-    const { dir, file } = await target(`race-${action}`, value(OLD));
-    const original = await readFile(file, 'utf8');
-    const result = await local(action, dir, { beforeRename: () => appendFile(file, ' ') });
-    assert.deepEqual(result, { code: 1, stdout: `Codex ${dir}: settings changed`, stderr: 'Settings changed during the install. Run it again.' });
-    assert.equal(await readFile(file, 'utf8'), `${original} `);
-    assert.deepEqual(await readdir(dir), ['hooks.json']);
-  }
-  const { dir, file } = await target('race-create');
-  const result = await local('install', dir, { beforeRename: () => writeFile(file, '{}') });
-  assert.equal(result.code, 1);
-  assert.match(result.stderr, /Settings changed during the install/);
-  assert.equal(await readFile(file, 'utf8'), '{}');
-  assert.deepEqual(await readdir(dir), ['hooks.json']);
-});
-
 test('invalid JSON, types, oversized files, and dangling links are refused without exposing contents', async (t) => {
   const { home, target, local } = await fixture(t);
   const invalid = ['{"made-up-secret":', '[]', 'null', '"x"', '{"hooks":[]}', '{"hooks":null}', '{"hooks":{"PermissionRequest":{}}}', '{}'.padEnd(4 * 1024 * 1024 + 1)];

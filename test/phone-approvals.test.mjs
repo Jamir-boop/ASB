@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { appendFile, chmod, mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import http from 'node:http';
@@ -20,11 +20,9 @@ import { processStart } from '../src/claude-registry.mjs';
 import { ACTION_AT, buildSwitchboardDashboard, createSwitchboardServer, loadSwitchboardDashboard } from '../src/switchboard.mjs';
 import { OPENCODE_APPROVAL_WAIT } from '../src/opencode-data.mjs';
 import { claudeApproval } from '../scripts/asb-agent.mjs';
+import { tlsTest as gatewayTest } from './helpers.mjs';
 
 // Made-up data only.
-let hasOpenSsl = true;
-try { execFileSync('openssl', ['version'], { stdio: 'ignore' }); } catch { hasOpenSsl = false; }
-const gatewayTest = (name, run) => test(name, { skip: hasOpenSsl ? false : 'openssl is not on PATH.' }, run);
 const agentScript = fileURLToPath(new URL('../scripts/asb-agent.mjs', import.meta.url));
 const TOKEN = 'b'.repeat(64);
 const SESSION = 'cccccccc-dddd-4eee-8fff-000000000007';

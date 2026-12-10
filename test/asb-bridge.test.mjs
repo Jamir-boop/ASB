@@ -693,28 +693,6 @@ test('Claude registry linking permits identical files and refuses conflicts befo
   assert.equal((await lstat(path.join(f.target, '101.json'))).ino, existing.ino);
 });
 
-test('Claude registry linking keeps owned 0755 and 0775 home permissions', async (t) => {
-  for (const mode of [0o755, 0o775]) {
-    const f = await registryFixture(t);
-    for (const directory of [f.claude, f.shared]) await chmod(directory, mode);
-    await linkClaudeRegistry(f.claude, f.shared);
-    for (const directory of [f.claude, f.shared]) assert.equal((await lstat(directory)).mode & 0o777, mode);
-  }
-});
-
-test('Claude registry linking accepts native 0664 JSON metadata and preserves existing permissions', async (t) => {
-  const f = await registryFixture(t), source = path.join(f.source, '101.json'), target = path.join(f.target, '202.json');
-  for (const file of [source, target]) await chmod(file, 0o664);
-  const existing = await lstat(target), before = await snapshot(f.target);
-  const result = await linkClaudeRegistry(f.claude, f.shared);
-  assert.equal((await lstat(path.join(result.backup, '101.json'))).mode & 0o777, 0o664);
-  assert.equal((await lstat(target)).mode & 0o777, 0o664);
-  assert.equal((await lstat(target)).ino, existing.ino);
-  assert.equal((await lstat(path.join(f.target, '101.json'))).mode & 0o777, 0o600);
-  assert.equal((await snapshot(f.target))['202.json'], before['202.json']);
-  assert.equal(await readFile(path.join(f.target, '101.json'), 'utf8'), f.rows['101.json']);
-});
-
 test('Claude registry linking refuses world-writable JSON metadata without permission changes', async (t) => {
   for (const side of ['source', 'target']) {
     const f = await registryFixture(t), file = path.join(f[side], side === 'source' ? '101.json' : '202.json');

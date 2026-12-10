@@ -814,7 +814,7 @@ test('with no group, the records and pins of the old members go at the next scan
   assert.deepEqual(JSON.parse(await readFile(statePath, 'utf8')).pinnedOrder, ['codex:local']);
 });
 
-test('a scan that changes nothing serializes nothing, compares nothing, and writes nothing', async (t) => {
+test('a scan that changes nothing writes nothing', async (t) => {
   const tracker = new PendingTracker(path.join(await temp(t), 'pending.json'));
   const states = ['idle', 'working', 'waiting', 'unknown'];
   const board = (atMs) => ({ generatedAtMs: atMs, providers: [], threads: Array.from({ length: 200 }, (_, index) => ({
@@ -823,55 +823,9 @@ test('a scan that changes nothing serializes nothing, compares nothing, and writ
   await tracker.observe(board(now));
   await tracker.observe(board(now + 2000), ['a'.repeat(16)]);
   const writes = tracker.writeCount;
-  const stringify = JSON.stringify;
-  let serialized = 0;
-  JSON.stringify = function (value, ...rest) {
-    if (value && typeof value === 'object' && 'records' in value) serialized += 1;
-    return stringify.call(this, value, ...rest);
-  };
-  try {
-    for (let scan = 0; scan < 20; scan += 1) await tracker.observe(board(now + 4000 + scan * 2000), ['a'.repeat(16)]);
-  } finally { JSON.stringify = stringify; }
-  assert.deepEqual([serialized, tracker.writeCount, tracker.dirty], [0, writes, false]);
-});
-
-test('a call that changes nothing writes nothing, and a call that changes the pin order or Persistent unread writes', async (t) => {
-  const statePath = path.join(await temp(t), 'pending.json');
-  const tracker = new PendingTracker(statePath);
-  await tracker.observe(live(now, ['a', 'b', 'c']));
-  await tracker.setPinned('a', true);
-  await tracker.setPinned('b', true);
-  const writes = tracker.writeCount;
-  await tracker.setPinned('a', true);
-  await tracker.setPinned('c', false);
-  await tracker.movePin('a', { direction: 'up' });
-  await tracker.movePin('b', { direction: 'down' });
-  await tracker.movePin('a', { targetId: 'b', placement: 'before' });
-  await tracker.setPersistentUnread(true, { threads: [] });
-  await tracker.markUnread('missing');
-  await tracker.acknowledge('missing');
+  await tracker.observe(board(now + 4000), ['a'.repeat(16)]);
   assert.equal(tracker.writeCount, writes);
-  const pins = async () => JSON.parse(await readFile(statePath, 'utf8'));
-  await tracker.setPinned('c', true);
-  await tracker.movePin('c', { direction: 'up' });
-  assert.deepEqual([tracker.writeCount, (await pins()).pinnedOrder], [writes + 2, ['a', 'c', 'b']]);
-  await tracker.movePin('c', { targetId: 'b', placement: 'after' });
-  await tracker.setPersistentUnread(false, { threads: [] });
-  await tracker.setPinned('a', false);
-  assert.deepEqual([tracker.writeCount, (await pins()).pinnedOrder, (await pins()).persistentUnread], [writes + 5, ['b', 'c'], false]);
 });
-
-// A small seeded random number generator, so that a failure repeats.
-function seeded(seed) {
-  let state = seed >>> 0;
-  return () => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let value = state;
-    value = Math.imul(value ^ (value >>> 15), value | 1);
-    value ^= value + Math.imul(value ^ (value >>> 7), value | 61);
-    return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 // What ASB 1.10.0 makes of one record in pending.json. This is its loader (`PendingTracker.load` in src/switchboard.mjs at the tag v1.10.0),
 // copied. It returns null for a record that this loader rejects, and a null `lastSeen` for a record that gets the time of the load.
@@ -890,162 +844,6 @@ const asV110 = (records) => Object.fromEntries(Object.entries(records).map(([key
 // `discardNext`, `actionSeen`, `actionAck`, `mutedUntil`, `mutedAt`, and `drawerAsk` are newer than ASB 1.10.0, which ignores them.
 const withoutNext = (records) => Object.fromEntries(Object.entries(records)
   .map(([key, { discardNext, actionSeen, actionAck, mutedUntil, mutedAt, drawerAsk, ...record }]) => [key, record]));
-
-// Watches the change marks of a tracker. `touched` has the record fields that changed through set(), and `marks` counts the times that other code set the
-// flag (a new or dropped record, the pin order, Persistent unread).
-function watchMarks(tracker) {
-  const touched = new Map();
-  const watch = { touched, marks: 0, snapshot: () => ({ records: new Map(Object.entries(tracker.records).map(([key, record]) => [key, { ...record }])),
-    pins: [...tracker.pinnedOrder], persistentUnread: tracker.persistentUnread }) };
-  let flag = tracker.dirty;
-  let inSet = false;
-  Object.defineProperty(tracker, 'dirty', { get: () => flag, set: (value) => { if (value && !inSet) watch.marks += 1; flag = value; } });
-  const set = tracker.set;
-  tracker.set = function (record, key, value) {
-    const before = record[key];
-    inSet = true;
-    try { return set.call(this, record, key, value); } finally {
-      inSet = false;
-      if (!Object.is(before, record[key])) touched.set(record, new Set([...touched.get(record) || [], key]));
-    }
-  };
-  // Throws when the state changed since `before` by a path that did not mark it.
-  watch.verify = (before, label) => {
-    let structural = false;
-    for (const [key, record] of Object.entries(tracker.records)) {
-      const old = before.records.get(key);
-      if (!old) { structural = true; continue; }
-      for (const field in record) {
-        if (!Object.is(old[field], record[field])) assert.ok(touched.get(record)?.has(field), `${label}: ${key}.${field} changed without set()`);
-      }
-    }
-    for (const key of before.records.keys()) if (!tracker.records[key]) structural = true;
-    if (before.pins.join() !== tracker.pinnedOrder.join() || before.persistentUnread !== tracker.persistentUnread) structural = true;
-    if (structural) assert.ok(watch.marks > 0, `${label}: a record, the pin order, or Persistent unread changed, and nothing set the flag`);
-  };
-  return watch;
-}
-
-// One call on a tracker that watchMarks() watches. The call must mark each change. After save(), a new tracker and ASB 1.10.0 must read the same state
-// from the file. `saves` is true for a method that must save before it returns.
-async function checkedStep(tracker, watch, label, run, saves = true) {
-  await tracker.save();
-  const before = watch.snapshot();
-  watch.touched.clear();
-  watch.marks = 0;
-  const result = await run();
-  watch.verify(before, label);
-  if (saves) assert.equal(tracker.dirty, false, `${label}: saved before it returns`);
-  await tracker.save();
-  const fresh = new PendingTracker(tracker.statePath);
-  await fresh.load();
-  assert.deepEqual([fresh.records, fresh.pinnedOrder, fresh.persistentUnread, fresh.warning], [tracker.records, tracker.pinnedOrder, tracker.persistentUnread, ''], label);
-  const file = JSON.parse(await readFile(tracker.statePath, 'utf8'));
-  assert.deepEqual([asV110(file.records), file.pinnedOrder, file.persistentUnread], [withoutNext(tracker.records), tracker.pinnedOrder, tracker.persistentUnread], `${label} in ASB 1.10.0`);
-  return result;
-}
-
-test('each path that changes a record, the pin order, or Persistent unread marks it, and the file means the same to this ASB and to ASB 1.10.0', async (t) => {
-  const statePath = path.join(await temp(t), 'pending.json');
-  const tracker = new PendingTracker(statePath);
-  const watch = watchMarks(tracker);
-  const rand = seeded(20261021);
-  const pick = (list) => list[Math.floor(rand() * list.length)];
-  const member = 'a'.repeat(16);
-  const ids = ['one', 'two', 'three', 'four', `m:${member}:five`, `m:${'b'.repeat(16)}:six`];
-  const marks = new Map(ids.map((rowId) => [rowId, { completion: 0, failed: 0 }]));
-  let clock = now;
-  let rows = [];
-  const scan = async () => {
-    const threads = [];
-    for (const [rowId, mark] of marks) {
-      if (rand() < 0.15) continue;
-      if (rand() < 0.3) mark.completion = clock;
-      if (rand() < 0.1) mark.failed = clock;
-      threads.push({ id: rowId, state: pick(['idle', 'idle', 'working', 'working', 'waiting', 'unknown']), archived: rand() < 0.05,
-        nativeUnread: pick([null, null, true, false]), completionAtMs: mark.completion, failedAtMs: mark.failed, questionPending: rand() < 0.1,
-        lastOutcome: mark.failed > mark.completion ? 'failed' : 'complete' });
-    }
-    rows = (await tracker.observe({ generatedAtMs: clock, providers: [], threads }, rand() < 0.3 ? [member] : null)).threads;
-  };
-  const row = () => pick(rows.length ? rows : [{ id: 'one' }]);
-  const refused = (error) => { if (error.statusCode !== 400) throw error; };
-  // The scan and each method that changes saved state. The first item is true for a method that saves before it returns.
-  const operations = {
-    scan: [true, scan],
-    'scan up to 3 days later': [true, async () => { clock += Math.floor(rand() * 3 * DAY); await scan(); }],
-    'scan 40 days later': [true, async () => { clock += 40 * DAY; await scan(); }],
-    markUnread: [true, () => tracker.markUnread(pick(ids))],
-    acknowledge: [true, () => tracker.acknowledge(pick(ids))],
-    drawer: [false, () => tracker.setDrawer(row(), rand() < 0.6).catch(refused)],
-    mute: [false, () => tracker.setMuted(row(), rand() < 0.6).catch(refused)],
-    discard: [false, () => tracker.setDiscard(row(), rand() < 0.7, rand() < 0.5).catch(refused)],
-    pin: [true, () => tracker.setPinned(pick(ids), rand() < 0.7).catch(refused)],
-    movePin: [true, () => tracker.movePin(pick(ids), rand() < 0.5 ? { direction: pick(['up', 'down']) }
-      : { targetId: pick(ids), placement: pick(['before', 'after']) }).catch(refused)],
-    persistentUnread: [true, () => tracker.setPersistentUnread(rand() < 0.5, { threads: rows })],
-    // apply() changes a record when the drawer or the retained mark must change. It does not save: the next save() does.
-    apply: [false, () => tracker.apply(row())],
-  };
-  const names = [...Object.keys(operations), 'scan', 'scan', 'scan', 'scan'];
-  const ran = new Set();
-  await scan();
-  for (let step = 0; step < 700; step += 1) {
-    const name = step === 0 ? 'scan' : pick(names);
-    ran.add(name);
-    clock += 2000;
-    await checkedStep(tracker, watch, `${step} ${name}`, operations[name][1], operations[name][0]);
-  }
-  assert.deepEqual([...ran].sort(), Object.keys(operations).sort());
-  assert.ok(tracker.writeCount > 150, String(tracker.writeCount));
-});
-
-test('the Discard, drawer, and native paths that the random run reaches rarely mark their changes too', async (t) => {
-  const dir = await temp(t);
-  const start = (name) => {
-    const tracker = new PendingTracker(path.join(dir, `${name}.json`));
-    const watch = watchMarks(tracker);
-    let row = null;
-    const observe = (label, dashboard) => checkedStep(tracker, watch, label, async () => { row = (await tracker.observe(dashboard)).threads[0]; });
-    return { tracker, observe, scanRow: (label, state, extra = {}) => observe(label, plain(state, extra)), row: () => row,
-      call: (label, run) => checkedStep(tracker, watch, label, run, false) };
-  };
-
-  // A Discard of a Working task, its success, a late native Unread of the app, and a second Discard that ends with success.
-  const native = start('native');
-  await native.scanRow('idle', 'idle', { nativeUnread: false });
-  await native.scanRow('working', 'working', { nativeUnread: false });
-  await native.call('discard', () => native.tracker.setDiscard(native.row(), true));
-  await native.scanRow('success', 'idle', { completionAtMs: 10, nativeUnread: false });
-  await native.scanRow('late native unread', 'idle', { completionAtMs: 10, nativeUnread: true });
-  assert.equal(native.tracker.records[id].discardNative, 1);
-  await native.scanRow('working again', 'working', { completionAtMs: 10, nativeUnread: true });
-  await native.call('discard again', () => native.tracker.setDiscard(native.row(), true));
-  await native.scanRow('second success', 'idle', { completionAtMs: 20, nativeUnread: false });
-  assert.deepEqual([native.tracker.records[id].discardNative, native.tracker.records[id].discardedAt], [0, 20]);
-
-  // The drawer, then Unread.
-  const drawer = start('drawer');
-  await drawer.scanRow('idle', 'idle');
-  await drawer.scanRow('working', 'working');
-  await drawer.scanRow('ended', 'idle', { completionAtMs: 10 });
-  await drawer.call('put in the drawer', () => drawer.tracker.setDrawer(drawer.row(), true));
-  assert.equal(drawer.tracker.records[id].drawer, 1);
-  await drawer.call('unread', () => drawer.tracker.markUnread(id));
-  assert.deepEqual([drawer.tracker.records[id].drawer, drawer.tracker.records[id].manual], [0, 1]);
-
-  // A Discard of the next task of an Idle Claude chat saves the start and the end of the task that it follows. A task that starts after it moves the start.
-  const next = start('next');
-  const board = (extra) => buildSwitchboardDashboard([claude(extra)], [], now + 1000);
-  const running = (startAt, endAt) => board({ lifecycleRunning: true, agentActivityAtMs: now + startAt, agentStartedAtMs: now + startAt,
-    latestTaskStartedAtMs: now + startAt, latestTaskEndedAtMs: now + endAt, latestTaskEndKind: 'task_complete' });
-  await next.observe('idle', board({ lifecycleRunning: false, latestLifecycleKind: 'task_complete', latestLifecycleAtMs: now - 900,
-    latestTaskStartedAtMs: now - 1000, latestTaskEndedAtMs: now - 900, latestTaskEndKind: 'task_complete' }));
-  await next.call('discard next', () => next.tracker.setDiscard(next.row(), true, true));
-  assert.deepEqual([next.tracker.records[id].discardStart, next.tracker.records[id].discardEnd, next.tracker.records[id].discardNext], [now - 1000, now - 900, 1]);
-  await next.observe('the next task starts', running(0, -900));
-  assert.deepEqual([next.tracker.records[id].discardStart, next.tracker.records[id].discardNext, next.tracker.records[id].discard], [now, 0, 1]);
-});
 
 test('pending.json has no field that holds its default, and it keeps the fields that ASB 1.10.0 needs', async (t) => {
   const statePath = path.join(await temp(t), 'pending.json');

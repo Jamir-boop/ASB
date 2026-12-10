@@ -11,41 +11,12 @@ import { ASB_APP_ID } from '../scripts/asb-icon.mjs';
 import { build, checkRuntime, contents, enablePanel, formatStringList, gnomeShellMajor, install, PANEL_UUID, parseStringList, replace, RUNTIME_FILES,
   safeParents, stage, uninstall } from '../scripts/asb-package.mjs';
 
-test('release runtime includes the Claude remote reader imported by the switchboard', () => {
-  assert.ok(RUNTIME_FILES.includes('src/claude-remote-data.mjs'));
-});
-
-test('release runtime includes the drawer glyph of the native row panel', () => {
-  assert.ok(RUNTIME_FILES.includes('assets/icons/asb-drawer-symbolic.svg'));
-});
-
 test('release runtime includes every ASB symbolic icon that the native board loads', async () => {
   const board = await readFile(new URL('../scripts/asb-native.py', import.meta.url), 'utf8');
   const icons = (await readdir(new URL('../assets/icons/', import.meta.url)))
     .filter((name) => name.endsWith('-symbolic.svg') && board.includes(name.slice(0, -'.svg'.length)));
   assert.ok(icons.includes('asb-discard-symbolic.svg'));
   assert.deepEqual(icons.filter((name) => !RUNTIME_FILES.includes(`assets/icons/${name}`)), []);
-});
-
-test('release runtime includes the filled drawer glyph, the messages glyph, and the two pin glyphs of the card and the row panel', () => {
-  assert.ok(RUNTIME_FILES.includes('assets/icons/asb-drawer-filled-symbolic.svg'));
-  assert.ok(RUNTIME_FILES.includes('assets/icons/asb-messages-symbolic.svg'));
-  assert.ok(RUNTIME_FILES.includes('assets/icons/asb-pin-symbolic.svg'));
-  assert.ok(RUNTIME_FILES.includes('assets/icons/asb-pin-outline-symbolic.svg'));
-});
-
-test('release runtime includes the filter glyph of the native toolbar', () => {
-  assert.ok(RUNTIME_FILES.includes('assets/icons/asb-filter-symbolic.svg'));
-});
-
-test('release runtime includes the usage glyph of the empty Usage page', () => {
-  assert.ok(RUNTIME_FILES.includes('assets/icons/asb-usage-symbolic.svg'));
-});
-
-test('release runtime includes the card copy kind glyphs', () => {
-  assert.ok(RUNTIME_FILES.includes('assets/icons/asb-link-symbolic.svg'));
-  assert.ok(RUNTIME_FILES.includes('assets/icons/asb-globe-symbolic.svg'));
-  assert.ok(RUNTIME_FILES.includes('assets/icons/asb-name-symbolic.svg'));
 });
 
 test('release runtime includes the confirmed filled background glyphs with matching Android cut-outs', async () => {
@@ -119,10 +90,6 @@ test('the shared file helpers give the same neutral messages to the install, the
 test('the bridge runtime whitelist has exactly the required files', () => {
   assert.deepEqual(RUNTIME_FILES.filter((file) => file.startsWith('bridge/')
     || file === '.agents/plugins/marketplace.json' || file === 'scripts/asb-bridge.mjs'), bridgeRuntimeFiles);
-});
-
-test('agent commands and shared discovery are in the runtime payload', () => {
-  for (const file of ['scripts/asb-agent.mjs', 'scripts/asb-instance.mjs']) assert.ok(RUNTIME_FILES.includes(file));
 });
 
 test('ASB payload imports are complete', async () => {

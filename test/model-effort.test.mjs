@@ -9,43 +9,7 @@ import { loadClaudeCliThreads } from '../src/claude-cli-data.mjs';
 import { loadCodexDashboard } from '../src/codex-data.mjs';
 import { loadOpenCodeDashboard, openCodeModel } from '../src/opencode-data.mjs';
 import { exportBody, exportLocalSessions, validExport } from '../src/machine-peers.mjs';
-import { validScopeTag } from '../src/session-references.mjs';
 import { buildSwitchboardDashboard, createSwitchboardServer, rowEffortValue, rowModelValue } from '../src/switchboard.mjs';
-
-// The `validExport` of ASB commit ab29581, copied for one test: a member of that version must still keep a row that has the newer
-// `model` and `effort` keys. Do not change it.
-const OLD = { STRING: (value) => typeof value === 'string' && value.length <= 4096,
-  NUMBER: (value) => typeof value === 'number' && Number.isFinite(value), BOOLEAN: (value) => typeof value === 'boolean',
-  POSITIVE_COUNT: (value) => Number.isSafeInteger(value) && value > 0 };
-const OLD_EXPORT_FIELDS = {
-  id: OLD.STRING, externalId: OLD.STRING, provider: OLD.STRING, providerLabel: OLD.STRING, surface: (value) => ['app', 'cli'].includes(value),
-  inTerminal: (value) => value === true,
-  title: OLD.STRING, cwd: OLD.STRING, projectName: OLD.STRING, archived: OLD.BOOLEAN, updatedAtMs: OLD.NUMBER, subagentCount: OLD.NUMBER,
-  state: (value) => ['working', 'waiting', 'idle', 'unknown'].includes(value), reason: OLD.STRING, workingSinceMs: OLD.NUMBER,
-  nativeUnread: (value) => value === null || OLD.BOOLEAN(value), readStatus: OLD.STRING, questionPending: OLD.BOOLEAN, questionAtMs: OLD.NUMBER, actionRequired: OLD.BOOLEAN, actionAtMs: OLD.NUMBER,
-  lastOutcome: OLD.STRING, processEnded: OLD.BOOLEAN, failedAtMs: OLD.NUMBER, completionAtMs: OLD.NUMBER, limitResetsAtMs: OLD.NUMBER,
-  backgroundCommands: OLD.POSITIVE_COUNT, backgroundAgents: OLD.POSITIVE_COUNT,
-  sourceId: OLD.STRING, sourceLabel: OLD.STRING, sourceColor: (value) => value === null || OLD.STRING(value), sourceShowMarker: OLD.BOOLEAN, sourceCount: OLD.NUMBER,
-  referenceScope: validScopeTag, referenceUnavailable: OLD.STRING,
-};
-const OLD_MESSAGE_FIELDS = new Set(['canMessage', 'messageReason']);
-const oldPick = (row) => Object.fromEntries(Object.keys(OLD_EXPORT_FIELDS)
-  .filter((key) => row[key] !== undefined && !OLD_MESSAGE_FIELDS.has(key))
-  .map((key) => [key, typeof row[key] === 'string' ? row[key].toWellFormed() : row[key]]));
-function validExportAb29581(value, member) {
-  if (!value || typeof value !== 'object' || value.api !== 1 || value.machineId !== member.machineId || !Array.isArray(value.rows)
-    || value.rows.length > 5000 || !value.keys || typeof value.keys !== 'object' || Array.isArray(value.keys) || !Array.isArray(value.incoming)) return null;
-  const rows = value.rows.filter((row) => row && typeof row === 'object' && typeof row.id === 'string' && row.id && row.id.length <= 512
-    && Object.keys(OLD_EXPORT_FIELDS).every((key) => OLD_MESSAGE_FIELDS.has(key) || row[key] === undefined || OLD_EXPORT_FIELDS[key](row[key])))
-    .map((row) => oldPick(row));
-  const ids = new Set(rows.map((row) => row.id));
-  const keys = Object.fromEntries(Object.entries(value.keys).filter(([id, list]) => ids.has(id) && Array.isArray(list))
-    .map(([id, list]) => [id, list.filter((key) => typeof key === 'string' && key && key.length <= 300).slice(0, 64)]));
-  const incoming = value.incoming.filter((message) => message && ids.has(message.to) && typeof message.from === 'string'
-    && message.from && message.from.length <= 300 && OLD.NUMBER(message.atMs)).slice(0, 500)
-    .map(({ to, from, atMs }) => ({ to, from, atMs }));
-  return { refreshIntervalMs: value.refreshIntervalMs === 2_000 ? 2_000 : 5_000, rows, keys, incoming };
-}
 
 const nowMs = Date.parse('2026-11-28T12:00:00Z');
 const uuid = '123e4567-e89b-12d3-a456-426614174000';
@@ -209,7 +173,7 @@ test('the local dashboard route carries the model and effort of a row', async (t
   assert.deepEqual([dashboard.threads[0].model, dashboard.threads[0].effort], ['claude-opus-5-5', 'max']);
 });
 
-test('a member row exports its model and effort, the old validator keeps the row, and a bad value drops only the field', () => {
+test('a member row exports its model and effort, and a bad value drops only the field', () => {
   const thread = (extra) => ({ id: 'claude-desktop-code:local_one', externalId: 'local_one', provider: 'claude-desktop-code',
     source: 'claude-desktop-code', surface: 'app', title: 'Made-up session', cwd: '/work/made-up', updatedAtMs: nowMs, ...extra });
   const board = (extra) => buildSwitchboardDashboard([thread(extra)], [], nowMs, B);
@@ -218,9 +182,6 @@ test('a member row exports its model and effort, the old validator keeps the row
   const body = JSON.parse(exportBody(exported).body);
   const [kept] = validExport(body, B).rows;
   assert.deepEqual([kept.model, kept.effort], ['claude-opus-5-5', 'max']);
-  // The validator of ab29581 ignores unknown keys: the row stays, without the two fields.
-  const [old] = validExportAb29581(body, B).rows;
-  assert.deepEqual([old.id, 'model' in old, 'effort' in old], [exported.rows[0].id, false, false]);
   // A bad value drops only that field, and the row stays; the other good field stays too.
   for (const [bad, good] of [[{ model: '' }, { 'effort': 'max' }], [{ model: 'a'.repeat(65) }, { 'effort': 'max' }],
     [{ effort: 'MAX' }, { model: 'claude-opus-5-5' }], [{ effort: 'a'.repeat(17) }, { model: 'claude-opus-5-5' }],

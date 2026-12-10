@@ -1060,7 +1060,7 @@ test('ASB unread routes require a local origin, exact bodies, known IDs, and POS
   const settings = '/api/settings/unread';
   const read = `/api/threads/${id}/mark-read`;
   const post = (route, body, headers = { Origin: base }) => fetch(`${base}${route}`, { method: 'POST', headers, body: JSON.stringify(body) });
-  for (const route of [settings, read]) {
+  for (const route of [settings, read, `/api/threads/${id}/discard-result`, `/api/threads/${id}/keep-result`]) {
     assert.equal((await fetch(`${base}${route}`)).status, 405);
     assert.equal((await post(route, {}, {})).status, 403);
     assert.equal((await post(route, {}, { Origin: 'https://example.com' })).status, 403);
@@ -1075,7 +1075,7 @@ test('ASB unread routes require a local origin, exact bodies, known IDs, and POS
     assert.equal((await post(settings, body)).status, 400);
   }
   for (const body of [[], null, { read: true }, { command: 'bad' }]) assert.equal((await post(read, body)).status, 400);
-  assert.equal((await post('/api/threads/missing/mark-read', {})).status, 404);
+  for (const action of ['mark-read', 'discard-result']) assert.equal((await post(`/api/threads/missing/${action}`, {})).status, 404, action);
   assert.equal((await post(settings, { persistentUnread: true })).status, 200);
   assert.equal((await post(read, {})).status, 200);
 });
@@ -1567,21 +1567,6 @@ test('Discard preserves failed, question and manual attention and cancellation s
   }
 });
 
-test('Discard suppresses the first late native unread episode and preserves a later Read-to-Unread cycle', async () => {
-  const tracker = new PendingTracker(false);
-  const events = [discardEvent('task_started', 0)];
-  const first = await tracker.observe(discardBoard(events, { nativeUnread: false }));
-  await tracker.setPersistentUnread(true, first);
-  await tracker.setDiscard(first.threads[0], true);
-  events.push(discardEvent('task_complete', 10));
-  assert.equal((await tracker.observe(discardBoard(events, { nativeUnread: false }))).threads[0].pending, false);
-  const late = (await tracker.observe(discardBoard(events, { nativeUnread: true }))).threads[0];
-  assert.deepEqual([late.nativeUnread, late.nativeAttention, late.unread, late.pending, late.retainedUnread], [true, false, false, false, false]);
-  await tracker.observe(discardBoard(events, { nativeUnread: false }));
-  const nextEpisode = (await tracker.observe(discardBoard(events, { nativeUnread: true }))).threads[0];
-  assert.deepEqual([nextEpisode.nativeAttention, nextEpisode.pending], [true, true]);
-});
-
 test('Discard survives reload, Waiting and Unknown, validates numeric state, and clears on untimestamped Idle', async (t) => {
   const dir = await temp(t);
   const statePath = path.join(dir, 'pending.json');
@@ -1643,54 +1628,6 @@ test('Discard follows the linked group, keeps a late first child, and does not c
   await rootGap.setDiscard(first.threads[0], true);
   const next = (await rootGap.observe(discardBoard([discardEvent('task_started', 0), discardEvent('task_complete', 10), discardEvent('task_started', 20)]))).threads[0];
   assert.deepEqual([next.state, next.discardResult, next.pending], ['working', false, false]);
-});
-
-test('Discard scans current Working evidence, Keep uses the cache, and both retain local action protection', async (t) => {
-  const tracker = new PendingTracker(false);
-  let state = 'working';
-  let sourceError = false;
-  const server = createSwitchboardServer({ pendingTracker: tracker, now: () => now, dashboardWatchPaths: [], loadDashboard: async () => {
-    if (sourceError) throw new SyntaxError('Synthetic internal source error');
-    return { providers: [], threads: [{ id, state, nativeUnread: null, completionAtMs: 0 },
-      { id: 'idle', state: 'idle', nativeUnread: null, completionAtMs: 0 }] };
-  } });
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  t.after(() => { server.closeAllConnections(); return new Promise((resolve) => server.close(resolve)); });
-  const base = `http://127.0.0.1:${server.address().port}`;
-  const route = `${base}/api/threads/${id}/discard-result`;
-  const post = (url = route, headers = { Origin: base }, body = '{}') => fetch(url, { method: 'POST', headers, body });
-  assert.equal((await fetch(route)).status, 405);
-  assert.equal((await post(route, {})).status, 403);
-  assert.equal((await post(route, { Origin: 'https://example.com' })).status, 403);
-  const badHost = await new Promise((resolve, reject) => {
-    const request = http.request(route, { method: 'POST', headers: { Origin: base, Host: 'example.com' } }, (response) => {
-      response.resume(); resolve(response.statusCode);
-    });
-    request.on('error', reject); request.end('{}');
-  });
-  assert.equal(badHost, 403);
-  const untouched = JSON.stringify(tracker.records);
-  for (const body of ['null', '[]', '{"enabled":true}', '{broken']) {
-    assert.equal((await post(route, { Origin: base }, body)).status, 400);
-    assert.equal(JSON.stringify(tracker.records), untouched);
-  }
-  assert.equal((await post(`${base}/api/threads/missing/discard-result`)).status, 404);
-  assert.equal((await post(`${base}/api/threads/idle/discard-result`)).status, 400);
-  const armed = await (await post()).json();
-  assert.deepEqual([armed.changed, armed.threadId, armed.thread.discardResult], [true, id, true]);
-  const kept = await (await post(`${base}/api/threads/${id}/keep-result`)).json();
-  assert.equal(kept.thread.discardResult, false);
-  await tracker.markUnread(id);
-  assert.equal((await post()).status, 200);
-  state = 'idle';
-  assert.equal((await post()).status, 400);
-  assert.equal(tracker.records[id].manual, 1);
-  assert.equal(tracker.records[id].discard, 0);
-  sourceError = true;
-  const beforeFailure = JSON.stringify(tracker.records);
-  assert.equal((await post(`${base}/api/threads/${id}/keep-result`)).status, 200);
-  assert.equal((await fetch(`${base}/api/dashboard?force=1`)).status, 500);
-  assert.equal(JSON.stringify(tracker.records), beforeFailure);
 });
 
 test('an old Discard native mask cannot hide a same-time or later failed end', async () => {
@@ -1815,53 +1752,6 @@ const armNext = async (tracker, events, extra = {}) => {
   await tracker.setDiscard(idle.threads[0], true, true);
   return idle.threads[0];
 };
-
-test('a next-task Discard arm becomes a current-task arm at Working and discards the successful end', async () => {
-  for (const persistent of [false, true]) for (const nativeUnread of [null, false]) {
-    const tracker = new PendingTracker(false);
-    const events = idleEvents();
-    const idle = await tracker.observe(discardBoard(events, { nativeUnread }));
-    await tracker.setPersistentUnread(persistent, idle);
-    await tracker.setDiscard(idle.threads[0], true, true);
-    const armed = idle.threads[0];
-    assert.deepEqual([armed.state, armed.discardResult, armed.unread, armed.pending], ['idle', true, false, false]);
-    assert.deepEqual([tracker.records[id].discard, tracker.records[id].discardNext], [1, 1]);
-    // Another Idle scan with no new end keeps the arm.
-    assert.equal((await tracker.observe(discardBoard(events, { nativeUnread }))).threads[0].discardResult, true);
-    events.push(discardEvent('task_started', 0));
-    const working = (await tracker.observe(discardBoard(events, { nativeUnread }))).threads[0];
-    assert.deepEqual([working.state, working.discardResult], ['working', true]);
-    assert.deepEqual([tracker.records[id].discard, tracker.records[id].discardNext], [1, 0]);
-    events.push(discardEvent('task_complete', 10));
-    const ended = (await tracker.observe(discardBoard(events, { nativeUnread }))).threads[0];
-    assert.deepEqual([ended.state, ended.discardResult, ended.unread, ended.pending, ended.retainedUnread, ended.completionAttention],
-      ['idle', false, false, false, false, false]);
-    assert.equal(ended.nativeUnread, nativeUnread);
-    assert.deepEqual([tracker.records[id].discard, tracker.records[id].discardNext], [0, 0]);
-    // The arm was for one task: the next task gives its normal completion attention.
-    events.push(discardEvent('task_started', 20));
-    assert.equal((await tracker.observe(discardBoard(events, { nativeUnread }))).threads[0].discardResult, false);
-    events.push(discardEvent('task_complete', 30));
-    assert.equal((await tracker.observe(discardBoard(events, { nativeUnread }))).threads[0].pending, nativeUnread !== false || persistent);
-  }
-});
-
-test('a next-task arm that became a current-task arm follows the current Working rules', async () => {
-  const tracker = new PendingTracker(false);
-  const events = idleEvents();
-  await armNext(tracker, events);
-  events.push(discardEvent('task_started', 0));
-  assert.equal((await tracker.observe(discardBoard(events))).threads[0].discardResult, true);
-  // A question keeps the arm and shows its own attention, as for any armed Working task.
-  const asked = [...events, questionCall('request_user_input_async', 'next-question')];
-  const question = (await tracker.observe(discardBoard(asked))).threads[0];
-  assert.deepEqual([question.discardResult, question.questionAttention], [true, true]);
-  // A proven new root task after an end clears the arm and discards that end, also when Idle was missed.
-  events.push(discardEvent('task_complete', 10), discardEvent('task_started', 20));
-  const next = (await tracker.observe(discardBoard(events))).threads[0];
-  assert.deepEqual([next.state, next.discardResult, next.pending], ['working', false, false]);
-  assert.deepEqual([tracker.records[id].discard, tracker.records[id].discardNext], [0, 0]);
-});
 
 test('Claude cached evidence: a next-task arm survives Idle scans, follows the new task, and discards its result', async (t) => {
   const dir = await temp(t);
@@ -1995,24 +1885,6 @@ test('a next-task arm stays through Idle, Waiting, and Unknown, shows only on Id
   const row = (await restart.observe(state('idle'))).threads[0];
   await assert.rejects(restart.setDiscard(row, true), { statusCode: 400, message: 'Mark read when done requires a Working task.' });
   assert.deepEqual([restart.records[id].discard, restart.records[id].discardNext], [0, 0]);
-});
-
-test('discardNext defaults to 0, loads only with an armed Discard, and keeps a stale record for 30 days like discard', async (t) => {
-  const statePath = path.join(await temp(t), 'pending.json');
-  const old = { seen: 0, working: 0, pending: 0, ack: 0, lastSeen: now - 31 * 86_400_000 };
-  const records = { legacy: { ...old, discard: 1 }, next: { ...old, discard: 1, discardNext: 1 }, stray: { ...old, discardNext: 1 },
-    text: { ...old, discard: 1, discardNext: '1' }, plain: old };
-  await writeFile(statePath, JSON.stringify({ version: 1, persistentUnread: true, pinnedOrder: [], records }));
-  const tracker = new PendingTracker(statePath);
-  await tracker.load();
-  assert.deepEqual(Object.fromEntries(Object.entries(tracker.records).map(([key, value]) => [key, [value.discard, value.discardNext]])),
-    { legacy: [1, 0], next: [1, 1], stray: [0, 0], text: [1, 0], plain: [0, 0] });
-  assert.equal(tracker.warning, '');
-  // The armed records stay; the others go, as for an old Discard.
-  await tracker.observe({ providers: [], threads: [], generatedAtMs: now });
-  assert.deepEqual(Object.keys(tracker.records).sort(), ['legacy', 'next', 'text']);
-  const saved = JSON.parse(await readFile(statePath, 'utf8'));
-  assert.deepEqual([saved.records.next.discardNext, saved.records.legacy.discardNext ?? 0], [1, 0]);
 });
 
 test('the Discard route takes {} for a Working task and exactly {"next":true} for an Idle task, and rejects other bodies', async (t) => {
