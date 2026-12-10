@@ -2,11 +2,16 @@ package local.asb.companion
 
 import androidx.compose.ui.graphics.Color
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import local.asb.companion.data.AsbJson
 import local.asb.companion.data.Dashboard
 import local.asb.companion.data.Palette
+import local.asb.companion.data.accentGuard
 import local.asb.companion.data.contrast
+import local.asb.companion.data.contrastFloor
 import local.asb.companion.data.displaySourceColor
 import local.asb.companion.data.edgeColor
 import local.asb.companion.data.highlightColor
@@ -17,7 +22,11 @@ import local.asb.companion.data.mixColor
 import local.asb.companion.data.quietColor
 import local.asb.companion.data.quietTones
 import local.asb.companion.data.readableColor
+import local.asb.companion.data.statusTextOn
+import local.asb.companion.data.usageTokenRamp
+import local.asb.companion.ui.activityColorsOf
 import local.asb.companion.ui.asbColorScheme
+import local.asb.companion.ui.hex
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -158,5 +167,26 @@ class PaletteTest {
         assertTrue(contrast(raised, "#0f0f0f") >= 4.5 && contrast(raised, "#1d1d1d") >= 4.5)
         assertTrue(contrast("#555555", "#0f0f0f") < 4.5)
         assertEquals(raised, readableColor(raised, "#ffffff", listOf("#0f0f0f", "#1d1d1d")))
+    }
+
+    @Test fun accentGuardStatusTextAndTokenRampMatchPc() {
+        val rows = Json.parseToJsonElement(javaClass.getResource("/accent-guard.json")!!.readText()) as JsonArray
+        assertEquals(10, rows.size)
+        for (row in rows) {
+            val r = row.jsonObject.mapValues { it.value.jsonPrimitive.content }
+            assertEquals(r.toString(), r.getValue("guarded"), accentGuard(r.getValue("color"), r.getValue("accent"), r.getValue("background")))
+        }
+        assertTrue(contrast(contrastFloor("#5d6268", "#ffffff", "#222226", 3.0), "#222226") >= 3)
+        assertEquals("#c47365", statusTextOn("#b56658", "#222226", "#ffffff"))
+        assertEquals("#f5a090", statusTextOn("#f5a090", "#222226", "#ffffff"))
+        val keys = listOf("cacheRead", "cacheWrite", "uncached", "output")
+        assertEquals(listOf("#765400", "#a27400", "#cf9600", "#ffb900"),
+            usageTokenRamp("#ffb900", "#000000").let { r -> keys.map { r.getValue(it) } })
+        val dark = activityColorsOf(Palette(background = "#222226", text = "#ffffff", accent = "#3584e4"))
+        assertTrue(contrast(dark.choice.hex(), dark.track.hex()) >= 4.5)
+        val flat = activityColorsOf(Palette(background = "#000000", text = "#ffffff", accent = "#ffb900", muted = "#bcbcbc", divider = "#030303"))
+        assertEquals(Color(0xFF000000), flat.background)
+        assertEquals(Color(0xFF2B2B2B), flat.track)
+        assertEquals(Color(0xFF5C5C5C), flat.edge)
     }
 }

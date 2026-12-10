@@ -36,7 +36,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -60,21 +59,13 @@ val LocalPalette = staticCompositionLocalOf { Palette() }
 fun controlOutline(palette: Palette): String =
     if (contrast(palette.divider, palette.background) >= 3.0) palette.divider else palette.muted
 
-/** The colors of every switch; an off switch draws only its edge, so the border and thumb carry its 3:1. */
-internal data class SwitchStyle(
-    val checkedThumb: Color, val checkedTrack: Color, val uncheckedThumb: Color, val uncheckedTrack: Color, val uncheckedBorder: Color,
-)
-
 /** The switch style on [surface]: the off track is the surface, its border and thumb the weakest text mix with 3:1 on it. */
-internal fun switchStyle(palette: Palette, surface: String = palette.background): SwitchStyle {
-    val edge = hexColor(edgeColor(surface, palette.text, .36, listOf(surface)))
-    return SwitchStyle(hexColor(palette.background), hexColor(palette.accent), edge, hexColor(surface), edge)
-}
-
 @Composable
-internal fun asbSwitchColors(palette: Palette, surface: String = palette.background): SwitchColors = switchStyle(palette, surface).let {
-    SwitchDefaults.colors(checkedThumbColor = it.checkedThumb, checkedTrackColor = it.checkedTrack, checkedBorderColor = it.checkedTrack,
-        uncheckedThumbColor = it.uncheckedThumb, uncheckedTrackColor = it.uncheckedTrack, uncheckedBorderColor = it.uncheckedBorder)
+internal fun asbSwitchColors(palette: Palette, surface: String = palette.background): SwitchColors {
+    val edge = hexColor(edgeColor(surface, palette.text, .36, listOf(surface)))
+    val accent = hexColor(palette.accent)
+    return SwitchDefaults.colors(checkedThumbColor = hexColor(palette.background), checkedTrackColor = accent,
+        checkedBorderColor = accent, uncheckedThumbColor = edge, uncheckedTrackColor = hexColor(surface), uncheckedBorderColor = edge)
 }
 
 // Settings > Appearance > Use the camera area: true draws under the camera hole, false keeps the cutout band clear.
@@ -89,18 +80,6 @@ val SafeTopBarInsets: WindowInsets
 fun hexColor(value: String): Color = Color(0xff000000L or value.substring(1).toLong(16))
 
 internal fun Color.hex(): String = "#" + Integer.toHexString(toArgb() and 0xffffff).padStart(6, '0')
-
-/** [color] mixed [fraction] of the way from [base], as mixColor (no alpha). */
-internal fun mixToward(base: Color, color: Color, fraction: Double): Color = hexColor(mixColor(base.hex(), color.hex(), fraction))
-
-/** The look of a selected choice or of a suggested pill: its fill, its text color, and its text weight. */
-internal data class ChoiceStyle(val container: Color, val content: Color, val weight: FontWeight? = null)
-
-/** D17 A, for every choice row (periods, Cost and Tokens, By app and By machine): the neutral track fill, the accent label at 700. */
-internal fun selectedChoiceStyle(colors: ActivityColors) = ChoiceStyle(colors.track, colors.choice, FontWeight.Bold)
-
-/** The PC suggested pill (Try again, Show the last 7 days): the solid accent fill, the background as its text. */
-internal fun suggestedPillStyle(colors: ActivityColors) = ChoiceStyle(colors.accent, colors.background)
 
 /** The suggested pill shape and its least height in dp. */
 internal val SUGGESTED_PILL_SHAPE = CircleShape

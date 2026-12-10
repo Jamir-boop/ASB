@@ -15,13 +15,11 @@ import local.asb.companion.net.AsbError
 import local.asb.companion.net.DashboardResult
 import local.asb.companion.net.MemoryPaths
 import local.asb.companion.net.pinnedConnections
-import local.asb.companion.net.sha256Hex
 import okhttp3.Protocol
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy
 import okhttp3.tls.HandshakeCertificates
-import okhttp3.tls.HeldCertificate
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -38,28 +36,33 @@ class ReconnectTest {
 
     @Before fun start() {
         pinnedConnections.evictAll()
-        val certificate = HeldCertificate.Builder().commonName("ASB test").ecdsa256().build()
-        fingerprint = sha256Hex(certificate.certificate.encoded)
-        tls = HandshakeCertificates.Builder().heldCertificate(certificate).build()
-        server = listen(0)
+        val fixture = TlsTestServer.start {
+            // The gateway is a Node https server: HTTP/1.1, one request per socket at a time.
+            protocols = listOf(Protocol.HTTP_1_1)
+            // As Node does (SO_REUSEADDR), so the same port binds again while the closed sockets wait for the phone.
+            serverSocketFactory = reuseFactory()
+        }
+        fingerprint = fixture.fingerprint
+        tls = fixture.tls
+        server = fixture.server
     }
 
     @After fun stop() { server.shutdown() }
 
+    private fun reuseFactory() = object : ServerSocketFactory() {
+        override fun createServerSocket() = object : ServerSocket() {
+            init { super.setReuseAddress(true) }
+            override fun setReuseAddress(on: Boolean) {}
+        }
+        override fun createServerSocket(port: Int) = throw UnsupportedOperationException()
+        override fun createServerSocket(port: Int, backlog: Int) = throw UnsupportedOperationException()
+        override fun createServerSocket(port: Int, backlog: Int, address: InetAddress?) = throw UnsupportedOperationException()
+    }
+
     private fun listen(port: Int) = MockWebServer().apply {
         useHttps(tls.sslSocketFactory(), false)
-        // The gateway is a Node https server: HTTP/1.1, one request per socket at a time.
         protocols = listOf(Protocol.HTTP_1_1)
-        // As Node does (SO_REUSEADDR), so the same port binds again while the closed sockets wait for the phone.
-        serverSocketFactory = object : ServerSocketFactory() {
-            override fun createServerSocket() = object : ServerSocket() {
-                init { super.setReuseAddress(true) }
-                override fun setReuseAddress(on: Boolean) {}
-            }
-            override fun createServerSocket(port: Int) = throw UnsupportedOperationException()
-            override fun createServerSocket(port: Int, backlog: Int) = throw UnsupportedOperationException()
-            override fun createServerSocket(port: Int, backlog: Int, address: InetAddress?) = throw UnsupportedOperationException()
-        }
+        serverSocketFactory = reuseFactory()
         start(InetAddress.getByName("127.0.0.1"), port)
     }
 

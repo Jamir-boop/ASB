@@ -15,9 +15,7 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.encodeToString
 import local.asb.companion.AsbApp
-import local.asb.companion.data.AsbJson
 import local.asb.companion.net.AsbError
 import local.asb.companion.net.DashboardResult
 
@@ -38,29 +36,13 @@ class CheckWorker(context: Context, parameters: WorkerParameters) : CoroutineWor
             try {
                 val reply = api.dashboard(null, false)
                 if (reply is DashboardResult.Fetched) withContext(Dispatchers.Main.immediate) {
-                    synchronized(app.store) {
-                        if (app.store.token == token && !app.store.revoked) {
-                            app.notifier.dropQuestionText(reply.dashboard.threads, reply.engine)
-                            val baseline = app.store.loadBaselineIfPaired(token, reply.engine)
-                            val nowMs = System.currentTimeMillis()
-                            if (shouldPost(inputData.getBoolean("manual", false), app.resumed)) {
-                                app.notifier.post(diff(baseline, reply.dashboard.threads, nowMs), reply.engine)
-                                app.notifier.cancelCleared(cleared(baseline, reply.dashboard.threads, reply.engine, nowMs))
-                                // An automatic check while the app is open must not mark new attention as seen.
-                                app.store.saveBaselineIfPaired(token,
-                                    AsbJson.encodeToString(update(baseline, reply.dashboard.threads, nowMs)), reply.engine)
-                            }
-                        }
-                    }
+                    // An automatic check while the app is open must not mark new attention as seen.
+                    applyDashboardCheck(app, token, reply,
+                        post = shouldPost(inputData.getBoolean("manual", false), app.resumed), dropQuestionText = true)
                 }
             } catch (cause: AsbError) {
                 if (cause === AsbError.NotPaired) withContext(Dispatchers.Main.immediate) {
-                    synchronized(app.store) {
-                        if (app.store.token == token) {
-                            app.store.revokeIfPaired(token)
-                            app.notifier.postRevoked()
-                        }
-                    }
+                    applyDashboardCheck(app, token, null, post = false)
                 }
                 // The next scheduled check handles offline and server failures without retries.
             }

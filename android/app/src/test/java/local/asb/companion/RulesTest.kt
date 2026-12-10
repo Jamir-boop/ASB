@@ -1,6 +1,7 @@
 package local.asb.companion
 
 import java.security.MessageDigest
+import java.time.ZoneOffset
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -9,24 +10,43 @@ import local.asb.companion.data.Palette
 import local.asb.companion.data.Thread
 import local.asb.companion.data.Message
 import local.asb.companion.ui.APP_FILTERS
+import local.asb.companion.ui.EmptyAction
 import local.asb.companion.ui.Filter
 import local.asb.companion.ui.MESSAGE_FLIGHT_LIMIT
 import local.asb.companion.ui.MESSAGE_MAX_AGE_MS
+import local.asb.companion.ui.MUTE_CHOICES
 import local.asb.companion.ui.MenuAction
 import local.asb.companion.ui.PanelControl
+import local.asb.companion.ui.PillCounts
 import local.asb.companion.ui.STATES
 import local.asb.companion.ui.actionNeedsAttention
+import local.asb.companion.ui.activeFilterChips
 import local.asb.companion.ui.attentionIndicator
 import local.asb.companion.ui.CompactMarkStyle
 import local.asb.companion.ui.CornerControl
 import local.asb.companion.ui.cardIndicator
 import local.asb.companion.ui.casefold
 import local.asb.companion.ui.compactMarkStyle
+import local.asb.companion.ui.copyReference
 import local.asb.companion.ui.cornerControls
 import local.asb.companion.ui.clockInterval
+import local.asb.companion.ui.emptyStateAction
 import local.asb.companion.ui.filteredRows
+import local.asb.companion.ui.filtersDescription
+import local.asb.companion.ui.homePath
+import local.asb.companion.ui.muteActive
+import local.asb.companion.ui.muteBody
+import local.asb.companion.ui.muteChoiceDescription
+import local.asb.companion.ui.muteChoiceLines
+import local.asb.companion.ui.muteFlagText
 import local.asb.companion.ui.pageRows
+import local.asb.companion.ui.pathMatch
+import local.asb.companion.ui.pendingHeader
+import local.asb.companion.ui.pillCounts
+import local.asb.companion.ui.pillDescription
+import local.asb.companion.ui.removeFilter
 import local.asb.companion.ui.ROW_PAGE
+import local.asb.companion.ui.showMoreCount
 import local.asb.companion.ui.indicatorMeaning
 import local.asb.companion.ui.keepIndexOnChange
 import local.asb.companion.ui.keptPosition
@@ -53,7 +73,7 @@ class RulesTest {
     private val fixture = listOf(
         Thread(id = "first", provider = "codex", providerLabel = "Codex",
             title = "Verify native session switching", cwd = "/example/ASB", projectName = "ASB",
-            state = "working", canOpen = true, updatedAtMs = now, nativeUnread = true, nativeAttention = true),
+            state = "working", canOpen = true, updatedAtMs = now, nativeAttention = true),
         Thread(id = "second", provider = "codex", providerLabel = "Codex",
             title = "Check keyboard focus after refresh", cwd = "/example/ASB", projectName = "ASB",
             state = "idle", canOpen = true, updatedAtMs = now - 60_000, pending = true, unread = true),
@@ -180,7 +200,7 @@ class RulesTest {
             Thread(id = "waiting-attention", provider = "codex", state = "waiting", questionAttention = true),
             Thread(id = "unknown-unread", provider = "codex", state = "unknown", unread = true),
             Thread(id = "idle-read", provider = "codex", state = "idle"),
-            Thread(id = "native-only", provider = "codex", state = "unknown", nativeUnread = true),
+            Thread(id = "native-only", provider = "codex", state = "unknown"),
             Thread(id = "archived-unread", provider = "codex", state = "idle", unread = true, archived = true),
             Thread(id = "claude-unread", provider = "claude-desktop-code", state = "idle", unread = true, title = "Find Claude"),
         )
@@ -256,7 +276,7 @@ class RulesTest {
         for ((row, expected) in listOf(
             Thread() to "", Thread(unread = true) to "dot", Thread(questionAttention = true) to "question",
             Thread(unread = true, questionAttention = true) to "question",
-            Thread(state = "working", manualUnread = true, nativeAttention = true, retainedUnread = true) to "",
+            Thread(state = "working", manualUnread = true, nativeAttention = true) to "",
             base to "discard", base.copy(unread = true) to "dot", base.copy(questionAttention = true) to "question",
             base.copy(actionRequired = true) to "question", base.copy(state = "idle", lastOutcome = "stopped") to "stop",
             base.copy(state = "idle") to "", Thread(state = "idle", lastOutcome = "stopped", unread = true) to "dot",
@@ -266,10 +286,10 @@ class RulesTest {
     }
 
     @Test fun menusKeepPermissionPinDiscardAndDrawerRules() {
-        for (row in listOf(Thread(unread = true), Thread(questionAttention = true), Thread(retainedUnread = true, unread = true))) {
+        for (row in listOf(Thread(unread = true), Thread(questionAttention = true))) {
             assertEquals(MenuAction("Read", "mark-read"), rowMenuActions(row).first())
         }
-        assertEquals(MenuAction("Unread", "mark-unread"), rowMenuActions(Thread(nativeUnread = true, nativeAttention = false)).first())
+        assertEquals(MenuAction("Unread", "mark-unread"), rowMenuActions(Thread(nativeAttention = false)).first())
         assertEquals(listOf("mark-unread", "unpin", "pin-up", "pin-down"),
             rowMenuActions(Thread(pinned = true)).map { it.action })
         // A required action has Read while it is unread (an older engine sends no read mark), and Unread after Read.
@@ -340,7 +360,7 @@ class RulesTest {
     }
 
     @Test fun waitingDrawerQuestionNamesItsWaitKind() {
-        val row = Thread(state = "waiting", drawer = true, questionPending = true, questionAttention = false)
+        val row = Thread(state = "waiting", drawer = true, questionAttention = false)
         assertEquals("Asks a question.", rowPanelNote(row))
         assertEquals("Question needs attention", indicatorMeaning(row, attentionIndicator(row, drawer = true)))
         val out = row.copy(drawer = false, questionAttention = true)
@@ -620,7 +640,7 @@ class RulesTest {
         val now = 1_800_000_000_000L
         val palette = Palette()
         val permission = Thread(state = "waiting", actionRequired = true, actionAttention = false, drawer = true)
-        val question = Thread(state = "waiting", questionPending = true, drawer = true)
+        val question = Thread(state = "waiting", drawer = true)
         val dot = Thread(state = "idle", completionAttention = true, drawer = true)
         // The drawer control of a Waiting row names the wait; other rows keep the unread words.
         for (row in listOf(permission, question))
@@ -655,5 +675,54 @@ class RulesTest {
         assertEquals(200, pageRows(rows, ROW_PAGE * 2).size)
         assertEquals(250, pageRows(rows, ROW_PAGE * 3).size)
         assertEquals(3, pageRows(rows.take(3), ROW_PAGE).size)
+        assertEquals(30, showMoreCount(130 - ROW_PAGE))
+        assertEquals(ROW_PAGE, showMoreCount(250 - ROW_PAGE))
+    }
+
+    @Test fun copyReferenceAndMuteRules() {
+        val utc = ZoneOffset.UTC
+        val t = 1_800_014_400_000L
+        val row = Thread(id = "one", title = "fix upload")
+        val ref = "asb:1/0123456789abcdef/claude-local/local_1"
+        val compact = "asb:0123/abcdefgh"
+        assertEquals(compact to "", copyReference(row.copy(reference = ref, compactReference = compact)))
+        assertEquals(ref to "", copyReference(row.copy(reference = ref, compactReference = "asb:0123/ab cd")))
+        assertEquals(null to "travel-laptop has an older ASB. Update ASB on that machine.",
+            copyReference(row.copy(referenceUnavailable = "old-peer", machineName = "travel-laptop", remote = true)))
+        assertEquals(null to "The ASB engine on the PC is older. Update ASB on the PC.", copyReference(row))
+        assertNull(copyReference(row.copy(reference = "asb:1/a b")).first)
+        assertEquals(listOf("""{"durationMs":1800000}""", """{"durationMs":3600000}""", """{"durationMs":28800000}""",
+            """{"durationMs":86400000}""", "{}"), MUTE_CHOICES.map { muteBody(it.second) })
+        assertEquals("30 min" to "until 12:30", muteChoiceLines("30 min", 1_800_000L, t, utc))
+        assertEquals("1 day, until Saturday 12:00", muteChoiceDescription("1 day", 86_400_000L, t, utc))
+        val timed = row.copy(muted = true, mutedUntilMs = t + 9_000_000)
+        assertTrue(muteActive(timed, t))
+        assertEquals("Muted until 14:30", muteFlagText(timed, t, utc))
+        assertFalse(muteActive(timed, timed.mutedUntilMs))
+        assertEquals("mute", panelFocusReturn("mute:8 hours", emptyMap()))
+    }
+
+    @Test fun listPillsFilterChipsPathMatchAndEmptyState() {
+        val rows = listOf(
+            Thread(id = "pin", pinned = true, pending = true, unread = true, state = "idle"),
+            Thread(id = "q", pending = true, questionAttention = true, state = "waiting"),
+            Thread(id = "w", state = "working", workingSinceMs = now),
+            Thread(id = "d", drawer = true, unread = true, state = "idle"),
+        )
+        val expected = PillCounts(pending = 2, working = 1, drawer = 1)
+        assertEquals(expected, pillCounts(rows, Filter(query = "none", app = "codex")))
+        assertEquals("Working, 1 session", pillDescription("Working", 1))
+        val sorted = filteredRows(rows, Filter())
+        assertEquals(listOf(1), sorted.indices.filter { pendingHeader(sorted, it) })
+        assertEquals(emptyList<Pair<String, String>>(), activeFilterChips(Filter(pendingOnly = true, states = setOf("working"))))
+        val f = Filter(states = setOf("waiting", "idle"), app = "codex", archived = true)
+        assertEquals("Filters, 4 on", filtersDescription(f))
+        assertEquals(STATES.toSet(), removeFilter(Filter(states = setOf("idle")), "state:idle").states)
+        val pathRow = Thread(title = "upload", projectName = "app", cwd = "/home/dev/work/acme/app")
+        assertEquals("~/work/acme/app", pathMatch(pathRow, "acme"))
+        assertEquals("", pathMatch(pathRow, "upload"))
+        assertEquals("~\\src", homePath("C:\\Users\\dev\\src"))
+        assertEquals(EmptyAction.NONE, emptyStateAction(hasDashboard = false, hasThreads = false, offline = true))
+        assertEquals(EmptyAction.CLEAR, emptyStateAction(hasDashboard = true, hasThreads = true, offline = true))
     }
 }

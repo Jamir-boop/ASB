@@ -144,11 +144,10 @@ class ModelsTest {
         assertFalse(AsbJson.decodeFromString<Thread>("""{"id":"one"}""").alert)
     }
 
-    @Test fun helloReadsTheMachineIdAndEnginesAndOlderPcsSendNeither() {
-        assertEquals(Pair("", emptyList<Engine>()), AsbJson.decodeFromString<Hello>("""{"api":1}""").let { it.machineId to it.engines })
+    @Test fun helloReadsEnginesAndOlderPcsSendNone() {
+        assertEquals(emptyList<Engine>(), AsbJson.decodeFromString<Hello>("""{"api":1}""").engines)
         val hello = AsbJson.decodeFromString<Hello>("""{"api":1,"machineId":"aaaaaaaaaaaaaaaa","engines":[{"machineId":"bbbbbbbbbbbbbbbb",
             "name":"homeLP","port":4630,"fingerprint":"${"b".repeat(64)}","addresses":[{"kind":"zerotier","address":"10.147.0.2"}],"future":1}]}""")
-        assertEquals("aaaaaaaaaaaaaaaa", hello.machineId)
         assertEquals(listOf(Engine("bbbbbbbbbbbbbbbb", "homeLP", 4630, "b".repeat(64), listOf(Endpoint("zerotier", "10.147.0.2")))), hello.engines)
     }
 }

@@ -475,18 +475,19 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
     val latest = rememberUpdatedState(state)
     LaunchedEffect(engine) {
         api.engineName(engine)?.takeIf { it.isNotBlank() }?.let { machineName = it }
-        filesAvailable = api.filesAvailable(engine)
     }
     BackHandler(enabled = mention.shown) { dismissMention() }
     BackHandler(enabled = !mention.shown, onBack = onBack)
     // A send-only row (an agy session) reads no chat: no /chat request, and the note above the composer explains it.
     val readable = chatReadable(row)
     LaunchedEffect(api, engine, id, lifecycle, pollKey, readable) {
-        if (!readable) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            // An older PC sends no chatTools flag: then the chat asks without `tools=1`.
-            val tools = api.chatTools(engine)
+            // One hello for both flags; an older PC or failed hello keeps both false.
+            val hello = try { api.hello(engine) } catch (_: AsbError) { null }
+            filesAvailable = hello?.files ?: false
+            val tools = hello?.chatTools ?: false
             chatTools = tools
+            if (!readable) return@repeatOnLifecycle
             var previousReply = latest.value.reply
             var previousTurns = latest.value.reply?.turns
             chatPolls(latest.value) { etag -> api.chat(id, engine, tools = tools, etag = etag) }.collect { next ->

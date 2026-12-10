@@ -7,6 +7,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.nullable
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.descriptors.PrimitiveKind
 import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
 import kotlinx.serialization.encoding.Decoder
@@ -66,12 +67,9 @@ object CountSerializer : KSerializer<Int> {
 data class Dashboard(
     @Serializable(with = MillisSerializer::class)
     val generatedAtMs: Long = 0,
-    val performance: JsonObject = JsonObject(emptyMap()),
     val persistentUnread: Boolean = true,
-    val pinnedOrder: List<String> = emptyList(),
     val providers: List<Provider> = emptyList(),
     val refreshIntervalMs: Long = 5000,
-    val summary: JsonObject = JsonObject(emptyMap()),
     val threads: List<Thread> = emptyList(),
     @Serializable(with = MessageListSerializer::class)
     val messages: List<Message> = emptyList(),
@@ -104,10 +102,7 @@ data class UndeliveredMessage(val atMs: Long, val reason: String, val preview: S
 @Serializable
 data class Thread(
     val id: String = "",
-    val externalId: String = "",
-    val sourceId: String = "",
     val sourceLabel: String = "",
-    val sourceNumber: Int = 0,
     val sourceCount: Int = 0,
     val sourceColor: String = "",
     val sourceShowMarker: Boolean = true,
@@ -122,7 +117,6 @@ data class Thread(
     val archived: Boolean = false,
     @Serializable(with = MillisSerializer::class)
     val updatedAtMs: Long = 0,
-    val subagentCount: Int = 0,
     // Running background commands and agents; sent only when 1 or more, never by an older engine.
     @Serializable(with = CountSerializer::class) val backgroundCommands: Int = 0,
     @Serializable(with = CountSerializer::class) val backgroundAgents: Int = 0,
@@ -130,9 +124,6 @@ data class Thread(
     val reason: String = "",
     @Serializable(with = MillisSerializer::class)
     val workingSinceMs: Long = 0,
-    val nativeUnread: Boolean? = null,
-    val readStatus: String = "",
-    val questionPending: Boolean = false,
     // The pending question (at most 300 characters), sent only while the PC switch for message text is on. It stays in memory:
     // the Needs input notification shows it, and no saved value or log line holds it.
     val questionText: String = "",
@@ -154,7 +145,6 @@ data class Thread(
     @Serializable(with = MillisSerializer::class)
     val limitResetsAtMs: Long = 0,
     val canOpen: Boolean = false,
-    val appDeepLink: String = "",
     val discardResult: Boolean = false,
     val pinIndex: Int = -1,
     val pinned: Boolean = false,
@@ -163,8 +153,6 @@ data class Thread(
     val nativeAttention: Boolean = false,
     val failedAttention: Boolean = false,
     val completionAttention: Boolean = false,
-    val retainedUnread: Boolean = false,
-    val retainedUnreadSource: String = "",
     val drawer: Boolean = false,
     // The start of an active mute, else 0.
     @Serializable(with = MillisSerializer::class) val mutedAtMs: Long = 0,
@@ -177,13 +165,10 @@ data class Thread(
     // The compact absolute reference (asb:<m>/<h>); an older engine sends none.
     val compactReference: String = "",
     val referenceUnavailable: String = "",
-    // The app reference that the board copies as Relative, for example claude-desktop-code/local_<id>.
-    val sessionReference: String = "",
     val unread: Boolean = false,
     // The unread mark comes from a failed or usage-limit stop; an older engine sends none.
     val alert: Boolean = false,
     val pending: Boolean = false,
-    val pendingSource: String = "",
     val machineId: String = "",
     val machineName: String = "",
     val remote: Boolean = false,
@@ -362,6 +347,18 @@ data class Provider(
     val message: String = "",
 )
 
+/** An optional JSON boolean: absent or non-boolean is null, so a bad value cannot fail hello. */
+private object OptionalBooleanSerializer : KSerializer<Boolean?> {
+    override val descriptor = Boolean.serializer().nullable.descriptor
+
+    override fun deserialize(decoder: Decoder): Boolean? =
+        if (decoder is JsonDecoder) (decoder.decodeJsonElement() as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull
+        else decoder.decodeSerializableValue(Boolean.serializer().nullable)
+
+    override fun serialize(encoder: Encoder, value: Boolean?) =
+        encoder.encodeSerializableValue(Boolean.serializer().nullable, value)
+}
+
 @Serializable
 data class Hello(
     val api: Int = 0,
@@ -370,10 +367,10 @@ data class Hello(
     val serverName: String = "",
     /** The addresses the gateway listens on now; empty from a PC before version 2 links. */
     val addresses: List<Endpoint> = emptyList(),
-    val machineId: String = "",
     val engines: List<Engine> = emptyList(),
-    /** The PC switch Send messages from phones is ready; an older PC sends none. */
-    val message: Boolean = false,
+    /** Whether the PC switch for message text is on; null from an older PC that has no such switch. */
+    @Serializable(with = OptionalBooleanSerializer::class)
+    val sendText: Boolean? = null,
     /** The chat reply has tool items while the app asks with `tools=1`; an older PC sends none. */
     val chatTools: Boolean = false,
     /** The phone can upload files while the files route is available; an older PC sends none. */
@@ -395,7 +392,6 @@ data class PairReply(
     val deviceId: String = "",
     val token: String = "",
     val serverName: String = "",
-    val asbVersion: String = "",
     val api: Int = 0,
 )
 

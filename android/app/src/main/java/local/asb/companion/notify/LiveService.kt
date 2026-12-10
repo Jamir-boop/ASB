@@ -27,11 +27,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.serialization.encodeToString
 import local.asb.companion.AsbApp
 import local.asb.companion.MainActivity
 import local.asb.companion.R
-import local.asb.companion.data.AsbJson
 import local.asb.companion.data.Thread
 import local.asb.companion.net.AsbApi
 import local.asb.companion.net.AsbError
@@ -278,14 +276,7 @@ class LiveService : Service() {
                             etag = if (app.resumed) null else reply.etag
                             etagEngine = reply.engine
                             val threads = reply.dashboard.threads
-                            synchronized(app.store) {
-                                if (!app.resumed && app.store.token == token && !app.store.revoked) {
-                                    val baseline = app.store.loadBaselineIfPaired(token, reply.engine)
-                                    app.notifier.post(diff(baseline, threads, nowMs), reply.engine)
-                                    app.notifier.cancelCleared(cleared(baseline, threads, reply.engine, nowMs))
-                                    app.store.saveBaselineIfPaired(token, AsbJson.encodeToString(update(baseline, threads, nowMs)), reply.engine)
-                                }
-                            }
+                            applyDashboardCheck(app, token, reply, post = !app.resumed)
                             own = LiveUpdate(threads, nowMs, reply.engine).also { app.liveUpdates.value = it }
                         }
                         DashboardResult.NotModified -> last?.let { own = it.copy(atMs = nowMs).also { u -> app.liveUpdates.value = u } }
@@ -295,14 +286,10 @@ class LiveService : Service() {
                         try { current.hello() } catch (_: AsbError) {}
                     }
                 } catch (cause: AsbError) {
-                    if (cause === AsbError.NotPaired) synchronized(app.store) {
-                        if (app.store.token == token) {
-                            app.store.revokeIfPaired(token)
-                            app.notifier.postRevoked()
-                            // The pairing is gone: stop now, so the shade does not also show Offline.
-                            stopSelf()
-                            return
-                        }
+                    if (cause === AsbError.NotPaired && applyDashboardCheck(app, token, null, post = false)) {
+                        // The pairing is gone: stop now, so the shade does not also show Offline.
+                        stopSelf()
+                        return
                     }
                     offline = true
                     show()

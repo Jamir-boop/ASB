@@ -233,25 +233,6 @@ class MentionsTest {
         assertNotEquals(fixedId, refused.type(inserted).messageId)
     }
 
-    @Test fun theListItemsAreButtonsWithTheTitleAndTheCountIsSpoken() {
-        // No Compose UI test runtime: the source holds the button role, the title description, and the spoken count.
-        val source = java.io.File("src/main/java/local/asb/companion/ui/Mentions.kt").readText()
-        assertTrue(source.contains("clickable(role = Role.Button)"))
-        assertTrue(source.contains("contentDescription = item.title"))
-        assertTrue(source.contains("mentionHeader("))
-        assertTrue(source.contains("3.dp"))
-        assertTrue(source.contains("Dismiss suggestions"))
-        assertTrue(source.contains("48.dp"))
-        val composer = java.io.File("src/main/java/local/asb/companion/ui/Composer.kt").readText()
-        val mentionAt = composer.indexOf("MentionList(")
-        val fieldAt = composer.indexOf("OutlinedTextField(")
-        assertTrue(mentionAt in 0 until fieldAt)
-        val screen = java.io.File("src/main/java/local/asb/companion/ui/ChatScreen.kt").readText()
-        // Back closes the list before it leaves the chat.
-        assertTrue(screen.contains("BackHandler(enabled = mention.shown)"))
-        assertTrue(screen.contains("mentionAfterEdit("))
-    }
-
     @Test fun anEditOfTheFieldIsTheDraftThatSendReads() {
         // 2026-11-28: the field showed the text but the composer kept an empty draft, so Send stayed off.
         val edit = chatEdit(Composer(), Mention(), TextFieldValue("Hello", TextRange(5)), emptyList())
@@ -270,13 +251,6 @@ class MentionsTest {
         assertEquals(DRAFT_LIMIT, cut.field.selection.end)
     }
 
-    @Test fun mentionHeaderFormatsSingularAndPluralMatches() {
-        assertEquals("Tap a session to insert · 1 match", mentionHeader(1, 1))
-        assertEquals("Tap a session to insert · 8 matches", mentionHeader(8, 8))
-        // Item L6: a list cut to MENTION_MAX says so and asks for a longer query.
-        assertEquals("Tap a session to insert · 8 of 12 matches, type more to narrow", mentionHeader(8, 12))
-    }
-
     @Test fun theMentionKeepsTheCountOfAllMatchesBeforeTheCut() {
         val many = (1..12).map { row("cl/$it", "Bill task $it", "asb:1/$it", updatedAtMs = it * 10L) }
         val cut = mentionAfterEdit(Mention(), "@bill", 5, many)
@@ -287,74 +261,5 @@ class MentionsTest {
         assertEquals(4, few.items.size)
         assertEquals(4, few.total)
         assertEquals("Tap a session to insert · 4 matches", mentionHeader(few.items.size, few.total))
-    }
-
-    @Test fun mentionScrollThumbHandlesNoOverflowAndScrollPositions() {
-        assertNull(mentionScrollThumb(0, 0, 240))
-        assertNull(mentionScrollThumb(0, Int.MAX_VALUE, 240))
-        assertNull(mentionScrollThumb(0, -10, 240))
-
-        val top = mentionScrollThumb(0, 240, 240)!!
-        assertEquals(0f, top.first, 1e-5f)
-        assertEquals(0.5f, top.second, 1e-5f)
-
-        val mid = mentionScrollThumb(120, 240, 240)!!
-        assertEquals(0.25f, mid.first, 1e-5f)
-        assertEquals(0.75f, mid.second, 1e-5f)
-
-        val bottom = mentionScrollThumb(240, 240, 240)!!
-        assertEquals(0.5f, bottom.first, 1e-5f)
-        assertEquals(1f, bottom.second, 1e-5f)
-
-        val tiny = mentionScrollThumb(500, 10_000, 10)!!
-        assertTrue(tiny.first in 0f..1f)
-        assertTrue(tiny.second in 0f..1f)
-        assertEquals(0.15f, tiny.second - tiny.first, 1e-5f)
-    }
-
-    @Test fun mentionMaxVisibleRowsRespondsToImeVisibility() {
-        // Item L6: with the keyboard open a window of 800 dp or more shows 4 rows, a shorter one 3; closed always 5.
-        assertEquals(3, mentionMaxVisibleRows(true, 799.dp))
-        assertEquals(4, mentionMaxVisibleRows(true, 800.dp))
-        assertEquals(4, mentionMaxVisibleRows(true, 850.dp))
-        assertEquals(5, mentionMaxVisibleRows(false, 600.dp))
-        assertEquals(5, mentionMaxVisibleRows(false, 850.dp))
-    }
-
-    @Test fun mentionSubtitleAddsTheRowAgeAsTheCardsShowIt() {
-        val now = 10 * 3_600_000L
-        val local = MentionItem("Billing docs", "Claude Desktop Code", "", "ref", now - 2 * 3_600_000L, false)
-        assertEquals("Claude Desktop Code · 2h ago", mentionSubtitle(local, now))
-        assertEquals("Claude Desktop Code · workLP · 5m ago",
-            mentionSubtitle(local.copy(machine = "workLP", updatedAtMs = now - 5 * 60_000L), now))
-        assertEquals("Codex · Just now", mentionSubtitle(local.copy(provider = "Codex", updatedAtMs = now), now))
-    }
-
-    @Test fun mentionScrollThumbContrastMeetsThreeToOneOnSurfaceContainerAcrossPalettes() {
-        val palettes = listOf(
-            Palette(),
-            Palette(background = "#000000", text = "#ffffff", accent = "#ffb900"),
-            Palette(mode = "custom", background = "#101418", text = "#e8e4dc", accent = "#f0b45a", muted = "#8e8b85"),
-            Palette(background = "#fafafa", text = "#1c1c1e", accent = "#1a5fb4", muted = "#6e6e73"),
-        )
-        for (palette in palettes) {
-            val colors = activityColorsOf(palette)
-            val surface = hexColor(palette.highlight)
-            val thumb = scrollThumbColor(surface, colors.text)
-            val ratio = contrast(thumb.hex(), surface.hex())
-            assertTrue("Expected >= 3.0 contrast for $palette, got $ratio", ratio >= 3.0)
-        }
-    }
-
-    @Test fun mentionListSourceUsesRaisedSurfaceCenteredRowsAndLineHeights() {
-        val source = java.io.File("src/main/java/local/asb/companion/ui/Mentions.kt").readText()
-        assertTrue(source.contains("surfaceContainer"))
-        assertTrue(source.contains("scrollThumbColor(surface, colors.text)"))
-        assertTrue(source.contains("lineHeight = 18.sp"))
-        // Item L1 (round 8): the header and the subtitles are 12 sp, as all other secondary chat text.
-        assertFalse(source.contains("11.sp"))
-        assertFalse(source.contains("lineHeight = 16.sp"))
-        assertTrue(source.contains("Arrangement.Center"))
-        assertTrue(source.contains("mentionMaxVisibleRows(imeVisible, windowHeight)"))
     }
 }

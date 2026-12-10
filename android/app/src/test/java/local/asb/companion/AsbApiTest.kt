@@ -47,32 +47,24 @@ import org.junit.Before
 import org.junit.Test
 
 class AsbApiTest {
-    private lateinit var server: MockWebServer
-    private lateinit var fingerprint: String
-    private lateinit var tls: HandshakeCertificates
+    private lateinit var fixture: TlsTestServer
+    private val server: MockWebServer get() = fixture.server
+    private val fingerprint: String get() = fixture.fingerprint
+    private val tls: HandshakeCertificates get() = fixture.tls
     private val token = "t".repeat(43)
     private val deviceId = "012345abcdef"
     private val hello = """{"api":1,"asbVersion":"1.8.1","deviceId":"$deviceId","serverName":"Test PC"}"""
 
-    @Before fun start() {
-        val certificate = HeldCertificate.Builder().commonName("ASB test").ecdsa256().build()
-        fingerprint = sha256Hex(certificate.certificate.encoded)
-        tls = HandshakeCertificates.Builder().heldCertificate(certificate).build()
-        server = MockWebServer().apply {
-            useHttps(tls.sslSocketFactory(), false)
-            start(InetAddress.getByName("127.0.0.1"), 0)
-        }
-    }
+    @Before fun start() { fixture = TlsTestServer.start() }
 
     private val peers = mutableListOf<MockWebServer>()
 
     @After fun stop() {
-        server.shutdown()
+        fixture.shutdown()
         peers.forEach { it.shutdown() }
     }
 
-    private fun api(pin: String = fingerprint, onNotPaired: () -> Unit = {}) =
-        AsbApi(MemoryPaths(listOf(Endpoint("lan", "127.0.0.1"))), server.port, pin, token, onNotPaired = onNotPaired)
+    private fun api(pin: String = fingerprint, onNotPaired: () -> Unit = {}) = fixture.api(token, pin, onNotPaired = onNotPaired)
 
     private suspend fun failure(block: suspend () -> Unit): AsbError {
         try { block() } catch (error: AsbError) { return error }
@@ -608,15 +600,15 @@ class AsbApiTest {
 
     @Test fun helloSendTextSaysIfThePcSendsMessageText() = runBlocking {
         server.enqueue(MockResponse().setBody(hello.dropLast(1) + ""","sendText":true}"""))
-        assertEquals(true, api().messageText(""))
+        assertEquals(true, api().hello("").sendText)
         assertEquals("/phone/v1/hello", server.takeRequest().path)
         server.enqueue(MockResponse().setBody(hello.dropLast(1) + ""","sendText":false}"""))
-        assertEquals(false, api().messageText(""))
+        assertEquals(false, api().hello("").sendText)
         // An older PC has no switch; a string is not a switch.
         server.enqueue(MockResponse().setBody(hello))
-        assertNull(api().messageText(""))
+        assertNull(api().hello("").sendText)
         server.enqueue(MockResponse().setBody(hello.dropLast(1) + ""","sendText":"true"}"""))
-        assertNull(api().messageText(""))
+        assertNull(api().hello("").sendText)
     }
 
     @Test fun onlyA200DashboardReplyKeepsItsEtag() = runBlocking {

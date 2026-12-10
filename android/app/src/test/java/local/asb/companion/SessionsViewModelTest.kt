@@ -79,22 +79,17 @@ class SessionsViewModelTest {
     private val polls = mutableListOf<Job>()
     private val baselines = mutableListOf<Map<String, Mark>>()
     private val palettes = mutableListOf<Palette>()
-    private lateinit var server: MockWebServer
-    private lateinit var fingerprint: String
-    private lateinit var certificates: HandshakeCertificates
+    private lateinit var fixture: TlsTestServer
+    private val server: MockWebServer get() = fixture.server
+    private val fingerprint: String get() = fixture.fingerprint
+    private val certificates: HandshakeCertificates get() = fixture.tls
     private var revoked = false
     private val networks = MutableStateFlow(0L)
     private val helloReply = MockResponse().setBody("""{"api":1,"asbVersion":"1.8.1","deviceId":"0123456789ab","serverName":"Test PC"}""")
 
     @Before fun start() {
         Dispatchers.setMain(dispatcher)
-        val certificate = HeldCertificate.Builder().commonName("ASB sessions test").ecdsa256().build()
-        fingerprint = sha256Hex(certificate.certificate.encoded)
-        certificates = HandshakeCertificates.Builder().heldCertificate(certificate).build()
-        server = MockWebServer().apply {
-            useHttps(certificates.sslSocketFactory(), false)
-            start(InetAddress.getByName("127.0.0.1"), 0)
-        }
+        fixture = TlsTestServer.start("ASB sessions test")
     }
 
     @After fun stop() = runBlocking {
@@ -370,7 +365,7 @@ class SessionsViewModelTest {
             Thread(id = "done", state = "idle", completionAttention = true),
             Thread(id = "failed", state = "idle", failedAttention = true),
         ))
-        assertTrue(diff(stored, reset.threads, nowMs).isEmpty())
+        assertTrue(diff(stored, reset.threads).isEmpty())
         server.enqueue(response(reset))
         model.refresh()
         await { !model.state.value.refreshing }

@@ -97,7 +97,7 @@ class ApprovalCardTest {
     }
 
     @Test fun theSavedBaselineHasNoApprovalText() {
-        val saved = AsbJson.encodeToString(update(null, listOf(row("""{"id":"one","actionRequired":true,"approval":$toolJson}""")), 1000))
+        val saved = AsbJson.encodeToString(update(null, listOf(row("""{"id":"one","actionRequired":true,"approval":$toolJson}"""))))
         assertEquals(id, AsbJson.decodeFromString<Map<String, Mark>>(saved).getValue("one").approvalRequestId)
         for (text in listOf("npm test", "made-up tests", "Command")) assertFalse(text, saved.contains(text))
     }
@@ -248,7 +248,7 @@ class ApprovalCardTest {
     }
 
     @Test fun aNotificationOfARowWithAQuestionAndAnApprovalSaysWaitingForApproval() {
-        val both = Thread(id = "one", state = "waiting", questionPending = true, questionAttention = true, actionRequired = true,
+        val both = Thread(id = "one", state = "waiting", questionAttention = true, actionRequired = true,
             actionAttention = true, approval = tool, question = question)
         assertEquals("Waiting for approval · the PC", notificationTitle(both, BIT_INPUT, "the PC"))
         assertEquals("Needs your answer · the PC", notificationTitle(both.copy(actionRequired = false, actionAttention = false, approval = null),

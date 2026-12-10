@@ -12,6 +12,7 @@ import local.asb.companion.notify.liveBadge
 import local.asb.companion.notify.liveIntervalMs
 import local.asb.companion.notify.liveLines
 import local.asb.companion.notify.liveOfflineText
+import local.asb.companion.notify.liveText
 import local.asb.companion.notify.liveTitle
 import local.asb.companion.notify.newlyDone
 import org.junit.Assert.assertEquals
@@ -28,6 +29,8 @@ class LiveNotificationTest {
 
     @Test fun titleCountsUnarchivedPendingAndWorkingRowsWithNoTotal() {
         assertEquals("0 pending · 0 working", liveTitle(emptyList()))
+        assertEquals("2 pending", liveTitle(listOf(row("a", pending = true), row("b", pending = true))))
+        assertEquals("1 working", liveTitle(listOf(row("a", "working"))))
         assertEquals("1 pending · 1 working", liveTitle(listOf(row("a", "working", pending = true))))
         assertEquals("1 pending · 1 working", liveTitle(listOf(
             row("a", "working"), row("b", pending = true),
@@ -35,16 +38,20 @@ class LiveNotificationTest {
         )))
     }
 
-    @Test fun linesListWorkingTitlesThenTheRest() {
+    @Test fun linesListPendingThenWorkingWithOverflows() {
         assertEquals(listOf("No session is working."), liveLines(listOf(row("a"), row("b", "working", archived = true))))
-        // As the cards: a row with no title is Untitled session, not its folder.
-        assertEquals(listOf("Working: Task a, Untitled session, Untitled session"), liveLines(listOf(
-            row("a", "working"), Thread(id = "b", state = "working", projectName = "proj"),
-            Thread(id = "c", state = "working"), row("d", "waiting"),
+        assertEquals("No session is working.", liveText(liveLines(emptyList())))
+        assertEquals(listOf("Working: Task a, Untitled session"), liveLines(listOf(
+            row("a", "working"), Thread(id = "b", state = "working", projectName = "proj"), row("d", "waiting"),
         )))
-        val many = (1..8).map { row("$it", "working") }
-        assertEquals(listOf("Working: " + ((1..6).map { "Task $it" } + "+2 more").joinToString(", ")), liveLines(many))
-        assertEquals(listOf("Working: " + (1..6).joinToString(", ") { "Task $it" }), liveLines(many.take(6)))
+        val pending = (1..5).map { row("p$it", pending = true).copy(updatedAtMs = 100L - it) }
+        val working = (1..4).map { row("w$it", "working") }
+        val lines = liveLines(pending + working)
+        assertEquals(listOf("Pending: Task p1, Task p2, Task p3, +2 more", "Working: Task w1, Task w2, +2 more"), lines)
+        assertEquals("Pending: Task p1, Task p2, Task p3, +2 more · Working: Task w1, Task w2, +2 more", liveText(lines))
+        // A pending row that works is listed once, with the pending titles.
+        assertEquals(listOf("Pending: Task both", "Working: Task w1"),
+            liveLines(listOf(row("w1", "working"), row("both", "working", pending = true))))
     }
 
     @Test fun intervalWithWorkingRowsAndNetworkChanges() {

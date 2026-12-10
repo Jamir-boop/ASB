@@ -29,10 +29,10 @@ internal fun actionOpened(reply: JsonObject): Boolean = (reply["opened"] as? Jso
 
 // A merge may only clear bits: a bit that the action reply adds was never notified. The old times stay, so a newer
 // result still notifies.
-internal fun mergeActionBaseline(baseline: Map<String, Mark>?, row: Thread, nowMs: Long): Map<String, Mark>? =
+internal fun mergeActionBaseline(baseline: Map<String, Mark>?, row: Thread): Map<String, Mark>? =
     baseline?.let {
         val old = it[row.key] ?: Mark(0)
-        it + (row.key to old.copy(bits = old.bits and update(it, listOf(row), nowMs).getValue(row.key).bits))
+        it + (row.key to old.copy(bits = old.bits and update(it, listOf(row)).getValue(row.key).bits))
     }
 
 /** The session of a notification action; a notification from before the machine group has no key and no engine. */
@@ -87,7 +87,7 @@ class ActionReceiver : BroadcastReceiver() {
                             synchronized(app.store) {
                                 if (app.store.token == token) {
                                     if (!app.store.revoked && updated != null) mergeActionBaseline(app.store.loadBaselineIfPaired(token, engine),
-                                        updated, System.currentTimeMillis())?.let {
+                                        updated)?.let {
                                         app.store.saveBaselineIfPaired(token, AsbJson.encodeToString(it), engine)
                                     }
                                     app.notifier.cancel(tag, notificationId)

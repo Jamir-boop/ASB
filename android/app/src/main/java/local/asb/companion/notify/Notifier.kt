@@ -15,10 +15,13 @@ import android.net.Uri
 import android.os.Build
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.launch
+import kotlinx.serialization.encodeToString
 import local.asb.companion.AsbApp
 import local.asb.companion.MainActivity
 import local.asb.companion.R
+import local.asb.companion.data.AsbJson
 import local.asb.companion.data.Thread
+import local.asb.companion.net.DashboardResult
 import local.asb.companion.ui.actionNeedsAttention
 import local.asb.companion.ui.cardTitle
 import local.asb.companion.ui.openMachine
@@ -347,4 +350,34 @@ class Notifier(private val app: AsbApp) {
         }
         return PendingIntent.getBroadcast(app, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
+}
+
+/**
+ * Applies a background dashboard read under [app.store]: when [reply] is null, revokes [token] and posts the revoked alert;
+ * otherwise posts new alerts, cancels cleared ones, and saves the new baseline when [post] is true. Returns true when [token]
+ * was still current (and unrevoked for a dashboard read).
+ */
+internal fun applyDashboardCheck(
+    app: AsbApp,
+    token: String,
+    reply: DashboardResult.Fetched?,
+    post: Boolean,
+    dropQuestionText: Boolean = false,
+): Boolean = synchronized(app.store) {
+    if (app.store.token != token) return@synchronized false
+    if (reply == null) {
+        app.store.revokeIfPaired(token)
+        app.notifier.postRevoked()
+        return@synchronized true
+    }
+    if (app.store.revoked) return@synchronized false
+    val threads = reply.dashboard.threads
+    if (dropQuestionText) app.notifier.dropQuestionText(threads, reply.engine)
+    if (post) {
+        val baseline = app.store.loadBaselineIfPaired(token, reply.engine)
+        app.notifier.post(diff(baseline, threads), reply.engine)
+        app.notifier.cancelCleared(cleared(baseline, threads, reply.engine))
+        app.store.saveBaselineIfPaired(token, AsbJson.encodeToString(update(baseline, threads)), reply.engine)
+    }
+    true
 }

@@ -83,7 +83,7 @@ class QuestionCardTest {
     }
 
     @Test fun theSavedBaselineHasNoQuestion() {
-        val saved = AsbJson.encodeToString(update(null, listOf(row("""{"id":"one","questionAttention":true,"question":$validJson}""")), 1000))
+        val saved = AsbJson.encodeToString(update(null, listOf(row("""{"id":"one","questionAttention":true,"question":$validJson}"""))))
         assertFalse(saved.contains("Which order"))
         assertFalse(saved.contains("Oldest"))
         val preferences = MemoryPreferences(mutableMapOf("token" to "paired"))

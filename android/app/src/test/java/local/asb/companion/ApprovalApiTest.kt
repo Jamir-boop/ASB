@@ -1,20 +1,13 @@
 package local.asb.companion
 
-import java.net.InetAddress
 import kotlinx.coroutines.runBlocking
-import local.asb.companion.data.Endpoint
 import local.asb.companion.net.AnswerReply
-import local.asb.companion.net.AsbApi
 import local.asb.companion.net.AsbError
 import local.asb.companion.net.Decision
-import local.asb.companion.net.MemoryPaths
 import local.asb.companion.net.ROUTE_NOT_AVAILABLE
-import local.asb.companion.net.sha256Hex
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy
-import okhttp3.tls.HandshakeCertificates
-import okhttp3.tls.HeldCertificate
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -24,22 +17,15 @@ import org.junit.Test
 
 /** The decision body on the answer route, and the reply of each status. */
 class ApprovalApiTest {
-    private lateinit var server: MockWebServer
-    private lateinit var fingerprint: String
+    private lateinit var tls: TlsTestServer
+    private val server: MockWebServer get() = tls.server
     private val requestId = "0123456789abcdef0123456789abcdef"
 
-    @Before fun start() {
-        val certificate = HeldCertificate.Builder().commonName("ASB approval test").ecdsa256().build()
-        fingerprint = sha256Hex(certificate.certificate.encoded)
-        server = MockWebServer().apply {
-            useHttps(HandshakeCertificates.Builder().heldCertificate(certificate).build().sslSocketFactory(), false)
-            start(InetAddress.getByName("127.0.0.1"), 0)
-        }
-    }
+    @Before fun start() { tls = TlsTestServer.start("ASB approval test") }
 
-    @After fun stop() = server.shutdown()
+    @After fun stop() = tls.shutdown()
 
-    private fun api() = AsbApi(MemoryPaths(listOf(Endpoint("lan", "127.0.0.1"))), server.port, fingerprint, "t".repeat(43))
+    private fun api() = tls.api()
 
     private fun reply(code: Int, error: String) = MockResponse().setResponseCode(code).setBody("""{"error":"$error"}""")
 

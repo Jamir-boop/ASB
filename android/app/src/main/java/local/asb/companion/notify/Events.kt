@@ -34,7 +34,6 @@ data class Event(val row: Thread, val kind: Int, val inputChange: InputChange? =
 fun diff(
     baseline: Map<String, Mark>?,
     threads: List<Thread>,
-    nowMs: Long = System.currentTimeMillis(),
 ): List<Event> {
     if (baseline == null) return emptyList()
     return buildList {
@@ -79,11 +78,10 @@ fun cleared(
     baseline: Map<String, Mark>?,
     threads: List<Thread>,
     engine: String,
-    nowMs: Long = System.currentTimeMillis(),
 ): List<Cleared> {
     // Without a baseline this app posted nothing yet.
     if (baseline == null) return emptyList()
-    val next = update(baseline, threads, nowMs)
+    val next = update(baseline, threads)
     // The paired PC marks its remote rows with its own tracker, and post() uses those marks, so its clear bits are true.
     // Another engine starts a remote row that it sees for the first time with no mark, so its clear bits prove nothing.
     return threads.filter { engine.isEmpty() || !it.remote }.flatMap { row ->
@@ -95,7 +93,6 @@ fun cleared(
 fun update(
     baseline: Map<String, Mark>?,
     threads: List<Thread>,
-    nowMs: Long = System.currentTimeMillis(),
 ): Map<String, Mark> = (baseline ?: emptyMap()).toMutableMap().apply {
     for (row in threads) put(row.key, mark(row))
 }

@@ -124,7 +124,7 @@ class SessionsViewModel(
 
     /** Reads the message text switch before the cards offer chat for this engine. */
     suspend fun refreshSendText(engine: String) {
-        val value = try { api.messageText(engine) } catch (_: AsbError) { null }
+        val value = try { api.hello(engine).sendText } catch (_: AsbError) { null }
         mutableState.update { if (it.engine == engine) it.copy(sendText = value, sendTextRead = true) else it }
     }
 

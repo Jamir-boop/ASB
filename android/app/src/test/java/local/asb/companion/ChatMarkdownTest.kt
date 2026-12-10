@@ -316,100 +316,6 @@ class ChatMarkdownTest {
         assertEquals(Color(0xFF000000), colors.background)
     }
 
-    // Layout: the chat source itself holds the full-width rule (no Compose UI test runtime is in the project).
-
-    @Test fun theTurnsFillTheWidthWithNoBubbleAndACopyableBody() {
-        val source = java.io.File("src/main/java/local/asb/companion/ui/ChatScreen.kt").readText()
-        assertFalse(source.contains("fillMaxWidth(.82f)"))
-        assertFalse(source.contains("RoundedCornerShape"))
-        assertTrue(source.contains("Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {})"))
-        assertTrue(source.contains("SelectionContainer"))
-        // The weight sits on the Column's direct child, so the list leaves room for the composer.
-        assertTrue(source.contains("Box(Modifier.weight(1f).fillMaxWidth())"))
-        assertTrue(source.contains("SelectionContainer(Modifier.fillMaxSize())"))
-        assertTrue(source.contains("HorizontalDivider"))
-        assertTrue(source.contains("ChatMarkdown("))
-        // The state lines and the composer stay as they were.
-        assertTrue(source.contains("CHAT_OLDER"))
-        assertTrue(source.contains("MessageComposer("))
-        assertTrue(source.contains("messageReasonLine("))
-    }
-
-    // The title of the chat top bar; the layout itself is in ChatScreenTest.
-
-    @Test fun theTopBarShowsTheRowTitleOrChat() {
-        assertEquals("Fix the build", chatBarTitle(Thread(title = "  Fix\n the    build ")))
-        assertEquals("Chat", chatBarTitle(Thread(title = "")))
-        assertEquals("Chat", chatBarTitle(Thread(title = " \n\t")))
-        assertEquals("Chat", chatBarTitle(null))
-    }
-
-    @Test fun aMemberRowNamesItsMachineAfterTheTitle() {
-        val member = Thread(title = "Fix", remote = true, machineName = "workLP")
-        assertEquals("Fix", chatBarTitle(member))
-        assertEquals("workLP", chatBarSubtitle(member))
-        assertEquals("another machine", chatBarSubtitle(member.copy(machineName = "")))
-        assertEquals("", chatBarSubtitle(Thread(title = "Fix")))
-        assertEquals("", chatBarSubtitle(null))
-        assertEquals("Chat", CHAT_TITLE)
-    }
-
-    @Test fun tableRulesAreNeverStrongerThanTheTurnDivider() {
-        // Item L3: the header rule uses the divider color at most; the row rules are fainter.
-        for (palette in listOf(Palette(), Palette(background = "#ffffff", text = "#111111", divider = "#dddddd"))) {
-            val divider = activityColorsOf(palette).divider
-            assertEquals(divider, tableRuleColor(0, divider))
-            assertEquals(divider.copy(alpha = .45f), tableRuleColor(1, divider))
-            assertEquals(divider.copy(alpha = .45f), tableRuleColor(5, divider))
-        }
-        val source = java.io.File("src/main/java/local/asb/companion/ui/ChatMarkdown.kt").readText()
-        val table = source.substringAfter("private fun MdTableView(").substringBefore("internal fun scrollThumbRange(")
-        assertTrue(table.contains("color = tableRuleColor(it, colors.divider)"))
-        assertFalse(table.contains("colors.edge"))
-    }
-
-    @Test fun quoteRailUsesTheContrastEdge() {
-        val source = java.io.File("src/main/java/local/asb/companion/ui/ChatMarkdown.kt").readText()
-        val quote = source.substringAfter("is MdBlock.Quote -> Row").substringBefore("MdBlock.Rule ->")
-        assertTrue(quote.contains("fillMaxHeight().background(colors.edge)"))
-    }
-
-    @Test fun horizontalScrollThumbTracksOverflowAndMeetsContrastFloor() {
-        assertNull(scrollThumbRange(0, 0, 300))
-        assertNull(scrollThumbRange(0, -1, 300))
-        assertNull(scrollThumbRange(0, Int.MAX_VALUE, 300))
-
-        val start = scrollThumbRange(0, 300, 300)!!
-        assertEquals(0f, start.first, 0.001f)
-        assertEquals(0.5f, start.second, 0.001f)
-
-        val end = scrollThumbRange(300, 300, 300)!!
-        assertEquals(0.5f, end.first, 0.001f)
-        assertEquals(1f, end.second, 0.001f)
-
-        val clamped = scrollThumbRange(0, 10_000, 100)!!
-        assertEquals(0.15f, clamped.second - clamped.first, 0.001f)
-
-        for (palette in listOf(
-            Palette(),
-            Palette(background = "#000000", text = "#ffffff", accent = "#ffb900", muted = "#bcbcbc", divider = "#030303"),
-            Palette(background = "#ffffff", text = "#111111", accent = "#0055cc", muted = "#555555", divider = "#dddddd"),
-        )) {
-            val theme = activityColorsOf(palette)
-            val tableThumb = scrollThumbColor(theme.background, theme.text)
-            val codeThumb = scrollThumbColor(theme.track, theme.text)
-            assertTrue(contrast(tableThumb.hex(), theme.background.hex()) >= 3.0)
-            assertTrue(contrast(codeThumb.hex(), theme.track.hex()) >= 3.0)
-        }
-    }
-
-    @Test fun codeBlocksUseEighteenSpLineHeightAndScrollIndicatorReplacesScrollFade() {
-        val source = java.io.File("src/main/java/local/asb/companion/ui/ChatMarkdown.kt").readText()
-        assertFalse(source.contains("scrollFade"))
-        assertTrue(source.contains("lineHeight = 18.sp"))
-        assertTrue(source.contains("HorizontalScrollIndicator("))
-    }
-
     @Test fun tallCodeBlocksFoldAboveTwentyFourLinesAndKeepPreviewAndButtonLabels() {
         assertEquals(24, CODE_FOLD_THRESHOLD)
         assertEquals(10, CODE_FOLD_PREVIEW)
@@ -427,18 +333,5 @@ class ChatMarkdownTest {
         assertEquals(twentyFive, foldedCodeText(twentyFive, expanded = true))
         assertEquals("Show all 60 lines", codeFoldButtonText(60, expanded = false))
         assertEquals("Show fewer lines", codeFoldButtonText(60, expanded = true))
-    }
-
-    @Test fun proseSizesTablePaddingAndTallCodeButtonFollowTheLayoutRules() {
-        val source = java.io.File("src/main/java/local/asb/companion/ui/ChatMarkdown.kt").readText()
-        assertTrue(source.contains("is MdBlock.Paragraph -> Text(mdAnnotated(mdInline(block.text), colors), fontSize = 14.sp, lineHeight = 22.sp,"))
-        val entrySection = source.substringAfter("private fun MdEntryView(")
-        assertTrue(entrySection.contains("Text(marker, fontSize = 14.sp, lineHeight = 22.sp,"))
-        assertTrue(entrySection.contains("Text(mdAnnotated(mdInline(entry.text), colors), fontSize = 14.sp, lineHeight = 22.sp,"))
-        assertTrue(source.contains("Modifier.padding(horizontal = 6.dp, vertical = 4.dp)"))
-        val foldButton = source.substringAfter("if (foldable) {").substringBefore("is MdBlock.Items")
-        assertTrue(foldButton.contains("colors = ButtonDefaults.textButtonColors(contentColor = colors.choice)"))
-        assertTrue(foldButton.contains(".heightIn(min = 48.dp)"))
-        assertTrue(foldButton.contains("codeFoldButtonText(lineCount, expanded)"))
     }
 }

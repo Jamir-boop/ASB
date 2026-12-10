@@ -32,7 +32,6 @@ data class ActivityBuckets(
 data class ActivityMachine(
     val machineId: String = "",
     val name: String = "",
-    val self: Boolean = false,
     val state: String = "offline",
     @Serializable(with = MillisSerializer::class) val lastReportAtMs: Long = 0,
 )

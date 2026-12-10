@@ -30,7 +30,7 @@ class PairingViewModelTest {
     private val store = ViewModelStore()
     private val link = "asb://pair?v=1&h=192.168.50.4&p=4630&f=${"a".repeat(64)}&c=${"a".repeat(27)}&n=PC"
     private val nextLink = link.replace("c=${"a".repeat(27)}", "c=${"b".repeat(27)}")
-    private val reply = PairReply("012345abcdef", "a".repeat(43), "PC", "1.8.1", 1)
+    private val reply = PairReply("012345abcdef", "a".repeat(43), "PC", 1)
 
     @Before fun mainDispatcher() { Dispatchers.setMain(StandardTestDispatcher()) }
     @After fun clear() { store.clear(); Dispatchers.resetMain() }

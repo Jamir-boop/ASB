@@ -109,7 +109,6 @@ const val WORKING_CLOCK_S = 30L
 // so the screen asks for 5 frames a second, not one at each vsync.
 const val WORKING_PULSE_STEPS = 8
 const val WORKING_PULSE_STEP_MS = 200L
-const val WORKING_PULSE_MS = 1600
 
 /** The Working sign alpha at [step] of one pulse (1.0, 0.85, 0.7, 0.55, 0.4, and back); still at full alpha with animations off. */
 fun workingSignAlpha(animationsOff: Boolean, step: Int): Float {
@@ -229,21 +228,10 @@ fun pillCounts(threads: List<Thread>, f: Filter): PillCounts {
     )
 }
 
-fun pillLabel(label: String, count: Int): String = if (count > 0) "$label $count" else label
-
 fun pillDescription(label: String, count: Int): String = "$label, $count session${if (count == 1) "" else "s"}"
 
 /** The header over the Pending rows; the Pending pill keeps the count. */
 const val PENDING_HEADER = "Pending"
-
-/** The disc menu word for a new check: Retry while Offline, as the Offline band; else Refresh. */
-fun discRefreshLabel(offline: Boolean): String = if (offline) "Retry" else "Refresh"
-
-/** The card description parts as sentences: no empty part, and a part that ends with a period gets no second one. */
-fun joinSentences(parts: List<String>): String = parts.filter { it.isNotBlank() }.joinToString(". ") { it.removeSuffix(".") }
-
-/** The inspector mute choices in rows of three, so the five chips are 3 then 2. */
-fun <T> muteChoiceRows(choices: List<T>): List<List<T>> = choices.chunked(3)
 
 /**
  * The two Comfortable title lines (as the board CardTitle): line 1 is the title up to [line1End], the end of its first line
@@ -251,9 +239,6 @@ fun <T> muteChoiceRows(choices: List<T>): List<List<T>> = choices.chunked(3)
  */
 fun titleLines(title: String, line1End: Int): Pair<String, String> =
     title.take(line1End).trimEnd() to title.drop(line1End).trimStart()
-
-/** True when a filter other than the search is on. */
-fun filtersOn(f: Filter): Boolean = f.copy(query = "") != Filter()
 
 /**
  * As the board filter_chips: one (key, name) per active sheet filter, in top bar order. A value that a pill sets (Pending,
@@ -275,9 +260,6 @@ fun filtersDescription(f: Filter): String = activeFilterChips(f).size.let { if (
  * dark test palette the count is about #8b8b8d on #222226 (about 4.7:1), and it still differs from the label #bcbcbe.
  */
 const val OFFLINE_COUNT_ALPHA = .68f
-
-/** The mark cell of a Compact row: the indicator, else a pin for a pinned row, else nothing (Compact has no drawer mark). */
-fun compactMarkCell(indicator: String, pinned: Boolean): String = indicator.ifEmpty { if (pinned) "pin" else "" }
 
 /**
  * Port of panel_place: the inspector top left. The first place is centered on [point], below it when there is room or more
@@ -310,9 +292,6 @@ fun pendingHeader(rows: List<Thread>, index: Int): Boolean {
     fun pendingRow(row: Thread) = row.pending && !row.pinned
     return pendingRow(rows[index]) && (index == 0 || !pendingRow(rows[index - 1]))
 }
-
-/** As the board Esc: Back clears an open search and the filters before it leaves the screen. */
-fun backClears(searching: Boolean, f: Filter): Boolean = searching || f != Filter()
 
 private val homePrefix = Regex("""^(/home/[^/]+|/Users/[^/]+|[A-Za-z]:\\Users\\[^\\]+)(?=$|[/\\])""")
 
@@ -522,7 +501,6 @@ const val CAPTION_LINE_HEIGHT = 14
 const val TITLE_LINE_HEIGHT = 16
 // The Comfortable title takes 1 or 2 lines and the state line follows it; the card height keeps room for 2.
 const val COMFORTABLE_TITLE_LINES = 2
-const val COMFORTABLE_TITLE_MIN_LINES = 1
 const val PROVIDER_MARK_SIZE = 14
 const val LIMIT_CLOCK_SIZE = 12
 

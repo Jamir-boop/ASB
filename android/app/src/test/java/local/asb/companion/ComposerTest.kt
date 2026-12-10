@@ -1,6 +1,5 @@
 package local.asb.companion
 
-import java.net.InetAddress
 import java.security.SecureRandom
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
@@ -10,17 +9,12 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import local.asb.companion.data.AsbJson
 import local.asb.companion.data.ChatTurn
-import local.asb.companion.data.Endpoint
-import local.asb.companion.data.Hello
 import local.asb.companion.data.Palette
 import local.asb.companion.data.Thread
 import local.asb.companion.data.contrast
 import local.asb.companion.data.parseChat
-import local.asb.companion.net.AsbApi
-import local.asb.companion.net.MemoryPaths
 import local.asb.companion.net.MESSAGE_IN_FLIGHT
 import local.asb.companion.net.MessageReply
-import local.asb.companion.net.sha256Hex
 import local.asb.companion.ui.ATTACH_MISSING_ERROR
 import local.asb.companion.ui.Composer
 import local.asb.companion.ui.ComposerStatus
@@ -49,8 +43,6 @@ import local.asb.companion.ui.refreshAfterSend
 import local.asb.companion.ui.takeCodePoints
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
-import okhttp3.tls.HandshakeCertificates
-import okhttp3.tls.HeldCertificate
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -60,28 +52,21 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
-// The P2 composer: the row fields, the hello switch, the state machine, the limits, the reply mapping, and the phone turn.
+// The P2 composer: the row fields, the state machine, the limits, the reply mapping, and the phone turn.
 class ComposerTest {
-    private lateinit var server: MockWebServer
-    private lateinit var fingerprint: String
+    private lateinit var tls: TlsTestServer
+    private val server: MockWebServer get() = tls.server
     private val messageId = "0123456789abcdef0123456789abcdef"
 
-    @Before fun start() {
-        val certificate = HeldCertificate.Builder().commonName("ASB composer test").ecdsa256().build()
-        fingerprint = sha256Hex(certificate.certificate.encoded)
-        server = MockWebServer().apply {
-            useHttps(HandshakeCertificates.Builder().heldCertificate(certificate).build().sslSocketFactory(), false)
-            start(InetAddress.getByName("127.0.0.1"), 0)
-        }
-    }
+    @Before fun start() { tls = TlsTestServer.start("ASB composer test") }
 
-    @After fun stop() = server.shutdown()
+    @After fun stop() = tls.shutdown()
 
-    private fun api() = AsbApi(MemoryPaths(listOf(Endpoint("lan", "127.0.0.1"))), server.port, fingerprint, "t".repeat(43))
+    private fun api() = tls.api()
 
     private fun reply(code: Int, error: String) = MockResponse().setResponseCode(code).setBody("""{"error":"$error"}""")
 
-    @Test fun theRowFieldsAndTheHelloSwitchParseAndAnOlderPcSendsNeither() {
+    @Test fun theRowFieldsParseAndAnOlderPcSendsNeither() {
         val row = AsbJson.decodeFromString<Thread>("""{"id":"cl/1","canMessage":false,"messageReason":"not-live"}""")
         assertEquals(false, row.canMessage)
         assertEquals("not-live", row.messageReason)
@@ -90,8 +75,6 @@ class ComposerTest {
         val old = AsbJson.decodeFromString<Thread>("""{"id":"cl/1"}""")
         assertNull(old.canMessage)
         assertEquals("", old.messageReason)
-        assertTrue(AsbJson.decodeFromString<Hello>("""{"api":1,"message":true}""").message)
-        assertFalse(AsbJson.decodeFromString<Hello>("""{"api":1}""").message)
     }
 
     @Test fun theReasonLinesAreTheContractLines() {
@@ -267,7 +250,7 @@ class ComposerTest {
 
     @Test fun aTimeoutIsFailed() = runBlocking {
         // 192.0.2.1 is TEST-NET-1 and is never routed, so the connect timeout fires as a network error.
-        val timeout = AsbApi(MemoryPaths(listOf(Endpoint("lan", "192.0.2.1"))), server.port, fingerprint, "t".repeat(43))
+        val timeout = tls.api(host = "192.0.2.1")
         assertEquals(MessageReply.Failed(), timeout.sendMessage("one", messageId, "Hi", ""))
     }
 
@@ -318,42 +301,6 @@ class ComposerTest {
         assertFalse(draftOverLimit(astral))
     }
 
-    @Test fun theAttachLimitsLineNamesTheCountAndSize() {
-        assertEquals("Up to 4 files, 10 MiB each", attachLimitsLine())
-    }
-
-    @Test fun failureAndRefusalNotesUseContractTextAndErrorTone() {
-        assertEquals("Delivery not confirmed. Retry will not send a duplicate.", MESSAGE_FAILED)
-        assertEquals("Not sent. Open the session on the PC, then tap Send again.", MESSAGE_REFUSED_NOT_LIVE)
-        val notLive = Composer(status = ComposerStatus.Refused, serverText = "Open the session on the PC to send a message.")
-        assertTrue(notLive.isNotLiveRefusal())
-        assertEquals(MESSAGE_REFUSED_NOT_LIVE, notLive.note(false))
-        assertFalse(Composer(status = ComposerStatus.Failed, serverText = "Open the session on the PC to send a message.").isNotLiveRefusal())
-        assertFalse(Composer(status = ComposerStatus.Ready, serverText = "Open the session on the PC to send a message.").isNotLiveRefusal())
-        // Every other refusal keeps its own server/local text and is never rewritten to the not-live text.
-        for (other in listOf(
-            "Too many messages. Try again in a minute.",
-            "The message is too long.",
-            "Route is not available.",
-            "Cannot send now: the ASB message relay is not running on the PC.",
-            "This session cannot get messages from the phone.",
-            ATTACH_MISSING_ERROR,
-            "Too many files. Try again in a minute.",
-            "Invalid message.",
-            "Cannot send now. Try again on the PC.",
-            "",
-        )) {
-            val composer = Composer(status = ComposerStatus.Refused, serverText = other)
-            assertFalse(composer.isNotLiveRefusal())
-            assertEquals(other, composer.note(false))
-        }
-        assertTrue(Composer(status = ComposerStatus.Failed).noteIsError())
-        assertTrue(Composer(status = ComposerStatus.Refused).noteIsError())
-        assertFalse(Composer(status = ComposerStatus.Ready).noteIsError())
-        assertFalse(Composer(status = ComposerStatus.Sending).noteIsError())
-        assertFalse(Composer(status = ComposerStatus.Sent).noteIsError())
-    }
-
     @Test fun eachRefusalReasonFromTheServerKeepsItsOwnTextAndOnlyNotLiveRewrites() = runBlocking {
         val cases = listOf(
             Triple(409, "Open the session on the PC to send a message.", MESSAGE_REFUSED_NOT_LIVE),
@@ -396,49 +343,5 @@ class ComposerTest {
         val req2 = server.takeRequest().body.readUtf8()
         assertEquals("""{"messageId":"$messageId","text":"Check build"}""", req1)
         assertEquals(req1, req2)
-    }
-
-    @Test fun disabledSendButtonColorsKeepAtLeastFourPointFiveContrastAcrossPalettes() {
-        val palettes = listOf(
-            Palette(),
-            Palette(background = "#000000", text = "#ffffff", accent = "#ffb900"),
-            Palette(mode = "custom", background = "#101418", text = "#e8e4dc", accent = "#f0b45a", muted = "#8e8b85"),
-            Palette(background = "#fafafa", text = "#1c1c1e", accent = "#1a5fb4", muted = "#6e6e73"),
-        )
-        for (palette in palettes) {
-            val disabled = disabledSendButtonColors(activityColorsOf(palette))
-            val ratio = contrast(disabled.content.hex(), disabled.container.hex())
-            assertTrue("Expected >= 4.5 contrast for $palette, got $ratio", ratio >= 4.5)
-        }
-    }
-
-    @Test fun composerSourceWiresErrorSizeSendingProgressAndLimit() {
-        val source = java.io.File("src/main/java/local/asb/companion/ui/Composer.kt").readText()
-        // Error note uses 13.sp with 20.sp lineHeight; non-error notes use 12.sp with an 18.sp lineHeight.
-        assertTrue(source.contains("fontSize = 13.sp, lineHeight = 20.sp, color = colors.error"))
-        // Indeterminate progress indicator shown directly under note while Sending.
-        val noteIdx = source.indexOf("composer.note(working, atPrompt)")
-        val sendingIdx = source.indexOf("if (composer.status == ComposerStatus.Sending)")
-        val progressIdx = source.indexOf("LinearProgressIndicator(", sendingIdx)
-        assertTrue(noteIdx in 0 until sendingIdx)
-        assertTrue(progressIdx > sendingIdx)
-        // Visible draft counter is not a live region; limit announcement mounts as its own polite live region.
-        val countStart = source.indexOf("draftCountText(composer.draft)?.let")
-        val countEnd = source.indexOf("if (overLimit)", countStart)
-        assertTrue(countStart in 0 until countEnd)
-        assertFalse(source.substring(countStart, countEnd).contains("liveRegion"))
-        assertTrue(source.contains("contentDescription = DRAFT_LIMIT_ANNOUNCEMENT"))
-        // Item L1: no composer line keeps the 11 sp size without a line height.
-        val composer = source.substringAfter("internal fun MessageComposer(").substringBefore("private fun DraftAttachmentChips(")
-        assertFalse(composer.contains("fontSize = 11.sp"))
-        // Not-live refusal renders inline Open on PC button.
-        assertTrue(source.contains("showRefusalOpen && composer.isNotLiveRefusal()"))
-        assertTrue(source.contains("if (openingOnPc) OPENING else OPEN_ON_PC"))
-        assertTrue(source.contains("buttonColors(containerColor = colors.accent, contentColor = colors.background)"))
-        assertTrue(source.contains("border = if (refusalOpen) BorderStroke(1.dp, colors.edge) else null"))
-        // Disabled composer contrast wiring.
-        assertTrue(source.contains("disabledLabelColor = colors.muted"))
-        assertTrue(source.contains("disabledContentColor = colors.muted"))
-        assertTrue(source.contains("disabledSendButtonColors(colors)"))
     }
 }

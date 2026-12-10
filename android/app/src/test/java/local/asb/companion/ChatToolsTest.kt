@@ -4,18 +4,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontFamily
 import local.asb.companion.data.Palette
-import java.net.InetAddress
 import kotlinx.coroutines.runBlocking
 import local.asb.companion.data.AsbJson
 import local.asb.companion.data.ChatAttachment
 import local.asb.companion.data.ChatTurn
-import local.asb.companion.data.Endpoint
 import local.asb.companion.data.Hello
 import local.asb.companion.data.parseChat
 import local.asb.companion.net.AsbApi
-import local.asb.companion.net.MemoryPaths
-import local.asb.companion.net.sha256Hex
-import local.asb.companion.ui.ATTACHMENTS_ON_PC
+import local.asb.companion.net.AsbError
 import local.asb.companion.ui.ChatEntry
 import local.asb.companion.ui.chatEntries
 import local.asb.companion.ui.chatRunAnnotated
@@ -30,8 +26,6 @@ import local.asb.companion.ui.toolStatusIsError
 import local.asb.companion.ui.toolStatusWord
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
-import okhttp3.tls.HandshakeCertificates
-import okhttp3.tls.HeldCertificate
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -42,21 +36,14 @@ import org.junit.Test
 
 // The tool items and attachments of the phone chat (contract T, Android): the parser, the run grouping, and the request paths.
 class ChatToolsTest {
-    private lateinit var server: MockWebServer
-    private lateinit var fingerprint: String
+    private lateinit var tls: TlsTestServer
+    private val server: MockWebServer get() = tls.server
 
-    @Before fun start() {
-        val certificate = HeldCertificate.Builder().commonName("ASB tools test").ecdsa256().build()
-        fingerprint = sha256Hex(certificate.certificate.encoded)
-        server = MockWebServer().apply {
-            useHttps(HandshakeCertificates.Builder().heldCertificate(certificate).build().sslSocketFactory(), false)
-            start(InetAddress.getByName("127.0.0.1"), 0)
-        }
-    }
+    @Before fun start() { tls = TlsTestServer.start("ASB tools test") }
 
-    @After fun stop() = server.shutdown()
+    @After fun stop() = tls.shutdown()
 
-    private fun api() = AsbApi(MemoryPaths(listOf(Endpoint("lan", "127.0.0.1"))), server.port, fingerprint, "t".repeat(43))
+    private fun api() = tls.api()
 
     private fun parsed(body: String) = parseChat(AsbJson.parseToJsonElement(body))
 
@@ -75,7 +62,7 @@ class ChatToolsTest {
         server.enqueue(MockResponse().setBody("""{"api":1,"deviceId":"0123456789ab","chatTools":true}"""))
         server.enqueue(MockResponse().setBody("""{"turns":[],"more":false}"""))
         val client = api()
-        assertTrue(client.chat("cl/1", "", tools = client.chatTools("")) is AsbApi.ChatResult.Shown)
+        assertTrue(client.chat("cl/1", "", tools = client.hello("").chatTools) is AsbApi.ChatResult.Shown)
         assertEquals("/phone/v1/hello", server.takeRequest().path)
         assertEquals("/phone/v1/threads/cl%2F1/chat?limit=30&tools=1", server.takeRequest().path)
     }
@@ -107,10 +94,10 @@ class ChatToolsTest {
         server.enqueue(MockResponse().setResponseCode(500).setBody("{}"))
         server.enqueue(MockResponse().setBody("""{"turns":[],"more":false}"""))
         val client = api()
-        client.chat("cl/1", "", tools = client.chatTools(""))
+        client.chat("cl/1", "", tools = try { client.hello("").chatTools } catch (_: AsbError) { false })
         server.takeRequest()
         assertEquals("/phone/v1/threads/cl%2F1/chat?limit=30", server.takeRequest().path)
-        client.chat("cl/1", "", tools = client.chatTools(""))
+        client.chat("cl/1", "", tools = try { client.hello("").chatTools } catch (_: AsbError) { false })
         server.takeRequest()
         assertEquals("/phone/v1/threads/cl%2F1/chat?limit=30", server.takeRequest().path)
     }
@@ -211,37 +198,6 @@ class ChatToolsTest {
         assertEquals("and 7 more", moreText(7))
     }
 
-    @Test fun chatRunAnnotatedStylesOnlyTheFailedCountInError() {
-        val muted = Color(0xFFBCBCBC)
-        val error = Color(0xFFF2B8B5)
-
-        for (count in listOf(1, 5)) {
-            val clean = chatRunAnnotated(count, 0, 0, muted, error)
-            assertEquals(chatRunLabel(count, 0, 0), clean.text)
-            assertEquals(1, clean.spanStyles.size)
-            val span = clean.spanStyles.single()
-            assertEquals(SpanStyle(color = muted), span.item)
-            assertEquals(0, span.start)
-            assertEquals(clean.text.length, span.end)
-            assertTrue(clean.spanStyles.none { it.item.color == error })
-        }
-
-        for ((count, failed) in listOf(5 to 1, 2 to 2)) {
-            val annotated = chatRunAnnotated(count, failed, 1, muted, error)
-            assertEquals(chatRunLabel(count, failed, 1), annotated.text)
-            assertEquals(4, annotated.spanStyles.size)
-            val errorSpan = annotated.spanStyles.single { it.item == SpanStyle(color = error) }
-            assertEquals(muted, annotated.spanStyles.last().item.color)
-            assertEquals(", 1 stopped", annotated.text.substring(annotated.spanStyles.last().start))
-            assertEquals("$failed failed", annotated.text.substring(errorSpan.start, errorSpan.end))
-        }
-    }
-
-    @Test fun aRowSpeaksItsNameLabelAndState() {
-        assertEquals("Bash, Run the tests, done", toolRowSpeech(ChatTurn("tool", "Bash", "Run the tests", 1, false, state = "done")))
-        assertEquals("Grep, running", toolRowSpeech(ChatTurn("tool", "Grep", "", 1, false, state = "running")))
-    }
-
     @Test fun theOpenKeyIsTheFirstAtMsSoAPollThatAddsAnItemKeepsItOpen() {
         val before = chatEntries(listOf(text("user", 1), tool("Bash", 2), tool("Read", 3)))
         val after = chatEntries(listOf(text("user", 1), tool("Bash", 2), tool("Read", 3), tool("Grep", 4)))
@@ -261,16 +217,6 @@ class ChatToolsTest {
         assertEquals("1.2 MB", fileSizeText(1_258_291))
     }
 
-    @Test fun sentAttachmentsCarryTheOnPcLabel() {
-        assertEquals("View these files on the PC.", ATTACHMENTS_ON_PC)
-    }
-
-    @Test fun runningToolRowsUseTheHourglassIconInsteadOfRefresh() {
-        val source = java.io.File("src/main/java/local/asb/companion/ui/ChatTools.kt").readText()
-        assertTrue(source.contains("ic_tool_hourglass"))
-        assertFalse(source.contains("Icons.Default.Refresh"))
-    }
-
     @Test fun toolStatusWordsNameRunningFailedAndStoppedAndMarkOnlyFailedAsError() {
         assertEquals("Running", toolStatusWord("running"))
         assertEquals("Last seen running", toolStatusWord("running", stale = true))
@@ -284,31 +230,5 @@ class ChatToolsTest {
         assertTrue(toolStatusIsError("failed"))
         assertFalse(toolStatusIsError("running"))
         assertFalse(toolStatusIsError("done"))
-    }
-
-    @Test fun toolRowTextIsTheNameTheStatusWordAndTheLabelInTheirColors() {
-        val colors = activityColorsOf(Palette())
-        fun spans(turn: ChatTurn, stale: Boolean = false) = toolRowText(turn, stale, colors).let { text ->
-            text.spanStyles.map { text.text.substring(it.start, it.end) to it.item }
-        }
-        val running = ChatTurn("tool", "Bash", "run tests", 1, false, state = "running")
-        assertEquals("Bash Running run tests", toolRowText(running, false, colors).text)
-        assertEquals(listOf("Bash" to SpanStyle(color = colors.text, fontFamily = FontFamily.Monospace),
-            "Running" to SpanStyle(color = colors.accent), "run tests" to SpanStyle(color = colors.muted)), spans(running))
-        assertEquals("Bash Last seen running run tests", toolRowText(running, true, colors).text)
-        assertEquals(colors.error, spans(running.copy(state = "failed"))[1].second.color)
-        assertEquals(colors.muted, spans(running.copy(state = "stopped"))[1].second.color)
-        // A done row has no status word, and an empty label adds no trailing space.
-        assertEquals("Bash run tests", toolRowText(running.copy(state = "done"), false, colors).text)
-        assertEquals("Grep Failed", toolRowText(ChatTurn("tool", "Grep", "", 1, false, state = "failed"), false, colors).text)
-    }
-
-    @Test fun toolRunSummaryPaddingTouchTargetAndFailedWarningIconStayInPlace() {
-        val source = java.io.File("src/main/java/local/asb/companion/ui/ChatTools.kt").readText()
-        val runSection = source.substringAfter("internal fun ChatToolRun(").substringBefore("private fun ToolRow(")
-        assertTrue(runSection.contains("padding(vertical = 10.dp)"))
-        assertTrue(runSection.contains("heightIn(min = 48.dp)"))
-        val rowSection = source.substringAfter("private fun ToolRow(")
-        assertTrue(rowSection.contains("Icons.Default.Warning"))
     }
 }

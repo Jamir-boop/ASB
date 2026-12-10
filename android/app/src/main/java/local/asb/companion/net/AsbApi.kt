@@ -17,7 +17,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.addJsonObject
@@ -201,21 +200,24 @@ class AsbApi(
         private fun invalidReply(): Nothing = throw AsbError.Server("ASB sent an invalid response. Try again.")
     }
 
-    suspend fun hello(): Hello {
-        val response = request("hello")
+    /** Reads hello from [engine] only; null tries engines in order and updates saved endpoints and the engine list. */
+    suspend fun hello(engine: String? = null): Hello {
+        val response = request("hello", only = engine)
         val reply = validHello(response.body) ?: invalidReply()
-        // Only the paired PC gives the addresses of the pairing; another engine lists its own.
-        if (response.engine.isEmpty()) {
-            val fresh = orderEndpoints(reply.addresses)
-            if (fresh.isNotEmpty() && fresh != paths.endpoints) {
-                paths.endpoints = fresh
-                if (paths.current !in fresh) paths.current = null
+        if (engine == null) {
+            // Only the paired PC gives the addresses of the pairing; another engine lists its own.
+            if (response.engine.isEmpty()) {
+                val fresh = orderEndpoints(reply.addresses)
+                if (fresh.isNotEmpty() && fresh != paths.endpoints) {
+                    paths.endpoints = fresh
+                    if (paths.current !in fresh) paths.current = null
+                }
             }
-        }
-        val list = otherEngines(reply.engines, fingerprint)
-        if (list != engines.list) {
-            engines.list = list
-            if (engines.current.isNotEmpty() && list.none { it.machineId == engines.current }) useEngine("", null)
+            val list = otherEngines(reply.engines, fingerprint)
+            if (list != engines.list) {
+                engines.list = list
+                if (engines.current.isNotEmpty() && list.none { it.machineId == engines.current }) useEngine("", null)
+            }
         }
         return reply
     }
@@ -300,15 +302,6 @@ class AsbApi(
         request("settings", "unread", body = body.toString(), only = engine)
     }
 
-    /**
-     * Whether the PC switch for message text is on for [engine] (hello `sendText`); null from an older PC that has no such switch.
-     */
-    suspend fun messageText(engine: String): Boolean? {
-        val body = request("hello", only = engine).body
-        validHello(body) ?: invalidReply()
-        return (decode<JsonObject>(body)["sendText"] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull
-    }
-
     suspend fun activityUsage(period: String, engine: String): ActivityUsage {
         if (period !in USAGE_PERIODS) throw AsbError.Server("Invalid period.")
         val body = try {
@@ -332,26 +325,6 @@ class AsbApi(
         /** The row has no readable chat. */
         data object NoChat : ChatResult
         data object Failed : ChatResult
-    }
-
-    /**
-     * Whether the chat reply of [engine] can hold tool items (hello `chatTools`). False from an older PC that has no such flag,
-     * and false on any error, so the chat asks without `tools=1`.
-     */
-    suspend fun chatTools(engine: String): Boolean = try {
-        validHello(request("hello", only = engine).body)?.chatTools ?: false
-    } catch (_: AsbError) {
-        false
-    }
-
-    /**
-     * Whether the file upload route of [engine] is available (hello `files`). False from an older PC and on any error, so the
-     * attach button shows only when the PC accepts files.
-     */
-    suspend fun filesAvailable(engine: String): Boolean = try {
-        validHello(request("hello", only = engine).body)?.files ?: false
-    } catch (_: AsbError) {
-        false
     }
 
     /**

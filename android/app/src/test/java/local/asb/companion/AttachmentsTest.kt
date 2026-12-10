@@ -1,21 +1,17 @@
 package local.asb.companion
 
 import java.io.ByteArrayInputStream
-import java.net.InetAddress
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import local.asb.companion.data.AsbJson
-import local.asb.companion.data.Endpoint
 import local.asb.companion.data.Hello
 import local.asb.companion.data.Thread
-import local.asb.companion.net.AsbApi
-import local.asb.companion.net.MemoryPaths
+import local.asb.companion.net.AsbError
 import local.asb.companion.net.MessageReply
 import local.asb.companion.net.UploadReply
 import local.asb.companion.net.encodeFileNameHeader
-import local.asb.companion.net.sha256Hex
 import local.asb.companion.ui.ALLOWED_ATTACHMENT_EXTENSIONS
 import local.asb.companion.ui.ATTACHMENT_TTL_MS
 import local.asb.companion.ui.ATTACH_BAD_TYPE_LINE
@@ -32,8 +28,6 @@ import local.asb.companion.ui.isAllowedAttachment
 import local.asb.companion.ui.readLimitedBytes
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
-import okhttp3.tls.HandshakeCertificates
-import okhttp3.tls.HeldCertificate
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -46,25 +40,18 @@ import org.junit.Test
 
 // Contract F (Android): attachment validation, composer draft/upload state, 10-minute upload reuse, and upload/send HTTP routes.
 class AttachmentsTest {
-    private lateinit var server: MockWebServer
-    private lateinit var fingerprint: String
+    private lateinit var tls: TlsTestServer
+    private val server: MockWebServer get() = tls.server
     private val token = "t".repeat(43)
     private val fileId1 = "0123456789abcdef0123456789abcdef"
     private val fileId2 = "fedcba9876543210fedcba9876543210"
     private val msgId = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
-    @Before fun start() {
-        val certificate = HeldCertificate.Builder().commonName("ASB files test").ecdsa256().build()
-        fingerprint = sha256Hex(certificate.certificate.encoded)
-        server = MockWebServer().apply {
-            useHttps(HandshakeCertificates.Builder().heldCertificate(certificate).build().sslSocketFactory(), false)
-            start(InetAddress.getByName("127.0.0.1"), 0)
-        }
-    }
+    @Before fun start() { tls = TlsTestServer.start("ASB files test") }
 
-    @After fun stop() = server.shutdown()
+    @After fun stop() = tls.shutdown()
 
-    private fun api() = AsbApi(MemoryPaths(listOf(Endpoint("lan", "127.0.0.1"))), server.port, fingerprint, token)
+    private fun api() = tls.api(token = token)
 
     private fun item(key: String, name: String, size: Long = 128L, bytes: ByteArray = ByteArray(size.toInt().coerceIn(0, 64)) { 1 }) =
         PickedAttachment(key = key, name = name, size = size, readBytes = { bytes })
@@ -75,11 +62,11 @@ class AttachmentsTest {
         assertTrue(AsbJson.decodeFromString<Hello>("""{"api":1,"files":true}""").files)
         assertFalse(AsbJson.decodeFromString<Hello>("""{"api":1}""").files)
         server.enqueue(MockResponse().setBody("""{"api":1,"deviceId":"0123456789ab","files":true}"""))
-        assertTrue(api().filesAvailable(""))
+        assertTrue(api().hello("").files)
         server.enqueue(MockResponse().setBody("""{"api":1,"deviceId":"0123456789ab"}"""))
-        assertFalse(api().filesAvailable(""))
+        assertFalse(api().hello("").files)
         server.enqueue(MockResponse().setResponseCode(500).setBody("{}"))
-        assertFalse(api().filesAvailable(""))
+        assertFalse(try { api().hello("").files } catch (_: AsbError) { false })
     }
 
     @Test fun validationEnforcesAllowedExtensions10MiBCapAndFourFileLimit() {

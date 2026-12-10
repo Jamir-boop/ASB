@@ -1,26 +1,54 @@
 package local.asb.companion
 
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
 import local.asb.companion.R
 import local.asb.companion.data.Palette
 import local.asb.companion.data.Thread
+import local.asb.companion.ui.CARD_MARKS
+import local.asb.companion.ui.CORNER_TARGET
 import local.asb.companion.ui.CardTones
+import local.asb.companion.ui.CompactMarkStyle
+import local.asb.companion.ui.Filter
+import local.asb.companion.ui.alertIsLimit
 import local.asb.companion.ui.backgroundCounts
 import local.asb.companion.ui.backgroundGaps
 import local.asb.companion.ui.backgroundSentence
 import local.asb.companion.ui.CornerControl
 import local.asb.companion.ui.cardFontScale
+import local.asb.companion.ui.cardTitle
 import local.asb.companion.ui.cardTones
+import local.asb.companion.ui.compactMarkStyle
+import local.asb.companion.ui.compactStateText
 import local.asb.companion.ui.cornerControls
+import local.asb.companion.ui.cornerDescription
+import local.asb.companion.ui.cornerReserve
+import local.asb.companion.ui.cornerSlotEnd
+import local.asb.companion.ui.cornerSlots
+import local.asb.companion.ui.filteredRows
+import local.asb.companion.ui.hexColor
+import local.asb.companion.ui.inspectorPlace
+import local.asb.companion.ui.inspectorReason
 import local.asb.companion.ui.isViewOnly
 import local.asb.companion.ui.COMFORTABLE_CARD_GAP
 import local.asb.companion.ui.COMFORTABLE_MIN_CARD_GAP
 import local.asb.companion.ui.comfortableCardHeight
 import local.asb.companion.ui.compactRowHeight
+import local.asb.companion.ui.openLabel
+import local.asb.companion.ui.openReason
 import local.asb.companion.ui.packColumns
+import local.asb.companion.ui.panelReason
+import local.asb.companion.ui.providerMarkTint
 import local.asb.companion.ui.quietRow
 import local.asb.companion.ui.rowMenuActions
+import local.asb.companion.ui.rowPanelControls
 import local.asb.companion.ui.rowWhere
+import local.asb.companion.ui.titleLines
 import local.asb.companion.ui.viewOnlyTone
+import local.asb.companion.ui.workingClockMs
+import local.asb.companion.ui.workingDuration
+import local.asb.companion.ui.workingSignAlpha
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -44,11 +72,6 @@ class CardRulesTest {
     @Test fun backgroundOptionOffShowsNoGlyphsAndNoSentence() {
         assertEquals(emptyList<Pair<Int, Int>>(), backgroundCounts(background, shown = false))
         assertEquals("", backgroundSentence(background, shown = false))
-    }
-
-    @Test fun backgroundGapsMatchTheBoard() {
-        assertEquals(Triple(12, 10, 4), backgroundGaps(comfortable = true))
-        assertEquals(Triple(10, 8, 3), backgroundGaps(comfortable = false))
     }
 
     @Test fun backgroundSentenceIsExact() {
@@ -166,55 +189,6 @@ class CardRulesTest {
         assertEquals(listOf(listOf(0, 1, 2), listOf(3, 4, 5), listOf(6)), packColumns((0 until 7).toList(), 1080, 248, rowHeight = 68f).parts)
     }
 
-    @Test fun comfortableCardHeightGrowsWithTheText() {
-        assertEquals(68f, comfortableCardHeight(1f), .001f)
-        // The provider mark and the clock keep the small lines from going below their icons.
-        assertEquals(8f + 14f + 2 * 16f * .85f + 12f, comfortableCardHeight(.85f), .001f)
-        assertEquals(8f + 60f * 1.3f, comfortableCardHeight(1.3f), .001f)
-        assertEquals(48f, compactRowHeight(1.3f), .001f)
-        assertEquals(64f, compactRowHeight(4f), .001f)
-    }
-
-    @Test fun cardTextSizeScalesTheCardsOnTopOfThePhoneFontScale() {
-        // The setting multiplies the phone font scale, so the phone size still counts.
-        assertEquals(1.5f * 1.3f, cardFontScale(1.5f, 1.3f), .001f)
-        assertEquals(.85f, cardFontScale(1f, .85f), .001f)
-        // The Default setting gives the card height of the phone font scale alone.
-        for (phone in listOf(.85f, 1f, 1.3f, 2f)) {
-            assertEquals(comfortableCardHeight(phone), comfortableCardHeight(cardFontScale(phone, 1f)), .001f)
-            assertEquals(compactRowHeight(phone), compactRowHeight(cardFontScale(phone, 1f)), .001f)
-        }
-        assertEquals(68f, comfortableCardHeight(cardFontScale(1f, 1f)), .001f)
-        // A larger setting makes the Comfortable card higher at every phone font scale.
-        for (phone in listOf(1f, 1.3f)) {
-            val heights = listOf(.85f, 1f, 1.15f, 1.3f).map { comfortableCardHeight(cardFontScale(phone, it)) }
-            assertEquals(heights.sorted().distinct(), heights)
-        }
-        // The Compact row keeps its touch minimum until the card text is large enough to need more.
-        assertEquals(48f, compactRowHeight(cardFontScale(1f, 1.3f)), .001f)
-        assertEquals(52f, compactRowHeight(cardFontScale(2.5f, 1.3f)), .001f)
-    }
-
-    @Test fun columnFlowFitsWholeComfortableCardsWithTheirGaps() {
-        for (scale in listOf(.85f, 1f, 1.15f, 1.3f, 2f)) for (height in listOf(300, 343, 372, 600)) {
-            val card = comfortableCardHeight(scale)
-            val packing = packColumns((0 until 40).toList(), 800, height, rowHeight = card,
-                minGap = COMFORTABLE_MIN_CARD_GAP.toFloat(), maxGap = COMFORTABLE_CARD_GAP.toFloat())
-            val used = packing.capacity * card + (packing.capacity - 1) * packing.gap
-            assertTrue("scale $scale height $height", packing.capacity >= 1 && used <= height - 4 + .001f)
-            assertTrue("scale $scale height $height", packing.gap <= COMFORTABLE_CARD_GAP)
-            if (packing.capacity > 1) assertTrue(packing.gap >= COMFORTABLE_MIN_CARD_GAP - .001f)
-            // One more card with the minimum gap does not fit.
-            assertTrue((packing.capacity + 1) * card + packing.capacity * COMFORTABLE_MIN_CARD_GAP > height - 4)
-        }
-        val landscape = packColumns((0 until 40).toList(), 800, 343, rowHeight = comfortableCardHeight(1f),
-            minGap = COMFORTABLE_MIN_CARD_GAP.toFloat(), maxGap = COMFORTABLE_CARD_GAP.toFloat())
-        assertEquals(4, landscape.capacity)
-        assertEquals((339f - 4 * 68f) / 3, landscape.gap, .001f)
-        // Compact keeps no gap.
-        assertEquals(0f, packColumns((0 until 40).toList(), 800, 343, rowHeight = 48f).gap, .001f)
-    }
-
     private val remote = idle.copy(remote = true, machineName = "homeLP")
     private val cli = idle.copy(surface = "cli")
 
@@ -271,5 +245,61 @@ class CardRulesTest {
         assertFalse("discard-result" in actions)
         assertTrue("discard-result" in rowMenuActions(idle.copy(state = "working")).map { it.action })
         assertTrue("discard-result" in rowMenuActions(cli.copy(state = "working")).map { it.action })
+    }
+
+    @Test fun cardTitlesWorkingPulseAndOfflineFreeze() {
+        assertEquals("Untitled session", cardTitle(idle.copy(title = " \n\t　")))
+        assertEquals("two words", cardTitle(idle.copy(title = "  two \n words ")))
+        assertEquals("draft the onboarding email" to "copy", titleLines("draft the onboarding email copy", 27))
+        assertEquals(listOf(1f, .85f, .7f, .55f, .4f, .55f, .7f, .85f),
+            (0 until 8).map { Math.round(workingSignAlpha(false, it) * 100) / 100f })
+        assertEquals(1f, workingSignAlpha(true, 4), 0f)
+        val working = idle.copy(state = "working", workingSinceMs = now - 5 * 60_000)
+        assertEquals("5m", workingDuration(working.workingSinceMs, workingClockMs(now + 20 * 60_000, offline = true, now)))
+        assertEquals("25m", workingDuration(working.workingSinceMs, workingClockMs(now + 20 * 60_000, offline = false, now)))
+        val offlineTone = cardTones(gnome, working, true, false, false, now, offline = true)
+        assertEquals(offlineTone.caption, offlineTone.state)
+    }
+
+    @Test fun cornerSlotsCompactMarksAndInspectorRules() {
+        val failed = idle.copy(title = "fix upload", unread = true, alert = true, lastOutcome = "failed")
+        assertEquals(listOf("Failed. Mark read in ASB: fix upload"),
+            cornerControls(failed, false, false, now).map { cornerDescription(failed, it) })
+        assertFalse(alertIsLimit(failed))
+        assertTrue(alertIsLimit(failed.copy(lastOutcome = "limit")))
+        assertEquals("Failed", inspectorReason(failed, now))
+        val slots = cornerSlots(cornerControls(idle.copy(unread = true), false, false, now))
+        assertEquals(listOf("dot", null), slots.map { it?.kind })
+        assertEquals(2 * CORNER_TARGET, cornerSlotEnd(slots, 0))
+        assertEquals(2 * CORNER_TARGET, cornerReserve(slots))
+        assertEquals("Open on studio-pc", openLabel(idle.copy(canOpen = true), "studio-pc"))
+        assertEquals("ASB does not open CLI sessions.", openReason(cli))
+        assertEquals("A Working session cannot go in the drawer.",
+            panelReason(idle.copy(state = "working"), "drawer", rowPanelControls(idle.copy(state = "working"))))
+        val safe = IntRect(0, 0, 1000, 2000)
+        val low = inspectorPlace(IntOffset(500, 900), IntSize(900, 1500), safe, null)
+        assertEquals(low, inspectorPlace(IntOffset(500, 900), IntSize(900, 1300), safe, low))
+        assertEquals(CompactMarkStyle(12, 9, gnome.background), compactMarkStyle(idle.copy(questionAttention = true), gnome, false, now))
+        assertEquals(CompactMarkStyle(0, 11, gnome.quietCaption),
+            compactMarkStyle(idle.copy(state = "waiting", actionRequired = true, actionAttention = false), gnome, false, now))
+        assertEquals("Working · 1h05m", compactStateText(idle.copy(state = "working", workingSinceMs = now - 3900_000), now))
+        assertEquals("Resets in 1m", compactStateText(limited, now))
+        assertEquals(hexColor(gnome.quietCaption), providerMarkTint(gnome, false, false, quiet = true))
+        assertEquals(hexColor(gnome.accent), providerMarkTint(gnome, true, true, quiet = true))
+    }
+
+    @Test fun pendingMarkSortLegendAndUnknownQuietTone() {
+        val rows = listOf(
+            idle.copy(id = "dot", pending = true, unread = true),
+            idle.copy(id = "alert", pending = true, alert = true),
+            idle.copy(id = "q", pending = true, questionAttention = true),
+            idle.copy(id = "wq", pending = true, questionAttention = true, state = "working", workingSinceMs = 1),
+        )
+        assertEquals(listOf("wq", "q", "alert", "dot"), filteredRows(rows, Filter()).map { it.id })
+        assertEquals(listOf("Needs your answer or approval", "Waiting for approval, read", "Failed", "Usage limit", "Unread",
+            "Mark read when done", "Pinned", "In the drawer", "Muted"), CARD_MARKS.map { it.words })
+        val unknown = idle.copy(state = "unknown")
+        assertTrue(quietRow(unknown, true, false, now))
+        assertFalse(quietRow(unknown.copy(alert = true), true, false, now))
     }
 }

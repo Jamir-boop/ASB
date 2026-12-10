@@ -512,7 +512,7 @@ fun SessionsScreen(
         // As the board Esc and ×: the search and all filters clear.
         viewModel.setFilter(Filter())
     }
-    BackHandler(enabled = !state.revoked && backClears(searching, state.filter)) { closeSearch() }
+    BackHandler(enabled = !state.revoked && (searching || state.filter != Filter())) { closeSearch() }
     LaunchedEffect(inspector, inspectorRow) {
         if (inspector != null && inspectorRow == null) inspector = null
     }
@@ -671,7 +671,7 @@ fun SessionsScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             // While Offline the counts are the last known ones, so they show in the muted caption color.
-            SessionChip(pillLabel("Pending", counts.pending), state.filter.pendingOnly, dimCount = state.offline,
+            SessionChip(if (counts.pending > 0) "Pending ${counts.pending}" else "Pending", state.filter.pendingOnly, dimCount = state.offline,
                 description = pillDescription("Pending", counts.pending), onClick = {
                 val selected = !state.filter.pendingOnly
                 viewModel.setFilter(state.filter.copy(
@@ -679,14 +679,14 @@ fun SessionsScreen(
                     drawerOnly = if (selected) false else state.filter.drawerOnly,
                 ))
             })
-            SessionChip(pillLabel("Working", counts.working), workingOnly, dimCount = state.offline,
+            SessionChip(if (counts.working > 0) "Working ${counts.working}" else "Working", workingOnly, dimCount = state.offline,
                 description = pillDescription("Working", counts.working), onClick = {
                 viewModel.setFilter(state.filter.copy(
                     states = if (workingOnly) STATES.toSet() else setOf("working"),
                 ))
             })
             SessionChip(
-                pillLabel("Drawer", counts.drawer), state.filter.drawerOnly, dimCount = state.offline,
+                if (counts.drawer > 0) "Drawer ${counts.drawer}" else "Drawer", state.filter.drawerOnly, dimCount = state.offline,
                 description = pillDescription("Drawer", counts.drawer),
                 onClick = {
                     val selected = !state.filter.drawerOnly
@@ -740,7 +740,7 @@ fun SessionsScreen(
                     modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp).widthIn(max = 280.dp))
             }
             DropdownMenuItem(
-                text = { Text(discRefreshLabel(state.offline)) },
+                text = { Text(if (state.offline) "Retry" else "Refresh") },
                 leadingIcon = { Icon(Icons.Default.Refresh, contentDescription = null) },
                 enabled = !state.refreshing,
                 onClick = { discMenu = false; viewModel.refresh() },
@@ -1269,7 +1269,7 @@ private fun SessionCard(
         if (row.surface == "cli" || row.inTerminal) "CLI session" else "",
         if (viewOnly) "View only" else "",
         if (opening) "Opening" else "",
-    ).let(::joinSentences)
+    ).filter { it.isNotBlank() }.joinToString(". ") { it.removeSuffix(".") }
     val title = if (opening) "Opening…" else cardName
     val workingSign = row.state == "working" && !limited && !offline
     val muted = muteActive(row, nowMs)
@@ -1313,7 +1313,7 @@ private fun SessionCard(
         // The card description says the mark's meaning, so the glyph text is not read after it.
         if (indicator.isNotEmpty()) Box(Modifier.clearAndSetSemantics { }) {
             IndicatorMark(indicator, palette, compactMarkStyle(row, palette, drawerView, nowMs), limit = alertIsLimit(row))
-        } else if (compactMarkCell(indicator, row.pinned) == "pin") {
+        } else if (row.pinned) {
             Icon(PinIcon, contentDescription = null, tint = hexColor(tones.caption), modifier = Modifier.size(12.dp))
         }
         if (limited) LimitClock(tones.state)
@@ -1788,7 +1788,7 @@ private fun SessionInspector(
                             .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        for (choices in muteChoiceRows(MUTE_CHOICES)) {
+                        for (choices in MUTE_CHOICES.chunked(3)) {
                             Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 for ((words, duration) in choices) {
                                     MuteChip(muteChoiceLines(words, duration, nowMs), muteChoiceDescription(words, duration, nowMs),

@@ -1,6 +1,9 @@
 package local.asb.companion
 
 import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneId
 import java.util.Locale
 import java.util.TimeZone
 import local.asb.companion.data.ActivityMachine
@@ -9,16 +12,22 @@ import local.asb.companion.data.UsagePrices
 import local.asb.companion.data.UsageScan
 import local.asb.companion.ui.axisLabels
 import local.asb.companion.ui.bucketLabel
-import local.asb.companion.ui.dayText
+import local.asb.companion.ui.bucketProgress
+import local.asb.companion.ui.evenAxisLabels
+import local.asb.companion.ui.factLines
 import local.asb.companion.ui.formatCost
 import local.asb.companion.ui.formatCount
 import local.asb.companion.ui.formatDate
+import local.asb.companion.ui.formatDateYear
 import local.asb.companion.ui.formatShare
 import local.asb.companion.ui.formatTime
 import local.asb.companion.ui.formatTokens
 import local.asb.companion.ui.lastReportText
+import local.asb.companion.ui.lastUpdateText
 import local.asb.companion.ui.machineStateLine
 import local.asb.companion.ui.machineStateText
+import local.asb.companion.ui.offlineBandAge
+import local.asb.companion.ui.partialFirstLabel
 import local.asb.companion.ui.pricesText
 import local.asb.companion.ui.scanText
 import local.asb.companion.ui.cardStateLabel
@@ -31,9 +40,11 @@ import local.asb.companion.ui.searchOpen
 import local.asb.companion.ui.spokenDuration
 import local.asb.companion.ui.spokenLimit
 import local.asb.companion.ui.stateLabel
+import local.asb.companion.ui.tooltipTitle
 import local.asb.companion.ui.workingDuration
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -223,9 +234,6 @@ class FormatTest {
         assertEquals("16:38", formatTime(time))
         assertEquals("09:05", formatTime(at("2026-10-24T09:05:59Z")))
         assertEquals("Oct 24", formatDate(time))
-        assertEquals("Today", dayText(time, at("2026-10-24T23:59:00Z")))
-        assertEquals("Yesterday", dayText(time, at("2026-10-25T00:01:00Z")))
-        assertEquals("Oct 24", dayText(time, at("2026-10-26T12:00:00Z")))
         assertEquals("09:00", bucketLabel(at("2026-10-24T09:00:00Z"), unit = "hour", last = false, short = true))
         assertEquals("Now", bucketLabel(at("2026-10-24T09:00:00Z"), unit = "hour", last = true, short = true))
         assertEquals("09:00", bucketLabel(at("2026-10-24T09:00:00Z"), unit = "hour", last = true, short = false))
@@ -354,5 +362,43 @@ class FormatTest {
         assertEquals("Prices: loading", pricesText(UsagePrices("LiteLLM", "loading", null, 0)))
         assertEquals("Prices: not available", pricesText(UsagePrices("LiteLLM", "unavailable", null, 0)))
         assertEquals("", pricesText(UsagePrices()))
+    }
+
+    @Test fun offlineBandSeenYearAndMachineFactLines() = utc {
+        val now = at("2026-11-17T12:00:00Z")
+        assertEquals("", offlineBandAge(0, now))
+        assertEquals("last update 12m ago", offlineBandAge(now - 12 * 60_000, now))
+        assertEquals("Last update 12m ago", lastUpdateText(now - 12 * 60_000, now))
+        assertEquals("Oct 12, 2025", formatDateYear(at("2025-10-12T09:00:00Z"), now))
+        assertEquals("Oct 12", formatDateYear(at("2026-10-12T09:00:00Z"), now))
+        val line = machineStateLine(ActivityMachine(state = "offline", lastReportAtMs = at("2026-10-25T14:30:00Z")), now)
+        val m = { text: String -> 6f * text.length }
+        assertEquals(listOf("Offline · seen\u00a0Oct\u00a025,\u00a014:30"), factLines(line, 1000f, m))
+        assertEquals(listOf("Offline", "seen\u00a0Oct\u00a025,\u00a014:30"), factLines(line, 112f, m))
+        assertEquals(listOf("Offline", "seen Oct 25, 14:30"), factLines(line, 50f, m))
+    }
+
+    @Test fun bucketProgressPartialFirstAndAxisLabels() = utc {
+        val utcZone = ZoneId.of("UTC")
+        val now = at("2026-10-26T16:40:00Z")
+        assertEquals("minute 29 of 60", bucketProgress("hour", at("2026-10-26T16:00:00Z"), at("2026-10-26T16:28:59Z"), utcZone))
+        assertEquals("hour 17 of 24", bucketProgress("day", at("2026-10-26T00:00:00Z"), now, utcZone))
+        assertEquals("day 26 of 31", bucketProgress("month", at("2026-10-01T00:00:00Z"), now, utcZone))
+        // Phone in another time zone counts the PC's days, and DST days keep 23/25 hours.
+        val berlin = ZoneId.of("Europe/Berlin")
+        val spring = LocalDate.of(2026, 3, 29).atStartOfDay(berlin).toInstant().toEpochMilli()
+        assertEquals("hour 6 of 23", bucketProgress("day", spring, spring + 5 * 3_600_000L, berlin))
+        val berlinStart = LocalDate.of(2026, 10, 1).atStartOfDay(berlin).toInstant().toEpochMilli()
+        val berlinNow = LocalDateTime.of(2026, 10, 26, 16, 40).atZone(berlin).toInstant().toEpochMilli()
+        assertEquals("day 26 of 31", bucketProgress("month", berlinStart, berlinNow, ZoneId.of("America/Lima")))
+        assertEquals("This week so far · day 1 of 7", tooltipTitle(at("2026-10-26T00:00:00Z"), "week", last = true, nowMs = now))
+        val weeks = List(18) { 1782691200000L + it * 7 * 86_400_000L }
+        assertEquals("From Jul 1", partialFirstLabel("week", weeks, 1782907200000L))
+        assertNull(partialFirstLabel("day", weeks, 1782907200000L))
+        val hours = List(24) { at("2026-11-08T17:00:00Z") + it * 3_600_000L }
+        assertEquals(listOf("Sun 19:00", "22:00", "Mon 01:00", "04:00", "07:00", "10:00", "13:00", "16:00"),
+            axisLabels(hours, "hour", List(24) { it * 800f / 23 }, 800f, 4f, measure, endGap = 16f).map { it.text })
+        assertEquals(listOf("Sun 18:00", "Mon 00:00", "06:00", "12:00"),
+            evenAxisLabels(hours, "hour", List(24) { 30f + it * 30f }, 760f, 4f, measure).map { it.text })
     }
 }

@@ -1,5 +1,8 @@
 package local.asb.companion
 
+import androidx.compose.ui.geometry.Offset
+import java.time.Instant
+import java.util.TimeZone
 import local.asb.companion.data.APP_COLORS
 import local.asb.companion.data.APP_ORDER
 import local.asb.companion.data.USAGE_PERIODS
@@ -9,7 +12,11 @@ import local.asb.companion.data.USAGE_APP_ORDER
 import local.asb.companion.data.ActivityMachine
 import local.asb.companion.data.ActivityBuckets
 import local.asb.companion.data.CostParts
+import local.asb.companion.data.UsageNone
 import local.asb.companion.data.UsageRecord
+import local.asb.companion.data.UsageRow
+import local.asb.companion.data.UsageSession
+import local.asb.companion.data.UsageSessions
 import local.asb.companion.data.appLabel
 import local.asb.companion.data.usageAppKey
 import local.asb.companion.data.makerRows
@@ -31,14 +38,43 @@ import local.asb.companion.data.roundArcs
 import local.asb.companion.data.toggleMachine
 import local.asb.companion.data.tokenShares
 import local.asb.companion.data.unpricedNote
+import local.asb.companion.data.usageAxis
+import local.asb.companion.data.usageChartAxis
+import local.asb.companion.data.usageCostBasis
 import local.asb.companion.data.usageFigures
 import local.asb.companion.data.usageBucketRunning
 import local.asb.companion.data.usageRefreshMs
+import local.asb.companion.data.usageRingNote
+import local.asb.companion.data.usageSessions
 import local.asb.companion.data.keptUsage
 import local.asb.companion.data.usageTotals
+import local.asb.companion.net.OLDER_ENGINE
+import local.asb.companion.ui.BarGeom
+import local.asb.companion.ui.SO_FAR_ALPHA
+import local.asb.companion.ui.appSplit
+import local.asb.companion.ui.arcShare
+import local.asb.companion.ui.barAlpha
+import local.asb.companion.ui.barDescription
+import local.asb.companion.ui.chartSummary
+import local.asb.companion.ui.errorCopy
 import local.asb.companion.ui.formatTokens
+import local.asb.companion.ui.measureColumns
+import local.asb.companion.ui.moreSessionsLabel
+import local.asb.companion.ui.rankedHeadName
+import local.asb.companion.ui.rowWord
+import local.asb.companion.ui.scrubIndex
+import local.asb.companion.ui.sessionMachine
+import local.asb.companion.ui.sessionScope
+import local.asb.companion.ui.sessionSpoken
+import local.asb.companion.ui.tipOrder
+import local.asb.companion.ui.tipPlace
+import local.asb.companion.ui.trackStart
+import local.asb.companion.ui.usageChartTitle
+import local.asb.companion.ui.usageEmptyWords
+import local.asb.companion.ui.usageTotalsTitle
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -322,5 +358,91 @@ class ActivityTest {
             assertEquals(10L, totals.byMaker.getValue("Other").tokens)
             assertTrue(makerRows(totals, Metric.COST).single().unpriced)
         }
+    }
+
+    @Test fun usageAxisChartsTooltipsAndNotes() {
+        assertEquals(500.0 to 4, usageAxis(1650.0))
+        assertEquals(1000.0 to 3, usageAxis(2470.0))
+        val (step, lines) = usageChartAxis(9.26)
+        assertTrue(step * lines >= 9.26 * 1.08 - 1e-9 && lines in 3..4)
+        assertEquals(1.0 to 3, usageChartAxis(0.0))
+        val now = 1_800_000_000_000L
+        val running = ActivityBuckets("day", List(7) { now - 6 * day + it * day }, endMs = now + day)
+        assertEquals(SO_FAR_ALPHA, barAlpha(6, 7, usageBucketRunning(ActivityUsage("all", now + 1, running))))
+        assertEquals(1f, barAlpha(5, 7, usageBucketRunning(ActivityUsage("all", now + 1, running))))
+        assertEquals(listOf(1, 0, 3, 2), tipOrder(listOf(2.0, 5.0, 0.0, 1.0)))
+        assertEquals(Offset(35f, 52f), tipPlace(100f, 130f, 200f, 360f, 242f, 160f, 140f, 8f))
+        assertEquals(98f, tipPlace(60f, 90f, 10f, 360f, 242f, 160f, 140f, 8f).x)
+        val geom = BarGeom(48f, 360f, 24, 2f)
+        assertEquals(0, scrubIndex(geom, 48f, null))
+        assertEquals(7, scrubIndex(geom, 10f, 7))
+        assertEquals(51f, trackStart(100f, .5f, 1f), 1e-6f)
+        assertEquals("still\u00a0reading · 2\u00a0of\u00a03\u00a0machines · without\u00a01\u00a0unpriced\u00a0model",
+            usageRingNote(true, 2, 3, true, 10, 1))
+        assertEquals("Totals (still reading)", usageTotalsTitle(true))
+        assertEquals("Monthly cost (still reading)", usageChartTitle("month", cost = true, scanning = true))
+        val zone = TimeZone.getDefault()
+        TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+        try {
+            val hours = List(24) { Instant.parse("2026-11-16T17:00:00Z").toEpochMilli() + it * 3_600_000L }
+            val sums = List(24) { if (it == 21) 1.2 else .1 }
+            assertEquals("Usage over time, 24 hours. Highest: 14:00, \$1.20.", chartSummary("24h", "hour", hours, sums, Metric.COST))
+            assertEquals("Mon 22:00: Total \$1.20, Claude Code \$1.00",
+                barDescription("Mon 22:00", "\$1.20", listOf("Claude Code" to "\$1.00")))
+        } finally { TimeZone.setDefault(zone) }
+        val totals = usageTotals(makerUsage)
+        assertEquals("if\u00a0paid\u00a0at\u00a0API\u00a0prices · without\u00a01\u00a0unpriced\u00a0model", usageCostBasis(totals))
+        val arcs = roundArcs(makerUsage, totals, Metric.COST)
+        assertTrue(arcShare(arcs.first(), mapOf("m1" to "Desk", "m2" to "Lab")).endsWith("of total"))
+        assertEquals("Codex \$1.00, Claude Code \$2.00",
+            appSplit(UsageRow("m1", 3.0, 1.0, listOf("codex" to 1.0, "claude" to 2.0)), Metric.COST))
+    }
+
+    @Test fun usageSessionsRankingPagingAndOverviewRows() {
+        val desk = (1..10).map { UsageSession("m1", "d$it", "claude", "Desk $it", TokenParts(output = (11 - it) * 100L), it.toDouble()) }
+        val lab = listOf(UsageSession("m2", "lb", "codex", "Same", TokenParts(output = 3000), 30.0),
+            UsageSession("m2", "la", "codex", "Same", TokenParts(output = 3000), 30.0))
+        val start = Instant.parse("2026-11-01T00:00:00Z").toEpochMilli()
+        val reply = ActivityUsage(
+            buckets = ActivityBuckets("day", listOf(start)),
+            machines = listOf(ActivityMachine("m1", "Desk", state = "local"), ActivityMachine("m2", "Lab", state = "offline", lastReportAtMs = start - 1),
+                ActivityMachine("m3", "Box", state = "online")),
+            records = listOf(
+                UsageRecord("m1", "claude", "a", "", 0, TokenParts(uncached = desk.sumOf { it.tokens.processed } + 50), CostParts(total = desk.sumOf { it.cost } + 2)),
+                UsageRecord("m2", "codex", "b", "", 0, TokenParts(uncached = 6000), CostParts(total = 60.0)),
+                UsageRecord("m3", "codex", "c", "", 0, TokenParts(uncached = 70), null),
+            ),
+            sessions = UsageSessions(desk + lab, mapOf("m1" to 10, "m2" to 2), mapOf("m1" to UsageNone(TokenParts(uncached = 50), 2.0))),
+        )
+        val totals = usageTotals(reply)
+        val first = usageSessions(reply, totals, Metric.COST)!!
+        assertEquals(listOf("la", "lb", "d10", "d9", "d8", "d7", "d6", "d5"), first.rows.map { it.id })
+        assertEquals("Other sessions (4)" to 4, first.other!!.label to first.other!!.next)
+        assertEquals(totals.cost, first.rows.sumOf { it.cost } + first.other!!.cost, 1e-6)
+        assertEquals(12, usageSessions(reply, totals, Metric.COST, 16)!!.rows.size)
+        assertNull(usageSessions(reply.copy(sessions = null), totals, Metric.COST))
+        assertEquals("Show 4 more sessions", moreSessionsLabel(4))
+        assertEquals("Lab (offline)", sessionMachine("Lab", true))
+        assertEquals(listOf("Cost", "Tokens"), measureColumns(Metric.COST))
+        assertEquals("Tokens, sorted from high to low", rankedHeadName(Metric.TOKENS))
+        assertEquals("Desk 10, Claude Code, Desk, \$10.00, 10.0% of the cost",
+            sessionSpoken("Desk 10", "Claude Code", "Desk", "\$10.00", .1, Metric.COST))
+        assertNotEquals(sessionScope("7d", Metric.COST, listOf("m1")), sessionScope("30d", Metric.COST, listOf("m1")))
+        assertEquals(listOf(null, null, "Unpriced"), machineRows(totals, Metric.COST, reply).map(::rowWord))
+        val parsed = AsbJson.decodeFromString<ActivityUsage>(
+            """{"period":"all","buckets":{"unit":"week","startsMs":[0],"firstMs":1000},"sessions":{"rows":[],"counts":{}}}""")
+        assertEquals(1000L, parsed.buckets.firstMs)
+        assertTrue(parsed.sessions != null)
+    }
+
+    @Test fun olderPcUsageErrorsAndEmptyWords() {
+        val usage = errorCopy(OLDER_ENGINE)
+        assertEquals("Update ASB on the PC to see usage.", usage.sentence)
+        assertFalse(usage.retry)
+        assertEquals("Update ASB on the PC to see All time.",
+            errorCopy("This PC runs an older ASB. Update ASB on the PC to see All time.").sentence)
+        assertTrue(errorCopy("Could not reach ASB. Check the PC and Wi-Fi, then try again.").retry)
+        assertEquals("No usage yet" to null, usageEmptyWords("all"))
+        assertEquals("No usage in the last 7 days" to "Show all time", usageEmptyWords("7d"))
     }
 }

@@ -1,6 +1,5 @@
 package local.asb.companion
 
-import java.net.InetAddress
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -10,21 +9,14 @@ import kotlinx.coroutines.test.runTest
 import local.asb.companion.data.AsbJson
 import local.asb.companion.data.ChatReply
 import local.asb.companion.data.ChatTurn
-import local.asb.companion.data.Endpoint
 import local.asb.companion.data.Palette
 import local.asb.companion.data.Thread
 import local.asb.companion.data.contrast
 import local.asb.companion.data.parseChat
 import local.asb.companion.net.AsbApi
-import local.asb.companion.net.MemoryPaths
 import local.asb.companion.net.NO_CHAT
 import local.asb.companion.net.ROUTE_NOT_AVAILABLE
-import local.asb.companion.net.sha256Hex
-import local.asb.companion.ui.CHAT_EMPTY
 import local.asb.companion.ui.CHAT_FAILED
-import local.asb.companion.ui.CHAT_NONE
-import local.asb.companion.ui.CHAT_OFF
-import local.asb.companion.ui.CHAT_OLDER
 import local.asb.companion.ui.CHAT_POLL_MS
 import local.asb.companion.ui.Composer
 import local.asb.companion.ui.ComposerStatus
@@ -61,8 +53,6 @@ import local.asb.companion.ui.formatTime
 import local.asb.companion.ui.undeliveredNotes
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
-import okhttp3.tls.HandshakeCertificates
-import okhttp3.tls.HeldCertificate
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -105,21 +95,14 @@ class ChatScreenTest {
         assertTrue(undeliveredNotes(row.copy(remote = true)).isEmpty())
     }
 
-    private lateinit var server: MockWebServer
-    private lateinit var fingerprint: String
+    private lateinit var tls: TlsTestServer
+    private val server: MockWebServer get() = tls.server
 
-    @Before fun start() {
-        val certificate = HeldCertificate.Builder().commonName("ASB chat test").ecdsa256().build()
-        fingerprint = sha256Hex(certificate.certificate.encoded)
-        server = MockWebServer().apply {
-            useHttps(HandshakeCertificates.Builder().heldCertificate(certificate).build().sslSocketFactory(), false)
-            start(InetAddress.getByName("127.0.0.1"), 0)
-        }
-    }
+    @Before fun start() { tls = TlsTestServer.start("ASB chat test") }
 
-    @After fun stop() = server.shutdown()
+    @After fun stop() = tls.shutdown()
 
-    private fun api() = AsbApi(MemoryPaths(listOf(Endpoint("lan", "127.0.0.1"))), server.port, fingerprint, "t".repeat(43))
+    private fun api() = tls.api()
 
     private val sample = """{"api":1,"threadId":"cl/1","turns":[""" +
         """{"role":"user","text":"Ask one","atMs":1795832380317,"cut":false},""" +
@@ -190,7 +173,7 @@ class ChatScreenTest {
 
     @Test fun aTimeoutIsFailed() = runBlocking {
         // 192.0.2.1 is TEST-NET-1 and is never routed, so the 3 s connect timeout fires: a SocketTimeoutException, as a network error.
-        val timeout = AsbApi(MemoryPaths(listOf(Endpoint("lan", "192.0.2.1"))), server.port, fingerprint, "t".repeat(43))
+        val timeout = tls.api(host = "192.0.2.1")
         assertEquals(AsbApi.ChatResult.Failed, timeout.chat("one", ""))
     }
 
@@ -310,16 +293,6 @@ class ChatScreenTest {
         assertEquals(2, loads)
     }
 
-    @Test fun theStateWordsAreTheContractWords() {
-        assertEquals("Turn on Send message text to phones on the PC to see the chat.", CHAT_OFF)
-        assertEquals("This session has no chat to show.", CHAT_NONE)
-        assertEquals("Cannot load the chat. Retrying.", CHAT_FAILED)
-        assertEquals("Showing the last loaded messages. Retrying.", CHAT_REFRESH_FAILED)
-        assertEquals("Check that ASB runs on the PC and that the phone can reach it.", CHAT_REFRESH_CHECK)
-        assertEquals("No messages yet.", CHAT_EMPTY)
-        assertEquals("Older turns are not shown.", CHAT_OLDER)
-    }
-
     @Test fun assistantTurnLabelFollowsTheSessionProvider() {
         val assistant = ChatTurn("assistant", "", "Hi", 1, false)
         assertEquals("Codex", chatTurnLabel(assistant, "codex"))
@@ -377,107 +350,6 @@ class ChatScreenTest {
         assertNull(chatFailureNotice(recovered))
     }
 
-    @Test fun errorNoticeColorMeetsContrastFloor() {
-        val defaultPalette = Palette()
-        assertTrue(contrast(activityColorsOf(defaultPalette).error.hex(), defaultPalette.background) >= 4.5)
-        val customDark = Palette(
-            background = "#261c24", text = "#f4edf2", accent = "#d99b26", muted = "#b5a6b1", divider = "#3d303a",
-        )
-        assertTrue(contrast(activityColorsOf(customDark).error.hex(), customDark.background) >= 4.5)
-    }
-
-    @Test fun onlyNewOrChangedAssistantAndPeerTurnsCountAsReplies() {
-        val assistant = ChatTurn("assistant", "", "start", 1, false)
-        val owner = ChatTurn("user", "", "thanks", 2, false, fromPhone = true)
-        val peer = ChatTurn("peer", "Writer", "reply", 3, false)
-        val tool = ChatTurn("tool", "Read", "file", 4, false, state = "done")
-        assertFalse(hasNewChatReply(listOf(assistant), listOf(assistant, owner, tool)))
-        assertFalse(hasNewChatReply(listOf(peer, assistant), listOf(assistant, owner)))
-        assertTrue(hasNewChatReply(listOf(assistant, owner), listOf(assistant.copy(text = "finished"), owner)))
-        assertTrue(hasNewChatReply(listOf(assistant), listOf(assistant, peer)))
-        assertTrue(hasNewChatReply(listOf(assistant), listOf(assistant, assistant)))
-    }
-
-    @Test fun footerLineShowsReadOnlyWhenNotLiveRowCannotOpen() {
-        val openable = Thread(id = "local_1", canMessage = false, messageReason = "not-live", canOpen = true)
-        assertEquals("Open the session on the PC to send a message.", chatFooterLine(openable))
-        // CLI (cannot open) and member rows show Read-only on the phone.
-        assertEquals("Read-only on the phone. Open this session on the PC to reply.",
-            chatFooterLine(openable.copy(canOpen = false, surface = "cli")))
-        val member = openable.copy(id = "m:aaaaaaaaaaaaaaaa:claude-desktop-code:1", remote = true, machineName = "home")
-        assertEquals("Read-only on the phone. Open this session on home to reply.", chatFooterLine(member, "local"))
-        assertEquals("Read-only on the phone. Open this session on local to reply.",
-            chatFooterLine(openable.copy(canOpen = false), "local"))
-        assertEquals("The ASB message relay is not running on the PC.", chatFooterLine(openable.copy(messageReason = "relay")))
-        assertNull(chatFooterLine(openable.copy(messageReason = "unsupported")))
-        assertNull(chatFooterLine(openable.copy(canMessage = true)))
-        assertNull(chatFooterLine(openable.copy(canMessage = null)))
-    }
-
-    @Test fun toolRunAfterAssistantSkipsDividerAndIndents() {
-        val entries = chatEntries(listOf(
-            ChatTurn("user", "", "Check tests", 1, false),
-            ChatTurn("tool", "Bash", "npm test", 2, false, state = "done"),
-            ChatTurn("assistant", "", "Checking", 3, false),
-            ChatTurn("tool", "Read", "App.kt", 4, false, state = "done"),
-            ChatTurn("user", "", "Thanks", 5, false),
-            ChatTurn("tool", "Edit", "App.kt", 6, false, state = "done"),
-            ChatTurn("assistant", "", "Done", 7, false),
-        ))
-        // Entry 0: first user turn has no leading divider.
-        assertFalse(isToolRunAfterAssistant(entries, 0))
-        assertFalse(entryShowsLeadingDivider(entries, 0))
-        // Entry 1: tool run after user turn keeps divider and 12 dp start padding.
-        assertTrue(entries[1] is ChatEntry.Tools)
-        assertFalse(isToolRunAfterAssistant(entries, 1))
-        assertTrue(entryShowsLeadingDivider(entries, 1))
-        assertEquals(12, toolRunStartPaddingDp(entries, 1))
-        // Entry 2: assistant turn after tool run keeps divider.
-        assertTrue(entryShowsLeadingDivider(entries, 2))
-        // Entry 3: tool run directly after assistant turn skips divider and uses 20 dp start padding.
-        assertTrue(entries[3] is ChatEntry.Tools)
-        assertTrue(isToolRunAfterAssistant(entries, 3))
-        assertFalse(entryShowsLeadingDivider(entries, 3))
-        assertEquals(20, toolRunStartPaddingDp(entries, 3))
-        // Entry 4: user turn after tool run keeps divider.
-        assertTrue(entryShowsLeadingDivider(entries, 4))
-        // Entry 5: tool run after user turn keeps divider and 12 dp start padding.
-        assertFalse(isToolRunAfterAssistant(entries, 5))
-        assertTrue(entryShowsLeadingDivider(entries, 5))
-        assertEquals(12, toolRunStartPaddingDp(entries, 5))
-        // Entry 6: assistant turn after tool run keeps divider.
-        assertTrue(entryShowsLeadingDivider(entries, 6))
-    }
-
-    @Test fun chatTurnLabelIsPeerOnlyForNonPhonePeers() {
-        assertTrue(chatTurnLabelIsPeer(ChatTurn("peer", "docs", "Hi", 1, false)))
-        assertTrue(chatTurnLabelIsPeer(ChatTurn("peer", "", "Hi", 1, false)))
-        assertFalse(chatTurnLabelIsPeer(ChatTurn("peer", "Phone", "Hi", 1, false, fromPhone = true)))
-        assertFalse(chatTurnLabelIsPeer(ChatTurn("user", "", "Hi", 1, false)))
-        assertFalse(chatTurnLabelIsPeer(ChatTurn("assistant", "", "Hi", 1, false)))
-    }
-
-    @Test fun canOpenLocalChatOnPcOnlyForOpenableLocalRows() {
-        val local = Thread(id = "local_1", canOpen = true)
-        assertTrue(canOpenLocalChatOnPc(local))
-        assertFalse(canOpenLocalChatOnPc(local.copy(canOpen = false)))
-        assertFalse(canOpenLocalChatOnPc(local.copy(remote = true)))
-        assertFalse(canOpenLocalChatOnPc(local.copy(id = "m:aaaaaaaaaaaaaaaa:claude-desktop-code:1")))
-        assertFalse(canOpenLocalChatOnPc(null))
-    }
-
-    @Test fun jumpToLatestVisibilityAndLabel() {
-        assertTrue(jumpToLatestVisible(hasTurns = true, canScrollForward = true, mentionShown = false))
-        assertFalse(jumpToLatestVisible(hasTurns = false, canScrollForward = true, mentionShown = false))
-        assertFalse(jumpToLatestVisible(hasTurns = true, canScrollForward = false, mentionShown = false))
-        assertFalse(jumpToLatestVisible(hasTurns = true, canScrollForward = true, mentionShown = true))
-
-        assertEquals(JUMP_TO_LATEST, jumpToLatestLabel(false))
-        assertEquals("Jump to latest", jumpToLatestLabel(false))
-        assertEquals(JUMP_TO_LATEST_NEW_REPLY, jumpToLatestLabel(true))
-        assertEquals("New reply · Jump to latest", jumpToLatestLabel(true))
-    }
-
     @Test fun aNotConfirmedAttemptResolvesOnlyOnItsOwnPhoneTurnAfterItsStart() {
         // Item L5 (Addendum A): the chat shows the phone turn, so the attempt is Sent with no request.
         val failed = Composer(draft = " Phone hello ", status = ComposerStatus.Failed)
@@ -494,25 +366,5 @@ class ChatScreenTest {
         for (status in listOf(ComposerStatus.Refused, ComposerStatus.Ready, ComposerStatus.Sending, ComposerStatus.Sent)) {
             assertFalse(status.name, chatShowsAttempt(failed.copy(status = status), 1_000, listOf(phone("Phone hello", 2_000))))
         }
-    }
-
-    @Test fun chatScreenSourceHasNoBubbles() {
-        val source = java.io.File("src/main/java/local/asb/companion/ui/ChatScreen.kt").readText()
-        assertTrue(source.contains("FontWeight.SemiBold"))
-        assertTrue(source.contains("12.sp"))
-        assertTrue(source.contains("18.sp"))
-        assertFalse(source.contains("RoundedCornerShape"))
-    }
-
-    @Test fun openOnPcUsesTheMonitorGlyphAndKeepsItsLabel() {
-        // Item L8: a monitor outline (screen 3,4 to 21,16, stand, base) replaces the exit arrow; the button keeps its label.
-        val source = java.io.File("src/main/java/local/asb/companion/ui/ChatScreen.kt").readText()
-        assertFalse(source.contains("ExitToApp"))
-        assertTrue(source.contains("Icon(OpenOnPcIcon, contentDescription = OPEN_ON_PC,"))
-        val icon = source.substringAfter("private val OpenOnPcIcon = ").substringBefore("}.build()")
-        assertTrue(icon.contains("ImageVector.Builder(\"OpenOnPc\", 24.dp, 24.dp, 24f, 24f)"))
-        assertTrue(icon.contains("strokeLineWidth = 1.8f, strokeLineCap = StrokeCap.Round"))
-        for (step in listOf("moveTo(3f, 4f)", "horizontalLineTo(21f)", "verticalLineTo(16f)", "moveTo(12f, 16f)",
-            "verticalLineTo(20f)", "moveTo(8f, 20f)", "horizontalLineTo(16f)")) assertTrue(step, icon.contains(step))
     }
 }

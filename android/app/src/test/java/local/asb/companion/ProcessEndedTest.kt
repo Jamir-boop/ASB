@@ -17,7 +17,7 @@ import org.junit.Test
 /** A Claude Code process that ended during a task: an Unknown row with the attention of a failed Idle row. */
 class ProcessEndedTest {
     private val ended = Thread(id = "ended", state = "unknown", reason = "The Claude Code process ended during a task.",
-        processEnded = true, unread = true, pending = true, alert = true, failedAttention = true, pendingSource = "observed-failure")
+        processEnded = true, unread = true, pending = true, alert = true, failedAttention = true)
 
     @Test fun modelsReadProcessEndedWithFalseAsTheDefault() {
         val board = AsbJson.decodeFromString<Dashboard>("""{"threads":[{"id":"new","processEnded":true},{"id":"old"}]}""")
@@ -47,7 +47,7 @@ class ProcessEndedTest {
     }
 
     @Test fun aReadProcessEndIsAQuietUnknownRow() {
-        val read = ended.copy(unread = false, pending = false, alert = false, failedAttention = false, pendingSource = "")
+        val read = ended.copy(unread = false, pending = false, alert = false, failedAttention = false)
         assertEquals("", attentionIndicator(read))
         assertEquals("", rowPanelNote(read))
     }

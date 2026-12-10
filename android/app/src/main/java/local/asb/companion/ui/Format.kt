@@ -152,13 +152,6 @@ fun formatDateYear(ms: Long, nowMs: Long): String =
 
 private val WEEKDAY = DateTimeFormatter.ofPattern("EEE", Locale.US)
 
-/** Today, Yesterday, or the date, by local calendar day. */
-fun dayText(ms: Long, nowMs: Long): String = when (ChronoUnit.DAYS.between(local(ms).toLocalDate(), local(nowMs).toLocalDate())) {
-    0L -> "Today"
-    1L -> "Yesterday"
-    else -> formatDate(ms)
-}
-
 /** Short labels name the current bucket; month labels add the year at the first bucket and January; a week names its start. */
 fun bucketLabel(startMs: Long, unit: String, last: Boolean, short: Boolean, first: Boolean = false): String = when (unit) {
     "hour" -> if (short && last) "Now" else formatTime(startMs)

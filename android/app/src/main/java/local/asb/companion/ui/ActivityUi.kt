@@ -97,9 +97,8 @@ internal fun ActivityTopBar(title: String, onBack: () -> Unit, subtitle: String 
 internal fun ChoiceRow(choices: List<Pair<String, String>>, selected: String, modifier: Modifier = Modifier,
     descriptions: Map<String, String> = emptyMap(), enabled: Boolean = true, onSelect: (String) -> Unit) {
     val colors = activityColors()
-    val style = selectedChoiceStyle(colors)
     // A selected disabled choice keeps the track fill with muted text.
-    val buttons = SegmentedButtonDefaults.colors(activeContainerColor = style.container, activeContentColor = style.content,
+    val buttons = SegmentedButtonDefaults.colors(activeContainerColor = colors.track, activeContentColor = colors.choice,
         disabledActiveContainerColor = colors.track, disabledActiveContentColor = colors.muted, disabledInactiveContentColor = colors.muted)
     SingleChoiceSegmentedButtonRow(modifier.fillMaxWidth()) {
         choices.forEachIndexed { index, (value, label) ->
@@ -112,7 +111,7 @@ internal fun ChoiceRow(choices: List<Pair<String, String>>, selected: String, mo
                 modifier = Modifier.heightIn(min = 48.dp)
                     .then(descriptions[value]?.let { Modifier.semantics { contentDescription = it } } ?: Modifier),
                 icon = {},
-            ) { Text(label, maxLines = 2, textAlign = TextAlign.Center, fontWeight = if (selected == value) style.weight else null) }
+            ) { Text(label, maxLines = 2, textAlign = TextAlign.Center, fontWeight = if (selected == value) FontWeight.Bold else null) }
         }
     }
 }
@@ -167,9 +166,8 @@ internal fun StatePanel(title: String, sentence: String, colors: ActivityColors,
         Text(sentence, style = MaterialTheme.typography.bodyMedium, color = colors.muted)
         if (action != null) {
             Spacer(Modifier.height(16.dp))
-            val pill = suggestedPillStyle(colors)
             Button(onClick = onAction, modifier = Modifier.heightIn(min = SUGGESTED_PILL_MIN_HEIGHT.dp), shape = SUGGESTED_PILL_SHAPE,
-                colors = ButtonDefaults.buttonColors(containerColor = pill.container, contentColor = pill.content)) { Text(action) }
+                colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.background)) { Text(action) }
         }
     }
 }
