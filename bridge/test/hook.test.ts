@@ -9,6 +9,7 @@ import { Bridge } from '../src/bridge';
 import { inbox, peers, processStart, socketPath } from '../src/claude';
 import { receiver as desktopReceiver } from './desktop-fixture';
 import { staleReceiver } from './stale-receiver-fixture';
+import { until } from './until';
 // POSIX only on Windows CI: Unix socket files, /tmp, and signals.
 const posix = test.skipIf(process.platform === 'win32');
 
@@ -168,11 +169,6 @@ posix.each(['running', 'stopped'] as const)('SessionEnd with a %s receiver sends
     await once(socket, 'close');
   };
   const db = () => new Database(join(codexHome, 'plugin-state', 'asb-bridge', `${threadId}.sqlite`));
-  const until = async (condition: () => boolean) => {
-    const deadline = Date.now() + 3000;
-    while (!condition() && Date.now() < deadline) await Bun.sleep(10);
-    expect(condition()).toBe(true);
-  };
   try {
     await hook('SessionStart');
     const state = db();

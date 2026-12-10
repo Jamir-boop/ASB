@@ -7,6 +7,7 @@ import { Database } from 'bun:sqlite';
 import { Bridge } from '../src/bridge';
 import { watchCodex } from '../src/codex';
 import { appServer } from './app-server-fixture';
+import { until } from './until';
 // POSIX only on Windows CI: the Unix socket file of the app-server fixture.
 const posix = test.skipIf(process.platform === 'win32');
 
@@ -15,11 +16,6 @@ const waits = (path: string) => {
   const db = new Database(path, { readonly: true });
   try { return db.query<Waits, []>('SELECT approvals,questions,approval_at,question_at FROM runtime WHERE singleton=1').get()!; }
   finally { db.close(); }
-};
-const until = async (predicate: () => boolean) => {
-  const deadline = Date.now() + 2000;
-  while (!predicate() && Date.now() < deadline) await Bun.sleep(5);
-  expect(predicate()).toBe(true);
 };
 
 posix('the Codex approval wait follows activeFlags waitingOnApproval and resets at idle and close', async () => {

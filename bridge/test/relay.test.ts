@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { hopChain, inbox, peers, processStart, sendFrames, socketPath, userFrame, type Frame } from '../src/claude';
 import { outboundServer, type ExactReceipt } from '../src/outbound';
 import { agyPhoneDrop, engineCaller, forwardOutcome, phoneName, proxyName, proxyPlan, receiptParts, type ExactEntry, type Home, type RemotePeer } from '../src/relay';
+import { until } from './until';
 // Linux only: the engine starts the relay only on Linux and Windows, and this test uses Unix sockets and the `cat` placeholder from PATH.
 const linux = test.skipIf(process.platform !== 'linux');
 
@@ -180,16 +181,6 @@ test('the relay refuses an invalid environment', async () => {
 
 const SOURCE_TOKEN = 'c'.repeat(64);
 type Relay = { port: number; token: string; child: Bun.Subprocess<'pipe', 'pipe', 'inherit'> };
-
-async function until<T>(read: () => T | undefined | false | Promise<T | undefined | false>, timeoutMs = 15_000) {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    const value = await read();
-    if (value) return value;
-    if (Date.now() > deadline) throw new Error('Timed out');
-    await Bun.sleep(20);
-  }
-}
 
 // A local session: a live placeholder process, a private socket, and its registry row.
 async function agent(configDir: string, socketDir: string, name: string, entrypoint?: string) {

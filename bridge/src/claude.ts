@@ -95,12 +95,6 @@ export function findPeerProcess(configDir: string, address: string, procStart: s
   return matches[0]!;
 }
 
-// Claude's ListAgents gives the model only the name, so name the task after its title (its
-// folder when it has none) and lengthen the suffix until no other live peer holds the name.
-export function sessionName(configDir: string, cwd: string, sessionId: string) {
-  return namedSession(configDir, codexPrefix(), taskTitle(sessionId), cwd, sessionId);
-}
-
 // The shared name rule of Codex and OpenCode rows: prefix, title slug of 22, else folder slug.
 export function bridgeNameBase(prefix: string, title: string | undefined, cwd: string) {
   const name = trim(slug(title ?? '').slice(0, 22));

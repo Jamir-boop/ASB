@@ -88,17 +88,14 @@ export type ListedReference = { reference: string; fullReference?: string } | { 
 // Invalid items are dropped. Any error or other reply gives an empty map, so list_sessions stays as it is without the engine.
 export async function listReferences(runtime: EngineRuntime, caller: { runtimeSessionId: string; configDir: string }) {
   const found = new Map<string, ListedReference>();
-  const baseBody = { caller, hostCheck: true, ...(isWindows() ? { pipeProof: true } : {}) };
   let raw: unknown;
   // On Windows the engine binds only for a bridge that proves the pipe server before each bound write.
   try {
-    raw = await engineRequest(runtime, '/api/agent/list-references', { method: 'POST', body: { ...baseBody, compact: true } });
-  } catch (error) {
-    // An older engine rejects the unknown compact key with HTTP 400: retry once without it.
-    if (!(error instanceof Error && error.message === 'The ASB engine answered HTTP 400')) return found;
-    try { raw = await engineRequest(runtime, '/api/agent/list-references', { method: 'POST', body: baseBody }); }
-    catch { return found; }
-  }
+    raw = await engineRequest(runtime, '/api/agent/list-references', {
+      method: 'POST',
+      body: { caller, hostCheck: true, compact: true, ...(isWindows() ? { pipeProof: true } : {}) },
+    });
+  } catch { return found; }
   let reply: z.infer<typeof listReply>;
   try { reply = listReply.parse(raw); }
   catch { return found; }

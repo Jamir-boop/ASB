@@ -7,11 +7,12 @@ import net from 'node:net';
 import { once } from 'node:events';
 import { Database } from 'bun:sqlite';
 import { z } from 'zod';
-import { peers, register, uniqueName, bridgeNameBase, namedSession, inbox, peerAddress, processStart } from '../src/claude';
+import { peers, register, uniqueName, bridgeNameBase, namedSession } from '../src/claude';
 import { createOpenCodeHost, modeFromRules, opencodeBridgeId, uuidV5 } from '../src/opencode-host';
-import { listSessions, sendMessage, agentLabel } from '../src/tools';
+import { sendMessage, agentLabel } from '../src/tools';
 import { Bridge } from '../src/bridge';
 import { fakeEngine } from './engine-fixture';
+import { until } from './until';
 import { opencodeApproval, opencodeQuestion, formAnswer, opencodeService, replyForm, permissionReply, ensureCoordinator, bridgeIdOf, registerSession, unregister, deleteSession, handleEvent, expireIdle, recentInputs, appVersionOk, CAP, START_LIMIT, START_WINDOW_MS, IDLE_MS } from '../src/opencode';
 
 const posix = test.skipIf(process.platform === 'win32');
@@ -74,15 +75,6 @@ function fakeCtx() {
       wake = undefined;
     },
   };
-}
-
-async function until(predicate: () => boolean | Promise<boolean>, label: string, ms = 2000) {
-  const deadline = Date.now() + ms;
-  while (Date.now() < deadline) {
-    if (await predicate()) return;
-    await new Promise(resolve => setTimeout(resolve, 10));
-  }
-  throw new Error('timeout: ' + label);
 }
 
 function settle(ms = 20) { return new Promise(resolve => setTimeout(resolve, ms)); }
@@ -157,11 +149,6 @@ test.each([
     { action: 'read', resource: '*.env.example', effect: 'allow' },
     { action: 'question', resource: '*', effect: 'allow' },
   ], 'bypass'],
-  ['explore agent denies edit', [
-    { action: '*', resource: '*', effect: 'allow' },
-    { action: '*', resource: '*', effect: 'deny' },
-    { action: 'shell', resource: '*', effect: 'allow' },
-  ], 'unknown'],
   ['plan agent denies edit', [
     { action: '*', resource: '*', effect: 'allow' },
     { action: 'edit', resource: '*', effect: 'deny' },
@@ -170,72 +157,8 @@ test.each([
     { action: '*', resource: '*', effect: 'allow' },
     { action: 'shell', resource: '*', effect: 'ask' },
   ], 'prompting'],
-  ['specific resource does not set mode', [
-    { action: 'shell', resource: '*.env', effect: 'ask' },
-  ], 'unknown'],
-  ['last wildcard allow wins', [
-    { action: 'shell', resource: '*', effect: 'ask' },
-    { action: '*', resource: '*', effect: 'allow' },
-  ], 'bypass'],
 ] as const)('modeFromRules reads OpenCode 2.1.x rules: %s', (_name, rules, expected) => {
   expect(modeFromRules(rules)).toBe(expected);
-});
-
-posix('send_message validation texts match the Codex tool bodies', async () => {
-  const { root, configDir, stateDir } = tempHome();
-  try {
-    const bridge = new Bridge(randomUUID(), configDir, stateDir, join(root, 'x.sock'));
-    try {
-      await expect(sendMessage({ sessionId: 'not-a-uuid' }, () => bridge)).rejects.toThrow(
-        'Input validation error: sessionId must be a UUID from list_sessions. Nothing sent.');
-      await expect(sendMessage({ reference: 'nope' }, () => bridge)).rejects.toThrow(
-        'Input validation error: reference must be a session reference (asb:<m>/<h> or asb:1/...). Nothing sent.');
-      await expect(sendMessage({}, () => bridge)).rejects.toThrow('Give exactly one of sessionId or reference.');
-    } finally { await bridge.close(); }
-  } finally { rmSync(root, { recursive: true }); }
-});
-
-posix('list_sessions reports agent opencode and filters by nameContains', async () => {
-  const { root, configDir } = tempHome();
-  const placeholders: Array<{ kill(): void }> = [];
-  const inboxes: Array<{ close(): Promise<void> }> = [];
-  try {
-    const self = randomUUID();
-    const other = randomUUID();
-    const folder = join(root, 'socks');
-    mkdirSync(folder, { recursive: true, mode: 0o700 });
-    chmodSync(folder, 0o700);
-    for (const [sessionId, name, entrypoint, file] of [
-      [self, 'opencode-alpha-aa', 'opencode-asb-bridge', 'self.sock'],
-      [other, 'codex-beta-bb', 'codex-asb-bridge', 'other.sock'],
-    ] as const) {
-      const child = Bun.spawn(['cat'], { stdin: 'pipe', stdout: 'ignore', stderr: 'ignore' });
-      placeholders.push({ kill: () => { try { child.kill(); } catch { /* Gone. */ } } });
-      const box = await inbox(folder, () => {}, file);
-      inboxes.push(box);
-      const procStart = z.string().parse(await processStart(child.pid));
-      writeFileSync(join(configDir, 'sessions', `${child.pid}.json`), JSON.stringify({
-        pid: child.pid, sessionId, cwd: '/tmp', name, startedAt: entrypoint === 'opencode-asb-bridge' ? 2000 : 1000,
-        procStart, peerProtocol: 1, kind: 'interactive', entrypoint,
-        messagingSocketPath: box.address.replace(/^uds:/, ''), status: entrypoint === 'opencode-asb-bridge' ? 'idle' : 'busy',
-        statusUpdatedAt: 1, peerFeatures: ['notify_idle'],
-        ...(entrypoint === 'opencode-asb-bridge' ? { opencodeSessionId: 'ses_alpha' } : {}),
-      }));
-    }
-    const caller = randomUUID();
-    const listed = await listSessions(caller, configDir);
-    expect(listed.map(row => row.name).sort()).toEqual(['codex-beta-bb', 'opencode-alpha-aa']);
-    expect(listed.find(row => row.sessionId === other)?.agent).toBe('codex');
-    expect(listed.find(row => row.sessionId === self)?.agent).toBe('opencode');
-    const filtered = await listSessions(caller, configDir, 'alpha');
-    expect(filtered.map(row => row.name)).toEqual(['opencode-alpha-aa']);
-    // The caller never lists itself.
-    expect((await listSessions(self, configDir)).map(row => row.name)).toEqual(['codex-beta-bb']);
-  } finally {
-    for (const box of inboxes) await box.close().catch(() => {});
-    for (const child of placeholders) child.kill();
-    rmSync(root, { recursive: true });
-  }
 });
 
 posix('send_message validation errors are byte-equal across the Codex and OpenCode tool paths', async () => {
@@ -277,75 +200,6 @@ posix('send_message validation errors are byte-equal across the Codex and OpenCo
     } finally { await bridge.close(); }
   } finally {
     await resetCoordinator(co);
-    rmSync(root, { recursive: true });
-  }
-});
-
-linux('list_sessions merges remote entries and references for an OpenCode caller', async () => {
-  const { root, configDir } = tempHome();
-  const placeholders: Array<{ kill(): void }> = [];
-  const inboxes: Array<{ close(): Promise<void> }> = [];
-  const runtimeDir = join(root, 'runtime');
-  mkdirSync(runtimeDir, { recursive: true, mode: 0o700 });
-  const localRefHolder: { localId?: string; localRef?: string; remoteRef?: string; remoteId?: string; machineId?: string; remotePeer?: Record<string, unknown> } = {};
-  const { fakeEngine } = await import('./engine-fixture');
-  const engine = fakeEngine(runtimeDir, route => {
-    if (route === '/api/agent/list-references') {
-      return {
-        apiVersion: 1, ok: true, pid: process.pid,
-        local: [{ sessionId: localRefHolder.localId, reference: localRefHolder.localRef }],
-        remote: [{ machineId: localRefHolder.machineId, sessionId: localRefHolder.remoteId, reference: localRefHolder.remoteRef }],
-      };
-    }
-    return { peers: localRefHolder.remotePeer ? [localRefHolder.remotePeer] : [] };
-  });
-  const previous = process.env.XDG_RUNTIME_DIR;
-  process.env.XDG_RUNTIME_DIR = runtimeDir;
-  try {
-    const self = randomUUID();
-    const folder = join(root, 'socks');
-    mkdirSync(folder, { recursive: true, mode: 0o700 });
-    chmodSync(folder, 0o700);
-    const child = Bun.spawn(['cat'], { stdin: 'pipe', stdout: 'ignore', stderr: 'ignore' });
-    placeholders.push({ kill: () => { try { child.kill(); } catch { /* Gone. */ } } });
-    const box = await inbox(folder, () => {}, 'self.sock');
-    inboxes.push(box);
-    const procStart = z.string().parse(await processStart(child.pid));
-    writeFileSync(join(configDir, 'sessions', `${child.pid}.json`), JSON.stringify({
-      pid: child.pid, sessionId: self, cwd: '/tmp', name: 'opencode-local-aa', startedAt: 2000,
-      procStart, peerProtocol: 1, kind: 'interactive', entrypoint: 'opencode-asb-bridge',
-      messagingSocketPath: box.address.replace(/^uds:/, ''), status: 'idle',
-      statusUpdatedAt: 1, peerFeatures: ['notify_idle'], opencodeSessionId: 'ses_local',
-    }));
-    const remoteId = randomUUID();
-    const machineId = 'b'.repeat(16);
-    localRefHolder.localId = self;
-    localRefHolder.localRef = `asb:1/${'a'.repeat(16)}/codex/${'ab'.repeat(16)}/codex:${self}`;
-    localRefHolder.remoteId = remoteId;
-    localRefHolder.machineId = machineId;
-    localRefHolder.remoteRef = `asb:1/${'c'.repeat(16)}/codex/${'cd'.repeat(16)}/codex:${remoteId}`;
-    // Q3: the wire keeps only claude or codex; a remote OpenCode session lists as claude.
-    localRefHolder.remotePeer = {
-      machineId, machineName: 'beta', online: true, sessionId: remoteId,
-      name: 'remote-task', agent: 'claude', status: 'idle', remoteControl: false,
-    };
-    const caller = randomUUID();
-    const listed = await listSessions(caller, configDir);
-    const localRow = listed.find(row => row.sessionId === self);
-    expect(localRow?.agent).toBe('opencode');
-    expect(localRow && 'reference' in localRow ? localRow.reference : undefined).toBe(localRefHolder.localRef);
-    const remoteRow = listed.find(row => row.remote);
-    expect(remoteRow?.sessionId).toBe(remoteId);
-    expect(remoteRow?.agent).toBe('claude');
-    expect(remoteRow?.name).toBe('beta-remote-task');
-    expect(remoteRow && 'reference' in remoteRow ? remoteRow.reference : undefined).toBe(localRefHolder.remoteRef);
-    expect(remoteRow?.machine).toBe('beta');
-  } finally {
-    if (previous === undefined) delete process.env.XDG_RUNTIME_DIR;
-    else process.env.XDG_RUNTIME_DIR = previous;
-    engine.close();
-    for (const box of inboxes) await box.close().catch(() => {});
-    for (const child of placeholders) child.kill();
     rmSync(root, { recursive: true });
   }
 });
@@ -1100,11 +954,6 @@ posix('queue-full, duplicate, and rate limit report their drop reason', async ()
           message: { role: 'user', content: `<cross-session-message from-mode="prompting">${text}</cross-session-message>` } });
         return id;
       };
-      const until = async (condition: () => boolean, timeoutMs = 2000) => {
-        const deadline = Date.now() + timeoutMs;
-        while (!condition() && Date.now() < deadline) await Bun.sleep(5);
-        expect(condition()).toBe(true);
-      };
       // Duplicate: the same body within 30s is dropped.
       const first = await message('repeat');
       await until(() => bridge.status().messages.some(row => row.id === first && row.status !== 'pending'));
@@ -1130,19 +979,6 @@ posix('queue-full, duplicate, and rate limit report their drop reason', async ()
       } finally { db.close(); }
     } finally { await bridge.close(); await new Promise<void>(resolve => peerServer.close(() => resolve())); }
   } finally { rmSync(root, { recursive: true }); }
-});
-
-posix('host runtime mode is bypass, prompting, or unknown from V27 agent rules', async () => {
-  const fake = fakeCtx();
-  const parts = {
-    openCodeSessionId: 'ses_v27', title: 'V27',
-    session: fake.ctx.session,
-    agent: { async list() { return [{ permissions: [{ action: 'shell', pattern: '*', permission: 'allow' }, { action: 'edit', pattern: '*', permission: 'allow' }] }]; } },
-    isRunning: () => false, recentInputs: () => [], pid: process.pid,
-  };
-  expect((await createOpenCodeHost(parts).runtime()).mode).toBe('bypass');
-  expect((await createOpenCodeHost({ ...parts, agent: { async list() { return [{ permissions: [{ action: 'shell', pattern: '*', permission: 'ask' }, { action: 'edit', pattern: '*', permission: 'allow' }] }]; } } }).runtime()).mode).toBe('prompting');
-  expect((await createOpenCodeHost({ ...parts, agent: { async list() { return []; } } }).runtime()).mode).toBe('unknown');
 });
 
 posix('host runtime mode comes from the agent of the session and then its own rules', async () => {

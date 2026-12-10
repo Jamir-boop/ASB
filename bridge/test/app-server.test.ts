@@ -10,6 +10,7 @@ import { DeliveryRefused, peerHeader } from '../src/delivery';
 import { waitForQuestion } from '../src/approval';
 import { engineRuntime } from '../src/engine';
 import { fakeEngine } from './engine-fixture';
+import { until } from './until';
 // POSIX only on Windows CI: the Unix socket file of the app-server fixture.
 const posix = test.skipIf(process.platform === 'win32');
 // The Bridge finds an ASB engine only on Linux and Windows (src/engine.ts engineRuntime).
@@ -155,11 +156,6 @@ posix('queued work prevents idle and the bridge leaves approval requests to the 
   const server = await appServer();
   const states: { status: string; mode: string; approval?: boolean }[] = [];
   const client = new AppServer(server.path, server.threadId);
-  const until = async (predicate: () => boolean) => {
-    const deadline = Date.now() + 1000;
-    while (!predicate() && Date.now() < deadline) await Bun.sleep(5);
-    expect(predicate()).toBe(true);
-  };
   try {
     await client.connect();
     server.setPermissions({ approvalPolicy: 'never', sandboxPolicy: { type: 'dangerFullAccess' } });
@@ -208,12 +204,6 @@ const questionPacket = (threadId: string, questionId: string | number, questions
 });
 const answered = { state: 'answered', answers: { 'Pick?': 'Other, text' }, answerItems: [{ selected: ['A, B'] }, { selected: [], other: 'Other, text' }] };
 
-async function untilQuestion(predicate: () => boolean) {
-  const deadline = Date.now() + 2000;
-  while (!predicate() && Date.now() < deadline) await Bun.sleep(5);
-  expect(predicate()).toBe(true);
-}
-
 linux('the Codex watcher maps a replayed question and replies once with the server request and question IDs', async () => {
   const server = await appServer();
   const engine = fakeEngine(process.env.XDG_RUNTIME_DIR!, route => route === '/api/agent/wait' ? { wait: true, requestId: QUESTION_REQUEST } : answered);
@@ -222,7 +212,7 @@ linux('the Codex watcher maps a replayed question and replies once with the serv
   let stop: (() => void) | undefined;
   try {
     stop = await watchCodex({ kind: 'app-server', path: server.path }, server.threadId, () => {}, () => {});
-    await untilQuestion(() => server.responses.length === 1);
+    await until(() => server.responses.length === 1);
     // A repeat before or after resolution must not open a second wait or send a second reply.
     server.send(packet);
     server.send({ method: 'serverRequest/resolved', params: { threadId: server.threadId, requestId: packet.id } });
@@ -258,7 +248,7 @@ for (const closeBy of ['resolved', 'thread close', 'disconnect', 'receiver close
       const packet = questionPacket(server.threadId, 'pending', [available, freeText]);
       server.send(packet);
       server.send(packet);
-      await untilQuestion(() => engine.calls.length === 2);
+      await until(() => engine.calls.length === 2);
       if (closeBy === 'resolved') {
         server.send({ method: 'serverRequest/resolved', params: { threadId: server.threadId, requestId: 'unrelated' } });
         await client.request('thread/read', { threadId: server.threadId });
@@ -267,7 +257,7 @@ for (const closeBy of ['resolved', 'thread close', 'disconnect', 'receiver close
       } else if (closeBy === 'thread close') server.send({ method: 'thread/closed', params: { threadId: server.threadId } });
       else if (closeBy === 'disconnect') server.disconnectClients();
       else client.close();
-      await untilQuestion(() => signal?.aborted === true);
+      await until(() => signal?.aborted === true);
       held.resolve(answered);
       await Bun.sleep(30);
       expect(engine.calls.length).toBe(2);

@@ -58,7 +58,7 @@ posix('each visible tool, the four together, and the server instructions stay un
   expect(Buffer.byteLength(instructions)).toBeLessThanOrEqual(24);
 });
 
-linux('listSessions shows compact reference and fullReference, and falls back to full reference on HTTP 400', async () => {
+linux('listSessions shows compact reference and fullReference', async () => {
   const root = mkdtempSync(join(tmpdir(), 'asb-tools-compact-'));
   const configDir = join(root, 'claude');
   const sockDir = join(root, 'socks');
@@ -82,19 +82,15 @@ linux('listSessions shows compact reference and fullReference, and falls back to
     pid: process.pid, sessionId: localId, cwd: '/tmp', name: 'codex-local-aa',
     peerProtocol: 1, entrypoint: 'codex-asb-bridge', messagingSocketPath: box.address.replace(/^uds:/, ''), status: 'idle',
   }));
-  let rejectCompact = false;
-  const engine = fakeEngine(runtimeDir, (route, body) => {
+  const engine = fakeEngine(runtimeDir, route => {
     if (route === '/api/relay/remote-peers') {
       return { peers: [{ machineId, machineName: 'beta', online: true, sessionId: remoteId, name: 'task', agent: 'codex', status: 'idle' }] };
     }
     if (route === '/api/agent/list-references') {
-      const request = body as { compact?: boolean } | undefined;
-      if (rejectCompact && request?.compact !== undefined) return new Response('{}', { status: 400 });
-      const withCompact = request?.compact === true;
       return {
         apiVersion: 1, ok: true, pid: process.pid,
-        local: [{ sessionId: localId, reference: localFull, ...(withCompact ? { compactReference: localCompact } : {}) }],
-        remote: [{ machineId, sessionId: remoteId, reference: remoteFull, ...(withCompact ? { compactReference: remoteCompact } : {}) }],
+        local: [{ sessionId: localId, reference: localFull, compactReference: localCompact }],
+        remote: [{ machineId, sessionId: remoteId, reference: remoteFull, compactReference: remoteCompact }],
       };
     }
     return new Response('{}', { status: 404 });
@@ -111,18 +107,6 @@ linux('listSessions shows compact reference and fullReference, and falls back to
     ]);
     expect(engine.calls.filter(call => call.route === '/api/agent/list-references').map(call => call.body)).toEqual([
       { caller: { runtimeSessionId: caller, configDir: resolve(configDir) }, hostCheck: true, compact: true },
-    ]);
-
-    engine.calls.length = 0;
-    rejectCompact = true;
-    const fallback = await listSessions(caller, configDir);
-    expect(fallback).toEqual([
-      { sessionId: localId, name: 'codex-local-aa', agent: 'codex', cwd: '/tmp', status: 'idle', reference: localFull },
-      { sessionId: remoteId, name: 'beta-task', agent: 'codex', status: 'idle', remote: true, machine: 'beta', reference: remoteFull },
-    ]);
-    expect(engine.calls.filter(call => call.route === '/api/agent/list-references').map(call => call.body)).toEqual([
-      { caller: { runtimeSessionId: caller, configDir: resolve(configDir) }, hostCheck: true, compact: true },
-      { caller: { runtimeSessionId: caller, configDir: resolve(configDir) }, hostCheck: true },
     ]);
   } finally {
     for (const [key, value] of Object.entries(saved)) {

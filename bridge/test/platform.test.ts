@@ -8,21 +8,12 @@ import { once } from 'node:events';
 import { inbox, peers, register, sendFrames, socketPath, type Frame } from '../src/claude';
 import { outboundServer, refreshReceiver, requestReceiver, sendBound, sendBoundViaReceiver } from '../src/outbound';
 import { checkPeerSocket, checkSocketFile, inboxPath, keyName, outboxPath, ownedJson, pidDomain, pipeProof, privateDirectory, processStart, type WindowsApi } from '../src/platform';
+import { until } from './until';
 
 const windows = process.platform === 'win32';
 const hex = 'ab'.repeat(16);
 // Unix socket paths have a 104-byte limit, so POSIX tests stay in /tmp.
 const temporary = (prefix: string) => mkdtempSync(join(windows ? tmpdir() : '/tmp', prefix));
-
-async function until<T>(read: () => T | undefined | false, timeoutMs = 5000) {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    const value = read();
-    if (value) return value;
-    if (Date.now() > deadline) throw new Error('Timed out');
-    await Bun.sleep(20);
-  }
-}
 
 test('a Windows peer socket must be a cc-msg pipe', () => {
   for (const good of [`\\\\.\\pipe\\LOCAL\\cc-msg-${hex}`, `\\\\.\\pipe\\cc-msg-${hex}`, `\\\\.\\PIPE\\local\\CC-MSG-${hex.toUpperCase()}`]) {

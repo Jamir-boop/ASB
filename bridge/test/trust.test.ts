@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import net from 'node:net';
 import { once } from 'node:events';
-import { checkSocket, findPeer, findPeerProcess, nativePeer, peerAddress, peers, privateDirectory, processStart, register, sendFrames, sessionName } from '../src/claude';
+import { checkSocket, findPeer, findPeerProcess, nativePeer, peerAddress, peers, privateDirectory, processStart, register, sendFrames } from '../src/claude';
 // POSIX only on Windows CI: Unix socket files, file modes, owners, and symbolic links.
 const posix = test.skipIf(process.platform === 'win32');
 
@@ -102,7 +102,9 @@ posix('profiles share one registry through a sessions directory link for registr
     expect(peers(f.configDir)).toEqual([updated]);
     const other = randomUUID().slice(0, -2) + f.sessionId.slice(-2);
     writeFileSync(join(codexHome, 'session_index.jsonl'), JSON.stringify({ id: other, thread_name: 'Shared Title' }) + '\n', { flag: 'a' });
-    expect(sessionName(linked, f.root, other)).toBe(`codex-shared-title-${other.slice(-4)}`);
+    const otherReg = await register(linked, other, peerAddress(f.socketPath), f.root, 'idle', undefined, { pid: process.ppid });
+    try { expect(findPeer(linked, other).name).toBe(`codex-shared-title-${other.slice(-4)}`); }
+    finally { otherReg.close(); }
     const recordPath = join(f.sessions, `${process.pid}.json`);
     const saved = join(f.root, 'saved.json');
     renameSync(recordPath, saved);
