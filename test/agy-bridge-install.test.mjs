@@ -111,6 +111,25 @@ test('agy install backs up once, records the digest, and uses only the agy CLI t
   ]);
 });
 
+test('agy status reports both versions for an older intact bundle', async (t) => {
+  const f = await fixture(t);
+  await f.fake(); await f.bun(); await f.installHook();
+  const bundle = path.join(f.install, 'agy.js');
+  const old = 'var manifest={name:"asb-bridge",version:"0.11.2",private:!0};';
+  const shipped = await readFile(new URL('../bridge/package.json', import.meta.url), 'utf8');
+  const expectedVersion = JSON.parse(shipped).version;
+  await mkdir(f.install, { recursive: true });
+  await writeFile(bundle, old);
+  await writeFile(path.join(f.install, '.asb-bridge.json'), JSON.stringify({ owner: 'asb-bridge', files: { 'agy.js': sha(old) } }));
+  await writeFile(f.config, JSON.stringify({ mcpServers: { 'asb-bridge': { command: path.join(f.bin, 'bun'), args: [bundle] } } }));
+  const result = f.run('status');
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(result.stdout.split('\n').includes(`agy: update needed (installed 0.11.2, package ${expectedVersion})`), result.stdout);
+  const { agy } = JSON.parse(f.run('status', '--json').stdout);
+  assert.deepEqual({ files: agy.files, version: agy.version, expectedVersion: agy.expectedVersion, versionMatches: agy.versionMatches },
+    { files: 'ok', version: '0.11.2', expectedVersion, versionMatches: false });
+});
+
 test('agy install accepts empty or whitespace-only config and keeps its exact backup and digest', async (t) => {
   for (const text of ['', ' \n\t']) {
     const f = await fixture(t);

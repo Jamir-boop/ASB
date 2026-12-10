@@ -27,8 +27,8 @@ function matching(records: AgyRecord[], identity: AgyIdentity) {
   return records.filter(row => !row.parentConversationId && row.agyPid === identity.agyPid && row.agyStartTicks === identity.agyStartTicks);
 }
 
-function newest(records: AgyRecord[], identity: AgyIdentity) {
-  return matching(records, identity).sort((a, b) => b.stateAtMs - a.stateAtMs || b.createdAtMs - a.createdAtMs)[0];
+function newest(records: AgyRecord[]) {
+  return records.sort((a, b) => b.stateAtMs - a.stateAtMs || b.createdAtMs - a.createdAtMs)[0];
 }
 
 function socketDirectory(env: NodeJS.ProcessEnv) {
@@ -38,7 +38,7 @@ function socketDirectory(env: NodeJS.ProcessEnv) {
   return directory;
 }
 
-type Bound = { bridge: Bridge; host: ReturnType<typeof createAgyHost> };
+type Bound = { bridge: Bridge; host: ReturnType<typeof createAgyHost>; stateAtMs: number };
 
 export function bindAgy({ identity, env, home, kittyDelivery, pid = process.pid, now = Date.now,
   read = () => readAgyRecords(agyRecordsDir(env, home), home), startOf = agyProcessStart, installed = () => true }:
@@ -55,7 +55,8 @@ export function bindAgy({ identity, env, home, kittyDelivery, pid = process.pid,
   let receiverError = identity ? 'Waiting for the agy SessionStart hook record.' : 'ASB could not find the agy parent process.';
 
   const live = async () => identity && await startOf(identity.agyPid).catch(() => null) === identity.agyStartTicks;
-  const latest = async () => identity && await live() && installed() ? newest(await read(), identity) : undefined;
+  const readBound = async (id: string) => identity && await live() && installed()
+    ? matching(await read(), identity).find(row => row.conversationId === id) : undefined;
 
   async function release() {
     const old = receiver;
@@ -75,8 +76,11 @@ export function bindAgy({ identity, env, home, kittyDelivery, pid = process.pid,
       await release();
       return false;
     }
-    const records = await read();
-    const record = newest(records, identity);
+    const records = matching(await read(), identity);
+    const bound = receiver;
+    // An unlabelled child can look like a newer root. Do not replace a live binding on activity alone.
+    const record = bound ? records.find(row => row.conversationId === bound.bridge.threadId)
+      ?? newest(records.filter(row => row.event === 'SessionStart' && row.stateAtMs > bound.stateAtMs)) : newest(records);
     if (!record) {
       if (!sawRecord && now() >= deadline) receiverError = NO_RECORD;
       await receiver?.host.poll(undefined);
@@ -87,11 +91,7 @@ export function bindAgy({ identity, env, home, kittyDelivery, pid = process.pid,
     const id = record.conversationId;
     if (receiver && receiver.bridge.threadId !== id) await release();
     if (!receiver) {
-      const readBound = async () => {
-        const next = await latest();
-        return next?.conversationId === id ? next : undefined;
-      };
-      const host = createAgyHost({ id, pid, mailbox, read: readBound, kittyDelivery, now });
+      const host = createAgyHost({ id, pid, mailbox, read: () => readBound(id), kittyDelivery, now });
       let bridge: Bridge | undefined;
       try {
         bridge = new Bridge(id, config, state, '', host);
@@ -101,12 +101,13 @@ export function bindAgy({ identity, env, home, kittyDelivery, pid = process.pid,
         receiverError = host.receiverError;
         return true;
       }
-      receiver = { bridge, host };
+      receiver = { bridge, host, stateAtMs: record.stateAtMs };
       const otherReceivers = new Set(peers(config).filter(peer => peer.pid !== pid).map(peer => peer.sessionId));
-      for (const own of matching(records, identity)) {
+      for (const own of records) {
         if (!otherReceivers.has(own.conversationId)) await cleanAgyMailbox(mailbox, own.conversationId);
       }
     }
+    receiver.stateAtMs = Math.max(receiver.stateAtMs, record.stateAtMs);
     await receiver.host.poll(record);
     await receiver.bridge.updateRuntime(agyRuntime(record));
     return true;

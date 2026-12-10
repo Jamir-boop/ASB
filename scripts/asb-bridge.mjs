@@ -532,6 +532,8 @@ async function uninstallAgy(target) {
   if (mailbox) await rm(mailbox, { recursive: true, force: true });
   return { directory: target.directory, removed: true };
 }
+// Bun embeds the bridge package manifest in the bundle. Read it without running the installed code.
+const agyBundleVersion = (bytes) => bytes?.toString().match(/\{name:"asb-bridge",version:"(\d+\.\d+\.\d+)"/)?.[1] ?? null;
 async function statusAgy(options, root, expectedVersion, rows) {
   const paths = agyPaths(options);
   const agy = (options.platform || process.platform) === 'linux' && await executable('agy', paths);
@@ -550,11 +552,14 @@ async function statusAgy(options, root, expectedVersion, rows) {
       enabled = registered && found[1] === 'enabled';
     } catch { listOk = false; }
   }
-  const versionMatches = files === 'ok' && Boolean(await contents(path.join(root, 'bridge/dist/agy.js')).then(bytes => bytes && digest(bytes))
-    === await contents(paths.bundle).then(bytes => bytes && digest(bytes)).catch(() => null));
+  const shipped = files === 'ok' ? await contents(path.join(root, 'bridge/dist/agy.js')) : null;
+  const installed = files === 'ok' ? await contents(paths.bundle).catch(() => null) : null;
+  const versionMatches = Boolean(shipped && installed?.equals(shipped));
+  const packageVersion = agyBundleVersion(shipped) ?? expectedVersion;
   const live = rows.filter(row => row.entrypoint === 'agy-asb-bridge');
   return { detected: Boolean(agy), bun: Boolean(bun), hook: agy ? await agyHookStatus(agyHooksFile(paths.home)) : 'not installed',
-    files, listOk, registered, enabled, versionMatches, version: versionMatches ? expectedVersion : null,
+    files, listOk, registered, enabled, versionMatches, expectedVersion: packageVersion,
+    version: versionMatches ? packageVersion : agyBundleVersion(installed),
     liveReceivers: live.length, liveReceiverSessions: sessionIds(live) };
 }
 export async function detectTargets(options = {}) {
@@ -743,7 +748,9 @@ export async function main(args = process.argv.slice(2), context = {}) {
       console.log(`OpenCode ${result.opencode.config}: plugin ${result.opencode.plugin}; version ${result.opencode.version || 'missing'} (${result.opencode.versionMatches ? 'current' : `expected ${result.opencode.expectedVersion}`}); skill ${skillText(result.opencode, '--opencode')}; opencode ${result.opencode.opencodeVersion || 'missing'}; live receivers ${result.opencode.liveReceivers}`);
       if (result.opencode.warning) console.log(`Warning: ${result.opencode.warning}`);
       const a = result.agy;
-      console.log(`agy: ${!a.detected ? 'not found' : !a.listOk ? 'MCP list unavailable' : !a.registered ? 'not registered; asb bridge install --agy' : a.enabled ? 'registered' : 'disabled'}; hook ${a.hook}; bundle ${a.files}${a.versionMatches ? ' (current)' : ''}; live receivers ${a.liveReceivers}`);
+      const outdated = a.files === 'ok' && !a.versionMatches;
+      console.log(`agy: ${!a.detected ? 'not found' : !a.listOk ? 'MCP list unavailable' : !a.registered ? 'not registered; asb bridge install --agy' : a.enabled ? 'registered' : 'disabled'}; hook ${a.hook}; bundle ${outdated ? 'old' : a.files}${a.versionMatches ? ' (current)' : ''}; live receivers ${a.liveReceivers}`);
+      if (outdated) console.log(`agy: update needed (installed ${a.version ?? 'unknown'}, package ${a.expectedVersion})`);
       console.log(`Live receivers: ${result.liveReceivers}; bun: ${result.versions.bun || 'missing'}; codex: ${result.versions.codex || 'missing'}`);
     }
     for (const item of result.codex) if (item.bunOnAppServerPath === false) warnBun(item.home);
