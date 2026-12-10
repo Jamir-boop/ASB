@@ -144,7 +144,7 @@ test('c-e) assistant text, hidden thinking, tool items only with tools=1 without
   }
 });
 
-test('f) path rule refuses other conversation IDs, paths outside brain, transcript_full, symlinks, directories, and relative paths', async (t) => {
+test('f) path rule reads transcript.jsonl for a transcript_full path, and refuses other conversation IDs, paths outside brain, symlinks, directories, and relative paths', async (t) => {
   const { homeDir, logsDir, file } = await agyFixture(t, CONV_ID);
   await writeFile(file, jsonl([userStep(1, 1, '<USER_REQUEST>Valid turn.</USER_REQUEST>')]));
   const fullFile = path.join(logsDir, 'transcript_full.jsonl');
@@ -160,8 +160,10 @@ test('f) path rule refuses other conversation IDs, paths outside brain, transcri
   await assert.rejects(() => readAgyChat(file, { conversationId: OTHER_ID, homeDir }), /No chat for this session\./);
   // Path outside brain folder.
   await assert.rejects(() => readAgyChat(outsideFile, { conversationId: CONV_ID, homeDir }), /No chat for this session\./);
-  // transcript_full.jsonl.
-  await assert.rejects(() => readAgyChat(fullFile, { conversationId: CONV_ID, homeDir }), /No chat for this session\./);
+  // The hook's transcript_full.jsonl path reads the sibling transcript.jsonl, never the full file.
+  const viaFull = await readAgyChat(fullFile, { conversationId: CONV_ID, homeDir });
+  assert.deepEqual(viaFull.turns.map((turn) => turn.text), ['Valid turn.']);
+  await assert.rejects(() => readAgyChat(path.join(logsDir, 'other.jsonl'), { conversationId: CONV_ID, homeDir }), /No chat for this session\./);
   // Relative path.
   await assert.rejects(() => readAgyChat('.gemini/antigravity-cli/brain/' + CONV_ID + '/.system_generated/logs/transcript.jsonl', { conversationId: CONV_ID, homeDir }), /No chat for this session\./);
   // Directory at transcript.jsonl path.

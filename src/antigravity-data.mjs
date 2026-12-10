@@ -64,8 +64,10 @@ export const agyTranscriptPath = (value, homeDir = os.homedir()) => {
 const isLowerUuid = (value) => typeof value === 'string' && AGY_UUID.test(value) && value === value.toLowerCase();
 
 // Exact path rule for phone chat: `<home>/.gemini/antigravity-cli/brain/<lowercase-uuid>/.system_generated/logs/transcript.jsonl`.
-export function agyChatTranscriptPath(transcriptPath, conversationId, homeDir = os.homedir()) {
-  if (typeof transcriptPath !== 'string' || !transcriptPath || !path.isAbsolute(transcriptPath)) return '';
+// The agy 1.5 hook gives the sibling `transcript_full.jsonl` (full model and tool content): chat reads `transcript.jsonl` next to it.
+export function agyChatTranscriptPath(value, conversationId, homeDir = os.homedir()) {
+  if (typeof value !== 'string' || !value || !path.isAbsolute(value)) return '';
+  const transcriptPath = path.basename(value) === 'transcript_full.jsonl' ? path.join(path.dirname(value), 'transcript.jsonl') : value;
   let id = conversationId;
   if (id === undefined) {
     const brainPrefix = path.join(homeDir, '.gemini', 'antigravity-cli', 'brain') + path.sep;
