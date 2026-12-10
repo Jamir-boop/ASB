@@ -698,31 +698,29 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                             }
                         }
                     }
-                }
-            }
-            if (jumpToLatestVisible(reply?.turns.orEmpty().isNotEmpty() || requestKeys.isNotEmpty(), showJumpToLatest, mention.shown)) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = TranscriptInset, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.End,
-                ) {
-                    OutlinedButton(
-                        onClick = {
-                            scope.launch {
-                                scrollToLatest(jumpRequest?.takeIf { it in requestKeys } ?: requestKeys.firstOrNull())
-                                jumpRequest = null
-                                hasNewReply = false
+                    // An overlay on the list: only the button covers the transcript, not a full-width band.
+                    if (jumpToLatestVisible(reply?.turns.orEmpty().isNotEmpty() || requestKeys.isNotEmpty(), showJumpToLatest, mention.shown)) {
+                        Box(Modifier.align(Alignment.BottomEnd).padding(horizontal = TranscriptInset, vertical = 4.dp)) {
+                            OutlinedButton(
+                                onClick = {
+                                    scope.launch {
+                                        scrollToLatest(jumpRequest?.takeIf { it in requestKeys } ?: requestKeys.firstOrNull())
+                                        jumpRequest = null
+                                        hasNewReply = false
+                                    }
+                                },
+                                shape = CircleShape,
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = colors.background,
+                                    contentColor = colors.accent,
+                                ),
+                                border = BorderStroke(1.dp, colors.edge),
+                                modifier = Modifier.heightIn(min = 48.dp)
+                                    .then(if (hasNewReply) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier),
+                            ) {
+                                Text(jumpToLatestLabel(hasNewReply), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                             }
-                        },
-                        shape = CircleShape,
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = colors.background,
-                            contentColor = colors.accent,
-                        ),
-                        border = BorderStroke(1.dp, colors.edge),
-                        modifier = Modifier.heightIn(min = 48.dp)
-                            .then(if (hasNewReply) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier),
-                    ) {
-                        Text(jumpToLatestLabel(hasNewReply), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }
