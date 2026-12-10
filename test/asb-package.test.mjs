@@ -43,6 +43,12 @@ test('release runtime includes the board pets', () => {
   assert.ok(RUNTIME_FILES.includes('assets/pets/README.md'));
 });
 
+test('release runtime includes all four sound files', () => {
+  for (const name of ['opencode_staplebops_01.wav', 'opencode_staplebops_02.wav', 'opencode_nope_03.wav', 'opencode_staplebops_04.wav']) {
+    assert.ok(RUNTIME_FILES.includes(`assets/sounds/${name}`), name);
+  }
+});
+
 const sourceRoot = fileURLToPath(new URL('..', import.meta.url));
 
 // The launcher starts a detached engine; it gets a private runtime folder and a fake systemctl, and the test stops it.

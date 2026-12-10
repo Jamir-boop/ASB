@@ -11,12 +11,14 @@ import local.asb.companion.notify.ActiveChild
 import local.asb.companion.notify.BIT_DONE
 import local.asb.companion.notify.BIT_FAILED
 import local.asb.companion.notify.BIT_INPUT
+import local.asb.companion.notify.InputChange
 import local.asb.companion.notify.NotificationRow
 import local.asb.companion.notify.NotificationWords
 import local.asb.companion.notify.PUBLIC_WORDS
 import local.asb.companion.notify.Repost
 import local.asb.companion.notify.actionExtras
 import local.asb.companion.notify.actionOpened
+import local.asb.companion.notify.channelFor
 import local.asb.companion.notify.childSpec
 import local.asb.companion.notify.diff
 import local.asb.companion.notify.mergeActionBaseline
@@ -152,5 +154,24 @@ class NotificationActionsTest {
         assertEquals(emptyList<Repost>(), textOffReposts(listOf(child), listOf(off.copy(remote = true)), "m-2"))
         val repost = childSpec(off, BIT_INPUT, "studio-pc").copy(whenMs = child.whenMs, onlyAlertOnce = true)
         assertEquals(child.whenMs, repost.publicWhenMs)
+    }
+
+    @Test fun channelRoutesQuestionToQuestionsAndApprovalOrBothToApprovals() {
+        assertEquals("asb_done", channelFor(BIT_DONE))
+        assertEquals("asb_failed", channelFor(BIT_FAILED))
+        assertEquals("asb_question", channelFor(BIT_INPUT, InputChange.QUESTION))
+        assertEquals("asb_input", channelFor(BIT_INPUT, InputChange.APPROVAL))
+        assertEquals("asb_input", channelFor(BIT_INPUT, InputChange.BOTH))
+        assertEquals("asb_input", channelFor(BIT_INPUT))
+
+        val questionOnly = Thread(id = "q1", questionAttention = true)
+        val approvalOnly = Thread(id = "a1", actionRequired = true)
+        val both = Thread(id = "b1", questionAttention = true, actionRequired = true)
+        assertEquals("asb_question", childSpec(both, BIT_INPUT, "studio-pc", InputChange.QUESTION).channel)
+        assertEquals("asb_input", childSpec(both, BIT_INPUT, "studio-pc", InputChange.APPROVAL).channel)
+        assertEquals("asb_input", childSpec(both, BIT_INPUT, "studio-pc", InputChange.BOTH).channel)
+        assertEquals("asb_question", childSpec(questionOnly, BIT_INPUT, "studio-pc").channel)
+        assertEquals("asb_input", childSpec(approvalOnly, BIT_INPUT, "studio-pc").channel)
+        assertEquals("asb_input", childSpec(both, BIT_INPUT, "studio-pc").channel)
     }
 }

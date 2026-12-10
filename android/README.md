@@ -35,7 +35,9 @@ Only the private version has the question; the public version keeps `ASB` and
 the kind only: `A session needs your answer`, `A task failed`, `A task hit a
 usage limit`, or `A task is done` (the group summary and the Connection
 notification keep `A session needs attention`). Each switch in Settings has a
-caption with what it covers, the same text as its channel description. The Live
+caption with what it covers. Done and Failed match their channel descriptions,
+and Needs input covers both the Approvals (`asb_input`) and Questions
+(`asb_question`) channels. The Live
 notification text has two groups, `Pending: ` with up to 3 pending titles (in the cards' order)
 and `+N more`, then `Working: ` with the working titles and `+N more`; a group with no rows is left out. The title
 leaves out a zero count (`13 pending`, `2 working`). Its public version keeps only the counts. On a locked phone, Android shows the version
@@ -804,10 +806,11 @@ repository's MIT license in `app/src/main/assets/licenses/asb-LICENSE.txt`.
 The Codex and Claude marks are the ASB desktop marks from `assets/icons/`
 (Simple Icons, CC0). Brand rights remain with their owners.
 
-Notification sounds use unchanged audio from opencode, commit
-`fe87944b6ae85422db64c751b6d6ee488b0d7f1c`, under
-`packages/ui/src/assets/audio/`: `staplebops-01.mp3` (Done),
-`staplebops-02.mp3` (Needs input), and `nope-03.mp3` (Failed).
+Notification sounds use audio from opencode: `staplebops-01.mp3` (Done),
+`staplebops-02.mp3` (Approvals), and `nope-03.mp3` (Failed) are unchanged from
+commit `fe87944b6ae85422db64c751b6d6ee488b0d7f1c` under
+`packages/ui/src/assets/audio/`; `opencode_staplebops_04.mp3` (Questions) is
+encoded from opencode `staplebops-04.wav` at original loudness.
 The source is MIT, Copyright (c) 2025 opencode. The app includes the exact
 license in `app/src/main/assets/licenses/opencode-LICENSE.txt`.
 The user can change each channel's sound in Android notification settings.

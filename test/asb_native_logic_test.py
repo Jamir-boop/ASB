@@ -5016,6 +5016,7 @@ class BoardWindowsLogicChecks(unittest.TestCase):
                   b'event: sound\ndata: not json\n\n'
                   b'event: sound\ndata: ["opencode_nope_03.wav", "board-a"]\n\n'
                   b'event: sound\ndata: {"file":"opencode_staplebops_02.wav","clientId":"board-b"}\n\n'
+                  b'event: sound\ndata: {"file":"opencode_staplebops_04.wav","clientId":"board-a"}\n\n'
                   b'event: sound\ndata: {"file":"opencode_nope_03.wav","clientId":"board-a"}\n\n'
                   b'event: dashboard\ndata: {"reason":"source-dirty"}\n\n')
         requests, done = [], threading.Event()
@@ -5046,7 +5047,7 @@ class BoardWindowsLogicChecks(unittest.TestCase):
                 # The bad data did not drop the connection: one request, and the later events still came.
                 self.assertEqual(requests, ["/api/events"])
                 self.assertEqual(sounds, [("opencode_staplebops_01.wav", "board-a"), ("opencode_staplebops_02.wav", "board-b"),
-                                          ("opencode_nope_03.wav", "board-a")])
+                                          ("opencode_staplebops_04.wav", "board-a"), ("opencode_nope_03.wav", "board-a")])
             finally:
                 done.set()
                 stream.close()
@@ -5116,7 +5117,7 @@ class BoardWindowsLogicChecks(unittest.TestCase):
     def test_board_sound_files_match_the_engine_sounds(self):
         text = (Path(SOURCE).parents[1] / "src" / "asb-sounds.mjs").read_text()
         names = re.findall(r"'([\w.-]+\.wav)'", text)
-        self.assertEqual(len(names), 3)
+        self.assertEqual(len(names), 4)
         self.assertEqual(sorted(SCOPE["BOARD_SOUND_FILES"]), sorted(names))
 
     def test_open_window_variable_opens_the_window_after_the_board(self):

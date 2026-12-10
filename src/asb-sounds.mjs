@@ -7,12 +7,22 @@ export const BIT_DONE = 1;
 export const BIT_FAILED = 2;
 export const BIT_INPUT = 4;
 
+export const INPUT_APPROVAL = 'approval';
+export const INPUT_QUESTION = 'question';
+export const INPUT_BOTH = 'both';
+
 export const SOUND_DIR = fileURLToPath(new URL('../assets/sounds/', import.meta.url));
 export const SOUND_FILES = {
   [BIT_DONE]: 'opencode_staplebops_01.wav',
   [BIT_INPUT]: 'opencode_staplebops_02.wav',
   [BIT_FAILED]: 'opencode_nope_03.wav',
+  [INPUT_QUESTION]: 'opencode_staplebops_04.wav',
 };
+
+export function soundFile(kind, inputChange) {
+  if (kind === BIT_INPUT && inputChange === INPUT_QUESTION) return SOUND_FILES[INPUT_QUESTION];
+  return SOUND_FILES[kind];
+}
 
 export function soundBits(row) {
   if (row.archived) return 0;
@@ -24,12 +34,19 @@ export function soundBits(row) {
     | (row.questionAttention || row.actionAttention ? BIT_INPUT : 0);
 }
 
-const soundMark = (row) => ({ bits: soundBits(row),
-  questionAt: row.questionPending || row.questionAttention ? row[QUESTION_AT] || 0 : null,
-  actionAt: row.actionRequired || row.actionAttention ? row[ACTION_AT] || 0 : null,
-  // The time of the ask that already showed its attention: the same ask shows again after a Working turn with no new sound.
-  askedAt: row.questionAttention ? row[QUESTION_AT] || 1 : null,
-});
+const soundMark = (row) => {
+  const bits = soundBits(row);
+  const input = Boolean(bits & BIT_INPUT);
+  return {
+    bits,
+    questionAttention: input && Boolean(row.questionAttention),
+    actionAttention: input && Boolean(row.actionAttention),
+    questionAt: row.questionPending || row.questionAttention ? row[QUESTION_AT] || 0 : null,
+    actionAt: row.actionRequired || row.actionAttention ? row[ACTION_AT] || 0 : null,
+    // The time of the ask that already showed its attention: the same ask shows again after a Working turn with no new sound.
+    askedAt: input && row.questionAttention ? row[QUESTION_AT] || 1 : null,
+  };
+};
 // Do not replay an older pending request, or treat a late timestamp for the same request as a new one.
 const newerStart = (at, before) => before !== 0 && at > (before ?? 0);
 
@@ -39,14 +56,20 @@ export function soundEvents(baseline, rows) {
   for (const row of rows) {
     const old = baseline.get(row.id);
     const mark = soundMark(row);
-    let added = mark.bits & ~(old?.bits || 0);
-    if ((mark.bits & old?.bits & BIT_INPUT) && (row.questionAttention && newerStart(mark.questionAt, old.questionAt)
-      || row.actionAttention && newerStart(mark.actionAt, old.actionAt))) added |= BIT_INPUT;
+    const added = mark.bits & ~(old?.bits || 0);
+    const approvalChanged = mark.actionAttention
+      && (!old?.actionAttention || newerStart(mark.actionAt, old.actionAt));
     // A question with a time that comes back after a Working turn is the same open ask: it asked once, and the mark says so.
     // A question with no time keeps the old rule (a timed mute plays it once after its end).
-    if (added & BIT_INPUT && row.questionAttention && !row.actionAttention && mark.questionAt > 0 && old?.askedAt
-      && !newerStart(mark.questionAt, old.askedAt)) added &= ~BIT_INPUT;
-    for (const kind of [BIT_INPUT, BIT_FAILED, BIT_DONE]) if (added & kind) events.push({ row, kind });
+    const sameAsked = mark.questionAt > 0 && old?.askedAt && !newerStart(mark.questionAt, old.askedAt);
+    const questionChanged = mark.questionAttention && !sameAsked
+      && (!old?.questionAttention || newerStart(mark.questionAt, old.questionAt));
+    const inputChange = approvalChanged && questionChanged ? INPUT_BOTH
+      : approvalChanged ? INPUT_APPROVAL
+      : questionChanged ? INPUT_QUESTION
+      : null;
+    if (inputChange) events.push({ row, kind: BIT_INPUT, inputChange });
+    for (const kind of [BIT_FAILED, BIT_DONE]) if (added & kind) events.push({ row, kind });
   }
   return events;
 }
@@ -65,7 +88,7 @@ export function soundBaseline(baseline, rows) {
   return next;
 }
 
-// Plays at most one sound per dashboard update: Needs input, then Failed, then Done.
+// Plays at most one sound per dashboard update: Needs input (approval before question), then Failed, then Done.
 // The baseline moves even when canPlay is false, so a board that opens later hears only new events.
 export function createSoundWatcher(play, canPlay = () => true) {
   let baseline = null;
@@ -74,10 +97,23 @@ export function createSoundWatcher(play, canPlay = () => true) {
   return (dashboard) => {
     const rows = dashboard.threads || [];
     const known = rows.filter((row) => !row.remote || machines.has(row.machineId));
-    const kind = Math.max(0, ...soundEvents(baseline, known).map((event) => event.kind));
+    const events = soundEvents(baseline, known);
+    const kind = Math.max(0, ...events.map((event) => event.kind));
+    let inputChange = null;
+    if (kind === BIT_INPUT) {
+      let approval = false;
+      let question = false;
+      for (const event of events) {
+        if (event.kind !== BIT_INPUT) continue;
+        if (event.inputChange === INPUT_QUESTION) question = true;
+        else if (event.inputChange === INPUT_BOTH) { approval = true; question = true; }
+        else approval = true;
+      }
+      inputChange = approval && question ? INPUT_BOTH : approval ? INPUT_APPROVAL : INPUT_QUESTION;
+    }
     baseline = soundBaseline(baseline, rows);
     for (const row of rows) if (row.remote) machines.add(row.machineId);
-    if (kind && canPlay()) play(kind);
+    if (kind && canPlay()) play(kind, inputChange);
   };
 }
 
@@ -117,8 +153,8 @@ function createWindowsPlayer(spawn, report, dir) {
     child.stdin.unref();
     return child;
   };
-  return (kind) => {
-    const file = SOUND_FILES[kind];
+  return (kind, inputChange) => {
+    const file = soundFile(kind, inputChange);
     if (missing || !file) return;
     try {
       current ??= start();
@@ -137,7 +173,7 @@ export function createSoundPlayer({ spawn = spawnProcess, log = console.error, d
   const report = (message) => { if (!reported) { reported = true; log(message); } };
   if (platform === 'win32') return createWindowsPlayer(spawn, report, dir);
   let index = 0;
-  const play = (kind, file = SOUND_FILES[kind]) => {
+  const run = (file) => {
     const player = PLAYERS[index];
     if (!player || !file) return;
     const [program, args] = player;
@@ -146,7 +182,7 @@ export function createSoundPlayer({ spawn = spawnProcess, log = console.error, d
       child.on('error', (error) => {
         if (error.code !== 'ENOENT') return report(`ASB cannot play a sound with ${program}: ${error.message}`);
         if (PLAYERS[index] === player) index += 1;
-        if (PLAYERS[index]) play(kind, file);
+        if (PLAYERS[index]) run(file);
         else report('ASB cannot play sounds: install pw-play (PipeWire), paplay (PulseAudio), or aplay (ALSA). Run asb doctor for the command.');
       });
       child.on('exit', (code) => { if (code) report(`ASB cannot play a sound: ${program} exited with code ${code}.`); });
@@ -155,5 +191,5 @@ export function createSoundPlayer({ spawn = spawnProcess, log = console.error, d
       report(`ASB cannot play a sound with ${program}: ${error.message}`);
     }
   };
-  return play;
+  return (kind, inputChange) => run(soundFile(kind, inputChange));
 }

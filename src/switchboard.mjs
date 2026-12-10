@@ -19,7 +19,7 @@ import { createActivityMessages } from './activity-messages.mjs';
 import { createClaudeMessages } from './claude-messages.mjs';
 import { createActivityUsage } from './activity-usage.mjs';
 import { createUsageBackup } from './usage-backup.mjs';
-import { createSoundWatcher, SOUND_FILES } from './asb-sounds.mjs';
+import { createSoundWatcher, soundFile } from './asb-sounds.mjs';
 import { openThreadInCodex, openThreadInRune, openerEnv, scopedCommand } from './session-opener.mjs';
 import { cachedOpenCodeRuneHandler, invalidateOpenCodeRune, openCodeRuneLink } from './opencode-rune.mjs';
 import { AppSourceRegistry, appSourcesRevision, numberAppSources, sourceName, validateSourceLauncher } from './app-sources.mjs';
@@ -1254,7 +1254,7 @@ export function createSwitchboardServer(options = {}) {
   let playBoardSound = () => false;
   // The board runs while sounds play, and a PowerShell player costs about 60 MB for 5 minutes after each sound.
   const boardPlays = options.serviceMode && (options.platform ?? process.platform) === 'win32';
-  const sound = options.playSound ? createSoundWatcher(boardPlays ? (kind) => playBoardSound(SOUND_FILES[kind]) : options.playSound,
+  const sound = options.playSound ? createSoundWatcher(boardPlays ? (kind, inputChange) => playBoardSound(soundFile(kind, inputChange)) : options.playSound,
     () => !options.serviceMode || boardOpen()) : null;
   // The scope tag of each registered source, made again only when the sources or the machine identity change.
   let scopes = { revision: null, tagger: null, tags: new Map() };

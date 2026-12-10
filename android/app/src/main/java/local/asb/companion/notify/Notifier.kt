@@ -38,13 +38,16 @@ private const val STATUS_TAG = "asb-status"
 internal fun notificationId(id: String, kind: Int): Int = "$id:$kind".hashCode()
 internal fun notificationTag(id: String, kind: Int): String = "$id:$kind"
 
+private fun inputKind(row: Thread, inputChange: InputChange?): InputChange =
+    inputChange ?: if (actionNeedsAttention(row)) InputChange.APPROVAL else InputChange.QUESTION
+
 /** The card state word and the machine, for example `Needs your answer · studio-pc`. */
 internal fun notificationTitle(
     row: Thread, kind: Int, serverName: String = "", inputChange: InputChange? = null,
 ): String = when (kind) {
     BIT_DONE -> "Done"
     BIT_FAILED -> if (row.lastOutcome == "limit") "Usage limit" else if (row.processEnded) "Process ended" else "Failed"
-    else -> when (inputChange ?: if (actionNeedsAttention(row)) InputChange.APPROVAL else InputChange.QUESTION) {
+    else -> when (inputKind(row, inputChange)) {
         InputChange.APPROVAL -> "Waiting for approval"
         InputChange.QUESTION -> "Needs your answer"
         InputChange.BOTH -> "Waiting for approval · Needs your answer"
@@ -75,6 +78,8 @@ internal fun publicWords(row: Thread, kind: Int): NotificationWords = Notificati
 /** What each kind covers: the channel descriptions and the Settings captions. */
 internal const val ABOUT_DONE = "A session finished a task."
 internal const val ABOUT_INPUT = "A session waits for your answer or approval."
+internal const val ABOUT_APPROVAL = "A session waits for your approval."
+internal const val ABOUT_QUESTION = "A session waits for your answer."
 internal const val ABOUT_FAILED = "A task failed or hit a usage limit."
 /** The Settings caption under the Live notification switch. */
 internal const val ABOUT_LIVE = "Shows the Pending and Working counts. Alerts come within seconds while it is on. " +
@@ -95,10 +100,10 @@ internal fun summaryText(tags: Collection<String>): String {
         .joinToString(" · ").let { if (it.isEmpty()) "" else ": $it" }
 }
 
-internal fun channelFor(kind: Int): String = when (kind) {
+internal fun channelFor(kind: Int, inputChange: InputChange? = null): String = when (kind) {
     BIT_DONE -> "asb_done"
     BIT_FAILED -> "asb_failed"
-    else -> "asb_input"
+    else -> if (inputChange == InputChange.QUESTION) "asb_question" else "asb_input"
 }
 
 /** What a session notification shows; a post and a text-off re-post build from it, so the two are equal. */
@@ -110,16 +115,19 @@ internal data class ChildSpec(
     val publicWhenMs: Long? get() = whenMs
 }
 
-internal fun childSpec(row: Thread, kind: Int, serverName: String, inputChange: InputChange? = null): ChildSpec = ChildSpec(channelFor(kind),
+internal fun childSpec(row: Thread, kind: Int, serverName: String, inputChange: InputChange? = null): ChildSpec = ChildSpec(
+    channelFor(kind, if (kind == BIT_INPUT) inputKind(row, inputChange) else null),
     notificationWords(row, kind, serverName, inputChange), publicWords(row, kind), notificationCategory(kind), GROUP,
     listOfNotNull(("Open on PC" to "open").takeIf { row.canOpen },
         ("Mark read" to "mark-read").takeIf { rowMenuActions(row).any { it.action == "mark-read" } }))
 
 /**
  * An active notification: [hasBigText] is true when it shows an expanded (question) text; [whenMs] is its time;
- * [group] is its group now (asb, or asb-single after summary() moved it).
+ * [group] is its group now (asb, or asb-single after summary() moved it); [channel] is its channel when known.
  */
-internal data class ActiveChild(val tag: String, val id: Int, val hasBigText: Boolean, val whenMs: Long, val group: String = GROUP)
+internal data class ActiveChild(
+    val tag: String, val id: Int, val hasBigText: Boolean, val whenMs: Long, val group: String = GROUP, val channel: String? = null,
+)
 
 internal data class Repost(val child: ActiveChild, val row: Thread)
 
@@ -159,7 +167,7 @@ class Notifier(private val app: AsbApp) {
     fun createChannels() {
         val audio = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION)
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
-        // The same IDs keep the sound and style that the user set; a new description changes nothing else.
+        // The same IDs keep the sound and style that the user set; a new name or description changes nothing else.
         fun channel(id: String, name: String, importance: Int, sound: String?, about: String) =
             NotificationChannel(id, name, importance).apply {
                 setSound(sound?.let { Uri.parse("android.resource://${app.packageName}/raw/$it") }, audio)
@@ -168,8 +176,10 @@ class Notifier(private val app: AsbApp) {
         manager.createNotificationChannels(listOf(
             channel("asb_done", "Done", NotificationManager.IMPORTANCE_DEFAULT, "opencode_staplebops_01",
                 ABOUT_DONE),
-            channel("asb_input", "Needs input", NotificationManager.IMPORTANCE_HIGH, "opencode_staplebops_02",
-                ABOUT_INPUT),
+            channel("asb_input", "Approvals", NotificationManager.IMPORTANCE_HIGH, "opencode_staplebops_02",
+                ABOUT_APPROVAL),
+            channel("asb_question", "Questions", NotificationManager.IMPORTANCE_HIGH, "opencode_staplebops_04",
+                ABOUT_QUESTION),
             channel("asb_failed", "Failed", NotificationManager.IMPORTANCE_DEFAULT, "opencode_nope_03",
                 ABOUT_FAILED),
             channel("asb_status", "Connection", NotificationManager.IMPORTANCE_LOW, null,
@@ -214,12 +224,15 @@ class Notifier(private val app: AsbApp) {
         if (threads.none { it.notificationQuestionText() == null && bits(it) and BIT_INPUT != 0 }) return
         val active = manager.activeNotifications.mapNotNull { item ->
             item.tag?.let { ActiveChild(it, item.id, item.notification.extras.getCharSequence(Notification.EXTRA_BIG_TEXT) != null,
-                item.notification.`when`, item.notification.group ?: GROUP) }
+                item.notification.`when`, item.notification.group ?: GROUP, item.notification.channelId) }
         }
-        // The same group as now, so the summary and the other children do not change.
-        for ((child, row) in textOffReposts(active, threads, engine)) show(child.tag, child.id, child(
-            childSpec(row, BIT_INPUT, app.store.serverName).copy(whenMs = child.whenMs, onlyAlertOnce = true, group = child.group),
-            Event(row, BIT_INPUT), engine, child.tag, child.id))
+        // The same group and channel as now, so the summary and the other children do not change.
+        for ((child, row) in textOffReposts(active, threads, engine)) {
+            val spec = childSpec(row, BIT_INPUT, app.store.serverName)
+            show(child.tag, child.id, child(
+                spec.copy(channel = child.channel ?: spec.channel, whenMs = child.whenMs, onlyAlertOnce = true, group = child.group),
+                Event(row, BIT_INPUT), engine, child.tag, child.id))
+        }
     }
 
     private fun child(spec: ChildSpec, event: Event, engine: String, tag: String, id: Int): Notification {

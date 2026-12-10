@@ -125,7 +125,7 @@ def find_malloc_trim(system=sys.platform):
 
 MALLOC_TRIM = find_malloc_trim()
 # The values of SOUND_FILES in src/asb-sounds.mjs: on Windows the service engine sends each sound for the board to play.
-BOARD_SOUND_FILES = ("opencode_staplebops_01.wav", "opencode_staplebops_02.wav", "opencode_nope_03.wav")
+BOARD_SOUND_FILES = ("opencode_staplebops_01.wav", "opencode_staplebops_02.wav", "opencode_nope_03.wav", "opencode_staplebops_04.wav")
 SOUND_ERROR_SHOWN = False
 
 

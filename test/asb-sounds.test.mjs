@@ -4,9 +4,10 @@ import { execFile, spawn as spawnProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import http from 'node:http';
 import { promisify } from 'node:util';
-import { BIT_DONE, BIT_FAILED, BIT_INPUT, SOUND_DIR, WINDOWS_PLAYER_ARGS, createSoundPlayer, createSoundWatcher, soundBaseline, soundBits, soundEvents } from '../src/asb-sounds.mjs';
+import { BIT_DONE, BIT_FAILED, BIT_INPUT, INPUT_APPROVAL, INPUT_BOTH, INPUT_QUESTION, SOUND_DIR, WINDOWS_PLAYER_ARGS,
+  createSoundPlayer, createSoundWatcher, soundBaseline, soundBits, soundEvents, soundFile } from '../src/asb-sounds.mjs';
 import { mergePeerRows } from '../src/machine-peers.mjs';
-import { buildSwitchboardDashboard, createSwitchboardServer, PendingTracker, QUESTION_AT } from '../src/switchboard.mjs';
+import { ACTION_AT, buildSwitchboardDashboard, createSwitchboardServer, PendingTracker, QUESTION_AT } from '../src/switchboard.mjs';
 
 const now = Date.parse('2026-10-07T14:00:00Z');
 const row = (fields = {}) => ({ id: 'a', ...fields });
@@ -141,16 +142,64 @@ function fakeSpawn(missing = [], exitCode = 0) {
   return { calls, spawn };
 }
 
+test('question-only, approval-only, both, and question plus Done pick the right sound file', () => {
+  assert.equal(soundFile(BIT_INPUT, INPUT_QUESTION), 'opencode_staplebops_04.wav');
+  assert.equal(soundFile(BIT_INPUT, INPUT_APPROVAL), 'opencode_staplebops_02.wav');
+  assert.equal(soundFile(BIT_INPUT, INPUT_BOTH), 'opencode_staplebops_02.wav');
+  assert.equal(soundFile(BIT_INPUT), 'opencode_staplebops_02.wav');
+  assert.equal(soundFile(BIT_FAILED), 'opencode_nope_03.wav');
+  assert.equal(soundFile(BIT_DONE), 'opencode_staplebops_01.wav');
+
+  const files = [];
+  const watch = createSoundWatcher((kind, inputChange) => files.push(soundFile(kind, inputChange)));
+  watch({ threads: [row()] });
+  // Question-only plays the question file.
+  watch({ threads: [row({ questionPending: true, questionAttention: true, [QUESTION_AT]: now + 1 })] });
+  // A new approval while the question stays open plays the approval file.
+  watch({ threads: [row({ questionPending: true, questionAttention: true, [QUESTION_AT]: now + 1,
+    actionRequired: true, actionAttention: true, [ACTION_AT]: now + 2 })] });
+  // A new question while the approval stays open plays the question file.
+  watch({ threads: [row({ questionPending: true, questionAttention: true, [QUESTION_AT]: now + 3,
+    actionRequired: true, actionAttention: true, [ACTION_AT]: now + 2 })] });
+  // Both new on one row plays the approval file.
+  watch({ threads: [row({ id: 'b', questionPending: true, questionAttention: true, [QUESTION_AT]: now + 4,
+    actionRequired: true, actionAttention: true, [ACTION_AT]: now + 4 })] });
+  // A new question on one row and a new approval on another row in one update plays the approval file.
+  watch({ threads: [row({ id: 'c', questionAttention: true }), row({ id: 'd', actionAttention: true })] });
+  // A new question and a Done in one update plays the question file.
+  watch({ threads: [row({ id: 'e', questionAttention: true }), row({ id: 'f', completionAttention: true })] });
+  // Approval-only plays the approval file.
+  watch({ threads: [row({ id: 'g', actionAttention: true })] });
+  assert.deepEqual(files, [
+    'opencode_staplebops_04.wav',
+    'opencode_staplebops_02.wav',
+    'opencode_staplebops_04.wav',
+    'opencode_staplebops_02.wav',
+    'opencode_staplebops_02.wav',
+    'opencode_staplebops_04.wav',
+    'opencode_staplebops_02.wav',
+  ]);
+
+  // soundEvents reports inputChange per row following the Android InputChange rule.
+  const empty = new Map();
+  assert.equal(soundEvents(empty, [row({ questionAttention: true })])[0].inputChange, INPUT_QUESTION);
+  assert.equal(soundEvents(empty, [row({ actionAttention: true })])[0].inputChange, INPUT_APPROVAL);
+  assert.equal(soundEvents(empty, [row({ questionAttention: true, actionAttention: true })])[0].inputChange, INPUT_BOTH);
+});
+
 test('the player runs pw-play detached with the ASB name and the phone file for each kind', async () => {
   const { calls, spawn } = fakeSpawn();
   const logs = [];
   const play = createSoundPlayer({ platform: 'linux', spawn, log: (line) => logs.push(line) });
   play(BIT_DONE);
-  play(BIT_INPUT);
+  play(BIT_INPUT, INPUT_APPROVAL);
+  play(BIT_INPUT, INPUT_QUESTION);
+  play(BIT_INPUT, INPUT_BOTH);
   play(BIT_FAILED);
   await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(calls.map(([program, args]) => [program, ...args]), ['opencode_staplebops_01.wav', 'opencode_staplebops_02.wav', 'opencode_nope_03.wav']
-    .map((file) => ['pw-play', '--media-role', 'Notification', '-P', '{ application.name = "ASB" }', `${SOUND_DIR}${file}`]));
+  assert.deepEqual(calls.map(([program, args]) => [program, ...args]),
+    ['opencode_staplebops_01.wav', 'opencode_staplebops_02.wav', 'opencode_staplebops_04.wav', 'opencode_staplebops_02.wav', 'opencode_nope_03.wav']
+      .map((file) => ['pw-play', '--media-role', 'Notification', '-P', '{ application.name = "ASB" }', `${SOUND_DIR}${file}`]));
   assert.deepEqual(calls[0][2], { detached: true, stdio: 'ignore' });
   assert.deepEqual(logs, []);
 });
@@ -221,7 +270,9 @@ test('the win32 player keeps one hidden powershell.exe and sends it each path on
   const logs = [];
   const play = createSoundPlayer({ platform: 'win32', spawn, log: (line) => logs.push(line), dir: winDir });
   play(BIT_DONE);
-  play(BIT_INPUT);
+  play(BIT_INPUT, INPUT_APPROVAL);
+  play(BIT_INPUT, INPUT_QUESTION);
+  play(BIT_INPUT, INPUT_BOTH);
   play(BIT_FAILED);
   play(BIT_DONE);
   assert.equal(calls.length, 1);
@@ -233,7 +284,8 @@ test('the win32 player keeps one hidden powershell.exe and sends it each path on
   // Hidden, not detached (a detached child on Windows gets its own console), no shell, no path in the environment, stdin is a pipe.
   assert.deepEqual(options, { windowsHide: true, stdio: ['pipe', 'ignore', 'ignore'] });
   assert.deepEqual(children[0].stdin.written,
-    [DONE_LINE, winLine('opencode_staplebops_02.wav'), winLine('opencode_nope_03.wav'), DONE_LINE]);
+    [DONE_LINE, winLine('opencode_staplebops_02.wav'), winLine('opencode_staplebops_04.wav'), winLine('opencode_staplebops_02.wav'),
+      winLine('opencode_nope_03.wav'), DONE_LINE]);
   // The engine can exit at once: the child and its stdin pipe do not keep it alive.
   assert.equal(children[0].unrefed && children[0].stdin.unrefed, true);
   assert.deepEqual(logs, []);
@@ -574,13 +626,23 @@ test('the Windows engine sends its sound to the board that reported last', async
   assert.deepEqual(played, []);
 });
 
-test('the Windows engine sends the Needs input file first, then the Failed file', async (t) => {
+test('the Windows engine sends the question, approval, and Failed files in priority order', async (t) => {
   const { to, played, sounds } = await boardSoundServer(t, { platform: 'win32', clients: [CLIENT_A] });
-  await to([{ id: 'a', state: 'waiting', questionPending: true }, { id: 'b', state: 'idle', failedAtMs: now + 1 }, { id: 'c', state: 'working' }]);
-  await to([{ id: 'a', state: 'waiting', questionPending: true }, { id: 'b', state: 'idle', failedAtMs: now + 1 },
+  const live = { id: 'w', state: 'working' };
+  await to([live, { id: 'a', state: 'waiting', questionPending: true }, { id: 'b', state: 'idle', failedAtMs: now + 1 }, { id: 'c', state: 'working' }]);
+  await to([live, { id: 'a', state: 'waiting', questionPending: true }, { id: 'b', state: 'idle', failedAtMs: now + 1 },
     { id: 'c', state: 'idle', failedAtMs: now + 2 }]);
-  assert.deepEqual(await sounds(), [`{"file":"opencode_staplebops_02.wav","clientId":"${CLIENT_A}"}`,
-    `{"file":"opencode_nope_03.wav","clientId":"${CLIENT_A}"}`]);
+  await to([live, { id: 'a', state: 'waiting', questionPending: true }, { id: 'b', state: 'idle', failedAtMs: now + 1 },
+    { id: 'c', state: 'idle', failedAtMs: now + 2 }, { id: 'd', state: 'waiting', actionRequired: true }]);
+  await to([live, { id: 'a', state: 'waiting', questionPending: true }, { id: 'b', state: 'idle', failedAtMs: now + 1 },
+    { id: 'c', state: 'idle', failedAtMs: now + 2 }, { id: 'd', state: 'waiting', actionRequired: true },
+    { id: 'e', state: 'waiting', questionPending: true, actionRequired: true }]);
+  assert.deepEqual(await sounds(), [
+    `{"file":"opencode_staplebops_04.wav","clientId":"${CLIENT_A}"}`,
+    `{"file":"opencode_nope_03.wav","clientId":"${CLIENT_A}"}`,
+    `{"file":"opencode_staplebops_02.wav","clientId":"${CLIENT_A}"}`,
+    `{"file":"opencode_staplebops_02.wav","clientId":"${CLIENT_A}"}`,
+  ]);
   assert.deepEqual(played, []);
 });
 
