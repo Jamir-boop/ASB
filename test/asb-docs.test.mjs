@@ -60,8 +60,8 @@ test('documents ASB installation, the hero animation, privacy limits, and upstre
     '(docs/INSTALL.md)', '(docs/INSTALL.md#install-on-windows)', '(docs/INSTALL.md#asb-bridge-optional)']) assert.ok(readme.includes(item), item);
   assert.match(readme, /\[User guide\]\(ASB\.md\).*\[Privacy\]\(docs\/PRIVACY\.md\).*\[Source setup\]\(ASB\.md#start-and-stop\).*\[Contributing\]\(CONTRIBUTING\.md\)/);
   assert.match(readme, /\[MIT license\]\(LICENSE\)/);
-  assert.match(guide, /http:\/\/127\.0\.0\.1:4629\//);
-  assert.match(guide, /Both modes bind only to `127\.0\.0\.1`/);
+  assert.match(guide, /binds only to `127\.0\.0\.1` \(default port `4629`\)/);
+  assert.match(guide, /`HOST` does not change the address/);
   assert.match(readme, /Agent Mission Control 0\.6\.0\]\(https:\/\/github\.com\/forxidian\/agent-mission-control\/releases\/tag\/v0\.6\.0\) by \*\*forxidian\*\*/);
   assert.match(changelog, /## Upstream history/);
 });

@@ -40,7 +40,6 @@ docs/*-research-report.html
 docs/*-analysis-report.html
 docs/task-brief-*.md
 docs/superpowers/
-public/*-layout-lab.html
 
 # Certificates and keys.
 *.pem

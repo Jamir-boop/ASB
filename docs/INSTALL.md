@@ -273,7 +273,7 @@ ASB also shows Claude Code CLI and Codex CLI sessions as view-only cards: a term
 
 ## Local agent commands
 
-ASB has `asb agent status` and `asb agent sources` commands to list, get, add, update, or remove a source, with `--json` output and JSON files for edits. Commands use the running desktop or service and report saved, backend, and recent UI state separately. Profiles refreshes after external changes and keeps unsaved edits. See [commands and conflict handling](../ASB.md#local-agent-commands). The ASB `1.21.0` packages include these commands. ASB `1.8.1` or older packages and the unmanaged `npm start` server do not support them.
+ASB has `asb agent status` and `asb agent sources` commands to list, get, add, update, or remove a source, with `--json` output and JSON files for edits. Commands use the running desktop or service and report saved, backend, and recent UI state separately. Profiles refreshes after external changes and keeps unsaved edits. See [commands and conflict handling](../ASB.md#local-agent-commands). The ASB `1.21.0` packages include these commands. ASB `1.8.1` or older packages do not support them.
 
 ## ASB Bridge (optional)
 

@@ -19,7 +19,7 @@ import { createActivityMessages } from './activity-messages.mjs';
 import { createClaudeMessages } from './claude-messages.mjs';
 import { createActivityUsage } from './activity-usage.mjs';
 import { createUsageBackup } from './usage-backup.mjs';
-import { createSoundPlayer, createSoundWatcher, SOUND_FILES } from './asb-sounds.mjs';
+import { createSoundWatcher, SOUND_FILES } from './asb-sounds.mjs';
 import { openThreadInCodex, openThreadInRune, openerEnv, scopedCommand } from './session-opener.mjs';
 import { cachedOpenCodeRuneHandler, invalidateOpenCodeRune, openCodeRuneLink } from './opencode-rune.mjs';
 import { AppSourceRegistry, appSourcesRevision, numberAppSources, sourceName, validateSourceLauncher } from './app-sources.mjs';
@@ -1249,7 +1249,7 @@ export function createSwitchboardServer(options = {}) {
   const registry = options.sourceRegistry || new AppSourceRegistry();
   const registeredLoad = !options.loadDashboard || Boolean(options.sourceRegistry);
   // Only real entry points pass a player, so tests and imports stay silent.
-  // The engine plays sounds only while a native window reports itself; the npm start web view keeps playing them.
+  // The engine plays sounds only while a native window reports itself (or when a test injects playSound without boardOpen).
   let boardOpen = () => false;
   let playBoardSound = () => false;
   // The board runs while sounds play, and a PowerShell player costs about 60 MB for 5 minutes after each sound.
@@ -1544,7 +1544,7 @@ export function createSwitchboardServer(options = {}) {
       localRows = nextRows;
       options.readerPositions?.scanDone();
       options.onScanDone?.();
-      // The npm start server has no machine identity, so its rows get no full reference.
+      // A server without a machine identity gets no full reference.
       const tagger = machine.machineId ? options.referenceScopes?.() || null : null;
       const tags = sourceScopes(sources, tagger);
       for (const row of loaded.threads || []) {
@@ -1791,16 +1791,4 @@ export function switchboardPort(value = process.env.PORT || '4629') {
   const port = Number(value);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('PORT must be an integer from 1 to 65535.');
   return port;
-}
-
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const port = switchboardPort();
-  const server = createSwitchboardServer({ playSound: createSoundPlayer() });
-  server.on('error', (error) => {
-    console.error(error.code === 'EADDRINUSE' ? `ASB cannot start. Port ${port} is in use.` : `ASB cannot start: ${error.message}`);
-    process.exitCode = 1;
-  });
-  server.listen(port, '127.0.0.1', () => {
-    console.log(`ASB: http://127.0.0.1:${port}`);
-  });
 }

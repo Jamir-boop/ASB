@@ -6,7 +6,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { gzip } from 'node:zlib';
 import { DashboardSnapshot } from './dashboard-snapshot.mjs';
-import { acceptsGzip, DEFAULT_PUBLIC_DIR, exactKeys, gzipHead, gzipWithTail, parseBooleanSearchParam, readJsonBody, sendJson, serveStatic,
+import { acceptsGzip, exactKeys, gzipHead, gzipWithTail, parseBooleanSearchParam, readJsonBody, sendJson,
   threadNotFound } from './local-http.mjs';
 import { USAGE_PERIODS } from './usage-aggregation.mjs';
 import { CLAUDE_QUESTION, MUTE_DURATIONS_MS, NEXT_STEP, OFFLINE_MEMBER, QUESTION_TEXT, REAL_QUESTION, SOURCE_DIR } from './switchboard.mjs';
@@ -136,7 +136,7 @@ export function createAsbServer({
   // The binder and the machine ID of one next-step answer (contract, Answer); the switchboard gives its own, from the rows.
   bindMemberTarget = null, scannedMachineId = null, relayRunning = null,
   appVersion = '', rootDir = '', sourcesPath = '', maxUsageImportBytes = 64 * 1024 * 1024, readSourcesRevision = async () => null,
-  palettePath = '', publicDir = DEFAULT_PUBLIC_DIR, now = Date.now,
+  palettePath = '', now = Date.now,
   // The open phone questions and approvals (src/claude-questions.mjs); the answer switch (questions), the approve switch (approvals),
   // and the paired phones decide if a client waits.
   claudeQuestions = null, answerEnabled = () => false, approveEnabled = () => false, phonePaired = async () => false,
@@ -708,10 +708,9 @@ export function createAsbServer({
       || (sourcesRoute && request.method !== 'GET') || Boolean(removeSourceMatch) || phoneActionRoute || paletteRoute || agentUiRoute || engineStopRoute || showWindowRoute || resolveRoute || resolveBoundRoute || listReferencesRoute || sendMemberRoute
       || claudeWaitRoute || Boolean(claudePoll) || Boolean(answerMatch) || messageRoute || filesRoute
       || Boolean(groupRoute?.[1]) || Boolean(bridgeRoute?.[1]) || ['send', 'receipt'].includes(relayRoute) || usageImportRoute || Boolean(usageBackupAction);
-    const staticRoutes = ['/', '/switchboard.html', '/switchboard.js', '/switchboard.css', '/icon.svg'];
     const readApiRoute = url.pathname === '/api/dashboard' || Boolean(chatRoute) || panelRoute || eventRoute || (sourcesRoute && request.method === 'GET') || phoneReadRoute || agentStatusRoute
       || Boolean(groupRoute && !groupRoute[1]) || Boolean(bridgeRoute && !bridgeRoute[1]) || ['homes', 'remote-peers'].includes(relayRoute) || activityReady || usageExportRoute || usageBackupRoute;
-    const readRoute = readApiRoute || staticRoutes.includes(url.pathname);
+    const readRoute = readApiRoute;
     if (usageBackupRoute || usageBackupAction) response.setHeader('Cache-Control', 'no-store');
     if (!readRoute && !actionRoute) {
       sendJson(response, 404, { error: 'Route is not available in ASB.' });
@@ -735,11 +734,6 @@ export function createAsbServer({
     response.setHeader('X-Content-Type-Options', 'nosniff');
     response.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
     response.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'");
-    if (staticRoutes.includes(url.pathname)) {
-      response.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
-      response.setHeader('Referrer-Policy', 'no-referrer');
-      response.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
-    }
     // The ASB top-bar extension (gnome-shell/): three counts, the newest rows, and the machines.
     if (panelRoute) {
       response.setHeader('Cache-Control', 'no-store');
@@ -1359,7 +1353,6 @@ export function createAsbServer({
       }
       return;
     }
-    if (url.pathname === '/') request.url = '/switchboard.html';
     if (url.pathname === '/api/events') {
       const uiClient = url.searchParams.get('ui');
       const holds = typeof uiClient === 'string' && UUID.test(uiClient);
@@ -1608,8 +1601,6 @@ export function createAsbServer({
       }
       return;
     }
-
-    await serveStatic(request, response, publicDir);
   });
   snapshot.attach(server);
   const stopCodexChanges = claudeQuestions?.onCodexChange(() => invalidateDashboard('asb-agent-wait', { hard: false }));

@@ -10,7 +10,6 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdtemp, mkdir, writeFile, readFile, rm, stat, symlink, utimes } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import vm from 'node:vm';
 import { defaultClaudeAppDir, normalizeClaudeDesktopCodeSession, loadClaudeDesktopCodeThreads, parseClaudeJsonlSignals } from '../src/claude-data.mjs';
 import { loadCodexDashboard, readThreads, discoverCodexStateDatabase, parseRolloutSignals, readRolloutSignals, getCodexCacheStats, codexNativeReadStatus } from '../src/codex-data.mjs';
 import { buildSwitchboardDashboard, createSwitchboardServer, loadSwitchboardDashboard, localMachineName, openSwitchboardThread, switchboardStatus, switchboardWatchPaths, PendingTracker,
@@ -550,65 +549,6 @@ test('ASB shares concurrent loads and uses the active fallback clock without for
   assert.equal(loads, 2);
 });
 
-test('the web view uses the adaptive clock, pauses when hidden, and skips overlapping or unchanged redraws', async () => {
-  let requests = 0;
-  let redraws = 0;
-  let clock = now;
-  let interval;
-  let intervalMs;
-  const release = Promise.withResolvers();
-  const node = () => ({ value: 'all', checked: false, dataset: {}, children: [], addEventListener() {}, setAttribute() {},
-    get firstChild() { return this.children[0] || null; },
-    append(...children) { for (const child of children) this.insertBefore(child, null); },
-    insertBefore(child, before) {
-      child.remove();
-      this.children.splice(before ? this.children.indexOf(before) : this.children.length, 0, child);
-      child.parentNode = this;
-      if (this === nodes.sessions) redraws += 1;
-    },
-    remove() { if (this.parentNode) { this.parentNode.children.splice(this.parentNode.children.indexOf(this), 1); this.parentNode = null; } },
-    replaceChildren() { redraws += 1; }, querySelectorAll() { return []; } });
-  const nodes = Object.fromEntries(['search', 'app', 'status', 'archive', 'refresh', 'count', 'updated', 'notice', 'sessions'].map((key) => [key, node()]));
-  nodes.search.value = '';
-  const document = { hidden: false, getElementById: (key) => nodes[key], addEventListener() {}, createElement: node, createDocumentFragment: node };
-  const board = { generatedAtMs: now, providers: [], threads: [] };
-  const context = vm.createContext({ document, Date: class extends Date { static now() { return clock; } },
-    window: { addEventListener() {} }, clearTimeout() {},
-    setTimeout(callback, milliseconds) { interval = callback; intervalMs = milliseconds; },
-    fetch: async () => { requests += 1; await release.promise; return { ok: true, json: async () => structuredClone(board) }; },
-  });
-  vm.runInContext(await readFile(new URL('../public/switchboard.js', import.meta.url), 'utf8'), context);
-  await vm.runInContext('refresh()', context);
-  assert.equal(requests, 1);
-  assert.equal(redraws, 0);
-  release.resolve();
-  await new Promise(setImmediate);
-  assert.equal(redraws, 1);
-  assert.equal(intervalMs, 250);
-  const previousUpdated = nodes.updated.textContent;
-  board.generatedAtMs += 60_000;
-  interval();
-  await new Promise(setImmediate);
-  assert.equal(requests, 2);
-  assert.equal(intervalMs, 5_000);
-  assert.equal(redraws, 1);
-  assert.equal(nodes.updated.dateTime, new Date(board.generatedAtMs).toISOString());
-  assert.notEqual(nodes.updated.textContent, previousUpdated);
-  document.hidden = true;
-  interval();
-  assert.equal(requests, 2);
-  document.hidden = false;
-  board.providers.push({ id: 'codex', message: 'Changed source' });
-  interval();
-  await new Promise(setImmediate);
-  assert.equal(redraws, 1);
-  assert.equal(nodes.notice.textContent, 'Changed source');
-  clock += 60_000;
-  interval();
-  await new Promise(setImmediate);
-  assert.equal(redraws, 1);
-});
-
 test('ASB reports unavailable or corrupt Claude metadata without a ready status', async (t) => {
   const dir = await temp(t);
   const missing = await loadSwitchboardDashboard({ loadCodex: async () => ({ threads: [] }), claudeOptions: { appDir: dir, projectsDir: path.join(dir, 'projects') } });
@@ -812,7 +752,7 @@ test('Codex group timing expires each open member and preserves root question an
   assert.equal(childAsyncGroup.threads[0].pendingSource, 'user-question');
 });
 
-test('ASB allows only its view, session reads, and same-origin stored-session opens', async (t) => {
+test('ASB allows only session reads and same-origin stored-session opens', async (t) => {
   const calls = [];
   const server = createSwitchboardServer({ pendingStatePath: false, loadDashboard: async () => ({ providers: [], threads: [{ id, provider: 'codex', canOpen: true, appDeepLink: `codex://threads/${id}` }] }),
     openThread: async (thread) => { calls.push(thread); return { opened: true }; } });
@@ -820,8 +760,7 @@ test('ASB allows only its view, session reads, and same-origin stored-session op
   t.after(() => { server.closeAllConnections(); return new Promise((resolve) => server.close(resolve)); });
   const base = `http://127.0.0.1:${server.address().port}`;
   const open = `${base}/api/threads/${id}/open`;
-  assert.equal((await fetch(base)).status, 200);
-  assert.match(await (await fetch(base)).text(), /Agent Switch Board/);
+  assert.equal((await fetch(base)).status, 404);
   assert.equal((await fetch(`${base}/api/dashboard`)).status, 200);
   for (const route of ['/api/reviews', '/api/search', '/api/notifications', '/api/model-services/bailian-snapshot', '/api/prompt-packs', '/index.html', '/app.js']) {
     assert.equal((await fetch(`${base}${route}`, { method: 'POST', body: '{}' })).status, 404, route);
@@ -1563,46 +1502,6 @@ test('a member required action without a wait time is unread again after it stop
   assert.equal((await scan(member())).actionAttention, true);
 });
 
-test('browser rows show question, unread, then stop and name the actual end outcome', async () => {
-  const node = () => ({ value: 'all', checked: false, dataset: {}, children: [], attributes: {},
-    addEventListener() {}, setAttribute(key, value) { this.attributes[key] = value; },
-    append(...children) { for (const child of children) this.insertBefore(child, null); },
-    insertBefore(child, before) {
-      child.remove();
-      this.children.splice(before ? this.children.indexOf(before) : this.children.length, 0, child);
-      child.parentNode = this;
-    },
-    remove() { if (this.parentNode) { this.parentNode.children.splice(this.parentNode.children.indexOf(this), 1); this.parentNode = null; } },
-    replaceChildren() {}, querySelectorAll() { return []; } });
-  const nodes = Object.fromEntries(['search', 'app', 'status', 'archive', 'refresh', 'count', 'updated', 'notice', 'sessions'].map((key) => [key, node()]));
-  nodes.search.value = '';
-  const document = { hidden: true, getElementById: (key) => nodes[key], addEventListener() {}, createElement: node,
-    createDocumentFragment: node };
-  const context = vm.createContext({ document, window: { addEventListener() {} }, clearTimeout() {}, setTimeout() {},
-    fetch: async () => ({ ok: true, json: async () => ({ generatedAtMs: now, providers: [], threads: [] }) }) });
-  vm.runInContext(await readFile(new URL('../public/switchboard.js', import.meta.url), 'utf8'), context);
-  for (const [extra, indicator, text] of [[{ lastOutcome: 'stopped' }, 'stop', 'Task stopped.'],
-    [{ lastOutcome: 'stopped', unread: true }, 'dot', 'Task stopped.'],
-    [{ lastOutcome: 'failed', unread: true, alert: true, failedAttention: true }, 'alert', 'Task failed.'],
-    [{ lastOutcome: 'limit', unread: true, alert: true }, 'alert', 'Usage limit stopped the task.'],
-    [{ actionRequired: true, unread: true, questionAttention: true }, 'question', 'A user action is required in the original app.'],
-    [{ questionAttention: true }, 'question', 'A question needs your answer.'],
-    [{ completionAttention: true, unread: true }, 'dot', 'Task completed.']]) {
-    context.rowData = { id, title: 'Synthetic', providerLabel: 'Codex', state: 'idle', canOpen: false, ...extra };
-    const row = vm.runInContext('sessionRow(rowData)', context);
-    assert.equal(row.children[1].className, `attention ${indicator}`);
-    assert.ok(row.attributes['aria-label'].includes(text));
-    assert.ok(row.title.includes(text));
-    if (indicator === 'alert') {
-      assert.equal(row.children[1].textContent, '!');
-      assert.ok(row.attributes['aria-label'].includes(extra.lastOutcome === 'failed' ? 'Failed.' : 'Stopped.'));
-      assert.ok(row.attributes['aria-label'].includes('Unread in ASB.'));
-    }
-  }
-  context.rowData = { id, title: 'Synthetic', providerLabel: 'Codex', state: 'working', canOpen: false, unread: false, lastOutcome: '' };
-  assert.equal(vm.runInContext('sessionRow(rowData)', context).children.length, 1);
-});
-
 const discardEvent = (type, offset, extra = {}) => ({ timestamp: new Date(now + offset).toISOString(), payload: { type, ...extra } });
 function discardThread(events, extra = {}) {
   const signals = parseRolloutSignals(jsonl(events));
@@ -2275,30 +2174,6 @@ test('malformed raw request targets return 400 and leave the ASB server availabl
   assert.equal(normal.status, 200);
   assert.deepEqual((await normal.json()).threads, []);
   assert.equal(loads, 1);
-});
-
-test('npm start listens on loopback only', async (t) => {
-  const dir = await temp(t);
-  const probe = net.createServer().listen(0, '127.0.0.1');
-  await once(probe, 'listening');
-  const { port } = probe.address();
-  await new Promise((resolve) => probe.close(resolve));
-  const child = spawn(process.execPath, [fileURLToPath(new URL('../src/switchboard.mjs', import.meta.url))], { stdio: ['ignore', 'pipe', 'pipe'],
-    env: { PATH: process.env.PATH, HOME: dir, PORT: String(port), XDG_STATE_HOME: path.join(dir, 'state'),
-      XDG_CONFIG_HOME: path.join(dir, 'config'), XDG_DATA_HOME: path.join(dir, 'data') } });
-  t.after(() => child.kill('SIGKILL'));
-  let output = '';
-  for await (const chunk of child.stdout) { output += chunk; if (output.includes('\n')) break; }
-  assert.equal(output.trim(), `ASB: http://127.0.0.1:${port}`);
-  const connect = (host) => new Promise((resolve) => {
-    const socket = net.createConnection({ host, port, timeout: 2_000 }, () => { socket.destroy(); resolve('open'); });
-    socket.on('timeout', () => { socket.destroy(); resolve('timeout'); });
-    socket.on('error', (error) => resolve(error.code));
-  });
-  assert.equal(await connect('127.0.0.1'), 'open');
-  const external = Object.values(os.networkInterfaces()).flat().find((address) => address.family === 'IPv4' && !address.internal);
-  if (external) assert.equal(await connect(external.address), 'ECONNREFUSED');
-  else t.diagnostic('No non-loopback IPv4 address. The refused-connect assert did not run.');
 });
 
 test('a row title is limited to 300 characters and keeps whole code points', () => {

@@ -15,7 +15,6 @@
     "scripts/asb-native.py",
     "scripts/asb-tray.py",
     "scripts/asb-tray.ps1",
-    "public/",
     "assets/",
     "gnome-shell/",
     "bridge/dist/",
@@ -39,7 +38,6 @@
     "claude"
   ],
   "scripts": {
-    "start": "node src/switchboard.mjs",
     "test": "node test/run.mjs",
     "desktop": "node scripts/asb-desktop.mjs",
     "build": "node scripts/asb-package.mjs build",

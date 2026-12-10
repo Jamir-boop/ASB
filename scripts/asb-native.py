@@ -3992,7 +3992,7 @@ try:
     gi.require_version("Graphene", "1.0")
     from gi.repository import Adw, Gdk, Gio, GLib, GObject, Graphene, Gsk, Gtk, Pango
 except (ImportError, ValueError):
-    print("ASB needs system Python 3 with PyGObject, GTK4, and Libadwaita. Use npm start for the web view.", file=sys.stderr)
+    print("ASB needs system Python 3 with PyGObject, GTK4, and Libadwaita.", file=sys.stderr)
     raise SystemExit(1)
 
 

@@ -73,7 +73,7 @@ async function start() {
   // engine URL and the source token from stdin: JSON lines, written when the engine is ready or restarts. Neither goes into an argument or a file.
   window = spawn(board.python, [fileURLToPath(new URL('./asb-board.py', import.meta.url)), '-'], boardSpawnOptions(windows));
   window.once('error', (error) => {
-    console.error(`Cannot open the native ASB window: ${error.message}. Use system Python 3 or npm start for the web view.`);
+    console.error(`Cannot open the native ASB window: ${error.message}. Use system Python 3 with PyGObject, GTK4, and Libadwaita.`);
     forgetBoard();
     stop(1);
   });
@@ -162,7 +162,7 @@ export async function follow({ input = process.stdin, output = process.stdout, e
 // Opens the board: starts the engine when it is not running, then the native window as its client.
 export function main() {
   if (process.platform !== 'linux' && process.platform !== 'win32') {
-    console.error('The ASB desktop launcher requires Linux or Windows. Use npm start and open the local address.');
+    console.error('The ASB desktop launcher requires Linux or Windows.');
     process.exit(1);
   }
   process.once('SIGINT', () => stop());

@@ -182,8 +182,4 @@ test('ASB read APIs reject cross-site requests before source loading and preserv
   assert.equal(loads, 1);
   for (const route of routes) for (const headers of [{}, { Origin: base, 'Sec-Fetch-Site': 'same-origin' },
     { 'Sec-Fetch-Site': 'none' }, { Origin: base }]) assert.equal(await status(base, route, headers), 200);
-  const beforeAssets = loads;
-  assert.equal(await status(base, '/', { Origin: 'https://example.com', 'Sec-Fetch-Site': 'cross-site' }), 200);
-  assert.equal(await status(base, '/switchboard.js', { Origin: 'https://example.com', 'Sec-Fetch-Site': 'cross-site' }), 200);
-  assert.equal(loads, beforeAssets);
 });

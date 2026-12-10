@@ -236,7 +236,7 @@ test('another system gets the launcher error and exit 1', () => {
     registerAppIcon: async () => assert.fail('No icon.'), console: { log() {}, warn() {}, error: (message) => errors.push(message) },
     spawn: () => assert.fail('No window may start.'),
   }), /^Error: exit 1$/);
-  assert.deepEqual(errors, ['The ASB desktop launcher requires Linux or Windows. Use npm start and open the local address.']);
+  assert.deepEqual(errors, ['The ASB desktop launcher requires Linux or Windows.']);
 });
 
 test('an engine that cannot start after the window started stops the window, prints its log path once, exits 1, and sends no address', async () => {

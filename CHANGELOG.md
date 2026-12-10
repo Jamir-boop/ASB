@@ -4,6 +4,7 @@ ASB has its own release series. The retained Agent Mission Control releases are 
 
 ## Unreleased
 
+- Removed: the web (browser) version of the board. Use the board window, the top-bar menu, or the phone.
 - On GNOME, opening an OpenCode session in OpenCode Rune now raises the running Rune window, as the Codex and Claude opens do (with the top-bar extension).
 
 ## ASB 1.21.0 - 2026-12-05

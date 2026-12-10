@@ -488,39 +488,17 @@ test('malformed JSON bodies get 400 on every action route', async (t) => {
   assert.equal((await post('/api/threads/one/open', 'x'.repeat(70_000))).status, 500);
 });
 
-test('a static file that cannot be read does not stop the server', {
-  skip: process.platform === 'win32' || process.getuid?.() === 0 ? 'File modes do not stop this user from reading.' : false,
-}, async (t) => {
-  const publicDir = await mkdtemp(path.join(os.tmpdir(), 'asb-public-'));
-  t.after(() => rm(publicDir, { recursive: true, force: true }));
-  await writeFile(path.join(publicDir, 'switchboard.css'), 'body {}');
-  await chmod(path.join(publicDir, 'switchboard.css'), 0o000);
-  await writeFile(path.join(publicDir, 'switchboard.js'), '// ok');
-  const { base } = await serve(t, { publicDir });
-  await fetch(`${base}/switchboard.css`).then((response) => response.text()).catch(() => {});
-  const response = await fetch(`${base}/switchboard.js`);
-  assert.equal(response.status, 200);
-  assert.equal(await response.text(), '// ok');
-});
-
-test('static UI routes send Trusted Types CSP, COOP, Referrer-Policy, Permissions-Policy, and keep existing headers', async (t) => {
+test('API routes keep nosniff, CORP, and CSP headers, and non-API routes return 404', async (t) => {
   const { base } = await serve(t);
-  const expectedCsp = "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'";
-  for (const route of ['/', '/switchboard.html', '/switchboard.js', '/switchboard.css', '/icon.svg']) {
+  for (const route of ['/', '/index.html', '/icon.svg']) {
     const response = await fetch(`${base}${route}`);
-    assert.equal(response.status, 200, route);
-    assert.equal(response.headers.get('x-content-type-options'), 'nosniff', route);
-    assert.equal(response.headers.get('cross-origin-resource-policy'), 'same-origin', route);
-    assert.equal(response.headers.get('content-security-policy'), expectedCsp, route);
-    assert.equal(response.headers.get('cross-origin-opener-policy'), 'same-origin', route);
-    assert.equal(response.headers.get('referrer-policy'), 'no-referrer', route);
-    assert.equal(response.headers.get('permissions-policy'), 'camera=(), microphone=(), geolocation=()', route);
+    assert.equal(response.status, 404, route);
   }
   const api = await fetch(`${base}/api/dashboard`);
   assert.equal(api.status, 200);
   assert.equal(api.headers.get('x-content-type-options'), 'nosniff');
   assert.equal(api.headers.get('cross-origin-resource-policy'), 'same-origin');
-  assert.equal(api.headers.get('content-security-policy'), expectedCsp);
+  assert.equal(api.headers.get('content-security-policy'), "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'");
   assert.equal(api.headers.get('cross-origin-opener-policy'), null);
 });
 
