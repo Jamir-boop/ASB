@@ -1,6 +1,6 @@
 // Antigravity CLI (agy) sessions from the ASB agy hook records: session metadata and states, not conversation text.
 // A live row in a kitty with remote control can focus its kitty window. The Bridge also uses these records to bind.
-// ASB never reads agy's own stores, its login, or its transcript text (the transcript is only stat'ed).
+// ASB reads agy's transcript.jsonl for one conversation only when a phone opens that chat (src/agy-chat.mjs); otherwise it only stats the file.
 import { execFile } from 'node:child_process';
 import { constants, promises as fs } from 'node:fs';
 import os from 'node:os';
@@ -11,6 +11,7 @@ import { readKittyWindowTitle } from './kitty-window.mjs';
 import { findExecutable, stateDir } from './platform-paths.mjs';
 
 export const AGY_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const AGY_TRANSCRIPT_PATH = Symbol('ASB agy transcript path');
 export const AGY_LISTEN_ON = /^unix:(?:\/|@)[^\x00-\x1f\x7f]+$/;
 const PATH_TEXT = /^[^\x00-\x1f\x7f]{1,4096}$/;
 const STATES = ['idle', 'working', 'question', 'done', 'failed'];
@@ -54,11 +55,30 @@ export async function readAgyTitle(file, platform = process.platform) {
     return validAgyTitle(await handle.readFile('utf8'));
   } catch { return ''; } finally { await handle?.close().catch(() => {}); }
 }
-// The transcript is kept only as a path to stat, and only under agy's own folder.
+// The transcript path is kept only under agy's own folder; loadAntigravityDashboard only stats it, and src/agy-chat.mjs reads one conversation on phone chat requests.
 export const agyTranscriptPath = (value, homeDir = os.homedir()) => {
   const file = agyAbsolutePath(value);
   return file && file.startsWith(path.join(homeDir, '.gemini', 'antigravity-cli') + path.sep) ? file : '';
 };
+
+const isLowerUuid = (value) => typeof value === 'string' && AGY_UUID.test(value) && value === value.toLowerCase();
+
+// Exact path rule for phone chat: `<home>/.gemini/antigravity-cli/brain/<lowercase-uuid>/.system_generated/logs/transcript.jsonl`.
+export function agyChatTranscriptPath(transcriptPath, conversationId, homeDir = os.homedir()) {
+  if (typeof transcriptPath !== 'string' || !transcriptPath || !path.isAbsolute(transcriptPath)) return '';
+  let id = conversationId;
+  if (id === undefined) {
+    const brainPrefix = path.join(homeDir, '.gemini', 'antigravity-cli', 'brain') + path.sep;
+    if (!transcriptPath.startsWith(brainPrefix)) return '';
+    const rest = transcriptPath.slice(brainPrefix.length);
+    const sep = rest.indexOf(path.sep);
+    if (sep <= 0) return '';
+    id = rest.slice(0, sep);
+  }
+  if (!isLowerUuid(id)) return '';
+  const expected = path.join(homeDir, '.gemini', 'antigravity-cli', 'brain', id, '.system_generated', 'logs', 'transcript.jsonl');
+  return transcriptPath === expected ? transcriptPath : '';
+}
 
 const digits = (value, max) => typeof value === 'string' && new RegExp(`^[0-9]{1,${max}}$`).test(value);
 const time = (value) => Number.isFinite(value) && value > 0;
@@ -545,13 +565,15 @@ async function checkAgyInterrupt(file, record, target, newsAtMs, nowMs, exec) {
 }
 
 export function agyThread(record, { live, transcriptAtMs = 0, nowMs = Date.now(), canFocus = false, title = '',
-  interrupted = false, screenCheckAtMs = Infinity }) {
+  interrupted = false, screenCheckAtMs = Infinity, homeDir = os.homedir() }) {
   const { conversationId: id, workspace, state, stateAtMs } = record;
   const thread = {
     id: `agy:${id}`, externalId: id, provider: 'antigravity', providerLabel: 'Antigravity CLI', source: 'agy-cli', surface: 'cli',
     title: (record.parentConversationId && record.agentName) || title || `${path.basename(workspace) || workspace} · ${id.slice(0, 8)}`, cwd: workspace, archived: false,
     createdAtMs: record.createdAtMs, updatedAtMs: stateAtMs, canOpen: false, transcriptActivityAtMs: stateAtMs,
   };
+  const chatTranscript = agyChatTranscriptPath(record.transcriptMtimePath, id, homeDir);
+  if (chatTranscript) thread[AGY_TRANSCRIPT_PATH] = chatTranscript;
   if (record.parentConversationId) Object.assign(thread, { isSubagent: true, parentThreadId: `agy:${record.parentConversationId}`,
     agentNickname: record.agentName || '' });
   if (state === 'idle') thread.cliNoTranscript = true;
@@ -622,7 +644,7 @@ export async function loadAntigravityDashboard({ dataDir, nowMs = Date.now(), ho
     const [transcriptAtMs, target, title] = await Promise.all([live && hasProcess ? transcriptMtime(record.transcriptMtimePath) : 0,
       live && platform !== 'win32' ? agyFocusTarget(record, { procDir }) : null, readAgyTitle(titleFile, platform)]);
     const check = await checkAgyInterrupt(file, record, target, Math.max(record.stateAtMs, transcriptAtMs), nowMs, exec);
-    return agyThread(record, { live, nowMs, transcriptAtMs, canFocus: Boolean(target), title, ...check });
+    return agyThread(record, { live, nowMs, transcriptAtMs, canFocus: Boolean(target), title, homeDir, ...check });
   }))).filter(Boolean);
   // A root counts its direct subagent records that work now.
   const counts = agyWorkingChildCounts(threads);

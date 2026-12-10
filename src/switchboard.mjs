@@ -8,7 +8,7 @@ import { CLAUDE_APPROVAL_GRACE_MS, DEFAULT_CLAUDE_PROJECTS_DIR, defaultClaudeApp
 import { loadSwitchboardClaudeThreads, claudeRemoteDeepLink, claudeRemoteStatus,
   invalidateClaudeRemoteData, isClaudeRemoteCacheEvent, shutdownClaudeRemoteParser } from './claude-remote-data.mjs';
 import { normalizeDashboardThreads } from './insights.mjs';
-import { AGY_QUIET_REASON, agyRecordsDir, answerAgyInKitty, approveAgyInKitty, focusAgyInKitty, loadAntigravityDashboard, watchAgyApproval } from './antigravity-data.mjs';
+import { AGY_QUIET_REASON, AGY_TRANSCRIPT_PATH, agyRecordsDir, answerAgyInKitty, approveAgyInKitty, focusAgyInKitty, loadAntigravityDashboard, watchAgyApproval } from './antigravity-data.mjs';
 import { loadOpenCodeDashboard, invalidateOpenCodeData, retainOpenCodeDataScopes, opencodeBridgeId, defaultOpenCodeStateDir, OPENCODE_APPROVAL_WAIT, OPENCODE_QUESTION_WAIT } from './opencode-data.mjs';
 import { createAsbServer } from './asb-server.mjs';
 import { claudeHookStatus, hookTargets, phoneHookLauncher } from './claude-hook.mjs';
@@ -320,7 +320,7 @@ const plainObject = (value) => Boolean(value) && typeof value === 'object' && Ob
 // Arrays with the same items: equal values, or plain objects with the same keys and equal values (for example, the incoming messages).
 const sameItems = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((x, index) => x === b[index]
   || plainObject(x) && plainObject(b[index]) && sameFields(x, b[index], () => false));
-const sameRowThread = (a, b) => sameFields(a, b, (key, x, y) => sameItems(x, y));
+const sameRowThread = (a, b) => a[AGY_TRANSCRIPT_PATH] === b[AGY_TRANSCRIPT_PATH] && sameFields(a, b, (key, x, y) => sameItems(x, y));
 
 // The non-enumerable fields of a row, for its copies.
 function hiddenFields(row) {
@@ -484,11 +484,17 @@ export function buildSwitchboardDashboard(threads, providers = [], nowMs = Date.
       // A shared-source CLI row keeps `unsupported` for send below, but its transcript is one file: chat still reads it.
       // Contract H2: a local OpenCode row has a reader too (its own database); a member row is set by the merge. Contract H3:
       // a local Codex row has a reader while its rollout can be resolved (its own log, not a remote cache); a `.zst` rollout
-      // keeps the flag (the reader streams it) and a missing log gives none.
+      // keeps the flag (the reader streams it) and a missing log gives none. A local Antigravity CLI (agy) row with a checked
+      // transcript path has a reader too (`src/agy-chat.mjs`).
+      const agyTranscript = thread.provider === 'antigravity' && thread.remote !== true && !thread.remoteCache
+        && thread.source !== 'claude-remote-cache' && typeof thread[AGY_TRANSCRIPT_PATH] === 'string' && thread[AGY_TRANSCRIPT_PATH]
+        ? thread[AGY_TRANSCRIPT_PATH] : '';
+      if (agyTranscript) Object.defineProperty(row, AGY_TRANSCRIPT_PATH, { value: agyTranscript });
       if (row[CLI_SESSION_IDS]?.length) row.chat = true;
       else if (thread.provider === 'opencode' && thread.remote !== true) row.chat = true;
       else if (isCodex && thread.remote !== true && !thread.archived && thread.source !== 'claude-remote-cache'
         && typeof thread.rolloutPath === 'string' && thread.rolloutPath) row.chat = true;
+      else if (agyTranscript) row.chat = true;
       if (nextStep) Object.defineProperty(row, NEXT_STEP, { value: nextStep, configurable: true, writable: true });
       if (nextStep && (thread.pendingTools || []).some((tool) => tool.tool === 'AskUserQuestion' && !String(tool.id).startsWith('wrap-up:'))) {
         Object.defineProperty(row, REAL_QUESTION, { value: true });

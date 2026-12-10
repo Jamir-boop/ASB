@@ -11,6 +11,8 @@ import { acceptsGzip, exactKeys, gzipHead, gzipWithTail, parseBooleanSearchParam
 import { USAGE_PERIODS } from './usage-aggregation.mjs';
 import { CLAUDE_QUESTION, MUTE_DURATIONS_MS, NEXT_STEP, OFFLINE_MEMBER, QUESTION_TEXT, REAL_QUESTION, SOURCE_DIR } from './switchboard.mjs';
 import { AGY_MAILBOX_TTL_MS, safeAgyText } from './agy-mailbox.mjs';
+import { AGY_TRANSCRIPT_PATH } from './antigravity-data.mjs';
+import { readAgyChat, readAgyChatReply } from './agy-chat.mjs';
 import { answersFor, checkedDecision, MAX_WAIT_MS, PROVIDERS, REPLACED_ERROR } from './claude-questions.mjs';
 import { claudeChatFile, MAX_REPLY_BYTES as CHAT_MAX_REPLY_BYTES, readClaudeChat, validChatReply, validChatCursor, INVALID_CHAT_CURSOR } from './claude-chat.mjs';
 import { openCodeDeliverOutcome, readOpenCodeChat } from './opencode-chat.mjs';
@@ -144,7 +146,7 @@ export function createAsbServer({
   // Contract P2b §2: the home's sendText switch, the gate of a member's chat on the loopback route (the gateway has its own).
   sendTextReady = () => false,
   phoneSeenWithin = async () => false, claudeHookStatus = null, codexHookStatus = null, answerAgy = null, approveAgy = null, watchAgy = null,
-  claudeWaitMs = MAX_WAIT_MS, claudeQuestionTickMs = 5_000, claudeQuestionReloadMs = 30_000, ...snapshotOptions
+  claudeWaitMs = MAX_WAIT_MS, claudeQuestionTickMs = 5_000, claudeQuestionReloadMs = 30_000, homeDir, ...snapshotOptions
 } = {}) {
   // The top-bar reply, and its short tag in each `dashboard` event: the tag changes exactly when the reply would change.
   const panelReply = (dashboard, machines) => ({ ...panelSummary(dashboard, machines), accent: palette?.colors.accent || '' });
@@ -614,6 +616,16 @@ export function createAsbServer({
     const options = { ...(limit ? { limit } : {}), tools, before };
     const readError = (error) => (error?.message === INVALID_CHAT_CURSOR || before !== undefined && error?.code === 'ENOENT') ? badChatCursor
       : { status: 404, body: { error: 'No chat for this session.' } };
+    // Local Antigravity CLI (agy) rows read their checked `transcript.jsonl` tail (`readAgyChat`).
+    if (thread?.provider === 'antigravity') {
+      if (thread.remote || thread.remoteCache) return { status: 404, body: { error: 'No chat for this session.' } };
+      const transcriptPath = thread[AGY_TRANSCRIPT_PATH];
+      if (typeof transcriptPath !== 'string' || !transcriptPath) return { status: 404, body: { error: 'No chat for this session.' } };
+      try {
+        const chat = await readAgyChat(transcriptPath, { ...options, conversationId: String(thread.externalId || ''), ...(homeDir ? { homeDir } : {}) });
+        return { status: 200, body: { api: 1, threadId: thread.id, ...chat } };
+      } catch (error) { return readError(error); }
+    }
     // Contract H3: a local Codex row reads its rollout tail (`readCodexChat`); a member row reaches here only through chatMember.
     if (thread?.provider === 'codex') {
       if (thread.remote || thread.remoteCache) return { status: 404, body: { error: 'No chat for this session.' } };
@@ -1488,6 +1500,17 @@ export function createAsbServer({
           sendJson(response, 200, memberOlder && older ? value : chat);
           return;
         }
+        if (thread?.provider === 'antigravity' && !thread.remote && !thread.remoteCache && thread.chat) {
+          const transcriptPath = thread[AGY_TRANSCRIPT_PATH];
+          if (typeof transcriptPath !== 'string' || !transcriptPath) { if (before !== undefined) invalidCursor(); else noChat(); return; }
+          const reply = await readAgyChatReply(transcriptPath, { threadId: thread.id, conversationId: String(thread.externalId || ''),
+            ...(homeDir ? { homeDir } : {}), ...(limit.length ? { limit: Number(limit[0]) } : {}), ...(tools ? { tools } : {}),
+            before, ifNoneMatch: request.headers['if-none-match'] ?? '' });
+          if (reply.etag) response.setHeader('ETag', reply.etag);
+          if (reply.status === 304) { response.writeHead(304); response.end(); return; }
+          sendJson(response, reply.status, reply.body);
+          return;
+        }
         // Contract H3b: a local Codex chat reply has a conditional ETag (the file size and change time, no text), so a phone
         // that polls an unchanged log gets a 304 and the engine reads nothing. No reader at all gives the plain 404 below.
         if (thread?.provider === 'codex' && !thread.remote && !thread.remoteCache && thread.chat) {
@@ -1622,9 +1645,10 @@ export function createAsbServer({
   server.chatMember = async (threadId, { tools = false, limit = 0, before } = {}) => {
     const thread = await findThreadForAction(threadId);
     // The member runs its own chat reader for a LOCAL row with a reader (Desktop app or Claude Code CLI, contract H1; an OpenCode
-    // row, contract H2; a Codex row, contract H3); any other row is the peer body's 404.
+    // row, contract H2; a Codex row, contract H3; an agy row with a checked transcript path); any other row is the peer body's 404.
     if (!thread || thread.remote || thread.remoteCache
       || !(thread.provider === 'codex' || thread.provider === 'opencode'
+        || thread.provider === 'antigravity' && Boolean(thread[AGY_TRANSCRIPT_PATH])
         || thread.provider === 'claude-desktop-code' && thread[CLI_SESSION_IDS]?.length)) {
       return { status: 404, body: { error: 'Thread not found' } };
     }

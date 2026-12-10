@@ -112,7 +112,8 @@ With ASB Bridge `0.11.4` or later, the phone shows `Not delivered` above the mes
 
 Turn on **Send message text to phones** in Preferences > Phone (off by default).
 Tap a session card on the phone to open its chat. This works for Claude Desktop
-Code, Claude Code CLI, Codex, and OpenCode when the PC has their chat data. For
+Code, Claude Code CLI, Codex, OpenCode, and Antigravity CLI (agy) when the PC
+has their chat data. For
 a group session, that PC must also send message text. If a card does not offer
 chat or messaging, a tap opens its session menu. Touch and hold any card for
 that menu, where `Open on <machine>` can open the session on the PC.
@@ -122,11 +123,11 @@ messages from other sessions, each cut at 2,000 characters. The app reads the
 chat again every 5 seconds while it is open. Tool calls fold into a summary.
 Thinking, system reminders, images, and subagent turns are left out.
 
-At the top of the chat, tap **Show older turns** when it is available. The app keeps up to 300 text turns in memory while the chat is open. Antigravity CLI has no chat history. Older group members and Codex compressed logs above 8 MiB after decompression do not offer older turns.
+At the top of the chat, tap **Show older turns** when it is available. The app keeps up to 300 text turns in memory while the chat is open. Older group members and Codex compressed logs above 8 MiB after decompression do not offer older turns.
 
 ## Antigravity CLI
 
-ASB lists Antigravity CLI (agy) sessions from the records of an agy hook and shows their state. A live row in a kitty with remote control opens by focusing its kitty window. A live row with the ASB Bridge also takes a message from a Codex, OpenCode, or agy peer and from the phone; ASB reads no agy chat, so the phone shows no chat history for it. ASB counts each agy subagent on the card of the session that started it and does not show a separate card. agy hooks do not give the parent session, so ASB uses this rule: a new conversation that starts in the agy process of one working session is a subagent of that session.
+ASB lists Antigravity CLI (agy) sessions from the records of an agy hook and shows their state. A live row in a kitty with remote control opens by focusing its kitty window. A live row with the ASB Bridge also takes a message from a Codex, OpenCode, or agy peer and from the phone. With **Send message text to phones** on, the phone can also read the chat of an agy session on demand from the conversation's `transcript.jsonl` (ASB keeps no text). ASB counts each agy subagent on the card of the session that started it and does not show a separate card. agy hooks do not give the parent session, so ASB uses this rule: a new conversation that starts in the agy process of one working session is a subagent of that session.
 
 Run `asb agent agy-hook install` to add the hook. It writes one `asb` key into `~/.gemini/config/hooks.json`, keeps the old file as `hooks.json.asb-backup`, and leaves other hooks as they are. `asb agent agy-hook status` shows the state, and `asb agent agy-hook remove` takes the hook out. On Windows, the hook gives cards and status; focus, phone answers, and ASB Bridge need Linux.
 

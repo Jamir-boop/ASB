@@ -369,7 +369,7 @@ export async function readClaudeChat(filePath, { limit = MAX_TURNS, tools = fals
   position !== null, end);
 }
 
-function fitClaudeTools(items, more, measure) {
+export function fitClaudeTools(items, more, measure) {
   let kept = items;
   // At most 40 tool items, the newest kept.
   for (let drop = kept.filter((item) => item.role === 'tool').length - MAX_TOOLS; drop > 0; drop -= 1) {
