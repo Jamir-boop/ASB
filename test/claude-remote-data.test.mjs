@@ -10,7 +10,7 @@ import { Worker } from 'node:worker_threads';
 import { spawnSync } from 'node:child_process';
 import { performance } from 'node:perf_hooks';
 import { loadClaudeRemoteThreads, loadSwitchboardClaudeThreads, parseClaudeRemoteBody, parseClaudeRemoteBodyAsync,
-  shutdownClaudeRemoteParser, claudeRemoteDeepLink, getClaudeRemoteCacheStats,
+  shutdownClaudeRemoteParser, claudeRemoteDeepLink,
   invalidateClaudeRemoteData, isClaudeRemoteCacheEvent } from '../src/claude-remote-data.mjs';
 import { processStart } from '../src/claude-registry.mjs';
 import { loadSwitchboardDashboard, buildSwitchboardDashboard, openSwitchboardThread, PendingTracker,
@@ -96,17 +96,11 @@ test('worker parsing matches the pure parser for approved bodies, partial frames
 
 test('the shared worker bounds queued bodies, cancels jobs, and recovers after an unexpected exit', async () => {
   const body = Buffer.from(watch([row()]));
-  await parseClaudeRemoteBodyAsync(body);
-  const before = getClaudeRemoteCacheStats();
-  await parseClaudeRemoteBodyAsync(body);
-  assert.equal(getClaudeRemoteCacheStats().parserStarts, before.parserStarts);
-
   const pending = Array.from({ length: 512 }, () => parseClaudeRemoteBodyAsync(body));
   const settled = Promise.allSettled(pending);
   await assert.rejects(parseClaudeRemoteBodyAsync(body), /queue is full/);
   await shutdownClaudeRemoteParser();
   assert.ok((await settled).every((result) => result.status === 'rejected'));
-  assert.equal(getClaudeRemoteCacheStats().parserPending, 0);
 
   const large = Buffer.alloc(8 * 1024 * 1024);
   const largeJobs = Array.from({ length: 6 }, () => parseClaudeRemoteBodyAsync(large));
@@ -114,7 +108,6 @@ test('the shared worker bounds queued bodies, cancels jobs, and recovers after a
   await assert.rejects(parseClaudeRemoteBodyAsync(large), /queue is full/);
   await shutdownClaudeRemoteParser();
   assert.ok((await largeSettled).every((result) => result.status === 'rejected'));
-  assert.equal(getClaudeRemoteCacheStats().pendingBodyBytes, 0);
 
   const postMessage = Worker.prototype.postMessage;
   Worker.prototype.postMessage = function () { postMessage.call(this, { close: true }); };
@@ -161,7 +154,6 @@ test('shutdown and deadlines drain native parsing before starting a replacement 
       await rejected;
       await closing;
       assert.deepEqual(await recovered, parseClaudeRemoteBody(small));
-      assert.equal(getClaudeRemoteCacheStats().parserPending, 0);
     }
     assert.equal(peakWorkers, 1);
     assert.equal(closeMessages, bodies.length * 2);
@@ -211,17 +203,11 @@ test('large compressed watches leave the event loop responsive during decode and
   t.diagnostic(JSON.stringify({ synchronous, worker }));
 });
 
-test('concurrent remote scans coalesce and shutdown cancels queued response reads', async (t) => {
+test('concurrent remote scans agree and shutdown cancels queued response reads', async (t) => {
   const appDir = await temp(t);
   await cacheFile(appDir, '1/0/https://claude.ai/v1/code/sessions/watch', watch([row()]));
-  const before = getClaudeRemoteCacheStats();
   const scans = await Promise.all(Array.from({ length: 8 }, () => loadClaudeRemoteThreads({ appDir, nowMs: now })));
   assert.ok(scans.every((result) => result.threads.length === 1));
-  assert.equal(getClaudeRemoteCacheStats().bodyReads - before.bodyReads, 1);
-  assert.equal(getClaudeRemoteCacheStats().parserJobs - before.parserJobs, 1);
-  const warm = getClaudeRemoteCacheStats();
-  await loadClaudeRemoteThreads({ appDir, nowMs: now });
-  assert.equal(getClaudeRemoteCacheStats().bodyReads, warm.bodyReads);
 
   const other = await temp(t);
   for (let index = 0; index < 12; index += 1) await cacheFile(other,
@@ -239,7 +225,6 @@ test('concurrent remote scans coalesce and shutdown cancels queued response read
   const rejected = assert.rejects(scan, /remote cache parser stopped/);
   try { await closing; await rejected; }
   finally { Worker.prototype.postMessage = postMessage; }
-  assert.equal(getClaudeRemoteCacheStats().parserPending, 0);
   assert.equal((await loadClaudeRemoteThreads({ appDir: other, nowMs: now })).threads.length, 1);
 });
 
@@ -311,37 +296,23 @@ test('response budget retains a full-list cursor chain and caps projected unique
   assert.equal(capped.partial, false);
   assert.equal(capped.threads.length, 5000);
   assert.equal(capped.threads.find((thread) => thread.externalId === 'cse_0').title, 'Updated task');
-  const before = getClaudeRemoteCacheStats();
   await cacheFile(appDir, `1/0/https://claude.ai/v1/code/sessions/watch?resume_token=${encodeURIComponent(cursor(now - 5000))}`,
     watch([row('cse_01OldLogin')], now - 4000), { mtimeMs: now - 4000 });
   const current = await loadClaudeRemoteThreads({ appDir, nowMs: now + 1000 });
   assert.equal(current.partial, false);
   assert.equal(current.threads.length, 5000);
-  assert.equal(getClaudeRemoteCacheStats().responseEntries, before.responseEntries);
-  assert.equal(getClaudeRemoteCacheStats().sessionEntries, before.sessionEntries);
 });
 
-test('open gzip watch entries are read without a closed footer and unrelated writes reuse the key index', async (t) => {
+test('open gzip watch entries are read without a closed footer and unrelated keys are ignored', async (t) => {
   const appDir = await temp(t);
   const file = await cacheFile(appDir, '1/0/https://claude.ai/v1/code/sessions/watch?exclude_tags=-', watch([row()]), { incomplete: true });
   await cacheFile(appDir, '1/0/https://claude.ai/api/oauth/organizations/private/oauth_tokens', JSON.stringify({ token: 'forbidden-auth' }));
   const first = await loadClaudeRemoteThreads({ appDir, nowMs: now });
   assert.equal(first.threads.length, 1);
-  const before = getClaudeRemoteCacheStats();
-  await loadClaudeRemoteThreads({ appDir, nowMs: now + 1 });
-  const warm = getClaudeRemoteCacheStats();
-  assert.equal(warm.keyReads, before.keyReads);
-  assert.equal(warm.bodyReads, before.bodyReads);
-  assert.equal(warm.directoryReads, before.directoryReads);
   const unrelated = await cacheFile(appDir, '1/0/https://claude.ai/api/account', '{}');
   assert.equal(isClaudeRemoteCacheEvent(path.dirname(file), path.basename(unrelated), 'change'), false);
-  await loadClaudeRemoteThreads({ appDir, nowMs: now + 2 });
-  const after = getClaudeRemoteCacheStats();
-  assert.equal(after.keyReads - warm.keyReads, 1);
-  assert.equal(after.bodyReads, warm.bodyReads);
   invalidateClaudeRemoteData({ filePath: file });
-  await loadClaudeRemoteThreads({ appDir, nowMs: now + 3 });
-  assert.equal(getClaudeRemoteCacheStats().bodyReads - after.bodyReads, 1);
+  assert.deepEqual((await loadClaudeRemoteThreads({ appDir, nowMs: now + 3 })).threads, first.threads);
   assert.equal(JSON.stringify(first).includes('forbidden'), false);
 });
 
@@ -448,11 +419,6 @@ test('desktop bridge session aliases match cse cache IDs and keep the local row 
   assert.ok(board.threads.filter((value) => value.externalId.startsWith('cse_')).every((value) => value.state === 'working'));
   assert.equal(JSON.stringify(board).includes('bridgeSessionIds'), false);
   assert.equal(JSON.stringify(board).includes('forbidden'), false);
-  const before = getClaudeRemoteCacheStats();
-  assert.equal((await loadSwitchboardClaudeThreads(options)).threads.length, 4);
-  const after = getClaudeRemoteCacheStats();
-  assert.equal(after.bodyReads, before.bodyReads);
-  assert.equal(after.keyReads, before.keyReads);
 });
 
 test('bridge aliases reject malformed links and preserve remote rows with ambiguous local owners', async (t) => {
@@ -528,8 +494,6 @@ test('the newest cache target beyond 512 entries is selected and future or inval
     frame('added', row('cse_01Invalid')) + frame('sync', {}, 'invalid-cursor'));
   const invalid = await loadClaudeRemoteThreads({ appDir, nowMs: now });
   assert.ok(invalid.threads.every((value) => value.externalId !== 'cse_01Invalid'));
-  assert.ok(getClaudeRemoteCacheStats().responseEntries <= 32 * 512);
-  assert.ok(getClaudeRemoteCacheStats().sessionEntries <= 32 * 512 * 5000);
   assert.equal(isClaudeRemoteCacheEvent(path.dirname(newest), path.basename(newest), 'change'), true);
 });
 

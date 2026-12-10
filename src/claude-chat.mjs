@@ -110,7 +110,7 @@ const NOT_A_PROMPT = /^<(?:task-notification|bash-input|bash-stdout|bash-stderr|
 const ENVELOPE_TAG = /^<cross-session-message\b([^>]*)>/;
 const TOOL_STATES = new Set(['done', 'failed', 'running', 'stopped']);
 
-const recordAtMs = (record) => {
+export const recordAtMs = (record) => {
   const atMs = Date.parse(record?.timestamp);
   return Number.isFinite(atMs) ? atMs : 0;
 };

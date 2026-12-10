@@ -2,9 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { constants, watch } from 'node:fs';
 import { chmod, lstat, mkdir, open, readdir, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { getClaudeCacheStats } from './claude-data.mjs';
-import { getCodexCacheStats } from './codex-data.mjs';
-import { durationSince, hitRatePercent, positiveInteger } from './local-http.mjs';
+import { positiveInteger } from './local-http.mjs';
 
 const DEFAULT_DASHBOARD_WATCH_DEBOUNCE_MS = 500;
 // Service mode with full watch coverage: watch events, peer changes, and status expiries start scans; this is the safety scan.
@@ -13,9 +11,9 @@ const SERVICE_SAFETY_SCAN_MS = 30_000;
 const SERVICE_REST_SCAN_MS = 300_000;
 // The scan interval comes from the local rows; the JSON interval also counts member rows, for the board and the phone.
 const scanIntervalMs = (dashboard) => (dashboard?.localRefreshIntervalMs ?? dashboard?.refreshIntervalMs) === 2_000 ? 2_000 : 5_000;
-// The list content of a dashboard: all of it but the time and the counters. `summary` keeps the list from being empty.
+// The list content of a dashboard: all of it but the time. `summary` keeps the list from being empty.
 const contentText = (dashboard) => {
-  const { generatedAtMs: _, performance: __, ...rows } = dashboard;
+  const { generatedAtMs: _, ...rows } = dashboard;
   return JSON.stringify({ ...rows, summary: { ...(rows.summary || {}) } });
 };
 
@@ -123,7 +121,7 @@ const sameListValue = (a, b) => {
 };
 const sameList = (a, b) => {
   if (!a || !b || a === b) return false;
-  const fields = (value) => Object.keys(value).filter((key) => !['generatedAtMs', 'performance'].includes(key));
+  const fields = (value) => Object.keys(value).filter((key) => key !== 'generatedAtMs');
   const keys = fields(a), other = fields(b);
   return keys.length === other.length && keys.every((key, index) => key === other[index] && sameListValue(a[key], b[key]));
 };
@@ -175,15 +173,12 @@ export class DashboardSnapshot {
     readSourcesRevision = async () => null,
     // Extra fields of each `dashboard` event (the panel tag); the events keep their order.
     dashboardEventFields = null,
-    // The counters of the reader position saves, or null; it is not part of the list.
-    readerPositionStats = () => null,
   } = {}) {
     const getWatchPaths = async () => typeof dashboardWatchPaths === 'function' ? await dashboardWatchPaths() : dashboardWatchPaths || [];
     let dashboardLoadPromise = null;
     let dashboardForcedFollowUp = null;
     let dashboardCache = null;
     const dashboardEventClients = new Set();
-    let dashboardEventVersion = 0;
     let dashboardInvalidationTimer = null;
     let dashboardInvalidationReason = 'file-change';
     let dashboardDirty = false;
@@ -266,87 +261,7 @@ export class DashboardSnapshot {
       const age = now() - (dashboardFullScans.get(source)?.atMs ?? -Infinity);
       return age < 0 || age >= fullScanIntervalMs();
     });
-    const dashboardSources = { codex: false, claude: false };
     const threadOpenPromises = new Map();
-    let firstLoad = null;
-    const finishFirstLoad = (startedAtMs) => {
-      if (firstLoad) return;
-      const codex = getCodexCacheStats();
-      const claude = getClaudeCacheStats();
-      const bytesRead = (stats) => Object.values(stats).filter((value) => value && typeof value === 'object')
-        .reduce((sum, value) => sum + (Number(value.bytesRead) || 0), 0);
-      firstLoad = {
-        firstLoadMs: durationSince(startedAtMs),
-        firstLoadDoneMs: Math.round(process.uptime() * 1000),
-        // The Codex lifecycle scans count their bytes apart from the tail reads (`rolloutSignals.lifecycleBytesRead`).
-        firstLoadBytes: { codex: bytesRead(codex) + (Number(codex.rolloutSignals.lifecycleBytesRead) || 0), claude: bytesRead(claude) },
-        firstLoadDecompressions: codex.rolloutSignals.decompressions,
-      };
-    };
-    const serverMetrics = {
-      dashboardCacheHits: 0,
-      dashboardCacheMisses: 0,
-      dashboardCoalescedLoads: 0,
-      dashboardLoadCount: 0,
-      dashboardLoadErrors: 0,
-      dashboardLastLoadMs: null,
-      dashboardLastLoadedAtMs: null,
-      dashboardSoftInvalidations: 0,
-      dashboardHardInvalidations: 0,
-      dashboardLastInvalidatedAtMs: null,
-      dashboardWatchWalks: 0,
-    };
-
-    const performanceSnapshot = () => {
-      const memory = process.memoryUsage();
-      const dashboardCacheAgeMs = dashboardCache?.cachedAtMs ? Math.max(0, now() - dashboardCache.cachedAtMs) : null;
-      const cacheTtlMs = !dashboardWatchCoverage ? scanIntervalMs(dashboardCache?.dashboard)
-        : fullScanIntervalMs();
-
-      return {
-        generatedAtMs: now(),
-        process: {
-          pid: process.pid,
-          uptimeSeconds: Math.round(process.uptime()),
-          rssBytes: memory.rss,
-          heapUsedBytes: memory.heapUsed,
-          heapTotalBytes: memory.heapTotal,
-          externalBytes: memory.external,
-        },
-        dashboard: {
-          cacheTtlMs,
-          cacheAgeMs: dashboardCacheAgeMs,
-          cached: dashboardCacheAgeMs !== null && dashboardCacheAgeMs < cacheTtlMs,
-          hits: serverMetrics.dashboardCacheHits,
-          misses: serverMetrics.dashboardCacheMisses,
-          hitRatePercent: hitRatePercent(
-            serverMetrics.dashboardCacheHits,
-            serverMetrics.dashboardCacheMisses,
-          ),
-          coalescedLoads: serverMetrics.dashboardCoalescedLoads,
-          loadCount: serverMetrics.dashboardLoadCount,
-          errorCount: serverMetrics.dashboardLoadErrors,
-          lastLoadMs: serverMetrics.dashboardLastLoadMs,
-          lastLoadedAtMs: serverMetrics.dashboardLastLoadedAtMs,
-          dirty: dashboardDirty,
-          watchCoverage: dashboardWatchCoverage,
-          watchWalks: serverMetrics.dashboardWatchWalks,
-          softInvalidations: serverMetrics.dashboardSoftInvalidations,
-          hardInvalidations: serverMetrics.dashboardHardInvalidations,
-          lastInvalidatedAtMs: serverMetrics.dashboardLastInvalidatedAtMs,
-          firstLoadMs: firstLoad?.firstLoadMs ?? null,
-          firstLoadDoneMs: firstLoad?.firstLoadDoneMs ?? null,
-          firstLoadBytes: firstLoad?.firstLoadBytes ?? null,
-          firstLoadDecompressions: firstLoad?.firstLoadDecompressions ?? null,
-        },
-        caches: {
-          codex: getCodexCacheStats(),
-          claude: getClaudeCacheStats(),
-        },
-        positions: readerPositionStats(),
-      };
-    };
-
     const loadSharedDashboard = ({ force = false } = {}) => {
       const cachedAtMs = Number(dashboardCache?.cachedAtMs || 0);
       const cacheAgeMs = now() - cachedAtMs;
@@ -358,12 +273,10 @@ export class DashboardSnapshot {
       const cacheValid = !fullScanDue() && !clockExpired && ((!dashboardDirty && cacheAgeMs < cacheTtlMs) || busyThrottled);
       if (!force && dashboardCache?.dashboard && cacheAgeMs >= 0
         && (cacheValid || now() < dashboardRetryAfterMs)) {
-        serverMetrics.dashboardCacheHits += 1;
         return Promise.resolve(dashboardCache.dashboard);
       }
       if (force && dashboardLoadPromise) {
         // The scan in flight can predate the caller's change: forced callers share one scan that starts after it.
-        serverMetrics.dashboardCoalescedLoads += 1;
         return dashboardForcedFollowUp ||= dashboardLoadPromise.catch(() => {}).then(() => {
           dashboardForcedFollowUp = null;
           return loadSharedDashboard({ force: true });
@@ -371,8 +284,6 @@ export class DashboardSnapshot {
       }
 
       if (!dashboardLoadPromise) {
-        serverMetrics.dashboardCacheMisses += 1;
-        const startedAtMs = Date.now();
         dashboardLastScanStartedAtMs = now();
         const generation = dashboardGeneration;
         const hints = [...dashboardSourceHints];
@@ -414,10 +325,6 @@ export class DashboardSnapshot {
             return dashboard;
           })
           .then((dashboard) => {
-            finishFirstLoad(startedAtMs);
-            serverMetrics.dashboardLoadCount += 1;
-            serverMetrics.dashboardLastLoadMs = durationSince(startedAtMs);
-            serverMetrics.dashboardLastLoadedAtMs = now();
             // Only a scan that changed the list moves the revision and tells the clients, also a timer scan.
             const text = dashboardListReusable && sameList(dashboard, dashboardCache?.dashboard) ? listText(dashboardCache.dashboard) : contentText(dashboard);
             const changed = !dashboardCache || text !== listText(dashboardCache.dashboard);
@@ -432,9 +339,8 @@ export class DashboardSnapshot {
             armStatusTimer(dashboard);
             if (generation === dashboardGeneration) dashboardDirty = false;
             if (changed) {
-              serverMetrics.dashboardSoftInvalidations += 1;
               announceDashboard(reason);
-            } else dashboardSources.codex = dashboardSources.claude = false;
+            }
             hasFreshList = true;
             startupList = null;
             saveLastList(dashboard);
@@ -443,20 +349,15 @@ export class DashboardSnapshot {
             return dashboard;
           })
           .catch((error) => {
-            finishFirstLoad(startedAtMs);
             dashboardDirty = true;
             dashboardWatchEpoch += 1;
             dashboardRetryAfterMs = now() + 5_000;
-            serverMetrics.dashboardLoadErrors += 1;
-            serverMetrics.dashboardLastLoadMs = durationSince(startedAtMs);
             throw error;
           })
           .finally(() => {
             dashboardLoadPromise = null;
             if (dashboardDirty && !dashboardClosed) scheduleDashboardInvalidation('file-change');
           });
-      } else {
-        serverMetrics.dashboardCoalescedLoads += 1;
       }
       return dashboardLoadPromise;
     };
@@ -474,11 +375,7 @@ export class DashboardSnapshot {
 
     let dashboardEvents = Promise.resolve();
     const announceDashboard = (reason) => {
-      serverMetrics.dashboardLastInvalidatedAtMs = now();
-      dashboardEventVersion += 1;
-      const payload = { version: dashboardEventVersion, reason, sources: { ...dashboardSources } };
-      dashboardSources.codex = false;
-      dashboardSources.claude = false;
+      const payload = { reason };
       if (!dashboardEventFields) { broadcastDashboardEvent('dashboard', payload); return; }
       dashboardEvents = dashboardEvents.then(dashboardEventFields).catch(() => ({}))
         .then((fields) => broadcastDashboardEvent('dashboard', { ...payload, ...fields }));
@@ -498,9 +395,6 @@ export class DashboardSnapshot {
         dashboardWatchEpoch += 1;
         dashboardFullScans.clear();
         dashboardCache = listState = null;
-        serverMetrics.dashboardHardInvalidations += 1;
-      } else {
-        serverMetrics.dashboardSoftInvalidations += 1;
       }
       // A service sends a soft dirty change after its follow-up scan, only when the list changed.
       if (!serviceMode || hard || !dirty) announceDashboard(reason);
@@ -539,7 +433,6 @@ export class DashboardSnapshot {
       if (filename && (path.isAbsolute(filename) || path.relative(targetPath, filePath).startsWith('..'))) return;
       dashboardGeneration += 1;
       if (['codex', 'claude'].includes(spec.source)) {
-        dashboardSources[spec.source] = true;
         let files = dashboardSourceHints.get(spec.source);
         if (!files) dashboardSourceHints.set(spec.source, files = new Map());
         if (!files.has('')) {
@@ -637,7 +530,6 @@ export class DashboardSnapshot {
         if (reuse && !dashboardWatchFailures.size) return;
         if (dashboardClosed) return;
         if (!reuse) {
-          serverMetrics.dashboardWatchWalks += 1;
           dashboardWatchWalkedAtMs = now();
           dashboardWatchWalkedPaths = walkedPaths;
           dashboardWatchStructure.clear();
@@ -646,7 +538,6 @@ export class DashboardSnapshot {
         const failedPaths = new Set(dashboardWatchFailures.keys());
         const desired = dashboardWatchDesired = new Set(reuse ? [...adaptiveWatchers]
           .filter(([, entry]) => !failedPaths.has(entry.spec.path)).map(([targetPath]) => targetPath) : []);
-        let recovered = false;
         for (const entry of watchPaths) {
           const spec = typeof entry === 'string' ? { path: entry } : entry;
           if (!spec?.path || (reuse && !failedPaths.has(spec.path))) continue;
@@ -665,7 +556,6 @@ export class DashboardSnapshot {
             }
             // A new optional root had no events before its watch, so the next scan is full.
             if (reuse && failedPaths.has(spec.path)) dashboardWatchEpoch += 1;
-            recovered = true;
           } catch (error) {
             dashboardWatchFailures.set(spec.path, !(spec.optional && error.code === 'ENOENT'));
           }
@@ -673,7 +563,6 @@ export class DashboardSnapshot {
         for (const [targetPath, entry] of adaptiveWatchers) {
           if (!desired.has(targetPath) || dashboardClosed) { entry.watcher.close?.(); adaptiveWatchers.delete(targetPath); }
         }
-        if (reuse && recovered) serverMetrics.dashboardWatchWalks += 1;
         dashboardWatchCoverage = !dashboardClosed && Boolean(watchPaths.length)
           && ![...dashboardWatchFailures.values()].some(Boolean);
         if (!dashboardWatchCoverage) dashboardWatchEpoch += 1;
@@ -718,7 +607,6 @@ export class DashboardSnapshot {
             let files = dashboardSourceHints.get(source);
             if (!files) dashboardSourceHints.set(source, files = new Map());
             files.set(filePath, index);
-            dashboardSources[source] = true;
           }
           if (hints.length) {
             dashboardDirty = true;
@@ -797,7 +685,7 @@ export class DashboardSnapshot {
     };
 
     Object.assign(this, {
-      dashboardForRequest, loadSharedDashboard, invalidateDashboard, performanceSnapshot, openThreadOnce, raiseEvent,
+      dashboardForRequest, loadSharedDashboard, invalidateDashboard, openThreadOnce, raiseEvent,
       cachedDashboard: () => dashboardCache?.dashboard,
       // The startup list is separate from the fresh cache and never comes back after the first successful scan.
       staleList: async () => {
@@ -808,7 +696,6 @@ export class DashboardSnapshot {
         return startupList;
       },
       listText,
-      revision: () => dashboardRevision,
       broadcastEvent: (event, payload) => broadcastDashboardEvent(event, payload),
       raiseEvent,
       serveEvents: (request, response, connected = {}) => {
@@ -820,7 +707,7 @@ export class DashboardSnapshot {
         response.write('\n');
         dashboardEventClients.add(response);
         sendDashboardEvent(response, 'connected', {
-          version: dashboardEventVersion, reason: 'connected', sources: { codex: false, claude: false }, listEvents: serviceMode, ...connected,
+          reason: 'connected', listEvents: serviceMode, ...connected,
         });
         request.on('close', () => {
           dashboardEventClients.delete(response);

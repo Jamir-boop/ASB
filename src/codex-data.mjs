@@ -6,7 +6,7 @@ import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
 import zlib from 'node:zlib';
-import { rememberBounded, sameFileSignature, SourceCache, statSignature } from './data-cache.mjs';
+import { finiteNumber, rememberBounded, sameFileSignature, SourceCache, statSignature } from './data-cache.mjs';
 import { enrichThreads, threadTree } from './insights.mjs';
 import { processStart } from './claude-registry.mjs';
 
@@ -72,15 +72,9 @@ const codexCreatorIdentityCache = new Map();
 const codexCacheMetrics = {
   rolloutSignalHits: 0,
   rolloutSignalMisses: 0,
-  rolloutSignalWrites: 0,
-  rolloutSignalEvictions: 0,
   rolloutSignalBytesRead: 0,
   rolloutDecompressions: 0,
   lifecycleBytesRead: 0,
-  lifecycleHits: 0,
-  metadataHits: 0,
-  metadataMisses: 0,
-  metadataBytesRead: 0,
 };
 
 function safeLimit(limit) {
@@ -168,12 +162,9 @@ async function readCodexMetadata(filePath, parse, cacheScope) {
   const signature = statSignature(await fs.stat(filePath));
   const cached = codexMetadataCache.get(filePath, cacheScope);
   if (cached && sameFileSignature(cached.signature, signature)) {
-    codexCacheMetrics.metadataHits += 1;
     return cached.value;
   }
-  codexCacheMetrics.metadataMisses += 1;
   const text = await fs.readFile(filePath, 'utf8');
-  codexCacheMetrics.metadataBytesRead += Buffer.byteLength(text);
   const value = parse(text);
   codexMetadataCache.remember(filePath, { signature, value }, cacheScope);
   return value;
@@ -504,24 +495,11 @@ function eventTimestampMs(event) {
 export function getCodexCacheStats() {
   return {
     rolloutSignals: {
-      entries: rolloutSignalCache.size,
-      limit: rolloutSignalCache.limit,
-      lifecycleEntries: rolloutActivityCache.size,
-      lifecycleLimit: rolloutActivityCache.limit,
       hits: codexCacheMetrics.rolloutSignalHits,
       misses: codexCacheMetrics.rolloutSignalMisses,
-      writes: codexCacheMetrics.rolloutSignalWrites,
-      evictions: codexCacheMetrics.rolloutSignalEvictions,
       bytesRead: codexCacheMetrics.rolloutSignalBytesRead,
       decompressions: codexCacheMetrics.rolloutDecompressions,
       lifecycleBytesRead: codexCacheMetrics.lifecycleBytesRead,
-      lifecycleHits: codexCacheMetrics.lifecycleHits,
-    },
-    metadata: {
-      entries: codexMetadataCache.size,
-      hits: codexCacheMetrics.metadataHits,
-      misses: codexCacheMetrics.metadataMisses,
-      bytesRead: codexCacheMetrics.metadataBytesRead,
     },
   };
 }
@@ -781,7 +759,6 @@ export function useRolloutTailPositions(source) {
   rolloutTailPositions = source;
 }
 
-const finiteNumber = (value) => typeof value === 'number' && Number.isFinite(value);
 const count = (value) => Number.isInteger(value) && value >= 0;
 
 // The 13 lifecycle fields of a checkpoint or of a tail result: numbers, booleans, and fixed kinds.
@@ -919,7 +896,6 @@ async function scanRolloutLifecycle(rolloutPath, stat, cacheLimit, needLifecycle
   const questions = append ? structuredClone(cached.questions) : new Map();
   const start = append ? cached.offset : 0;
   if (start === stat.size) {
-    codexCacheMetrics.lifecycleHits += 1;
     return { ...lifecycle, ...questionSignals(questions) };
   }
   const applyLines = (text) => {
@@ -1107,7 +1083,7 @@ export async function readRolloutSignals(
       const saved = !cached && rolloutTailPositions ? await savedRolloutTail(rolloutPath, stat, initialBytes, maxBytes, file, true).catch(() => null) : null;
       if (saved) {
         rolloutSignalCache.remember(cacheKey, { signature, signals: saved.signals, file, atMs: Date.now(), guard: saved.guard, compressed: true },
-          cacheScope, cacheLimit, codexCacheMetrics, 'rolloutSignalWrites', 'rolloutSignalEvictions');
+          cacheScope, cacheLimit);
         codexCacheMetrics.rolloutSignalHits += 1;
         return saved.signals;
       }
@@ -1119,14 +1095,13 @@ export async function readRolloutSignals(
       delete signals[QUESTION_HISTORY_COMPLETE];
       rolloutSignalCache.remember(cacheKey, { signature, signals, file, compressed: true,
         ...(rolloutTailPositions && result.guard ? { atMs: Date.now(), guard: result.guard } : {}) },
-        cacheScope, cacheLimit, codexCacheMetrics, 'rolloutSignalWrites', 'rolloutSignalEvictions');
+        cacheScope, cacheLimit);
       return signals;
     }
     // With no result in memory, the saved result of an unchanged log is this result: no tail is read.
     const saved = !cached && rolloutTailPositions ? await savedRolloutTail(rolloutPath, stat, initialBytes, maxBytes).catch(() => null) : null;
     if (saved) {
-      rolloutSignalCache.remember(cacheKey, { signature, signals: saved.signals, atMs: Date.now(), guard: saved.guard }, cacheScope, cacheLimit,
-        codexCacheMetrics, 'rolloutSignalWrites', 'rolloutSignalEvictions');
+      rolloutSignalCache.remember(cacheKey, { signature, signals: saved.signals, atMs: Date.now(), guard: saved.guard }, cacheScope, cacheLimit);
       rolloutActivityCache.get(rolloutPath, cacheScope, cacheLimit);
       codexCacheMetrics.rolloutSignalHits += 1;
       return saved.signals;
@@ -1161,7 +1136,7 @@ export async function readRolloutSignals(
     delete signals[QUESTION_HISTORY_COMPLETE];
     // The entry does not change after this, so a save of the positions never sees a result that a running read changes.
     rolloutSignalCache.remember(cacheKey, { signature, signals, ...(rolloutTailPositions && guard ? { atMs: Date.now(), guard } : {}) },
-      cacheScope, cacheLimit, codexCacheMetrics, 'rolloutSignalWrites', 'rolloutSignalEvictions');
+      cacheScope, cacheLimit);
     return signals;
   } catch {
     // The empty signals show the card as Unknown. The mark lets the source status say why.

@@ -4,7 +4,7 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  getClaudeCacheStats, invalidateClaudeData, loadClaudeDesktopCodeThreads, parseClaudeJsonlSignals,
+  invalidateClaudeData, loadClaudeDesktopCodeThreads, parseClaudeJsonlSignals,
 } from '../src/claude-data.mjs';
 import { buildSwitchboardDashboard } from '../src/switchboard.mjs';
 
@@ -38,27 +38,19 @@ async function fixture(t, count = 1) {
   return { transcripts, scan };
 }
 
-test('Claude index invalidation reuses unchanged transcripts and reads only changed lifecycle', async (t) => {
+test('Claude index invalidation keeps rows and finds a changed lifecycle', async (t) => {
   const { transcripts, scan } = await fixture(t, 3);
   assert.ok((await scan()).threads.every((thread) => thread.state === 'working'));
   await scan();
-  const warm = getClaudeCacheStats().jsonlSignals;
   invalidateClaudeData({ filePath: '', index: true });
   assert.ok((await scan()).threads.every((thread) => thread.state === 'working'));
-  const unchanged = getClaudeCacheStats().jsonlSignals;
-  assert.equal(unchanged.bytesRead - warm.bytesRead, 0);
-  assert.equal(unchanged.hits - warm.hits, transcripts.length);
 
   const completed = jsonl([event('result', 100, { terminal_reason: 'completed' })]);
   await fs.appendFile(transcripts[0], completed);
   invalidateClaudeData({ filePath: '', index: true });
   const changed = await scan();
-  const reads = getClaudeCacheStats().jsonlSignals;
   assert.equal(changed.threads.find((thread) => thread.externalId === 'local_0').state, 'idle');
   assert.equal(changed.threads.find((thread) => thread.externalId === 'local_0').completionAtMs, nowMs + 100);
-  assert.equal(reads.bytesRead - unchanged.bytesRead, 64 + Buffer.byteLength(completed));
-  assert.equal(reads.hits - unchanged.hits, transcripts.length - 1);
-  assert.ok(reads.entries <= reads.limit && reads.limit <= 5000);
 });
 
 test('Claude lifecycle recovery detects same-size rewrites and targeted invalidation', async (t) => {
@@ -77,7 +69,6 @@ test('Claude lifecycle recovery detects same-size rewrites and targeted invalida
       t.mock.method(fs, 'stat', async (filePath, ...args) => filePath === transcriptPath
         ? observedStat : originalStat(filePath, ...args));
       assert.equal((await scan()).threads[0].completionAtMs, nowMs - 900);
-      const before = getClaudeCacheStats().jsonlSignals.bytesRead;
       const rewritten = records.replace('completed', 'cancelled');
       assert.equal(Buffer.byteLength(rewritten), Buffer.byteLength(records));
       await fs.writeFile(transcriptPath, rewritten);
@@ -87,7 +78,6 @@ test('Claude lifecycle recovery detects same-size rewrites and targeted invalida
       assert.equal(stopped.state, 'idle');
       assert.equal(stopped.completionAtMs, 0);
       assert.equal(stopped.lastOutcome, 'stopped');
-      assert.equal(getClaudeCacheStats().jsonlSignals.bytesRead - before, 256 + signature.size);
     });
   }
 });
@@ -115,9 +105,6 @@ test('Claude append checkpoints recover from truncation, replacement, and a chan
       assert.equal(recovered.completionAtMs, 0);
       assert.equal(recovered.state, change === 'truncation' ? 'working' : 'idle');
       assert.equal(recovered.lastOutcome, change === 'truncation' ? '' : 'stopped');
-      const before = getClaudeCacheStats().jsonlSignals.bytesRead;
-      await scan();
-      assert.equal(getClaudeCacheStats().jsonlSignals.bytesRead, before);
     });
   }
 });

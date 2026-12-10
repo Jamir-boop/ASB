@@ -11,7 +11,6 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
 import * as zlib from 'node:zlib';
-import { setTimeout as delay } from 'node:timers/promises';
 import { DashboardSnapshot, reuseCheck } from '../src/dashboard-snapshot.mjs';
 import { loadClaudeDesktopCodeThreads, invalidateClaudeData } from '../src/claude-data.mjs';
 import { invalidateCodexData } from '../src/codex-data.mjs';
@@ -32,14 +31,6 @@ syncBuiltinESMExports();
 
 const jsonl = (...records) => `${records.map((record) => JSON.stringify(record)).join('\n')}\n`;
 const uuid = (index) => `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`;
-
-async function until(predicate) {
-  for (let attempt = 0; attempt < 1000; attempt += 1) {
-    if (await predicate()) return;
-    await delay(2);
-  }
-  assert.fail('Expected the snapshot to finish loading.');
-}
 
 async function fixture(t, { codexCount = 3, claudeCount = 3, serviceMode = true, covered = true, statusAfterMs = Infinity, loadClaude = loadClaudeDesktopCodeThreads, setup = async () => {} } = {}) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'asb-trusted-scans-'));
@@ -110,8 +101,7 @@ async function fixture(t, { codexCount = 3, claudeCount = 3, serviceMode = true,
   server.close = () => {};
   snapshot.attach(server);
   t.after(async () => { server.close(); countedRoot = '\0'; await fs.rm(dir, { recursive: true, force: true }); });
-  server.emit('listening');
-  if (covered) await until(() => snapshot.performanceSnapshot().dashboard.watchCoverage);
+  await Promise.all(server.rawListeners('listening').map((listener) => listener.call(server)));
   await snapshot.loadSharedDashboard({ force: true });
   countedRoot = dir;
   const reset = () => { stats.length = 0; reads.length = 0; listings.length = 0; };

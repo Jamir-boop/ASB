@@ -3,7 +3,7 @@ import { createReadStream, existsSync, promises as fs, readdirSync } from 'node:
 import os from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
-import { rememberBounded, sameFileSignature, SourceCache, statSignature } from './data-cache.mjs';
+import { finiteNumber, rememberBounded, sameFileSignature, SourceCache, statSignature } from './data-cache.mjs';
 import { readClaudeAppApprovals, readLiveClaudeRegistryFolder } from './claude-registry.mjs';
 import { openCommandForUrl, runOpener } from './session-opener.mjs';
 
@@ -53,18 +53,9 @@ let claudeFileIndexGeneration = 0;
 let claudeSourceRoots = new Set();
 const claudeCacheMetrics = {
   projectIndexHits: 0,
-  projectIndexMisses: 0,
-  projectIndexWrites: 0,
   jsonlSignalHits: 0,
   jsonlSignalMisses: 0,
-  jsonlSignalWrites: 0,
-  jsonlSignalEvictions: 0,
   jsonlSignalBytesRead: 0,
-  metadataHits: 0,
-  metadataMisses: 0,
-  metadataBytesRead: 0,
-  fileIndexHits: 0,
-  fileIndexWalks: 0,
 };
 
 const CLAUDE_DESKTOP_CODE_PROVIDER = {
@@ -80,30 +71,12 @@ function coerceNumber(value, fallback = 0) {
 export function getClaudeCacheStats() {
   return {
     projectIndex: {
-      entries: claudeProjectIndexCacheByDir.size,
       hits: claudeCacheMetrics.projectIndexHits,
-      misses: claudeCacheMetrics.projectIndexMisses,
-      writes: claudeCacheMetrics.projectIndexWrites,
     },
     jsonlSignals: {
-      entries: claudeJsonlSignalCache.size,
-      limit: claudeJsonlSignalCache.limit,
       hits: claudeCacheMetrics.jsonlSignalHits,
       misses: claudeCacheMetrics.jsonlSignalMisses,
-      writes: claudeCacheMetrics.jsonlSignalWrites,
-      evictions: claudeCacheMetrics.jsonlSignalEvictions,
       bytesRead: claudeCacheMetrics.jsonlSignalBytesRead,
-    },
-    metadata: {
-      entries: claudeMetadataCache.size,
-      hits: claudeCacheMetrics.metadataHits,
-      misses: claudeCacheMetrics.metadataMisses,
-      bytesRead: claudeCacheMetrics.metadataBytesRead,
-    },
-    fileIndex: {
-      entries: claudeFileIndexCache.size,
-      hits: claudeCacheMetrics.fileIndexHits,
-      walks: claudeCacheMetrics.fileIndexWalks,
     },
   };
 }
@@ -759,12 +732,9 @@ export async function readClaudeSessionFile(filePath, fileStat = null, cacheScop
   const signature = statSignature(fileStat || await fs.stat(filePath));
   const cached = claudeMetadataCache.get(filePath, cacheScope);
   if (cached && sameFileSignature(cached.signature, signature)) {
-    claudeCacheMetrics.metadataHits += 1;
     return cached.value;
   }
-  claudeCacheMetrics.metadataMisses += 1;
   const text = await fs.readFile(filePath, 'utf8');
-  claudeCacheMetrics.metadataBytesRead += Buffer.byteLength(text);
   const value = pickClaudeSession(JSON.parse(text));
   claudeMetadataCache.remember(filePath, { signature, value }, cacheScope);
   return value;
@@ -828,7 +798,6 @@ async function indexedFiles(root, predicate, { onReadError = null, refreshStats 
       catch { return false; }
     }));
     if (unchanged.every(Boolean)) {
-      claudeCacheMetrics.fileIndexHits += 1;
       if (!refreshStats) return cached.files;
       const files = await Promise.all(cached.files.map(async (entry) => {
         try { return { filePath: entry.filePath, stat: await claudeFileStat(entry.filePath, { fileScan, cacheScope }) }; }
@@ -837,7 +806,6 @@ async function indexedFiles(root, predicate, { onReadError = null, refreshStats 
       return files.filter(Boolean);
     }
   }
-  claudeCacheMetrics.fileIndexWalks += 1;
   const directories = new Map();
   let errors = 0;
   const files = await walkFiles(root, predicate, [], (error) => { errors += 1; onReadError?.(error); }, directories, { fileScan, cacheScope });
@@ -1219,7 +1187,6 @@ export function useClaudeTailPositions(source) {
   claudeTailPositions = source;
 }
 
-const finiteNumber = (value) => typeof value === 'number' && Number.isFinite(value);
 const count = (value) => Number.isInteger(value) && value >= 0;
 const positionId = (value) => typeof value === 'string' && CLAUDE_POSITION_ID_RE.test(value);
 const toolName = (value) => typeof value === 'string' && /^[A-Za-z0-9_.:-]{1,200}$/.test(value) && !CLAUDE_BAD_TEXT_CHAR.test(value);
@@ -1476,9 +1443,6 @@ async function readClaudeSignalFile(filePath, { maxBytes = DEFAULT_MAX_JSONL_BYT
       { signature, ...parsed, ...((claudePositions || claudeTailPositions) ? { atMs: Date.now() } : {}) },
       cacheScope,
       MAX_ASB_SESSION_COUNT,
-      claudeCacheMetrics,
-      'jsonlSignalWrites',
-      'jsonlSignalEvictions',
     );
     return parsed.signals;
   } catch {
@@ -1688,12 +1652,10 @@ export async function indexClaudeProjectFiles(projectsDir = DEFAULT_CLAUDE_PROJE
       claudeCacheMetrics.projectIndexHits += 1;
       return cached;
     }
-    claudeCacheMetrics.projectIndexMisses += 1;
     const indexed = indexClaudeTranscripts(files);
     const result = { files: indexed, sourceFiles: files, rootCopies: claudeRootCopies(files, projectsDir),
       subagentsBySession: claudeSubagentsByRoot(indexed.values()), agentLogs: claudeAgentLogs(indexed.values()) };
-    if (claudeProjectIndexReads.get(projectsDir) === read) rememberBounded(claudeProjectIndexCacheByDir, projectsDir, result, 32,
-      claudeCacheMetrics, 'projectIndexWrites');
+    if (claudeProjectIndexReads.get(projectsDir) === read) rememberBounded(claudeProjectIndexCacheByDir, projectsDir, result, 32);
     return result;
   })();
   rememberBounded(claudeProjectIndexReads, projectsDir, read, 32);

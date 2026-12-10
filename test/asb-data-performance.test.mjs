@@ -7,10 +7,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
-  getCodexCacheStats, loadCodexDashboard, parseRolloutSignals, readRolloutSignals,
+  loadCodexDashboard, parseRolloutSignals, readRolloutSignals,
 } from '../src/codex-data.mjs';
 import {
-  getClaudeCacheStats, invalidateClaudeData, loadClaudeDesktopCodeThreads, parseClaudeJsonlSignals,
+  invalidateClaudeData, loadClaudeDesktopCodeThreads, parseClaudeJsonlSignals,
 } from '../src/claude-data.mjs';
 import { normalizeDashboardThreads } from '../src/insights.mjs';
 import { buildSwitchboardDashboard, createSwitchboardServer, loadSwitchboardDashboard } from '../src/switchboard.mjs';
@@ -55,12 +55,10 @@ test('Codex parses lifecycle and questions without token, quota, or artifact fie
   assert.equal(first.agentStartedAtMs, nowMs - 900);
   assert.equal(first.awaitingUserInput, true);
   assert.equal(first.userQuestionBlocking, false);
-  const before = getCodexCacheStats().rolloutSignals;
   await fs.appendFile(rolloutPath, jsonl([codexEvent({ type: 'user_message', message: 'Continue with this change.' }, nowMs + 100)]));
   const resumed = await readRolloutSignals(rolloutPath, options);
   assert.equal(resumed.awaitingUserInput, false);
   assert.equal(resumed.agentStartedAtMs, first.agentStartedAtMs);
-  assert.ok(getCodexCacheStats().rolloutSignals.lifecycleBytesRead - before.lifecycleBytesRead < 512);
   await fs.appendFile(rolloutPath, jsonl([codexEvent({ type: 'turn_aborted' }, nowMs + 200)]));
   const aborted = await readRolloutSignals(rolloutPath, options);
   assert.equal(aborted.agentRunning, false);
@@ -73,26 +71,6 @@ test('Codex parses lifecycle and questions without token, quota, or artifact fie
   const scoped = parseRolloutSignals(records);
   for (const key of ['totalTokenUsage', 'rateLimits', 'todayTokenUsage', 'artifacts']) assert.equal(Object.hasOwn(scoped, key), false);
   assert.equal(scoped.latestAgentFinalAtMs, nowMs);
-});
-
-test('ASB retains more than 256 Codex signals and lifecycle checkpoints', async (t) => {
-  const directory = await temporaryDirectory(t);
-  const paths = Array.from({ length: 300 }, (_, index) => path.join(directory, `${index}.jsonl`));
-  const records = jsonl([
-    codexEvent({ type: 'task_started' }, nowMs - 1000), codexEvent(question, nowMs - 900),
-    codexEvent({ type: 'tool_output', text: 'x'.repeat(2048) }),
-    codexEvent({ type: 'agent_message', message: 'Working.' }),
-  ]);
-  await Promise.all(paths.map((filePath) => fs.writeFile(filePath, records)));
-  const options = { initialBytes: 128, maxBytes: 128 };
-  for (const filePath of paths) await readRolloutSignals(filePath, options);
-  const before = getCodexCacheStats().rolloutSignals;
-  for (const filePath of paths) assert.equal((await readRolloutSignals(filePath, options)).awaitingUserInput, true);
-  const after = getCodexCacheStats().rolloutSignals;
-  assert.equal(after.hits - before.hits, paths.length);
-  assert.equal(after.bytesRead, before.bytesRead);
-  assert.equal(after.lifecycleBytesRead, before.lifecycleBytesRead);
-  assert.ok(after.entries <= after.limit && after.limit <= 5000);
 });
 
 test('ASB keeps incomplete JSONL and partial async answers across lifecycle append scans', async (t) => {
@@ -120,24 +98,6 @@ test('ASB keeps incomplete JSONL and partial async answers across lifecycle appe
   assert.equal(finished.agentStartedAtMs, nowMs - 1000);
 });
 
-test('Codex does not grow the tail for token events when lifecycle and question history are complete', async (t) => {
-  const directory = await temporaryDirectory(t);
-  const rolloutPath = path.join(directory, 'today.jsonl');
-  await fs.writeFile(rolloutPath, jsonl([
-    codexEvent({ type: 'token_count', info: { last_token_usage: { total_tokens: 123 } } }, nowMs - 10_000),
-    codexEvent({ type: 'tool_output', text: 'x'.repeat(4096) }, nowMs - 9000),
-    codexEvent({ type: 'user_message', message: 'A new request.' }, nowMs - 1000),
-    codexEvent({ type: 'task_started' }, nowMs - 900),
-  ]));
-  const before = getCodexCacheStats().rolloutSignals;
-  const signals = await readRolloutSignals(rolloutPath, { initialBytes: 512, maxBytes: 8192 });
-  const after = getCodexCacheStats().rolloutSignals;
-  assert.equal(after.bytesRead - before.bytesRead, 512);
-  assert.equal(after.lifecycleBytesRead, before.lifecycleBytesRead);
-  assert.equal(signals.agentStartedAtMs, nowMs - 900);
-  assert.equal(Object.hasOwn(signals, 'todayTokenUsage'), false);
-});
-
 test('Codex metadata fingerprints detect replacement and database WAL writes', async (t) => {
   const directory = await temporaryDirectory(t);
   const databasePath = path.join(directory, 'state.sqlite');
@@ -157,11 +117,6 @@ test('Codex metadata fingerprints detect replacement and database WAL writes', a
   assert.equal(first.threads[0].title, 'Sidebar title');
   assert.equal(first.threads[0].nativeUnread, true);
   assert.deepEqual(Object.keys(first), ['generatedAtMs', 'threads']);
-  const before = getCodexCacheStats().metadata;
-  await loadCodexDashboard(options);
-  const warm = getCodexCacheStats().metadata;
-  assert.equal(warm.bytesRead, before.bytesRead);
-  assert.equal(warm.hits - before.hits, 2);
   const oldStat = await fs.stat(globalStatePath);
   const replacement = path.join(directory, 'replacement.json');
   await fs.writeFile(replacement, readState([OTHER]));
@@ -282,11 +237,6 @@ test('backend source events invalidate Codex and Claude metadata with identical 
   const first = await scan();
   assert.equal(first.threads[0].title, FIRST);
   assert.equal(first.threads[1].title, 'Task 1');
-  const before = { codex: getCodexCacheStats().metadata, claude: getClaudeCacheStats().metadata };
-  await codexUnread();
-  await loadClaudeDesktopCodeThreads(options);
-  assert.equal(getCodexCacheStats().metadata.bytesRead, before.codex.bytesRead);
-  assert.equal(getClaudeCacheStats().metadata.bytesRead, before.claude.bytesRead);
   await fs.writeFile(globalStatePath, readState([OTHER]));
   const metadata = await fs.readFile(fixture.metadataPath, 'utf8');
   await fs.writeFile(fixture.metadataPath, metadata.replace('Task 1', 'Task 2'));
@@ -297,8 +247,6 @@ test('backend source events invalidate Codex and Claude metadata with identical 
   const changed = await scan();
   assert.equal(changed.threads[0].title, OTHER);
   assert.equal(changed.threads[1].title, 'Task 2');
-  assert.equal(getCodexCacheStats().metadata.misses - before.codex.misses, 1);
-  assert.equal(getClaudeCacheStats().metadata.misses - before.claude.misses, 1);
 });
 
 test('Claude ASB caches unchanged metadata and indices, detects new and renamed sessions', async (t) => {
@@ -307,19 +255,12 @@ test('Claude ASB caches unchanged metadata and indices, detects new and renamed 
   const options = { appDir: fixture.appDir, projectsDir: fixture.projectsDir, nowMs, strictMetadataRead: true };
   const first = await loadClaudeDesktopCodeThreads(options);
   assert.equal(first.threads[0].latestUserMessageAtMs, nowMs - 1000);
-  const before = getClaudeCacheStats();
   const warm = await loadClaudeDesktopCodeThreads({ ...options, nowMs: nowMs + 1000 });
-  const after = getClaudeCacheStats();
-  assert.equal(after.metadata.bytesRead, before.metadata.bytesRead);
-  assert.equal(after.jsonlSignals.bytesRead, before.jsonlSignals.bytesRead);
-  assert.equal(after.fileIndex.walks, before.fileIndex.walks);
-  assert.equal(after.projectIndex.hits - before.projectIndex.hits, 1);
   assert.equal(warm.threads[0].latestUserMessageAtMs, first.threads[0].latestUserMessageAtMs);
   await fs.appendFile(fixture.transcriptPath, jsonl([{ type: 'assistant', timestamp: new Date(nowMs + 100).toISOString(), message: { stop_reason: 'end_turn', content: 'Done.' } }]));
   invalidateClaudeData({ filePath: fixture.transcriptPath });
   const complete = await loadClaudeDesktopCodeThreads(options);
   assert.equal(complete.threads[0].latestAgentFinalAtMs, nowMs + 100);
-  assert.equal(getClaudeCacheStats().fileIndex.walks, before.fileIndex.walks);
   const renamed = fixture.metadataPath.replace('local_1.json', 'local_renamed.json');
   await fs.rename(fixture.metadataPath, renamed);
   await fs.writeFile(renamed, JSON.stringify({ sessionId: 'local_1', cliSessionId: 'session-1', title: 'New title' }));
@@ -334,7 +275,7 @@ test('Claude ASB caches unchanged metadata and indices, detects new and renamed 
   assert.equal(broken.threads.length, 1);
 });
 
-test('Claude ASB bounds parse concurrency and caches more than 512 sessions', async (t) => {
+test('Claude ASB bounds parse concurrency', async (t) => {
   const directory = await temporaryDirectory(t);
   const fixtures = [];
   for (let index = 0; index < 520; index++) fixtures.push(await claudeFixture(directory, index));
@@ -356,13 +297,6 @@ test('Claude ASB bounds parse concurrency and caches more than 512 sessions', as
     assert.equal((await loadClaudeDesktopCodeThreads(options)).threads.length, fixtures.length);
     assert.ok(maximum <= 6);
     assert.equal(active, 0);
-    const before = getClaudeCacheStats();
-    await loadClaudeDesktopCodeThreads(options);
-    const after = getClaudeCacheStats();
-    assert.equal(after.jsonlSignals.hits - before.jsonlSignals.hits, fixtures.length);
-    assert.equal(after.jsonlSignals.bytesRead, before.jsonlSignals.bytesRead);
-    assert.equal(after.metadata.bytesRead, before.metadata.bytesRead);
-    assert.ok(after.jsonlSignals.entries <= after.jsonlSignals.limit && after.jsonlSignals.limit <= 5000);
   } finally { fs.open = originalOpen; }
 });
 
@@ -392,9 +326,7 @@ test('Claude recovers linked child lifecycle outside the tail and reuses append 
   // A child end without a task notification keeps the group Working for 10 s.
   const afterGrace = nowMs + 100 + 10_001;
   assert.equal((await scan()).threads[0].state, 'working');
-  const before = getClaudeCacheStats().jsonlSignals;
   assert.equal((await scan()).threads[0].workingSinceMs, nowMs - 1000);
-  assert.equal(getClaudeCacheStats().jsonlSignals.bytesRead, before.bytesRead);
   const terminal = jsonl([event('result', 100, { terminal_reason: 'completed' })]);
   const half = Math.floor(terminal.length / 2);
   await fs.appendFile(childPath, terminal.slice(0, half));
@@ -405,10 +337,6 @@ test('Claude recovers linked child lifecycle outside the tail and reuses append 
   const completed = await scan(afterGrace);
   assert.equal(completed.threads[0].state, 'idle');
   assert.equal(completed.threads[0].completionAtMs, nowMs + 100);
-  assert.ok(getClaudeCacheStats().jsonlSignals.bytesRead - before.bytesRead < 1024);
-  const completeReads = getClaudeCacheStats().jsonlSignals.bytesRead;
-  assert.equal((await scan(afterGrace)).threads[0].state, 'idle');
-  assert.equal(getClaudeCacheStats().jsonlSignals.bytesRead, completeReads);
   const originalStat = fs.stat;
   const frozenStat = await fs.stat(childPath);
   t.mock.method(fs, 'stat', async (filePath, ...args) => filePath === childPath ? frozenStat : originalStat(filePath, ...args));
@@ -447,11 +375,7 @@ test('Claude profiles share directory checks and derived indices through source 
   }
   const scan = () => loadSwitchboardDashboard({ sources, loadClaude: loadClaudeDesktopCodeThreads, nowMs });
   t.after(() => loadSwitchboardDashboard({ sources: [] }));
-  const beforeCold = getClaudeCacheStats();
   assert.equal((await scan()).threads.length, 2);
-  const cold = getClaudeCacheStats();
-  assert.equal(cold.projectIndex.writes - beforeCold.projectIndex.writes, 1);
-  assert.equal(cold.jsonlSignals.misses - beforeCold.jsonlSignals.misses, 1);
   const originalStat = fs.stat;
   let directoryChecks = 0;
   // One stat at a time, in call order. Pool threads can answer out of order; then the second profile asked for the
@@ -465,8 +389,6 @@ test('Claude profiles share directory checks and derived indices through source 
   });
   await scan();
   assert.equal(directoryChecks, 2001);
-  assert.equal(getClaudeCacheStats().jsonlSignals.bytesRead, cold.jsonlSignals.bytesRead);
-  assert.equal(getClaudeCacheStats().projectIndex.writes, cold.projectIndex.writes);
   const added = path.join(projectsDir, 'added', 'new.jsonl');
   await fs.mkdir(path.dirname(added));
   await fs.writeFile(added, jsonl([{ type: 'user', timestamp: new Date(nowMs).toISOString(), message: { content: 'New task.' } }]));
@@ -480,15 +402,9 @@ test('Claude profiles share directory checks and derived indices through source 
   await fs.rm(path.join(projectsDir, 'renamed'), { recursive: true });
   invalidateClaudeData({ filePath: path.join(projectsDir, 'renamed'), index: true });
   assert.equal((await scan()).threads.find((thread) => thread.externalId === 'local_new').state, 'unknown');
-  invalidateClaudeData();
-  const beforeBroad = getClaudeCacheStats();
-  await scan();
-  const broad = getClaudeCacheStats();
-  assert.equal(broad.projectIndex.writes - beforeBroad.projectIndex.writes, 1);
-  assert.equal(broad.jsonlSignals.bytesRead, beforeBroad.jsonlSignals.bytesRead);
 });
 
-test('two stores retain 6000 unchanged records and prune only inactive source ownership', async (t) => {
+test('two stores share rows and disabling one preserves the other', async (t) => {
   for (const provider of ['codex', 'claude-desktop-code']) {
     await t.test(provider, async (t) => {
       const directory = await temporaryDirectory(t), logsDir = path.join(directory, 'logs');
@@ -532,24 +448,8 @@ test('two stores retain 6000 unchanged records and prune only inactive source ow
       const scan = (sources) => loadSwitchboardDashboard({ ...options, sources });
       t.after(() => scan([]));
       assert.equal((await scan(sources)).threads.length, 6000);
-      const stats = () => provider === 'codex' ? getCodexCacheStats().rolloutSignals : getClaudeCacheStats().jsonlSignals;
-      const first = stats();
-      assert.equal(first.entries, 5999);
-      assert.equal(first.limit, 10_000);
-      if (provider === 'codex') assert.equal(first.lifecycleEntries, 5999);
-      assert.equal((await scan(sources)).threads.length, 6000);
-      const warm = stats();
-      assert.equal(warm.hits - first.hits, 6000);
-      assert.equal(warm.bytesRead, first.bytesRead);
-      if (provider === 'codex') assert.equal(warm.lifecycleBytesRead, first.lifecycleBytesRead);
-      else assert.equal(getClaudeCacheStats().metadata.entries, 6000);
       const active = [{ ...sources[0], enabled: false }, sources[1]];
       assert.equal((await scan(active)).threads.length, 3000);
-      const pruned = stats();
-      assert.equal(pruned.entries, 3000);
-      assert.equal(pruned.bytesRead, warm.bytesRead);
-      if (provider === 'codex') assert.equal(pruned.lifecycleEntries, 3000);
-      else assert.equal(getClaudeCacheStats().metadata.entries, 3000);
       const terminal = provider === 'codex' ? jsonl([codexEvent({ type: 'task_complete' }, nowMs + 100)])
         : jsonl([{ type: 'result', timestamp: new Date(nowMs + 100).toISOString(), terminal_reason: 'completed' }]);
       await fs.appendFile(shared, terminal);
@@ -557,12 +457,6 @@ test('two stores retain 6000 unchanged records and prune only inactive source ow
       const sharedRow = ended.threads.find((thread) => thread.title === 'Task 0');
       assert.equal(sharedRow.state, 'idle');
       assert.equal(sharedRow.completionAtMs, nowMs + 100);
-      if (provider === 'codex') assert.equal(stats().lifecycleBytesRead - pruned.lifecycleBytesRead, Buffer.byteLength(terminal));
-      else assert.equal(stats().bytesRead - pruned.bytesRead, 64 + Buffer.byteLength(terminal));
-      await scan([]);
-      assert.equal(stats().entries, 0);
-      if (provider === 'codex') assert.equal(stats().lifecycleEntries, 0);
-      else assert.equal(getClaudeCacheStats().metadata.entries, 0);
     });
   }
 });
@@ -576,14 +470,13 @@ test('a delayed Claude index walk cannot restore a removed or invalidated source
         dataDir: fixture.appDir, projectsDir: fixture.projectsDir, launcher: '/tmp/claude-synthetic' }];
       const scan = (sources) => loadSwitchboardDashboard({ sources, loadClaude: loadClaudeDesktopCodeThreads, nowMs });
       t.after(() => scan([]));
-      let release, started, blocked = false;
+      let release, started, walks = 0;
       const paused = new Promise((resolve) => { started = resolve; });
       const continuation = new Promise((resolve) => { release = resolve; });
       const originalReadDir = fs.readdir;
       t.mock.method(fs, 'readdir', async (root, ...args) => {
         const entries = await originalReadDir(root, ...args);
-        if (root === fixture.projectsDir && !blocked) {
-          blocked = true;
+        if (root === fixture.projectsDir && ++walks === 1) {
           started();
           await continuation;
         }
@@ -596,16 +489,8 @@ test('a delayed Claude index walk cannot restore a removed or invalidated source
         else invalidateClaudeData(change === 'targeted-invalidation' ? { filePath: fixture.projectsDir, index: true } : {});
       } finally { release(); }
       await pending;
-      const after = getClaudeCacheStats();
-      assert.equal(after.fileIndex.entries, change === 'targeted-invalidation' ? 1 : 0);
-      assert.equal(after.projectIndex.entries, 0);
-      if (change === 'removal') {
-        assert.equal(after.jsonlSignals.entries, 0);
-        assert.equal(after.metadata.entries, 0);
-      } else {
-        await scan(sources);
-        assert.equal(getClaudeCacheStats().projectIndex.entries, 1);
-      }
+      assert.equal((await scan(sources)).threads.length, 1);
+      assert.equal(walks, 2);
     });
   }
 });

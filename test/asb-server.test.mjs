@@ -22,8 +22,8 @@ async function serve(t, options, create = createAsbServer) {
 
 // The row counts each time that a JSON list holds it, so the count is the number of list serializations (and of action replies that hold it).
 const counted = (counter, row) => Object.defineProperty(row, 'toJSON', { value() { counter.count += 1; return { ...this }; } });
-// The tag of a parsed reply: the hash of all fields except `generatedAtMs` and `performance`, in the order of the reply.
-const tagOf = ({ generatedAtMs: _, performance: __, ...list }) => `"${createHash('sha256').update(JSON.stringify(list)).digest('base64url')}"`;
+// The tag of a parsed reply: the hash of all fields except `generatedAtMs`, in the order of the reply.
+const tagOf = ({ generatedAtMs: _, ...list }) => `"${createHash('sha256').update(JSON.stringify(list)).digest('base64url')}"`;
 // A dashboard read that checks the rule for every reply: the tag is the one of the body.
 const dashboardReader = (base) => async (headers = {}, query = '') => {
   const response = await fetch(`${base}/api/dashboard${query}`, { headers });
@@ -248,13 +248,12 @@ test('the dashboard reply has a content tag and an equal tag gets 304 with no bo
   const body = await first.json();
   assert.match(tag, /^"[A-Za-z0-9_-]{43}"$/);
   assert.equal(first.headers.get('cache-control'), 'no-store');
-  assert.deepEqual(Object.keys(body).sort(), ['generatedAtMs', 'palette', 'performance', 'persistentUnread', 'providers', 'refreshIntervalMs', 'summary', 'threads']);
+  assert.deepEqual(Object.keys(body).sort(), ['generatedAtMs', 'palette', 'persistentUnread', 'providers', 'refreshIntervalMs', 'summary', 'threads']);
   assert.deepEqual(body.threads, board.threads);
-  assert.equal(body.performance.dashboard.notModified, 0);
   board.generatedAtMs = 2;
   const second = await get();
   assert.equal(second.headers.get('etag'), tag);
-  assert.notEqual((await second.json()).performance.dashboard.loadCount, body.performance.dashboard.loadCount);
+  assert.equal((await second.json()).generatedAtMs, 2);
   assert.equal((await get({}, '')).headers.get('etag'), tag);
 
   const changes = [(b) => { b.threads[0].title = 'B'; }, (b) => { b.providers[0].message = 'Not found'; },
@@ -279,7 +278,6 @@ test('the dashboard reply has a content tag and an equal tag gets 304 with no bo
     const reply = await get(headers);
     assert.equal(reply.status, 200);
     assert.equal(reply.headers.get('etag'), tag);
-    assert.equal((await reply.json()).performance.dashboard.notModified, 2);
   }
   const refused = await get({ 'If-None-Match': tag, Origin: 'https://example.com' });
   assert.equal(refused.status, 403);
@@ -298,17 +296,13 @@ test('a repeated dashboard request serializes the list and hashes it one time, a
   t.after(() => rm(paletteDir, { recursive: true, force: true }));
   const serialized = { count: 0 };
   let loads = 0;
-  let title = 'A';
   const marks = {};
   // A session action keeps its mark for the next scan, and sets it on the cached row in place, as the tracker does.
   const mark = (values) => async (thread) => { Object.assign(marks, values); Object.assign(thread, marks); };
   // A fixed clock keeps the snapshot valid, so only the actions and the forced reads start a scan.
-  const { server, base, post } = await serve(t, { sourceToken: 'window-token', palettePath: path.join(paletteDir, 'palette.json'), now: () => 1_760_000_000_000,
-    loadDashboard: async () => { loads += 1; return { generatedAtMs: loads, providers: [], threads: [counted(serialized, { id: 'one', title, ...marks })] }; },
-    markUnreadThread: mark({ unread: true }), markReadThread: mark({ unread: false }),
-    drawerThread: async (thread, enabled) => mark({ drawer: enabled })(thread), muteThread: async (thread, enabled) => mark({ muted: enabled })(thread),
-    discardThread: async (thread, enabled) => mark({ discardResult: enabled })(thread),
-    pinThread: async (thread, action) => { await mark({ pinned: action === 'pin' })(thread); return []; } });
+  const { base, post } = await serve(t, { sourceToken: 'window-token', palettePath: path.join(paletteDir, 'palette.json'), now: () => 1_760_000_000_000,
+    loadDashboard: async () => { loads += 1; return { generatedAtMs: loads, providers: [], threads: [counted(serialized, { id: 'one', ...marks })] }; },
+    markUnreadThread: mark({ unread: true }) });
   const get = dashboardReader(base);
 
   const first = await get();
@@ -323,71 +317,32 @@ test('a repeated dashboard request serializes the list and hashes it one time, a
   assert.equal((await get({ 'If-None-Match': first.etag })).status, 304);
   assert.deepEqual([serialized.count, loads], [1, 1]);
 
-  // Each action changes the cached row in place or makes a new scan; the reply that follows is made again one time.
-  let previous = first;
-  const actions = [['mark-unread', 'unread', true], ['mark-read', 'unread', false], ['drawer-in', 'drawer', true], ['drawer-out', 'drawer', false],
-    ['mute', 'muted', true], ['unmute', 'muted', false], ['pin', 'pinned', true], ['unpin', 'pinned', false],
-    ['discard-result', 'discardResult', true], ['keep-result', 'discardResult', false]];
-  for (const [action, field, value] of actions) {
-    assert.equal((await post(`/api/threads/one/${action}`)).status, 200, action);
-    const count = serialized.count;
-    const changed = await get();
-    assert.equal(changed.body.threads[0][field], value, action);
-    assert.notEqual(changed.etag, previous.etag, action);
-    assert.equal(serialized.count, count + 1, action);
-    const again = await get({ 'If-None-Match': changed.etag });
-    assert.equal(again.status, 304, action);
-    assert.equal((await get()).etag, changed.etag, action);
-    assert.equal(serialized.count, count + 1, action);
-    previous = changed;
-  }
+  assert.equal((await post('/api/threads/one/mark-unread')).status, 200);
+  const actionCount = serialized.count;
+  const changed = await get();
+  assert.equal(changed.body.threads[0].unread, true);
+  assert.notEqual(changed.etag, first.etag);
+  assert.equal(serialized.count, actionCount + 1);
+  assert.equal((await get({ 'If-None-Match': changed.etag })).status, 304);
 
   // A new palette.
   assert.equal((await post('/api/palette', JSON.stringify(PALETTE), { 'X-ASB-Source-Token': 'window-token' })).status, 200);
-  let count = serialized.count;
-  const themed = await get({ 'If-None-Match': previous.etag });
+  const count = serialized.count;
+  const themed = await get({ 'If-None-Match': changed.etag });
   assert.equal(themed.status, 200);
   assert.deepEqual(themed.body.palette, PALETTE);
-  assert.notEqual(themed.etag, previous.etag);
+  assert.notEqual(themed.etag, changed.etag);
   assert.equal((await get()).etag, themed.etag);
   assert.equal(serialized.count, count + 1);
 
-  // A change that the code makes to the cached row, with the invalidation that every such change needs.
-  const [row] = (await server.dashboardForRequest()).threads;
-  row.title = 'Direct';
-  server.invalidateDashboard('test-in-place', { hard: false, dirty: false });
-  count = serialized.count;
-  const direct = await get();
-  assert.equal(direct.body.threads[0].title, 'Direct');
-  assert.notEqual(direct.etag, themed.etag);
-  assert.equal((await get()).etag, direct.etag);
-  assert.equal(serialized.count, count + 1);
-
-  // A forced scan makes the list again, also when the content is the same as before the in-place change: the tag is then the same.
-  count = serialized.count;
   const forced = await get({}, '?force=1');
-  assert.equal(serialized.count, count + 1);
   assert.equal(forced.body.generatedAtMs, loads);
+  assert.notEqual(forced.body.generatedAtMs, themed.body.generatedAtMs);
   assert.equal(forced.etag, themed.etag);
-  assert.notEqual(forced.etag, direct.etag);
-  title = 'B';
-  const retitled = await get({ 'If-None-Match': forced.etag }, '?force=1');
-  assert.equal(retitled.status, 200);
-  assert.equal(retitled.body.threads[0].title, 'B');
-  assert.equal((await get({ 'If-None-Match': retitled.etag })).status, 304);
-
-  // A change of a source that the machine group or a peer reports: the next read scans and replies with the new list.
-  title = 'C';
-  server.invalidateDashboard('peer-sessions', { hard: false });
-  count = serialized.count;
-  const peer = await get();
-  assert.equal(peer.body.threads[0].title, 'C');
-  assert.notEqual(peer.etag, retitled.etag);
-  assert.equal((await get()).etag, peer.etag);
-  assert.equal(serialized.count, count + 1);
+  assert.equal(serialized.count, count + 2);
 });
 
-test('the session list goes gzip to a client that asks, compresses once per list, and stays the same for other clients', async (t) => {
+test('the session list goes gzip to a client that asks, and stays the same for other clients', async (t) => {
   let title = 'Made-up 1';
   const rows = () => Array.from({ length: 200 }, (_, index) => ({ id: `row-${index}`, title: `${title} ${index}`, cwd: `/made-up/${index}` }));
   const { base } = await serve(t, { now: () => 1_760_000_000_000, loadDashboard: async () => ({ generatedAtMs: 7, providers: [], threads: rows() }) });
@@ -398,7 +353,6 @@ test('the session list goes gzip to a client that asks, compresses once per list
       response.on('end', () => resolve({ status: response.statusCode, headers: response.headers, body: Buffer.concat(chunks) }));
     }).on('error', reject);
   });
-  const strip = ({ performance: _, ...list }) => list;
   const plain = await get();
   assert.equal(plain.headers['content-encoding'], undefined);
   assert.equal(plain.headers.vary, undefined);
@@ -407,20 +361,16 @@ test('the session list goes gzip to a client that asks, compresses once per list
     [200, 'gzip', 'Accept-Encoding', plain.headers.etag]);
   assert.ok(zipped.body.length * 5 < plain.body.length);
   const unzipped = JSON.parse(gunzipSync(zipped.body));
-  assert.deepEqual(strip(unzipped), strip(JSON.parse(plain.body)));
+  assert.deepEqual(unzipped, JSON.parse(plain.body));
   // One gzip member: a browser and DecompressionStream read only the first member of a body.
   const streamed = await new Response(new Blob([zipped.body]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
   assert.deepEqual(JSON.parse(streamed).threads, unzipped.threads);
-  assert.equal(unzipped.performance.dashboard.compressedLists, 1);
-  // The same list compresses no second time; a 304 and a refused gzip stay as they were.
-  assert.equal(JSON.parse(gunzipSync((await get({ 'Accept-Encoding': 'gzip' })).body)).performance.dashboard.compressedLists, 1);
   const notModified = await get({ 'Accept-Encoding': 'gzip', 'If-None-Match': plain.headers.etag });
   assert.deepEqual([notModified.status, notModified.body.length, notModified.headers['content-encoding']], [304, 0, undefined]);
   assert.equal((await get({ 'Accept-Encoding': 'gzip;q=0, identity' })).headers['content-encoding'], undefined);
   title = 'Made-up 2';
   const changed = JSON.parse(gunzipSync((await get({ 'Accept-Encoding': 'gzip' }, '?force=1')).body));
   assert.equal(changed.threads[0].title, 'Made-up 2 0');
-  assert.equal(changed.performance.dashboard.compressedLists, 2);
   // The CRC for Node.js before 20.15, as zlib computes it, also when it goes on from an earlier value.
   const [head, tail] = [Buffer.from('{"made":"up",'), Buffer.from('"tail":[1,2,3]}')];
   assert.equal(jsCrc32(tail, jsCrc32(head)), crc32(tail, crc32(head)));

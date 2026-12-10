@@ -54,20 +54,20 @@ async function readPrivateFile(file, platform, maxFileBytes) {
 export function createReaderPositions({ file, key, platform = process.platform, now = Date.now, log = console.error,
   keyWaitMs = KEY_WAIT_MS, saveDelayMs = SAVE_DELAY_MS, maxFileBytes = MAX_POSITION_FILE_BYTES } = {}) {
   let loading = null, hmacKey = null, off = false, writtenDigest = null, writtenAtMs = null, write = Promise.resolve();
-  // The counts of the last serialize, for saveStats, and the last total of records that did not fit the file limit.
-  let savedStats = null, loggedFileLimit = null;
+  // The last total of records that did not fit the file limit.
+  let loggedFileLimit = null;
   // One section for each kind of saved result, in file order. Each has its own format version, record checks, and limit of
   // records. `codexTail` holds the tail signals of a plain Codex log or the whole-log signals of a compressed Codex log that has
   // not changed. `claudeTail` holds the tail signals of a Claude transcript of any size that has not changed. `remote` holds the
   // cache entries that are not a session list.
-  // `saved` holds the records that no reader took in this run, by key; `loaded` and `taken` are counts for the tests.
+  // `saved` holds the records that no reader took in this run, by key.
   const sections = [
     { name: 'codex', version: CODEX_POSITION_VERSION, valid: validRolloutRecord, records: rolloutPositionRecords, use: useRolloutPositions },
     { name: 'claude', version: CLAUDE_POSITION_VERSION, valid: validClaudeRecord, records: claudePositionRecords, use: useClaudePositions },
     { name: 'codexTail', version: CODEX_TAIL_POSITION_VERSION, valid: validRolloutTailRecord, records: rolloutTailRecords, use: useRolloutTailPositions },
     { name: 'claudeTail', version: CLAUDE_TAIL_POSITION_VERSION, valid: validClaudeTailRecord, records: claudeTailRecords, use: useClaudeTailPositions },
     { name: 'remote', version: REMOTE_POSITION_VERSION, valid: validRemoteRecord, records: remotePositionRecords, use: useRemotePositions },
-  ].map((section) => ({ ...section, saved: new Map(), loaded: 0, taken: 0 }));
+  ].map((section) => ({ ...section, saved: new Map() }));
   // A key object makes each digest about five times faster than the raw key, and a start makes thousands of them.
   let secret = null;
   const digest = (value) => createHmac('sha256', secret).update(value).digest().subarray(0, 16).toString('hex');
@@ -100,7 +100,6 @@ export function createReaderPositions({ file, key, platform = process.platform, 
       for (const record of part.records) {
         if (usable(record, atMs) && !(section.saved.get(record.k)?.atMs > record.atMs)) section.saved.set(record.k, record);
       }
-      section.loaded = section.saved.size;
     }
   };
 
@@ -126,7 +125,6 @@ export function createReaderPositions({ file, key, platform = process.platform, 
           const record = section.saved.get(k) ?? null;
           section.saved.delete(k);
           if (!record || !section.valid(record)) return null;
-          section.taken += 1;
           return record;
         },
       });
@@ -137,8 +135,7 @@ export function createReaderPositions({ file, key, platform = process.platform, 
   // One synchronous step: the cache entries do not change after they are saved, and a running scan cannot change this list.
   const serialize = (atMs) => {
     const all = [], kept = new Map();
-    const counts = Object.fromEntries(sections.map((section) => [section.name, { written: 0, droppedByCount: 0,
-      droppedByRecordBytes: 0, droppedByFileLimit: 0 }]));
+    const counts = Object.fromEntries(sections.map((section) => [section.name, { written: 0, droppedByFileLimit: 0 }]));
     for (const section of sections) {
       const records = new Map();
       for (const [k, record] of section.saved) if (section.valid(record)) records.set(k, record);
@@ -159,19 +156,16 @@ export function createReaderPositions({ file, key, platform = process.platform, 
     for (const [section, record] of all.sort((a, b) => b[1].atMs - a[1].atMs)) {
       const count = counts[section.name];
       if (cut) { count.droppedByFileLimit += 1; continue; }
-      if (count.written >= MAX_POSITION_RECORDS) { count.droppedByCount += 1; continue; }
+      if (count.written >= MAX_POSITION_RECORDS) continue;
       const recordText = JSON.stringify(record);
       const recordBytes = Buffer.byteLength(recordText);
-      if (recordBytes > MAX_POSITION_RECORD_BYTES) { count.droppedByRecordBytes += 1; continue; }
+      if (recordBytes > MAX_POSITION_RECORD_BYTES) continue;
       if (bytes + recordBytes + 1 > maxFileBytes) { count.droppedByFileLimit += 1; cut = true; continue; }
       kept.get(section).push(recordText);
       count.written += 1;
       bytes += recordBytes + 1;
     }
     const text = `${head}${sections.map((section) => sectionText(section, kept.get(section))).join('')}}`;
-    // The limit check reserves a comma for every record, including the first in each nonempty section.
-    const fileBytes = bytes - sections.filter((section) => counts[section.name].written > 0).length;
-    savedStats = { fileBytes, maxFileBytes, sections: counts };
     const dropped = sections.reduce((sum, section) => sum + counts[section.name].droppedByFileLimit, 0);
     if (dropped > 0 && dropped !== loggedFileLimit) {
       loggedFileLimit = dropped;
@@ -219,10 +213,5 @@ export function createReaderPositions({ file, key, platform = process.platform, 
     });
   };
 
-  // The counts of all sections, or of one section by name.
-  const stats = (name) => sections.filter((section) => !name || section.name === name)
-    .reduce((sum, section) => ({ loaded: sum.loaded + section.loaded, taken: sum.taken + section.taken }), { loaded: 0, taken: 0 });
-  // The counts of the last serialize, or null before the first one. Each serialize makes a new object, so this never changes under a caller.
-  const saveStats = () => savedStats;
-  return { ready, scanDone: () => save(false), flush: () => save(true), stats, saveStats };
+  return { ready, scanDone: () => save(false), flush: () => save(true) };
 }

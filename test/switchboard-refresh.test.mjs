@@ -117,7 +117,7 @@ test('adaptive clock uses every unarchived root and expires Working without file
 
 test('healthy watchers reuse clean active scans and reconcile missed events at five seconds', async (t) => {
   const f = await fixture(t);
-  assert.equal((await f.scan()).performance.dashboard.watchCoverage, true);
+  await f.scan();
   await f.clock.advance(2_000);
   await f.scan();
   await f.clock.advance(2_999);
@@ -144,14 +144,14 @@ test('a missing optional remote cache preserves local watch coverage and retries
   const remote = f.paths.find((entry) => entry.path === path.join(f.dir, 'app', 'Cache', 'Cache_Data'));
   assert.ok(remote);
   await rm(remote.path, { recursive: true });
-  assert.equal((await f.scan()).performance.dashboard.watchCoverage, true);
+  await f.scan();
   await f.clock.advance(2_000);
   await f.scan();
   assert.equal(f.loads(), 1);
   await mkdir(remote.path, { recursive: true });
   await f.clock.advance(3_000);
   await until(() => f.watches.some((entry) => entry.target === remote.path && !entry.watcher.closed));
-  assert.equal((await f.scan()).performance.dashboard.watchCoverage, true);
+  await f.scan();
   assert.equal(f.loads(), 2);
 });
 
@@ -162,11 +162,10 @@ test('a PC without the Claude app folder keeps full watch coverage and watches t
   f.watches.findLast((item) => item.target === desktopPath && !item.watcher.closed)
     .callback('rename', path.basename(desktopPath));
   // The root event makes the load dirty, and a dirty load reconciles first.
-  assert.equal((await f.scan()).performance.dashboard.watchCoverage, true);
+  await f.scan();
   await mkdir(desktopPath, { recursive: true });
   await f.clock.advance(60_000);
   await until(() => f.watches.some((item) => item.target === desktopPath && !item.watcher.closed));
-  assert.equal((await f.scan()).performance.dashboard.watchCoverage, true);
 });
 
 test('source bursts coalesce, cap busy scans, and emit only metadata', async (t) => {
@@ -188,13 +187,11 @@ test('source bursts coalesce, cap busy scans, and emit only metadata', async (t)
   await until(() => f.loads() === 2);
   await until(() => stream.text().includes('event: dashboard'));
   const payload = JSON.parse(stream.text().match(/event: dashboard\ndata: (.+)\n/)[1]);
-  assert.deepEqual(Object.keys(payload).sort(), ['panel', 'reason', 'sources', 'version']);
+  assert.deepEqual(Object.keys(payload).sort(), ['panel', 'reason']);
   assert.match(payload.panel, /^[A-Za-z0-9_-]{16}$/);
-  assert.deepEqual(payload.sources, { codex: true, claude: false });
   assert.equal(stream.text().includes(f.dir), false);
   assert.equal(stream.text().includes('state_9'), false);
   assert.equal(f.hints.length, 1);
-  assert.equal((await f.scan()).performance.dashboard.dirty, false);
 });
 
 test('idle source changes wake after debounce and preserve one follow-up during a scan', async (t) => {
@@ -220,12 +217,10 @@ test('idle source changes wake after debounce and preserve one follow-up during 
   release.resolve();
   await until(() => f.clock.timers.size === 1);
   const current = await f.scan();
-  assert.equal(current.performance.dashboard.dirty, true);
   assert.equal(current.refreshIntervalMs, 2_000);
   assert.equal(current.threads.find((row) => row.id === 'new-session').state, 'working');
   await f.clock.advance(1_750);
   await until(() => f.loads() === 3);
-  assert.equal((await f.scan()).performance.dashboard.dirty, false);
   assert.equal(f.hints.length, 2);
   await f.clock.advance(250);
   assert.equal(f.loads(), 3);
@@ -234,7 +229,7 @@ test('idle source changes wake after debounce and preserve one follow-up during 
 test('watch failures use active fallback, retry missing stores, and follow atomic directory replacement', async (t) => {
   let fail = true;
   const f = await fixture(t, { watchImpl() { if (fail) throw new Error('Watch unavailable'); } });
-  assert.equal((await f.scan()).performance.dashboard.watchCoverage, false);
+  await f.scan();
   await f.clock.advance(1_999);
   await f.scan();
   assert.equal(f.loads(), 1);
@@ -258,10 +253,10 @@ test('watch failures use active fallback, retry missing stores, and follow atomi
   f.watches.findLast((item) => item.target === claudePath).callback('rename', path.basename(claudePath));
   // Busy scans start at most once per 2 s.
   await f.clock.advance(2_000);
-  assert.equal((await f.scan()).performance.dashboard.watchCoverage, false);
+  await f.scan();
   await mkdir(claudePath);
   await f.clock.advance(5_000);
-  assert.equal((await f.scan()).performance.dashboard.watchCoverage, true);
+  await until(() => f.watches.some((entry) => entry.target === claudePath && !entry.watcher.closed));
 });
 
 test('unsupported recursive watch covers new child directories and closes every owned resource', async (t) => {
@@ -326,7 +321,6 @@ test('watcher errors and failed scans retry without a tight loop', async (t) => 
   fail = false;
   await f.clock.advance(1);
   await until(() => f.loads() === 3);
-  assert.equal((await f.scan()).performance.dashboard.dirty, false);
 });
 
 test('ASB event streams enforce Host, Origin, method, and no CORS permissions', async (t) => {
@@ -373,13 +367,13 @@ async function serviceSnapshot(t, load) {
   snapshot.attach(server);
   t.after(() => server.close());
   server.emit('listening');
-  await until(() => loads === 1 && snapshot.performanceSnapshot().dashboard.watchCoverage
+  await until(() => loads === 1 && watches.length > 0
     && [...clock.timers].some((timer) => timer.callback.name === 'pollServiceDashboard'));
   return { snapshot, clock, loads: () => loads, events: () => written.filter((text) => text === 'event: dashboard\n').length,
     change: () => watches.at(-1)('change', 'state_9.sqlite-wal') };
 }
 
-test('a scan sends the dashboard event and moves the revision only when the list changed, also a timer scan', async (t) => {
+test('a scan sends the dashboard event only when the list changed, also a timer scan', async (t) => {
   let title = 'A';
   let expiry = Infinity;
   const s = await serviceSnapshot(t, (clock) => {
@@ -387,34 +381,34 @@ test('a scan sends the dashboard event and moves the revision only when the list
     Object.defineProperty(dashboard, 'nextStatusCheckAtMs', { value: expiry });
     return dashboard;
   });
-  assert.deepEqual([s.events(), s.snapshot.revision()], [1, 1]);
-  // A file event scan that finds the same list: no event, the same revision.
+  assert.equal(s.events(), 1);
+  // A file event scan that finds the same list: no event.
   s.change();
   await s.clock.advance(250);
   await until(() => s.loads() === 2);
   await settle();
-  assert.deepEqual([s.events(), s.snapshot.revision()], [1, 1]);
+  assert.equal(s.events(), 1);
   // A changed list: one event.
   title = 'B';
   s.change();
   await s.clock.advance(250);
   await until(() => s.loads() === 3);
   await settle();
-  assert.deepEqual([s.events(), s.snapshot.revision()], [2, 2]);
+  assert.equal(s.events(), 2);
   // A safety scan (5 min at rest) that finds the same list sends nothing; a timer scan that changed the list sends one event.
   await s.clock.advance(300_000);
   assert.equal(s.loads(), 4);
-  assert.deepEqual([s.events(), s.snapshot.revision()], [2, 2]);
+  assert.equal(s.events(), 2);
   expiry = s.clock.now() + 303_000;
   title = 'C';
   await s.clock.advance(300_000);
   assert.equal(s.loads(), 5);
-  assert.deepEqual([s.events(), s.snapshot.revision()], [3, 3]);
+  assert.equal(s.events(), 3);
   // The status expiry scan, 3 s later, changed the list: one event.
   title = 'D';
   await s.clock.advance(3_000);
   assert.equal(s.loads(), 6);
-  assert.deepEqual([s.events(), s.snapshot.revision()], [4, 4]);
+  assert.equal(s.events(), 4);
 });
 
 test('a status expiry with no file event sends one dashboard event for the changed state', async (t) => {
@@ -427,7 +421,7 @@ test('a status expiry with no file event sends one dashboard event for the chang
   // The initial poll can run before coverage is ready: it checks at 2 s, then the status check has the 2 s minimum.
   await s.clock.advance(4_000);
   assert.equal(s.snapshot.cachedDashboard().threads[0].state, 'unknown');
-  assert.deepEqual([s.loads(), s.events(), s.snapshot.revision()], [2, 2, 2]);
+  assert.deepEqual([s.loads(), s.events()], [2, 2]);
 });
 
 test('the service safety scan runs every 5 minutes at rest and while a local row works', async (t) => {

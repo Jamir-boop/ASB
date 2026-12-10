@@ -19,7 +19,6 @@ const CLOCK_SKEW_MS = 5 * 60_000;
 // readResponseBody gives this when the file changed during the read: keep the last parse and read it again.
 const CHANGED = Symbol('changed');
 const caches = new Map();
-const metrics = { keyReads: 0, bodyReads: 0, directoryReads: 0, parserStarts: 0, parserJobs: 0 };
 const parserQueue = [];
 let parserWorker = null, parserClosing = null, parserRequest = null, parserJob = null, pendingBodyBytes = 0, parserGeneration = 0;
 
@@ -181,7 +180,6 @@ async function parseInWorker(body, options, generation) {
       if (!parserWorker) {
         const worker = new Worker(new URL(import.meta.url), { workerData: 'claude-remote-parser', env: {}, execArgv: [] });
         parserWorker = worker;
-        metrics.parserStarts += 1;
         worker.on('message', (message) => {
           if (parserWorker === worker) finishParserRequest(message?.result, message?.failed || !message || !('result' in message));
         });
@@ -199,7 +197,6 @@ async function parseInWorker(body, options, generation) {
         void shutdownClaudeRemoteParser();
       }, 30_000) };
       worker.ref();
-      metrics.parserJobs += 1;
       worker.postMessage({ body, options });
     } catch {
       if (parserRequest) finishParserRequest(null, true);
@@ -262,7 +259,6 @@ async function readKey(file) {
   const length = header.readUInt32LE(12);
   if (!length || length > 2048) return null;
   const key = await readBytes(file, length, 24);
-  metrics.keyReads += 1;
   return key ? { ...sourceKey(key.toString('utf8')), bodyStart: 24 + length } : { retry: true };
 }
 
@@ -308,7 +304,6 @@ async function readResponseBody(filePath, key, generation) {
       const marker = Buffer.alloc(8); marker.writeBigUInt64LE(FINAL_MAGIC);
       if (body.includes(marker)) return null;
     }
-    metrics.bodyReads += 1;
     return await parseInWorker(body, { kind: key.kind, startCursor: key.startCursor,
       incomplete: !complete, mtimeMs: stat.mtimeMs }, generation);
   } finally { await file.close(); }
@@ -396,7 +391,6 @@ async function scanCache(root, cache, nowMs) {
   const generation = parserGeneration;
   const directory = await fs.stat(root);
   if (signature(directory) !== cache.directorySignature) {
-    metrics.directoryReads += 1;
     const names = (await fs.readdir(root)).filter((name) => /^[a-f0-9]{16}_0$/.test(name));
     const present = new Set(names);
     for (const name of cache.keys.keys()) if (!present.has(name)) { cache.keys.delete(name); cache.responses.delete(name); }
@@ -612,15 +606,6 @@ export function isClaudeRemoteCacheEvent(root, filename, event) {
   if (!filename) return true;
   const name = path.basename(filename);
   return /^[a-f0-9]{16}_0$/.test(name) && (event === 'rename' || Boolean(caches.get(root)?.keys.get(name)?.kind));
-}
-
-// Read counters and cache sizes, for the tests of the read and size limits.
-export function getClaudeRemoteCacheStats() {
-  return { ...metrics,
-    parserPending: parserQueue.length + Number(Boolean(parserJob)), pendingBodyBytes,
-    responseEntries: [...caches.values()].reduce((sum, cache) => sum + cache.responses.size, 0),
-    sessionEntries: [...caches.values()].reduce((sum, cache) => sum + [...cache.responses.values()]
-      .reduce((count, response) => count + response.records.size, 0), 0) };
 }
 
 if (!isMainThread && workerData === 'claude-remote-parser') {

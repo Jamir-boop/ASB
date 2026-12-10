@@ -75,7 +75,7 @@ function questionTexts(dashboard, phoneRequests) {
 // The list text with `questionText` on each row that has a kept question text, and `question` and `approval` on each row with an
 // open phone request of that kind (a row can have both).
 function questionListText(dashboard, phoneRequests, hideMessage, drops) {
-  const { generatedAtMs: _, performance: __, ...rest } = dashboard;
+  const { generatedAtMs: _, ...rest } = dashboard;
   return JSON.stringify({ ...rest, threads: dashboard.threads.map((row) => {
     const requests = phoneRequests(row);
     const question = requests.find((request) => request.kind !== 'approval');
@@ -162,8 +162,6 @@ export function createAsbServer({
     const given = Buffer.from(String(request.headers['x-asb-source-token'] || ''));
     return !expectedSourceToken.length || (given.length === expectedSourceToken.length && timingSafeEqual(given, expectedSourceToken));
   };
-  let dashboardNotModified = 0;
-  let compressedLists = 0;
   let savedList = null;
   const savedTextLists = new Map();
   let savedQuestions = '';
@@ -194,7 +192,7 @@ export function createAsbServer({
     try { return await readJsonBody(request, limit); }
     catch (error) { if (error instanceof SyntaxError) error.statusCode = 400; throw error; }
   };
-  const { dashboardForRequest, loadSharedDashboard, invalidateDashboard, performanceSnapshot,
+  const { dashboardForRequest, loadSharedDashboard, invalidateDashboard,
     openThreadOnce, raiseEvent } = snapshot;
   // While a record exists: the sweep each tick, and a dashboard load each `claudeQuestionReloadMs` while a question is open, so the
   // close check needs no client. With no record there is no timer.
@@ -1381,7 +1379,7 @@ export function createAsbServer({
             const headers = { etag: entry.etag, 'cache-control': 'no-store' };
             const gzip = acceptsGzip(request.headers['accept-encoding']);
             if (gzip && !entry.gzip) entry.gzip = gzipHead(`${entry.list.slice(0, -1)},`);
-            const rest = JSON.stringify({ stale: true, savedAtMs: stale.savedAtMs, performance: performanceSnapshot() });
+            const rest = JSON.stringify({ stale: true, savedAtMs: stale.savedAtMs });
             response.writeHead(200, { 'content-type': 'application/json; charset=utf-8', ...headers,
               ...(gzip ? { 'content-encoding': 'gzip', vary: 'Accept-Encoding' } : {}) });
             response.end(gzip ? gzipWithTail(entry.gzip, rest.slice(1)) : `${rest.slice(0, -1)},${entry.list.slice(1)}`);
@@ -1425,21 +1423,17 @@ export function createAsbServer({
         const headers = { etag, 'cache-control': 'no-store' };
         const gzip = acceptsGzip(request.headers['accept-encoding']);
         if (request.headers['if-none-match'] === etag) {
-          dashboardNotModified += 1;
           response.writeHead(304, headers);
           response.end();
           return;
         }
-        // The list compresses once; the time and the counters go after it as the short tail of each reply.
-        if (gzip && !entry.gzip) { compressedLists += 1; entry.gzip = gzipHead(`${list.slice(0, -1)},`); }
-        const performance = performanceSnapshot();
-        performance.dashboard.notModified = dashboardNotModified;
-        performance.dashboard.compressedLists = compressedLists;
-        const rest = JSON.stringify({ generatedAtMs, performance });
+        // The list compresses once; the time goes after it as the short tail of each reply.
+        if (gzip && !entry.gzip) entry.gzip = gzipHead(list.slice(0, -1));
+        const rest = JSON.stringify({ generatedAtMs });
         response.writeHead(200, { 'content-type': 'application/json; charset=utf-8', ...headers,
           ...(gzip ? { 'content-encoding': 'gzip', vary: 'Accept-Encoding' } : {}) });
-        if (!gzip) { response.end(`${rest.slice(0, -1)},${list.slice(1)}`); return; }
-        response.end(gzipWithTail(entry.gzip, rest.slice(1)));
+        if (!gzip) { response.end(rest === '{}' ? list : `${rest.slice(0, -1)},${list.slice(1)}`); return; }
+        response.end(gzipWithTail(entry.gzip, rest === '{}' ? '}' : `,${rest.slice(1)}`));
       } catch (error) {
         sendJson(response, 500, {
           error: 'Failed to load dashboard data',

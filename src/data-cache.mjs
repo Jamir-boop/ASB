@@ -1,12 +1,12 @@
-export function rememberBounded(cache, key, value, limit, metrics = null, writeKey = '', evictionKey = '') {
+export const finiteNumber = (value) => typeof value === 'number' && Number.isFinite(value);
+
+export function rememberBounded(cache, key, value, limit) {
   if (!cache || limit <= 0) return;
-  if (metrics && writeKey) metrics[writeKey] = coerceMetric(metrics[writeKey]) + 1;
   if (cache.has(key)) cache.delete(key);
   cache.set(key, value);
   while (cache.size > limit) {
     const oldestKey = cache.keys().next().value;
     cache.delete(oldestKey);
-    if (metrics && evictionKey) metrics[evictionKey] = coerceMetric(metrics[evictionKey]) + 1;
   }
 }
 
@@ -16,10 +16,6 @@ export class SourceCache extends Map {
     this.defaultLimit = limit;
     this.budgets = new Map();
     this.activeScopes = null;
-  }
-
-  get limit() {
-    return [...this.budgets.values()].reduce((sum, budget) => sum + budget.limit, 0) || this.defaultLimit;
   }
 
   get(key, scope = '', limit = this.defaultLimit) {
@@ -34,10 +30,9 @@ export class SourceCache extends Map {
     if (!budget) {
       // Eight registered sources and one bounded scope for standalone readers.
       if (this.budgets.size === 9) this.dropScope(this.budgets.keys().next().value);
-      budget = { keys: new Set(), limit };
+      budget = { keys: new Set() };
       this.budgets.set(scope, budget);
     }
-    budget.limit = limit;
     if (refresh) budget.keys.delete(key);
     budget.keys.add(key);
     while (budget.keys.size > limit) {
@@ -47,14 +42,10 @@ export class SourceCache extends Map {
     }
   }
 
-  remember(key, value, scope = '', limit = this.defaultLimit, metrics = null, writeKey = '', evictionKey = '') {
+  remember(key, value, scope = '', limit = this.defaultLimit) {
     if (limit <= 0 || (scope && this.activeScopes && !this.activeScopes.has(scope))) return;
-    if (metrics && writeKey) metrics[writeKey] = coerceMetric(metrics[writeKey]) + 1;
-    const previousSize = this.size;
-    const existed = super.has(key);
     super.set(key, value);
     this.own(key, scope, limit, true);
-    if (metrics && evictionKey) metrics[evictionKey] = coerceMetric(metrics[evictionKey]) + previousSize + Number(!existed) - this.size;
   }
 
   delete(key) {
@@ -94,9 +85,4 @@ export function statSignature(stat) {
 export function sameFileSignature(a, b) {
   return a.size === b.size && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs
     && a.dev === b.dev && a.ino === b.ino;
-}
-
-function coerceMetric(value) {
-  const number = Number(value);
-  return Number.isFinite(number) ? number : 0;
 }

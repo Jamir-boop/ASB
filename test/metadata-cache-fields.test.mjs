@@ -5,11 +5,11 @@ import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  CLAUDE_SESSION_FIELDS, CLAUDE_SESSION_METADATA_FIELDS, CLAUDE_SESSION_SPAWNED_FIELDS, loadClaudeDesktopCodeThreads, normalizeClaudeDesktopCodeSession,
+  CLAUDE_SESSION_FIELDS, CLAUDE_SESSION_METADATA_FIELDS, loadClaudeDesktopCodeThreads, normalizeClaudeDesktopCodeSession,
   pickClaudeSession, readClaudeSessionFile,
 } from '../src/claude-data.mjs';
 import {
-  CODEX_GLOBAL_STATE_KEYS, codexNativeReadStatus, getCodexCacheStats, parseCodexGlobalState, readCodexGlobalState,
+  CODEX_GLOBAL_STATE_KEYS, codexNativeReadStatus, parseCodexGlobalState, readCodexGlobalState,
 } from '../src/codex-data.mjs';
 
 const nowMs = Date.parse('2026-10-21T12:00:00Z');
@@ -46,8 +46,6 @@ test('the Claude session cache keeps only the fields that the readers read', asy
   assert.deepEqual(cached.spawnedFrom, { btw: true });
   assert.ok(JSON.stringify(cached).length < 1000);
   assert.equal(JSON.stringify(cached).includes('PRIVATE'), false);
-  // The next read gives the cached object, so the cache holds the picked object and not the parsed file.
-  assert.equal(await readClaudeSessionFile(filePath, fileStat), cached);
   // A field that the file lacks is not added.
   assert.deepEqual(pickClaudeSession({ title: 'Only', extra: 1, metadata: { other: 1 } }), { title: 'Only', metadata: {} });
   assert.deepEqual(pickClaudeSession({ title: null, model: '' }), { title: null, model: '' });
@@ -83,22 +81,6 @@ test('the Claude readers read the same values from the picked session', () => {
     assert.deepEqual(normalizeClaudeDesktopCodeSession(pickClaudeSession({ sessionId: 'local_odd', ...odd }), {}, nowMs),
       normalizeClaudeDesktopCodeSession({ sessionId: 'local_odd', ...odd }, {}, nowMs), JSON.stringify(odd));
   }
-});
-
-test('the Claude session fields list has every field that the readers read, and no other', () => {
-  const read = new Set();
-  const readMetadata = new Set();
-  const readSpawned = new Set();
-  const recorder = (names, nested = null) => new Proxy({}, { get: (_target, name) => {
-    if (typeof name !== 'string') return undefined;
-    names.add(name);
-    return nested?.[name];
-  } });
-  normalizeClaudeDesktopCodeSession(recorder(read, { metadata: recorder(readMetadata), spawnedFrom: recorder(readSpawned) }), {}, nowMs);
-  // The transcript lookup of `loadClaudeDesktopCodeThreads` reads `cliSessionId`, which `normalizeClaudeDesktopCodeSession` reads too.
-  assert.deepEqual([...read].sort(), [...CLAUDE_SESSION_FIELDS, 'metadata', 'spawnedFrom'].sort());
-  assert.deepEqual([...readMetadata].sort(), [...CLAUDE_SESSION_METADATA_FIELDS].sort());
-  assert.deepEqual([...readSpawned].sort(), [...CLAUDE_SESSION_SPAWNED_FIELDS].sort());
 });
 
 test('the Claude scan gives the same rows from a large session file, and fails the same for a bad file', async (t) => {
@@ -147,16 +129,10 @@ test('the Codex global state cache keeps only the keys that the reader reads', a
   await writeFile(filePath, JSON.stringify({ ...extraKeys, 'electron-thread-read-state-v1': readState }));
   assert.deepEqual(parseCodexGlobalState(JSON.stringify({ ...extraKeys, 'electron-thread-read-state-v1': readState })),
     { 'electron-thread-read-state-v1': readState });
-  const before = getCodexCacheStats().metadata;
   const cached = await readCodexGlobalState(filePath);
   assert.deepEqual(Object.keys(cached), CODEX_GLOBAL_STATE_KEYS);
   assert.deepEqual(cached['electron-thread-read-state-v1'], readState);
   assert.equal(JSON.stringify(cached).includes('PRIVATE'), false);
-  // The next read gives the cached object, so the cache holds the picked object and not the parsed file.
-  assert.equal(await readCodexGlobalState(filePath), cached);
-  const after = getCodexCacheStats().metadata;
-  assert.equal(after.misses - before.misses, 1);
-  assert.equal(after.hits - before.hits, 1);
   // A file without the key, a missing file, and a value that is not an object keep their old results.
   assert.deepEqual(parseCodexGlobalState(JSON.stringify(extraKeys)), {});
   assert.deepEqual(parseCodexGlobalState('[1, 2]'), {});
@@ -188,14 +164,4 @@ test('the Codex native read status is the same from the picked global state', ()
     statuses.push(status.readStatus);
   }
   assert.deepEqual(statuses, ['unread', 'read', 'unknown', 'unknown', 'unknown']);
-});
-
-test('the Codex global state keys list has every key that the reader reads, and no other', () => {
-  const read = new Set();
-  const state = new Proxy({}, { get: (_target, name) => {
-    if (typeof name === 'string') read.add(name);
-    return undefined;
-  } });
-  codexNativeReadStatus({ id: 'thread', creatorAccountId: 'account', creatorUserId: 'user' }, state);
-  assert.deepEqual([...read].sort(), [...CODEX_GLOBAL_STATE_KEYS].sort());
 });

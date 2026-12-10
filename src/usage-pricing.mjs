@@ -158,7 +158,7 @@ export function lookupRate(table, model) {
   return rate;
 }
 
-const roundUsd = (value) => Math.round(value * 1e6) / 1e6;
+export const roundUsd = (value) => Math.round(value * 1e6) / 1e6;
 
 // USD by token type, the total, and the cache savings; null for a model with no rate (Unpriced).
 // Missing cache rates fall back to input pricing; Anthropic normally discounts reads and charges extra for writes.

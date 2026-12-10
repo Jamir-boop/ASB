@@ -50,16 +50,6 @@ export function positiveInteger(value, fallback) {
   return Number.isFinite(number) && number >= 0 ? Math.floor(number) : fallback;
 }
 
-export function durationSince(startedAtMs) {
-  return Math.max(0, Date.now() - startedAtMs);
-}
-
-export function hitRatePercent(hits, misses) {
-  const total = Number(hits || 0) + Number(misses || 0);
-  if (!total) return null;
-  return Math.round((Number(hits || 0) / total) * 100);
-}
-
 export async function readJsonBody(request, limit = 64 * 1024) {
   let raw = '';
   // Decodes a character that two chunks split.

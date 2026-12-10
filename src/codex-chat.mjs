@@ -5,7 +5,7 @@ import { pipeline } from 'node:stream/promises';
 import zlib from 'node:zlib';
 import { cutText } from './activity-messages.mjs';
 import { chatBefore, chatFileEnd, chatFileIdentity, chatFileSnapshot, chatPage, chatSnapshotTag,
-  CHAT_HISTORY_LIMIT, CHAT_POSITION, filePosition, INVALID_CHAT_CURSOR, readChatTail } from './claude-chat.mjs';
+  CHAT_HISTORY_LIMIT, CHAT_POSITION, filePosition, INVALID_CHAT_CURSOR, readChatTail, recordAtMs } from './claude-chat.mjs';
 import { isPhonePeer } from './claude-data.mjs';
 import { applyPhoneAttachments } from './phone-files.mjs';
 
@@ -13,8 +13,6 @@ const MAX_TURNS = 30;
 const MAX_TEXT = 2_000;
 const MAX_NAME = 128;
 const MAX_TAIL_BYTES = 8 * 1024 * 1024;
-// A long log keeps only its newest turns; the reply takes the newest `limit` of them.
-const MAX_KEPT_TURNS = 200;
 const MAX_PACKED_HISTORY_BYTES = 8 * 1024 * 1024;
 // A compressed log cannot seek, so a very large one is read whole: the frame header refuses one over this cap before any
 // decompression, and a stream that still reaches it is refused too (never old turns as the newest).
@@ -82,11 +80,6 @@ export function getCodexChatStats() {
   return { ...chatMetrics };
 }
 
-const recordAtMs = (record) => {
-  const atMs = Date.parse(record?.timestamp);
-  return Number.isFinite(atMs) ? atMs : 0;
-};
-
 // A peer message wrapped with peerHeader: returns the peer turn, or null when the first line does not match the header shape.
 const peerTurn = (message, atMs) => {
   const newline = message.indexOf('\n');
@@ -121,7 +114,7 @@ const keptTurn = (turn) => {
 
 // The turns of one rollout, fed one line at a time, oldest first, before the limit and the size cut. Keeps the newest
 // `maxTurns` finished turns only. Pure: no I/O.
-function codexChatParser(maxTurns = MAX_KEPT_TURNS) {
+function codexChatParser(maxTurns) {
   const turns = [];
   // The session IDs of the phone rows that wrote to this session (from their peer header): a send_message to one is a reply.
   const phoneSessions = new Set();
@@ -222,14 +215,6 @@ function codexChatParser(maxTurns = MAX_KEPT_TURNS) {
     return { turns, dropped };
   };
   return { line, finish };
-}
-
-// The turns of one rollout text, oldest first, before the limit and the size cut. Pure: no I/O.
-export function parseCodexChat(text = '', { tools = false } = {}) {
-  const parser = codexChatParser();
-  for (const line of String(text).split('\n')) parser.line(line);
-  // Contract F: a phone turn's `Attached file:` lines lose the PC path; with `tools` they become `attachments`.
-  return parser.finish().turns.map((turn) => applyPhoneAttachments(turn, { tools }));
 }
 
 // The turns of a compressed log (`<rolloutPath>.zst`, while the plain log is gone), one line at a time through the async zstd

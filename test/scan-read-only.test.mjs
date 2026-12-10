@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { loadCodexDashboard, readThreadRows, readThreads } from '../src/codex-data.mjs';
+import { loadCodexDashboard } from '../src/codex-data.mjs';
 import { enrichThreads, normalizeDashboardThreads, normalizeThread, threadTree } from '../src/insights.mjs';
 import { buildSwitchboardDashboard, isSwitchboardRoot, loadSwitchboardDashboard } from '../src/switchboard.mjs';
 
@@ -158,45 +158,4 @@ test('the dashboard of frozen reader results is the same in each scan, with or w
   assert.deepEqual(await plain(), alone);
   // The same threads, given to the builder directly.
   assert.deepEqual(buildSwitchboardDashboard(results.codex.threads, [], nowMs).threads.map((row) => row.id), [uuid(1)]);
-});
-
-test('the kept thread query result is frozen and shared, and a scan of it changes nothing', async (t) => {
-  const dir = await temporaryDirectory(t, 'asb-scan-kept-rows-');
-  const databasePath = path.join(dir, 'state_5.sqlite');
-  const rollout = path.join(dir, 'rollout-root.jsonl');
-  const database = new DatabaseSync(databasePath);
-  database.exec('create table threads (id text primary key, rollout_path text, source text, thread_source text, title text, updated_at_ms integer, archived integer)');
-  const insert = database.prepare('insert into threads values (?, ?, ?, ?, ?, ?, 0)');
-  const child = JSON.stringify({ subagent: { thread_spawn: { parent_thread_id: uuid(1) } } });
-  insert.run(uuid(1), rollout, 'vscode', 'user', 'Root', nowMs - 3_000);
-  insert.run(uuid(2), rollout, child, 'subagent', 'Child', nowMs - 2_000);
-  insert.run(uuid(3), '', 'vscode', 'user', 'Other', nowMs - 1_000);
-  database.close();
-  await writeFile(rollout, `${JSON.stringify({ timestamp: new Date(nowMs - 1_000).toISOString(), type: 'event_msg', payload: { type: 'user_message', message: 'Synthetic request.' } })}\n`);
-  await utimes(databasePath, (nowMs - 60_000) / 1000, (nowMs - 60_000) / 1000);
-  const sessionIndexPath = path.join(dir, 'session_index.jsonl');
-  await writeFile(sessionIndexPath, `${JSON.stringify({ id: uuid(3), thread_name: 'Sidebar title' })}\n`);
-  const options = { databasePath, sessionIndexPath, globalStatePath: path.join(dir, 'absent'), nowMs, rolloutThreadFilter: isSwitchboardRoot };
-
-  const kept = await readThreadRows({ databasePath });
-  assert.equal(kept.length, 3);
-  assert.equal(Object.isFrozen(kept) && kept.every(Object.isFrozen), true);
-  assert.throws(() => { kept[0].title = 'Changed'; }, TypeError);
-  assert.throws(() => kept.sort(), TypeError);
-  // A second read is the kept result itself, and a reader of the public function still gets its own rows.
-  assert.equal(await readThreadRows({ databasePath }), kept);
-  const own = await readThreads({ databasePath });
-  assert.deepEqual(own, kept.map((row) => ({ ...row })));
-  assert.equal(Object.isFrozen(own[0]), false);
-  assert.notEqual(own[0], kept[0]);
-
-  const first = await loadCodexDashboard(options);
-  const second = await loadCodexDashboard(options);
-  assert.deepEqual(second.threads, first.threads);
-  assert.equal(await readThreadRows({ databasePath }), kept);
-  // The signals of the log are on the thread, not on the row of the kept result.
-  const thread = (id) => first.threads.find((item) => item.id === id);
-  assert.equal(thread(uuid(1)).latestUserMessageAtMs > 0, true);
-  assert.equal(Object.hasOwn(kept.find((row) => row.id === uuid(1)), 'latestUserMessageAtMs'), false);
-  assert.equal(thread(uuid(3)).title, 'Sidebar title');
 });

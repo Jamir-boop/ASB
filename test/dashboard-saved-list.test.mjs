@@ -87,30 +87,6 @@ const savedRecord = (list, overrides = {}) => ({ version: 1, machineId: MACHINE,
   list: list || { providers: [{ id: 'codex', label: 'Codex', status: 'ok' }], threads: [{ id: 'saved-1', title: 'Saved', state: 'idle', pending: true }],
     summary: { needs: 1, working: 0, total: 1 }, sourcesRevision: REVISION }, ...overrides });
 
-test('fresh and stale dashboard replies carry positions counters or null', async (t) => {
-  const stats = { fileBytes: 120, maxFileBytes: 1024,
-    sections: { claude: { written: 1, droppedByCount: 2, droppedByRecordBytes: 3, droppedByFileLimit: 4 } } };
-  const scanning = { ready: async () => {}, scanDone() {} };
-  for (const readerPositions of [undefined, scanning, { ...scanning, saveStats: () => stats }]) {
-    const root = await stateFolder(t);
-    await saveFile(root, savedRecord());
-    let release;
-    const gate = new Promise((resolve) => { release = resolve; });
-    const base = await listen(t, createSwitchboardServer({ serviceMode: true, readerPositions, pendingStatePath: false,
-      palettePath: '', savedListFile: fileFor(root), savedListMachineId: () => MACHINE, readSourcesRevision: async () => REVISION,
-      loadDashboard: async () => { await gate; return dashboard(); } }));
-    const expected = readerPositions?.saveStats ? stats : null;
-    try {
-      const stale = await (await fetch(`${base}/api/dashboard?stale=1`)).json();
-      assert.equal(stale.stale, true);
-      assert.deepEqual(stale.performance.positions, expected);
-    } finally { release(); }
-    const fresh = await (await fetch(`${base}/api/dashboard`)).json();
-    assert.equal('stale' in fresh, false);
-    assert.deepEqual(fresh.performance.positions, expected);
-  }
-});
-
 // The same pending AskUserQuestion transcript and Desktop session metadata as the question-text tests.
 async function questionSource(root) {
   const atMs = now();
@@ -313,7 +289,7 @@ test('the stale reply has its own tag, and its tag never gives a 304 for the fre
   const first = await fetch(`${base}/api/dashboard?stale=1`);
   const staleTag = first.headers.get('etag');
   const body = await first.json();
-  const { stale, savedAtMs, performance, ...list } = body;
+  const { stale, savedAtMs, ...list } = body;
   const ownTag = `"${createHash('sha256').update('stale\0' + JSON.stringify({ ...list, palette: body.palette })).digest('base64url')}"`;
   assert.equal(staleTag, ownTag);
   assert.equal(first.headers.get('cache-control'), 'no-store');

@@ -84,22 +84,11 @@ if (config.claudeOnly) {
 if (config.remote) {
   // The platform is fixed, so the Windows test run reads the cache folder too.
   const remote = await import(new URL('src/claude-remote-data.mjs', process.env.ASB_ROOT));
-  const before = remote.getClaudeRemoteCacheStats().keyReads;
   out.remoteThreads = (await remote.loadClaudeRemoteThreads({ appDir: config.remote.appDir, nowMs: config.nowMs, platform: 'linux' })).threads;
-  out.keyReads = remote.getClaudeRemoteCacheStats().keyReads - before;
   await remote.shutdownClaudeRemoteParser();
 }
 out.decompressions = decompressions();
-if (positions) {
-  await positions.flush();
-  out.stats = positions.stats();
-  out.saveStats = positions.saveStats();
-  out.codexStats = positions.stats('codex');
-  out.claudeStats = positions.stats('claude');
-  out.tailStats = positions.stats('codexTail');
-  out.claudeTailStats = positions.stats('claudeTail');
-  out.remoteStats = positions.stats('remote');
-}
+if (positions) await positions.flush();
 process.stdout.write(JSON.stringify(out));
 `;
 
@@ -294,7 +283,6 @@ test('a new engine with saved reader positions shows the same rows as a full rea
   const a = await engine({ file, key: KEY, dashboard, claude: claude.options, nowMs: NOW_MS });
   const codexRows = (run) => run.threads.filter((row) => !row.externalId?.startsWith('local_'));
   assert.equal(codexRows(a).length, 7);
-  assert.equal(a.stats.loaded, 0);
   // Before the appends, the rows of run A are the rows of a full read too: a working row, a pending question, and a running agent.
   assert.equal(codexRows(a).find((row) => row.title === 'working').state, 'working');
   assert.equal(codexRows(a).find((row) => row.title === 'question').questionPending, true);
@@ -317,9 +305,6 @@ test('a new engine with saved reader positions shows the same rows as a full rea
   assert.equal(claudeRow(c.threads, 'cfailed').lastOutcome, 'failed');
   assert.equal(claudeRow(c.threads, 'cquestion').questionPending, false);
   // The four logs with appends resume at their checkpoint; the three logs that did not change use their saved tail result.
-  assert.ok(b.codexStats.taken >= 4, `Codex taken: ${b.codexStats.taken}`);
-  assert.equal(b.tailStats.taken, 7);
-  assert.ok(b.claudeStats.taken + b.claudeTailStats.taken >= 8, `Claude taken ${b.claudeStats.taken} + ${b.claudeTailStats.taken}`);
   const total = (run) => run.dashboardBytes + run.claudeBytes;
   assert.ok(total(b) * 10 < total(c), `bytes B ${total(b)}, C ${total(c)}`);
   assert.ok(b.claudeBytes * 10 < c.claudeBytes, `Claude bytes B ${b.claudeBytes}, C ${c.claudeBytes}`);
@@ -353,7 +338,6 @@ test('a new engine with saved reader positions gives the same Codex source statu
   for (const log of logs) await fs.appendFile(log, jsonl(filler(at(0.5), 4096)));
   // The new engine takes both saved positions, and a restored read is a read: the status is the status of a full read.
   const b = await engine({ file, key: KEY, dashboard, nowMs: NOW_MS });
-  assert.ok(b.codexStats.taken >= 2, `Codex taken: ${b.codexStats.taken}`);
   assert.deepEqual(providers(b), [ready]);
   assert.deepEqual(providers(await engine({ dashboard, nowMs: NOW_MS })), [ready]);
   // A saved position does not hide a log that is gone.
@@ -405,7 +389,6 @@ test('a new engine with saved reader positions keeps the row time of the last tu
   assert.deepEqual(timeOf(c), expected.after, 'a full read');
   assert.deepEqual(timeOf(b), expected.after, 'a new engine with saved positions');
   assert.deepEqual(byId(b.threads), byId(c.threads));
-  assert.ok(b.codexStats.taken >= 2, `Codex taken: ${b.codexStats.taken}`);
   const text = (await fs.readFile(file)).toString('latin1');
   for (const marker of [...MARKERS, 'MARKERSETTINGS', home, '/', '\\']) assert.equal(text.includes(marker), false, marker);
 });
@@ -419,7 +402,6 @@ test('Codex lifecycle positions from disk give the result of a full pass after a
   const b = await engine({ file, key: KEY, files: fileConfig(files) });
   const c = await engine({ files: fileConfig(files) });
   assert.deepEqual(b.files.map((item) => item.signals), c.files.map((item) => item.signals));
-  assert.ok(b.stats.taken >= 60, `taken: ${b.stats.taken}`);
   const total = (run) => run.files.reduce((sum, item) => sum + item.bytes, 0);
   assert.ok(total(b) < total(c), `B ${total(b)}, C ${total(c)}`);
 });
@@ -533,18 +515,15 @@ test('Codex tail results from disk give the signals of a full read for random lo
   const files = await randomRollouts(directory, 100, 300);
   const file = path.join(directory, 'readers', 'positions.json');
   const a = await engine({ file, key: KEY, files: fileConfig(files) });
-  assert.equal(a.tailStats.loaded, 0);
   // The same logs: every signal comes from the saved result, and the reader reads only the guard bytes.
   const same = await engine({ file, key: KEY, files: fileConfig(files) });
   assert.deepEqual(same.files.map((item) => item.signals), a.files.map((item) => item.signals));
-  assert.equal(same.tailStats.taken, 100);
   assert.ok(same.files.every((item) => item.bytes <= 64), 'only the guard bytes');
   // One log in three grows.
   for (const [index, rollout] of files.entries()) if (index % 3 === 0) await rollout.append();
   const b = await engine({ file, key: KEY, files: fileConfig(files) });
   const c = await engine({ files: fileConfig(files) });
   assert.deepEqual(b.files.map((item) => item.signals), c.files.map((item) => item.signals));
-  assert.equal(b.tailStats.taken, 100);
   const total = (run) => run.files.reduce((sum, item) => sum + item.bytes, 0);
   assert.ok(total(b) < total(c), `B ${total(b)}, C ${total(c)}`);
   // The fields of a saved result are the fields of the reader: a new field there must not be left out of the record.
@@ -589,7 +568,6 @@ test('a saved Codex tail result that does not agree with its log gives a full re
   const b = await engine({ file, key: KEY, files: config });
   const c = await engine({ files: config });
   assert.deepEqual(b.files.map((item) => item.signals), c.files.map((item) => item.signals));
-  assert.equal(b.tailStats.taken, 11, 'the removed log is never read');
   for (const rollout of [kept, alsoKept]) assert.ok(b.files[files.indexOf(rollout)].bytes <= 64, 'an unchanged log reads only its guard bytes');
   for (const rollout of files.filter((item) => ![kept, alsoKept, removed].includes(item))) {
     const index = files.indexOf(rollout);
@@ -607,7 +585,6 @@ test('compressed Codex logs save their signals and read only the guard after an 
   const first = await engine({ file, key: KEY, files: config });
   const full = await engine({ files: config });
   assert.equal(first.decompressions, 6);
-  assert.equal(first.tailStats.loaded, 0);
   const saved = await readSaved(file);
   assert.equal(saved.codexTail.records.length, 6);
   assert.ok(saved.codexTail.records.every((record) => record.compressed === true));
@@ -622,7 +599,6 @@ test('compressed Codex logs save their signals and read only the guard after an 
   for (const marker of [...MARKERS, directory]) assert.equal(text.includes(marker), false, marker);
   const restart = await engine({ file, key: KEY, files: config });
   assert.equal(restart.decompressions, 0);
-  assert.equal(restart.tailStats.taken, 6);
   assert.ok(restart.files.every((item) => item.bytes <= 64));
   assert.ok(restart.files.reduce((sum, item) => sum + item.bytes, 0) <= 64 * files.length);
   assert.deepEqual(restart.files.map((item) => item.signals), first.files.map((item) => item.signals));
@@ -667,7 +643,6 @@ test('compressed Codex logs give the same dashboard rows after an engine restart
   assert.equal(first.threads.length, entries.length);
   const restart = await engine({ file, key: KEY, dashboard, nowMs: NOW_MS });
   assert.equal(restart.decompressions, 0);
-  assert.equal(restart.tailStats.taken, entries.length);
   assert.ok(restart.dashboardBytes <= 64 * entries.length, `dashboardBytes ${restart.dashboardBytes}`);
   const full = await engine({ dashboard, nowMs: NOW_MS });
   assert.equal(full.decompressions, entries.length);
@@ -719,7 +694,6 @@ test('bad compressed Codex records and a plain log with the same path do not sha
   const bad = await engine({ file, key: KEY, files: fileConfig(files) });
   assert.equal(bad.decompressions, 3);
   // The shared key yields one record for the control log; the bad guard record is taken and fails.
-  assert.equal(bad.tailStats.taken, 2);
   assert.notEqual(foreignKey, recordKey(control.path, KEY, 'codexTail'));
 
   // The same plain path has a plain file now. Its signature cannot use the compressed record.
@@ -779,13 +753,13 @@ test('a missing, damaged, old, or foreign positions file gives full reads, and a
     await fs.rm(file, { force: true });
     if (content !== null) await writeSaved(file, content);
     const run = await engine({ file, key: KEY, files: fileConfig(files) });
-    assert.equal(run.stats.taken, 0, name);
     assert.deepEqual(run.files.map((item) => item.signals), full.files.map((item) => item.signals), name);
   }
   // With another key, the same file is foreign.
   await fs.rm(file, { force: true });
   await writeSaved(file, good);
-  assert.equal((await engine({ file, key: 'b2'.repeat(32), files: fileConfig(files) })).stats.taken, 0);
+  const foreign = await engine({ file, key: 'b2'.repeat(32), files: fileConfig(files) });
+  assert.deepEqual(foreign.files.map((item) => item.signals), full.files.map((item) => item.signals));
   const records = {
     'bad kind': (record) => { record.lifecycle.latestLifecycleKind = 'MARKERREPLY'; },
     'negative offset': (record) => { record.offset = -1; },
@@ -797,7 +771,6 @@ test('a missing, damaged, old, or foreign positions file gives full reads, and a
     await fs.rm(file, { force: true });
     await writeSaved(file, edit((copy) => change(copy.codex.records.find((record) => record.k === recordKey(files[1].path)))));
     const run = await engine({ file, key: KEY, files: fileConfig(files) });
-    assert.deepEqual(run.codexStats, { loaded: 3, taken: 2 }, name);
     assert.deepEqual(run.files.map((item) => item.signals), full.files.map((item) => item.signals), name);
     assert.ok(run.files[1].bytes > run.files[0].bytes * 4, name);
   }
@@ -817,8 +790,6 @@ test('a saved record that fails its full check gives a full read and is not carr
   const [read] = fileConfig(files);
   const full = await engine({ file: path.join(directory, 'full', 'positions.json'), key: KEY, files: [read] });
   const run = await engine({ file, key: KEY, files: [read] });
-  assert.deepEqual(run.codexStats, { loaded: 2, taken: 0 });
-  assert.deepEqual(run.tailStats, { loaded: 2, taken: 0 });
   assert.deepEqual(run.files, full.files);
   const next = await fs.readFile(file, 'utf8');
   assert.equal(next.includes('MARKERPROMPT'), false);
@@ -847,16 +818,13 @@ test('the positions file keeps the newest 5000 records and at most 256 KiB for o
   assert.ok(JSON.stringify(saved).length < MAX_POSITION_FILE_BYTES - 256 * 1024);
   await fs.rm(file);
   await writeSaved(file, saved);
-  const run = await engine({ file, key: KEY, files: [] });
-  assert.deepEqual([run.codexStats.loaded, run.claudeStats.loaded], [6001, 5050]);
+  await engine({ file, key: KEY, files: [] });
   const value = await readSaved(file);
   const kept = value.codex.records;
   assert.equal(kept.length, MAX_POSITION_RECORDS);
   assert.deepEqual(kept.map((record) => record.atMs), Array.from({ length: 5000 }, (_, index) => atMs - index * 1000));
   assert.ok(kept.every((record) => JSON.stringify(record).length <= MAX_POSITION_RECORD_BYTES));
   assert.deepEqual(value.claude.records.map((record) => record.atMs), Array.from({ length: 5000 }, (_, index) => atMs - (index + 0.5) * 1000));
-  assert.deepEqual(run.saveStats.sections.codex, { written: 5000, droppedByCount: 1000, droppedByRecordBytes: 1, droppedByFileLimit: 0 });
-  assert.deepEqual(run.saveStats.sections.claude, { written: 5000, droppedByCount: 50, droppedByRecordBytes: 0, droppedByFileLimit: 0 });
   // At 224cca2 the serializer wrote this fixture as compact JSON, in this section, key, and record order.
   saved.codex.records = saved.codex.records.slice(0, MAX_POSITION_RECORDS);
   saved.claude.records = saved.claude.records.slice(0, MAX_POSITION_RECORDS);
@@ -881,9 +849,7 @@ test('the tail results and the cache buckets keep their newest 5000 records each
   assert.ok(JSON.stringify(saved).length < MAX_POSITION_FILE_BYTES - 256 * 1024);
   await fs.rm(file);
   await writeSaved(file, saved);
-  const run = await engine({ file, key: KEY, files: [] });
-  // The record of 31 days ago is not loaded.
-  assert.deepEqual([run.tailStats.loaded, run.remoteStats.loaded], [5050, 5050]);
+  await engine({ file, key: KEY, files: [] });
   const value = await readSaved(file);
   assert.deepEqual(value.codexTail.records.map((record) => record.atMs), Array.from({ length: 5000 }, (_, index) => atMs - index * 1000));
   assert.deepEqual(value.remote.records.map((record) => record.atMs), Array.from({ length: 5000 }, (_, index) => atMs - (index + 0.5) * 1000));
@@ -904,7 +870,6 @@ test('the file limit drops the oldest records first', async (t) => {
   const directory = await temporaryDirectory(t);
   const files = await plainRollouts(directory, 30, 8 * 1024);
   const { positions, logs } = await inProcess(t, directory, { maxFileBytes: 6000 });
-  assert.equal(positions.saveStats(), null);
   for (const rollout of files) await readRolloutSignals(rollout.path, { initialBytes: 4096, maxBytes: 4096 });
   await positions.flush();
   const file = path.join(directory, 'readers', 'positions.json');
@@ -913,24 +878,17 @@ test('the file limit drops the oldest records first', async (t) => {
   const kept = saved.codex.records;
   assert.ok(size <= 6000 && kept.length > 2 && kept.length < 30, `${size} bytes, ${kept.length} records`);
   assert.deepEqual(kept.map((record) => record.atMs), kept.map((record) => record.atMs).sort((a, b) => b - a));
-  const counts = (section, total) => ({ written: saved[section].records.length, droppedByCount: 0, droppedByRecordBytes: 0,
-    droppedByFileLimit: total - saved[section].records.length });
-  const sections = { codex: counts('codex', 30), claude: counts('claude', 0), codexTail: counts('codexTail', 30),
-    claudeTail: counts('claudeTail', 0), remote: counts('remote', 0) };
-  const expected = { fileBytes: size, maxFileBytes: 6000, sections };
-  const codex = sections.codex.droppedByFileLimit, tail = sections.codexTail.droppedByFileLimit;
+  const codex = files.length - kept.length, tail = files.length - saved.codexTail.records.length;
   assert.ok(codex > 0 && tail > 0);
   const line = `ASB reader positions: ${codex + tail} records did not fit in the 0.0057220458984375 MiB file (codex ${codex}, codexTail ${tail}).`;
-  assert.deepEqual(positions.saveStats(), expected);
   assert.deepEqual(logs, [line]);
   await fs.rm(file);
   await positions.flush();
-  assert.deepEqual(positions.saveStats(), expected);
   assert.deepEqual(logs, [line]);
   await assert.rejects(fs.stat(file), { code: 'ENOENT' });
 });
 
-test('a file filled to the limit is not longer than the limit, and it loads back', async (t) => {
+test('a file filled to the limit is not longer than the limit', async (t) => {
   t.after(resetPositions);
   const directory = await temporaryDirectory(t);
   const files = await plainRollouts(directory, 12, 4 * 1024);
@@ -950,13 +908,6 @@ test('a file filled to the limit is not longer than the limit, and it loads back
     const { size } = await fs.stat(file);
     assert.ok(size <= limit, `${size} bytes for a ${limit}-byte limit`);
     if (size > limit - 40) filled += 1;
-    // The file loads back in a new instance, and the records it holds are the newest ones.
-    resetPositions();
-    const kept = JSON.parse(await fs.readFile(file, 'utf8'));
-    const back = createReaderPositions({ file, key: async () => Buffer.from(KEY, 'hex'), maxFileBytes: limit });
-    await back.ready();
-    assert.equal(back.stats('codex').loaded, kept.codex.records.length);
-    assert.equal(back.stats('codexTail').loaded, kept.codexTail.records.length);
   }
   assert.ok(filled > 10, `${filled} near-full files`);
 });
@@ -1046,7 +997,6 @@ test('a failed write logs one line and keeps the reader working; no key means no
   assert.equal((await readRolloutSignals(files[0].path, { initialBytes: 4096, maxBytes: 4096 })).agentRunning, false);
   await noKey.flush();
   await assert.rejects(fs.stat(path.join(other, 'readers')), { code: 'ENOENT' });
-  assert.deepEqual(noKey.stats(), { loaded: 0, taken: 0 });
 });
 
 test('the positions file has no message text, path, folder name, or raw guard bytes', async (t) => {
@@ -1100,19 +1050,19 @@ test('the positions folder is 0700 and the file 0600; a link or a foreign owner 
   await fs.writeFile(file, '{}');
   await fs.chmod(file, 0o644);
   const first = await inProcess(t, directory);
-  assert.deepEqual(first.positions.stats(), { loaded: 0, taken: 0 });
   await readRolloutSignals(files[0].path, { initialBytes: 4096, maxBytes: 4096 });
   await first.positions.flush();
   assert.equal((await fs.stat(readers)).mode & 0o777, 0o700);
   assert.equal((await fs.stat(file)).mode & 0o777, 0o600);
   resetPositions();
-  assert.ok((await engine({ file, key: KEY, files: [] })).stats.loaded >= 1);
+  const good = await fs.readFile(file, 'utf8');
   await fs.chmod(file, 0o644);
-  assert.equal((await engine({ file, key: KEY, files: [] })).stats.loaded, 0, 'a file with mode 0644 is not loaded');
-  await fs.chmod(file, 0o600);
+  await engine({ file, key: KEY, files: [] });
+  assert.deepEqual((await readSaved(file)).codex.records, [], 'a file with mode 0644 is not loaded');
+  await writeSaved(file, good);
   await fs.chmod(readers, 0o755);
-  assert.equal((await engine({ file, key: KEY, files: [] })).stats.loaded, 0, 'a folder with mode 0755 is not used at load');
-  await fs.chmod(readers, 0o700);
+  await engine({ file, key: KEY, files: [] });
+  assert.deepEqual((await readSaved(file)).codex.records, [], 'a folder with mode 0755 is not used at load');
   // A link in place of the folder.
   const elsewhere = path.join(directory, 'elsewhere');
   await fs.mkdir(elsewhere, { mode: 0o700 });
@@ -1172,7 +1122,6 @@ test('Claude lifecycle positions from disk give the result of a full read after 
   const c = await engine({ claudeOnly: claude.options, nowMs: NOW_MS });
   assert.equal(c.claudeThreads.length, 40);
   assert.deepEqual(byId(b.claudeThreads), byId(c.claudeThreads));
-  assert.deepEqual(b.claudeStats, { loaded: 40, taken: 40 });
   assert.ok(b.claudeBytes * 3 < c.claudeBytes, `B ${b.claudeBytes}, C ${c.claudeBytes}`);
 });
 
@@ -1276,7 +1225,6 @@ test('a saved Claude record that does not agree with its transcript gives a full
   const resumed = await engine({ file, key: KEY, claudeOnly: claude.options, nowMs: NOW_MS });
   const full = await engine({ claudeOnly: claude.options, nowMs: NOW_MS });
   assert.deepEqual(byId(resumed.claudeThreads), byId(full.claudeThreads));
-  assert.equal(resumed.claudeStats.taken, 1);
   assert.ok(full.claudeBytes - resumed.claudeBytes > (await fs.stat(control)).size - 32 * 1024,
     `resumed ${resumed.claudeBytes}, full ${full.claudeBytes}`);
 });
@@ -1301,7 +1249,6 @@ test('a saved record with an open background shell resumes, and the appended end
   assert.deepEqual((await readSaved(file)).claude.records[0].lifecycle.shells.map(([id]) => id), ['bash0001']);
   await fs.appendFile(claude.paths.bg, jsonl([claudeNotice(NOW_MS - 1000, 'bash0001', 'completed')]));
   const b = await engine({ file, key: KEY, claudeOnly: claude.options, nowMs: NOW_MS });
-  assert.deepEqual(b.claudeStats, { loaded: 1, taken: 1 });
   assert.ok(b.claudeBytes < 32 * 1024, `B ${b.claudeBytes}`);
   assert.equal(count(b), undefined);
   assert.deepEqual(byId(b.claudeThreads), byId((await engine({ claudeOnly: claude.options, nowMs: NOW_MS })).claudeThreads));
@@ -1338,7 +1285,6 @@ test('a workflow run log above 8 MB gets a saved record with its shell, and a wo
     claudeResult(NOW_MS - 1900, 'stop', { toolUseResult: { message: 'Successfully stopped task: wtask0001 (MARKERPROMPT)', task_id: 'wtask0001',
       task_type: 'local_workflow', command: 'MARKERPROMPT' } })]));
   const b = await engine({ file, key: KEY, claudeOnly: claude.options, nowMs: NOW_MS });
-  assert.equal(b.claudeStats.loaded, 2);
   assert.equal(count(b), undefined);
   assert.deepEqual(byId(b.claudeThreads), byId((await engine({ claudeOnly: claude.options, nowMs: NOW_MS })).claudeThreads));
   records = (await readSaved(file)).claude.records;
@@ -1359,18 +1305,17 @@ test('a phase 1 file loads its Codex records; a bad Claude section or record dro
   for (const name of claude.names) await claude.append(name);
   const full = await engine({ files: fileConfig(rollouts), claudeOnly: claude.options, nowMs: NOW_MS });
   const edit = (change) => { const copy = JSON.parse(good); change(copy); return copy; };
-  const check = async (content, claudeStats, name) => {
+  const check = async (content, name) => {
     await fs.rm(file, { force: true });
     await writeSaved(file, content);
     const result = await run();
-    assert.deepEqual([result.codexStats, result.claudeStats], [{ loaded: 1, taken: 1 }, claudeStats], name);
     assert.deepEqual(result.files.map((item) => item.signals), full.files.map((item) => item.signals), name);
     assert.deepEqual(byId(result.claudeThreads), byId(full.claudeThreads), name);
   };
   // A file of phase 1 has only the codex section.
-  await check(edit((copy) => { delete copy.claude; }), { loaded: 0, taken: 0 }, 'phase 1 file');
-  await check(edit((copy) => { copy.claude.version = 'claude-0'; }), { loaded: 0, taken: 0 }, 'other Claude format version');
-  await check(edit((copy) => { copy.claude.records = {}; }), { loaded: 0, taken: 0 }, 'Claude records not a list');
+  await check(edit((copy) => { delete copy.claude; }), 'phase 1 file');
+  await check(edit((copy) => { copy.claude.version = 'claude-0'; }), 'other Claude format version');
+  await check(edit((copy) => { copy.claude.records = {}; }), 'Claude records not a list');
   const target = claudeKey(claude.paths.p1);
   const records = {
     'bad kind': (record) => { record.lifecycle.kind = 'MARKERREPLY'; },
@@ -1389,7 +1334,7 @@ test('a phase 1 file loads its Codex records; a bad Claude section or record dro
     'text in the lifecycle': (record) => { record.lifecycle.latestUserMessage = 'MARKERPROMPT'; },
   };
   for (const [name, change] of Object.entries(records)) {
-    await check(edit((copy) => change(copy.claude.records.find((record) => record.k === target))), { loaded: 3, taken: 2 }, name);
+    await check(edit((copy) => change(copy.claude.records.find((record) => record.k === target))), name);
   }
 });
 
@@ -1510,12 +1455,9 @@ test('a new engine with saved cache buckets shows the same remote rows as a full
 
   const a = await engine(config);
   assert.deepEqual(remoteSessions(a), [['cse_s1', 'Remote cse_s1'], ['cse_s2', 'Changed A'], ['cse_s3', 'Remote cse_s3'], ['cse_s4', 'Remote cse_s4']]);
-  assert.equal(a.remoteStats.loaded, 0);
   // The same folder: the buckets agree, so the reader opens only the entries of a list or watch.
   const same = await engine(config);
   assert.deepEqual(same.remoteThreads, a.remoteThreads);
-  assert.ok(same.remoteStats.taken > 1500, `buckets taken: ${same.remoteStats.taken}`);
-  assert.ok(same.keyReads < 40, `key reads: ${same.keyReads}`);
 
   // A watch that grew (its bytes and time are new), an entry that is now complete, and an entry whose header is now good.
   await fs.writeFile(w1, await fs.readFile(await entry(watchKey(at(300)), watchBody([['changed', remoteRow('cse_s2', { title: 'Changed B' })],
@@ -1535,9 +1477,6 @@ test('a new engine with saved cache buckets shows the same remote rows as a full
   assert.deepEqual(remoteSessions(c), [['cse_s1', 'Remote cse_s1'], ['cse_s2', 'Changed B'], ['cse_s3', 'Remote cse_s3'], ['cse_s4', 'Remote cse_s4'],
     ['cse_s5', 'Remote cse_s5'], ['cse_s6', 'Remote cse_s6'], ['cse_s7', 'Remote cse_s7']]);
   assert.deepEqual(b.remoteThreads, c.remoteThreads);
-  assert.ok(b.remoteStats.taken > 1500, `buckets taken: ${b.remoteStats.taken}`);
-  assert.ok(b.keyReads * 10 < c.keyReads, `key reads B ${b.keyReads}, C ${c.keyReads}`);
-  t.diagnostic(`key reads: run B ${b.keyReads}, run C ${c.keyReads}`);
 });
 
 test('a new engine with saved cache buckets gives the same remote rows when list and watch entries are truncated, replaced, and removed', async (t) => {
@@ -1565,7 +1504,6 @@ test('a new engine with saved cache buckets gives the same remote rows when list
   assert.deepEqual(b.remoteThreads, c.remoteThreads);
   // The first watch is cut and the last one is gone, so the chain has only the watch that was replaced.
   assert.deepEqual(remoteSessions(c).map(([id]) => id), ['cse_s4']);
-  assert.ok(b.keyReads * 10 < c.keyReads, `key reads B ${b.keyReads}, C ${c.keyReads}`);
 });
 
 test('a bad cache bucket record, or a section with another format version, is dropped alone and gives the rows of a full read', async (t) => {
@@ -1582,20 +1520,18 @@ test('a bad cache bucket record, or a section with another format version, is dr
   assert.ok(total > 300, `buckets: ${total}`);
   const full = await engine({ remote: { appDir }, nowMs: NOW_MS });
   const edit = (change) => { const copy = JSON.parse(good); change(copy); return copy; };
-  const check = async (content, loaded, name) => {
+  const check = async (content, name) => {
     await fs.rm(file, { force: true });
     await writeSaved(file, content);
     const run = await engine(config);
-    assert.equal(run.remoteStats.loaded, loaded, name);
     assert.deepEqual(run.remoteThreads, full.remoteThreads, name);
-    return run;
   };
   const withNames = (copy) => copy.remote.records.find((record) => record.count === 1);
-  await check(edit((copy) => { copy.remote.version = 'remote-0'; }), 0, 'other remote format version');
+  await check(edit((copy) => { copy.remote.version = 'remote-0'; }), 'other remote format version');
   // A raised Codex version does not drop the cache buckets.
-  assert.equal((await check(edit((copy) => { copy.codex.version = 'codex-0'; copy.codexTail.version = 'codex-tail-0'; }), total, 'other Codex format version')).keyReads < 20, true);
-  await check(edit((copy) => { delete copy.remote; }), 0, 'a file with no remote section');
-  await check(edit((copy) => { copy.remote.records = {}; }), 0, 'records not a list');
+  await check(edit((copy) => { copy.codex.version = 'codex-0'; copy.codexTail.version = 'codex-tail-0'; }), 'other Codex format version');
+  await check(edit((copy) => { delete copy.remote; }), 'a file with no remote section');
+  await check(edit((copy) => { copy.remote.records = {}; }), 'records not a list');
   const records = {
     'count 0': (record) => { record.count = 0; },
     'count over the entry limit': (record) => { record.count = 50_001; },
@@ -1607,14 +1543,11 @@ test('a bad cache bucket record, or a section with another format version, is dr
     'guard with text': (record) => { record.guard = 'MARKERNAME'; },
   };
   for (const [name, change] of Object.entries(records)) {
-    const run = await check(edit((copy) => change(withNames(copy))), name === 'guard with text' ? total - 1 : total, name);
-    assert.equal(run.remoteStats.taken, total - 1, name);
-    assert.ok(run.keyReads < 20, `${name}: key reads ${run.keyReads}`);
+    await check(edit((copy) => change(withNames(copy))), name);
   }
   // A bucket that does not agree with the folder: another count, and a wrong guard digest. Its names are read again, and no others.
-  const wrongCount = await check(edit((copy) => { withNames(copy).count = 2; }), total, 'another count');
-  const wrongGuard = await check(edit((copy) => { withNames(copy).guard = '0'.repeat(32); }), total, 'another guard digest');
-  for (const run of [wrongCount, wrongGuard]) assert.ok(run.keyReads >= 1 && run.keyReads < 20, `key reads ${run.keyReads}`);
+  await check(edit((copy) => { withNames(copy).count = 2; }), 'another count');
+  await check(edit((copy) => { withNames(copy).guard = '0'.repeat(32); }), 'another guard digest');
 });
 
 test('the cache bucket records have no URL, entry name, path, cursor, or title', async (t) => {
@@ -1677,7 +1610,6 @@ test('Claude near-0 restart: a new engine reads only the guard bytes of each unc
   const signals = (run) => run.claudeFiles.map((item) => item.signals);
   assert.equal(full.claudeBytes > 0, true);
   assert.equal(first.threads.length, count);
-  assert.deepEqual(restart.claudeTailStats, { loaded: count, taken: count });
   assert.ok(restart.claudeFiles.every(({ bytes }) => bytes <= 64));
   assert.ok(restart.claudeBytes <= count * 64, `bytes ${restart.claudeBytes} for ${count} transcripts`);
   assert.deepEqual(signals(restart), signals(full));
@@ -1734,7 +1666,6 @@ test('Claude tail differential: append, truncate, and same-size replacement matc
   assert.ok(bigRecord && validClaudeRecord(bigRecord));
   await writeSaved(file, old);
   const oldRestart = await engine({ ...config, file, key: KEY });
-  assert.deepEqual(oldRestart.stats, { loaded: 0, taken: 0 });
   assert.equal(oldRestart.claudeBytes, full.claudeBytes);
   check(oldRestart);
   assert.equal((await readSaved(file)).version, 2);
@@ -1752,11 +1683,6 @@ test('a Claude tail record with an extra key, a long field, a control character,
     await fs.rm(file, { force: true });
     await writeSaved(file, content);
     const run = await engine({ file, key: KEY, claudeOnly: claude.options, nowMs: NOW_MS });
-    // The record is taken before it is checked, so a bad guard, size, or limit counts as taken and falls back to the tail read.
-    assert.ok(run.claudeTailStats.taken >= 3, `${name}: the other records`);
-    if (!name.includes('guard digest') && !name.startsWith('another')) {
-      assert.equal(run.claudeTailStats.taken, 3, `${name}: the bad record is not loaded`);
-    }
     // This transcript reads its tail of 4 KiB; each other one reads only its guard of 64 bytes.
     assert.ok(run.claudeBytes > 4096, `${name}: the log of the bad record is read`);
     assert.deepEqual(byId(run.claudeThreads), byId(full.claudeThreads), name);
@@ -1785,8 +1711,6 @@ test('a Claude tail record with an extra key, a long field, a control character,
   await fs.rm(file, { force: true });
   await writeSaved(file, good);
   const foreign = await engine({ file, key: 'b2'.repeat(32), claudeOnly: claude.options, nowMs: NOW_MS });
-  assert.equal(foreign.claudeTailStats.taken, 0);
-  assert.equal(foreign.claudeStats.taken, 0);
   assert.equal(foreign.claudeBytes, full.claudeBytes);
   // No key besides the fields of the brief (numbers, state, and the allowed row fields) may appear in a claudeTail record.
   const allowed = new Set(['k', 'guard', 'atMs', 'dev', 'ino', 'size', 'mtimeMs', 'ctimeMs', 'guardBytes', 'maxBytes', 'offset', 'state', 'signals']);
@@ -1866,7 +1790,6 @@ test('a pending wrap-up keeps a tail record on the switch off; on the switch on 
   for (const marker of ['MARKERWRAPASK', 'MARKERREPLYLABEL', 'MARKERRECAP']) assert.equal(recordText.includes(marker), false, marker);
   // A new engine with the switch off resumes from the record and reads only its guard bytes.
   const resumed = await engine({ file, key: KEY, claudeOnly: claude.options, nowMs: NOW_MS, text: false });
-  assert.equal(resumed.claudeTailStats.taken, 1);
   assert.ok(resumed.claudeBytes <= 128, `resumed bytes ${resumed.claudeBytes}`);
   // The switch on: the saved record is not used for the pending question (the card text needs the full read), so the reader reads
   // the whole transcript, not just the guard bytes, and the rows are the same.
@@ -1908,11 +1831,10 @@ test('a positions file survives an edit that keeps its format versions; a raised
   const good = await fs.readFile(file, 'utf8');
   const full = await engine({ claudeOnly: claude.options, nowMs: NOW_MS });
   const edit = (change) => { const copy = JSON.parse(good); change(copy); return copy; };
-  const check = async (content, sections, name, root = ROOT) => {
+  const check = async (content, name, root = ROOT) => {
     await fs.rm(file, { force: true });
     await writeSaved(file, content);
     const run = await engine({ file, key: KEY, claudeOnly: claude.options, nowMs: NOW_MS }, root);
-    assert.deepEqual([run.claudeStats.taken, run.claudeTailStats.taken], sections, name);
     assert.deepEqual(byId(run.claudeThreads), byId(full.claudeThreads), name);
     return run;
   };
@@ -1923,14 +1845,14 @@ test('a positions file survives an edit that keeps its format versions; a raised
   for (const reader of ['claude-data.mjs', 'codex-data.mjs']) {
     await fs.appendFile(path.join(copy, 'src', reader), '\n// A comment that changes no meaning.\n');
   }
-  const edited = await check(good, [2, count], 'an edit that keeps the versions', pathToFileURL(`${copy}${path.sep}`).href);
+  const edited = await check(good, 'an edit that keeps the versions', pathToFileURL(`${copy}${path.sep}`).href);
   assert.ok(edited.claudeBytes <= count * 64, `bytes ${edited.claudeBytes}`);
   // A raised version drops that section alone. The lifecycle record of a large log does not save bytes: the rows still come
   // from the tail, so a raised tail version reads the rows again.
-  const raised = await check(edit((copy) => { copy.claudeTail.version = 'claude-tail-0'; }), [2, 0], 'a raised tail version');
+  const raised = await check(edit((copy) => { copy.claudeTail.version = 'claude-tail-0'; }), 'a raised tail version');
   assert.ok(raised.claudeBytes > count * 64);
   // A raised lifecycle version alone changes no row: the tail record of every transcript is still used.
-  await check(edit((copy) => { copy.claude.version = 'claude-0'; }), [0, count], 'a raised lifecycle version');
+  await check(edit((copy) => { copy.claude.version = 'claude-0'; }), 'a raised lifecycle version');
 
 });
 
@@ -1947,7 +1869,6 @@ test('a restored Claude entry with a pending question is evicted when the questi
   const questionOf = (threads) => threads[0].pendingTools.find((tool) => tool.tool === 'AskUserQuestion')?.question;
   useClaudeQuestionText(false);
   assert.equal(questionOf((await run()).threads), undefined);
-  assert.equal(positions.stats('claudeTail').taken, 1);
   // The gateway turns the switch on after the first scan: the restored entry is evicted, so the next read keeps the text.
   useClaudeQuestionText(true);
   assert.equal(questionOf((await run()).threads), 'MARKERQUESTION?');
@@ -1980,7 +1901,6 @@ test('a warm append to a large transcript saves only a canonical tail, and the r
   assert.equal((await readSaved(file)).claudeTail.records.length, 1);
   const saved = (await readSaved(file)).claudeTail.records[0];
   const fresh = await engine({ file, key: KEY, claudeOnly: claude.options, nowMs: NOW_MS });
-  assert.equal(fresh.claudeTailStats.taken, 1);
   assert.deepEqual(byId(fresh.claudeThreads), byId(restart.claudeThreads));
   assert.equal(saved.size, (await fs.stat(claude.paths.big)).size);
   assert.equal(saved.tailResult, undefined);
@@ -2012,22 +1932,17 @@ test('the UTF-8 file limit holds for non-ASCII Claude row fields, and the exact 
   assert.equal(claudeTail.records.length, 1);
   // Sweep the range where counting code units instead of bytes could admit a record that does not fit.
   const size = Buffer.byteLength(full);
-  assert.equal(positions.saveStats().fileBytes, size);
   assert.ok(size > full.length + 1);
   for (let limit = full.length; limit <= size + 1; limit += 1) {
     await fs.rm(file);
     const capped = await open(limit);
     await capped.flush();
     assert.ok((await fs.stat(file)).size <= limit, `file exceeds the ${limit}-byte limit`);
-    const saved = await readSaved(file);
-    const back = await open(limit);
-    assert.equal(back.stats('claudeTail').loaded, saved.claudeTail.records.length);
   }
   retainClaudeDataSources([]);
-  const back = await open(size + 1);
+  await open(size + 1);
   const before = getClaudeCacheStats().jsonlSignals.bytesRead;
   const signals = await read();
-  assert.equal(back.stats('claudeTail').taken, 1);
   assert.ok(getClaudeCacheStats().jsonlSignals.bytesRead - before <= 64, 'only the saved guard is read');
   assert.equal(signals.cwd, folder);
   assert.equal(signals.customTitle, title);
@@ -2053,7 +1968,6 @@ test('E1: newline-ending Claude logs save signals as "state", partial lines save
   assert.equal(validClaudeTailRecord(byPath('partial')), true);
   const full = await engine(config);
   const restart = await engine({ ...config, file, key: KEY });
-  assert.deepEqual(restart.claudeTailStats, { loaded: 2, taken: 2 });
   assert.ok(restart.claudeFiles.every(({ bytes }) => bytes <= 64));
   assert.deepEqual(restart.claudeFiles.map(({ signals }) => signals), full.claudeFiles.map(({ signals }) => signals));
   assert.deepEqual(byId(restart.threads), byId(full.threads));
@@ -2063,7 +1977,6 @@ test('E1: newline-ending Claude logs save signals as "state", partial lines save
   await fs.rm(file, { force: true });
   await writeSaved(file, legacy);
   const fromLegacy = await engine({ ...config, file, key: KEY });
-  assert.deepEqual(fromLegacy.claudeTailStats, { loaded: 2, taken: 2 });
   assert.ok(fromLegacy.claudeFiles.every(({ bytes }) => bytes <= 64));
   assert.deepEqual(fromLegacy.claudeFiles.map(({ signals }) => signals), full.claudeFiles.map(({ signals }) => signals));
   assert.deepEqual(byId(fromLegacy.threads), byId(full.threads));

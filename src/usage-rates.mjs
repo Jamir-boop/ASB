@@ -14,11 +14,6 @@ export const MAX_RATES_BYTES = 32 * 1024 * 1024;
 
 async function readLimitedText(response) {
   if (Number(response.headers?.get?.('content-length')) > MAX_RATES_BYTES) throw new Error('The price list is too large.');
-  if (!response.body?.getReader) {
-    const text = await response.text();
-    if (Buffer.byteLength(text) > MAX_RATES_BYTES) throw new Error('The price list is too large.');
-    return text;
-  }
   const reader = response.body.getReader();
   const chunks = [];
   let size = 0;

@@ -1,7 +1,7 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/usage/usageAggregation.ts, commit 3cb16cf. MIT License, Copyright (c) 2026 T3 Tools Inc. See THIRD_PARTY_NOTICES.md.
 // ASB keeps the totals per app and model in hourly and daily buckets, with one count per dedupe key over the whole scan.
 // Its buckets are local hours and local calendar days (the activity contract), and its input is token parts per quarter hour.
-import { priceTokens } from './usage-pricing.mjs';
+import { priceTokens, roundUsd } from './usage-pricing.mjs';
 
 const HOUR_MS = 60 * 60 * 1000;
 export const USAGE_PERIODS = { '24h': { unit: 'hour', count: 24 }, '7d': { unit: 'day', count: 7 },
@@ -102,7 +102,6 @@ export function aggregateHourly(parts, sinceMs, untilMs) {
 }
 
 const TOKEN_TYPES = ['uncached', 'cacheRead', 'cacheWrite', 'output'];
-const roundUsd = (value) => Math.round(value * 1e6) / 1e6;
 export const tokenSum = (tokens) => tokens.uncached + tokens.cacheRead + tokens.cacheWrite + tokens.output;
 
 // The tokens of each session (part.session) and model in [sinceMs, untilMs), with the dedupe of sumParts, so the session sums

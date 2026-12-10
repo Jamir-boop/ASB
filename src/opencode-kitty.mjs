@@ -1,10 +1,9 @@
 // Finds the kitty window that already runs an OpenCode TUI for one session: by the session argument, or by the folder and the window title.
 // ASB reads only KITTY_WINDOW_ID and KITTY_LISTEN_ON from the environment of an OpenCode process, and keeps nothing.
-import { execFile } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { agyFocusTarget, procInfo } from './antigravity-data.mjs';
-import { readKittyWindowTitle } from './kitty-window.mjs';
+import { defaultKitty, readKittyWindowTitle } from './kitty-window.mjs';
 
 const MAX_CANDIDATES = 64;
 const MAX_ENVIRON = 256 * 1024;
@@ -12,9 +11,6 @@ const MAX_LS = 1024 * 1024;
 const KITTY_LEVELS = 8;
 const PID = /^[0-9]{1,20}$/;
 const SESSION_ID = /^ses_[A-Za-z0-9]{1,64}$/;
-
-const defaultKitty = (args, maxBuffer) => new Promise((resolve, reject) => execFile('kitty', args, { timeout: 3000, maxBuffer },
-  (error, stdout) => (error ? reject(error) : resolve(stdout))));
 
 // The TUI title of a session title, as OpenCode sets it.
 export const openCodeWindowTitle = (title) => (title.length > 40 ? `OC | ${title.slice(0, 37)}…` : `OC | ${title}`);

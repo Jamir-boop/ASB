@@ -4,7 +4,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { createPeerPoller, exportBody, exportLocalSessions, MAX_ACTIVITY_BYTES, mergePeerRows, peerRequest, validActivity } from './machine-peers.mjs';
 import { FILE_ID_RE, FILE_MISSING, readClaimedFile } from './phone-files.mjs';
-import { phoneSettingsPath, privateIPv4, tailscaleIPv4 } from './phone-gateway.mjs';
+import { phoneSettingsPath, privateIPv4, tailscaleIPv4, validPort } from './phone-gateway.mjs';
 import { REPLACED_ERROR } from './claude-questions.mjs';
 import { CLAUDE_QUESTION, localMachineName, NEXT_STEP, REAL_QUESTION } from './switchboard.mjs';
 import { USAGE_PERIODS } from './usage-aggregation.mjs';
@@ -53,7 +53,6 @@ export function suggestName(hostName, taken = []) {
 export const validAddresses = (value, addressOk = validPeerAddress) => Array.isArray(value) && value.length >= 1 && value.length <= 8
   && value.every((item) => fields(item, ['kind', 'address']) && KINDS.includes(item.kind) && typeof item.address === 'string' && addressOk(item))
   && unique(value, (item) => item.address);
-export const validPort = (port) => Number.isInteger(port) && port >= 1024 && port <= 65535;
 
 const validMember = (item, addressOk) => fields(item, ['machineId', 'name', 'certFingerprint', 'addresses', 'port', 'addedBy', 'addedAtMs'])
   && HEX16.test(item.machineId) && validName(item.name) && HEX64.test(item.certFingerprint) && item.machineId === item.certFingerprint.slice(0, 16)

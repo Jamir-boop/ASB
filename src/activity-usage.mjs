@@ -9,7 +9,7 @@ import * as zlib from 'node:zlib';
 import { cacheDir as defaultCacheDir } from './platform-paths.mjs';
 import { aggregateBuckets, aggregateHourly, memberSessions, periodBuckets, priceSessions, sessionSums, topSessions, USAGE_PERIODS, validSessions } from './usage-aggregation.mjs';
 import { antigravityRoots, expandHome, readAntigravityUsage } from './usage-antigravity.mjs';
-import { modelMaker, TIER_TAG } from './usage-pricing.mjs';
+import { modelMaker, TIER_TAG, roundUsd } from './usage-pricing.mjs';
 import { openCodeDatabases, readOpenCodeUsage } from './usage-opencode.mjs';
 import { createRateLoader } from './usage-rates.mjs';
 import { suggestName, validName } from './machine-group.mjs';
@@ -27,7 +27,6 @@ export const SAVE_INTERVAL_MS = 5 * 60 * 1000;
 export const MAX_HOURLY_RECORDS = 50_000;
 const TOKEN_TYPES = ['uncached', 'cacheRead', 'cacheWrite', 'output'];
 const COST_FIELDS = ['uncached', 'cacheRead', 'cacheWrite', 'output', 'total', 'savings'];
-const roundUsd = (value) => Math.round(value * 1e6) / 1e6;
 // The ledger: the first background scan, the next ones, and the idle time after the last usage request that frees the scan cache.
 export const LEDGER_FIRST_MS = 10 * 60 * 1000;
 export const LEDGER_REFRESH_MS = 60 * 60 * 1000;

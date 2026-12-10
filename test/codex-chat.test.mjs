@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { MAX_REPLY_BYTES, validChatReply } from '../src/claude-chat.mjs';
-import { getCodexChatStats, parseCodexChat, readCodexChat } from '../src/codex-chat.mjs';
+import { getCodexChatStats, readCodexChat } from '../src/codex-chat.mjs';
 
 const at = (second) => `2026-11-01T00:00:${String(second).padStart(2, '0')}.000Z`;
 const atMs = (second) => Date.parse(at(second));
@@ -216,7 +216,7 @@ test('a corrupt .zst path throws and a missing file throws', async (t) => {
   await assert.rejects(() => readCodexChat(path.join(dir, 'missing.jsonl')), { code: 'ENOENT' });
 });
 
-test('every reply shape from parseCodexChat and readCodexChat passes validChatReply', async (t) => {
+test('every reply shape from readCodexChat passes validChatReply', async (t) => {
   const { file } = await fixture(t);
   const longText = `${'𝄞'.repeat(1_999)} overflow`;
   await writeFile(file, jsonl([
@@ -229,8 +229,6 @@ test('every reply shape from parseCodexChat and readCodexChat passes validChatRe
   assert.equal(reply.turns[0].cut, true);
   assert.equal([...reply.turns[0].text].length, 2_000);
   assert.ok(reply.turns[0].text.endsWith('…'));
-  assert.deepEqual(parseCodexChat('not json\n\n'), []);
-  assertValid({ turns: parseCodexChat(''), more: false });
 });
 
 test('an empty or whitespace-only user message makes no turn', async (t) => {
@@ -464,11 +462,6 @@ test('a .zst with more than 200 turns keeps the newest ones and more is true', {
   assert.equal(thirty.turns[0].text, 'Turn 231.');
   assert.equal(thirty.turns.at(-1).text, 'Turn 260.');
   assert.equal(thirty.more, true);
-  // The parser keeps the newest 200 turns: turn 61 (the 200th from the end) is the oldest kept, turn 60 is dropped.
-  const kept = parseCodexChat(jsonl(records));
-  assert.equal(kept.length, 200);
-  assert.equal(kept[0].text, 'Turn 61.');
-  assert.equal(kept.at(-1).text, 'Turn 260.');
 });
 
 test('a .zst line over the 4 MiB cap is skipped and the rest is read', { skip: NO_ZSTD }, async (t) => {

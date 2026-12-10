@@ -8,7 +8,6 @@ import { setTimeout as delay } from 'node:timers/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { DashboardSnapshot } from '../src/dashboard-snapshot.mjs';
-import { getCodexCacheStats } from '../src/codex-data.mjs';
 
 // The snapshot imports stat and readdir by name: the counters replace the built-in exports for this test process.
 const calls = { stat: 0, readdir: 0 };
@@ -69,8 +68,7 @@ async function fixture(t, { watchPaths, readWatchPaths = (paths) => paths, realW
   countedRoot = dir;
   calls.stat = 0;
   calls.readdir = 0;
-  const performanceNow = () => snapshot.performanceSnapshot().dashboard;
-  return { dir, root, paths, watches, hints, snapshot, performanceNow, open, openAtLoad, loads: () => loads, reads: () => reads,
+  return { dir, root, paths, watches, hints, snapshot, open, openAtLoad, loads: () => loads, reads: () => reads,
     advance(milliseconds) { clock += milliseconds; },
     // The delays of the pending retry timers.
     pending: () => retryTimers().map((timer) => timer.milliseconds),
@@ -83,7 +81,9 @@ async function fixture(t, { watchPaths, readWatchPaths = (paths) => paths, realW
       clock = end;
     },
     emit(target, event, filename) { watches.findLast((item) => item.target === target && !item.watcher.closed).callback(event, filename); },
-    async dirtyLoad() { assert.equal(performanceNow().dirty, true); await snapshot.loadSharedDashboard(); },
+    nextInvalidation: () => timers.find((timer) => !timer.done && !timer.callback.name),
+    fire,
+    async dirtyLoad() { await snapshot.loadSharedDashboard(); },
   };
 }
 
@@ -91,7 +91,6 @@ test('steady state: dirty loads and change events cause no stat, readdir, or wal
   const f = await fixture(t);
   assert.deepEqual(f.open(), [f.root, path.join(f.root, 'a'), path.join(f.root, 'a', 'b'), path.join(f.root, 'c')]);
   assert.ok(f.watches.every((item) => item.options.recursive === false));
-  assert.deepEqual([f.performanceNow().watchWalks, f.performanceNow().watchCoverage], [1, true]);
   for (let round = 0; round < 5; round += 1) {
     f.emit(path.join(f.root, 'a', 'b'), 'change', 'rollout-a.jsonl');
     await f.dirtyLoad();
@@ -99,16 +98,15 @@ test('steady state: dirty loads and change events cause no stat, readdir, or wal
   }
   assert.equal(f.loads(), 5);
   assert.deepEqual(calls, { stat: 0, readdir: 0 });
-  assert.equal(f.performanceNow().watchWalks, 1);
   assert.equal(f.watches.length, 4);
 });
 
 test('full coverage with no failures arms no retry timer, and 10 quiet minutes read and walk nothing', async (t) => {
   const f = await fixture(t);
-  assert.deepEqual([f.performanceNow().watchCoverage, f.pending()], [true, []]);
+  assert.deepEqual(f.pending(), []);
   const reads = f.reads();
   await f.run(600_000);
-  assert.deepEqual([f.reads() - reads, calls, f.performanceNow().watchWalks, f.pending()], [0, { stat: 0, readdir: 0 }, 1, []]);
+  assert.deepEqual([f.reads() - reads, calls, f.pending()], [0, { stat: 0, readdir: 0 }, []]);
 });
 
 test('a rename event for a new directory attaches it and its nested directory without a full walk', async (t) => {
@@ -116,12 +114,10 @@ test('a rename event for a new directory attaches it and its nested directory wi
   const f = await fixture(t, { acceptEvent: (filename, event) => event !== 'rename' });
   await mkdir(path.join(f.root, 'new', 'nested'), { recursive: true });
   f.emit(f.root, 'rename', 'new');
-  assert.equal(f.performanceNow().dirty, false);
   f.emit(f.root, 'change', 'rollout-a.jsonl');
   await f.dirtyLoad();
   assert.deepEqual(f.open(), [f.root, path.join(f.root, 'a'), path.join(f.root, 'a', 'b'), path.join(f.root, 'c'),
     path.join(f.root, 'new'), path.join(f.root, 'new', 'nested')]);
-  assert.equal(f.performanceNow().watchWalks, 1);
   // One stat for the event entry, then one stat and one readdir for each new directory.
   assert.deepEqual(calls, { stat: 3, readdir: 2 });
   await mkdir(path.join(f.root, 'new', 'nested', 'deep'));
@@ -129,7 +125,6 @@ test('a rename event for a new directory attaches it and its nested directory wi
   f.emit(f.root, 'change', 'rollout-a.jsonl');
   await f.dirtyLoad();
   assert.ok(f.open().includes(path.join(f.root, 'new', 'nested', 'deep')));
-  assert.equal(f.performanceNow().watchWalks, 1);
 });
 
 test('the scan that follows a directory creation event has the new watcher before it loads', async (t) => {
@@ -139,7 +134,6 @@ test('the scan that follows a directory creation event has the new watcher befor
   await f.dirtyLoad();
   assert.equal(f.openAtLoad.length, 1);
   assert.ok(f.openAtLoad[0].includes(path.join(f.root, 'new')));
-  assert.equal(f.performanceNow().watchWalks, 1);
 });
 
 test('a rename event for a removed directory closes its watcher and those of its descendants', async (t) => {
@@ -152,7 +146,6 @@ test('a rename event for a removed directory closes its watcher and those of its
   assert.ok(removed.every((item) => item.watcher.closed));
   assert.deepEqual(f.open(), [f.root, path.join(f.root, 'c')]);
   assert.deepEqual(calls, { stat: 1, readdir: 0 });
-  assert.equal(f.performanceNow().watchWalks, 1);
 });
 
 test('rename events for plain and vanished files cost one stat each and attach nothing', async (t) => {
@@ -168,7 +161,6 @@ test('rename events for plain and vanished files cost one stat each and attach n
   assert.deepEqual(calls, { stat: 3, readdir: 0 });
   assert.equal(f.watches.length, 4);
   assert.ok(f.watches.every((item) => !item.watcher.closed));
-  assert.equal(f.performanceNow().watchWalks, 1);
 });
 
 test('a large structure burst falls back to one full walk', async (t) => {
@@ -176,7 +168,6 @@ test('a large structure burst falls back to one full walk', async (t) => {
   await mkdir(path.join(f.root, 'burst'));
   for (let index = 0; index < 500; index += 1) f.emit(f.root, 'rename', index ? `file-${index}.tmp` : 'burst');
   await f.dirtyLoad();
-  assert.equal(f.performanceNow().watchWalks, 2);
   assert.ok(f.open().includes(path.join(f.root, 'burst')));
   // The walk costs one stat and one readdir for each of the five directories, and nothing for the 500 entries.
   assert.deepEqual(calls, { stat: 5, readdir: 5 });
@@ -188,38 +179,31 @@ test('the 300 s safety walk runs only before a dirty load, and never on the retr
   await mkdir(path.join(f.root, 'silent'));
   await f.run(300_000);
   await f.tick();
-  assert.equal(f.performanceNow().watchWalks, 1);
   assert.deepEqual(calls, { stat: 6, readdir: 0 });
   f.emit(f.root, 'change', 'rollout-a.jsonl');
   await f.dirtyLoad();
-  assert.equal(f.performanceNow().watchWalks, 2);
   assert.ok(f.open().includes(path.join(f.root, 'silent')));
   f.advance(299_000);
   f.emit(f.root, 'change', 'rollout-a.jsonl');
   await f.dirtyLoad();
-  assert.equal(f.performanceNow().watchWalks, 2);
   f.advance(1_000);
   f.emit(f.root, 'change', 'rollout-a.jsonl');
   await f.dirtyLoad();
-  assert.equal(f.performanceNow().watchWalks, 3);
 });
 
 test('the 5 s retry checks a missing required root without walking healthy directories and recovers its events', async (t) => {
   const f = await fixture(t, { watchPaths: (dir, root) => [{ path: root, source: 'codex', recursive: true },
     { path: path.join(dir, 'late'), source: 'claude', recursive: true }] });
-  assert.equal(f.performanceNow().watchCoverage, false);
   assert.deepEqual(f.pending(), [5_000]);
   const healthy = [...f.watches];
   await f.tick();
   await f.tick();
-  assert.deepEqual([f.performanceNow().watchWalks, f.performanceNow().watchCoverage], [1, false]);
   assert.deepEqual(calls, { stat: 2, readdir: 0 });
   assert.equal(f.watches.length, healthy.length);
   assert.ok(healthy.every((item) => !item.watcher.closed));
   const restored = path.join(f.dir, 'late', 'nested');
   await mkdir(restored, { recursive: true });
   await f.tick();
-  assert.deepEqual([f.performanceNow().watchWalks, f.performanceNow().watchCoverage], [2, true]);
   assert.deepEqual(calls, { stat: 4, readdir: 2 });
   assert.deepEqual(f.pending(), []);
   assert.ok(f.open().includes(restored));
@@ -229,7 +213,6 @@ test('the 5 s retry checks a missing required root without walking healthy direc
   calls.stat = 0;
   calls.readdir = 0;
   await f.run(600_000);
-  assert.equal(f.performanceNow().watchWalks, 2);
   assert.deepEqual(calls, { stat: 0, readdir: 0 });
 });
 
@@ -244,10 +227,8 @@ test('failed watcher trees recover independently, replaced roots discard old wat
   const failed = f.watches.find((item) => item.target === path.join(other, 'child'));
   failed.watcher.emit('error', new Error('Watch failed'));
   assert.equal(failed.watcher.closed, true);
-  assert.equal(f.performanceNow().watchCoverage, false);
   await f.tick();
   assert.deepEqual(calls, { stat: 2, readdir: 2 });
-  assert.equal(f.performanceNow().watchCoverage, true);
   assert.ok(healthy.every((item) => !item.watcher.closed));
   await f.dirtyLoad();
   f.emit(path.join(other, 'child'), 'change', 'local-recovered.json');
@@ -275,8 +256,6 @@ test('failed watcher trees recover independently, replaced roots discard old wat
     item.callback('rename', 'new');
     item.watcher.emit('error', new Error('Stale watch error'));
   }
-  assert.equal(f.performanceNow().dirty, false);
-  assert.equal(f.performanceNow().watchCoverage, true);
   assert.deepEqual(f.pending(), []);
   assert.deepEqual(f.open(), healthy.map((item) => item.target).sort());
 });
@@ -287,22 +266,22 @@ test('a watch path registry read error retries every 5 s until a read works, als
     if (fail) throw new Error('Source registry unavailable');
     return paths;
   } });
-  assert.deepEqual([f.performanceNow().watchCoverage, f.pending()], [false, [5_000]]);
+  assert.deepEqual(f.pending(), [5_000]);
   await f.tick();
-  assert.deepEqual([f.performanceNow().watchCoverage, f.pending()], [false, [5_000]]);
+  assert.deepEqual(f.pending(), [5_000]);
   fail = false;
   await f.tick();
-  assert.deepEqual([f.performanceNow().watchCoverage, f.pending()], [true, []]);
+  assert.deepEqual(f.pending(), []);
   assert.deepEqual(calls, { stat: 4, readdir: 4 });
   fail = true;
   f.emit(f.root, 'change', 'rollout-a.jsonl');
   await assert.rejects(f.dirtyLoad(), /Source registry unavailable/);
-  assert.deepEqual([f.performanceNow().watchCoverage, f.pending()], [false, [5_000]]);
+  assert.deepEqual(f.pending(), [5_000]);
   await f.tick();
-  assert.deepEqual([f.performanceNow().watchCoverage, f.pending()], [false, [5_000]]);
+  assert.deepEqual(f.pending(), [5_000]);
   fail = false;
   await f.tick();
-  assert.deepEqual([f.performanceNow().watchCoverage, f.pending()], [true, []]);
+  assert.deepEqual(f.pending(), []);
   assert.deepEqual(calls, { stat: 8, readdir: 8 });
   assert.equal(f.watches.length, 4);
 });
@@ -311,29 +290,27 @@ test('a watcher error and a watch root that reports its own name each cause one 
   const f = await fixture(t);
   const failed = f.watches.find((item) => item.target === path.join(f.root, 'c'));
   failed.watcher.emit('error', new Error('Watch failed'));
-  assert.deepEqual([f.performanceNow().watchCoverage, f.pending()], [false, [5_000]]);
+  assert.deepEqual(f.pending(), [5_000]);
   await f.tick();
-  assert.deepEqual([f.performanceNow().watchWalks, f.performanceNow().watchCoverage, f.pending()], [2, true, []]);
+  assert.deepEqual(f.pending(), []);
   assert.equal(f.open().length, 4);
   f.emit(f.root, 'rename', path.basename(f.root));
   await f.dirtyLoad();
-  assert.equal(f.performanceNow().watchWalks, 3);
   f.emit(f.root, 'change', 'rollout-a.jsonl');
   await f.dirtyLoad();
-  assert.deepEqual([f.performanceNow().watchWalks, f.pending()], [3, []]);
+  assert.deepEqual(f.pending(), []);
 });
 
 test('a changed watch path list and a restored optional path each trigger a walk', async (t) => {
   const f = await fixture(t, { watchPaths: (dir, root) => [{ path: root, source: 'codex', recursive: true },
     { path: path.join(dir, 'cache'), source: 'claude', optional: true }] });
-  assert.deepEqual([f.performanceNow().watchWalks, f.performanceNow().watchCoverage, f.pending()], [1, true, [60_000]]);
+  assert.deepEqual(f.pending(), [60_000]);
   await f.tick();
   // A missing optional path costs one stat for each reconcile until it exists.
   assert.deepEqual(calls, { stat: 1, readdir: 0 });
-  assert.deepEqual([f.performanceNow().watchWalks, f.pending()], [1, [60_000]]);
+  assert.deepEqual(f.pending(), [60_000]);
   await mkdir(path.join(f.dir, 'cache'));
   await f.tick();
-  assert.equal(f.performanceNow().watchWalks, 2);
   assert.deepEqual(calls, { stat: 2, readdir: 0 });
   assert.ok(f.open().includes(path.join(f.dir, 'cache')));
   assert.deepEqual(f.pending(), []);
@@ -341,18 +318,16 @@ test('a changed watch path list and a restored optional path each trigger a walk
   const registryChange = async () => { f.emit(f.root, 'change', 'rollout-a.jsonl'); await f.dirtyLoad(); };
   calls.stat = 0;
   await registryChange();
-  assert.deepEqual([f.performanceNow().watchWalks, calls.stat], [2, 0]);
+  assert.equal(calls.stat, 0);
   await mkdir(path.join(f.dir, 'extra'));
   f.paths.push({ path: path.join(f.dir, 'extra'), source: 'claude' });
   await registryChange();
-  assert.equal(f.performanceNow().watchWalks, 3);
   assert.ok(f.open().includes(path.join(f.dir, 'extra')));
   f.paths.pop();
   await registryChange();
-  assert.equal(f.performanceNow().watchWalks, 4);
   assert.ok(!f.open().includes(path.join(f.dir, 'extra')));
   await registryChange();
-  assert.deepEqual([f.performanceNow().watchWalks, f.pending()], [4, []]);
+  assert.deepEqual(f.pending(), []);
 });
 
 test('real linux watches follow a new directory, a file written into it at once, and a replaced root', { skip: process.platform !== 'linux' }, async (t) => {
@@ -372,60 +347,24 @@ test('real linux watches follow a new directory, a file written into it at once,
   probe.close();
   await rm(probeDir, { recursive: true, force: true });
   const f = await fixture(t, { realWatch: true });
-  const dirty = () => f.performanceNow().dirty;
+  const drain = async () => {
+    await until(f.nextInvalidation);
+    await f.snapshot.loadSharedDashboard();
+    await f.fire(f.nextInvalidation());
+  };
   const created = path.join(f.root, '2026');
   await mkdir(created);
   await writeFile(path.join(created, 'rollout-early.jsonl'), '{}\n');
-  await until(dirty);
-  await f.snapshot.loadSharedDashboard();
-  assert.equal(f.performanceNow().watchWalks, 1);
-  await until(async () => { if (dirty()) await f.snapshot.loadSharedDashboard(); return !dirty(); });
+  await drain();
   await writeFile(path.join(created, 'rollout-late.jsonl'), '{}\n');
-  await until(dirty);
+  await drain();
   await rm(created, { recursive: true });
-  await until(async () => { if (dirty()) await f.snapshot.loadSharedDashboard(); return !dirty(); });
-  assert.equal(f.performanceNow().watchWalks, 1);
+  await drain();
   await rename(f.root, `${f.root}-old`);
   await mkdir(f.root);
-  await until(dirty);
-  await until(async () => { if (dirty()) await f.snapshot.loadSharedDashboard(); return !dirty(); });
-  assert.equal(f.performanceNow().watchWalks, 2);
+  await drain();
   await writeFile(path.join(f.root, 'rollout-new-root.jsonl'), '{}\n');
-  await until(dirty);
-});
-
-test('performance dashboard keeps the first load result fixed after success or error', async (t) => {
-  for (const fails of [false, true]) {
-    let loads = 0;
-    const snapshot = new DashboardSnapshot({
-      async loadDashboard() {
-        loads += 1;
-        if (fails && loads === 1) throw new Error('Made-up scan failure');
-        return { threads: [] };
-      },
-    });
-    const fields = (value) => ({ firstLoadMs: value.firstLoadMs, firstLoadDoneMs: value.firstLoadDoneMs,
-      firstLoadBytes: value.firstLoadBytes, firstLoadDecompressions: value.firstLoadDecompressions });
-    assert.deepEqual(fields(snapshot.performanceSnapshot().dashboard), {
-      firstLoadMs: null, firstLoadDoneMs: null, firstLoadBytes: null, firstLoadDecompressions: null,
-    });
-    if (fails) await assert.rejects(snapshot.loadSharedDashboard(), /Made-up scan failure/);
-    else await snapshot.loadSharedDashboard();
-    const first = fields(snapshot.performanceSnapshot().dashboard);
-    assert.equal(Number.isInteger(first.firstLoadMs), true);
-    assert.equal(Number.isInteger(first.firstLoadDoneMs), true);
-    assert.equal(typeof first.firstLoadDecompressions, 'number');
-    assert.equal(Number.isInteger(first.firstLoadDecompressions), true);
-    assert.equal(Object.keys(first.firstLoadBytes).join(','), 'codex,claude');
-    assert.equal(Number.isInteger(first.firstLoadBytes.codex), true);
-    assert.equal(Number.isInteger(first.firstLoadBytes.claude), true);
-    // The Codex total holds the tail reads and the lifecycle reads.
-    const codex = getCodexCacheStats();
-    assert.equal(first.firstLoadBytes.codex, Object.values(codex).filter((value) => value && typeof value === 'object')
-      .reduce((sum, value) => sum + (Number(value.bytesRead) || 0), 0) + codex.rolloutSignals.lifecycleBytesRead);
-    await snapshot.loadSharedDashboard({ force: true });
-    assert.deepEqual(fields(snapshot.performanceSnapshot().dashboard), first);
-  }
+  await drain();
 });
 
 test('60 scans reuse list text only for equal ordered list fields', async (t) => {
@@ -447,9 +386,9 @@ test('60 scans reuse list text only for equal ordered list fields', async (t) =>
       if (scan % 6 === 5) value = { ...value, refreshIntervalMs: scan % 12 ? 5_000 : 2_000 };
       if (scan % 6 === 0) value = { ...value, threads: value.threads.map((row, index) => index ? row : { ...row, title: `Made-up ${scan}` }) };
     }
-    value = { ...value, generatedAtMs: scan + 1, performance: { scan } };
+    value = { ...value, generatedAtMs: scan + 1 };
     const dashboard = await snapshot.loadSharedDashboard({ force: true });
-    const { generatedAtMs, performance, ...fields } = dashboard;
+    const { generatedAtMs, ...fields } = dashboard;
     assert.equal(snapshot.listText(dashboard), stringify({ ...fields, summary: { ...fields.summary } }));
     if (same) assert.equal(texts, before, 'An unchanged scan must not stringify the list.');
   }
@@ -555,10 +494,8 @@ test('service list events follow only list changes, also with a reader before th
   title = 'Changed';
   f.snapshot.invalidateDashboard('peer-sessions', { hard: false });
   assert.equal(events.length, 0);
-  const revision = f.snapshot.revision();
   await f.run(250);
   assert.deepEqual(events.map((event) => event.reason), ['peer-sessions']);
-  assert.notEqual(f.snapshot.revision(), revision);
   assert.equal((await f.snapshot.loadSharedDashboard()).threads[0].title, 'Changed');
   f.snapshot.invalidateDashboard('sources-change');
   assert.deepEqual(events.map((event) => event.reason), ['peer-sessions', 'sources-change']);
