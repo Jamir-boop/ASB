@@ -12298,5 +12298,25 @@ class OldPythonSyntaxChecks(unittest.TestCase):
         self.assertEqual(found, [])
 
 
+class PythonFloorChecks(unittest.TestCase):
+    def test_no_evaluated_union_annotation_without_the_future_import(self):
+        # Python 3.9 (the documented board floor) evaluates `X | None` in a def annotation at load and raises TypeError.
+        for path in sorted((Path(__file__).parents[1] / "scripts").glob("*.py")):
+            tree = ast.parse(path.read_text())
+            if any(isinstance(node, ast.ImportFrom) and node.module == "__future__" and any(alias.name == "annotations" for alias in node.names) for node in tree.body):
+                continue
+            for node in ast.walk(tree):
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    arguments = node.args.posonlyargs + node.args.args + node.args.kwonlyargs + [node.args.vararg, node.args.kwarg]
+                    annotations = [node.returns] + [argument.annotation for argument in arguments if argument]
+                elif isinstance(node, ast.AnnAssign):
+                    annotations = [node.annotation]
+                else:
+                    continue
+                for annotation in filter(None, annotations):
+                    unions = [part for part in ast.walk(annotation) if isinstance(part, ast.BinOp) and isinstance(part.op, ast.BitOr)]
+                    self.assertEqual(unions, [], f"{path.name}:{node.lineno}")
+
+
 if __name__ == "__main__":
     unittest.main()

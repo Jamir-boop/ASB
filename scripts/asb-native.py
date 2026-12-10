@@ -2518,7 +2518,7 @@ ACTIVITY_ENGINE_COMMAND = "asb engine start"
 ACTIVATION_TOKEN = re.compile(r"^[\x21-\x7e]{1,256}$")
 
 
-def activation_body(display) -> bytes | None:
+def activation_body(display) -> "bytes | None":
     """The JSON POST body that carries the Wayland activation token of this display, or None on X11 or with no token.
     Only a GdkWaylandDisplay has a token; a call that raises or gives None is no token."""
     kind = getattr(getattr(display, "__gtype__", None), "name", "")
