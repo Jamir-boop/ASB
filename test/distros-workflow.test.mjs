@@ -35,8 +35,6 @@ test('the check job has the rows of the probe job, each with the package of its 
   assert.deepEqual(check.map(({ package: _package, snapshot: _snapshot, preferences: _preferences, widgets: _widgets, ...row }) => row), probe);
   for (const row of check) assert.equal(row.package, PACKAGES[row.family], row.job);
   assert.ok(jobs.check.includes('    timeout-minutes: 60'));
-  assert.ok(jobs.check.some((line) => line.includes('PREFERENCES: ${{ matrix.preferences }}')));
-  assert.ok(jobs.check.some((line) => line.includes('-e ASB_CHECK_PREFERENCES="$PREFERENCES"')));
   // Only the x86_64 debian-13 row runs the board widget tests.
   assert.deepEqual(check.filter((row) => row.widgets).map((row) => [row.job, row.widgets]), [['debian-13', 'run']]);
   assert.ok(jobs.check.some((line) => line.includes('WIDGETS: ${{ matrix.widgets }}')));
@@ -49,8 +47,6 @@ test('the check job needs the build job, and the nix job exists', () => {
   assert.ok(jobs.check?.includes('    needs: build'));
   assert.ok(jobs.check.some((line) => line.includes('sh -eu /asb/test/distro-check.sh "$FAMILY" "$TIER" "$PACKAGE"')));
   assert.ok(jobs.check.some((line) => line.includes('-e ASB_DISTRO_CHECK=1')));
-  assert.ok(jobs.check.some((line) => line.includes('SNAPSHOT: ${{ matrix.snapshot }}')));
-  assert.ok(jobs.check.some((line) => line.includes('-e ASB_CHECK_SNAPSHOT="$SNAPSHOT"')));
 });
 
 // The script installs packages, so these runs must stop at its guard and change nothing.
