@@ -229,6 +229,9 @@ class ChatScreenTest {
         // A row that cannot message now, a row that has Chat, and any other provider offer no Message.
         assertFalse(messageOffered(agy.copy(canMessage = false), true))
         assertFalse(messageOffered(agy.copy(chat = true), true))
+        // An agy row whose PC reads its transcript (`chat`) offers Chat and shows its history.
+        assertTrue(chatOffered(agy.copy(chat = true), true))
+        assertTrue(chatReadable(agy.copy(chat = true)))
         assertFalse(messageOffered(agy.copy(provider = "codex", chat = false), true))
         // A member agy row with its own live Bridge offers Message too.
         assertTrue(messageOffered(agy.copy(id = "m:aaaaaaaaaaaaaaaa:agy:1"), true))

@@ -384,8 +384,8 @@ fun chatOffered(row: Thread, sendText: Boolean?): Boolean =
     sendText == true && (row.chat == true || (row.provider == "claude-desktop-code" && !row.id.startsWith("m:")))
 
 /**
- * The card tap offers `Message` for a live Antigravity CLI (agy) row: it takes a phone message, but it has no chat to read, so
- * the same screen opens with the field only. A row that already offers chat uses that action instead.
+ * The card tap offers `Message` for a live Antigravity CLI (agy) row without a chat reader (a PC without the agy transcript
+ * reader): the same screen opens with the field only. A row that offers chat uses that action instead.
  */
 fun messageOffered(row: Thread, sendText: Boolean?): Boolean =
     sendText == true && row.provider == "antigravity" && row.canMessage == true && !chatOffered(row, sendText)

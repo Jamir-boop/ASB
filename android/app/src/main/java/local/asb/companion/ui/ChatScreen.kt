@@ -141,13 +141,14 @@ const val OPEN_FAILED = "ASB did not open this session. Try again."
 /** The poll period of the chat screen while it shows. */
 const val CHAT_POLL_MS = 5_000L
 
-/** The line above the composer of a send-only row: ASB reads no agy chat, so only the field shows. */
+/** The line above the composer of a send-only row: an agy row of a PC without the agy chat reader, so only the field shows. */
 const val SEND_ONLY_NOTE = "Chat history is not read for Antigravity CLI sessions. Messages are typed into the session on the PC."
 
 /**
- * Whether the screen shows a chat to read. An agy row (`antigravity`) opens this screen to send only: ASB reads no agy chat.
+ * Whether the screen shows a chat to read. An agy row (`antigravity`) reads its chat when the PC sets `chat` (the agy transcript
+ * reader); without it the screen is send-only.
  */
-fun chatReadable(row: Thread?): Boolean = row?.provider != "antigravity"
+fun chatReadable(row: Thread?): Boolean = row?.provider != "antigravity" || row.chat == true
 
 internal fun undeliveredNotes(row: Thread?): List<String> = if (row?.provider != "antigravity" || row.remote) emptyList()
 else row.undelivered.asReversed().map { note ->
