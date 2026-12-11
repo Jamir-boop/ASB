@@ -4,6 +4,7 @@ ASB has its own release series.
 
 ## Unreleased
 
+- New: `asb connector` (`pair [--message]`, `run`, `status`, `unpair`), an optional MCP server for a Claude custom connector. Claude can list the board (`board`) and, only when you pair with `--message` or turn on the **Claude connector** message switch in Preferences > Phone, send a message to a live session through ASB Bridge (`send_message`). It pairs as a device of phone access, listens only on `127.0.0.1`, and reaches Claude only after you give it a public HTTPS address yourself. It cannot answer questions, approve requests, or read chats. See [Claude connector](README.md#claude-connector-optional) and [Privacy](docs/PRIVACY.md#optional-claude-connector).
 - Board tooltips: every tooltip now uses a solid surface and 1 px border instead of a translucent background, and card tooltips keep one consistent width (`300` px at 100% zoom, scaled with board zoom) with long paths and titles wrapping inside it.
 - Board: on Wayland with the NVIDIA driver the board renders with Vulkan, so card tooltips no longer look stretched (GTK issue 5832 with NVIDIA egl-wayland).
 - Phone chat: Antigravity CLI (agy) sessions now show chat history on the phone when **Send message text to phones** is on, read on demand from the conversation's `transcript.jsonl` (no text cached or saved; `thinking` and tool arguments are never shown).
