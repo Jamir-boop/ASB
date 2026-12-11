@@ -4,6 +4,7 @@ ASB has its own release series.
 
 ## Unreleased
 
+- Board tooltips: every tooltip now uses a solid surface and 1 px border instead of a translucent background, and card tooltips keep one consistent width (`300` px at 100% zoom, scaled with board zoom) with long paths and titles wrapping inside it.
 - Board: on Wayland with the NVIDIA driver the board renders with Vulkan, so card tooltips no longer look stretched (GTK issue 5832 with NVIDIA egl-wayland).
 - Phone chat: Antigravity CLI (agy) sessions now show chat history on the phone when **Send message text to phones** is on, read on demand from the conversation's `transcript.jsonl` (no text cached or saved; `thinking` and tool arguments are never shown).
 - Sounds: questions now play a separate sound (`opencode_staplebops_04`) on the PC and the phone (Android channel `Questions`, `asb_question`); approvals, and updates with both a new approval and a new question, keep `opencode_staplebops_02` (Android channel `Approvals`, `asb_input`).

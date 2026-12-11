@@ -75,6 +75,7 @@ POCKET_TAG_FADE = 7
 # The whole-pixel ink moves of a disc glyph, in px; each has a CSS class (asb-ink-x-1, asb-ink-y2, ...).
 INK_MOVES = (-2, -1, 1, 2)
 DEFAULT_COLUMN_WIDTH = 240
+TOOLTIP_WIDTH = 300
 # Cards on the board (Preferences > Sessions); 0 shows all cards.
 CARD_LIMITS = ((50, "50"), (100, "100"), (200, "200"), (500, "500"), (0, "All"))
 DEFAULT_CARD_LIMIT = 100
@@ -8283,10 +8284,9 @@ class SwitchboardWindow(Adw.ApplicationWindow):
 .asb-tooltip {{ font-size: {12 * scale:g}px; }}
 .asb-tooltip .asb-tooltip-title {{ font-size: {13 * scale:g}px; }}
 .asb-tooltip .asb-tooltip-path, .asb-tooltip .asb-tooltip-footer, .asb-tooltip .asb-tooltip-flags {{ font-size: {11 * scale:g}px; }}
-.asb-tooltip .asb-tooltip-muted {{ color: alpha(@window_fg_color, .72); opacity: 1; }}
 .asb-tooltip .asb-working {{ color: @success_color; }}
 .asb-tooltip .asb-provider {{ opacity: .65; }}
-.asb-tooltip .asb-source-badge {{ min-width: 6px; min-height: 6px; padding: 0; border: 1px solid @window_bg_color; border-radius: 50%; }}
+.asb-tooltip .asb-source-badge {{ min-width: 6px; min-height: 6px; padding: 0; border: 1px solid @popover_bg_color; border-radius: 50%; }}
 {base} popover.asb-row-panel > contents {{ padding: {zoomed(8, self.board_zoom)}px; border: 1px solid mix(@popover_bg_color, @popover_fg_color, .15); border-radius: 12px;
     background: @popover_bg_color; box-shadow: 0 1px 5px 1px alpha(black, .09), 0 2px 14px 3px alpha(black, .05); }}
 {base} .asb-row-panel .asb-panel-title {{ font-size: {12 * scale:g}px; font-weight: bold; margin: {zoomed(4, self.board_zoom)}px {zoomed(8, self.board_zoom)}px {zoomed(8, self.board_zoom)}px; }}
@@ -8380,10 +8380,18 @@ class SwitchboardWindow(Adw.ApplicationWindow):
     background: linear-gradient(to right, alpha({highlight_color(colors)}, 0), {highlight_color(colors)} 16px); }}
 {scope} .asb-session.asb-hovered .asb-corner-wide.asb-corner-tagged, {scope} .asb-key-focus .asb-corner-wide.asb-corner-tagged {{
     background: linear-gradient(to right, alpha({highlight_color(colors)}, 0), {highlight_color(colors)} {POCKET_TAG_FADE}px); }}
+"""
+            tip_surface = mix_color(colors["background"], colors["text"], .06)
+            tip_border = mix_color(tip_surface, colors["text"], .15)
+            tip_muted = contrast_floor(colors["muted"], colors["text"], tip_surface, 4.5)
+            css += f"""
+tooltip.background {{ background-color: {tip_surface}; color: {colors['text']};
+    border: 1px solid {tip_border}; background-clip: padding-box; }}
 .asb-tooltip.asb-custom {{ color: {colors['text']}; }}
-.asb-tooltip.asb-custom .asb-tooltip-muted, .asb-tooltip.asb-custom .asb-state {{ color: {colors['muted']}; }}
+.asb-tooltip.asb-custom .asb-tooltip-muted, .asb-tooltip.asb-custom .asb-state {{ color: {tip_muted}; }}
 .asb-tooltip.asb-custom .dim-label {{ opacity: 1; }}
 .asb-tooltip.asb-custom .asb-working {{ color: {colors['accent']}; }}
+.asb-tooltip.asb-custom .asb-source-badge {{ border-color: {tip_surface}; }}
 """
         else:
             self.remove_css_class("asb-custom")
@@ -8415,6 +8423,14 @@ class SwitchboardWindow(Adw.ApplicationWindow):
         else:
             surface, ink = self.popover_colors()
             panel = row_panel_colors({**palette, "text": ink}, quiet_caption, surface)
+            tip_surface, tip_ink = surface, ink
+            tip_muted_fraction = next((percent / 100 for percent in range(72, 101)
+                                       if contrast(mix_color(tip_surface, tip_ink, percent / 100), tip_surface) >= 4.5), 1)
+            css += f"""
+tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_color;
+    border: 1px solid mix(@popover_bg_color, @popover_fg_color, .15); background-clip: padding-box; }}
+.asb-tooltip .asb-tooltip-muted, .asb-tooltip .dim-label {{ color: mix(@popover_bg_color, @popover_fg_color, {tip_muted_fraction:g}); opacity: 1; }}
+"""
         # An off tag dot has 3:1 on the card tag: the 12% text plate on the highlight.
         tag_dot = contrast_floor(quiet_caption, palette["text"], mix_color(highlight, palette["text"], .12), 3)
         panel_caption = panel["muted"] if colors else "alpha(@window_fg_color, .72)"
@@ -8449,9 +8465,8 @@ class SwitchboardWindow(Adw.ApplicationWindow):
         panel_floor_fraction = panel["floor"][1]
         opencode_panel = panel_opencode(1, (panel["surface"], mix_color(panel["surface"], ink, .07)))
         opencode_panel_off = panel_opencode(panel_floor_fraction, (panel["surface"],))
-        # The OpenCode tooltip mark: .6 of the .65 mark opacity, or the weakest opacity with 3:1 on the libadwaita tooltip
-        # (80% #000006 over the board, with white or the custom text). shortcut: assumes the libadwaita tooltip style; read the theme if one differs.
-        tip_surface, tip_ink = mix_color(palette["background"], "#000006", .8), colors["text"] if colors else "#ffffff"
+        # The OpenCode tooltip mark: .6 of the .65 mark opacity, or the weakest opacity with 3:1 on the solid tooltip surface.
+        tip_ink = colors["text"] if colors else ink
         tip_opencode = next((percent / 100 for percent in range(39, 66) if contrast(mix_color(tip_surface, tip_ink, percent / 100), tip_surface) >= 3), .65)
         # A drawer row is quiet as a read row, but not while the Drawer pill shows it as unread.
         quiet = [base + " .asb-idle-read.asb-unhovered:not(.asb-limited):not(.asb-drawer-lit):not(:focus-within)"]
@@ -11158,7 +11173,7 @@ class SwitchboardWindow(Adw.ApplicationWindow):
             return True
         model = tooltip_model(widget.asb_thread, time.time() * 1000, Path.home(), self.open_errors.get(widget.asb_thread["id"], ""),
                               self.drawer_view, self.background_counts)
-        key = (model, bool(self.hover_colors), widget.asb_thread.get("provider"), bool(widget.asb_thread.get("pending")))
+        key = (model, bool(self.hover_colors), widget.asb_thread.get("provider"), bool(widget.asb_thread.get("pending")), getattr(self, "board_zoom", 100))
         if key != widget.asb_tooltip_key:
             widget.asb_tooltip_content = self.tooltip_content(widget.asb_thread, model)
             widget.asb_tooltip_key = key
@@ -11166,15 +11181,19 @@ class SwitchboardWindow(Adw.ApplicationWindow):
         return True
 
     def tooltip_content(self, row, model):
+        width = zoomed(TOOLTIP_WIDTH, getattr(self, "board_zoom", 100))
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        root.add_css_class("asb-tooltip")
+        root.set_size_request(width, -1)
+        clamp = Adw.Clamp(maximum_size=width, tightening_threshold=width, child=root)
+        clamp.add_css_class("asb-tooltip")
         if self.hover_colors:
-            root.add_css_class("asb-custom")
+            clamp.add_css_class("asb-custom")
         def text(value, css=None, indent=0):
             widget = label(value, css)
+            widget.set_hexpand(True)
+            widget.set_xalign(0)
             widget.set_wrap(True)
             widget.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
-            widget.set_max_width_chars(36)
             widget.set_margin_start(indent)
             return widget
         path = Gtk.Box(spacing=7)
@@ -11240,7 +11259,7 @@ class SwitchboardWindow(Adw.ApplicationWindow):
             if model["error"]:
                 notes.append(text(model["error"]))
             root.append(notes)
-        return root
+        return clamp
 
     def choice_tag(self, choices, mute=False, reveal=True):
         words = Gtk.Stack(transition_type=Gtk.StackTransitionType.SLIDE_UP, transition_duration=200 if reveal else 0,

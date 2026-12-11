@@ -10,6 +10,7 @@ import json
 import math
 import os
 import queue
+import re
 import shutil
 import subprocess
 import sys
@@ -4039,6 +4040,75 @@ class WidgetCheck(unittest.TestCase):
             xdo("key", key); self.drain(.3)
             self.assertEqual((requests, window.opening), ([], set()))
             self.assertEqual(two.asb_copy_button.get_child().get_icon_name(), "object-select-symbolic")
+        window.close(); self.drain(.03)
+
+    def test_card_tooltips_use_solid_css_and_one_width_across_zooms_and_long_paths(self):
+        for target, name, value in ((asb.SwitchboardWindow, "refresh", lambda *_args, **_kwargs: None),
+                                    (asb, "EventStream", lambda *_args, **_kwargs: SimpleNamespace(close=lambda: None, connected=False)),
+                                    (asb, "request_async", lambda *_args, **_kwargs: None)):
+            patcher = patch.object(target, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        GTK_WARNINGS.clear()
+        short_row = {
+            "id": "short", "provider": "codex", "providerLabel": "Codex", "title": "Hi",
+            "cwd": "/a", "projectName": "a", "state": "idle", "canOpen": True,
+            "updatedAtMs": NOW - 60_000, "readStatus": "read",
+        }
+        long_row = {
+            "id": "long", "provider": "claude", "providerLabel": "Claude Desktop Code",
+            "title": "Refactor the distributed cache invalidation pipeline across every worker node and test suite in detail",
+            "cwd": "/example/workspaces/deep/nested/project/directory/subcomponent", "projectName": "subcomponent",
+            "state": "waiting", "questionPending": True, "questionAttention": True, "pending": True,
+            "canOpen": True, "updatedAtMs": NOW - 120_000, "readStatus": "unread",
+        }
+        unbroken_row = {
+            "id": "unbroken", "provider": "opencode", "providerLabel": "OpenCode", "title": "Path wrap check",
+            "cwd": "/" + "a" * 200, "projectName": "a" * 200, "state": "idle", "canOpen": True,
+            "updatedAtMs": NOW - 180_000, "readStatus": "read",
+        }
+        dashboard = {"generatedAtMs": NOW, "providers": [], "threads": [short_row, long_row, unbroken_row], "messages": []}
+        window = asb.SwitchboardWindow(self.application, "http://127.0.0.1:1", dashboard, theme_path=False, layout_path=False)
+        self.addCleanup(window.close)
+        window.present(); self.drain(.3)
+        # Check solid tooltip CSS in both GNOME and custom palettes (no translucent alpha/rgba).
+        loaded = []
+        orig_load = window.css.load_from_string
+        def record_css(text):
+            loaded.append(text)
+            return orig_load(text)
+        with patch.object(window.css, "load_from_string", side_effect=record_css):
+            window.set_palette(None)
+            gnome_rule = re.search(r"tooltip\.background[^{]*\{([^}]*)\}", loaded[-1])
+            self.assertIsNotNone(gnome_rule)
+            self.assertNotRegex(gnome_rule.group(1), r"alpha\(|rgba\(")
+            window.set_palette({"background": "#10141c", "text": "#e8eaee", "accent": "#7cc4ff", "muted": "#9aa4b2", "divider": "#232a36"})
+            custom_rule = re.search(r"tooltip\.background[^{]*\{([^}]*)\}", loaded[-1])
+            self.assertIsNotNone(custom_rule)
+            self.assertNotRegex(custom_rule.group(1), r"alpha\(|rgba\(")
+
+        def measure_tooltip(row):
+            model = asb.tooltip_model(row, NOW, Path("/home/example"), "", False, False)
+            content = window.tooltip_content(row, model)
+            host = asb.Gtk.Window(application=self.application, decorated=False)
+            host.set_child(content)
+            host.present(); self.drain(.2)
+            size = (content.get_width(), content.get_height())
+            host.close(); self.drain(.05)
+            return size
+
+        for zoom, expected_width in ((100, asb.TOOLTIP_WIDTH), (150, asb.zoomed(asb.TOOLTIP_WIDTH, 150))):
+            window.board_zoom = zoom
+            window.set_palette(window.hover_colors)
+            short_w, short_h = measure_tooltip(short_row)
+            long_w, long_h = measure_tooltip(long_row)
+            self.assertEqual((short_w, long_w), (expected_width, expected_width), f"zoom {zoom}")
+            self.assertGreater(long_h, short_h)
+            if zoom == 100:
+                unbroken_w, unbroken_h = measure_tooltip(unbroken_row)
+                self.assertEqual(unbroken_w, expected_width)
+                self.assertGreater(unbroken_h, short_h)
+        self.assertEqual(GTK_WARNINGS, [])
         window.close(); self.drain(.03)
 
 class ActivityFixture:

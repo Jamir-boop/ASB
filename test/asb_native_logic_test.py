@@ -3586,6 +3586,56 @@ class NativeLogicChecks(unittest.TestCase):
             with self.assertRaises(ValueError):
                 asb.read_layout(path)
 
+        self.assertEqual(asb.TOOLTIP_WIDTH, 300)
+
+    def test_tooltip_css_is_solid_in_both_palettes_and_keeps_muted_contrast(self):
+        loaded = []
+        window = object.__new__(Window)
+        window.css = SimpleNamespace(load_from_string=lambda text: loaded.append(text))
+        window.badge_css = SimpleNamespace(load_from_string=lambda _text: None)
+        window.badge_colors, window.row_cache, window.focus_widgets = {}, {}, {}
+        window.text_scale, window.board_zoom, window.hover_colors = 1.0, 100, None
+        window.card_heights, window.pocket_bottom = (28, 42), 2
+        window.caption_px = lambda: 11.0
+        window.add_css_class = window.remove_css_class = lambda _name: None
+        window.active_filter_chips = lambda: ()
+        window.native_colors = lambda: {"background": "#242424", "text": "#ffffff", "accent": "#3584e4", "muted": "#9a9996", "divider": "#383838"}
+        window.popover_colors = lambda: ("#383838", "#ffffff")
+        window.get_application = lambda: None
+        window.set_palette(None)
+        gnome_css = loaded[-1]
+        gnome_rule = re.search(r"tooltip\.background\s*\{([^}]*)\}", gnome_css)
+        self.assertIsNotNone(gnome_rule)
+        self.assertIn("background-color: @popover_bg_color;", gnome_rule.group(1))
+        self.assertIn("color: @popover_fg_color;", gnome_rule.group(1))
+        self.assertIn("border: 1px solid mix(@popover_bg_color, @popover_fg_color, .15);", gnome_rule.group(1))
+        self.assertIn("background-clip: padding-box;", gnome_rule.group(1))
+        self.assertNotRegex(gnome_rule.group(1), r"alpha\(|rgba\(")
+
+        blue = {"background": "#10141c", "text": "#e8eaee", "accent": "#7cc4ff", "muted": "#9aa4b2", "divider": "#232a36"}
+        window.set_palette(blue)
+        custom_css = loaded[-1]
+        custom_rule = re.search(r"tooltip\.background\s*\{([^}]*)\}", custom_css)
+        self.assertIsNotNone(custom_rule)
+        expected_surface = asb.mix_color(blue["background"], blue["text"], .06)
+        expected_border = asb.mix_color(expected_surface, blue["text"], .15)
+        self.assertIn(f"background-color: {expected_surface};", custom_rule.group(1))
+        self.assertIn(f"color: {blue['text']};", custom_rule.group(1))
+        self.assertIn(f"border: 1px solid {expected_border};", custom_rule.group(1))
+        self.assertIn("background-clip: padding-box;", custom_rule.group(1))
+        self.assertNotRegex(custom_rule.group(1), r"alpha\(|rgba\(")
+        muted_match = re.search(r"\.asb-tooltip\.asb-custom \.asb-tooltip-muted[^{]*\{ color: (#[0-9a-f]{6});", custom_css, re.I)
+        self.assertIsNotNone(muted_match)
+        self.assertGreaterEqual(asb.contrast(muted_match.group(1), expected_surface), 4.5)
+        # On a mid-tone popover surface, the GNOME tooltip muted fraction rises above .72 to keep at least 4.5:1.
+        window.popover_colors = lambda: ("#686868", "#ffffff")
+        window.set_palette(None)
+        gnome_muted = re.search(r"\.asb-tooltip \.asb-tooltip-muted[^{]*\{ color: mix\(@popover_bg_color, @popover_fg_color, ([0-9.]+)\);", loaded[-1])
+        self.assertIsNotNone(gnome_muted)
+        fraction = float(gnome_muted.group(1))
+        self.assertGreater(fraction, .72)
+        self.assertGreaterEqual(asb.contrast(asb.mix_color("#686868", "#ffffff", fraction), "#686868"), 4.5)
+
     def test_row_actions_keep_the_target_and_post_to_the_session_route(self):
         window = object.__new__(Window)
         window.base = "http://127.0.0.1:1"
