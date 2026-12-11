@@ -4512,10 +4512,11 @@ class BoardLauncherChecks(unittest.TestCase):
     """The renderer rule of scripts/asb-board.py. The script runs the board at import, so the checks read its code."""
     SOURCE = Path(__file__).parents[1] / "scripts" / "asb-board.py"
 
-    def rule(self, system):
+    def rule(self, system, nvidia=False):
         function = next(node for node in ast.parse(self.SOURCE.read_text()).body
                         if isinstance(node, ast.FunctionDef) and node.name == "prefer_cairo")
-        scope = {"os": SimpleNamespace(name=system)}
+        exists = lambda path: nvidia and path == "/proc/driver/nvidia/version"
+        scope = {"os": SimpleNamespace(name=system, path=SimpleNamespace(exists=exists))}
         exec(compile(ast.Module(body=[function], type_ignores=[]), str(self.SOURCE), "exec"), scope)
         return scope["prefer_cairo"]
 
@@ -4568,6 +4569,26 @@ class BoardLauncherChecks(unittest.TestCase):
                 if use_cairo:
                     expected.update(GSK_RENDERER="cairo", GDK_DISABLE="gl,vulkan")
                 self.rule("nt")(changed, system="posix")
+                self.assertEqual(changed, expected)
+
+    def test_wayland_on_nvidia_uses_vulkan_unless_the_user_chose_a_renderer_or_gdk_disable(self):
+        for environ, nvidia, use_vulkan in (
+            ({"WAYLAND_DISPLAY": "wayland-0", "DISPLAY": ":0"}, True, True),
+            ({"GDK_BACKEND": "wayland", "WAYLAND_DISPLAY": "wayland-0"}, True, True),
+            ({"WAYLAND_DISPLAY": "wayland-0"}, False, False),
+            ({"WAYLAND_DISPLAY": "wayland-0", "GSK_RENDERER": "ngl"}, True, False),
+            ({"WAYLAND_DISPLAY": "wayland-0", "GDK_DISABLE": "vulkan"}, True, False),
+            ({"GDK_BACKEND": "x11", "WAYLAND_DISPLAY": "wayland-0"}, True, False),
+            ({}, True, False),
+        ):
+            with self.subTest(environ=environ, nvidia=nvidia):
+                changed = {"UNRELATED": "kept", **environ}
+                expected = dict(changed)
+                if use_vulkan:
+                    expected["GSK_RENDERER"] = "vulkan"
+                elif environ.get("GDK_BACKEND") == "x11":
+                    expected.update(GSK_RENDERER="cairo", GDK_DISABLE="gl,vulkan")
+                self.rule("posix", nvidia)(changed)
                 self.assertEqual(changed, expected)
 
     def test_other_systems_keep_their_environment(self):

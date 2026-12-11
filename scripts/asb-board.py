@@ -7,7 +7,9 @@ from pathlib import Path
 
 def prefer_cairo(environ, system=os.name):
     """Use Cairo on Windows for a faster start and on X11 for less memory and faster repaint.
-    Keep user settings and Windows DirectComposition requests; Wayland keeps GTK's default."""
+    On Wayland with the NVIDIA driver, use Vulkan: GL goes through NVIDIA's egl-wayland, which shows a resized surface
+    stretched for a frame, so tooltips look warped (GTK issue 5832). Other Wayland setups keep GTK's default.
+    Keep user settings and Windows DirectComposition requests."""
     if system == "nt" and not environ.get("GSK_RENDERER") and "dcomp" not in environ.get("GDK_DEBUG", "").lower():
         environ["GSK_RENDERER"] = "cairo"
     elif system != "nt":
@@ -16,6 +18,9 @@ def prefer_cairo(environ, system=os.name):
         if x11 and not environ.get("GSK_RENDERER") and not environ.get("GDK_DISABLE"):
             environ["GSK_RENDERER"] = "cairo"
             environ["GDK_DISABLE"] = "gl,vulkan"
+        elif (not x11 and environ.get("WAYLAND_DISPLAY") and not environ.get("GSK_RENDERER") and not environ.get("GDK_DISABLE")
+              and os.path.exists("/proc/driver/nvidia/version")):
+            environ["GSK_RENDERER"] = "vulkan"
 
 
 def limit_malloc_arenas(environ, system=sys.platform):

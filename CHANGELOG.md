@@ -4,6 +4,7 @@ ASB has its own release series.
 
 ## Unreleased
 
+- Board: on Wayland with the NVIDIA driver the board renders with Vulkan, so card tooltips no longer look stretched (GTK issue 5832 with NVIDIA egl-wayland).
 - Phone chat: Antigravity CLI (agy) sessions now show chat history on the phone when **Send message text to phones** is on, read on demand from the conversation's `transcript.jsonl` (no text cached or saved; `thinking` and tool arguments are never shown).
 - Sounds: questions now play a separate sound (`opencode_staplebops_04`) on the PC and the phone (Android channel `Questions`, `asb_question`); approvals, and updates with both a new approval and a new question, keep `opencode_staplebops_02` (Android channel `Approvals`, `asb_input`).
 - ASB Bridge `0.11.5`: a live agy session keeps one receiver and one send name, so a message no longer gets lost while it registers again. `asb bridge status` now says `agy: update needed (installed <old>, package <new>)` for an old agy bundle. A running agy session keeps its old Bridge until you run `asb bridge install --agy` and restart the session.
