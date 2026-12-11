@@ -4098,6 +4098,7 @@ class SentenceLabel(Gtk.Label):
     A one-word last line of a sentence takes the word above when it fits there, as in CardTitle.title_layouts.
     get_label() gives the plain text: a break replaces one space with a newline, so both texts have the same byte offsets."""
     breaks, glued, balance_idle = (), None, None
+    no_hyphens, fit_sentences = False, False
 
     def get_label(self):
         return Gtk.Label.get_label(self).replace("\n", " ")
@@ -4107,13 +4108,15 @@ class SentenceLabel(Gtk.Label):
             return
         # Old breaks must not stay on new text; the next allocation breaks and balances again.
         self.breaks, self.glued = (), None
-        self.set_attributes(None)
+        self.set_attributes(self.kept(no_hyphens=True) if self.no_hyphens else None)
         Gtk.Label.set_label(self, text)
 
     def wrapped(self, text, width):
         layout = self.create_pango_layout(text)
         layout.set_width(max(1, width) * Pango.SCALE)
         layout.set_wrap(self.get_wrap_mode())
+        if self.no_hyphens:
+            layout.set_attributes(self.kept(no_hyphens=True))
         return layout
 
     @staticmethod
@@ -4130,7 +4133,10 @@ class SentenceLabel(Gtk.Label):
         spaces = tuple(match.start() for match in SENTENCE_SPACE.finditer(encoded))
         if not self.get_wrap() or not spaces or self.wrapped(text, width).get_line_count() < 2:
             return ()
-        if 0 < self.get_lines() < self.wrapped(self.broken(encoded, spaces), width).get_line_count():
+        broken_lines = self.wrapped(self.broken(encoded, spaces), width).get_line_count()
+        if 0 < self.get_lines() < broken_lines:
+            return ()
+        if self.fit_sentences and broken_lines != len(spaces) + 1:
             return ()
         return spaces
 
@@ -4179,13 +4185,16 @@ class SentenceLabel(Gtk.Label):
         if breaks != self.breaks:
             self.breaks = breaks
             Gtk.Label.set_label(self, self.broken(self.get_label().encode("utf-8"), breaks))
-        self.set_attributes(self.kept(*self.glued) if self.glued else None)
+        attrs = self.kept(*(self.glued or ()), no_hyphens=self.no_hyphens) if (self.glued or self.no_hyphens) else None
+        self.set_attributes(attrs)
         return False
 
     @staticmethod
-    def kept(*bounds):
-        """Attributes with no line break in each (start, end) range."""
+    def kept(*bounds, no_hyphens=False):
+        """Attributes with no line break in each (start, end) range, and optionally no inserted hyphens."""
         attrs = Pango.AttrList()
+        if no_hyphens:
+            attrs.insert(Pango.attr_insert_hyphens_new(False))
         for start, end in zip(bounds[::2], bounds[1::2]):
             keep = Pango.attr_allow_breaks_new(False)
             keep.start_index, keep.end_index = start, end
@@ -8409,16 +8418,18 @@ class SwitchboardWindow(Adw.ApplicationWindow):
             tip_surface = mix_color(colors["background"], colors["text"], .06)
             tip_border = edge_color(tip_surface, colors["text"], .15, (colors["background"], highlight_color(colors)))
             tip_muted = contrast_floor(colors["muted"], colors["text"], tip_surface, 4.5)
+            tip_separator = contrast_floor(colors["divider"], tip_muted, tip_surface, 1.6)
             tip_pad_v, tip_pad_h, tip_radius = zoomed(8, self.board_zoom), zoomed(10, self.board_zoom), zoomed(8, self.board_zoom)
             css += f"""
 tooltip.background {{ background-color: {tip_surface}; color: {colors['text']};
     border: 1px solid {tip_border}; border-radius: {tip_radius}px;
     padding: {tip_pad_v}px {tip_pad_h}px; background-clip: padding-box; }}
 .asb-tooltip.asb-custom {{ color: {colors['text']}; }}
-.asb-tooltip.asb-custom .asb-tooltip-muted, .asb-tooltip.asb-custom .asb-state.dim-label {{ color: {tip_muted}; }}
+.asb-tooltip.asb-custom .asb-tooltip-muted {{ color: {tip_muted}; }}
 .asb-tooltip.asb-custom .dim-label {{ opacity: 1; }}
 .asb-tooltip.asb-custom .asb-working {{ color: {colors['accent']}; }}
 .asb-tooltip.asb-custom .asb-source-badge {{ border-color: {tip_surface}; }}
+.asb-tooltip.asb-custom separator {{ background: {tip_separator}; }}
 """
         else:
             self.remove_css_class("asb-custom")
@@ -11223,7 +11234,8 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         width = zoomed(TOOLTIP_WIDTH, zoom)
         spacing = zoomed(6, zoom)
         status_spacing = zoomed(3, zoom)
-        hint_spacing = zoomed(4, zoom)
+        hint_spacing = zoomed(8, zoom)
+        trailing_spacing = zoomed(4, zoom)
         gap = zoomed(7, zoom)
         icon_size = zoomed(14, zoom)
         indent = icon_size + gap
@@ -11233,8 +11245,15 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         clamp.add_css_class("asb-tooltip")
         if self.hover_colors:
             clamp.add_css_class("asb-custom")
-        def text(value, css=None, margin_start=0, wrap=True, hexpand=True):
-            widget = label(value, css)
+        def text(value, css=None, margin_start=0, wrap=True, hexpand=True, sentences=False):
+            if sentences:
+                widget = SentenceLabel(label=value, xalign=0)
+                if css:
+                    widget.add_css_class(css)
+                widget.no_hyphens = True
+                widget.fit_sentences = True
+            else:
+                widget = label(value, css)
             widget.set_hexpand(hexpand)
             widget.set_xalign(0)
             widget.set_wrap(wrap)
@@ -11264,7 +11283,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
             elif kind in ("stop", "discard"):
                 dot.add_css_class("asb-" + kind)
             line.append(dot)
-            line.append(text(tooltip_note_text(value)))
+            line.append(text(tooltip_note_text(value), sentences=True))
             return line
         # 1. Provider mark + title (mark aligned to the first line of the title).
         header = Gtk.Box(spacing=gap)
@@ -11287,8 +11306,6 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         state_word = text(state_word_text, "asb-state", wrap=False, hexpand=False)
         state_word.add_css_class("asb-" + model["state"])
         state_word.add_css_class("asb-tooltip-state-word")
-        if model["state"] != "working" and not row.get("pending"):
-            state_word.add_css_class("dim-label")
         state_box.append(state_word)
         if sep:
             state_age = text(sep + state_age_text, "asb-tooltip-muted")
@@ -11308,7 +11325,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         if model["background"]:
             status_group.append(text(model["background"], "asb-tooltip-muted"))
         if model["limit"]:
-            status_group.append(text(tooltip_note_text(model["limit"])))
+            status_group.append(text(tooltip_note_text(model["limit"]), sentences=True))
         if model["error"]:
             status_group.append(indicator_line("alert", model["error"]))
         root.append(status_group)
@@ -11336,7 +11353,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
             # 4. Divider (margin 0; root 6 px spacing on each side) + trailing plain note / flags.
             if plain_note or flags_text:
                 root.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL, margin_start=indent))
-                trailing = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=hint_spacing, margin_start=indent)
+                trailing = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=trailing_spacing, margin_start=indent)
                 if plain_note:
                     note = text(tooltip_note_text(plain_note))
                     note.add_css_class("asb-tooltip-muted")

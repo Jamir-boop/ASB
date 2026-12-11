@@ -3657,6 +3657,10 @@ class NativeLogicChecks(unittest.TestCase):
         muted_match = re.search(r"\.asb-tooltip\.asb-custom \.asb-tooltip-muted[^{]*\{ color: (#[0-9a-f]{6});", custom_css, re.I)
         self.assertIsNotNone(muted_match)
         self.assertGreaterEqual(asb.contrast(muted_match.group(1), expected_surface), 4.5)
+        # Custom tooltip separator is mixed toward muted text to at least 1.6:1 on the tooltip surface.
+        sep_match = re.search(r"\.asb-tooltip\.asb-custom separator[^{]*\{ background: (#[0-9a-f]{6});", custom_css, re.I)
+        self.assertIsNotNone(sep_match)
+        self.assertGreaterEqual(asb.contrast(sep_match.group(1), expected_surface), 1.6)
         # Padding and border-radius scale with board zoom.
         window.board_zoom = 150
         window.set_palette(blue)

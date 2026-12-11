@@ -4146,6 +4146,15 @@ class WidgetCheck(unittest.TestCase):
             self.assertFalse(any(isinstance(w, asb.Gtk.Separator) for w in widgets))
             self.assertEqual(footer.get_first_child().get_margin_start(), 0)
 
+        def check_short(content, _model):
+            widgets = list(walk(content))
+            state = next(w for w in widgets if isinstance(w, asb.Gtk.Label) and w.has_css_class("asb-tooltip-state-word"))
+            age = next(w for w in widgets if isinstance(w, asb.Gtk.Label) and w.has_css_class("asb-tooltip-state-age"))
+            # Non-Working state word uses primary tooltip text color (no dim-label or muted class); age stays muted.
+            self.assertFalse(state.has_css_class("dim-label"))
+            self.assertFalse(state.has_css_class("asb-tooltip-muted"))
+            self.assertTrue(age.has_css_class("asb-tooltip-muted"))
+
         def check_status_and_divider(content, _model):
             widgets = list(walk(content))
             path = next(w for w in widgets if isinstance(w, asb.Gtk.Label) and w.has_css_class("asb-tooltip-path"))
@@ -4169,6 +4178,17 @@ class WidgetCheck(unittest.TestCase):
             self.assertEqual((sep.get_margin_top(), sep.get_margin_bottom()), (0, 0))
             # Open error line gets a 16 px '!' alert dot.
             self.assertTrue(any(w.has_css_class("asb-alert") for w in widgets))
+            # Indicator, limit, and error labels reuse SentenceLabel with sentence-fit and no hyphens.
+            for note_w in (indicator, limit_lbl, error_lbl):
+                self.assertIsInstance(note_w, asb.SentenceLabel)
+                self.assertTrue(note_w.no_hyphens)
+                self.assertTrue(note_w.fit_sentences)
+            # When the two-sentence limit line wraps to 2 lines, it breaks cleanly between the two sentences.
+            lim_layout = limit_lbl.get_layout()
+            if lim_layout.get_line_count() == 2:
+                raw = lim_layout.get_text().encode("utf-8")
+                first = lim_layout.get_line_readonly(0)
+                self.assertTrue(raw[first.start_index:first.start_index + first.length].decode("utf-8").rstrip().endswith("."))
 
         def check_plain_hint_no_divider(content, _model):
             widgets = list(walk(content))
@@ -4178,6 +4198,7 @@ class WidgetCheck(unittest.TestCase):
             _, path_box = path.compute_bounds(content)
             _, hint_box = hint.compute_bounds(content)
             self.assertLess(path_box.origin.y, hint_box.origin.y)
+            self.assertEqual(path.get_parent().get_spacing(), 8)
 
         def check_unbroken(content, _model):
             path = next(w for w in walk(content) if isinstance(w, asb.Gtk.Label) and w.has_css_class("asb-tooltip-path"))
@@ -4196,7 +4217,7 @@ class WidgetCheck(unittest.TestCase):
                 rule_150 = re.search(r"tooltip\.background[^{]*\{([^}]*)\}", loaded[-1])
                 self.assertIn("padding: 12px 15px;", rule_150.group(1))
                 self.assertIn("border-radius: 12px;", rule_150.group(1))
-            short_w, short_h = measure_tooltip(short_row)
+            short_w, short_h = measure_tooltip(short_row, check=check_short if zoom == 100 else None)
             long_w, long_h = measure_tooltip(long_row, check=check_layout if zoom == 100 else None)
             self.assertEqual((short_w, long_w), (expected_width, expected_width), f"zoom {zoom}")
             self.assertGreater(long_h, short_h)
