@@ -4082,30 +4082,82 @@ class WidgetCheck(unittest.TestCase):
             gnome_rule = re.search(r"tooltip\.background[^{]*\{([^}]*)\}", loaded[-1])
             self.assertIsNotNone(gnome_rule)
             self.assertNotRegex(gnome_rule.group(1), r"alpha\(|rgba\(")
+            self.assertIn("padding: 8px 10px;", gnome_rule.group(1))
+            self.assertIn("border-radius: 8px;", gnome_rule.group(1))
             window.set_palette({"background": "#10141c", "text": "#e8eaee", "accent": "#7cc4ff", "muted": "#9aa4b2", "divider": "#232a36"})
             custom_rule = re.search(r"tooltip\.background[^{]*\{([^}]*)\}", loaded[-1])
             self.assertIsNotNone(custom_rule)
             self.assertNotRegex(custom_rule.group(1), r"alpha\(|rgba\(")
+            self.assertIn("padding: 8px 10px;", custom_rule.group(1))
+            self.assertIn("border-radius: 8px;", custom_rule.group(1))
 
-        def measure_tooltip(row):
+        def walk(widget):
+            yield widget
+            child = widget.get_first_child()
+            while child:
+                yield from walk(child)
+                child = child.get_next_sibling()
+
+        def measure_tooltip(row, check=None):
             model = asb.tooltip_model(row, NOW, Path("/home/example"), "", False, False)
             content = window.tooltip_content(row, model)
             host = asb.Gtk.Window(application=self.application, decorated=False)
             host.set_child(content)
             host.present(); self.drain(.2)
             size = (content.get_width(), content.get_height())
+            if check:
+                check(content)
             host.close(); self.drain(.05)
             return size
 
+        def check_layout(content):
+            widgets = list(walk(content))
+            title = next(w for w in widgets if isinstance(w, asb.Gtk.Label) and w.has_css_class("asb-tooltip-title"))
+            path = next(w for w in widgets if isinstance(w, asb.Gtk.Label) and w.has_css_class("asb-tooltip-path"))
+            state = next(w for w in widgets if isinstance(w, asb.Gtk.Label) and w.has_css_class("asb-state"))
+            footer = next(w for w in widgets if isinstance(w, asb.Gtk.FlowBox) and w.has_css_class("asb-tooltip-footer"))
+            _, title_box = title.compute_bounds(content)
+            _, path_box = path.compute_bounds(content)
+            _, state_box = state.compute_bounds(content)
+            # Title precedes footer and path; footer left edge aligns with title left edge.
+            self.assertLess(title_box.origin.y, state_box.origin.y)
+            self.assertLess(state_box.origin.y, path_box.origin.y)
+            self.assertAlmostEqual(state_box.origin.x, title_box.origin.x, delta=1)
+            # Path label disables Pango automatic hyphenation.
+            attrs = path.get_attributes()
+            self.assertIsNotNone(attrs)
+            hyphens = [a.as_int().value for a in attrs.get_attributes() if a.klass.type == asb.Pango.AttrType.INSERT_HYPHENS]
+            self.assertEqual(hyphens, [0])
+            # Indicator note (question row) sits above path with no separator between footer and note.
+            if not any(isinstance(w, asb.Gtk.Separator) for w in widgets):
+                pass
+            else:
+                self.fail("Question row without limit/flags/error should have no separator")
+            self.assertEqual(footer.get_first_child().get_margin_start(), 0)
+
+        def check_unbroken(content):
+            path = next(w for w in walk(content) if isinstance(w, asb.Gtk.Label) and w.has_css_class("asb-tooltip-path"))
+            layout = path.get_layout()
+            text = layout.get_text()
+            for idx in range(layout.get_line_count()):
+                line = layout.get_line_readonly(idx)
+                segment = text.encode("utf-8")[line.start_index:line.start_index + line.length].decode("utf-8")
+                self.assertNotEqual(segment.strip(), "/")
+
         for zoom, expected_width in ((100, asb.TOOLTIP_WIDTH), (150, asb.zoomed(asb.TOOLTIP_WIDTH, 150))):
             window.board_zoom = zoom
-            window.set_palette(window.hover_colors)
+            with patch.object(window.css, "load_from_string", side_effect=record_css):
+                window.set_palette(window.hover_colors)
+            if zoom == 150:
+                rule_150 = re.search(r"tooltip\.background[^{]*\{([^}]*)\}", loaded[-1])
+                self.assertIn("padding: 12px 15px;", rule_150.group(1))
+                self.assertIn("border-radius: 12px;", rule_150.group(1))
             short_w, short_h = measure_tooltip(short_row)
-            long_w, long_h = measure_tooltip(long_row)
+            long_w, long_h = measure_tooltip(long_row, check=check_layout if zoom == 100 else None)
             self.assertEqual((short_w, long_w), (expected_width, expected_width), f"zoom {zoom}")
             self.assertGreater(long_h, short_h)
             if zoom == 100:
-                unbroken_w, unbroken_h = measure_tooltip(unbroken_row)
+                unbroken_w, unbroken_h = measure_tooltip(unbroken_row, check=check_unbroken)
                 self.assertEqual(unbroken_w, expected_width)
                 self.assertGreater(unbroken_h, short_h)
         self.assertEqual(GTK_WARNINGS, [])
