@@ -4098,23 +4098,24 @@ class WidgetCheck(unittest.TestCase):
                 yield from walk(child)
                 child = child.get_next_sibling()
 
-        def measure_tooltip(row, check=None):
-            model = asb.tooltip_model(row, NOW, Path("/home/example"), "", False, False)
+        def measure_tooltip(row, error="", check=None):
+            model = asb.tooltip_model(row, NOW, Path("/home/example"), error, False, False)
             content = window.tooltip_content(row, model)
             host = asb.Gtk.Window(application=self.application, decorated=False)
             host.set_child(content)
             host.present(); self.drain(.2)
             size = (content.get_width(), content.get_height())
             if check:
-                check(content)
+                check(content, model)
             host.close(); self.drain(.05)
             return size
 
-        def check_layout(content):
+        def check_layout(content, model):
             widgets = list(walk(content))
             title = next(w for w in widgets if isinstance(w, asb.Gtk.Label) and w.has_css_class("asb-tooltip-title"))
             path = next(w for w in widgets if isinstance(w, asb.Gtk.Label) and w.has_css_class("asb-tooltip-path"))
-            state = next(w for w in widgets if isinstance(w, asb.Gtk.Label) and w.has_css_class("asb-state"))
+            state = next(w for w in widgets if isinstance(w, asb.Gtk.Label) and w.has_css_class("asb-tooltip-state-word"))
+            age = next(w for w in widgets if isinstance(w, asb.Gtk.Label) and w.has_css_class("asb-tooltip-state-age"))
             footer = next(w for w in widgets if isinstance(w, asb.Gtk.FlowBox) and w.has_css_class("asb-tooltip-footer"))
             _, title_box = title.compute_bounds(content)
             _, path_box = path.compute_bounds(content)
@@ -4123,19 +4124,62 @@ class WidgetCheck(unittest.TestCase):
             self.assertLess(title_box.origin.y, state_box.origin.y)
             self.assertLess(state_box.origin.y, path_box.origin.y)
             self.assertAlmostEqual(state_box.origin.x, title_box.origin.x, delta=1)
-            # Path label disables Pango automatic hyphenation.
+            # State word carries state class, while separator + age stay muted and not state-colored.
+            self.assertTrue(state.has_css_class("asb-state"))
+            self.assertTrue(age.has_css_class("asb-tooltip-muted"))
+            self.assertFalse(age.has_css_class("asb-state"))
+            self.assertTrue(age.get_label().startswith(" · "))
+            # Path label disables Pango automatic hyphenation and uses joiners (unlike accessible description).
             attrs = path.get_attributes()
             self.assertIsNotNone(attrs)
             hyphens = [a.as_int().value for a in attrs.get_attributes() if a.klass.type == asb.Pango.AttrType.INSERT_HYPHENS]
             self.assertEqual(hyphens, [0])
-            # Indicator note (question row) sits above path with no separator between footer and note.
-            if not any(isinstance(w, asb.Gtk.Separator) for w in widgets):
-                pass
-            else:
-                self.fail("Question row without limit/flags/error should have no separator")
+            self.assertIn("\u2060", path.get_label())
+            # Indicator note sits above path with no-break space before last word, and no separator.
+            note_label = next(w for w in widgets if isinstance(w, asb.Gtk.Label) and "Open the chat" in w.get_label())
+            _, note_box = note_label.compute_bounds(content)
+            self.assertLess(note_box.origin.y, path_box.origin.y)
+            self.assertIn("\u00a0", note_label.get_label())
+            desc = asb.tooltip_description(model)
+            self.assertNotIn("\u2060", desc)
+            self.assertNotIn("\u00a0", desc)
+            self.assertFalse(any(isinstance(w, asb.Gtk.Separator) for w in widgets))
             self.assertEqual(footer.get_first_child().get_margin_start(), 0)
 
-        def check_unbroken(content):
+        def check_status_and_divider(content, _model):
+            widgets = list(walk(content))
+            path = next(w for w in widgets if isinstance(w, asb.Gtk.Label) and w.has_css_class("asb-tooltip-path"))
+            indicator = next(w for w in widgets if isinstance(w, asb.Gtk.Label) and "Open the chat" in w.get_label())
+            limit_lbl = next(w for w in widgets if isinstance(w, asb.Gtk.Label) and "out of usage" in w.get_label())
+            error_lbl = next(w for w in widgets if isinstance(w, asb.Gtk.Label) and "Could not open" in w.get_label())
+            flags_lbl = next(w for w in widgets if isinstance(w, asb.Gtk.Label) and w.has_css_class("asb-tooltip-flags"))
+            sep = next(w for w in widgets if isinstance(w, asb.Gtk.Separator))
+            _, ind_box = indicator.compute_bounds(content)
+            _, lim_box = limit_lbl.compute_bounds(content)
+            _, err_box = error_lbl.compute_bounds(content)
+            _, path_box = path.compute_bounds(content)
+            _, sep_box = sep.compute_bounds(content)
+            _, flags_box = flags_lbl.compute_bounds(content)
+            # Indicator -> limit -> error -> path -> separator (margin 0) -> flags.
+            self.assertLess(ind_box.origin.y, lim_box.origin.y)
+            self.assertLess(lim_box.origin.y, err_box.origin.y)
+            self.assertLess(err_box.origin.y, path_box.origin.y)
+            self.assertLess(path_box.origin.y, sep_box.origin.y)
+            self.assertLess(sep_box.origin.y, flags_box.origin.y)
+            self.assertEqual((sep.get_margin_top(), sep.get_margin_bottom()), (0, 0))
+            # Open error line gets a 16 px '!' alert dot.
+            self.assertTrue(any(w.has_css_class("asb-alert") for w in widgets))
+
+        def check_plain_hint_no_divider(content, _model):
+            widgets = list(walk(content))
+            self.assertFalse(any(isinstance(w, asb.Gtk.Separator) for w in widgets))
+            path = next(w for w in widgets if isinstance(w, asb.Gtk.Label) and w.has_css_class("asb-tooltip-path"))
+            hint = next(w for w in widgets if isinstance(w, asb.Gtk.Label) and "OpenCode" in w.get_label() and "Opens" in w.get_label())
+            _, path_box = path.compute_bounds(content)
+            _, hint_box = hint.compute_bounds(content)
+            self.assertLess(path_box.origin.y, hint_box.origin.y)
+
+        def check_unbroken(content, _model):
             path = next(w for w in walk(content) if isinstance(w, asb.Gtk.Label) and w.has_css_class("asb-tooltip-path"))
             layout = path.get_layout()
             text = layout.get_text()
@@ -4160,6 +4204,10 @@ class WidgetCheck(unittest.TestCase):
                 unbroken_w, unbroken_h = measure_tooltip(unbroken_row, check=check_unbroken)
                 self.assertEqual(unbroken_w, expected_width)
                 self.assertGreater(unbroken_h, short_h)
+                status_row = {**long_row, "lastOutcome": "limit", "limitResetsAtMs": NOW + 3_600_000, "pinned": True}
+                measure_tooltip(status_row, error="Could not open the session window.", check=check_status_and_divider)
+                opencode_hint_row = {**unbroken_row, "cwd": "/example/notes", "opensInRune": True}
+                measure_tooltip(opencode_hint_row, check=check_plain_hint_no_divider)
         self.assertEqual(GTK_WARNINGS, [])
         window.close(); self.drain(.03)
 

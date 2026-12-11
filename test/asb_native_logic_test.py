@@ -3587,8 +3587,19 @@ class NativeLogicChecks(unittest.TestCase):
                 asb.read_layout(path)
 
         self.assertEqual(asb.TOOLTIP_WIDTH, 300)
-        self.assertEqual(asb.tooltip_path_text("/example/a/b"), "/\u2060example/\u200ba/\u200bb")
+        self.assertEqual(asb.tooltip_path_text("/example/a-b/c_d.e"), "/\u2060example/\u200ba-\u2060b/\u200bc_\u2060d.\u2060e")
         self.assertEqual(asb.tooltip_path_text("/" + "a" * 200), "/\u2060" + "a" * 200)
+        self.assertEqual(asb.tooltip_note_text("Asks a question. Open the chat to answer."), "Asks a question. Open the chat to\u00a0answer.")
+        # Accessible description keeps plain text without joiners or no-break spaces.
+        sample_model = asb.tooltip_model(
+            {"id": "x", "provider": "codex", "providerLabel": "Codex", "title": "T", "cwd": "/example/a-b/c_d.e",
+             "state": "waiting", "questionPending": True, "questionAttention": True, "pending": True,
+             "canOpen": True, "updatedAtMs": NOW - 60_000},
+            NOW, Path("/home/example"), "Could not open window.", False, False)
+        desc = asb.tooltip_description(sample_model)
+        self.assertNotIn("\u2060", desc)
+        self.assertNotIn("\u200b", desc)
+        self.assertNotIn("\u00a0", desc)
 
     def test_tooltip_css_is_solid_in_both_palettes_and_keeps_muted_contrast(self):
         loaded = []
@@ -3620,8 +3631,10 @@ class NativeLogicChecks(unittest.TestCase):
         gnome_hover = asb.mix_color(native["background"], native["text"], .07)
         self.assertGreaterEqual(asb.contrast(gnome_border.group(1), native["background"]), 3.0)
         self.assertGreaterEqual(asb.contrast(gnome_border.group(1), gnome_hover), 3.0)
-        # Type and footer alignment rules.
+        # Type, path line-height, state word weight, and footer alignment rules.
         self.assertRegex(gnome_css, r"\.asb-tooltip \.asb-tooltip-title[^{]*\{[^}]*font-weight:\s*600;")
+        self.assertRegex(gnome_css, r"\.asb-tooltip \.asb-tooltip-path[^{]*\{[^}]*line-height:\s*1\.25;")
+        self.assertRegex(gnome_css, r"\.asb-tooltip \.asb-tooltip-state-word[^{]*\{[^}]*font-weight:\s*600;")
         self.assertRegex(gnome_css, r"\.asb-tooltip \.asb-tooltip-footer > flowboxchild[^{]*\{[^}]*padding:\s*0;\s*margin:\s*0;")
 
         blue = {"background": "#10141c", "text": "#e8eaee", "accent": "#7cc4ff", "muted": "#9aa4b2", "divider": "#232a36"}

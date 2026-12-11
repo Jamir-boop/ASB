@@ -1931,11 +1931,24 @@ def failed_unread_note(row):
 
 
 def tooltip_path_text(path):
-    """Keep a leading '/' attached to the first component and allow clean breaks after later slashes."""
+    """Keep a leading '/' and '-', '_', '.' glued inside components, and allow breaks after later slashes."""
     if len(path) <= 1:
         return path or ""
     head = "/\u2060" if path[0] == "/" else path[0]
-    return head + path[1:].replace("/", "/\u200b")
+    if head in ("-", "_", "."):
+        head += "\u2060"
+    tail = path[1:].replace("/", "/\u200b")
+    for mark in ("-", "_", "."):
+        tail = tail.replace(mark, mark + "\u2060")
+    return head + tail
+
+
+def tooltip_note_text(value):
+    """Join the last two words with a no-break space so a wrapped tooltip note never ends with one word alone."""
+    if not value:
+        return ""
+    head, sep, tail = value.rpartition(" ")
+    return f"{head}\u00a0{tail}" if sep and head else value
 
 
 def tooltip_model(row, now_ms, home_dir, error="", drawer_view=False, background=True):
@@ -8292,6 +8305,8 @@ class SwitchboardWindow(Adw.ApplicationWindow):
 .asb-tooltip {{ font-size: {12 * scale:g}px; }}
 .asb-tooltip .asb-tooltip-title {{ font-size: {13 * scale:g}px; font-weight: 600; }}
 .asb-tooltip .asb-tooltip-path, .asb-tooltip .asb-tooltip-footer, .asb-tooltip .asb-tooltip-flags {{ font-size: {12 * scale:g}px; }}
+.asb-tooltip .asb-tooltip-path {{ line-height: 1.25; }}
+.asb-tooltip .asb-tooltip-state-word {{ font-weight: 600; }}
 .asb-tooltip .asb-tooltip-footer {{ padding: 0; }}
 .asb-tooltip .asb-tooltip-footer > flowboxchild {{ padding: 0; margin: 0; min-width: 0; min-height: 0; }}
 .asb-tooltip .asb-working {{ color: @success_color; }}
@@ -8400,7 +8415,7 @@ tooltip.background {{ background-color: {tip_surface}; color: {colors['text']};
     border: 1px solid {tip_border}; border-radius: {tip_radius}px;
     padding: {tip_pad_v}px {tip_pad_h}px; background-clip: padding-box; }}
 .asb-tooltip.asb-custom {{ color: {colors['text']}; }}
-.asb-tooltip.asb-custom .asb-tooltip-muted, .asb-tooltip.asb-custom .asb-state {{ color: {tip_muted}; }}
+.asb-tooltip.asb-custom .asb-tooltip-muted, .asb-tooltip.asb-custom .asb-state.dim-label {{ color: {tip_muted}; }}
 .asb-tooltip.asb-custom .dim-label {{ opacity: 1; }}
 .asb-tooltip.asb-custom .asb-working {{ color: {colors['accent']}; }}
 .asb-tooltip.asb-custom .asb-source-badge {{ border-color: {tip_surface}; }}
@@ -11207,6 +11222,8 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         zoom = getattr(self, "board_zoom", 100)
         width = zoomed(TOOLTIP_WIDTH, zoom)
         spacing = zoomed(6, zoom)
+        status_spacing = zoomed(3, zoom)
+        hint_spacing = zoomed(4, zoom)
         gap = zoomed(7, zoom)
         icon_size = zoomed(14, zoom)
         indent = icon_size + gap
@@ -11216,22 +11233,39 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         clamp.add_css_class("asb-tooltip")
         if self.hover_colors:
             clamp.add_css_class("asb-custom")
-        def text(value, css=None, margin_start=0, semibold_prefix=0):
+        def text(value, css=None, margin_start=0, wrap=True, hexpand=True):
             widget = label(value, css)
-            widget.set_hexpand(True)
+            widget.set_hexpand(hexpand)
             widget.set_xalign(0)
-            widget.set_wrap(True)
-            widget.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+            widget.set_wrap(wrap)
+            if wrap:
+                widget.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
             attrs = Pango.AttrList()
             attrs.insert(Pango.attr_insert_hyphens_new(False))
-            if semibold_prefix > 0:
-                weight = Pango.attr_weight_new(Pango.Weight.SEMIBOLD)
-                weight.start_index = 0
-                weight.end_index = semibold_prefix
-                attrs.insert(weight)
             widget.set_attributes(attrs)
             widget.set_margin_start(margin_start)
             return widget
+        def indicator_line(kind, value):
+            line = Gtk.Box(spacing=gap)
+            if kind in ("question", "alert"):
+                dot_size = zoomed(16, zoom)
+            elif kind == "discard":
+                dot_size = zoomed(6, zoom) + 2 * zoomed(2, zoom)
+            else:
+                dot_size = zoomed(7, zoom)
+            dot_top = max(0, round((self.tooltip_line_height(12) - dot_size) / 2))
+            dot = Gtk.Box(valign=Gtk.Align.START, homogeneous=True, margin_top=dot_top)
+            dot.add_css_class("asb-dot")
+            if kind in ("question", "alert"):
+                dot.add_css_class("asb-" + kind)
+                glyph = label("?" if kind == "question" else "!")
+                glyph.set_xalign(.5)
+                dot.append(glyph)
+            elif kind in ("stop", "discard"):
+                dot.add_css_class("asb-" + kind)
+            line.append(dot)
+            line.append(text(tooltip_note_text(value)))
+            return line
         # 1. Provider mark + title (mark aligned to the first line of the title).
         header = Gtk.Box(spacing=gap)
         mark = self.zoom_icon(Gtk.Image(valign=Gtk.Align.START), 14)
@@ -11243,16 +11277,24 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         header.append(mark)
         header.append(text(model["title"], "asb-tooltip-title"))
         root.append(header)
-        # 2. Footer (state · age left, app right, flush with the title and content right edge).
+        # 2. Status group: footer row + indicator note, background line, limit line, and open error line (3 px inner spacing).
+        status_group = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=status_spacing, margin_start=indent)
         footer = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=False, min_children_per_line=1,
-                             max_children_per_line=2, column_spacing=zoomed(10, zoom), row_spacing=zoomed(2, zoom), margin_start=indent)
+                             max_children_per_line=2, column_spacing=zoomed(10, zoom), row_spacing=zoomed(2, zoom))
         footer.add_css_class("asb-tooltip-footer")
-        state_word_bytes = len(model["state_text"].split(" · ", 1)[0].encode("utf-8"))
-        state = text(model["state_text"], "asb-state", semibold_prefix=state_word_bytes)
-        state.add_css_class("asb-" + model["state"])
+        state_word_text, sep, state_age_text = model["state_text"].partition(" · ")
+        state_box = Gtk.Box(spacing=0, hexpand=True)
+        state_word = text(state_word_text, "asb-state", wrap=False, hexpand=False)
+        state_word.add_css_class("asb-" + model["state"])
+        state_word.add_css_class("asb-tooltip-state-word")
         if model["state"] != "working" and not row.get("pending"):
-            state.add_css_class("dim-label")
-        footer.append(state)
+            state_word.add_css_class("dim-label")
+        state_box.append(state_word)
+        if sep:
+            state_age = text(sep + state_age_text, "asb-tooltip-muted")
+            state_age.add_css_class("asb-tooltip-state-age")
+            state_box.append(state_age)
+        footer.append(state_box)
         app = Gtk.Box(spacing=zoomed(5, zoom), halign=Gtk.Align.END)
         if model["app_color"]:
             app.append(SourceMarker(self, model["app_color"]))
@@ -11260,54 +11302,50 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         app_label.set_xalign(1)
         app.append(app_label)
         footer.append(app)
-        root.append(footer)
-        # 3. Background line right after the footer block, before the path.
-        if model["background"]:
-            root.append(text(model["background"], "asb-tooltip-muted", indent))
-        # 4. Indicator note line directly under the footer block with no separator before it.
+        status_group.append(footer)
         if model["note"] and model["indicator"]:
-            line = Gtk.Box(spacing=gap, margin_start=indent)
-            if model["indicator"] in ("question", "alert"):
-                dot_size = zoomed(16, zoom)
-            elif model["indicator"] == "discard":
-                dot_size = zoomed(6, zoom) + 2 * zoomed(2, zoom)
-            else:
-                dot_size = zoomed(7, zoom)
-            dot_top = max(0, round((self.tooltip_line_height(12) - dot_size) / 2))
-            dot = Gtk.Box(valign=Gtk.Align.START, homogeneous=True, margin_top=dot_top)
-            dot.add_css_class("asb-dot")
-            if model["indicator"] in ("question", "alert"):
-                dot.add_css_class("asb-" + model["indicator"])
-                glyph = label("?" if model["indicator"] == "question" else "!")
-                glyph.set_xalign(.5)
-                dot.append(glyph)
-            elif model["indicator"] in ("stop", "discard"):
-                dot.add_css_class("asb-" + model["indicator"])
-            line.append(dot)
-            line.append(text(model["note"]))
-            root.append(line)
-        # 5. Folder path (muted, in the text column, no mark of its own; breaks after '/' without hyphens).
-        path_label = text(tooltip_path_text(model["path"]), "asb-tooltip-path", indent)
+            status_group.append(indicator_line(model["indicator"], model["note"]))
+        if model["background"]:
+            status_group.append(text(model["background"], "asb-tooltip-muted"))
+        if model["limit"]:
+            status_group.append(text(tooltip_note_text(model["limit"])))
+        if model["error"]:
+            status_group.append(indicator_line("alert", model["error"]))
+        root.append(status_group)
+        # 3. Folder path (muted, in the text column, no mark of its own; breaks after '/' without splitting inside names).
+        path_label = text(tooltip_path_text(model["path"]), "asb-tooltip-path")
         path_label.add_css_class("asb-tooltip-muted")
-        root.append(path_label)
-        # 6. Separator and secondary notes (limit, plain note without indicator, flags, error).
         plain_note = model["note"] if model["note"] and not model["indicator"] else ""
-        if model["limit"] or plain_note or model["flags"] or model["error"]:
-            notes = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=spacing, margin_start=indent)
-            notes.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL, margin_top=spacing, margin_bottom=spacing))
-            if model["limit"]:
-                notes.append(text(model["limit"]))
-            if plain_note:
-                note = text(plain_note)
-                note.add_css_class("asb-tooltip-muted")
-                notes.append(note)
-            if model["flags"]:
-                flags = text(model["flags"], "asb-tooltip-flags")
-                flags.add_css_class("asb-tooltip-muted")
-                notes.append(flags)
-            if model["error"]:
-                notes.append(text(model["error"]))
-            root.append(notes)
+        flags_text = model["flags"]
+        no_divider_hint = (
+            (plain_note, "asb-tooltip-muted") if plain_note and not flags_text
+            else (flags_text, "asb-tooltip-flags") if not plain_note and flags_text == "Opens in OpenCode Rune."
+            else None
+        )
+        if no_divider_hint is not None:
+            hint_value, hint_css = no_divider_hint
+            path_group = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=hint_spacing, margin_start=indent)
+            path_group.append(path_label)
+            hint_label = text(tooltip_note_text(hint_value), hint_css)
+            hint_label.add_css_class("asb-tooltip-muted")
+            path_group.append(hint_label)
+            root.append(path_group)
+        else:
+            path_label.set_margin_start(indent)
+            root.append(path_label)
+            # 4. Divider (margin 0; root 6 px spacing on each side) + trailing plain note / flags.
+            if plain_note or flags_text:
+                root.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL, margin_start=indent))
+                trailing = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=hint_spacing, margin_start=indent)
+                if plain_note:
+                    note = text(tooltip_note_text(plain_note))
+                    note.add_css_class("asb-tooltip-muted")
+                    trailing.append(note)
+                if flags_text:
+                    flags = text(flags_text, "asb-tooltip-flags")
+                    flags.add_css_class("asb-tooltip-muted")
+                    trailing.append(flags)
+                root.append(trailing)
         return clamp
 
     def choice_tag(self, choices, mute=False, reveal=True):
