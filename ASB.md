@@ -1,6 +1,6 @@
 # ASB user guide
 
-ASB lists Codex and Claude Desktop Code chats. It also lists remote Code sessions observed in Claude's local cache, OpenCode 2 sessions (list only; see [OpenCode](#opencode)), and Claude Code CLI and Codex CLI sessions (view only; see [CLI sessions](#cli-sessions)). Select a row to open that chat in its original app. The Linux native window uses GTK and Libadwaita. ASB makes no model calls and does not send prompts.
+ASB lists Codex and Claude Desktop Code chats. It also lists remote Code sessions observed in Claude's local cache, OpenCode 2 sessions (list only; see [OpenCode](#opencode)), and Claude Code CLI and Codex CLI sessions (see [CLI sessions](#cli-sessions)). Select a row to open that chat in its original app. The Linux native window uses GTK and Libadwaita. ASB makes no model calls and does not send prompts.
 
 See the [install guide](docs/INSTALL.md) for v1.21.0 packages and runtime requirements.
 
@@ -167,11 +167,13 @@ The OpenCode profiles in the Filters popover and the `oc:` and `opencode:` searc
 
 ## CLI sessions
 
-ASB shows Claude Code CLI and Codex CLI sessions as view-only cards. A Codex CLI task (`codex`, `codex exec`) no longer opens from ASB. Claude Code CLI cards show each running `claude` session, and each CLI transcript with activity in the last 7 days. They also show on a PC without the Claude desktop app. A running session with no transcript yet shows Idle. A Claude session that the Desktop app owns stays a Claude Desktop Code card.
+On Linux, install kitty and the CLI for the session. Select a local Claude Code CLI, Codex CLI, or agy card to resume it in a new kitty window. You can also select **Resume in kitty** in the row panel or use the card number. A live agy session that ASB can focus opens its existing kitty window.
 
-In Comfortable, the bottom line of a CLI card shows the terminal glyph and `CLI` before the age, for example `Idle` and `CLI · 12m ago`. In Compact, `· CLI` follows the state, for example `Idle · CLI`. A CLI card with no attention uses the Grey tone: its title and text use the quiet colors, and its state keeps its color while it is Working or Waiting. An unread dot, a `?`, and the usage-limit look keep full strength. Hover or keyboard focus restores the normal colors.
+Claude Code CLI cards show each running `claude` session, and each CLI transcript with activity in the last 7 days. They also show on a PC without the Claude desktop app. A running session with no transcript yet shows Idle. A Claude session that the Desktop app owns stays a Claude Desktop Code card.
 
-A click, Enter, or Space on a CLI card shows the toast **Runs in a terminal. ASB does not open CLI sessions.** with **Show messages** for 4 seconds, the card gets no Ctrl number, and the row panel button says **Runs in a terminal** and is insensitive. The tooltip says **CLI session. Runs in a terminal. ASB does not open CLI sessions.** Read, Unread, pins, the drawer, Mute, and **Mark read when done** work as for other chats. The title of a Claude Code CLI card is the session name, then the title that you set in the CLI, else `Claude Code session` and the start of the session ID. ASB never uses prompt text as the title.
+In Comfortable, the bottom line of a CLI card shows the terminal glyph and `CLI` before the age, for example `Idle` and `CLI · 12m ago`. In Compact, `· CLI` follows the state, for example `Idle · CLI`. A view-only CLI card with no attention uses the Grey tone: its title and text use the quiet colors, and its state keeps its color while it is Working or Waiting. An unread dot, a `?`, and the usage-limit look keep full strength. Hover or keyboard focus restores the normal colors.
+
+On a view-only CLI card, a click, Enter, or Space shows the toast **Runs in a terminal. ASB does not open CLI sessions.** with **Show messages** for 4 seconds, the card gets no Ctrl number, and the row panel button says **Runs in a terminal** and is insensitive. The tooltip says **CLI session. Runs in a terminal. ASB does not open CLI sessions.** Read, Unread, pins, the drawer, Mute, and **Mark read when done** work as for other chats. The title of a Claude Code CLI card is the session name, then the title that you set in the CLI, else `Claude Code session` and the start of the session ID. ASB never uses prompt text as the title.
 
 ## Machines
 
@@ -285,7 +287,7 @@ Select the capsule to open its menu:
 - **Machines** (only in a machine group): each machine, with no session count. An offline machine shows `Offline`.
 - **Open ASB**, **Messages**, **Usage**, and **Quit ASB**, as in the tray menu.
 
-Select a session to open it in its app. A session that ASB cannot open, for example a CLI session or a session of another machine, opens the board. When the engine does not run, the menu shows `ASB is not running.` and **Start ASB**.
+Select a session to open it in its app. A session that the menu cannot open, for example a CLI session or a session of another machine, opens the board. When the engine does not run, the menu shows `ASB is not running.` and **Start ASB**.
 
 The capsule uses the accent of the board colors (**Appearance** in Preferences). When no board saved its colors yet, it uses the GNOME accent color. On a light top bar or a light menu, ASB uses dark text and makes the accent and the machine colors darker, so they stay readable. While the extension runs, the tray icon hides itself, so the top bar shows ASB one time.
 
@@ -356,6 +358,7 @@ Choose **Profile color** in the source editor, then **Save**. The presets are Sl
 | `asb agent sources add --file <json-file>` | Add a source from one JSON object. |
 | `asb agent sources update <id\|name> --file <json-file>` | Merge the supplied fields into the current source. |
 | `asb agent sources remove <id\|name>` | Unregister an additional source. An absent source is unchanged. |
+| `asb agent open-session <reference> [--wait <seconds>] [--json]` | Open a local session or check if it is live. |
 | `asb agent resolve-session <reference> [--source <source-id>]` | Show the machine, the source, and the state of a full or short session reference. Read-only. |
 
 Each source has a name made from its label: lowercase letters and digits, with other characters changed to `-`, at most 80 characters. A label with no letters or digits uses the source id. Names are unique: a save fails when the name is the name or the id of another source. A selector that is a source id selects that source. Otherwise ASB selects the one source with that name. If older settings give more than one source the same name, the command fails with `source_ambiguous`; use the id.
@@ -371,6 +374,20 @@ The board copies Absolute or Name. To get the app session ID of an Absolute refe
 ```
 
 `availability` is `found`, `not-found`, `source-disabled`, or `machine-offline`. An error gives a stable code, for example `stale-source-scope` when the folders of the source changed after ASB made the reference, and the command exits with a status that is not 0.
+
+### Open a session by reference
+
+`asb agent open-session <reference> [--wait <seconds>] [--json]` starts nothing if the session is live. It opens a local Claude Desktop or Codex app chat in its app. It opens OpenCode in Rune or kitty. On Linux, it resumes Claude Code CLI, Codex CLI, or agy in a new kitty window. It never adds a permission flag or resumes a Claude Desktop session in the CLI.
+
+Claude Desktop starts a session only when you select it. At 10 live sessions, ASB warns that the open can close an idle session. ASB permits three opens per minute and one open at a time per reference. The board shares these limits for CLI resumes.
+
+`--wait` accepts 0 to 60 seconds. The default is 0. After an open, ASB checks for a Send name once a second. The last line gives the result:
+
+- `live: <Send name>` or `live: no Send name (its name is not unique)` (exit 0).
+- `opened, not live: <note>` (exit 3).
+- `refused: <message>` (exit 4).
+
+### Agent command input and output
 
 Add `--json` to any command for structured output. Use `--file -` to read JSON from standard input. Input is limited to 64 KiB and accepts only `provider`, `label`, `dataDir`, `launcher`, `enabled`, `projectsDir`, `color`, and `showMarker`. Do not include `id` or report fields such as `sessionCount`. Source folders and launcher paths must be absolute. A new source needs `provider`, `label`, `dataDir`, and `launcher`; `enabled` defaults to true. The provider is `codex` or `claude-desktop-code`.
 

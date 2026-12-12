@@ -59,7 +59,7 @@ const savedListText = (dashboard) => {
     if (row.state === 'working') summary.working += 1;
   }
   // The phone message field is read at each scan (src/switchboard.mjs), never from the saved list, so it goes from the rows here.
-  return contentText({ ...dashboard, threads: threads.map(({ canMessage: _canMessage, canAttach: _canAttach, messageReason: _messageReason, ...row }) => row),
+  return contentText({ ...dashboard, threads: threads.map(({ canResume: _canResume, canMessage: _canMessage, canAttach: _canAttach, messageReason: _messageReason, ...row }) => row),
     ...(dashboard.messages && { messages: dashboard.messages.filter(({ from, to }) => ids.has(from) && ids.has(to)) }),
     ...(dashboard.pinnedOrder && { pinnedOrder: dashboard.pinnedOrder.filter((id) => !id.startsWith('m:')) }),
     ...(dashboard.localRefreshIntervalMs && { refreshIntervalMs: dashboard.localRefreshIntervalMs }),
@@ -669,6 +669,7 @@ export class DashboardSnapshot {
 
     // A second open of the same row and target while the first runs shares its promise: its token is dropped (one token for one spawn).
     const openThreadOnce = (thread, activationToken, via) => {
+      if (via === 'resume') return openThread(thread, activationToken, via);
       const target = via || (thread.opensInRune ? 'rune' : thread.opensInKitty ? 'cli' : 'default');
       const threadKey = `${target}:${thread.provider || 'codex'}:${thread.id || thread.externalId || ''}`;
       if (!threadOpenPromises.has(threadKey)) {

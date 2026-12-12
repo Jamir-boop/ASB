@@ -942,13 +942,17 @@ THEME_PATH = config_dir() / "theme.json"
 LAYOUT_PATH = THEME_PATH.with_name("layout.json")
 
 
+def can_open_row(row):
+    return bool(row.get("canOpen") or row.get("canResume"))
+
+
 def number_key_rows(rows, bounds, viewport):
     """The IDs that Ctrl+1 to Ctrl+9 open: openable rows fully in the viewport, in board order."""
     width, height = viewport
     keys = []
     for row in rows:
         box = bounds.get(row["id"])
-        if row.get("canOpen") and box and box[2] > 0 and box[3] > 0 and width > 0 and height > 0 \
+        if can_open_row(row) and box and box[2] > 0 and box[3] > 0 and width > 0 and height > 0 \
                 and box[0] >= -.5 and box[1] >= -.5 and box[0] + box[2] <= width + .5 and box[1] + box[3] <= height + .5:
             keys.append(row["id"])
             if len(keys) == 9:
@@ -1802,9 +1806,12 @@ def row_meta(row, now_ms=None):
     return " · ".join(parts)
 
 
+RESUME_LABEL = "Resume in kitty"
+RESUME_CAPTION = "CLI session. Resumes in a new kitty window."
+
+
 def is_view_only(row):
-    """A CLI session or a session on another machine shows as a card but does not open from ASB; a focusable agy row opens its kitty window."""
-    return bool(row.get("remote")) or row.get("surface") == "cli" and not row.get("canFocus")
+    return bool(row.get("remote")) or row.get("surface") == "cli" and not row.get("canFocus") and not row.get("canResume")
 
 
 def row_where(row):
@@ -1986,6 +1993,8 @@ def tooltip_model(row, now_ms, home_dir, error="", drawer_view=False, background
         flags += (" · " if flags else "") + where
         flags += f". Open it on {machine}." if row.get("remote") else ". Opens its kitty window." if row.get("canFocus") \
             else ". Runs in a terminal. ASB does not open CLI sessions."
+    elif row.get("canResume"):
+        flags += (" · " if flags else "") + RESUME_CAPTION
     elif row.get("inRune"):
         flags += (" · " if flags else "") + "Open in Rune now."
     elif row.get("canOpen") and row.get("opensInKitty"):
@@ -11603,7 +11612,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         self.update_drawer_style(widget)
         quiet = quiet_card(row)
         (widget.add_css_class if quiet else widget.remove_css_class)("asb-idle-read")
-        widget.set_activatable(bool(row.get("canOpen")))
+        widget.set_activatable(can_open_row(row))
         if layout_changed:
             widget.asb_view = self.view
             widget.asb_action_signature = None
@@ -12487,7 +12496,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
             if getattr(widget, "asb_where_label", None):
                 widget.asb_where_label.set_age(age)
         shown = row.get("unread")
-        action = "Open" if row.get("canOpen") else "Session"
+        action = "Open" if can_open_row(row) else "Session"
         manual = " Marked as unread in ASB." if shown and row.get("manualUnread") else ""
         native_unread = " Unread in the original app." if shown and row.get("nativeAttention") else ""
         pinned = " Pinned in ASB." if row.get("pinned") else ""
@@ -12505,7 +12514,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         limit = f" Usage limit. Resets in {spoken_limit(left)}." if left else ""
         where = (f" On {row.get('machineName') or 'another machine'}." if row.get("remote") else "") \
             + (" CLI session." if row.get("surface") == "cli" or row.get("inTerminal") else "") + (" View only." if is_view_only(row) else "") \
-            + (" Opens its kitty window." if row.get("canFocus") else "")
+            + (" Opens its kitty window." if row.get("canFocus") else " Resumes in a new kitty window." if row.get("canResume") else "")
         widget.asb_accessible_label = f"{action} {row.get('title', 'Untitled session')} in {row.get('providerLabel', '')}. {state_text}.{limit}{manual}{native_unread}{pinned}{question}{retained}{outcome}{discard}{drawer}{muted}{where}"
         self.update_open_state(widget, now_ms)
 
@@ -12886,6 +12895,8 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         open_caption = "Waits for your permission." if row.get("actionRequired") else "Waits for your answer." if row.get("questionPending") \
             else model["note"] if row.get("processEnded") and attention_indicator(row, True) == "alert" \
             else row.get("reason", "") if row.get("state") == "unknown" else ""
+        if row.get("canResume") and not open_caption:
+            open_caption = RESUME_CAPTION
         if row.get("inRune") and not open_caption:
             open_caption = "Open in Rune now."
         if row.get("canFocus") and not open_caption:
@@ -12898,7 +12909,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
             open_caption = f"Open it on {row.get('machineName') or 'another machine'}." if row.get("remote") else \
                 "ASB does not open CLI sessions." if row.get("surface") == "cli" else \
                 "ASB cannot open OpenCode sessions." if row.get("provider") == "opencode" else "ASB cannot open this session."
-        signature = (self.mute_for, self.copy_kind, mute_caption, read_note, unread_caption, drawer_caption, open_caption, model["title"], model["path"], model["app"], model["background"], bool(row.get("canOpen")), tuple(controls.items()),
+        signature = (self.mute_for, self.copy_kind, mute_caption, read_note, unread_caption, drawer_caption, open_caption, model["title"], model["path"], model["app"], model["background"], bool(row.get("canOpen")), bool(row.get("canResume")), tuple(controls.items()),
                      bool(row.get("actionRequired")), bool(row.get("questionPending")), pending, row["id"] in self.opening, self.open_errors.get(row["id"], ""), values,
                      panel.asb_copied, panel.asb_copy_error, row_where(row), moves, row.get("openChoice"))
         if signature == panel.asb_signature:
@@ -12927,10 +12938,10 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
             panel.asb_open.add_css_class("asb-panel-where")
         else:
             # A row that cannot open has the where look; a row that opens now keeps the GTK insensitive look.
-            (panel.asb_open.remove_css_class if row.get("canOpen") else panel.asb_open.add_css_class)("asb-panel-where")
-            set_panel_label(panel.asb_open, "Open in OpenCode Rune" if row.get("opensInRune")
+            (panel.asb_open.remove_css_class if can_open_row(row) else panel.asb_open.add_css_class)("asb-panel-where")
+            set_panel_label(panel.asb_open, RESUME_LABEL if row.get("canResume") else "Open in OpenCode Rune" if row.get("opensInRune")
                             else ("Open in " if row.get("canOpen") else "Opens only in ") + model["app"])
-            panel.asb_open.set_sensitive(bool(row.get("canOpen")) and row["id"] not in self.opening)
+            panel.asb_open.set_sensitive(can_open_row(row) and row["id"] not in self.opening)
         main = panel.asb_open.get_parent()
         if row.get("openChoice") and panel.asb_cli.get_parent() is None:
             main.insert_child_after(panel.asb_cli, panel.asb_open)
@@ -13485,7 +13496,9 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         # A click on the card body while a card action is in flight does, so the busy guard stays.
         if row["id"] in self.opening or row["id"] in self.session_actions:
             return
-        if not row.get("canOpen"):
+        if row.get("canResume"):
+            via = "resume"
+        elif not row.get("canOpen"):
             self.show_no_open_toast(row)
             return
         self.opening.add(row["id"])

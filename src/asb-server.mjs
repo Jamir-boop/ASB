@@ -81,7 +81,7 @@ function questionTexts(dashboard, phoneRequests) {
 
 // The list text with `questionText` on each row that has a kept question text, and `question` and `approval` on each row with an
 // open phone request of that kind (a row can have both).
-function questionListText(dashboard, phoneRequests, hideMessage, drops, includeQuestionText = true) {
+function questionListText(dashboard, phoneRequests, hideMessage, drops, hideResume, includeQuestionText = true) {
   const { generatedAtMs: _, ...rest } = dashboard;
   return JSON.stringify({ ...rest, threads: dashboard.threads.map((row) => {
     const requests = phoneRequests(row);
@@ -89,6 +89,7 @@ function questionListText(dashboard, phoneRequests, hideMessage, drops, includeQ
     const approval = requests.find((request) => request.kind === 'approval');
     const undelivered = row.provider === 'antigravity' && !row.remote && !row.remoteCache ? drops?.get(row.id) : null;
     const field = {
+      ...(hideResume && row.canResume ? { canResume: undefined } : {}),
       ...(undelivered?.length ? { undelivered } : {}),
       ...(!question ? {} : question.kind === 'next-step'
         ? { question: { requestId: question.requestId, kind: 'next-step', live: question.live, questions: question.questions, appActions: question.appActions,
@@ -139,6 +140,7 @@ export function panelSummary(dashboard, machines) {
 
 export function checkOpenTarget(thread, via) {
   if (via === undefined) return;
+  if (via === 'resume' && thread.canResume && !thread.remote && !thread.canFocus) return;
   if (thread.provider === 'opencode' && !thread.remote) {
     if (via === 'cli' && (thread.openChoice === true || thread.opensInKitty === true)) return;
     if (via === 'rune' && thread.opensInRune === true) return;
@@ -149,7 +151,7 @@ export function checkOpenTarget(thread, via) {
 export function createAsbServer({
   markUnreadThread = null, markReadThread = null, setUnreadSettings = null, pinThread = null, discardThread = null, drawerThread = null, muteThread = null,
   listSources = null, updateSource = null, removeSource = null, sourceToken = '', phoneGateway = null, machineGroup = null, serviceMode = false, onStop = null,
-  machineRelay = null, bridgeCoverage = null, activityMessages = null, activityUsage = null, panelMachines = null, readSources = async () => [], resolveSession = null, resolveBound = null, listReferences = null, sendMember = null,
+  machineRelay = null, bridgeCoverage = null, activityMessages = null, activityUsage = null, panelMachines = null, readSources = async () => [], resolveSession = null, openSessionForAgent = null, resolveBound = null, listReferences = null, sendMember = null,
   // The binder and the machine ID of one next-step answer (contract, Answer); the switchboard gives its own, from the rows.
   bindMemberTarget = null, scannedMachineId = null, relayRunning = null,
   appVersion = '', rootDir = '', sourcesPath = '', maxUsageImportBytes = 64 * 1024 * 1024, readSourcesRevision = async () => null,
@@ -754,6 +756,7 @@ export function createAsbServer({
     const paletteRoute = url.pathname === '/api/palette';
     const engineStopRoute = Boolean(onStop) && url.pathname === '/api/engine/stop';
     const showWindowRoute = url.pathname === '/api/engine/show-window';
+    const openSessionRoute = Boolean(openSessionForAgent) && url.pathname === '/api/agent/open-session';
     const resolveRoute = Boolean(resolveSession) && url.pathname === '/api/agent/resolve-session';
     const resolveBoundRoute = Boolean(resolveBound) && url.pathname === '/api/agent/resolve-bound';
     const sendMemberRoute = Boolean(sendMember) && url.pathname === '/api/agent/send-member';
@@ -768,7 +771,7 @@ export function createAsbServer({
     // Contract F: phone file upload loopback twin; the gateway forwards its read body here. The gate is checked in the handler.
     const filesRoute = Boolean(phoneGateway?.files) && url.pathname === '/api/files';
     const actionRoute = /^\/api\/threads\/[^/]+\/open$/.test(url.pathname) || Boolean(localAction) || unreadSettingsRoute
-      || (sourcesRoute && request.method !== 'GET') || Boolean(removeSourceMatch) || phoneActionRoute || paletteRoute || agentUiRoute || engineStopRoute || showWindowRoute || resolveRoute || resolveBoundRoute || listReferencesRoute || sendMemberRoute
+      || (sourcesRoute && request.method !== 'GET') || Boolean(removeSourceMatch) || phoneActionRoute || paletteRoute || agentUiRoute || engineStopRoute || showWindowRoute || openSessionRoute || resolveRoute || resolveBoundRoute || listReferencesRoute || sendMemberRoute
       || claudeWaitRoute || Boolean(claudePoll) || Boolean(answerMatch) || messageRoute || filesRoute
       || Boolean(groupRoute?.[1]) || Boolean(bridgeRoute?.[1]) || ['send', 'receipt'].includes(relayRoute) || usageImportRoute || Boolean(usageBackupAction);
     const readApiRoute = url.pathname === '/api/dashboard' || Boolean(chatRoute) || panelRoute || eventRoute || (sourcesRoute && request.method === 'GET') || phoneReadRoute || agentStatusRoute
@@ -1090,7 +1093,7 @@ export function createAsbServer({
       }
       return;
     }
-    if (resolveRoute || resolveBoundRoute || listReferencesRoute) {
+    if (openSessionRoute || resolveRoute || resolveBoundRoute || listReferencesRoute) {
       response.setHeader('Cache-Control', 'no-store');
       if (!expectedSourceToken.length || !sourceTokenAllowed(request)) {
         sendJson(response, 403, { error: 'Use the current ASB source token for agent access.' });
@@ -1131,14 +1134,14 @@ export function createAsbServer({
         catch { sendJson(response, 500, { error: 'Cannot resolve the session reference.' }); }
         return;
       }
-      if (!exactKeys(body, ['reference'], ['configDir', 'sourceId']) || typeof body.reference !== 'string'
+      if (!exactKeys(body, ['reference'], openSessionRoute ? ['configDir'] : ['configDir', 'sourceId']) || typeof body.reference !== 'string'
         || (Object.hasOwn(body, 'sourceId') && (typeof body.sourceId !== 'string' || !SOURCE_ID.test(body.sourceId)))
         || (Object.hasOwn(body, 'configDir') && (typeof body.configDir !== 'string' || body.configDir.length > 4096 || !path.isAbsolute(body.configDir)))) {
         sendJson(response, 400, { error: 'Invalid resolve request.' });
         return;
       }
-      // Read-only: the cached dashboard, never a forced scan.
-      try { sendJson(response, 200, await resolveSession({ reference: body.reference, ...(Object.hasOwn(body, 'sourceId') ? { sourceId: body.sourceId } : {}),
+      const action = openSessionRoute ? openSessionForAgent : resolveSession;
+      try { sendJson(response, 200, await action({ reference: body.reference, ...(Object.hasOwn(body, 'sourceId') ? { sourceId: body.sourceId } : {}),
         ...(Object.hasOwn(body, 'configDir') ? { configDir: body.configDir } : {}) }, await dashboardForRequest())); }
       catch { sendJson(response, 500, { error: 'Cannot resolve the session reference.' }); }
       return;
@@ -1463,6 +1466,7 @@ export function createAsbServer({
           savedTextLists.clear();
         }
         let entry = savedList;
+        const hideResume = Boolean(request.headers['x-asb-phone-device-id']) && dashboard.threads.some((row) => row.canResume);
         const hideMessage = Boolean(phoneDenial(request.headers, 'message'));
         if (url.searchParams.get('text') === '1') {
           // The phone UI takes request cards and canMessage from these rows, not from hello. Cache by rights, never by device.
@@ -1471,22 +1475,22 @@ export function createAsbServer({
           const requests = (row) => phoneRequests(row).filter(({ kind }) => kind === 'approval' ? !hideApprove : !hideAnswer);
           pruneAgyNotes();
           const drops = sendTextReady() && undelivered.size ? undelivered : null;
-          const key = `${+hideAnswer}${+hideApprove}${+hideMessage}${+Boolean(drops)}`;
+          const key = `${+hideAnswer}${+hideApprove}${+hideMessage}${+Boolean(drops)}${+hideResume}`;
           const questions = questionTexts(dashboard, phoneRequests);
           if (savedQuestions !== questions) {
             savedQuestions = questions;
             savedTextLists.clear();
           }
-          if (questions || hideMessage || drops) {
+          if (questions || hideMessage || drops || hideResume) {
             if (!savedTextLists.has(key)) {
-              savedTextLists.set(key, listEntry(text, palette, questionListText(dashboard, requests, hideMessage, drops), 'text=1\0'));
+              savedTextLists.set(key, listEntry(text, palette, questionListText(dashboard, requests, hideMessage, drops, hideResume), 'text=1\0'));
             }
             entry = savedTextLists.get(key);
           }
-        } else if (hideMessage) {
-          const key = 'plain-message-denied';
+        } else if (hideMessage || hideResume) {
+          const key = `plain-${+hideMessage}${+hideResume}`;
           if (!savedTextLists.has(key)) {
-            savedTextLists.set(key, listEntry(text, palette, questionListText(dashboard, () => [], true, null, false)));
+            savedTextLists.set(key, listEntry(text, palette, questionListText(dashboard, () => [], hideMessage, null, hideResume, false)));
           }
           entry = savedTextLists.get(key);
         }
@@ -1654,7 +1658,7 @@ export function createAsbServer({
         const activationToken = hasToken ? body.activationToken : undefined;
         if (body === undefined || body === null || typeof body !== 'object' || Array.isArray(body)
           || Object.keys(body).some((key) => key !== 'activationToken' && key !== 'via')
-          || (Object.hasOwn(body, 'via') && !['cli', 'rune'].includes(body.via))
+          || (Object.hasOwn(body, 'via') && !['cli', 'rune', 'resume'].includes(body.via))
           || (hasToken && (typeof activationToken !== 'string' || !ACTIVATION_TOKEN.test(activationToken)))) {
           sendJson(response, 400, { error: 'Invalid ASB session action.' }); return;
         }

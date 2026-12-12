@@ -3669,6 +3669,22 @@ class WidgetCheck(unittest.TestCase):
                 window.context_menu.popdown(); self.drain(.1)
         self.assertEqual(asb.tooltip_model({**rows[0]}, NOW, "/home/test")["flags"], "Opens in OpenCode Rune.")
 
+    def test_cli_panel_open_resumes_in_kitty(self):
+        window = self.card_board([self.card_row("cli", surface="cli", canOpen=False, canResume=True)])
+        card = window.card_for("cli")
+        self.assertTrue(card.get_activatable())
+        window.show_context(card); self.drain(.2)
+        button = window.context_menu.asb_open
+        self.assertTrue(button.get_sensitive())
+        self.assertEqual(button.asb_label.get_label(), "Resume in kitty")
+        self.assertEqual(button.asb_caption.get_label(), "CLI session. Resumes in a new kitty window.")
+        with patch.object(asb, "request_async") as request:
+            button.emit("clicked")
+            request.assert_called_once()
+            args = request.call_args.args
+            self.assertEqual((args[1], args[4], json.loads(args[5])), ("/api/threads/cli/open", "POST", {"via": "resume"}))
+            args[2]({}, None)
+
     def test_focusable_agy_row_opens_and_says_it_opens_its_kitty_window(self):
         agy = {"provider": "antigravity", "providerLabel": "Antigravity CLI", "surface": "cli"}
         rows = [self.card_row("focus", canFocus=True, **agy), self.card_row("plain", canOpen=False, **agy)]

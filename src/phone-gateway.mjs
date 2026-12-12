@@ -833,6 +833,11 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
         if (!(activity === 'usage' ? ACTIVITY_PERIODS : ACTIVITY_PERIODS.slice(0, 3)).includes(period)) { reject(400, 'Invalid period.'); return; }
         proxy(request, response, `/api/activity/${activity}?period=${period}${activity === 'messages' ? '&text=0' : ''}`, body, true);
       } else {
+        if (match?.[2] === 'open') {
+          let value;
+          try { value = JSON.parse(body.toString('utf8')); } catch {}
+          if (value?.via === 'resume') { reject(404, 'Route is not available.'); return; }
+        }
         if (match?.[2] === 'mute' || match?.[2] === 'unmute') {
           let value;
           try { value = JSON.parse(body.toString('utf8')); } catch {}

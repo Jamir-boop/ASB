@@ -15,7 +15,7 @@ const editable = ['provider', 'label', 'dataDir', 'launcher', 'enabled', 'projec
 const revision = (value) => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 const object = (value) => value && typeof value === 'object' && !Array.isArray(value);
 const failure = (code, message, details = {}) => Object.assign(new Error(message), { code, ...details });
-const usage = 'Usage: asb agent status [--json] | peers [--json] | sources list [--json] | sources get <id|name> [--json] | sources add --file <json-file|-> [--json] | sources update <id|name> --file <json-file|-> [--json] | sources remove <id|name> [--json] | resolve-session <reference> [--source <source-id>] [--json] | claude-wait | codex-wait | agy-hook <event> | agy-hook install|remove|status [--file <path>] [--json] | claude-hook install|remove|status [--config-dir <dir>] [--json] | codex-hook install|remove|status [--codex-home <dir>] [--json]';
+const usage = 'Usage: asb agent status [--json] | peers [--json] | sources list [--json] | sources get <id|name> [--json] | sources add --file <json-file|-> [--json] | sources update <id|name> --file <json-file|-> [--json] | sources remove <id|name> [--json] | resolve-session <reference> [--source <source-id>] [--json] | open-session <reference> [--wait <seconds>] [--json] | claude-wait | codex-wait | agy-hook <event> | agy-hook install|remove|status [--file <path>] [--json] | claude-hook install|remove|status [--config-dir <dir>] [--json] | codex-hook install|remove|status [--codex-home <dir>] [--json]';
 const SOURCE_ID = /^[a-z0-9][a-z0-9-]{0,79}$/;
 
 function parseArgs(args) {
@@ -23,6 +23,12 @@ function parseArgs(args) {
   if (args.filter((arg) => arg === '--json').length > 1) throw failure('usage', usage);
   args = args.filter((arg) => arg !== '--json');
   if (args.length === 1 && ['status', 'peers'].includes(args[0])) return { command: args[0], json };
+  if (args[0] === 'open-session') {
+    const [, reference, flag, seconds] = args;
+    if (!reference || reference.startsWith('--') || !(args.length === 2 || (args.length === 4 && flag === '--wait'
+      && /^\d+$/.test(seconds) && Number(seconds) <= 60))) throw failure('usage', usage);
+    return { command: args[0], reference, wait: Number(seconds ?? 0), json };
+  }
   if (args[0] === 'resolve-session') {
     const [, reference, flag, sourceId] = args;
     if (!reference || reference.startsWith('--') || !(args.length === 2 || (args.length === 4 && flag === '--source' && SOURCE_ID.test(sourceId)))) {
@@ -231,14 +237,30 @@ async function run(args, rememberRuntime) {
   rememberRuntime(runtime);
   const instance = await status(runtime);
   if (parsed.command === 'status') return { ok: true, command: parsed.command, instance };
-  if (parsed.command === 'resolve-session') {
+  if (parsed.command === 'resolve-session' || parsed.command === 'open-session') {
     const configDir = await canonical(path.isAbsolute(process.env.CLAUDE_CONFIG_DIR || '') ? process.env.CLAUDE_CONFIG_DIR : path.join(os.homedir(), '.claude'));
     const body = { reference: parsed.reference, ...(parsed.sourceId === undefined ? {} : { sourceId: parsed.sourceId }), configDir };
-    const value = await api(runtime, '/api/agent/resolve-session', { method: 'POST', body, timeoutMs: 15_000, maxBytes: 16 * 1024 });
-    if (!object(value) || value.apiVersion !== 1 || typeof value.ok !== 'boolean') throw failure('invalid_response', 'ASB sent an invalid resolve result.');
-    if (!value.ok) throw failure(typeof value.code === 'string' ? value.code : 'invalid_response', typeof value.message === 'string' ? value.message : 'ASB could not resolve the reference.');
-    if (Object.hasOwn(value, 'sendName') && (typeof value.sendName !== 'string' || !value.sendName.length || value.sendName.length > 256
-      || /[\p{C}\p{Zl}\p{Zp}]/u.test(value.sendName))) delete value.sendName;
+    const request = async (command) => {
+      const value = await api(runtime, `/api/agent/${command}`, { method: 'POST', body, timeoutMs: 15_000, maxBytes: 16 * 1024 });
+      if (!object(value) || value.apiVersion !== 1 || typeof value.ok !== 'boolean') throw failure('invalid_response', 'ASB sent an invalid resolve result.');
+      if (!value.ok) throw failure(typeof value.code === 'string' ? value.code : 'invalid_response', typeof value.message === 'string' ? value.message : 'ASB could not resolve the reference.');
+      if (Object.hasOwn(value, 'sendName') && (typeof value.sendName !== 'string' || !value.sendName.length || value.sendName.length > 256
+        || /[\p{C}\p{Zl}\p{Zp}]/u.test(value.sendName))) delete value.sendName;
+      return value;
+    };
+    const value = await request(parsed.command);
+    if (parsed.command === 'open-session') {
+      if (!['live', 'opened', 'refused'].includes(value.result)) throw failure('invalid_response', 'ASB sent an invalid open result.');
+      const start = performance.now();
+      for (let second = 1; value.result === 'opened' && second <= parsed.wait; second++) {
+        const untilPoll = start + second * 1000 - performance.now();
+        if (untilPoll <= 0) continue;
+        await delay(untilPoll);
+        const resolved = await request('resolve-session');
+        if (resolved.sendName) return { ...value, result: 'live', sendName: resolved.sendName };
+      }
+      return value;
+    }
     let compactReference;
     if (typeof value.identity?.reference === 'string') {
       try { compactReference = formatCompactReference(value.identity.reference); } catch {}
@@ -299,6 +321,11 @@ function human(result) {
   }
   if (result.command === 'sources.list') return result.sources.map((source) => `${source.id}\t${source.name ?? ''}\t${source.provider}\t${source.enabled ? 'enabled' : 'disabled'}\t${source.label}\t${source.dataDir}`).join('\n') || 'No app sources.';
   if (result.command === 'sources.get') return JSON.stringify(result.source, null, 2);
+  if (result.command === 'open-session') {
+    if (result.result === 'live') return `live: ${result.sendName ?? 'no Send name (its name is not unique)'}`;
+    if (result.result === 'refused') return `refused: ${printable(result.message)}`;
+    return `opened, not live: ${printable(result.notes?.join(' ') || 'it is not live yet')}`;
+  }
   if (result.command === 'resolve-session') {
     const lines = [`Session reference (${result.form}): ${result.availability}.`];
     if (typeof result.compactReference === 'string') lines.push(`Short reference: ${printable(result.compactReference)}`);
@@ -527,6 +554,7 @@ export async function main(args = process.argv.slice(2)) {
   let output = args.includes('--json') ? JSON.stringify(result) : human(result);
   if (runtime) output = output.replaceAll(runtime.sourceToken, '[redacted]');
   (result.ok ? console.log : console.error)(output);
+  if (result.ok && result.command === 'open-session') return result.result === 'live' ? 0 : result.result === 'opened' ? 3 : 4;
   return result.ok ? 0 : result.error?.code === 'usage' ? 2 : 1;
 }
 

@@ -32,8 +32,8 @@ import { readLiveClaudeRegistry, liveClaudeProcessesChanged, readLiveClaudeRegis
 import { spawn } from 'node:child_process';
 import { findOpenCodeKittyWindow, focusOpenCodeKittyWindow, openCodeTerminalSessions, openCodeWindowTitle } from './opencode-kitty.mjs';
 import { findDesktopAppId } from './app-raise.mjs';
+import { UUID, createOpenLimit, resumeProgram, resumeSession } from './session-resume.mjs';
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const OPENCODE_ID = /^ses_[A-Za-z0-9]{1,64}$/;
 // One PATH lookup of kitty and opencode per engine: their paths when both exist on Linux, else null. Tests inject `findPrograms`.
 let openCodePrograms = null;
@@ -1377,11 +1377,13 @@ export function createSwitchboardServer(options = {}) {
   const liveDesktopInboxes = async (sources, machine, threads = []) => {
     const readFolder = options.readClaudeRegistryFolder
       ?? ((root) => readLiveClaudeRegistryFolder(root, { windows: platform === 'win32' }));
+    const desktop = new Set();
+    const cli = new Set();
     const live = new Set();
     const opencode = new Set();
     const codex = new Set();
     const agy = new Set();
-    if (!machine.machineId) return { live, opencode, codex, agy };
+    if (!machine.machineId) return { live, desktop, cli, opencode, codex, agy };
     // Each folder once per scan, keyed by its real path (the folder path when it does not resolve), so a home that a Desktop
     // source and a non-Desktop Bridge share is not read twice; every record still feeds its own set.
     const reads = new Map();
@@ -1396,9 +1398,12 @@ export function createSwitchboardServer(options = {}) {
       if (!source.enabled || source.provider !== 'claude-desktop-code') continue;
       const folder = path.join(path.dirname(source.projectsDir || DEFAULT_CLAUDE_PROJECTS_DIR), 'sessions');
       for (const record of await recordsOf(folder)) {
+        if (record.entrypoint === 'cli') cli.add(record.sessionId);
         if (typeof record.messagingSocketPath !== 'string') continue;
-        if (['claude-desktop', 'claude-desktop-3p'].includes(record.entrypoint) && typeof record.hostSessionId === 'string') live.add(record.hostSessionId);
-        else if (record.entrypoint === 'cli' && typeof record.sessionId === 'string') live.add(record.sessionId);
+        if (['claude-desktop', 'claude-desktop-3p'].includes(record.entrypoint) && typeof record.hostSessionId === 'string') {
+          desktop.add(record.hostSessionId);
+          live.add(record.hostSessionId);
+        } else if (record.entrypoint === 'cli' && typeof record.sessionId === 'string') live.add(record.sessionId);
       }
     }
     // The OpenCode Bridge registers in its Claude config home; only when a local OpenCode row can take a message.
@@ -1426,7 +1431,7 @@ export function createSwitchboardServer(options = {}) {
           && typeof record.sessionId === 'string') agy.add(record.sessionId);
       }
     }
-    return { live, opencode, codex, agy };
+    return { live, desktop, cli, opencode, codex, agy };
   };
   const nextStepBinder = typeof options.bindMemberTarget === 'function' ? options.bindMemberTarget : defaultBinder;
   // The homes where the receiving engine looks for the target of an exact member send: a CLI or Desktop Code session
@@ -1498,7 +1503,121 @@ export function createSwitchboardServer(options = {}) {
   const claudeQuestions = options.claudeQuestions || createClaudeQuestions();
   const openCodexApprovals = () => claudeQuestions.openRecords().filter((record) => record.provider === 'codex' && record.kind === 'approval');
   const openAgyApprovals = () => claudeQuestions.openRecords().filter((record) => record.provider === 'antigravity' && record.kind === 'approval' && record.onScreen === true);
+  const inboxStatus = (row, inboxes) => {
+    // Contract H1: a Desktop app row (`hostSessionId` inbox) and a Claude Code CLI row with a reader (`sessionId` inbox) can
+    // message; a shared-source CLI row has no single origin, so it stays unsupported. Contract H2: a local OpenCode row with
+    // the Bridge (its `opencodeBridgeId` inbox) can message; an archived row and a remote-cache row are unsupported.
+    // Contract H3: a local Codex row with the Bridge (its `sessionId` inbox, the row's externalId) can message, with the same
+    // archived and remote-cache rule.
+    const desktopRow = row.provider === 'claude-desktop-code'
+      && (row.surface === 'app' || (row.surface === 'cli' && row.chat === true && !row[SHARED_CLI]));
+    const openCodeRow = row.provider === 'opencode' && !row.archived && !row.remoteCache;
+    const codexRow = row.provider === 'codex' && !row.archived && !row.remoteCache;
+    // An agy row (Antigravity CLI) takes a message through its Bridge receiver (kitty typing or the Stop hook). The kitty
+    // socket decides how it arrives, not whether it can.
+    const agyRow = row.provider === 'antigravity' && !row.archived && !row.remoteCache && row.isSubagent !== true;
+    const live = desktopRow ? inboxes.live.has(row.externalId) : openCodeRow ? inboxes.opencode.has(opencodeBridgeId(String(row.externalId)))
+      : codexRow ? inboxes.codex.has(row.externalId) : agyRow ? inboxes.agy.has(row.externalId) : false;
+    return { supported: desktopRow || openCodeRow || codexRow || agyRow, live };
+  };
+  const resolveSession = async (request, dashboard, context) => {
+    const result = resolveSessionReference(request, context ?? await referenceContext(dashboard));
+    if (!request.configDir || !result.ok || result.availability !== 'found' || !['local', 'member'].includes(result.location)
+      || !result.identity) return result;
+    const rows = dashboard.threads.filter((row) => row.reference === result.identity.reference);
+    if (rows.length !== 1) return result;
+    const keys = (result.location === 'local' ? sessionMessageKeys(dashboard).keysByRow : dashboard[MEMBER_MESSAGE_KEYS])?.get(rows[0].id);
+    if (!keys?.length) return result;
+    const registry = await privateRegistry(request.configDir);
+    if (!registry) return result;
+    const candidates = registry.records.filter((record) => (record.entrypoint === 'asb-relay') === (result.location === 'member')
+      && keys.includes(record.sessionId));
+    if (candidates.length !== 1) return result;
+    const { name } = candidates[0];
+    if (typeof name === 'string' && name.length && registry.records.filter((record) => record.name === name).length === 1) result.sendName = name;
+    return result;
+  };
+  const programs = new Map();
+  const resumeOptions = { platform, ...options.sessionResume, findExecutable(name) {
+    if (!programs.has(name)) programs.set(name, (options.sessionResume?.findExecutable ?? findExecutable)(name));
+    return programs.get(name);
+  } };
+  const resumeKind = (row) => !row.remote && !row.remoteCache && !row.archived && row.surface === 'cli'
+    && (row.provider === 'codex' || (row.provider === 'antigravity' && !row.isSubagent)
+      || (row.provider === 'claude-desktop-code' && row.chat === true && !row[SHARED_CLI]));
+  const limitedOpen = createOpenLimit(options.sessionResume?.now);
+  const resumeRow = async (row, context) => {
+    const source = context.sources.find((item) => item.id === row.sourceId && item.enabled);
+    const refused = { result: 'refused', message: 'ASB cannot open this session.' };
+    if (!resumeKind(row) || !source || source.provider !== row.provider || (row[SOURCE_DIR] && source.dataDir !== row[SOURCE_DIR])) return refused;
+    const claude = row.provider === 'claude-desktop-code';
+    const inboxes = await liveDesktopInboxes(context.sources, context.machine, [row]);
+    if (inboxStatus(row, inboxes).live || row.state === 'working' || row.canFocus || (claude && inboxes.cli.has(row.externalId))) {
+      return { result: 'live' };
+    }
+    if (claude && context.threads.some((app) => !app.remote && app.surface === 'app'
+      && app[CLI_SESSION_IDS]?.some((id) => id.toLowerCase() === row.externalId.toLowerCase()))) return refused;
+    const home = claude ? path.dirname(source.projectsDir || DEFAULT_CLAUDE_PROJECTS_DIR) : source.dataDir;
+    return limitedOpen(row.reference || row.id, () => resumeSession(row, home, resumeOptions));
+  };
+  const openThread = async (thread, activationToken, via) => {
+    if (via === 'resume') {
+      const context = await referenceContext(await server.dashboardForRequest());
+      const result = await resumeRow(thread, context);
+      if (result.result === 'live') throw new Error('This session is live in another window.');
+      if (result.result === 'refused') throw new Error(result.message);
+      return { opened: true, method: 'cli-resume' };
+    }
+    const source = registeredLoad ? (await registry.read()).find((item) => item.id === thread.sourceId && item.enabled) : null;
+    if (registeredLoad && !source) throw new Error('This session source is no longer enabled.');
+    if (source && !source.builtin && !source.launcher) throw new Error('This app profile needs its own installed app launcher.');
+    if (source && (source.provider !== thread.provider || thread[SOURCE_DIR] && source.dataDir !== thread[SOURCE_DIR])) {
+      throw new Error('This session source changed. Refresh ASB before opening it.');
+    }
+    const result = await open(thread, { ...(via ? { via } : {}), ...(source ? { launcher: source.launcher } : {}), ...(activationToken ? { activationToken } : {}) });
+    // The engine sends the event from its own open route (brief OR item 1): every origin gets it, and a member row gets none.
+    if (result.opened && !tracker.persistentUnread) {
+      await tracker.acknowledge(thread.id);
+      tracker.apply(thread);
+    }
+    return result;
+  };
+  const openSessionForAgent = async (request, dashboard) => {
+    const context = await referenceContext(dashboard);
+    const resolved = await resolveSession(request, dashboard, context);
+    const reference = resolved.identity?.reference;
+    const reply = { apiVersion: 1, ok: true, command: 'open-session', compactReference: reference ? formatCompactReference(reference) : null };
+    const refuse = (message = 'ASB cannot open this session.', code) => ({ ...reply, result: 'refused', message, ...(code ? { code } : {}) });
+    if (!resolved.ok) return refuse(resolved.message, resolved.code);
+    if (resolved.location === 'member') return refuse(`Open it on ${resolved.display.machineName}.`);
+    if (resolved.availability !== 'found') return refuse(notSentMessage(resolved.availability), resolved.availability);
+    if (!reference || resolved.location !== 'local') return refuse();
+    const rows = context.threads.filter((row) => row.reference === reference);
+    if (rows.length !== 1) return refuse(notSentMessage('ambiguous-identity'), 'ambiguous-identity');
+    const [row] = rows;
+    const sendName = resolved.sendName ? { sendName: resolved.sendName } : {};
+    if (resumeKind(row)) {
+      const result = await resumeRow(row, context);
+      return { ...reply, ...result, ...(result.result === 'live' ? sendName : {}) };
+    }
+    const claude = row.provider === 'claude-desktop-code';
+    const inboxes = await liveDesktopInboxes(context.sources, context.machine, [row]);
+    const { supported, live } = inboxStatus(row, inboxes);
+    if (!supported || row.provider === 'antigravity') return refuse();
+    if (live) return { ...reply, result: 'live', ...sendName };
+    return { ...reply, ...await limitedOpen(reference, async () => {
+      if (row.provider !== 'opencode' && row.surface !== 'app') return refuse();
+      if (!(await openThread(row)).opened) return refuse();
+      const notes = [];
+      if (claude) {
+        notes.push('Claude Desktop starts it when you select it.');
+        if (inboxes.desktop.size >= 10) notes.push('Claude Desktop has 10 live sessions. This open can close an idle one.');
+      }
+      return { result: 'opened', ...(notes.length ? { notes } : {}) };
+    }) };
+  };
   const server = createAsbServer({
+    openSessionForAgent,
     dashboardWatchDebounceMs: 250,
     claudeQuestions,
     answerAgy: options.answerAgy || ((thread, questions, items) => answerAgyInKitty({
@@ -1575,6 +1694,9 @@ export function createSwitchboardServer(options = {}) {
       const tags = sourceScopes(sources, tagger);
       for (const row of loaded.threads || []) {
         if (row.remote) continue;
+        delete row.canResume;
+        if (resumeOptions.platform === 'linux' && resumeKind(row) && !row.canFocus
+          && await resumeOptions.findExecutable('kitty') && await resumeOptions.findExecutable(resumeProgram(row.provider))) row.canResume = true;
         // Only a registered source has a tag.
         const scopeTag = tags.get(row.sourceId);
         const sessionReference = shortReference(row);
@@ -1638,21 +1760,8 @@ export function createSwitchboardServer(options = {}) {
         delete row.canAttach;
         delete row.messageReason;
         if (!messageRows || row.remote) continue;
-        // Contract H1: a Desktop app row (`hostSessionId` inbox) and a Claude Code CLI row with a reader (`sessionId` inbox) can
-        // message; a shared-source CLI row has no single origin, so it stays unsupported. Contract H2: a local OpenCode row with
-        // the Bridge (its `opencodeBridgeId` inbox) can message; an archived row and a remote-cache row are unsupported.
-        // Contract H3: a local Codex row with the Bridge (its `sessionId` inbox, the row's externalId) can message, with the same
-        // archived and remote-cache rule.
-        const desktopRow = row.provider === 'claude-desktop-code'
-          && (row.surface === 'app' || (row.surface === 'cli' && row.chat === true && !row[SHARED_CLI]));
-        const openCodeRow = row.provider === 'opencode' && !row.archived && !row.remoteCache;
-        const codexRow = row.provider === 'codex' && !row.archived && !row.remoteCache;
-        // An agy row (Antigravity CLI) takes a message through its Bridge receiver (kitty typing or the Stop hook). The kitty
-        // socket decides how it arrives, not whether it can.
-        const agyRow = row.provider === 'antigravity' && !row.archived && !row.remoteCache && row.isSubagent !== true;
-        const live = desktopRow ? inboxes.live.has(row.externalId) : openCodeRow ? inboxes.opencode.has(opencodeBridgeId(String(row.externalId)))
-          : codexRow ? inboxes.codex.has(row.externalId) : agyRow ? inboxes.agy.has(row.externalId) : false;
-        const reason = !(desktopRow || openCodeRow || codexRow || agyRow) ? 'unsupported' : !live ? 'not-live' : !relayReady ? 'relay' : '';
+        const { supported, live } = inboxStatus(row, inboxes);
+        const reason = !supported ? 'unsupported' : !live ? 'not-live' : !relayReady ? 'relay' : '';
         row.canMessage = !reason;
         if (row.canMessage) row.canAttach = true;
         if (reason) row.messageReason = reason;
@@ -1714,23 +1823,7 @@ export function createSwitchboardServer(options = {}) {
       Object.defineProperty(dashboard, 'localRefreshIntervalMs', { value: localRefreshIntervalMs });
       return dashboard;
     },
-    resolveSession: async (request, dashboard) => {
-      const result = resolveSessionReference(request, await referenceContext(dashboard));
-      if (!request.configDir || !result.ok || result.availability !== 'found' || !['local', 'member'].includes(result.location)
-        || !result.identity) return result;
-      const rows = dashboard.threads.filter((row) => row.reference === result.identity.reference);
-      if (rows.length !== 1) return result;
-      const keys = (result.location === 'local' ? sessionMessageKeys(dashboard).keysByRow : dashboard[MEMBER_MESSAGE_KEYS])?.get(rows[0].id);
-      if (!keys?.length) return result;
-      const registry = await privateRegistry(request.configDir);
-      if (!registry) return result;
-      const candidates = registry.records.filter((record) => (record.entrypoint === 'asb-relay') === (result.location === 'member')
-        && keys.includes(record.sessionId));
-      if (candidates.length !== 1) return result;
-      const { name } = candidates[0];
-      if (typeof name === 'string' && name.length && registry.records.filter((record) => record.name === name).length === 1) result.sendName = name;
-      return result;
-    },
+    resolveSession,
     resolveBound: async (request, dashboard) => bindLocalTarget(request, await referenceContext(dashboard), boundIo),
     listReferences: async (request, dashboard) => referencesForList(request, await referenceContext(dashboard), boundIo,
       options.machineRelay?.remotePeers?.().peers ?? []),
@@ -1770,21 +1863,7 @@ export function createSwitchboardServer(options = {}) {
       tracker.apply(thread);
       return order;
     },
-    openThread: async (thread, activationToken, via) => {
-      const source = registeredLoad ? (await registry.read()).find((item) => item.id === thread.sourceId && item.enabled) : null;
-      if (registeredLoad && !source) throw new Error('This session source is no longer enabled.');
-      if (source && !source.builtin && !source.launcher) throw new Error('This app profile needs its own installed app launcher.');
-      if (source && (source.provider !== thread.provider || thread[SOURCE_DIR] && source.dataDir !== thread[SOURCE_DIR])) {
-        throw new Error('This session source changed. Refresh ASB before opening it.');
-      }
-      const result = await open(thread, { ...(via ? { via } : {}), ...(source ? { launcher: source.launcher } : {}), ...(activationToken ? { activationToken } : {}) });
-      // The engine sends the event from its own open route (brief OR item 1): every origin gets it, and a member row gets none.
-      if (result.opened && !tracker.persistentUnread) {
-        await tracker.acknowledge(thread.id);
-        tracker.apply(thread);
-      }
-      return result;
-    },
+    openThread,
     sourceToken: options.sourceToken || '',
     bridgeCoverage,
     activityMessages,

@@ -5146,6 +5146,15 @@ class BoardWindowsLogicChecks(unittest.TestCase):
             SCOPE["play_board_sound"]("opencode_nope_03.wav")
         imports.assert_not_called()
 
+    def test_cli_open_resume_label_caption_and_number_key(self):
+        row = {"id": "cli", "surface": "cli", "provider": "codex", "canOpen": False, "state": "idle"}
+        self.assertTrue(SCOPE["is_view_only"](row))
+        row["canResume"] = True
+        self.assertFalse(SCOPE["is_view_only"](row))
+        self.assertEqual(SCOPE["RESUME_LABEL"], "Resume in kitty")
+        self.assertEqual(SCOPE["tooltip_model"](row, NOW, "/home/test")["flags"], "CLI session. Resumes in a new kitty window.")
+        self.assertEqual(SCOPE["number_key_rows"]([row], {"cli": (0, 0, 10, 10)}, (20, 20)), ["cli"])
+
     def test_opencode_open_target_badge_and_tooltip(self):
         row = {"provider": "opencode", "state": "idle", "opensInRune": True, "canOpen": True}
         active = dict(row, inRune=True)

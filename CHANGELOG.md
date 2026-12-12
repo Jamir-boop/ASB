@@ -4,6 +4,9 @@ ASB has its own release series.
 
 ## Unreleased
 
+- `asb agent open-session` opens a local session by reference and can wait for a Send name.
+- On Linux, the board can resume Claude Code CLI, Codex CLI, and agy sessions in a new kitty window.
+
 - `asb connector send` lets PC sessions leave messages for a paired account. The account reads its own queue with `inbox` and removes messages with `ack_through`.
 - The ASB Bridge skill for Claude Code, Codex, and OpenCode tells agents how to message Claude Duet or another connector account with `asb connector send`. Run `asb bridge install` again to update the skill.
 - `asb connector` has a third tool, `duet_sync`: Claude Duet sends its open threads and tasks, and the board shows them as read-only rows of the app **Claude Duet** (one list per connector label, Unknown after 3 hours, gone after 7 days). The rows are not sent to the other machines of a group. `asb connector unpair` removes the list of its label.
