@@ -220,7 +220,9 @@ export function boardSummary(dashboard, { limit = 200 } = {}) {
   const rows = (Array.isArray(dashboard?.threads) ? dashboard.threads : []).filter((row) => row && row.archived !== true);
   const sessions = rows.map((row) => ({ id: String(row.id), title: text(row.title) ? row.title : text(row.projectName) ? row.projectName : 'Untitled session',
     ...(text(row.projectName) ? { project: row.projectName } : {}),
-    app: text(row.sourceLabel) ? row.sourceLabel : text(row.providerLabel) ? row.providerLabel : text(row.provider) ? row.provider : '',
+    // The words of the board card: the app, then the profile or account when it has its own name (`Claude Duet · Duet 1`).
+    app: text(row.providerLabel) && text(row.sourceLabel) && row.sourceLabel !== row.providerLabel ? `${row.providerLabel} · ${row.sourceLabel}`
+      : text(row.sourceLabel) ? row.sourceLabel : text(row.providerLabel) ? row.providerLabel : text(row.provider) ? row.provider : '',
     ...(text(row.machineName) ? { machine: row.machineName } : {}), state: text(row.state) ? row.state : 'unknown', needs: needOf(row),
     ...(text(row.questionText) ? { question: row.questionText } : {}),
     updated_at: Number.isFinite(row.updatedAtMs) && row.updatedAtMs > 0 ? new Date(row.updatedAtMs).toISOString() : null,

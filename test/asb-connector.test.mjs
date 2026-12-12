@@ -145,6 +145,10 @@ tlsTest('asb connector pair makes a device that can only read, and the board too
     ['row-failed', 'failed'], ['row-done', 'done'], ['row-working', null], ['row-quiet', null]]);
   assert.deepEqual(value.sessions[1], { id: 'row-question', title: 'Pick a colour', app: 'Claude Code', machine: 'laptop', state: 'waiting',
     needs: 'question', question: 'Blue or green?', updated_at: '1970-01-01T00:00:08.000Z', can_message: false });
+  // A row with an app name and its own profile or account name shows both, as the board card does.
+  const named = boardSummary({ threads: [{ id: 'duet:default:task:a', title: 'T', providerLabel: 'Claude Duet', sourceLabel: 'Duet 1', state: 'idle' },
+    { id: 'same', title: 'S', providerLabel: 'Codex', sourceLabel: 'Codex', state: 'idle' }] });
+  assert.deepEqual(named.sessions.map((row) => row.app), ['Claude Duet · Duet 1', 'Codex']);
 
   // Without --message the PC refuses the message, and the engine never sees it.
   const refused = await call('send_message', { session_id: 'row-working', text: 'Hello' });
