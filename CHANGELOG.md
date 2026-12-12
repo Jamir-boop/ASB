@@ -4,6 +4,7 @@ ASB has its own release series.
 
 ## Unreleased
 
+- Android cards: the status marks (working dot, mute bell, usage-limit clock, background counts, provider mark) and the corner badges now grow with the card zoom, the Card text size, and the phone font scale, as the card text does. The corner touch area stays at least 48 dp.
 - Phone messages use native user input where available: a Codex Desktop or CLI user turn, an OpenCode prompt, typed text in agy or Claude Code CLI (kitty or tmux), or `stream-json` input with human origin in Claude Desktop Code on Linux. Without a native route, ASB sends a peer message. The text header for peer messages is now `Peer message <id> from <name>, sessionId <id>`.
 - **Send messages from phones** no longer needs **Send message text to phones**. Each message can have up to 12,000 code points (4,000 for agy). Each phone can send up to 20 messages and upload up to 80 files per minute.
 - Board tooltips: every tooltip now uses a solid surface and 1 px border instead of a translucent background, and card tooltips keep one consistent width (`300` px at 100% zoom, scaled with board zoom) with long paths and titles wrapping inside it.
