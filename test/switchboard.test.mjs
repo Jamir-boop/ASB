@@ -2178,7 +2178,7 @@ test('a local OpenCode row gets inTerminal from a live TUI, by session ID or by 
   const calls = [];
   const sources = [{ id: 'opencode', provider: 'opencode', label: 'OpenCode', enabled: true, builtin: true, dataDir: procDir }];
   const load = (threads, options = {}) => loadSwitchboardDashboard({ nowMs: now, sources, loadCodex: async () => ({ threads: [] }),
-    loadClaude: async () => ({ threads: [] }), loadOpenCode: async () => ({ threads }), procDir,
+    loadClaude: async () => ({ threads: [] }), loadOpenCode: async () => ({ threads }), procDir, env: {}, homeDir: procDir, findRune: async () => 'opencode-rune',
     findPrograms: async () => ({ kitty: '/usr/bin/kitty', opencode: '/usr/bin/opencode' }),
     exec: async (args) => { calls.push(args); return exec(args); }, ...options });
   const rows = async (threads, options) => Object.fromEntries((await load(threads, options)).threads.map((row) => [row.externalId, row]));
@@ -2188,15 +2188,30 @@ test('a local OpenCode row gets inTerminal from a live TUI, by session ID or by 
   assert.equal('inTerminal' in withTerminal.ses_desktop, false);
   // A TUI with no session argument keeps its kitty window: its one `ls` per load gives the folder and the title.
   assert.deepEqual(calls, []);
-  await addProc(401, 'opencode', 300, ['/usr/bin/opencode'], { KITTY_WINDOW_ID: '7', KITTY_LISTEN_ON: 'unix:@kitty-200' }, '/work/folder');
+  await addProc(401, 'opencode', 300, ['/usr/bin/opencode'], { KITTY_WINDOW_ID: '7', KITTY_LISTEN_ON: 'unix:@kitty-200' }, procDir);
   // A title match needs exactly one local, not archived thread with that folder and title; two give none.
-  const titleRows = await rows([openCodeThread('ses_one', { title: 'Titled session' }), openCodeThread('ses_two', { title: 'Titled session' }),
+  const titleRows = await rows([openCodeThread('ses_one', { title: 'Titled session', cwd: procDir }), openCodeThread('ses_two', { title: 'Titled session', cwd: procDir }),
     openCodeThread('ses_three', { title: 'Titled session', cwd: '/work/other' })], { nowMs: now + 10_000 });
   assert.deepEqual(Object.keys(titleRows).filter((key) => titleRows[key].inTerminal), []);
   assert.deepEqual(calls, [['@', '--to', 'unix:@kitty-200', 'ls']]);
-  const unique = await rows([openCodeThread('ses_one', { title: 'Titled session' }), openCodeThread('ses_two', { title: 'Another session' })],
+  const unique = await rows([openCodeThread('ses_one', { title: 'Titled session', cwd: procDir }), openCodeThread('ses_two', { title: 'Another session' })],
     { nowMs: now + 20_000 });
   assert.deepEqual([unique.ses_one.inTerminal, 'inTerminal' in unique.ses_two], [true, false]);
+  const titled = (id, cwd) => openCodeThread(id, { cwd, title: 'Titled session' });
+  const sub = path.join(procDir, 'sub');
+  await mkdir(sub);
+  const other = titled('ses_other', sub);
+  const same = await rows([titled('ses_one', procDir), other], { nowMs: now + 20_000 });
+  assert.deepEqual([same.ses_one.inTerminal, same.ses_other.openChoice], [true, true]);
+  const ambiguous = await rows([titled('ses_one', '/work/elsewhere'), other], { nowMs: now + 20_000 });
+  assert.ok(Object.values(ambiguous).every((row) => !row.inTerminal));
+  const { ses_other: matched } = await rows([other], { nowMs: now + 20_000 });
+  assert.deepEqual([matched.inTerminal, matched.opensInKitty, matched.openChoice], [true, true, undefined]);
+  const focused = await openSwitchboardThread(matched, { platform: 'linux', procDir,
+    findPrograms: async () => ({ kitty: '/fake/kitty', opencode: '/fake/opencode' }), spawn: assert.fail,
+    exec: async (args) => { calls.push(args); return exec(args); } });
+  assert.equal(focused.method, 'opencode-kitty-focus');
+  assert.ok(calls.some((args) => args.includes('focus-window') && args.includes('id:7')));
   // One scan for 5 s; the next load after that scans again.
   const before = calls.length;
   await load([openCodeThread('ses_terminal')], { nowMs: now + 20_000 + 4_000 });

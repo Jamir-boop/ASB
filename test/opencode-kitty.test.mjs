@@ -84,7 +84,7 @@ test('terminal sessions take the session argument in kitty or without, and other
   const calls = [];
   let result = await openCodeTerminalSessions({ procDir, exec: async (args) => { calls.push(args); return exec(args); } });
   assert.deepEqual([...result.ids].sort(), ['ses_a', 'ses_c']);
-  assert.deepEqual(result.shown, [{ cwd: '/work/b', title: 'OC | B' }]);
+  assert.deepEqual(result.shown, [{ pid: 401, cwd: '/work/b', title: 'OC | B' }]);
   assert.deepEqual(calls, [['@', '--to', 'unix:@kitty-200', 'ls']]);
   // One ls per socket for two kitty windows, and a serve process, a bad ID, and a kitty error skip only those.
   procDir = await fakeProc(t, {

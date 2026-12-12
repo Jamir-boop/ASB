@@ -5148,6 +5148,14 @@ class BoardWindowsLogicChecks(unittest.TestCase):
             SCOPE["play_board_sound"]("opencode_nope_03.wav")
         imports.assert_not_called()
 
+    def test_opencode_open_target_badge_and_tooltip(self):
+        row = {"provider": "opencode", "state": "idle", "opensInRune": True, "canOpen": True}
+        active = dict(row, inRune=True)
+        self.assertEqual(SCOPE["row_where"](active), ("asb-opencode-symbolic", "Rune"))
+        self.assertEqual(SCOPE["tooltip_model"](active, NOW, "/home/test")["flags"], "Open in Rune now.")
+        self.assertEqual(SCOPE["tooltip_model"](dict(row, openChoice=True), NOW, "/home/test")["flags"],
+                         "Opens in OpenCode Rune. Can open on the CLI.")
+
     def test_activation_body_takes_a_wayland_token_only(self):
         activation_body = SCOPE["activation_body"]
         token = "asb_1a2B-3c4D:5e6F"
@@ -5163,6 +5171,7 @@ class BoardWindowsLogicChecks(unittest.TestCase):
         shown, context = display()
         self.assertEqual(activation_body(shown), json.dumps({"activationToken": token}).encode())
         context.get_startup_notify_id.assert_called_once_with(None, [])
+        self.assertEqual(json.loads(activation_body(shown, "cli")), {"activationToken": token, "via": "cli"})
         # X11: a startup ID and no Wayland token, or a display without the call: no body.
         for kind in ("GdkX11Display", "GdkBroadwayDisplay", ""):
             self.assertIsNone(activation_body(display(kind)[0]))

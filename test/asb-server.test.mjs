@@ -135,6 +135,20 @@ test('a successful open is not hidden by a scan that finished while the app open
   assert.equal(loads, 3);
 });
 
+test('the open route passes the selected OpenCode target and refuses unavailable targets', async (t) => {
+  const threads = [{ id: 'one', provider: 'opencode', openChoice: true, opensInRune: true },
+    { id: 'two', provider: 'opencode', opensInRune: true }];
+  const { post } = await serve(t, { loadDashboard: async () => ({ providers: [], threads }),
+    openThread: async (_thread, options) => ({ opened: true, method: options.via || 'default' }) }, createSwitchboardServer);
+  for (const via of ['cli', 'rune', undefined]) {
+    const response = await post('/api/threads/one/open', JSON.stringify({ via, activationToken: 'abc' }));
+    assert.equal((await response.json()).method, via || 'default');
+  }
+  const refusal = await post('/api/threads/two/open', '{"via":"cli"}');
+  assert.equal(refusal.status, 500);
+  assert.equal((await refusal.json()).error, 'Failed to open thread');
+});
+
 test('the open route takes an empty body or one Wayland token and rejects every other shape', async (t) => {
   const opens = [];
   const { base, post } = await serve(t, {
@@ -153,6 +167,7 @@ test('the open route takes an empty body or one Wayland token and rejects every 
   assert.deepEqual(opens.at(-1), token);
   // A bad shape: 400 `Invalid ASB session action.`, and the value or key is never in the reply.
   const bad = [
+    { via: 'kitty' }, { via: null }, { via: ['cli'] }, { via: 'cli', extra: 1 },
     { activationToken: 'has space' }, { activationToken: 'x'.repeat(257) }, { activationToken: 'bad\u0007token' },
     { activationToken: 7 }, { activationToken: null }, { activationToken: '' }, { activationToken: ['a'] },
     { activationToken: 'ok', extra: true }, { other: 'x' },

@@ -10,7 +10,7 @@ import { loadSwitchboardClaudeThreads, claudeRemoteDeepLink, claudeRemoteStatus,
 import { normalizeDashboardThreads } from './insights.mjs';
 import { AGY_QUIET_REASON, AGY_TRANSCRIPT_PATH, agyRecordsDir, answerAgyInKitty, approveAgyInKitty, focusAgyInKitty, loadAntigravityDashboard, watchAgyApproval } from './antigravity-data.mjs';
 import { loadOpenCodeDashboard, invalidateOpenCodeData, retainOpenCodeDataScopes, opencodeBridgeId, defaultOpenCodeStateDir, OPENCODE_APPROVAL_WAIT, OPENCODE_QUESTION_WAIT } from './opencode-data.mjs';
-import { createAsbServer } from './asb-server.mjs';
+import { checkOpenTarget, createAsbServer } from './asb-server.mjs';
 import { claudeHookStatus, hookTargets, phoneHookLauncher } from './claude-hook.mjs';
 import { codexHookStatus, codexHookTargets } from './codex-hook.mjs';
 import { createClaudeQuestions } from './claude-questions.mjs';
@@ -21,7 +21,7 @@ import { createActivityUsage } from './activity-usage.mjs';
 import { createUsageBackup } from './usage-backup.mjs';
 import { createSoundWatcher, soundFile } from './asb-sounds.mjs';
 import { openThreadInCodex, openThreadInRune, openerEnv, scopedCommand } from './session-opener.mjs';
-import { cachedOpenCodeRuneHandler, invalidateOpenCodeRune, openCodeRuneLink } from './opencode-rune.mjs';
+import { cachedOpenCodeRuneHandler, invalidateOpenCodeRune, openCodeRuneSessions, openCodeRuneLink } from './opencode-rune.mjs';
 import { AppSourceRegistry, appSourcesRevision, numberAppSources, sourceName, validateSourceLauncher } from './app-sources.mjs';
 import { cacheDir, findExecutable, stateDir } from './platform-paths.mjs';
 import { formatCompactReference, rowReference, shortReference } from './session-references.mjs';
@@ -71,18 +71,31 @@ async function openCodeTerminalFor({ platform = process.platform, procDir = '/pr
   openCodeTerminal = entry;
   return entry.result;
 }
-// The OpenCode terminal scan marks each local, not archived OpenCode thread that a live TUI shows now: by its session ID,
-// or, else, by its folder and kitty window title when exactly one such thread in that folder has that title.
-function markOpenCodeTerminals(threads, scan) {
+const TERMINAL_PID = Symbol('Matched OpenCode TUI');
+function markOpenCodeTerminals(threads, scan, rune) {
   if (!scan) return threads;
-  const titled = (thread) => `${thread.cwd}\0${openCodeWindowTitle(String(thread.title || ''))}`;
-  const titleCount = new Map();
+  const local = (thread) => thread.provider === 'opencode' && thread.remote !== true && !thread.archived;
+  const byTitle = new Map();
+  const byFolder = new Map();
+  // An ambiguous key never selects a session.
   for (const thread of threads) {
-    if (thread.provider === 'opencode' && thread.remote !== true && !thread.archived) titleCount.set(titled(thread), (titleCount.get(titled(thread)) || 0) + 1);
+    if (!local(thread)) continue;
+    const title = openCodeWindowTitle(String(thread.title || ''));
+    const key = `${thread.cwd}\0${title}`;
+    byTitle.set(title, byTitle.has(title) ? null : thread);
+    byFolder.set(key, byFolder.has(key) ? null : thread);
   }
-  const byTitle = new Set(scan.shown.filter(({ cwd, title }) => titleCount.get(`${cwd}\0${title}`) === 1).map(({ cwd, title }) => `${cwd}\0${title}`));
-  return threads.map((thread) => thread.provider === 'opencode' && thread.remote !== true && !thread.archived
-    && (scan.ids.has(String(thread.externalId || '')) || byTitle.has(titled(thread))) ? { ...thread, inTerminal: true } : thread);
+  const matched = new Map();
+  for (const { pid, cwd, title } of scan.shown) {
+    const thread = byFolder.get(`${cwd}\0${title}`) || byTitle.get(title);
+    if (thread) matched.set(thread, pid);
+  }
+  return threads.map((thread) => {
+    if (!local(thread)) return thread;
+    const terminalPid = matched.get(thread) ?? null;
+    const inTerminal = terminalPid !== null || scan.ids.has(thread.externalId);
+    return { ...thread, terminalPid, ...(inTerminal ? { inTerminal: true } : rune.has(thread.externalId) ? { inRune: true } : {}) };
+  });
 }
 const ACTIVITY_WINDOW_MS = 6 * 60 * 60 * 1000;
 export const QUESTION_AT = Symbol('ASB question timestamp');
@@ -452,6 +465,9 @@ export function buildSwitchboardDashboard(threads, providers = [], nowMs = Date.
         ...(opensInKitty ? { opensInKitty: true } : {}),
         ...(opensInRune ? { opensInRune: true } : {}),
         ...(thread.inTerminal === true ? { inTerminal: true } : {}),
+        ...(thread.provider === 'opencode' && thread.inRune && !thread.inTerminal && !thread.archived && !thread.remote ? { inRune: true } : {}),
+        ...(kittyRow && opensInRune && !thread.inRune ? { openChoice: true } : {}),
+        ...(thread.terminalPid !== undefined ? { [TERMINAL_PID]: thread.terminalPid } : {}),
         appDeepLink: viewOnly ? '' : appDeepLink,
       };
       // A usage limit stopped the session, and its reset is still in the future.
@@ -753,7 +769,8 @@ export async function loadSwitchboardDashboard({
   // A desktop-file lookup only when a local OpenCode row can open in Rune; no other scan reads the applications folders.
   const runeScheme = unique.some((thread) => thread.provider === 'opencode' && thread.remote !== true)
     ? await openCodeRuneScheme({ findRune, platform, env, homeDir }) : null;
-  const board = buildSwitchboardDashboard(markOpenCodeTerminals(unique, inTerminal), providers, nowMs, machine, workingStarts, rowCache,
+  const rune = inTerminal && await openCodeRuneSessions({ platform, procDir, env, homeDir, nowMs });
+  const board = buildSwitchboardDashboard(markOpenCodeTerminals(unique, inTerminal, rune), providers, nowMs, machine, workingStarts, rowCache,
     await openCodeProgramsFor({ findPrograms, platform }), runeScheme);
   const active = new Set(board.threads.filter((row) => ['working', 'waiting'].includes(row.state) && !row.archived).map((row) => row.id));
   const claudeIds = new Set(unique.filter((thread) => active.has(thread.id)).flatMap((thread) =>
@@ -795,15 +812,18 @@ async function raiseApp({ launcher, provider, linkType }, options) {
 }
 
 export async function openSwitchboardThread(thread, options = {}) {
+  const { via } = options;
+  checkOpenTarget(thread, via);
   if (thread.provider === 'opencode') {
     // A row that passed the row rule opens in a new kitty window: kitty --directory <cwd> <opencode> --session <id>.
     // A detached spawn of kitty itself gives the window its own session, so no --detach is added.
-    if (thread.opensInKitty === true) {
+    if (via === 'cli' || (!via && thread.opensInKitty === true)) {
       const programs = await openCodeProgramsFor({ ...options, platform: options.platform ?? process.platform });
       if (openCodeKittyRow(thread, programs)) {
         const cwd = thread.cwd;
         if (!(await fs.stat(cwd).catch(() => null))?.isDirectory()) throw new Error('The session folder is gone.');
-        const target = await findOpenCodeKittyWindow({ id: thread.externalId, title: thread.title, cwd, procDir: options.procDir, exec: options.exec });
+        const target = await findOpenCodeKittyWindow({ id: thread.externalId, title: thread.title, cwd, matchedPid: thread[TERMINAL_PID],
+          procDir: options.procDir, exec: options.exec });
         const focused = target && await focusOpenCodeKittyWindow(target, { exec: options.exec });
         if (focused) return { opened: true, method: 'opencode-kitty-focus', ...(raiseWindow(focused) || {}) };
         const args = ['--directory', cwd, programs.opencode, '--session', thread.externalId];
@@ -817,7 +837,7 @@ export async function openSwitchboardThread(thread, options = {}) {
       }
     }
     // The row says that it opens in Rune: the same cached handler must still be there, so a profile save that clears it keeps the refusal.
-    if (thread.opensInRune === true) {
+    if (via !== 'cli' && thread.opensInRune === true) {
       const scheme = await openCodeRuneScheme({ ...options, platform: options.platform ?? process.platform });
       if (openCodeRuneRow(thread, scheme)) {
         return { ...await openThreadInRune(thread, { ...options, scheme }), ...await raiseApp({ linkType: `x-scheme-handler/${scheme}` }, options) };
@@ -1742,14 +1762,14 @@ export function createSwitchboardServer(options = {}) {
       tracker.apply(thread);
       return order;
     },
-    openThread: async (thread, activationToken) => {
+    openThread: async (thread, activationToken, via) => {
       const source = registeredLoad ? (await registry.read()).find((item) => item.id === thread.sourceId && item.enabled) : null;
       if (registeredLoad && !source) throw new Error('This session source is no longer enabled.');
       if (source && !source.builtin && !source.launcher) throw new Error('This app profile needs its own installed app launcher.');
       if (source && (source.provider !== thread.provider || thread[SOURCE_DIR] && source.dataDir !== thread[SOURCE_DIR])) {
         throw new Error('This session source changed. Refresh ASB before opening it.');
       }
-      const result = await open(thread, { ...(source ? { launcher: source.launcher } : {}), ...(activationToken ? { activationToken } : {}) });
+      const result = await open(thread, { ...(via ? { via } : {}), ...(source ? { launcher: source.launcher } : {}), ...(activationToken ? { activationToken } : {}) });
       // The engine sends the event from its own open route (brief OR item 1): every origin gets it, and a member row gets none.
       if (result.opened && !tracker.persistentUnread) {
         await tracker.acknowledge(thread.id);

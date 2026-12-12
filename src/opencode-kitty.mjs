@@ -104,7 +104,7 @@ export async function openCodeTerminalSessions({ procDir = '/proc', exec = (args
       }
       const window = windowsByListenOn.get(target.listenOn)?.get(String(target.windowId));
       if (!window) continue;
-      shown.push({ cwd: await fs.readlink(path.join(procDir, String(pid), 'cwd')), title: window.title });
+      shown.push({ pid, cwd: await fs.readlink(path.join(procDir, String(pid), 'cwd')), title: window.title });
     } catch { /* skip this socket or process */ }
   }
   return { ids, shown };
@@ -112,8 +112,8 @@ export async function openCodeTerminalSessions({ procDir = '/proc', exec = (args
 
 const sessionArgument = (args, id) => [...sessionArguments(args)].includes(id);
 
-// The candidate with the session argument, else the one in the folder whose kitty window title shows the row title.
-export async function findOpenCodeKittyWindow({ id, title, cwd, procDir = '/proc', exec = (args) => defaultKitty(args, MAX_LS) }) {
+// The candidate with the session argument, else recheck the title of the TUI matched by the scan.
+export async function findOpenCodeKittyWindow({ id, title, cwd, matchedPid, procDir = '/proc', exec = (args) => defaultKitty(args, MAX_LS) }) {
   const candidates = (await openCodeCandidates(procDir)).filter((candidate) => candidate.target)
     .map((candidate) => ({ pid: candidate.pid, args: candidate.args, ...candidate.target }));
   const bySession = candidates.find((candidate) => sessionArgument(candidate.args, id));
@@ -122,7 +122,9 @@ export async function findOpenCodeKittyWindow({ id, title, cwd, procDir = '/proc
   if (!expected) return null;
   for (const candidate of candidates) {
     try {
-      if (await fs.readlink(path.join(procDir, String(candidate.pid), 'cwd')) !== cwd) continue;
+      if ([...sessionArguments(candidate.args)].length) continue;
+      if (matchedPid !== undefined ? candidate.pid !== matchedPid
+        : await fs.readlink(path.join(procDir, String(candidate.pid), 'cwd')) !== cwd) continue;
       // `kitty @ ls` gives OS windows, then their tabs, then the windows.
       const shown = JSON.parse(await exec(['@', '--to', candidate.listenOn, 'ls', '--match', `id:${candidate.windowId}`]))
         .flatMap((osWindow) => osWindow.tabs || []).flatMap((tab) => tab.windows || []).find((window) => String(window.id) === candidate.windowId);

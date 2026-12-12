@@ -1,9 +1,10 @@
+import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { cachedOpenCodeRuneHandler, findOpenCodeRuneHandler, invalidateOpenCodeRune, isOpenCodeRuneLink, openCodeRuneLink,
+import { openCodeRuneSessions, cachedOpenCodeRuneHandler, findOpenCodeRuneHandler, invalidateOpenCodeRune, isOpenCodeRuneLink, openCodeRuneLink,
   RUNE_SCHEMES } from '../src/opencode-rune.mjs';
 import { openThreadInCodex, openThreadInRune } from '../src/session-opener.mjs';
 import { buildSwitchboardDashboard, loadSwitchboardDashboard, openSwitchboardThread } from '../src/switchboard.mjs';
@@ -129,6 +130,50 @@ test('a link needs a Rune scheme, 1 to 256 UTF-8 bytes, no control character, an
 const openCodeThread = (id = 'ses_one', extra = {}) => ({ id, externalId: id, provider: 'opencode', source: 'opencode-db', title: id,
   cwd: '/made-up/work', createdAtMs: now - 60_000, updatedAtMs: now - 1_000, lifecycleRunning: false, ...extra });
 
+test('only a live Rune window contributes a session, and bad state clears the whole scan', { skip: process.platform !== 'linux' }, async (t) => {
+  const procDir = await temp(t);
+  const dir = path.join(procDir, 'rune-opencode');
+  await mkdir(dir);
+  const options = { procDir, homeDir: procDir, env: { XDG_DATA_HOME: procDir }, platform: 'linux', nowMs: now };
+  const scan = async () => {
+    options.nowMs += 5000;
+    return [...await openCodeRuneSessions(options)];
+  };
+  const db = new DatabaseSync(path.join(dir, 'opencode.sqlite'));
+  t.after(() => db.close());
+  await mkdir(path.join(procDir, '42'));
+  const comm = path.join(procDir, '42', 'comm');
+  await writeFile(comm, 'opencode-rune\n');
+  assert.deepEqual(await scan(), []);
+  db.exec('CREATE TABLE state(name TEXT, key TEXT, value TEXT, PRIMARY KEY(name,key))');
+  const put = db.prepare('INSERT OR REPLACE INTO state VALUES(?,?,?)');
+  const setWindows = (value) => put.run('opencode.settings', 'windowIds', value);
+  const setUrl = (value) => put.run('opencode.window.ab12.dat', 'lastActiveUrl', value);
+  put.run('opencode.window.ab12.dat', 'prompt-history', '"/session/ses_wrong"');
+  setWindows('["ab12"]');
+  setUrl('"/server/example/session/ses_one"');
+  assert.deepEqual(await scan(), ['ses_one']);
+  const board = await loadSwitchboardDashboard({ ...options, sources: [{ id: 'opencode', provider: 'opencode', label: 'OpenCode', enabled: true, builtin: true, dataDir: dir }],
+    loadOpenCode: async () => ({ threads: [openCodeThread(), openCodeThread('ses_two')] }), findRune: async () => 'opencode-rune',
+    findPrograms: async () => ({ kitty: '/fake/kitty', opencode: '/fake/opencode' }) });
+  const [active, choice] = board.threads.sort((a, b) => a.id.localeCompare(b.id));
+  assert.deepEqual([active.inRune, active.opensInRune, active.openChoice], [true, true, undefined]);
+  assert.deepEqual([choice.inRune, choice.opensInRune, choice.openChoice], [undefined, true, true]);
+  await writeFile(comm, 'other');
+  assert.deepEqual([...await openCodeRuneSessions(options)], ['ses_one']);
+  assert.deepEqual(await scan(), []);
+  await writeFile(comm, 'opencode-rune');
+  for (const value of ['bad', '["ab12","missing"]', '["bad-id"]', JSON.stringify(Array(17).fill('ab12'))]) {
+    setWindows(value);
+    assert.deepEqual(await scan(), []);
+  }
+  setWindows('["ab12"]');
+  for (const value of ['bad', '"/session/ses_one?x"', JSON.stringify('a'.repeat(4096) + '/session/ses_one')]) {
+    setUrl(value);
+    assert.deepEqual(await scan(), []);
+  }
+});
+
 test('a local OpenCode row opens in Rune, or in kitty only when it runs in a terminal now or Rune cannot open it', () => {
   const build = (extra, runeScheme, programs = null) => buildSwitchboardDashboard([openCodeThread('ses_one', extra)], [], now, undefined,
     new Map(), null, programs, runeScheme).threads[0];
@@ -154,6 +199,7 @@ test('a local OpenCode row opens in Rune, or in kitty only when it runs in a ter
   // b: a local row that does not run in a terminal now opens in Rune, even with kitty and opencode on PATH.
   const rune = build({}, 'opencode-rune', programs);
   assert.deepEqual([rune.canOpen, rune.opensInRune, 'opensInKitty' in rune], [true, true, false]);
+  assert.equal(rune.openChoice, true);
   // a: a row with a live terminal keeps today's kitty path and takes no Rune flag.
   const terminal = build({ inTerminal: true }, 'opencode-rune', programs);
   assert.deepEqual([terminal.canOpen, terminal.opensInKitty, 'opensInRune' in terminal], [true, true, false]);
@@ -265,6 +311,12 @@ test('openSwitchboardThread opens a Rune row through the handler, a terminal row
     null, { kitty: '/usr/bin/kitty', opencode: '/usr/bin/opencode' }, 'opencode-rune').threads[0];
   const rune = await openSwitchboardThread(built({}), openOptions);
   assert.deepEqual([rune.method, calls.length, spawns.length], ['opencode-rune', 1, 0]);
+  assert.equal((await openSwitchboardThread(built({}), { ...openOptions, via: 'cli' })).method, 'opencode-kitty');
+  assert.equal(spawns.length, 1);
+  spawns.length = 0;
+  assert.equal((await openSwitchboardThread(built({}), { ...openOptions, via: 'rune' })).method, 'opencode-rune');
+  await assert.rejects(openSwitchboardThread(built({ inRune: true }), { ...openOptions, via: 'cli' }), /cannot open/);
+  await assert.rejects(openSwitchboardThread(built({ inTerminal: true }), { ...openOptions, via: 'rune' }), /cannot open/);
   // a: a row with a live terminal keeps today's kitty path, and takes no Rune link.
   calls.length = 0;
   const kitty = await openSwitchboardThread(built({ inTerminal: true }), openOptions);
@@ -281,8 +333,8 @@ test('openSwitchboardThread opens a Rune row through the handler, a terminal row
 
 
 test('a member OpenCode row never gets canOpen or the Rune flag', () => {
-  const local = buildSwitchboardDashboard([openCodeThread()], [], now, { machineId: 'a'.repeat(16), machineName: 'engine-a' },
-    new Map(), null, null, 'opencode-rune');
+  const local = buildSwitchboardDashboard([openCodeThread(), openCodeThread('ses_two', { inRune: true })], [], now,
+    { machineId: 'a'.repeat(16), machineName: 'engine-a' }, new Map(), null, { kitty: '/fake/kitty', opencode: '/fake/opencode' }, 'opencode-rune');
   const exported = exportLocalSessions(local, { machineId: 'a'.repeat(16), name: 'engine-a' }, now);
   const member = { machineId: 'b'.repeat(16), name: 'engine-b', certFingerprint: 'b'.repeat(64) };
   const sessions = validExport(JSON.parse(JSON.stringify({ api: 1, machineId: member.machineId, name: member.name, generatedAtMs: now,
@@ -295,6 +347,7 @@ test('a member OpenCode row never gets canOpen or the Rune flag', () => {
   assert.equal('canOpen' in exported.rows[0], false);
   assert.equal('appDeepLink' in exported.rows[0], false);
   assert.equal('opensInRune' in exported.rows[0], false);
+  assert.ok(exported.rows.every((row) => !('inRune' in row) && !('openChoice' in row)));
 });
 
 test('a Codex row keeps its own opener with no Rune change', async () => {

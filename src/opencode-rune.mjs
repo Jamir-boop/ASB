@@ -3,6 +3,7 @@
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { withSqliteDatabase } from './codex-data.mjs';
 
 // The scheme of each channel in the preference order, stable, beta, dev, local. It is also the only allowlist of the link.
 export const RUNE_SCHEMES = ['opencode-rune-stable', 'opencode-rune-beta', 'opencode-rune', 'opencode-rune-dev'];
@@ -65,4 +66,53 @@ export function cachedOpenCodeRuneHandler({ platform = process.platform, nowMs =
 
 export function invalidateOpenCodeRune() {
   handlers.clear();
+}
+
+async function runeRunning(procDir) {
+  for (const pid of await fs.readdir(procDir)) {
+    if (!/^[0-9]+$/.test(pid)) continue;
+    const dir = path.join(procDir, pid);
+    try {
+      if ((await fs.stat(dir)).uid !== process.getuid()) continue;
+      if (/^opencode-rune\n?$/.test(await fs.readFile(path.join(dir, 'comm'), 'utf8'))) return true;
+    } catch { /* The process can exit during the scan. */ }
+  }
+  return false;
+}
+
+async function readRuneSessions(procDir, database) {
+  if (!await runeRunning(procDir)) return new Set();
+  return withSqliteDatabase(database, async (query) => {
+    const settings = await query("SELECT value FROM state WHERE name='opencode.settings' AND key='windowIds' LIMIT 2");
+    if (settings.length !== 1 || typeof settings[0].value !== 'string') return new Set();
+    const windows = JSON.parse(settings[0].value);
+    if (!Array.isArray(windows) || !windows.length || windows.length > 16
+      || windows.some((id) => typeof id !== 'string' || !/^[A-Za-z0-9]{1,64}$/.test(id))) return new Set();
+    const names = new Set(windows.map((id) => `opencode.window.${id}.dat`));
+    const rows = await query(`SELECT name, value FROM state WHERE name IN ('${[...names].join("','")}') AND key='lastActiveUrl'
+      AND length(CAST(value AS BLOB)) <= 4096 LIMIT 17`);
+    if (rows.length !== names.size) return new Set();
+    const sessions = new Set();
+    for (const { name, value } of rows) {
+      if (!names.delete(name) || typeof value !== 'string') return new Set();
+      const url = JSON.parse(value);
+      const id = typeof url === 'string' && /\/session\/(ses_[A-Za-z0-9]{1,64})$/.exec(url)?.[1];
+      if (!id) return new Set();
+      sessions.add(id);
+    }
+    return sessions;
+  });
+}
+
+let runeScan;
+export async function openCodeRuneSessions({ platform = process.platform, procDir = '/proc', env = process.env,
+  homeDir = os.homedir(), nowMs = Date.now() } = {}) {
+  if (platform !== 'linux') return new Set();
+  const database = path.join(env.XDG_DATA_HOME || path.join(homeDir, '.local', 'share'), 'rune-opencode', 'opencode.sqlite');
+  while (runeScan?.pending && (runeScan.procDir !== procDir || runeScan.database !== database)) await runeScan.result;
+  if (runeScan?.procDir === procDir && runeScan.database === database && (runeScan.pending || nowMs >= runeScan.atMs && nowMs - runeScan.atMs < 5000)) return runeScan.result;
+  const entry = { procDir, database, atMs: nowMs, pending: true };
+  entry.result = readRuneSessions(procDir, database).catch(() => new Set()).finally(() => { entry.pending = false; });
+  runeScan = entry;
+  return entry.result;
 }

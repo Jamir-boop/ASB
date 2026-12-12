@@ -4,6 +4,7 @@ ASB has its own release series.
 
 ## Unreleased
 
+- The board finds a live OpenCode CLI session even when its folder differs from the terminal folder. It marks sessions open in Rune. When neither app shows a session and both can open it, choose CLI or Rune on the card or in its menu. A card click opens Rune.
 - ASB Bridge 0.12.0: the receivers for Codex, OpenCode, and agy take phone messages as native user input. Run `asb bridge install` for each app, then restart its open sessions so they load the new Bridge.
 - Board cards now copy Absolute (default), Name, or Session ID on all machines. Saved Relative choices change to Absolute.
 - Android cards: the status marks (working dot, mute bell, usage-limit clock, background counts, provider mark) and the corner badges now grow with the card zoom, the Card text size, and the phone font scale, as the card text does. The corner touch area stays at least 48 dp.

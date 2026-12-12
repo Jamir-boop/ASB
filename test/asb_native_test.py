@@ -3613,6 +3613,48 @@ class WidgetCheck(unittest.TestCase):
         self.assertTrue(preferences.window_key(None, asb.Gdk.KEY_Escape, 0, 0)); self.drain(.1)
         self.assertIs(window.no_open_toast, shown)
 
+    def test_opencode_open_chips_and_panel(self):
+        rune = {"provider": "opencode", "providerLabel": "OpenCode", "opensInRune": True}
+        window = self.card_board([self.card_row("choice", openChoice=True, **rune), self.card_row("live", inRune=True, **rune)])
+        card = window.card_for("choice")
+        self.assertFalse(hasattr(window.card_for("live"), "asb_open_chips"))
+        chips = card.asb_open_chips
+        window.set_row_hover(card, False)
+        self.assertFalse(chips.get_visible())
+        self.assertTrue(card.asb_age_label.get_visible())
+        window.set_row_hover(card, True)
+        self.assertTrue(chips.get_visible())
+        self.assertFalse(card.asb_age_label.get_visible())
+        for via, button in (("cli", chips.get_first_child()), ("rune", chips.get_last_child())):
+            with patch.object(asb, "request_async") as request:
+                button.emit("clicked")
+                request.assert_called_once()
+                args = request.call_args.args
+                self.assertEqual((args[1], args[4], json.loads(args[5])), ("/api/threads/choice/open", "POST", {"via": via}))
+                args[2]({}, None)
+        window.set_row_hover(card, False)
+        window.set_focus(card); window.set_focus_visible(True); window.key_focus_changed()
+        self.assertTrue(chips.get_visible())
+        self.assertFalse(card.asb_age_label.get_visible())
+        for view in (1, 0):
+            window.view_filter.set_selected(view); self.drain(.3)
+            if view == 0:
+                self.assertFalse(hasattr(window.card_for("choice"), "asb_open_chips"))
+            for identity in ("choice", "live"):
+                window.show_context(window.card_for(identity)); self.drain(.2)
+                panel = window.context_menu
+                self.assertEqual(panel.asb_cli.get_visible(), identity == "choice")
+                self.assertEqual(panel.asb_cli.asb_label.get_label(), "Open on the CLI")
+                self.assertEqual(panel.asb_cli.asb_caption.get_label(), "Starts it in kitty.")
+                if identity == "live":
+                    self.assertEqual(panel.asb_open.asb_caption.get_label(), "Open in Rune now.")
+                else:
+                    self.assertIs(panel.asb_open.get_next_sibling(), panel.asb_cli)
+                    with patch.object(window, "open_row") as opened:
+                        panel.asb_cli.emit("clicked")
+                        opened.assert_called_once_with(None, window.card_for(identity), "cli")
+                panel.popdown(); self.drain(.1)
+
     def test_opencode_rune_row_opens_in_rune_with_its_panel_label_and_caption(self):
         rune = {"provider": "opencode", "providerLabel": "OpenCode", "opensInRune": True}
         rows = [self.card_row("rune", **rune), self.card_row("kitty", **{**rune, "opensInKitty": True})]

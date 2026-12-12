@@ -1816,6 +1816,8 @@ def row_where(row):
         return "asb-machine-symbolic", row.get("machineName") or "another machine"
     if row.get("surface") == "cli" or row.get("inTerminal"):
         return "asb-terminal-symbolic", "CLI"
+    if row.get("inRune"):
+        return "asb-opencode-symbolic", "Rune"
     return None, ""
 
 
@@ -1987,10 +1989,14 @@ def tooltip_model(row, now_ms, home_dir, error="", drawer_view=False, background
         flags += (" · " if flags else "") + where
         flags += f". Open it on {machine}." if row.get("remote") else ". Opens its kitty window." if row.get("canFocus") \
             else ". Runs in a terminal. ASB does not open CLI sessions."
+    elif row.get("inRune"):
+        flags += (" · " if flags else "") + "Open in Rune now."
     elif row.get("canOpen") and row.get("opensInKitty"):
         flags += (" · " if flags else "") + ("CLI session. " if row.get("inTerminal") else "") + "Opens in kitty."
     elif row.get("canOpen") and row.get("opensInRune"):
         flags += (" · " if flags else "") + "Opens in OpenCode Rune."
+        if row.get("openChoice"):
+            flags += " Can open on the CLI."
     elif not row.get("canOpen"):
         flags += (" · " if flags else "") + "No direct link"
         flags += ". " + no_open_title(row)
@@ -2519,19 +2525,18 @@ ACTIVITY_ENGINE_COMMAND = "asb engine start"
 ACTIVATION_TOKEN = re.compile(r"^[\x21-\x7e]{1,256}$")
 
 
-def activation_body(display) -> "bytes | None":
-    """The JSON POST body that carries the Wayland activation token of this display, or None on X11 or with no token.
+def activation_body(display, via=None) -> "bytes | None":
+    """The optional target and Wayland activation token, or None when neither is available.
     Only a GdkWaylandDisplay has a token; a call that raises or gives None is no token."""
-    kind = getattr(getattr(display, "__gtype__", None), "name", "")
-    if kind != "GdkWaylandDisplay":
-        return None
-    try:
-        token = display.get_app_launch_context().get_startup_notify_id(None, [])
-    except (AttributeError, TypeError):
-        return None
-    if not isinstance(token, str) or not ACTIVATION_TOKEN.match(token):
-        return None
-    return json.dumps({"activationToken": token}).encode()
+    body = {"via": via} if via else {}
+    if getattr(getattr(display, "__gtype__", None), "name", "") == "GdkWaylandDisplay":
+        try:
+            token = display.get_app_launch_context().get_startup_notify_id(None, [])
+            if isinstance(token, str) and ACTIVATION_TOKEN.match(token):
+                body["activationToken"] = token
+        except (AttributeError, TypeError):
+            pass
+    return json.dumps(body).encode() if body else None
 
 
 def request_json(base, route, method="GET", body=None, etag=None, headers=None):
@@ -8545,6 +8550,13 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
 """
         text = colors['text'] if colors else "@window_fg_color"
         muted = colors['muted'] if colors else "@window_fg_color"
+        accent = colors['accent'] if colors else "@accent_color"
+        css += f"""
+{base} .asb-session button.asb-open-chip {{ min-height: 18px; min-width: 0; border-radius: 9px; padding: 0 7px 0 5px;
+    font-size: {10.5 * scale:g}px; font-weight: 600; color: {text}; background: alpha({text}, .08); }}
+{base} .asb-session button.asb-open-chip:hover, {base} .asb-session button.asb-open-chip:focus-visible {{
+    color: {accent}; background: alpha({accent}, .15); }}
+"""
         for quiet_row in (*quiet, view_only, view_only_rest):
             css += f"{quiet_row}:not(.asb-message-lit) .asb-provider {{ color: {quiet_caption}; opacity: 1; }}\n"
         css += f"""
@@ -9742,6 +9754,8 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
                  if card is not None and getattr(card, "asb_view", None) == "comfortable" and not card.has_css_class("asb-dismissed")}
         for card in cards:
             card.add_css_class("asb-dismissed")
+            if hasattr(card, "asb_open_chips"):
+                self.update_card_actions(card)
             self.draw_pocket_text(card)
             for button in (getattr(card, "asb_drawer_button", None), getattr(card, "asb_mute_button", None),
                            getattr(card, "asb_copy_button", None), card.asb_pin_button):
@@ -9766,6 +9780,8 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
             return
         for widget in list(cards) if card is None else [card] if card in cards else []:
             widget.remove_css_class("asb-dismissed")
+            if hasattr(widget, "asb_open_chips"):
+                self.update_card_actions(widget)
             self.draw_pocket_text(widget)
             for button in (getattr(widget, "asb_drawer_button", None), getattr(widget, "asb_mute_button", None),
                            getattr(widget, "asb_copy_button", None), widget.asb_pin_button):
@@ -11307,7 +11323,8 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         flags_text = model["flags"]
         no_divider_hint = (
             (plain_note, "asb-tooltip-muted") if plain_note and not flags_text
-            else (flags_text, "asb-tooltip-flags") if not plain_note and flags_text == "Opens in OpenCode Rune."
+            else (flags_text, "asb-tooltip-flags") if not plain_note and flags_text in ("Opens in OpenCode Rune.", "Open in Rune now.",
+                                                                                     "Opens in OpenCode Rune. Can open on the CLI.")
             else None
         )
         if no_divider_hint is not None:
@@ -11605,7 +11622,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
             for name in ("asb_mute_button", "asb_mute_tag", "asb_mute_words", "asb_mute_dots", "asb_actions", "asb_folder", "asb_pin_button", "asb_read_button", "asb_drawer_button", "asb_copy_button", "asb_age_label", "asb_limited",
                          "asb_mute_glyph", "asb_mute_time", "asb_mute_box", "asb_where_icon", "asb_where_label", "asb_more_glyph", "asb_copy_tag", "asb_copy_words",
                          "asb_copy_dots", "asb_feedback", "asb_feedback_label", "asb_footer_stack",
-                         "asb_footer_line", "asb_where_box", "asb_compact_pin", "asb_working_time", "asb_state_box",
+                         "asb_footer_line", "asb_where_box", "asb_open_chips", "asb_compact_pin", "asb_working_time", "asb_state_box",
                          "asb_workspace", "asb_read_slot", "asb_mark_cell", "asb_zoom", "asb_background_box"):
                 if hasattr(widget, name):
                     delattr(widget, name)
@@ -12110,6 +12127,32 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         copy_choice = card_copy(row, self.copy_kind)
         muted = mute_active(row, now_ms)
         corner_active = getattr(self, "hovered_card", None) is widget or getattr(self, "key_focus_row", None) is widget
+        chips = getattr(widget, "asb_open_chips", None)
+        if chips is not None and not row.get("openChoice"):
+            widget.asb_where_box.remove(chips)
+            del widget.asb_open_chips
+            chips = None
+        if row.get("openChoice") and chips is None:
+            chips = widget.asb_open_chips = self.zoom_spacing(Gtk.Box(valign=Gtk.Align.CENTER), 4)
+            for via, name, glyph, tip in (("cli", "CLI", "asb-terminal-symbolic", "Open on the CLI"),
+                                          ("rune", "Rune", "asb-opencode-symbolic", "Open in OpenCode Rune")):
+                content = self.zoom_spacing(Gtk.Box(), 4)
+                icon = self.zoom_icon(Gtk.Image(), 11)
+                set_icon(icon, glyph)
+                content.append(icon)
+                content.append(Gtk.Label(label=name))
+                button = Gtk.Button(child=content, tooltip_text=tip)
+                button.add_css_class("flat")
+                button.add_css_class("asb-open-chip")
+                button.asb_card_action = button.asb_action = via
+                button.update_property([Gtk.AccessibleProperty.LABEL], [tip])
+                button.connect("clicked", self.open_row, widget, via)
+                chips.append(button)
+            widget.asb_where_box.append(chips)
+        if chips is not None:
+            show = corner_active and not widget.has_css_class("asb-dismissed")
+            chips.set_visible(show)
+            widget.asb_age_label.set_visible(not show and not limit_left(row, now_ms))
         signature = (corner_active, self.mute_for, self.column_pixel_width >= zoomed(240, self.board_zoom), mute_button_tip(row, self.mute_for, now_ms),
                      getattr(widget, "asb_mute_done", None), indicator, row.get("state"), row.get("actionRequired"), row.get("actionAttention"), row.get("unread"), row.get("discardResult"),
                      row.get("pinned"), row.get("drawer"), mute_active(row, now_ms), row.get("title"), pending, bool(widget.asb_read_timer),
@@ -12438,7 +12481,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
             working_time.set_visible(bool(compact_time))
         if self.view == "comfortable":
             age = "" if countdown else duration or row_meta(row, now_ms).split(" · ")[1]
-            widget.asb_age_label.set_visible(not countdown)
+            widget.asb_age_label.set_visible(not countdown and not (hasattr(widget, "asb_open_chips") and widget.asb_open_chips.get_visible()))
             where = row_where(row)[1]
             if where and widget.asb_where_label:
                 # The separator goes with the age, so a limited view-only card shows only the machine or CLI.
@@ -12576,6 +12619,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
             parent.append(button)
             return button
         panel.asb_open = action_row(None, self.panel_open)
+        panel.asb_cli = action_row("asb-terminal-symbolic", self.panel_open, "cli")
         # Every row has messages to show: local, remote, and view-only, so the row is always sensitive.
         panel.asb_messages = action_row("asb-messages-symbolic", self.panel_show_messages)
         set_panel_label(panel.asb_messages, "Show messages")
@@ -12585,7 +12629,8 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
             panel.asb_actions[slot] = action_row(None, *((self.panel_move_pin, slot[4:]) if slot.startswith("pin-") else (self.panel_action, slot)))
         main.append(Gtk.Separator())
         panel.asb_copies = {kind: action_row("edit-copy-symbolic", self.panel_copy, kind) for kind in COPY_KINDS}
-        for button, text in ((panel.asb_messages, None), (panel.asb_open, None), (panel.asb_actions["mute"], "Mute"), (panel.asb_actions["read"], None),
+        for button, text in ((panel.asb_messages, None), (panel.asb_open, None), (panel.asb_cli, "Open on the CLI"),
+                             (panel.asb_actions["mute"], "Mute"), (panel.asb_actions["read"], None),
                              (panel.asb_actions["drawer"], None),
                              *((button, "Copy " + COPY_OBJECTS[kind]) for kind, button in panel.asb_copies.items())):
             if text:
@@ -12605,6 +12650,9 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
             button.asb_caption.set_max_width_chars(1)
             words.append(button.asb_caption)
             button.get_child().append(words)
+        panel.asb_cli.asb_caption.set_label("Starts it in kitty.")
+        panel.asb_cli.add_css_class("asb-panel-captioned")
+        panel.asb_cli.update_property([Gtk.AccessibleProperty.DESCRIPTION], ["Starts it in kitty."])
         panel.asb_messages.asb_caption.set_label("Between sessions")
         panel.asb_messages.add_css_class("asb-panel-captioned")
         panel.asb_messages.update_property([Gtk.AccessibleProperty.DESCRIPTION], ["Messages between this session and other sessions"])
@@ -12841,6 +12889,8 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         open_caption = "Waits for your permission." if row.get("actionRequired") else "Waits for your answer." if row.get("questionPending") \
             else model["note"] if row.get("processEnded") and attention_indicator(row, True) == "alert" \
             else row.get("reason", "") if row.get("state") == "unknown" else ""
+        if row.get("inRune"):
+            open_caption = "Open in Rune now."
         if row.get("canFocus") and not open_caption:
             open_caption = "CLI session. Opens its kitty window."
         if row.get("opensInKitty") and not open_caption:
@@ -12853,7 +12903,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
                 "ASB cannot open OpenCode sessions." if row.get("provider") == "opencode" else "ASB cannot open this session."
         signature = (self.mute_for, self.copy_kind, mute_caption, read_note, unread_caption, drawer_caption, open_caption, model["title"], model["path"], model["app"], model["background"], bool(row.get("canOpen")), tuple(controls.items()),
                      bool(row.get("actionRequired")), bool(row.get("questionPending")), pending, row["id"] in self.opening, self.open_errors.get(row["id"], ""), values,
-                     panel.asb_copied, panel.asb_copy_error, row_where(row), moves)
+                     panel.asb_copied, panel.asb_copy_error, row_where(row), moves, row.get("openChoice"))
         if signature == panel.asb_signature:
             return
         panel.asb_signature, panel.asb_controls = signature, controls
@@ -12884,6 +12934,13 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
             set_panel_label(panel.asb_open, "Open in OpenCode Rune" if row.get("opensInRune")
                             else ("Open in " if row.get("canOpen") else "Opens only in ") + model["app"])
             panel.asb_open.set_sensitive(bool(row.get("canOpen")) and row["id"] not in self.opening)
+        main = panel.asb_open.get_parent()
+        if row.get("openChoice") and panel.asb_cli.get_parent() is None:
+            main.insert_child_after(panel.asb_cli, panel.asb_open)
+        elif not row.get("openChoice") and panel.asb_cli.get_parent() is main:
+            main.remove(panel.asb_cli)
+        panel.asb_cli.set_visible(bool(row.get("openChoice")))
+        panel.asb_cli.set_sensitive(panel.asb_open.get_sensitive())
         open_icon = provider_icon(row.get("provider"))
         set_icon(panel.asb_open.asb_icon, open_icon)
         (panel.asb_open.asb_icon.add_css_class if open_icon == "asb-opencode-symbolic" else panel.asb_open.asb_icon.remove_css_class)("asb-opencode")
@@ -12932,7 +12989,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         # Mark read on an unread "?" says that the session still waits; the row keeps one line.
         panel.asb_actions["read"].set_tooltip_text(read_note or None)
         # A control that turned insensitive under the pointer made GTK pick a new pointer target in the board: the panel got a leave and closed.
-        for slot, button in (("open", panel.asb_open), *panel.asb_actions.items()):
+        for slot, button in (("open", panel.asb_open), ("open", panel.asb_cli), *panel.asb_actions.items()):
             off = pending or slot in ends or slot in gone
             (button.add_css_class if off else button.remove_css_class)("asb-action-pending")
             # An unavailable row has the floor tone; a busy row keeps its half opacity.
@@ -13048,14 +13105,14 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
             return
         self.activate_action("win.pin-" + direction, GLib.Variant("s", panel.asb_identity))
 
-    def panel_open(self, button):
+    def panel_open(self, button, *target):
         panel = button.get_ancestor(Gtk.Popover)
         if panel.asb_identity in self.session_actions:
             return
         widget = self.card_for(panel.asb_identity)
         panel.popdown()
         if widget:
-            self.open_row(None, widget)
+            self.open_row(None, widget, *target)
 
     def panel_show_messages(self, button):
         panel = button.get_ancestor(Gtk.Popover)
@@ -13118,7 +13175,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         """Fit the panel to its longest row label at open, also the labels that its slots can change to; minimum is 260 px at the
         board zoom."""
         width = minimum
-        rows = [(button, (button.asb_label.get_label(),)) for button in (panel.asb_open, panel.asb_messages, *panel.asb_copies.values(),
+        rows = [(button, (button.asb_label.get_label(),)) for button in (panel.asb_open, panel.asb_cli, panel.asb_messages, *panel.asb_copies.values(),
                                                                           panel.asb_times_back, *panel.asb_times.values())]
         rows += [(button, (button.asb_label.get_label(), *PANEL_SLOT_LABELS.get(slot, ())))
                  for slot, button in panel.asb_actions.items() if button.get_visible()]
@@ -13270,7 +13327,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         if key in (Gdk.KEY_Up, Gdk.KEY_Down, Gdk.KEY_Tab, Gdk.KEY_ISO_Left_Tab) and not state & SHORTCUT_MASK:
             forward = key == Gdk.KEY_Down or key == Gdk.KEY_Tab and not state & Gdk.ModifierType.SHIFT_MASK
             controls = [button for button in ((panel.asb_times_back, *panel.asb_times.values()) if times else
-                                              (panel.asb_open, panel.asb_messages, *panel.asb_actions.values(), *panel.asb_copies.values()))
+                                              (panel.asb_open, panel.asb_cli, panel.asb_messages, *panel.asb_actions.values(), *panel.asb_copies.values()))
                         if button.get_visible() and button.get_sensitive()]
             focus = self.get_focus()
             index = controls.index(focus) if focus in controls else (-1 if forward else 0)
@@ -13407,7 +13464,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         self.card_pointer = None
         return False
 
-    def open_row(self, _listing, widget):
+    def open_row(self, _listing, widget, via=None):
         row = widget.asb_thread
         if row.get("id") == MORE_ID:
             # The focus goes to the first card that the More card stood for; a pointer click keeps the scroll position.
@@ -13453,7 +13510,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         # A Wayland display gives this open its activation token, so the app window comes to the front (brief WA item 3).
         display = self.get_display() if hasattr(self, "get_display") else None
         request_async(self.base, "/api/threads/" + quote(row["id"], safe="") + "/open", finished, GLib.idle_add, "POST",
-                      activation_body(display))
+                      activation_body(display, via))
 
     def dismiss_no_open_toast(self, identity=None):
         """Dismiss on moving on; input on the same card keeps its toast."""

@@ -667,14 +667,15 @@ export class DashboardSnapshot {
       return result;
     };
 
-    // A second open of the same row while the first runs shares its promise: its token is dropped (one token for one spawn).
-    const openThreadOnce = (thread, activationToken) => {
-      const threadKey = `${thread.provider || 'codex'}:${thread.id || thread.externalId || ''}`;
+    // A second open of the same row and target while the first runs shares its promise: its token is dropped (one token for one spawn).
+    const openThreadOnce = (thread, activationToken, via) => {
+      const target = via || (thread.opensInRune ? 'rune' : thread.opensInKitty ? 'cli' : 'default');
+      const threadKey = `${target}:${thread.provider || 'codex'}:${thread.id || thread.externalId || ''}`;
       if (!threadOpenPromises.has(threadKey)) {
         threadOpenPromises.set(
           threadKey,
           Promise.resolve()
-            .then(() => openThread(thread, activationToken))
+            .then(() => openThread(thread, activationToken, via))
             .finally(() => {
               threadOpenPromises.delete(threadKey);
             }),

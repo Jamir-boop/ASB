@@ -137,6 +137,15 @@ export function panelSummary(dashboard, machines) {
   return summary;
 }
 
+export function checkOpenTarget(thread, via) {
+  if (via === undefined) return;
+  if (thread.provider === 'opencode' && !thread.remote) {
+    if (via === 'cli' && (thread.openChoice === true || thread.opensInKitty === true)) return;
+    if (via === 'rune' && thread.opensInRune === true) return;
+  }
+  throw new Error('This session cannot open from ASB.');
+}
+
 export function createAsbServer({
   markUnreadThread = null, markReadThread = null, setUnreadSettings = null, pinThread = null, discardThread = null, drawerThread = null, muteThread = null,
   listSources = null, updateSource = null, removeSource = null, sourceToken = '', phoneGateway = null, machineGroup = null, serviceMode = false, onStop = null,
@@ -1634,7 +1643,7 @@ export function createAsbServer({
     const openThreadMatch = url.pathname.match(/^\/api\/threads\/([^/]+)\/open$/);
     if (openThreadMatch) {
       try {
-        // An empty body (today's request) or exactly `{activationToken}`: the Wayland xdg-activation token of the opener. It is
+        // Optional OpenCode target and Wayland activation token. The token is
         // used for one spawn, never stored, logged, or echoed.
         let body;
         try { body = await readBody(request, 1024); } catch (error) {
@@ -1644,13 +1653,15 @@ export function createAsbServer({
         const hasToken = body !== null && typeof body === 'object' && !Array.isArray(body) && Object.hasOwn(body, 'activationToken');
         const activationToken = hasToken ? body.activationToken : undefined;
         if (body === undefined || body === null || typeof body !== 'object' || Array.isArray(body)
-          || Object.keys(body).some((key) => key !== 'activationToken')
+          || Object.keys(body).some((key) => key !== 'activationToken' && key !== 'via')
+          || (Object.hasOwn(body, 'via') && !['cli', 'rune'].includes(body.via))
           || (hasToken && (typeof activationToken !== 'string' || !ACTIVATION_TOKEN.test(activationToken)))) {
           sendJson(response, 400, { error: 'Invalid ASB session action.' }); return;
         }
         const thread = await findThreadForAction(decodeURIComponent(openThreadMatch[1]));
         if (!thread) { threadNotFound(response); return; }
-        const result = await openThreadOnce(thread, typeof activationToken === 'string' ? activationToken : undefined);
+        checkOpenTarget(thread, body.via);
+        const result = await openThreadOnce(thread, activationToken, body.via);
         // A scan can replace the snapshot while the open command runs; the next read must show the acknowledgment.
         if (result.opened) {
           // One `asb-raise` event for every origin (board, top bar, phone, keyboard), limited per target (brief OR item 1).
