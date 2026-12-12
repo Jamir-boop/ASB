@@ -5,7 +5,7 @@ import { escape, number as n } from './hero-smil.mjs';
 
 export const scene = JSON.parse(readFileSync(new URL('hero-board.json', import.meta.url), 'utf8'));
 const icons = new Map();
-for (const name of ['claude', 'openai', 'opencode', 'machine', 'terminal', 'link', 'globe', 'drawer', 'pin-outline', 'filter', 'muted']) {
+for (const name of ['claude', 'openai', 'opencode', 'machine', 'terminal', 'name', 'globe', 'drawer', 'pin-outline', 'filter', 'muted']) {
   const key = `asb-${name}-symbolic`;
   const raw = readFileSync(new URL(`../assets/icons/${key}.svg`, import.meta.url), 'utf8');
   icons.set(key, `<symbol id="board-${key}" viewBox="${raw.match(/viewBox="([^"]+)"/)[1]}">${raw.match(/<path\b[^>]*\/>/g).join('')}</symbol>`);
@@ -160,7 +160,7 @@ export function renderBoard({ tl, events, start = 'S0' }) {
     }
     if (event.copyTag !== undefined) {
       assert.ok(model.hover, 'copy tag needs a hovered card');
-      assert.ok([null, 'session-id', 'absolute'].includes(event.copyTag), 'known copy kind');
+      assert.ok([null, 'name', 'absolute'].includes(event.copyTag), 'known copy kind');
       model.tag = event.copyTag !== null;
       if (model.tag) model.kind = event.copyTag;
     }

@@ -440,12 +440,12 @@ def mute_button_tip(row, choice, now_ms=None):
     return "Unmute (until " + mute_flag_text(row, now_ms).removeprefix("Muted until ") + ")" if mute_until_ms(row) else "Unmute"
 
 
-COPY_KINDS = ("absolute", "name", "session-id")
-COPY_KIND_WORDS = dict(zip(COPY_KINDS, ("Absolute", "Name", "Session ID")))
-COPY_DONE_TEXT = dict(zip(COPY_KINDS, ("Absolute session copied", "Name copied", "Session ID copied")))
-COPY_KIND_ICONS = dict(zip(COPY_KINDS, ("asb-globe-symbolic", "asb-name-symbolic", "asb-link-symbolic")))
-COPY_OBJECTS = dict(zip(COPY_KINDS, ("absolute reference", "name", "session ID")))
-COPY_CAPTIONS = dict(zip(COPY_KINDS, ("Absolute: with ASB, any machine", "Name: the session title", "Session ID: in the original app")))
+COPY_KINDS = ("absolute", "name")
+COPY_KIND_WORDS = dict(zip(COPY_KINDS, ("Absolute", "Name")))
+COPY_DONE_TEXT = dict(zip(COPY_KINDS, ("Absolute session copied", "Name copied")))
+COPY_KIND_ICONS = dict(zip(COPY_KINDS, ("asb-globe-symbolic", "asb-name-symbolic")))
+COPY_OBJECTS = dict(zip(COPY_KINDS, ("absolute reference", "name")))
+COPY_CAPTIONS = dict(zip(COPY_KINDS, ("Absolute: with ASB, any machine", "Name: the session title")))
 COPY_REST_S = .25
 # The keys of row_key on a focused card button.
 COPY_KIND_KEYS = "Alt+Up or Alt+Down changes the kind."
@@ -456,7 +456,7 @@ COPY_WHEEL_STATE = {"ts": 0.0, "acc": 0.0, "armed": True}
 
 def validate_copy_kind(value):
     if value not in COPY_KINDS:
-        raise ValueError("Copy kind must be Absolute, Name, or Session ID.")
+        raise ValueError("Copy kind must be Absolute or Name.")
     return value
 
 
@@ -471,9 +471,6 @@ def validate_pet(value):
 
 
 def card_copy(row, kind="absolute"):
-    if kind == "session-id":
-        app_id = row.get("externalId")
-        return (app_id, None, kind) if safe_copy_line(app_id) else (None, "This session has no app session ID.", kind)
     if kind == "name":
         name = " ".join(row.get("title", "").split())
         return (None, "This session has no name.", "name") if name in ("", "Untitled session", "Untitled remote session") else (name, None, "name")
@@ -1598,7 +1595,7 @@ def read_layout(path):
         raise ValueError("Choose Compact or Comfortable view.")
     return {"columnWidth": validate_column_width(value["columnWidth"]), "view": view,
             "cardLimit": validate_card_limit(value.get("cardLimit", DEFAULT_CARD_LIMIT)),
-            "copyKind": "absolute" if value.get("copyKind") == "relative" else validate_copy_kind(value.get("copyKind", "absolute")), "pet": validate_pet(value.get("pet", "off")),
+            "copyKind": "absolute" if value.get("copyKind") in ("relative", "session-id") else validate_copy_kind(value.get("copyKind", "absolute")), "pet": validate_pet(value.get("pet", "off")),
             "muteFor": validate_mute_for(value.get("muteFor", "30m")), "zoom": validate_zoom(value.get("zoom", 100)),
             # Off unless saved as true; an invalid value reads as off.
             "backgroundCounts": value.get("backgroundCounts") is True}
@@ -12917,8 +12914,8 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
             self.clear_copy_feedback(panel)
         panel.update_property([Gtk.AccessibleProperty.LABEL], [model["title"]])
         panel.asb_title.set_label(" ".join(model["title"].split()))
-        app_id = values["session-id"][0]
-        panel.asb_title.set_tooltip_text(model["path"] + ("\n" + app_id if app_id else ""))
+        app_id = row.get("externalId")
+        panel.asb_title.set_tooltip_text(model["path"] + ("\n" + app_id if safe_copy_line(app_id) else ""))
         panel.asb_background.set_label(model["background"])
         panel.asb_background.set_visible(bool(model["background"]))
         error = self.open_errors.get(row["id"], "") or panel.asb_copy_error
@@ -13071,7 +13068,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         self.show_copy_rows(panel)
 
     def show_copy_rows(self, panel):
-        """Show the three copy rows from the checked values: caption or reason, tooltip, description, and the copied check."""
+        """Show the copy rows from the checked values: caption or reason, tooltip, description, and the copied check."""
         if not panel.asb_copy_values:
             return
         pending = panel.asb_identity in self.session_actions

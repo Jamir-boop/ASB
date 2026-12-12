@@ -2194,7 +2194,7 @@ class WidgetCheck(unittest.TestCase):
                     # The Mute row names the chosen time.
                     self.assert_accessible_label(button, "Mute for 30 minutes" if button is panel.asb_actions["mute"] else button.asb_label.get_label())
             self.assert_accessible_label(panel.asb_open, "Open in Codex")
-            self.assert_accessible_label(panel.asb_copies["session-id"], "Copy session ID")
+            self.assert_accessible_label(panel.asb_copies["name"], "Copy name")
             self.assert_accessible_label(panel.asb_copies["absolute"], "Copy absolute reference")
             self.assertTrue(panel.asb_open.get_sensitive())
             # Earlier and Later at the ends of the pins send nothing.
@@ -2263,8 +2263,6 @@ class WidgetCheck(unittest.TestCase):
             self.assertTrue(capture.emit("key-pressed", asb.Gdk.KEY_Up, 0, 0))
             self.assertIs(window.get_focus(), panel.asb_open)
             self.assertTrue(capture.emit("key-pressed", asb.Gdk.KEY_Up, 0, 0))
-            self.assertIs(window.get_focus(), panel.asb_copies["session-id"])
-            self.assertTrue(capture.emit("key-pressed", asb.Gdk.KEY_Up, 0, 0))
             self.assertIs(window.get_focus(), panel.asb_copies["name"])
             self.assertTrue(capture.emit("key-pressed", asb.Gdk.KEY_Up, 0, 0))
             self.assertIs(window.get_focus(), panel.asb_copies["absolute"])
@@ -2276,14 +2274,12 @@ class WidgetCheck(unittest.TestCase):
             self.assertTrue(capture.emit("key-pressed", asb.Gdk.KEY_Down, 0, 0))
             self.assertIs(window.get_focus(), panel.asb_copies["name"])
             self.assertTrue(capture.emit("key-pressed", asb.Gdk.KEY_Down, 0, 0))
-            self.assertIs(window.get_focus(), panel.asb_copies["session-id"])
-            self.assertTrue(capture.emit("key-pressed", asb.Gdk.KEY_Down, 0, 0))
             self.assertIs(window.get_focus(), panel.asb_open)
-            panel.asb_copies["session-id"].grab_focus()
+            panel.asb_copies["name"].grab_focus()
             self.assertTrue(capture.emit("key-pressed", asb.Gdk.KEY_Tab, 0, 0))
             self.assertIs(window.get_focus(), panel.asb_open)
             self.assertTrue(capture.emit("key-pressed", asb.Gdk.KEY_ISO_Left_Tab, 0, asb.Gdk.ModifierType.SHIFT_MASK))
-            self.assertIs(window.get_focus(), panel.asb_copies["session-id"])
+            self.assertIs(window.get_focus(), panel.asb_copies["name"])
             # Escape (the native popover key handler) closes the panel and gives the focus back to the card.
             panel.asb_actions["pin"].grab_focus()
             self.assertTrue(window.get_focus().is_ancestor(panel))
@@ -2671,7 +2667,7 @@ class WidgetCheck(unittest.TestCase):
             self.capture(window, Path(output) / "native-asb-pins.png")
         window.close(); self.drain(.03)
 
-    def test_row_panel_copy_session_id_and_has_the_raised_surface(self):
+    def test_row_panel_copy_name_and_has_the_raised_surface(self):
         patcher = patch.object(asb.SwitchboardWindow, "refresh", lambda *_args, **_kwargs: None)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -2688,19 +2684,18 @@ class WidgetCheck(unittest.TestCase):
         window.present(); self.drain(.5); window.check_geometry(); self.drain()
         window.show_context(window.focus_widgets[row["id"]]); self.drain(.3)
         panel = window.context_menu
-        reference = "local_" + "a" * 36
-        button, full = panel.asb_copies["session-id"], panel.asb_copies["absolute"]
-        self.assertIs(full.get_next_sibling(), panel.asb_copies["name"])
-        self.assertIs(panel.asb_copies["name"].get_next_sibling(), button)
+        name = row["title"]
+        button, full = panel.asb_copies["name"], panel.asb_copies["absolute"]
+        self.assertIs(full.get_next_sibling(), button)
         self.assertIs(button.get_next_sibling(), panel.asb_error)
         self.assertIsInstance(full.get_prev_sibling(), asb.Gtk.Separator)
         self.assertEqual((button.asb_label.get_label(), button.asb_icon.get_icon_name(), button.asb_tip),
-                         ("Copy session ID", "edit-copy-symbolic", reference))
+                         ("Copy name", "edit-copy-symbolic", name))
         self.assertTrue(button.has_css_class("flat"))
-        self.assert_accessible_label(button, "Copy session ID")
-        self.assert_accessible_label(button, reference, asb.Gtk.AccessibleProperty.DESCRIPTION)
-        self.assertEqual((button.asb_caption.get_label(), button.asb_caption.get_lines()), ("Session ID: in the original app", 1))
-        self.assertEqual(panel.asb_title.get_tooltip_text().split("\n")[1], reference)
+        self.assert_accessible_label(button, "Copy name")
+        self.assert_accessible_label(button, name, asb.Gtk.AccessibleProperty.DESCRIPTION)
+        self.assertEqual((button.asb_caption.get_label(), button.asb_caption.get_lines()), ("Name: the session title", 1))
+        self.assertEqual(panel.asb_title.get_tooltip_text().split("\n")[1], row["externalId"])
         # This mock is an old engine: row 1 says why, has no action, and stays sensitive and focusable.
         older = "The ASB engine is older. Quit ASB and start it again."
         self.assertEqual((full.asb_label.get_label(), full.asb_caption.get_label(), full.asb_caption.get_lines(), full.get_sensitive(),
@@ -2711,32 +2706,33 @@ class WidgetCheck(unittest.TestCase):
         self.assert_accessible_disabled(button, False)
         full.emit("clicked"); self.drain(.1)
         self.assertEqual(clipboard.texts, [])
-        # The button copies the exact reference, and the panel stays open.
+        # The button copies the exact name, and the panel stays open.
         button.emit("clicked"); self.drain(.1)
         button.emit("clicked"); self.drain(.1)
-        self.assertEqual(clipboard.texts, [reference, reference])
+        self.assertEqual(clipboard.texts, [name, name])
         self.assertIs(window.context_menu, panel)
         self.assertTrue(panel.get_visible())
-        # The caption shows the copied text, so the tooltip keeps the reference.
-        self.assertEqual((button.asb_icon.get_icon_name(), button.asb_tip), ("object-select-symbolic", reference))
-        self.assertEqual(button.asb_label.get_label(), "Copy session ID")
-        self.assert_accessible_label(button, "Session ID copied", asb.Gtk.AccessibleProperty.DESCRIPTION)
+        # The caption shows the copied text, so the tooltip keeps the name.
+        self.assertEqual((button.asb_icon.get_icon_name(), button.asb_tip), ("object-select-symbolic", name))
+        self.assertEqual(button.asb_label.get_label(), "Copy name")
+        self.assert_accessible_label(button, "Name copied", asb.Gtk.AccessibleProperty.DESCRIPTION)
         self.drain(1.7)
-        self.assertEqual((button.asb_icon.get_icon_name(), button.asb_tip), ("edit-copy-symbolic", reference))
-        self.assert_accessible_label(button, reference, asb.Gtk.AccessibleProperty.DESCRIPTION)
-        # Up and Down reach all three copy rows, also the unavailable one, and wrap at the end.
+        self.assertEqual((button.asb_icon.get_icon_name(), button.asb_tip), ("edit-copy-symbolic", name))
+        self.assert_accessible_label(button, name, asb.Gtk.AccessibleProperty.DESCRIPTION)
+        # Up and Down reach both copy rows, also the unavailable one, and wrap at the end.
         last = [control for control in panel.asb_actions.values() if control.get_visible()][-1]
         last.grab_focus()
         keys = next(controller for controller in panel.observe_controllers()
                     if isinstance(controller, asb.Gtk.EventControllerKey) and controller.get_propagation_phase() == asb.Gtk.PropagationPhase.CAPTURE)
-        for target in (full, panel.asb_copies["name"], button, panel.asb_open):
+        for target in (full, button, panel.asb_open):
             self.assertTrue(keys.emit("key-pressed", asb.Gdk.KEY_Down, 0, 0))
             self.assertIs(window.get_focus(), target)
-        # A refresh with a new ID updates the tooltips and ends the feedback of the old copy.
+        # A refresh with a new title and ID updates the tooltips and ends the feedback of the old copy.
         button.emit("clicked")
+        row["title"] = "New title"
         row["externalId"] = "local_" + "b" * 36
         window.render(); window.sync_row_panel(); self.drain(.1)
-        self.assertEqual(button.asb_tip, "local_" + "b" * 36)
+        self.assertEqual(button.asb_tip, "New title")
         self.assertEqual(panel.asb_title.get_tooltip_text().split("\n")[1], "local_" + "b" * 36)
         self.assertEqual(button.asb_icon.get_icon_name(), "edit-copy-symbolic")
         # A failed copy keeps the copy icon and shows its error below the list, also after an action error clears.
@@ -2744,7 +2740,7 @@ class WidgetCheck(unittest.TestCase):
             raise TypeError("no clipboard")
         clipboard.set = refuse
         button.emit("clicked"); self.drain(.1)
-        copy_error = "Cannot copy the session ID: no clipboard"
+        copy_error = "Cannot copy the name: no clipboard"
         self.assertEqual((panel.asb_error.get_label(), panel.asb_error.get_visible()), (copy_error, True))
         self.assertEqual(button.asb_icon.get_icon_name(), "edit-copy-symbolic")
         window.open_errors[row["id"]] = "The server did not answer."
@@ -2876,28 +2872,28 @@ class WidgetCheck(unittest.TestCase):
             self.assertTrue(copy_of("local").asb_tag_shown)
             self.assertTrue(tag_of("local").get_reveal_child())
             self.assertEqual(words_of("local").get_visible_child_name(), "absolute")
-            self.assertEqual(words_of("local").get_child_by_name("session-id").get_label(), "Session ID")
+            self.assertEqual(len(cards["local"].asb_copy_dots), 2)
+            self.assertEqual(words_of("local").get_child_by_name("name").get_label(), "Name")
             self.assertEqual(words_of("local").get_child_by_name("absolute").get_label(), "Absolute")
             self.assertTrue(window.scroll_horizontal(None, 0, 1))
             self.assertEqual(window.copy_kind, "name")
             self.assertEqual(asb.read_layout(layout_path)["copyKind"], "name")
             self.assertEqual(words_of("local").get_visible_child_name(), "name")
             self.assertEqual(words_of("local-2").get_visible_child_name(), "name")
-            # The remote card uses the same three kinds.
+            # The remote card uses the same two kinds.
             motion("m:0123456789abcdef:remote", True)
             self.drain(.3)
             self.assertEqual(copy_of("m:0123456789abcdef:remote").asb_tag_shown, True)
             self.assertEqual(words_of("m:0123456789abcdef:remote").get_visible_child_name(), "name")
-            for kind in ("session-id", "absolute"):
-                self.assertTrue(window.scroll_horizontal(None, 0, 1))
-                self.assertEqual(window.copy_kind, kind)
+            self.assertTrue(window.scroll_horizontal(None, 0, 1))
+            self.assertEqual(window.copy_kind, "absolute")
             motion("m:0123456789abcdef:remote", False)
             # Alt+Up and Alt+Down switch the kind on a focused copy button.
             local_copy = copy_of("local")
             window.set_focus(local_copy); window.set_focus_visible(True); window.key_focus_changed(); self.drain(.1)
             self.assertTrue(local_copy.asb_tag_shown)
             self.assertTrue(window.row_key(None, asb.Gdk.KEY_Up, 0, asb.Gdk.ModifierType.ALT_MASK, "local"))
-            self.assertEqual(window.copy_kind, "session-id")
+            self.assertEqual(window.copy_kind, "name")
             self.assertTrue(window.row_key(None, asb.Gdk.KEY_Down, 0, asb.Gdk.ModifierType.ALT_MASK, "local"))
             self.assertEqual(window.copy_kind, "absolute")
             self.assertEqual(asb.read_layout(layout_path)["copyKind"], "absolute")
@@ -2925,25 +2921,25 @@ class WidgetCheck(unittest.TestCase):
             self.assertTrue(cards["local"].asb_state_label.get_visible())
             self.assertTrue(cards["local"].asb_age_label.get_parent().get_visible())
             self.assertEqual(local_copy.get_tooltip_text(), "Copy absolute reference. Scroll to change the kind.")
-            # Session ID copies only the app ID.
+            # Name copies the title.
             self.assertTrue(window.row_key(None, asb.Gdk.KEY_Up, 0, asb.Gdk.ModifierType.ALT_MASK, "local"))
-            self.assertEqual(window.copy_kind, "session-id")
+            self.assertEqual(window.copy_kind, "name")
             local_copy.emit("clicked"); self.drain(.1)
-            self.assertEqual(clipboard.texts[-1], app_id)
-            self.assertEqual(cards["local"].asb_feedback_label.get_label(), "Session ID copied")
-            self.assertEqual(local_copy.get_tooltip_text(), "Copy session ID. Scroll to change the kind.")
+            self.assertEqual(clipboard.texts[-1], dashboard["threads"][0]["title"])
+            self.assertEqual(cards["local"].asb_feedback_label.get_label(), "Name copied")
+            self.assertEqual(local_copy.get_tooltip_text(), "Copy name. Scroll to change the kind.")
             if output:
                 window.scroll.get_hadjustment().set_value(0); self.drain(.1)
-                self.capture(window, Path(output) / "native-copy-session-id-copied.png")
+                self.capture(window, Path(output) / "native-copy-name-copied.png")
             self.drain(1.7)
             # The remote card copies the same kind.
             remote_copy = copy_of("m:0123456789abcdef:remote")
             self.assertEqual((remote_copy.get_tooltip_text(), remote_copy.asb_action),
-                             ("Copy session ID. Scroll to change the kind.", "win.copy-reference"))
+                             ("Copy name. Scroll to change the kind.", "win.copy-reference"))
             remote_copy.emit("clicked"); self.drain(.1)
-            self.assertEqual(clipboard.texts[-1], "local_" + app_id)
-            self.assertEqual(cards["m:0123456789abcdef:remote"].asb_feedback_label.get_label(), "Session ID copied")
-            self.assertEqual(remote_copy.get_tooltip_text(), "Copy session ID. Scroll to change the kind.")
+            self.assertEqual(clipboard.texts[-1], dashboard["threads"][2]["title"])
+            self.assertEqual(cards["m:0123456789abcdef:remote"].asb_feedback_label.get_label(), "Name copied")
+            self.assertEqual(remote_copy.get_tooltip_text(), "Copy name. Scroll to change the kind.")
             if output:
                 window.scroll.get_hadjustment().set_value(0); self.drain(.1)
                 self.capture(window, Path(output) / "native-copy-remote-card.png")
@@ -2951,13 +2947,13 @@ class WidgetCheck(unittest.TestCase):
             # The row panel caption shows the done text after a copy.
             window.show_context(cards["local"]); self.drain(.3)
             panel = window.context_menu
-            panel.asb_copies["session-id"].emit("clicked"); self.drain(.1)
-            self.assertEqual(panel.asb_copies["session-id"].asb_caption.get_label(), "Session ID copied")
-            self.assertEqual(clipboard.texts[-1], app_id)
+            panel.asb_copies["name"].emit("clicked"); self.drain(.1)
+            self.assertEqual(panel.asb_copies["name"].asb_caption.get_label(), "Name copied")
+            self.assertEqual(clipboard.texts[-1], dashboard["threads"][0]["title"])
             self.drain(1.7)
-            self.assertEqual(panel.asb_copies["session-id"].asb_caption.get_label(), "Session ID: in the original app")
+            self.assertEqual(panel.asb_copies["name"].asb_caption.get_label(), "Name: the session title")
             panel.popdown(); self.drain(.2)
-            # The tag captures for asb-main: Session ID and Absolute words on a Comfortable card.
+            # The tag captures for asb-main: Name and Absolute words on a Comfortable card.
             if output:
                 Path(output).mkdir(parents=True, exist_ok=True)
                 def snap(name):
@@ -2965,8 +2961,8 @@ class WidgetCheck(unittest.TestCase):
                     self.drain(.1)
                     self.capture(window, Path(output) / name)
                 window.set_focus(local_copy); window.set_focus_visible(True); window.key_focus_changed()
-                window.change_copy_kind("session-id"); self.drain(.3)
-                snap("native-copy-tag-session-id.png")
+                window.change_copy_kind("name"); self.drain(.3)
+                snap("native-copy-tag-name.png")
                 window.change_copy_kind("absolute"); self.drain(.3)
                 snap("native-copy-tag-absolute.png")
                 # A3 (d): a remote card through the real hover path, only its tag showing.
@@ -2975,11 +2971,11 @@ class WidgetCheck(unittest.TestCase):
                 remote_card = cards["m:0123456789abcdef:remote"]
                 window.row_hover(SimpleNamespace(contains_pointer=lambda: True, get_widget=lambda: remote_card))
                 motion("m:0123456789abcdef:remote", True)
-                window.change_copy_kind("session-id"); self.drain(.35)
+                window.change_copy_kind("name"); self.drain(.35)
                 self.assertTrue(remote_card.has_css_class("asb-hovered"))
                 self.assertFalse(copy_of("local").asb_tag_shown)
                 self.assertTrue(remote_copy.asb_tag_shown)
-                snap("native-copy-remote-tag-absolute.png")
+                snap("native-copy-remote-tag-name.png")
                 motion("m:0123456789abcdef:remote", False)
                 window.row_hover(SimpleNamespace(contains_pointer=lambda: False, get_widget=lambda: remote_card))
                 # R7 (f): 4x nearest-neighbor crops of the actions area of the two tag shots, in one PNG.
@@ -2994,7 +2990,7 @@ class WidgetCheck(unittest.TestCase):
                     h = min(h, pix.get_height() - y)
                     crop = pix.new_subpixbuf(x, y, w, h)
                     return crop.scale_simple(w * 4, h * 4, GdkPixbuf.InterpType.NEAREST)
-                left = actions_crop(Path(output) / "native-copy-tag-session-id.png")
+                left = actions_crop(Path(output) / "native-copy-tag-name.png")
                 right = actions_crop(Path(output) / "native-copy-tag-absolute.png")
                 both = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, True, 8,
                                             left.get_width() + right.get_width() + 12,
@@ -3781,7 +3777,7 @@ class WidgetCheck(unittest.TestCase):
                 self.assertEqual(mute.get_tooltip_text(), "Click the time to choose it. Scroll or press Left and Right to change it.")
                 self.assertEqual(panel.asb_mute_tag.get_tooltip_text(), "Choose how long to mute")
                 before, height = header(panel), panel.get_child().get_height()
-                padding = bottom_padding(panel, panel.asb_copies["session-id"])
+                padding = bottom_padding(panel, panel.asb_copies["name"])
                 open_list(panel)
                 window.session_action.assert_not_called()
                 self.assertEqual(panel.asb_pages.get_visible_child_name(), "times")
@@ -3831,8 +3827,8 @@ class WidgetCheck(unittest.TestCase):
                 panel.asb_times_back.emit("clicked"); self.drain(.4)
                 self.assertEqual((window.mute_for, panel.asb_pages.get_visible_child_name(), window.get_focus()), ("1h", "main", mute))
                 self.assertEqual(header(panel), before)
-                self.assertEqual(bottom_padding(panel, panel.asb_copies["session-id"]), padding)
-                print("panel return", side, "title", header(panel)[1], "padding", bottom_padding(panel, panel.asb_copies["session-id"]))
+                self.assertEqual(bottom_padding(panel, panel.asb_copies["name"]), padding)
+                print("panel return", side, "title", header(panel)[1], "padding", bottom_padding(panel, panel.asb_copies["name"]))
                 open_list(panel)
                 self.assertIs(window.get_focus(), panel.asb_times["1h"])
                 self.assertTrue(window.panel_key(keys(panel), asb.Gdk.KEY_Escape, 0, asb.Gdk.ModifierType(0)))
