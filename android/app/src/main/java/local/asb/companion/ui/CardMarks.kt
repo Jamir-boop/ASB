@@ -47,7 +47,7 @@ internal fun CardMarksLegend() {
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(cardDp(24f)), contentAlignment = Alignment.Center) {
                 if (mark.control != null) CornerGlyph(mark.control, mark.limit, palette) else MutedGlyph(palette.muted)
             }
             Text(mark.words, style = MaterialTheme.typography.bodyLarge)

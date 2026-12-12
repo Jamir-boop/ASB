@@ -1,6 +1,8 @@
 package local.asb.companion
 
 import local.asb.companion.ui.cardFontScale
+import local.asb.companion.ui.comfortableCardHeight
+import local.asb.companion.ui.compactRowHeight
 import local.asb.companion.ui.pinchStep
 import local.asb.companion.ui.zoomBadgeDescription
 import local.asb.companion.ui.zoomBadgeText
@@ -28,6 +30,14 @@ class CardZoomTest {
         assertEquals(0, pinchStep(1f, 1.1f).first)
         assertEquals(0 to 1.2f, pinchStep(1.2f, 0f))
         assertEquals(0 to 1.2f, pinchStep(1.2f, Float.NaN))
+    }
+
+    @Test fun cardHeightsScaleWithMarksAndKeepCompactTouchMinimum() {
+        assertEquals(68f, comfortableCardHeight(1f), .001f)
+        assertEquals(128f, comfortableCardHeight(2f), .001f)
+        assertEquals(56f, comfortableCardHeight(.8f), .001f)
+        assertEquals(48f, compactRowHeight(.8f), .001f)
+        assertEquals(64f, compactRowHeight(4f), .001f)
     }
 
     @Test fun zoomScaleAndBadge() {

@@ -12,6 +12,8 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHeightIsEqualTo
+import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
@@ -19,10 +21,12 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 import java.util.Collections
 import kotlinx.serialization.encodeToString
 import local.asb.companion.data.AsbJson
@@ -31,6 +35,7 @@ import local.asb.companion.data.Palette
 import local.asb.companion.data.PhoneQuestion
 import local.asb.companion.data.QuestionItem
 import local.asb.companion.data.QuestionOption
+import local.asb.companion.data.Store
 import local.asb.companion.data.Thread
 import local.asb.companion.net.AsbApi
 import local.asb.companion.notify.BIT_INPUT
@@ -54,6 +59,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 
@@ -135,6 +141,13 @@ class SessionInspectorUiTest {
 
     private fun waitForText(text: String) = waitFor {
         compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+    }
+
+    @Test fun doubleZoomDoublesWorkingDotAndCornerCircle() {
+        Store(RuntimeEnvironment.getApplication()).cardZoom = 200
+        show(chat.copy(state = "working", pinned = true))
+        compose.onNodeWithTag("working-dot", useUnmergedTree = true).assertWidthIsEqualTo(12.dp).assertHeightIsEqualTo(12.dp)
+        compose.onNodeWithTag("corner-circle", useUnmergedTree = true).assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
     }
 
     @Test fun tapOpensChatWithoutAnOpenAction() {

@@ -365,12 +365,14 @@ camera band clear.
 
 The session cards use the desktop Compact and Comfortable views. Select the
 view in Settings; the default is Comfortable. Compact rows are at least 48 dp
-high for touch, and Comfortable rows are at least 68 dp. In Comfortable, the
+high for touch. At 100% zoom with normal text and phone font sizes, Comfortable
+rows are 68 dp high. The provider, status marks, and corner badges scale with
+the card text. In Comfortable, the
 title takes 1 or 2 lines and the state line follows it, and a row with no title
 shows `Untitled session`, as on the PC. The card corner shows the Read target,
 the pin of a pinned row, the drawer glyph of a drawer row, and the armed **Mark
 read when done** ring. A pinned Compact row with no mark shows a small pin in the
-mark cell. Each corner control has its own 48 dp touch target, and
+mark cell. Each corner control has a touch target of at least 48 dp, and
 the folder and title lines end before the controls. The pin slot is at the end
 and the Read slot left of it, so they keep their places. The marks are `?` for a
 question or an approval, `!` for a failure, and a clock in the same disc for a

@@ -7,7 +7,6 @@ import local.asb.companion.R
 import local.asb.companion.data.Palette
 import local.asb.companion.data.Thread
 import local.asb.companion.ui.CARD_MARKS
-import local.asb.companion.ui.CORNER_TARGET
 import local.asb.companion.ui.CardTones
 import local.asb.companion.ui.CompactMarkStyle
 import local.asb.companion.ui.Filter
@@ -270,8 +269,11 @@ class CardRulesTest {
         assertEquals("Failed", inspectorReason(failed, now))
         val slots = cornerSlots(cornerControls(idle.copy(unread = true), false, false, now))
         assertEquals(listOf("dot", null), slots.map { it?.kind })
-        assertEquals(2 * CORNER_TARGET, cornerSlotEnd(slots, 0))
-        assertEquals(2 * CORNER_TARGET, cornerReserve(slots))
+        for ((scale, width) in listOf(1f to 48f, .8f to 48f, 1.5f to 72f, 2f to 96f)) {
+            assertEquals(width * 2, cornerSlotEnd(slots, 0, scale), 0f)
+            assertEquals(width, cornerSlotEnd(slots, 1, scale), 0f)
+            assertEquals(width * 2, cornerReserve(slots, scale), 0f)
+        }
         assertEquals("Open on studio-pc", openLabel(idle.copy(canOpen = true), "studio-pc"))
         assertEquals("ASB does not open CLI sessions.", openReason(cli))
         assertEquals("A Working session cannot go in the drawer.",

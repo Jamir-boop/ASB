@@ -252,7 +252,7 @@ private fun PetStage(pet: String, pets: Pets?, choice: Int, reducedMotion: Boole
                     val alpha = plan?.takeIf { time >= 0 }?.let { petTints(it, time)[index] } ?: 0.0
                     if (alpha > 0) drawRoundRect(messageColor.copy(alpha = (.15 * alpha).toFloat()), cornerRadius = CornerRadius(3.dp.toPx()))
                 }.padding(horizontal = 8.dp, vertical = COMFORTABLE_PADDING.dp), verticalArrangement = Arrangement.spacedBy(COMFORTABLE_SPACING.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(cardDp(7f)), verticalAlignment = Alignment.CenterVertically) {
                         ProviderMark(row, false, index in lit, palette, Modifier.onGloballyPositioned {
                             markCenter = it.positionInRoot() + Offset(it.size.width / 2f, it.size.height / 2f)
                             updateEnd()
@@ -261,8 +261,8 @@ private fun PetStage(pet: String, pets: Pets?, choice: Int, reducedMotion: Boole
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Text(row.title, fontSize = 13.sp, lineHeight = TITLE_LINE_HEIGHT.sp, color = hexColor(tones.title), maxLines = 2,
-                        minLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 21.dp))
-                    Row(Modifier.padding(start = 21.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        minLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = cardDp(21f)))
+                    Row(Modifier.padding(start = cardDp(21f)), horizontalArrangement = Arrangement.spacedBy(cardDp(6f))) {
                         Text("Idle", fontSize = 11.sp, lineHeight = CAPTION_LINE_HEIGHT.sp, color = hexColor(tones.state))
                         Text("2m", fontSize = 11.sp, lineHeight = CAPTION_LINE_HEIGHT.sp, color = hexColor(tones.caption),
                             textAlign = TextAlign.End, modifier = Modifier.weight(1f))
