@@ -101,7 +101,6 @@ async function fixture(t) {
 
 tlsTest('asb connector pair makes a device that can only read, and the board tool lists the rows', async (t) => {
   const { env, gateway, messages, cli, config, serve } = await fixture(t);
-  assert.deepEqual(await cli('status'), { code: 0, out: 'The connector is not paired. Run: asb connector pair', err: '' });
   const paired = await cli('pair');
   assert.equal(paired.code, 0, paired.err);
   const saved = await config();
@@ -114,7 +113,6 @@ tlsTest('asb connector pair makes a device that can only read, and the board too
   assert.deepEqual({ id: device.id, name: device.name, answer: device.answer, approve: device.approve, message: device.message },
     { id: saved.deviceId, name: DEVICE_NAME, answer: false, approve: false, message: false });
   assert.match((await cli('pair')).err, /paired already/);
-  assert.match((await cli('status')).out, /Messages to sessions: off\./);
 
   const { post, call } = await serve();
   const hello = await post({ jsonrpc: '2.0', id: 0, method: 'initialize',
@@ -136,7 +134,6 @@ tlsTest('asb connector pair makes a device that can only read, and the board too
     ['row-failed', 'failed'], ['row-done', 'done'], ['row-working', null], ['row-quiet', null]]);
   assert.deepEqual(value.sessions[1], { id: 'row-question', title: 'Pick a colour', app: 'Claude Code', machine: 'laptop', state: 'waiting',
     needs: 'question', question: 'Blue or green?', updated_at: '1970-01-01T00:00:08.000Z', can_message: false });
-  assert.equal(JSON.parse((await call('board', { needs_only: true })).text).shown, 4);
 
   // Without --message the PC refuses the message, and the engine never sees it.
   const refused = await call('send_message', { session_id: 'row-working', text: 'Hello' });
@@ -197,9 +194,6 @@ tlsTest('the connector endpoint answers only its secret path, POST, and matching
   assert.equal((await post(list, { headers: { origin: 'https://claude.ai' } })).status, 200);
   assert.equal((await post('{').then((reply) => reply.json.error.code)), -32700);
   assert.equal((await post([list])).status, 400);
-  const old = await post(list, { headers: { 'mcp-protocol-version': '2024-11-05' } });
-  assert.equal(old.status, 400);
-  assert.equal(old.json.error.code, -32022);
 
   // Protocol 2026-07-28: no handshake; the version, the method, and the tool name are in the body and in the headers.
   const meta = { 'io.modelcontextprotocol/protocolVersion': '2026-07-28', 'io.modelcontextprotocol/clientInfo': { name: 'test', version: '1' },

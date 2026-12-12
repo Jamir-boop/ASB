@@ -23,7 +23,7 @@ const META_VERSION = 'io.modelcontextprotocol/protocolVersion';
 const ORIGINS = ['https://claude.ai', 'https://claude.com'];
 const INSTRUCTIONS = 'ASB (Agent Switch Board) lists the coding agent sessions on the user\'s PCs. Use board to see them and what '
   + 'needs the user. send_message gives a live session a message that its agent acts on, so send only what the user asked for.';
-const usage = 'Usage: asb connector pair [--message] [--port <port>] | run | status | unpair';
+const usage = 'Usage: asb connector pair [--message] [--port <port>] | run | unpair';
 const failure = (message, code = 1) => Object.assign(new Error(message), { exitCode: code });
 const validPort = (port) => Number.isInteger(port) && port >= 1024 && port <= 65535;
 
@@ -109,8 +109,7 @@ const TOOLS = [
     description: 'List the sessions on the user\'s Agent Switch Board: coding agent sessions (Codex, Claude Code, OpenCode, Antigravity) '
       + 'on this PC and the other machines of its group. Each row has its id, title, app, machine, state, what it needs from the user '
       + '(approval, question, failed, or done), and can_message. Sessions that need the user come first.',
-    inputSchema: { type: 'object', properties: { needs_only: { type: 'boolean', description: 'Only the sessions that need the user.' } },
-      additionalProperties: false },
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     annotations: { readOnlyHint: true, openWorldHint: false } },
   { name: 'send_message', title: 'Message a session',
     description: 'Send a message to one live session on the board, through ASB Bridge. The agent in that session reads it as a message '
@@ -127,7 +126,7 @@ const text = (value) => typeof value === 'string' && value.length > 0;
 const needOf = (row) => row.pending !== true ? null : row.pendingSource === 'user-action' ? 'approval'
   : row.pendingSource === 'user-question' ? 'question' : row.alert === true ? 'failed' : 'done';
 
-export function boardSummary(dashboard, { needsOnly = false, limit = 200 } = {}) {
+export function boardSummary(dashboard, { limit = 200 } = {}) {
   const rows = (Array.isArray(dashboard?.threads) ? dashboard.threads : []).filter((row) => row && row.archived !== true);
   const sessions = rows.map((row) => ({ id: String(row.id), title: text(row.title) ? row.title : text(row.projectName) ? row.projectName : 'Untitled session',
     ...(text(row.projectName) ? { project: row.projectName } : {}),
@@ -138,8 +137,7 @@ export function boardSummary(dashboard, { needsOnly = false, limit = 200 } = {})
     can_message: row.canMessage === true }));
   const rank = (row) => row.needs ? 0 : row.state === 'working' ? 1 : 2;
   const time = (row) => row.updated_at ? Date.parse(row.updated_at) : 0;
-  const shown = sessions.filter((row) => !needsOnly || row.needs)
-    .sort((a, b) => rank(a) - rank(b) || time(b) - time(a) || (a.id < b.id ? -1 : 1));
+  const shown = [...sessions].sort((a, b) => rank(a) - rank(b) || time(b) - time(a) || (a.id < b.id ? -1 : 1));
   return { needs: sessions.filter((row) => row.needs).length, working: sessions.filter((row) => row.state === 'working').length,
     total: sessions.length, shown: Math.min(shown.length, limit), sessions: shown.slice(0, limit) };
 }
@@ -152,7 +150,7 @@ async function callTool(name, input, gateway, request) {
   try {
     if (name === 'board') {
       const reply = await request(gateway, '/phone/v1/dashboard');
-      return reply.status === 200 ? result(boardSummary(reply.body, { needsOnly: input.needs_only === true })) : result(refused(reply), true);
+      return reply.status === 200 ? result(boardSummary(reply.body)) : result(refused(reply), true);
     }
     const id = typeof input.session_id === 'string' ? encodeURIComponent(input.session_id) : '';
     if (!id || id.length > 512 || typeof input.text !== 'string' || !input.text.trim()) return result('Give session_id (a board row id) and text.', true);
@@ -225,8 +223,6 @@ export function createConnector(config, { request = gatewayRequest, version = '0
       if (method === 'tools/call' && decodeName(String(incoming.headers['mcp-name'] ?? '')) !== params.name) {
         rpcError(400, id, -32020, 'Header mismatch: Mcp-Name does not match the tool name.'); return;
       }
-    } else if (header !== undefined && !LEGACY_VERSIONS.includes(header)) {
-      rpcError(400, id, -32022, 'Unsupported protocol version', { supported, requested: String(header) }); return;
     }
     const complete = (value) => send(200, { jsonrpc: '2.0', id, result: { ...(modern ? { resultType: 'complete' } : {}), ...value } });
     if (method === 'initialize' && !modern) {
@@ -252,7 +248,7 @@ export function createConnector(config, { request = gatewayRequest, version = '0
 
 function parseArgs(args) {
   const [command, ...rest] = args;
-  if (['run', 'status', 'unpair'].includes(command) && rest.length === 0) return { command };
+  if (['run', 'unpair'].includes(command) && rest.length === 0) return { command };
   if (command !== 'pair') return null;
   const parsed = { command, message: false, port: DEFAULT_CONNECTOR_PORT };
   for (let index = 0; index < rest.length; index += 1) {
@@ -328,20 +324,6 @@ async function run({ env, platform, print }) {
   await new Promise((resolve) => server.close(resolve));
 }
 
-async function status({ env, platform, print }) {
-  const config = await readConfig(env, platform);
-  if (!config) { print('The connector is not paired. Run: asb connector pair'); return; }
-  let device = null;
-  let known = false;
-  try {
-    device = (await api(await engine(env, platform), '/api/phone')).devices?.find((item) => item.id === config.deviceId) ?? null;
-    known = true;
-  } catch {}
-  print([known && !device ? 'The connector was removed in ASB. Run: asb connector unpair, then asb connector pair'
-    : `Paired with ASB as "${DEVICE_NAME}" (${config.deviceId}).${device ? ` Messages to sessions: ${device.message === true ? 'on' : 'off'}.` : ''}`,
-  `Local endpoint: http://127.0.0.1:${config.port}/mcp/${config.secret}`].join('\n'));
-}
-
 async function unpair({ env, platform, print }) {
   const config = await readConfig(env, platform);
   if (!config) { print('The connector is not paired.'); return; }
@@ -355,7 +337,7 @@ export async function main(args = process.argv.slice(2), { env = process.env, pl
   const parsed = parseArgs(args);
   if (!parsed) { printError(usage); return 2; }
   try {
-    await { pair, run, status, unpair }[parsed.command](parsed.command === 'pair' ? parsed : { env, platform, print }, { env, platform, print });
+    await { pair, run, unpair }[parsed.command](parsed.command === 'pair' ? parsed : { env, platform, print }, { env, platform, print });
     return 0;
   } catch (error) { printError(`asb connector: ${error.message}`); return error.exitCode || 1; }
 }

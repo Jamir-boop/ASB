@@ -414,7 +414,6 @@ The same actions work from a terminal while the engine runs. Network access must
 | `asb phone remove --id <id>` | Remove the phone with this ID. |
 | `asb connector pair [--message] [--port <port>]` | Pair the Claude connector as the device **Claude connector** and print its URL. It can read the board; with `--message` it can also send messages to sessions. |
 | `asb connector run` | Run the connector on `127.0.0.1` until you stop it. You give this port a public HTTPS address yourself. |
-| `asb connector status` | Show whether the connector is paired, whether messages are on, and its local URL. |
 | `asb connector unpair` | Remove the device and the saved URL secret. |
 
 See [Claude connector](README.md#claude-connector-optional).

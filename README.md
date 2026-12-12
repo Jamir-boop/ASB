@@ -123,7 +123,7 @@ The connector is a paired device of phone access with the name **Claude connecto
 4. Give that local port a public HTTPS address on port 443, for example with Tailscale Funnel. Claude connects from the internet and cannot reach a private address.
 5. In Claude, add a custom connector with the printed URL at your public address, and with no sign-in.
 
-The secret in the URL is the only protection of the public address: anyone who has the URL can use the tools that are on. With messages on, that person can give instructions to your agent sessions. Keep the URL private, and leave messages off when you do not use them (the **Claude connector** message switch in Preferences > Phone works at once). `asb connector status` shows the state, and `asb connector unpair` removes the device, so the URL stops working. ASB starts no tunnel and adds no connector for you. See [Privacy](docs/PRIVACY.md#optional-claude-connector).
+The secret in the URL is the only protection of the public address: anyone who has the URL can use the tools that are on. With messages on, that person can give instructions to your agent sessions. Keep the URL private, and leave messages off when you do not use them (the **Claude connector** message switch in Preferences > Phone works at once). `asb connector unpair` removes the device, so the URL stops working. ASB starts no tunnel and adds no connector for you. See [Privacy](docs/PRIVACY.md#optional-claude-connector).
 
 ## See a Claude Desktop Code chat on the phone
 
