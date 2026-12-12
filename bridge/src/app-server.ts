@@ -180,10 +180,15 @@ export class AppServer {
 
   async connect() {
     await this.connectHost();
+    await this.inputThread();
+  }
+
+  private async inputThread() {
     const { thread } = z.object({ thread: threadSchema }).parse(await this.request('thread/read', { threadId: this.threadId }));
     if (thread.id !== this.threadId || thread.status.type === 'notLoaded' || thread.canAcceptDirectInput === false) {
       throw new ThreadUnavailable('This app-server does not own a reachable live thread');
     }
+    return thread;
   }
 
   async runtime(): Promise<Runtime> {
@@ -260,13 +265,38 @@ export class AppServer {
     return { latest: latest ?? null, consumed };
   }
 
-  async submit(inputId: string, text: string) {
+  async submit(inputId: string, text: string, phone = false) {
     uuid.parse(inputId);
+    if (phone) return this.submitPhone(inputId, text);
     const result = z.object({ turn: z.object({ id: uuid }) }).parse(await this.request('turn/start', {
       threadId: this.threadId, input: [], toolOutput: { name: 'peer_message', namespace: 'asb_bridge',
         output: text },
     }));
     return { status: 'accepted', turnId: result.turn.id };
+  }
+
+  private async submitPhone(inputId: string, text: string) {
+    const params = { threadId: this.threadId, input: [{ type: 'text', text, text_elements: [] }], clientUserMessageId: inputId };
+    let thread = await this.inputThread();
+    if (thread.status.type === 'active') {
+      const { data } = z.object({ data: z.array(z.object({ id: uuid, status: z.string() })) }).parse(
+        await this.request('thread/turns/list', { threadId: this.threadId, limit: 1 }));
+      const turn = data[0];
+      if (turn?.status === 'inProgress') {
+        try {
+          const { turnId } = z.object({ turnId: uuid }).parse(
+            await this.request('turn/steer', { ...params, expectedTurnId: turn.id }));
+          return { status: 'steered', turnId };
+        } catch (error) {
+          // Retry only when Codex confirms that it could not write to the turn.
+          if (!(error instanceof DeliveryRefused) || error.message !== 'App-server -32600: no active turn to steer') throw error;
+        }
+      }
+      thread = await this.inputThread();
+    }
+    if (thread.status.type !== 'idle') throw new DeliveryRefused('Codex task is not ready for direct input');
+    const { turn } = z.object({ turn: z.object({ id: uuid }) }).parse(await this.request('turn/start', params));
+    return { status: 'accepted', turnId: turn.id };
   }
 
   close() { this.stopped = true; this.stopQuestions(); this.socket.terminate(); }

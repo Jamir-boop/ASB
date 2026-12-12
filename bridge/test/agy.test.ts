@@ -343,13 +343,21 @@ linux('removes every control but tab and newline before typing, with a safe firs
     f.advance(10_000);
     await f.host.close();
   } finally { f.close(); }
-  for (const [input, typed] of [['/exit', '[ASB message]\n/exit'], ['!echo hi', '[ASB message]\n!echo hi'], ['/help\nline 2', '[ASB message]\n/help\nline 2'],
-    ['?x', '[ASB message]\n?x'], ['ok /exit', 'ok /exit'], ['\\slash', '\\slash']] as const) {
+  for (const [input, typed] of [['/exit', 'Message:\n/exit'], ['!echo hi', 'Message:\n!echo hi'], ['/help\nline 2', 'Message:\n/help\nline 2'],
+    ['?x', 'Message:\n?x'], ['ok /exit', 'ok /exit'], ['\\slash', '\\slash']] as const) {
     const g = fixture();
     try {
       await g.host.deliver(randomUUID(), input, true);
       await g.poll();
       expect(g.pasted).toEqual([typed]);
+    } finally { await g.host.close(); g.close(); }
+  }
+  for (const input of ['/exit', '!echo hi', '/help\nline 2', '?x']) {
+    const g = fixture();
+    try {
+      await g.host.deliver(randomUUID(), input, true, undefined, true);
+      await g.poll();
+      expect(g.pasted).toEqual([input]);
     } finally { await g.host.close(); g.close(); }
   }
 });

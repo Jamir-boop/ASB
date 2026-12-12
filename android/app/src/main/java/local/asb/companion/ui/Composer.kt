@@ -55,17 +55,11 @@ import local.asb.companion.net.MessageReply
 import kotlinx.coroutines.delay
 
 /** The engine limit of a message from the phone, in code points. */
-const val MESSAGE_LIMIT = 4_000
+const val MESSAGE_LIMIT = 12_000
+internal const val AGY_MESSAGE_LIMIT = 4_000
 internal const val DRAFT_LIMIT = 20_000
 
-/** The draft code-point count at which the composer starts showing the remaining-space counter. */
-internal const val MESSAGE_COUNT_SHOW = 3_600
-
-/** Spoken once when the draft reaches [MESSAGE_LIMIT] code points. */
-internal const val DRAFT_LIMIT_ANNOUNCEMENT = "4,000 character limit reached"
-
 internal const val DRAFT_CUT_NOTICE = "Text was cut to 20,000 characters."
-internal const val DRAFT_OVER_LIMIT_NOTICE = "Shorten to 4,000 characters to send."
 
 const val MESSAGE_SENT = "Sent."
 const val MESSAGE_SENT_WORKING = "Sent. The session reads it while it works."
@@ -91,18 +85,19 @@ internal fun newMessageId(random: SecureRandom = messageRandom): String =
 internal fun takeCodePoints(text: String, limit: Int): String =
     if (text.codePointCount(0, text.length) <= limit) text else text.substring(0, text.offsetByCodePoints(0, limit))
 
-/** Counter line under the composer field once [draft] reaches [MESSAGE_COUNT_SHOW] code points, else null; digits grouped as in the notices. */
-internal fun draftCountText(draft: String): String? {
-    val count = draft.codePointCount(0, draft.length)
-    return when {
-        count == MESSAGE_LIMIT -> String.format(Locale.US, "%,d / %,d · Limit reached", count, MESSAGE_LIMIT)
-        count >= MESSAGE_COUNT_SHOW -> String.format(Locale.US, "%,d / %,d", count, MESSAGE_LIMIT)
+internal fun phoneMessageLimit(provider: String?): Int = if (provider == "antigravity") AGY_MESSAGE_LIMIT else MESSAGE_LIMIT
+
+/** Show the counter when the draft reaches 90% of the send limit. */
+internal fun draftCountText(count: Int, limit: Int): String? =
+    when {
+        count == limit -> String.format(Locale.US, "%,d / %,d · Limit reached", count, limit)
+        count >= limit * 9 / 10 -> String.format(Locale.US, "%,d / %,d", count, limit)
         else -> null
     }
-}
 
-/** True when [draft] has more code points than the engine accepts. */
-internal fun draftOverLimit(draft: String): Boolean = draft.codePointCount(0, draft.length) > MESSAGE_LIMIT
+internal fun draftLimitAnnouncement(limit: Int): String = String.format(Locale.US, "%,d character limit reached", limit)
+
+internal fun draftOverLimitNotice(limit: Int): String = String.format(Locale.US, "Shorten to %,d characters to send.", limit)
 
 internal data class DisabledButtonColors(val container: Color, val content: Color)
 
@@ -214,7 +209,8 @@ data class Composer(
         null -> copy(status = ComposerStatus.Failed, attachments = attachments.map { it.copy(progress = null) })
     }
 
-    fun canSend(): Boolean = !locked && !draftOverLimit(draft) && (draft.isNotBlank() || attachments.isNotEmpty())
+    fun canSend(limit: Int = MESSAGE_LIMIT): Boolean =
+        !locked && draft.codePointCount(0, draft.length) <= limit && (draft.isNotBlank() || attachments.isNotEmpty())
 
     /** True only when the server refused the send because the session is not open on the PC. */
     fun isNotLiveRefusal(): Boolean = status == ComposerStatus.Refused && serverText == "Open the session on the PC to send a message."
@@ -246,7 +242,8 @@ internal suspend fun refreshAfterSend(refresh: () -> Unit) {
  */
 @Composable
 internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFieldValue, mention: Mention,
-    onField: (TextFieldValue) -> Unit, onPick: (MentionItem) -> Unit, onSend: () -> Unit, atPrompt: Boolean = false,
+    limit: Int, onField: (TextFieldValue) -> Unit, onPick: (MentionItem) -> Unit,
+    onSend: () -> Unit, atPrompt: Boolean = false,
     attach: Boolean = false, onAttach: (AttachmentKind) -> Unit = {}, onRemoveAttachment: (String) -> Unit = {},
     onDismissMention: () -> Unit = {}, showRefusalOpen: Boolean = false, openingOnPc: Boolean = false,
     openOnPcNote: String = "", onOpenOnPc: () -> Unit = {}, cannotReachPc: Boolean = false,
@@ -255,8 +252,9 @@ internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFi
     val disabledSend = remember(colors) { disabledSendButtonColors(colors) }
     var attachMenu by remember { mutableStateOf(false) }
     val refusalOpen = showRefusalOpen && composer.isNotLiveRefusal()
-    val overLimit = draftOverLimit(composer.draft)
-    val atLimit = !overLimit && composer.draft.codePointCount(0, composer.draft.length) == MESSAGE_LIMIT
+    val count = composer.draft.codePointCount(0, composer.draft.length)
+    val overLimit = count > limit
+    val atLimit = count == limit
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (mention.shown) MentionList(mention, colors, onPick, onDismissMention)
@@ -280,18 +278,18 @@ internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFi
             Text(DRAFT_CUT_NOTICE, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp, color = colors.error,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         }
-        draftCountText(composer.draft)?.let { count ->
-            Text(count, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp,
+        draftCountText(count, limit)?.let { counter ->
+            Text(counter, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp,
                 color = if (overLimit || atLimit) colors.error else colors.muted, textAlign = TextAlign.End,
                 modifier = Modifier.fillMaxWidth())
         }
         if (overLimit) {
-            Text(DRAFT_OVER_LIMIT_NOTICE, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp, color = colors.error,
+            Text(draftOverLimitNotice(limit), fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp, color = colors.error,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         } else if (atLimit) {
             Box(Modifier.semantics {
                 liveRegion = LiveRegionMode.Polite
-                contentDescription = DRAFT_LIMIT_ANNOUNCEMENT
+                contentDescription = draftLimitAnnouncement(limit)
             })
         }
         if (composer.attachments.isNotEmpty()) {
@@ -359,7 +357,7 @@ internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFi
                     }
                 }
             }
-            Button(onClick = onSend, enabled = composer.canSend(), shape = RoundedCornerShape(8.dp),
+            Button(onClick = onSend, enabled = composer.canSend(limit), shape = RoundedCornerShape(8.dp),
                 colors = if (refusalOpen) ButtonDefaults.outlinedButtonColors(contentColor = colors.accent)
                     else ButtonDefaults.buttonColors(disabledContainerColor = disabledSend.container,
                         disabledContentColor = disabledSend.content),

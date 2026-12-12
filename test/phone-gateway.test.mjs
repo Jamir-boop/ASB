@@ -1716,17 +1716,15 @@ gatewayTest('the message switch keeps phone.json byte-identical and its own file
   assert.equal(gateway.messageReady(), false);
   assert.deepEqual(changes, [true, false]);
   assert.deepEqual(await readFile(settingsPath), before);
-  // On again needs message text; the message switch does not depend on answer or approve.
+  // The message switch does not depend on answer or approve.
   await assert.rejects(gateway.updateSettings({ ...base, message: 1 }), { statusCode: 400, message: 'Invalid phone settings.' });
   assert.equal((await gateway.updateSettings({ ...base, message: true })).message, true);
   assert.equal((await gateway.status()).answer, false);
-  // sendText off turns message off, and removes the file.
+  // Turning off sendText does not change the message switch or its file.
   const off = await gateway.updateSettings({ ...base, sendText: false });
-  assert.deepEqual([off.sendText, off.message, gateway.messageReady()], [false, false, false]);
-  await assert.rejects(stat(file), { code: 'ENOENT' });
-  assert.deepEqual(changes, [true, false, true, false], 'each saved change fires onMessage');
-  // The message switch alone needs message text.
-  await assert.rejects(gateway.updateSettings({ ...base, message: true }), { statusCode: 400, message: 'Turn on message text first.' });
+  assert.deepEqual([off.sendText, off.message, gateway.messageReady()], [false, true, true]);
+  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), { schema: 1, message: true });
+  assert.deepEqual(changes, [true, false, true], 'only message changes fire onMessage');
 });
 
 gatewayTest('a missing, bad, or unreadable phone-message.json is off, moves nothing to .bad, and an old phone.json still loads', async (t) => {

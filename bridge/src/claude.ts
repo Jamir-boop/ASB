@@ -29,7 +29,29 @@ const registry = z.object({
 });
 export type Peer = z.infer<typeof registry>;
 export const modeSchema = z.enum(['prompting', 'bypass']);
+const phoneInputSchema = z.strictObject({
+  msgV: z.literal(1), type: z.literal('phone-input'), msg_id: uuid, from: z.string(), session_id: uuid,
+  text: z.string().min(1).max(maxLineLength),
+});
+export type PhoneInputFrame = z.infer<typeof phoneInputSchema>;
+export function supportsPhoneInput(peer: Peer) {
+  return peer.peerFeatures.includes('phone-input')
+    && ['codex-asb-bridge', 'opencode-asb-bridge', 'agy-asb-bridge'].some(entrypoint => entrypoint === peer.entrypoint);
+}
+
+// Separate from peer user frames so an older receiver rejects it instead of showing raw text as a peer message.
+export function phoneInputFrame(sender: Pick<Peer, 'messagingSocketPath'>, target: Pick<Peer, 'sessionId'>, id: string, text: string): PhoneInputFrame {
+  return { msgV: 1, type: 'phone-input', msg_id: id, from: peerAddress(sender.messagingSocketPath), session_id: target.sessionId, text };
+}
+
+export function verifyPhoneInput(frame: PhoneInputFrame, sender: Peer, targetSessionId: string) {
+  return sender.entrypoint === 'asb-relay'
+    && frame.from === peerAddress(sender.messagingSocketPath)
+    && frame.session_id === targetSessionId;
+}
+
 export const frameSchema = z.union([
+  phoneInputSchema,
   z.object({ msgV: z.literal(1), type: z.literal('user'), msg_id: uuid, from: z.string(),
     session_id: uuid.optional(), priority: z.enum(['now', 'next', 'later']).optional(),
     file_attachments: z.array(z.unknown()).optional(),
@@ -205,7 +227,7 @@ export async function register(configDir: string, sessionId: string, address: st
     startedAt: Date.now(), procStart: identity.procStart ?? await processStart(pid), peerProtocol: 1,
     ...(domain ? { pidDomain: domain } : {}),
     kind: 'interactive', entrypoint, messagingSocketPath: socketPath(address),
-    status, statusUpdatedAt: Date.now(), peerFeatures: ['notify_idle'], ...(identity.extra ?? {}) };
+    status, statusUpdatedAt: Date.now(), peerFeatures: ['notify_idle', 'phone-input'], ...(identity.extra ?? {}) };
   const keyPath = peerToken ? writePeerKey(directory, pid, record.messagingSocketPath, peerToken, record.procStart) : undefined;
   try { writeFileSync(path, JSON.stringify(record), { flag: 'wx', mode: 0o600 }); }
   catch (error) { if (keyPath) removePeerKey(keyPath, record.procStart); throw error; }

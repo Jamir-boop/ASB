@@ -320,12 +320,12 @@ export function createAgyHost({ id, pid, mailbox, read, kittyDelivery, focus = a
   }
 
   return {
-    entrypoint: 'agy-asb-bridge', transport: 'agy', remoteAgent: 'claude', replyHint: 'Reply with asb-bridge send_message.',
+    entrypoint: 'agy-asb-bridge', transport: 'agy', remoteAgent: 'claude',
     identity: { pid }, nameBase: cwd => bridgeNameBase('agy', undefined, cwd), extraRow: { agyConversationId: id },
     receiverError: agyReceiverError,
     async runtime() { return agyRuntime(await read()); },
-    async deliver(inputId, text, message = false, queue) {
-      const clean = typedAgyText(text);
+    async deliver(inputId, text, message = false, queue, phone = false) {
+      const clean = typedAgyText(text, phone);
       if (closed || !safeAgyText(clean)) throw new DeliveryRefused('agy accepts at most 6000 characters and 60 lines after control characters are removed.');
       known.add(inputId);
       if (queue?.expiresAt != null && now() >= queue.expiresAt) {

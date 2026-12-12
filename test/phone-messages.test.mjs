@@ -53,13 +53,14 @@ async function fixture(t, options = {}) {
   const machineRelay = {
     sendReceipt,
     running: () => state.relay,
-    deliverBoundPhone: async (binding, sender, message) => {
+    deliverBoundPhone: async (binding, sender, message, phoneInput) => {
       // One turn of the loop between the bind and the write, so a second POST can reach the in-flight check in between.
       await new Promise((resolve) => setImmediate(resolve));
       if (state.slowMs) await new Promise((resolve) => setTimeout(resolve, state.slowMs));
       const refusal = deliverBoundRefusal(binding, message);
       if (refusal) return { outcome: 'not-sent', reason: refusal };
-      if (state.outcome !== 'not-sent') frames.push({ binding, sender, message });
+      if (state.refusalStatus) throw Object.assign(new Error('Relay refused the request.'), { status: state.refusalStatus });
+      if (state.outcome !== 'not-sent') frames.push({ binding, sender, message, phoneInput });
       return state.outcome === 'not-sent' ? { outcome: 'not-sent', reason: state.reason } : { outcome: state.outcome };
     },
   };
@@ -76,6 +77,7 @@ async function fixture(t, options = {}) {
     onMessage: (on) => { state.message = on; },
     bindMemberTarget: async (request) => {
       bindings.push(request);
+      if (options.beforeBind) await options.beforeBind();
       if (!state.bind) return { ok: false, code: 'not-live' };
       return { apiVersion: 1, ok: true, pid: process.pid, binding: { registryHome: '/synthetic/sessions',
         runtimeSessionId: '22222222-2222-4222-8222-222222222222', pid: 4242, procStart: '100', messagingSocketPath: '/tmp/synthetic.sock',
@@ -128,7 +130,7 @@ test('the rows carry canMessage and messageReason only while the message switch 
     [`m:${MACHINE}:local:9`]: [false, 'unsupported'] });
 });
 
-test('an agy row can message while its Bridge receiver is live, and the route frames its size like a peer message', async (t) => {
+test('an agy row can message while its Bridge receiver is live, and the route checks the native prompt size', async (t) => {
   const agyId = '33333333-3333-4333-8333-333333333333';
   const agyRow = { id: `agy:${agyId}`, externalId: agyId, provider: 'antigravity', providerLabel: 'Antigravity CLI', surface: 'cli',
     state: 'idle', title: 'Made-up agy session', updatedAtMs: 1_200 };
@@ -154,13 +156,15 @@ test('an agy row can message while its Bridge receiver is live, and the route fr
   assert.deepEqual([reply.status, await reply.json()], [200, { sent: true }]);
   assert.equal(withInbox.frames.length, 1);
   assert.match(withInbox.frames[0].message.text, /^\[Sent from the owner's phone /);
-  // A framed text over the Bridge limit (the whole text, the real header, and file lines) is 413 before any write.
-  const long = await withInbox.send(newMessage({ messageId: 'b'.repeat(32), text: Array(54).fill('x'.repeat(72)).join('\n') }));
-  assert.deepEqual([long.status, await long.json()], [200, { sent: true }]);
-  const maxLines = await withInbox.send(newMessage({ messageId: 'd'.repeat(32), text: Array(58).fill('x').join('\n') }));
+  // The prompt can have up to 4,000 code points and 60 lines (the agy transport limit).
+  const maxPoints = await withInbox.send(newMessage({ messageId: 'b'.repeat(32), text: '🪁'.repeat(4000) }));
+  assert.equal(maxPoints.status, 200);
+  const maxLines = await withInbox.send(newMessage({ messageId: 'd'.repeat(32), text: Array(60).fill('x').join('\n') }));
   assert.equal(maxLines.status, 200);
-  const tooLong = await withInbox.send(newMessage({ messageId: 'c'.repeat(32), text: Array(59).fill('x').join('\n') }));
-  assert.deepEqual([tooLong.status, await tooLong.json()], [413, { error: 'The message is too long.' }]);
+  for (const text of ['🪁'.repeat(4001), Array(61).fill('x').join('\n')]) {
+    const tooLong = await withInbox.send(newMessage({ messageId: 'c'.repeat(32), text }));
+    assert.deepEqual([tooLong.status, await tooLong.json()], [413, { error: 'The message is too long.' }]);
+  }
 });
 
 test('local agy drops use exact Phone message IDs, change the text dashboard ETag, and expire', async (t) => {
@@ -237,11 +241,7 @@ test('the message route runs the contract replies in order and sends one frame w
     const reply = await f.send(body);
     assert.deepEqual([reply.status, await reply.json()], [400, { error: 'Invalid message.' }], JSON.stringify(body));
   }
-  // 413: above 4000 code points (after trim).
-  const long = await f.send(newMessage({ text: `  ${'é'.repeat(4001)}  ` }));
-  assert.deepEqual([long.status, await long.json()], [413, { error: 'The message is too long.' }]);
-  assert.equal((await f.send(newMessage({ messageId: '9'.repeat(32), text: 'é'.repeat(4000) }))).status, 200);
-  f.frames.length = 0;
+
   // 409 for a row that cannot take a message: a member row and an unknown row.
   const memberReply = await fetch(`${f.base}/api/threads/${encodeURIComponent(`m:${MACHINE}:x`)}/message`, { method: 'POST',
     headers: { origin: f.base, 'content-type': 'application/json' }, body: JSON.stringify(newMessage({ messageId: 'b'.repeat(32) })) });
@@ -256,11 +256,20 @@ test('the message route runs the contract replies in order and sends one frame w
   assert.deepEqual(frame.sender, { machineId: MACHINE, sessionId: phoneSessionId('loopback'), name: 'Phone', mode: 'unknown', agent: 'phone' });
   assert.deepEqual(frame.message.hopChain, []);
   assert.equal(frame.message.text, "[Sent from the owner's phone (phone) through ASB.]\nHello from the phone.");
-  assert.equal(Buffer.byteLength(frame.message.text) > 0, true);
-  // A newline and a tab stay as they are.
-  const multi = await f.send(newMessage({ messageId: 'c'.repeat(32), text: 'line one\nline\ttwo' }));
+  assert.equal(frame.phoneInput, 'Hello from the phone.');
+  // CRLF and bare CR become LF. Tabs stay.
+  const multi = await f.send(newMessage({ messageId: 'c'.repeat(32), text: 'line one\r\nline\ttwo\rline three' }));
   assert.equal(multi.status, 200);
-  assert.ok(f.frames[1].message.text.endsWith('\nline one\nline\ttwo'));
+  assert.equal(f.frames[1].phoneInput, 'line one\nline\ttwo\nline three');
+});
+
+test('the message route accepts 12,000 code points after trim and rejects 12,001', async (t) => {
+  const f = await fixture(t);
+  const max = '🪁'.repeat(12_000);
+  const tooLong = await f.send(newMessage({ text: `  ${max}🪁  ` }));
+  assert.deepEqual([tooLong.status, await tooLong.json()], [413, { error: 'The message is too long.' }]);
+  assert.equal((await f.send(newMessage({ text: `  ${max}  ` }))).status, 200);
+  assert.equal(f.frames[0].phoneInput, max);
 });
 
 test('the stored 200 for a repeated messageId sends no second frame, and two concurrent POSTs give one relay call', async (t) => {
@@ -287,16 +296,81 @@ test('the stored 200 for a repeated messageId sends no second frame, and two con
   assert.equal(f.frames.length, 3);
 });
 
-test('the rate limit is 6 messages in 60 s per device and not for another device', async (t) => {
-  const f = await fixture(t);
-  for (let index = 0; index < 6; index += 1) assert.equal((await f.send(newMessage({ messageId: index.toString(16).padStart(32, '0') }))).status, 200);
-  const over = await f.send(newMessage({ messageId: 'f'.repeat(32) }));
+test('each device can send 20 messages in a sliding 60 s window', async (t) => {
+  let clock = 100_000;
+  const f = await fixture(t, { now: () => clock });
+  const first = newMessage();
+  assert.equal((await f.send(first)).status, 200);
+  clock += 1_000;
+  for (let index = 0; index < 19; index += 1) {
+    assert.equal((await f.send(newMessage({ messageId: index.toString(16).padStart(32, '0') }))).status, 200);
+  }
+  const pending = newMessage({ messageId: 'f'.repeat(32) });
+  const over = await f.send(pending);
   assert.deepEqual([over.status, await over.json()], [429, { error: 'Too many messages. Try again in a minute.' }]);
-  assert.equal(f.frames.length, 6);
-  // Another device is not limited.
+  // A retry of an accepted ID returns its stored reply even at the limit.
+  assert.equal((await f.send(first)).status, 200);
+  assert.equal(f.frames.length, 20);
   const other = await f.send(newMessage({ messageId: 'e'.repeat(32) }), { 'x-asb-phone-device-id': 'a'.repeat(12), 'x-asb-phone-device-name': 'Pixel' });
   assert.equal(other.status, 200);
-  assert.equal(f.frames.length, 7);
+  clock = 159_999;
+  assert.equal((await f.send(pending)).status, 429);
+  clock = 160_000;
+  assert.equal((await f.send(pending)).status, 200);
+  assert.equal((await f.send(newMessage({ messageId: 'b'.repeat(32) }))).status, 429);
+  assert.equal(f.frames.length, 22);
+});
+
+test('messages from two busy phones can retry for 10 minutes', async (t) => {
+  const start = 100_000;
+  let clock = start;
+  const f = await fixture(t, { now: () => clock });
+  const phones = ['a', 'b'].map((id) => ({ 'x-asb-phone-device-id': id.repeat(12) }));
+  let index = 0;
+  for (let minute = 0; minute <= 6; minute += 1) {
+    clock = start + minute * 60_000;
+    const count = minute === 6 ? 10 : 20;
+    for (const phone of phones) {
+      for (let sent = 0; sent < count; sent += 1) {
+        const message = newMessage({ messageId: index.toString(16).padStart(32, '0') });
+        assert.equal((await f.send(message, phone)).status, 200);
+        index += 1;
+      }
+    }
+  }
+  assert.equal(f.frames.length, 260);
+
+  const first = newMessage({ messageId: '0'.repeat(32) });
+  clock = start + 10 * 60_000 - 1;
+  const duplicate = await f.send(first, phones[0]);
+  assert.deepEqual([duplicate.status, await duplicate.json()], [200, { sent: true }]);
+  assert.equal(f.frames.length, 260);
+
+  clock += 1;
+  assert.equal((await f.send(first, phones[0])).status, 200);
+  assert.equal(f.frames.length, 261);
+});
+
+test('concurrent binds can use only the remaining device slot', { timeout: 10_000 }, async (t) => {
+  const bothBinding = Promise.withResolvers();
+  const finishBinding = Promise.withResolvers();
+  let binding = 0;
+  const f = await fixture(t, { now: () => 100_000, beforeBind: async () => {
+    binding += 1;
+    if (binding === 21) bothBinding.resolve();
+    if (binding >= 20) await finishBinding.promise;
+  } });
+  for (let index = 0; index < 19; index += 1) {
+    assert.equal((await f.send(newMessage({ messageId: index.toString(16).padStart(32, '0') }))).status, 200);
+  }
+  const first = f.send(newMessage({ messageId: 'a'.repeat(32) }));
+  const second = f.send(newMessage({ messageId: 'b'.repeat(32) }));
+  await bothBinding.promise;
+  finishBinding.resolve();
+  const replies = await Promise.all([first, second]);
+  assert.deepEqual(replies.map((reply) => reply.status).sort(), [200, 429]);
+  assert.deepEqual(await replies.find((reply) => reply.status === 429).json(), { error: 'Too many messages. Try again in a minute.' });
+  assert.equal(f.frames.length, 20);
 });
 
 test('the 409 replies for no live inbox and no relay, and the not-sent mappings', async (t) => {
@@ -308,7 +382,7 @@ test('the 409 replies for no live inbox and no relay, and the not-sent mappings'
   assert.deepEqual(await (await relayOff.send(message)).json(), { error: 'Cannot send now: the ASB message relay is not running on the PC.' });
   for (const [reason, status, error] of [['target-unavailable', 409, 'Open the session on the PC to send a message.'],
     ['target-changed', 409, 'Open the session on the PC to send a message.'], ['rate-limited', 429, 'Too many messages. Try again in a minute.'],
-    ['binding-expired', 409, 'Cannot send now. Try again on the PC.'], ['relay-unavailable', 409, 'Cannot send now. Try again on the PC.']]) {
+    ['binding-expired', 409, 'Cannot send now. Try again on the PC.'], ['relay-unavailable', 409, 'Cannot send now: the ASB message relay is not running on the PC.']]) {
     const stopped = await fixture(t);
     stopped.state.outcome = 'not-sent';
     stopped.state.reason = reason;
@@ -327,6 +401,26 @@ test('the 409 replies for no live inbox and no relay, and the not-sent mappings'
   assert.deepEqual([(await unknown.send(message)).status, unknown.frames.length], [200, 1]);
 });
 
+test('a known not-sent or relay refusal refunds the device slot', async (t) => {
+  const f = await fixture(t, { now: () => 100_000 });
+  for (let i = 0; i < 19; i += 1) {
+    assert.equal((await f.send(newMessage({ messageId: i.toString(16).padStart(32, '0') }))).status, 200);
+  }
+  f.state.outcome = 'not-sent';
+  f.state.reason = 'target-changed';
+  assert.equal((await f.send(newMessage())).status, 409);
+  f.state.outcome = 'submitted';
+  for (const status of [400, 401, 404]) {
+    f.state.refusalStatus = status;
+    const refused = await f.send(newMessage());
+    assert.deepEqual([refused.status, await refused.json()], [409, { error: 'Cannot send now: the ASB message relay is not running on the PC.' }]);
+  }
+  f.state.refusalStatus = undefined;
+  assert.equal((await f.send(newMessage())).status, 200);
+  assert.equal((await f.send(newMessage({ messageId: 'b'.repeat(32) }))).status, 429);
+  assert.equal(f.frames.length, 20);
+});
+
 test('the frame checks a mismatched binding ID as target-changed, as relay.js does', async (t) => {
   // The fake relay makes the real check: two IDs would fail here, so the binding and the message must carry one ID.
   const f = await fixture(t);
@@ -337,7 +431,7 @@ test('the frame checks a mismatched binding ID as target-changed, as relay.js do
   assert.equal(live.length, 1);
 });
 
-test('the gateway sets both device headers on the message proxy and drops any copy from the phone', async (t) => {
+test('the gateway proxies messages without text sharing and replaces both device headers', async (t) => {
   const upstream = [];
   const local = http.createServer(async (request, response) => {
     for await (const chunk of request) void chunk;
@@ -354,7 +448,7 @@ test('the gateway sets both device headers on the message proxy and drops any co
     tlsDir: path.join(home, 'tls'), listAddresses: () => [{ address: '127.0.0.1', interface: 'lo', kind: 'lan' }], hostName: 'synthetic-pc' });
   await gateway.start();
   const port = await freePort();
-  messageReady = await gateway.updateSettings({ enabled: true, bindAddresses: ['127.0.0.1'], port, sendText: true, message: true });
+  messageReady = await gateway.updateSettings({ enabled: true, bindAddresses: ['127.0.0.1'], port, sendText: false, message: true });
   assert.equal(gateway.messageReady(), true, messageReady.error);
   t.after(() => gateway.stop());
   const info = await gateway.createPairing();
@@ -452,7 +546,7 @@ test('the chat marks a phone message turn with fromPhone, and no other peer turn
     ['Phone', true], ['Phone-2', true], ['Phone', undefined], ['Desk', undefined], ['Phone-x', undefined], ['Phone-2', true]]);
 });
 
-test('the settings route takes the message switch and refuses it without message text with 400', async (t) => {
+test('the settings route takes the message switch without message text but refuses question answers', async (t) => {
   const { createAsbServer } = await import('../src/asb-server.mjs');
   const home = await mkdtemp(path.join(os.tmpdir(), 'asb-phone-msg-settings-'));
   t.after(() => rm(home, { recursive: true, force: true }));
@@ -467,15 +561,14 @@ test('the settings route takes the message switch and refuses it without message
   const post = (body) => fetch(`${base}/api/phone/settings`, { method: 'POST',
     headers: { 'x-asb-source-token': TOKEN, origin: base, 'content-type': 'application/json' }, body: JSON.stringify(body) });
   const baseBody = { enabled: false, bindAddresses: [], port: 4630 };
-  // message true with sendText off: the gateway's 400 text through the route.
-  const refused = await post({ ...baseBody, message: true });
+  // Answer still needs the text switch.
+  const refused = await post({ ...baseBody, answer: true });
   assert.deepEqual([refused.status, await refused.json()], [400, { error: 'Turn on message text first.' }]);
   // A non-boolean message is an invalid phone action.
   assert.deepEqual([(await post({ ...baseBody, message: 1 })).status], [400]);
-  // On, and the status and the hello-like read carry it.
-  assert.equal((await post({ ...baseBody, sendText: true, message: true })).status, 200);
+  assert.equal((await post({ ...baseBody, message: true })).status, 200);
   const status = await (await fetch(`${base}/api/phone`, { headers: { 'x-asb-source-token': TOKEN } })).json();
-  assert.deepEqual([status.sendText, status.message], [true, true]);
+  assert.deepEqual([status.sendText, status.message], [false, true]);
 });
 
 // The P2 feature on one server, with the same row objects at every scan (a reused cache row, a member export): the switch off
@@ -514,6 +607,7 @@ test('contract H1: a Claude Code CLI row takes a phone message through the same 
   assert.deepEqual([sent.status, await sent.json()], [200, { sent: true }]);
   assert.equal(f.frames.length, 1);
   assert.equal(f.frames[0].message.text, "[Sent from the owner's phone (phone) through ASB.]\nHello from the phone.");
+  assert.equal(f.frames[0].phoneInput, 'Hello from the phone.');
   // The other CLI row kind: a Desktop-source row with `surface 'cli'` (`source 'claude-desktop-code'`) sends through the same
   // route and frame.
   const desktopCli = { ...cliRow, id: `desktop-cli:${CLI}`, source: 'claude-desktop-code', sourceName: 'claude-desktop-code' };

@@ -6165,8 +6165,7 @@ class PhoneEditor(Gtk.Box):
             "Claude Code asks only in the Manual and accept-edits modes. Needs question answers on.", sensitive=False)
         self.approve.set_subtitle_lines(0)
         self.message_row = Adw.SwitchRow(title="Send messages from phones", subtitle=
-            "A paired phone can send a message into an open Claude Desktop Code session. The session gets it as a message from "
-            "your phone. Off by default.", sensitive=False)
+            "A paired phone can send a message into a supported session. Off by default.", sensitive=False)
         self.message_row.set_subtitle_lines(0)
         self.message_supported = False
         # Contract F: Phone files row with folder size/count and a confirmed Delete button.
@@ -6279,11 +6278,9 @@ class PhoneEditor(Gtk.Box):
         self.hook_status.set_visible(bool(self.hook_status.get_label()) and self.answer.get_active())
 
     def send_text_changed(self, *_args):
-        # The message and answer switches work only with the message text switch on; an older engine has no message field.
+        # The answer switch needs the message text switch.
         if not self.send_text.get_active():
-            self.message_row.set_active(False)
             self.answer.set_active(False)
-        self.message_row.set_sensitive(self.send_text.get_active() and self.message_supported)
         self.answer.set_sensitive(self.send_text.get_active())
 
     def answer_changed(self, *_args):
@@ -6386,8 +6383,8 @@ class PhoneEditor(Gtk.Box):
                                 status.get("message", False))
             self.enabled.set_active(enabled)
             self.send_text.set_active(send_text)
-            self.message_row.set_active(message and send_text)
-            self.message_row.set_sensitive(send_text and self.message_supported)
+            self.message_row.set_active(message)
+            self.message_row.set_sensitive(self.message_supported)
             self.answer.set_active(answer and send_text)
             self.approve.set_active(approve and answer and send_text)
             child = self.address_list.get_first_child()
@@ -6520,7 +6517,7 @@ class PhoneEditor(Gtk.Box):
                 "port": int(self.port.get_value()), "sendText": self.send_text.get_active(),
                 "answer": self.answer.get_active(), "approve": self.approve.get_active()}
         if self.message_supported:
-            body["message"] = self.message_row.get_active() and self.send_text.get_active()
+            body["message"] = self.message_row.get_active()
         self.stop_pairing()
         self.request_phone("/api/phone/settings", "POST", body)
 

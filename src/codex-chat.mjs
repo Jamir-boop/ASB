@@ -19,11 +19,14 @@ const MAX_PACKED_HISTORY_BYTES = 8 * 1024 * 1024;
 const MAX_DECOMPRESSED_BYTES = 512 * 1024 * 1024;
 const MAX_STREAM_LINE_BYTES = 4 * 1024 * 1024;
 const STREAM_YIELD_LINES = 2_000;
-const PEER_PREFIX = '[ASB Bridge peer message';
+const PHONE_TOOLS_TURN = Symbol('phone tools turn');
+const PEER_PREFIX = /^(?:Peer message |\[ASB Bridge peer message)/;
 // The name of a phone row (contract P2a: Phone, Phone-2, ...).
 const PHONE_NAME = /^Phone(-[0-9]+)?$/;
-// Shape of peerHeader in bridge/src/delivery.ts: [ASB Bridge peer message[ <inputId>] from [<name>, ]sessionId <id>. <hint>]
-const PEER_HEADER = /^\[ASB Bridge peer message(?: \S+)? from (?:([^,\[\]\r\n]+), )?sessionId (\S+?)\. [^\]]+\]$/;
+// The first line from `peerHeader` in bridge/src/delivery.ts, including the legacy format in older rollouts.
+const PEER_HEADER = /^Peer message(?: \S+)? from (?:([^,\[\]\r\n]+), )?sessionId (\S+)$/;
+const LEGACY_PEER_HEADER = /^\[ASB Bridge peer message(?: \S+)? from (?:([^,\[\]\r\n]+), )?sessionId (\S+?)\. [^\]]+\]$/;
+const matchPeerHeader = (line) => PEER_HEADER.exec(line) ?? LEGACY_PEER_HEADER.exec(line);
 const SKIPPED_USER_PREFIXES = [
   '<codex_internal_context>',
   '<send_user_message_question_reply>',
@@ -84,7 +87,7 @@ export function getCodexChatStats() {
 const peerTurn = (message, atMs) => {
   const newline = message.indexOf('\n');
   const header = (newline >= 0 ? message.slice(0, newline) : message).replace(/\r$/, '');
-  const match = PEER_HEADER.exec(header);
+  const match = matchPeerHeader(header);
   if (!match) return null;
   if (match[1] !== undefined && !match[1].trim()) return null;
   const rawName = match[1] !== undefined ? match[1].trim() : `sessionId ${match[2]}`;
@@ -106,10 +109,10 @@ const contentText = (content, types) => (Array.isArray(content) ? content : [])
   .map((part) => part.text)
   .join('\n');
 
-// The turn as it is kept: the phone attachments of the reply are applied later, so one parse serves `tools` on or off.
-const keptTurn = (turn) => {
+const keptTurn = (turn, position) => {
   const points = [...turn.text];
-  return { ...turn, text: cutText(turn.text), cut: points.length > MAX_TEXT };
+  return Object.defineProperty({ ...turn, text: cutText(turn.text), cut: points.length > MAX_TEXT },
+    CHAT_POSITION, { value: position });
 };
 
 // The turns of one rollout, fed one line at a time, oldest first, before the limit and the size cut. Keeps the newest
@@ -119,7 +122,7 @@ function codexChatParser(maxTurns) {
   // The session IDs of the phone rows that wrote to this session (from their peer header): a send_message to one is a reply.
   const phoneSessions = new Set();
   const notePhones = (text) => {
-    const header = PEER_HEADER.exec(String(text).split('\n')[0] ?? '');
+    const header = matchPeerHeader(String(text).split('\n')[0].replace(/\r$/, ''));
     if (header && PHONE_NAME.test(header[1] ?? '')) phoneSessions.add(header[2]);
   };
   let dropped = false;
@@ -128,7 +131,13 @@ function codexChatParser(maxTurns) {
   let last = null; // the chat record accepted just before it, with its shape, for the cross-shape duplicate drop
   let position;
   const push = (turn, at = position) => {
-    turns.push(Object.defineProperty(keptTurn(turn), CHAT_POSITION, { value: at }));
+    // Read complete attachment lines before the text cut. Keep both bounded shapes so compressed reads can share one parse.
+    const plain = applyPhoneAttachments(turn);
+    const kept = keptTurn(plain, at);
+    if (plain !== turn) Object.defineProperty(kept, PHONE_TOOLS_TURN, {
+      value: keptTurn(applyPhoneAttachments(turn, { tools: true }), at),
+    });
+    turns.push(kept);
     if (turns.length > maxTurns) { turns.shift(); dropped = true; }
   };
   const flush = () => {
@@ -148,7 +157,7 @@ function codexChatParser(maxTurns) {
     // An image-only prompt gives an empty text: no turn, as the Claude reader has none for a user record without text.
     if (!message.trim()) return;
     let turn;
-    if (message.startsWith(PEER_PREFIX)) {
+    if (PEER_PREFIX.test(message)) {
       turn = peerTurn(message, atMs) || { role: 'user', text: message, atMs };
     } else {
       if (SKIPPED_USER_PREFIXES.some((prefix) => message.startsWith(prefix))) return;
@@ -201,7 +210,7 @@ function codexChatParser(maxTurns) {
       else if (item.type === 'AgentMessage') addAssistant('new', contentText(item.content, ['Text', 'text']), recordAtMs(record));
       // Codex 0.173 logs a Bridge delivery as the output of the Bridge's own `peer_message` tool: a peer turn when it has the header.
       else if (item.type === 'FunctionCallOutput' && item.namespace === 'asb_bridge' && item.name === 'peer_message'
-        && typeof item.output === 'string' && item.output.startsWith(PEER_PREFIX)) addUser('new', item.output, recordAtMs(record));
+        && typeof item.output === 'string' && PEER_PREFIX.test(item.output)) addUser('new', item.output, recordAtMs(record));
       // A Bridge send_message to the phone row of this session is an assistant turn with its text (the phone is no real peer).
       else if (item.type === 'McpToolCall' && item.server === 'asb_bridge' && item.tool === 'send_message') {
         const args = item.arguments;
@@ -315,8 +324,7 @@ async function rolloutPage(file, stat, { limit, tools, before }) {
   const position = chatBefore(before, scope);
   const end = packed ? stat.size : chatFileEnd(position, stat);
   const page = (turns, truncated, final, pageable = true) => {
-    const mapped = turns.map((turn) => Object.defineProperty(applyPhoneAttachments(turn, { tools }),
-      CHAT_POSITION, { value: turn[CHAT_POSITION] }));
+    const mapped = tools ? turns.map((turn) => turn[PHONE_TOOLS_TURN] ?? turn) : turns;
     return chatPage(mapped, count, position, pageable ? scope : null, { truncated, final,
       ...(packed ? {} : { keyOf: filePosition, through: String(end) }) });
   };

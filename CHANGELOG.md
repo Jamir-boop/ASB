@@ -4,6 +4,8 @@ ASB has its own release series.
 
 ## Unreleased
 
+- Phone messages use native user input where available: a Codex Desktop or CLI user turn, an OpenCode prompt, typed text in agy or Claude Code CLI (kitty or tmux), or `stream-json` input with human origin in Claude Desktop Code on Linux. Without a native route, ASB sends a peer message. The text header for peer messages is now `Peer message <id> from <name>, sessionId <id>`.
+- **Send messages from phones** no longer needs **Send message text to phones**. Each message can have up to 12,000 code points (4,000 for agy). Each phone can send up to 20 messages and upload up to 80 files per minute.
 - Board tooltips: every tooltip now uses a solid surface and 1 px border instead of a translucent background, and card tooltips keep one consistent width (`300` px at 100% zoom, scaled with board zoom) with long paths and titles wrapping inside it.
 - Board: on Wayland with the NVIDIA driver the board renders with Vulkan, so card tooltips no longer look stretched (GTK issue 5832 with NVIDIA egl-wayland).
 - Phone chat: Antigravity CLI (agy) sessions now show chat history on the phone when **Send message text to phones** is on, read on demand from the conversation's `transcript.jsonl` (no text cached or saved; `thinking` and tool arguments are never shown).

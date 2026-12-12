@@ -519,7 +519,7 @@ class WidgetCheck(unittest.TestCase):
         editor.update_controls()
         self.assertTrue(all(not switch.get_sensitive() for switch in switches.values()))
 
-    def test_phone_message_switch_needs_the_text_switch_and_saves_with_the_form(self):
+    def test_phone_message_switch_is_independent_and_saves_with_the_form(self):
         preferences = asb.Adw.Window(application=self.application)
         preferences.closed = False
         self.addCleanup(preferences.destroy)
@@ -528,41 +528,33 @@ class WidgetCheck(unittest.TestCase):
         self.assertIs(editor.send_text.get_next_sibling(), editor.message_row)
         self.assertEqual(editor.message_row.get_title(), "Send messages from phones")
         self.assertEqual(editor.message_row.get_subtitle(),
-                         "A paired phone can send a message into an open Claude Desktop Code session. The session gets it as a message from "
-                         "your phone. Off by default.")
+                         "A paired phone can send a message into a supported session. Off by default.")
         self.assertEqual(editor.message_row.get_subtitle_lines(), 0)
         status = {"enabled": False, "port": 4630, "bindAddresses": [], "running": False, "devices": [], "addresses": []}
         # An older engine without the message field: off and insensitive.
         editor.render_status(status, True)
         self.assertFalse(editor.message_row.get_active())
         self.assertFalse(editor.message_row.get_sensitive())
-        editor.send_text.set_active(True)
-        self.assertFalse(editor.message_row.get_sensitive())
-        # The field comes from the engine: sensitive while the text switch is on.
+        # The field comes from the engine: sensitive with the text switch off.
         editor.form_loaded = None
-        editor.render_status({**status, "sendText": True, "message": False}, True)
+        editor.render_status({**status, "sendText": False, "message": False}, True)
         self.assertFalse(editor.message_row.get_active())
         self.assertTrue(editor.message_row.get_sensitive())
         editor.message_row.set_active(True)
-        # An unsaved edit stays; turning the text switch off clears it and makes it insensitive.
-        editor.render_status({**status, "sendText": True, "message": False}, True)
-        self.assertTrue(editor.message_row.get_active())
+        # The text switch does not change the message switch.
+        editor.send_text.set_active(True)
         editor.send_text.set_active(False)
-        self.assertFalse(editor.message_row.get_active())
-        self.assertFalse(editor.message_row.get_sensitive())
-        # The saved value loads with an unedited form, and a saved message without sendText stays off.
-        editor.form_loaded = None
-        editor.render_status({**status, "sendText": True, "message": True}, True)
         self.assertTrue(editor.message_row.get_active())
         self.assertTrue(editor.message_row.get_sensitive())
+        # A saved message loads with the text switch off, and saves without it.
         editor.form_loaded = None
         editor.render_status({**status, "sendText": False, "message": True}, True)
-        self.assertFalse(editor.message_row.get_active())
+        self.assertTrue(editor.message_row.get_active())
         editor.loaded, editor.active = True, True
         editor.request_phone = Mock()
         editor.apply_settings()
         self.assertEqual(editor.request_phone.call_args.args[2],
-                         {"enabled": False, "bindAddresses": [], "port": 4630, "sendText": False, "message": False,
+                         {"enabled": False, "bindAddresses": [], "port": 4630, "sendText": False, "message": True,
                           "answer": False, "approve": False})
 
     def test_phone_message_key_is_saved_only_to_an_engine_that_has_it(self):

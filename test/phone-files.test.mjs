@@ -105,8 +105,8 @@ async function fixture(t, {
   }];
   const machineRelay = {
     running: () => relayRunning,
-    deliverBoundPhone: async (binding, sender, message) => {
-      delivered.push({ binding, sender, message });
+    deliverBoundPhone: async (binding, sender, message, phoneInput) => {
+      delivered.push({ binding, sender, message, phoneInput });
       return deliver ? deliver(binding, sender, message) : { outcome: 'submitted' };
     },
   };
@@ -747,7 +747,18 @@ gatewayTest('device rights govern phone and loopback actions and what the phone 
   assert.equal((await put('/threads/question/answer', answer(question.requestId))).status, 200);
   assert.equal((await put('/threads/question/answer', decision)).status, 200);
   assert.equal((await request('/phone/v1/threads/question/message', { method: 'POST', token: other.token, body: message })).status, 200);
-  await gateway.updateSettings({ ...global, answer: false, approve: false, message: false });
+  await gateway.updateSettings({ ...base, sendText: false });
+  assert.deepEqual(await hello(other.token), { answer: false, approve: false, message: true, files: true });
+  const plain = await dash(other.token);
+  assert.equal(plain.json.threads[0].canMessage, true);
+  assert.equal(plain.json.threads[0].question, undefined);
+  const plainRestricted = await dash(token, { 'if-none-match': plain.headers.etag });
+  assert.equal(plainRestricted.status, 200);
+  assert.equal(plainRestricted.json.threads[0].canMessage, false);
+  assert.equal(plainRestricted.json.threads[0].question, undefined);
+  assert.equal(plainRestricted.json.threads[0].questionText, undefined);
+  await deny('/threads/question/message', message, 'This phone may not send messages.');
+  await gateway.updateSettings({ ...base, message: false });
   assert.deepEqual(await hello(other.token), { answer: false, approve: false, message: false, files: false });
 });
 
@@ -772,21 +783,21 @@ gatewayTest('upload gates, hello files flag, per-device rate/in-flight limits, a
   assert.equal((await loopbackRequest('/api/files', { method: 'POST', body: TINY_PNG, headers: { 'x-asb-file-name': 'a.png' } })).status, 404);
   assert.equal((await request('/peer/v1/files', { method: 'POST', token })).status, 404);
 
-  // Turn message switch on: hello files is true.
-  await gateway.updateSettings({ ...base, sendText: true, message: true });
+  // With just the message switch on, hello files is true and the upload route works.
+  await gateway.updateSettings({ ...base, sendText: false, message: true });
   assert.equal((await request('/phone/v1/hello', { token })).json.files, true);
   assert.equal((await request('/phone/v1/files', { method: 'GET', token })).status, 405);
   assert.equal((await request('/phone/v1/files', { method: 'POST', body: TINY_PNG, headers: { 'x-asb-file-name': 'a.png' } })).status, 401);
 
-  // Upload 12 files -> OK; 13th within 60 s -> 429; after 60 s -> OK.
+  // Upload 80 files -> OK; 81st within 60 s -> 429; after 60 s -> OK.
   let firstUpload;
-  for (let i = 0; i < 12; i += 1) {
+  for (let i = 0; i < 80; i += 1) {
     const res = await upload(token, { name: `img-${i}.png`, data: TINY_PNG, headers: { 'content-type': 'x-custom/ignored' } });
     assert.equal(res.status, 200);
     if (i === 0) firstUpload = res.json;
   }
-  const thirteenth = await upload(token, { name: 'img-12.png' });
-  assert.deepEqual([thirteenth.status, thirteenth.json], [429, { error: TOO_MANY_FILES }]);
+  const excess = await upload(token, { name: 'img-80.png' });
+  assert.deepEqual([excess.status, excess.json], [429, { error: TOO_MANY_FILES }]);
 
   // Check POSIX modes on root, ID dir, and file.
   if (posix) {
@@ -799,7 +810,7 @@ gatewayTest('upload gates, hello files flag, per-device rate/in-flight limits, a
   assert.equal((await request('/phone/v1/files/delete', { method: 'POST', token })).status, 404);
   assert.equal((await loopbackRequest('/api/phone/files')).status, 403);
   const statRes = await loopbackRequest('/api/phone/files', { headers: { 'x-asb-source-token': 'files-token' } });
-  assert.deepEqual([statRes.status, statRes.json], [200, { count: 12, bytes: 12 * TINY_PNG.length }]);
+  assert.deepEqual([statRes.status, statRes.json], [200, { count: 80, bytes: 80 * TINY_PNG.length }]);
   assert.equal((await loopbackRequest('/api/phone/files/delete', { method: 'POST', body: '{}' })).status, 403);
   const delRes = await loopbackRequest('/api/phone/files/delete', {
     method: 'POST', body: '{}', headers: { 'x-asb-source-token': 'files-token' },
@@ -879,11 +890,12 @@ gatewayTest('send with files: device check, single-use, retry on not-sent, once 
   assert.deepEqual([retry.status, retry.json], [200, { sent: true }]);
   const expectedPath1 = path.join(filesDir, up1.fileId, up1.name);
   const expectedPath2 = path.join(filesDir, up2.fileId, up2.name);
-  assert.equal(delivered.at(-1).message.text, [
-    "[Sent from the owner's phone (Pixel A) through ASB.]",
+  const prompt = [
     `Attached file: ${expectedPath1} (shot.png, 1 KB)`,
     `Attached file: ${expectedPath2} (notes.md, 1 KB)`,
-  ].join('\n'));
+  ].join('\n');
+  assert.equal(delivered.at(-1).phoneInput, prompt);
+  assert.equal(delivered.at(-1).message.text, `[Sent from the owner's phone (Pixel A) through ASB.]\n${prompt}`);
   // The session can read the exact file on disk.
   assert.deepEqual(await readFile(expectedPath1), TINY_PNG);
 
@@ -921,7 +933,7 @@ gatewayTest('send with files: device check, single-use, retry on not-sent, once 
   assert.deepEqual([expired.status, expired.json], [400, { error: FILE_MISSING }]);
 });
 
-test('chat view strips PC path on fromPhone turns, emits attachments only with tools=1, and satisfies validChatReply', async (t) => {
+test('chat hides attachment paths on native and legacy phone turns, without changing the native user role', async (t) => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'asb-files-chat-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const transcript = path.join(dir, 'chat.jsonl');
@@ -937,6 +949,8 @@ test('chat view strips PC path on fromPhone turns, emits attachments only with t
   await writeFile(transcript, [
     JSON.stringify({ type: 'user', timestamp: '2026-12-01T10:00:00Z', origin: { kind: 'peer', name: 'Phone', body }, message: { content: 'x' } }),
     JSON.stringify({ type: 'user', timestamp: '2026-12-01T10:00:05Z', origin: { kind: 'peer', name: 'Desk', body: peerBody }, message: { content: 'x' } }),
+    JSON.stringify({ type: 'user', timestamp: '2026-12-01T10:00:06Z', origin: { kind: 'human' }, message: { content: body.split('\n').slice(1).join('\n') } }),
+    JSON.stringify({ type: 'user', timestamp: '2026-12-01T10:00:07Z', message: { content: peerBody } }),
   ].join('\n') + '\n');
 
   // With tools=1: attachments moved out of text, size in bytes, no PC path anywhere.
@@ -952,6 +966,10 @@ test('chat view strips PC path on fromPhone turns, emits attachments only with t
   // Non-fromPhone peer turn is unchanged and gets no attachments field.
   assert.equal('attachments' in withTools.turns[1], false);
   assert.equal(withTools.turns[1].text, peerBody);
+  assert.equal(withTools.turns[2].role, 'user');
+  assert.equal(withTools.turns[2].text, 'Attached file: photo (1), final.png (42 KB)\nAttached file: report.pdf (1.2 MB)\nCheck both files.');
+  assert.equal('attachments' in withTools.turns[2], false);
+  assert.equal(withTools.turns[3].text, peerBody);
 
   // Without tools=1: no attachments field, text keeps `Attached file: <name> (<size>)` with path removed.
   const plain = await readClaudeChat(transcript, { tools: false });
@@ -965,6 +983,7 @@ test('chat view strips PC path on fromPhone turns, emits attachments only with t
   ].join('\n'));
   assert.equal(JSON.stringify(plain).includes('/home/owner'), false);
   assert.equal(JSON.stringify(plain).includes('AppData'), false);
+  assert.deepEqual(plain.turns.slice(2), withTools.turns.slice(2));
 
   // Pure parseClaudeChat check + validChatReply rejections.
   assert.equal(parseClaudeChat('', { tools: true }).length, 0);

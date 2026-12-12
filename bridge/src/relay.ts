@@ -5,10 +5,11 @@ import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { mkdirSync, readdirSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { z } from 'zod';
-import { hopChain, inbox, maxLineLength, ownedJson, peerAddress, peers, privateDirectory, processStart, removePeerKey, senderMode, sendFrames,
-  SendRefused, serializeFrame, socketPath, userFrame, uuid, writePeerKey, type Frame, type Peer } from './claude';
+import { hopChain, inbox, maxLineLength, ownedJson, peerAddress, peers, phoneInputFrame, privateDirectory, processStart, removePeerKey, senderMode, sendFrames,
+  SendRefused, serializeFrame, socketPath, supportsPhoneInput, userFrame, uuid, writePeerKey, type Frame, type Peer } from './claude';
 import { isWindows, keyName, pidDomain } from './platform';
 import { AGY_MAILBOX_TTL_MS, safeAgyText } from '../../src/agy-mailbox.mjs';
+import { deliverClaudeNative, isClaudeTarget } from './claude-input';
 import { peerHeader } from './delivery';
 import { PLACEHOLDER } from './placeholder';
 import { bindingSchema, boundPeer, exactReceiptSchema, requestReceiver, sendBound } from './outbound';
@@ -40,8 +41,9 @@ export type RemotePeer = z.infer<typeof remoteSchema>;
 // `peer` is the data of the last delivery that needed the row, for a sender that is not listed yet.
 export type ReverseNeed = { home: string; machineId: string; sessionId: string; atMs: number; peer: RemotePeer; agyPhoneUntil?: number };
 type Reply = z.infer<typeof replySchema>;
-// The body of POST /deliver-bound: the engine's own binding of one exact member send (src/machine-relay.mjs).
-const deliverBoundSchema = z.strictObject({ binding: bindingSchema, sender: senderSchema, message: messageSchema });
+// The local engine can include a native prompt for a phone send. Peer deliveries include only the message.
+const deliverBoundSchema = z.strictObject({ binding: bindingSchema, sender: senderSchema, message: messageSchema,
+  phoneInput: z.string().min(1).max(maxLineLength).optional() });
 // The body of POST /outbox: a receipt of an exact member send for the receiver of a local task (a Windows engine, src/machine-relay.mjs).
 const outboxSchema = z.strictObject({ configDir: z.string().refine(isAbsolute), messagingSocketPath: z.string().min(1),
   request: z.strictObject({ exactReceipt: exactReceiptSchema }) });
@@ -208,7 +210,7 @@ async function removeStaleRows(home: string) {
 
 type Row = { key: string; home: string; peer: RemotePeer; path: string; keyPath?: string; address: string; socket: { close(): Promise<void> };
   child: Bun.Subprocess<'pipe', 'ignore', 'ignore'>; record: { pid: number; procStart: string; name: string; status: string;
-    messagingSocketPath: string; statusUpdatedAt: number } & Record<string, unknown> };
+    sessionId: string; messagingSocketPath: string; statusUpdatedAt: number } & Record<string, unknown> };
 
 async function main() {
   const engine = process.env.ASB_ENGINE_URL ?? '';
@@ -345,6 +347,7 @@ async function main() {
   };
 
   async function forward(row: Row, frame: Frame) {
+    if (frame.type === 'phone-input') return;
     // A Phone reverse row is write-only except for an exact agy drop receipt.
     if (row.peer.agent === 'phone') {
       if (frame.type !== 'control' || frame.action !== 'peer_message_status' || frame.status !== 'dropped'
@@ -404,17 +407,30 @@ async function main() {
   async function deliverBound(value: unknown): Promise<BoundReply | undefined> {
     const parsed = deliverBoundSchema.safeParse(value);
     if (!parsed.success) return undefined;
-    const { binding, sender, message } = parsed.data;
+    const { binding, sender, message, phoneInput } = parsed.data;
     const notSent = (reason: string): BoundReply => ({ outcome: 'not-sent', reason });
     // The native realpath, as boundPeer: the engine's registryHome comes from Node fs.promises.realpath, and the JS-style realpathSync keeps Windows 8.3 short names.
     const home = self.homes.find(item => { try { return realpathSync.native(join(item.path, 'sessions')) === binding.registryHome; } catch { return false; } });
     const target = home ? boundPeer(home.path, binding) : undefined;
     if (!home || !target) return notSent('target-changed');
+    const claudeTarget = isClaudeTarget(target);
+    if (phoneInput !== undefined) {
+      if (sender.agent !== 'phone' || (!supportsPhoneInput(target) && !claudeTarget)) return notSent('target-unavailable');
+      if (claudeTarget) {
+        const native = await deliverClaudeNative(target.pid, phoneInput,
+          () => !closing && Date.now() < binding.expiresAtMs && Boolean(boundPeer(home.path, binding)));
+        if (native === 'sent') return { outcome: 'submitted' };
+        if (native === 'target-changed') return notSent('target-changed');
+      }
+    }
     let reverse: Row;
     try { reverse = await reverseRow(home.path, sender); } catch { return notSent('target-unavailable'); }
     const agyPhone = target.entrypoint === 'agy-asb-bridge' && sender.agent === 'phone';
-    if (agyPhone && !safeAgyText(`${peerHeader(sender.sessionId, reverse.record.name, undefined, 'Reply with asb-bridge send_message.')}\n${message.text}`)) return notSent('too-large');
-    const frame = userFrame(target, reverse.address, reverse.record.name, sender.sessionId, message.msgId, message.text, sender.mode, null, message.hopChain);
+    if (agyPhone && !safeAgyText(phoneInput
+      ?? `${peerHeader(sender.sessionId, reverse.record.name)}\n${message.text}`)) return notSent('too-large');
+    const frame = phoneInput !== undefined && supportsPhoneInput(target)
+      ? phoneInputFrame(reverse.record, target, message.msgId, phoneInput)
+      : userFrame(target, reverse.address, reverse.record.name, sender.sessionId, message.msgId, message.text, sender.mode, null, message.hopChain);
     try { serializeFrame(frame); } catch { return notSent('too-large'); }
     // Before the write: the target can send its receipt within the 150 ms flush of sendFrames. A not-sent write
     // gives the target no frame, so no receipt with this ID comes.

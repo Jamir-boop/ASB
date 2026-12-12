@@ -16,11 +16,11 @@ export function safeAgyText(text) {
 }
 
 // The text of a message to agy, typeable and storable: CR and CRLF become LF, every control character except tab and newline
-// (including ESC) is removed. A text that starts with /, !, or ? gets a plain first line so it cannot open an agy command,
-// shell input, or the help overlay.
-export const typedAgyText = (text) => {
+// (including ESC) is removed. A peer message that starts with /, !, or ? gets a plain first line so it cannot open an agy
+// command, shell input, or the help overlay; authenticated phone input is typed unchanged after cleanup.
+export const typedAgyText = (text, phone = false) => {
   const clean = String(text).replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '');
-  return /^\s*[/!?]/.test(clean) ? `[ASB message]\n${clean}` : clean;
+  return !phone && /^\s*[/!?]/.test(clean) ? `Message:\n${clean}` : clean;
 };
 
 export const agyMailboxDir = (env = process.env) => path.isAbsolute(env.XDG_RUNTIME_DIR || '')

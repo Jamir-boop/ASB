@@ -18,9 +18,9 @@ const MAX_TEXT = 2_000;
 const MAX_NAME = 128;
 const MAX_TAIL_BYTES = 8 * 1024 * 1024;
 const MAX_TOOL_NAME = 64;
-const PEER_PREFIX = '[ASB Bridge peer message';
-// Shape of peerHeader in bridge/src/delivery.ts: [ASB Bridge peer message[ <inputId>] from [<name>, ]sessionId <id>. <hint>]
-const PEER_HEADER = /^\[ASB Bridge peer message(?: \S+)? from (?:([^,\[\]\r\n]+), )?sessionId (\S+?)\. [^\]]+\]$/;
+// The first line from `peerHeader` in bridge/src/delivery.ts, including the legacy format in older transcripts.
+const PEER_HEADER = /^Peer message(?: \S+)? from (?:([^,\[\]\r\n]+), )?sessionId (\S+)$/;
+const LEGACY_PEER_HEADER = /^\[ASB Bridge peer message(?: \S+)? from (?:([^,\[\]\r\n]+), )?sessionId (\S+?)\. [^\]]+\]$/;
 const OPEN_USER_REQUEST = '<USER_REQUEST>';
 const CLOSE_USER_REQUEST = '</USER_REQUEST>';
 const CONTROL = /[\x00-\x1f\x7f-\x9f]/g;
@@ -51,7 +51,7 @@ function userRequestText(content) {
 const peerTurn = (message, atMs) => {
   const newline = message.indexOf('\n');
   const header = (newline >= 0 ? message.slice(0, newline) : message).replace(/\r$/, '');
-  const match = PEER_HEADER.exec(header);
+  const match = PEER_HEADER.exec(header) ?? LEGACY_PEER_HEADER.exec(header);
   if (!match) return null;
   if (match[1] !== undefined && !match[1].trim()) return null;
   const rawName = match[1] !== undefined ? match[1].trim() : `sessionId ${match[2]}`;
@@ -95,9 +95,7 @@ export function parseAgyChat(text = '', { tools = false, offset = 0 } = {}) {
       if (record.source !== undefined && record.source !== 'USER_EXPLICIT') continue;
       const prompt = userRequestText(record.content);
       if (!prompt) continue;
-      const turn = prompt.startsWith(PEER_PREFIX)
-        ? peerTurn(prompt, atMs) || { role: 'user', text: prompt, atMs }
-        : { role: 'user', text: prompt, atMs };
+      const turn = peerTurn(prompt, atMs) ?? { role: 'user', text: prompt, atMs };
       items.push(shapeTurn(turn, start, tools));
       continue;
     }

@@ -726,8 +726,9 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                 }
             }
             val canMessage = row?.canMessage
+            val messageLimit = phoneMessageLimit(row?.provider)
             when {
-                canMessage == true -> MessageComposer(composer, working, field, mention, atPrompt = !readable,
+                canMessage == true -> MessageComposer(composer, working, field, mention, limit = messageLimit, atPrompt = !readable,
                     messageLabel = if (row.question != null && questionKey != null) "Message (not the answer)" else "Message",
                     cannotReachPc = failureNotice != null && reply != null, onDismissMention = dismissMention,
                     attach = filesAvailable && row.canAttach, onAttach = onAttach,
@@ -748,7 +749,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                         mention = Mention(pickedToken = mentionToken(item))
                     }
                 }, onSend = {
-                    if (composer.canSend()) {
+                    if (composer.canSend(messageLimit)) {
                         openNote = ""
                         val attempt = composer
                         attemptAtMs = clock()
