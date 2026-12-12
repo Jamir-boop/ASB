@@ -110,7 +110,7 @@ Where native input is available, a phone message arrives as input from you:
 
 - Codex Desktop and CLI get a user turn. OpenCode gets a user prompt.
 - ASB types the text into Antigravity CLI (agy).
-- On Linux, Claude Desktop Code gets a user turn through its `stream-json` input with a human origin. This needs `kernel.yama.ptrace_scope` set to `0`. ASB types into Claude Code CLI in kitty or tmux.
+- On Linux, Claude Desktop Code gets a user turn through its `stream-json` input with a human origin. This needs `kernel.yama.ptrace_scope` set to `0`. ASB types into Claude Code CLI in kitty or tmux. In another terminal, ASB types through the terminal's side of the session's pty. This also needs `kernel.yama.ptrace_scope` set to `0`, and it works only while the session is the foreground job of its terminal.
 
 Without a native route, ASB sends a peer message from `Phone`. A peer message starts with `Peer message <id> from <name>, sessionId <id>` where the app uses a text header. For Claude sessions in bypass mode, peer delivery needs `crossSessionInbound` set to `accept`.
 

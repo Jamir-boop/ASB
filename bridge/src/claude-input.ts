@@ -95,8 +95,9 @@ export function parseSsPeerInode(output: string, localInode: string): string | n
   return null;
 }
 
-async function findSocketPeerFd(peerInode: string, listDir: (path: string) => Promise<string[]>, readLink: (path: string) => Promise<string>) {
-  const wanted = `socket:[${peerInode}]`;
+// The first open file of any process that `wanted` accepts, from its /proc link.
+async function findProcFd(listDir: (path: string) => Promise<string[]>, readLink: (path: string) => Promise<string>,
+  wanted: (link: string, pid: string, fd: string) => boolean | Promise<boolean>) {
   let entries: string[];
   try { entries = await listDir('/proc'); } catch { return null; }
   for (const entry of entries) {
@@ -106,7 +107,7 @@ async function findSocketPeerFd(peerInode: string, listDir: (path: string) => Pr
     for (const fd of fds) {
       if (!/^[0-9]+$/.test(fd)) continue;
       try {
-        if (await readLink(`/proc/${entry}/fd/${fd}`) === wanted) {
+        if (await wanted(await readLink(`/proc/${entry}/fd/${fd}`), entry, fd)) {
           return { pid: Number(entry), fd: Number(fd) };
         }
       } catch { /* Disappeared or not ours. */ }
@@ -132,6 +133,38 @@ function writeAll(fd: number, payload: Buffer, write: (fd: number, data: Uint8Ar
   while (off < payload.length) {
     try { off += write(fd, payload.subarray(off)); } catch (error) { if (off === 0) throw error; return 'sent'; }
   }
+  return 'sent';
+}
+
+// The pty number and the non-blocking flag of a pty master, from its /proc fdinfo text.
+export function ptyMasterInfo(fdinfo: string) {
+  const index = /^tty-index:\t([0-9]+)$/m.exec(fdinfo)?.[1];
+  const flags = /^flags:\t([0-7]+)$/m.exec(fdinfo)?.[1];
+  return index && flags ? { index, nonBlocking: (parseInt(flags, 8) & constants.O_NONBLOCK) !== 0 } : null;
+}
+
+// From /proc/<pid>/stat: the process group of this process has the terminal. After Ctrl+Z the shell has it, and typed text would run there as a command.
+export function inForeground(stat: string) {
+  const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+  return /^[1-9][0-9]*$/.test(fields[2] ?? '') && fields[2] === fields[5];
+}
+
+// Types the text into a session through the master side of its pty, as the terminal does for a paste, then presses Enter.
+// The fd is non-blocking and the pty takes a few KiB at a time, so a full pty is tried again for up to 3 s.
+async function pasteToPty(fd: number, text: string, write: (fd: number, data: Uint8Array) => number): Promise<ClaudeNativeOutcome> {
+  const payload = Buffer.from(`\x1b[200~${text.replaceAll('\t', '    ').replaceAll('\n', '\r')}\x1b[201~`, 'utf8');
+  const deadline = Date.now() + 3000;
+  let off = 0;
+  while (off < payload.length) {
+    try { off += write(fd, payload.subarray(off, off + 1024)); } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code === 'EAGAIN' && Date.now() < deadline) { await new Promise(resolve => setTimeout(resolve, 10)); continue; }
+      if (off === 0) throw error;
+      // A part is in the prompt box: end the paste, and do not press Enter on a cut message.
+      try { write(fd, Buffer.from('\x1b[201~')); } catch { /* The pty is still full. */ }
+      return 'sent';
+    }
+  }
+  try { write(fd, Buffer.from('\r')); } catch { /* Text is in the box. */ }
   return 'sent';
 }
 
@@ -178,7 +211,7 @@ export async function deliverClaudeNative(
       try { ssOut = await runFile('ss', ['-xpH']); } catch { return 'fallback'; }
       const peerInode = parseSsPeerInode(ssOut, sock[1]!);
       if (!peerInode) return 'fallback';
-      const peer = await findSocketPeerFd(peerInode, listDir, readLink);
+      const peer = await findProcFd(listDir, readLink, link => link === `socket:[${peerInode}]`);
       if (!peer) return 'fallback';
       const fds = getFd(peer.pid, peer.fd);
       if (!fds) return 'fallback';
@@ -224,6 +257,26 @@ export async function deliverClaudeNative(
       }
       try { await runFile('tmux', ['send-keys', '-t', pane, 'Enter']); } catch { /* Text is in the box. */ }
       return 'sent';
+    }
+    // Any other terminal: the process that holds the master side of the session's pty is the terminal. A copy of its fd
+    // (pidfd_getfd, so ptrace_scope 0) takes typed text. Not possible or not safe: fallback, with nothing written.
+    const pts = /^\/dev\/pts\/([0-9]+)$/.exec(fd0)?.[1];
+    if (!pts) return 'fallback';
+    const masterInfo = async (path: string) => { try { return ptyMasterInfo(await readText(path, 'utf8')); } catch { return null; } };
+    try { if (!inForeground(await readText(`/proc/${pid}/stat`, 'utf8'))) return 'fallback'; } catch { return 'fallback'; }
+    const holder = await findProcFd(listDir, readLink, async (link, holderPid, holderFd) =>
+      (link === '/dev/ptmx' || link === '/dev/pts/ptmx') && (await masterInfo(`/proc/${holderPid}/fdinfo/${holderFd}`))?.index === pts);
+    const fds = holder && getFd(holder.pid, holder.fd);
+    if (!fds) return 'fallback';
+    try {
+      // The copy names its own pty (the holder can reuse the fd number after the scan). A blocking fd could stop the relay on a full pty.
+      const copy = await masterInfo(`/proc/self/fdinfo/${fds.dupFd}`);
+      if (copy?.index !== pts || !copy.nonBlocking) return 'fallback';
+      if (!recheck()) return 'target-changed';
+      return await pasteToPty(fds.dupFd, clean, write);
+    } catch { return 'fallback'; } finally {
+      try { close(fds.dupFd); } catch { /* Ignore close error. */ }
+      try { close(fds.pidfd); } catch { /* Ignore close error. */ }
     }
   }
 
