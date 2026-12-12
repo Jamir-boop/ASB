@@ -1041,9 +1041,9 @@ for (const [name, source, expected] of [
 test('sendName T5 Claude rules 4 and 7 are exact and other rules stay unchanged', async () => {
   const skill = await readFile(path.join(ROOT, 'bridge/agent-skills/claude/bridge/SKILL.md'), 'utf8');
   const unchanged = skill.slice(0, skill.indexOf('7. ')).split('\n').filter((line) => !line.startsWith('4. ')).join('\n');
-  assert.equal(digest(unchanged), 'cdbdf1014620c847a9e26f0fb7da7ccfe540c70c214dca7426010ffd88093840');
+  assert.equal(digest(unchanged), '99aa5b587733b431a0c3fbb0d98f0bde5d3bc2338d328b25e4ff7e52d76e7edf');
   assert.equal(skill.split('\n').find((line) => line.startsWith('4. ')), "4. Send all in one message. Put more than about 2,000 characters in a file, and send the path.");
-  assert.equal(skill.slice(skill.indexOf('7. ')).trimEnd(), "7. An `asb:<m>/<h>` or `asb:1/...` session reference is not a `SendMessage` target. Never take an ID out of it. Send to the `Send name` of `asb agent resolve-session <reference>`. Else tell the user.");
+  assert.equal(skill.slice(skill.indexOf('7. '), skill.indexOf('\n8. ')).trimEnd(), "7. An `asb:<m>/<h>` or `asb:1/...` session reference is not a `SendMessage` target. Never take an ID out of it. Send to the `Send name` of `asb agent resolve-session <reference>`. Else tell the user.");
 });
 
 test('bridge status reports extra Claude homes and live receiver ids', async (t) => {

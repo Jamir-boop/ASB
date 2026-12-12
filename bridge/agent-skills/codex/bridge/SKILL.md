@@ -1,6 +1,6 @@
 ---
 name: bridge
-description: Use for asb: session references and messages to Claude Code or Codex sessions.
+description: Use for asb: session references, messages to Claude Code or Codex sessions, and messages to Claude Duet or other connector accounts.
 ---
 
 # ASB Bridge for Codex
@@ -11,3 +11,4 @@ description: Use for asb: session references and messages to Claude Code or Code
 4. If a peer is not in the list, it is not running or not open. Ask the user. Do not say that it ended.
 5. Before two agents edit one repository, agree which agent owns which files. The bridge has no locks.
 6. Never send a secret, a credential, or an `.env` value to another agent.
+7. To message Claude Duet or another AI account that is paired with the ASB connector (not a session on this PC), run `asb connector send --name <label> --from "<your session name>" "<text>"`. `asb connector list` shows the labels; the first account is `default`. Give `-` as the text to read it from stdin. The account gets the message only when it calls its `inbox` tool: there is no receipt and no reply here. Do not send again.
