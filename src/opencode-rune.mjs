@@ -88,17 +88,16 @@ async function readRuneSessions(procDir, database) {
     const windows = JSON.parse(settings[0].value);
     if (!Array.isArray(windows) || !windows.length || windows.length > 16
       || windows.some((id) => typeof id !== 'string' || !/^[A-Za-z0-9]{1,64}$/.test(id))) return new Set();
-    const names = new Set(windows.map((id) => `opencode.window.${id}.dat`));
-    const rows = await query(`SELECT name, value FROM state WHERE name IN ('${[...names].join("','")}') AND key='lastActiveUrl'
+    const names = windows.map((id) => `'opencode.window.${id}.dat'`).join(',');
+    const rows = await query(`SELECT value FROM state WHERE name IN (${names}) AND key='lastActiveUrl'
       AND length(CAST(value AS BLOB)) <= 4096 LIMIT 17`);
-    if (rows.length !== names.size) return new Set();
     const sessions = new Set();
-    for (const { name, value } of rows) {
-      if (!names.delete(name) || typeof value !== 'string') return new Set();
-      const url = JSON.parse(value);
+    for (const { value } of rows) {
+      if (typeof value !== 'string') continue;
+      let url;
+      try { url = JSON.parse(value); } catch { continue; }
       const id = typeof url === 'string' && /\/session\/(ses_[A-Za-z0-9]{1,64})$/.exec(url)?.[1];
-      if (!id) return new Set();
-      sessions.add(id);
+      if (id) sessions.add(id);
     }
     return sessions;
   });
@@ -108,7 +107,8 @@ let runeScan;
 export async function openCodeRuneSessions({ platform = process.platform, procDir = '/proc', env = process.env,
   homeDir = os.homedir(), nowMs = Date.now() } = {}) {
   if (platform !== 'linux') return new Set();
-  const database = path.join(env.XDG_DATA_HOME || path.join(homeDir, '.local', 'share'), 'rune-opencode', 'opencode.sqlite');
+  const dataHome = path.isAbsolute(env.XDG_DATA_HOME || '') ? env.XDG_DATA_HOME : path.join(homeDir, '.local', 'share');
+  const database = path.join(dataHome, 'rune-opencode', 'opencode.sqlite');
   while (runeScan?.pending && (runeScan.procDir !== procDir || runeScan.database !== database)) await runeScan.result;
   if (runeScan?.procDir === procDir && runeScan.database === database && (runeScan.pending || nowMs >= runeScan.atMs && nowMs - runeScan.atMs < 5000)) return runeScan.result;
   const entry = { procDir, database, atMs: nowMs, pending: true };

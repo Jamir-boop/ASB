@@ -130,11 +130,12 @@ test('a link needs a Rune scheme, 1 to 256 UTF-8 bytes, no control character, an
 const openCodeThread = (id = 'ses_one', extra = {}) => ({ id, externalId: id, provider: 'opencode', source: 'opencode-db', title: id,
   cwd: '/made-up/work', createdAtMs: now - 60_000, updatedAtMs: now - 1_000, lifecycleRunning: false, ...extra });
 
-test('only a live Rune window contributes a session, and bad state clears the whole scan', { skip: process.platform !== 'linux' }, async (t) => {
+test('live Rune windows contribute sessions independently, with an absolute data home or the default', { skip: process.platform !== 'linux' }, async (t) => {
   const procDir = await temp(t);
-  const dir = path.join(procDir, 'rune-opencode');
-  await mkdir(dir);
-  const options = { procDir, homeDir: procDir, env: { XDG_DATA_HOME: procDir }, platform: 'linux', nowMs: now };
+  const dataHome = path.join(procDir, '.local', 'share');
+  const dir = path.join(dataHome, 'rune-opencode');
+  await mkdir(dir, { recursive: true });
+  const options = { procDir, homeDir: procDir, env: { XDG_DATA_HOME: dataHome }, platform: 'linux', nowMs: now };
   const scan = async () => {
     options.nowMs += 5000;
     return [...await openCodeRuneSessions(options)];
@@ -163,7 +164,15 @@ test('only a live Rune window contributes a session, and bad state clears the wh
   assert.deepEqual([...await openCodeRuneSessions(options)], ['ses_one']);
   assert.deepEqual(await scan(), []);
   await writeFile(comm, 'opencode-rune');
-  for (const value of ['bad', '["ab12","missing"]', '["bad-id"]', JSON.stringify(Array(17).fill('ab12'))]) {
+  options.env.XDG_DATA_HOME = 'relative';
+  assert.deepEqual(await scan(), ['ses_one']);
+  setWindows('["ab12","other"]');
+  assert.deepEqual(await scan(), ['ses_one']);
+  for (const value of ['"/server/x/home"', 'bad', null, '42', JSON.stringify('x'.repeat(4096) + '/session/ses_two')]) {
+    put.run('opencode.window.other.dat', 'lastActiveUrl', value);
+    assert.deepEqual(await scan(), ['ses_one']);
+  }
+  for (const value of ['bad', '["bad-id"]', JSON.stringify(Array(17).fill('ab12'))]) {
     setWindows(value);
     assert.deepEqual(await scan(), []);
   }

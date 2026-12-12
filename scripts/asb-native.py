@@ -12889,7 +12889,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         open_caption = "Waits for your permission." if row.get("actionRequired") else "Waits for your answer." if row.get("questionPending") \
             else model["note"] if row.get("processEnded") and attention_indicator(row, True) == "alert" \
             else row.get("reason", "") if row.get("state") == "unknown" else ""
-        if row.get("inRune"):
+        if row.get("inRune") and not open_caption:
             open_caption = "Open in Rune now."
         if row.get("canFocus") and not open_caption:
             open_caption = "CLI session. Opens its kitty window."

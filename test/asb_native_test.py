@@ -3657,17 +3657,17 @@ class WidgetCheck(unittest.TestCase):
 
     def test_opencode_rune_row_opens_in_rune_with_its_panel_label_and_caption(self):
         rune = {"provider": "opencode", "providerLabel": "OpenCode", "opensInRune": True}
-        rows = [self.card_row("rune", **rune), self.card_row("kitty", **{**rune, "opensInKitty": True})]
+        rows = [self.card_row("rune", **rune), self.card_row("kitty", **{**rune, "opensInKitty": True}),
+                self.card_row("question", inRune=True, questionPending=True, state="waiting", **rune)]
         window = self.card_board(rows)
-        for identity in ("rune", "kitty"):
+        for identity, caption in (("rune", "Opens in OpenCode Rune."), ("kitty", "Opens in kitty."), ("question", "Waits for your answer.")):
             with self.subTest(row=identity):
                 card = window.card_for(identity)
                 self.assertTrue(card.get_activatable())
                 window.show_context(card); self.drain(.2)
                 button = window.context_menu.asb_open
                 self.assertEqual(button.asb_label.get_label(), "Open in OpenCode Rune")
-                self.assertEqual(button.asb_caption.get_label(),
-                                 "Opens in kitty." if identity == "kitty" else "Opens in OpenCode Rune.")
+                self.assertEqual(button.asb_caption.get_label(), caption)
                 self.assertTrue(button.get_sensitive())
                 self.assertFalse(button.has_css_class("asb-panel-where"))
                 window.context_menu.popdown(); self.drain(.1)
