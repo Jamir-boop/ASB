@@ -1,3 +1,5 @@
+import { Readable } from 'node:stream';
+import { connectorInboxDir } from '../src/connector-inbox.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
@@ -73,7 +75,7 @@ async function fixture(t) {
   const cli = async (...args) => {
     const out = [];
     const err = [];
-    const code = await main(args, { env, platform: 'linux', print: (line) => out.push(line), printError: (line) => err.push(line) });
+    const code = await main(args, { env, platform: 'linux', stdin: Readable.from(['from stdin']), print: (line) => out.push(line), printError: (line) => err.push(line) });
     return { code, out: out.join('\n'), err: err.join('\n') };
   };
   const config = async () => JSON.parse(await readFile(connectorPath(env, 'linux'), 'utf8'));
@@ -81,7 +83,7 @@ async function fixture(t) {
   // The connector as `asb connector run` makes it, on a free port: it reads the file again when it changes. A config object in
   // place of the loader serves that fixed config (for example an old copy).
   const serve = async (source = configLoader(env, 'linux')) => {
-    const server = createConnector(source, { version: '1.21.0', duetDir: duetRowsDir(env, 'linux') });
+    const server = createConnector(source, { version: '1.21.0', duetDir: duetRowsDir(env, 'linux'), inboxDir: connectorInboxDir(env, 'linux') });
     const port = await listen(server);
     t.after(() => close(server));
     let paths = {};
@@ -130,7 +132,7 @@ tlsTest('asb connector pair makes a device that can only read, and the board too
   assert.equal(hello.json.result.serverInfo.name, 'asb-connector');
   assert.equal((await post({ jsonrpc: '2.0', method: 'notifications/initialized' })).status, 202);
   const listed = await post({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, { headers: { 'mcp-protocol-version': '2025-06-18' } });
-  assert.deepEqual(listed.json.result.tools.map((tool) => tool.name), ['board', 'send_message', 'duet_sync']);
+  assert.deepEqual(listed.json.result.tools.map((tool) => tool.name), ['board', 'send_message', 'duet_sync', 'inbox']);
   assert.equal(listed.json.result.tools[0].annotations.readOnlyHint, true);
 
   const board = await call('board');
@@ -218,7 +220,7 @@ tlsTest('the connector endpoint answers only its secret path, POST, and matching
   assert.equal(discover.json.result._meta['io.modelcontextprotocol/serverInfo'].name, 'asb-connector');
   const tools = await modern('tools/list');
   assert.equal(tools.json.result.resultType, 'complete');
-  assert.equal(tools.json.result.tools.length, 3);
+  assert.equal(tools.json.result.tools.length, 4);
   const board = await modern('tools/call', { name: 'board', arguments: {} }, { 'mcp-name': 'board' });
   assert.equal(board.json.result.resultType, 'complete');
   assert.equal(JSON.parse(board.json.result.content[0].text).total, 6);
@@ -486,4 +488,27 @@ tlsTest('duet_sync saves the list of its own label for the board, and unpair rem
   assert.equal((await loadDuetRows({ dir }))[0].reason, 'Removed from the Claude Duet list.');
   assert.equal((await cli('unpair', '--all')).code, 0);
   assert.deepEqual(await loadDuetRows({ dir }), []);
+});
+
+tlsTest('send and inbox use only the paired label, and unpair removes only its queue', async (t) => {
+  const { env, cli, serve } = await fixture(t);
+  assert.ok(RUNTIME_FILES.includes('src/connector-inbox.mjs'));
+  for (const args of [['send'], ['send', 'one', 'two'], ['run', 'hello']]) assert.equal((await cli(...args)).code, 2);
+  assert.equal((await cli('pair')).code, 0);
+  assert.match((await cli('send', '--name', 'work', 'hello')).err, /No connector has the label "work"/);
+  assert.equal((await cli('pair', '--name', 'work')).code, 0);
+  const { call } = await serve();
+  assert.equal((await call('inbox')).text, 'No messages.');
+  assert.equal((await cli('send', 'hello')).out, 'Queued message 1 for "default". The account reads it with the inbox tool.');
+  assert.equal((await call('inbox', {}, 'work')).text, 'No messages.');
+  assert.equal((await cli('send', '--name', 'work', '--from', 'my session', 'hello')).code, 0);
+  assert.match((await call('inbox', {}, 'work')).text, /^#1 \S+Z from my session:\nhello$/);
+  assert.equal((await cli('send', '-')).code, 0);
+  assert.equal((await call('inbox', { ack_through: '1' })).isError, true);
+  assert.match((await call('inbox')).text, /^#1 \S+Z from PC session:\nhello\n\n#2 \S+Z from PC session:\nfrom stdin$/);
+  assert.match((await call('inbox', { ack_through: 1 })).text, /^#2 \S+Z from PC session:\nfrom stdin$/);
+  assert.equal((await cli('unpair', '--name', 'work')).code, 0);
+  const dir = connectorInboxDir(env, 'linux');
+  await assert.rejects(stat(path.join(dir, 'work.json')), { code: 'ENOENT' });
+  assert.match((await call('inbox')).text, /^#2 /);
 });

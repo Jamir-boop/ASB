@@ -416,6 +416,7 @@ The same actions work from a terminal while the engine runs. Network access must
 | `asb connector run` | Run the connector on `127.0.0.1` for every label until you stop it. A new pairing works without a restart. You give this port a public HTTPS address yourself. |
 | `asb connector list` | Print each label, whether it can send messages, and its device ID. It never prints a secret or token. |
 | `asb connector url [--name <label>]` | Print the path `/mcp/<secret>` of one label, to copy into Claude. |
+| `asb connector send [--name <label>] [--from <name>] <text\|->` | Leave one message for a paired account. The default label is `default`. The default sender is `PC session`. Use `-` to read from stdin. The account reads the message with `inbox`. |
 | `asb connector unpair [--name <label> \| --all]` | Remove the device and the URL secret of one label (default `default`), or of all labels. |
 
 See [Claude connector](README.md#claude-connector-optional).
