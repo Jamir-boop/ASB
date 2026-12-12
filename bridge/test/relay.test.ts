@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { hopChain, inbox, peers, processStart, sendFrames, socketPath, userFrame, type Frame } from '../src/claude';
+import { claudeInputLine } from '../src/claude-input';
 import { outboundServer, type ExactReceipt } from '../src/outbound';
 import { agyPhoneDrop, engineCaller, forwardOutcome, phoneName, proxyName, proxyPlan, receiptParts, type ExactEntry, type Home, type RemotePeer } from '../src/relay';
 import { until } from './until';
@@ -601,6 +602,108 @@ linux('/outbox writes the receipt of an exact member send to the receiver outbox
   } finally {
     relay?.child.kill('SIGKILL');
     await close();
+    engine.stop(true);
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 30_000);
+
+linux('/deliver-bound with phoneInput sends phone-input to bridge hosts, native line to Claude stream-json, and falls back to userFrame', async () => {
+  const root = mkdtempSync('/tmp/asb-relay-phone-input-');
+  mkdirSync(join(root, 'claude', 'sessions'), { recursive: true, mode: 0o700 });
+  mkdirSync(join(root, 's'), { mode: 0o700 });
+  const home1 = join(root, 'claude');
+  const engine = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request) {
+    if (request.headers.get('x-asb-source-token') !== SOURCE_TOKEN) return new Response(null, { status: 403 });
+    const path = new URL(request.url).pathname;
+    if (path === '/api/relay/homes') return Response.json({ machineId: 'a'.repeat(16), machineName: 'alpha',
+      homes: [{ path: home1, remoteClaude: 'auto', hasRemoteControl: false }] });
+    if (path === '/api/relay/remote-peers') return Response.json({ peers: [] });
+    return Response.json({ ok: true, outcome: 'socket-written' });
+  } });
+
+  const makeTarget = async (name: string, entrypoint: string, peerFeatures: string[], cmd?: string[]) => {
+    const child = Bun.spawn(cmd ?? ['cat'], { stdin: 'pipe', stdout: cmd ? 'pipe' : 'ignore', stderr: 'ignore' });
+    if (cmd) await Bun.sleep(40);
+    const frames: Frame[] = [];
+    const box = await inbox(join(root, 's'), frame => frames.push(frame), `${child.pid}.sock`);
+    const sessionId = randomUUID();
+    const procStart = await processStart(child.pid);
+    writeFileSync(join(home1, 'sessions', `${child.pid}.json`), JSON.stringify({
+      pid: child.pid, sessionId, messagingSocketPath: socketPath(box.address),
+      cwd: '/tmp', name, peerProtocol: 1, peerFeatures, procStart, status: 'idle', entrypoint,
+    }), { mode: 0o600 });
+    return { child, sessionId, pid: child.pid, procStart, messagingSocketPath: socketPath(box.address), frames,
+      close: async () => { await box.close(); if (child.exitCode === null) child.kill('SIGKILL'); await child.exited; } };
+  };
+
+  const bridgeTargets = [
+    await makeTarget('oc-1', 'opencode-asb-bridge', ['phone-input']),
+    await makeTarget('cx-1', 'codex-asb-bridge', ['phone-input']),
+    await makeTarget('ag-1', 'agy-asb-bridge', ['phone-input']),
+  ];
+  const claudeFallback = await makeTarget('cl-fallback', 'cli', []);
+  const claudeNative = await makeTarget(
+    'cl-native', 'cli', [],
+    [process.execPath, '-e', 'const t = await new Response(Bun.stdin.stream()).text(); process.stdout.write(t);', '--', '--input-format', 'stream-json'],
+  );
+
+  let relay: Relay | undefined;
+  try {
+    relay = await startRelay(engine.port!, join(root, 'relay'));
+    const sender = { machineId: 'a'.repeat(16), sessionId: randomUUID(), name: 'Phone', mode: 'unknown', agent: 'phone' };
+    const callBound = async (target: Awaited<ReturnType<typeof makeTarget>>, text: string, phoneInput: string) => {
+      const msgId = randomUUID();
+      const res = await fetch(`http://127.0.0.1:${relay!.port}/deliver-bound`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${relay!.token}` },
+        body: JSON.stringify({
+          binding: {
+            registryHome: realpathSync(join(home1, 'sessions')),
+            runtimeSessionId: target.sessionId,
+            pid: target.pid,
+            procStart: target.procStart,
+            messagingSocketPath: target.messagingSocketPath,
+            msgId,
+            expiresAtMs: Date.now() + 10_000,
+          },
+          sender,
+          message: { msgId, text, hopChain: [] },
+          phoneInput,
+        }),
+      });
+      return { msgId, reply: await res.json() };
+    };
+
+    // OpenCode, Codex, and agy targets receive a phone-input frame with raw text and no mac/expiry.
+    for (const target of bridgeTargets) {
+      const { msgId, reply } = await callBound(target, 'fallback text', 'raw phone text');
+      expect(reply).toEqual({ outcome: 'submitted' });
+      const frame = await until(() => target.frames.find(item => item.type === 'phone-input' && item.msg_id === msgId));
+      expect(frame).toMatchObject({ msgV: 1, type: 'phone-input', msg_id: msgId, session_id: target.sessionId, text: 'raw phone text' });
+      expect('mac' in frame).toBe(false);
+      expect('expires_at' in frame).toBe(false);
+    }
+
+    // Claude target without stream-json/TTY falls back to peer userFrame with message.text.
+    {
+      const { msgId, reply } = await callBound(claudeFallback, 'fallback peer text', 'raw phone text');
+      expect(reply).toEqual({ outcome: 'submitted' });
+      const frame = await until(() => claudeFallback.frames.find(item => item.type === 'user' && item.msg_id === msgId));
+      expect(frame.type === 'user' && frame.message.content).toContain('\nfallback peer text\n');
+    }
+
+    // Claude target with --input-format stream-json and pipe stdin receives native JSON line and replies submitted.
+    {
+      const { reply } = await callBound(claudeNative, 'fallback text', 'native claude text');
+      expect(reply).toEqual({ outcome: 'submitted' });
+      claudeNative.child.stdin.end();
+      const received = await new Response(claudeNative.child.stdout!).text();
+      expect(received).toBe(claudeInputLine('native claude text'));
+      expect(claudeNative.frames).toEqual([]);
+    }
+  } finally {
+    relay?.child.kill('SIGKILL');
+    for (const target of [...bridgeTargets, claudeFallback, claudeNative]) await target.close();
     engine.stop(true);
     rmSync(root, { recursive: true, force: true });
   }

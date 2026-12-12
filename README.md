@@ -104,7 +104,19 @@ The first command of a new session can get no card. The first command after a ti
 
 ## Send a message from the phone
 
-In Preferences > Phone, turn on **Send messages from phones** (off by default, under **Send message text to phones**). Then the Chat screen of an open Claude Desktop Code session on the paired PC has a message field at the bottom. The message (up to 4,000 characters) goes into the session as a message from `Phone`, and the chat shows it on your side as `You, from the phone`. A session that is not open on the PC shows `Open the session on the PC to send a message.` (or `Read-only on the phone. To reply, use the session on the PC.` when it cannot open from the phone). Type `@` in the message field to mention another session by its short reference. If delivery is not confirmed, the phone shows `Delivery not confirmed. Retry will not send a duplicate.`, and Retry reuses the same message ID. The ASB message relay sends it, so the PC needs Bun. Claude sessions in bypass mode take phone messages only with crossSessionInbound set to accept. Update the phone app for the message field. Codex and OpenCode sessions with the Bridge take one too, and show it as not confirmed. An Antigravity CLI (agy) session with a live Bridge takes one when you tap its card (the session has no chat to read, so the screen is send-only); it is typed into the session on the PC at its next prompt, and the phone says `Sent. The session gets it when it is at its prompt.`
+In Preferences > Phone, turn on **Send messages from phones**. It is off by default. You do not need **Send message text to phones** to send a message or a file. You still need it to read chat or answer questions. Tap a live session on the phone and use its message field. The PC needs Bun for the ASB message relay. Install ASB Bridge for Codex, OpenCode, and agy.
+
+Where native input is available, a phone message arrives as input from you:
+
+- Codex Desktop and CLI get a user turn. OpenCode gets a user prompt.
+- ASB types the text into Antigravity CLI (agy).
+- On Linux, Claude Desktop Code gets a user turn through its `stream-json` input with a human origin. This needs `kernel.yama.ptrace_scope` set to `0`. ASB types into Claude Code CLI in kitty or tmux.
+
+Without a native route, ASB sends a peer message from `Phone`. A peer message starts with `Peer message <id> from <name>, sessionId <id>` where the app uses a text header. For Claude sessions in bypass mode, peer delivery needs `crossSessionInbound` set to `accept`.
+
+A message can have up to 12,000 code points (4,000 for agy). Each phone can send up to 20 messages and upload up to 80 files in any 60-second period. The message limit includes messages that the paired PC forwards to other machines. You can attach up to 4 files per message (10 MiB each).
+
+If the session is not live, open it on the PC before you send. Type `@` in the message field to mention a session by its short reference. If delivery is not confirmed, the phone shows `Delivery not confirmed. Retry will not send a duplicate.` Retry uses the same message ID.
 
 With ASB Bridge `0.11.4` or later, the phone shows `Not delivered` above the message field when a local agy session reports a drop. The note shows the reason and a short preview. It is not a notification and does not apply to sessions on other PCs.
 
@@ -113,7 +125,7 @@ With ASB Bridge `0.11.4` or later, the phone shows `Not delivered` above the mes
 `asb connector` lets Claude (claude.ai and the Claude apps) see your board and message your sessions, as a custom connector. It is off until you pair it, and it has two tools:
 
 - `board`: the sessions on the board with their app, machine, state, and what they need from you.
-- `send_message`: a message to one live session. It uses the route of [Send a message from the phone](#send-a-message-from-the-phone), so it goes through ASB Bridge, has the same limits, and needs the same two switches in Preferences > Phone.
+- `send_message`: a message to one live session. It uses the route of [Send a message from the phone](#send-a-message-from-the-phone), so the session gets it the way it gets a phone message (as input from you where the app has native input), with the same limits and the same switch in Preferences > Phone.
 
 The connector is a paired device of phone access with the name **Claude connector**. It cannot answer questions, approve requests, or read chats.
 

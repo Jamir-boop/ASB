@@ -112,11 +112,11 @@ const TOOLS = [
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     annotations: { readOnlyHint: true, openWorldHint: false } },
   { name: 'send_message', title: 'Message a session',
-    description: 'Send a message to one live session on the board, through ASB Bridge. The agent in that session reads it as a message '
-      + `from the device "${DEVICE_NAME}" and acts on it. Works only for a row with can_message true, and only while the PC owner `
-      + 'allows messages for this connector. At most 6 messages a minute.',
+    description: 'Send a message to one live session on the board, the way a paired phone does. The agent in that session gets it as input '
+      + 'from the user (or, where the app has no such input, as a peer message with the sender name Phone) and acts on it. Works only for a row with '
+      + 'can_message true, and only while the PC owner allows messages for this connector. At most 20 messages a minute.',
     inputSchema: { type: 'object', properties: { session_id: { type: 'string', description: 'The id of a board row with can_message true.' },
-      text: { type: 'string', description: 'The message text, at most 4000 characters.' } }, required: ['session_id', 'text'],
+      text: { type: 'string', description: 'The message text, at most 12,000 characters (4,000 for an Antigravity CLI session).' } }, required: ['session_id', 'text'],
     additionalProperties: false },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false } },
 ];
@@ -158,10 +158,10 @@ async function callTool(name, input, gateway, request) {
     if (!id || id.length > 512 || typeof input.text !== 'string' || !input.text.trim()) return result('Give session_id (a board row id) and text.', true);
     const reply = await request(gateway, `/phone/v1/threads/${id}/message`,
       { method: 'POST', body: { messageId: randomBytes(16).toString('hex'), text: input.text } });
-    if (reply.status === 200) return result('Sent. The session gets it as a message through ASB Bridge.');
+    if (reply.status === 200) return result('Sent. The session gets it the way it gets a message from a phone.');
     // The two refusals that only the PC owner can change.
     if (reply.status === 403) return result(`${refused(reply)} The PC owner can allow messages for "${DEVICE_NAME}" in ASB Preferences > Phone.`, true);
-    if (reply.status === 404) return result('Messages from phones are off in ASB on the PC. The PC owner turns on "Send message text to phones" and "Send messages from phones" in Preferences > Phone.', true);
+    if (reply.status === 404) return result('Messages from phones are off in ASB on the PC. The PC owner turns on "Send messages from phones" in Preferences > Phone.', true);
     // A 5xx reply comes after the gateway or the engine passed the message on (a lost confirmation of another machine, too).
     if (reply.status >= 500) return result(NOT_CONFIRMED, true);
     return result(refused(reply), true);

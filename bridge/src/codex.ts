@@ -89,7 +89,7 @@ export function readCodexInputs(target: Target, threadId: string, awaiting: stri
     : withAppServer(target.path, threadId, server => server.inputs(awaiting));
 }
 
-export function deliverToCodex(target: Target, threadId: string, inputId: string, text: string) {
+export function deliverToCodex(target: Target, threadId: string, inputId: string, text: string, phone?: boolean) {
   return target.kind === 'desktop' ? deliverToDesktop(target.path, threadId, inputId, text)
-    : withAppServer(target.path, threadId, server => server.submit(inputId, text));
+    : withAppServer(target.path, threadId, server => server.submit(inputId, text, phone));
 }

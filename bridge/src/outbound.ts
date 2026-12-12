@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { authorized, findPeerProcess, frameSchema, peerAddress, peerKey, peers, SendRefused, sendFrames, uuid, type Frame, type Peer } from './claude';
+import { authorized, findPeerProcess, frameSchema, peerAddress, peerKey, peers, SendRefused, sendFrames, supportsPhoneInput, uuid, type Frame, type Peer } from './claude';
 import { checkSocket, isWindows, listenPrivate, outboxPath, pipeProof } from './platform';
 
 // The live target of one exact send, from the engine route /api/agent/resolve-bound.
@@ -31,11 +31,10 @@ type BoundCode = keyof typeof boundMessages;
 export const refuse = (code: BoundCode) => Object.assign(new SendRefused(`${boundMessages[code]} Nothing sent (${code}).`), { code });
 
 // The first frame carries the msgId of the binding, and each frame for a session names the bound one.
-function boundFrames(binding: Binding, list: unknown[]) {
-  const parsed = list.map(frame => frameSchema.safeParse(frame).data);
-  const first = parsed[0];
-  return first !== undefined && 'msg_id' in first && first.msg_id === binding.msgId && parsed.every(frame => frame !== undefined
-    && (frame.type === 'user' ? frame.session_id === binding.runtimeSessionId : frame.session_id === undefined || frame.session_id === binding.runtimeSessionId));
+function boundFrames(binding: Binding, list: (Frame | undefined)[]) {
+  const first = list[0];
+  return first !== undefined && 'msg_id' in first && first.msg_id === binding.msgId && list.every(frame => frame !== undefined
+    && (frame.session_id === binding.runtimeSessionId || (frame.type === 'control' && frame.session_id === undefined)));
 }
 
 // The one registry record that still has every bound field; else undefined.
@@ -52,7 +51,13 @@ export function boundPeer(configDir: string, binding: Binding): Peer | undefined
 // Each failure before the handoff is a proved not-sent; after the handoff the caller reports unknown.
 export async function sendBound(configDir: string, binding: Binding, list: unknown[], canWrite: () => boolean) {
   if (Date.now() >= binding.expiresAtMs) throw refuse('binding-expired');
-  const peer = boundFrames(binding, list) ? boundPeer(configDir, binding) : undefined;
+  const parsed = list.map(frame => frameSchema.safeParse(frame).data);
+  const phone = parsed.some(frame => frame?.type === 'phone-input');
+  const currentPeer = () => {
+    const peer = boundPeer(configDir, binding);
+    return peer && (!phone || supportsPhoneInput(peer)) ? peer : undefined;
+  };
+  const peer = boundFrames(binding, parsed) ? currentPeer() : undefined;
   if (!peer) throw refuse('target-changed');
   let code: BoundCode = 'target-changed';
   let handoff = false;
@@ -60,7 +65,7 @@ export async function sendBound(configDir: string, binding: Binding, list: unkno
     // sendFrames calls canWrite after connect and before the first byte.
     const written = await sendFrames(configDir, peer, list, { prove: true, canWrite: () => {
       if (Date.now() >= binding.expiresAtMs) code = 'binding-expired';
-      else if (!boundPeer(configDir, binding)) code = 'target-changed';
+      else if (!currentPeer()) code = 'target-changed';
       else if (!canWrite()) code = 'receiver-stopped';
       else handoff = true;
       return handoff;
@@ -123,7 +128,7 @@ export async function outboundServer(path: string, configDir: string, address: s
           socket.end(JSON.stringify({ applied: onReceipt(request.exactReceipt) }) + '\n');
           return;
         }
-        if (request.frames.some(frame => frame.from !== address)) throw new Error('Wrong sending task');
+        if (request.frames.some(frame => frame.type === 'phone-input' || frame.from !== address)) throw new Error('Wrong sending task');
         if ('binding' in request) {
           onRequest();
           const written = await sendBound(configDir, request.binding, request.frames, () => canWrite(request.frames));

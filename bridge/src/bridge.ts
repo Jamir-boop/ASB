@@ -2,7 +2,7 @@ import { Database } from 'bun:sqlite';
 import { mkdirSync, chmodSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
-import { accountReceipt, findPeer, findPeerProcess, hopChain, inbox, peerAddress, peers, privateDirectory, processStart, register, SendRefused, sendFrames, senderMode, serializeFrame, socketPath, userFrame, uuid, type Frame, type Peer } from './claude';
+import { accountReceipt, findPeer, findPeerProcess, hopChain, inbox, peerAddress, peers, privateDirectory, processStart, register, SendRefused, sendFrames, senderMode, serializeFrame, socketPath, userFrame, uuid, verifyPhoneInput, type Frame, type Peer } from './claude';
 import type { Runtime } from './desktop';
 import type { Inputs } from './desktop-input';
 import { deliverToCodex, readCodexInputs, readCodexRuntime, targetSchema, type Target } from './codex';
@@ -15,7 +15,7 @@ import { engineRequest, engineRuntime, remotePeers, type EngineRuntime, type Rem
 
 type Message = { id: string; peer_id: string; direction: string; text: string; status: string; turn_id: string | null;
   peer_address: string | null; peer_start: string | null; from_mode: string | null; expires_at: number | null; kind: string;
-  drop_reason: string | null; status_reason: string | null; desktop_input_id: string | null };
+  drop_reason: string | null; status_reason: string | null; desktop_input_id: string | null; phone_input: number };
 type Subscription = { id: string; peer_id: string; peer_address: string; peer_start: string | null; direction: string };
 export const policySchema = z.enum(['default', 'accept', 'hold', 'refuse']);
 type Policy = z.infer<typeof policySchema>;
@@ -50,7 +50,6 @@ export type Host = {
   entrypoint: 'codex-asb-bridge' | 'opencode-asb-bridge' | 'agy-asb-bridge';
   transport: string;
   remoteAgent: 'codex' | 'claude';
-  replyHint: string;
   identity: { pid: number };
   // Codex registers under its own title rule; OpenCode passes its nameBase and extra row fields.
   nameBase?: (cwd: string, sessionId: string) => string;
@@ -58,10 +57,11 @@ export type Host = {
   receiverError: string;
   runtime(): Promise<Runtime>;
   inputs(awaiting: string[]): Promise<Inputs>;
-  deliver(inputId: string, text: string, namedMessage?: boolean, agyQueue?: AgyQueue): Promise<{ status: string; turnId: string | null }>;
+  deliver(inputId: string, text: string, namedMessage?: boolean, agyQueue?: AgyQueue, phone?: boolean): Promise<{ status: string; turnId: string | null }>;
 };
 
-const messageBody = (message: Message) => /^<cross-session-message\s[^>]*>\n([\s\S]*)\n<\/cross-session-message>$/.exec(message.text)?.[1] ?? message.text;
+const messageBody = (message: Message) => message.phone_input ? message.text
+  : /^<cross-session-message\s[^>]*>\n([\s\S]*)\n<\/cross-session-message>$/.exec(message.text)?.[1] ?? message.text;
 
 // The phone reverse row of this home, by its session ID: it is write-only, so a send to it records and delivers nothing.
 const phoneRow = (configDir: string, sessionId: string) => peers(configDir).some(peer => peer.sessionId === sessionId
@@ -131,6 +131,7 @@ export class Bridge {
       awaiting_input: 'ALTER TABLE messages ADD COLUMN awaiting_input INTEGER NOT NULL DEFAULT 0',
       released_from_hold: 'ALTER TABLE messages ADD COLUMN released_from_hold INTEGER NOT NULL DEFAULT 0',
       native_input_id: 'ALTER TABLE messages ADD COLUMN native_input_id TEXT',
+      phone_input: 'ALTER TABLE messages ADD COLUMN phone_input INTEGER NOT NULL DEFAULT 0',
     })) {
       if (!columns.some(column => column.name === name)) this.db.exec(sql);
     }
@@ -166,14 +167,13 @@ export class Bridge {
       entrypoint: 'codex-asb-bridge',
       get transport() { return bridge.target().kind; },
       remoteAgent: 'codex',
-      replyHint: 'Reply with send_message.',
       identity: { pid: process.pid },
       receiverError: 'This Codex task has no active receiver or has more than one registration. The receiver starts at the first turn '
         + 'and when Codex loads a task that registered before. If it stays inactive during a turn, the plugin hooks are not trusted '
         + 'or the SessionStart hook failed: ask the user to check hook trust. No tool restarts it.',
       runtime: () => readCodexRuntime(bridge.target(), bridge.threadId),
       inputs: awaiting => readCodexInputs(bridge.target(), bridge.threadId, awaiting),
-      deliver: (inputId, text) => deliverToCodex(bridge.target(), bridge.threadId, inputId, text),
+      deliver: (inputId, text, _namedMessage, _agyQueue, phone) => deliverToCodex(bridge.target(), bridge.threadId, inputId, text, phone),
     };
   }
 
@@ -262,10 +262,10 @@ export class Bridge {
       // One socket name per receiver process: Codex uses its own PID, OpenCode the placeholder PID.
       this.listener = await inbox(directory, frame => {
         if (this.closing) return;
-        if (frame.type === 'user') this.incomingMessages++;
+        if (frame.type !== 'control') this.incomingMessages++;
         void this.exclusive(async () => {
           try { await this.receive(frame); }
-          finally { if (frame.type === 'user') this.incomingMessages--; }
+          finally { if (frame.type !== 'control') this.incomingMessages--; }
           await this.flushIdle();
         }).catch(() => console.error('Peer message handling failed; inspect bridge status.'));
       }, `${this.host.identity.pid}.sock`, { token });
@@ -374,7 +374,7 @@ export class Bridge {
     if (latest === undefined) throw new SendRefused('Cannot determine the current input origin; no message was sent');
     if (latest === null) return [];
     const message = this.db.query<{ text: string }, [string]>(
-      "SELECT text FROM messages WHERE direction='in' AND kind='message' AND native_input_id=?").get(latest.id);
+      "SELECT text FROM messages WHERE direction='in' AND kind='message' AND phone_input=0 AND native_input_id=?").get(latest.id);
     return message ? hopChain(message.text) : [];
   }
 
@@ -578,6 +578,12 @@ export class Bridge {
     if (!peer) return;
     if (peer.procStart && await processStart(peer.pid) !== peer.procStart) return;
     if (frame.session_id && frame.session_id !== this.threadId) return;
+    if (frame.type === 'phone-input') {
+      if (verifyPhoneInput(frame, peer, this.threadId)) {
+        await this.acceptIncoming(frame.msg_id, peer, frame.text, null, 'message', true);
+      }
+      return;
+    }
     if (frame.type === 'control') {
       if (frame.action === 'peer_message_status') {
         const status = frame.status === 'expired' && frame.status_detail === 'refused' ? 'refused' : frame.status;
@@ -619,9 +625,9 @@ export class Bridge {
     await this.acceptIncoming(frame.msg_id, peer, frame.message.content, senderMode(frame.message.content) ?? null, 'message');
   }
 
-  private async acceptIncoming(id: string, peer: Peer, text: string, mode: string | null, kind: string) {
-    const result = this.db.run("INSERT OR IGNORE INTO messages (id,peer_id,direction,text,status,peer_address,peer_start,from_mode,kind) VALUES (?,?,'in',?,'pending',?,?,?,?)",
-      [id, peer.sessionId, text, peerAddress(peer.messagingSocketPath), peer.procStart ?? null, mode, kind]);
+  private async acceptIncoming(id: string, peer: Peer, text: string, mode: string | null, kind: string, phone = false) {
+    const result = this.db.run("INSERT OR IGNORE INTO messages (id,peer_id,direction,text,status,peer_address,peer_start,from_mode,kind,phone_input) VALUES (?,?,'in',?,'pending',?,?,?,?,?)",
+      [id, peer.sessionId, text, peerAddress(peer.messagingSocketPath), peer.procStart ?? null, mode, kind, Number(phone)]);
     if (result.changes === 0) return;
     const message = this.db.query<Message, [string]>('SELECT * FROM messages WHERE id=?').get(id);
     if (message) await this.route(message);
@@ -637,6 +643,7 @@ export class Bridge {
   }
 
   private async route(message: Message) {
+    if (message.phone_input) { await this.deliver(message); return; }
     const decision = this.decision();
     if (decision === 'accept') { await this.deliver(message); return; }
     if (message.kind === 'idle-notice') {
@@ -812,7 +819,7 @@ export class Bridge {
     }).immediate();
     if (claim === 'unchanged') return;
     if (claim === 'full') { await this.receipt(message, 'dropped', 'queue-full'); return; }
-    if (message.kind === 'message') {
+    if (message.kind === 'message' && !message.phone_input) {
       const reason = this.guard.admit(`${message.peer_address}:${message.peer_start ?? ''}`, body, hopChain(message.text), this.ownHop());
       if (reason) {
         this.db.run("UPDATE messages SET status='dropped',drop_reason=?,awaiting_input=0 WHERE id=?", [reason, message.id]);
@@ -825,14 +832,17 @@ export class Bridge {
 
   private async deliverToHost(message: Message, inputId: string, body = messageBody(message)) {
     try {
-      const { sessionId, name } = this.currentPeer(message);
-      const embedInput = this.host.transport === 'app-server' ? inputId : undefined;
-      const text = `${peerHeader(sessionId, name, embedInput, this.host.replyHint)}\n${body}`;
+      let text = body;
+      if (!message.phone_input) {
+        const { sessionId, name } = this.currentPeer(message);
+        const embedInput = this.host.transport === 'app-server' ? inputId : undefined;
+        text = `${peerHeader(sessionId, name, embedInput)}\n${body}`;
+      }
       const agyQueue = this.host.transport === 'agy' ? {
         expiresAt: message.expires_at,
         checkpoint: (expiresAt: number | null) => { this.db.run('UPDATE messages SET expires_at=? WHERE id=?', [expiresAt, message.id]); },
       } : undefined;
-      const result = await this.host.deliver(inputId, text, message.kind === 'message', agyQueue);
+      const result = await this.host.deliver(inputId, text, message.kind === 'message', agyQueue, Boolean(message.phone_input));
       this.db.run('UPDATE messages SET status=?,turn_id=? WHERE id=?', [result.status, result.turnId, message.id]);
       if (message.status === 'held' && this.host.transport !== 'agy') await this.receipt(message, 'delivered');
     } catch (error) {

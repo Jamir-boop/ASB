@@ -275,13 +275,13 @@ posix('inbound delivery is synthetic steer; started when idle and steered when r
 
     const { peerHeader } = await import('../src/delivery');
     const sender = randomUUID();
-    const text = `${peerHeader(sender, 'codex-peer', undefined, row.host.replyHint)}\nhello opencode`;
-    expect(text).toContain('Reply with tools.asb_bridge.send_message.');
+    const text = `${peerHeader(sender, 'codex-peer')}\nhello opencode`;
+    expect(text).toContain('Peer message from codex-peer');
     expect(text).toContain(`sessionId ${sender}`);
     const result = await row.host.deliver(randomUUID(), text);
     expect(result.status).toBe('started');
     expect(fake.syntheticCalls[0]?.delivery).toBe('steer');
-    expect(fake.syntheticCalls[0]?.text).toContain('Reply with tools.asb_bridge.send_message.');
+    expect(fake.syntheticCalls[0]?.text).toContain('Peer message from codex-peer');
     expect(fake.syntheticCalls[0]?.text).toContain('hello opencode');
 
     co.running.add(openCodeId);
@@ -295,6 +295,36 @@ posix('inbound delivery is synthetic steer; started when idle and steered when r
     await resetCoordinator(co);
     rmSync(root, { recursive: true });
   }
+});
+
+posix('phone delivery uses session.prompt without metadata and records user input', async () => {
+  const promptCalls: Array<Record<string, unknown>> = [];
+  const fake = fakeCtx();
+  const session = {
+    ...fake.ctx.session,
+    async prompt(input: { sessionID: string; id: string; text: string; delivery: 'steer' }) {
+      promptCalls.push(input);
+      return { id: input.id, type: 'user' };
+    },
+  };
+  const host = createOpenCodeHost({
+    openCodeSessionId: 'ses_phone_1',
+    title: 'Phone Target',
+    session,
+    agent: fake.ctx.agent,
+    isRunning: () => false,
+    recentInputs: () => [],
+    pid: process.pid,
+  });
+  const result = await host.deliver(randomUUID(), 'hello from phone', true, undefined, true);
+  expect(result.status).toBe('started');
+  expect(fake.syntheticCalls).toHaveLength(0);
+  expect(promptCalls).toHaveLength(1);
+  expect(promptCalls[0]).toMatchObject({ sessionID: 'ses_phone_1', text: 'hello from phone', delivery: 'steer' });
+  expect(typeof promptCalls[0]!.id).toBe('string');
+  expect('metadata' in promptCalls[0]!).toBe(false);
+  expect((await host.peekLatest())?.kind).toBe('user');
+  expect((await host.peekLatest())?.text).toBe('hello from phone');
 });
 
 posix('a sender with any mode is delivered at once (no hold)', async () => {
@@ -846,7 +876,7 @@ posix('inbox.delivered frees the unread slot and human input resets the hop chai
 
 posix('after a reload the origin comes from context, else the exact refusal text', async () => {
   const { peerHeader } = await import('../src/delivery');
-  const header = peerHeader(randomUUID(), 'codex-peer', undefined, 'Reply with tools.asb_bridge.send_message.');
+  const header = peerHeader(randomUUID(), 'codex-peer');
   // After a reload the host map is empty: recentInputs reads ctx.session.context (async).
   const fake = fakeCtx();
   fake.ctx.session.context = async () => [{ id: 'msg_s', type: 'synthetic', text: `${header}\nfrom reload` }];

@@ -279,11 +279,13 @@ With `live: false` the card shows only the question and its `unavailable` line
 (default `Open the session on the PC to answer.`). A 409 or 429 reply shows the
 PC's `error` text on the card.
 While the PC sends `canMessage: true` for the row (hello `message`), the chat screen
-has a `Message` field at the bottom that grows up to 6 lines. From 3,600 code
-points, it shows a `N / 4,000` count (for example `4,333 / 4,000`). At 4,000, it shows `4,000 / 4,000 · Limit reached`
-in the error color and TalkBack says `4,000 character limit reached` once. Above
-4,000 code points, the count uses the error color, Send is disabled, and
-`Shorten to 4,000 characters to send.` appears. The field keeps
+has a `Message` field at the bottom that grows up to 6 lines. The send limit is
+12,000 code points (4,000 for Antigravity CLI). At 90% of the limit, the field
+shows a count, for example `10,800 / 12,000`. At the limit, the count adds
+`· Limit reached` in the error color and TalkBack says `12,000 character limit reached`
+once (with the applicable limit). Above the limit, the count uses the error color,
+Send is disabled, and a notice shows the applicable limit, for example
+`Shorten to 12,000 characters to send.` The field keeps
 up to 20,000 code points. If an edit exceeds that limit, the composer shows
 `Text was cut to 20,000 characters.` until the next edit. The count and the lines
 under the field use 12 sp with an 18 sp line height (a failed or refused status

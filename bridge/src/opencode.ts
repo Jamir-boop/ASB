@@ -206,8 +206,8 @@ async function recentInputs(instance: Instance, openCodeSessionId: string) {
     const value = unwrap<unknown>(await ctx.session.context({ sessionID: openCodeSessionId }));
     const rows = (Array.isArray(value) ? value : (value as { messages?: unknown[] })?.messages) ?? [];
     const mapped = [...rows].reverse().map(row => {
-      const message = row as { id?: string; type?: string; text?: string; content?: string };
-      const text = message.text ?? (typeof message.content === 'string' ? message.content : '');
+      const message = row as { id?: string; type?: string; text?: string; content?: string; payload?: { text?: string } };
+      const text = message.text ?? message.payload?.text ?? (typeof message.content === 'string' ? message.content : '');
       const kind = message.type === 'user' ? 'user' : message.type === 'synthetic' ? 'synthetic' : 'other';
       return { id: String(message.id ?? ''), kind: kind as 'user' | 'synthetic' | 'other', text };
     }).filter(row => row.id);

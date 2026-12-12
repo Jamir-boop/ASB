@@ -24,6 +24,11 @@ import { CLI_SESSION_IDS } from './session-targets.mjs';
 
 const gzipAsync = promisify(gzip);
 
+const PHONE_MESSAGE_LIMIT = 20;
+const PHONE_MESSAGE_WINDOW_MS = 60_000;
+const PHONE_MESSAGE_RETRY_TTL_MS = 10 * 60_000;
+// A group can have 64 phones (MAX_PHONES in machine-group.mjs).
+const PHONE_MESSAGE_RETRY_LIMIT = 64 * PHONE_MESSAGE_LIMIT * (PHONE_MESSAGE_RETRY_TTL_MS / PHONE_MESSAGE_WINDOW_MS);
 const PALETTE_KEYS = ['background', 'text', 'accent', 'muted', 'divider', 'success', 'warning'];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SOURCE_REVISION = /^[a-f0-9]{64}$/;
@@ -76,7 +81,7 @@ function questionTexts(dashboard, phoneRequests) {
 
 // The list text with `questionText` on each row that has a kept question text, and `question` and `approval` on each row with an
 // open phone request of that kind (a row can have both).
-function questionListText(dashboard, phoneRequests, hideMessage, drops) {
+function questionListText(dashboard, phoneRequests, hideMessage, drops, includeQuestionText = true) {
   const { generatedAtMs: _, ...rest } = dashboard;
   return JSON.stringify({ ...rest, threads: dashboard.threads.map((row) => {
     const requests = phoneRequests(row);
@@ -92,7 +97,8 @@ function questionListText(dashboard, phoneRequests, hideMessage, drops) {
       ...(approval ? { approval: { requestId: approval.requestId, ...approval.approval } } : {}),
       ...(hideMessage && row.canMessage === true ? { canMessage: false } : {}),
     };
-    return row[QUESTION_TEXT] || Object.keys(field).length ? { ...row, ...(row[QUESTION_TEXT] ? { questionText: row[QUESTION_TEXT] } : {}), ...field } : row;
+    const questionText = includeQuestionText ? row[QUESTION_TEXT] : null;
+    return questionText || Object.keys(field).length ? { ...row, ...(questionText ? { questionText } : {}), ...field } : row;
   }), summary: { ...(rest.summary || {}) } });
 }
 
@@ -314,9 +320,11 @@ export function createAsbServer({
     if (outcome?.outcome === 'not-sent') return notSent(outcome.reason);
     return { status: 200, body: { answered: true } };
   }
-  // The messages of phones on the way out (contract P2): once per (thread, messageId), a rate of 6 a minute per device, a live
-  // inbox and a running relay, then one `/deliver-bound` with the Phone sender.
+  // Phone messages (contract P2): once per (thread, messageId), a rate limit per device, a live inbox and a running relay,
+  // then one `/deliver-bound` with the Phone sender.
   const sentMessages = new Map();
+  // A pending request can fail. Keep its mark out of the cache for sent messages.
+  const localMessagesInFlight = new Map();
   // agy drops can arrive after the send reply. Keep only a short preview, never the framed message or an attachment path.
   const agyPhoneSends = new Map();
   const undelivered = new Map();
@@ -347,22 +355,48 @@ export function createAsbServer({
   const MESSAGE_RATE = { status: 429, body: { error: 'Too many messages. Try again in a minute.' } };
   const MESSAGE_NOT_ROW = { status: 409, body: { error: 'This session cannot get messages from the phone.' } };
   const MESSAGE_NO_RELAY = { status: 409, body: { error: 'Cannot send now: the ASB message relay is not running on the PC.' } };
+  const MESSAGE_TOO_LONG = { status: 413, body: { error: 'The message is too long.' } };
   const invalidMessage = { status: 400, body: { error: 'Invalid message.' } };
   const MESSAGE_TEXT = /^[^\x00-\x08\x0b-\x1f\x7f]*$/;
-  // The message record of one pair, pruned to 10 minutes and at most 256 pairs. In flight: `inFlight: true`; done: the stored reply.
-  const messageRecord = (key) => {
+  // Keep the records in write order, so each lookup can stop at the first current record.
+  const messageRecord = (records, key) => {
     const atMs = now();
-    for (const [kept, record] of sentMessages) if (atMs - record.atMs >= 10 * 60_000) sentMessages.delete(kept);
-    while (sentMessages.size > 256) sentMessages.delete(sentMessages.keys().next().value);
-    return sentMessages.get(key) ?? null;
+    for (const [kept, record] of records) {
+      if (atMs - record.atMs < PHONE_MESSAGE_RETRY_TTL_MS) break;
+      records.delete(kept);
+    }
+    const known = records.get(key);
+    // The clock can move back between writes and put timestamps out of order.
+    if (known && atMs - known.atMs >= PHONE_MESSAGE_RETRY_TTL_MS) {
+      records.delete(key);
+      return null;
+    }
+    return known ?? null;
+  };
+  const rememberMessage = (records, key, record) => {
+    records.delete(key);
+    records.set(key, { atMs: now(), ...record });
+    while (records.size > PHONE_MESSAGE_RETRY_LIMIT) records.delete(records.keys().next().value);
   };
   // The sliding 60 s window of one device, pruned to 256 devices.
-  const rateWindow = (deviceId) => {
-    const atMs = now();
-    const times = (messageRate.get(deviceId) ?? []).filter((at) => at > atMs - 60_000);
+  const rateWindow = (deviceId, atMs = now()) => {
+    const times = (messageRate.get(deviceId) ?? []).filter((attempt) => attempt.atMs > atMs - PHONE_MESSAGE_WINDOW_MS);
     messageRate.set(deviceId, times);
     while (messageRate.size > 256) messageRate.delete(messageRate.keys().next().value);
     return times;
+  };
+  const countPhoneMessage = (deviceId) => {
+    const atMs = now();
+    const times = rateWindow(deviceId, atMs);
+    if (times.length >= PHONE_MESSAGE_LIMIT) return null;
+    const attempt = { atMs };
+    times.push(attempt);
+    return attempt;
+  };
+  const refundPhoneMessage = (deviceId, attempt) => {
+    const times = messageRate.get(deviceId);
+    const index = times?.indexOf(attempt) ?? -1;
+    if (index >= 0) times.splice(index, 1);
   };
   // Contract P2b §3: the home's in-flight mark of a member row, only for the call's time (two concurrent POSTs give one forward).
   const memberInFlight = new Set();
@@ -372,53 +406,55 @@ export function createAsbServer({
     [408, new Set([UPLOAD_SLOW])], [507, new Set([FOLDER_FULL])],
     [409, new Set(['Open the session on the PC to send a message.', 'This session cannot get messages from the phone.',
       'Cannot send now: the ASB message relay is not running on the PC.', 'Cannot send now. Try again on the PC.', FILE_IN_FLIGHT])],
-    [413, new Set(['The message is too long.', FILE_TOO_LARGE])], [429, new Set(['Too many messages. Try again in a minute.', TOO_MANY_FILES])]]);
+    [413, new Set(['The message is too long.', 'Request body too large.', FILE_TOO_LARGE])],
+    [429, new Set(['Too many messages. Try again in a minute.', TOO_MANY_FILES])]]);
   const phoneDenial = (headers, right) => phoneGateway?.deviceDenial?.(answerDevice(headers).id, right);
   const forbiddenPhoneAction = (error) => ({ status: 403, body: { error } });
 
-  async function messageThread(threadId, body, headers = {}, givenDevice = null, localOnly = false, fileDeviceId = null) {
+  async function messageThread(threadId, body, { headers = {}, device = answerDevice(headers), localOnly = false,
+    fileDeviceId = null } = {}) {
     // 1. Switch: the loopback route checks it too (the gateway already does).
     if (!messageReady()) return { status: 404, body: { error: 'Route is not available.' } };
     const denied = !localOnly && phoneDenial(headers, 'message');
     if (denied) return forbiddenPhoneAction(denied);
-    // The body: `{ messageId, text, files? }`, 32 lowercase hex, optional 1..4 unique 32-hex file IDs (then text may be empty),
-    // and after trim up to 4000 code points with no control character but newline and tab. Above 4000: 413; any other bad shape: 400.
+    // The body takes 32 lowercase hex digits and optional file IDs. Only newlines and tabs are allowed control characters.
     if (!exactKeys(body, ['messageId', 'text'], ['files']) || typeof body.messageId !== 'string' || !/^[0-9a-f]{32}$/.test(body.messageId)
-      || typeof body.text !== 'string' || !MESSAGE_TEXT.test(body.text)) return invalidMessage;
+      || typeof body.text !== 'string') return invalidMessage;
+    const normalizedText = body.text.replace(/\r\n?/g, '\n');
+    if (!MESSAGE_TEXT.test(normalizedText)) return invalidMessage;
     const hasFiles = Object.hasOwn(body, 'files');
     if (hasFiles && (!Array.isArray(body.files) || body.files.length < 1 || body.files.length > MAX_FILES_PER_MESSAGE
       || !body.files.every((id) => typeof id === 'string' && FILE_ID_RE.test(id))
       || new Set(body.files).size !== body.files.length)) return invalidMessage;
-    const text = body.text.trim();
+    const text = normalizedText.trim();
     const characters = [...text];
     const points = characters.length;
-    if (points > 4000) return { status: 413, body: { error: 'The message is too long.' } };
+    if (points > 12_000) return MESSAGE_TOO_LONG;
     if (points < 1 && !hasFiles) return invalidMessage;
     // 2. Row: a local `claude-desktop-code` app row, a Claude Code CLI row whose reader marks it `chat`, or a local OpenCode row
     // with the Bridge, takes a phone message; a member row (`m:`) forwards it (contract P2b §3, contracts H1 and H2).
     const thread = threadId === null ? null : await findThreadForAction(threadId);
     // Contract P2b §3: the member route takes a LOCAL row only; its own member row must not forward to a third machine.
     if (localOnly && thread?.remote) return MESSAGE_NOT_ROW;
-    const device = givenDevice ?? answerDevice(headers);
     const key = `${threadId}\0${body.messageId}`;
-    if (hasFiles && thread?.remote) {
-      // Cache a confirmed file send locally: a phone retry no longer has files to claim.
-      const known = messageRecord(key);
-      if (known?.deviceId === device.id && known.reply) return known.reply;
-      if (thread[OFFLINE_MEMBER]) return MESSAGE_NOT_CONFIRMED;
-    }
     const openCodeRow = thread?.provider === 'opencode' && !thread.archived && !thread.remoteCache;
     // Contract H3: a local Codex row with a resolvable rollout takes a message through its Codex Bridge; an archived row and
     // a remote-cache row are unsupported, as for OpenCode.
     const codexRow = thread?.provider === 'codex' && !thread.archived && !thread.remoteCache;
     // An agy row takes a message through its agy Bridge (kitty typing, or the Stop hook without kitty remote control).
     const agyRow = thread?.provider === 'antigravity' && !thread.archived && !thread.remoteCache && thread.isSubagent !== true;
+    if (agyRow && points > 4000) return MESSAGE_TOO_LONG;
     if (!thread || !(openCodeRow || codexRow || agyRow || thread.provider === 'claude-desktop-code'
       && (thread.surface === 'app' || (thread.surface === 'cli' && thread.chat === true)))) return MESSAGE_NOT_ROW;
     if (thread.remote) {
+      if (hasFiles) {
+        // A phone retry after a confirmed send no longer has files to claim.
+        const known = messageRecord(sentMessages, key);
+        if (known?.deviceId === device.id && known.reply) return known.reply;
+        if (thread[OFFLINE_MEMBER]) return MESSAGE_NOT_CONFIRMED;
+      }
       if (thread.canMessage !== true || !machineGroup?.sendPhoneMessage || (hasFiles && thread.canAttach !== true)) return MESSAGE_NOT_ROW;
-      const rateTimes = rateWindow(device.id);
-      if (rateTimes.length >= 6) return MESSAGE_RATE;
+      if (rateWindow(device.id).length >= PHONE_MESSAGE_LIMIT) return MESSAGE_RATE;
       if (memberInFlight.has(key)) return { status: 409, body: { error: 'This message is being sent.' } };
       memberInFlight.add(key);
       let claimed = null;
@@ -428,34 +464,43 @@ export function createAsbServer({
           if (!claimed?.ok) return { status: 400, body: { error: FILE_MISSING } };
         }
         // Other sends can enter the device window during the file claim.
-        const times = claimed ? rateWindow(device.id) : rateTimes;
-        if (times.length >= 6) return MESSAGE_RATE;
-        times.push(now());
+        const attempt = countPhoneMessage(device.id);
+        if (!attempt) return MESSAGE_RATE;
         const answer = await machineGroup.sendPhoneMessage(thread, { messageId: body.messageId, text }, device, claimed?.files);
         if (answer.status === 200) {
           if (!exactKeys(answer.body, ['sent']) || answer.body.sent !== true) return MESSAGE_NOT_CONFIRMED;
           const reply = { status: 200, body: { sent: true } };
           if (claimed) {
-            sentMessages.set(key, { atMs: now(), deviceId: device.id, reply });
+            rememberMessage(sentMessages, key, { deviceId: device.id, reply });
             await claimed.remove().catch(() => {});
           }
           return reply;
         }
-        if (MEMBER_MESSAGE_TEXTS.get(answer.status)?.has(answer.body?.error)) return { status: answer.status, body: { error: answer.body.error } };
+        const knownError = MEMBER_MESSAGE_TEXTS.get(answer.status)?.has(answer.body?.error);
+        if (answer.notSent === true || knownError) refundPhoneMessage(device.id, attempt);
+        if (knownError) return { status: answer.status, body: { error: answer.body.error } };
         if (answer.status >= 500 || answer.body?.error === 'This message is being sent.') return MESSAGE_NOT_CONFIRMED;
         return { status: 409, body: { error: 'Cannot send now. Try again on the PC.' } };
       } catch { return MESSAGE_NOT_CONFIRMED; } finally { claimed?.release?.(); memberInFlight.delete(key); }
     }
     // 3. Once, keyed by (thread ID, messageId). The mark is set before the next await, so two concurrent POSTs give one relay call;
     // it goes on a check failure or not-sent. The same ID on another row is a new pair.
-    const known = messageRecord(key);
-    if (known) return known.inFlight ? { status: 409, body: { error: 'This message is being sent.' } } : known.reply;
-    sentMessages.set(key, { atMs: now(), inFlight: true, reply: null });
+    const known = messageRecord(sentMessages, key);
+    if (known) return known.reply;
+    if (messageRecord(localMessagesInFlight, key)) return { status: 409, body: { error: 'This message is being sent.' } };
+    rememberMessage(localMessagesInFlight, key, {});
     let claimed = null;
-    const fail = (reply) => { claimed?.release(); sentMessages.delete(key); return reply; };
+    let attempt = null;
+    const fail = (reply) => {
+      if (attempt) refundPhoneMessage(device.id, attempt);
+      claimed?.release();
+      localMessagesInFlight.delete(key);
+      return reply;
+    };
     const send = (status, value) => {
       const reply = { status, body: value };
-      sentMessages.set(key, { atMs: now(), inFlight: false, reply });
+      localMessagesInFlight.delete(key);
+      rememberMessage(sentMessages, key, { reply });
       return reply;
     };
     // 3b. Files (contract F): same device, uploaded in last 10 minutes, unused, still on disk.
@@ -465,15 +510,14 @@ export function createAsbServer({
       if (!claim.ok) return fail({ status: 400, body: { error: FILE_MISSING } });
       claimed = claim;
     }
-    // 4. Rate: at most 6 messages per minute per device ID (sliding 60 s); a message counts when it reaches the relay call.
-    const times = rateWindow(device.id);
-    if (times.length >= 6) return fail(MESSAGE_RATE);
+    // 4. Rate: check the device window now and count the message at the relay call.
+    if (rateWindow(device.id).length >= PHONE_MESSAGE_LIMIT) return fail(MESSAGE_RATE);
     const msgId = randomUUID();
     const sender = { machineId: machineIdForAnswer(), sessionId: phoneSessionId(device.id), name: 'Phone', mode: 'unknown', agent: 'phone' };
-    const message = { msgId, text: phoneMessageText(device.name, text, claimed?.files || []), hopChain: [] };
-    // The relay repeats this check with the assigned reverse-row name (Phone or Phone-N).
-    const header = `[ASB Bridge peer message from Phone, sessionId ${sender.sessionId}. Reply with asb-bridge send_message.]`;
-    if (agyRow && !safeAgyText(`${header}\n${message.text}`)) return fail({ status: 413, body: { error: 'The message is too long.' } });
+    const prompt = phoneMessagePrompt(text, claimed?.files || []);
+    const phoneInput = prompt;
+    const message = { msgId, text: `[Sent from the owner's phone (${phoneDeviceName(device.name)}) through ASB.]\n${prompt}`, hopChain: [] };
+    if (agyRow && !safeAgyText(phoneInput)) return fail(MESSAGE_TOO_LONG);
     // 5. Live: the row's own binding proves a live inbox now.
     let bound = null;
     try { bound = await bindTarget({ reference: thread.reference, msgId, remainingMs: 10_000 }); }
@@ -481,8 +525,9 @@ export function createAsbServer({
     if (bound?.ok !== true) return fail(MESSAGE_LIVE);
     // 6. Relay: it can run now.
     if (!(relayRunning || (() => machineRelay?.running?.() === true))()) return fail(MESSAGE_NO_RELAY);
-    times.push(now());
-    messageRate.set(device.id, times);
+    // Other sends can enter the device window during the bind.
+    attempt = countPhoneMessage(device.id);
+    if (!attempt) return fail(MESSAGE_RATE);
     // Retain the preview before the write: a drop can reach the engine before the relay replies.
     if (agyRow && !localOnly) {
       pruneAgyNotes();
@@ -494,21 +539,22 @@ export function createAsbServer({
     }
     // 7. Deliver: one `/deliver-bound`, and the mark stays for an unknown outcome (the text can have gone out).
     let outcome;
-    try { outcome = await machineRelay.deliverBoundPhone(bound.binding, sender, message); }
+    try {
+      outcome = await machineRelay.deliverBoundPhone(bound.binding, sender, message, phoneInput);
+    }
     catch (error) {
       // A refused request before any write is a relay that cannot run; an unknown error can have sent the text, so keep the mark.
       if ([400, 401, 404].includes(error?.status)) { agyPhoneSends.delete(msgId); return fail(MESSAGE_NO_RELAY); }
       await claimed?.markUsed();
       return send(200, { sent: true });
     }
-    // Contract H2: the frame of an OpenCode session lands as a synthetic message, and its Phone receipt is dropped by design,
-    // so its write proves no receipt: `unknown`, never `submitted`. Contract H3: a Codex write gives `unknown` too (a 200 does
-    // not prove that Codex loaded the thread). The phone shows the existing unknown text.
+    // OpenCode, Codex, and agy do not give a Phone receipt. A relay write does not prove that the app got the input.
     const result = openCodeRow || codexRow || agyRow ? openCodeDeliverOutcome(outcome) : outcome;
     if (result?.outcome === 'not-sent') {
       agyPhoneSends.delete(msgId);
       if (result.reason === 'target-unavailable' || result.reason === 'target-changed') return fail(MESSAGE_LIVE);
-      if (agyRow && result.reason === 'too-large') return fail({ status: 413, body: { error: 'The message is too long.' } });
+      if (result.reason === 'too-large') return fail(MESSAGE_TOO_LONG);
+      if (result.reason === 'relay-unavailable') return fail(MESSAGE_NO_RELAY);
       if (result.reason === 'rate-limited') return fail(MESSAGE_RATE);
       return fail({ status: 409, body: { error: 'Cannot send now. Try again on the PC.' } });
     }
@@ -589,10 +635,8 @@ export function createAsbServer({
     const flat = [...String(ask || '').replace(/[\n\t]/g, ' ').trim()].slice(0, 200).join('');
     return `[Sent from the owner's phone (${phoneDeviceName(deviceName)}) through ASB. It answers your question: "${flat}"]\n${reply}`;
   };
-  // The frame text of one phone message (contract P2, network; contract F adds one `Attached file:` line per file before any text).
-  const phoneMessageText = (deviceName, text, files = []) => {
-    const lines = [`[Sent from the owner's phone (${phoneDeviceName(deviceName)}) through ASB.]`];
-    for (const file of files) lines.push(`Attached file: ${file.path} (${file.name}, ${formatAttachmentSize(file.size)})`);
+  const phoneMessagePrompt = (text, files) => {
+    const lines = files.map((file) => `Attached file: ${file.path} (${file.name}, ${formatAttachmentSize(file.size)})`);
     if (text) lines.push(text);
     return lines.join('\n');
   };
@@ -1410,11 +1454,11 @@ export function createAsbServer({
           savedTextLists.clear();
         }
         let entry = savedList;
+        const hideMessage = Boolean(phoneDenial(request.headers, 'message'));
         if (url.searchParams.get('text') === '1') {
           // The phone UI takes request cards and canMessage from these rows, not from hello. Cache by rights, never by device.
           const hideAnswer = Boolean(phoneDenial(request.headers, 'answer'));
           const hideApprove = Boolean(phoneDenial(request.headers, 'approve'));
-          const hideMessage = Boolean(phoneDenial(request.headers, 'message'));
           const requests = (row) => phoneRequests(row).filter(({ kind }) => kind === 'approval' ? !hideApprove : !hideAnswer);
           pruneAgyNotes();
           const drops = sendTextReady() && undelivered.size ? undelivered : null;
@@ -1430,6 +1474,12 @@ export function createAsbServer({
             }
             entry = savedTextLists.get(key);
           }
+        } else if (hideMessage) {
+          const key = 'plain-message-denied';
+          if (!savedTextLists.has(key)) {
+            savedTextLists.set(key, listEntry(text, palette, questionListText(dashboard, () => [], true, null, false)));
+          }
+          entry = savedTextLists.get(key);
         }
         const { list, etag } = entry;
         const headers = { etag, 'cache-control': 'no-store' };
@@ -1575,7 +1625,7 @@ export function createAsbServer({
       let threadId = null;
       try { threadId = decodeURIComponent(messageMatch[1]); } catch {}
       try {
-        const result = await messageThread(threadId, body, request.headers);
+        const result = await messageThread(threadId, body, { headers: request.headers });
         sendJson(response, result.status, result.body);
       } catch { sendJson(response, 500, { error: 'Cannot send the message.' }); }
       return;
@@ -1654,7 +1704,8 @@ export function createAsbServer({
     }
     return threadChat(thread, limit, tools === true, before);
   };
-  server.messageMember = (threadId, body, device, fileDeviceId) => messageThread(threadId, body, {}, device, true, fileDeviceId);
+  server.messageMember = (threadId, body, device, fileDeviceId) => messageThread(threadId, body,
+    { device, localOnly: true, fileDeviceId });
   server.hasOpenPhoneRequests = () => Boolean(claudeQuestions?.openRecords().length);
   server.phoneApprovalRecentlySeen = phoneApprovalRecentlySeen;
   // The phone text switch change (`phone-text`, from the engine) drops the saved question text list, so no question text stays after it.

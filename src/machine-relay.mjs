@@ -483,11 +483,12 @@ export function createRelaySupervisor({ group, port, sourceToken, root = ROOT, e
         return [400, 401, 404].includes(error?.status) ? reply('not-sent', 'relay-unavailable') : reply('unknown');
       }
     },
-    // The phone answer (contract, Delivery): one bound write with a phone sender, through POST /deliver-bound. The caller maps
-    // the outcome and the reasons; a thrown error with a status is a relay that refused the request before any write.
-    async deliverBoundPhone(binding, sender, message) {
+    // Phone answers and messages use one bound write. Only a verified free message can carry native input.
+    async deliverBoundPhone(binding, sender, message, phoneInput) {
       if (!relay) throw relayError('The message relay is not running.');
-      const answer = await relayRequest('/deliver-bound', { method: 'POST', body: { binding, sender, message }, timeoutMs: RELAY_DELIVER_MS });
+      const body = { binding, sender, message };
+      if (phoneInput !== undefined) body.phoneInput = phoneInput;
+      const answer = await relayRequest('/deliver-bound', { method: 'POST', body, timeoutMs: RELAY_DELIVER_MS });
       if (!validBoundReply(answer)) throw relayError('The message relay sent an invalid reply.');
       return answer;
     },

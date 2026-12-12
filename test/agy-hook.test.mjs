@@ -65,9 +65,14 @@ async function processesWith(marker) {
   return found;
 }
 
-test('agy messages that start with a command or help key get a plain first line', () => {
-  for (const text of ['?x', ' /exit', '\n!echo hi']) assert.equal(typedAgyText(text), `[ASB message]\n${text}`);
+test('agy messages that start with a command or help key get a plain first line only for peer messages', () => {
+  for (const text of ['?x', ' /exit', '\n!echo hi']) {
+    assert.equal(typedAgyText(text), `Message:\n${text}`);
+    assert.equal(typedAgyText(text, true), text);
+  }
   assert.equal(typedAgyText('what?'), 'what?');
+  assert.equal(typedAgyText('what?', true), 'what?');
+  assert.equal(typedAgyText('a\x1b[31mb\r\nc', true), 'a[31mb\nc');
 });
 
 test('the installed line is the exact rule text for each event', () => {

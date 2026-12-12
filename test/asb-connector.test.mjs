@@ -153,7 +153,7 @@ tlsTest('asb connector pair --message lets send_message reach a session through 
   assert.deepEqual([device.answer, device.approve, device.message], [false, false, true]);
   const { call } = await serve();
   const sent = await call('send_message', { session_id: 'row working/1', text: 'Run the tests again.' });
-  assert.deepEqual(sent, { isError: false, text: 'Sent. The session gets it as a message through ASB Bridge.' });
+  assert.deepEqual(sent, { isError: false, text: 'Sent. The session gets it the way it gets a message from a phone.' });
   assert.equal(messages.length, 1);
   assert.equal(messages[0].id, 'row working/1');
   assert.equal(messages[0].device, encodeURIComponent(DEVICE_NAME));

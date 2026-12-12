@@ -221,10 +221,9 @@ test('the group sessions reply carries the flag from the member switches and a p
   assert.deepEqual(JSON.parse(next.body).phoneMessages, { api: 1, device: true, chat: true, message: true });
   assert.notEqual(next.etag, etag);
   assert.equal((await group.peer.sessions(next.etag)).status, 304);
-  // sendText off: chat false.
+  // sendText off: chat false, message still true.
   switches.sendText = false;
-  switches.message = false;
-  assert.deepEqual(JSON.parse((await group.peer.sessions('')).body).phoneMessages, { api: 1, device: true, chat: false, message: false });
+  assert.deepEqual(JSON.parse((await group.peer.sessions('')).body).phoneMessages, { api: 1, device: true, chat: false, message: true });
   // No paired phone in the group: no flag at all.
   await saveGroup(file, { schema: 1, groupId: '0123456789abcdef', self,
     members: [{ machineId: MACHINE, name: 'apc', certFingerprint: MACHINE + 'f'.repeat(48), addresses: [{ kind: 'lan', address: '192.168.1.10' }],
@@ -511,8 +510,8 @@ test('the member composer runs the P2 checks with its own switch, inbox, relay, 
     assert.deepEqual(await f.server.messageMember(`claude-desktop-code:${LOCAL}`, { messageId: body.messageId, text: body.text }, device),
       { status: 400, body: { error: 'Invalid message.' } }, JSON.stringify(body));
   }
-  // 413 above 4000 code points after trim.
-  assert.deepEqual(await send(`  ${'é'.repeat(4001)}  `), { status: 413, body: { error: 'The message is too long.' } });
+  // 413 above 12,000 code points after trim.
+  assert.deepEqual(await send(`  ${'🪁'.repeat(12_001)}  `), { status: 413, body: { error: 'The message is too long.' } });
   f.frames.length = 0;
   // 200: one frame with the device name, the Phone sender, and the text.
   assert.deepEqual(await send(), { status: 200, body: { sent: true } });
@@ -527,8 +526,8 @@ test('the member composer runs the P2 checks with its own switch, inbox, relay, 
   assert.deepEqual([one.status, two.status].sort(), [200, 409]);
   assert.equal([one, two].find((reply) => reply.status === 409).body.error, 'This message is being sent.');
   assert.equal(f.frames.length, 2);
-  // The rate: 6 a minute per device, and another device is not limited.
-  for (let index = 0; index < 4; index += 1) assert.equal((await send('x', index.toString(16).padStart(32, '0'))).status, 200);
+  // One device can send 20 messages per minute. Another device has its own limit.
+  for (let index = 0; index < 18; index += 1) assert.equal((await send('x', index.toString(16).padStart(32, '0'))).status, 200);
   assert.deepEqual(await send('x', 'f'.repeat(32)), { status: 429, body: { error: 'Too many messages. Try again in a minute.' } });
   assert.equal((await f.server.messageMember(`claude-desktop-code:${LOCAL}`, { messageId: 'e'.repeat(32), text: 'x' },
     { id: 'phone-2', name: 'Other' })).status, 200);
@@ -569,7 +568,7 @@ test('the home maps a member message reply: exact 200, in-flight 409 -> 503, kno
   const send = (messageId, headers = {}) => fetch(`${base}/api/threads/${encodeURIComponent(id)}/message`, { method: 'POST',
     headers: { origin: base, 'content-type': 'application/json', 'x-asb-phone-device-id': device.id,
       'x-asb-phone-device-name': encodeURIComponent(device.name), ...headers }, body: JSON.stringify({ messageId, text: 'Hello.' }) });
-  // Each case uses its own device ID, so the 6 a minute rate of one device does not answer first.
+  // Each case uses its own device ID to keep the rate checks independent.
   let deviceNumber = 0;
   const expect = async (answer, status, error) => {
     reply = answer;
@@ -579,7 +578,7 @@ test('the home maps a member message reply: exact 200, in-flight 409 -> 503, kno
     const body = await response.json();
     assert.deepEqual([response.status, body], [status, error], JSON.stringify(answer));
   };
-  // A forward has the member thread id, the trimmed text, and the device.
+  // No proof header: the forward has the member thread ID, the text, and the device.
   reply = { status: 200, body: { sent: true } };
   const sent = await send('a'.repeat(32));
   assert.deepEqual([sent.status, await sent.json()], [200, { sent: true }]);
@@ -615,6 +614,54 @@ test('the home maps a member message reply: exact 200, in-flight 409 -> 503, kno
   assert.deepEqual([one.status, two.status].sort(), [200, 409]);
   assert.deepEqual(await (one.status === 409 ? one : two).json(), { error: 'This message is being sent.' });
   assert.equal(calls.length, before + 1);
+});
+
+test('forwarded messages with files share the device window with local messages', { timeout: 10_000 }, async (t) => {
+  const { createAsbServer } = await import('../src/asb-server.mjs');
+  const local = desktopRow();
+  const remote = desktopRow({ id: memberRow(MEMBER), machineId: MEMBER, remote: true, canMessage: true, canAttach: true });
+  const claimStarted = Promise.withResolvers();
+  const finishClaim = Promise.withResolvers();
+  const slowFile = 'b'.repeat(32);
+  const forwarded = [];
+  const released = [];
+  const server = createAsbServer({ sourceToken: TOKEN, dashboardWatchPaths: [], now: () => 100_000,
+    loadDashboard: async () => ({ providers: [], threads: [local, remote] }), messageReady: () => true,
+    phoneGateway: { files: { claimForSend: async (_deviceId, files) => {
+      if (files[0] === slowFile) {
+        claimStarted.resolve();
+        await finishClaim.promise;
+      }
+      return { ok: true, files, remove: async () => {}, release: () => released.push(files[0]) };
+    } } },
+    machineGroup: { sendPhoneMessage: async (_thread, body, _device, files) => {
+      forwarded.push({ body, files });
+      return { status: 200, body: { sent: true } };
+    } },
+    bindMemberTarget: async () => ({ ok: true, binding: {} }),
+    machineRelay: { running: () => true, deliverBoundPhone: async () => ({ outcome: 'submitted' }) } });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); return new Promise((resolve) => server.close(resolve)); });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const send = (index, files) => fetch(`${base}/api/threads/${encodeURIComponent(remote.id)}/message`, {
+    method: 'POST', headers: { origin: base, 'content-type': 'application/json', 'x-asb-phone-device-id': device.id },
+    body: JSON.stringify({ messageId: index.toString(16).padStart(32, '0'), text: 'Hello.', files }),
+  });
+  for (let index = 0; index < 18; index += 1) assert.equal((await send(index)).status, 200);
+  const sentFile = 'a'.repeat(32);
+  assert.equal((await send(18, [sentFile])).status, 200);
+  assert.deepEqual(forwarded.at(-1).files, [sentFile]);
+
+  const pending = send(19, [slowFile]);
+  await claimStarted.promise;
+  const last = await server.messageMember(local.id, { messageId: 'f'.repeat(32), text: 'Hello.' }, device).finally(finishClaim.resolve);
+  assert.equal(last.status, 200);
+  const rejected = await pending;
+  assert.deepEqual([rejected.status, await rejected.json()], [429, { error: 'Too many messages. Try again in a minute.' }]);
+  assert.equal((await send(20)).status, 429);
+  assert.equal((await send(18, [sentFile])).status, 200);
+  assert.equal(forwarded.length, 19);
+  assert.deepEqual(released, [sentFile, slowFile]);
 });
 
 test('validExport accepts a messageReason only from the three P2 values and drops only that field otherwise', () => {
@@ -1030,7 +1077,7 @@ tlsTest('two engines: the member switch off is unsupported and 404, the member o
   // The member turns its own switches off: its flag says chat false and message false at the next poll, so the home row has no
   // canMessage true and no chat (the member keeps its paired phone).
   const memberPort = (await b.gateway.status()).port;
-  await b.gateway.updateSettings({ enabled: true, bindAddresses: ['127.0.0.24'], port: memberPort, sendText: false });
+  await b.gateway.updateSettings({ enabled: true, bindAddresses: ['127.0.0.24'], port: memberPort, sendText: false, message: false });
   await pollUntil(a, () => a.group.peerStates()[0].sessions?.phoneMessages?.chat === false, 'the member flag with chat off');
   const state = a.group.peerStates()[0];
   assert.equal(state.sessions.phoneMessages.chat, false);

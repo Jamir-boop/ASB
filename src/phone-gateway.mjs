@@ -355,9 +355,8 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
   const answerReady = () => settings.enabled && settings.sendText === true && settings.answer === true && listening().length > 0;
   // A phone can approve now: it can answer, and the approve switch is on.
   const approveReady = () => answerReady() && settings.approve === true;
-  // A phone can send a message now (contract P2): phone access, message text, the message switch, and a listener. It does not
-  // depend on the answer or approve switch.
-  const messageReady = () => settings.enabled && settings.sendText === true && messageOn && listening().length > 0;
+  // Sending does not need the switches for reading text, answering, or approving.
+  const messageReady = () => settings.enabled && messageOn && listening().length > 0;
   // Contract P2b §0: the member chat flag and the home's member-chat gate are the gateway's own `enabled && sendText`.
   const sendTextReady = () => settings.enabled && settings.sendText === true;
 
@@ -865,8 +864,9 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
         // phone request. A phone token is dropped here, not an error.
         const forwardBody = match?.[2] === 'open' ? null : body;
         // Phone identity comes from the bearer token, never from a header supplied by the phone.
-        proxy(request, response, target, forwardBody, dashboard, 0, dashboard || match?.[2] === 'answer' || match?.[2] === 'message'
-          ? { 'x-asb-phone-device-id': device.id, 'x-asb-phone-device-name': encodeURIComponent(device.name) } : null);
+        const identity = dashboard || match?.[2] === 'answer' || match?.[2] === 'message'
+          ? { 'x-asb-phone-device-id': device.id, 'x-asb-phone-device-name': encodeURIComponent(device.name) } : null;
+        proxy(request, response, target, forwardBody, dashboard, 0, identity);
       }
     } catch (cause) {
       const code = cause.statusCode === 408 || cause.statusCode === 413 ? cause.statusCode : 500;
@@ -935,9 +935,8 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
       if (value.answer === true && !sendText) throw invalid('Turn on message text first.');
       const answer = sendText && (value.answer ?? settings.answer === true);
       if (value.approve === true && !answer) throw invalid('Turn on question answers first.');
-      // The message switch lives in its own file; sendText off turns it off, and it is never a key of phone.json.
-      const message = sendText && (value.message ?? messageOn);
-      if (value.message === true && !sendText) throw invalid('Turn on message text first.');
+      // The message switch lives in its own file, never in phone.json.
+      const message = value.message ?? messageOn;
       if (!validPort(value.port) || value.port === localPort) throw invalid('The phone port must be from 1024 to 65535 and different from the ASB port.');
       const listed = listAddresses();
       if ((value.enabled && !value.bindAddresses.length)

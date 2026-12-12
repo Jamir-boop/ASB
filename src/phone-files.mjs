@@ -15,7 +15,7 @@ export const MAX_NAME_BYTES = 255;
 export const MAX_BASE_POINTS = 100;
 export const UPLOAD_TIMEOUT_MS = 60_000;
 export const FILES_PROXY_TIMEOUT_MS = 90_000;
-export const RATE_LIMIT = 12;
+export const RATE_LIMIT = 80;
 export const RATE_WINDOW_MS = 60_000;
 export const RATE_MAP_LIMIT = 256;
 export const FOLDER_CAP_BYTES = 200 * 1024 * 1024;
@@ -87,7 +87,7 @@ const ATTACHED_SIZE = /, ([0-9]+(?:\.[0-9]+)?) (B|KB|MB)\)$/;
 
 // Contract F: parse one `Attached file: <absolute path> (<safe name>, <size in KB or MB>)` line.
 // Handles names that contain parentheses or commas by matching `<path>` ending with `/<name>` or `\<name>`.
-function parseAttachmentLine(line) {
+function parseAttachmentLine(line, native) {
   if (!line.startsWith(ATTACHED_PREFIX)) return null;
   const sizeMatch = ATTACHED_SIZE.exec(line);
   if (!sizeMatch) return null;
@@ -98,6 +98,7 @@ function parseAttachmentLine(line) {
     const name = rest.slice(idx + 2);
     if (name && (filePath.endsWith(`/${name}`) || filePath.endsWith(`\\${name}`))) { split = idx; break; }
   }
+  if (native && (split < 0 || !/[\\/]phone-files[\\/][a-f0-9]{32}[\\/][^\\/]+$/.test(rest.slice(0, split)))) return null;
   if (split < 0) split = rest.lastIndexOf(' (');
   if (split <= 0) return null;
   const name = rest.slice(split + 2).trim();
@@ -109,25 +110,25 @@ function parseAttachmentLine(line) {
   return Number.isSafeInteger(bytes) && bytes >= 0 ? { name, size: bytes, sizeText } : null;
 }
 
-// Contract F: on `fromPhone` turns only, strip the PC path from every leading `Attached file: ...` line right after the
-// fixed first phone line. With `tools`, move them to `attachments: [{ name, size }]`; without, keep `Attached file: <name> (<size>)`.
+// Strip the PC path from phone attachment lines. A native prompt has no header, so match only ASB's store paths.
+// Keep native attachments as text so the turn retains the same shape as a user turn from the PC.
 export function applyPhoneAttachments(turn, { tools = false } = {}) {
-  if (!turn?.fromPhone || typeof turn.text !== 'string') return turn;
+  const native = turn?.role === 'user';
+  if (typeof turn?.text !== 'string' || !(turn.fromPhone || (native && turn.text.startsWith(ATTACHED_PREFIX)))) return turn;
   const lines = turn.text.split('\n');
-  if (lines.length < 2) return turn;
   const attachments = [];
-  const kept = [lines[0]];
-  let index = 1;
+  let index = native ? 0 : 1;
+  const kept = lines.slice(0, index);
   while (index < lines.length && attachments.length < MAX_FILES_PER_MESSAGE) {
-    const parsed = parseAttachmentLine(lines[index]);
+    const parsed = parseAttachmentLine(lines[index], native);
     if (!parsed) break;
     attachments.push({ name: parsed.name, size: parsed.size });
-    if (!tools) kept.push(`Attached file: ${parsed.name} (${parsed.sizeText})`);
+    if (!tools || native) kept.push(`Attached file: ${parsed.name} (${parsed.sizeText})`);
     index += 1;
   }
   if (!attachments.length) return turn;
   kept.push(...lines.slice(index));
-  return { ...turn, text: kept.join('\n'), ...(tools ? { attachments } : {}) };
+  return { ...turn, text: kept.join('\n'), ...(tools && !native ? { attachments } : {}) };
 }
 
 // Raw upload body reader (Content-Length check, 60 s upload, 10 MiB cap, X-ASB-File-Name check before any body byte).

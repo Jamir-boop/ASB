@@ -1,10 +1,11 @@
-// The OpenCode host behind one Bridge: synthetic delivery, event-backed runtime, and the inboxID map.
+// The OpenCode host behind one Bridge: delivery, event-backed runtime, and the inboxID map.
 // Policy, receipts, idle notices, limits, and hop chains stay in Bridge.
 import { createHash } from 'node:crypto';
 import type { Host } from './bridge';
 import { bridgeNameBase } from './claude';
 import type { Inputs } from './desktop-input';
 import type { Runtime } from './desktop';
+import { DeliveryRefused } from './delivery';
 
 // Fixed namespace for the bridge UUID of an OpenCode session. UUID v5 of `opencode:<ses_...>` is stable across restarts.
 export const OPENCODE_NAMESPACE = 'a5b8c9d0-1e2f-4a3b-8c7d-9e0f1a2b3c4d';
@@ -47,6 +48,7 @@ export function modeFromRules(permissions: unknown): Runtime['mode'] {
 
 export type OpenCodeSessionLike = {
   synthetic(input: { sessionID: string; text: string; delivery: 'steer' | 'queue' }): Promise<unknown>;
+  prompt?(input: { sessionID: string; id: string; text: string; delivery: 'steer' }): Promise<unknown>;
   context(input: { sessionID: string }): Promise<unknown>;
   list(input?: { directory?: string }): Promise<unknown[]>;
   get(input: { sessionID: string }): Promise<unknown>;
@@ -105,7 +107,6 @@ export function createOpenCodeHost(parts: OpenCodeHostParts): Host & {
     entrypoint: 'opencode-asb-bridge',
     transport: 'opencode',
     remoteAgent: 'claude',
-    replyHint: 'Reply with tools.asb_bridge.send_message.',
     identity: { pid: parts.pid },
     nameBase: (cwd) => namedOpenCode(cwd, liveTitle),
     extraRow: { opencodeSessionId: parts.openCodeSessionId },
@@ -124,13 +125,23 @@ export function createOpenCodeHost(parts: OpenCodeHostParts): Host & {
       if (drained.length) latest = drained[drained.length - 1]!;
       return { latest, consumed: drained.map(row => ({ id: row.id, clientId: row.clientId })) };
     },
-    async deliver(inputId, text) {
+    async deliver(inputId, text, _message, _queue, phone) {
       const idle = !(await parts.isRunning(parts.openCodeSessionId));
-      const result = unwrap<{ id: string }>(await parts.session.synthetic({ sessionID: parts.openCodeSessionId, text, delivery: 'steer' }));
-      const id = result?.id ?? String(Date.now());
-      ownIds.add(id);
-      delivered.set(id, { id, clientId: inputId, kind: 'synthetic', text });
-      latest = { id, clientId: inputId, kind: 'synthetic', text };
+      const input = { sessionID: parts.openCodeSessionId, text, delivery: 'steer' } as const;
+      let row: PendingInput;
+      if (phone) {
+        if (typeof parts.session.prompt !== 'function') throw new DeliveryRefused('This OpenCode version does not support direct prompts');
+        const id = `msg_asb${inputId.replaceAll('-', '')}`;
+        const result = unwrap<{ id?: string; type?: string }>(await parts.session.prompt({ ...input, id }));
+        if (result?.id !== id || result.type !== 'user') throw new Error('OpenCode did not confirm the user message');
+        row = { id, clientId: inputId, kind: 'user', text };
+      } else {
+        const result = unwrap<{ id: string }>(await parts.session.synthetic(input));
+        row = { id: result?.id ?? String(Date.now()), clientId: inputId, kind: 'synthetic', text };
+      }
+      ownIds.add(row.id);
+      delivered.set(row.id, row);
+      latest = row;
       return { status: idle ? 'started' : 'steered', turnId: null };
     },
     noteDelivered(inboxId) {

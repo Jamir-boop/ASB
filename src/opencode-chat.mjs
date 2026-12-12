@@ -21,9 +21,9 @@ const MESSAGE_COLUMNS = ['session_id', 'type', 'time_created', 'data'];
 const PART_COLUMNS = ['session_id', 'message_id', 'type', 'time_created', 'data'];
 // The reminder block of a user prompt: the Claude reader's `SYSTEM_REMINDER` (`src/claude-chat.mjs`). Copied, not exported there.
 const SYSTEM_REMINDER = /<system-reminder>[\s\S]*?<\/system-reminder>/g;
-// The Bridge peer header (`bridge/src/delivery.ts` `peerHeader`): one line, then the body. The input ID and the name can be
-// missing; the name has no comma, bracket, or line break.
-const PEER_HEADER = /^\[ASB Bridge peer message(?: \S+)? from (?:(.+?), )?sessionId ([^\n]+?)\. [^\n]*\]\n/;
+// The first line from `peerHeader` in bridge/src/delivery.ts, including the legacy format in older messages.
+const PEER_HEADER = /^Peer message(?: \S+)? from (?:([^,\[\]\r\n]+), )?sessionId (\S+)\r?\n/;
+const LEGACY_PEER_HEADER = /^\[ASB Bridge peer message(?: \S+)? from (?:(.+?), )?sessionId ([^\n]+?)\. [^\n]*\]\n/;
 // The name of a phone row (contract P2a).
 const PHONE_NAME = /^Phone(-[0-9]+)?$/;
 // Rune's own store holds its internal sessions; ASB never opens it.
@@ -67,7 +67,7 @@ function turnOf(row, parts, phoneSessions = new Set()) {
   }
   // synthetic: only a Bridge peer frame is a turn, and only its body, never the header.
   const raw = typeof value?.text === 'string' ? value.text : '';
-  const match = PEER_HEADER.exec(raw);
+  const match = PEER_HEADER.exec(raw) ?? LEGACY_PEER_HEADER.exec(raw);
   if (!match) return null;
   const name = [...(match[1] ?? '').trim()].slice(0, MAX_NAME).join('') || 'Peer';
   if (PHONE_NAME.test(name)) phoneSessions.add(match[2].trim());

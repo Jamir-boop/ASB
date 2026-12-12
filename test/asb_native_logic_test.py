@@ -1527,41 +1527,30 @@ class PhoneChecks(unittest.TestCase):
         self.assertEqual(asb.phone_form_values(None, None, self.status(sendText=True, answer=True))[4], True)
         self.assertEqual(asb.phone_form_values(None, None, self.status(sendText=True, answer=True, approve=True))[5], True)
 
-    def test_phone_message_switch_follows_the_text_switch_and_the_engine_field(self):
+    def test_phone_message_switch_is_independent_of_the_text_switch(self):
         editor = self.editor()
-        editor.send_text.set_active = Mock()
         editor.message_row.set_active = Mock()
         editor.message_row.set_sensitive = Mock()
         editor.answer.set_active = Mock()
         editor.answer.set_sensitive = Mock()
-        editor.message_supported, editor.message_row.get_active.return_value = False, True
-        editor.send_text.get_active.return_value = True
-        # An engine without the message field: the row is off and insensitive.
+        # The text switch turns off only the answer switch.
+        editor.send_text.get_active.return_value = False
         editor.send_text_changed()
-        editor.message_row.set_sensitive.assert_called_with(False)
-        editor.message_supported, editor.send_text.get_active.return_value = True, False
-        editor.send_text_changed()
-        editor.message_row.set_active.assert_called_with(False)
-        editor.message_row.set_sensitive.assert_called_with(False)
-        editor.message_row.set_active.reset_mock()
-        editor.send_text.get_active.return_value = True
-        editor.send_text_changed()
-        editor.message_row.set_sensitive.assert_called_with(True)
+        editor.answer.set_active.assert_called_with(False)
         self.assertFalse(editor.message_row.set_active.called)
-        # render_status loads the message value and keeps it only with the text switch on.
+        self.assertFalse(editor.message_row.set_sensitive.called)
+        # render_status loads the message value with the text switch on or off; the engine field sets the sensitivity.
         gtk = SimpleNamespace(CheckButton=Mock(), Align=SimpleNamespace(CENTER=0),
                               AccessibleProperty=SimpleNamespace(LABEL=0, DESCRIPTION=1, KEY_SHORTCUTS=3))
         editor.address_list.get_first_child.return_value = None
         editor.devices.get_first_child.return_value = None
-        with patch.dict(SCOPE, {"Gtk": gtk, "Adw": SimpleNamespace(ActionRow=Mock()), "GLib": SimpleNamespace(idle_add=Mock()), "request_async": Mock()}):
-            editor.form_loaded = None
-            editor.render_status(self.status(sendText=True, message=True), True)
-        editor.message_row.set_active.assert_called_with(True)
-        self.assertTrue(editor.message_supported)
-        with patch.dict(SCOPE, {"Gtk": gtk, "Adw": SimpleNamespace(ActionRow=Mock()), "GLib": SimpleNamespace(idle_add=Mock()), "request_async": Mock()}):
-            editor.form_loaded = None
-            editor.render_status(self.status(sendText=False, message=True), True)
-        editor.message_row.set_active.assert_called_with(False)
+        for send_text in (True, False):
+            with patch.dict(SCOPE, {"Gtk": gtk, "Adw": SimpleNamespace(ActionRow=Mock()), "GLib": SimpleNamespace(idle_add=Mock()), "request_async": Mock()}):
+                editor.form_loaded = None
+                editor.render_status(self.status(sendText=send_text, message=True), True)
+            editor.message_row.set_active.assert_called_with(True)
+            editor.message_row.set_sensitive.assert_called_with(True)
+            self.assertTrue(editor.message_supported)
 
     def test_claude_hook_text_names_the_questions_only_entry(self):
         home = "/home/made-up"

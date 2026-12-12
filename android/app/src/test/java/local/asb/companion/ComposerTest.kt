@@ -19,11 +19,7 @@ import local.asb.companion.ui.ATTACH_MISSING_ERROR
 import local.asb.companion.ui.Composer
 import local.asb.companion.ui.ComposerStatus
 import local.asb.companion.ui.DRAFT_LIMIT
-import local.asb.companion.ui.DRAFT_LIMIT_ANNOUNCEMENT
-import local.asb.companion.ui.DRAFT_OVER_LIMIT_NOTICE
-import local.asb.companion.ui.MESSAGE_COUNT_SHOW
 import local.asb.companion.ui.MESSAGE_FAILED
-import local.asb.companion.ui.MESSAGE_LIMIT
 import local.asb.companion.ui.MESSAGE_REFUSED_NOT_LIVE
 import local.asb.companion.ui.MESSAGE_SENT
 import local.asb.companion.ui.MESSAGE_SENT_AT_PROMPT
@@ -33,11 +29,13 @@ import local.asb.companion.ui.PHONE_TURN_LABEL
 import local.asb.companion.ui.activityColorsOf
 import local.asb.companion.ui.attachLimitsLine
 import local.asb.companion.ui.disabledSendButtonColors
-import local.asb.companion.ui.draftOverLimit
 import local.asb.companion.ui.draftCountText
+import local.asb.companion.ui.draftLimitAnnouncement
+import local.asb.companion.ui.draftOverLimitNotice
 import local.asb.companion.ui.hex
 import local.asb.companion.ui.messageReasonLine
 import local.asb.companion.ui.newMessageId
+import local.asb.companion.ui.phoneMessageLimit
 import local.asb.companion.ui.phoneTurnText
 import local.asb.companion.ui.refreshAfterSend
 import local.asb.companion.ui.takeCodePoints
@@ -163,8 +161,7 @@ class ComposerTest {
         assertEquals(MESSAGE_SENT_WORKING, sent.note(true))
         // Item L1 (round 8): the status lines fit one 12 sp line of the phone (48 characters or fewer).
         assertEquals("Sent. The session reads it while it works.", MESSAGE_SENT_WORKING)
-        assertEquals("Shorten to 4,000 characters to send.", DRAFT_OVER_LIMIT_NOTICE)
-        for (line in listOf(MESSAGE_SENT_WORKING, DRAFT_OVER_LIMIT_NOTICE)) assertTrue(line, line.length <= 48)
+        assertTrue(MESSAGE_SENT_WORKING.length <= 48)
         // A send-only row (an agy session) says the message waits for the session's prompt, also while it works.
         assertEquals("Sent. The session gets it when it is at its prompt.", MESSAGE_SENT_AT_PROMPT)
         assertEquals(MESSAGE_SENT_AT_PROMPT, sent.note(false, atPrompt = true))
@@ -177,20 +174,27 @@ class ComposerTest {
         assertEquals(MESSAGE_SENDING, Composer(draft = "x").sending().note(false))
     }
 
-    @Test fun theLimitIsFourThousandCodePointsAndCountsAstralCharacters() {
+    @Test fun onlyAntigravityUsesTheLowerSendLimit() {
+        assertEquals(4_000, phoneMessageLimit("antigravity"))
+        for (provider in listOf("claude", "claude-code", "claude-desktop-code", "codex", "opencode", null)) {
+            assertEquals(12_000, phoneMessageLimit(provider))
+        }
+    }
+
+    @Test fun sendLimitsCountCodePointsNotUtf16Units() {
         // The send limit counts code points, not UTF-16 units.
-        val astral = "😀".repeat(MESSAGE_LIMIT)
-        assertEquals(MESSAGE_LIMIT, astral.codePointCount(0, astral.length))
-        assertEquals(2 * MESSAGE_LIMIT, astral.length)
-        assertEquals(astral, takeCodePoints(astral, MESSAGE_LIMIT))
-        val composer = Composer().type(astral)
-        assertEquals(astral, composer.draft)
-        assertTrue(composer.canSend())
-        val over = composer.type(astral + "😀")
-        assertEquals(astral + "😀", over.draft)
-        assertFalse(over.draftCut)
-        assertFalse(over.canSend())
-        assertTrue(over.type(astral).canSend())
+        for (limit in listOf(12_000, 4_000)) {
+            val astral = "😀".repeat(limit)
+            assertEquals(astral, takeCodePoints(astral, limit))
+            val composer = Composer().type(astral)
+            assertEquals(astral, composer.draft)
+            assertTrue(composer.canSend(limit))
+            val over = composer.type(astral + "😀")
+            assertEquals(astral + "😀", over.draft)
+            assertFalse(over.draftCut)
+            assertFalse(over.canSend(limit))
+            assertTrue(over.type(astral).canSend(limit))
+        }
     }
 
     @Test fun draftCutDistinguishesTruncationFromAnExactLimitAndClearsOnEdit() {
@@ -282,23 +286,21 @@ class ComposerTest {
         assertNotEquals(turn.name, PHONE_TURN_LABEL)
     }
 
-    @Test fun theDraftCounterShowsFromThresholdAndCountsCodePoints() {
-        assertEquals(3_600, MESSAGE_COUNT_SHOW)
-        val below = "x".repeat(MESSAGE_COUNT_SHOW - 1)
-        assertNull(draftCountText(below))
-        assertFalse(draftOverLimit(below))
-        val threshold = "x".repeat(MESSAGE_COUNT_SHOW)
-        assertEquals("3,600 / 4,000", draftCountText(threshold))
-        assertFalse(draftOverLimit(threshold))
-        val limit = "x".repeat(MESSAGE_LIMIT)
-        assertEquals("4,000 / 4,000 · Limit reached", draftCountText(limit))
-        assertFalse(draftOverLimit(limit))
-        assertTrue(draftOverLimit(limit + "x"))
-        assertEquals("4,001 / 4,000", draftCountText(limit + "x"))
-        assertEquals("4,000 character limit reached", DRAFT_LIMIT_ANNOUNCEMENT)
-        val astral = "😀".repeat(MESSAGE_COUNT_SHOW)
-        assertEquals("3,600 / 4,000", draftCountText(astral))
-        assertFalse(draftOverLimit(astral))
+    @Test fun draftCounterAndNoticesUseTheSendLimit() {
+        assertNull(draftCountText(10_799, 12_000))
+        assertEquals("10,800 / 12,000", draftCountText(10_800, 12_000))
+        assertEquals("12,000 / 12,000 · Limit reached", draftCountText(12_000, 12_000))
+        assertEquals("12,001 / 12,000", draftCountText(12_001, 12_000))
+        assertEquals("12,000 character limit reached", draftLimitAnnouncement(12_000))
+        val notice = draftOverLimitNotice(12_000)
+        assertEquals("Shorten to 12,000 characters to send.", notice)
+        assertTrue(notice.length <= 48)
+
+        assertNull(draftCountText(3_599, 4_000))
+        assertEquals("3,600 / 4,000", draftCountText(3_600, 4_000))
+        assertEquals("4,000 / 4,000 · Limit reached", draftCountText(4_000, 4_000))
+        assertEquals("4,000 character limit reached", draftLimitAnnouncement(4_000))
+        assertEquals("Shorten to 4,000 characters to send.", draftOverLimitNotice(4_000))
     }
 
     @Test fun eachRefusalReasonFromTheServerKeepsItsOwnTextAndOnlyNotLiveRewrites() = runBlocking {
