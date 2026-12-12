@@ -1,0 +1,143 @@
+// Claude Duet rows: the threads and tasks that a Claude Duet account sends through the `duet_sync` tool of `asb connector`.
+// The connector writes one owner-only file per connector label; the engine reads the files at each scan and shows them as
+// read-only rows. Only the fields below go in: an id, a kind, a short title, a status, and an optional short detail and time.
+// No link, no message text, no path. A Duet row cannot be opened, messaged, or answered from ASB, and it is not sent to the
+// other machines of a group.
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import { stateDir } from './platform-paths.mjs';
+
+export const DUET_PROVIDER = 'claude-duet';
+export const DUET_LABEL = 'Claude Duet';
+export const DUET_STATUSES = ['working', 'needs_you', 'waiting', 'done'];
+export const MAX_DUET_ITEMS = 100;
+const MAX_FILES = 16;
+const MAX_FILE_BYTES = 256 * 1024;
+// The list is a snapshot of the moment it was sent. After 3 hours it shows Unknown; after 7 days it is not shown.
+export const DUET_STALE_MS = 3 * 60 * 60 * 1000;
+export const DUET_DROP_MS = 7 * 24 * 60 * 60 * 1000;
+const ID = /^[A-Za-z0-9_-]{1,100}$/;
+const LABEL = /^[a-z0-9-]{1,32}$/;
+// Control and format characters (line breaks, bidirectional marks) never reach a row.
+const BAD_CHAR = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
+
+export const duetRowsDir = (env = process.env, platform = process.platform) =>
+  (platform === 'win32' ? path.win32 : path.posix).join(stateDir(env, platform), 'duet');
+const fileOf = (dir, label) => path.join(dir, `${label}.json`);
+
+function shortText(value, max) {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.replace(/\s+/g, ' ').trim();
+  return trimmed && [...trimmed].length <= max && !BAD_CHAR.test(trimmed) ? trimmed : null;
+}
+
+// Strict: a bad item fails the whole list with a reason, so the caller can fix it. The same check runs on the file that the
+// engine reads, where a bad item is only dropped.
+export function checkDuetItem(item) {
+  if (!item || typeof item !== 'object' || Array.isArray(item)) return { error: 'Each item is an object.' };
+  const extra = Object.keys(item).filter((key) => !['id', 'kind', 'title', 'status', 'detail', 'updated_at'].includes(key));
+  if (extra.length) return { error: `Unknown item field: ${extra[0]}.` };
+  if (typeof item.id !== 'string' || !ID.test(item.id)) return { error: 'id has 1 to 100 characters: letters, digits, _ and -.' };
+  if (!['thread', 'task'].includes(item.kind)) return { error: `kind of ${item.id} is thread or task.` };
+  const title = shortText(item.title, 200);
+  if (!title) return { error: `title of ${item.id} has 1 to 200 characters on one line.` };
+  if (!DUET_STATUSES.includes(item.status)) return { error: `status of ${item.id} is one of ${DUET_STATUSES.join(', ')}.` };
+  const detail = item.detail === undefined || item.detail === '' ? '' : shortText(item.detail, 200);
+  if (detail === null) return { error: `detail of ${item.id} has at most 200 characters on one line.` };
+  let updatedAtMs = 0;
+  if (item.updated_at !== undefined) {
+    updatedAtMs = typeof item.updated_at === 'string' ? Date.parse(item.updated_at) : NaN;
+    if (!Number.isFinite(updatedAtMs) || updatedAtMs <= 0) return { error: `updated_at of ${item.id} is an ISO 8601 time.` };
+  }
+  return { item: { id: item.id, kind: item.kind, title, status: item.status, ...(detail ? { detail } : {}), ...(updatedAtMs ? { updatedAtMs } : {}) } };
+}
+
+export function checkDuetItems(items) {
+  if (!Array.isArray(items)) return { error: 'items is a list.' };
+  if (items.length > MAX_DUET_ITEMS) return { error: `Send at most ${MAX_DUET_ITEMS} items.` };
+  const checked = [];
+  const keys = new Set();
+  for (const value of items) {
+    const { item, error } = checkDuetItem(value);
+    if (error) return { error };
+    const key = `${item.kind}:${item.id}`;
+    if (keys.has(key)) return { error: `The ${item.kind} ${item.id} is in the list twice.` };
+    keys.add(key);
+    checked.push(item);
+  }
+  return { items: checked };
+}
+
+// Replaces the whole list of one label. Owner-only, written through a temp file, so the engine never reads half a list.
+export async function writeDuetRows(dir, label, items, nowMs = Date.now()) {
+  if (!LABEL.test(label)) throw new Error('Invalid connector label.');
+  await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+  const file = fileOf(dir, label);
+  const temporary = `${file}.${process.pid}.tmp`;
+  await fs.rm(temporary, { force: true });
+  try {
+    // The file keeps the tool's own field names, so the engine checks it with the same rule.
+    const saved = items.map(({ updatedAtMs, ...item }) => ({ ...item, ...(updatedAtMs ? { updated_at: new Date(updatedAtMs).toISOString() } : {}) }));
+    await fs.writeFile(temporary, JSON.stringify({ schema: 1, sentAtMs: nowMs, items: saved }) + '\n', { flag: 'wx', mode: 0o600 });
+    await fs.rename(temporary, file);
+    await fs.chmod(file, 0o600);
+  } finally { await fs.rm(temporary, { force: true }); }
+}
+
+export const removeDuetRows = (dir, label) => LABEL.test(label) ? fs.rm(fileOf(dir, label), { force: true }) : Promise.resolve();
+
+// The last parse of each file, by its stat, so a scan every 2 seconds reads no unchanged file.
+const parsed = new Map();
+
+async function readList(file) {
+  let info;
+  try { info = await fs.lstat(file); } catch { parsed.delete(file); return null; }
+  if (!info.isFile() || info.size > MAX_FILE_BYTES) return null;
+  const signature = `${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}`;
+  const kept = parsed.get(file);
+  if (kept?.signature === signature) return kept.value;
+  let value = null;
+  try {
+    const raw = JSON.parse(await fs.readFile(file, 'utf8'));
+    if (raw?.schema === 1 && Number.isSafeInteger(raw.sentAtMs) && raw.sentAtMs > 0 && Array.isArray(raw.items)) {
+      const items = raw.items.slice(0, MAX_DUET_ITEMS).map((item) => checkDuetItem(item).item).filter(Boolean);
+      value = { sentAtMs: raw.sentAtMs, items };
+    }
+  } catch {}
+  parsed.set(file, { signature, value });
+  return value;
+}
+
+function rowOf(label, item, sentAtMs, stale) {
+  const updatedAtMs = Math.min(item.updatedAtMs || sentAtMs, sentAtMs);
+  const kindLabel = item.kind === 'task' ? 'Task' : 'Thread';
+  const state = stale ? 'unknown' : item.status === 'working' ? 'working' : item.status === 'needs_you' ? 'waiting' : 'idle';
+  const reason = stale ? 'Claude Duet has not sent this list for more than 3 hours.'
+    : item.detail || (item.status === 'working' ? 'Claude is working on it.' : item.status === 'needs_you' ? 'It needs you in Claude Duet.'
+      : item.status === 'waiting' ? 'It waits on someone else.' : 'Done in Claude Duet.');
+  return {
+    id: `duet:${label}:${item.kind}:${item.id}`, externalId: item.id, provider: DUET_PROVIDER, providerLabel: DUET_LABEL,
+    sourceId: `duet-${label}`, sourceLabel: label === 'default' ? DUET_LABEL : `${DUET_LABEL} (${label})`, sourceColor: '#d97757',
+    sourceShowMarker: true, surface: 'app', title: item.title, projectName: kindLabel, cwd: '', archived: false, updatedAtMs,
+    state, reason, workingSinceMs: state === 'working' ? updatedAtMs : 0, questionPending: state === 'waiting',
+    // A done item is a finished task for the attention rules: the tracker gives it Done once, when it was seen working before.
+    ...(!stale && item.status === 'done' ? { completionAtMs: updatedAtMs, lastOutcome: 'task_complete' } : {}),
+    machineId: DUET_PROVIDER, machineName: DUET_LABEL, remote: true, remoteCache: false, canOpen: false, appDeepLink: '', subagentCount: 0,
+  };
+}
+
+// The rows of every label. A missing folder gives no rows; a bad file gives no rows for its label only.
+export async function loadDuetRows({ dir = duetRowsDir(), nowMs = Date.now() } = {}) {
+  let names;
+  try { names = await fs.readdir(dir); } catch { return []; }
+  const labels = names.filter((name) => name.endsWith('.json') && LABEL.test(name.slice(0, -5))).map((name) => name.slice(0, -5))
+    .sort().slice(0, MAX_FILES);
+  const rows = [];
+  for (const label of labels) {
+    const list = await readList(fileOf(dir, label));
+    if (!list || nowMs - list.sentAtMs >= DUET_DROP_MS) continue;
+    const stale = nowMs - list.sentAtMs >= DUET_STALE_MS;
+    for (const item of list.items) rows.push(rowOf(label, item, list.sentAtMs, stale));
+  }
+  return rows;
+}

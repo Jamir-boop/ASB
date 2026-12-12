@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { boardSummary, configLoader, connectorPath, createConnector, DEVICE_NAME, gatewayRequest, main, upgradeConfig } from '../scripts/asb-connector.mjs';
 import { RUNTIME_FILES } from '../scripts/asb-package.mjs';
+import { duetRowsDir, loadDuetRows } from '../src/duet-rows.mjs';
 import { createPhoneGateway, phoneSettingsPath, phoneTlsDir } from '../src/phone-gateway.mjs';
 import { listen, close, freePort, tlsTest } from './helpers.mjs';
 
@@ -80,7 +81,7 @@ async function fixture(t) {
   // The connector as `asb connector run` makes it, on a free port: it reads the file again when it changes. A config object in
   // place of the loader serves that fixed config (for example an old copy).
   const serve = async (source = configLoader(env, 'linux')) => {
-    const server = createConnector(source, { version: '1.21.0' });
+    const server = createConnector(source, { version: '1.21.0', duetDir: duetRowsDir(env, 'linux') });
     const port = await listen(server);
     t.after(() => close(server));
     let paths = {};
@@ -129,7 +130,7 @@ tlsTest('asb connector pair makes a device that can only read, and the board too
   assert.equal(hello.json.result.serverInfo.name, 'asb-connector');
   assert.equal((await post({ jsonrpc: '2.0', method: 'notifications/initialized' })).status, 202);
   const listed = await post({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, { headers: { 'mcp-protocol-version': '2025-06-18' } });
-  assert.deepEqual(listed.json.result.tools.map((tool) => tool.name), ['board', 'send_message']);
+  assert.deepEqual(listed.json.result.tools.map((tool) => tool.name), ['board', 'send_message', 'duet_sync']);
   assert.equal(listed.json.result.tools[0].annotations.readOnlyHint, true);
 
   const board = await call('board');
@@ -217,7 +218,7 @@ tlsTest('the connector endpoint answers only its secret path, POST, and matching
   assert.equal(discover.json.result._meta['io.modelcontextprotocol/serverInfo'].name, 'asb-connector');
   const tools = await modern('tools/list');
   assert.equal(tools.json.result.resultType, 'complete');
-  assert.equal(tools.json.result.tools.length, 2);
+  assert.equal(tools.json.result.tools.length, 3);
   const board = await modern('tools/call', { name: 'board', arguments: {} }, { 'mcp-name': 'board' });
   assert.equal(board.json.result.resultType, 'complete');
   assert.equal(JSON.parse(board.json.result.content[0].text).total, 6);
@@ -455,4 +456,26 @@ test('boardSummary caps the rows and survives a dashboard without rows', () => {
 
 test('the package has the connector script', () => {
   assert.ok(RUNTIME_FILES.includes('scripts/asb-connector.mjs'));
+});
+
+tlsTest('duet_sync saves the list of its own label for the board, and unpair removes it', async (t) => {
+  const { env, cli, serve } = await fixture(t);
+  assert.equal((await cli('pair')).code, 0);
+  assert.equal((await cli('pair', '--name', 'work')).code, 0);
+  const { call } = await serve();
+  const dir = duetRowsDir(env, 'linux');
+  const item = { id: 'cmsg_1', kind: 'thread', title: 'Fix the parser', status: 'needs_you', detail: 'Pick a fix' };
+  const saved = await call('duet_sync', { items: [item] });
+  assert.deepEqual(saved, { isError: false, text: 'Saved 1 item(s). They show on the board at its next scan.' });
+  assert.equal((await call('duet_sync', { items: [{ ...item, id: 'task-9', kind: 'task', status: 'working' }] }, 'work')).isError, false);
+  // A bad list changes nothing.
+  const bad = await call('duet_sync', { items: [{ ...item, link: 'https://example.com' }] });
+  assert.deepEqual(bad, { isError: true, text: 'Unknown item field: link.' });
+  assert.equal((await call('duet_sync', {})).isError, true);
+  const rows = await loadDuetRows({ dir });
+  assert.deepEqual(rows.map((row) => [row.id, row.state, row.sourceLabel]).sort(),
+    [['duet:default:thread:cmsg_1', 'waiting', 'Claude Duet'], ['duet:work:task:task-9', 'working', 'Claude Duet (work)']]);
+  assert.equal((await stat(path.join(dir, 'default.json'))).mode & 0o777, 0o600);
+  assert.equal((await cli('unpair', '--name', 'work')).code, 0);
+  assert.deepEqual((await loadDuetRows({ dir })).map((row) => row.id), ['duet:default:thread:cmsg_1']);
 });

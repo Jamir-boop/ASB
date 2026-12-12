@@ -122,10 +122,11 @@ With ASB Bridge `0.11.4` or later, the phone shows `Not delivered` above the mes
 
 ## Claude connector (optional)
 
-`asb connector` lets Claude (claude.ai and the Claude apps) see your board and message your sessions, as a custom connector. It is off until you pair it, and it has two tools:
+`asb connector` lets Claude (claude.ai and the Claude apps) see your board and message your sessions, as a custom connector. It is off until you pair it, and it has three tools:
 
 - `board`: the sessions on the board with their app, machine, state, and what they need from you.
 - `send_message`: a message to one live session. It uses the route of [Send a message from the phone](#send-a-message-from-the-phone), so the session gets it the way it gets a phone message (as input from you where the app has native input), with the same limits and the same switch in Preferences > Phone.
+- `duet_sync`: Claude Duet sends its own open threads and tasks (an id, a short title, a status, and an optional short detail). They show on the board as the app **Claude Duet**, read-only: ASB cannot open, message, or answer them. Each call replaces the list of that label; a list older than 3 hours shows Unknown, and one older than 7 days is not shown.
 
 The connector is a paired device of phone access with the name **Claude connector**. It cannot answer questions, approve requests, or read chats.
 

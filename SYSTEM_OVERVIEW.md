@@ -59,6 +59,7 @@ scripts/asb-connector.mjs (asb connector)
   -> scripts/asb-instance.mjs, loopback phone routes of the running engine (pairing, device permissions, revoke)
   -> the phone gateway as one paired device per label (`Claude connector`, `Claude connector (<label>)`): GET /phone/v1/dashboard, POST /phone/v1/threads/<id>/message
   -> an MCP endpoint (Streamable HTTP) on 127.0.0.1, one /mcp/<secret> per label on one port; the user gives it a public HTTPS address
+  -> src/duet-rows.mjs: the `duet_sync` list of a label, saved in <state>/duet/<label>.json, which the engine reads at each scan
 
 scripts/asb-usage.mjs (asb usage)
   -> scripts/asb-instance.mjs, loopback usage export and import routes of the running engine
@@ -211,7 +212,8 @@ The package whitelist (`RUNTIME_FILES`) names 140 runtime files in ASB `1.21.0`.
 | `src/linux-distros.mjs` | The package table of each Linux family, `/etc/os-release` parsing, family detection, install commands, and the Node.js routes. |
 | `scripts/asb-doctor.mjs` | `asb doctor [--json]` on Linux and Windows: the Engine, Window, Options (also the agy hook and kitty remote control), and Phone answers checks (the Claude Code question hook of each Claude profile), and the install commands that it prints and never runs (on Windows, the `winget` and `pacman` commands for MSYS2 and the board packages). When the engine runs with phone access on and firewalld or ufw is active, it also prints the firewall rules for the selected addresses (`commands.firewall` in the JSON). |
 | `scripts/asb-group.mjs` | `asb group`, `asb network`, and `asb phone` commands through the running engine. |
-| `scripts/asb-connector.mjs` | `asb connector`: the optional MCP server for a Claude custom connector, one paired device of the phone gateway per label (`board` and `send_message`). |
+| `scripts/asb-connector.mjs` | `asb connector`: the optional MCP server for a Claude custom connector, one paired device of the phone gateway per label (`board`, `send_message`, and `duet_sync`). |
+| `src/duet-rows.mjs` | The Claude Duet lists of `duet_sync`: check, save, and read as read-only board rows. |
 | `scripts/asb-usage.mjs` | `asb usage export`, `asb usage import`, and `asb usage backup` through the running engine. |
 | `scripts/asb-instance.mjs` | Shared private runtime descriptor, instance requests, and owner cleanup. |
 | `src/memory-trim.mjs` | Engine memory: the GC trim after a scan (`createMemoryTrim`), the V8 flag and the glibc settings of the engine start (`ENGINE_NODE_FLAGS`, `MALLOC_ENV`), and `forgetMallocEnv`. |
@@ -278,6 +280,7 @@ ASB loads enabled app sources independently. One failed source does not remove a
 | Claude remote Code | Session-list and watch response bodies in Claude's `Cache/Cache_Data`. |
 | ASB Bridge messages | Read-only `<CODEX_HOME>/plugin-state/asb-bridge/<thread>.sqlite` files, for session messages and the counts and times of open approvals and questions. |
 | OpenCode | Read-only `$XDG_DATA_HOME/opencode/opencode.db`, or `~/.local/share/opencode/opencode.db`. From `session_v2`, root sessions (`parent_id is null`) with `id`, `title`, `slug`, `directory`, `time_created`, `time_updated`, `time_suspended`, `time_idle`, `idle_outcome`, `time_viewed`, and `time_archived`, and the count of subagent sessions per `parent_id`. From `session_message`, only `session_id` and `time_created`, for the last message time of each root and its subagents, one count query for the background counts (see [Background counts](#background-counts)), and `error.type` of the newest assistant message of each failed idle root. Also reads the receiver view of the ASB Bridge plugin database at `<OpenCode state>/plugin-state/asb-bridge/` (peer ID, status, time, kind; no text). |
+| Claude Duet | The `duet_sync` lists of `asb connector` in `<state dir>/duet/<label>.json` (`src/duet-rows.mjs`). Not an app source: no registry entry. See [Claude Duet rows](#claude-duet-rows). |
 | Antigravity CLI | The records of the ASB agy hook in `$XDG_STATE_HOME/asb/agy`, else `~/.local/state/asb/agy` (`<conversation-id>.json`). For rows, status, and focus ASB reads only these records and the agy process (PID and start time); the transcript under `~/.gemini/antigravity-cli` is only stat'ed during scans. Phone chat reads one conversation's `transcript.jsonl` only on a chat request when **Send message text to phones** is on. See [Antigravity CLI sessions](#antigravity-cli-sessions). |
 
 ### App-source registry
@@ -320,6 +323,12 @@ Remote cache reads accept only production `https://claude.ai/v1/code/sessions` a
 The bridge aliases of desktop rows and Claude Code CLI rows deduplicate matching remote rows. For bridge records, validated `session_<token>` and `cse_<token>` links use the same identity. ASB keeps the local row and its folder, and the direct-open link of a desktop row. Invalid aliases and aliases with more than one local owner cannot remove a remote row. Cloud rows require an exact stored alias. Titles and times do not establish identity. Aliases stay outside the view payload.
 
 Remote execution requires a response observation within six hours plus explicit worker/session state. Server sync receipt cursors provide observation time; file modification time is a fallback for an approved body write. An observation up to five minutes after the PC clock counts, because the cursor time is server time and the PC clock can run behind. Bridge sessions also need an explicit connected state. Cloud sessions do not need that bridge field. Unknown, stale, or disconnected records give Unknown. Remote Working has no inferred start time. Folders stay empty; safe Git source names can identify a project. Fresh cached unread marks use the same ASB attention rules as other native marks.
+
+### Claude Duet rows
+
+`asb connector` has the tool `duet_sync`: Claude Duet sends the whole list of its open threads and tasks (at most 100 items of `id`, `kind` `thread` or `task`, `title`, `status` `working`, `needs_you`, `waiting`, or `done`, optional `detail` and `updated_at`; one-line text of at most 200 characters, no control or format characters, no other field). The connector checks the list (`checkDuetItems`) and replaces `<state dir>/duet/<label>.json` (mode `0600`, folder `0700`, through a temp file); it does not use the phone gateway. `asb connector unpair` deletes the file of each removed label.
+
+At each scan, after the local message fields and before the group merge, `loadDuetRows` reads at most 16 such files (256 KiB each, kept by `stat`), checks each item again, and adds the rows: `id` `duet:<label>:<kind>:<id>`, provider `claude-duet`, `providerLabel` and `machineName` `Claude Duet`, `machineId` `claude-duet`, `sourceLabel` `Claude Duet` (or `Claude Duet (<label>)`), `projectName` `Thread` or `Task`, `remote: true`, `canOpen: false`, and no message fields. `working` is Working; `needs_you` is Waiting with `questionPending` (its question time is the item time), so the tracker gives it the question attention; `waiting` is Idle; `done` is Idle with `completionAtMs` (Done attention when it was seen Working). The row time is the item time, never later than the send. A list sent 3 hours ago or more shows every row Unknown; one sent 7 days ago or more gives no rows. Duet rows are remote rows, so the group export leaves them out and the post-merge message loop marks them unsupported.
 
 ### Claude Code CLI sessions
 

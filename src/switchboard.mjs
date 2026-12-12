@@ -26,6 +26,7 @@ import { AppSourceRegistry, appSourcesRevision, numberAppSources, sourceName, va
 import { cacheDir, findExecutable, stateDir } from './platform-paths.mjs';
 import { formatCompactReference, rowReference, shortReference } from './session-references.mjs';
 import { MEMBER_MESSAGE_KEYS, rowKeyLookup } from './machine-peers.mjs';
+import { loadDuetRows } from './duet-rows.mjs';
 import { CLI_SESSION_IDS, bindLocalTarget, bindMemberTarget, memberTarget, notSentMessage, referencesForList, resolveSessionReference } from './session-targets.mjs';
 import { readLiveClaudeRegistry, liveClaudeProcessesChanged, readLiveClaudeRegistryFolder } from './claude-registry.mjs';
 import { spawn } from 'node:child_process';
@@ -1656,6 +1657,13 @@ export function createSwitchboardServer(options = {}) {
         if (row.canMessage) row.canAttach = true;
         if (reason) row.messageReason = reason;
       }
+      // Claude Duet rows (`asb connector`, tool duet_sync): read-only remote rows, after the local message fields and before the
+      // group merge, so the group export (local rows only) leaves them out and the merge sorts them in.
+      const duetRows = await loadDuetRows({ ...(options.duetDir ? { dir: options.duetDir } : {}), nowMs: scanAtMs });
+      for (const row of duetRows) {
+        if (row.questionPending) Object.defineProperty(row, QUESTION_AT, { value: row.updatedAtMs, configurable: true });
+      }
+      if (duetRows.length) loaded.threads = [...loaded.threads, ...duetRows].sort(byRowTime);
       options.machineGroup?.merge(loaded);
       // A member row keeps only what its own export gave (contract P2b §3): its switch off or an offline member is unsupported here,
       // and a member's own `false` with its reason never becomes a composer.
