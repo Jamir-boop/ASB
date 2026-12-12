@@ -110,7 +110,7 @@ Where native input is available, a phone message arrives as input from you:
 
 - Codex Desktop and CLI get a user turn. OpenCode gets a user prompt.
 - ASB types the text into Antigravity CLI (agy).
-- On Linux, Claude Desktop Code gets a user turn through its `stream-json` input with a human origin. This needs `kernel.yama.ptrace_scope` set to `0`. ASB types into Claude Code CLI in kitty or tmux.
+- On Linux, Claude Desktop Code gets a user turn through its `stream-json` input with a human origin. This needs `kernel.yama.ptrace_scope` set to `0`. ASB types into Claude Code CLI in kitty or tmux. In another terminal, ASB types through the terminal's side of the session's pty. This also needs `kernel.yama.ptrace_scope` set to `0`, and it works only while the session is the foreground job of its terminal.
 
 Without a native route, ASB sends a peer message from `Phone`. A peer message starts with `Peer message <id> from <name>, sessionId <id>` where the app uses a text header. For Claude sessions in bypass mode, peer delivery needs `crossSessionInbound` set to `accept`.
 
@@ -119,6 +119,23 @@ A message can have up to 12,000 code points (4,000 for agy). Each phone can send
 If the session is not live, open it on the PC before you send. Type `@` in the message field to mention a session by its short reference. If delivery is not confirmed, the phone shows `Delivery not confirmed. Retry will not send a duplicate.` Retry uses the same message ID.
 
 With ASB Bridge `0.11.4` or later, the phone shows `Not delivered` above the message field when a local agy session reports a drop. The note shows the reason and a short preview. It is not a notification and does not apply to sessions on other PCs.
+
+## Claude connector (optional)
+
+`asb connector` lets Claude (claude.ai and the Claude apps) see your board and message your sessions, as a custom connector. It is off until you pair it, and it has two tools:
+
+- `board`: the sessions on the board with their app, machine, state, and what they need from you.
+- `send_message`: a message to one live session. It uses the route of [Send a message from the phone](#send-a-message-from-the-phone), so the session gets it the way it gets a phone message (as input from you where the app has native input), with the same limits and the same switch in Preferences > Phone.
+
+The connector is a paired device of phone access with the name **Claude connector**. It cannot answer questions, approve requests, or read chats.
+
+1. Turn on phone access (Preferences > Phone, or `asb network enable <address>`).
+2. Run `asb connector pair`. For messages, run `asb connector pair --message`. The command prints the connector URL, which ends in a secret.
+3. Run `asb connector run` and keep it running. It listens only on `127.0.0.1` (port `4631`, or `--port <port>` at the pairing).
+4. Give that local port a public HTTPS address on port 443, for example with Tailscale Funnel. Claude connects from the internet and cannot reach a private address.
+5. In Claude, add a custom connector with the printed URL at your public address, and with no sign-in.
+
+The secret in the URL is the only protection of the public address: anyone who has the URL can use the tools that are on. With messages on, that person can give instructions to your agent sessions. Keep the URL private, and leave messages off when you do not use them (the **Claude connector** message switch in Preferences > Phone works at once). `asb connector unpair` removes the device, so the URL stops working. ASB starts no tunnel and adds no connector for you. See [Privacy](docs/PRIVACY.md#optional-claude-connector).
 
 ## See a Claude Desktop Code chat on the phone
 
@@ -221,6 +238,7 @@ For phone answers or approvals, run `asb.cmd agent claude-hook install` or `asb.
 
 - [Android app](android/README.md): your sessions, notifications, message counts, and usage on your phone. Phone access is off by default.
 - [ASB Bridge](bridge/README.md): messages between Codex, Claude Code, and OpenCode sessions. The ASB `1.21.0` packages have ASB Bridge `0.11.4`. See [setup and recovery](docs/INSTALL.md#asb-bridge-optional).
+- [Claude connector](#claude-connector-optional): Claude sees the board and messages your sessions through a custom connector. Off until you pair it.
 
 [User guide](ASB.md) · [Privacy](docs/PRIVACY.md) · [Source setup](ASB.md#start-and-stop) · [Contributing](CONTRIBUTING.md) · [Install guide](docs/INSTALL.md)
 
