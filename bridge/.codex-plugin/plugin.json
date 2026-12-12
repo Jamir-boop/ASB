@@ -1,6 +1,6 @@
 {
   "name": "asb-bridge",
-  "version": "0.11.5",
+  "version": "0.12.0",
   "description": "Discover and message live Claude Code sessions and Codex tasks through local UDS inboxes. Part of ASB.",
   "author": {
     "name": "Jamir-boop"
