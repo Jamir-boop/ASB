@@ -92,7 +92,7 @@ export function configLoader(env, platform, { adjust = (value) => value, onError
     const next = `${info.mtimeMs}:${info.ino}:${info.size}`;
     if (next !== key) {
       key = next;
-      try { current = adjust(await readConfig(env, platform)); } catch (error) { onError(error); }
+      try { current = await adjust(await readConfig(env, platform)); } catch (error) { onError(error); }
     }
     return current;
   };
@@ -354,7 +354,7 @@ const unknownLabel = (label) => failure(`No connector has the label "${label}". 
 async function pair(parsed, { env, platform, print }) {
   const { name: label } = parsed;
   const saved = await readConfig(env, platform);
-  if (saved?.connectors[label]) {
+  if (saved && Object.hasOwn(saved.connectors, label)) {
     throw failure(`The label "${label}" is paired already. To pair it again, first run: asb connector unpair --name ${label}`);
   }
   // All labels share one port.
@@ -383,7 +383,7 @@ async function pair(parsed, { env, platform, print }) {
     await api(runtime, `/api/phone/devices/${entry.deviceId}/permissions`, { method: 'POST', body: { answer: false, approve: false, message: parsed.message } });
     // Read the file again just before the write, so a pairing made meanwhile stays.
     const latest = await readConfig(env, platform);
-    if (latest?.connectors[label]) throw failure(`The label "${label}" was paired meanwhile.`);
+    if (latest && Object.hasOwn(latest.connectors, label)) throw failure(`The label "${label}" was paired meanwhile.`);
     await writeConfig(env, platform, { schema: 2, port: latest?.port ?? port, connectors: { ...latest?.connectors, [label]: entry } });
   } catch (error) {
     // The gateway can have made the device though this command failed (a lost reply too). Such a device has the permissions
@@ -405,16 +405,20 @@ async function pair(parsed, { env, platform, print }) {
 async function run(parsed, { env, platform, print, printError }) {
   const config = await readConfig(env, platform);
   if (!config || Object.keys(config.connectors).length === 0) throw failure('The connector is not paired. Run: asb connector pair');
-  // The PC can have new addresses since the pairing; the fingerprint stays the pin.
-  let live = null;
-  try {
-    const phone = await api(await engine(env, platform), '/api/phone');
-    if (phone.listening?.length && /^[a-f0-9]{64}$/.test(phone.fingerprint ?? '')) {
-      live = { fingerprint: phone.fingerprint, addresses: phone.listening.map((item) => item.address), gatewayPort: phone.port };
-    }
-  } catch {}
-  const adjust = (value) => !value || !live ? value : { ...value, connectors: Object.fromEntries(Object.entries(value.connectors).map(([label, entry]) =>
+  // The PC can have new addresses since the pairing; the fingerprint stays the pin. Asked again at each reload, so a label paired
+  // later is never given the addresses of an older moment.
+  const adjust = async (value) => {
+    if (!value) return value;
+    let live = null;
+    try {
+      const phone = await api(await engine(env, platform), '/api/phone');
+      if (phone.listening?.length && /^[a-f0-9]{64}$/.test(phone.fingerprint ?? '')) {
+        live = { fingerprint: phone.fingerprint, addresses: phone.listening.map((item) => item.address), gatewayPort: phone.port };
+      }
+    } catch {}
+    return !live ? value : { ...value, connectors: Object.fromEntries(Object.entries(value.connectors).map(([label, entry]) =>
     [label, entry.fingerprint === live.fingerprint ? { ...entry, addresses: live.addresses, gatewayPort: live.gatewayPort } : entry])) };
+  };
   const load = configLoader(env, platform, { adjust, onError: (error) => printError(`asb connector: ${error.message} Keeping the last good config.`) });
   await load();
   const version = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -447,7 +451,8 @@ async function list(parsed, { env, platform, print }) {
 
 // The path of one label, for the owner to copy into Claude. Only to stdout.
 async function url(parsed, { env, platform, print }) {
-  const entry = (await readConfig(env, platform))?.connectors[parsed.name];
+  const config = await readConfig(env, platform);
+  const entry = config && Object.hasOwn(config.connectors, parsed.name) ? config.connectors[parsed.name] : null;
   if (!entry) throw unknownLabel(parsed.name);
   print(`/mcp/${entry.secret}`);
 }
@@ -455,7 +460,7 @@ async function url(parsed, { env, platform, print }) {
 async function unpair(parsed, { env, platform, print }) {
   const config = await readConfig(env, platform);
   if (!config || Object.keys(config.connectors).length === 0) { print('The connector is not paired.'); return; }
-  if (!parsed.all && !config.connectors[parsed.name]) throw unknownLabel(parsed.name);
+  if (!parsed.all && !Object.hasOwn(config.connectors, parsed.name)) throw unknownLabel(parsed.name);
   const labels = parsed.all ? Object.keys(config.connectors) : [parsed.name];
   const runtime = await engine(env, platform);
   // By device ID, never by name. A device that the owner removed in Preferences > Phone needs no revoke.

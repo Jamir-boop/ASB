@@ -404,11 +404,26 @@ tlsTest('list and url never print a token, and list prints no secret', async (t)
 });
 
 tlsTest('a running connector serves a label that was paired after it started', async (t) => {
-  const { cli, secretOf, serve } = await fixture(t);
+  const { env, gateway, cli, secretOf, serve } = await fixture(t);
   assert.equal((await cli('pair')).code, 0);
-  const { post, call } = await serve();
+  // As `asb connector run` does it: the gateway addresses are asked again at each reload.
+  const live = async (value) => {
+    const { port, listening } = await gateway.status();
+    return { ...value, connectors: Object.fromEntries(Object.entries(value.connectors).map(([label, entry]) =>
+      [label, { ...entry, addresses: listening.map((item) => item.address), gatewayPort: port }])) };
+  };
+  const { post, call } = await serve(configLoader(env, 'linux', { adjust: live }));
   assert.equal((await call('board')).isError, false);
+  // The gateway moves to another port while the connector runs; the new label must not get the old port.
+  let moved = await gateway.updateSettings({ enabled: true, bindAddresses: ['127.0.0.1'], port: await freePort(), sendText: true, message: true });
+  for (let tries = 0; !moved.running && tries < 5; tries += 1) {
+    moved = await gateway.updateSettings({ enabled: true, bindAddresses: ['127.0.0.1'], port: await freePort(), sendText: true, message: true });
+  }
+  assert.equal(moved.running, true, moved.error);
   assert.equal((await cli('pair', '--name', 'later')).code, 0);
+  // A label that is a name of Object.prototype is a label like any other.
+  assert.equal((await cli('pair', '--name', 'constructor')).code, 0);
+  assert.match((await cli('url', '--name', 'constructor')).out, /^\/mcp\/[A-Za-z0-9_-]{43}$/);
   const route = `/mcp/${await secretOf('later')}`;
   const reply = await post({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'board', arguments: {} } }, { route });
   assert.equal(reply.status, 200);
