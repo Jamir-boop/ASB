@@ -4,6 +4,7 @@ ASB has its own release series.
 
 ## Unreleased
 
+- README: a new Words section says that ASB calls each board row a session and lists each app's own word for it (chat for Codex, conversation for Antigravity CLI).
 - `asb connector pair` and `rename` let you set an app and title for each account. The board, `list`, and the connector show the account name.
 - `asb agent open-session` opens a local session by reference and can wait for a Send name.
 - On Linux, the board can resume Claude Code CLI, Codex CLI, and agy sessions in a new kitty window.

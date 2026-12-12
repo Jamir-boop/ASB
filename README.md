@@ -1,6 +1,6 @@
 # ASB
 
-**Agent Switch Board** is a native switch board with GTK 4 and Libadwaita, for GNOME on Linux and for Windows. It lists your Codex and Claude Desktop Code chats and opens a chat in its own app. It also shows your OpenCode 2, Claude Code CLI, and Codex CLI sessions. On Linux, an OpenCode 2 card first focuses a kitty window that runs the session, either a TUI started with `--session <id>`, or a TUI in the session folder whose window title shows the session title. Else it opens a new kitty window with `opencode --session`. Two sessions with the same title in the same folder can match the wrong one. On Linux, the board and `asb agent open-session` can resume Claude Code CLI, Codex CLI, and agy sessions in a new kitty window. ASB reads app stores in read-only mode. It reads no credentials and makes no model calls by default. To answer an OpenCode question form from the phone, ASB Bridge reads OpenCode's password and uses it only for the reply to the loopback server.
+**Agent Switch Board** is a native switch board with GTK 4 and Libadwaita, for GNOME on Linux and for Windows. It lists your Codex chats and Claude Desktop Code sessions and opens each one in its own app. It also shows your OpenCode 2, Claude Code CLI, and Codex CLI sessions. On Linux, an OpenCode 2 card first focuses a kitty window that runs the session, either a TUI started with `--session <id>`, or a TUI in the session folder whose window title shows the session title. Else it opens a new kitty window with `opencode --session`. Two sessions with the same title in the same folder can match the wrong one. On Linux, the board and `asb agent open-session` can resume Claude Code CLI, Codex CLI, and agy sessions in a new kitty window. ASB reads app stores in read-only mode. It reads no credentials and makes no model calls by default. To answer an OpenCode question form from the phone, ASB Bridge reads OpenCode's password and uses it only for the reply to the loopback server.
 
 ![ASB banner](docs/media/asb-banner.png)
 
@@ -36,6 +36,16 @@ The Usage window shows the cost and the tokens by machine, app, and day:
 The GNOME top bar and the Android app show the same counts, and Read on the phone clears the mark on the PC:
 
 ![GNOME top bar and ASB Android app with made-up sessions: a line goes from each count of the top bar to the phone part that shows it; a session finishes and another asks a question, the phone shows each change at its next read, and Read on the phone makes the Needs you count go down on the PC](docs/media/top-bar-phone.svg)
+
+## Words
+
+ASB calls each row on the board a **session**. The apps have their own words for the same thing:
+
+- **Session:** Claude Code (CLI, Desktop Code, and on the web) and OpenCode.
+- **Chat:** the Codex app and Codex CLI. The Codex app-server API calls the same object a thread.
+- **Conversation:** Antigravity CLI (agy).
+
+A Claude Duet row is one of Duet's own threads or tasks, sent by `duet_sync`. It is a read-only row, not a session that ASB can open or message.
 
 ## Set permissions for a phone
 
