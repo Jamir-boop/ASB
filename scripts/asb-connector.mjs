@@ -143,6 +143,8 @@ export function boardSummary(dashboard, { limit = 200 } = {}) {
 }
 
 const result = (value, isError = false) => ({ content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }], isError });
+// ASB removes a repeated message by its ID, and each call here has a new ID. So a second send would be a second message.
+const NOT_CONFIRMED = 'ASB did not confirm this message. It may have arrived: look at the board before you send it again.';
 const NOT_PAIRED = `This connector is not paired with ASB now. On the PC, run: asb connector unpair, then asb connector pair.`;
 
 async function callTool(name, input, gateway, request) {
@@ -160,10 +162,12 @@ async function callTool(name, input, gateway, request) {
     // The two refusals that only the PC owner can change.
     if (reply.status === 403) return result(`${refused(reply)} The PC owner can allow messages for "${DEVICE_NAME}" in ASB Preferences > Phone.`, true);
     if (reply.status === 404) return result('Messages from phones are off in ASB on the PC. The PC owner turns on "Send message text to phones" and "Send messages from phones" in Preferences > Phone.', true);
+    // A 5xx reply comes after the gateway or the engine passed the message on (a lost confirmation of another machine, too).
+    if (reply.status >= 500) return result(NOT_CONFIRMED, true);
     return result(refused(reply), true);
   } catch (error) {
-    // After the request went out, ASB can have the message. A second send would be a second message.
-    if (name === 'send_message' && error.sent) return result('ASB did not confirm this message. It may have arrived: look at the board before you send it again.', true);
+    // After the request went out, ASB can have the message.
+    if (name === 'send_message' && error.sent) return result(NOT_CONFIRMED, true);
     return result(`Cannot reach ASB on the PC: ${error.message}`, true);
   }
 }

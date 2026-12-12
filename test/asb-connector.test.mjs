@@ -254,7 +254,8 @@ tlsTest('a pairing that fails after the gateway made the device leaves no device
 test('a send that ASB did not confirm is not reported as not sent', async (t) => {
   const config = { secret: 'S'.repeat(43), addresses: ['127.0.0.1'], gatewayPort: 1, fingerprint: 'a'.repeat(64), token: 'T'.repeat(43) };
   let fail = Object.assign(new Error('ASB did not answer in time.'), { sent: true });
-  const server = createConnector(config, { request: async () => { throw fail; } });
+  let answer = null;
+  const server = createConnector(config, { request: async () => { if (answer) return answer; throw fail; } });
   const port = await listen(server);
   t.after(() => close(server));
   const call = async (name, args) => (await (await fetch(`http://127.0.0.1:${port}/mcp/${config.secret}`, { method: 'POST',
@@ -262,6 +263,12 @@ test('a send that ASB did not confirm is not reported as not sent', async (t) =>
   const unsure = await call('send_message', { session_id: 'row', text: 'Hello' });
   assert.equal(unsure.isError, true);
   assert.match(unsure.content[0].text, /may have arrived/);
+  // The engine asks for a second try with the same message ID, which this tool cannot give.
+  answer = { status: 503, body: { error: 'Not confirmed. Try again: the session gets it only once.' } };
+  assert.match((await call('send_message', { session_id: 'row', text: 'Hello' })).content[0].text, /may have arrived/);
+  answer = { status: 409, body: { error: 'Open the session on the PC to send a message.' } };
+  assert.equal((await call('send_message', { session_id: 'row', text: 'Hello' })).content[0].text, 'Open the session on the PC to send a message.');
+  answer = null;
   fail = Object.assign(new Error('connect ECONNREFUSED'), { sent: false });
   assert.match((await call('send_message', { session_id: 'row', text: 'Hello' })).content[0].text, /^Cannot reach ASB on the PC/);
   assert.match((await call('send_message', { session_id: 'é'.repeat(200), text: 'Hello' })).content[0].text, /^Give session_id/);
