@@ -166,6 +166,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -1209,6 +1210,10 @@ internal fun indicatorMeaning(row: Thread, indicator: String): String = when (in
     else -> ""
 }
 
+// Glyphs follow the card font scale directly: Android converts 24 sp to only 36 dp at 200%.
+@Composable
+internal fun cardDp(value: Float): Dp = (value * LocalDensity.current.fontScale).dp
+
 @Composable
 private fun SessionCard(
     row: Thread, comfortable: Boolean, showBackground: Boolean, drawerView: Boolean, busy: Boolean, opening: Boolean, confirmed: Boolean,
@@ -1303,7 +1308,7 @@ private fun SessionCard(
     }
     if (!comfortable) Row(
         modifier = card.semantics(mergeDescendants = true) { contentDescription = description }.padding(horizontal = 5.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(cardDp(6f)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.clearAndSetSemantics { }) { mark() }
@@ -1314,7 +1319,7 @@ private fun SessionCard(
         if (indicator.isNotEmpty()) Box(Modifier.clearAndSetSemantics { }) {
             IndicatorMark(indicator, palette, compactMarkStyle(row, palette, drawerView, nowMs), limit = alertIsLimit(row))
         } else if (row.pinned) {
-            Icon(PinIcon, contentDescription = null, tint = hexColor(tones.caption), modifier = Modifier.size(12.dp))
+            Icon(PinIcon, contentDescription = null, tint = hexColor(tones.caption), modifier = Modifier.size(cardDp(12f)))
         }
         if (limited) LimitClock(tones.state)
         if (workingSign) WorkingDot(tones.state, workingAlpha)
@@ -1333,13 +1338,14 @@ private fun SessionCard(
     } else Box(card.semantics { contentDescription = description }) {
         val slots = cornerSlots(cornerControls(row, drawerView, confirmed, nowMs))
         // The title and folder lines end before the corner controls; the column has 8 dp of its own.
-        val reserve = (cornerReserve(slots) - 8).coerceAtLeast(0).dp
+        val slotWidth = cornerSlotWidth(fontScale).dp
+        val reserve = (cornerReserve(slots, fontScale) - 8).coerceAtLeast(0f).dp
         Column(
             modifier = Modifier.fillMaxWidth().align(Alignment.CenterStart)
                 .padding(start = 8.dp, end = 8.dp, top = COMFORTABLE_PADDING.dp, bottom = COMFORTABLE_PADDING.dp),
             verticalArrangement = Arrangement.spacedBy(COMFORTABLE_SPACING.dp),
         ) {
-            Row(Modifier.padding(end = reserve).clearAndSetSemantics { }, horizontalArrangement = Arrangement.spacedBy(7.dp),
+            Row(Modifier.padding(end = reserve).clearAndSetSemantics { }, horizontalArrangement = Arrangement.spacedBy(cardDp(7f)),
                 verticalAlignment = Alignment.CenterVertically) {
                 mark()
                 Text(folder.ifEmpty { row.projectName.ifEmpty { "No project" } }, fontSize = 11.sp, lineHeight = CAPTION_LINE_HEIGHT.sp,
@@ -1347,12 +1353,12 @@ private fun SessionCard(
                     overflow = if (folder.isEmpty()) TextOverflow.Ellipsis else TextOverflow.MiddleEllipsis,
                     modifier = Modifier.weight(1f, fill = false))
             }
-            CardTitle(title, hexColor(tones.title), reserve, Modifier.padding(start = 21.dp).clearAndSetSemantics { })
-            Row(Modifier.padding(start = 21.dp).clearAndSetSemantics { }, horizontalArrangement = Arrangement.spacedBy(6.dp),
+            CardTitle(title, hexColor(tones.title), reserve, Modifier.padding(start = cardDp(21f)).clearAndSetSemantics { })
+            Row(Modifier.padding(start = cardDp(21f)).clearAndSetSemantics { }, horizontalArrangement = Arrangement.spacedBy(cardDp(6f)),
                 verticalAlignment = Alignment.CenterVertically) {
                 // The left part takes only the width that the where part and the age leave, so the age ends at the same x on
                 // every card; the mute text ellipsizes in what is left.
-                Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp),
+                Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(cardDp(6f)),
                     verticalAlignment = Alignment.CenterVertically) {
                     if (limited) LimitClock(tones.state)
                     if (workingSign) WorkingDot(tones.state, workingAlpha)
@@ -1369,7 +1375,7 @@ private fun SessionCard(
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
                     verticalAlignment = Alignment.CenterVertically) {
                     if (whereGlyph != null) Icon(painterResource(whereGlyph), contentDescription = null, tint = hexColor(tones.caption),
-                        modifier = Modifier.size(11.dp))
+                        modifier = Modifier.size(cardDp(11f)))
                     // About 12 characters of the 11 sp caption; the machine name ellipsizes before the age.
                     if (where.isNotEmpty()) Text(if (limited) where else "$where ·", fontSize = 11.sp, lineHeight = CAPTION_LINE_HEIGHT.sp, color = hexColor(tones.caption),
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -1381,10 +1387,10 @@ private fun SessionCard(
                 }
             }
         }
-        // Each slot is its own 48 dp target inside the card; the read and pin slots keep their places, as on the desktop.
+        // Each slot is at least 48 dp inside the card; the read and pin slots keep their places, as on the desktop.
         slots.forEachIndexed { index, control ->
-            if (control != null) Box(Modifier.align(Alignment.TopEnd).offset(x = -(cornerSlotEnd(slots, index) - CORNER_TARGET).dp)
-                .size(CORNER_TARGET.dp)) {
+            if (control != null) Box(Modifier.align(Alignment.TopEnd).offset(x = slotWidth - cornerSlotEnd(slots, index, fontScale).dp)
+                .size(slotWidth)) {
                 CornerButton(control, cornerDescription(row, control), alertIsLimit(row), busy, palette, onCorner)
             }
         }
@@ -1418,7 +1424,7 @@ internal fun ProviderMark(
         if (!row.sourceShowMarker || row.sourceCount <= 1 || !row.sourceColor.matches(Regex("#[0-9a-fA-F]{6}"))) ""
         else displaySourceColor(row.sourceColor.lowercase(), listOf(palette.background, palette.highlight))
     }
-    Box(modifier.size(PROVIDER_MARK_SIZE.dp)) {
+    Box(modifier.size(cardDp(PROVIDER_MARK_SIZE.toFloat()))) {
         Icon(
             painterResource(providerIcon(row.provider)),
             contentDescription = null,
@@ -1427,8 +1433,8 @@ internal fun ProviderMark(
         )
         // The Soft dot: a 6 dp fill with a 1 dp background rim at the lower left of the mark.
         if (dot && marker.isNotEmpty()) Box(
-            Modifier.align(Alignment.BottomStart).size(8.dp).background(hexColor(palette.background), CircleShape)
-                .padding(1.dp).background(hexColor(marker), CircleShape),
+            Modifier.align(Alignment.BottomStart).size(cardDp(8f)).background(hexColor(palette.background), CircleShape)
+                .padding(cardDp(1f)).background(hexColor(marker), CircleShape),
         )
     }
 }
@@ -1440,11 +1446,11 @@ private fun BackgroundCounts(row: Thread, color: String, comfortable: Boolean, s
     val counts = backgroundCounts(row, shown)
     if (counts.isEmpty()) return
     val (state, kinds, glyph) = backgroundGaps(comfortable)
-    Row(Modifier.padding(start = (state - 6).dp).clearAndSetSemantics { }, horizontalArrangement = Arrangement.spacedBy(kinds.dp),
+    Row(Modifier.padding(start = cardDp((state - 6).toFloat())).clearAndSetSemantics { }, horizontalArrangement = Arrangement.spacedBy(cardDp(kinds.toFloat())),
         verticalAlignment = Alignment.CenterVertically) {
-        for ((icon, count) in counts) Row(horizontalArrangement = Arrangement.spacedBy(glyph.dp),
+        for ((icon, count) in counts) Row(horizontalArrangement = Arrangement.spacedBy(cardDp(glyph.toFloat())),
             verticalAlignment = Alignment.CenterVertically) {
-            Icon(painterResource(icon), contentDescription = null, tint = hexColor(color), modifier = Modifier.size(11.dp))
+            Icon(painterResource(icon), contentDescription = null, tint = hexColor(color), modifier = Modifier.size(cardDp(11f)))
             Text("$count", fontSize = 11.sp, lineHeight = CAPTION_LINE_HEIGHT.sp, color = hexColor(color), maxLines = 1)
         }
     }
@@ -1452,25 +1458,25 @@ private fun BackgroundCounts(row: Thread, color: String, comfortable: Boolean, s
 
 @Composable
 private fun LimitClock(color: String) = Icon(painterResource(R.drawable.ic_schedule), contentDescription = null,
-    tint = hexColor(color), modifier = Modifier.size(LIMIT_CLOCK_SIZE.dp))
+    tint = hexColor(color), modifier = Modifier.size(cardDp(LIMIT_CLOCK_SIZE.toFloat())))
 
 @Composable
 internal fun MutedGlyph(color: String) = Icon(painterResource(R.drawable.ic_muted), contentDescription = null,
-    tint = hexColor(color), modifier = Modifier.size(12.dp))
+    tint = hexColor(color), modifier = Modifier.size(cardDp(12f)))
 
 // The usage limit corner mark: the accent disc of "!" with a clock in the background color.
 @Composable
-private fun LimitDisc(disc: Dp, clock: Dp, palette: Palette) = Box(
-    Modifier.size(disc).background(hexColor(palette.accent), CircleShape), contentAlignment = Alignment.Center,
+private fun LimitDisc(disc: Float, clock: Float, palette: Palette) = Box(
+    Modifier.size(cardDp(disc)).background(hexColor(palette.accent), CircleShape), contentAlignment = Alignment.Center,
 ) {
     Icon(painterResource(R.drawable.ic_schedule), contentDescription = null, tint = hexColor(palette.background),
-        modifier = Modifier.size(clock))
+        modifier = Modifier.size(cardDp(clock)))
 }
 
 // The Working sign: a 6 dp dot in the Working color. The alpha is read in the layer, so a pulse frame only redraws the dot.
 @Composable
 private fun WorkingDot(color: String, alpha: () -> Float) = Box(
-    Modifier.size(6.dp).graphicsLayer { this.alpha = alpha() }.background(hexColor(color), CircleShape),
+    Modifier.size(cardDp(6f)).testTag("working-dot").graphicsLayer { this.alpha = alpha() }.background(hexColor(color), CircleShape),
 )
 
 @Composable
@@ -1480,15 +1486,15 @@ private fun IndicatorMark(indicator: String, palette: Palette, style: CompactMar
             val glyph = if (indicator == "alert") "!" else "?"
             // A usage limit stop has a clock, so "!" means only a failure.
             if (indicator == "alert" && limit) {
-                if (style.discSize > 0) LimitDisc(style.discSize.dp, (style.discSize - 2).dp, palette) else LimitClock(style.color)
+                if (style.discSize > 0) LimitDisc(style.discSize.toFloat(), (style.discSize - 2).toFloat(), palette) else LimitClock(style.color)
             } else if (style.discSize > 0) InkCenteredGlyph(glyph, hexColor(style.color), style.fontSize.sp, style.fontSize.sp,
-                Modifier.size(style.discSize.dp).background(hexColor(palette.accent), CircleShape))
+                Modifier.size(cardDp(style.discSize.toFloat())).background(hexColor(palette.accent), CircleShape))
             else Text(glyph, color = hexColor(style.color), fontSize = style.fontSize.sp, lineHeight = CAPTION_LINE_HEIGHT.sp,
                 fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center)
         }
-        "dot" -> Box(Modifier.size(7.dp).background(hexColor(palette.accent), CircleShape))
-        "discard" -> Box(Modifier.size(9.dp).border(1.5.dp, hexColor(palette.quietCaption), CircleShape))
-        "stop" -> Box(Modifier.size(7.dp).background(hexColor(palette.quietCaption), RoundedCornerShape(1.dp)))
+        "dot" -> Box(Modifier.size(cardDp(7f)).background(hexColor(palette.accent), CircleShape))
+        "discard" -> Box(Modifier.size(cardDp(9f)).border(cardDp(1.5f), hexColor(palette.quietCaption), CircleShape))
+        "stop" -> Box(Modifier.size(cardDp(7f)).background(hexColor(palette.quietCaption), RoundedCornerShape(cardDp(1f))))
     }
 }
 
@@ -1534,7 +1540,7 @@ private fun InkCenteredGlyph(glyph: String, color: Color, fontSize: TextUnit, li
 private fun CornerButton(
     control: CornerControl, description: String, limit: Boolean, busy: Boolean, palette: Palette, onCorner: (String) -> Unit,
 ) {
-    // The circle is 24 dp, 2 dp from the card top as before; the touch area is the whole 48 dp slot. The glyph has no
+    // The circle and its top inset scale with the card; the touch area is the whole slot. The glyph has no
     // semantics of its own, so TalkBack reads the meaning once and not the "?" or "!" after it.
     Box(
         Modifier.fillMaxSize()
@@ -1551,7 +1557,7 @@ private fun CornerButton(
             }),
         contentAlignment = Alignment.TopCenter,
     ) {
-        CornerGlyph(control, limit, palette, Modifier.padding(top = 2.dp).clearAndSetSemantics { })
+        CornerGlyph(control, limit, palette, Modifier.padding(top = cardDp(2f)).testTag("corner-circle").clearAndSetSemantics { })
     }
 }
 
@@ -1560,21 +1566,21 @@ private fun CornerButton(
 internal fun CornerGlyph(control: CornerControl, limit: Boolean, palette: Palette, modifier: Modifier = Modifier) {
     // One chrome for every corner control: a 24 dp circle in the text color at 8 percent.
     val background = hexColor(palette.text).copy(alpha = .08f)
-    Box(modifier.size(24.dp).background(background, CircleShape), contentAlignment = Alignment.Center) {
+    Box(modifier.size(cardDp(24f)).background(background, CircleShape), contentAlignment = Alignment.Center) {
         when (control.kind) {
             "confirmed" -> Icon(Icons.Default.Check, contentDescription = null, tint = hexColor(palette.success),
-                modifier = Modifier.size(12.dp))
-            "pin" -> Icon(PinIcon, contentDescription = null, tint = hexColor(palette.quietCaption), modifier = Modifier.size(12.dp))
+                modifier = Modifier.size(cardDp(12f)))
+            "pin" -> Icon(PinIcon, contentDescription = null, tint = hexColor(palette.quietCaption), modifier = Modifier.size(cardDp(12f)))
             // An unread ? or ! is a 16 dp accent disc with the glyph in the background color. A usage limit stop has a
             // clock in the disc, so "!" means only a failure (the PC shows "!" for both).
-            "alert" -> if (limit) LimitDisc(16.dp, 12.dp, palette)
+            "alert" -> if (limit) LimitDisc(16f, 12f, palette)
             else InkCenteredGlyph("!", hexColor(palette.background), 11.sp, 11.sp,
-                Modifier.size(16.dp).background(hexColor(palette.accent), CircleShape))
+                Modifier.size(cardDp(16f)).background(hexColor(palette.accent), CircleShape))
             // A read permission wait is a bare quiet glyph.
             "question" -> if (control.action != null) InkCenteredGlyph(
                 "?", hexColor(palette.background), 11.sp, 11.sp,
-                Modifier.size(16.dp).background(hexColor(palette.accent), CircleShape),
-            ) else InkCenteredGlyph("?", hexColor(palette.quietCaption), 11.sp, 14.sp, Modifier.size(24.dp))
+                Modifier.size(cardDp(16f)).background(hexColor(palette.accent), CircleShape),
+            ) else InkCenteredGlyph("?", hexColor(palette.quietCaption), 11.sp, 14.sp, Modifier.size(cardDp(24f)))
             "drawer" -> DrawerGlyph(hexColor(palette.accent), hexColor(palette.background))
             else -> IndicatorMark(control.kind, palette)
         }
@@ -1583,10 +1589,16 @@ internal fun CornerGlyph(control: CornerControl, limit: Boolean, palette: Palett
 
 // The filled drawer glyph of set_palette: a 9x5 dp rounded box with a 3x1 dp handle in the background color.
 @Composable
-private fun DrawerGlyph(color: Color, handle: Color) = Canvas(Modifier.size(9.dp, 5.dp)) {
-    drawRoundRect(color, cornerRadius = CornerRadius(2.dp.toPx()))
-    drawRect(handle, topLeft = Offset((size.width - 3.dp.toPx()) / 2, (size.height - 1.dp.toPx()) / 2),
-        size = Size(3.dp.toPx(), 1.dp.toPx()))
+private fun DrawerGlyph(color: Color, handle: Color) {
+    val radius = cardDp(2f)
+    val handleWidth = cardDp(3f)
+    val handleHeight = cardDp(1f)
+    Canvas(Modifier.size(cardDp(9f), cardDp(5f))) {
+        val handleSize = Size(handleWidth.toPx(), handleHeight.toPx())
+        drawRoundRect(color, cornerRadius = CornerRadius(radius.toPx()))
+        drawRect(handle, topLeft = Offset((size.width - handleSize.width) / 2, (size.height - handleSize.height) / 2),
+            size = handleSize)
+    }
 }
 
 // The pressed highlight: the palette highlight behind the card, rounded 3 dp, fading in and out in 100 ms.

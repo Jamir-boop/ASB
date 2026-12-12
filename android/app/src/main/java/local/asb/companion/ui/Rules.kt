@@ -494,7 +494,7 @@ const val COMPACT_ROW_HEIGHT = 48
 // It is the portrait gap and the largest Column Flow gap; Column Flow can go down to the minimum gap.
 const val COMFORTABLE_CARD_GAP = 24
 const val COMFORTABLE_MIN_CARD_GAP = 8
-// The Comfortable card parts: dp sizes, and sp line heights that grow with the card font scale.
+// The Comfortable card parts: fixed dp padding and spacing, and sizes that grow with the card font scale.
 const val COMFORTABLE_PADDING = 2
 const val COMFORTABLE_SPACING = 2
 const val CAPTION_LINE_HEIGHT = 14
@@ -536,12 +536,13 @@ fun zoomBadgeDescription(zoom: Int): String = "Zoom $zoom%. Reset zoom."
 /** The Comfortable card height in dp: workspace line, two title lines, and footer, at this font scale. */
 fun comfortableCardHeight(fontScale: Float): Float =
     2 * COMFORTABLE_PADDING + 2 * COMFORTABLE_SPACING +
-        maxOf(PROVIDER_MARK_SIZE.toFloat(), CAPTION_LINE_HEIGHT * fontScale) +
+        maxOf(PROVIDER_MARK_SIZE, CAPTION_LINE_HEIGHT) * fontScale +
         COMFORTABLE_TITLE_LINES * TITLE_LINE_HEIGHT * fontScale +
-        maxOf(LIMIT_CLOCK_SIZE.toFloat(), CAPTION_LINE_HEIGHT * fontScale)
+        maxOf(LIMIT_CLOCK_SIZE, CAPTION_LINE_HEIGHT) * fontScale
 
-/** The Compact row height in dp: the touch minimum, or the title line when the text is larger. */
-fun compactRowHeight(fontScale: Float): Float = maxOf(COMPACT_ROW_HEIGHT.toFloat(), TITLE_LINE_HEIGHT * fontScale)
+/** The Compact row height in dp: the touch minimum, or the title line or mark when larger. */
+fun compactRowHeight(fontScale: Float): Float =
+    maxOf(COMPACT_ROW_HEIGHT.toFloat(), maxOf(PROVIDER_MARK_SIZE, TITLE_LINE_HEIGHT) * fontScale)
 
 data class Packing<T>(val columns: Int, val capacity: Int, val parts: List<List<T>>, val gap: Float = 0f)
 
@@ -681,8 +682,10 @@ fun cornerMeaning(row: Thread, control: CornerControl): String = when (control.k
 fun cornerDescription(row: Thread, control: CornerControl): String =
     cornerMeaning(row, control).let { if (it.isEmpty()) "" else "$it. " } + "${control.label}: ${cardTitle(row)}"
 
-// Each corner control has a 48 dp touch target of its own; the controls never overlap.
+// Each corner control has its own touch target of at least 48 dp.
 const val CORNER_TARGET = 48
+
+internal fun cornerSlotWidth(scale: Float): Float = CORNER_TARGET * maxOf(1f, scale)
 
 /**
  * The corner slots from left to right, so the read and pin slots keep their places as on the desktop: the pin is at the end,
@@ -698,10 +701,10 @@ fun cornerSlots(controls: List<CornerControl>): List<CornerControl?> {
 }
 
 /** The distance in dp from the card's right edge to the left edge of slot [index] of [slots]. */
-fun cornerSlotEnd(slots: List<CornerControl?>, index: Int): Int = (slots.size - index) * CORNER_TARGET
+fun cornerSlotEnd(slots: List<CornerControl?>, index: Int, scale: Float): Float = (slots.size - index) * cornerSlotWidth(scale)
 
 /** The width in dp that the title and folder lines leave free for the corner controls. */
-fun cornerReserve(slots: List<CornerControl?>): Int = slots.size * CORNER_TARGET
+fun cornerReserve(slots: List<CornerControl?>, scale: Float): Float = cornerSlotEnd(slots, 0, scale)
 
 /** The reason under the inspector state: the meaning of the card's Pending corner mark, else "". */
 fun inspectorReason(row: Thread, nowMs: Long = System.currentTimeMillis()): String =
