@@ -5,6 +5,8 @@ ASB has its own release series.
 ## Unreleased
 
 - ASB Bridge 0.12.0: the receivers for Codex, OpenCode, and agy take phone messages as native user input. Run `asb bridge install` for each app, then restart its open sessions so they load the new Bridge.
+- Board cards now copy Absolute (default), Name, or Session ID on all machines. Saved Relative choices change to Absolute.
+
 - Android cards: the status marks (working dot, mute bell, usage-limit clock, background counts, provider mark) and the corner badges now grow with the card zoom, the Card text size, and the phone font scale, as the card text does. The corner touch area stays at least 48 dp.
 - Phone messages use native user input where available: a Codex Desktop or CLI user turn, an OpenCode prompt, typed text in agy or Claude Code CLI (kitty or tmux), or `stream-json` input with human origin in Claude Desktop Code on Linux. Without a native route, ASB sends a peer message. The text header for peer messages is now `Peer message <id> from <name>, sessionId <id>`.
 - **Send messages from phones** no longer needs **Send message text to phones**. Each message can have up to 12,000 code points (4,000 for agy). Each phone can send up to 20 messages and upload up to 80 files per minute.

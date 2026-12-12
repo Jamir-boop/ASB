@@ -373,11 +373,6 @@ def row_panel_controls(row, now_ms=None):
                                          ROW_PANEL_SLOTS[action][1]) for title, action in row_menu_actions(row, now_ms)}
 
 
-def session_reference(row):
-    """The app host and the app's own session ID, for example claude-proxy/local_<uuid>; never the ASB row ID."""
-    host = row.get("sourceName") or (row["provider"] if row.get("provider") in ("codex", "opencode", "antigravity") else "claude-desktop-code")
-    return host + "/" + str(row.get("externalId", ""))
-
 
 # The board text of each dashboard referenceUnavailable code; <machine> is the row's machineName.
 REFERENCE_REASONS = {"no-machine-identity": "This computer has no ASB machine ID. Run asb doctor.",
@@ -388,17 +383,16 @@ REFERENCE_REASONS = {"no-machine-identity": "This computer has no ASB machine ID
                      "ambiguous-source": "More than one profile reads this session. ASB cannot pick one."}
 
 
-def copy_values(row):
-    """(relative, its reason, absolute, its reason): a value is None, with the reason text, when it is not one safe line."""
-    def safe(text):
-        # Printable ASCII with no space or line break; the engine checks the grammar.
-        return isinstance(text, str) and 1 <= len(text) <= 384 and all("\x21" <= char <= "\x7e" for char in text)
+def safe_copy_line(text):
+    # Printable ASCII with no space or line break; the engine checks the grammar.
+    return isinstance(text, str) and 1 <= len(text) <= 384 and all("\x21" <= char <= "\x7e" for char in text)
+
+
+def absolute_reference(row):
     new_engine = "reference" in row or "referenceUnavailable" in row or "compactReference" in row
     code, machine = row.get("referenceUnavailable"), str(row.get("machineName") or "")
-    short = row.get("sessionReference") if new_engine else session_reference(row)
-    short_reason = None if safe(short) else REFERENCE_REASONS["unsupported-type" if code == "unsupported-type" else "invalid-app-id"]
     compact, full = row.get("compactReference"), row.get("reference")
-    absolute = compact if safe(compact) else (full if safe(full) else None)
+    absolute = compact if safe_copy_line(compact) else (full if safe_copy_line(full) else None)
     if absolute is not None:
         full_reason = None
     elif not new_engine:
@@ -409,7 +403,7 @@ def copy_values(row):
         full_reason = REFERENCE_REASONS[code].format(machine=machine)
     else:
         full_reason = "ASB cannot make a full reference for this session."
-    return (None if short_reason else short), short_reason, absolute, full_reason
+    return absolute, full_reason
 
 
 MUTE_CHOICES = ("30m", "1h", "8h", "1d", "always")
@@ -446,10 +440,12 @@ def mute_button_tip(row, choice, now_ms=None):
     return "Unmute (until " + mute_flag_text(row, now_ms).removeprefix("Muted until ") + ")" if mute_until_ms(row) else "Unmute"
 
 
-COPY_KINDS = ("relative", "absolute", "name")
-COPY_KIND_WORDS = {"relative": "Relative", "absolute": "Absolute", "name": "Name"}
-COPY_DONE_TEXT = {"relative": "Relative session copied", "absolute": "Absolute session copied", "name": "Name copied"}
-COPY_KIND_ICONS = {"relative": "asb-link-symbolic", "absolute": "asb-globe-symbolic", "name": "asb-name-symbolic"}
+COPY_KINDS = ("absolute", "name", "session-id")
+COPY_KIND_WORDS = dict(zip(COPY_KINDS, ("Absolute", "Name", "Session ID")))
+COPY_DONE_TEXT = dict(zip(COPY_KINDS, ("Absolute session copied", "Name copied", "Session ID copied")))
+COPY_KIND_ICONS = dict(zip(COPY_KINDS, ("asb-globe-symbolic", "asb-name-symbolic", "asb-link-symbolic")))
+COPY_OBJECTS = dict(zip(COPY_KINDS, ("absolute reference", "name", "session ID")))
+COPY_CAPTIONS = dict(zip(COPY_KINDS, ("Absolute: with ASB, any machine", "Name: the session title", "Session ID: in the original app")))
 COPY_REST_S = .25
 # The keys of row_key on a focused card button.
 COPY_KIND_KEYS = "Alt+Up or Alt+Down changes the kind."
@@ -460,7 +456,7 @@ COPY_WHEEL_STATE = {"ts": 0.0, "acc": 0.0, "armed": True}
 
 def validate_copy_kind(value):
     if value not in COPY_KINDS:
-        raise ValueError("Copy kind must be Relative, Absolute, or Name.")
+        raise ValueError("Copy kind must be Absolute, Name, or Session ID.")
     return value
 
 
@@ -474,23 +470,14 @@ def validate_pet(value):
     return value
 
 
-def card_copy(row, kind="relative"):
-    """(value, reason, kind) for the chosen kind; remote relative references become absolute."""
+def card_copy(row, kind="absolute"):
+    if kind == "session-id":
+        app_id = row.get("externalId")
+        return (app_id, None, kind) if safe_copy_line(app_id) else (None, "This session has no app session ID.", kind)
     if kind == "name":
         name = " ".join(row.get("title", "").split())
         return (None, "This session has no name.", "name") if name in ("", "Untitled session", "Untitled remote session") else (name, None, "name")
-    short, short_reason, full, full_reason = copy_values(row)
-    if row.get("remote") is True or kind == "absolute":
-        return (full, full_reason, "absolute")
-    return (short, short_reason, "relative")
-
-
-RELATIVE_ONLY_HERE = "Relative works only on this machine."
-
-
-def copy_relative_reason(row):
-    """Why a remote row cannot copy a relative reference; same phrasing as the referenceUnavailable reasons."""
-    return f"{RELATIVE_ONLY_HERE} This session runs on {row.get('machineName') or 'another machine'}."
+    return (*absolute_reference(row), "absolute")
 
 
 def copy_rest_ready(rested_at, now):
@@ -683,14 +670,7 @@ def pin_moves(rows, identity):
     return index > 0, index < len(pins) - 1
 
 
-def panel_copy_values(row):
-    """copy_values for the row panel: a remote row cannot copy a relative reference, so row 1 shows why."""
-    values = copy_values(row)
-    return (None, copy_relative_reason(row), *values[2:]) if row.get("remote") is True else values
-
-
-# The remote relative row uses plain caption and description text; its tooltip keeps the full reason.
-REMOTE_RELATIVE_CAPTION = "Only for a session on this machine."
+REMOTE_READ_CAPTION = "Only for a session on this machine."
 PIN_MOVE_ENDS = {"pin-up": "Already the first pin", "pin-down": "Already the last pin"}
 PANEL_MUTE_TIP = "Click the time to choose it. Scroll or press Left and Right to change it."
 PANEL_MUTE_KEYS = "Left or Right changes the time."
@@ -1607,7 +1587,7 @@ def validate_card_limit(value):
 
 def read_layout(path):
     if not path or not Path(path).exists():
-        return {"columnWidth": DEFAULT_COLUMN_WIDTH, "view": "compact", "cardLimit": DEFAULT_CARD_LIMIT, "copyKind": "relative", "pet": "off", "muteFor": "30m",
+        return {"columnWidth": DEFAULT_COLUMN_WIDTH, "view": "compact", "cardLimit": DEFAULT_CARD_LIMIT, "copyKind": "absolute", "pet": "off", "muteFor": "30m",
                 "zoom": 100, "backgroundCounts": False}
     value = json.loads(Path(path).read_text())
     if not isinstance(value, dict) or not {"version", "columnWidth"}.issubset(value) \
@@ -1618,7 +1598,7 @@ def read_layout(path):
         raise ValueError("Choose Compact or Comfortable view.")
     return {"columnWidth": validate_column_width(value["columnWidth"]), "view": view,
             "cardLimit": validate_card_limit(value.get("cardLimit", DEFAULT_CARD_LIMIT)),
-            "copyKind": validate_copy_kind(value.get("copyKind", "relative")), "pet": validate_pet(value.get("pet", "off")),
+            "copyKind": "absolute" if value.get("copyKind") == "relative" else validate_copy_kind(value.get("copyKind", "absolute")), "pet": validate_pet(value.get("pet", "off")),
             "muteFor": validate_mute_for(value.get("muteFor", "30m")), "zoom": validate_zoom(value.get("zoom", 100)),
             # Off unless saved as true; an invalid value reads as off.
             "backgroundCounts": value.get("backgroundCounts") is True}
@@ -1645,7 +1625,7 @@ def write_layout(path, width=None, view=None, card_limit=None, copy_kind=None, p
     validate_zoom(zoom)
     if type(background_counts) is not bool:
         raise ValueError("Background counts must be on or off.")
-    if width is None and view == "compact" and card_limit == DEFAULT_CARD_LIMIT and copy_kind == "relative" and pet == "off" \
+    if width is None and view == "compact" and card_limit == DEFAULT_CARD_LIMIT and copy_kind == "absolute" and pet == "off" \
             and mute_for == "30m" and zoom == 100 and not background_counts:
         write_config(path, None)
         return
@@ -1654,8 +1634,7 @@ def write_layout(path, width=None, view=None, card_limit=None, copy_kind=None, p
         value["view"] = view
     if card_limit != DEFAULT_CARD_LIMIT:
         value["cardLimit"] = card_limit
-    if copy_kind != "relative":
-        value["copyKind"] = copy_kind
+    value["copyKind"] = copy_kind
     if pet != "off":
         value["pet"] = pet
     if mute_for != "30m":
@@ -7558,7 +7537,7 @@ class SwitchboardWindow(Adw.ApplicationWindow):
     pocket_bottom, board_zoom, zoom_frame = POCKET_BOTTOM, 100, None
     zoom_badge_timer = no_open_toast = None
     caption_probe = caption_probe_css = caption_probe_rule = caption_size = context_menu = None
-    copy_kind = "relative"
+    copy_kind = "absolute"
     mute_for = "30m"
     pet = "off"
     pet_load_failed = False
@@ -7611,7 +7590,7 @@ class SwitchboardWindow(Adw.ApplicationWindow):
             self.board_zoom = layout["zoom"]
             self.background_counts = layout["backgroundCounts"]
         except (OSError, ValueError) as error:
-            self.column_width, self.view, self.copy_kind, layout_error = DEFAULT_COLUMN_WIDTH, "compact", "relative", str(error)
+            self.column_width, self.view, self.copy_kind, layout_error = DEFAULT_COLUMN_WIDTH, "compact", "absolute", str(error)
             self.pet = "off"
             self.background_counts = False
         self.zoom_total = 0.0
@@ -8286,7 +8265,6 @@ class SwitchboardWindow(Adw.ApplicationWindow):
 {base} .asb-copy-tag-word {{ font-size: {10 * scale:g}px; font-weight: bold; letter-spacing: .04em; }}
 {base} .asb-copy-tag-dot {{ min-width: 4px; min-height: 4px; border-radius: 50%; }}
 {base} .asb-copy-tag-dot.asb-copy-tag-on {{ background: @accent_color; }}
-{base} .asb-copy-tag-dot.asb-copy-tag-off {{ opacity: .5; }}
 {base} .asb-copy-feedback {{ color: @success_color; }}
 {base} .asb-corner {{ padding-top: {zoomed(2, self.board_zoom)}px; }}
 {base} .asb-corner-wide {{ padding: {zoomed(2, self.board_zoom)}px 0 {self.pocket_bottom}px 16px; border-radius: 0; }}
@@ -9230,12 +9208,8 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         if not mute_active(widget.asb_thread):
             self.change_mute_for(mute_step(self.mute_for, step))
 
-    def step_copy_kind(self, widget=None, step=1):
-        """Cycle the board copy kind, skipping Relative on a remote card."""
-        row = getattr(widget, "asb_thread", None) or {}
-        kinds = COPY_KINDS[1:] if row.get("remote") is True else COPY_KINDS
-        kind = card_copy(row, self.copy_kind)[2]
-        self.change_copy_kind(kinds[(kinds.index(kind) + step) % len(kinds)])
+    def step_copy_kind(self, step=1):
+        self.change_copy_kind(COPY_KINDS[(COPY_KINDS.index(self.copy_kind) + step) % len(COPY_KINDS)])
 
     def set_column_width(self, *_args):
         width = validate_column_width(self.width_control.get_value_as_int())
@@ -9379,7 +9353,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
                     if copy.asb_card_action == "mute":
                         self.step_mute_for(copy.asb_card, step)
                     else:
-                        self.step_copy_kind(getattr(copy, "asb_card", None), step)
+                        self.step_copy_kind(step)
                 return True
         self.dismiss_no_open_toast()
         adjustment = self.scroll.get_hadjustment()
@@ -11464,7 +11438,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         widget.asb_drawer_button = drawer
         widget.asb_copy_button = copy
         widget.asb_copy_tag, widget.asb_copy_words = tag, tag_words
-        widget.asb_copy_dot_relative, widget.asb_copy_dot_absolute, widget.asb_copy_dot_name = dots
+        widget.asb_copy_dots = dots
         widget.asb_mute_button, widget.asb_mute_tag = mute, mute_tag
         widget.asb_mute_words, widget.asb_mute_dots = mute_words, mute_dots
         # The drawer is at the left end, so the other controls keep their x when it shows; the Tab order follows.
@@ -11630,7 +11604,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
                 mute.asb_card = None
             for name in ("asb_mute_button", "asb_mute_tag", "asb_mute_words", "asb_mute_dots", "asb_actions", "asb_folder", "asb_pin_button", "asb_read_button", "asb_drawer_button", "asb_copy_button", "asb_age_label", "asb_limited",
                          "asb_mute_glyph", "asb_mute_time", "asb_mute_box", "asb_where_icon", "asb_where_label", "asb_more_glyph", "asb_copy_tag", "asb_copy_words",
-                         "asb_copy_dot_relative", "asb_copy_dot_absolute", "asb_copy_dot_name", "asb_feedback", "asb_feedback_label", "asb_footer_stack",
+                         "asb_copy_dots", "asb_feedback", "asb_feedback_label", "asb_footer_stack",
                          "asb_footer_line", "asb_where_box", "asb_compact_pin", "asb_working_time", "asb_state_box",
                          "asb_workspace", "asb_read_slot", "asb_mark_cell", "asb_zoom", "asb_background_box"):
                 if hasattr(widget, name):
@@ -12198,7 +12172,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         read_name = read_text
         if remote_off:
             read_name = "Mark next result read" if idle else "Mark read when done"
-            read_text = read_name + ". " + REMOTE_RELATIVE_CAPTION
+            read_text = read_name + ". " + REMOTE_READ_CAPTION
         elif question_note:
             read_name = "Mark read"
         controls = [(read, read_text, (unread or discard) and not pending), (pin, "Unpin in ASB" if pinned else "Pin in ASB", not pending)]
@@ -12235,7 +12209,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
             button.update_property([Gtk.AccessibleProperty.LABEL], [name + ": " + row.get("title", "Untitled session")])
             if button is read:
                 if remote_off or question_note:
-                    button.update_property([Gtk.AccessibleProperty.DESCRIPTION], [REMOTE_RELATIVE_CAPTION if remote_off else question_note])
+                    button.update_property([Gtk.AccessibleProperty.DESCRIPTION], [REMOTE_READ_CAPTION if remote_off else question_note])
                 else:
                     button.reset_property(Gtk.AccessibleProperty.DESCRIPTION)
             button.update_state([Gtk.AccessibleState.BUSY, Gtk.AccessibleState.DISABLED], [pending, not enabled])
@@ -12256,15 +12230,13 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
             (copy.add_css_class if copied else copy.remove_css_class)("asb-copy-confirmed")
             done = COPY_DONE_TEXT[kind] if copied else None
             # The footer shows the copied text, so a copy keeps the tooltip as it is.
-            action = "Copy name" if kind == "name" else f"Copy {kind} reference"
+            action = "Copy " + COPY_OBJECTS[kind]
             tip = (reason or action + ".") + " Scroll to change the kind."
-            if row.get("remote") is True and kind == "absolute":
-                tip = reason or f"Copy absolute reference. {copy_relative_reason(row)} Scroll to change the kind."
             if copy.get_tooltip_text() != tip:
                 copy.set_tooltip_text(tip)
             copy.update_property([Gtk.AccessibleProperty.LABEL], [action + ": " + row.get("title", "Untitled session")])
             copy.update_property([Gtk.AccessibleProperty.DESCRIPTION], [done or COPY_KIND_KEYS])
-            self.update_copy_tag(widget, kind, row.get("remote") is True)
+            self.update_copy_tag(widget, kind)
             self.update_copy_feedback(widget, getattr(widget, "asb_mute_done", None) or done)
         mute = getattr(widget, "asb_mute_button", None)
         if mute:
@@ -12285,23 +12257,18 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
             mute.update_state([Gtk.AccessibleState.BUSY, Gtk.AccessibleState.DISABLED], [pending, pending])
             self.update_mute_tag(widget.asb_mute_words, widget.asb_mute_dots, muted)
 
-    def update_copy_tag(self, widget, kind, remote):
+    def update_copy_tag(self, widget, kind):
         tag, copy = getattr(widget, "asb_copy_tag", None), getattr(widget, "asb_copy_button", None)
         if tag is None or copy is None:
             return
         words = getattr(widget, "asb_copy_words", None)
         if words and words.get_visible_child_name() != kind:
             # A later kind slides up, an earlier kind slides down.
-            later = COPY_KINDS.index(kind) > COPY_KINDS.index(words.get_visible_child_name() or "relative")
+            later = COPY_KINDS.index(kind) > COPY_KINDS.index(words.get_visible_child_name() or "absolute")
             words.set_transition_type(Gtk.StackTransitionType.SLIDE_UP if later else Gtk.StackTransitionType.SLIDE_DOWN)
             words.set_visible_child_name(kind)
-        for name, dot in (("relative", getattr(widget, "asb_copy_dot_relative", None)),
-                          ("absolute", getattr(widget, "asb_copy_dot_absolute", None)),
-                          ("name", getattr(widget, "asb_copy_dot_name", None))):
-            if dot is None:
-                continue
+        for name, dot in zip(COPY_KINDS, widget.asb_copy_dots):
             (dot.add_css_class if name == kind else dot.remove_css_class)("asb-copy-tag-on")
-            (dot.add_css_class if remote and name == "relative" else dot.remove_css_class)("asb-copy-tag-off")
 
     def update_copy_feedback(self, widget, done):
         if done and getattr(widget, "asb_footer_stack", None) is not None:
@@ -12328,16 +12295,16 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         try:
             self.get_clipboard().set(value)
         except (GLib.Error, TypeError) as error:
-            self.open_errors[identity] = f"Cannot copy the {'name' if kind == 'name' else kind + ' reference'}: {error}"
+            self.open_errors[identity] = f"Cannot copy the {COPY_OBJECTS[kind]}: {error}"
             self.update_card_actions(widget)
             self.update_open_state(widget)
             return
-        if self.open_errors.get(identity, "").startswith(("Cannot copy the relative reference: ", "Cannot copy the absolute reference: ", "Cannot copy the name: ")):
+        if self.open_errors.get(identity, "").startswith(tuple(f"Cannot copy the {what}: " for what in COPY_OBJECTS.values())):
             self.open_errors.pop(identity)
             self.update_open_state(widget)
         self.confirm_card_feedback(widget)
         if panel:
-            self.confirm_panel_copy(panel, {"relative": "short", "absolute": "full", "name": "name"}[kind])
+            self.confirm_panel_copy(panel, kind)
 
     def cancel_card_copy(self, widget):
         if getattr(widget, "asb_copy_timer", None):
@@ -12538,7 +12505,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
                 self.step_mute_for(focus.asb_card, 1 if key == Gdk.KEY_Down else -1)
                 return True
             if getattr(focus, "asb_card_action", None) == "copy":
-                self.step_copy_kind(getattr(focus, "asb_card", None), 1 if key == Gdk.KEY_Down else -1)
+                self.step_copy_kind(1 if key == Gdk.KEY_Down else -1)
                 return True
         if _state & SHORTCUT_MASK or (self.context_menu and self.context_menu.get_visible()):
             return False
@@ -12617,12 +12584,10 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         for slot in dict.fromkeys(slot for slot, _icon in ROW_PANEL_SLOTS.values()):
             panel.asb_actions[slot] = action_row(None, *((self.panel_move_pin, slot[4:]) if slot.startswith("pin-") else (self.panel_action, slot)))
         main.append(Gtk.Separator())
-        panel.asb_copy = action_row("edit-copy-symbolic", self.panel_copy, "short")
-        panel.asb_copy_full = action_row("edit-copy-symbolic", self.panel_copy, "full")
-        panel.asb_copy_name = action_row("edit-copy-symbolic", self.panel_copy, "name")
+        panel.asb_copies = {kind: action_row("edit-copy-symbolic", self.panel_copy, kind) for kind in COPY_KINDS}
         for button, text in ((panel.asb_messages, None), (panel.asb_open, None), (panel.asb_actions["mute"], "Mute"), (panel.asb_actions["read"], None),
-                             (panel.asb_actions["drawer"], None), (panel.asb_copy, "Copy relative reference"),
-                             (panel.asb_copy_full, "Copy absolute reference"), (panel.asb_copy_name, "Copy name")):
+                             (panel.asb_actions["drawer"], None),
+                             *((button, "Copy " + COPY_OBJECTS[kind]) for kind, button in panel.asb_copies.items())):
             if text:
                 set_panel_label(button, text)
             button.asb_label.add_css_class("asb-panel-label")
@@ -12643,7 +12608,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         panel.asb_messages.asb_caption.set_label("Between sessions")
         panel.asb_messages.add_css_class("asb-panel-captioned")
         panel.asb_messages.update_property([Gtk.AccessibleProperty.DESCRIPTION], ["Messages between this session and other sessions"])
-        for slot, button in (*panel.asb_actions.items(), ("copy", panel.asb_copy), ("copy", panel.asb_copy_full), ("copy", panel.asb_copy_name)):
+        for slot, button in (*panel.asb_actions.items(), *(("copy", button) for button in panel.asb_copies.values())):
             if slot in CARD_ACTION_KEYS:
                 button.asb_hint = label(CARD_ACTION_KEYS[slot], "asb-panel-caption")
                 button.asb_hint.add_css_class("asb-panel-key")
@@ -12711,7 +12676,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         panel.asb_end_timer = None
         self.update_mute_ends(panel)
         # The absolute reference has no spaces: a plain tooltip would be one very wide line.
-        for button in (panel.asb_copy_full, panel.asb_copy_name):
+        for button in panel.asb_copies.values():
             button.set_has_tooltip(True)
             button.connect("query-tooltip", self.query_copy_tooltip)
         panel.asb_copy_timer, panel.asb_copy_error, panel.asb_copy_values, panel.asb_copied, panel.asb_controls = None, "", None, None, None
@@ -12864,7 +12829,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         if moves is None:
             controls = {slot: value for slot, value in controls.items() if slot not in ("pin-up", "pin-down")}
         model = tooltip_model(row, now_ms, Path.home(), "", self.drawer_view, self.background_counts)
-        values = (*panel_copy_values(row), *card_copy(row, "name")[:2])
+        values = {kind: card_copy(row, kind)[:2] for kind in COPY_KINDS}
         mute_caption = ""
         if controls.get("mute", (None,))[0] == "unmute" and mute_active(row, now_ms):
             mute_caption = "Until " + mute_flag_text(row, now_ms).removeprefix("Muted until ") if mute_until_ms(row) else "Until you unmute"
@@ -12902,7 +12867,8 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
             self.clear_copy_feedback(panel)
         panel.update_property([Gtk.AccessibleProperty.LABEL], [model["title"]])
         panel.asb_title.set_label(" ".join(model["title"].split()))
-        panel.asb_title.set_tooltip_text(model["path"] + ("\n" + values[0] if values[0] else ""))
+        app_id = values["session-id"][0]
+        panel.asb_title.set_tooltip_text(model["path"] + ("\n" + app_id if app_id else ""))
         panel.asb_background.set_label(model["background"])
         panel.asb_background.set_visible(bool(model["background"]))
         error = self.open_errors.get(row["id"], "") or panel.asb_copy_error
@@ -12981,10 +12947,9 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
             elif slot not in ("open", "mute"):
                 button.reset_property(Gtk.AccessibleProperty.DESCRIPTION)
         # Alt+C follows the card choice, not the last panel copy.
-        kind = card_copy(row, self.copy_kind)[2]
-        for button, copy_kind in ((panel.asb_copy, "relative"), (panel.asb_copy_full, "absolute"), (panel.asb_copy_name, "name")):
-            button.asb_hint.set_visible(copy_kind == kind)
-            if copy_kind == kind:
+        for copy_kind, button in panel.asb_copies.items():
+            button.asb_hint.set_visible(copy_kind == self.copy_kind)
+            if copy_kind == self.copy_kind:
                 button.update_property([Gtk.AccessibleProperty.KEY_SHORTCUTS], [CARD_ACTION_KEYS["copy"]])
             else:
                 button.reset_property(Gtk.AccessibleProperty.KEY_SHORTCUTS)
@@ -13016,7 +12981,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
     def panel_copy(self, button, slot):
         panel = button.get_ancestor(Gtk.Popover)
         widget = self.focus_widgets.get(panel.asb_identity)
-        value = panel.asb_copy_values[{"short": 0, "full": 2, "name": 4}[slot]] if panel.asb_copy_values else None
+        value = panel.asb_copy_values[slot][0] if panel.asb_copy_values else None
         # An unavailable row is focusable but has no action.
         if not widget or self.closed or not value or panel.asb_identity in self.session_actions:
             return
@@ -13025,7 +12990,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         try:
             self.get_clipboard().set(value)
         except (GLib.Error, TypeError) as error:
-            what = {"short": "relative reference", "full": "absolute reference", "name": "name"}[slot]
+            what = COPY_OBJECTS[slot]
             panel.asb_copy_error = f"Cannot copy the {what}: {error}"
         else:
             self.confirm_panel_copy(panel, slot)
@@ -13052,32 +13017,24 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         """Show the three copy rows from the checked values: caption or reason, tooltip, description, and the copied check."""
         if not panel.asb_copy_values:
             return
-        short, short_reason, full, full_reason, name, name_reason = panel.asb_copy_values
         pending = panel.asb_identity in self.session_actions
-        for slot, button, value, reason, caption, done in (
-                ("short", panel.asb_copy, short, short_reason, "Relative: in the same app", COPY_DONE_TEXT["relative"]),
-                ("full", panel.asb_copy_full, full, full_reason, "Absolute: with ASB, any machine", COPY_DONE_TEXT["absolute"]),
-                ("name", panel.asb_copy_name, name, name_reason, "Name: the session title", COPY_DONE_TEXT["name"])):
+        for slot, button in panel.asb_copies.items():
+            value, reason = panel.asb_copy_values[slot]
             copied = panel.asb_copied == slot
-            # One reason for both rows shows once, under row 2.
-            note = done if copied else caption if value else "" if slot == "short" and reason == full_reason \
-                else REMOTE_RELATIVE_CAPTION if reason.startswith(RELATIVE_ONLY_HERE) else reason
+            note = COPY_DONE_TEXT[slot] if copied else COPY_CAPTIONS[slot] if value else reason
             button.asb_caption.set_label(note)
             button.asb_caption.set_lines(1 if value else 2)
             button.asb_caption.set_visible(bool(note))
-            remote_relative = slot == "short" and not value and reason.startswith(RELATIVE_ONLY_HERE)
-            (button.remove_css_class if value or remote_relative else button.add_css_class)("asb-copy-off")
-            (button.add_css_class if note or not value else button.remove_css_class)("asb-panel-captioned")
+            (button.remove_css_class if value else button.add_css_class)("asb-copy-off")
+            button.add_css_class("asb-panel-captioned")
             (button.add_css_class if copied else button.remove_css_class)("asb-copy-done")
-            (button.add_css_class if pending or remote_relative else button.remove_css_class)("asb-action-pending")
+            (button.add_css_class if pending else button.remove_css_class)("asb-action-pending")
             (button.add_css_class if not value and not pending else button.remove_css_class)("asb-panel-off")
             button.update_state([Gtk.AccessibleState.BUSY, Gtk.AccessibleState.DISABLED], [pending, not value or pending])
             set_icon(button.asb_icon, "object-select-symbolic" if copied else "edit-copy-symbolic")
             # The caption shows the copied text, so the tooltip keeps the reference.
             button.asb_tip = value or reason
-            if slot == "short":
-                button.set_tooltip_text(button.asb_tip)
-            button.update_property([Gtk.AccessibleProperty.DESCRIPTION], [done if copied else REMOTE_RELATIVE_CAPTION if remote_relative else button.asb_tip])
+            button.update_property([Gtk.AccessibleProperty.DESCRIPTION], [note if copied else button.asb_tip])
 
     def query_copy_tooltip(self, button, _x, _y, _keyboard, tooltip):
         text = Gtk.Label(label=button.asb_tip, xalign=0, wrap=True, max_width_chars=36)
@@ -13161,7 +13118,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         """Fit the panel to its longest row label at open, also the labels that its slots can change to; minimum is 260 px at the
         board zoom."""
         width = minimum
-        rows = [(button, (button.asb_label.get_label(),)) for button in (panel.asb_open, panel.asb_messages, panel.asb_copy, panel.asb_copy_full, panel.asb_copy_name,
+        rows = [(button, (button.asb_label.get_label(),)) for button in (panel.asb_open, panel.asb_messages, *panel.asb_copies.values(),
                                                                           panel.asb_times_back, *panel.asb_times.values())]
         rows += [(button, (button.asb_label.get_label(), *PANEL_SLOT_LABELS.get(slot, ())))
                  for slot, button in panel.asb_actions.items() if button.get_visible()]
@@ -13313,7 +13270,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         if key in (Gdk.KEY_Up, Gdk.KEY_Down, Gdk.KEY_Tab, Gdk.KEY_ISO_Left_Tab) and not state & SHORTCUT_MASK:
             forward = key == Gdk.KEY_Down or key == Gdk.KEY_Tab and not state & Gdk.ModifierType.SHIFT_MASK
             controls = [button for button in ((panel.asb_times_back, *panel.asb_times.values()) if times else
-                                              (panel.asb_open, panel.asb_messages, *panel.asb_actions.values(), panel.asb_copy, panel.asb_copy_full, panel.asb_copy_name))
+                                              (panel.asb_open, panel.asb_messages, *panel.asb_actions.values(), *panel.asb_copies.values()))
                         if button.get_visible() and button.get_sensitive()]
             focus = self.get_focus()
             index = controls.index(focus) if focus in controls else (-1 if forward else 0)

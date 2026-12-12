@@ -69,7 +69,7 @@ The GIF uses a 128-color palette to limit its download size. Use the MP4 for ful
 - `hero-apps.mjs` draws illustrated app windows: the Code view of the Claude app, the Codex tab of the ChatGPT app, and OpenCode. It also draws the pointer.
 - `hero-smil.mjs` has the SMIL helpers: the timeline, the camera, and the size and safety checks.
 
-In the animation, a prompt in each app makes its card Working. The sessions of two other machines join the board. The copy button of a card copies a relative and then an absolute session reference, and the absolute reference goes into a Claude chat. Lights fly between sessions. A click on a card that asks a question opens its chat in ChatGPT. The SVG uses SMIL, so it moves in a README. When the system asks for reduced motion, it shows the board at rest.
+In the animation, a prompt in each app makes its card Working. The sessions of two other machines join the board. The copy button of a card copies the session ID and then the absolute reference, and the absolute reference goes into a Claude chat. Lights fly between sessions. A click on a card that asks a question opens its chat in ChatGPT. The SVG uses SMIL, so it moves in a README. When the system asks for reduced motion, it shows the board at rest.
 
 ## Top bar and phone
 

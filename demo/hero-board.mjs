@@ -160,7 +160,7 @@ export function renderBoard({ tl, events, start = 'S0' }) {
     }
     if (event.copyTag !== undefined) {
       assert.ok(model.hover, 'copy tag needs a hovered card');
-      assert.ok([null, 'relative', 'absolute'].includes(event.copyTag), 'known copy kind');
+      assert.ok([null, 'session-id', 'absolute'].includes(event.copyTag), 'known copy kind');
       model.tag = event.copyTag !== null;
       if (model.tag) model.kind = event.copyTag;
     }
