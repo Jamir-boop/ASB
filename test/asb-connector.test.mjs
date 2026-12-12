@@ -476,6 +476,14 @@ tlsTest('duet_sync saves the list of its own label for the board, and unpair rem
   assert.deepEqual(rows.map((row) => [row.id, row.state, row.sourceLabel]).sort(),
     [['duet:default:thread:cmsg_1', 'waiting', 'Claude Duet'], ['duet:work:task:task-9', 'working', 'Claude Duet (work)']]);
   assert.equal((await stat(path.join(dir, 'default.json'))).mode & 0o777, 0o600);
+  // An empty list keeps the needs_you item as removed for 1 hour; unpair removes the file at once all the same.
+  assert.equal((await call('duet_sync', { items: [] }, 'work')).isError, false);
+  assert.deepEqual((await loadDuetRows({ dir })).map((row) => [row.id, row.state, row.reason]).sort(),
+    [['duet:default:thread:cmsg_1', 'waiting', 'Pick a fix'], ['duet:work:task:task-9', 'idle', 'Removed from the Claude Duet list.']]);
   assert.equal((await cli('unpair', '--name', 'work')).code, 0);
   assert.deepEqual((await loadDuetRows({ dir })).map((row) => row.id), ['duet:default:thread:cmsg_1']);
+  assert.equal((await call('duet_sync', { items: [] })).isError, false);
+  assert.equal((await loadDuetRows({ dir }))[0].reason, 'Removed from the Claude Duet list.');
+  assert.equal((await cli('unpair', '--all')).code, 0);
+  assert.deepEqual(await loadDuetRows({ dir }), []);
 });

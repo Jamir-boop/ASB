@@ -182,7 +182,8 @@ const TOOLS = [
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false } },
   { name: 'duet_sync', title: 'Show Claude Duet threads and tasks',
     description: 'For Claude Duet: send the current list of your open threads and tasks, so they show on the board as read-only rows '
-      + '(the app "Claude Duet"). Each call replaces the whole list that this connector sent before; an empty list clears it. '
+      + '(the app "Claude Duet"). Each call replaces the whole list that this connector sent before. '
+      + 'An item that you leave out (also with an empty list) and that was not done shows as done for 1 hour, then goes. '
       + 'Send only titles in your own words, with no links, codes, addresses, or private details. A list older than 3 hours shows as '
       + 'Unknown. ASB cannot open, message, or answer these rows.',
     inputSchema: { type: 'object', properties: { items: { type: 'array', maxItems: 100, items: { type: 'object', properties: {

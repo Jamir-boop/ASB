@@ -16,6 +16,9 @@ const MAX_FILE_BYTES = 256 * 1024;
 // The list is a snapshot of the moment it was sent. After 3 hours it shows Unknown; after 7 days it is not shown.
 export const DUET_STALE_MS = 3 * 60 * 60 * 1000;
 export const DUET_DROP_MS = 7 * 24 * 60 * 60 * 1000;
+// An item that leaves the list and was not done stays as done for 1 hour, so a phone that showed it as needing the user sees it
+// end (the phone keeps the last state of a row that disappears). It gives no Done attention.
+export const DUET_KEEP_REMOVED_MS = 60 * 60 * 1000;
 const ID = /^[A-Za-z0-9_-]{1,100}$/;
 const LABEL = /^[a-z0-9-]{1,32}$/;
 // Control and format characters (line breaks, bidirectional marks) never reach a row.
@@ -33,9 +36,11 @@ function shortText(value, max) {
 
 // Strict: a bad item fails the whole list with a reason, so the caller can fix it. The same check runs on the file that the
 // engine reads, where a bad item is only dropped.
-export function checkDuetItem(item) {
+// `stored` also takes `removed_at`, which only the connector writes (an item kept after it left the list).
+export function checkDuetItem(item, { stored = false } = {}) {
   if (!item || typeof item !== 'object' || Array.isArray(item)) return { error: 'Each item is an object.' };
-  const extra = Object.keys(item).filter((key) => !['id', 'kind', 'title', 'status', 'detail', 'updated_at'].includes(key));
+  const fields = ['id', 'kind', 'title', 'status', 'detail', 'updated_at', ...(stored ? ['removed_at'] : [])];
+  const extra = Object.keys(item).filter((key) => !fields.includes(key));
   if (extra.length) return { error: `Unknown item field: ${extra[0]}.` };
   if (typeof item.id !== 'string' || !ID.test(item.id)) return { error: 'id has 1 to 100 characters: letters, digits, _ and -.' };
   if (!['thread', 'task'].includes(item.kind)) return { error: `kind of ${item.id} is thread or task.` };
@@ -49,7 +54,13 @@ export function checkDuetItem(item) {
     updatedAtMs = typeof item.updated_at === 'string' ? Date.parse(item.updated_at) : NaN;
     if (!Number.isFinite(updatedAtMs) || updatedAtMs <= 0) return { error: `updated_at of ${item.id} is an ISO 8601 time.` };
   }
-  return { item: { id: item.id, kind: item.kind, title, status: item.status, ...(detail ? { detail } : {}), ...(updatedAtMs ? { updatedAtMs } : {}) } };
+  let removedAtMs = 0;
+  if (item.removed_at !== undefined) {
+    removedAtMs = typeof item.removed_at === 'string' ? Date.parse(item.removed_at) : NaN;
+    if (!Number.isFinite(removedAtMs) || removedAtMs <= 0 || item.status !== 'done') return { error: `removed_at of ${item.id} is invalid.` };
+  }
+  return { item: { id: item.id, kind: item.kind, title, status: item.status, ...(detail ? { detail } : {}), ...(updatedAtMs ? { updatedAtMs } : {}),
+    ...(removedAtMs ? { removedAtMs } : {}) } };
 }
 
 export function checkDuetItems(items) {
@@ -68,16 +79,32 @@ export function checkDuetItems(items) {
   return { items: checked };
 }
 
-// Replaces the whole list of one label. Owner-only, written through a temp file, so the engine never reads half a list.
+const keyOf = (item) => `${item.kind}:${item.id}`;
+
+// The saved list plus the items that left it: an item of the saved list that is not in the new one and was not done stays as
+// done, with the time it left (a kept copy keeps its first time), until 1 hour after that time. An item that comes back replaces
+// its kept copy. A done item that leaves goes at once.
+export function mergeRemovedDuetItems(saved, items, nowMs) {
+  const sent = new Set(items.map(keyOf));
+  const kept = (saved || []).filter((item) => !sent.has(keyOf(item)) && (item.removedAtMs ? nowMs - item.removedAtMs < DUET_KEEP_REMOVED_MS : item.status !== 'done'))
+    .map((item) => item.removedAtMs ? item : { ...item, status: 'done', updatedAtMs: nowMs, removedAtMs: nowMs });
+  return [...items, ...kept];
+}
+
+// Replaces the list of one label (with the kept copies above). Owner-only, written through a temp file, so the engine never reads
+// half a list.
 export async function writeDuetRows(dir, label, items, nowMs = Date.now()) {
   if (!LABEL.test(label)) throw new Error('Invalid connector label.');
+  items = mergeRemovedDuetItems((await readStored(fileOf(dir, label)))?.items, items, nowMs);
   await fs.mkdir(dir, { recursive: true, mode: 0o700 });
   const file = fileOf(dir, label);
   const temporary = `${file}.${process.pid}.tmp`;
   await fs.rm(temporary, { force: true });
   try {
     // The file keeps the tool's own field names, so the engine checks it with the same rule.
-    const saved = items.map(({ updatedAtMs, ...item }) => ({ ...item, ...(updatedAtMs ? { updated_at: new Date(updatedAtMs).toISOString() } : {}) }));
+    const time = (value) => new Date(value).toISOString();
+    const saved = items.map(({ updatedAtMs, removedAtMs, ...item }) => ({ ...item, ...(updatedAtMs ? { updated_at: time(updatedAtMs) } : {}),
+      ...(removedAtMs ? { removed_at: time(removedAtMs) } : {}) }));
     await fs.writeFile(temporary, JSON.stringify({ schema: 1, sentAtMs: nowMs, items: saved }) + '\n', { flag: 'wx', mode: 0o600 });
     await fs.rename(temporary, file);
     await fs.chmod(file, 0o600);
@@ -96,23 +123,28 @@ async function readList(file) {
   const signature = `${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}`;
   const kept = parsed.get(file);
   if (kept?.signature === signature) return kept.value;
-  let value = null;
+  const value = await readStored(file);
+  parsed.set(file, { signature, value });
+  return value;
+}
+
+// One saved list, checked item by item (a bad item is dropped). It holds at most MAX_DUET_ITEMS sent items and as many kept copies.
+async function readStored(file) {
   try {
     const raw = JSON.parse(await fs.readFile(file, 'utf8'));
     if (raw?.schema === 1 && Number.isSafeInteger(raw.sentAtMs) && raw.sentAtMs > 0 && Array.isArray(raw.items)) {
-      const items = raw.items.slice(0, MAX_DUET_ITEMS).map((item) => checkDuetItem(item).item).filter(Boolean);
-      value = { sentAtMs: raw.sentAtMs, items };
+      const items = raw.items.slice(0, 2 * MAX_DUET_ITEMS).map((item) => checkDuetItem(item, { stored: true }).item).filter(Boolean);
+      return { sentAtMs: raw.sentAtMs, items };
     }
   } catch {}
-  parsed.set(file, { signature, value });
-  return value;
+  return null;
 }
 
 function rowOf(label, item, sentAtMs, stale) {
   const updatedAtMs = Math.min(item.updatedAtMs || sentAtMs, sentAtMs);
   const kindLabel = item.kind === 'task' ? 'Task' : 'Thread';
   const state = stale ? 'unknown' : item.status === 'working' ? 'working' : item.status === 'needs_you' ? 'waiting' : 'idle';
-  const reason = stale ? 'Claude Duet has not sent this list for more than 3 hours.'
+  const reason = stale ? 'Claude Duet has not sent this list for more than 3 hours.' : item.removedAtMs ? 'Removed from the Claude Duet list.'
     : item.detail || (item.status === 'working' ? 'Claude is working on it.' : item.status === 'needs_you' ? 'It needs you in Claude Duet.'
       : item.status === 'waiting' ? 'It waits on someone else.' : 'Done in Claude Duet.');
   return {
@@ -121,7 +153,8 @@ function rowOf(label, item, sentAtMs, stale) {
     sourceShowMarker: true, surface: 'app', title: item.title, projectName: kindLabel, cwd: '', archived: false, updatedAtMs,
     state, reason, workingSinceMs: state === 'working' ? updatedAtMs : 0, questionPending: state === 'waiting',
     // A done item is a finished task for the attention rules: the tracker gives it Done once, when it was seen working before.
-    ...(!stale && item.status === 'done' ? { completionAtMs: updatedAtMs, lastOutcome: 'task_complete' } : {}),
+    // A kept copy of a removed item has no completion, so it never gives Done.
+    ...(!stale && item.status === 'done' && !item.removedAtMs ? { completionAtMs: updatedAtMs, lastOutcome: 'task_complete' } : {}),
     machineId: DUET_PROVIDER, machineName: DUET_LABEL, remote: true, remoteCache: false, canOpen: false, appDeepLink: '', subagentCount: 0,
   };
 }
@@ -137,7 +170,9 @@ export async function loadDuetRows({ dir = duetRowsDir(), nowMs = Date.now() } =
     const list = await readList(fileOf(dir, label));
     if (!list || nowMs - list.sentAtMs >= DUET_DROP_MS) continue;
     const stale = nowMs - list.sentAtMs >= DUET_STALE_MS;
-    for (const item of list.items) rows.push(rowOf(label, item, list.sentAtMs, stale));
+    for (const item of list.items) {
+      if (!item.removedAtMs || nowMs - item.removedAtMs < DUET_KEEP_REMOVED_MS) rows.push(rowOf(label, item, list.sentAtMs, stale));
+    }
   }
   return rows;
 }
