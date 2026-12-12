@@ -1940,7 +1940,7 @@ class DataChecks(unittest.TestCase):
     def test_layout_width_validation_persistence_and_reset(self):
         with TemporaryDirectory(prefix="asb-layout-test-") as directory:
             path = Path(directory) / "layout.json"
-            self.assertEqual(asb.read_layout(path), {"columnWidth": 240, "view": "compact", "cardLimit": 100, "copyKind": "relative", "pet": "off", "muteFor": "30m", "zoom": 100, "backgroundCounts": False})
+            self.assertEqual(asb.read_layout(path), {"columnWidth": 240, "view": "compact", "cardLimit": 100, "copyKind": "absolute", "pet": "off", "muteFor": "30m", "zoom": 100, "backgroundCounts": False})
             asb.write_layout(path, 160)
             self.assertEqual(asb.read_layout(path)["columnWidth"], 160)
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)
@@ -1951,20 +1951,20 @@ class DataChecks(unittest.TestCase):
                 self.assertEqual(path.read_bytes(), previous)
             asb.write_layout(path)
             self.assertFalse(path.exists())
-            self.assertEqual(asb.read_layout(path), {"columnWidth": 240, "view": "compact", "cardLimit": 100, "copyKind": "relative", "pet": "off", "muteFor": "30m", "zoom": 100, "backgroundCounts": False})
+            self.assertEqual(asb.read_layout(path), {"columnWidth": 240, "view": "compact", "cardLimit": 100, "copyKind": "absolute", "pet": "off", "muteFor": "30m", "zoom": 100, "backgroundCounts": False})
 
     def test_view_setting_legacy_width_save_and_reset(self):
         with TemporaryDirectory(prefix="asb-view-test-") as directory:
             path = Path(directory) / "layout.json"
             path.write_text(json.dumps({"version": 1, "columnWidth": 180}))
-            self.assertEqual(asb.read_layout(path), {"columnWidth": 180, "view": "compact", "cardLimit": 100, "copyKind": "relative", "pet": "off", "muteFor": "30m", "zoom": 100, "backgroundCounts": False})
+            self.assertEqual(asb.read_layout(path), {"columnWidth": 180, "view": "compact", "cardLimit": 100, "copyKind": "absolute", "pet": "off", "muteFor": "30m", "zoom": 100, "backgroundCounts": False})
             asb.write_layout(path, 180, "comfortable")
-            self.assertEqual(asb.read_layout(path), {"columnWidth": 180, "view": "comfortable", "cardLimit": 100, "copyKind": "relative", "pet": "off", "muteFor": "30m", "zoom": 100, "backgroundCounts": False})
+            self.assertEqual(asb.read_layout(path), {"columnWidth": 180, "view": "comfortable", "cardLimit": 100, "copyKind": "absolute", "pet": "off", "muteFor": "30m", "zoom": 100, "backgroundCounts": False})
             asb.write_layout(path, 320)
-            self.assertEqual(asb.read_layout(path), {"columnWidth": 320, "view": "comfortable", "cardLimit": 100, "copyKind": "relative", "pet": "off", "muteFor": "30m", "zoom": 100, "backgroundCounts": False})
+            self.assertEqual(asb.read_layout(path), {"columnWidth": 320, "view": "comfortable", "cardLimit": 100, "copyKind": "absolute", "pet": "off", "muteFor": "30m", "zoom": 100, "backgroundCounts": False})
             asb.write_layout(path)
             self.assertTrue(path.exists())
-            self.assertEqual(asb.read_layout(path), {"columnWidth": 240, "view": "comfortable", "cardLimit": 100, "copyKind": "relative", "pet": "off", "muteFor": "30m", "zoom": 100, "backgroundCounts": False})
+            self.assertEqual(asb.read_layout(path), {"columnWidth": 240, "view": "comfortable", "cardLimit": 100, "copyKind": "absolute", "pet": "off", "muteFor": "30m", "zoom": 100, "backgroundCounts": False})
             before = path.read_bytes()
             with self.assertRaises(ValueError):
                 asb.write_layout(path, 240, "unknown")
@@ -1980,14 +1980,14 @@ class DataChecks(unittest.TestCase):
             # ASB does not use the old value, so any value loads.
             for value in (0, 1, "true", None, [], {}):
                 path.write_text(json.dumps({"version": 1, "columnWidth": 240, "showAppPills": value}))
-                self.assertEqual(asb.read_layout(path), {"columnWidth": 240, "view": "compact", "cardLimit": 100, "copyKind": "relative", "pet": "off", "muteFor": "30m", "zoom": 100, "backgroundCounts": False})
+                self.assertEqual(asb.read_layout(path), {"columnWidth": 240, "view": "compact", "cardLimit": 100, "copyKind": "absolute", "pet": "off", "muteFor": "30m", "zoom": 100, "backgroundCounts": False})
             path.write_text(json.dumps({"version": 1, "columnWidth": 240, "showAppPills": True}))
             self.assertNotIn("showAppPills", asb.read_layout(path))
             asb.write_layout(path, 180, "compact")
-            self.assertEqual(asb.read_layout(path), {"columnWidth": 180, "view": "compact", "cardLimit": 100, "copyKind": "relative", "pet": "off", "muteFor": "30m", "zoom": 100, "backgroundCounts": False})
+            self.assertEqual(asb.read_layout(path), {"columnWidth": 180, "view": "compact", "cardLimit": 100, "copyKind": "absolute", "pet": "off", "muteFor": "30m", "zoom": 100, "backgroundCounts": False})
             self.assertNotIn("showAppPills", json.loads(path.read_text()))
             asb.write_layout(path, 320, "comfortable")
-            self.assertEqual(asb.read_layout(path), {"columnWidth": 320, "view": "comfortable", "cardLimit": 100, "copyKind": "relative", "pet": "off", "muteFor": "30m", "zoom": 100, "backgroundCounts": False})
+            self.assertEqual(asb.read_layout(path), {"columnWidth": 320, "view": "comfortable", "cardLimit": 100, "copyKind": "absolute", "pet": "off", "muteFor": "30m", "zoom": 100, "backgroundCounts": False})
             self.assertNotIn("showAppPills", json.loads(path.read_text()))
             asb.write_layout(path)
             self.assertTrue(path.exists())
@@ -1998,11 +1998,11 @@ class DataChecks(unittest.TestCase):
                 asb.write_layout(path, 240, "compact", "false")
             self.assertEqual(path.read_bytes(), before)
             window = object.__new__(Window)
-            window.column_width, window.view, window.layout_path, window.copy_kind = 180, "comfortable", path, "relative"
+            window.column_width, window.view, window.layout_path, window.copy_kind = 180, "comfortable", path, "absolute"
             window.card_limit, window.layout_error, window.dragging = 100, Mock(), False
             window.width_control = Mock(set_value=Mock(side_effect=lambda width: setattr(window, "column_width", width)))
             window.reset_width()
-            self.assertEqual(asb.read_layout(path), {"columnWidth": 240, "view": "comfortable", "cardLimit": 100, "copyKind": "relative", "pet": "off", "muteFor": "30m", "zoom": 100, "backgroundCounts": False})
+            self.assertEqual(asb.read_layout(path), {"columnWidth": 240, "view": "comfortable", "cardLimit": 100, "copyKind": "absolute", "pet": "off", "muteFor": "30m", "zoom": 100, "backgroundCounts": False})
             window.save_width()
             self.assertNotIn("showAppPills", json.loads(path.read_text()))
 
@@ -2029,13 +2029,13 @@ class DataChecks(unittest.TestCase):
             asb.write_layout(path, 320)
             asb.write_layout(path, 320, "comfortable")
             asb.write_layout(path, 320, "comfortable")
-            self.assertEqual(asb.read_layout(path), {"columnWidth": 320, "view": "comfortable", "cardLimit": 200, "copyKind": "relative", "pet": "off", "muteFor": "30m", "zoom": 100, "backgroundCounts": False})
+            self.assertEqual(asb.read_layout(path), {"columnWidth": 320, "view": "comfortable", "cardLimit": 200, "copyKind": "absolute", "pet": "off", "muteFor": "30m", "zoom": 100, "backgroundCounts": False})
             window = object.__new__(Window)
-            window.column_width, window.view, window.layout_path, window.copy_kind = 320, "comfortable", path, "relative"
+            window.column_width, window.view, window.layout_path, window.copy_kind = 320, "comfortable", path, "absolute"
             window.card_limit, window.layout_error, window.dragging = 200, Mock(), False
             window.width_control = Mock(set_value=Mock(side_effect=lambda width: setattr(window, "column_width", width)))
             window.reset_width()
-            self.assertEqual(asb.read_layout(path), {"columnWidth": 240, "view": "comfortable", "cardLimit": 200, "copyKind": "relative", "pet": "off", "muteFor": "30m", "zoom": 100, "backgroundCounts": False})
+            self.assertEqual(asb.read_layout(path), {"columnWidth": 240, "view": "comfortable", "cardLimit": 200, "copyKind": "absolute", "pet": "off", "muteFor": "30m", "zoom": 100, "backgroundCounts": False})
             window.save_width()
             self.assertEqual(asb.read_layout(path)["cardLimit"], 200)
             # The delete branch keeps a file that holds a limit other than the default.
@@ -2045,7 +2045,7 @@ class DataChecks(unittest.TestCase):
             asb.write_layout(path, card_limit=100)
             self.assertFalse(path.exists())
             # The Preferences control: the same value does nothing, a failed save selects the old value again.
-            window.card_limit, window.show_all_cards, window.copy_kind = 100, True, "relative"
+            window.card_limit, window.show_all_cards, window.copy_kind = 100, True, "absolute"
             window.card_limit_setting, window.card_limit_error, window.filter_changed = Mock(get_selected=Mock(return_value=1)), Mock(), Mock()
             window.change_card_limit()
             window.filter_changed.assert_not_called()
@@ -2066,19 +2066,19 @@ class DataChecks(unittest.TestCase):
     def test_copy_kind_layout_validation_and_setting_preservation(self):
         with TemporaryDirectory(prefix="asb-copy-kind-layout-") as directory:
             path = Path(directory) / "layout.json"
-            self.assertEqual(asb.read_layout(path)["copyKind"], "relative")
+            self.assertEqual(asb.read_layout(path)["copyKind"], "absolute")
             path.write_text(json.dumps({"version": 1, "columnWidth": 240}))
-            self.assertEqual(asb.read_layout(path)["copyKind"], "relative")
+            self.assertEqual(asb.read_layout(path)["copyKind"], "absolute")
             asb.write_layout(path, 240, copy_kind="absolute")
             self.assertEqual(asb.read_layout(path)["copyKind"], "absolute")
             self.assertEqual(json.loads(path.read_text())["copyKind"], "absolute")
             asb.write_layout(path, 240, copy_kind="name")
             self.assertEqual(asb.read_layout(path)["copyKind"], "name")
             self.assertEqual(json.loads(path.read_text())["copyKind"], "name")
-            # A Relative kind is the default and is not written.
-            asb.write_layout(path, 240, copy_kind="relative")
-            self.assertEqual(asb.read_layout(path)["copyKind"], "relative")
-            self.assertNotIn("copyKind", json.loads(path.read_text()))
+            path.write_text(json.dumps({"version": 1, "columnWidth": 240, "copyKind": "relative"}))
+            self.assertEqual(asb.read_layout(path)["copyKind"], "absolute")
+            asb.write_layout(path, 240)
+            self.assertEqual(json.loads(path.read_text())["copyKind"], "absolute")
             previous = path.read_bytes()
             for invalid in ("session", "Relative", "ABSOLUTE", 1, True, None, [], {}):
                 path.write_bytes(previous)
@@ -2087,7 +2087,7 @@ class DataChecks(unittest.TestCase):
                         asb.write_layout(path, 240, copy_kind=invalid)
                     self.assertEqual(path.read_bytes(), previous)
                 path.write_text(json.dumps({"version": 1, "columnWidth": 240, "copyKind": invalid}))
-                with self.assertRaisesRegex(ValueError, "Copy kind must be Relative, Absolute, or Name."):
+                with self.assertRaisesRegex(ValueError, "Copy kind must be Absolute, Name, or Session ID."):
                     asb.read_layout(path)
             path.write_text(json.dumps({"version": 1, "columnWidth": 240, "copyKind": "absolute"}))
             asb.write_layout(path, 320)
@@ -2096,15 +2096,15 @@ class DataChecks(unittest.TestCase):
             asb.write_layout(path, 320, "comfortable", card_limit=200)
             self.assertEqual(asb.read_layout(path), {"columnWidth": 320, "view": "comfortable",
                                                      "cardLimit": 200, "copyKind": "absolute", "pet": "off", "muteFor": "30m", "zoom": 100, "backgroundCounts": False})
-            # A default layout is deleted; an Absolute kind keeps the file.
-            asb.write_layout(path, copy_kind="absolute")
+            # A default layout is deleted; the Session ID kind keeps the file.
+            asb.write_layout(path, copy_kind="session-id")
             self.assertTrue(path.exists())
-            self.assertEqual(json.loads(path.read_text())["copyKind"], "absolute")
+            self.assertEqual(json.loads(path.read_text())["copyKind"], "session-id")
             asb.write_layout(path)
             self.assertTrue(path.exists())
-            self.assertEqual(asb.read_layout(path)["copyKind"], "absolute")
+            self.assertEqual(asb.read_layout(path)["copyKind"], "session-id")
             path.write_text(json.dumps({"version": 1, "columnWidth": 240}))
-            asb.write_layout(path, copy_kind="relative")
+            asb.write_layout(path, copy_kind="absolute")
             self.assertFalse(path.exists())
             window = object.__new__(Window)
             window.column_width, window.view, window.layout_path = 240, "compact", path
@@ -2115,11 +2115,11 @@ class DataChecks(unittest.TestCase):
             window.reset_width()
             self.assertEqual(asb.read_layout(path)["copyKind"], "absolute")
             # A failed save keeps the old kind and shows the error.
-            window.copy_kind = "relative"
+            window.copy_kind = "session-id"
             window.set_notice = Mock()
             with patch.dict(SCOPE, {"write_layout": Mock(side_effect=OSError("Save failed"))}):
                 window.change_copy_kind("absolute")
-            self.assertEqual(window.copy_kind, "relative")
+            self.assertEqual(window.copy_kind, "session-id")
             window.layout_error.set_label.assert_called_with("Save failed")
             window.set_notice.assert_called_once_with("Save failed", temporary=True)
             window.change_copy_kind("absolute")
@@ -2168,7 +2168,7 @@ class DataChecks(unittest.TestCase):
             self.assertFalse(asb.read_layout(path)["backgroundCounts"])
             # On is saved as true and kept by the other saves.
             asb.write_layout(path, 240, background_counts=True)
-            self.assertEqual(json.loads(path.read_text()), {"version": 1, "columnWidth": 240, "pet": "cat", "backgroundCounts": True})
+            self.assertEqual(json.loads(path.read_text()), {"version": 1, "columnWidth": 240, "copyKind": "absolute", "pet": "cat", "backgroundCounts": True})
             self.assertTrue(asb.read_layout(path)["backgroundCounts"])
             asb.write_layout(path, 300, pet="crab")
             self.assertTrue(asb.read_layout(path)["backgroundCounts"])
@@ -2194,7 +2194,7 @@ class DataChecks(unittest.TestCase):
             self.assertEqual(asb.read_layout(path)["muteFor"], "30m")
             for choice in ("1h", "8h", "1d", "always"):
                 asb.write_layout(path, 240, mute_for=choice)
-                self.assertEqual(json.loads(path.read_text()), {"version": 1, "columnWidth": 240, "muteFor": choice})
+                self.assertEqual(json.loads(path.read_text()), {"version": 1, "columnWidth": 240, "copyKind": "absolute", "muteFor": choice})
                 self.assertEqual(asb.read_layout(path)["muteFor"], choice)
             # 30 min is the default: it is not written, and a default layout is deleted.
             asb.write_layout(path, 240, mute_for="30m")
@@ -2220,7 +2220,7 @@ class DataChecks(unittest.TestCase):
             window.width_control = Mock(set_value=Mock(side_effect=lambda width: setattr(window, "column_width", width)))
             window.save_width()
             window.reset_width()
-            window.change_copy_kind("relative")
+            window.change_copy_kind("session-id")
             self.assertEqual(asb.read_layout(path)["muteFor"], "8h")
             # A failed save keeps the old choice and shows the error.
             window.set_notice, window.sync_row_panel, window.focus_widgets = Mock(), Mock(), {}
@@ -2243,32 +2243,31 @@ class DataChecks(unittest.TestCase):
             for text in ("", " \n\t", "Untitled session", "Untitled remote session"):
                 self.assertEqual(asb.card_copy({"title": text, **extra}, "name"),
                                  (None, "This session has no name.", "name"))
-        self.assertEqual(asb.COPY_KINDS, ("relative", "absolute", "name"))
+        self.assertEqual(asb.COPY_KINDS, ("absolute", "name", "session-id"))
         for kind in asb.COPY_KINDS:
             self.assertEqual(asb.validate_copy_kind(kind), kind)
 
     def test_card_copy_kind_rule_for_local_remote_and_missing_values(self):
         full = "asb:1/0123456789abcdef/codex/" + "f" * 32 + "/codex:123e4567-e89b-12d3-a456-426614174000"
-        short = "codex/123e4567-e89b-12d3-a456-426614174000"
-        local = {"id": "x", "externalId": "123e4567-e89b-12d3-a456-426614174000", "provider": "codex",
-                 "sessionReference": short, "reference": full}
-        remote = {**local, "id": "m:0123456789abcdef:x", "remote": True, "machineName": "homeLP"}
-        self.assertEqual(asb.card_copy(local), (short, None, "relative"))
-        self.assertEqual(asb.card_copy(local, "relative"), (short, None, "relative"))
-        self.assertEqual(asb.card_copy(local, "absolute"), (full, None, "absolute"))
-        # A remote row uses Absolute when the chosen reference kind is Relative.
-        self.assertEqual(asb.card_copy(remote), (full, None, "absolute"))
-        self.assertEqual(asb.card_copy(remote, "relative"), (full, None, "absolute"))
-        self.assertEqual(asb.card_copy(remote, "absolute"), (full, None, "absolute"))
-        self.assertEqual(asb.copy_relative_reason(remote), "Relative works only on this machine. This session runs on homeLP.")
-        self.assertEqual(asb.copy_relative_reason({**remote, "machineName": None}),
-                         "Relative works only on this machine. This session runs on another machine.")
-        # A missing value keeps the disabled rule: no value, the reason, and the kind that was asked for.
-        broken = {"id": "b", "title": "Chat", "externalId": "bad id", "provider": "codex",
-                  "referenceUnavailable": "invalid-app-id"}
-        self.assertEqual(asb.card_copy(broken), (None, "This session has an ID in a form that ASB does not know.", "relative"))
-        self.assertEqual(asb.card_copy(broken, "absolute"), (None, "This session has an ID in a form that ASB does not know.", "absolute"))
-        self.assertEqual(asb.card_copy(remote, "relative")[1], None)
+        compact = "asb:0123/abcdefgh"
+        app_id = "123e4567-e89b-12d3-a456-426614174000"
+        local = {"title": "Chat", "externalId": app_id, "reference": full, "compactReference": compact}
+        for row, expected in ((local, compact), ({**local, "remote": True}, compact), ({**local, "compactReference": None}, full),
+                              ({**local, "reference": None, "compactReference": None}, None)):
+            reason = None if expected else "ASB cannot make a full reference for this session."
+            self.assertEqual(asb.card_copy(row), (expected, reason, "absolute"))
+            self.assertEqual(asb.card_copy(row, "absolute"), (expected, reason, "absolute"))
+            self.assertEqual(asb.card_copy(row, "name"), ("Chat", None, "name"))
+            self.assertEqual(asb.card_copy(row, "session-id"), (app_id, None, "session-id"))
+        del local["externalId"]
+        self.assertEqual(asb.card_copy(local), (compact, None, "absolute"))
+        self.assertEqual(asb.card_copy(local, "name"), ("Chat", None, "name"))
+        missing = (None, "This session has no app session ID.", "session-id")
+        self.assertEqual(asb.card_copy(local, "session-id"), missing)
+        for bad in (None, 1, "", "a b", "a\n", "é", "a" * 385):
+            self.assertEqual(asb.card_copy({"externalId": bad}, "session-id"), missing)
+        for valid in ("x", "local_" + app_id, "a" * 384):
+            self.assertEqual(asb.card_copy({"externalId": valid}, "session-id"), (valid, None, "session-id"))
 
     def test_limit_rows_keeps_the_first_rows_and_one_more_row(self):
         rows = [{"id": f"r{index}", "updatedAtMs": 1000 - index if index != 7 else 5000, "canOpen": True} for index in range(10)]
@@ -3569,7 +3568,7 @@ class NativeLogicChecks(unittest.TestCase):
             # A save that names no zoom keeps the saved one.
             asb.write_layout(path, 300)
             self.assertEqual(asb.read_layout(path)["zoom"], 125)
-            asb.write_layout(path, None, "compact", 100, "relative", "off", "30m", 100)
+            asb.write_layout(path, None, "compact", 100, "absolute", "off", "30m", 100)
             self.assertFalse(path.exists())
             path.write_text(json.dumps({"version": 1, "columnWidth": 240, "zoom": 95}))
             with self.assertRaises(ValueError):
@@ -3836,65 +3835,26 @@ class NativeLogicChecks(unittest.TestCase):
             window.apply_dashboard({"threads": []}, None)
         self.assertEqual((list(timers), window.heap_trim), ([1, 2], None))
 
-    def test_session_reference_uses_the_app_host_and_the_app_session_id(self):
-        claude = {"id": "claude-proxy-1:local_1234", "externalId": "local_1234", "provider": "claude-desktop-code", "sourceName": "claude-proxy"}
-        self.assertEqual(asb.session_reference(claude), "claude-proxy/local_1234")
-        codex = {"id": "123e4567-e89b-12d3-a456-426614174000", "externalId": "123e4567-e89b-12d3-a456-426614174000", "provider": "codex"}
-        self.assertEqual(asb.session_reference(codex), "codex/123e4567-e89b-12d3-a456-426614174000")
-        self.assertEqual(asb.session_reference({"id": "x:cse_remote", "externalId": "cse_remote", "provider": "claude-desktop-code"}),
-                         "claude-desktop-code/cse_remote")
-        agy = {"id": "agy:123e4567-e89b-12d3-a456-426614174000", "externalId": "123e4567-e89b-12d3-a456-426614174000", "provider": "antigravity"}
-        self.assertEqual(asb.session_reference(agy), "antigravity/123e4567-e89b-12d3-a456-426614174000")
-        self.assertEqual(asb.session_reference({**agy, "sourceName": "antigravity-cli"}), "antigravity-cli/123e4567-e89b-12d3-a456-426614174000")
-
-    def test_copy_values_check_both_references_and_give_each_reason(self):
+    def test_absolute_reference_fallback_and_reasons(self):
         full = "asb:1/0123456789abcdef/codex/" + "f" * 32 + "/codex:123e4567-e89b-12d3-a456-426614174000"
-        local = {"id": "x", "externalId": "123e4567-e89b-12d3-a456-426614174000", "provider": "codex",
-                 "sessionReference": "codex/123e4567-e89b-12d3-a456-426614174000", "reference": full}
-        self.assertEqual(asb.copy_values(local), ("codex/123e4567-e89b-12d3-a456-426614174000", None, full, None))
-        agy_full = "asb:1/0123456789abcdef/antigravity/" + "f" * 32 + "/agy:123e4567-e89b-12d3-a456-426614174000"
-        agy_row = {"id": "agy:123e4567-e89b-12d3-a456-426614174000", "externalId": "123e4567-e89b-12d3-a456-426614174000",
-                   "provider": "antigravity", "sessionReference": "antigravity-cli/123e4567-e89b-12d3-a456-426614174000", "reference": agy_full}
-        self.assertEqual(asb.copy_values(agy_row), ("antigravity-cli/123e4567-e89b-12d3-a456-426614174000", None, agy_full, None))
-        agy_old = {"id": "agy:123e4567-e89b-12d3-a456-426614174000", "externalId": "123e4567-e89b-12d3-a456-426614174000", "provider": "antigravity"}
-        self.assertEqual(asb.copy_values(agy_old), ("antigravity/123e4567-e89b-12d3-a456-426614174000", None, None, "The ASB engine is older. Quit ASB and start it again."))
-        short = local["sessionReference"]
         def off(code, **extra):
-            row = {**local, "referenceUnavailable": code, **extra}
-            row.pop("reference")
-            return asb.copy_values(row)
-        self.assertEqual(off("unknown-source"), (short, None, None, "ASB does not know the profile of this session."))
-        member = off("unknown-source", remote=True, machineName="homeLP")
-        self.assertEqual(member[3], "homeLP did not send the profile of this session.")
-        self.assertEqual(off("old-peer", remote=True, machineName="homeLP")[3], "homeLP has an older ASB. Update ASB on that machine.")
-        self.assertEqual(off("no-machine-identity")[3], "This computer has no ASB machine ID. Run asb doctor.")
-        self.assertEqual(off("ambiguous-source"), (short, None, None, "More than one profile reads this session. ASB cannot pick one."))
-        # An invalid ID has no short value either; both rows have the same reason.
-        invalid = "This session has an ID in a form that ASB does not know."
-        self.assertEqual(off("invalid-app-id", sessionReference=None), (None, invalid, None, invalid))
-        unsupported = "This version of ASB does not know this app. Update ASB on this machine."
-        self.assertEqual(off("unsupported-type", sessionReference=None), (None, unsupported, None, unsupported))
+            return asb.absolute_reference({"referenceUnavailable": code, **extra})
+        self.assertEqual(off("unknown-source"), (None, "ASB does not know the profile of this session."))
+        self.assertEqual(off("unknown-source", remote=True, machineName="Desk")[1], "Desk did not send the profile of this session.")
+        self.assertEqual(off("old-peer", remote=True, machineName="Desk")[1], "Desk has an older ASB. Update ASB on that machine.")
+        self.assertEqual(off("no-machine-identity")[1], "This computer has no ASB machine ID. Run asb doctor.")
+        self.assertEqual(off("ambiguous-source"), (None, "More than one profile reads this session. ASB cannot pick one."))
+        self.assertEqual(off("invalid-app-id"), (None, "This session has an ID in a form that ASB does not know."))
+        self.assertEqual(off("unsupported-type"), (None, "This version of ASB does not know this app. Update ASB on this machine."))
         fallback = "ASB cannot make a full reference for this session."
-        self.assertEqual(off("new-code")[2:], (None, fallback))
-        self.assertEqual(off(["list"])[2:], (None, fallback))
-        self.assertEqual(asb.copy_values({**local, "reference": full + " x"})[2:], (None, fallback))
-        # An old engine sends no reference keys: the short value comes from session_reference, the full one is off.
-        old = {"id": "x", "externalId": "local_1234", "provider": "claude-desktop-code", "sourceName": "claude-proxy"}
-        self.assertEqual(asb.copy_values(old), ("claude-proxy/local_1234", None, None, "The ASB engine is older. Quit ASB and start it again."))
-        for bad in ("codex/a\nb", "codex/a b", "codex/\u00e9", "c/" + "a" * 383, "codex/\ud800", "", None, 7):
-            self.assertEqual(asb.copy_values({**local, "sessionReference": bad})[:2], (None, invalid), repr(bad))
-            self.assertEqual(asb.copy_values({**local, "reference": bad})[2:], (None, fallback), repr(bad))
-        compact = "asb:0123/abcdefgh"
-        self.assertEqual(asb.copy_values({**local, "compactReference": compact}), (short, None, compact, None))
-        self.assertEqual(asb.panel_copy_values({**local, "compactReference": compact}), (short, None, compact, None))
-        for bad in ("asb:0123/a b", "asb:0123/a\nb", "", "a" * 385, "asb:0123/\u00e9", None, 7):
-            self.assertEqual(asb.copy_values({**local, "compactReference": bad}), (short, None, full, None), repr(bad))
-            no_full = {key: val for key, val in local.items() if key != "reference"}
-            self.assertEqual(asb.copy_values({**no_full, "compactReference": bad})[2:], (None, fallback), repr(bad))
-            self.assertEqual(asb.copy_values({**no_full, "compactReference": bad, "referenceUnavailable": "unknown-source"})[2:],
-                             (None, "ASB does not know the profile of this session."), repr(bad))
-        self.assertEqual(asb.copy_values({**local, "sessionReference": "c/" + "a" * 382})[0], "c/" + "a" * 382)
-        self.assertEqual(asb.copy_values({**old, "externalId": "local_1\n"})[:2], (None, invalid))
+        self.assertEqual(off("new-code"), (None, fallback))
+        self.assertEqual(off(["list"]), (None, fallback))
+        self.assertEqual(asb.absolute_reference({}), (None, "The ASB engine is older. Quit ASB and start it again."))
+        for bad in ("asb:0123/a b", "asb:0123/a\nb", "", "a" * 385, "asb:0123/\u00e9", "\ud800", None, 7):
+            self.assertEqual(asb.absolute_reference({"reference": bad}), (None, fallback), repr(bad))
+            self.assertEqual(asb.absolute_reference({"compactReference": bad, "reference": full}), (full, None), repr(bad))
+            self.assertEqual(asb.absolute_reference({"compactReference": bad}), (None, fallback), repr(bad))
+            self.assertEqual(off("unknown-source", compactReference=bad), (None, "ASB does not know the profile of this session."))
 
 class NativeIOAuditChecks(unittest.TestCase):
     def test_event_stream_survives_silence_and_closes_live_blocked_read(self):

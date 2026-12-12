@@ -4,7 +4,7 @@
 
 ![ASB banner](docs/media/asb-banner.png)
 
-![ASB board with made-up sessions: prompts in Claude Code, the Codex tab of ChatGPT, and OpenCode make their cards Working, the sessions of two other machines join, a card copies its relative and then its absolute session reference, lights fly between sessions, and a click opens a chat in ChatGPT](docs/media/asb-hero.svg)
+![ASB board with made-up sessions: prompts in Claude Code, the Codex tab of ChatGPT, and OpenCode make their cards Working, the sessions of two other machines join, a card copies its session ID and then its absolute reference, lights fly between sessions, and a click opens a chat in ChatGPT](docs/media/asb-hero.svg)
 
 ## What it does
 
@@ -194,7 +194,7 @@ Kitty typing is on after `asb bridge install --agy` for agy sessions in a kitty 
 ✓ works. ✗ not yet: the note says what it waits on. "ASB work" means only ASB code is missing. Rename and Archive mean from the board.
 Background counts the commands and subagents that a session runs in the background now. It is an option in Preferences > Appearance and in Android Settings, off by default.
 Usage is the tokens and the API price of the session in the Usage window.
-All apps also have Read and Unread, pins, the drawer, Mute for a time (30 min to Always), Discard, Copy (relative reference, absolute reference, or name), sounds, the GNOME top bar, and the phone. Cards of other machines do not open, have no Discard, and copy only the absolute reference or the name.
+All apps also have Read and Unread, pins, the drawer, Mute for a time (30 min to Always), Discard, Copy (Absolute, Name, or Session ID), sounds, the GNOME top bar, and the phone. Cards of other machines do not open and have no Discard. All cards have the same three copy choices. For an agent, use Absolute (the compact `asb:<m>/<h>` reference when available). Session ID copies only the ID from the app.
 
 ## Install on Linux
 

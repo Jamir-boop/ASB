@@ -12,7 +12,7 @@ const events = [
   { t: 3100, active: false }, { t: 4800, active: true }, { t: 4800, state: 'S2' },
   { t: 5300, active: false }, { t: 7000, active: true }, { t: 7000, state: 'S3' },
   { t: 8600, state: 'S4a' }, { t: 9400, state: 'S4' },
-  { t: 11400, hover: 'opencode-parsers' }, { t: 12050, copyTag: 'relative' },
+  { t: 11400, hover: 'opencode-parsers' }, { t: 12050, copyTag: 'session-id' },
   { t: 12300, copied: true }, { t: 14000, copyTag: 'absolute' }, { t: 14500, copied: true },
   { t: 16000, copyTag: null }, { t: 16100, hover: null },
   { t: 16300, active: false }, { t: 17950, active: true },
@@ -138,7 +138,7 @@ const pointer = cursor(tl, { keys, presses: [1250, 2200, 3450, 4400, 5650, 6600,
 const captions = [
   [900, 8000, 'Sessions from Claude Code, Codex, ChatGPT, and OpenCode'],
   [8300, 11000, 'Sessions from your other machines'],
-  [11300, 16000, 'Copy a session reference: relative or absolute'],
+  [11300, 16000, 'Copy an absolute reference, name, or session ID'],
   [16300, 21500, 'Sessions send messages to each other'],
   [21800, 28300, 'Click a card to open its chat in its app'],
 ].map(([start, end, value]) => {
