@@ -4,7 +4,7 @@ import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/pr
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { boardSummary, connectorPath, createConnector, DEVICE_NAME, gatewayRequest, main } from '../scripts/asb-connector.mjs';
+import { boardSummary, configLoader, connectorPath, createConnector, DEVICE_NAME, gatewayRequest, main, upgradeConfig } from '../scripts/asb-connector.mjs';
 import { RUNTIME_FILES } from '../scripts/asb-package.mjs';
 import { createPhoneGateway, phoneSettingsPath, phoneTlsDir } from '../src/phone-gateway.mjs';
 import { listen, close, freePort, tlsTest } from './helpers.mjs';
@@ -76,37 +76,43 @@ async function fixture(t) {
     return { code, out: out.join('\n'), err: err.join('\n') };
   };
   const config = async () => JSON.parse(await readFile(connectorPath(env, 'linux'), 'utf8'));
-  // The connector as `asb connector run` makes it, on a free port.
-  const serve = async (override = {}) => {
-    const value = { ...await config(), ...override };
-    const server = createConnector(value, { version: '1.21.0' });
+  const secretOf = async (label = 'default') => upgradeConfig(await config()).connectors[label].secret;
+  // The connector as `asb connector run` makes it, on a free port: it reads the file again when it changes. A config object in
+  // place of the loader serves that fixed config (for example an old copy).
+  const serve = async (source = configLoader(env, 'linux')) => {
+    const server = createConnector(source, { version: '1.21.0' });
     const port = await listen(server);
     t.after(() => close(server));
-    const post = async (body, { headers = {}, route = `/mcp/${value.secret}`, method = 'POST' } = {}) => {
+    let paths = {};
+    const pathOf = async (label) => paths[label] ??= `/mcp/${typeof source === 'function' ? await secretOf(label) : source.connectors[label].secret}`;
+    const post = async (body, { headers = {}, label = 'default', route, method = 'POST' } = {}) => {
+      route ??= await pathOf(label);
       const response = await fetch(`http://127.0.0.1:${port}${route}`, { method,
         headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...headers },
         ...(method === 'POST' ? { body: typeof body === 'string' ? body : JSON.stringify(body) } : {}) });
       const raw = await response.text();
       return { status: response.status, headers: response.headers, json: raw ? JSON.parse(raw) : null };
     };
-    const call = async (name, args = {}) => {
-      const reply = await post({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } });
+    const call = async (name, args = {}, label = 'default') => {
+      const reply = await post({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }, { label });
       assert.equal(reply.status, 200);
       return { isError: reply.json.result.isError, text: reply.json.result.content[0].text };
     };
-    return { post, call };
+    return { post, call, forget: () => { paths = {}; } };
   };
-  return { env, gateway, messages, cli, config, serve };
+  return { env, gateway, messages, cli, config, secretOf, serve };
 }
 
 tlsTest('asb connector pair makes a device that can only read, and the board tool lists the rows', async (t) => {
   const { env, gateway, messages, cli, config, serve } = await fixture(t);
   const paired = await cli('pair');
   assert.equal(paired.code, 0, paired.err);
-  const saved = await config();
+  const file = await config();
+  const saved = file.connectors.default;
+  assert.deepEqual([file.schema, Object.keys(file.connectors), saved.message], [2, ['default'], false]);
   assert.match(paired.out, /Messages to sessions: off\./);
   assert.ok(paired.out.includes(`/mcp/${saved.secret}`));
-  assert.equal(saved.port, 4631);
+  assert.equal(file.port, 4631);
   assert.equal((await stat(connectorPath(env, 'linux'))).mode & 0o777, 0o600);
   // A new phone may answer, approve, and message; the connector may not.
   const [device] = (await gateway.status()).devices;
@@ -147,11 +153,13 @@ tlsTest('asb connector pair makes a device that can only read, and the board too
 });
 
 tlsTest('asb connector pair --message lets send_message reach a session through the phone gateway', async (t) => {
-  const { env, gateway, messages, cli, serve } = await fixture(t);
+  const { env, gateway, messages, cli, config, serve } = await fixture(t);
   assert.equal((await cli('pair', '--message', '--port', '4700')).code, 0);
+  const old = await config();
+  assert.equal(old.port, 4700);
   const [device] = (await gateway.status()).devices;
   assert.deepEqual([device.answer, device.approve, device.message], [false, false, true]);
-  const { call } = await serve();
+  const { post, call } = await serve();
   const sent = await call('send_message', { session_id: 'row working/1', text: 'Run the tests again.' });
   assert.deepEqual(sent, { isError: false, text: 'Sent. The session gets it the way it gets a message from a phone.' });
   assert.equal(messages.length, 1);
@@ -172,7 +180,9 @@ tlsTest('asb connector pair --message lets send_message reach a session through 
   assert.equal(unpaired.code, 0, unpaired.err);
   assert.equal((await gateway.status()).devices.length, 0);
   await assert.rejects(stat(connectorPath(env, 'linux')), { code: 'ENOENT' });
-  const board = await call('board');
+  // The running connector sees the file go, so the URL is gone.
+  assert.equal((await post({ jsonrpc: '2.0', id: 1, method: 'tools/list' })).status, 404);
+  const board = await (await serve(old)).call('board');
   assert.equal(board.isError, true);
   assert.match(board.text, /not paired/);
   assert.equal(messages.length, 1);
@@ -252,13 +262,15 @@ tlsTest('a pairing that fails after the gateway made the device leaves no device
 });
 
 test('a send that ASB did not confirm is not reported as not sent', async (t) => {
-  const config = { secret: 'S'.repeat(43), addresses: ['127.0.0.1'], gatewayPort: 1, fingerprint: 'a'.repeat(64), token: 'T'.repeat(43) };
+  const entry = { deviceId: 'a'.repeat(12), secret: 'S'.repeat(43), message: true, addresses: ['127.0.0.1'], gatewayPort: 1048,
+    fingerprint: 'a'.repeat(64), token: 'T'.repeat(43) };
+  const config = { schema: 2, port: 4631, connectors: { default: entry } };
   let fail = Object.assign(new Error('ASB did not answer in time.'), { sent: true });
   let answer = null;
   const server = createConnector(config, { request: async () => { if (answer) return answer; throw fail; } });
   const port = await listen(server);
   t.after(() => close(server));
-  const call = async (name, args) => (await (await fetch(`http://127.0.0.1:${port}/mcp/${config.secret}`, { method: 'POST',
+  const call = async (name, args) => (await (await fetch(`http://127.0.0.1:${port}/mcp/${entry.secret}`, { method: 'POST',
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) })).json()).result;
   const unsure = await call('send_message', { session_id: 'row', text: 'Hello' });
   assert.equal(unsure.isError, true);
@@ -272,8 +284,148 @@ test('a send that ASB did not confirm is not reported as not sent', async (t) =>
   fail = Object.assign(new Error('connect ECONNREFUSED'), { sent: false });
   assert.match((await call('send_message', { session_id: 'row', text: 'Hello' })).content[0].text, /^Cannot reach ASB on the PC/);
   assert.match((await call('send_message', { session_id: 'é'.repeat(200), text: 'Hello' })).content[0].text, /^Give session_id/);
-  const large = await fetch(`http://127.0.0.1:${port}/mcp/${config.secret}`, { method: 'POST', body: 'x'.repeat(300 * 1024) });
+  const large = await fetch(`http://127.0.0.1:${port}/mcp/${entry.secret}`, { method: 'POST', body: 'x'.repeat(300 * 1024) });
   assert.equal(large.status, 413);
+});
+
+tlsTest('a schema 1 connector file loads as the label default and keeps its secret', async (t) => {
+  const { env, gateway, cli, config, serve } = await fixture(t);
+  assert.equal((await cli('pair')).code, 0);
+  // The file as the first release of the connector wrote it.
+  const { port, connectors: { default: entry } } = await config();
+  const { message, ...rest } = entry;
+  assert.equal(message, false);
+  await writeFile(connectorPath(env, 'linux'), JSON.stringify({ schema: 1, ...rest, port }), { mode: 0o600 });
+  const { call } = await serve();
+  assert.equal(JSON.parse((await call('board')).text).total, 6);
+  // The message switch was not saved in schema 1: `list` asks the engine.
+  assert.equal((await cli('list')).out, `default  messages off  device ${entry.deviceId}`);
+  assert.equal((await cli('url')).out, `/mcp/${entry.secret}`);
+  // The next write saves schema 2 with the old secret and token.
+  assert.equal((await cli('pair', '--name', 'work')).code, 0);
+  const saved = await config();
+  assert.equal(saved.schema, 2);
+  assert.deepEqual(saved.connectors.default, { ...rest, message: null });
+  assert.equal((await stat(connectorPath(env, 'linux'))).mode & 0o777, 0o600);
+  assert.equal(JSON.parse((await call('board')).text).total, 6);
+  assert.equal(JSON.parse((await call('board', {}, 'work')).text).total, 6);
+  assert.equal((await gateway.status()).devices.length, 2);
+});
+
+tlsTest('two labels share one port, each with its own device, token, and message switch', async (t) => {
+  const { gateway, messages, cli, config, serve } = await fixture(t);
+  assert.equal((await cli('pair')).code, 0);
+  const second = await cli('pair', '--name', 'work-2', '--message');
+  assert.equal(second.code, 0, second.err);
+  assert.match(second.out, /as "Claude connector \(work-2\)"\. .*Messages to sessions: on\./);
+  assert.match((await cli('pair', '--name', 'work-2')).err, /"work-2" is paired already/);
+  assert.match((await cli('pair', '--name', 'other', '--port', '4700')).err, /uses port 4631 for every label/);
+  assert.equal((await cli('pair', '--name', 'Work')).code, 2);
+  assert.equal((await cli('pair', '--name', 'x'.repeat(33))).code, 2);
+  const { port, connectors } = await config();
+  assert.equal(port, 4631);
+  assert.deepEqual(Object.keys(connectors).sort(), ['default', 'work-2']);
+  assert.notEqual(connectors.default.token, connectors['work-2'].token);
+  assert.notEqual(connectors.default.secret, connectors['work-2'].secret);
+  const devices = new Map((await gateway.status()).devices.map((device) => [device.id, device]));
+  assert.deepEqual([devices.get(connectors.default.deviceId).name, devices.get(connectors['work-2'].deviceId).name],
+    [DEVICE_NAME, 'Claude connector (work-2)']);
+
+  const { post, call } = await serve();
+  // Each label sends with its own device: work-2 may send, default may not, and its refusal names its own device.
+  const sent = await call('send_message', { session_id: 'row-working', text: 'From work.' }, 'work-2');
+  assert.equal(sent.isError, false);
+  assert.equal(messages.length, 1);
+  assert.equal(messages[0].device, encodeURIComponent('Claude connector (work-2)'));
+  assert.equal(messages[0].body.text, 'From work.');
+  const refused = await call('send_message', { session_id: 'row-working', text: 'From default.' });
+  assert.equal(refused.isError, true);
+  assert.match(refused.text, /may not send messages.*allow messages for "Claude connector" in ASB Preferences > Phone/);
+  assert.equal(messages.length, 1);
+  // The PC owner turns messages on for default only, at once.
+  await gateway.updateDevicePermissions(connectors.default.deviceId, { answer: false, approve: false, message: true });
+  await gateway.updateDevicePermissions(connectors['work-2'].deviceId, { answer: false, approve: false, message: false });
+  assert.equal((await call('send_message', { session_id: 'row-working', text: 'Now default.' })).isError, false);
+  assert.match((await call('send_message', { session_id: 'row-working', text: 'Now work.' }, 'work-2')).text, /"Claude connector \(work-2\)"/);
+  assert.deepEqual(messages.map((item) => item.device), [encodeURIComponent('Claude connector (work-2)'), encodeURIComponent(DEVICE_NAME)]);
+
+  // A wrong secret is no server at all, also with two labels.
+  const list = { jsonrpc: '2.0', id: 1, method: 'tools/list' };
+  assert.equal((await post(list, { route: `/mcp/${'A'.repeat(43)}` })).status, 404);
+  assert.equal((await post(list, { route: `/mcp/${connectors.default.secret}x` })).status, 404);
+  assert.equal((await post(list, { route: `/mcp/${connectors.default.token}` })).status, 404);
+});
+
+tlsTest('unpair removes one label by its device ID, and unpair --all removes the rest', async (t) => {
+  const { env, gateway, cli, config, serve } = await fixture(t);
+  for (const label of ['default', 'a', 'b']) assert.equal((await cli('pair', '--name', label)).code, 0);
+  const { connectors } = await config();
+  const { post, call } = await serve();
+  for (const label of ['default', 'a', 'b']) assert.equal((await call('board', {}, label)).isError, false);
+  const removed = await cli('unpair', '--name', 'a');
+  assert.equal(removed.code, 0, removed.err);
+  assert.equal(removed.out, 'Removed the connector "a". Its URL no longer works.');
+  assert.deepEqual(Object.keys((await config()).connectors).sort(), ['b', 'default']);
+  assert.deepEqual((await gateway.status()).devices.map((device) => device.id).sort(), [connectors.b.deviceId, connectors.default.deviceId].sort());
+  assert.equal((await post({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, { label: 'a' })).status, 404);
+  assert.equal(JSON.parse((await call('board')).text).total, 6);
+  assert.equal(JSON.parse((await call('board', {}, 'b')).text).total, 6);
+  assert.match((await cli('unpair', '--name', 'a')).err, /No connector has the label "a"/);
+  assert.equal((await cli('unpair', '--all', '--name', 'b')).code, 2);
+  // A device that the owner removed in Preferences > Phone still leaves the file cleanly.
+  await gateway.revokeDevice(connectors.b.deviceId);
+  assert.match((await cli('list')).out, /^b {2}messages off {2}device [a-f0-9]{12} {2}\(removed in ASB\)$/m);
+  const all = await cli('unpair', '--all');
+  assert.equal(all.code, 0, all.err);
+  assert.equal((await gateway.status()).devices.length, 0);
+  await assert.rejects(stat(connectorPath(env, 'linux')), { code: 'ENOENT' });
+  assert.equal((await post({ jsonrpc: '2.0', id: 1, method: 'tools/list' })).status, 404);
+  assert.equal((await cli('list')).out, 'The connector is not paired.');
+  assert.equal((await cli('unpair', '--all')).out, 'The connector is not paired.');
+});
+
+tlsTest('list and url never print a token, and list prints no secret', async (t) => {
+  const { cli, config } = await fixture(t);
+  assert.equal((await cli('pair')).code, 0);
+  assert.equal((await cli('pair', '--name', 'phone-2', '--message')).code, 0);
+  const { connectors } = await config();
+  const listed = await cli('list');
+  assert.equal(listed.code, 0);
+  assert.equal(listed.out, [`default  messages off  device ${connectors.default.deviceId}`,
+    `phone-2  messages on  device ${connectors['phone-2'].deviceId}`].join('\n'));
+  for (const entry of Object.values(connectors)) {
+    for (const value of [entry.secret, entry.token]) assert.ok(!listed.out.includes(value) && !listed.err.includes(value));
+  }
+  const printed = await cli('url', '--name', 'phone-2');
+  assert.deepEqual([printed.code, printed.out, printed.err], [0, `/mcp/${connectors['phone-2'].secret}`, '']);
+  assert.ok(!printed.out.includes(connectors['phone-2'].token));
+  assert.match((await cli('url', '--name', 'none')).err, /No connector has the label "none"/);
+  assert.equal((await cli('url', '--name', 'a/b')).code, 2);
+});
+
+tlsTest('a running connector serves a label that was paired after it started', async (t) => {
+  const { cli, secretOf, serve } = await fixture(t);
+  assert.equal((await cli('pair')).code, 0);
+  const { post, call } = await serve();
+  assert.equal((await call('board')).isError, false);
+  assert.equal((await cli('pair', '--name', 'later')).code, 0);
+  const route = `/mcp/${await secretOf('later')}`;
+  const reply = await post({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'board', arguments: {} } }, { route });
+  assert.equal(reply.status, 200);
+  assert.equal(JSON.parse(reply.json.result.content[0].text).total, 6);
+  assert.equal((await call('board')).isError, false);
+});
+
+test('a connector file that is not valid stops pair and keeps its secrets', async (t) => {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'asb-connector-test-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const env = { HOME: home, XDG_CONFIG_HOME: path.join(home, 'config'), XDG_RUNTIME_DIR: path.join(home, 'runtime') };
+  await mkdir(path.dirname(connectorPath(env, 'linux')), { recursive: true });
+  await writeFile(connectorPath(env, 'linux'), '{"schema":2,"port":4631,"connectors":{"Bad Label":{}}}');
+  const err = [];
+  assert.equal(await main(['pair'], { env, platform: 'linux', print: () => {}, printError: (line) => err.push(line) }), 1);
+  assert.match(err.join('\n'), /is not a valid connector file/);
+  assert.equal(await readFile(connectorPath(env, 'linux'), 'utf8'), '{"schema":2,"port":4631,"connectors":{"Bad Label":{}}}');
 });
 
 test('boardSummary caps the rows and survives a dashboard without rows', () => {

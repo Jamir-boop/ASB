@@ -129,13 +129,15 @@ With ASB Bridge `0.11.4` or later, the phone shows `Not delivered` above the mes
 
 The connector is a paired device of phone access with the name **Claude connector**. It cannot answer questions, approve requests, or read chats.
 
+To use it from more than one Claude account, pair each account under its own label: `asb connector pair --name work` adds the device **Claude connector (work)** with its own URL. Each label has its own secret, its own message switch and rate limit in Preferences > Phone, and its own removal. One `asb connector run` serves all labels on the same port and picks up a new pairing without a restart. A label has 1 to 32 characters: `a` to `z`, `0` to `9`, and `-`. Without `--name`, the label is `default`, and a file from an earlier ASB keeps its URL under that label.
+
 1. Turn on phone access (Preferences > Phone, or `asb network enable <address>`).
 2. Run `asb connector pair`. For messages, run `asb connector pair --message`. The command prints the connector URL, which ends in a secret.
 3. Run `asb connector run` and keep it running. It listens only on `127.0.0.1` (port `4631`, or `--port <port>` at the pairing).
 4. Give that local port a public HTTPS address on port 443, for example with Tailscale Funnel. Claude connects from the internet and cannot reach a private address.
 5. In Claude, add a custom connector with the printed URL at your public address, and with no sign-in.
 
-The secret in the URL is the only protection of the public address: anyone who has the URL can use the tools that are on. With messages on, that person can give instructions to your agent sessions. Keep the URL private, and leave messages off when you do not use them (the **Claude connector** message switch in Preferences > Phone works at once). `asb connector unpair` removes the device, so the URL stops working. ASB starts no tunnel and adds no connector for you. See [Privacy](docs/PRIVACY.md#optional-claude-connector).
+The secret in the URL is the only protection of the public address: anyone who has the URL can use the tools that are on. With messages on, that person can give instructions to your agent sessions. Keep the URL private, and leave messages off when you do not use them (the **Claude connector** message switch in Preferences > Phone works at once). `asb connector list` shows each label, whether it can send messages, and its device ID (never a secret). `asb connector url --name <label>` prints the path of one label again. `asb connector unpair --name <label>` removes one label, so its URL stops working, and `asb connector unpair --all` removes them all. ASB starts no tunnel and adds no connector for you. See [Privacy](docs/PRIVACY.md#optional-claude-connector).
 
 ## See a Claude Desktop Code chat on the phone
 

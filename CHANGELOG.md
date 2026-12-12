@@ -4,6 +4,7 @@ ASB has its own release series.
 
 ## Unreleased
 
+- `asb connector` pairs more than one Claude account: `asb connector pair --name <label> [--message]` adds the device **Claude connector (&lt;label&gt;)** with its own token and URL secret, so each account has its own rate limit, message switch, and removal in Preferences > Phone. One `asb connector run` serves all labels on its port and picks up a new pairing without a restart. New: `asb connector list` (labels, message switch, device IDs; never a secret or token), `asb connector url --name <label>`, and `asb connector unpair --name <label>` or `--all`. `connector.json` is now schema 2; a file from the first release loads as the label `default` and keeps its URL.
 - The board finds a live OpenCode CLI session even when its folder differs from the terminal folder. It marks sessions open in Rune. When neither app shows a session and both can open it, choose CLI or Rune on the card or in its menu. A card click opens Rune.
 - ASB Bridge 0.12.0: the receivers for Codex, OpenCode, and agy take phone messages as native user input. Run `asb bridge install` for each app, then restart its open sessions so they load the new Bridge.
 - Board cards now copy Absolute (default), Name, or Session ID on all machines. Saved Relative choices change to Absolute.
