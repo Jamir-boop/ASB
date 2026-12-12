@@ -8,7 +8,8 @@ import path from 'node:path';
 import { stateDir } from './platform-paths.mjs';
 
 export const DUET_PROVIDER = 'claude-duet';
-export const DUET_LABEL = 'Claude Duet';
+export const CONNECTOR_APPS = { 'claude-duet': 'Claude Duet', chatgpt: 'ChatGPT', other: 'AI account' };
+export const DUET_LABEL = CONNECTOR_APPS[DUET_PROVIDER];
 export const DUET_STATUSES = ['working', 'needs_you', 'waiting', 'done'];
 export const MAX_DUET_ITEMS = 100;
 const MAX_FILES = 16;
@@ -32,6 +33,15 @@ function shortText(value, max) {
   if (typeof value !== 'string') return null;
   const trimmed = value.replace(/\s+/g, ' ').trim();
   return trimmed && [...trimmed].length <= max && !BAD_CHAR.test(trimmed) ? trimmed : null;
+}
+
+export const checkConnectorTitle = (value) => typeof value === 'string' && !BAD_CHAR.test(value) ? shortText(value, 40) : null;
+
+export const validConnectorApp = (app) => typeof app === 'string' && Object.hasOwn(CONNECTOR_APPS, app);
+
+export function connectorIdentity(label, { app, title }) {
+  return { app: validConnectorApp(app) ? app : DUET_PROVIDER,
+    title: checkConnectorTitle(title) ?? label };
 }
 
 // Strict: a bad item fails the whole list with a reason, so the caller can fix it. The same check runs on the file that the
@@ -93,19 +103,30 @@ export function mergeRemovedDuetItems(saved, items, nowMs) {
 
 // Replaces the list of one label (with the kept copies above). Owner-only, written through a temp file, so the engine never reads
 // half a list.
-export async function writeDuetRows(dir, label, items, nowMs = Date.now()) {
+export async function writeDuetRows(dir, label, items, nowMs = Date.now(), identity = {}) {
   if (!LABEL.test(label)) throw new Error('Invalid connector label.');
-  items = mergeRemovedDuetItems((await readStored(fileOf(dir, label)))?.items, items, nowMs);
-  await fs.mkdir(dir, { recursive: true, mode: 0o700 });
   const file = fileOf(dir, label);
+  items = mergeRemovedDuetItems((await readStored(file))?.items, items, nowMs);
+  await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+  // The file keeps the tool's own field names, so the engine checks it with the same rule.
+  const time = (value) => new Date(value).toISOString();
+  const saved = items.map(({ updatedAtMs, removedAtMs, ...item }) => ({ ...item, ...(updatedAtMs ? { updated_at: time(updatedAtMs) } : {}),
+    ...(removedAtMs ? { removed_at: time(removedAtMs) } : {}) }));
+  await saveList(file, { schema: 1, sentAtMs: nowMs, ...connectorIdentity(label, identity), items: saved });
+}
+
+export async function retitleDuetRows(dir, label, identity) {
+  if (!LABEL.test(label)) throw new Error('Invalid connector label.');
+  const file = fileOf(dir, label);
+  const list = await readRawList(file);
+  if (list) await saveList(file, { ...list, ...connectorIdentity(label, identity) });
+}
+
+async function saveList(file, list) {
   const temporary = `${file}.${process.pid}.tmp`;
   await fs.rm(temporary, { force: true });
   try {
-    // The file keeps the tool's own field names, so the engine checks it with the same rule.
-    const time = (value) => new Date(value).toISOString();
-    const saved = items.map(({ updatedAtMs, removedAtMs, ...item }) => ({ ...item, ...(updatedAtMs ? { updated_at: time(updatedAtMs) } : {}),
-      ...(removedAtMs ? { removed_at: time(removedAtMs) } : {}) }));
-    await fs.writeFile(temporary, JSON.stringify({ schema: 1, sentAtMs: nowMs, items: saved }) + '\n', { flag: 'wx', mode: 0o600 });
+    await fs.writeFile(temporary, JSON.stringify(list) + '\n', { flag: 'wx', mode: 0o600 });
     await fs.rename(temporary, file);
     await fs.chmod(file, 0o600);
   } finally { await fs.rm(temporary, { force: true }); }
@@ -128,19 +149,26 @@ async function readList(file) {
   return value;
 }
 
-// One saved list, checked item by item (a bad item is dropped). It holds at most MAX_DUET_ITEMS sent items and as many kept copies.
-async function readStored(file) {
+async function readRawList(file) {
   try {
     const raw = JSON.parse(await fs.readFile(file, 'utf8'));
     if (raw?.schema === 1 && Number.isSafeInteger(raw.sentAtMs) && raw.sentAtMs > 0 && Array.isArray(raw.items)) {
-      const items = raw.items.slice(0, 2 * MAX_DUET_ITEMS).map((item) => checkDuetItem(item, { stored: true }).item).filter(Boolean);
-      return { sentAtMs: raw.sentAtMs, items };
+      return raw;
     }
   } catch {}
   return null;
 }
 
-function rowOf(label, item, sentAtMs, stale) {
+// One saved list, checked item by item (a bad item is dropped). It holds at most MAX_DUET_ITEMS sent items and as many kept copies.
+async function readStored(file) {
+  const raw = await readRawList(file);
+  if (!raw) return null;
+  const items = raw.items.slice(0, 2 * MAX_DUET_ITEMS).map((item) => checkDuetItem(item, { stored: true }).item).filter(Boolean);
+  return { sentAtMs: raw.sentAtMs, items, ...connectorIdentity(path.basename(file, '.json'), raw) };
+}
+
+function rowOf(label, item, { sentAtMs, app, title }, stale) {
+  const providerLabel = CONNECTOR_APPS[app];
   const updatedAtMs = Math.min(item.updatedAtMs || sentAtMs, sentAtMs);
   const kindLabel = item.kind === 'task' ? 'Task' : 'Thread';
   const state = stale ? 'unknown' : item.status === 'working' ? 'working' : item.status === 'needs_you' ? 'waiting' : 'idle';
@@ -148,14 +176,14 @@ function rowOf(label, item, sentAtMs, stale) {
     : item.detail || (item.status === 'working' ? 'Claude is working on it.' : item.status === 'needs_you' ? 'It needs you in Claude Duet.'
       : item.status === 'waiting' ? 'It waits on someone else.' : 'Done in Claude Duet.');
   return {
-    id: `duet:${label}:${item.kind}:${item.id}`, externalId: item.id, provider: DUET_PROVIDER, providerLabel: DUET_LABEL,
-    sourceId: `duet-${label}`, sourceLabel: label === 'default' ? DUET_LABEL : `${DUET_LABEL} (${label})`, sourceColor: '#d97757',
+    id: `duet:${label}:${item.kind}:${item.id}`, externalId: item.id, provider: DUET_PROVIDER, providerLabel,
+    sourceId: `duet-${label}`, sourceLabel: title, sourceColor: '#d97757',
     sourceShowMarker: true, surface: 'app', title: item.title, projectName: kindLabel, cwd: '', archived: false, updatedAtMs,
     state, reason, workingSinceMs: state === 'working' ? updatedAtMs : 0, questionPending: state === 'waiting',
     // A done item is a finished task for the attention rules: the tracker gives it Done once, when it was seen working before.
     // A kept copy of a removed item has no completion, so it never gives Done.
     ...(!stale && item.status === 'done' && !item.removedAtMs ? { completionAtMs: updatedAtMs, lastOutcome: 'task_complete' } : {}),
-    machineId: DUET_PROVIDER, machineName: DUET_LABEL, remote: true, remoteCache: false, canOpen: false, appDeepLink: '', subagentCount: 0,
+    machineId: DUET_PROVIDER, machineName: `${providerLabel} · ${title}`, remote: true, remoteCache: false, canOpen: false, appDeepLink: '', subagentCount: 0,
   };
 }
 
@@ -171,7 +199,7 @@ export async function loadDuetRows({ dir = duetRowsDir(), nowMs = Date.now() } =
     if (!list || nowMs - list.sentAtMs >= DUET_DROP_MS) continue;
     const stale = nowMs - list.sentAtMs >= DUET_STALE_MS;
     for (const item of list.items) {
-      if (!item.removedAtMs || nowMs - item.removedAtMs < DUET_KEEP_REMOVED_MS) rows.push(rowOf(label, item, list.sentAtMs, stale));
+      if (!item.removedAtMs || nowMs - item.removedAtMs < DUET_KEEP_REMOVED_MS) rows.push(rowOf(label, item, list, stale));
     }
   }
   return rows;

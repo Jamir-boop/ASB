@@ -4,6 +4,7 @@ ASB has its own release series.
 
 ## Unreleased
 
+- `asb connector pair` and `rename` let you set an app and title for each account. The board, `list`, and the connector show the account name.
 - `asb agent open-session` opens a local session by reference and can wait for a Send name.
 - On Linux, the board can resume Claude Code CLI, Codex CLI, and agy sessions in a new kitty window.
 

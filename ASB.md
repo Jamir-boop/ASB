@@ -431,9 +431,10 @@ The same actions work from a terminal while the engine runs. Network access must
 | `asb phone pair` | Print a one-time pairing link and the time when it ends. Scan it as a QR code or paste it in the ASB app. |
 | `asb phone remove <name>` | Remove the phone with this name. When more than one phone has the name, ASB lists their IDs. |
 | `asb phone remove --id <id>` | Remove the phone with this ID. |
-| `asb connector pair [--name <label>] [--message] [--port <port>]` | Pair the Claude connector under a label (default `default`, device **Claude connector**; another label pairs **Claude connector (&lt;label&gt;)** with its own URL) and print its URL. It can read the board; with `--message` it can also send messages to sessions. |
+| `asb connector pair [--name <label>] [--app <app>] [--title <title>] [--message] [--port <port>]` | Pair the Claude connector under a label (default `default`, device **Claude connector**; another label pairs **Claude connector (&lt;label&gt;)** with its own URL) and print its URL. It can read the board; with `--message` it can also send messages to sessions. |
 | `asb connector run` | Run the connector on `127.0.0.1` for every label until you stop it. A new pairing works without a restart. You give this port a public HTTPS address yourself. |
-| `asb connector list` | Print each label, whether it can send messages, and its device ID. It never prints a secret or token. |
+| `asb connector rename [--name <label>] [--app <app>] [--title <title>]` | Change the app (`claude-duet`, `chatgpt`, or `other`), the title (1 to 40 characters), or both. The label and URL stay the same. |
+| `asb connector list` | Print each label, its app and title, whether it can send messages, and its device ID. It never prints a secret or token. |
 | `asb connector url [--name <label>]` | Print the path `/mcp/<secret>` of one label, to copy into Claude. |
 | `asb connector send [--name <label>] [--from <name>] <text\|->` | Leave one message for a paired account. The default label is `default`. The default sender is `PC session`. Use `-` to read from stdin. The account reads the message with `inbox`. |
 | `asb connector unpair [--name <label> \| --all]` | Remove the device and the URL secret of one label (default `default`), or of all labels. |

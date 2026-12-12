@@ -13,7 +13,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { text as streamText } from 'node:stream/consumers';
 import { connectorInboxDir, queueInboxMessage, readInbox, removeInbox } from '../src/connector-inbox.mjs';
-import { checkDuetItems, duetRowsDir, removeDuetRows, writeDuetRows } from '../src/duet-rows.mjs';
+import { checkConnectorTitle, checkDuetItems, CONNECTOR_APPS, connectorIdentity, duetRowsDir, removeDuetRows,
+  retitleDuetRows, validConnectorApp, writeDuetRows } from '../src/duet-rows.mjs';
 import { configDir } from '../src/platform-paths.mjs';
 import { api } from './asb-group.mjs';
 import { readServiceRuntime } from './asb-instance.mjs';
@@ -34,7 +35,8 @@ const INSTRUCTIONS = 'ASB (Agent Switch Board) lists the coding agent sessions o
   + 'needs the user. send_message gives a live session a message that its agent acts on, so send only what the user asked for. '
   + 'Sessions on the PC can leave messages for this account; read them with inbox. '
   + 'Claude Duet can send its own threads and tasks with duet_sync, so they show on the board too.';
-const usage = 'Usage: asb connector pair [--name <label>] [--message] [--port <port>] | run | list | url [--name <label>]'
+const usage = 'Usage: asb connector pair [--name <label>] [--app <app>] [--title <title>] [--message] [--port <port>]'
+  + ' | rename [--name <label>] [--app <app>] [--title <title>] | run | list | url [--name <label>]'
   + ' | send [--name <label>] [--from <name>] <text|-> | unpair [--name <label> | --all]';
 const failure = (message, code = 1) => Object.assign(new Error(message), { exitCode: code });
 const validPort = (port) => Number.isInteger(port) && port >= 1024 && port <= 65535;
@@ -44,6 +46,7 @@ export const connectorPath = (env = process.env, platform = process.platform) =>
 // One pairing: its device and token at the phone gateway, the gateway it paired with, and its URL secret.
 const validEntry = (value) => value !== null && typeof value === 'object' && /^[a-f0-9]{12}$/.test(value.deviceId)
   && /^[A-Za-z0-9_-]{43}$/.test(value.token) && /^[A-Za-z0-9_-]{43}$/.test(value.secret) && /^[a-f0-9]{64}$/.test(value.fingerprint)
+  && (value.app === undefined || validConnectorApp(value.app)) && (value.title === undefined || checkConnectorTitle(value.title) !== null)
   && validPort(value.gatewayPort) && Array.isArray(value.addresses) && value.addresses.length >= 1
   && value.addresses.every((address) => typeof address === 'string') && (value.message === null || typeof value.message === 'boolean');
 
@@ -235,21 +238,22 @@ const NOT_CONFIRMED = 'ASB did not confirm this message. It may have arrived: lo
 const notPaired = (label) => `This connector is not paired with ASB now. On the PC, run: asb connector unpair --name ${label}, `
   + `then asb connector pair --name ${label}.`;
 
-async function callTool(name, input, gateway, request, label, { duetDir, inboxDir } = {}) {
+async function callTool(name, input, gateway, request, label, { duetDir, inboxDir, identity }) {
   if (name === 'inbox') {
     try {
       const { messages, more } = await readInbox(inboxDir, label, { ackThrough: input.ack_through });
-      if (!messages.length) return result('No messages.');
+      const heading = `Inbox of ${identity.title} (label ${label}).\n\n`;
+      if (!messages.length) return result(heading + 'No messages.');
       const blocks = messages.map(({ id, atMs, from, text }) => `#${id} ${new Date(atMs).toISOString()} from ${from}:\n${text}`);
       const tail = more ? `\n${more} more message(s) wait. Call inbox again with ack_through ${messages.at(-1).id}.` : '';
-      return result(blocks.join('\n\n') + tail);
+      return result(heading + blocks.join('\n\n') + tail);
     } catch (error) { return result(error.message, true); }
   }
   // The Duet list goes to a local file, not to the gateway: it needs no device permission, and it never reaches a session.
   if (name === 'duet_sync') {
     const { items, error } = checkDuetItems(input.items);
     if (error) return result(error, true);
-    try { await writeDuetRows(duetDir, label, items); }
+    try { await writeDuetRows(duetDir, label, items, Date.now(), identity); }
     catch (failed) { return result(`ASB could not save the list: ${failed.message}`, true); }
     return result(`Saved ${items.length} item(s). They show on the board at its next scan.`);
   }
@@ -347,18 +351,20 @@ export function createConnector(config, { request = gatewayRequest, version = '0
       }
     }
     const complete = (value) => send(200, { jsonrpc: '2.0', id, result: { ...(modern ? { resultType: 'complete' } : {}), ...value } });
+    const identity = connectorIdentity(label, entry);
+    const instructions = `${INSTRUCTIONS} This connector is ${identity.title} (app ${CONNECTOR_APPS[identity.app]}, label ${label}).`;
     if (method === 'initialize' && !modern) {
       complete({ protocolVersion: LEGACY_VERSIONS.includes(params.protocolVersion) ? params.protocolVersion : LEGACY_VERSIONS[0],
-        capabilities: { tools: {} }, serverInfo, instructions: INSTRUCTIONS });
+        capabilities: { tools: {} }, serverInfo, instructions });
     } else if (method === 'server/discover' && modern) {
-      complete({ supportedVersions: MODERN_VERSIONS, capabilities: { tools: {} }, instructions: INSTRUCTIONS,
+      complete({ supportedVersions: MODERN_VERSIONS, capabilities: { tools: {} }, instructions,
         _meta: { 'io.modelcontextprotocol/serverInfo': serverInfo }, ttlMs: 3_600_000, cacheScope: 'public' });
     } else if (method === 'ping') complete({});
     else if (method === 'tools/list') complete({ tools: TOOLS, ...(modern ? { ttlMs: 3_600_000, cacheScope: 'public' } : {}) });
     else if (method === 'tools/call') {
       if (!TOOLS.some((tool) => tool.name === params.name)) { rpcError(modern ? 400 : 200, id, -32602, `Unknown tool: ${String(params.name)}`); return; }
       const input = params.arguments !== null && typeof params.arguments === 'object' ? params.arguments : {};
-      complete(await callTool(params.name, input, gateway, request, label, { duetDir, inboxDir }));
+      complete(await callTool(params.name, input, gateway, request, label, { duetDir, inboxDir, identity }));
     } else rpcError(modern ? 404 : 200, id, -32601, 'Method not found');
   };
   // A fault in one request must not stop the connector.
@@ -368,7 +374,8 @@ export function createConnector(config, { request = gatewayRequest, version = '0
   }));
 }
 
-const FLAGS = { pair: ['--name', '--message', '--port'], run: [], send: ['--name', '--from'], list: [], url: ['--name'], unpair: ['--name', '--all'] };
+const FLAGS = { pair: ['--name', '--app', '--title', '--message', '--port'], rename: ['--name', '--app', '--title'],
+  run: [], send: ['--name', '--from'], list: [], url: ['--name'], unpair: ['--name', '--all'] };
 
 function parseArgs(args) {
   const [command, ...rest] = args;
@@ -384,6 +391,7 @@ function parseArgs(args) {
     const key = String(flag).slice(2);
     if (!FLAGS[command].includes(flag) || Object.hasOwn(parsed, key)) return null;
     if (flag === '--message' || flag === '--all') parsed[key] = true;
+    else if ((flag === '--app' || flag === '--title') && index + 1 < rest.length && !rest[index + 1].startsWith('--')) parsed[key] = rest[++index];
     else if (flag === '--from' && index + 1 < rest.length) parsed.from = rest[++index];
     else if (flag === '--name' && index + 1 < rest.length) {
       parsed.name = rest[++index];
@@ -392,6 +400,7 @@ function parseArgs(args) {
     else return null;
   }
   if (command === 'send' && parsed.text === undefined) return null;
+  if (command === 'rename' && parsed.app === undefined && parsed.title === undefined) return null;
   if (parsed.all && parsed.name !== undefined) return null;
   return { message: false, ...parsed, name: parsed.name ?? DEFAULT_LABEL };
 }
@@ -429,7 +438,7 @@ async function pair(parsed, { env, platform, print }) {
     try { reply = await gatewayRequest(gateway, '/phone/v1/pair', { method: 'POST', body: { code: link.get('c'), deviceName: name } }); }
     catch (error) { throw failure(`Cannot reach the ASB phone gateway: ${error.message}`); }
     if (reply.status !== 200) throw failure(text(reply.body?.error) ? reply.body.error : `ASB returned HTTP ${reply.status}.`);
-    entry = { deviceId: reply.body?.deviceId, token: reply.body?.token, secret: randomBytes(32).toString('base64url'), message: parsed.message,
+    entry = { ...connectorIdentity(label, parsed), deviceId: reply.body?.deviceId, token: reply.body?.token, secret: randomBytes(32).toString('base64url'), message: parsed.message,
       addresses: gateway.addresses, gatewayPort: gateway.port, fingerprint: gateway.fingerprint };
     if (!validEntry(entry)) throw failure('ASB sent an invalid pairing reply.');
     // A new device may answer, approve, and message. The connector never answers or approves, and messages only with --message.
@@ -486,6 +495,22 @@ async function run(parsed, { env, platform, print, printError }) {
   await new Promise((resolve) => server.close(resolve));
 }
 
+function accountName(label, entry) {
+  const { app, title } = connectorIdentity(label, entry);
+  return `${CONNECTOR_APPS[app]} · ${title}`;
+}
+
+async function renameConnector({ name: label, app, title }, { env, platform, print }) {
+  const config = await readConfig(env, platform);
+  if (!config || !Object.hasOwn(config.connectors, label)) throw unknownLabel(label);
+  const entry = config.connectors[label];
+  if (app !== undefined) entry.app = app;
+  if (title !== undefined) entry.title = checkConnectorTitle(title);
+  await writeConfig(env, platform, config);
+  await retitleDuetRows(duetRowsDir(env, platform), label, entry);
+  print(`Renamed "${label}": ${accountName(label, entry)}.`);
+}
+
 // Labels, the message switch, and device IDs. Never a secret or a token.
 async function list(parsed, { env, platform, print }) {
   const config = await readConfig(env, platform);
@@ -497,7 +522,7 @@ async function list(parsed, { env, platform, print }) {
   for (const [label, entry] of entries) {
     const device = devices?.get(entry.deviceId);
     const message = device ? device.message : entry.message;
-    print(`${label}  messages ${message === true ? 'on' : message === false ? 'off' : 'unknown'}  device ${entry.deviceId}`
+    print(`${label}  ${accountName(label, entry)}  messages ${message === true ? 'on' : message === false ? 'off' : 'unknown'}  device ${entry.deviceId}`
       + (devices && !device ? '  (removed in ASB)' : ''));
   }
 }
@@ -553,8 +578,12 @@ export async function main(args = process.argv.slice(2), { env = process.env, pl
   const parsed = parseArgs(args);
   if (!parsed) { printError(usage); return 2; }
   if (parsed.badLabel) { printError('asb connector: A label has 1 to 32 characters: a to z, 0 to 9, and -.'); return 2; }
+  if ((parsed.app !== undefined && !validConnectorApp(parsed.app)) || (parsed.title !== undefined && !checkConnectorTitle(parsed.title))) {
+    printError(`asb connector: Use one of these apps: ${Object.keys(CONNECTOR_APPS).join(', ')}. A title has 1 to 40 characters, without control or format characters.`);
+    return 2;
+  }
   try {
-    await { pair, run, list, url, send, unpair }[parsed.command](parsed, { env, platform, stdin, print, printError });
+    await { pair, rename: renameConnector, run, list, url, send, unpair }[parsed.command](parsed, { env, platform, stdin, print, printError });
     return 0;
   } catch (error) { printError(`asb connector: ${error.message}`); return error.exitCode || 1; }
 }

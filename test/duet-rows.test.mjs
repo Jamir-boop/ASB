@@ -4,7 +4,7 @@ import { mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { readFile } from 'node:fs/promises';
-import { checkDuetItems, DUET_KEEP_REMOVED_MS, DUET_STALE_MS, DUET_DROP_MS, loadDuetRows, removeDuetRows, writeDuetRows } from '../src/duet-rows.mjs';
+import { checkConnectorTitle, checkDuetItems, DUET_KEEP_REMOVED_MS, DUET_STALE_MS, DUET_DROP_MS, loadDuetRows, removeDuetRows, writeDuetRows } from '../src/duet-rows.mjs';
 import { createSwitchboardServer } from '../src/switchboard.mjs';
 
 const now = Date.parse('2026-12-12T22:00:00Z');
@@ -42,6 +42,25 @@ test('checkDuetItems takes only short one-line text and known values', () => {
   assert.equal(checkDuetItems([{ ...items[0], title: '  Fix   the\tparser ' }]).items[0].title, 'Fix the parser');
 });
 
+test('connector titles count code points and reject controls and format characters', () => {
+  const title = '𐐀'.repeat(40);
+  assert.equal(checkConnectorTitle(title), title);
+  assert.equal(checkConnectorTitle(' One   two '), 'One two');
+  for (const bad of [null, '', title + 'x', 'a\tb', 'a b', 'a b', 'a​b']) assert.equal(checkConnectorTitle(bad), null);
+});
+
+test('old or invalid account fields use defaults without losing the list', async (t) => {
+  const dir = await temp(t);
+  await writeDuetRows(dir, 'work', [], now);
+  for (const fields of [{}, { app: 'constructor', title: 'bad\nline' }]) {
+    await writeFile(path.join(dir, 'work.json'), JSON.stringify({ schema: 1, sentAtMs: now, items, ...fields }));
+    const rows = await loadDuetRows({ dir, nowMs: now });
+    assert.equal(rows.length, items.length);
+    const [row] = rows;
+    assert.deepEqual([row.providerLabel, row.sourceLabel, row.machineName], ['Claude Duet', 'work', 'Claude Duet · work']);
+  }
+});
+
 test('a Duet list becomes read-only rows, Unknown after 3 hours and gone after 7 days', async (t) => {
   const dir = await temp(t);
   assert.deepEqual(await loadDuetRows({ dir, nowMs: now }), []);
@@ -62,12 +81,12 @@ test('a Duet list becomes read-only rows, Unknown after 3 hours and gone after 7
   assert.deepEqual([done.completionAtMs, done.lastOutcome], [Date.parse('2026-12-12T21:00:00Z'), 'task_complete']);
   for (const row of rows) {
     assert.deepEqual([row.provider, row.sourceLabel, row.machineId, row.machineName, row.remote, row.canOpen, row.appDeepLink],
-      ['claude-duet', 'Claude Duet', 'claude-duet', 'Claude Duet', true, false, '']);
+      ['claude-duet', 'default', 'claude-duet', 'Claude Duet · default', true, false, '']);
   }
   // A time after the send is not trusted.
   await writeDuetRows(dir, 'work', [{ ...checkDuetItems(items).items[0], updatedAtMs: now + 3_600_000 }], now);
   const work = (await loadDuetRows({ dir, nowMs: now })).find((row) => row.id.startsWith('duet:work:'));
-  assert.deepEqual([work.updatedAtMs, work.sourceLabel], [now, 'Claude Duet (work)']);
+  assert.deepEqual([work.updatedAtMs, work.sourceLabel], [now, 'work']);
 
   const stale = await loadDuetRows({ dir, nowMs: now - 60_000 + DUET_STALE_MS });
   assert.ok(stale.filter((row) => row.id.startsWith('duet:default:')).every((row) => row.state === 'unknown' && !row.questionPending && !row.completionAtMs));

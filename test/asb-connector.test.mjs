@@ -6,7 +6,7 @@ import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/pr
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { boardSummary, configLoader, connectorPath, createConnector, DEVICE_NAME, gatewayRequest, main, upgradeConfig } from '../scripts/asb-connector.mjs';
+import { boardSummary, configLoader, connectorPath, createConnector, DEVICE_NAME, gatewayRequest, main, readConfig, upgradeConfig } from '../scripts/asb-connector.mjs';
 import { RUNTIME_FILES } from '../scripts/asb-package.mjs';
 import { duetRowsDir, loadDuetRows } from '../src/duet-rows.mjs';
 import { createPhoneGateway, phoneSettingsPath, phoneTlsDir } from '../src/phone-gateway.mjs';
@@ -32,8 +32,10 @@ async function fixture(t) {
   const env = { HOME: home, XDG_CONFIG_HOME: path.join(home, 'config'), XDG_STATE_HOME: path.join(home, 'state'),
     XDG_RUNTIME_DIR: path.join(home, 'runtime') };
   const messages = [];
+  const requests = [];
   let gateway;
   const engine = http.createServer(async (request, response) => {
+    requests.push(request.url);
     const chunks = [];
     for await (const chunk of request) chunks.push(chunk);
     const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : undefined;
@@ -103,7 +105,7 @@ async function fixture(t) {
     };
     return { post, call, forget: () => { paths = {}; } };
   };
-  return { env, gateway, messages, cli, config, secretOf, serve };
+  return { env, gateway, messages, requests, cli, config, secretOf, serve };
 }
 
 tlsTest('asb connector pair makes a device that can only read, and the board tool lists the rows', async (t) => {
@@ -215,6 +217,7 @@ tlsTest('the connector endpoint answers only its secret path, POST, and matching
     { headers: { 'mcp-protocol-version': '2026-07-28', 'mcp-method': method, ...headers } });
   const discover = await modern('server/discover');
   assert.equal(discover.status, 200);
+  assert.ok(discover.json.result.instructions.endsWith('This connector is default (app Claude Duet, label default).'));
   assert.equal(discover.json.result.resultType, 'complete');
   assert.deepEqual(discover.json.result.supportedVersions, ['2026-07-28']);
   assert.equal(discover.json.result._meta['io.modelcontextprotocol/serverInfo'].name, 'asb-connector');
@@ -296,13 +299,16 @@ tlsTest('a schema 1 connector file loads as the label default and keeps its secr
   assert.equal((await cli('pair')).code, 0);
   // The file as the first release of the connector wrote it.
   const { port, connectors: { default: entry } } = await config();
-  const { message, ...rest } = entry;
+  const { message, app, title, ...rest } = entry;
+  assert.deepEqual([app, title], ['claude-duet', 'default']);
   assert.equal(message, false);
   await writeFile(connectorPath(env, 'linux'), JSON.stringify({ schema: 1, ...rest, port }), { mode: 0o600 });
-  const { call } = await serve();
+  const { call, post } = await serve();
   assert.equal(JSON.parse((await call('board')).text).total, 6);
+  const hello = await post({ jsonrpc: '2.0', id: 1, method: 'initialize' });
+  assert.ok(hello.json.result.instructions.endsWith('This connector is default (app Claude Duet, label default).'));
   // The message switch was not saved in schema 1: `list` asks the engine.
-  assert.equal((await cli('list')).out, `default  messages off  device ${entry.deviceId}`);
+  assert.equal((await cli('list')).out, `default  Claude Duet · default  messages off  device ${entry.deviceId}`);
   assert.equal((await cli('url')).out, `/mcp/${entry.secret}`);
   // The next write saves schema 2 with the old secret and token.
   assert.equal((await cli('pair', '--name', 'work')).code, 0);
@@ -377,7 +383,7 @@ tlsTest('unpair removes one label by its device ID, and unpair --all removes the
   assert.equal((await cli('unpair', '--all', '--name', 'b')).code, 2);
   // A device that the owner removed in Preferences > Phone still leaves the file cleanly.
   await gateway.revokeDevice(connectors.b.deviceId);
-  assert.match((await cli('list')).out, /^b {2}messages off {2}device [a-f0-9]{12} {2}\(removed in ASB\)$/m);
+  assert.match((await cli('list')).out, /^b {2}Claude Duet · b {2}messages off {2}device [a-f0-9]{12} {2}\(removed in ASB\)$/m);
   const all = await cli('unpair', '--all');
   assert.equal(all.code, 0, all.err);
   assert.equal((await gateway.status()).devices.length, 0);
@@ -390,12 +396,12 @@ tlsTest('unpair removes one label by its device ID, and unpair --all removes the
 tlsTest('list and url never print a token, and list prints no secret', async (t) => {
   const { cli, config } = await fixture(t);
   assert.equal((await cli('pair')).code, 0);
-  assert.equal((await cli('pair', '--name', 'phone-2', '--message')).code, 0);
+  assert.equal((await cli('pair', '--name', 'phone-2', '--app', 'other', '--title', 'Second', '--message')).code, 0);
   const { connectors } = await config();
   const listed = await cli('list');
   assert.equal(listed.code, 0);
-  assert.equal(listed.out, [`default  messages off  device ${connectors.default.deviceId}`,
-    `phone-2  messages on  device ${connectors['phone-2'].deviceId}`].join('\n'));
+  assert.equal(listed.out, [`default  Claude Duet · default  messages off  device ${connectors.default.deviceId}`,
+    `phone-2  AI account · Second  messages on  device ${connectors['phone-2'].deviceId}`].join('\n'));
   for (const entry of Object.values(connectors)) {
     for (const value of [entry.secret, entry.token]) assert.ok(!listed.out.includes(value) && !listed.err.includes(value));
   }
@@ -476,7 +482,7 @@ tlsTest('duet_sync saves the list of its own label for the board, and unpair rem
   assert.equal((await call('duet_sync', {})).isError, true);
   const rows = await loadDuetRows({ dir });
   assert.deepEqual(rows.map((row) => [row.id, row.state, row.sourceLabel]).sort(),
-    [['duet:default:thread:cmsg_1', 'waiting', 'Claude Duet'], ['duet:work:task:task-9', 'working', 'Claude Duet (work)']]);
+    [['duet:default:thread:cmsg_1', 'waiting', 'default'], ['duet:work:task:task-9', 'working', 'work']]);
   assert.equal((await stat(path.join(dir, 'default.json'))).mode & 0o777, 0o600);
   // An empty list keeps the needs_you item as removed for 1 hour; unpair removes the file at once all the same.
   assert.equal((await call('duet_sync', { items: [] }, 'work')).isError, false);
@@ -490,6 +496,57 @@ tlsTest('duet_sync saves the list of its own label for the board, and unpair rem
   assert.deepEqual(await loadDuetRows({ dir }), []);
 });
 
+tlsTest('pair checks the account before any request, and readConfig rejects bad account fields', async (t) => {
+  const { env, cli, requests, config } = await fixture(t);
+  for (const args of [['--app', 'constructor'], ['--title', '  '], ['--title', 'a\nb']]) {
+    const bad = await cli('pair', ...args);
+    assert.equal(bad.code, 2);
+    assert.match(bad.err, /claude-duet, chatgpt, other/);
+  }
+  assert.deepEqual(requests, []);
+  assert.equal((await cli('pair', '--app', 'chatgpt', '--title', 'GPT personal')).code, 0);
+  const file = await config();
+  const entry = file.connectors.default;
+  assert.deepEqual([entry.app, entry.title], ['chatgpt', 'GPT personal']);
+  assert.deepEqual(await readConfig(env, 'linux'), file);
+  for (const fields of [{ app: 'bad' }, { app: ['other'] }, { title: 'x'.repeat(41) }, { title: 'a\u0000b' }]) {
+    file.connectors.default = { ...entry, ...fields };
+    await writeFile(connectorPath(env, 'linux'), JSON.stringify(file));
+    await assert.rejects(readConfig(env, 'linux'), /not a valid connector file/);
+  }
+});
+
+tlsTest('rename keeps the pairing and the list time and items, without an engine request', async (t) => {
+  const { env, cli, requests, config, serve } = await fixture(t);
+  assert.equal((await cli('pair')).code, 0);
+  assert.equal((await cli('pair', '--name', 'duet-2')).code, 0);
+  const before = await config();
+  const count = requests.length;
+  const { post, call } = await serve();
+  const file = path.join(duetRowsDir(env, 'linux'), 'duet-2.json');
+  for (const args of [['--name', 'x'], ['--title']]) assert.equal((await cli('rename', ...args)).code, 2);
+  assert.match((await cli('rename', '--name', 'x', '--title', 'X')).err, /No connector has the label "x"/);
+  const renamed = await cli('rename', '--name', 'duet-2', '--title', '  Duet   2 ');
+  assert.equal(renamed.out, 'Renamed "duet-2": Claude Duet · Duet 2.');
+  await assert.rejects(stat(file), { code: 'ENOENT' });
+  const hello = await post({ jsonrpc: '2.0', id: 1, method: 'initialize' }, { label: 'duet-2' });
+  assert.ok(hello.json.result.instructions.endsWith('This connector is Duet 2 (app Claude Duet, label duet-2).'));
+  const items = [{ id: 'one', kind: 'task', title: 'Check', status: 'working' }];
+  assert.equal((await call('duet_sync', { items }, 'duet-2')).isError, false);
+  const list = JSON.parse(await readFile(file, 'utf8'));
+  assert.deepEqual([list.app, list.title, list.items], ['claude-duet', 'Duet 2', items]);
+  const changes = { app: 'chatgpt', title: 'GPT personal' };
+  assert.equal((await cli('rename', '--name', 'duet-2', '--app', changes.app, '--title', changes.title)).code, 0);
+  Object.assign(before.connectors['duet-2'], changes);
+  assert.deepEqual(await config(), before);
+  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), { ...list, ...changes });
+  assert.equal((await stat(file)).mode & 0o777, 0o600);
+  const [row] = await loadDuetRows({ dir: path.dirname(file) });
+  assert.deepEqual([row.providerLabel, row.sourceLabel, row.machineName], ['ChatGPT', 'GPT personal', 'ChatGPT · GPT personal']);
+  assert.equal((await call('inbox', {}, 'duet-2')).text, 'Inbox of GPT personal (label duet-2).\n\nNo messages.');
+  assert.equal(requests.length, count);
+});
+
 tlsTest('send and inbox use only the paired label, and unpair removes only its queue', async (t) => {
   const { env, cli, serve } = await fixture(t);
   assert.ok(RUNTIME_FILES.includes('src/connector-inbox.mjs'));
@@ -498,17 +555,17 @@ tlsTest('send and inbox use only the paired label, and unpair removes only its q
   assert.match((await cli('send', '--name', 'work', 'hello')).err, /No connector has the label "work"/);
   assert.equal((await cli('pair', '--name', 'work')).code, 0);
   const { call } = await serve();
-  assert.equal((await call('inbox')).text, 'No messages.');
+  assert.equal((await call('inbox')).text, 'Inbox of default (label default).\n\nNo messages.');
   assert.equal((await cli('send', 'hello')).out, 'Queued message 1 for "default". The account reads it with the inbox tool.');
-  assert.equal((await call('inbox', {}, 'work')).text, 'No messages.');
+  assert.equal((await call('inbox', {}, 'work')).text, 'Inbox of work (label work).\n\nNo messages.');
   assert.equal((await cli('send', '--name', 'work', '--from', 'my session', 'hello')).code, 0);
-  assert.match((await call('inbox', {}, 'work')).text, /^#1 \S+Z from my session:\nhello$/);
+  assert.match((await call('inbox', {}, 'work')).text, /^Inbox of work \(label work\)\.\n\n#1 \S+Z from my session:\nhello$/);
   assert.equal((await cli('send', '-')).code, 0);
   assert.equal((await call('inbox', { ack_through: '1' })).isError, true);
-  assert.match((await call('inbox')).text, /^#1 \S+Z from PC session:\nhello\n\n#2 \S+Z from PC session:\nfrom stdin$/);
-  assert.match((await call('inbox', { ack_through: 1 })).text, /^#2 \S+Z from PC session:\nfrom stdin$/);
+  assert.match((await call('inbox')).text, /^Inbox of default \(label default\)\.\n\n#1 \S+Z from PC session:\nhello\n\n#2 \S+Z from PC session:\nfrom stdin$/);
+  assert.match((await call('inbox', { ack_through: 1 })).text, /^Inbox of default \(label default\)\.\n\n#2 \S+Z from PC session:\nfrom stdin$/);
   assert.equal((await cli('unpair', '--name', 'work')).code, 0);
   const dir = connectorInboxDir(env, 'linux');
   await assert.rejects(stat(path.join(dir, 'work.json')), { code: 'ENOENT' });
-  assert.match((await call('inbox')).text, /^#2 /);
+  assert.match((await call('inbox')).text, /^Inbox of default \(label default\)\.\n\n#2 /);
 });
