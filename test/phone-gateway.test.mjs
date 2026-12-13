@@ -369,7 +369,9 @@ gatewayTest('the proxy adds local Host and Origin, strips other headers, and pre
   assert.equal(records.at(-1).url, '/api/dashboard?force=1');
   assert.equal(records.at(-1).headers['if-none-match'], '"test"');
   assert.equal(records.at(-1).headers.origin, undefined);
-  await request('/phone/v1/dashboard?force=true&extra=secret', { token });
+  await request('/phone/v1/dashboard?force=1&archived=1&extra=secret', { token });
+  assert.equal(records.at(-1).url, '/api/dashboard?force=1&archived=1');
+  await request('/phone/v1/dashboard?force=true&archived=true&extra=secret', { token });
   assert.equal(records.at(-1).url, '/api/dashboard');
 });
 
