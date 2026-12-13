@@ -241,7 +241,7 @@ npm install -g --install-links github:Jamir-boop/ASB
 asb setup
 ```
 
-Keep `--install-links`: npm 11 needs it. `asb setup` asks what to set up: the board, ASB Bridge, or both (`--only board`, `--only bridge`).
+Keep `--install-links`: npm 11 needs it. `asb setup` sets up the core: the board lists and opens your sessions, and the engine starts when you sign in. Then it asks which features to add. Each feature is off until you pick it: ASB Bridge, phone access, phone answers and approvals, Antigravity CLI sessions, the GNOME top bar, the machine group, and Claude and ChatGPT accounts. To add one later, run `asb features add <id>` or open Preferences > Features. `asb features list` shows each feature and its state.
 The [full install guide](docs/INSTALL.md) has the system checks, the distribution and release packages, and engine-only use.
 
 ## Install on Windows

@@ -291,7 +291,7 @@ Select a session to open it in its app. A session that the menu cannot open, for
 
 The capsule uses the accent of the board colors (**Appearance** in Preferences). When no board saved its colors yet, it uses the GNOME accent color. On a light top bar or a light menu, ASB uses dark text and makes the accent and the machine colors darker, so they stay readable. While the extension runs, the tray icon hides itself, so the top bar shows ASB one time.
 
-The per-user install (`install.sh`) adds the extension when GNOME Shell 45 or later is installed, and turns it on the first time. GNOME Shell loads a new extension only when it starts: on X11, press Alt+F2, type `r`, and press Enter; on Wayland, log out and log in again. The .deb, RPM, Arch, and Nix packages install the extension for all users: turn it on in the Extensions app. For an npm install, see [Top-bar extension](docs/INSTALL.md#top-bar-extension-gnome). The extension reads the engine port and token from `service.json` and gets its numbers from `GET /api/panel` on `127.0.0.1`. It sends nothing to other computers.
+The per-user install (`install.sh`) adds the extension when GNOME Shell 45 or later is installed, but does not turn it on. To turn it on, run `asb features add panel` or use Preferences > Features. GNOME Shell loads a new extension only when it starts: on X11, press Alt+F2, type `r`, and press Enter; on Wayland, log out and log in again. The .deb, RPM, Arch, and Nix packages install the extension for all users: turn it on in the Extensions app. For an npm install, see [Top-bar extension](docs/INSTALL.md#top-bar-extension-gnome). The extension reads the engine port and token from `service.json` and gets its numbers from `GET /api/panel` on `127.0.0.1`. It sends nothing to other computers.
 
 ## Preferences and local settings
 
@@ -547,17 +547,21 @@ asb setup
 
 Keep `--install-links`: without it, npm 11 links the package to a temporary folder that it then deletes, and `asb` stops working.
 
-`asb setup` asks which parts to set up: **Board and bridge** (the default), **Board only**, or **Bridge only**. `asb setup --only board` and `asb setup --only bridge` choose without the question, and `--yes` chooses both. The board part does steps 1 to 4; the bridge part does step 5:
+`asb setup` sets up the core of ASB, then asks which features to add:
 
 1. It prints the checks of `asb doctor`. It stops when the engine cannot run (Node.js without built-in SQLite). A missing window does not stop it; the checks then show how to install it.
 2. It writes the autostart value and starts the engine, then waits up to 20 s for the engine to answer.
-3. It lists the network addresses of the PC and asks which to turn on. `--yes` keeps the saved addresses (else the first home network address). `--address <address>` selects an address with no question; you can give it more than once.
-4. It prints the firewall rule for the selected addresses and the phone port. ASB never runs this rule and never changes the firewall. To let phones and other machines reach ASB, run the rule in an administrator PowerShell. When Windows already allows `node.exe` on private networks, the rule is not needed.
-5. It installs ASB Bridge for each app that does not have it yet (Codex homes, Claude, and OpenCode). It does not change a bridge that is already installed; Preferences > Profiles shows its state and can update it. It skips a Codex home when the running Codex cannot find Bun, and says why.
+3. It lists the features with their state and asks which to add. Each feature is off until you pick it, and an empty answer adds none. `--add <id>[,<id>...]` adds features with no question, and `--yes` adds none. Setup never turns a feature off.
 
-With the board part, it ends with the command to join a machine group. On Windows, run `asb group join --name <name>` and paste the link when it asks.
+Phone access lists the network addresses of the PC and asks which to turn on. `--yes` keeps the saved addresses (else the first home network address). `--address <address>` selects an address with no question and adds phone access; you can give it more than once. Then it prints the firewall rule for the selected addresses and the phone port. ASB never runs this rule and never changes the firewall. To let phones and other machines reach ASB, run the rule in an administrator PowerShell. When Windows already allows `node.exe` on private networks, the rule is not needed.
 
-On Linux, `asb setup` prints the checks of [`asb doctor`](#system-check) in step 1 and stops when the engine cannot run. In step 2 it runs `asb service install` (the `asb.service` unit or the XDG autostart entry). In step 4 it prints the firewall rule when firewalld or ufw is active.
+ASB Bridge installs for each app that does not have it yet (Codex homes, Claude, and OpenCode). It does not change a bridge that is already installed; Preferences > Profiles shows its state and can update it. It skips a Codex home when the running Codex cannot find Bun, and says why.
+
+The machine group prints the command to join a group. On Windows, run `asb group join --name <name>` and paste the link when it asks.
+
+`asb setup --only board` (the core and phone access) and `asb setup --only bridge` (ASB Bridge only) work as in earlier versions. To see or change the features later, run `asb features list`, `asb features add <id>`, or `asb features remove <id>`, or open Preferences > Features. Removing a feature keeps your data.
+
+On Linux, `asb setup` prints the checks of [`asb doctor`](#system-check) in step 1 and stops when the engine cannot run. In step 2 it runs `asb service install` (the `asb.service` unit or the XDG autostart entry). Phone access prints the firewall rule when firewalld or ufw is active.
 
 `asb doctor` also runs on Windows. It checks Node.js (`22.13` or later with built-in SQLite), the window (MSYS2 Python with PyGObject, GTK, and Libadwaita), and the options (the QR code, Bun, and autostart). When a window check fails, it prints the commands that install MSYS2 and the board packages: `winget install --id MSYS2.MSYS2 -e` (only when `C:\msys64\usr\bin\pacman.exe` does not exist), then `C:\msys64\usr\bin\pacman.exe -S --needed mingw-w64-ucrt-x86_64-python-gobject mingw-w64-ucrt-x86_64-gtk4 mingw-w64-ucrt-x86_64-libadwaita`. When GTK or Libadwaita is too old, the `pacman` command uses `-Syu --needed`. ASB never runs these commands. MSYS2 has no Python `qrcode` package, so the QR code check shows `info`, and Preferences shows no QR code on Windows. It shows the pairing link with **Copy link**; the tray menu **Copy phone pairing link** gives the same link.
 
