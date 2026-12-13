@@ -45,8 +45,6 @@ ASB calls each row on the board a **session**. The apps have their own words for
 - **Chat:** the Codex app and Codex CLI. The Codex app-server API calls the same object a thread.
 - **Conversation:** Antigravity CLI (agy).
 
-A Claude Duet row is one of Duet's own threads or tasks, sent by `duet_sync`. It is a read-only row, not a session that ASB can open or message.
-
 ## Set permissions for a phone
 
 In Preferences > Phone, use the three switches below a paired phone to limit what it can do. Each switch starts on. An action needs permission from the global switch and from the phone's switch. A question or next-step answer needs **Answer questions from phones**. An approval also needs **Approve requests from phones**. A free message or file upload needs **Send messages from phones**. For a group session that the paired PC serves, it checks the phone permissions before it forwards the request. If the phone connects directly to a different group PC, that PC applies its global switches. The paired PC's phone switches do not travel with the phone.
@@ -132,18 +130,19 @@ With ASB Bridge `0.11.4` or later, the phone shows `Not delivered` above the mes
 
 ## Claude connector (optional)
 
-`asb connector` lets Claude (claude.ai and the Claude apps) see your board and message your sessions, as a custom connector. It is off until you pair it, and it has four tools:
+`asb connector` lets Claude (claude.ai and the Claude apps) see your board and message your sessions, as a custom connector. It is off until you pair it, and it has three active tools:
 
 - `board`: the sessions on the board with their app, machine, state, and what they need from you.
 - `send_message`: a message to one live session. It uses the route of [Send a message from the phone](#send-a-message-from-the-phone), so the session gets it the way it gets a phone message (as input from you where the app has native input), with the same limits and the same switch in Preferences > Phone.
 - `inbox`: a PC session can leave a message with `asb connector send --name work "Tests passed"`. The account with that label gets the text when it calls `inbox`. It sends `ack_through` with the highest ID it read to remove those messages. ASB does not push messages.
-- `duet_sync`: Claude Duet sends its own open threads and tasks (an id, a short title, a status, and an optional short detail). They show on the board as read-only rows: ASB cannot open, message, or answer them. Each call replaces the list of that label; a list older than 3 hours shows Unknown, and one older than 7 days is not shown.
+
+The board and the phone no longer show Claude Duet lists. The `duet_sync` tool replies that it is retired.
 
 The connector is a paired device of phone access with the name **Claude connector**. It cannot answer questions, approve requests, or read chats.
 
 To use it from more than one Claude account, pair each account under its own label: `asb connector pair --name work` adds the device **Claude connector (work)** with its own URL. Each label has its own secret, its own message switch and rate limit in Preferences > Phone, and its own removal. One `asb connector run` serves all labels on the same port and picks up a new pairing without a restart. A label has 1 to 32 characters: `a` to `z`, `0` to `9`, and `-`. Without `--name` and without `--title`, the label is `default`, and a file from an earlier ASB keeps its URL under that label.
 
-Use `--app` (`claude-duet`, `chatgpt`, or `other`) and `--title` with `pair` or `rename` to identify each account. For example, `asb connector rename --name duet-2 --app claude-duet --title "Duet 2"` makes the board show **Claude Duet · Duet 2**. With `pair`, a `--title` and no `--name` make the label from the title: `--title "GPT Personal"` gives `gpt-personal`. ASB drops characters other than `a` to `z`, `0` to `9`, and `-`, cuts the label to 32 characters, and adds `-2`, `-3`, and so on when the label exists.
+Use `--app` (`claude-duet`, `chatgpt`, or `other`) and `--title` with `pair` or `rename` to identify each account. For example, `asb connector rename --name duet-2 --app claude-duet --title "Duet 2"` makes Connector accounts show **Claude Duet · Duet 2**. With `pair`, a `--title` and no `--name` make the label from the title: `--title "GPT Personal"` gives `gpt-personal`. ASB drops characters other than `a` to `z`, `0` to `9`, and `-`, cuts the label to 32 characters, and adds `-2`, `-3`, and so on when the label exists.
 
 1. Turn on phone access (Preferences > Phone, or `asb network enable <address>`).
 2. Run `asb connector pair`. For messages, run `asb connector pair --message`. The command prints the connector URL, which ends in a secret.
@@ -165,7 +164,7 @@ The secret in the URL is the only protection of the public address: anyone who h
 
 While it runs, `asb connector run` counts the requests of each label. It saves the time of the last request, the number of requests, and the client name of the last `initialize`. The file is `connector-usage.json`. It has no secret and no path. ASB saves it at most once every 5 s. The requests of `check` do not count. A label with no request while another label works can mean that two accounts share one URL. `list --json` sets `clientMismatch` when a Claude Duet label has an OpenAI client, or a ChatGPT label has a Claude client.
 
-`inbox` and `duet_sync` use local files only. They ask ASB first. If you remove the device of a label in Preferences > Phone, they stop for that label after at most 10 s. They also stop while ASB cannot answer: ASB is not running, or phone access is off.
+`inbox` uses local files only. It asks ASB first. If you remove the device of a label in Preferences > Phone, it stops for that label after at most 10 s. It also stops while ASB cannot answer: ASB is not running, or phone access is off.
 
 Add `--json` to `list`, `pair`, `url`, `rotate`, `rename`, `unpair`, `check`, or `public-url` to get one line of JSON for another program, such as the ASB board. On an error, these commands print nothing on stdout and one line on stderr.
 

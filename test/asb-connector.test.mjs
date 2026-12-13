@@ -13,7 +13,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { boardSummary, configLoader, connectorPath, createConnector, DEVICE_NAME, gatewayRequest, labelFromTitle, main, readConfig, upgradeConfig,
   usagePath } from '../scripts/asb-connector.mjs';
 import { RUNTIME_FILES } from '../scripts/asb-package.mjs';
-import { duetRowsDir, loadDuetRows } from '../src/duet-rows.mjs';
+import { checkConnectorTitle } from '../src/connector-accounts.mjs';
 import { createPhoneGateway, phoneSettingsPath, phoneTlsDir } from '../src/phone-gateway.mjs';
 import { close, fakeTimers, freePort, listen, tlsTest } from './helpers.mjs';
 
@@ -90,7 +90,7 @@ async function fixture(t) {
   // The connector as `asb connector run` makes it, on a free port: it reads the file again when it changes. A config object in
   // place of the loader serves that fixed config (for example an old copy).
   const serve = async (source = configLoader(env, 'linux'), options = {}) => {
-    const server = createConnector(source, { version: '1.21.0', duetDir: duetRowsDir(env, 'linux'), inboxDir: connectorInboxDir(env, 'linux'), ...options });
+    const server = createConnector(source, { version: '1.21.0', inboxDir: connectorInboxDir(env, 'linux'), ...options });
     const port = await listen(server);
     t.after(() => close(server));
     let paths = {};
@@ -140,6 +140,10 @@ tlsTest('asb connector pair makes a device that can only read, and the board too
   assert.equal((await post({ jsonrpc: '2.0', method: 'notifications/initialized' })).status, 202);
   const listed = await post({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, { headers: { 'mcp-protocol-version': '2025-06-18' } });
   assert.deepEqual(listed.json.result.tools.map((tool) => tool.name), ['board', 'send_message', 'duet_sync', 'inbox']);
+  assert.doesNotMatch(hello.json.result.instructions, /duet_sync|threads and tasks/i);
+  const retired = listed.json.result.tools[2];
+  assert.equal(retired.title, 'Retired: Claude Duet lists');
+  assert.equal(retired.description, 'ASB no longer shows Claude Duet lists. Do not call this tool.');
   assert.equal(listed.json.result.tools[0].annotations.readOnlyHint, true);
 
   const board = await call('board');
@@ -151,9 +155,9 @@ tlsTest('asb connector pair makes a device that can only read, and the board too
   assert.deepEqual(value.sessions[1], { id: 'row-question', title: 'Pick a colour', app: 'Claude Code', machine: 'laptop', state: 'waiting',
     needs: 'question', question: 'Blue or green?', updated_at: '1970-01-01T00:00:08.000Z', can_message: false });
   // A row with an app name and its own profile or account name shows both, as the board card does.
-  const named = boardSummary({ threads: [{ id: 'duet:default:task:a', title: 'T', providerLabel: 'Claude Duet', sourceLabel: 'Duet 1', state: 'idle' },
+  const named = boardSummary({ threads: [{ id: 'profile', title: 'T', providerLabel: 'Codex', sourceLabel: 'Personal', state: 'idle' },
     { id: 'same', title: 'S', providerLabel: 'Codex', sourceLabel: 'Codex', state: 'idle' }] });
-  assert.deepEqual(named.sessions.map((row) => row.app), ['Claude Duet · Duet 1', 'Codex']);
+  assert.deepEqual(named.sessions.map((row) => row.app), ['Codex · Personal', 'Codex']);
 
   // Without --message the PC refuses the message, and the engine never sees it.
   const refused = await call('send_message', { session_id: 'row-working', text: 'Hello' });
@@ -479,34 +483,33 @@ test('the package has the connector script', () => {
   assert.ok(RUNTIME_FILES.includes('scripts/asb-connector.mjs'));
 });
 
-tlsTest('duet_sync saves the list of its own label for the board, and unpair removes it', async (t) => {
+test('connector titles count code points and reject controls and format characters', () => {
+  const title = '𐐀'.repeat(40);
+  assert.equal(checkConnectorTitle(title), title);
+  assert.equal(checkConnectorTitle(' One   two '), 'One two');
+  for (const bad of [null, '', title + 'x', 'a\tb', 'a b', 'a b', 'a​b']) assert.equal(checkConnectorTitle(bad), null);
+});
+
+tlsTest('duet_sync accepts any input without saving a list; run and unpair delete old lists', async (t) => {
   const { env, cli, serve } = await fixture(t);
+  const dir = path.join(env.XDG_STATE_HOME, 'asb', 'duet');
+  const seed = async () => {
+    await mkdir(dir, { recursive: true });
+    await writeFile(path.join(dir, 'default.json'), '{}');
+  };
+  await seed();
+  assert.match((await cli('run')).err, /not paired/);
+  await assert.rejects(stat(dir), { code: 'ENOENT' });
   assert.equal((await cli('pair')).code, 0);
-  assert.equal((await cli('pair', '--name', 'work')).code, 0);
   const { call } = await serve();
-  const dir = duetRowsDir(env, 'linux');
   const item = { id: 'cmsg_1', kind: 'thread', title: 'Fix the parser', status: 'needs_you', detail: 'Pick a fix' };
-  const saved = await call('duet_sync', { items: [item] });
-  assert.deepEqual(saved, { isError: false, text: 'Saved 1 item(s). They show on the board at its next scan.' });
-  assert.equal((await call('duet_sync', { items: [{ ...item, id: 'task-9', kind: 'task', status: 'working' }] }, 'work')).isError, false);
-  // A bad list changes nothing.
-  const bad = await call('duet_sync', { items: [{ ...item, link: 'https://example.com' }] });
-  assert.deepEqual(bad, { isError: true, text: 'Unknown item field: link.' });
-  assert.equal((await call('duet_sync', {})).isError, true);
-  const rows = await loadDuetRows({ dir });
-  assert.deepEqual(rows.map((row) => [row.id, row.state, row.sourceLabel]).sort(),
-    [['duet:default:thread:cmsg_1', 'waiting', 'default'], ['duet:work:task:task-9', 'working', 'work']]);
-  assert.equal((await stat(path.join(dir, 'default.json'))).mode & 0o777, 0o600);
-  // An empty list keeps the needs_you item as removed for 1 hour; unpair removes the file at once all the same.
-  assert.equal((await call('duet_sync', { items: [] }, 'work')).isError, false);
-  assert.deepEqual((await loadDuetRows({ dir })).map((row) => [row.id, row.state, row.reason]).sort(),
-    [['duet:default:thread:cmsg_1', 'waiting', 'Pick a fix'], ['duet:work:task:task-9', 'idle', 'Removed from the Claude Duet list.']]);
-  assert.equal((await cli('unpair', '--name', 'work')).code, 0);
-  assert.deepEqual((await loadDuetRows({ dir })).map((row) => row.id), ['duet:default:thread:cmsg_1']);
-  assert.equal((await call('duet_sync', { items: [] })).isError, false);
-  assert.equal((await loadDuetRows({ dir }))[0].reason, 'Removed from the Claude Duet list.');
-  assert.equal((await cli('unpair', '--all')).code, 0);
-  assert.deepEqual(await loadDuetRows({ dir }), []);
+  for (const input of [{ items: [item] }, { items: 'garbage' }]) {
+    assert.deepEqual(await call('duet_sync', input), { isError: false, text: 'ASB no longer shows Claude Duet lists. Do not call this tool.' });
+    await assert.rejects(stat(dir), { code: 'ENOENT' });
+  }
+  await seed();
+  assert.equal((await cli('unpair')).code, 0);
+  await assert.rejects(stat(dir), { code: 'ENOENT' });
 });
 
 tlsTest('pair checks the account before any request, and readConfig rejects bad account fields', async (t) => {
@@ -529,33 +532,23 @@ tlsTest('pair checks the account before any request, and readConfig rejects bad 
   }
 });
 
-tlsTest('rename keeps the pairing and the list time and items, without an engine request', async (t) => {
-  const { env, cli, requests, config, serve } = await fixture(t);
+tlsTest('rename keeps the pairing, without an engine request', async (t) => {
+  const { cli, requests, config, serve } = await fixture(t);
   assert.equal((await cli('pair')).code, 0);
   assert.equal((await cli('pair', '--name', 'duet-2')).code, 0);
   const before = await config();
   const count = requests.length;
   const { post, call } = await serve();
-  const file = path.join(duetRowsDir(env, 'linux'), 'duet-2.json');
   for (const args of [['--name', 'x'], ['--title']]) assert.equal((await cli('rename', ...args)).code, 2);
   assert.match((await cli('rename', '--name', 'x', '--title', 'X')).err, /No connector has the label "x"/);
   const renamed = await cli('rename', '--name', 'duet-2', '--title', '  Duet   2 ');
   assert.equal(renamed.out, 'Renamed "duet-2": Claude Duet · Duet 2.');
-  await assert.rejects(stat(file), { code: 'ENOENT' });
   const hello = await post({ jsonrpc: '2.0', id: 1, method: 'initialize' }, { label: 'duet-2' });
   assert.ok(hello.json.result.instructions.endsWith('This connector is Duet 2 (app Claude Duet, label duet-2).'));
-  const items = [{ id: 'one', kind: 'task', title: 'Check', status: 'working' }];
-  assert.equal((await call('duet_sync', { items }, 'duet-2')).isError, false);
-  const list = JSON.parse(await readFile(file, 'utf8'));
-  assert.deepEqual([list.app, list.title, list.items], ['claude-duet', 'Duet 2', items]);
   const changes = { app: 'chatgpt', title: 'GPT personal' };
   assert.equal((await cli('rename', '--name', 'duet-2', '--app', changes.app, '--title', changes.title)).code, 0);
   Object.assign(before.connectors['duet-2'], changes);
   assert.deepEqual(await config(), before);
-  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), { ...list, ...changes });
-  assert.equal((await stat(file)).mode & 0o777, 0o600);
-  const [row] = await loadDuetRows({ dir: path.dirname(file) });
-  assert.deepEqual([row.providerLabel, row.sourceLabel, row.machineName], ['ChatGPT', 'GPT personal', 'ChatGPT · GPT personal']);
   assert.equal((await call('inbox', {}, 'duet-2')).text, 'Inbox of GPT personal (label duet-2).\n\nNo messages.');
   assert.equal(requests.length, count);
 });
@@ -940,7 +933,7 @@ tlsTest('usage counts every request of a label, keeps the client of the last ini
   assert.deepEqual(timers.pending, []);
 });
 
-test('inbox and duet_sync ask the gateway first: a 2xx lets them through for 10 s, a 401 says not paired, anything else says ASB cannot check', async (t) => {
+test('inbox asks the gateway first: a 2xx lets it through for 10 s, a 401 says not paired, anything else says ASB cannot check', async (t) => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'asb-connector-test-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const entry = (letter) => ({ deviceId: letter.repeat(12), secret: letter.toUpperCase().repeat(43), message: true, addresses: ['127.0.0.1'], gatewayPort: 1048,
@@ -949,19 +942,17 @@ test('inbox and duet_sync ask the gateway first: a 2xx lets them through for 10 
   let time = 0;
   let answer;
   const asked = [];
-  const server = createConnector(config, { now: () => time, duetDir: path.join(dir, 'duet'), inboxDir: path.join(dir, 'inbox'),
+  const server = createConnector(config, { now: () => time, inboxDir: path.join(dir, 'inbox'),
     request: async (gateway, route) => { asked.push([gateway.token[0], route]); return answer(); } });
   const port = await listen(server);
   t.after(() => close(server));
   const call = async (name, args = {}, label = 'default') => (await (await fetch(`http://127.0.0.1:${port}/mcp/${config.connectors[label].secret}`, {
     method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) })).json()).result;
-  const tools = [['inbox', {}], ['duet_sync', { items: [] }]];
   const refused = async (text, label) => {
-    for (const [name, args] of tools) assert.deepEqual(await call(name, args, label), { content: [{ type: 'text', text }], isError: true });
+    assert.deepEqual(await call('inbox', {}, label), { content: [{ type: 'text', text }], isError: true });
   };
   const works = async (label) => {
     assert.equal((await call('inbox', {}, label)).isError, false);
-    assert.equal((await call('duet_sync', { items: [] }, label)).isError, false);
   };
   const cannotCheck = 'ASB is not running or cannot check this connector now. Try again.';
   const notPaired = (label) => `This connector is not paired with ASB now. On the PC, run: asb connector unpair --name ${label}, then asb connector pair --name ${label}.`;
@@ -980,7 +971,7 @@ test('inbox and duet_sync ask the gateway first: a 2xx lets them through for 10 
   asked.length = 0;
   answer = async () => ({ status: 204, body: null });
   await works();
-  // The check is the lightest authenticated route with the token of the label, and one 2xx serves both tools.
+  // The check uses the lightest authenticated route with the token of the label.
   assert.deepEqual(asked, [['a', '/phone/v1/hello']]);
 
   // 10 s from the check (here from time 0): the next call asks again, and then a 401 is the answer.
@@ -992,7 +983,7 @@ test('inbox and duet_sync ask the gateway first: a 2xx lets them through for 10 
   await refused(notPaired('default'));
   // The other label has its own check and its own token.
   await refused(notPaired('other'), 'other');
-  assert.deepEqual(asked.slice(1).map(([token]) => token), ['a', 'a', 'b', 'b']);
+  assert.deepEqual(asked.slice(1).map(([token]) => token), ['a', 'b']);
   answer = async () => ({ status: 200, body: {} });
   await works('other');
   answer = async () => { throw new Error('connect ECONNREFUSED'); };
@@ -1008,7 +999,7 @@ test('inbox and duet_sync ask the gateway first: a 2xx lets them through for 10 
   assert.deepEqual(asked, [['a', '/phone/v1/dashboard']]);
 });
 
-tlsTest('inbox and duet_sync stop when the owner removes the device in Preferences > Phone, or when ASB is not running', async (t) => {
+tlsTest('inbox stops when the owner removes the device in Preferences > Phone, or when ASB is not running', async (t) => {
   const { cli, config, gateway, serve } = await fixture(t);
   await json(cli, 'pair');
   await json(cli, 'pair', '--name', 'work');
@@ -1016,25 +1007,20 @@ tlsTest('inbox and duet_sync stop when the owner removes the device in Preferenc
   const { connectors } = await config();
   let time = 0;
   const { call } = await serve(undefined, { now: () => time });
-  const both = async (label) => ({ inbox: await call('inbox', {}, label), duet: await call('duet_sync', { items: [] }, label) });
   const notPaired = /^This connector is not paired with ASB now\. On the PC, run: asb connector unpair --name default, then asb connector pair --name default\.$/;
 
-  // The gateway counts a good check for 10 s. The owner removes the device: nothing changes in that time, then both tools refuse.
-  const first = await both();
-  assert.deepEqual([first.inbox.isError, first.duet.isError], [false, false]);
+  // The gateway counts a good check for 10 s. The owner removes the device: nothing changes in that time, then inbox refuses.
+  assert.equal((await call('inbox')).isError, false);
   await gateway.revokeDevice(connectors.default.deviceId);
   time = 9_999;
   assert.equal((await call('inbox')).isError, false);
   time = 10_000;
-  const gone = await both();
-  for (const reply of [gone.inbox, gone.duet]) {
-    assert.equal(reply.isError, true);
-    assert.match(reply.text, notPaired);
-  }
+  const gone = await call('inbox');
+  assert.equal(gone.isError, true);
+  assert.match(gone.text, notPaired);
   // The same words as the board tool gives for a removed device. Another label is not touched.
   assert.match((await call('board')).text, notPaired);
-  const work = await both('work');
-  assert.deepEqual([work.inbox.isError, work.duet.isError], [false, false]);
+  assert.equal((await call('inbox', {}, 'work')).isError, false);
 
   // ASB stops (the gateway is part of the engine). A label that was checked less than 10 s ago still works. Then each call refuses
   // with the same words, also for the removed device and for a label that was never checked.
@@ -1045,7 +1031,6 @@ tlsTest('inbox and duet_sync stop when the owner removes the device in Preferenc
   const cannotCheck = { isError: true, text: 'ASB is not running or cannot check this connector now. Try again.' };
   for (const label of ['work', 'default', 'late']) {
     assert.deepEqual(await call('inbox', {}, label), cannotCheck);
-    assert.deepEqual(await call('duet_sync', { items: [] }, label), cannotCheck);
   }
 });
 

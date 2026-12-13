@@ -49,7 +49,7 @@ const privateFolder = (info) => info.isDirectory() && (process.platform === 'win
 // The content of the saved last list: the same list text, without member rows, their pins, or their messages. The live
 // dashboard has no summary counts, so the saved list gets counts of the local rows only.
 const savedListText = (dashboard) => {
-  const threads = dashboard.threads.filter((row) => !row.remote);
+  const threads = dashboard.threads.filter((row) => !row.remote && row.provider !== 'claude-duet');
   const ids = new Set(threads.map((row) => row.id));
   const summary = { needs: 0, working: 0, total: 0 };
   for (const row of threads) {
@@ -199,10 +199,11 @@ export class DashboardSnapshot {
       const value = await readSavedList(savedListPath);
       const revision = await readSourcesRevision();
       if (!value || value.machineId !== savedListMachineId() || (value.sourcesRevision ?? null) !== (revision ?? null)) return;
-      const text = JSON.stringify(value.list);
+      const original = JSON.stringify(value.list);
+      const text = value.list.threads.some((row) => row.provider === 'claude-duet') ? savedListText(value.list) : original;
       if (!hasFreshList && !dashboardClosed) startupList = { text, savedAtMs: value.savedAtMs };
       lastWriteAtMs = Math.min(now(), value.savedAtMs);
-      lastSavedHash = listHash(text);
+      lastSavedHash = listHash(original);
     };
     const saveLastList = (dashboard) => {
       if (!savedListPath || dashboardClosed || saving || now() - lastWriteAtMs < SAVED_LIST_WRITE_MS) return;

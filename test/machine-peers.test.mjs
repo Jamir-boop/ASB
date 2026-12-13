@@ -85,7 +85,7 @@ test('a received export keeps only valid rows and whitelisted fields', () => {
   assert.equal(validExport({ ...exported, api: 2 }, B), null);
   assert.equal(validExport({ ...exported, rows: {} }, B), null);
   const value = validExport({ ...exported, refreshIntervalMs: 1, rows: [...exported.rows, { id: 'bad', state: 'exploded' }, { title: 'no id' },
-    { id: 'extra', title: 'Extra', secret: 'drop me' }], keys: { ...exported.keys, extra: [42, 'k'], missing: ['x'] },
+    { id: 'retired', provider: 'claude-duet', state: 'waiting' }, { id: 'extra', title: 'Extra', secret: 'drop me' }], keys: { ...exported.keys, extra: [42, 'k'], missing: ['x'] },
     incoming: [...exported.incoming, { to: 'missing', from: 'k', atMs: 1 }, { to: 'extra', from: '', atMs: 1 }] }, B);
   assert.deepEqual(value.rows.map((row) => row.id), [exported.rows[0].id, 'extra']);
   assert.equal('secret' in value.rows[1], false);

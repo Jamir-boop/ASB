@@ -2,8 +2,7 @@
 // this PC, so it gets only what a phone gets, and the PC owner can limit or remove it in Preferences > Phone. It listens only on
 // 127.0.0.1, at one secret path for each label; the owner gives that port a public HTTPS address (for example with Tailscale Funnel).
 // Each label (one Claude account) has its own device, token, and secret, so its own rate limit, message switch, and removal.
-// Four tools: `inbox` (read messages from PC sessions), `board` (read the session rows), `send_message` (the phone message route, which goes through ASB Bridge), and
-// `duet_sync` (Claude Duet sends its own threads and tasks, which ASB shows as read-only rows; src/duet-rows.mjs).
+// `inbox` reads messages from PC sessions, `board` lists sessions, and `send_message` uses the phone message route.
 import { userInfo } from 'node:os';
 import { execFile, spawn } from 'node:child_process';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
@@ -16,8 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { text as streamText } from 'node:stream/consumers';
 import { promisify } from 'node:util';
 import { connectorInboxDir, queueInboxMessage, readInbox, removeInbox } from '../src/connector-inbox.mjs';
-import { checkConnectorTitle, checkDuetItems, CONNECTOR_APPS, connectorIdentity, duetRowsDir, removeDuetRows,
-  retitleDuetRows, validConnectorApp, writeDuetRows } from '../src/duet-rows.mjs';
+import { checkConnectorTitle, CONNECTOR_APPS, connectorIdentity, validConnectorApp } from '../src/connector-accounts.mjs';
 import { configDir, stateDir } from '../src/platform-paths.mjs';
 import { api } from './asb-group.mjs';
 import { readServiceRuntime } from './asb-instance.mjs';
@@ -36,8 +34,7 @@ const META_VERSION = 'io.modelcontextprotocol/protocolVersion';
 const ORIGINS = ['https://claude.ai', 'https://claude.com'];
 const INSTRUCTIONS = 'ASB (Agent Switch Board) lists the coding agent sessions on the user\'s PCs. Use board to see them and what '
   + 'needs the user. send_message gives a live session a message that its agent acts on, so send only what the user asked for. '
-  + 'Sessions on the PC can leave messages for this account; read them with inbox. '
-  + 'Claude Duet can send its own threads and tasks with duet_sync, so they show on the board too.';
+  + 'Sessions on the PC can leave messages for this account; read them with inbox.';
 const usage = 'Usage: asb connector pair [--name <label>] [--app <app>] [--title <title>] [--message] [--port <port>]'
   + ' | rename [--name <label>] [--app <app>] [--title <title>] | run | list | url [--name <label>] | rotate --name <label>'
   + ' | check [--name <label>] | public-url [<https-origin> | --clear] | send [--name <label>] [--from <name>] <text|-> | unpair [--name <label> | --all]'
@@ -498,6 +495,8 @@ export async function gatewayRequest(gateway, route, options) {
   throw last;
 }
 
+// Remove after the next release (retired 2026-12-12).
+const RETIRED_DUET = 'ASB no longer shows Claude Duet lists. Do not call this tool.';
 const TOOLS = [
   { name: 'board', title: 'ASB board',
     description: 'List the sessions on the user\'s Agent Switch Board: coding agent sessions (Codex, Claude Code, OpenCode, Antigravity) '
@@ -513,22 +512,8 @@ const TOOLS = [
       text: { type: 'string', description: 'The message text, at most 12,000 characters (4,000 for an Antigravity CLI session).' } }, required: ['session_id', 'text'],
     additionalProperties: false },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false } },
-  { name: 'duet_sync', title: 'Show Claude Duet threads and tasks',
-    description: 'For Claude Duet: send the current list of your open threads and tasks, so they show on the board as read-only rows '
-      + '(the app "Claude Duet"). Each call replaces the whole list that this connector sent before. '
-      + 'An item that you leave out (also with an empty list) and that was not done shows as done for 1 hour, then goes. '
-      + 'Send only titles in your own words, with no links, codes, addresses, or private details. A list older than 3 hours shows as '
-      + 'Unknown. ASB cannot open, message, or answer these rows.',
-    inputSchema: { type: 'object', properties: { items: { type: 'array', maxItems: 100, items: { type: 'object', properties: {
-      id: { type: 'string', description: 'A stable id of the thread or task (letters, digits, _ and -).' },
-      kind: { type: 'string', enum: ['thread', 'task'] },
-      title: { type: 'string', description: 'A short title, at most 200 characters.' },
-      status: { type: 'string', enum: ['working', 'needs_you', 'waiting', 'done'],
-        description: 'working: Claude works on it. needs_you: it waits on the user. waiting: it waits on someone else. done: finished.' },
-      detail: { type: 'string', description: 'Optional: what it needs or waits on, at most 200 characters.' },
-      updated_at: { type: 'string', description: 'Optional: when it last changed, ISO 8601.' } },
-      required: ['id', 'kind', 'title', 'status'], additionalProperties: false } } }, required: ['items'], additionalProperties: false },
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false } },
+  { name: 'duet_sync', title: 'Retired: Claude Duet lists', description: RETIRED_DUET, inputSchema: { type: 'object' },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } },
   { name: 'inbox', title: 'Read messages from PC sessions',
     description: "Read messages that sessions on the user's PC left for this connector account. Each has an id, a time, a sender name, and text. "
       + 'Call inbox at the start of a turn and after you act. Pass ack_through with the highest id you have read to remove those messages. '
@@ -547,7 +532,7 @@ export function boardSummary(dashboard, { limit = 200 } = {}) {
   const rows = (Array.isArray(dashboard?.threads) ? dashboard.threads : []).filter((row) => row && row.archived !== true);
   const sessions = rows.map((row) => ({ id: String(row.id), title: text(row.title) ? row.title : text(row.projectName) ? row.projectName : 'Untitled session',
     ...(text(row.projectName) ? { project: row.projectName } : {}),
-    // The words of the board card: the app, then the profile or account when it has its own name (`Claude Duet · Duet 1`).
+    // Show the app and its profile name, as on the board card.
     app: text(row.providerLabel) && text(row.sourceLabel) && row.sourceLabel !== row.providerLabel ? `${row.providerLabel} · ${row.sourceLabel}`
       : text(row.sourceLabel) ? row.sourceLabel : text(row.providerLabel) ? row.providerLabel : text(row.provider) ? row.provider : '',
     ...(text(row.machineName) ? { machine: row.machineName } : {}), state: text(row.state) ? row.state : 'unknown', needs: needOf(row),
@@ -570,12 +555,11 @@ const CANNOT_CHECK = 'ASB is not running or cannot check this connector now. Try
 // `asb connector check` sends this header, so its own requests are not counted as use of the account.
 const CHECK_HEADER = 'x-asb-connector-check';
 
-async function callTool(name, input, gateway, request, label, { duetDir, inboxDir, identity, deviceError }) {
-  if (name === 'inbox' || name === 'duet_sync') {
+async function callTool(name, input, gateway, request, label, { inboxDir, identity, deviceError }) {
+  if (name === 'duet_sync') return result(RETIRED_DUET);
+  if (name === 'inbox') {
     const closed = await deviceError(label, gateway);
     if (closed) return result(closed, true);
-  }
-  if (name === 'inbox') {
     try {
       const { messages, more } = await readInbox(inboxDir, label, { ackThrough: input.ack_through });
       const heading = `Inbox of ${identity.title} (label ${label}).\n\n`;
@@ -584,14 +568,6 @@ async function callTool(name, input, gateway, request, label, { duetDir, inboxDi
       const tail = more ? `\n${more} more message(s) wait. Call inbox again with ack_through ${messages.at(-1).id}.` : '';
       return result(heading + blocks.join('\n\n') + tail);
     } catch (error) { return result(error.message, true); }
-  }
-  // The Duet list goes to a local file, not to the gateway: it needs no device permission, and it never reaches a session.
-  if (name === 'duet_sync') {
-    const { items, error } = checkDuetItems(input.items);
-    if (error) return result(error, true);
-    try { await writeDuetRows(duetDir, label, items, Date.now(), identity); }
-    catch (failed) { return result(`ASB could not save the list: ${failed.message}`, true); }
-    return result(`Saved ${items.length} item(s). They show on the board at its next scan.`);
   }
   const refused = (reply) => reply.status === 401 ? notPaired(label) : text(reply.body?.error) ? reply.body.error : `ASB returned HTTP ${reply.status}.`;
   try {
@@ -633,13 +609,13 @@ function entryOf(config, pathname) {
 
 // The MCP endpoint: POST only, one JSON-RPC message per request, a JSON reply. No sessions and no streams. `config` is a schema 2
 // config, or a function that gives the config of the moment. Each request uses the device token of the label of its path.
-export function createConnector(config, { request = gatewayRequest, version = '0', duetDir = duetRowsDir(), inboxDir = connectorInboxDir(),
+export function createConnector(config, { request = gatewayRequest, version = '0', inboxDir = connectorInboxDir(),
   now = Date.now, timers = { setTimeout, clearTimeout }, usageFile, onUsageError = () => {} } = {}) {
   const current = typeof config === 'function' ? config : () => config;
   // Without a file, no usage is kept (a test must never write the real state folder).
   const tracker = usageFile ? usageTracker({ file: usageFile, now, timers, current, onError: onUsageError }) : null;
-  // inbox and duet_sync work on local files and never reach the gateway, so a device that the owner removed in Preferences > Phone
-  // would still work. They ask the gateway first, with the label's token, on the lightest route that needs it, and they fail closed:
+  // inbox reads local files, so a device that the owner removed in Preferences > Phone
+  // would still work. Ask the gateway first with the label's token and fail closed:
   // only a 2xx reply lets the call through (a 401 says that the device is gone). A 2xx counts for 10 s. A failure is never kept.
   const verified = new Map();
   const deviceError = async (label, gateway) => {
@@ -726,7 +702,7 @@ export function createConnector(config, { request = gatewayRequest, version = '0
     else if (method === 'tools/call') {
       if (!TOOLS.some((tool) => tool.name === params.name)) { rpcError(modern ? 400 : 200, id, -32602, `Unknown tool: ${String(params.name)}`); return; }
       const input = params.arguments !== null && typeof params.arguments === 'object' ? params.arguments : {};
-      complete(await callTool(params.name, input, gateway, request, label, { duetDir, inboxDir, identity, deviceError }));
+      complete(await callTool(params.name, input, gateway, request, label, { inboxDir, identity, deviceError }));
     } else rpcError(modern ? 404 : 200, id, -32601, 'Method not found');
   };
   // A slow client must not hold a connection: 10 s for the headers and 30 s for the whole request. A fault in one request must not
@@ -852,7 +828,10 @@ async function pair(parsed, { env, platform, print, exec }) {
     `Anyone who has this URL can use the connector, so keep it private. To cut it off, run: asb connector unpair --name ${label}`].join('\n'));
 }
 
+const removeOldDuetLists = (env, platform) => rm(path.join(stateDir(env, platform), 'duet'), { recursive: true, force: true });
+
 async function run(parsed, { env, platform, print, printError }) {
+  await removeOldDuetLists(env, platform);
   const config = await readConfig(env, platform);
   if (!config || Object.keys(config.connectors).length === 0) throw failure('The connector is not paired. Run: asb connector pair');
   // The PC can have new addresses since the pairing; the fingerprint stays the pin. Asked again at each reload, so a label paired
@@ -872,7 +851,7 @@ async function run(parsed, { env, platform, print, printError }) {
   const load = configLoader(env, platform, { adjust, onError: (error) => printError(`asb connector: ${error.message} Keeping the last good config.`) });
   await load();
   const version = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
-  const server = createConnector(load, { version, duetDir: duetRowsDir(env, platform), inboxDir: connectorInboxDir(env, platform),
+  const server = createConnector(load, { version, inboxDir: connectorInboxDir(env, platform),
     usageFile: usagePath(env, platform), onUsageError: () => printError('asb connector: Cannot save the usage of the accounts.') });
   await new Promise((resolve, reject) => {
     server.once('error', (error) => reject(failure(error.code === 'EADDRINUSE' ? `Port ${config.port} is in use.` : `Cannot start the connector: ${error.message}`)));
@@ -901,7 +880,6 @@ async function renameConnector({ name: label, app, title, json }, { env, platfor
   if (app !== undefined) entry.app = app;
   if (title !== undefined) entry.title = checkConnectorTitle(title);
   await writeConfig(env, platform, config);
-  await retitleDuetRows(duetRowsDir(env, platform), label, entry);
   print(json ? accountOf(label, entry) : `Renamed "${label}": ${accountName(label, entry)}.`);
 }
 
@@ -1061,6 +1039,7 @@ async function send(parsed, { env, platform, print, stdin }) {
 }
 
 async function unpair(parsed, { env, platform, print }) {
+  await removeOldDuetLists(env, platform);
   const config = await readConfig(env, platform);
   if (!config || Object.keys(config.connectors).length === 0) { print(parsed.json ? { removed: [] } : 'The connector is not paired.'); return; }
   if (!parsed.all && !Object.hasOwn(config.connectors, parsed.name)) throw unknownLabel(parsed.name);
@@ -1080,9 +1059,7 @@ async function unpair(parsed, { env, platform, print }) {
   const latest = await readConfig(env, platform);
   const rest = Object.fromEntries(Object.entries(latest?.connectors ?? {}).filter(([label, entry]) => removed.get(label) !== entry.deviceId));
   await saveConfig(env, platform, { ...latest, connectors: rest });
-  // The Duet list, the inbox, and the usage of a removed label leave with it.
   for (const label of removed.keys()) {
-    await removeDuetRows(duetRowsDir(env, platform), label);
     await removeInbox(connectorInboxDir(env, platform), label);
   }
   await forgetUsage(env, platform, [...removed.keys()]);
