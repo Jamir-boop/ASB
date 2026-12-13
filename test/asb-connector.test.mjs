@@ -162,7 +162,7 @@ tlsTest('asb connector pair makes a device that can only read, and the board too
   // Without --message the PC refuses the message, and the engine never sees it.
   const refused = await call('send_message', { session_id: 'row-working', text: 'Hello' });
   assert.equal(refused.isError, true);
-  assert.match(refused.text, /may not send messages.*Preferences > Phone/);
+  assert.match(refused.text, /may not send messages.*Preferences > AI accounts/);
   assert.equal((await call('send_message', { session_id: 'row-working', text: ' ' })).isError, true);
   assert.equal(messages.length, 0);
   const unknown = await post({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'approve', arguments: {} } });
@@ -366,7 +366,7 @@ tlsTest('two labels share one port, each with its own device, token, and message
   assert.equal(messages[0].body.text, '[Sent from the connector account work-2 (Claude Duet) through ASB. It is an AI account, not the owner.]\nFrom work.');
   const refused = await call('send_message', { session_id: 'row-working', text: 'From default.' });
   assert.equal(refused.isError, true);
-  assert.match(refused.text, /may not send messages.*allow messages for "Claude connector" in ASB Preferences > Phone/);
+  assert.match(refused.text, /may not send messages.*allow messages for "Claude connector" in ASB Preferences > AI accounts/);
   assert.equal(messages.length, 1);
   // The PC owner turns messages on for default only, at once.
   await gateway.updateDevicePermissions(connectors.default.deviceId, { answer: false, approve: false, message: true });
@@ -398,7 +398,7 @@ tlsTest('unpair removes one label by its device ID, and unpair --all removes the
   assert.equal(JSON.parse((await call('board', {}, 'b')).text).total, 6);
   assert.match((await cli('unpair', '--name', 'a')).err, /No connector has the label "a"/);
   assert.equal((await cli('unpair', '--all', '--name', 'b')).code, 2);
-  // A device that the owner removed in Preferences > Phone still leaves the file cleanly.
+  // A device that the owner revoked separately still leaves the file cleanly.
   await gateway.revokeDevice(connectors.b.deviceId);
   assert.match((await cli('list')).out, /^b {2}Claude Duet · b {2}messages off {2}device [a-f0-9]{12} {2}\(removed in ASB\)$/m);
   const all = await cli('unpair', '--all');
@@ -652,7 +652,7 @@ tlsTest('every --json command prints one JSON line as the contract says, and no 
     for (const value of [secret, token, '/mcp/']) assert.ok(!output.includes(value));
   }
 
-  // The switch is the one of the engine (Preferences > Phone can change it). A device that was removed there shows as missing.
+  // The switch is the one of the engine (Preferences > AI accounts can change it). A device revoked separately shows as missing.
   await gateway.updateDevicePermissions(deviceId, { answer: false, approve: false, message: false });
   assert.equal((await json(cli, 'list')).accounts[0].message, false);
   assert.deepEqual(await json(cli, 'rename', '--name', 'gpt-personal', '--app', 'other', '--title', 'Work'),
@@ -999,7 +999,7 @@ test('inbox asks the gateway first: a 2xx lets it through for 10 s, a 401 says n
   assert.deepEqual(asked, [['a', '/phone/v1/dashboard']]);
 });
 
-tlsTest('inbox stops when the owner removes the device in Preferences > Phone, or when ASB is not running', async (t) => {
+tlsTest('inbox stops when the owner revokes the device separately, or when ASB is not running', async (t) => {
   const { cli, config, gateway, serve } = await fixture(t);
   await json(cli, 'pair');
   await json(cli, 'pair', '--name', 'work');

@@ -29,6 +29,8 @@ PREFERENCES = copy.deepcopy(next(node for node in TREE.body if isinstance(node, 
 PREFERENCES.bases = []
 PHONE = copy.deepcopy(next(node for node in TREE.body if isinstance(node, ast.ClassDef) and node.name == "PhoneEditor"))
 PHONE.bases = []
+ACCOUNTS = copy.deepcopy(next(node for node in TREE.body if isinstance(node, ast.ClassDef) and node.name == "AIAccountsEditor"))
+ACCOUNTS.bases = []
 MACHINES = copy.deepcopy(next(node for node in TREE.body if isinstance(node, ast.ClassDef) and node.name == "MachinesEditor"))
 MACHINES.bases = []
 BACKUPS = copy.deepcopy(next(node for node in TREE.body if isinstance(node, ast.ClassDef) and node.name == "UsageBackupEditor"))
@@ -49,7 +51,7 @@ SIGNAL = next(node for node in TREE.body if isinstance(node, ast.FunctionDef) an
 COLORS = [node for node in TREE.body if isinstance(node, ast.FunctionDef) and node.name in ("rgba", "hex_color", "native_colors", "set_panel_label")]
 NODES.extend(node for node in TREE.body if isinstance(node, ast.FunctionDef) and node.name in ("tunnel_origin", "tunnel_state", "tunnel_plan"))
 SCOPE = {"__file__": str(SOURCE)}
-exec(compile(ast.Module(body=NODES + [SIGNAL] + COLORS + [USAGE_CHART, STRIP, COLUMN, MARKER, SOURCES, PHONE, MACHINES, BACKUPS, PREFERENCES, WINDOW, APPLICATION],
+exec(compile(ast.Module(body=NODES + [SIGNAL] + COLORS + [USAGE_CHART, STRIP, COLUMN, MARKER, SOURCES, PHONE, ACCOUNTS, MACHINES, BACKUPS, PREFERENCES, WINDOW, APPLICATION],
                         type_ignores=[]), str(SOURCE), "exec"), SCOPE)
 SCOPE["SessionColumn"] = lambda **kwargs: SCOPE["Gtk"].ListBox(**kwargs)
 Window = SCOPE["SwitchboardWindow"]
@@ -1352,7 +1354,7 @@ class UsageBackupChecks(unittest.TestCase):
 
 
 class ConnectorChecks(unittest.TestCase):
-    """The text, the phones filter, and the child process of the Connector accounts group of Preferences > Phone."""
+    """The text, the phones filter, and the child process of the group of Preferences > AI accounts."""
 
     def test_tunnel_state_and_step(self):
         status = {"platform": "linux", "funnel": "off"}
@@ -1394,10 +1396,9 @@ class ConnectorChecks(unittest.TestCase):
         self.assertEqual(asb.connector_address({"publicUrl": None, "publicUrlSource": None}), "Not set")
 
     def test_the_phones_list_leaves_out_the_devices_of_accounts(self):
-        devices = [{"id": "1"}, {"id": "2"}, {"id": "3"}]
-        self.assertEqual(asb.paired_phones(devices, [self.account(deviceId="2"), self.account(label="a", deviceId="9")]),
-                         [{"id": "1"}, {"id": "3"}])
-        self.assertEqual(asb.paired_phones(devices, []), devices)
+        phones = [{"name": "Pixel"}, {"name": "Claude connector (Work)"}, {"name": "Claude connector (" + "x" * 33 + ")"}]
+        accounts = [{"name": "Claude connector"}, {"name": "Claude connector (work-1)"}, {"name": "Claude connector (" + "x" * 32 + ")"}]
+        self.assertEqual(asb.paired_phones(phones + accounts), phones)
 
     def command(self, output=b"{}", code=0, error=b"", node="node", args=("list",)):
         """connector_command with a fake Node child process. Gives the result, the error text, and the launch and timer mocks."""
@@ -1512,7 +1513,6 @@ class PhoneChecks(unittest.TestCase):
         editor.loading = editor.poll_loading = False
         editor.generation, editor.poll_timer, editor.form_loaded = 0, None, None
         editor.status, editor.address_checks, editor.remove_buttons = self.status(), {"192.168.50.4": Mock()}, []
-        editor.connectors = Mock(accounts=[])
         editor.devices_shown = None
         editor.pairing_uri, editor.expires_at, editor.pair_device_ids, editor.matrix = "", 0, set(), None
         for name in ("settings", "apply", "pair", "retry", "message", "status_label", "fingerprint", "enabled",
@@ -1531,39 +1531,40 @@ class PhoneChecks(unittest.TestCase):
     def test_the_phones_list_leaves_out_connector_devices_and_rebuilds_its_rows_only_when_they_change(self):
         editor = self.editor()
         editor.render_devices = Mock()
-        pixel, duet = {"id": "000000000001", "name": "Pixel"}, {"id": "000000000002", "name": "Claude Duet · Duet 1"}
+        pixel, duet = {"id": "000000000001", "name": "Pixel"}, {"id": "000000000002", "name": "Claude connector (duet-1)"}
         editor.status = self.status(devices=[pixel, duet])
-        editor.connectors.accounts = [{"deviceId": duet["id"]}]
         editor.update_devices()
         editor.render_devices.assert_called_once_with([pixel])
         editor.empty.set_visible.assert_called_with(False)
         editor.devices.set_visible.assert_called_with(True)
         editor.update_devices()
         editor.render_devices.assert_called_once()
-        # Without the list of accounts, all devices are phones again.
-        editor.connectors.accounts = []
-        editor.update_devices()
-        editor.render_devices.assert_called_with([pixel, duet])
         # A connector device is not a phone, so no phone is left.
         editor.status = self.status(devices=[duet])
-        editor.connectors.accounts = [{"deviceId": duet["id"]}]
         editor.update_devices()
         editor.empty.set_visible.assert_called_with(True)
         editor.devices.set_visible.assert_called_with(False)
 
-    def test_the_reply_of_a_connector_device_reads_the_connector_list_again_and_other_replies_do_not(self):
-        editor = self.editor()
-        editor.render_status = Mock()
-        editor.connectors.accounts = [{"deviceId": "000000000002"}]
-        request, glib = Mock(), SimpleNamespace(idle_add=Mock(), source_remove=Mock())
-        with patch.dict(SCOPE, {"request_async": request, "GLib": glib}):
-            for route, reads in (("/api/phone/devices/000000000001/permissions", 0), ("/api/phone/devices/000000000002/permissions", 1),
-                                 ("/api/phone", 1), ("/api/phone/devices/000000000002/permissions", 2)):
-                editor.request_phone(route, "POST" if "permissions" in route else "GET", {} if "permissions" in route else None)
-                request.call_args.args[2](self.status(), None)
-                self.assertEqual(editor.connectors.refresh.call_count, reads)
-        # The start and the end of each request make the controls, and so the switches of the accounts, again.
-        self.assertEqual(editor.connectors.update_switches.call_count, 8)
+    def test_ai_accounts_reads_phone_permissions_and_refreshes_after_each_save(self):
+        editor = object.__new__(asb.AIAccountsEditor)
+        editor.owner, editor.preferences = SimpleNamespace(closed=False), SimpleNamespace(closed=False)
+        editor.base, editor.closed, editor.active, editor.loading = "http://127.0.0.1:1", False, False, False
+        editor.generation, editor.connectors = 0, Mock()
+        request = Mock()
+        with patch.dict(SCOPE, {"request_async": request, "GLib": Mock()}):
+            editor.set_active(True)
+            self.assertEqual(request.call_args.args[1], "/api/phone")
+            request.call_args.args[2](self.status(), None)
+            editor.connectors.refresh.assert_not_called()
+            for result, error in ((self.status(message=True), None), (None, "Cannot save."), ({}, None)):
+                editor.request_phone("/api/phone/devices/000000000002/permissions", "POST", {"message": True})
+                self.assertTrue(editor.loading)
+                request.call_args.args[2](result, error)
+                self.assertFalse(editor.loading)
+                self.assertTrue(editor.status["message"])
+            editor.connectors.show_status.assert_called_with("The phone access response is not valid. Try again.", True)
+            self.assertEqual(editor.connectors.refresh.call_count, 3)
+            self.assertEqual(editor.connectors.update_switches.call_count, 8)
 
     def test_phone_helpers_cover_off_starting_running_error_and_fingerprint(self):
         self.assertEqual(asb.group_fingerprint("abcd" * 16), " ".join(["abcd"] * 16))

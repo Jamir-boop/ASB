@@ -2086,9 +2086,12 @@ def connector_subtitle(account):
     return text
 
 
-def paired_phones(devices, accounts):
-    connector_ids = {account["deviceId"] for account in accounts}
-    return [device for device in devices if device["id"] not in connector_ids]
+# The engine names the device of a connector account like this (CONNECTOR_DEVICE in src/asb-server.mjs). It is not a phone.
+CONNECTOR_DEVICE = re.compile(r"Claude connector( \([a-z0-9-]{1,32}\))?")
+
+
+def paired_phones(devices):
+    return [device for device in devices if not CONNECTOR_DEVICE.fullmatch(device["name"])]
 
 
 def phone_files_size(num_bytes):
@@ -2816,7 +2819,7 @@ def features_valid(value):
     def feature(item):
         return (isinstance(item, dict) and all(isinstance(item.get(key), str) for key in ("id", "name", "detail", "state"))
                 and item["state"] in FEATURE_STATES and type(item.get("switch")) is bool
-                and "page" in item and item["page"] in (None, "phone", "profiles", "machines"))
+                and "page" in item and item["page"] in (None, "phone", "ai-accounts", "profiles", "machines"))
     items = value.get("features") if isinstance(value, dict) else None
     return (isinstance(items, list) and all(feature(item) for item in items)
             and len({item["id"] for item in items}) == len(items))
@@ -6243,7 +6246,7 @@ def tunnel_plan(data):
 
 
 class ConnectorAccounts(Adw.PreferencesGroup):
-    """The Connector accounts group of Preferences > Phone. It runs `asb connector ... --json` in a worker thread.
+    """The group of Preferences > AI accounts. It runs `asb connector ... --json` in a worker thread.
     A URL holds a secret: it goes only to the clipboard, and no widget, log, or error text shows it."""
     APP_KEYS = ("claude-duet", "chatgpt", "other")
     APP_NAMES = ("Claude Duet", "ChatGPT", "Other")
@@ -6254,17 +6257,17 @@ class ConnectorAccounts(Adw.PreferencesGroup):
     }
     INVALID_RESPONSE = "The connector response is not valid."
 
-    def __init__(self, phone):
-        super().__init__(title="Connector accounts", description=
-            "Claude and ChatGPT accounts that use this PC through asb connector. Each account has its own URL.")
-        self.phone, self.runner = phone, self.run_in_thread
+    def __init__(self, page):
+        super().__init__(description=
+            "Claude Duet, ChatGPT, and other AI accounts that use this PC through asb connector. Each account has its own URL.")
+        self.page, self.runner = page, self.run_in_thread
         self.refresh_timer, self.generation, self.action_running, self.list_error_shown = None, 0, False, False
         self.accounts, self.account_keys = [], []
         self.account_rows, self.message_switches, self.step_rows, self.subtitle_labels = {}, {}, {}, {}
         self.connector_port, self.planned_step = None, None
         self.tunnel_row = Adw.ActionRow(title="Public address: …", use_markup=False)
-        self.setup_button = self.make_button("Set up public address", "Connector accounts", self.plan_tunnel)
-        self.stop_button = self.make_button("Stop public address", "Connector accounts", self.stop_tunnel)
+        self.setup_button = self.make_button("Set up public address", "AI accounts", self.plan_tunnel)
+        self.stop_button = self.make_button("Stop public address", "AI accounts", self.stop_tunnel)
         for button in (self.setup_button, self.stop_button):
             button.set_visible(False)
             self.tunnel_row.add_suffix(button)
@@ -6292,12 +6295,12 @@ class ConnectorAccounts(Adw.PreferencesGroup):
         self.public_address_row = Adw.ActionRow(title="Public address", subtitle="Not set", use_markup=False)
         self.add(self.public_address_row)
         self.public_address_entry = Adw.EntryRow(title="New public address (https)")
-        self.public_address_entry.update_property([Gtk.AccessibleProperty.LABEL], ["New public address (Connector accounts)"])
-        save = self.make_button("Save", "Connector accounts", self.save_public_address)
+        self.public_address_entry.update_property([Gtk.AccessibleProperty.LABEL], ["New public address (AI accounts)"])
+        save = self.make_button("Save", "AI accounts", self.save_public_address)
         save.set_sensitive(False)
         self.public_address_entry.add_suffix(save)
         self.public_address_entry.add_suffix(self.make_button(
-            "Clear", "Connector accounts", functools.partial(self.action, ["public-url", "--clear"], lambda _result: "Saved public address cleared.")))
+            "Clear", "AI accounts", functools.partial(self.action, ["public-url", "--clear"], lambda _result: "Saved public address cleared.")))
         self.public_address_entry.connect("changed", lambda entry: save.set_sensitive(bool(entry.get_text().strip())))
         self.public_address_entry.connect("entry-activated", lambda _entry: self.save_public_address() if save.get_sensitive() else None)
         self.add(self.public_address_entry)
@@ -6318,7 +6321,7 @@ class ConnectorAccounts(Adw.PreferencesGroup):
         status = Gtk.Box(spacing=6)
         self.status_label.set_hexpand(True)
         status.append(self.status_label)
-        self.removal_stop = self.make_button("Stop public address", "Connector accounts", self.stop_tunnel)
+        self.removal_stop = self.make_button("Stop public address", "AI accounts", self.stop_tunnel)
         self.removal_stop.set_visible(False)
         status.append(self.removal_stop)
         self.add(status)
@@ -6354,9 +6357,9 @@ class ConnectorAccounts(Adw.PreferencesGroup):
 
     def open_uri(self, url):
         if hasattr(Gtk, "UriLauncher"):
-            Gtk.UriLauncher.new(url).launch(self.phone.preferences, None, None)
+            Gtk.UriLauncher.new(url).launch(self.page.preferences, None, None)
         else:
-            Gtk.show_uri(self.phone.preferences, url, Gdk.CURRENT_TIME)
+            Gtk.show_uri(self.page.preferences, url, Gdk.CURRENT_TIME)
 
     def run_step(self):
         def completed(data):
@@ -6414,7 +6417,7 @@ class ConnectorAccounts(Adw.PreferencesGroup):
         apps = Gtk.DropDown.new_from_strings(list(self.APP_NAMES))
         apps.set_valign(Gtk.Align.CENTER)
         apps.update_property([Gtk.AccessibleProperty.LABEL], ["App (" + name + ")"])
-        non_autohide_choice(self.phone.preferences, apps)
+        non_autohide_choice(self.page.preferences, apps)
         entry.add_prefix(apps)
         def send():
             title = entry.get_text().strip()
@@ -6430,7 +6433,7 @@ class ConnectorAccounts(Adw.PreferencesGroup):
 
     def run_in_thread(self, args, callback):
         """Runs the command in a worker thread, so that the GTK main loop never waits. callback(result, error) runs in the main loop."""
-        launcher = self.phone.preferences.get_application().launcher
+        launcher = self.page.preferences.get_application().launcher
         node = launcher.node if launcher else None
         def work():
             try:
@@ -6441,7 +6444,7 @@ class ConnectorAccounts(Adw.PreferencesGroup):
         threading.Thread(target=work, daemon=True).start()
 
     def set_active(self, active):
-        """On while the Phone page shows: the list is read now and every 10 s."""
+        """On while the AI accounts page shows: the list is read now and every 10 s."""
         if active:
             self.refresh_timer = GLib.timeout_add_seconds(10, self.refresh)
             self.refresh()
@@ -6466,11 +6469,11 @@ class ConnectorAccounts(Adw.PreferencesGroup):
         def failed(text):
             self.list_error_shown = True
             self.show_status(text, True)
-            # Without the list, the phones list shows all devices.
+            # Without the list, the group shows no accounts.
             self.render_accounts([])
             self.runner(["tunnel", "status"], tunnel_status)
         def tunnel_status(data, error):
-            if generation != self.generation or not self.phone.active:
+            if generation != self.generation or not self.page.active:
                 return
             if not error:
                 try:
@@ -6485,7 +6488,7 @@ class ConnectorAccounts(Adw.PreferencesGroup):
             self.plan_row.set_visible(False)
             self.removal_stop.set_visible(False)
         def listed(data, error):
-            if generation != self.generation or not self.phone.active:
+            if generation != self.generation or not self.page.active:
                 return
             if error:
                 return failed(error)
@@ -6516,7 +6519,7 @@ class ConnectorAccounts(Adw.PreferencesGroup):
         generation = self.generation
         self.show_status("Working…")
         def finished(result, error):
-            if generation != self.generation or not self.phone.active:
+            if generation != self.generation or not self.page.active:
                 return
             self.action_running = False
             try:
@@ -6567,8 +6570,8 @@ class ConnectorAccounts(Adw.PreferencesGroup):
         return ""
 
     def removed(self, title, _result):
-        # The removed device leaves the phones list only when the phone status is read again.
-        self.phone.request_phone()
+        # The removed device leaves the phone status only when it is read again.
+        self.page.request_phone()
         self.removal_text = f"{title} was removed. Its URL no longer works."
         return self.removal_text
 
@@ -6616,24 +6619,25 @@ class ConnectorAccounts(Adw.PreferencesGroup):
 
     def saved_message(self, account):
         """The message right of the device: from the phone status, which a permission reply updates, else from the list."""
-        device = next((item for item in self.phone.status.get("devices", []) if item["id"] == account["deviceId"]), {})
+        device = next((item for item in self.page.status.get("devices", []) if item["id"] == account["deviceId"]), {})
         return device.get("message", account["message"])
 
     def message_changed(self, switch, _property, device_id):
         account = next((item for item in self.accounts if item["deviceId"] == device_id), None)
         if account is None or switch.get_active() == self.saved_message(account):
             return
-        self.phone.request_phone("/api/phone/devices/" + quote(device_id, safe="") + "/permissions", "POST",
-                                 {"answer": False, "approve": False, "message": switch.get_active()})
+        self.page.request_phone("/api/phone/devices/" + quote(device_id, safe="") + "/permissions", "POST",
+                                {"answer": False, "approve": False, "message": switch.get_active()})
 
     def update_switches(self):
-        hint = "" if not self.phone.loaded or self.phone.status.get("message") else 'Also turn on "Send messages from phones" above.'
+        hint = "" if not self.page.loaded or self.page.status.get("message") \
+            else 'Also turn on "Send messages from phones" in Preferences > Phone.'
         for account in self.accounts:
             switch, saved = self.message_switches[account["label"]], self.saved_message(account)
-            switch.set_sensitive(saved is not None and not account["deviceMissing"] and not self.phone.loading)
+            switch.set_sensitive(saved is not None and not account["deviceMissing"] and not self.page.loading)
             switch.set_subtitle(hint)
             # The switch keeps the new position while the permission request runs.
-            if saved is not None and not self.phone.loading:
+            if saved is not None and not self.page.loading:
                 switch.set_active(saved)
 
     def render_accounts(self, accounts):
@@ -6657,8 +6661,64 @@ class ConnectorAccounts(Adw.PreferencesGroup):
             warning = not account["deviceMissing"] and (not account["lastRequestAtMs"] or account["clientMismatch"])
             (subtitle.add_css_class if account["deviceMissing"] else subtitle.remove_css_class)("error")
             (subtitle.add_css_class if warning else subtitle.remove_css_class)("warning")
-        self.phone.update_devices()
-        self.phone.update_controls()
+        self.update_switches()
+
+
+class AIAccountsEditor(Gtk.Box):
+    """The AI accounts page of Preferences. A connector account is a paired device of phone access, so the page also reads the phone
+    status (GET /api/phone) for the message right of each device and sets it (POST /api/phone/devices/<id>/permissions)."""
+
+    def __init__(self, owner, preferences):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        self.owner, self.preferences, self.base = owner, preferences, owner.base
+        self.closed = self.active = self.loaded = self.loading = False
+        self.generation, self.status = 0, {}
+        self.connectors = ConnectorAccounts(self)
+        self.append(self.connectors)
+
+    def set_active(self, active):
+        active = bool(active and not self.closed and not self.owner.closed and not self.preferences.closed)
+        if self.active == active:
+            return
+        self.active = active
+        self.connectors.set_active(active)
+        if active:
+            # The rights can change while the page is hidden, so each open reads them again.
+            self.loaded = False
+            self.request_phone()
+        else:
+            # A reply that comes after the page was hidden is dropped.
+            self.loading = False
+            self.generation += 1
+
+    def request_phone(self, route="/api/phone", method="GET", body=None):
+        if self.closed or self.owner.closed or not self.active or self.loading:
+            return
+        self.generation += 1
+        generation = self.generation
+        self.loading = True
+        self.connectors.update_switches()
+        def finished(result, error):
+            if self.closed or self.owner.closed or not self.active or generation != self.generation:
+                return False
+            self.loading = False
+            if not error and (not isinstance(result, dict) or not isinstance(result.get("devices"), list)):
+                error = "The phone access response is not valid. Try again."
+            if error:
+                self.connectors.show_status(error, True)
+            else:
+                self.status, self.loaded = result, True
+                if method == "POST":
+                    self.connectors.show_status("Saved.")
+            if route.endswith("/permissions"):
+                self.connectors.refresh()
+            self.connectors.update_switches()
+            return False
+        request_async(self.base, route, finished, GLib.idle_add, method, body)
+
+    def close(self):
+        self.set_active(False)
+        self.closed = True
 
 
 class PhoneEditor(Gtk.Box):
@@ -6781,8 +6841,6 @@ class PhoneEditor(Gtk.Box):
         self.append(self.devices)
         self.empty = label("No paired phones.", "caption")
         self.append(self.empty)
-        self.connectors = ConnectorAccounts(self)
-        self.append(self.connectors)
         self.update_controls()
 
     def set_active(self, active):
@@ -6790,7 +6848,6 @@ class PhoneEditor(Gtk.Box):
         if self.active == active:
             return
         self.active = active
-        self.connectors.set_active(active)
         if not active:
             self.loading = self.poll_loading = self.files_loading = False
             self.files_generation += 1
@@ -6824,7 +6881,6 @@ class PhoneEditor(Gtk.Box):
 
     def update_controls(self):
         ready = self.loaded and not self.loading and not self.closed
-        self.connectors.update_switches()
         self.settings.set_sensitive(ready)
         self.address_list.set_sensitive(ready)
         self.apply.set_sensitive(ready)
@@ -6944,7 +7000,7 @@ class PhoneEditor(Gtk.Box):
             self.request_phone_files()
 
     def update_devices(self):
-        devices = paired_phones(self.status.get("devices", []), self.connectors.accounts)
+        devices = paired_phones(self.status.get("devices", []))
         # The pairing poll every 3 s must not make the same rows again: that drops the keyboard focus of a Remove button.
         shown = tuple((device["id"], device["name"], device.get("createdAtMs"), device.get("lastSeenAtMs")) for device in devices)
         if shown != self.devices_shown:
@@ -7043,8 +7099,6 @@ class PhoneEditor(Gtk.Box):
                     elif not result.get("running") or (result.get("pairing") or {}).get("expiresAtMs") != self.expires_at:
                         self.stop_pairing()
                         self.message.set_label("This pairing code is no longer valid. Pair a phone to make a new one.")
-            if route.endswith("/permissions") and any(account["deviceId"] == route.split("/")[-2] for account in self.connectors.accounts):
-                self.connectors.refresh()
             self.update_controls()
             return False
         request_async(self.base, route, finished, GLib.idle_add, method, body)
@@ -8045,6 +8099,7 @@ class PreferencesWindow(Adw.Window):
         super().__init__(application=owner.get_application(), transient_for=owner, destroy_with_parent=True,
                          title="Preferences", default_width=780, default_height=560)
         self.owner, self.closed, self.profiles_editor, self.phone_editor, self.machines_editor = owner, False, None, None, None
+        self.ai_accounts_editor = None
         self.usage_editor = None
         self.features_editor = None
         self.set_size_request(420, 360)
@@ -8071,12 +8126,12 @@ class PreferencesWindow(Adw.Window):
         layout = Gtk.Box()
         layout.append(self.sidebar)
         layout.append(self.stack)
-        # Seven tabs do not fit in 420 px, so the narrow layout shows a section list first.
+        # Eight tabs do not fit in 420 px, so the narrow layout shows a section list first.
         self.section_list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE, valign=Gtk.Align.START,
                                         margin_start=20, margin_end=20, margin_top=20, margin_bottom=20)
         self.section_list.add_css_class("boxed-list")
         self.section_list.update_property([Gtk.AccessibleProperty.LABEL], ["Preferences sections"])
-        self.section_list.connect("row-activated", lambda _list, row: self.show_section(row.get_title().lower()))
+        self.section_list.connect("row-activated", lambda _list, row: self.show_section(self.section_name(row.get_title())))
         self.pages = Gtk.Stack(vexpand=True)
         self.pages.add_named(Gtk.ScrolledWindow(child=self.section_list, hscrollbar_policy=Gtk.PolicyType.NEVER), "list")
         self.pages.add_named(layout, "section")
@@ -8085,18 +8140,20 @@ class PreferencesWindow(Adw.Window):
         body.append(self.pages)
         self.profiles = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         self.phone = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        self.ai_accounts = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         self.machines = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         self.usage = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         self.features = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         for title, content in (("Sessions", sessions), ("Appearance", appearance), ("Profiles", self.profiles), ("Phone", self.phone),
-                               ("Machines", self.machines), ("Usage", self.usage), ("Features", self.features)):
+                               ("AI accounts", self.ai_accounts), ("Machines", self.machines), ("Usage", self.usage),
+                               ("Features", self.features)):
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16,
                            margin_top=20, margin_bottom=20, margin_start=20, margin_end=20)
             page.append(label(title, "title-2"))
             page.append(content)
             scroll = Gtk.ScrolledWindow(child=page, hscrollbar_policy=Gtk.PolicyType.NEVER,
                                        vscrollbar_policy=Gtk.PolicyType.AUTOMATIC)
-            self.stack.add_titled(scroll, title.lower(), title)
+            self.stack.add_titled(scroll, self.section_name(title), title)
             row = Adw.ActionRow(title=title, activatable=True)
             row.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))
             self.section_list.append(row)
@@ -8130,6 +8187,12 @@ class PreferencesWindow(Adw.Window):
             self.phone.append(self.phone_editor)
         if self.phone_editor:
             self.phone_editor.set_active(phone_visible)
+        ai_accounts_visible = shown and section == "ai-accounts"
+        if ai_accounts_visible and self.ai_accounts_editor is None:
+            self.ai_accounts_editor = AIAccountsEditor(self.owner, self)
+            self.ai_accounts.append(self.ai_accounts_editor)
+        if self.ai_accounts_editor:
+            self.ai_accounts_editor.set_active(ai_accounts_visible)
         machines_visible = shown and section == "machines"
         if machines_visible and self.machines_editor is None:
             self.machines_editor = MachinesEditor(self.owner, self)
@@ -8150,6 +8213,11 @@ class PreferencesWindow(Adw.Window):
             self.features_editor.set_active(features_visible)
         self.owner.report_ui()
         self.owner.sync_tick()
+
+    @staticmethod
+    def section_name(title):
+        """The name of the stack page of a section: its title in lowercase, with a hyphen for each space."""
+        return title.lower().replace(" ", "-")
 
     def narrow(self):
         return self.get_current_breakpoint() is self.breakpoint
@@ -8173,7 +8241,7 @@ class PreferencesWindow(Adw.Window):
 
     def section_row(self):
         row = self.section_list.get_first_child()
-        while row and row.get_title().lower() != self.stack.get_visible_child_name():
+        while row and self.section_name(row.get_title()) != self.stack.get_visible_child_name():
             row = row.get_next_sibling()
         return row
 
@@ -8243,6 +8311,8 @@ class PreferencesWindow(Adw.Window):
             self.profiles_editor.close()
         if self.phone_editor:
             self.phone_editor.close()
+        if self.ai_accounts_editor:
+            self.ai_accounts_editor.close()
         if self.machines_editor:
             self.machines_editor.close()
         if self.usage_editor:
@@ -8787,7 +8857,7 @@ class SwitchboardWindow(Adw.ApplicationWindow):
         self.base = base
         self.engine_generation += 1
         if self.preferences_window:
-            for name in ("profiles_editor", "phone_editor", "machines_editor", "usage_editor"):
+            for name in ("profiles_editor", "phone_editor", "ai_accounts_editor", "machines_editor", "usage_editor"):
                 editor = getattr(self.preferences_window, name)
                 if editor:
                     editor.base = base

@@ -262,7 +262,7 @@ const PROMPT = 'Enter numbers, or press Enter for none: ';
 const FEATURE_LINES = ['ASB is set up: the board lists and opens your sessions.', 'Add features? Each one is off until you pick it.',
   '  1. ASB Bridge (not available)', '  2. Phone access (off)', '  3. Phone answers and approvals (not available)',
   '  4. Antigravity CLI sessions (not available)', '  5. GNOME top bar (not available)', '  6. Machine group (off)',
-  '  7. Claude and ChatGPT accounts (off)'];
+  '  7. AI accounts (off)'];
 const CODEX_NEXT = 'Next: open Codex, go to Plugins > ASB Bridge, and trust both hooks. Then restart Codex.';
 const OPENCODE_NEXT = 'OpenCode loads the plugin by itself. A session shows to other agents after it runs a turn.';
 const UPGRADE_NEXT = 'After an ASB upgrade, run the install command again with the same targets.';

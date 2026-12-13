@@ -69,7 +69,8 @@ test('list uses the existing stores and exposes only display fields', async (t) 
   const empty = (await run([])).features;
   assert.deepEqual(empty.map((row) => row.id), ids);
   assert.deepEqual(empty.map((row) => row.switch), [false, false, true, true, true, false, false]);
-  assert.deepEqual(empty.map((row) => row.page), ['profiles', 'phone', 'phone', null, null, 'machines', 'phone']);
+  assert.deepEqual(empty.map((row) => row.page), ['profiles', 'phone', 'phone', null, null, 'machines', 'ai-accounts']);
+  assert.equal(empty[6].name, 'AI accounts');
   assert.deepEqual(empty.map((row) => row.state), ['unavailable', 'off', 'unavailable', 'unavailable', 'off', 'off', 'off']);
   await allOn();
   const rows = (await run(['list'])).features;
@@ -110,6 +111,7 @@ test('features validates all ids before changes and continues after a failure', 
   const { results } = await run(['add', 'phone', 'bridge', 'group', 'connector'], 1);
   assert.deepEqual(results.map((row) => row.result), ['failed', 'unavailable', 'manual', 'manual']);
   assert.equal(results[0].detail, 'ASB is not running. Start it: asb engine start.');
+  assert.equal(results[3].detail, 'Open Preferences > AI accounts, or run: asb connector pair --title <title>.');
 });
 
 test('setup never removes an existing feature and adds only the selected hooks', async (t) => {
@@ -121,7 +123,7 @@ test('setup never removes an existing feature and adds only the selected hooks',
   assert.equal(await setup(['--add', 'phone-answers,agy-sessions,group,connector'], options), 0);
   assert.deepEqual(calls.filter(([, action]) => action === 'install').slice(3), [['claude', 'install'], ['codex', 'install'], ['agy', 'install']]);
   assert.match(out.join('\n'), /Machine group: On a machine/);
-  assert.match(out.join('\n'), /Claude and ChatGPT accounts: Open Preferences/);
+  assert.match(out.join('\n'), /AI accounts: Open Preferences > AI accounts, or run: asb connector pair --title <title>\./);
   states.codex = 'not found';
   calls.length = 0;
   const { results } = await run(['remove', 'phone-answers', 'agy-sessions', 'bridge', 'group', 'connector']);

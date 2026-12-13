@@ -23,7 +23,7 @@ export const features = [
   { id: 'agy-sessions', name: 'Antigravity CLI sessions', page: null, switch: true },
   { id: 'panel', name: 'GNOME top bar', page: null, switch: true },
   { id: 'group', name: 'Machine group', page: 'machines', switch: false },
-  { id: 'connector', name: 'Claude and ChatGPT accounts', page: 'phone', switch: false },
+  { id: 'connector', name: 'AI accounts', page: 'ai-accounts', switch: false },
 ];
 export const stateWords = { on: 'on', partial: 'partly on', off: 'off', unavailable: 'not available' };
 export const groupHint = (platform) => platform === 'win32'
@@ -243,7 +243,7 @@ async function change(id, add, context) {
   const { env, platform, execFile, print } = context;
   if (id === 'group') return { result: 'manual', detail: add ? groupHint(platform) : 'To leave the group, run: asb group leave.' };
   if (id === 'connector') return { result: 'manual', detail: add
-    ? 'Open Preferences > Phone > Connector accounts, or run: asb connector pair --title <title>.'
+    ? 'Open Preferences > AI accounts, or run: asb connector pair --title <title>.'
     : 'To remove an account, run: asb connector unpair --name <label>.' };
   const { state, detail, bridge, hooks, unreadable } = await featureState(id, context);
   if (state === 'unavailable') return { result: 'unavailable', detail };
