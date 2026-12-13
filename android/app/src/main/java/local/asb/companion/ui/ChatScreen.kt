@@ -338,8 +338,21 @@ internal fun chatEdit(composer: Composer, mention: Mention, value: TextFieldValu
  */
 internal fun chatShowsAttempt(composer: Composer, startMs: Long, turns: List<ChatTurn>): Boolean =
     composer.status == ComposerStatus.Failed && turns.any {
-        it.fromPhone && it.atMs >= startMs && phoneTurnText(it.text).trim() == composer.draft.trim()
+        it.atMs >= startMs && sentTurnText(it) == sameSpaces(composer.draft)
     }
+
+/**
+ * The text of a turn that a phone send can make, with runs of white space as one space, or null for other turns. The engine gives
+ * a phone message either as a peer turn (`fromPhone`, a header line first) or, when it delivers it as native input, as a plain
+ * `user` turn whose `Attached file:` lines come first.
+ */
+internal fun sentTurnText(turn: ChatTurn): String? = when {
+    turn.fromPhone -> sameSpaces(phoneTurnText(turn.text))
+    turn.role == "user" -> sameSpaces(turn.text.lines().dropWhile { it.startsWith("Attached file: ") }.joinToString("\n"))
+    else -> null
+}
+
+private fun sameSpaces(text: String): String = text.trim().replace(Regex("\\s+"), " ")
 
 /**
  * The phone turn that a send shows at once, until the chat has the real one. Its time is the newest turn time that the chat
@@ -350,11 +363,12 @@ internal fun pendingPhoneTurn(draft: String, files: List<ChatAttachment>, turns:
         fromPhone = true, attachments = files)
 
 /**
- * True when [turn] is the real turn of [pending]: a phone turn newer than the turns that the chat showed at the send, with the
- * same start of text. The engine cuts a turn at 2,000 characters and can add lines for files, so only the first 200 are compared.
+ * True when [turn] is the real turn of [pending]: a phone or native user turn ([sentTurnText]) newer than the turns that the chat
+ * showed at the send, with the same start of text. The engine cuts a turn at 2,000 characters and can add lines for files, so only
+ * the first 200 are compared.
  */
-internal fun chatShowsPending(pending: ChatTurn, turn: ChatTurn): Boolean = turn.fromPhone && turn.atMs > pending.atMs &&
-    phoneTurnText(turn.text).contains(phoneTurnText(pending.text).trim().take(200))
+internal fun chatShowsPending(pending: ChatTurn, turn: ChatTurn): Boolean = turn.atMs > pending.atMs &&
+    sentTurnText(turn)?.contains(sentTurnText(pending).orEmpty().take(200)) == true
 
 /** A poll that only drops old turns, adds owner turns, or changes tools is not a new reply. */
 internal fun hasNewChatReply(previous: List<ChatTurn>?, turns: List<ChatTurn>): Boolean {

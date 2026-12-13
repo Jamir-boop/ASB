@@ -396,12 +396,12 @@ class ChatScreenTest {
         assertEquals("Phone hello", phoneTurnText(pending.text))
         assertTrue(chatShowsPending(pending, phone("Phone hello", 21)))
         assertTrue(chatShowsPending(pending, phone("Attached file: a.txt (500 B)\nPhone hello", 22)))
-        // Older, equal, another text, or the same text not from the phone cannot match.
+        // Older, equal, another text, or the same text from the assistant cannot match.
         assertFalse(chatShowsPending(pending, phone("Phone hello", 19)))
         assertFalse(chatShowsPending(pending, phone("Phone hello", 20)))
         assertFalse(chatShowsPending(pending, phone("Other", 21)))
-        assertFalse(chatShowsPending(pending, ChatTurn("user", "", "Phone hello", 21, false)))
-        assertFalse(chatShowsPending(pending, phone("Phone hello", 21).copy(fromPhone = false)))
+        assertFalse(chatShowsPending(pending, ChatTurn("assistant", "", "Phone hello", 21, false)))
+        assertFalse(chatShowsPending(pending, phone("Phone hello", 21).copy(role = "assistant", fromPhone = false)))
         // The engine can cut a long turn; only the start matters. The first send to an empty chat has no earlier turn to beat.
         val long = pendingPhoneTurn("x".repeat(3_000), emptyList(), emptyList())
         assertEquals(Long.MIN_VALUE, long.atMs)
@@ -409,6 +409,31 @@ class ChatScreenTest {
         assertFalse(chatShowsPending(long, phone("x".repeat(199) + "…", 1)))
         val files = listOf(ChatAttachment("a.txt", 500))
         assertEquals(files, pendingPhoneTurn("", files, null).attachments)
+    }
+
+    @Test fun oneSendLeavesOneBubbleInEveryDeliveryShape() {
+        val tool = ChatTurn("tool", "Bash", "", 30, false, state = "done")
+        val known = listOf(ChatTurn("assistant", "", "Working on it", 20, false), tool)
+        val pending = pendingPhoneTurn("OK do it now", emptyList(), known)
+        fun left(turns: List<ChatTurn>) = listOf(pending).filterNot { wanted -> turns.any { chatShowsPending(wanted, it) } }
+        // Idle Claude Desktop session, native input: a plain user turn after the newest known turn.
+        assertTrue(left(known + ChatTurn("user", "", "OK do it now", 31, false)).isEmpty())
+        // Working session that reads it mid-turn: the user turn sits between tool calls, before the assistant goes on.
+        assertTrue(left(known + ChatTurn("user", "", "OK do it now", 40, false) +
+            ChatTurn("tool", "Read", "", 41, false, state = "running")).isEmpty())
+        // Not read yet while the session works: the echo stays (one bubble).
+        assertEquals(1, left(known + ChatTurn("tool", "Read", "", 41, false, state = "running")).size)
+        // A session that shows it as a phone peer turn (header line first).
+        assertTrue(left(known + ChatTurn("peer", "Phone", "[Sent from the owner's phone (Pixel) through ASB.]\nOK do it now", 31,
+            false, fromPhone = true)).isEmpty())
+        // CLI session typed through the terminal: line breaks and spaces can change.
+        val lines = pendingPhoneTurn("first line\n  second line", emptyList(), known)
+        assertTrue(chatShowsPending(lines, ChatTurn("user", "", "first line\r\nsecond line ", 31, false)))
+        // Native input with a file: the Attached file lines come first.
+        val withFile = pendingPhoneTurn("see this", listOf(ChatAttachment("a.png", 500)), known)
+        assertTrue(chatShowsPending(withFile, ChatTurn("user", "", "Attached file: a.png (500 B)\nsee this", 31, false)))
+        // An older identical user turn is not the new send.
+        assertEquals(1, left(listOf(ChatTurn("user", "", "OK do it now", 10, false)) + known).size)
     }
 
     @Test fun aNotConfirmedAttemptResolvesOnlyOnItsOwnPhoneTurnAfterItsStart() {
@@ -421,7 +446,9 @@ class ChatScreenTest {
         // A matching text from before the attempt start, another text, and a turn that is not from the phone do not.
         assertFalse(chatShowsAttempt(failed, 1_000, listOf(phone("Phone hello", 999))))
         assertFalse(chatShowsAttempt(failed, 1_000, listOf(phone("Phone hello again", 2_000))))
-        assertFalse(chatShowsAttempt(failed, 1_000, listOf(ChatTurn("user", "", "Phone hello", 2_000, false))))
+        // A message delivered as native input comes back as a plain user turn.
+        assertTrue(chatShowsAttempt(failed, 1_000, listOf(ChatTurn("user", "", "Phone hello", 2_000, false))))
+        assertFalse(chatShowsAttempt(failed, 1_000, listOf(ChatTurn("assistant", "", "Phone hello", 2_000, false))))
         assertFalse(chatShowsAttempt(failed, 1_000, emptyList()))
         // Only the not-confirmed state resolves: never Refused, and not Ready, Sending, or Sent.
         for (status in listOf(ComposerStatus.Refused, ComposerStatus.Ready, ComposerStatus.Sending, ComposerStatus.Sent)) {
