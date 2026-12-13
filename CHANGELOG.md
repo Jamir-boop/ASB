@@ -42,6 +42,7 @@ ASB has its own release series.
 - Removed: old plans, prototype reports and data, the status mapping page, and local copies of old release notes.
 - Removed: the web (browser) version of the board. Use the board window, the top-bar menu, or the phone.
 - On GNOME, opening an OpenCode session in OpenCode Rune now raises the running Rune window, as the Codex and Claude opens do (with the top-bar extension).
+- README: a new Words section says that ASB calls each board row a session and lists each app's own word for it (chat for Codex, conversation for Antigravity CLI).
 
 ## ASB 1.21.0 - 2026-12-05
 
