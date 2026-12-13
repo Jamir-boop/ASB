@@ -21,7 +21,19 @@ asb setup
 
 Keep `--install-links`: without it, npm 11 links the package to a temporary folder that it then deletes, and `asb` stops working.
 
-`asb setup` asks which parts to set up: the board and ASB Bridge (the default), the board only (`--only board`), or ASB Bridge only (`--only bridge`). For the board, it checks the system as `asb doctor` does, and stops when the engine cannot run. Then it makes the engine start when you sign in, waits for it, and asks which network addresses to turn on. It prints the firewall rule when firewalld or ufw is active. ASB never runs that rule itself. For the bridge, it installs [ASB Bridge](#asb-bridge-optional) for each app that does not have it yet, and does not change a bridge that is already installed.
+`asb setup` sets up the core. It checks the system as `asb doctor` does, and stops when the engine cannot run. Then it makes the engine start when you sign in and waits for it. Then it asks which features to add; each feature is off until you pick it, and an empty answer adds none. `asb setup --add bridge,phone` adds features with no question, and `--yes` adds none. `--address <address>` adds phone access for that address. Phone access asks which network addresses to turn on, and prints the firewall rule when firewalld or ufw is active. ASB never runs that rule itself. [ASB Bridge](#asb-bridge-optional) is installed for each app that does not have it yet; a bridge that is already installed does not change. Setup never turns a feature off. `asb setup --only board` (the core and phone access) and `asb setup --only bridge` work as before.
+
+`asb features list` shows each feature and its state. `asb features add <id>...` and `asb features remove <id>...` turn features on and off; `--json` gives one JSON object. Preferences > Features shows the same list. Removing a feature keeps your data: `remove phone` keeps the paired phones, and `remove panel` keeps the extension files.
+
+| Id | Feature | On and off |
+| --- | --- | --- |
+| `bridge` | ASB Bridge for Codex, Claude Code, and OpenCode (agy: `asb bridge install --agy`) | `asb bridge install` and `uninstall` for the apps that ASB finds |
+| `phone` | Phone access for paired phones and other machines | `asb network enable` and `disable` |
+| `phone-answers` | Answers and approvals from the phone | `asb agent claude-hook` and `codex-hook` `install` and `remove` |
+| `agy-sessions` | Antigravity CLI sessions in the list | `asb agent agy-hook install` and `remove` |
+| `panel` | The GNOME top bar (GNOME Shell 45 or later) | Turns the extension on or off; with npm, `add` first links it |
+| `group` | The machine group | Prints the `asb group join` and `asb group leave` commands |
+| `connector` | Claude and ChatGPT accounts | Prints the `asb connector pair` and `unpair` commands |
 
 ### Check the system
 
@@ -196,9 +208,9 @@ An open board stays open when you install, remove, or switch the start-at-login 
 
 On GNOME Shell 45 to 49, the ASB extension (`asb@jamir-boop.github.io`) shows ASB in the top bar: the sessions that need you, the sessions that work, and all sessions of your machines. See [Top bar (GNOME)](../ASB.md#top-bar-gnome).
 
-- The per-user install (`./install.sh`) adds it when GNOME Shell 45 or later is installed, and turns it on the first time. An update replaces it. An extension with this name that ASB did not install, or a link in its place, stays as it is. `./uninstall.sh` removes the files that the install wrote.
+- The per-user install (`./install.sh`) adds it when GNOME Shell 45 or later is installed, but does not turn it on. To turn it on, run `asb features add panel` or use Preferences > Features. An update replaces it and does not change whether it is on. An extension with this name that ASB did not install, or a link in its place, stays as it is. `./uninstall.sh` removes the files that the install wrote.
 - The .deb, RPM, and Arch packages install it in `/usr/share/gnome-shell/extensions`, and the Nix package in the `share/gnome-shell/extensions` folder of the profile. Turn it on in the Extensions app, or with `gnome-extensions enable asb@jamir-boop.github.io`.
-- With npm, link it one time, then turn it on as above:
+- With npm, `asb features add panel` links it and turns it on. Or link it one time, then turn it on as above:
 
 ```bash
 mkdir -p ~/.local/share/gnome-shell/extensions

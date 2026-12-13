@@ -2,7 +2,11 @@ package local.asb.companion.ui
 
 import java.security.SecureRandom
 import java.util.Locale
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,27 +20,33 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.input.TextFieldValue
 import kotlin.math.roundToInt
 import androidx.compose.ui.Alignment
@@ -235,10 +245,13 @@ internal suspend fun refreshAfterSend(refresh: () -> Unit) {
     refresh()
 }
 
+/** The words in the empty field: the label as an invitation, so `Message (not the answer)` reads `Write a message (not the answer)`. */
+internal fun composerHint(messageLabel: String): String = messageLabel.replace("Message", "Write a message")
+
 /**
- * The composer at the bottom of the chat: the mention list above the multi-line field, the counter and status lines, and
- * the action row. [field] is the field's value with its cursor, which the mention list reads; [onPick] inserts a mention of
- * one item, and [onDismissMention] closes the list.
+ * The composer at the bottom of the chat: the mention list, the counter and status lines, and the input row (the multi-line
+ * field with its Attach button, and Send). [field] is the field's value with its cursor, which the mention list reads;
+ * [onPick] inserts a mention of one item, and [onDismissMention] closes the list.
  */
 @Composable
 internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFieldValue, mention: Mention,
@@ -251,29 +264,16 @@ internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFi
     val colors = activityColors()
     val disabledSend = remember(colors) { disabledSendButtonColors(colors) }
     var attachMenu by remember { mutableStateOf(false) }
+    var focused by remember { mutableStateOf(false) }
     val refusalOpen = showRefusalOpen && composer.isNotLiveRefusal()
     val count = composer.draft.codePointCount(0, composer.draft.length)
     val overLimit = count > limit
     val atLimit = count == limit
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+    // From the bottom, so the input row and the newest line stay in place while the lines above them grow in.
+    Column(Modifier.fillMaxWidth().animateContentSize(tween(180, easing = FastOutSlowInEasing), alignment = Alignment.BottomStart)
+        .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (mention.shown) MentionList(mention, colors, onPick, onDismissMention)
-        OutlinedTextField(
-            value = field,
-            onValueChange = onField,
-            enabled = !composer.locked,
-            maxLines = 6,
-            label = { Text(messageLabel) },
-            placeholder = { Text("Type @ to mention a session") },
-            textStyle = MaterialTheme.typography.bodyMedium,
-            colors = OutlinedTextFieldDefaults.colors(
-                unfocusedBorderColor = colors.edge,
-                disabledTextColor = colors.text,
-                disabledBorderColor = colors.edge,
-                disabledLabelColor = colors.muted,
-            ),
-            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
-        )
         if (composer.draftCut) {
             Text(DRAFT_CUT_NOTICE, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp, color = colors.error,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
@@ -332,39 +332,67 @@ internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFi
         }
         if (cannotReachPc) Text(CHAT_CANNOT_REACH_PC, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp,
             color = colors.muted)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Spacer(Modifier.weight(1f))
-            if (attach) {
-                Box {
-                    TextButton(onClick = { attachMenu = true },
-                        enabled = !composer.locked,
-                        colors = ButtonDefaults.textButtonColors(disabledContentColor = colors.muted),
-                        modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Attach file" }) {
-                        Text("Attach", fontSize = 13.sp)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.text)
+            val fieldShape = RoundedCornerShape(24.dp)
+            // Not disabled while Sending: a disabled field ends the input session and hides the keyboard at each Send. A key typed
+            // meanwhile is dropped (Composer.type returns the locked composer, and chatEdit puts the draft back).
+            BasicTextField(
+                value = field,
+                onValueChange = onField,
+                maxLines = 6,
+                textStyle = textStyle,
+                cursorBrush = SolidColor(colors.accent),
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp).background(colors.track, fieldShape)
+                    .border(1.dp, if (focused) colors.muted else colors.edge, fieldShape)
+                    .onFocusChanged { focused = it.isFocused }
+                    .semantics { contentDescription = messageLabel },
+                decorationBox = { innerTextField ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (attach) {
+                            Box {
+                                IconButton(onClick = { attachMenu = true }, enabled = !composer.locked,
+                                    modifier = Modifier.size(40.dp)) {
+                                    Icon(Icons.Default.Add, contentDescription = "Attach file", modifier = Modifier.size(22.dp),
+                                        tint = if (composer.locked) colors.muted.copy(alpha = .5f) else colors.muted)
+                                }
+                                DropdownMenu(expanded = attachMenu, onDismissRequest = { attachMenu = false }) {
+                                    Text(attachLimitsLine(), fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp,
+                                        color = colors.muted, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
+                                    DropdownMenuItem(text = { Text("Photo") }, onClick = {
+                                        attachMenu = false
+                                        onAttach(AttachmentKind.Photo)
+                                    })
+                                    DropdownMenuItem(text = { Text("File") }, onClick = {
+                                        attachMenu = false
+                                        onAttach(AttachmentKind.File)
+                                    })
+                                }
+                            }
+                        } else Spacer(Modifier.width(16.dp))
+                        Box(Modifier.weight(1f).padding(vertical = 12.dp)) {
+                            if (field.text.isEmpty()) Text(composerHint(messageLabel), style = textStyle, color = colors.muted)
+                            innerTextField()
+                        }
+                        Spacer(Modifier.width(16.dp))
                     }
-                    DropdownMenu(expanded = attachMenu, onDismissRequest = { attachMenu = false }) {
-                        Text(attachLimitsLine(), fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp, color = colors.muted,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
-                        DropdownMenuItem(text = { Text("Photo") }, onClick = {
-                            attachMenu = false
-                            onAttach(AttachmentKind.Photo)
-                        })
-                        DropdownMenuItem(text = { Text("File") }, onClick = {
-                            attachMenu = false
-                            onAttach(AttachmentKind.File)
-                        })
-                    }
-                }
-            }
-            Button(onClick = onSend, enabled = composer.canSend(limit), shape = RoundedCornerShape(8.dp),
-                colors = if (refusalOpen) ButtonDefaults.outlinedButtonColors(contentColor = colors.accent)
-                    else ButtonDefaults.buttonColors(disabledContainerColor = disabledSend.container,
-                        disabledContentColor = disabledSend.content),
-                border = if (refusalOpen) BorderStroke(1.dp, colors.edge) else null,
-                modifier = Modifier.heightIn(min = 48.dp)) {
-                Text(if (composer.status == ComposerStatus.Failed) "Retry" else "Send", fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold)
+                },
+            )
+            val retry = composer.status == ComposerStatus.Failed
+            val canSend = composer.canSend(limit)
+            // One animated fill for both states, so the button changes between the accent and the grey, not snaps.
+            val sendFill by animateColorAsState(
+                if (!canSend) disabledSend.container else if (refusalOpen) colors.background else colors.accent,
+                tween(120), label = "send-fill")
+            FilledIconButton(onClick = onSend, enabled = canSend, shape = CircleShape,
+                colors = IconButtonDefaults.filledIconButtonColors(
+                    containerColor = sendFill,
+                    contentColor = if (refusalOpen) colors.accent else colors.background,
+                    disabledContainerColor = sendFill,
+                    disabledContentColor = disabledSend.content),
+                modifier = Modifier.size(48.dp).then(if (refusalOpen) Modifier.border(1.dp, colors.edge, CircleShape) else Modifier)) {
+                Icon(if (retry) Icons.Default.Refresh else Icons.AutoMirrored.Filled.Send,
+                    contentDescription = if (retry) "Retry" else "Send", modifier = Modifier.size(22.dp))
             }
         }
     }

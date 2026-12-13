@@ -28,6 +28,7 @@ import local.asb.companion.ui.MESSAGE_SENDING
 import local.asb.companion.ui.PHONE_TURN_LABEL
 import local.asb.companion.ui.activityColorsOf
 import local.asb.companion.ui.attachLimitsLine
+import local.asb.companion.ui.composerHint
 import local.asb.companion.ui.disabledSendButtonColors
 import local.asb.companion.ui.draftCountText
 import local.asb.companion.ui.draftLimitAnnouncement
@@ -81,6 +82,11 @@ class ComposerTest {
         // Unsupported shows no line and no composer; an unknown code shows nothing.
         assertNull(messageReasonLine("unsupported"))
         assertNull(messageReasonLine(""))
+    }
+
+    @Test fun theEmptyFieldInvitesAMessageAndKeepsTheLabelSuffix() {
+        assertEquals("Write a message", composerHint("Message"))
+        assertEquals("Write a message (not the answer)", composerHint("Message (not the answer)"))
     }
 
     @Test fun theStateMachineKeepsTheDraftAndTheIdWhenAFailureIsRetried() {

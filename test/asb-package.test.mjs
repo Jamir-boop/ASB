@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ASB_APP_ID } from '../scripts/asb-icon.mjs';
-import { build, checkRuntime, contents, enablePanel, formatStringList, gnomeShellMajor, install, PANEL_UUID, parseStringList, replace, RUNTIME_FILES,
+import { build, checkRuntime, contents, disablePanel, enablePanel, formatStringList, gnomeShellMajor, install, PANEL_UUID, parseStringList, replace, RUNTIME_FILES,
   safeParents, stage, uninstall } from '../scripts/asb-package.mjs';
 
 test('release runtime includes every ASB symbolic icon that the native board loads', async () => {
@@ -295,7 +295,7 @@ test('package commands reject extra arguments before checks or writes and instal
     await assert.rejects(lstat(staged), { code: 'ENOENT' });
     await assert.rejects(lstat(path.join(source, 'dist')), { code: 'ENOENT' });
   }
-  const optional = 'Optional: run "asb bridge install --all" to let your Claude Code and Codex chats message each other.';
+  const optional = 'Optional features (ASB Bridge, phone access, the top bar, and more): run asb features list.';
   assert.equal(run(['install']).split('\n').filter((line) => line === optional).length, 1);
   assert.equal(await readFile(log, 'utf8'), 'runtime\n');
   for (const directory of [codexHome, claudeHome]) await assert.rejects(lstat(directory), { code: 'ENOENT' });
@@ -682,38 +682,37 @@ test('enablePanel appends exactly one enabled UUID and never changes disabled ex
 });
 
 
-test('main prints the exact panel hints and enables only a newly added install with an injected runner', async (t) => {
-  const options = await panelOptions(t);
-  const source = await copySource(path.join(path.dirname(options.dataDir), 'source'));
-  const script = path.join(source, 'scripts/asb-package.mjs');
-  let code = await readFile(script, 'utf8');
-  code = code.replace('const commands = { build, install, uninstall, check: checkRuntime, stage };',
-    "const result = async () => ({ panel: process.env.ASB_TEST_PANEL }); const commands = { install: result, uninstall: result, check: result };");
-  code = code.replace('await enablePanel()', `await enablePanel({ execFile: async (file, args) => {
-    await writeFile(process.env.ASB_TEST_LOG, JSON.stringify([file, args]) + '\\n', { flag: 'a' });
-    if (process.env.ASB_TEST_ENABLE === 'false') throw new Error('Synthetic failure.');
-    return { stdout: '[]' };
-  } })`);
-  await writeFile(script, code);
-  const success = 'ASB added its top-bar extension. Restart GNOME Shell to show it: on X11, press Alt+F2, type r, and press Enter. On Wayland, log out and log in again.';
-  const failure = 'ASB added its top-bar extension. Turn on ASB in the Extensions app, then restart GNOME Shell: on X11, press Alt+F2, type r, and press Enter. On Wayland, log out and log in again.';
-  const update = 'The ASB top-bar extension changed. GNOME Shell loads the new version when it starts again.';
-  for (const [command, panel, enable, hint] of [['install', 'added', true, success], ['install', 'added', false, failure],
-    ['install', 'updated', true, update], ...['same', 'kept', 'none'].map((panel) => ['install', panel, true, '']),
-    ['uninstall', 'added', true, ''], ['check', 'added', true, '']]) {
-    const log = path.join(path.dirname(options.dataDir), 'commands.log');
-    await rm(log, { force: true });
-    const stdout = execFileSync(process.execPath, [script, command], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env, ASB_TEST_PANEL: panel, ASB_TEST_ENABLE: String(enable), ASB_TEST_LOG: log } });
-    assert.equal(stdout, `${JSON.stringify({ panel }, null, 2)}\n${hint ? `${hint}\n` : ''}`);
-    if (command === 'install' && panel === 'added') {
-      const calls = (await readFile(log, 'utf8')).trim().split('\n').map((line) => JSON.parse(line));
-      assert.deepEqual(calls, [['gsettings', ['get', 'org.gnome.shell', 'enabled-extensions']],
-        ...enable ? [['gsettings', ['set', 'org.gnome.shell', 'enabled-extensions', `['${PANEL_UUID}']`]]] : []]);
-    } else await assert.rejects(lstat(log), { code: 'ENOENT' });
-  }
+test('disablePanel preserves other extensions and refuses malformed lists and failed writes', async () => {
+  const calls = [];
+  const execFile = async (file, args) => { calls.push([file, ...args]); return { stdout: `['one', '${PANEL_UUID}', 'two']` }; };
+  assert.equal(await disablePanel({ execFile }), true);
+  assert.deepEqual(calls[1], ['gsettings', 'set', 'org.gnome.shell', 'enabled-extensions', "['one', 'two']"]);
+  assert.equal(await disablePanel({ execFile: async () => ({ stdout: 'invalid' }) }), false);
+  assert.equal(await disablePanel({ execFile: async (file, args) => {
+    if (args[0] === 'set') throw new Error('Failed.');
+    return { stdout: `['${PANEL_UUID}']` };
+  } }), false);
 });
 
+test('main leaves the panel setting alone on first install and upgrade on GNOME 46', async (t) => {
+  const options = await panelOptions(t);
+  const home = path.dirname(options.dataDir);
+  const source = await copySource(path.join(home, 'source'));
+  const script = path.join(source, 'scripts/asb-package.mjs');
+  const code = await readFile(script, 'utf8');
+  await writeFile(script, code.replace('const runtime = await (options.check || checkRuntime)();',
+    'const runtime = { boardOk: false, gnomeShell: 46 };'));
+  const log = path.join(home, 'calls');
+  await writeFile(path.join(home, 'gsettings'), '#!/bin/sh\necho "$@" >> "$HOME/calls"\necho "[]"\n', { mode: 0o755 });
+  const env = { HOME: home, PATH: home, XDG_DATA_HOME: options.dataDir, XDG_CONFIG_HOME: path.join(home, 'config'),
+    XDG_RUNTIME_DIR: path.join(home, 'run'), XDG_STATE_HOME: path.join(home, 'state'), CLAUDE_CONFIG_DIR: path.join(home, '.claude') };
+  const run = () => execFileSync(process.execPath, [script, 'install'], { env, encoding: 'utf8' }).trim().split('\n').at(-1);
+  assert.equal(run(), 'ASB added its top-bar extension. It is off. To turn it on, run: asb features add panel');
+  await writeFile(path.join(source, 'gnome-shell/model.js'), 'Updated.');
+  assert.equal(run(), 'The ASB top-bar extension changed. GNOME Shell loads the new version when it starts again.');
+  assert.equal(run(), '}');
+  await assert.rejects(lstat(log), { code: 'ENOENT' });
+});
 
 for (const kind of ['extension', 'parent', 'file', 'old-shell']) {
   test(`install keeps a linked panel ${kind} path and continues without panel ownership`, async (t) => {

@@ -10,6 +10,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -109,13 +110,21 @@ class SessionsViewModel(
                     offlineFailures = -1
                     learnAddresses = true
                 }
-                val waitMs = notificationMutex.withLock { fetchDashboard() }
+                val archived: Boolean
+                val waitMs = notificationMutex.withLock {
+                    archived = state.value.filter.archived
+                    fetchDashboard(archived = archived)
+                }
                 if (state.value.revoked) return
                 if (learnAddresses && !state.value.offline) {
                     learnAddresses = false
                     try { api.hello() } catch (_: AsbError) {}
                 }
-                withTimeoutOrNull(waitMs) { networkChanges.first { it != seenNetwork } }
+                withTimeoutOrNull(waitMs) {
+                    combine(networkChanges, state) { network, current ->
+                        network != seenNetwork || current.filter.archived != archived
+                    }.first { it }
+                }
             }
         } finally {
             pollMutex.unlock()
@@ -270,10 +279,10 @@ class SessionsViewModel(
         }
     }
 
-    private suspend fun fetchDashboard(force: Boolean = false): Long {
+    private suspend fun fetchDashboard(force: Boolean = false, archived: Boolean = state.value.filter.archived): Long {
         if (state.value.revoked) return 5000L
         return try {
-            val result = api.dashboard(if (force) null else etag, force, etagEngine)
+            val result = api.dashboard(if (force) null else etag, force, etagEngine, archived = archived)
             withContext(Dispatchers.Main.immediate) {
                 ensureActive()
                 val dashboard = when (result) {

@@ -20,7 +20,7 @@ const DESKTOP_ENTRY = `[Desktop Entry]\nType=Application\nName=ASB\nGenericName=
 // Keep this list explicit. A source checkout can contain private local files.
 export const RUNTIME_FILES = [
   'LICENSE', 'package.json', 'install.sh', 'uninstall.sh',
-  'scripts/asb', 'scripts/asb.mjs', 'scripts/asb-setup.mjs', 'scripts/asb-package.mjs', 'scripts/asb-desktop.mjs', 'scripts/asb-service.mjs', 'scripts/asb-engine.mjs', 'scripts/asb-tray.py', 'scripts/asb-agent.mjs', 'scripts/asb-agy-hook.mjs', 'scripts/asb-group.mjs', 'scripts/asb-connector.mjs', 'scripts/asb-usage.mjs', 'scripts/asb-instance.mjs', 'scripts/asb-icon.mjs', 'scripts/asb-board.py', 'scripts/asb-native.py',
+  'scripts/asb', 'scripts/asb.mjs', 'scripts/asb-setup.mjs', 'scripts/asb-features.mjs', 'scripts/asb-package.mjs', 'scripts/asb-desktop.mjs', 'scripts/asb-service.mjs', 'scripts/asb-engine.mjs', 'scripts/asb-tray.py', 'scripts/asb-agent.mjs', 'scripts/asb-agy-hook.mjs', 'scripts/asb-group.mjs', 'scripts/asb-connector.mjs', 'scripts/asb-usage.mjs', 'scripts/asb-instance.mjs', 'scripts/asb-icon.mjs', 'scripts/asb-board.py', 'scripts/asb-native.py',
   'assets/icons/local.asb.AgentSwitchBoard.svg', 'assets/icons/asb-claude-symbolic.svg', 'assets/icons/asb-openai-symbolic.svg', 'assets/icons/asb-opencode-symbolic.svg', 'assets/icons/asb-antigravity-symbolic.svg',
   'assets/icons/asb-machine-symbolic.svg', 'assets/icons/asb-terminal-symbolic.svg', 'assets/icons/asb-drawer-symbolic.svg', 'assets/icons/asb-drawer-filled-symbolic.svg',
   'assets/icons/asb-filter-symbolic.svg', 'assets/icons/asb-chat-symbolic.svg', 'assets/icons/asb-messages-symbolic.svg', 'assets/icons/asb-usage-symbolic.svg',
@@ -167,16 +167,25 @@ export function parseStringList(text) {
 
 export const formatStringList = (list) => `[${list.map((value) => `'${value.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`).join(', ')}]`;
 
-export async function enablePanel({ execFile = command } = {}) {
+const panelArgs = ['org.gnome.shell', 'enabled-extensions'];
+const panelOptions = { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 };
+export async function enabledExtensions({ execFile = command } = {}) {
+  return parseStringList((await execFile('gsettings', ['get', ...panelArgs], panelOptions)).stdout);
+}
+
+async function setPanel(enabled, { execFile = command } = {}) {
   try {
-    const args = ['org.gnome.shell', 'enabled-extensions'];
-    const options = { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 };
-    const list = parseStringList((await execFile('gsettings', ['get', ...args], options)).stdout);
-    if (list === null) return false;
-    if (!list.includes(PANEL_UUID)) await execFile('gsettings', ['set', ...args, formatStringList([...list, PANEL_UUID])], options);
+    const list = await enabledExtensions({ execFile });
+    if (!list) return false;
+    if (list.includes(PANEL_UUID) !== enabled) {
+      const next = enabled ? [...list, PANEL_UUID] : list.filter((item) => item !== PANEL_UUID);
+      await execFile('gsettings', ['set', ...panelArgs, formatStringList(next)], panelOptions);
+    }
     return true;
   } catch { return false; }
 }
+export const enablePanel = (options) => setPanel(true, options);
+export const disablePanel = (options) => setPanel(false, options);
 
 // The engine tier must pass. Without the board tier, the install continues and ASB runs without its window.
 export async function checkRuntime({ env = process.env, platform = process.platform, execFile, node, warn = console.warn } = {}) {
@@ -380,7 +389,7 @@ export async function install(options = {}) {
       finally { process.off('SIGINT', interrupt); process.off('SIGTERM', terminate); }
     }
   }
-  console.log('Optional: run "asb bridge install --all" to let your Claude Code and Codex chats message each other.');
+  console.log('Optional features (ASB Bridge, phone access, the top bar, and more): run asb features list.');
   return installed;
 }
 
@@ -582,9 +591,7 @@ export async function main(args = process.argv.slice(2)) {
     const result = await commands[command](...args.slice(1));
     console.log(JSON.stringify(result, null, 2));
     if (command === 'install' && result.panel === 'added') {
-      console.log(await enablePanel()
-        ? 'ASB added its top-bar extension. Restart GNOME Shell to show it: on X11, press Alt+F2, type r, and press Enter. On Wayland, log out and log in again.'
-        : 'ASB added its top-bar extension. Turn on ASB in the Extensions app, then restart GNOME Shell: on X11, press Alt+F2, type r, and press Enter. On Wayland, log out and log in again.');
+      console.log('ASB added its top-bar extension. It is off. To turn it on, run: asb features add panel');
     } else if (command === 'install' && result.panel === 'updated') {
       console.log('The ASB top-bar extension changed. GNOME Shell loads the new version when it starts again.');
     }

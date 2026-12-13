@@ -2,15 +2,15 @@ package local.asb.companion
 
 import android.Manifest
 import android.app.Notification
+import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import local.asb.companion.data.Thread
 import local.asb.companion.notify.ABOUT_APPROVAL
-import local.asb.companion.notify.ABOUT_DONE
-import local.asb.companion.notify.ABOUT_FAILED
 import local.asb.companion.notify.ABOUT_QUESTION
 import local.asb.companion.notify.BIT_DONE
+import local.asb.companion.notify.BIT_FAILED
 import local.asb.companion.notify.BIT_INPUT
 import local.asb.companion.notify.Cleared
 import local.asb.companion.notify.Event
@@ -56,18 +56,18 @@ class NotifierChannelsTest {
         assertEquals(NotificationManager.IMPORTANCE_HIGH, questions.importance)
         assertEquals(ABOUT_QUESTION, questions.description)
         assertEquals(Uri.parse("android.resource://${app.packageName}/raw/opencode_staplebops_04"), questions.sound)
+    }
 
-        val done = manager.getNotificationChannel("asb_done")
-        assertNotNull(done)
-        assertEquals("Done", done.name)
-        assertEquals(ABOUT_DONE, done.description)
-        assertEquals(Uri.parse("android.resource://${app.packageName}/raw/opencode_staplebops_01"), done.sound)
-
-        val failed = manager.getNotificationChannel("asb_failed")
-        assertNotNull(failed)
-        assertEquals("Failed", failed.name)
-        assertEquals(ABOUT_FAILED, failed.description)
-        assertEquals(Uri.parse("android.resource://${app.packageName}/raw/opencode_nope_03"), failed.sound)
+    @Test fun createChannelsDeletesTheDoneAndFailedChannelsOfAnOlderApp() {
+        for (id in listOf("asb_done", "asb_failed")) {
+            manager.createNotificationChannel(NotificationChannel(id, id, NotificationManager.IMPORTANCE_DEFAULT))
+            assertNotNull(manager.getNotificationChannel(id))
+        }
+        app.notifier.createChannels()
+        assertNull(manager.getNotificationChannel("asb_done"))
+        assertNull(manager.getNotificationChannel("asb_failed"))
+        assertNotNull(manager.getNotificationChannel("asb_input"))
+        assertNotNull(manager.getNotificationChannel("asb_question"))
     }
 
     @Test fun postRoutesInputChangesAndRespectsChannelImportanceAndSummary() {
@@ -75,23 +75,27 @@ class NotifierChannelsTest {
         val aRow = Thread(id = "a-1", title = "Approval row", actionRequired = true)
         val bRow = Thread(id = "b-1", title = "Both row", questionAttention = true, actionRequired = true, questionText = "Also?")
         val dRow = Thread(id = "d-1", title = "Done row", completionAttention = true)
+        val fRow = Thread(id = "f-1", title = "Failed row", failedAttention = true)
 
+        // A Done event and a Failed event are in the same batch and post nothing.
         app.notifier.post(listOf(
             Event(qRow, BIT_INPUT, InputChange.QUESTION),
             Event(aRow, BIT_INPUT, InputChange.APPROVAL),
             Event(bRow, BIT_INPUT, InputChange.BOTH),
             Event(dRow, BIT_DONE),
+            Event(fRow, BIT_FAILED),
         ), "")
 
         val active = manager.activeNotifications.associateBy { it.tag }
         assertEquals("asb_question", active[notificationTag("q-1", BIT_INPUT)]?.notification?.channelId)
         assertEquals("asb_input", active[notificationTag("a-1", BIT_INPUT)]?.notification?.channelId)
         assertEquals("asb_input", active[notificationTag("b-1", BIT_INPUT)]?.notification?.channelId)
-        assertEquals("asb_done", active[notificationTag("d-1", BIT_DONE)]?.notification?.channelId)
+        assertEquals(setOf(notificationTag("q-1", BIT_INPUT), notificationTag("a-1", BIT_INPUT), notificationTag("b-1", BIT_INPUT),
+            "asb-summary"), active.keys)
 
         val summary = active["asb-summary"]?.notification
         assertNotNull(summary)
-        assertEquals("4 alerts: 3 needs input · 1 done", summary?.extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString())
+        assertEquals("3 alerts: 3 needs input", summary?.extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString())
 
         // Dropping question text keeps the notification on asb_question and clears BIG_TEXT.
         app.notifier.dropQuestionText(listOf(qRow.copy(questionText = "")), "")
@@ -102,6 +106,14 @@ class NotifierChannelsTest {
         // Clearing the row cancels the asb_question notification too.
         app.notifier.cancelCleared(listOf(Cleared("q-1", BIT_INPUT)))
         assertNull(manager.activeNotifications.firstOrNull { it.tag == notificationTag("q-1", BIT_INPUT) })
+    }
+
+    @Test fun aDoneOrFailedEventPostsNothing() {
+        app.notifier.post(listOf(
+            Event(Thread(id = "d-2", title = "Done row", completionAttention = true), BIT_DONE),
+            Event(Thread(id = "f-2", title = "Failed row", failedAttention = true, lastOutcome = "limit"), BIT_FAILED),
+        ), "")
+        assertEquals(0, manager.activeNotifications.size)
     }
 
     @Test fun disabledQuestionsChannelSkipsQuestionOnlyAndNotifyInputSwitchControlsBoth() {

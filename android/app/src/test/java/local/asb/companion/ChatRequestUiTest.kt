@@ -102,8 +102,9 @@ class ChatRequestUiTest {
     }
     private fun waitForText(text: String) = waitFor { displayed(text) }
     private fun textField(label: String) = compose.onNode(hasText(label) and hasSetTextAction())
-    private fun enabledSend(): SemanticsNodeInteraction {
-        val send = hasText("Send") and hasClickAction() and isEnabled()
+    // The Send of a card has the word; the composer's Send is an icon with the description.
+    private fun enabledSend(button: SemanticsMatcher = hasText("Send")): SemanticsNodeInteraction {
+        val send = button and hasClickAction() and isEnabled()
         waitFor { compose.onAllNodes(send).fetchSemanticsNodes().size == 1 }
         return compose.onNode(send)
     }
@@ -146,9 +147,9 @@ class ChatRequestUiTest {
 
     @Test fun messageAndAnswerHaveSeparateFieldsAndRoutes() {
         show(row.copy(question = question, canMessage = true))
-        val message = textField("Message (not the answer)")
+        val message = compose.onNode(hasContentDescription("Message (not the answer)") and hasSetTextAction())
         message.performTextInput("A new message")
-        enabledSend().performClick()
+        enabledSend(hasContentDescription("Send")).performClick()
         waitFor { posts.size == 1 && displayed(MESSAGE_SENT) }
         val body = AsbJson.decodeFromString<JsonObject>(posts[0].second)
         assertEquals("/phone/v1/threads/${row.id}/message", posts[0].first)

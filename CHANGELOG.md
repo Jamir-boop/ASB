@@ -4,6 +4,15 @@ ASB has its own release series.
 
 ## Unreleased
 
+- Changed: Android posts session alerts with sound only for `Needs input` (questions and approvals). `Done` and `Failed` keep their card marks without alerts or sound. Settings no longer has their switches. The app deletes their channels at startup. The public lock-screen text is `A session needs your answer`. The group summary reads, for example, `3 alerts: 3 needs input`.
+- Changed: the phone list shows 50 rows at a time. `Show more` adds up to 50. Search shows all matches without `Show more`. The PC sends fewer fields per row and sends archived rows only with `Include archived` on.
+- Changed: the rounded `Write a message` field has a `+` menu for `Photo` and `File` when available. The round send arrow changes to a refresh icon for `Retry`. Type `@` for mentions. The keyboard stays open after `Send`. Chat shows the phone turn at once until the PC returns it or the send fails or is refused. Chat reads every 2 seconds while the session works or a sent turn is pending.
+- Changed: `Jump to latest` is a round down arrow. A small accent dot marks a new reply. TalkBack keeps both labels.
+- Changed: with a saved PC address and an active pairing, Android opens the list directly. A failed read shows `Offline`. Chat, Usage, and Settings slide over the loaded list. Back keeps the scroll position. Dashboard and chat JSON decode off the main thread. The app shares one TLS client per PC. The APK includes a baseline profile.
+
+- Changed: ASB installs a minimal core. `asb setup` sets up the board and the start at login, then asks which features to add, with none picked by default. `asb setup --yes` no longer turns on phone access or installs ASB Bridge; use `--add <id>,...` (for example `--add bridge,phone`). `--only board` and `--only bridge` work as before. Setup and updates never turn a feature off.
+- New: `asb features list|add|remove [--json]` and Preferences > Features show the optional features (ASB Bridge, phone access, phone answers and approvals, Antigravity CLI sessions, the GNOME top bar, the machine group, and Claude and ChatGPT accounts) with their state, and turn them on and off with the existing commands. Removing a feature keeps your data.
+- Changed: a first per-user install adds the GNOME top-bar extension but does not turn it on. Run `asb features add panel` to turn it on. An update keeps it as it is.
 - README: a new Words section says that ASB calls each board row a session and lists each app's own word for it (chat for Codex, conversation for Antigravity CLI).
 - A message from a connector account (Claude Duet, ChatGPT) now starts with a line that names the account as an AI account, not the owner. It never says that it came from the owner's phone.
 - `asb connector pair` and `rename` let you set an app and title for each account. The board, `list`, and the connector show the account name.

@@ -14,6 +14,7 @@ import local.asb.companion.notify.BIT_INPUT
 import local.asb.companion.notify.InputChange
 import local.asb.companion.notify.NotificationRow
 import local.asb.companion.notify.NotificationWords
+import local.asb.companion.notify.PUBLIC_INPUT_WORDS
 import local.asb.companion.notify.PUBLIC_WORDS
 import local.asb.companion.notify.Repost
 import local.asb.companion.notify.actionExtras
@@ -22,12 +23,10 @@ import local.asb.companion.notify.channelFor
 import local.asb.companion.notify.childSpec
 import local.asb.companion.notify.diff
 import local.asb.companion.notify.mergeActionBaseline
-import local.asb.companion.notify.notificationCategory
 import local.asb.companion.notify.notificationId
 import local.asb.companion.notify.notificationRow
 import local.asb.companion.notify.notificationTag
 import local.asb.companion.notify.notificationWords
-import local.asb.companion.notify.publicWords
 import local.asb.companion.notify.shouldPost
 import local.asb.companion.notify.summaryText
 import local.asb.companion.notify.textOffReposts
@@ -115,23 +114,18 @@ class NotificationActionsTest {
         val row = Thread(id = "cl-1", title = "checkout-flow:  wire the retry button", projectName = "checkout-flow",
             machineName = "studio-pc", sourceLabel = "Claude", questionAttention = true, questionText = question)
         assertEquals(NotificationWords("Needs your answer · studio-pc", "checkout-flow: wire the retry button", "Claude", question),
-            notificationWords(row, BIT_INPUT, "studio-pc"))
-        assertEquals("Waiting for approval · studio-pc", notificationWords(row.copy(actionRequired = true), BIT_INPUT, "studio-pc").title)
-        assertEquals("Failed · studio-pc", notificationWords(row.copy(lastOutcome = "failed"), BIT_FAILED, "studio-pc").title)
-        assertEquals("Usage limit · studio-pc", notificationWords(row.copy(lastOutcome = "limit"), BIT_FAILED, "studio-pc").title)
-        assertEquals("Done · travel-laptop", notificationWords(row.copy(remote = true, machineName = "travel-laptop"), BIT_DONE, "studio-pc").title)
-        assertNull(notificationWords(row, BIT_DONE, "studio-pc").bigText)
+            notificationWords(row, "studio-pc"))
+        assertEquals("Waiting for approval · studio-pc", notificationWords(row.copy(actionRequired = true), "studio-pc").title)
+        assertEquals("Needs your answer · travel-laptop",
+            notificationWords(row.copy(remote = true, machineName = "travel-laptop"), "studio-pc").title)
         assertEquals(NotificationWords("ASB", "A session needs attention"), PUBLIC_WORDS)
-        for (kind in listOf(BIT_INPUT, BIT_FAILED, BIT_DONE)) for (outcome in listOf("", "limit")) {
-            val words = publicWords(row.copy(lastOutcome = outcome), kind).toString()
-            for (secret in listOf(question, row.title, "checkout-flow", "studio-pc", "Claude")) assertFalse(secret in words)
-        }
-        assertEquals(Notification.CATEGORY_REMINDER, notificationCategory(BIT_INPUT))
-        assertEquals(Notification.CATEGORY_ERROR, notificationCategory(BIT_FAILED))
-        assertEquals(Notification.CATEGORY_STATUS, notificationCategory(BIT_DONE))
-        assertEquals("3 alerts: 1 needs input · 1 failed · 1 done",
-            summaryText(listOf(notificationTag("a:b", BIT_INPUT), notificationTag("c", BIT_FAILED), notificationTag("d", BIT_DONE))))
-        assertEquals("2 alerts: 1 failed", summaryText(listOf("asb-status", notificationTag("c", BIT_FAILED))))
+        val spec = childSpec(row, "studio-pc")
+        assertEquals(PUBLIC_INPUT_WORDS, spec.public)
+        for (secret in listOf(question, row.title, "checkout-flow", "studio-pc", "Claude")) assertFalse(secret in spec.public.toString())
+        assertEquals(Notification.CATEGORY_REMINDER, spec.category)
+        assertEquals("3 alerts: 3 needs input",
+            summaryText(listOf(notificationTag("a:b", BIT_INPUT), notificationTag("c", BIT_INPUT), notificationTag("d", BIT_INPUT))))
+        assertEquals("2 alerts: 1 needs input", summaryText(listOf("asb-status", notificationTag("c", BIT_INPUT))))
         val board = AsbJson.decodeFromString<Dashboard>(
             """{"threads":[{"id":"cl-1","questionAttention":true,"questionText":"$question"}]}""")
         val saved = AsbJson.encodeToString(update(null, board.threads))
@@ -148,30 +142,28 @@ class NotificationActionsTest {
         assertEquals(listOf(Repost(child, off)), textOffReposts(listOf(child), listOf(off), ""))
         val muted = asking.copy(muted = true, questionAttention = false, actionRequired = true, actionAttention = true)
         assertEquals(listOf(Repost(child, muted)), textOffReposts(listOf(child), listOf(muted), ""))
-        assertNull(childSpec(muted, BIT_INPUT, "studio-pc").words.bigText)
+        assertNull(childSpec(muted, "studio-pc").words.bigText)
         assertEquals(emptyList<Repost>(), textOffReposts(listOf(child.copy(hasBigText = false)), listOf(off), ""))
         assertEquals(emptyList<Repost>(), textOffReposts(listOf(child), listOf(asking), ""))
         assertEquals(emptyList<Repost>(), textOffReposts(listOf(child), listOf(off.copy(remote = true)), "m-2"))
-        val repost = childSpec(off, BIT_INPUT, "studio-pc").copy(whenMs = child.whenMs, onlyAlertOnce = true)
+        val repost = childSpec(off, "studio-pc").copy(whenMs = child.whenMs, onlyAlertOnce = true)
         assertEquals(child.whenMs, repost.publicWhenMs)
     }
 
     @Test fun channelRoutesQuestionToQuestionsAndApprovalOrBothToApprovals() {
-        assertEquals("asb_done", channelFor(BIT_DONE))
-        assertEquals("asb_failed", channelFor(BIT_FAILED))
-        assertEquals("asb_question", channelFor(BIT_INPUT, InputChange.QUESTION))
-        assertEquals("asb_input", channelFor(BIT_INPUT, InputChange.APPROVAL))
-        assertEquals("asb_input", channelFor(BIT_INPUT, InputChange.BOTH))
-        assertEquals("asb_input", channelFor(BIT_INPUT))
+        assertEquals("asb_question", channelFor(InputChange.QUESTION))
+        assertEquals("asb_input", channelFor(InputChange.APPROVAL))
+        assertEquals("asb_input", channelFor(InputChange.BOTH))
+        assertEquals("asb_input", channelFor())
 
         val questionOnly = Thread(id = "q1", questionAttention = true)
         val approvalOnly = Thread(id = "a1", actionRequired = true)
         val both = Thread(id = "b1", questionAttention = true, actionRequired = true)
-        assertEquals("asb_question", childSpec(both, BIT_INPUT, "studio-pc", InputChange.QUESTION).channel)
-        assertEquals("asb_input", childSpec(both, BIT_INPUT, "studio-pc", InputChange.APPROVAL).channel)
-        assertEquals("asb_input", childSpec(both, BIT_INPUT, "studio-pc", InputChange.BOTH).channel)
-        assertEquals("asb_question", childSpec(questionOnly, BIT_INPUT, "studio-pc").channel)
-        assertEquals("asb_input", childSpec(approvalOnly, BIT_INPUT, "studio-pc").channel)
-        assertEquals("asb_input", childSpec(both, BIT_INPUT, "studio-pc").channel)
+        assertEquals("asb_question", childSpec(both, "studio-pc", InputChange.QUESTION).channel)
+        assertEquals("asb_input", childSpec(both, "studio-pc", InputChange.APPROVAL).channel)
+        assertEquals("asb_input", childSpec(both, "studio-pc", InputChange.BOTH).channel)
+        assertEquals("asb_question", childSpec(questionOnly, "studio-pc").channel)
+        assertEquals("asb_input", childSpec(approvalOnly, "studio-pc").channel)
+        assertEquals("asb_input", childSpec(both, "studio-pc").channel)
     }
 }

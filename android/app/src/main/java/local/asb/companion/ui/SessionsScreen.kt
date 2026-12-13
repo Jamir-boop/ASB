@@ -10,6 +10,8 @@ import android.graphics.Typeface
 import android.os.SystemClock
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.ReportDrawnWhen
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.layout.offset
@@ -32,6 +34,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -248,10 +251,13 @@ fun SessionsScreen(
     onChat: (String) -> Unit,
     onUsage: () -> Unit,
     onPairAgain: () -> Unit,
+    covered: Boolean = false,
     questionTap: QuestionTap? = null,
     onQuestionTapDone: () -> Unit = {},
-) = BoxWithConstraints {
+) = BoxWithConstraints(if (covered) Modifier.drawWithContent {}.clearAndSetSemantics {} else Modifier) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    // The list is drawn once it shows rows or the Offline state; `Fully drawn` in logcat then gives the time to content.
+    ReportDrawnWhen { state.dashboard != null || state.offline }
     val lifecycleOwner = LocalLifecycleOwner.current
     val context = LocalContext.current
     val phoneDensity = LocalDensity.current
@@ -270,17 +276,17 @@ fun SessionsScreen(
     var focusSearch by remember { mutableStateOf(false) }
     val searching = searchOpen(searchOpened, state.filter.query)
     val searchFocus = remember { FocusRequester() }
-    var discMenu by remember { mutableStateOf(false) }
+    var discMenu by remember(covered) { mutableStateOf(false) }
     val comfortable = state.view != "compact"
     val rowGap = if (comfortable) COMFORTABLE_CARD_GAP else 0
     val rowHeight = if (comfortable) comfortableCardHeight(cardScale) else compactRowHeight(cardScale)
-    var showFilters by rememberSaveable { mutableStateOf(false) }
+    var showFilters by rememberSaveable(covered) { mutableStateOf(false) }
     // The top bar height in px with its inset, the band, and the chip row: the message pill shows under it.
     var topBarHeight by remember { mutableIntStateOf(0) }
     val pullState = rememberPullToRefreshState()
     val scope = rememberCoroutineScope()
     // The inspector row ID and the long-press point in window pixels. A rotation closes it.
-    var inspector by remember { mutableStateOf<Pair<String, Offset>?>(null) }
+    var inspector by remember(covered) { mutableStateOf<Pair<String, Offset>?>(null) }
     var dismissedWarnings by remember { mutableStateOf(store.dismissedWarnings) }
     fun dismissWarning(provider: Provider) {
         dismissedWarnings = dismissedWarnings + (provider.id to provider.message)
@@ -304,8 +310,9 @@ fun SessionsScreen(
     // A new search or filter starts again at the first page.
     var shown by remember(state.filter) { mutableIntStateOf(ROW_PAGE) }
     // The column flow does not scroll down, so only the one-column list pages its rows.
-    val rows = remember(allRows, shown, flow) { if (flow) allRows else pageRows(allRows, shown) }
+    val rows = remember(allRows, shown, flow, state.filter.query) { if (flow) allRows else pageRows(allRows, shown, state.filter.query) }
     val hiddenRows = allRows.size - rows.size
+    val cardFade = rememberCardFade(rows.isNotEmpty())
     val rowsById = remember(rows) { rows.associateBy { it.id } }
     val rowIndexes = remember(rows) { rows.mapIndexed { index, row -> row.id to index }.toMap() }
     val currentRowIndexes by rememberUpdatedState(rowIndexes)
@@ -357,7 +364,8 @@ fun SessionsScreen(
     val clockRows = visibleRows + listOfNotNull(inspectorRow)
     val clockIntervalMs = if (clockRows.isEmpty()) 0L else clockInterval(clockRows, nowMs) * 1000
     val workingOnly = state.filter.states == setOf("working")
-    val counts = remember(threads, state.filter) { pillCounts(threads, state.filter) }
+    // The counts read only Include archived, so a search or another filter does not count again.
+    val counts = remember(threads, state.filter.archived) { pillCounts(threads, state.filter) }
     fun endpoint(id: String) = if (flow) flowEndpoint(
         id, providerCenters, listOrigin, listSize, listState.layoutInfo, currentRowIndexes, currentPacking.capacity,
         rowHeight * currentDensity, currentPacking.gap * currentDensity, currentDensity,
@@ -376,7 +384,7 @@ fun SessionsScreen(
     // animations off (the setting is read again each time the app comes back).
     var workingStep by remember { mutableIntStateOf(0) }
     var animationsOff by remember { mutableStateOf(false) }
-    val anyWorking = !state.offline && visibleRows.any { it.state == "working" }
+    val anyWorking = !covered && !state.offline && visibleRows.any { it.state == "working" }
     LaunchedEffect(lifecycleOwner, anyWorking) {
         if (anyWorking) lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             animationsOff = systemAnimationsOff(context)
@@ -390,8 +398,8 @@ fun SessionsScreen(
     val workingAlpha = { workingSignAlpha(animationsOff, workingStep) }
     // While Offline, a Working time stays at the last good dashboard and does not count up.
     val workingNowMs = workingClockMs(nowMs, state.offline, state.lastUpdateMs)
-    LaunchedEffect(viewModel, lifecycleOwner, state.revoked) {
-        if (!state.revoked) lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+    LaunchedEffect(viewModel, lifecycleOwner, state.revoked, covered) {
+        if (!covered && !state.revoked) lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             try {
                 awaitCancellation()
             } finally {
@@ -402,19 +410,21 @@ fun SessionsScreen(
             }
         }
     }
-    LaunchedEffect(lifecycleOwner, clockIntervalMs, clockRows, state.revoked) {
-        if (!state.revoked && clockIntervalMs > 0) {
+    // Read at each tick, not a key: a row that scrolls in would restart the effect and set nowMs again, and all cards would recompose.
+    val currentClockRows by rememberUpdatedState(clockRows)
+    LaunchedEffect(lifecycleOwner, clockIntervalMs, state.revoked, covered) {
+        if (!covered && !state.revoked && clockIntervalMs > 0) {
             lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 while (isActive) {
                     nowMs = System.currentTimeMillis()
-                    val resetDelay = clockRows.map { it.limitResetsAtMs }.filter { it > nowMs }.minOrNull()?.minus(nowMs)
+                    val resetDelay = currentClockRows.map { it.limitResetsAtMs }.filter { it > nowMs }.minOrNull()?.minus(nowMs)
                     delay(minOf(clockIntervalMs, resetDelay ?: clockIntervalMs))
                 }
             }
         }
     }
-    LaunchedEffect(lifecycleOwner, state.offline) {
-        if (state.offline) lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+    LaunchedEffect(lifecycleOwner, state.offline, covered) {
+        if (!covered && state.offline) lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (isActive) {
                 nowMs = System.currentTimeMillis()
                 delay(60_000)
@@ -428,13 +438,13 @@ fun SessionsScreen(
         cardBounds.keys.filter { it !in rowsById }.forEach { cardBounds.remove(it) }
         providerCenters.keys.filter { it !in rowsById }.forEach { providerCenters.remove(it) }
     }
-    LaunchedEffect(viewModel, state.dashboard?.messages, rowsById, state.revoked) {
+    LaunchedEffect(viewModel, state.dashboard?.messages, rowsById, state.revoked, covered) {
         if (state.revoked) return@LaunchedEffect
         val messages = state.dashboard?.messages ?: return@LaunchedEffect
         val (play, seen) = newMessages(messages, viewModel.seenMessages, rowsById.keys,
             System.currentTimeMillis(), MESSAGE_FLIGHT_LIMIT - flights.size - petFlights.size)
         viewModel.seenMessages = seen
-        if (play.isEmpty()) return@LaunchedEffect
+        if (covered || play.isEmpty()) return@LaunchedEffect
         val generation = motionGeneration
         // New rows need one layout before their provider centers are available.
         withFrameNanos { }
@@ -480,7 +490,8 @@ fun SessionsScreen(
         delay((next - SystemClock.uptimeMillis()).coerceAtLeast(1))
         highlights = highlights.filterValues { it > SystemClock.uptimeMillis() }
     }
-    LaunchedEffect(flights.isNotEmpty() || petFlights.isNotEmpty()) {
+    LaunchedEffect(covered, flights.isNotEmpty() || petFlights.isNotEmpty()) {
+        if (covered) return@LaunchedEffect
         while (flights.isNotEmpty() || petFlights.isNotEmpty()) {
             withFrameNanos { frameNanos = it }
             val visible = visibleRows.map { it.id }.toSet()
@@ -513,11 +524,11 @@ fun SessionsScreen(
         // As the board Esc and ×: the search and all filters clear.
         viewModel.setFilter(Filter())
     }
-    BackHandler(enabled = !state.revoked && (searching || state.filter != Filter())) { closeSearch() }
+    BackHandler(enabled = !covered && !state.revoked && (searching || state.filter != Filter())) { closeSearch() }
     LaunchedEffect(inspector, inspectorRow) {
         if (inspector != null && inspectorRow == null) inspector = null
     }
-    if (state.dashboard != null && !state.offline && !state.revoked) {
+    if (!covered && state.dashboard != null && !state.offline && !state.revoked) {
         val engine = state.engine
         PollWhileResumed(viewModel, engine, intervalMs = { 5_000L }) { viewModel.refreshSendText(engine) }
     }
@@ -784,7 +795,7 @@ fun SessionsScreen(
         val palette = LocalPalette.current
         val connection = connectionText(serverName, state.offline, state.path?.let(::endpointLabel))
         val settings: @Composable () -> Unit = {
-            var mainMenu by remember { mutableStateOf(false) }
+            var mainMenu by remember(covered) { mutableStateOf(false) }
             Box {
                 IconButton(onClick = { mainMenu = true }) { Icon(Icons.Default.MoreVert, contentDescription = "Main menu") }
                 DropdownMenu(expanded = mainMenu, onDismissRequest = { mainMenu = false }) {
@@ -857,7 +868,9 @@ fun SessionsScreen(
                     onClick = { viewModel.setFilter(Filter(query = state.filter.query)) })
             }
             HorizontalDivider(thickness = 1.dp, color = hexColor(palette.divider))
-            if (state.offline) OfflineBand(offlineBandAge(state.lastUpdateMs, nowMs), !state.refreshing, viewModel::refresh)
+            AnimatedVisibility(state.offline) {
+                OfflineBand(offlineBandAge(state.lastUpdateMs, nowMs), !state.refreshing, viewModel::refresh)
+            }
         }
     }
 
@@ -931,6 +944,8 @@ fun SessionsScreen(
                     // receiver, as the cards have no fill), then the pet sprites and letter.
                     val messageColor = MaterialTheme.colorScheme.primary
                     Canvas(Modifier.matchParentSize().clipToBounds()) {
+                        // Nothing flies most of the time: read no other state then, so a scroll does not redraw this canvas.
+                        if (flights.isEmpty() && petFlights.isEmpty()) return@Canvas
                         for (flight in flights) {
                             val start = endpoint(flight.message.from) ?: continue
                             val end = endpoint(flight.message.to) ?: continue
@@ -973,7 +988,7 @@ fun SessionsScreen(
                                             if (index > 0) drawLine(divider, Offset.Zero, Offset(0f, size.height), 1.dp.toPx())
                                         },
                                 ) {
-                                    items(part, key = { it.id }) { row -> card(row, Modifier.animateItem(CardFade, CardPlacement, null)) }
+                                    items(part, key = { it.id }) { row -> card(row, Modifier.animateItem(cardFade, CardPlacement, null)) }
                                 }
                             }
                         }
@@ -986,7 +1001,7 @@ fun SessionsScreen(
                         }
                         if (rows.isEmpty()) item(key = "empty") { emptyState(Modifier.fillParentMaxSize()) }
                         itemsIndexed(rows, key = { _, row -> row.id }) { index, row ->
-                            Column(Modifier.animateItem(CardFade, CardPlacement, null)) {
+                            Column(Modifier.animateItem(cardFade, CardPlacement, null)) {
                                 // The Pending rows sort first after the pins; a small header leads them (the pill has the count).
                                 if (pendingHeader(rows, index)) Text(PENDING_HEADER, fontSize = 11.sp,
                                     lineHeight = CAPTION_LINE_HEIGHT.sp, color = hexColor(LocalPalette.current.muted),
@@ -1067,7 +1082,19 @@ private fun systemAnimationsOff(context: android.content.Context): Boolean = try
 
 // Card motion: one critically damped spring (about 350 ms) for placement and fade in; a leaving card goes at once.
 private val CardPlacement = spring(dampingRatio = 1f, stiffness = 360f, visibilityThreshold = IntOffset.VisibilityThreshold)
-private val CardFade = spring<Float>(dampingRatio = 1f, stiffness = 360f)
+internal val CardFade = spring<Float>(dampingRatio = 1f, stiffness = 360f)
+
+/**
+ * The fade of a card that comes in: none while the first list arrives, so it shows at once, and [CardFade] after it. The list
+ * lambda must use the value that this returns, not read a flag of its own: the items compose in the measure, after this
+ * SideEffect, so such a flag would already be set when the first cards compose.
+ */
+@Composable
+internal fun rememberCardFade(hasRows: Boolean): FiniteAnimationSpec<Float>? {
+    var listShown by remember { mutableStateOf(false) }
+    SideEffect { if (hasRows) listShown = true }
+    return if (listShown) CardFade else null
+}
 
 /**
  * When the keys change, keep the list at the same row slot (or at its first item with [top]), as the desktop keeps
@@ -1387,11 +1414,18 @@ private fun SessionCard(
                 }
             }
         }
+        // A mark that comes in on a card that is on screen fades in; the marks of a card that scrolls in show at once.
+        val settled = remember { booleanArrayOf(false) }
+        SideEffect { settled[0] = true }
         // Each slot is at least 48 dp inside the card; the read and pin slots keep their places, as on the desktop.
         slots.forEachIndexed { index, control ->
-            if (control != null) Box(Modifier.align(Alignment.TopEnd).offset(x = slotWidth - cornerSlotEnd(slots, index, fontScale).dp)
-                .size(slotWidth)) {
-                CornerButton(control, cornerDescription(row, control), alertIsLimit(row), busy, palette, onCorner)
+            if (control != null) key(control.kind) {
+                val fade = remember { Animatable(if (settled[0]) 0f else 1f) }
+                LaunchedEffect(Unit) { if (fade.value < 1f) fade.animateTo(1f, tween(150)) }
+                Box(Modifier.align(Alignment.TopEnd).offset(x = slotWidth - cornerSlotEnd(slots, index, fontScale).dp)
+                    .size(slotWidth).graphicsLayer { alpha = fade.value }) {
+                    CornerButton(control, cornerDescription(row, control), alertIsLimit(row), busy, palette, onCorner)
+                }
             }
         }
     }

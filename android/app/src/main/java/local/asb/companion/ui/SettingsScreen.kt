@@ -82,8 +82,6 @@ import local.asb.companion.data.otherEngines
 import local.asb.companion.net.AsbApi
 import local.asb.companion.net.AsbError
 import local.asb.companion.net.DashboardResult
-import local.asb.companion.notify.ABOUT_DONE
-import local.asb.companion.notify.ABOUT_FAILED
 import local.asb.companion.notify.ABOUT_INPUT
 import local.asb.companion.notify.ABOUT_LIVE
 import local.asb.companion.notify.LiveService
@@ -133,8 +131,6 @@ fun SettingsScreen(
     var attempt by remember { mutableIntStateOf(0) }
     var confirmUnpair by rememberSaveable { mutableStateOf(false) }
     var license by rememberSaveable { mutableStateOf<String?>(null) }
-    var notifyDone by remember(store) { mutableStateOf(store.notifyDone) }
-    var notifyFailed by remember(store) { mutableStateOf(store.notifyFailed) }
     var notifyInput by remember(store) { mutableStateOf(store.notifyInput) }
     var view by remember(store) { mutableStateOf(store.view) }
     var textScale by remember(store) { mutableFloatStateOf(store.textScale) }
@@ -327,8 +323,6 @@ fun SettingsScreen(
                     HorizontalDivider()
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         SettingsHeading("Notifications")
-                        SettingsSwitch("Done", notifyDone, caption = { SettingsCaption(ABOUT_DONE) }) { notifyDone = it; store.notifyDone = it }
-                        SettingsSwitch("Failed", notifyFailed, caption = { SettingsCaption(ABOUT_FAILED) }) { notifyFailed = it; store.notifyFailed = it }
                         SettingsSwitch("Needs input", notifyInput, caption = { SettingsCaption(ABOUT_INPUT) }) { notifyInput = it; store.notifyInput = it }
                         SettingsSwitch("Live notification", liveNotification, caption = {
                             SettingsCaption(ABOUT_LIVE)

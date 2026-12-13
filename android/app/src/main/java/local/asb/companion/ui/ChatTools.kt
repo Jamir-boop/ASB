@@ -1,5 +1,6 @@
 package local.asb.companion.ui
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -222,9 +223,11 @@ private fun ToolRow(turn: ChatTurn, colors: ActivityColors, stale: Boolean) {
                 Icon(icon, contentDescription = null, modifier = iconModifier,
                     tint = if (turn.state == "failed") colors.error else colors.muted)
             }
+            // Animated only while the arrow shows, so only the tap does it: a label that changes with the tool must not, or the
+            // scroll to the end of the last run would stop short.
             Text(toolRowText(turn, stale, colors), fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp,
                 color = colors.muted, maxLines = if (expanded) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).then(if (overflows) Modifier.animateContentSize() else Modifier),
                 onTextLayout = {
                     overflows = if (expanded) it.lineCount > 2 else it.lineCount == 2 && it.isLineEllipsized(1)
                 })

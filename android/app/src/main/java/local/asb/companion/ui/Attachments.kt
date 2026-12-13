@@ -90,6 +90,10 @@ internal fun readLimitedBytes(input: InputStream, maxBytes: Long = MAX_ATTACHMEN
 
 private val attachmentSeq = AtomicLong(0L)
 
+/** [resolvePickedUri] of each of [uris], off the main thread: a provider of cloud files can block on its calls. */
+internal suspend fun resolvePickedUris(context: Context, uris: List<Uri>): List<PickedAttachment> =
+    withContext(Dispatchers.IO) { uris.map { resolvePickedUri(context, it) } }
+
 /** Resolves display name and size of one system picker [uri] without copying any file into app storage. */
 internal fun resolvePickedUri(context: Context, uri: Uri): PickedAttachment {
     val resolver = context.contentResolver

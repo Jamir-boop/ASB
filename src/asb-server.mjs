@@ -79,17 +79,21 @@ function questionTexts(dashboard, phoneRequests) {
   return rows.length ? createHash('sha256').update(JSON.stringify(rows)).digest('base64url') : '';
 }
 
+const PHONE_OMITTED_FIELDS = ['sessionReference', 'appDeepLink', 'externalId', 'referenceScope', 'sourceId', 'sourceName',
+  'retainedUnreadSource', 'questionPending', 'retainedUnread', 'readStatus', 'nativeUnread', 'remoteCache', 'subagentCount',
+  'sourceNumber', 'opensInRune', 'openChoice', 'canResume', 'opensInKitty'];
+
 // The list text with `questionText` on each row that has a kept question text, and `question` and `approval` on each row with an
 // open phone request of that kind (a row can have both).
-function questionListText(dashboard, phoneRequests, hideMessage, drops, hideResume, includeQuestionText = true) {
+function questionListText(dashboard, phoneRequests, hideMessage, drops, phoneVariant, includeQuestionText = true) {
   const { generatedAtMs: _, ...rest } = dashboard;
-  return JSON.stringify({ ...rest, threads: dashboard.threads.map((row) => {
+  const threads = phoneVariant === 'active' ? dashboard.threads.filter((row) => !row.archived) : dashboard.threads;
+  return JSON.stringify({ ...rest, threads: threads.map((row) => {
     const requests = phoneRequests(row);
     const question = requests.find((request) => request.kind !== 'approval');
     const approval = requests.find((request) => request.kind === 'approval');
     const undelivered = row.provider === 'antigravity' && !row.remote && !row.remoteCache ? drops?.get(row.id) : null;
     const field = {
-      ...(hideResume && row.canResume ? { canResume: undefined } : {}),
       ...(undelivered?.length ? { undelivered } : {}),
       ...(!question ? {} : question.kind === 'next-step'
         ? { question: { requestId: question.requestId, kind: 'next-step', live: question.live, questions: question.questions, appActions: question.appActions,
@@ -99,7 +103,10 @@ function questionListText(dashboard, phoneRequests, hideMessage, drops, hideResu
       ...(hideMessage && row.canMessage === true ? { canMessage: false } : {}),
     };
     const questionText = includeQuestionText ? row[QUESTION_TEXT] : null;
-    return questionText || Object.keys(field).length ? { ...row, ...(questionText ? { questionText } : {}), ...field } : row;
+    if (!phoneVariant && !questionText && !Object.keys(field).length) return row;
+    const result = { ...row, ...(questionText ? { questionText } : {}), ...field };
+    if (phoneVariant) for (const key of PHONE_OMITTED_FIELDS) delete result[key];
+    return result;
   }), summary: { ...(rest.summary || {}) } });
 }
 
@@ -1447,8 +1454,9 @@ export function createAsbServer({
 
     if (url.pathname === '/api/dashboard') {
       try {
+        const phoneVariant = request.headers['x-asb-phone-device-id'] ? (url.searchParams.get('archived') === '1' ? 'all' : 'active') : '';
         // Only `stale=1` takes the saved last list while the first scan has not ended. The phone gateway never asks with it.
-        if (url.searchParams.get('stale') === '1') {
+        if (!phoneVariant && url.searchParams.get('stale') === '1') {
           const stale = await snapshot.staleList();
           if (stale) {
             const entry = listEntry(stale.text, palette, stale.text, 'stale\0');
@@ -1474,7 +1482,6 @@ export function createAsbServer({
           savedTextLists.clear();
         }
         let entry = savedList;
-        const hideResume = Boolean(request.headers['x-asb-phone-device-id']) && dashboard.threads.some((row) => row.canResume);
         const hideMessage = Boolean(phoneDenial(request.headers, 'message'));
         if (url.searchParams.get('text') === '1') {
           // The phone UI takes request cards and canMessage from these rows, not from hello. Cache by rights, never by device.
@@ -1483,22 +1490,22 @@ export function createAsbServer({
           const requests = (row) => phoneRequests(row).filter(({ kind }) => kind === 'approval' ? !hideApprove : !hideAnswer);
           pruneAgyNotes();
           const drops = sendTextReady() && undelivered.size ? undelivered : null;
-          const key = `${+hideAnswer}${+hideApprove}${+hideMessage}${+Boolean(drops)}${+hideResume}`;
+          const key = `${+hideAnswer}${+hideApprove}${+hideMessage}${+Boolean(drops)}${phoneVariant}`;
           const questions = questionTexts(dashboard, phoneRequests);
           if (savedQuestions !== questions) {
             savedQuestions = questions;
             savedTextLists.clear();
           }
-          if (questions || hideMessage || drops || hideResume) {
+          if (questions || hideMessage || drops || phoneVariant) {
             if (!savedTextLists.has(key)) {
-              savedTextLists.set(key, listEntry(text, palette, questionListText(dashboard, requests, hideMessage, drops, hideResume), 'text=1\0'));
+              savedTextLists.set(key, listEntry(text, palette, questionListText(dashboard, requests, hideMessage, drops, phoneVariant), phoneVariant ? `phone-${key}\0` : 'text=1\0'));
             }
             entry = savedTextLists.get(key);
           }
-        } else if (hideMessage || hideResume) {
-          const key = `plain-${+hideMessage}${+hideResume}`;
+        } else if (hideMessage || phoneVariant) {
+          const key = `plain-${+hideMessage}${phoneVariant}`;
           if (!savedTextLists.has(key)) {
-            savedTextLists.set(key, listEntry(text, palette, questionListText(dashboard, () => [], hideMessage, null, hideResume, false)));
+            savedTextLists.set(key, listEntry(text, palette, questionListText(dashboard, () => [], hideMessage, null, phoneVariant, false), phoneVariant ? `phone-${key}\0` : ''));
           }
           entry = savedTextLists.get(key);
         }

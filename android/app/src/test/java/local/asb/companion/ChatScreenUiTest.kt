@@ -11,13 +11,14 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasSetTextAction
-import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
@@ -29,7 +30,9 @@ import androidx.test.core.app.ApplicationProvider
 import java.net.URLDecoder
 import java.util.Collections
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -38,12 +41,15 @@ import local.asb.companion.data.AsbJson
 import local.asb.companion.data.Thread
 import local.asb.companion.data.UndeliveredMessage
 import local.asb.companion.net.AsbApi
+import local.asb.companion.ui.ATTACHMENTS_ON_PC
 import local.asb.companion.ui.AttachmentKind
 import local.asb.companion.ui.ChatScreen
 import local.asb.companion.ui.MESSAGE_FAILED
 import local.asb.companion.ui.MESSAGE_REFUSED_NOT_LIVE
+import local.asb.companion.ui.MESSAGE_SENDING
 import local.asb.companion.ui.MESSAGE_SENT
 import local.asb.companion.ui.MESSAGE_SENT_AT_PROMPT
+import local.asb.companion.ui.PHONE_TURN_LABEL
 import local.asb.companion.ui.PickedAttachment
 import local.asb.companion.ui.SEND_ONLY_NOTE
 import local.asb.companion.ui.undeliveredNotes
@@ -78,7 +84,9 @@ class ChatScreenUiTest {
     private var uploadCount = 0
     private var messageResponse: ((RecordedRequest) -> MockResponse)? = null
     @Volatile private var chatBody = """{"turns":[],"more":false}"""
+    @Volatile private var chatDelayMs = 0L
     private val chatCalls = AtomicInteger(0)
+    private val helloCalls = AtomicInteger(0)
     private val row = Thread(id = "local_1", provider = "claude-desktop-code", title = "Made-up chat", state = "idle",
         canMessage = true)
     private val textChat = """{"turns":[""" +
@@ -93,8 +101,10 @@ class ChatScreenUiTest {
                 override fun dispatch(request: RecordedRequest): MockResponse {
                     val path = request.path.orEmpty()
                     return when {
-                        path == "/phone/v1/hello" -> MockResponse().setBody(
-                            """{"api":1,"deviceId":"0123456789ab","chatTools":false,"files":$files}""")
+                        path == "/phone/v1/hello" -> {
+                            helloCalls.incrementAndGet()
+                            MockResponse().setBody("""{"api":1,"deviceId":"0123456789ab","chatTools":false,"files":$files}""")
+                        }
                         path == "/phone/v1/files" -> {
                             uploads += request
                             val call = ++uploadCount
@@ -109,7 +119,7 @@ class ChatScreenUiTest {
                         path.startsWith("/phone/v1/threads/") && path.contains("/chat") -> {
                             chatPaths += path
                             chatCalls.incrementAndGet()
-                            MockResponse().setBody(chatBody)
+                            MockResponse().setBody(chatBody).setBodyDelay(chatDelayMs, TimeUnit.MILLISECONDS)
                         }
                         path.endsWith("/message") -> {
                             messages += request
@@ -143,10 +153,10 @@ class ChatScreenUiTest {
         chatBody = textChat
         show()
         compose.waitUntil(20_000) { textShown("Answer one") }
-        compose.onNodeWithText("Send").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Send").assertIsNotEnabled()
         compose.onNode(hasSetTextAction()).performTextInput("Hello from the test")
-        compose.onNodeWithText("Send").assertIsEnabled()
-        compose.onNodeWithText("Send").performClick()
+        compose.onNodeWithContentDescription("Send").assertIsEnabled()
+        compose.onNodeWithContentDescription("Send").performClick()
         compose.waitUntil(20_000) { messages.isNotEmpty() }
         assertEquals(1, messages.size)
         assertEquals("/phone/v1/threads/local_1/message", messages[0].path)
@@ -167,8 +177,8 @@ class ChatScreenUiTest {
         assertTrue(oldNote.top < newNote.top)
         assertEquals(0, chatCalls.get())
         compose.onNode(hasSetTextAction()).performTextInput("Hello agy")
-        compose.waitUntil(20_000) { compose.onAllNodes(hasText("Send") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("Send").performClick()
+        compose.waitUntil(20_000) { compose.onAllNodes(hasContentDescription("Send") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("Send").performClick()
         compose.waitUntil(20_000) { messages.isNotEmpty() }
         assertEquals("Hello agy", requestBodyJson(messages[0])["text"]!!.jsonPrimitive.content)
         compose.waitUntil(20_000) { textShown(MESSAGE_SENT_AT_PROMPT) }
@@ -192,13 +202,16 @@ class ChatScreenUiTest {
         compose.onNodeWithText("Photo").performClick()
         assertEquals(AttachmentKind.Photo, pickedKind)
         compose.waitUntil(20_000) { textShown("photo.png, 12 B") }
-        compose.onNodeWithText("Send").performClick()
+        compose.onNodeWithContentDescription("Send").performClick()
         compose.waitUntil(20_000) { messages.isNotEmpty() }
         assertEquals(1, uploads.size)
         assertEquals("photo.png", uploads[0].getHeader("X-ASB-File-Name"))
         val sent = requestBodyJson(messages[0])
         assertEquals(listOf("00000000000000000000000000000001"), (sent["files"] as JsonArray).map { it.jsonPrimitive.content })
-        compose.waitUntil(20_000) { !textShown("photo.png, 12 B") }
+        // The draft chip goes. The sent turn shows the file under its own line, until the chat has the real turn.
+        compose.waitUntil(20_000) { !descriptionShown("Remove photo.png") }
+        assertTrue(textShown(ATTACHMENTS_ON_PC))
+        assertTrue(textShown("photo.png, 12 B"))
     }
 
     @Test fun attachButtonStaysHiddenWhenHelloFilesIsFalse() {
@@ -228,13 +241,13 @@ class ChatScreenUiTest {
         compose.onNodeWithContentDescription("Attach file").performClick()
         compose.onNodeWithText("File").performClick()
         compose.waitUntil(20_000) { textShown("one.png, 10 B") && textShown("two.txt, 12 B") }
-        compose.onNodeWithText("Send").performClick()
+        compose.onNodeWithContentDescription("Send").performClick()
         compose.waitUntil(20_000) { textShown("Too many files. Try again in a minute.") }
         assertEquals(2, uploads.size)
         assertEquals(0, messages.size)
         compose.onNode(hasSetTextAction()).assertTextContains("Check both", substring = true)
         failUploadOnCall = 0
-        compose.onNodeWithText("Send").performClick()
+        compose.onNodeWithContentDescription("Send").performClick()
         compose.waitUntil(20_000) { messages.isNotEmpty() }
         assertEquals(3, uploads.size)
         assertEquals("two.txt", uploads[2].getHeader("X-ASB-File-Name"))
@@ -258,15 +271,18 @@ class ChatScreenUiTest {
         show()
         compose.waitUntil(20_000) { textShown("Answer one") }
         compose.onNode(hasSetTextAction()).performTextInput("Retry me")
-        compose.onNodeWithText("Send").performClick()
-        compose.waitUntil(20_000) { textShown(MESSAGE_FAILED) && textShown("Retry") }
-        compose.onNodeWithText("Retry").performClick()
+        compose.onNodeWithContentDescription("Send").performClick()
+        compose.waitUntil(20_000) { textShown(MESSAGE_FAILED) && descriptionShown("Retry") }
+        // The text that the send showed at once is gone with the failure; Retry shows it again.
+        assertFalse(textShown(PHONE_TURN_LABEL))
+        compose.onNodeWithContentDescription("Retry").performClick()
         compose.waitUntil(20_000) { messages.size == 2 && textShown(MESSAGE_SENT) }
+        assertTrue(textShown(PHONE_TURN_LABEL))
         val first = requestBodyJson(messages[0])
         val second = requestBodyJson(messages[1])
         assertEquals(first["messageId"]!!.jsonPrimitive.content, second["messageId"]!!.jsonPrimitive.content)
         compose.onNode(hasSetTextAction()).performTextInput("Closed now")
-        compose.onNodeWithText("Send").performClick()
+        compose.onNodeWithContentDescription("Send").performClick()
         compose.waitUntil(20_000) { textShown(MESSAGE_REFUSED_NOT_LIVE) }
     }
 
@@ -276,15 +292,63 @@ class ChatScreenUiTest {
         show(clock = { 1_000L })
         compose.waitUntil(20_000) { textShown("Answer one") }
         compose.onNode(hasSetTextAction()).performTextInput("Phone hello")
-        compose.onNodeWithText("Send").performClick()
-        compose.waitUntil(20_000) { textShown(MESSAGE_FAILED) && textShown("Retry") }
+        compose.onNodeWithContentDescription("Send").performClick()
+        compose.waitUntil(20_000) { textShown(MESSAGE_FAILED) && descriptionShown("Retry") }
         assertEquals(1, messages.size)
         val phone = """{"role":"peer","name":"Phone","text":"[Sent from the owner's phone (Pixel) through ASB.]\nPhone hello","atMs":2000,"cut":false,"fromPhone":true}"""
         chatBody = """{"turns":[{"role":"user","text":"Ask one","atMs":1,"cut":false},$phone],"more":false}"""
         compose.waitUntil(20_000) { textShown(MESSAGE_SENT) }
-        assertFalse(textShown("Retry"))
+        assertFalse(descriptionShown("Retry"))
         assertEquals("", compose.onNode(hasSetTextAction()).fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
         assertEquals(1, messages.size)
+    }
+
+    @Test fun pendingTurnShowsBeforeSentKeepsTheFieldAndGoesWhenTheChatHasTheTurn() {
+        // A slow send, to see the screen while the reply is on its way. A known hello, as when the list was open before the chat.
+        chatBody = textChat
+        runBlocking { api.hello("") }
+        messageResponse = { MockResponse().setBody("{}").setBodyDelay(1_500, TimeUnit.MILLISECONDS) }
+        show(clock = { 1_000_000_000L })
+        compose.waitUntil(20_000) { textShown("Answer one") }
+        assertEquals(1, helloCalls.get())
+        val field = compose.onNode(hasSetTextAction())
+        field.performTextInput("Phone fast")
+        compose.onNodeWithContentDescription("Send").performClick()
+        compose.waitUntil(20_000) { textShown(MESSAGE_SENDING) && textShown(PHONE_TURN_LABEL) }
+        // The field is still enabled, so the keyboard stays open. Its lock still holds, and Send cannot send twice.
+        field.assertIsEnabled().assertTextContains("Phone fast")
+        compose.onNodeWithContentDescription("Send").assertIsNotEnabled()
+        field.performTextInput("X")
+        field.assertTextContains("Phone fast")
+        compose.waitUntil(20_000) { textShown(MESSAGE_SENT) && chatCalls.get() >= 2 }
+        assertEquals(1, helloCalls.get())
+        assertEquals(1, messages.size)
+        assertTrue(textShown("Phone fast"))
+        assertTrue(textShown(PHONE_TURN_LABEL))
+        // The PC's clock is far behind the phone's: only the previous turn time (2) matters.
+        val phone = """{"role":"peer","name":"Phone","text":"[Sent from the owner's phone (Pixel) through ASB.]\nPhone fast","atMs":3,"cut":false,"fromPhone":true}"""
+        chatBody = """{"turns":[{"role":"user","text":"Kept","atMs":1,"cut":false},$phone],"more":false}"""
+        compose.waitUntil(20_000) { textShown("Kept") }
+        assertEquals(1, compose.onAllNodesWithText(PHONE_TURN_LABEL).fetchSemanticsNodes().size)
+        assertEquals(1, compose.onAllNodesWithText("Phone fast").fetchSemanticsNodes().size)
+        assertEquals(1, messages.size)
+    }
+
+    @Test fun composerStartsAtTheBottomWhileTheFirstChatLoadsAndTheListStartsAtTheEnd() {
+        chatDelayMs = 1_500
+        chatBody = (1..30).joinToString(",", """{"turns":[""", """],"more":false}""") {
+            """{"role":"assistant","text":"Made-up reply $it","atMs":$it,"cut":false}"""
+        }
+        show()
+        compose.waitUntil(20_000) { chatCalls.get() > 0 && descriptionShown("Send") }
+        val send = compose.onNodeWithContentDescription("Send")
+        val before = send.assertIsDisplayed().getUnclippedBoundsInRoot()
+        val screen = compose.onRoot().getUnclippedBoundsInRoot()
+        assertTrue(before.top > screen.bottom * .7f)
+        compose.waitUntil(20_000) { textShown("Made-up reply 30") }
+        val after = send.assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertEquals(before, after)
+        assertFalse(textShown("Made-up reply 1"))
     }
 
     @Test fun largeMarkdownTableRendersAndScrollsWithoutCrashing() {

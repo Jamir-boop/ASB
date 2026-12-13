@@ -8,36 +8,44 @@ screen. A pasted pairing link works the same way. When
 the app is already paired, the link changes nothing and a short message says
 to unpair first.
 The user checks the PC and certificate fingerprint before the app sends the
-pairing request. Authenticated hello must succeed before the session list
-opens. Connection information shows the real server name and ASB version.
+pairing request. Connection information shows the real server name and ASB version.
 Settings shows the connection, Persistent unread, the theme source, the view,
 notification switches, background check controls, and licenses.
+
+With a saved PC address and an active pairing, the app opens the list without a
+check screen. If the first read fails, the list shows `Offline`. Chat, Usage,
+and Settings slide in and out. The list stays loaded under them, so Back shows
+it at once at the same scroll position. The app decodes dashboard and chat JSON
+off the main thread and shares one TLS client per PC. The APK includes a baseline
+profile.
+
 The app requests notification permission once after verified pairing. Settings
 can request permission again or open Android notification settings.
 
 Background checks use WorkManager with a 15-minute period and a connected network.
 Android and HyperOS can delay these checks. Foreground updates save the attention
-baseline without notifications. Background updates can show Done, Failed, and
-Needs input notifications with Open on PC and Mark read actions.
-The words match the card: the title is the card state word and the machine
-(`Needs your answer · studio-pc`, `Waiting for approval · studio-pc`,
-`Failed · studio-pc`, `Usage limit · studio-pc`, `Done · studio-pc`), the text
-is the card title (or `Untitled session`), and the subtext is the app. When 2
-or more show, they share one app group with the app's own summary, which counts
-the alerts, then each kind (`3 alerts: 1 needs input · 1 failed · 1 done`); the summary posts also while the
-app is open, because a group with no summary is one that Android auto-groups.
+baseline without notifications. Background updates post session notifications
+with sound only for `Needs input`. Actions can include `Open on PC` and `Mark read`.
+`Done` and `Failed` keep their card marks but post no notification and play no
+sound on the phone. Settings no longer has those two switches. At startup the
+app deletes the `asb_done` and `asb_failed` channels.
+
+The title names the request and the machine (`Needs your answer · studio-pc`
+or `Waiting for approval · studio-pc`). The text is the card title (or
+`Untitled session`), and the subtext is the app. Two or more alerts share a
+group summary, for example `3 alerts: 3 needs input`. The app also posts the
+summary while open so that Android does not make its own group.
 While the PC switch for message text is on, the PC sends the pending question
 (`questionText`), and the Needs input notification shows it as expanded text.
 When the switch goes off or the question is gone or muted, the next good read
 posts any remaining Needs input notification without the question, with no
 sound and at its old time.
-Only the private version has the question; the public version keeps `ASB` and
-the kind only: `A session needs your answer`, `A task failed`, `A task hit a
-usage limit`, or `A task is done` (the group summary and the Connection
-notification keep `A session needs attention`). Each switch in Settings has a
-caption with what it covers. Done and Failed match their channel descriptions,
-and Needs input covers both the Approvals (`asb_input`) and Questions
-(`asb_question`) channels. The Live
+Only the private version has the question. The public lock-screen version shows
+`ASB` and `A session needs your answer`. The group summary and the Connection
+notification keep `A session needs attention`. The `Needs input` switch in
+Settings says `A session waits for your answer or approval.` It covers Questions
+(`asb_question`, sound `opencode_staplebops_04`) and Approvals (`asb_input`,
+sound `opencode_staplebops_02`). The Live
 notification text has two groups, `Pending: ` with up to 3 pending titles (in the cards' order)
 and `+N more`, then `Working: ` with the working titles and `+N more`; a group with no rows is left out. The title
 leaves out a zero count (`13 pending`, `2 working`). Its public version keeps only the counts. On a locked phone, Android shows the version
@@ -50,24 +58,20 @@ apps with notification access, and to a paired watch.
 check while the app is open does not save the baseline. Unpair removes the
 saved pairing and the app's notifications. Phone acceptance for Phase 7 is pending.
 
-A background read (the live service or the check) also cancels the notification
-of each kind whose mark is clear on the row now, for example Done after the user
-read the session on the PC. Android keeps about 50 notifications for one app and
+A background read (the live service or the check) cancels a session alert when
+the row no longer needs input. Android keeps about 50 notifications for one app and
 then drops new ones, so old notifications must go. The mark on the row decides,
 not a change since the last read: when the user reads a session while the app is
 open, its notification goes at the first read after the app goes to the
 background. A session that is missing from the read and a first read with no
-saved baseline keep their notifications. A second result of the same session
-between two reads (the mark stays set, the result time is newer) posts again.
+saved baseline keep their notifications.
 A new question posts a Needs input alert even while an approval stays open,
 and a new approval does the same while a question stays open. If both change
-in one read, one alert names both. Closing a request alone does not alert.
+in one read, one alert names both and uses the Approvals channel. Closing a request alone does not alert.
 During a timed mute, each request can alert only if the PC marks it as new
 since the start of the mute.
-A usage limit does not hide a mark: a
-task that a usage limit stops posts a Failed notification with the title
-`Usage limit` once, and the reset posts nothing. A read from an engine other
-than the paired PC also keeps the notifications of sessions of other machines,
+A usage limit keeps the failure mark but gives no alert. A read from an engine
+other than the paired PC also keeps the notifications of sessions of other machines,
 because that engine starts the row of such a session with no mark. A read from
 the paired PC cancels them like the notifications of local sessions. The
 session screen cancels nothing.
@@ -135,8 +139,8 @@ when not or when the PC is offline. For 60 seconds after a row gets a new open
 question or approval (a new request ID), it reads every 5 seconds. A new
 request on a row that already needs input posts the Needs input alert again.
 The saved baseline holds the open request ID of each row (32 hex characters),
-never request text. It shows Done, Failed, and Needs input
-alerts after the read that finds them. When the screen is off, Android can put
+never request text. The service posts only `Needs input` alerts after the read
+that finds them. When the screen is off, Android can put
 the phone to sleep and delay these reads and alerts, sometimes by many minutes,
 until the phone wakes again. When the service is off, the 15-minute background
 check shows these alerts. When the service or the screen read the dashboard
@@ -217,7 +221,9 @@ older PC). With message text on, tap a live Antigravity CLI card with
 `/chat` request and shows `Chat history is not read for Antigravity CLI sessions.
 Messages are typed into the session on the PC.` For readable rows, the chat screen
 loads `/phone/v1/threads/<id>/chat` (30 turns, with `tools=1` when `hello` sets
-`chatTools`) every 5 seconds while it is on screen and stops when it leaves.
+`chatTools`). It reads every 2 seconds while the session works or a sent message
+has not yet appeared in the chat from the PC. Otherwise it reads every 5 seconds.
+It stops when you leave the screen.
 At the top of the list, `Show older turns` loads one page when the PC offers it.
 The visible turn stays in place. The app keeps at most 300 text turns while the
 chat is open, in memory only. If the page fails, tap `Cannot load older turns.
@@ -259,9 +265,10 @@ the same column. Sent attachments on a phone
 turn show under `View these files on the PC.` with each file's name and size at 12 sp.
 
 An empty chat shows `No messages yet.` With `more: true` the top shows `Older
-turns are not shown.` While scrolled up, `Jump to latest` shows above the composer.
-It changes to `New reply · Jump to latest` only when an assistant or peer turn is
-new or changes. If you are at the end, the list stays there when the keyboard
+turns are not shown.` While you read older turns, a round down-arrow button
+shows above the composer. TalkBack says `Jump to latest`. A new or changed
+assistant or peer turn adds a small accent dot. TalkBack then says
+`New reply · Jump to latest`. If you are at the end, the list stays there when the keyboard
 opens or the composer grows. After `Sent.`, the list goes to the end so that the new
 phone turn shows; a failed or refused send does not move it. A 404 `Route is not available.`
 clears the turns and shows `Turn on Send message text to phones on the PC to see
@@ -279,7 +286,13 @@ With `live: false` the card shows only the question and its `unavailable` line
 (default `Open the session on the PC to answer.`). A 409 or 429 reply shows the
 PC's `error` text on the card.
 While the PC sends `canMessage: true` for the row (hello `message`), the chat screen
-has a `Message` field at the bottom that grows up to 6 lines. The send limit is
+has one rounded field at the bottom. It grows up to 6 lines. The empty field
+shows `Write a message`, or `Write a message (not the answer)` while a question
+is open. The round `Send` button on the right shows a send arrow. For `Retry`,
+it shows a refresh icon. The keyboard stays open after `Send`. In a readable
+chat, the text shows at once as a phone turn. The turn from the PC replaces it
+when it arrives. If the send fails or the PC refuses it, the temporary turn goes
+away. The send limit is
 12,000 code points (4,000 for Antigravity CLI). At 90% of the limit, the field
 shows a count, for example `10,800 / 12,000`. At the limit, the count adds
 `· Limit reached` in the error color and TalkBack says `12,000 character limit reached`
@@ -290,7 +303,7 @@ up to 20,000 code points. If an edit exceeds that limit, the composer shows
 `Text was cut to 20,000 characters.` until the next edit. The count and the lines
 under the field use 12 sp with an 18 sp line height (a failed or refused status
 uses 13 sp). The send
-status shows on its own line above the action row:
+status shows on its own line above the field:
 Sending; `Sent.` (or `Sent. The session reads it while it works.` for a
 working row, or `Sent. The session gets it when it is at its prompt.` for a
 send-only Antigravity CLI row). A thin progress bar shows during the send. If the session has a chat, the app reads it again at once and after 2 s.
@@ -313,11 +326,11 @@ and `Send` uses an outline until the refusal clears. Another 400, 404, 409,
 413, or 429 shows the PC's `error` text and keeps the draft. An edit makes a new
 message ID. The send waits up to 35 s for the reply, above the PC's 25 s call to
 another machine of the group. When the PC sets `files` in `hello` and the row has
-`canAttach: true`, `Attach` opens a menu headed `Up to 4 files, 10 MiB each` with
-`Photo` and `File` pickers.
+`canAttach: true`, the `+` button inside the field on the left opens the `Attach`
+menu. It shows `Up to 4 files, 10 MiB each` and the `Photo` and `File` pickers.
 
-The empty, focused `Message` field shows `Type @ to mention a session`. Typing `@`
-opens a list above the field with a `Tap a session to insert · N matches` header and a
+The field no longer shows a mention hint. Type `@` to open a list above the field
+with a `Tap a session to insert · N matches` header and a
 dismiss button. When more than 8 sessions match, the header reads, for example,
 `Tap a session to insert · 8 of 12 matches, type more to narrow`. Back also closes it. The list shows 5 rows at a time (with the
 keyboard open, 4 on a window at least 800 dp tall, else 3), with a scroll indicator
@@ -425,7 +438,7 @@ inspector has a scrim behind it.
 
 The phone shows questions and approvals at the end of chat, above the message
 field. Open the chat to see the current request. If a request arrives while
-you read older turns, **New reply · Jump to latest** takes you to the request.
+you read older turns, tap the down arrow to go to the request.
 A tap on a Needs input notification opens the same chat. For rows that do not
 offer chat or messaging, the requests show in the session inspector instead.
 
@@ -497,6 +510,12 @@ wider window, for example landscape, shows the desktop Column Flow: 240 dp
 target columns, filled down and then across, with horizontal scrolling. After
 a rotation, the first visible session stays in view. Filters, search, the view,
 and open sheets stay the same.
+
+The single list shows the first 50 rows. `Show more (50)` adds up to 50 more.
+Column Flow shows all rows. Search checks every row the PC sends. While the
+search has text, the list shows all matches without `Show more`. The PC omits
+desktop-only fields and, by default, archived rows. The phone requests archived
+rows (`?archived=1`) only when `Include archived` is on.
 
 The top bar has a 1 dp line under it. In one list, it has two rows. The first
 row is at least 48 dp high: the ASB disc, the connection text, Search, and
@@ -810,8 +829,7 @@ repository's MIT license in `app/src/main/assets/licenses/asb-LICENSE.txt`.
 The Codex and Claude marks are the ASB desktop marks from `assets/icons/`
 (Simple Icons, CC0). Brand rights remain with their owners.
 
-Notification sounds use audio from opencode: `staplebops-01.mp3` (Done),
-`staplebops-02.mp3` (Approvals), and `nope-03.mp3` (Failed) are unchanged from
+Notification sounds use audio from opencode. `staplebops-02.mp3` (Approvals) is unchanged from
 commit `fe87944b6ae85422db64c751b6d6ee488b0d7f1c` under
 `packages/ui/src/assets/audio/`; `opencode_staplebops_04.mp3` (Questions) is
 encoded from opencode `staplebops-04.wav` at original loudness.

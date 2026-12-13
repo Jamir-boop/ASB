@@ -7,6 +7,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import local.asb.companion.data.AsbJson
+import local.asb.companion.data.ChatAttachment
 import local.asb.companion.data.ChatReply
 import local.asb.companion.data.ChatTurn
 import local.asb.companion.data.Palette
@@ -17,11 +18,15 @@ import local.asb.companion.net.AsbApi
 import local.asb.companion.net.NO_CHAT
 import local.asb.companion.net.ROUTE_NOT_AVAILABLE
 import local.asb.companion.ui.CHAT_FAILED
+import local.asb.companion.ui.CHAT_POLL_FAST_MS
 import local.asb.companion.ui.CHAT_POLL_MS
 import local.asb.companion.ui.Composer
 import local.asb.companion.ui.ComposerStatus
 import local.asb.companion.ui.chatShowsAttempt
+import local.asb.companion.ui.chatShowsPending
 import local.asb.companion.ui.hasNewChatReply
+import local.asb.companion.ui.pendingPhoneTurn
+import local.asb.companion.ui.phoneTurnText
 import local.asb.companion.ui.CHAT_REFRESH_CHECK
 import local.asb.companion.ui.CHAT_REFRESH_FAILED
 import local.asb.companion.ui.ChatEntry
@@ -35,6 +40,7 @@ import local.asb.companion.ui.chatEntries
 import local.asb.companion.ui.chatFailureNotice
 import local.asb.companion.ui.chatFooterLine
 import local.asb.companion.ui.chatOffered
+import local.asb.companion.ui.chatPollPeriodMs
 import local.asb.companion.ui.chatPolls
 import local.asb.companion.ui.chatReadable
 import local.asb.companion.ui.chatStateAfter
@@ -296,6 +302,33 @@ class ChatScreenTest {
         assertEquals(2, loads)
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun thePollReadsFasterWhileTheSessionWorksOrASendIsUnconfirmed() = runTest {
+        assertEquals(5_000L, chatPollPeriodMs(false, false))
+        assertEquals(2_000L, chatPollPeriodMs(true, false))
+        assertEquals(2_000L, chatPollPeriodMs(false, true))
+        assertEquals(2_000L, chatPollPeriodMs(true, true))
+        // The period is read after each load. Change it at the second read without restarting the flow.
+        var loads = 0
+        val job = launch {
+            chatPolls(periodMs = { chatPollPeriodMs(sessionWorks = loads == 1, sendUnconfirmed = false) }) {
+                loads++
+                AsbApi.ChatResult.NotModified
+            }.collect {}
+        }
+        runCurrent()
+        assertEquals(1, loads)
+        advanceTimeBy(CHAT_POLL_FAST_MS - 1)
+        assertEquals(1, loads)
+        advanceTimeBy(2)
+        assertEquals(2, loads)
+        advanceTimeBy(CHAT_POLL_MS - 2)
+        assertEquals(2, loads)
+        advanceTimeBy(2)
+        assertEquals(3, loads)
+        job.cancel()
+    }
+
     @Test fun assistantTurnLabelFollowsTheSessionProvider() {
         val assistant = ChatTurn("assistant", "", "Hi", 1, false)
         assertEquals("Codex", chatTurnLabel(assistant, "codex"))
@@ -351,6 +384,31 @@ class ChatScreenTest {
         val recovered = chatStateAfter(refresh2, AsbApi.ChatResult.Shown(reply, "\"next\""))
         assertFalse(recovered.failed)
         assertNull(chatFailureNotice(recovered))
+    }
+
+    @Test fun aPendingTurnMatchesOnlyANewerPhoneTurnEvenWithAClockOffset() {
+        fun phone(text: String, atMs: Long) = ChatTurn("peer", "Phone",
+            "[Sent from the owner's phone (Pixel) through ASB.]\n$text", atMs, false, fromPhone = true)
+        // The PC can be far behind the phone's time. The water mark is only the PC's newest turn, even out of order.
+        val pending = pendingPhoneTurn(" Phone hello ", emptyList(), listOf(phone("Before", 20), phone("Older", 10)))
+        assertEquals(20L, pending.atMs)
+        assertTrue(pending.fromPhone)
+        assertEquals("Phone hello", phoneTurnText(pending.text))
+        assertTrue(chatShowsPending(pending, phone("Phone hello", 21)))
+        assertTrue(chatShowsPending(pending, phone("Attached file: a.txt (500 B)\nPhone hello", 22)))
+        // Older, equal, another text, or the same text not from the phone cannot match.
+        assertFalse(chatShowsPending(pending, phone("Phone hello", 19)))
+        assertFalse(chatShowsPending(pending, phone("Phone hello", 20)))
+        assertFalse(chatShowsPending(pending, phone("Other", 21)))
+        assertFalse(chatShowsPending(pending, ChatTurn("user", "", "Phone hello", 21, false)))
+        assertFalse(chatShowsPending(pending, phone("Phone hello", 21).copy(fromPhone = false)))
+        // The engine can cut a long turn; only the start matters. The first send to an empty chat has no earlier turn to beat.
+        val long = pendingPhoneTurn("x".repeat(3_000), emptyList(), emptyList())
+        assertEquals(Long.MIN_VALUE, long.atMs)
+        assertTrue(chatShowsPending(long, phone("x".repeat(200) + "…", 1)))
+        assertFalse(chatShowsPending(long, phone("x".repeat(199) + "…", 1)))
+        val files = listOf(ChatAttachment("a.txt", 500))
+        assertEquals(files, pendingPhoneTurn("", files, null).attachments)
     }
 
     @Test fun aNotConfirmedAttemptResolvesOnlyOnItsOwnPhoneTurnAfterItsStart() {

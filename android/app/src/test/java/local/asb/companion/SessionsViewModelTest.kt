@@ -152,6 +152,20 @@ class SessionsViewModelTest {
         server.takeRequest()
     }
 
+    @Test fun includeArchivedWakesPollWithoutAdvancingTime() = runBlocking {
+        val model = model()
+        server.enqueue(response(Dashboard(1)))
+        server.enqueue(helloReply)
+        poll(model)
+        await { baselines.isNotEmpty() }
+        assertEquals("/phone/v1/dashboard", server.takeRequest().path)
+        takeHello()
+        server.enqueue(response(Dashboard(1), "archived"))
+        model.setFilter(Filter(archived = true))
+        await { server.requestCount == 3 }
+        assertEquals("/phone/v1/dashboard?archived=1", server.takeRequest().path)
+    }
+
     @Test fun pollingRetainsEtagAndDashboardOn304AndUsesOnlyApprovedIntervals() = runBlocking {
         val working = Dashboard(1, refreshIntervalMs = 2000,
             threads = listOf(Thread(id = "one", state = "working", completionAttention = true)))

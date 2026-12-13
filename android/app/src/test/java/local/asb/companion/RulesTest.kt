@@ -670,13 +670,24 @@ class RulesTest {
 
     @Test fun pageRowsShowsTheFirstPageAndMoreOnEachStep() {
         val rows = (1..250).map { Thread(id = "row$it", provider = "codex", providerLabel = "Codex") }
-        assertEquals(100, ROW_PAGE)
-        assertEquals((1..100).map { "row$it" }, pageRows(rows, ROW_PAGE).map { it.id })
-        assertEquals(200, pageRows(rows, ROW_PAGE * 2).size)
-        assertEquals(250, pageRows(rows, ROW_PAGE * 3).size)
-        assertEquals(3, pageRows(rows.take(3), ROW_PAGE).size)
-        assertEquals(30, showMoreCount(130 - ROW_PAGE))
+        assertEquals(50, ROW_PAGE)
+        assertEquals((1..50).map { "row$it" }, pageRows(rows, ROW_PAGE, "").map { it.id })
+        assertEquals(100, pageRows(rows, ROW_PAGE * 2, "").size)
+        assertEquals(250, pageRows(rows, ROW_PAGE * 6, "").size)
+        assertEquals(3, pageRows(rows.take(3), ROW_PAGE, "").size)
+        assertEquals(30, showMoreCount(80 - ROW_PAGE))
         assertEquals(ROW_PAGE, showMoreCount(250 - ROW_PAGE))
+    }
+
+    @Test fun aSearchShowsEveryMatchAndABlankQueryPages() {
+        val rows = (1..120).map { Thread(id = "row$it", provider = "codex", providerLabel = "Codex", title = if (it % 2 == 0) "red $it" else "blue $it") }
+        fun shownIds(query: String) = pageRows(filteredRows(rows, Filter(query = query)), ROW_PAGE, query).map { it.id }
+        assertEquals(ROW_PAGE, shownIds("").size)
+        assertEquals(ROW_PAGE, shownIds("  ").size)
+        // 60 rows match, more than one page, and all of them show.
+        assertEquals(60, shownIds("red").size)
+        assertEquals(120, shownIds("codex").size)
+        assertEquals(emptyList<String>(), shownIds("green"))
     }
 
     @Test fun copyReferenceAndMuteRules() {
@@ -724,5 +735,28 @@ class RulesTest {
         assertEquals("~\\src", homePath("C:\\Users\\dev\\src"))
         assertEquals(EmptyAction.NONE, emptyStateAction(hasDashboard = false, hasThreads = false, offline = true))
         assertEquals(EmptyAction.CLEAR, emptyStateAction(hasDashboard = true, hasThreads = true, offline = true))
+    }
+
+    @Test fun pillCountsCountTheRowsOfTheirFiltersWithoutASortAndOnlyArchivedChangesThem() {
+        val rows = listOf(
+            Thread(id = "a", pending = true, state = "waiting"),
+            Thread(id = "b", state = "working", workingSinceMs = now, drawer = true),
+            Thread(id = "c", state = "working", pending = true, archived = true),
+            Thread(id = "d", state = "idle", unread = true, drawer = true, archived = true),
+            Thread(id = "e", state = "idle"),
+            Thread(id = "f", state = "unknown", pending = true, drawer = true),
+        )
+        for ((archived, expected) in listOf(false to PillCounts(pending = 2, working = 1, drawer = 2),
+            true to PillCounts(pending = 3, working = 2, drawer = 3))) {
+            val base = Filter(archived = archived)
+            assertEquals(expected, pillCounts(rows, base))
+            // The same rows as the three filters of the list, and a search or another filter changes no count.
+            assertEquals(expected, PillCounts(
+                filteredRows(rows, base.copy(pendingOnly = true)).size,
+                filteredRows(rows, base.copy(states = setOf("working"))).size,
+                filteredRows(rows, base.copy(drawerOnly = true)).size,
+            ))
+            assertEquals(expected, pillCounts(rows, base.copy(query = "none", app = "codex", states = setOf("idle"), drawerOnly = true)))
+        }
     }
 }

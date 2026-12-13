@@ -76,7 +76,7 @@ class EventsTest {
         assertEquals(Event(next, BIT_INPUT, InputChange.APPROVAL), event)
         assertEquals(notificationTag(previous.key, BIT_INPUT), notificationTag(event.row.key, event.kind))
         assertEquals(notificationId(previous.key, BIT_INPUT), notificationId(event.row.key, event.kind))
-        assertFalse(childSpec(event.row, event.kind, "Test PC", event.inputChange).onlyAlertOnce)
+        assertFalse(childSpec(event.row, "Test PC", event.inputChange).onlyAlertOnce)
         assertEquals(Mark(BIT_INPUT, approvalRequestId = "b", questionRequestId = ""), update(null, listOf(next))[row.key])
     }
 
@@ -107,7 +107,7 @@ class EventsTest {
         for (previous in listOf(approving, withQuestion(approving, "a"))) {
             val event = diff(update(null, listOf(previous)), listOf(next)).single()
             assertEquals(Event(next, BIT_INPUT, InputChange.QUESTION), event)
-            val words = childSpec(event.row, event.kind, "Test PC", event.inputChange).words
+            val words = childSpec(event.row, "Test PC", event.inputChange).words
             assertEquals("Needs your answer · Test PC", words.title)
             assertEquals("Question b?", words.bigText)
         }
@@ -123,7 +123,7 @@ class EventsTest {
         val next = withQuestion(approval("b"), "q2")
         val event = diff(update(null, listOf(previous)), listOf(next)).single()
         assertEquals(Event(next, BIT_INPUT, InputChange.BOTH), event)
-        val words = childSpec(event.row, event.kind, "Test PC", event.inputChange).words
+        val words = childSpec(event.row, "Test PC", event.inputChange).words
         assertEquals("Waiting for approval · Needs your answer · Test PC", words.title)
         assertEquals("Question q2?", words.bigText)
     }
@@ -152,7 +152,7 @@ class EventsTest {
         for ((next, change) in listOf(newerQuestion to InputChange.QUESTION, newerApproval to InputChange.APPROVAL)) {
             val event = diff(saved, listOf(next)).single()
             assertEquals(Event(next, BIT_INPUT, change), event)
-            val words = childSpec(event.row, event.kind, "Test PC", event.inputChange).words
+            val words = childSpec(event.row, "Test PC", event.inputChange).words
             assertEquals(if (change == InputChange.QUESTION) "Needs your answer · Test PC" else "Waiting for approval · Test PC", words.title)
             assertEquals(if (change == InputChange.QUESTION) "Question q2?" else null, words.bigText)
         }

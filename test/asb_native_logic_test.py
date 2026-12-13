@@ -1442,6 +1442,44 @@ class ConnectorChecks(unittest.TestCase):
             timer.return_value.cancel.assert_called_once_with()
 
 
+class FeaturesChecks(unittest.TestCase):
+    """The child process and the reply check of the Features section of Preferences."""
+    FAILED = {"results": [{"id": "panel", "result": "failed", "detail": "GNOME Shell is not running."}]}
+
+    def test_a_failed_command_gives_its_json_object_only_when_asked(self):
+        with patch("subprocess.Popen") as launch, patch.object(threading, "Timer") as timer:
+            process = launch.return_value.__enter__.return_value
+            process.returncode = 1
+            process.stdout.read.return_value = json.dumps(self.FAILED).encode()
+            process.stderr.readline.return_value = b"asb features: panel failed\n"
+            args = ["add", "panel"]
+            command = ("node", "features", args, 60, "features")
+            self.assertEqual(asb.cli_json_command(*command, json_on_error=True), self.FAILED)
+            with self.assertRaisesRegex(ValueError, "^asb features: panel failed$"):
+                asb.cli_json_command(*command)
+            self.assertEqual(asb.features_command("node", args), self.FAILED)
+            self.assertEqual(launch.call_args.args[0], ["node", str(SOURCE.with_name("asb.mjs")), "features", "add", "panel", "--json"])
+            self.assertEqual(timer.call_args.args[0], 60)
+            process.stdout.read.return_value = b"[]"
+            with self.assertRaisesRegex(ValueError, "^asb features: panel failed$"):
+                asb.features_command("node", args)
+
+    def feature(self, **changes):
+        return {"id": "panel", "name": "Top-bar panel", "state": "off", "detail": "Not installed.", "page": None, "switch": True, **changes}
+
+    def test_only_a_list_of_features_with_all_fields_is_valid(self):
+        self.assertTrue(asb.features_valid({"features": [self.feature(), self.feature(id="phone", state="partial", page="phone", switch=False)]}))
+        self.assertTrue(asb.features_valid({"features": [], "more": 1}))
+        incomplete = self.feature()
+        del incomplete["page"]
+        for value in (None, [], {}, {"features": None}, {"features": {}}, {"features": [1]}, {"features": [incomplete]},
+                      {"features": [self.feature(state="maybe")]}, {"features": [self.feature(state=["on"])]},
+                      {"features": [self.feature(switch=1)]}, {"features": [self.feature(page=3)]}, {"features": [self.feature(detail=None)]},
+                      {"features": [self.feature(), self.feature(name=2)]}):
+            with self.subTest(value=value):
+                self.assertFalse(asb.features_valid(value))
+
+
 class PhoneChecks(unittest.TestCase):
     def status(self, **changes):
         return {"enabled": True, "bindAddresses": ["192.168.50.4"], "port": 4630,
