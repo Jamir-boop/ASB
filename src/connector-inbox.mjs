@@ -26,8 +26,13 @@ function messageFields(from, text) {
   return { from, text };
 }
 
-async function withLock(dir, label, action) {
+function inboxFile(dir, label) {
   if (typeof label !== 'string' || !/^[a-z0-9-]{1,32}$/.test(label)) throw new Error('Invalid connector label.');
+  return path.join(dir, `${label}.json`);
+}
+
+async function withLock(dir, label, action) {
+  const file = inboxFile(dir, label);
   await fs.mkdir(dir, { recursive: true, mode: 0o700 });
   await fs.chmod(dir, 0o700);
   const lock = path.join(dir, `${label}.lock`);
@@ -48,7 +53,7 @@ async function withLock(dir, label, action) {
     }
     await delay(25);
   }
-  try { return await action(path.join(dir, `${label}.json`)); }
+  try { return await action(file); }
   finally { await fs.rmdir(lock); }
 }
 
@@ -93,7 +98,7 @@ export async function queueInboxMessage(dir, label, { from = 'PC session', text 
     const inbox = await load(file, label);
     inbox.messages = inbox.messages.filter(({ atMs }) => nowMs - atMs <= INBOX_DROP_MS);
     if (inbox.messages.length >= MAX_INBOX_MESSAGES) {
-      throw new Error(`The inbox of "${label}" is full (${MAX_INBOX_MESSAGES} messages). Wait until the account reads it.`);
+      throw new Error(`The inbox of "${label}" is full (${MAX_INBOX_MESSAGES} messages). Wait until the account removes messages.`);
     }
     if (!Number.isSafeInteger(inbox.nextId + 1)) throw new Error('No more inbox message ids are available.');
     const id = inbox.nextId++;
@@ -103,13 +108,20 @@ export async function queueInboxMessage(dir, label, { from = 'PC session', text 
   });
 }
 
-export async function readInbox(dir, label, { ackThrough = 0, nowMs = Date.now() } = {}) {
-  if (!Number.isSafeInteger(ackThrough) || ackThrough < 0) throw new Error('ack_through must be a safe integer of 0 or more.');
+export async function readInbox(dir, label, { nowMs = Date.now() } = {}) {
+  const inbox = await load(inboxFile(dir, label), label);
+  const waiting = inbox.messages.filter(({ atMs }) => nowMs - atMs <= INBOX_DROP_MS);
+  return { messages: waiting.slice(0, INBOX_PAGE_SIZE), more: Math.max(0, waiting.length - INBOX_PAGE_SIZE) };
+}
+
+export async function ackInbox(dir, label, through, { nowMs = Date.now() } = {}) {
+  if (!Number.isSafeInteger(through) || through < 0) throw new Error('through must be a safe integer of 0 or more.');
   return withLock(dir, label, async (file) => {
     const inbox = await load(file, label);
-    const waiting = inbox.messages.filter(({ id, atMs }) => id > ackThrough && nowMs - atMs <= INBOX_DROP_MS);
+    const active = inbox.messages.filter(({ atMs }) => nowMs - atMs <= INBOX_DROP_MS);
+    const waiting = active.filter(({ id }) => id > through);
     if (waiting.length !== inbox.messages.length) await save(file, { ...inbox, messages: waiting });
-    return { messages: waiting.slice(0, INBOX_PAGE_SIZE), more: Math.max(0, waiting.length - INBOX_PAGE_SIZE) };
+    return { removed: active.length - waiting.length, waiting: waiting.length };
   });
 }
 

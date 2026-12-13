@@ -4,6 +4,7 @@ ASB has its own release series.
 
 ## Unreleased
 
+- Changed: the connector tool `inbox` only reads. The new tool `ack_inbox` removes the messages that you read (`through`). The retired `duet_sync` tool is gone.
 - Changed: Manage Claude Duet, ChatGPT, and other connector accounts in Preferences > AI accounts instead of Phone.
 - Changed: If Claude cannot take native input, ASB refuses a phone message or next-step answer instead of sending a labeled peer message.
 - New: Preferences > Appearance > **Sounds** turns the PC sounds off and on. It is on by default, so an update keeps the sounds.
@@ -26,9 +27,9 @@ ASB has its own release series.
 - `asb agent open-session` opens a local session by reference and can wait for a Send name.
 - On Linux, the board can resume Claude Code CLI, Codex CLI, and agy sessions in a new kitty window.
 
-- `asb connector send` lets PC sessions leave messages for a paired account. The account reads its own queue with `inbox` and removes messages with `ack_through`.
+- `asb connector send` lets PC sessions leave messages for a paired account. The account reads its own queue with `inbox` and removes messages with `ack_inbox` (`through`).
 - The ASB Bridge skill for Claude Code, Codex, and OpenCode tells agents how to message Claude Duet or another connector account with `asb connector send`. Run `asb bridge install` again to update the skill.
-- Changed: The board and the phone no longer show Claude Duet lists. The `duet_sync` tool replies that it is retired.
+- Changed: The board and the phone no longer show Claude Duet lists.
 - `asb connector` pairs more than one Claude account: `asb connector pair --name <label> [--message]` adds the device **Claude connector (&lt;label&gt;)** with its own token and URL secret, so each account has its own rate limit, message switch, and removal in Preferences > AI accounts. One `asb connector run` serves all labels on its port and picks up a new pairing without a restart. New: `asb connector list` (labels, message switch, device IDs; never a secret or token), `asb connector url --name <label>`, and `asb connector unpair --name <label>` or `--all`. `connector.json` is now schema 2; a file from the first release loads as the label `default` and keeps its URL.
 - The board finds a live OpenCode CLI session even when its folder differs from the terminal folder. It marks sessions open in Rune. When neither app shows a session and both can open it, choose CLI or Rune on the card or in its menu. A card click opens Rune.
 - ASB Bridge 0.12.0: the receivers for Codex, OpenCode, and agy take phone messages as native user input. Run `asb bridge install` for each app, then restart its open sessions so they load the new Bridge.

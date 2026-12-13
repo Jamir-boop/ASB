@@ -130,13 +130,14 @@ With ASB Bridge `0.11.4` or later, the phone shows `Not delivered` above the mes
 
 ## Claude connector (optional)
 
-`asb connector` lets Claude (claude.ai and the Claude apps) see your board and message your sessions, as a custom connector. It is off until you pair it, and it has three active tools:
+`asb connector` lets Claude (claude.ai and the Claude apps) see your board and message your sessions, as a custom connector. It is off until you pair it, and it has four tools:
 
 - `board`: the sessions on the board with their app, machine, state, and what they need from you.
 - `send_message`: a message to one live session. It uses the route of [Send a message from the phone](#send-a-message-from-the-phone), so the session gets it the way it gets a phone message (as input from you where the app has native input), with the same limits and the same switch in Preferences > Phone.
-- `inbox`: a PC session can leave a message with `asb connector send --name work "Tests passed"`. The account with that label gets the text when it calls `inbox`. It sends `ack_through` with the highest ID it read to remove those messages. ASB does not push messages.
+- `inbox`: a PC session can leave a message with `asb connector send --name work "Tests passed"`. The account with that label gets the text when it calls `inbox`. Reading does not remove messages. ASB does not push messages.
+- `ack_inbox`: set `through` to the highest ID you read. This removes that message and all earlier messages.
 
-The board and the phone no longer show Claude Duet lists. The `duet_sync` tool replies that it is retired.
+The board and the phone no longer show Claude Duet lists.
 
 The connector is a paired device of phone access with the name **Claude connector**. It cannot answer questions, approve requests, or read chats.
 
@@ -164,7 +165,7 @@ The secret in the URL is the only protection of the public address: anyone who h
 
 While it runs, `asb connector run` counts the requests of each label. It saves the time of the last request, the number of requests, and the client name of the last `initialize`. The file is `connector-usage.json`. It has no secret and no path. ASB saves it at most once every 5 s. The requests of `check` do not count. A label with no request while another label works can mean that two accounts share one URL. `list --json` sets `clientMismatch` when a Claude Duet label has an OpenAI client, or a ChatGPT label has a Claude client.
 
-`inbox` uses local files only. It asks ASB first. If you revoke a device with `asb phone remove --id <id>`, it stops for that label after at most 10 s. It also stops while ASB cannot answer: ASB is not running, or phone access is off.
+`inbox` and `ack_inbox` use local files. Both ask ASB first. If you revoke a device with `asb phone remove --id <id>`, both tools stop for that label after at most 10 s. They also stop while ASB cannot answer: ASB is not running, or phone access is off.
 
 Add `--json` to `list`, `pair`, `url`, `rotate`, `rename`, `unpair`, `check`, or `public-url` to get one line of JSON for another program, such as the ASB board. On an error, these commands print nothing on stdout and one line on stderr.
 
