@@ -4,7 +4,8 @@
 // Each label (one Claude account) has its own device, token, and secret, so its own rate limit, message switch, and removal.
 // Four tools: `inbox` (read messages from PC sessions), `board` (read the session rows), `send_message` (the phone message route, which goes through ASB Bridge), and
 // `duet_sync` (Claude Duet sends its own threads and tasks, which ASB shows as read-only rows; src/duet-rows.mjs).
-import { execFile } from 'node:child_process';
+import { userInfo } from 'node:os';
+import { execFile, spawn } from 'node:child_process';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { chmod, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
@@ -40,6 +41,7 @@ const INSTRUCTIONS = 'ASB (Agent Switch Board) lists the coding agent sessions o
 const usage = 'Usage: asb connector pair [--name <label>] [--app <app>] [--title <title>] [--message] [--port <port>]'
   + ' | rename [--name <label>] [--app <app>] [--title <title>] | run | list | url [--name <label>] | rotate --name <label>'
   + ' | check [--name <label>] | public-url [<https-origin> | --clear] | send [--name <label>] [--from <name>] <text|-> | unpair [--name <label> | --all]'
+  + ' | tunnel status|plan|setup|stop [--json]'
   + '. Add --json to list, pair, url, rotate, rename, unpair, check, and public-url.';
 const failure = (message, code = 1) => Object.assign(new Error(message), { exitCode: code });
 const validPort = (port) => Number.isInteger(port) && port >= 1024 && port <= 65535;
@@ -54,19 +56,223 @@ function httpsOrigin(text) {
 }
 
 const execFileAsync = promisify(execFile);
+const httpsPorts = [443, 8443, 10000];
+const loginUrl = (text) => text?.match(/https:\/\/login\.tailscale\.com\/[^\s<>"']+/)?.[0] ?? null;
 
-// The public address of the connector: the saved origin, else the https origin that Tailscale Funnel maps to the connector port. The
-// Funnel read is the only tailscale command that ASB runs. ASB never starts a tunnel and never saves a detected origin.
-async function publicAddress({ publicUrl, port }, env) {
+function systemExec(env) {
+  return (file, args, { timeoutMs }) => {
+    const signIn = file === 'pkexec' && args[0] === 'tailscale' && args[1] === 'up';
+    if (!signIn && !(file === 'tailscale' && args.includes('--bg'))) {
+      const options = { env: file === 'apt-cache' ? { ...env, LC_ALL: 'C' } : env, timeout: timeoutMs };
+      return execFileAsync(file, args, options);
+    }
+    // execFile cannot detach. Both commands can wait for the browser before they exit.
+    return new Promise((resolve, reject) => {
+      const child = spawn(file, args, { env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      const timer = setTimeout(() => { child.kill(); reject(failure('Tailscale did not answer.')); }, timeoutMs);
+      const output = { stdout: '', stderr: '' };
+      for (const name of ['stdout', 'stderr']) {
+        const stream = child[name];
+        stream.setEncoding('utf8');
+        stream.on('data', (chunk) => {
+          output[name] = (output[name] + chunk).slice(-16384);
+          if (!/https:\/\/login\.tailscale\.com\/\S+\s/.test(output[name])) return;
+          clearTimeout(timer);
+          for (const pipe of [child.stdout, child.stderr]) {
+            pipe.removeAllListeners('data');
+            pipe.resume();
+            pipe.unref();
+          }
+          child.unref();
+          resolve(output);
+        });
+      }
+      child.on('error', reject);
+      child.on('close', (code) => {
+        clearTimeout(timer);
+        if (code === 0) resolve(output);
+        else reject(Object.assign(failure('Tailscale failed.'), output));
+      });
+    });
+  };
+}
+
+async function funnelMappings(exec, port) {
+  const { stdout } = await exec('tailscale', ['funnel', 'status', '--json'], { timeoutMs: 3000 });
+  const data = JSON.parse(stdout);
+  const record = (value) => value && typeof value === 'object' && !Array.isArray(value);
+  if (!record(data) || ['Web', 'TCP', 'Foreground'].some((key) => data[key] != null && !record(data[key]))) throw failure('Invalid Funnel status.');
+  const result = { funnel: 'off', httpsPort: null, publicUrl: null, taken: [] };
+  for (const httpsPort of httpsPorts) {
+    const sites = Object.entries(data.Web ?? {}).filter(([key]) => key.endsWith(`:${httpsPort}`));
+    const matches = sites.filter(([, site]) => site?.Handlers?.['/']?.Proxy === `http://127.0.0.1:${port}`);
+    const origin = matches.length && httpsOrigin(`https://${matches[0][0]}`);
+    if (origin && !result.publicUrl) Object.assign(result, { funnel: 'on', httpsPort, publicUrl: origin });
+    const foreground = Object.values(data.Foreground ?? {}).some((entry) => entry.TCP?.[httpsPort]
+      || Object.keys(entry.Web ?? {}).some((host) => host.endsWith(`:${httpsPort}`)));
+    // A stop by port also removes other handlers on that port.
+    if (foreground || sites.length !== matches.length || matches.some(([, site]) => Object.keys(site.Handlers).length !== 1)
+      || (data.TCP?.[httpsPort] && (!origin || !data.TCP[httpsPort].HTTPS))) result.taken.push(httpsPort);
+  }
+  return result;
+}
+
+async function publicAddress({ publicUrl, port }, exec) {
   if (publicUrl) return { publicUrl, source: 'saved' };
   try {
-    const { stdout } = await execFileAsync('tailscale', ['funnel', 'status', '--json'], { env, timeout: 3000 });
-    for (const [key, site] of Object.entries(JSON.parse(stdout).Web ?? {})) {
-      const origin = key.endsWith(':443') ? httpsOrigin(`https://${key.slice(0, -4)}`) : null;
-      if (origin && site?.Handlers?.['/']?.Proxy === `http://127.0.0.1:${port}`) return { publicUrl: origin, source: 'detected' };
-    }
+    checkTunnelPort(port);
+    const mapping = await funnelMappings(exec, port);
+    if (mapping.publicUrl) return { publicUrl: mapping.publicUrl, source: 'detected' };
   } catch {} // Without tailscale, a Funnel, or JSON, nothing is detected.
   return { publicUrl: null, source: null };
+}
+
+function checkTunnelPort(targetPort, connectorPort = targetPort) {
+  if (!validPort(targetPort) || targetPort === 4629 || targetPort === 4630 || targetPort !== connectorPort) {
+    throw failure('Funnel can map only the connector port, not the engine or phone port.');
+  }
+}
+
+export function funnelCommand(config, targetPort, httpsPort) {
+  checkTunnelPort(targetPort, config.port ?? DEFAULT_CONNECTOR_PORT);
+  if (!httpsPorts.includes(httpsPort)) throw failure('No HTTPS port is available for Funnel.');
+  return ['tailscale', 'funnel', '--bg', `--https=${httpsPort}`, '--yes', `http://127.0.0.1:${targetPort}`];
+}
+
+async function tunnelStatus(platform, exec, port) {
+  const status = { platform: 'unsupported', installed: false, version: null, running: false, signedIn: false, operator: false,
+    funnel: 'off', httpsPort: null, publicUrl: null, taken: [], next: 'unsupported' };
+  if (platform !== 'linux') return status;
+  status.platform = platform;
+  const probe = (args) => exec('tailscale', args, { timeoutMs: 3000 });
+  try {
+    const { stdout } = await probe(['version']);
+    status.version = stdout.match(/^\d+\.\d+\.\d+\b/)?.[0] ?? null;
+  } catch (error) {
+    if (error.code === 'ENOENT') return { ...status, next: 'install' };
+    throw failure('Cannot read the Tailscale version.');
+  }
+  status.installed = true;
+  let reply;
+  try { reply = await probe(['status', '--json']); }
+  catch (error) {
+    if (!error.stdout) return { ...status, next: 'start' };
+    reply = error;
+  }
+  let state;
+  try { state = JSON.parse(reply.stdout).BackendState; } catch {}
+  if (!state) throw failure('Cannot read the Tailscale state.');
+  status.running = true;
+  if (state === 'NeedsLogin') return { ...status, next: 'sign-in' };
+  if (state !== 'Running') throw failure('Start Tailscale or finish sign-in first.');
+  status.signedIn = true;
+  try { Object.assign(status, await funnelMappings(exec, port)); }
+  catch (error) {
+    if (/permission denied|access denied|not permitted|must be root|requires root|sudo/i.test(`${error.stderr} ${error.message}`)) {
+      return { ...status, next: 'operator' };
+    }
+    throw failure('Cannot read the Funnel settings.');
+  }
+  return { ...status, operator: true, next: status.publicUrl ? 'done' : 'funnel' };
+}
+
+function releaseInfo(text) {
+  const fields = {};
+  for (const line of text.split('\n')) {
+    const match = line.match(/^(ID|VERSION_CODENAME)=(.*)$/);
+    if (!match) continue;
+    const value = match[2].replace(/^(["'])(.*)\1$/, '$2');
+    if (!/^[a-z0-9.-]{1,32}$/.test(value) || value === '.' || value === '..') throw failure('Invalid Linux release name.');
+    fields[match[1]] = value;
+  }
+  return fields;
+}
+
+async function installPlan(exec, { ID, VERSION_CODENAME }) {
+  const install = (manager) => ['pkexec', manager, 'install', '-y', 'tailscale'];
+  const text = 'Install Tailscale from the system package repository.';
+  for (const [file, arg] of [['apt-cache', 'policy'], ['dnf', 'info'], ['pacman', '-Si']]) {
+    let reply;
+    try { reply = await exec(file, [arg, 'tailscale'], { timeoutMs: 30000 }); }
+    catch { continue; }
+    if (file === 'apt-cache' && !/^\s*Candidate:\s*[^\s(]/m.test(reply.stdout)) continue;
+    const command = file === 'pacman' ? ['pkexec', 'pacman', '-S', '--noconfirm', 'tailscale'] : install(file === 'dnf' ? file : 'apt-get');
+    return { commands: [command], text };
+  }
+  const repo = 'https://pkgs.tailscale.com/stable';
+  const add = 'Add the signed repository from pkgs.tailscale.com and install Tailscale.';
+  if (ID === 'fedora') return { text: add, commands: [['pkexec', 'dnf', 'config-manager', 'addrepo',
+    `--from-repofile=${repo}/fedora/tailscale.repo`], install('dnf')] };
+  if ((ID === 'debian' || ID === 'ubuntu') && VERSION_CODENAME) {
+    const base = `${repo}/${ID}/${VERSION_CODENAME}`;
+    const key = '/usr/share/keyrings/tailscale-archive-keyring.gpg';
+    const list = '/etc/apt/sources.list.d/tailscale.list';
+    const script = `set -e
+curl -fsS ${base}.noarmor.gpg -o ${key}
+curl -fsS ${base}.tailscale-keyring.list -o ${list}
+chmod 644 ${key} ${list}
+apt-get update
+apt-get install -y tailscale`;
+    return { text: add, commands: [['pkexec', 'sh', '-c', script]] };
+  }
+  return { commands: [], text: 'Install Tailscale from tailscale.com/download.' };
+}
+
+async function tunnelPlan({ next, taken }, config, exec, release, user) {
+  switch (next) {
+    case 'install': return { next, ...await installPlan(exec, release) };
+    case 'start': return { next, commands: [['pkexec', 'systemctl', 'enable', '--now', 'tailscaled']], text: 'Start Tailscale now and at system start.' };
+    case 'sign-in': return { next, commands: [['pkexec', 'tailscale', 'up', `--operator=${user}`, '--accept-dns=false', '--accept-routes=false']],
+      text: 'Sign in so that this PC joins your Tailscale network.' };
+    case 'operator': return { next, commands: [['pkexec', 'tailscale', 'set', `--operator=${user}`]], text: 'Let your user account control Tailscale.' };
+    case 'funnel': return { next, commands: [funnelCommand(config, config.port, httpsPorts.find((port) => !taken.includes(port)))],
+      text: 'Give only the connector port a public HTTPS address with Tailscale Funnel.' };
+    case 'done': return { next, commands: [], text: 'The public address is on.' };
+    default: return { next, commands: [], text: 'ASB can set up a public address only on Linux.' };
+  }
+}
+
+async function tunnel({ text: action, json }, { env, platform, print, exec, osRelease, user }) {
+  const report = (value, text) => print(json ? value : text);
+  const config = (platform === 'linux' ? await readConfig(env, platform) : null) ?? { port: DEFAULT_CONNECTOR_PORT };
+  checkTunnelPort(config.port);
+  let release;
+  if (platform === 'linux' && (action === 'setup' || action === 'plan')) {
+    user ??= userInfo().username;
+    if (!/^[a-z_][a-z0-9_-]{0,31}$/.test(user)) throw failure('Invalid Tailscale operator name.');
+    release = releaseInfo(osRelease ?? await readFile('/etc/os-release', 'utf8'));
+  }
+  const status = await tunnelStatus(platform, exec, config.port);
+  const { next, publicUrl, httpsPort } = status;
+  if (action === 'status') return report(status, `Public address: ${publicUrl ?? 'off'}. Next: ${next}.`);
+  if (action === 'stop') {
+    if (!httpsPort) return report({ stopped: false, httpsPort }, 'No public address to stop.');
+    if (status.taken.includes(httpsPort)) throw failure('Another mapping uses this port.');
+    try { await exec('tailscale', ['funnel', `--https=${httpsPort}`, 'off'], { timeoutMs: 30000 }); }
+    catch { throw failure('Cannot stop Funnel.'); }
+    return report({ stopped: true, httpsPort }, `Stopped the public address on port ${httpsPort}.`);
+  }
+  const plan = await tunnelPlan(status, config, exec, release, user);
+  if (action === 'plan' && json) return print(plan);
+  if (!plan.commands.length && action === 'setup' && next !== 'done') throw failure(plan.text);
+  if (!json) {
+    print(plan.text);
+    for (const command of plan.commands) print(JSON.stringify(command));
+  }
+  if (action === 'plan') return;
+  for (const [file, ...args] of plan.commands) {
+    let output;
+    let failed = false;
+    try { output = await exec(file, args, { timeoutMs: next === 'install' ? 600000 : 120000 }); }
+    catch (error) { failed = true; output = error; }
+    if (next === 'sign-in' || next === 'funnel') {
+      const url = loginUrl(output.stdout) ?? loginUrl(output.stderr);
+      if (url) return report({ done: next, next, url, publicUrl: null }, `Open ${url} and run asb connector tunnel setup again.`);
+    }
+    if (failed) throw failure(`Tailscale step failed: ${next}.`);
+  }
+  const after = plan.commands.length ? await tunnelStatus(platform, exec, config.port) : status;
+  report({ done: next, next: after.next, url: null, publicUrl: after.publicUrl }, after.publicUrl ?? `Next: ${after.next}. Run asb connector tunnel setup again.`);
 }
 
 // One pairing: its device and token at the phone gateway, the gateway it paired with, and its URL secret.
@@ -533,7 +739,7 @@ export function createConnector(config, { request = gatewayRequest, version = '0
   return server;
 }
 
-const FLAGS = { pair: ['--name', '--app', '--title', '--message', '--port', '--json'], rename: ['--name', '--app', '--title', '--json'],
+const FLAGS = { tunnel: ['--json'], pair: ['--name', '--app', '--title', '--message', '--port', '--json'], rename: ['--name', '--app', '--title', '--json'],
   run: [], send: ['--name', '--from'], list: ['--json'], url: ['--name', '--json'], rotate: ['--name', '--json'], check: ['--name', '--json'],
   'public-url': ['--clear', '--json'], unpair: ['--name', '--all', '--json'] };
 
@@ -543,7 +749,7 @@ function parseArgs(args) {
   const parsed = { command };
   for (let index = 0; index < rest.length; index += 1) {
     const flag = rest[index];
-    if ((command === 'send' || command === 'public-url') && !flag.startsWith('--')) {
+    if (['send', 'public-url', 'tunnel'].includes(command) && !flag.startsWith('--')) {
       if (parsed.text !== undefined) return null;
       parsed.text = flag;
       continue;
@@ -559,6 +765,7 @@ function parseArgs(args) {
     } else if (flag === '--port' && /^[0-9]{4,5}$/.test(rest[index + 1] ?? '') && validPort(Number(rest[index + 1]))) parsed.port = Number(rest[++index]);
     else return null;
   }
+  if (command === 'tunnel' && !['status', 'plan', 'setup', 'stop'].includes(parsed.text)) return null;
   if (command === 'send' && parsed.text === undefined) return null;
   if (command === 'rename' && parsed.app === undefined && parsed.title === undefined) return null;
   if (command === 'rotate' && parsed.name === undefined) return null;
@@ -587,7 +794,7 @@ export function labelFromTitle(title, taken) {
   }
 }
 
-async function pair(parsed, { env, platform, print }) {
+async function pair(parsed, { env, platform, print, exec }) {
   const saved = await readConfig(env, platform);
   const label = parsed.name ?? labelFromTitle(parsed.title, Object.keys(saved?.connectors ?? {}));
   if (saved && Object.hasOwn(saved.connectors, label)) {
@@ -634,7 +841,7 @@ async function pair(parsed, { env, platform, print }) {
     }
     throw error;
   }
-  const address = await connectorUrl(written, label, env);
+  const address = await connectorUrl(written, label, exec);
   if (parsed.json) { print(address); return; }
   const first = !saved || Object.keys(saved.connectors).length === 0;
   print([`Paired with ASB as "${name}". It can read the board. Messages to sessions: ${parsed.message ? 'on' : 'off'}.`,
@@ -762,7 +969,7 @@ async function toolsStep(step, { subject, where = '', refused }, origin, secret,
 }
 
 // Labels, the message switch, and device IDs. Never a secret or a token. With --json also the public address and the usage.
-async function list(parsed, { env, platform, print }) {
+async function list(parsed, { env, platform, print, exec }) {
   const config = await readConfig(env, platform) ?? { port: DEFAULT_CONNECTOR_PORT, connectors: {} };
   const labels = Object.keys(config.connectors).sort();
   if (!parsed.json && labels.length === 0) { print('The connector is not paired.'); return; }
@@ -774,20 +981,20 @@ async function list(parsed, { env, platform, print }) {
     }
     return;
   }
-  const { publicUrl, source } = await publicAddress(config, env);
+  const { publicUrl, source } = await publicAddress(config, exec);
   const running = !(await probe(`http://127.0.0.1:${config.port}`, { timeoutMs: 1000 })).error;
   print({ publicUrl, publicUrlSource: source, port: config.port, running, accounts });
 }
 
 // For each label: does the service answer with the tools on this PC and at the public address, does the device exist, and can it
 // send messages. A step has no secret in its text.
-async function check(parsed, { env, platform, print }) {
+async function check(parsed, { env, platform, print, exec }) {
   const config = await readConfig(env, platform);
   if (parsed.name !== undefined && !(config && Object.hasOwn(config.connectors, parsed.name))) throw unknownLabel(parsed.name);
   const labels = parsed.name !== undefined ? [parsed.name] : Object.keys(config?.connectors ?? {}).sort();
   if (labels.length === 0) { print(parsed.json ? { accounts: [] } : 'The connector is not paired.'); return; }
   const { engineRunning, accounts } = await readAccounts(config, labels, env, platform);
-  const { publicUrl } = await publicAddress(config, env);
+  const { publicUrl } = await publicAddress(config, exec);
   const local = `127.0.0.1:${config.port}`;
   const results = await Promise.all(accounts.map(async ({ label, deviceId, deviceMissing, message, lastRequestAtMs }) => {
     const { secret } = config.connectors[label];
@@ -810,14 +1017,14 @@ async function check(parsed, { env, platform, print }) {
 
 // The URL of one label as the owner gives it to the AI app: the public address (saved, else detected) and the path with the secret, or
 // the path alone when no public address is known. Only pair, url, and rotate print it, and only to stdout.
-async function connectorUrl(config, label, env) {
-  const { publicUrl } = await publicAddress(config, env);
+async function connectorUrl(config, label, exec) {
+  const { publicUrl } = await publicAddress(config, exec);
   const urlPath = `/mcp/${config.connectors[label].secret}`;
   return { label, url: publicUrl && publicUrl + urlPath, path: urlPath };
 }
 
 // url prints the URL of one label for the owner to copy into the AI app. rotate gives the label a new secret first.
-async function url(parsed, { env, platform, print }) {
+async function url(parsed, { env, platform, print, exec }) {
   const config = await readConfig(env, platform);
   if (!config || !Object.hasOwn(config.connectors, parsed.name)) throw unknownLabel(parsed.name);
   // A new secret ends the old URL at once, because the running service reads the file again. The device and the token stay.
@@ -825,12 +1032,12 @@ async function url(parsed, { env, platform, print }) {
     config.connectors[parsed.name].secret = randomBytes(32).toString('base64url');
     await writeConfig(env, platform, config);
   }
-  const address = await connectorUrl(config, parsed.name, env);
+  const address = await connectorUrl(config, parsed.name, exec);
   print(parsed.json ? address : address.url ?? address.path);
 }
 
 // Saves, clears, or prints the public address. The printed address is the one that the other commands use.
-async function publicUrlCommand(parsed, { env, platform, print }) {
+async function publicUrlCommand(parsed, { env, platform, print, exec }) {
   const config = await readConfig(env, platform) ?? { schema: 2, port: DEFAULT_CONNECTOR_PORT, connectors: {} };
   if (parsed.text !== undefined) {
     config.publicUrl = httpsOrigin(parsed.text);
@@ -840,7 +1047,7 @@ async function publicUrlCommand(parsed, { env, platform, print }) {
     delete config.publicUrl;
     await saveConfig(env, platform, config);
   }
-  const address = await publicAddress(config, env);
+  const address = await publicAddress(config, exec);
   print(parsed.json ? address : !address.publicUrl ? 'No public address is set or detected.'
     : `${address.publicUrl} (${address.source === 'saved' ? 'saved' : 'detected from Tailscale Funnel, not saved'})`);
 }
@@ -885,7 +1092,8 @@ async function unpair(parsed, { env, platform, print }) {
 }
 
 export async function main(args = process.argv.slice(2), { env = process.env, platform = process.platform,
-  stdin = process.stdin, print = (line) => process.stdout.write(`${line}\n`), printError = (line) => process.stderr.write(`${line}\n`) } = {}) {
+  exec = systemExec(env), osRelease, user, stdin = process.stdin,
+  print = (line) => process.stdout.write(`${line}\n`), printError = (line) => process.stderr.write(`${line}\n`) } = {}) {
   const parsed = parseArgs(args);
   if (!parsed) { printError(args.includes('--json') ? `asb connector: ${usage}` : usage); return 2; }
   if (parsed.badLabel) { printError('asb connector: A label has 1 to 32 characters: a to z, 0 to 9, and -.'); return 2; }
@@ -895,8 +1103,8 @@ export async function main(args = process.argv.slice(2), { env = process.env, pl
   }
   try {
     // With --json a command gives its result to print as an object, and the output is that one line of JSON.
-    await { pair, rename: renameConnector, run, list, url, rotate: url, check, 'public-url': publicUrlCommand, send, unpair }[parsed.command](parsed,
-      { env, platform, stdin, print: parsed.json ? (value) => print(JSON.stringify(value)) : print, printError });
+    await { tunnel, pair, rename: renameConnector, run, list, url, rotate: url, check, 'public-url': publicUrlCommand, send, unpair }[parsed.command](parsed,
+      { env, platform, exec, osRelease, user, stdin, print: parsed.json ? (value) => print(JSON.stringify(value)) : print, printError });
     return 0;
   } catch (error) { printError(`asb connector: ${String(error.message).replace(/\s+/g, ' ')}`); return error.exitCode || 1; }
 }

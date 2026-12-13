@@ -712,7 +712,7 @@ exit ${exit}
   // No tailscale at all is no error.
   assert.deepEqual(await address(), none);
   assert.equal((await cli('public-url')).out, 'No public address is set or detected.');
-  for (const output of [funnel('host.test:443', 'http://127.0.0.1:4630'), funnel('host.test:8443', 'http://127.0.0.1:4631'),
+  for (const output of [funnel('host.test:443', 'http://127.0.0.1:4630'), funnel('host.test:8444', 'http://127.0.0.1:4631'),
     funnel('host.test:443', 'http://localhost:4631'), funnel('host.test:443', 'http://127.0.0.1:4631', '/other'), {}, 'not json', 'null']) {
     await fake(output);
     assert.deepEqual(await address(), none, JSON.stringify(output));
