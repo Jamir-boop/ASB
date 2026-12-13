@@ -98,14 +98,14 @@ async function rowFixture(t, options = {}) {
   const bindings = [];
   const machineRelay = {
     running: () => state.relay,
-    deliverBoundPhone: async (binding, sender, message) => {
+    deliverBoundPhone: async (binding, sender, message, phoneInput) => {
       // One turn of the loop between the bind and the write, so a second POST can reach the in-flight check in between.
       await new Promise((resolve) => setImmediate(resolve));
       // The rules of relay.js `deliverBound`: a mismatched binding and message, or an expired binding, is refused, not written.
       const refusal = deliverBoundRefusal(binding, message);
       if (refusal) return { outcome: 'not-sent', reason: refusal };
       // A not-sent result wrote nothing: only a real write is a frame here.
-      if (state.outcome !== 'not-sent') frames.push({ binding, sender, message });
+      if (state.outcome !== 'not-sent') frames.push({ binding, sender, message, phoneInput });
       return state.outcome === 'not-sent' ? { outcome: 'not-sent', reason: state.reason } : { outcome: state.outcome };
     },
   };
@@ -250,10 +250,13 @@ test('the answer route runs the contract replies and sends one frame with the ex
   assert.deepEqual(frame.message.hopChain, []);
   assert.equal(frame.message.text, `[Sent from the owner's phone (phone) through ASB. It answers your question: "${ASK}"]\nGo on`);
   assert.ok(frame.message.text.includes(`"${ASK}"`), 'a quote stays as it is');
+  // Native input gets the plain reply, with no phone label.
+  assert.equal(frame.phoneInput, 'Go on');
   // An "Other" answer is the reply text as typed, with a newline and a tab allowed.
   const other = await rowFixture(t);
   assert.equal((await other.answer([{ selected: [], other: 'line one\nline two\ttab' }])).status, 200);
   assert.ok(other.frames[0].message.text.endsWith('\nline one\nline two\ttab'));
+  assert.equal(other.frames[0].phoneInput, 'line one\nline two\ttab');
   // The same request again: 409 Already answered, and no second frame.
   assert.deepEqual([(await f.answer([{ selected: ['Stop here'] }])).status, (await (await f.answer([{ selected: ['Stop here'] }])).json()).error,
     f.frames.length], [409, 'Already answered.', 1]);

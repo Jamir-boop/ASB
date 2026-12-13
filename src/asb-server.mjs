@@ -334,7 +334,8 @@ export function createAsbServer({
     const sender = { machineId: machineIdForAnswer(), sessionId: phoneSessionId(device.id), name: 'Phone', mode: 'unknown', agent: 'phone' };
     const message = { msgId, text: phoneAnswerText(card.ask, device.name, reply), hopChain: [] };
     let outcome;
-    try { outcome = await machineRelay.deliverBoundPhone(bound.binding, sender, message); }
+    // The plain reply is the native input, as the owner would type it; the labeled text is only for a peer frame fallback.
+    try { outcome = await machineRelay.deliverBoundPhone(bound.binding, sender, message, reply); }
     catch (error) {
       // A refused request before any write is a relay that cannot run; an unknown error can have sent the text.
       return [400, 401, 404].includes(error?.status) ? notSent('relay-unavailable') : { status: 200, body: { answered: true } };
