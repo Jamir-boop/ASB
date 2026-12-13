@@ -4,6 +4,7 @@ ASB has its own release series.
 
 ## Unreleased
 
+- New: Preferences > Appearance > **Sounds** turns the PC sounds off and on. It is on by default, so an update keeps the sounds.
 - Changed: Android posts session alerts with sound only for `Needs input` (questions and approvals). `Done` and `Failed` keep their card marks without alerts or sound. Settings no longer has their switches. The app deletes their channels at startup. The public lock-screen text is `A session needs your answer`. The group summary reads, for example, `3 alerts: 3 needs input`.
 - Changed: the phone list shows 50 rows at a time. `Show more` adds up to 50. Search shows all matches without `Show more`. The PC sends fewer fields per row and sends archived rows only with `Include archived` on.
 - Changed: the rounded `Write a message` field has a `+` menu for `Photo` and `File` when available. The round send arrow changes to a refresh icon for `Retry`. Type `@` for mentions. The keyboard stays open after `Send`. Chat shows the phone turn at once until the PC returns it or the send fails or is refused. Chat reads every 2 seconds while the session works or a sent turn is pending.

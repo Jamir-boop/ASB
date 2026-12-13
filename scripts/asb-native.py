@@ -1589,10 +1589,10 @@ def validate_card_limit(value):
 def read_layout(path):
     if not path or not Path(path).exists():
         return {"columnWidth": DEFAULT_COLUMN_WIDTH, "view": "compact", "cardLimit": DEFAULT_CARD_LIMIT, "copyKind": "absolute", "pet": "off", "muteFor": "30m",
-                "zoom": 100, "backgroundCounts": False}
+                "zoom": 100, "backgroundCounts": False, "sounds": True}
     value = json.loads(Path(path).read_text())
     if not isinstance(value, dict) or not {"version", "columnWidth"}.issubset(value) \
-            or set(value) - {"version", "columnWidth", "view", "showAppPills", "cardLimit", "copyKind", "pet", "muteFor", "zoom", "backgroundCounts"} or value["version"] != 1:
+            or set(value) - {"version", "columnWidth", "view", "showAppPills", "cardLimit", "copyKind", "pet", "muteFor", "zoom", "backgroundCounts", "sounds"} or value["version"] != 1:
         raise ValueError("The saved layout is not valid. Reset the width.")
     view = value.get("view", "compact")
     if view not in ("compact", "comfortable"):
@@ -1602,15 +1602,18 @@ def read_layout(path):
             "copyKind": "absolute" if value.get("copyKind") in ("relative", "session-id") else validate_copy_kind(value.get("copyKind", "absolute")), "pet": validate_pet(value.get("pet", "off")),
             "muteFor": validate_mute_for(value.get("muteFor", "30m")), "zoom": validate_zoom(value.get("zoom", 100)),
             # Off unless saved as true; an invalid value reads as off.
-            "backgroundCounts": value.get("backgroundCounts") is True}
+            "backgroundCounts": value.get("backgroundCounts") is True,
+            # On unless saved as false.
+            "sounds": value.get("sounds") is not False}
 
 
 def write_layout(path, width=None, view=None, card_limit=None, copy_kind=None, pet=None, mute_for=None, zoom=None,
-                 background_counts=None):
+                 background_counts=None, sounds=None):
     if view is None or card_limit is None or copy_kind is None or pet is None or mute_for is None or zoom is None \
-            or background_counts is None:
+            or background_counts is None or sounds is None:
         saved = read_layout(path)
         background_counts = saved["backgroundCounts"] if background_counts is None else background_counts
+        sounds = saved["sounds"] if sounds is None else sounds
         zoom = saved["zoom"] if zoom is None else zoom
         view = saved["view"] if view is None else view
         card_limit = saved["cardLimit"] if card_limit is None else card_limit
@@ -1626,8 +1629,10 @@ def write_layout(path, width=None, view=None, card_limit=None, copy_kind=None, p
     validate_zoom(zoom)
     if type(background_counts) is not bool:
         raise ValueError("Background counts must be on or off.")
+    if type(sounds) is not bool:
+        raise ValueError("Sounds must be on or off.")
     if width is None and view == "compact" and card_limit == DEFAULT_CARD_LIMIT and copy_kind == "absolute" and pet == "off" \
-            and mute_for == "30m" and zoom == 100 and not background_counts:
+            and mute_for == "30m" and zoom == 100 and not background_counts and sounds:
         write_config(path, None)
         return
     value = {"version": 1, "columnWidth": validate_column_width(DEFAULT_COLUMN_WIDTH if width is None else width)}
@@ -1644,6 +1649,8 @@ def write_layout(path, width=None, view=None, card_limit=None, copy_kind=None, p
         value["zoom"] = zoom
     if background_counts:
         value["backgroundCounts"] = True
+    if not sounds:
+        value["sounds"] = False
     write_config(path, value)
 
 
@@ -8251,6 +8258,7 @@ class SwitchboardWindow(Adw.ApplicationWindow):
     wide_controls, tiny_controls, search_expanded = False, False, False
     card_limit, show_all_cards = DEFAULT_CARD_LIMIT, False
     background_counts = False
+    sounds = True
     text_scale, card_heights, text_scale_signal = 1.0, (ROW_HEIGHT, COMFORTABLE_ROW_HEIGHT), None
     pocket_bottom, board_zoom, zoom_frame = POCKET_BOTTOM, 100, None
     zoom_badge_timer = no_open_toast = None
@@ -8307,6 +8315,7 @@ class SwitchboardWindow(Adw.ApplicationWindow):
             self.pet = layout["pet"]
             self.board_zoom = layout["zoom"]
             self.background_counts = layout["backgroundCounts"]
+            self.sounds = layout["sounds"]
         except (OSError, ValueError) as error:
             self.column_width, self.view, self.copy_kind, layout_error = DEFAULT_COLUMN_WIDTH, "compact", "absolute", str(error)
             self.pet = "off"
@@ -8523,6 +8532,11 @@ class SwitchboardWindow(Adw.ApplicationWindow):
         self.background_counts_setting.set_subtitle_lines(0)
         self.background_counts_setting.connect("notify::active", self.change_background_counts)
         card_options.append(self.background_counts_setting)
+        self.sounds_setting = Adw.SwitchRow(
+            title="Sounds", subtitle="Play a sound on this PC when a session is done, needs input, or fails.", active=self.sounds)
+        self.sounds_setting.set_subtitle_lines(0)
+        self.sounds_setting.connect("notify::active", self.change_sounds)
+        card_options.append(self.sounds_setting)
         appearance.append(card_options)
         appearance.append(label("Pets"))
         pet_strip = PetTiles(self)
@@ -8799,7 +8813,7 @@ class SwitchboardWindow(Adw.ApplicationWindow):
 
     def sound_event(self, file, client_id):
         # Only the Board that reported last plays the sound, so two Boards do not both play it.
-        if client_id == self.ui_client_id and not self.closed and not self.saved_dashboard():
+        if client_id == self.ui_client_id and self.sounds and not self.closed and not self.saved_dashboard():
             play_board_sound(file)
         return False
 
@@ -9859,7 +9873,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         if selected == self.card_limit:
             return
         try:
-            write_layout(self.layout_path, self.column_width, self.view, card_limit=selected, copy_kind=self.copy_kind, pet=self.pet, mute_for=self.mute_for, zoom=getattr(self, "board_zoom", 100), background_counts=self.background_counts)
+            write_layout(self.layout_path, self.column_width, self.view, card_limit=selected, copy_kind=self.copy_kind, pet=self.pet, mute_for=self.mute_for, zoom=getattr(self, "board_zoom", 100), background_counts=self.background_counts, sounds=self.sounds)
         except (OSError, ValueError) as error:
             self.card_limit_setting.set_selected(limits.index(self.card_limit))
             self.card_limit_error.set_label(str(error))
@@ -9873,7 +9887,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         if pet == self.pet:
             return True
         try:
-            write_layout(self.layout_path, self.column_width, self.view, self.card_limit, self.copy_kind, pet=pet, mute_for=self.mute_for, zoom=getattr(self, "board_zoom", 100), background_counts=self.background_counts)
+            write_layout(self.layout_path, self.column_width, self.view, self.card_limit, self.copy_kind, pet=pet, mute_for=self.mute_for, zoom=getattr(self, "board_zoom", 100), background_counts=self.background_counts, sounds=self.sounds)
         except (OSError, ValueError) as error:
             self.layout_error.set_label(str(error))
             return False
@@ -9899,7 +9913,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
             return
         try:
             write_layout(self.layout_path, self.column_width, self.view,
-                         self.card_limit, copy_kind=kind, pet=self.pet, mute_for=self.mute_for, zoom=getattr(self, "board_zoom", 100), background_counts=self.background_counts)
+                         self.card_limit, copy_kind=kind, pet=self.pet, mute_for=self.mute_for, zoom=getattr(self, "board_zoom", 100), background_counts=self.background_counts, sounds=self.sounds)
         except (OSError, ValueError) as error:
             self.layout_error.set_label(str(error))
             self.set_notice(str(error), temporary=True)
@@ -9916,7 +9930,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
             return
         try:
             write_layout(self.layout_path, self.column_width, self.view, self.card_limit,
-                         copy_kind=self.copy_kind, pet=self.pet, mute_for=choice, zoom=getattr(self, "board_zoom", 100), background_counts=self.background_counts)
+                         copy_kind=self.copy_kind, pet=self.pet, mute_for=choice, zoom=getattr(self, "board_zoom", 100), background_counts=self.background_counts, sounds=self.sounds)
         except (OSError, ValueError) as error:
             self.layout_error.set_label(str(error))
             self.set_notice(str(error), temporary=True)
@@ -10020,7 +10034,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
     def save_width(self):
         try:
             write_layout(self.layout_path, self.column_width, self.view, card_limit=self.card_limit, copy_kind=self.copy_kind, pet=self.pet,
-                         mute_for=self.mute_for, zoom=getattr(self, "board_zoom", 100), background_counts=self.background_counts)
+                         mute_for=self.mute_for, zoom=getattr(self, "board_zoom", 100), background_counts=self.background_counts, sounds=self.sounds)
             self.layout_error.set_label("")
         except (OSError, ValueError) as error:
             self.layout_error.set_label(str(error))
@@ -10030,7 +10044,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         self.width_control.set_value(DEFAULT_COLUMN_WIDTH)
         self.dragging = False
         try:
-            write_layout(self.layout_path, view=self.view, card_limit=self.card_limit, copy_kind=self.copy_kind, pet=self.pet, mute_for=self.mute_for, zoom=getattr(self, "board_zoom", 100), background_counts=self.background_counts)
+            write_layout(self.layout_path, view=self.view, card_limit=self.card_limit, copy_kind=self.copy_kind, pet=self.pet, mute_for=self.mute_for, zoom=getattr(self, "board_zoom", 100), background_counts=self.background_counts, sounds=self.sounds)
             self.layout_error.set_label("")
         except (OSError, ValueError):
             self.layout_error.set_label("Cannot reset the width. Check the ASB config folder.")
@@ -11524,6 +11538,21 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
                 self.where_icon_mapped(item.asb_icon)
             widget.asb_background_box.set_visible(bool(background))
 
+    def change_sounds(self, row, _pspec):
+        """Save the Sounds option. Off: this board plays no sound for the engine's sound events."""
+        on = row.get_active()
+        if on == self.sounds:
+            return
+        try:
+            write_layout(self.layout_path, self.column_width, self.view, self.card_limit, self.copy_kind, pet=self.pet,
+                         mute_for=self.mute_for, zoom=getattr(self, "board_zoom", 100), background_counts=self.background_counts, sounds=on)
+        except (OSError, ValueError) as error:
+            self.layout_error.set_label(str(error))
+            row.set_active(self.sounds)
+            return
+        self.sounds = on
+        self.layout_error.set_label("")
+
     def change_background_counts(self, row, _pspec):
         """Save the Background counts option; the cards on screen and an open row panel follow at once."""
         shown = row.get_active()
@@ -11531,7 +11560,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
             return
         try:
             write_layout(self.layout_path, self.column_width, self.view, self.card_limit, self.copy_kind, pet=self.pet,
-                         mute_for=self.mute_for, zoom=getattr(self, "board_zoom", 100), background_counts=shown)
+                         mute_for=self.mute_for, zoom=getattr(self, "board_zoom", 100), background_counts=shown, sounds=self.sounds)
         except (OSError, ValueError) as error:
             self.layout_error.set_label(str(error))
             row.set_active(self.background_counts)
