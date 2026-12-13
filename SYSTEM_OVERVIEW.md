@@ -1053,6 +1053,17 @@ Delivery limits nest, so an inner step answers before its caller stops waiting:
 
 Mixed versions: a new bridge with an old engine, or a new sender engine with an old member, can still report an outcome in the old way (for example "Nothing sent" after a timeout). Only a new bridge with a new sender engine gives the honest outcomes. The v1 member wire stays as it is; v2 has only `POST /peer/v2/resolve-session` and `POST /peer/v2/deliver`. For an exact member send, a member without v2 gives `peer-upgrade-required` before any text goes out, and a member engine with an older `relay.js` gives `relay-unavailable` (see `bridge/PROTOCOL-COVERAGE.md`). Exact receipts need the new bridge and engine on the sending machine and the new engine and `relay.js` on the target. With an older part the receipt is lost and the row stays submitted: an older target relay drops exact receipts, an older sender engine answers the control with 400, an older bridge answers the outbox request with `{ error }`, and an older target engine answers `/api/relay/receipt` with 404.
 
+## Local clients on this PC
+
+This is not a versioned API. It is the list of what a local program of the same user (today only the Life Dashboard, life-assistant `dashboard/serve.py`) reads and calls. Its aim: a change in ASB that breaks such a client is a known break, not a surprise. If you remove or rename an item below, tell the client owner.
+
+- Address and token: the client reads `service.json` (see Runtime path) for `port` and `sourceToken`. The token stays in the client's server process: never in a browser page, a log, or an error text. Every process of the same user can read this file, which is the engine's local trust model. A per-client token gives no extra protection.
+- Reads (GET, loopback, no token): `/api/dashboard`, `/api/events` (SSE; the client connects without `?ui=`, so it is a plain listener: the engine sends it no `sound` or `show-window` command), `/api/activity/usage?period=91d`, and `/api/activity/messages?period=30d&text=0`.
+- Actions (POST, with `X-ASB-Source-Token` and `Origin: http://127.0.0.1:<port>`, the same checks that the board meets): `/api/threads/<id>/<action>` for `open` (body `{}`, `{"via": "resume"}`, or `{"via": "cli"}`), `mark-read`, `mark-unread`, `pin`, `unpin`, `move-pin` (`targetId`, `placement`), `mute` (`durationMs`), `unmute`, `drawer-in`, `drawer-out`, `keep-result`, and `discard-result` (`{}` or `{"next": true}`); and `/api/engine/show-window` (`window`). The Origin check exists to stop browser pages (CSRF). Do not loosen it for a local client.
+- Row fields of `/api/dashboard` that the client reads: `id`, `title`, `projectName`, `machineName`, `providerLabel`, `provider`, `surface`, `state`, `updatedAtMs`, `workingSinceMs`, `limitResetsAtMs`, `pinned`, `pinIndex`, `muted`, `mutedAtMs`, `mutedUntilMs`, `unread`, `pending`, `alert`, `archived`, `drawer`, `remote`, `canOpen`, `canResume`, `openChoice`, `discardResult`, `lastOutcome`, `questionPending`, `questionAttention`, `actionRequired`, and `actionAttention`.
+- Live updates: the client keeps one `/api/events` connection, reads `/api/dashboard` again after an event, and polls slowly as a fallback. After an engine restart it reconnects with a growing pause and reads `service.json` again, because the port and the token can change.
+- The client's tile copies the board look by hand (from 831c7f7). A board design change does not reach it.
+
 ## Local writes
 
 | Default location | Purpose |
