@@ -47,6 +47,7 @@ COLUMN.bases = []
 SIGNAL = next(node for node in TREE.body if isinstance(node, ast.FunctionDef) and node.name == "unix_signal_add")
 # The color helpers of the Board and the activity windows, and the row panel label helper, also follow the GI import block.
 COLORS = [node for node in TREE.body if isinstance(node, ast.FunctionDef) and node.name in ("rgba", "hex_color", "native_colors", "set_panel_label")]
+NODES.extend(node for node in TREE.body if isinstance(node, ast.FunctionDef) and node.name in ("tunnel_origin", "tunnel_state", "tunnel_plan"))
 SCOPE = {"__file__": str(SOURCE)}
 exec(compile(ast.Module(body=NODES + [SIGNAL] + COLORS + [USAGE_CHART, STRIP, COLUMN, MARKER, SOURCES, PHONE, MACHINES, BACKUPS, PREFERENCES, WINDOW, APPLICATION],
                         type_ignores=[]), str(SOURCE), "exec"), SCOPE)
@@ -1352,6 +1353,20 @@ class UsageBackupChecks(unittest.TestCase):
 
 class ConnectorChecks(unittest.TestCase):
     """The text, the phones filter, and the child process of the Connector accounts group of Preferences > Phone."""
+
+    def test_tunnel_state_and_step(self):
+        status = {"platform": "linux", "funnel": "off"}
+        self.assertEqual(asb.tunnel_state(status, 4678), "Public address: off")
+        status.update(funnel="on", publicUrl="https://pc.example.net:8443")
+        self.assertEqual(asb.tunnel_state(status, 4678), "Public address: on (https://pc.example.net:8443)")
+        with self.assertRaises(ValueError):
+            asb.tunnel_state(dict(status, publicUrl="https://pc.example.net/mcp/private"), 4678)
+        self.assertEqual(asb.tunnel_state({"platform": "unsupported"}, 4678),
+                         "Public address setup works on Linux only. Set up a tunnel to 4678 yourself.")
+        self.assertEqual(asb.tunnel_plan({"next": "install", "text": "Install Tailscale.",
+                                         "commands": [["pkexec", "apt-get", "update"], ["pkexec", "apt-get", "install", "tailscale"]]}),
+                         ("Install Tailscale.", "pkexec apt-get update\npkexec apt-get install tailscale"))
+
     def account(self, **changes):
         return {"label": "work", "app": "chatgpt", "appName": "ChatGPT", "title": "Work", "message": True, "deviceId": "2",
                 "deviceMissing": False, "lastRequestAtMs": 0, "requestCount": 0, "lastClient": None, "clientMismatch": False, **changes}
@@ -1409,6 +1424,8 @@ class ConnectorChecks(unittest.TestCase):
         self.assertIs(launch.call_args.kwargs["stdin"], subprocess.DEVNULL)
         self.assertEqual(self.command(args=("url", "--name", "work"))[3].call_args.args[0], 10)
         self.assertEqual(self.command(args=("list",))[3].call_args.args[0], 10)
+        self.assertEqual(self.command(args=("tunnel", "status"))[3].call_args.args[0], 10)
+        self.assertEqual(self.command(args=("tunnel", "setup"))[3].call_args.args[0], 120)
 
     def test_the_command_has_no_console_window_on_windows(self):
         with patch.object(SCOPE["os"], "name", "nt"), patch("subprocess.CREATE_NO_WINDOW", 0x08000000, create=True):

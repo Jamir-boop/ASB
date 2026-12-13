@@ -2757,7 +2757,7 @@ def connector_command(node, args):
     import subprocess
     if not node:
         raise ValueError("ASB did not get the Node path from its launcher.")
-    timeout = 15 if args[0] == "check" else 10
+    timeout = 120 if args[:2] == ["tunnel", "setup"] else 15 if args[0] == "check" else 10
     flags = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
     command = [node, CONNECTOR_SCRIPT, "connector", *args, "--json"]
     with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **flags) as process:
@@ -6188,6 +6188,25 @@ class AppSourcesEditor(Gtk.Box):
                 self.dialog.destroy()
 
 
+def tunnel_origin(data):
+    origin = data["publicUrl"]
+    if not re.fullmatch(r"https://[a-zA-Z0-9.-]+(?::[0-9]+)?", origin):
+        raise ValueError("Invalid public address")
+    return origin
+
+
+def tunnel_state(data, port):
+    if data["platform"] == "unsupported":
+        return f"Public address setup works on Linux only. Set up a tunnel to {port} yourself."
+    if data["funnel"] == "on":
+        return f"Public address: on ({tunnel_origin(data)})"
+    return "Public address: off"
+
+
+def tunnel_plan(data):
+    return data["text"], "\n".join(" ".join(command) for command in data["commands"])
+
+
 class ConnectorAccounts(Adw.PreferencesGroup):
     """The Connector accounts group of Preferences > Phone. It runs `asb connector ... --json` in a worker thread.
     A URL holds a secret: it goes only to the clipboard, and no widget, log, or error text shows it."""
@@ -6207,6 +6226,34 @@ class ConnectorAccounts(Adw.PreferencesGroup):
         self.refresh_timer, self.generation, self.action_running, self.list_error_shown = None, 0, False, False
         self.accounts, self.account_keys = [], []
         self.account_rows, self.message_switches, self.step_rows, self.subtitle_labels = {}, {}, {}, {}
+        self.connector_port, self.planned_step = None, None
+        self.tunnel_row = Adw.ActionRow(title="Public address: …", use_markup=False)
+        self.setup_button = self.make_button("Set up public address", "Connector accounts", self.plan_tunnel)
+        self.stop_button = self.make_button("Stop public address", "Connector accounts", self.stop_tunnel)
+        for button in (self.setup_button, self.stop_button):
+            button.set_visible(False)
+            self.tunnel_row.add_suffix(button)
+        self.add(self.tunnel_row)
+        self.plan_row = Gtk.ListBoxRow(visible=False, activatable=False, selectable=False)
+        plan = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin_top=12, margin_bottom=12,
+                       margin_start=12, margin_end=12)
+        self.plan_row.set_child(plan)
+        self.plan_text, self.commands = label(""), label("", "monospace")
+        self.commands.set_selectable(True)
+        for line in (self.plan_text, self.commands):
+            line.set_wrap(True)
+            line.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+            line.set_max_width_chars(64)
+            plan.append(line)
+        buttons = Gtk.Box(spacing=6)
+        self.run_button = self.make_button("Run step", "Public address", self.run_step)
+        self.continue_button = self.make_button("Continue", "Public address", self.continue_setup)
+        buttons.append(self.run_button)
+        buttons.append(self.continue_button)
+        buttons.append(self.make_button("Cancel", "Public address", lambda: self.plan_row.set_visible(False)))
+        plan.append(buttons)
+        self.add(self.plan_row)
+        self.removal_text = None
         self.public_address_row = Adw.ActionRow(title="Public address", subtitle="Not set", use_markup=False)
         self.add(self.public_address_row)
         self.public_address_entry = Adw.EntryRow(title="New public address (https)")
@@ -6233,7 +6280,81 @@ class ConnectorAccounts(Adw.PreferencesGroup):
         self.status_label.set_wrap(True)
         self.status_label.set_max_width_chars(64)
         self.status_label.set_margin_top(6)
-        self.add(self.status_label)
+        status = Gtk.Box(spacing=6)
+        self.status_label.set_hexpand(True)
+        status.append(self.status_label)
+        self.removal_stop = self.make_button("Stop public address", "Connector accounts", self.stop_tunnel)
+        self.removal_stop.set_visible(False)
+        status.append(self.removal_stop)
+        self.add(status)
+
+    def show_tunnel(self, data):
+        self.tunnel_row.set_title(tunnel_state(data, self.connector_port))
+        self.setup_button.set_visible(data["platform"] == "linux" and data["next"] != "done")
+        self.stop_button.set_visible(data["funnel"] == "on")
+        if self.plan_row.get_visible() and data["next"] == "done":
+            self.show_status(self.setup_done(data))
+        elif self.run_button.get_visible() and data["next"] != self.planned_step:
+            # Do not offer a different step under the previous commands.
+            self.plan_row.set_visible(False)
+        if self.removal_text and not self.list_error_shown:
+            offer = not self.accounts and self.stop_button.get_visible()
+            self.removal_stop.set_visible(offer)
+            self.show_status(self.removal_text + (" The public address is still on." if offer else ""))
+
+    def plan_tunnel(self):
+        def planned(data):
+            if data["next"] in ("done", "unsupported"):
+                return ""
+            self.planned_step = data["next"]
+            text, commands = tunnel_plan(data)
+            self.plan_text.set_label(text)
+            self.commands.set_label(commands)
+            self.commands.set_visible(True)
+            self.run_button.set_visible(True)
+            self.continue_button.set_visible(False)
+            self.plan_row.set_visible(True)
+            return ""
+        self.action(["tunnel", "plan"], planned)
+
+    def open_uri(self, url):
+        if hasattr(Gtk, "UriLauncher"):
+            Gtk.UriLauncher.new(url).launch(self.phone.preferences, None, None)
+        else:
+            Gtk.show_uri(self.phone.preferences, url, Gdk.CURRENT_TIME)
+
+    def run_step(self):
+        def completed(data):
+            if data["url"]:
+                step = {"sign-in": "Sign in to Tailscale", "funnel": "Allow Tailscale Funnel"}[data["done"]]
+                if urlsplit(data["url"]).scheme != "https":
+                    raise ValueError(self.INVALID_RESPONSE)
+                self.open_uri(data["url"])
+                self.plan_text.set_label(f"Finish this in the browser: {step}. Then press Continue.")
+                self.commands.set_visible(False)
+                self.run_button.set_visible(False)
+                self.continue_button.set_visible(True)
+                return ""
+            if data["next"] == "done":
+                return self.setup_done(data)
+            return self.plan_tunnel()
+        self.action(["tunnel", "setup"], completed)
+
+    def setup_done(self, data):
+        self.plan_row.set_visible(False)
+        return f"Public address is on: {tunnel_origin(data)}."
+
+    def continue_setup(self):
+        def checked(data):
+            self.show_tunnel(data)
+            if data["next"] == "done":
+                return self.setup_done(data)
+            return self.plan_tunnel()
+        self.action(["tunnel", "status"], checked)
+
+    def stop_tunnel(self):
+        self.action(["tunnel", "stop"], lambda _result:
+                    "Public address is off. The account URLs do not work from outside until you set it up again.")
 
     @staticmethod
     def make_button(text, name, callback, icon=None):
@@ -6296,6 +6417,7 @@ class ConnectorAccounts(Adw.PreferencesGroup):
             # A reply that comes after the page was hidden is dropped.
             self.generation += 1
             self.action_running = False
+            self.plan_row.set_visible(False)
 
     def show_status(self, text, problem=False):
         self.status_label.set_label(text)
@@ -6311,12 +6433,29 @@ class ConnectorAccounts(Adw.PreferencesGroup):
             self.show_status(text, True)
             # Without the list, the phones list shows all devices.
             self.render_accounts([])
+            self.runner(["tunnel", "status"], tunnel_status)
+        def tunnel_status(data, error):
+            if generation != self.generation or not self.phone.active:
+                return
+            if not error:
+                try:
+                    if data["platform"] == "unsupported" and self.connector_port is None:
+                        raise ValueError(self.INVALID_RESPONSE)
+                    return self.show_tunnel(data)
+                except (KeyError, TypeError, ValueError):
+                    error = self.INVALID_RESPONSE
+            self.tunnel_row.set_title(error)
+            self.setup_button.set_visible(False)
+            self.stop_button.set_visible(False)
+            self.plan_row.set_visible(False)
+            self.removal_stop.set_visible(False)
         def listed(data, error):
             if generation != self.generation or not self.phone.active:
                 return
             if error:
                 return failed(error)
             try:
+                self.connector_port = data["port"]
                 self.public_address_row.set_subtitle(connector_address(data))
                 self.service_row.set_visible(not data["running"])
                 self.render_accounts(data["accounts"])
@@ -6326,6 +6465,7 @@ class ConnectorAccounts(Adw.PreferencesGroup):
             if self.list_error_shown:
                 self.list_error_shown = False
                 self.show_status("")
+            self.runner(["tunnel", "status"], tunnel_status)
         self.runner(["list"], listed)
         return True
 
@@ -6333,6 +6473,9 @@ class ConnectorAccounts(Adw.PreferencesGroup):
         """Runs one command at a time. handle(result) gives the status text. The list is read again after it."""
         if self.action_running:
             return
+        self.removal_text = None
+        self.removal_stop.set_visible(False)
+        self.plan_row.set_sensitive(False)
         self.action_running, self.list_error_shown = True, False
         self.generation += 1
         generation = self.generation
@@ -6345,6 +6488,9 @@ class ConnectorAccounts(Adw.PreferencesGroup):
                 text = error or handle(result)
             except (KeyError, TypeError, ValueError):
                 text, error = self.INVALID_RESPONSE, True
+            if generation != self.generation:  # The next step already started.
+                return
+            self.plan_row.set_sensitive(True)
             self.show_status(text, bool(error))
             self.refresh()
         self.runner(args, finished)
@@ -6388,7 +6534,8 @@ class ConnectorAccounts(Adw.PreferencesGroup):
     def removed(self, title, _result):
         # The removed device leaves the phones list only when the phone status is read again.
         self.phone.request_phone()
-        return f"{title} was removed. Its URL no longer works."
+        self.removal_text = f"{title} was removed. Its URL no longer works."
+        return self.removal_text
 
     @staticmethod
     def find_subtitle(row):

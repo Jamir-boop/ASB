@@ -501,6 +501,7 @@ class WidgetCheck(unittest.TestCase):
         self.addCleanup(editor.close)
         editor.active, editor.request_phone = True, Mock()
         state = SimpleNamespace(url=CONNECTOR_URL, error=None, list_error=None,
+                                tunnel={"status": {"platform": "linux", "next": "sign-in", "funnel": "off"}},
                                 data={"publicUrl": "https://pc.example.net", "publicUrlSource": "saved", "port": 4631, "running": True,
                                       "accounts": accounts, **data})
         calls = []
@@ -508,6 +509,9 @@ class WidgetCheck(unittest.TestCase):
             calls.append(args)
             if args[0] == "list":
                 done(None, state.list_error) if state.list_error else done(copy.deepcopy(state.data), None)
+            elif args[0] == "tunnel":
+                result = state.tunnel[args[1]]
+                done(None, result) if isinstance(result, str) else done(result, None)
             elif state.error:
                 done(None, state.error)
             elif args[0] in ("url", "rotate", "pair"):
@@ -558,7 +562,7 @@ class WidgetCheck(unittest.TestCase):
         self.assertEqual(self.phone_row_titles(editor), ["Pixel", "Claude Duet · Duet 1", "ChatGPT · Work"])
         self.assertEqual(group.public_address_row.get_subtitle(), "Not set")
         group.refresh()
-        self.assertEqual(calls, [["list"]])
+        self.assertEqual(calls, [["list"], ["tunnel", "status"]])
         self.assertIsInstance(group, asb.Adw.PreferencesGroup)
         self.assertIs(editor.empty.get_next_sibling(), group)
         self.assertEqual((group.get_title(), group.get_description()), ("Connector accounts",
@@ -611,7 +615,7 @@ class WidgetCheck(unittest.TestCase):
             self.assertNotIn("0123456789abcdef", out.getvalue() + err.getvalue())
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             click("Copy URL")
-            self.assertEqual(calls, [["url", "--name", "work"], ["list"]])
+            self.assertEqual(calls, [["url", "--name", "work"], ["list"], ["tunnel", "status"]])
             self.assertEqual(group.status_label.get_label(), "URL copied.")
             only_on_the_clipboard(CONNECTOR_URL)
             # No public address: the status says so, and the clipboard keeps its text.
@@ -621,7 +625,7 @@ class WidgetCheck(unittest.TestCase):
             only_on_the_clipboard(CONNECTOR_URL)
             calls[:] = []
             click("Test")
-            self.assertEqual(calls, [["check", "--name", "work"], ["list"]])
+            self.assertEqual(calls, [["check", "--name", "work"], ["list"], ["tunnel", "status"]])
             self.assertTrue(row.get_expanded())
             steps = group.step_rows["work"]
             self.assertEqual([step.get_title() for step in steps], ["✓ The connector answers on 127.0.0.1:4631 with 4 tools.",
@@ -634,7 +638,7 @@ class WidgetCheck(unittest.TestCase):
             self.assertEqual(len(lines), 2)
             state.url = CONNECTOR_URL.replace("0123", "4567")
             click("Rotate URL")
-            self.assertEqual(calls[-2:], [["rotate", "--name", "work"], ["list"]])
+            self.assertEqual(calls[-3:], [["rotate", "--name", "work"], ["list"], ["tunnel", "status"]])
             self.assertEqual(group.status_label.get_label(), "New URL copied. Paste it in Work again. The old URL no longer works.")
             only_on_the_clipboard(state.url)
             self.assertIs(group.account_rows["work"], row)
@@ -647,7 +651,7 @@ class WidgetCheck(unittest.TestCase):
             self.assertFalse(group.action_running)
             state.error = None
             click("Remove")
-            self.assertEqual(calls[-2:], [["unpair", "--name", "work"], ["list"]])
+            self.assertEqual(calls[-3:], [["unpair", "--name", "work"], ["list"], ["tunnel", "status"]])
             self.assertEqual((group.status_label.get_label(), group.status_label.has_css_class("error")),
                              ("Work was removed. Its URL no longer works.", False))
             self.assertNotIn("work", group.account_rows)
@@ -683,7 +687,7 @@ class WidgetCheck(unittest.TestCase):
             apps.set_selected(index)
             group.add_account_row.set_expanded(True)
             add.emit("clicked")
-            self.assertEqual(calls[-2:], [["pair", "--app", key, "--title", "Personal"], ["list"]])
+            self.assertEqual(calls[-3:], [["pair", "--app", key, "--title", "Personal"], ["list"], ["tunnel", "status"]])
             self.assertEqual(group.status_label.get_label(), text)
             self.assertEqual(self.clipboard_text(), state.url)
             # The form is ready for the next account.
@@ -692,7 +696,7 @@ class WidgetCheck(unittest.TestCase):
         entry.set_text("Second")
         messages.set_active(True)
         entry.emit("entry-activated")
-        self.assertEqual(calls[-2], ["pair", "--app", "other", "--title", "Second", "--message"])
+        self.assertEqual(calls[-3], ["pair", "--app", "other", "--title", "Second", "--message"])
         self.assertFalse(messages.get_active())
         # No public address: the status says what to do first, and the clipboard keeps its text.
         state.url = None
@@ -759,10 +763,97 @@ class WidgetCheck(unittest.TestCase):
         entry.set_text("New title")
         apps.set_selected(2)
         save.emit("clicked")
-        self.assertEqual(calls[-2:], [["rename", "--name", "work", "--title", "New title", "--app", "other"], ["list"]])
+        self.assertEqual(calls[-3:], [["rename", "--name", "work", "--title", "New title", "--app", "other"], ["list"], ["tunnel", "status"]])
         self.assertEqual(group.status_label.get_label(), "Account saved.")
         entry.set_text("")
         self.assertFalse(save.get_sensitive())
+        self.assertEqual(GTK_WARNINGS, [])
+
+    def test_connector_tunnel_steps_browser_continue_and_stop(self):
+        editor, group, calls, state = self.connector_editor([])
+        group.open_uri = Mock()
+        group.refresh()
+        self.assertEqual(group.tunnel_row.get_title(), "Public address: off")
+        self.assertTrue(group.setup_button.get_visible())
+        self.assertFalse(group.stop_button.get_visible())
+        state.tunnel["plan"] = {"next": "sign-in", "text": "Join the network.", "commands": [["tailscale", "up", "--accept-dns=false"]]}
+        group.setup_button.emit("clicked")
+        self.assertEqual(calls[-3], ["tunnel", "plan"])
+        self.assertTrue(group.plan_row.get_visible())
+        self.assertEqual(group.plan_text.get_label(), "Join the network.")
+        self.assertEqual(group.commands.get_label(), "tailscale up --accept-dns=false")
+        self.assertTrue(group.commands.get_selectable() and group.commands.has_css_class("monospace"))
+        self.connector_button(group.plan_row, "Cancel").emit("clicked")
+        self.assertFalse(group.plan_row.get_visible())
+        group.setup_button.emit("clicked")
+        url = "https://login.tailscale.com/private"
+        state.tunnel["setup"] = {"done": "sign-in", "url": url, "next": "sign-in"}
+        group.run_button.emit("clicked")
+        self.assertEqual(calls[-3], ["tunnel", "setup"])
+        group.open_uri.assert_called_once_with(url)
+        self.assertTrue(group.continue_button.get_visible())
+        self.assertEqual(group.plan_text.get_label(), "Finish this in the browser: Sign in to Tailscale. Then press Continue.")
+        self.assertFalse(any(url in widget.get_label() for widget in descendants(group) if isinstance(widget, asb.Gtk.Label)))
+        state.tunnel["status"].update(next="funnel")
+        state.tunnel["plan"] = {"next": "funnel", "text": "Start Funnel.", "commands": [["tailscale", "funnel", "4631"]]}
+        group.continue_button.emit("clicked")
+        self.assertEqual(calls[-4:], [["tunnel", "status"], ["tunnel", "plan"], ["list"], ["tunnel", "status"]])
+        self.assertEqual(group.commands.get_label(), "tailscale funnel 4631")
+        origin = "https://pc.example.net:8443"
+        state.data.update(publicUrl=origin, publicUrlSource="detected")
+        state.tunnel["setup"] = {"done": "funnel", "url": None, "next": "done", "publicUrl": origin}
+        state.tunnel["status"].update(funnel="on", next="done", publicUrl=origin)
+        group.run_button.emit("clicked")
+        self.assertEqual(calls[-3:], [["tunnel", "setup"], ["list"], ["tunnel", "status"]])
+        self.assertEqual(group.status_label.get_label(), f"Public address is on: {origin}.")
+        self.assertEqual(group.public_address_row.get_subtitle(), origin + " (detected)")
+        self.assertFalse(group.plan_row.get_visible() or group.setup_button.get_visible())
+        self.assertTrue(group.stop_button.get_visible())
+        state.tunnel["stop"] = {"stopped": True, "httpsPort": 8443}
+        state.tunnel["status"].update(funnel="off", next="funnel")
+        group.stop_button.emit("clicked")
+        self.assertEqual(calls[-3], ["tunnel", "stop"])
+        self.assertEqual(group.status_label.get_label(),
+                         "Public address is off. The account URLs do not work from outside until you set it up again.")
+        self.assertEqual(GTK_WARNINGS, [])
+
+    def test_connector_tunnel_next_step_needs_a_new_click_and_stale_commands_go(self):
+        editor, group, calls, state = self.connector_editor([])
+        state.tunnel["status"].update(next="install")
+        state.tunnel["plan"] = {"next": "install", "text": "Install Tailscale.", "commands": [["pkexec", "apt", "install", "tailscale"]]}
+        group.refresh()
+        group.setup_button.emit("clicked")
+        for button, name in ((group.setup_button, "Connector accounts"), (group.stop_button, "Connector accounts"),
+                             (group.removal_stop, "Connector accounts"), (group.run_button, "Public address"),
+                             (group.continue_button, "Public address"), (self.connector_button(group.plan_row, "Cancel"), "Public address")):
+            self.assert_accessible_label(button, f"{button.get_label()} ({name})")
+            self.assertTrue(button.get_focusable())
+        state.tunnel["setup"] = {"done": "install", "url": None, "next": "start"}
+        state.tunnel["plan"] = {"next": "start", "text": "Start Tailscale.", "commands": [["pkexec", "systemctl", "start", "tailscaled"]]}
+        state.tunnel["status"].update(next="start")
+        group.run_button.emit("clicked")
+        self.assertEqual(calls[-4:], [["tunnel", "setup"], ["tunnel", "plan"], ["list"], ["tunnel", "status"]])
+        self.assertEqual(group.commands.get_label(), "pkexec systemctl start tailscaled")
+        self.assertTrue(group.plan_row.get_visible())
+        state.tunnel["status"].update(next="sign-in")
+        group.refresh()
+        self.assertFalse(group.plan_row.get_visible())
+        self.assertEqual(GTK_WARNINGS, [])
+
+    def test_connector_tunnel_last_removal_errors_and_unsupported(self):
+        editor, group, calls, state = self.connector_editor([connector_account()], port=4645)
+        state.tunnel["status"].update(funnel="on", next="done", publicUrl="https://pc.example.net")
+        group.refresh()
+        self.connector_button(group.account_rows["work"], "Remove").emit("clicked")
+        self.assertTrue(group.removal_stop.get_visible())
+        self.assertEqual(group.status_label.get_label(), "Work was removed. Its URL no longer works. The public address is still on.")
+        state.tunnel["stop"] = "asb connector: cannot stop Funnel"
+        group.removal_stop.emit("clicked")
+        self.assertEqual(group.status_label.get_label(), state.tunnel["stop"])
+        state.tunnel["status"] = {"platform": "unsupported", "next": "unsupported", "funnel": "off"}
+        group.refresh()
+        self.assertFalse(group.setup_button.get_visible() or group.stop_button.get_visible() or group.removal_stop.get_visible())
+        self.assertEqual(group.tunnel_row.get_title(), "Public address setup works on Linux only. Set up a tunnel to 4645 yourself.")
         self.assertEqual(GTK_WARNINGS, [])
 
     def test_connector_public_address_saves_and_clears_through_the_command(self):
@@ -778,15 +869,15 @@ class WidgetCheck(unittest.TestCase):
         entry.set_text("https://pc.example.net")
         self.assertTrue(save.get_sensitive())
         save.emit("clicked")
-        self.assertEqual(calls[-2:], [["public-url", "https://pc.example.net"], ["list"]])
+        self.assertEqual(calls[-3:], [["public-url", "https://pc.example.net"], ["list"], ["tunnel", "status"]])
         self.assertEqual((group.status_label.get_label(), entry.get_text()), ("Public address saved.", ""))
         state.data.update(publicUrl="https://pc.example.net", publicUrlSource="detected")
         clear.emit("clicked")
-        self.assertEqual(calls[-2:], [["public-url", "--clear"], ["list"]])
+        self.assertEqual(calls[-3:], [["public-url", "--clear"], ["list"], ["tunnel", "status"]])
         self.assertEqual(group.public_address_row.get_subtitle(), "https://pc.example.net (detected)")
         entry.set_text("https://other.example.net")
         entry.emit("entry-activated")
-        self.assertEqual(calls[-2], ["public-url", "https://other.example.net"])
+        self.assertEqual(calls[-3], ["public-url", "https://other.example.net"])
         self.assertEqual(GTK_WARNINGS, [])
 
     def test_connector_refresh_keeps_unchanged_rows_shows_list_errors_and_stops_when_hidden(self):
@@ -855,15 +946,15 @@ class WidgetCheck(unittest.TestCase):
             group.action(["url", "--name", "work"], lambda result: "Done.")
             group.action(["unpair", "--name", "work"], lambda result: "No.")
             self.assertTrue(group.refresh())
-            self.assertEqual([args for args, _done in pending[1:]], [["url", "--name", "work"]])
+            self.assertEqual([args for args, _done in pending[2:]], [["url", "--name", "work"]])
             self.assertEqual(group.status_label.get_label(), "Working…")
-            pending[1][1]({"url": None}, None)
-            self.assertEqual((group.status_label.get_label(), pending[2][0]), ("Done.", ["list"]))
+            pending[2][1]({"url": None}, None)
+            self.assertEqual((group.status_label.get_label(), pending[3][0]), ("Done.", ["list"]))
             # A reply after the page was hidden changes nothing, and the timer is gone.
             editor.set_active(False)
             remove.assert_called_once_with(41)
             self.assertIsNone(group.refresh_timer)
-            pending[2][1]({**state.data, "accounts": []}, None)
+            pending[3][1]({**state.data, "accounts": []}, None)
             self.assertEqual(list(group.account_rows), ["work"])
             group.action(["url", "--name", "work"], lambda result: "Late.")
             late = pending[-1][1]
