@@ -13,7 +13,7 @@ ASB has its own release series.
 - Changed: ASB installs a minimal core. `asb setup` sets up the board and the start at login, then asks which features to add, with none picked by default. `asb setup --yes` no longer turns on phone access or installs ASB Bridge; use `--add <id>,...` (for example `--add bridge,phone`). `--only board` and `--only bridge` work as before. Setup and updates never turn a feature off.
 - New: `asb features list|add|remove [--json]` and Preferences > Features show the optional features (ASB Bridge, phone access, phone answers and approvals, Antigravity CLI sessions, the GNOME top bar, the machine group, and Claude and ChatGPT accounts) with their state, and turn them on and off with the existing commands. Removing a feature keeps your data.
 - Changed: a first per-user install adds the GNOME top-bar extension but does not turn it on. Run `asb features add panel` to turn it on. An update keeps it as it is.
-- README: a new Words section says that ASB calls each board row a session and lists each app's own word for it (chat for Codex, conversation for Antigravity CLI).
+- New: on Linux, **Set up public address** and `asb connector tunnel setup` can install Tailscale and start Funnel for the connector. **Stop public address** and `asb connector tunnel stop` remove the mapping. ASB also detects addresses on ports 8443 and 10000.
 - A message from a connector account (Claude Duet, ChatGPT) now starts with a line that names the account as an AI account, not the owner. It never says that it came from the owner's phone.
 - `asb connector pair` and `rename` let you set an app and title for each account. The board, `list`, and the connector show the account name.
 - `asb connector` has the new commands `public-url`, `rotate`, and `check`, and `--json` for the board. `pair --title` makes the label from the title. The service saves the last request and the client name of each label.
@@ -41,6 +41,7 @@ ASB has its own release series.
 - Removed: old plans, prototype reports and data, the status mapping page, and local copies of old release notes.
 - Removed: the web (browser) version of the board. Use the board window, the top-bar menu, or the phone.
 - On GNOME, opening an OpenCode session in OpenCode Rune now raises the running Rune window, as the Codex and Claude opens do (with the top-bar extension).
+- README: a new Words section says that ASB calls each board row a session and lists each app's own word for it (chat for Codex, conversation for Antigravity CLI).
 
 ## ASB 1.21.0 - 2026-12-05
 
