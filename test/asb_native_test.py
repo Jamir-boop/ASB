@@ -110,6 +110,19 @@ def connector_account(**changes):
             "deviceMissing": False, "lastRequestAtMs": 0, "requestCount": 0, "lastClient": None, "clientMismatch": False, **changes}
 
 
+def features_reply():
+    """One reply of `asb features list --json`, with made-up values: a feature of each kind."""
+    features = (("bridge", "ASB Bridge", "on", "Installed for 2 apps.", "profiles", False),
+                ("phone", "Phone access", "off", "No phone can connect.", "phone", False),
+                ("phone-answers", "Phone answers", "partial", "The hook is installed. The switch is off.", None, True),
+                ("agy-sessions", "Antigravity sessions", "unavailable", "agy is not installed.", None, True),
+                ("panel", "Top-bar panel", "off", "The extension is not installed.", None, True),
+                ("group", "Machine group", "off", "This PC is alone.", "machines", False),
+                ("connector", "Connector accounts", "on", "2 accounts.", "phone", False))
+    return {"features": [{"id": identity, "name": name, "state": state, "detail": detail, "page": page, "switch": switch}
+                         for identity, name, state, detail, page, switch in features]}
+
+
 def board_rows(count):
     return [{"id": f"s{n}", "provider": "codex", "providerLabel": "Codex", "title": f"Sample session {n}",
              "cwd": f"/example/project-{n % 9}", "projectName": f"project-{n % 9}", "state": "working" if n < 6 else "idle",
@@ -2290,8 +2303,8 @@ class WidgetCheck(unittest.TestCase):
         window.present(); self.drain(.2)
         window.open_preferences(); self.drain(.2)
         preferences = window.preferences_window
-        # 1. Six sections, in the same order in the narrow list and in the stack.
-        titles = ["Sessions", "Appearance", "Profiles", "Phone", "Machines", "Usage"]
+        # 1. Seven sections, in the same order in the narrow list and in the stack.
+        titles = ["Sessions", "Appearance", "Profiles", "Phone", "Machines", "Usage", "Features"]
         pages = preferences.stack.get_pages()
         self.assertEqual([row.get_title() for row in board_listed(preferences.section_list)], titles)
         self.assertEqual([pages.get_item(n).get_title() for n in range(pages.get_n_items())], titles)
@@ -2544,6 +2557,116 @@ class WidgetCheck(unittest.TestCase):
         self.assertFalse(editor.active)
         window.close(); self.drain(.1)
         self.assertTrue(editor.closed)
+
+    def test_preferences_features_section_lists_the_features_and_runs_add_and_remove(self):
+        GTK_WARNINGS.clear()
+        sent = []
+        for target, name, value in ((asb.SwitchboardWindow, "refresh", lambda *_args, **_kwargs: None),
+                                   (asb, "EventStream", lambda *_args, **_kwargs: SimpleNamespace(close=lambda: None, connected=False)),
+                                   (asb, "request_async", lambda *_args, **_kwargs: None),
+                                   (asb.ConnectorAccounts, "run_in_thread", lambda _self, _args, _callback: None),
+                                   (asb.FeaturesEditor, "run_in_thread", lambda _self, args, callback: sent.append((args, callback)))):
+            patcher = patch.object(target, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        def commands():
+            return [args for args, _callback in sent]
+        def reply(value, error=None):
+            sent[-1][1](copy.deepcopy(value), error)
+            self.drain(.05)
+        def rows():
+            return [(row.get_title(), row.get_subtitle()) for row in board_listed(editor.feature_list)]
+        def show(name):
+            preferences.stack.set_visible_child_name(name); self.drain(.05)
+        window = asb.SwitchboardWindow(self.application, "http://127.0.0.1:1", copy.deepcopy(FIXTURE),
+                                      theme_path=False, layout_path=False)
+        self.addCleanup(window.close)
+        window.present(); self.drain(.2)
+        window.open_preferences(); self.drain(.2)
+        preferences = window.preferences_window
+        # 1. The first load: one row shows the progress.
+        self.assertIsNone(preferences.features_editor)
+        self.assertEqual(sent, [])
+        show("features")
+        editor = preferences.features_editor
+        self.assertIs(editor.get_parent(), preferences.features)
+        self.assertEqual(commands(), [["list"]])
+        self.assertEqual(rows(), [("Checking features…", "")])
+        self.assertEqual(editor.status_label.get_label(), "")
+        reply(features_reply())
+
+        # 2. A row for each feature in the order of the list, with its state word and a switch or an Open button.
+        listed = features_reply()["features"]
+        self.assertEqual(rows(), [(item["name"], item["detail"]) for item in listed])
+        self.assertTrue(all(not row.get_use_markup() and row.get_subtitle_lines() == 0 for row in board_listed(editor.feature_list)))
+        self.assertTrue(editor.feature_list.has_css_class("boxed-list"))
+        self.assertEqual(editor.feature_list.get_selection_mode(), asb.Gtk.SelectionMode.NONE)
+        self.assertEqual([editor.rows[item["id"]][1].get_label() for item in listed],
+                         ["On", "Off", "Partly on", "Not available", "Off", "Off", "On"])
+        self.assertTrue(all(editor.rows[item["id"]][1].has_css_class(name) for item in listed for name in ("dim-label", "caption")))
+        switches = {identity: editor.rows[identity][2] for identity in ("phone-answers", "agy-sessions", "panel")}
+        self.assertEqual([editor.rows[identity][2] for identity in ("bridge", "phone", "group", "connector")], [None] * 4)
+        self.assertEqual([(switch.get_active(), switch.get_sensitive()) for switch in switches.values()],
+                         [(True, True), (False, False), (False, True)])
+        for identity, title in (("phone-answers", "Phone answers"), ("agy-sessions", "Antigravity sessions"), ("panel", "Top-bar panel")):
+            self.assert_accessible_label(switches[identity], title)
+            self.assertEqual(switches[identity].get_valign(), asb.Gtk.Align.CENTER)
+        opens = {identity: next(button for button in descendants(editor.rows[identity][0]) if isinstance(button, asb.Gtk.Button))
+                 for identity in ("bridge", "phone", "group", "connector")}
+        for identity, title in (("bridge", "ASB Bridge"), ("phone", "Phone access"), ("group", "Machine group"), ("connector", "Connector accounts")):
+            self.assertEqual((opens[identity].get_label(), opens[identity].has_css_class("flat"), opens[identity].get_valign()),
+                             ("Open", True, asb.Gtk.Align.CENTER))
+            self.assert_accessible_label(opens[identity], "Open " + title)
+        self.assertEqual(len([widget for widget in descendants(editor.feature_list) if isinstance(widget, asb.Gtk.Button)]), 4)
+        # The state word comes before the switch or the button.
+        for identity, control in (("panel", switches["panel"]), ("phone", opens["phone"])):
+            order = list(descendants(editor.rows[identity][0]))
+            self.assertLess(order.index(editor.rows[identity][1]), order.index(control))
+        # Setting the switches from the list ran no command.
+        self.assertEqual(commands(), [["list"]])
+        self.assertEqual(editor.status_label.get_label(), "")
+
+        # 3. A switch runs add or remove: all switches stay insensitive and the row says what happens, until the list is read again.
+        switches["panel"].set_active(True)
+        self.assertEqual(commands()[1:], [["add", "panel"]])
+        self.assertEqual((editor.rows["panel"][0].get_subtitle(), switches["panel"].get_active()), ("Turning on…", True))
+        self.assertTrue(all(not switch.get_sensitive() for switch in switches.values()))
+        reply({"results": [{"id": "panel", "result": "done", "detail": "The extension is on. Log out and in to load it."}]})
+        self.assertEqual(commands()[2:], [["list"]])
+        self.assertEqual(editor.status_label.get_label(), "The extension is on. Log out and in to load it.")
+        self.assertFalse(editor.status_label.has_css_class("warning"))
+        self.assertTrue(all(not switch.get_sensitive() for switch in switches.values()))
+        listing = features_reply()
+        listing["features"][4].update(state="on", detail="The extension is on.")
+        reply(listing)
+        self.assertEqual(len(commands()), 3)
+        self.assertEqual((editor.rows["panel"][0].get_subtitle(), editor.rows["panel"][1].get_label()), ("The extension is on.", "On"))
+        self.assertEqual([(switch.get_active(), switch.get_sensitive()) for switch in switches.values()],
+                         [(True, True), (False, False), (True, True)])
+        self.assertEqual(editor.status_label.get_label(), "The extension is on. Log out and in to load it.")
+
+        switches["phone-answers"].set_active(False)
+        self.assertEqual(commands()[-1], ["remove", "phone-answers"])
+        self.assertEqual(editor.rows["phone-answers"][0].get_subtitle(), "Turning off…")
+        reply({"results": [{"id": "phone-answers", "result": "failed", "detail": "Cannot write hooks.json."}]})
+        self.assertEqual(commands()[-1], ["list"])
+        reply(listing)
+        self.assertEqual(editor.status_label.get_label(), "Cannot write hooks.json.")
+        self.assertTrue(editor.status_label.has_css_class("warning"))
+        self.assertTrue(switches["phone-answers"].get_active())
+        before = rows()
+        opens["phone"].emit("clicked")
+        self.assertEqual(preferences.stack.get_visible_child_name(), "phone")
+        show("features")
+        reply(None, "Cannot load features.")
+        self.assertEqual(rows(), before)
+        self.assertTrue(editor.status_label.has_css_class("warning"))
+        editor.refresh()
+        window.close(); self.drain(.1)
+        self.assertTrue(editor.closed)
+        reply(features_reply())
+        self.assertEqual(rows(), before)
+        self.assertEqual(GTK_WARNINGS, [])
 
     def test_native_context_menu_keyboard_and_disabled_open(self):
         application = self.application

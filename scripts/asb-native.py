@@ -2748,18 +2748,18 @@ def follow_engine(node, request, timeout=30):
     return output
 
 
-CONNECTOR_SCRIPT = str(Path(__file__).with_name("asb.mjs"))
+CLI_SCRIPT = str(Path(__file__).with_name("asb.mjs"))
 
 
-def connector_command(node, args):
-    """Runs `asb connector <args> --json` with Node as a child process and gives its one JSON object. A reply can hold a secret (a
-    URL): nothing here shows, logs, or puts it in an error. A failed command gives ValueError with its one stderr line."""
+def cli_json_command(node, area, args, timeout, noun, json_on_error=False):
+    """Runs `asb <area> <args> --json` with Node as a child process and gives its one JSON object. `noun` names the command in the
+    errors. A reply can hold a secret (a URL): nothing here shows, logs, or puts it in an error. A failed command gives ValueError with
+    its one stderr line, unless json_on_error is true and its stdout is a JSON object: that object is the result."""
     import subprocess
     if not node:
         raise ValueError("ASB did not get the Node path from its launcher.")
-    timeout = 15 if args[0] == "check" else 10
     flags = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
-    command = [node, CONNECTOR_SCRIPT, "connector", *args, "--json"]
+    command = [node, CLI_SCRIPT, area, *args, "--json"]
     with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **flags) as process:
         expired = threading.Event()
         timer = threading.Timer(timeout, lambda: (expired.set(), process.kill()))
@@ -2768,23 +2768,49 @@ def connector_command(node, args):
             output = process.stdout.read(65537)
             if len(output) > 65536:
                 process.kill()
-                raise ValueError("The connector response is too large.")
+                raise ValueError(f"The {noun} response is too large.")
             # shortcut: stderr is read after stdout, so a child with more than 64 KiB on stderr waits for the timeout; the CLI gives one line.
             error = process.stderr.readline(300).decode(errors="replace").strip()
             process.wait()
         finally:
             timer.cancel()
     if expired.is_set():
-        raise ValueError(f"The connector did not answer in {timeout} s.")
-    if process.returncode:
-        raise ValueError(error or f"The connector command ended with code {process.returncode}.")
+        raise ValueError(f"The {noun} did not answer in {timeout} s.")
     try:
         result = json.loads(output)
-        if isinstance(result, dict):
-            return result
     except (ValueError, RecursionError):
-        pass
-    raise ValueError("The connector response is not valid.")
+        result = None
+    if isinstance(result, dict) and (json_on_error or not process.returncode):
+        return result
+    if process.returncode:
+        raise ValueError(error or f"The {noun} command ended with code {process.returncode}.")
+    raise ValueError(f"The {noun} response is not valid.")
+
+
+def connector_command(node, args):
+    """Runs `asb connector <args> --json` with Node as a child process and gives its one JSON object. A reply can hold a secret (a
+    URL): nothing here shows, logs, or puts it in an error. A failed command gives ValueError with its one stderr line."""
+    return cli_json_command(node, "connector", args, 15 if args[0] == "check" else 10, "connector")
+
+
+def features_command(node, args):
+    """Runs `asb features <args> --json` and gives its one JSON object. A command that fails still gives its object when it has one:
+    the result of add or remove holds the detail of the failure."""
+    return cli_json_command(node, "features", args, 60, "features", json_on_error=True)
+
+
+FEATURE_STATES = {"on": "On", "partial": "Partly on", "off": "Off", "unavailable": "Not available"}
+
+
+def features_valid(value):
+    """True only for the reply of `asb features list --json`: the id, name, state, detail, page, and switch of each feature."""
+    def feature(item):
+        return (isinstance(item, dict) and all(isinstance(item.get(key), str) for key in ("id", "name", "detail", "state"))
+                and item["state"] in FEATURE_STATES and type(item.get("switch")) is bool
+                and "page" in item and item["page"] in (None, "phone", "profiles", "machines"))
+    items = value.get("features") if isinstance(value, dict) else None
+    return (isinstance(items, list) and all(feature(item) for item in items)
+            and len({item["id"] for item in items}) == len(items))
 
 
 # Messages window: pure logic.
@@ -7706,12 +7732,165 @@ class UsageBackupEditor(Gtk.Box):
         self.closed = True
 
 
+class FeaturesEditor(Gtk.Box):
+    """The Features page of Preferences: each optional feature of ASB with its state, and a switch for the features that ASB turns on and
+    off itself. It runs `asb features ... --json` in a worker thread. The list loads when the page shows and after each switch."""
+    INVALID_RESPONSE = "The features response is not valid."
+
+    def __init__(self, owner, preferences):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        self.owner, self.preferences, self.runner = owner, preferences, self.run_in_thread
+        self.closed = self.active = self.filling = False
+        self.generation, self.items, self.row_keys, self.rows, self.working = 0, [], None, {}, None
+        note = label("Each feature is off until you turn it on. Turning one off keeps your data.", "caption")
+        note.set_wrap(True)
+        note.set_max_width_chars(64)
+        self.append(note)
+        self.feature_list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+        self.feature_list.add_css_class("boxed-list")
+        self.checking = Adw.ActionRow(title="Checking features…", use_markup=False)
+        self.feature_list.append(self.checking)
+        self.append(self.feature_list)
+        self.status_label = label("", "caption")
+        self.status_label.set_wrap(True)
+        self.status_label.set_max_width_chars(64)
+        self.append(self.status_label)
+
+    def run_in_thread(self, args, callback):
+        """Runs the command in a worker thread, so that the GTK main loop never waits. callback(result, error) runs in the main loop."""
+        launcher = self.preferences.get_application().launcher
+        node = launcher.node if launcher else None
+        def work():
+            try:
+                result, error = features_command(node, args), None
+            except (ValueError, OSError) as problem:
+                result, error = None, str(problem)
+            GLib.idle_add(callback, result, error)
+        threading.Thread(target=work, daemon=True).start()
+
+    def set_active(self, active):
+        active = bool(active and not self.closed and not self.owner.closed and not self.preferences.closed)
+        if self.active == active:
+            return
+        self.active = active
+        if active and self.working is None:
+            self.show_status("")
+            self.refresh()
+
+    def show_status(self, text, problem=False):
+        self.status_label.set_label(text)
+        (self.status_label.add_css_class if problem else self.status_label.remove_css_class)("warning")
+
+    def refresh(self):
+        self.generation += 1
+        generation = self.generation
+        # The first load shows this row. A later load keeps the rows of the last list.
+        self.checking.set_title("Checking features…")
+        def listed(data, error):
+            if generation != self.generation:
+                return
+            self.working = None
+            if not error and not features_valid(data):
+                error = self.INVALID_RESPONSE
+            if error:
+                self.checking.set_title("Cannot check features.")
+                self.show_status(error, True)
+                self.update_rows()
+            else:
+                self.show_features(data["features"])
+        self.runner(["list"], listed)
+
+    def show_features(self, items):
+        keys = [(item["id"], item["name"], item["page"], item["switch"]) for item in items]
+        # The rows stay while the features stay, so that the focus stays when only a state changes.
+        if keys != self.row_keys:
+            self.build_rows(items)
+            self.row_keys = keys
+        self.items = items
+        self.update_rows()
+
+    def build_rows(self, items):
+        child = self.feature_list.get_first_child()
+        while child:
+            self.feature_list.remove(child)
+            child = self.feature_list.get_first_child()
+        self.rows = {}
+        for item in items:
+            row = Adw.ActionRow(title=item["name"], use_markup=False)
+            row.set_subtitle_lines(0)
+            state_label = Gtk.Label(css_classes=["dim-label", "caption"], valign=Gtk.Align.CENTER)
+            row.add_suffix(state_label)
+            switch = None
+            if item["switch"]:
+                switch = Gtk.Switch(valign=Gtk.Align.CENTER)
+                switch.update_property([Gtk.AccessibleProperty.LABEL], [item["name"]])
+                switch.connect("notify::active", self.toggled, item["id"])
+                row.add_suffix(switch)
+            elif item["page"]:
+                button = Gtk.Button(label="Open", valign=Gtk.Align.CENTER)
+                button.add_css_class("flat")
+                button.update_property([Gtk.AccessibleProperty.LABEL], ["Open " + item["name"]])
+                button.connect("clicked", lambda _button, page=item["page"]: self.preferences.show_section(page))
+                row.add_suffix(button)
+            self.feature_list.append(row)
+            self.rows[item["id"]] = (row, state_label, switch)
+
+    def update_rows(self):
+        """Sets each row from the last list. The row of a running command keeps its switch position and its text."""
+        self.filling = True
+        for item in self.items:
+            row, state_label, switch = self.rows[item["id"]]
+            running = item["id"] == self.working
+            state_label.set_label(FEATURE_STATES[item["state"]])
+            if not running:
+                row.set_subtitle(item["detail"])
+            if switch:
+                if not running:
+                    switch.set_active(item["state"] in ("on", "partial"))
+                switch.set_sensitive(self.working is None and item["state"] != "unavailable")
+        self.filling = False
+
+    def toggled(self, switch, _property, feature_id):
+        if self.filling or not self.active or self.working is not None or not switch.get_sensitive():
+            return
+        turning_on = switch.get_active()
+        self.generation += 1
+        generation = self.generation
+        self.working = feature_id
+        self.show_status("")
+        self.rows[feature_id][0].set_subtitle("Turning on…" if turning_on else "Turning off…")
+        self.update_rows()
+        def finished(data, error):
+            if generation != self.generation:
+                return
+            text, problem = error, True
+            if not error:
+                try:
+                    result, = data["results"]
+                    if result["id"] != feature_id or not isinstance(result["detail"], str):
+                        raise ValueError
+                    text = result["detail"]
+                    problem = result["result"] in ("failed", "unavailable")
+                except (KeyError, TypeError, ValueError):
+                    text = self.INVALID_RESPONSE
+            self.show_status(text, problem)
+            # The switches stay insensitive until the list is read again, so that the rows change once.
+            self.refresh()
+        self.runner(["add" if turning_on else "remove", feature_id], finished)
+
+    def close(self):
+        self.set_active(False)
+        self.closed = True
+        self.generation += 1
+
+
 class PreferencesWindow(Adw.Window):
     def __init__(self, owner, sessions, appearance):
         super().__init__(application=owner.get_application(), transient_for=owner, destroy_with_parent=True,
                          title="Preferences", default_width=780, default_height=560)
         self.owner, self.closed, self.profiles_editor, self.phone_editor, self.machines_editor = owner, False, None, None, None
         self.usage_editor = None
+        self.features_editor = None
         self.set_size_request(420, 360)
         self.add_css_class("asb-column-flow")
         self.add_css_class("asb-preferences")
@@ -7736,7 +7915,7 @@ class PreferencesWindow(Adw.Window):
         layout = Gtk.Box()
         layout.append(self.sidebar)
         layout.append(self.stack)
-        # Six tabs do not fit in 420 px, so the narrow layout shows a section list first.
+        # Seven tabs do not fit in 420 px, so the narrow layout shows a section list first.
         self.section_list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE, valign=Gtk.Align.START,
                                         margin_start=20, margin_end=20, margin_top=20, margin_bottom=20)
         self.section_list.add_css_class("boxed-list")
@@ -7752,8 +7931,9 @@ class PreferencesWindow(Adw.Window):
         self.phone = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         self.machines = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         self.usage = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        self.features = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         for title, content in (("Sessions", sessions), ("Appearance", appearance), ("Profiles", self.profiles), ("Phone", self.phone),
-                               ("Machines", self.machines), ("Usage", self.usage)):
+                               ("Machines", self.machines), ("Usage", self.usage), ("Features", self.features)):
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16,
                            margin_top=20, margin_bottom=20, margin_start=20, margin_end=20)
             page.append(label(title, "title-2"))
@@ -7806,6 +7986,12 @@ class PreferencesWindow(Adw.Window):
             self.usage.append(self.usage_editor)
         if self.usage_editor:
             self.usage_editor.set_active(usage_visible)
+        features_visible = shown and section == "features"
+        if features_visible and self.features_editor is None:
+            self.features_editor = FeaturesEditor(self.owner, self)
+            self.features.append(self.features_editor)
+        if self.features_editor:
+            self.features_editor.set_active(features_visible)
         self.owner.report_ui()
         self.owner.sync_tick()
 
@@ -7889,6 +8075,8 @@ class PreferencesWindow(Adw.Window):
             self.profiles_editor.set_active(False)
         if self.usage_editor:
             self.usage_editor.set_active(False)
+        if self.features_editor:
+            self.features_editor.set_active(False)
         self.cancel_dialogs()
         self.set_visible(False)
         return True
@@ -7903,6 +8091,8 @@ class PreferencesWindow(Adw.Window):
             self.machines_editor.close()
         if self.usage_editor:
             self.usage_editor.close()
+        if self.features_editor:
+            self.features_editor.close()
         self.cancel_dialogs()
         self.destroy()
 
