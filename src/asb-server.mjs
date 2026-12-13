@@ -20,7 +20,7 @@ import { FILE_ID_RE, FILE_IN_FLIGHT, FILE_MISSING, FILE_TOO_LARGE, FOLDER_FULL, 
   MAX_FILES_PER_MESSAGE, TOO_MANY_FILES, UPLOAD_SLOW } from './phone-files.mjs';
 import { readCodexChat, readCodexChatReply } from './codex-chat.mjs';
 import { discoverCodexStateDatabase, querySqliteJson } from './codex-data.mjs';
-import { CLI_SESSION_IDS } from './session-targets.mjs';
+import { CLI_SESSION_IDS, NATIVE_UNAVAILABLE, NATIVE_UNAVAILABLE_LINUX } from './session-targets.mjs';
 
 const gzipAsync = promisify(gzip);
 
@@ -166,7 +166,7 @@ export function createAsbServer({
   // The binder and the machine ID of one next-step answer (contract, Answer); the switchboard gives its own, from the rows.
   bindMemberTarget = null, scannedMachineId = null, relayRunning = null,
   appVersion = '', rootDir = '', sourcesPath = '', maxUsageImportBytes = 64 * 1024 * 1024, readSourcesRevision = async () => null,
-  palettePath = '', now = Date.now,
+  palettePath = '', now = Date.now, platform = process.platform,
   // The open phone questions and approvals (src/claude-questions.mjs); the answer switch (questions), the approve switch (approvals),
   // and the paired phones decide if a client waits.
   claudeQuestions = null, answerEnabled = () => false, approveEnabled = () => false, phonePaired = async () => false,
@@ -305,9 +305,10 @@ export function createAsbServer({
   // The checks of one next-step answer (contract, Answer), in order: once, live, relay, then one write through /deliver-bound. The
   // in-flight mark is kept for 10 minutes (at most 256), and goes away only when nothing was sent.
   const answeringNextStep = new Map();
+  const nativeUnavailable = { status: 409, body: { error: platform === 'linux' ? NATIVE_UNAVAILABLE_LINUX : NATIVE_UNAVAILABLE } };
   const nextStepLive = { status: 409, body: { error: 'Open the session on the PC to answer.' } };
   const nextStepNoRelay = { status: 409, body: { error: 'Cannot send now: the ASB message relay is not running on the PC.' } };
-  async function answerNextStep(thread, card, reply, requestId, device) {
+  async function answerNextStep(thread, reply, requestId, device) {
     // Once: the mark is set before any await, so two concurrent POSTs give exactly one relay call. It is kept for 10 minutes.
     const atMs = now();
     for (const [key, keptAtMs] of answeringNextStep) if (atMs - keptAtMs >= 10 * 60_000) answeringNextStep.delete(key);
@@ -316,6 +317,7 @@ export function createAsbServer({
     while (answeringNextStep.size > 256) answeringNextStep.delete(answeringNextStep.keys().next().value);
     const notSent = (reason) => {
       answeringNextStep.delete(requestId);
+      if (reason === 'native-unavailable') return nativeUnavailable;
       if (reason === 'target-unavailable' || reason === 'target-changed') return nextStepLive;
       if (reason === 'rate-limited') return { status: 429, body: { error: 'Too many answers. Try again in a minute.' } };
       return { status: 409, body: { error: 'Cannot send now. Answer on the PC.' } };
@@ -332,9 +334,8 @@ export function createAsbServer({
     if (!(relayRunning || (() => machineRelay?.running?.() === true))()) { answeringNextStep.delete(requestId); return nextStepNoRelay; }
     // 6. Deliver: one `/deliver-bound`, and the mark stays for an unknown outcome (the text can have gone out).
     const sender = { machineId: machineIdForAnswer(), sessionId: phoneSessionId(device.id), name: 'Phone', mode: 'unknown', agent: 'phone' };
-    const message = { msgId, text: phoneAnswerText(card.ask, device.name, reply), hopChain: [] };
+    const message = { msgId, text: reply, hopChain: [] };
     let outcome;
-    // The plain reply is the native input, as the owner would type it; the labeled text is only for a peer frame fallback.
     try { outcome = await machineRelay.deliverBoundPhone(bound.binding, sender, message, reply); }
     catch (error) {
       // A refused request before any write is a relay that cannot run; an unknown error can have sent the text.
@@ -427,7 +428,7 @@ export function createAsbServer({
   // The message and file error texts that the home keeps from a member's reply, by status.
   const MEMBER_MESSAGE_TEXTS = new Map([[400, new Set(['Invalid message.', INVALID_FILE, FILE_MISSING])], [404, new Set(['Route is not available.'])],
     [408, new Set([UPLOAD_SLOW])], [507, new Set([FOLDER_FULL])],
-    [409, new Set(['Open the session on the PC to send a message.', 'This session cannot get messages from the phone.',
+    [409, new Set([NATIVE_UNAVAILABLE, NATIVE_UNAVAILABLE_LINUX, 'Open the session on the PC to send a message.', 'This session cannot get messages from the phone.',
       'Cannot send now: the ASB message relay is not running on the PC.', 'Cannot send now. Try again on the PC.', FILE_IN_FLIGHT])],
     [413, new Set(['The message is too long.', 'Request body too large.', FILE_TOO_LARGE])],
     [429, new Set(['Too many messages. Try again in a minute.', TOO_MANY_FILES])]]);
@@ -543,7 +544,7 @@ export function createAsbServer({
     const connector = CONNECTOR_DEVICE.test(String(device.name));
     const phoneInput = !connector ? prompt : prompt.startsWith(CONNECTOR_LINE) ? prompt
       : `${CONNECTOR_LINE}${phoneDeviceName(device.name)} through ASB. It is an AI account, not the owner.]\n${prompt}`;
-    const message = { msgId, text: connector ? phoneInput : `[Sent from the owner's phone (${phoneDeviceName(device.name)}) through ASB.]\n${prompt}`, hopChain: [] };
+    const message = { msgId, text: phoneInput, hopChain: [] };
     if (agyRow && !safeAgyText(phoneInput)) return fail(MESSAGE_TOO_LONG);
     // 5. Live: the row's own binding proves a live inbox now.
     let bound = null;
@@ -579,6 +580,7 @@ export function createAsbServer({
     const result = openCodeRow || codexRow || agyRow ? openCodeDeliverOutcome(outcome) : outcome;
     if (result?.outcome === 'not-sent') {
       agyPhoneSends.delete(msgId);
+      if (result.reason === 'native-unavailable') return fail(nativeUnavailable);
       if (result.reason === 'target-unavailable' || result.reason === 'target-changed') return fail(MESSAGE_LIVE);
       if (result.reason === 'too-large') return fail(MESSAGE_TOO_LONG);
       if (result.reason === 'relay-unavailable') return fail(MESSAGE_NO_RELAY);
@@ -610,7 +612,7 @@ export function createAsbServer({
       if (!reply) return invalidAnswer;
       // Contract P2b §1: the home sends the device only to a member that exports the flag; the member passes it as the headers would.
       if (thread.remote) return machineGroup?.answerMember?.(thread, body, givenDevice ?? answerDevice(headers)) ?? closedAnswer;
-      return answerNextStep(thread, nextStep, reply, body.requestId, givenDevice ?? answerDevice(headers));
+      return answerNextStep(thread, reply, body.requestId, givenDevice ?? answerDevice(headers));
     }
     // A row can have an open question and an open approval: the request ID and its kind pick one.
     const requests = answerSwitch(kind) ? thread[CLAUDE_QUESTION] || [] : [];
@@ -656,12 +658,6 @@ export function createAsbServer({
   // The device name of one phone frame: control characters, brackets, and newlines removed, cut to 64 code points, and `phone`
   // when empty (contract, Delivery).
   const phoneDeviceName = (deviceName) => [...String(deviceName || '').replace(/[\x00-\x1f\x7f-\x9f[\]]/g, '')].slice(0, 64).join('') || 'phone';
-  // The frame text of one next-step answer (contract, Delivery): one line from the phone, then the reply. The ask keeps one line
-  // and is cut to 200 code points; the reply as it is.
-  const phoneAnswerText = (ask, deviceName, reply) => {
-    const flat = [...String(ask || '').replace(/[\n\t]/g, ' ').trim()].slice(0, 200).join('');
-    return `[Sent from the owner's phone (${phoneDeviceName(deviceName)}) through ASB. It answers your question: "${flat}"]\n${reply}`;
-  };
   const phoneMessagePrompt = (text, files) => {
     const lines = files.map((file) => `Attached file: ${file.path} (${file.name}, ${formatAttachmentSize(file.size)})`);
     if (text) lines.push(text);

@@ -59,7 +59,7 @@ The Android app can answer questions from the Codex app, Codex CLI, Claude Deskt
 2. Run `asb agent claude-hook install` for Claude, `asb agent agy-hook install` for agy, or `asb bridge install --opencode` for OpenCode 2. The Claude install adds one hook to the Claude settings of each Claude profile that ASB reads, and keeps the old file as `settings.json.asb-backup`. `asb agent claude-hook status` shows the state, and `asb agent claude-hook remove` takes the hook out.
 3. Update the phone app. Questions and approvals show at the end of the session chat, above the message field. When the session offers no chat or messaging, they show in the session inspector. A Needs input notification opens the same view as a tap on the session card.
 
-A Claude Desktop Code session can also end its turn with a next-step question (the question and buttons under its last message). The phone shows it as a card with the reply buttons and an Other field, and sends your reply into the live session as a message from `Phone`. The steps that the app itself does (for example Commit) show as `On the PC: <label>` lines. The session must be open on the PC. Claude sessions in bypass mode take phone messages only with crossSessionInbound set to accept; else Claude holds them for review on the PC. The ASB message relay sends the reply, so the PC needs Bun.
+A Claude Desktop Code session can also end its turn with a next-step question (the question and buttons under its last message). The phone shows it as a card with the reply buttons and an Other field, and sends your reply into the live session as your own input. The steps that the app itself does (for example Commit) show as `On the PC: <label>` lines. The session must be open on the PC. The ASB message relay sends the reply, so the PC needs Bun.
 
 The card stays on the PC too, and the first answer wins. For agy sessions in a kitty with remote control, ASB verifies the agy question form on the kitty screen and types the phone answer into it; if the form changed or is gone, the phone shows an error and you answer on the PC. For OpenCode 2, choice forms (1 to 4 single-choice or multi-select fields, 1 to 8 options each) get a phone card; forms with a free-text field or other field kinds stay on the PC (not tested end to end on a phone with a real OpenCode session). A long wait works (checked with an answer after 4,000 s). Only phones with permission to answer can answer for your agents. Remove a lost phone in Preferences > Phone.
 
@@ -116,13 +116,13 @@ The first command of a new session can get no card. The first command after a ti
 
 In Preferences > Phone, turn on **Send messages from phones**. It is off by default. You do not need **Send message text to phones** to send a message or a file. You still need it to read chat or answer questions. Tap a live session on the phone and use its message field. The PC needs Bun for the ASB message relay. Install ASB Bridge for Codex, OpenCode, and agy.
 
-Where native input is available, a phone message arrives as input from you:
+A phone message arrives as input from you:
 
 - Codex Desktop and CLI get a user turn. OpenCode gets a user prompt.
 - ASB types the text into Antigravity CLI (agy).
 - On Linux, Claude Desktop Code gets a user turn through its `stream-json` input with a human origin. This needs `kernel.yama.ptrace_scope` set to `0`. ASB types into Claude Code CLI in kitty or tmux. In another terminal, ASB types through the terminal's side of the session's pty. This also needs `kernel.yama.ptrace_scope` set to `0`, and it works only while the session is the foreground job of its terminal.
 
-Without a native route, ASB sends a peer message from `Phone`. A peer message starts with `Peer message <id> from <name>, sessionId <id>` where the app uses a text header. For Claude sessions in bypass mode, peer delivery needs `crossSessionInbound` set to `accept`.
+If Claude cannot take native input, ASB refuses the phone message or next-step answer instead of sending a peer message. The phone shows `This session cannot take typing from the phone. Send it on the PC.` If the session runs on Linux, ASB adds `Run the session in kitty or tmux to send from the phone.`
 
 A message can have up to 12,000 code points (4,000 for agy). Each phone can send up to 20 messages and upload up to 80 files in any 60-second period. The message limit includes messages that the paired PC forwards to other machines. You can attach up to 4 files per message (10 MiB each).
 

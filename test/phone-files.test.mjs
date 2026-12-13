@@ -839,7 +839,7 @@ gatewayTest('upload gates, hello files flag, per-device rate/in-flight limits, a
 });
 
 gatewayTest('send with files: device check, single-use, retry on not-sent, once list, empty text, and member refusal', async (t) => {
-  let deliverOutcome = { outcome: 'not-sent', reason: 'busy' };
+  let deliverOutcome = { outcome: 'not-sent', reason: 'native-unavailable' };
   const { pair, upload, request, delivered, filesDir, advance } = await fixture(t, {
     deliver: () => deliverOutcome,
   });
@@ -895,7 +895,7 @@ gatewayTest('send with files: device check, single-use, retry on not-sent, once 
     `Attached file: ${expectedPath2} (notes.md, 1 KB)`,
   ].join('\n');
   assert.equal(delivered.at(-1).phoneInput, prompt);
-  assert.equal(delivered.at(-1).message.text, `[Sent from the owner's phone (Pixel A) through ASB.]\n${prompt}`);
+  assert.equal(delivered.at(-1).message.text, prompt);
   // The session can read the exact file on disk.
   assert.deepEqual(await readFile(expectedPath1), TINY_PNG);
 

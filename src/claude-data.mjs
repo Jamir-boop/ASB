@@ -225,7 +225,7 @@ const NOT_A_PROMPT = /^\s*<(?:task-notification|bash-input|bash-stdout|bash-stde
 const PHONE_NAME = /^Phone(-[0-9]+)?$/;
 const PHONE_LINE = "[Sent from the owner's phone (";
 export const isPhonePeer = (name, text) => PHONE_NAME.test(String(name)) && String(text).startsWith(PHONE_LINE);
-// A next-step answer from the phone (asb-server `phoneAnswerText`): its first line says which question it answers. A free phone
+// A legacy next-step answer from the phone: its first line says which question it answers. A free phone
 // message has no such line, so it answers nothing and the app keeps its box.
 const PHONE_ANSWER_LINE = /^\[Sent from the owner's phone \([^\n]*\) through ASB\. It answers your question: "/;
 const isPhoneAnswer = (name, text) => isPhonePeer(name, text) && PHONE_ANSWER_LINE.test(String(text));

@@ -70,7 +70,7 @@ async function fixture(t, options = {}) {
     return inboxIds.map((hostSessionId) => ({ entrypoint: 'claude-desktop', hostSessionId, messagingSocketPath: `/synthetic/${hostSessionId}.sock` }));
   };
   const singleton = { generatedAtMs: Date.now(), providers: [], threads: rows };
-  const server = createSwitchboardServer({ sourceToken: TOKEN, pendingStatePath: false, palettePath: '', dashboardWatchPaths: [],
+  const server = createSwitchboardServer({ platform: options.platform ?? 'linux', sourceToken: TOKEN, pendingStatePath: false, palettePath: '', dashboardWatchPaths: [],
     sourceRegistry: registry, machineIdentity: () => ({ machineId: MACHINE, machineName: 'synthetic-pc' }), referenceScopes: () => () => SCOPE,
     machineRelay, messageReady: () => state.message, readClaudeRegistryFolder: liveInboxRead,
     ...(options.now ? { now: options.now } : {}), sendTextReady: () => state.sendText,
@@ -151,11 +151,11 @@ test('an agy row can message while its Bridge receiver is live, and the route ch
     { ...agyRow, id: `agy:${agyId}3`, archived: true }], inboxIds: [agyId],
     inboxRecords: [{ entrypoint: 'agy-asb-bridge', sessionId: agyId, messagingSocketPath: '/synthetic/agy.sock' }] });
   assert.deepEqual((await other.rowsOf()).every((item) => item.canMessage === false && item.messageReason === 'unsupported'), true);
-  // The route takes the row and sends one frame with the phone line; the outcome is `unknown` (a Bridge write is not proven).
+  // The route takes the row and sends one frame with the plain prompt; the outcome is `unknown` (a Bridge write is not proven).
   const reply = await withInbox.send(newMessage());
   assert.deepEqual([reply.status, await reply.json()], [200, { sent: true }]);
   assert.equal(withInbox.frames.length, 1);
-  assert.match(withInbox.frames[0].message.text, /^\[Sent from the owner's phone /);
+  assert.equal(withInbox.frames[0].message.text, 'Hello from the phone.');
   // The prompt can have up to 4,000 code points and 60 lines (the agy transport limit).
   const maxPoints = await withInbox.send(newMessage({ messageId: 'b'.repeat(32), text: '🪁'.repeat(4000) }));
   assert.equal(maxPoints.status, 200);
@@ -255,7 +255,7 @@ test('the message route runs the contract replies in order and sends one frame w
   const [frame] = f.frames;
   assert.deepEqual(frame.sender, { machineId: MACHINE, sessionId: phoneSessionId('loopback'), name: 'Phone', mode: 'unknown', agent: 'phone' });
   assert.deepEqual(frame.message.hopChain, []);
-  assert.equal(frame.message.text, "[Sent from the owner's phone (phone) through ASB.]\nHello from the phone.");
+  assert.equal(frame.message.text, 'Hello from the phone.');
   assert.equal(frame.phoneInput, 'Hello from the phone.');
   // CRLF and bare CR become LF. Tabs stay.
   const multi = await f.send(newMessage({ messageId: 'c'.repeat(32), text: 'line one\r\nline\ttwo\rline three' }));
@@ -381,6 +381,7 @@ test('the 409 replies for no live inbox and no relay, and the not-sent mappings'
   const relayOff = await fixture(t, { relay: false });
   assert.deepEqual(await (await relayOff.send(message)).json(), { error: 'Cannot send now: the ASB message relay is not running on the PC.' });
   for (const [reason, status, error] of [['target-unavailable', 409, 'Open the session on the PC to send a message.'],
+    ['native-unavailable', 409, 'This session cannot take typing from the phone. Send it on the PC. Run the session in kitty or tmux to send from the phone.'],
     ['target-changed', 409, 'Open the session on the PC to send a message.'], ['rate-limited', 429, 'Too many messages. Try again in a minute.'],
     ['binding-expired', 409, 'Cannot send now. Try again on the PC.'], ['relay-unavailable', 409, 'Cannot send now: the ASB message relay is not running on the PC.']]) {
     const stopped = await fixture(t);
@@ -402,13 +403,14 @@ test('the 409 replies for no live inbox and no relay, and the not-sent mappings'
 });
 
 test('a known not-sent or relay refusal refunds the device slot', async (t) => {
-  const f = await fixture(t, { now: () => 100_000 });
+  const f = await fixture(t, { platform: 'win32', now: () => 100_000 });
   for (let i = 0; i < 19; i += 1) {
     assert.equal((await f.send(newMessage({ messageId: i.toString(16).padStart(32, '0') }))).status, 200);
   }
   f.state.outcome = 'not-sent';
-  f.state.reason = 'target-changed';
-  assert.equal((await f.send(newMessage())).status, 409);
+  f.state.reason = 'native-unavailable';
+  const unavailable = await f.send(newMessage());
+  assert.deepEqual([unavailable.status, await unavailable.json()], [409, { error: 'This session cannot take typing from the phone. Send it on the PC.' }]);
   f.state.outcome = 'submitted';
   for (const status of [400, 401, 404]) {
     f.state.refusalStatus = status;
@@ -606,7 +608,7 @@ test('contract H1: a Claude Code CLI row takes a phone message through the same 
   const sent = await f.send(newMessage());
   assert.deepEqual([sent.status, await sent.json()], [200, { sent: true }]);
   assert.equal(f.frames.length, 1);
-  assert.equal(f.frames[0].message.text, "[Sent from the owner's phone (phone) through ASB.]\nHello from the phone.");
+  assert.equal(f.frames[0].message.text, 'Hello from the phone.');
   assert.equal(f.frames[0].phoneInput, 'Hello from the phone.');
   // The other CLI row kind: a Desktop-source row with `surface 'cli'` (`source 'claude-desktop-code'`) sends through the same
   // route and frame.
@@ -616,7 +618,7 @@ test('contract H1: a Claude Code CLI row takes a phone message through the same 
   const otherSent = await other.send(newMessage({ messageId: 'd'.repeat(32), text: 'Second kind.' }));
   assert.deepEqual([otherSent.status, await otherSent.json()], [200, { sent: true }]);
   assert.equal(other.frames.length, 1);
-  assert.ok(other.frames[0].message.text.endsWith('\nSecond kind.'));
+  assert.equal(other.frames[0].message.text, 'Second kind.');
   // No live `cli` record: not-live, and the send is the P2 409.
   const off = await fixture(t, { rows: [cliRow], inboxRecords: [], bind: false });
   assert.deepEqual(await off.row().then((value) => [value.canMessage, value.messageReason]), [false, 'not-live']);
@@ -644,13 +646,13 @@ test('a connector device never sends the owner phone line: its message always na
   assert.equal((await f.send(newMessage({ messageId: 'd'.repeat(32), text: 'From ChatGPT.' }), as(deviceName('gpt-personal-2')))).status, 200);
   assert.match(f.frames.at(-1).phoneInput, /^\[Sent from the connector account Claude connector \(gpt-personal-2\) through ASB\. It is an AI account, not the owner\.\]\n/);
   f.frames.pop();
-  // A phone keeps the owner phone line in the frame and its plain native input.
+  // A phone sends only the plain prompt.
   assert.equal((await f.send(newMessage({ messageId: 'c'.repeat(32) }), as('Pixel'))).status, 200);
   assert.deepEqual(f.frames.map(({ message, phoneInput }) => [message.text, phoneInput]), [
     [`${line}\nRun the tests.`, `${line}\nRun the tests.`],
     ['[Sent from the connector account Claude connector through ASB. It is an AI account, not the owner.]\nRun the tests.',
       '[Sent from the connector account Claude connector through ASB. It is an AI account, not the owner.]\nRun the tests.'],
-    ["[Sent from the owner's phone (Pixel) through ASB.]\nHello from the phone.", 'Hello from the phone.']]);
+    ['Hello from the phone.', 'Hello from the phone.']]);
   assert.equal(f.frames.some(({ message }) => message.text.startsWith('[Sent from the connector') && /owner's phone/.test(message.text)), false);
 });
 

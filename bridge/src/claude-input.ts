@@ -239,7 +239,7 @@ export async function deliverClaudeNative(
       try {
         await runKitty(['@', '--to', listenOn, 'send-text', '--match', `id:${windowId}`, '--bracketed-paste=auto', '--stdin'], clean.replaceAll('\t', '    '));
       } catch { return 'fallback'; }
-      // The text is out: from here on the result is 'sent', so the peer frame never sends it a second time.
+      // The text is out: from here on the result is 'sent', to prevent duplicate sends.
       try { await runKitty(['@', '--to', listenOn, 'send-key', '--match', `id:${windowId}`, 'enter']); } catch { /* Text is in the box. */ }
       return 'sent';
     }
