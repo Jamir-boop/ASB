@@ -339,6 +339,27 @@ test('a damaged, wrong, open, too large, or symlinked file is ignored, and the p
   }
 });
 
+test('a retired Duet row never appears in the first list, Needs you, the panel, or the next save', async (t) => {
+  const root = await stateFolder(t);
+  const record = savedRecord(undefined, { savedAtMs: now() - 60_000 });
+  record.list.threads[0].pending = false;
+  record.list.threads.push({ id: 'old', provider: 'claude-duet', state: 'waiting', pending: true });
+  record.list.summary.total = 2;
+  const file = await saveFile(root, record);
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const { base } = await serveServer(t, root, { panelMachines: async () => [],
+    load: async () => { await gate; return dashboard([{ id: 'fresh', state: 'idle' }]); } });
+  const first = await (await fetch(`${base}/api/dashboard?stale=1`)).json();
+  release();
+  assert.deepEqual(first.threads.map((row) => row.id), ['saved-1']);
+  assert.deepEqual(first.summary, { needs: 0, working: 0, total: 1 });
+  const panel = await (await fetch(`${base}/api/panel`)).json();
+  assert.deepEqual([panel.needs, panel.needsRows], [0, []]);
+  await until(async () => JSON.parse(await readFile(file, 'utf8')).list.threads[0].id === 'fresh');
+  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')).list.threads.map((row) => row.id), ['fresh']);
+});
+
 test('a saved list plays no sound, adds nothing to the panel, and never moves Pending attention', async (t) => {
   const root = await stateFolder(t);
   await saveFile(root, savedRecord());

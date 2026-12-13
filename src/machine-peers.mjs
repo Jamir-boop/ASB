@@ -134,6 +134,7 @@ export function validExport(value, member) {
   if (!value || typeof value !== 'object' || value.api !== 1 || value.machineId !== member.machineId || !Array.isArray(value.rows)
     || value.rows.length > MAX_EXPORT_ROWS || !value.keys || typeof value.keys !== 'object' || Array.isArray(value.keys) || !Array.isArray(value.incoming)) return null;
   const rows = value.rows.filter((row) => row && typeof row === 'object' && typeof row.id === 'string' && row.id && row.id.length <= 512
+    && row.provider !== 'claude-duet'
     // The message, model, and effort fields are read below: a bad one drops only that field, never the row.
     && Object.keys(EXPORT_FIELDS).every((key) => MESSAGE_FIELDS.has(key) || OPTIONAL_FIELDS.has(key)
       || row[key] === undefined || EXPORT_FIELDS[key](row[key]))).map((row) => {
