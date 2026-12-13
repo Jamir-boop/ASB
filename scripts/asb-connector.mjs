@@ -1,5 +1,5 @@
 // asb connector: a small MCP server (Streamable HTTP) for a Claude custom connector. It is a paired device on the phone gateway of
-// this PC, so it gets only what a phone gets, and the PC owner can limit or remove it in Preferences > Phone. It listens only on
+// this PC, so it gets only what a phone gets, and the PC owner can limit or remove it in Preferences > AI accounts. It listens only on
 // 127.0.0.1, at one secret path for each label; the owner gives that port a public HTTPS address (for example with Tailscale Funnel).
 // Each label (one Claude account) has its own device, token, and secret, so its own rate limit, message switch, and removal.
 // `inbox` reads messages from PC sessions, `board` lists sessions, and `send_message` uses the phone message route.
@@ -583,7 +583,7 @@ async function callTool(name, input, gateway, request, label, { inboxDir, identi
         text: `[Sent from the connector account ${identity.title} (${CONNECTOR_APPS[identity.app]}) through ASB. It is an AI account, not the owner.]\n${input.text}` } });
     if (reply.status === 200) return result('Sent. The session gets it with a first line that names this account as an AI account.');
     // The two refusals that only the PC owner can change.
-    if (reply.status === 403) return result(`${refused(reply)} The PC owner can allow messages for "${deviceName(label)}" in ASB Preferences > Phone.`, true);
+    if (reply.status === 403) return result(`${refused(reply)} The PC owner can allow messages for "${deviceName(label)}" in ASB Preferences > AI accounts.`, true);
     if (reply.status === 404) return result('Messages from phones are off in ASB on the PC. The PC owner turns on "Send messages from phones" in Preferences > Phone.', true);
     // A 5xx reply comes after the gateway or the engine passed the message on (a lost confirmation of another machine, too).
     if (reply.status >= 500) return result(NOT_CONFIRMED, true);
@@ -614,7 +614,7 @@ export function createConnector(config, { request = gatewayRequest, version = '0
   const current = typeof config === 'function' ? config : () => config;
   // Without a file, no usage is kept (a test must never write the real state folder).
   const tracker = usageFile ? usageTracker({ file: usageFile, now, timers, current, onError: onUsageError }) : null;
-  // inbox reads local files, so a device that the owner removed in Preferences > Phone
+  // inbox reads local files, so a device that the owner revoked separately
   // would still work. Ask the gateway first with the label's token and fail closed:
   // only a 2xx reply lets the call through (a 401 says that the device is gone). A 2xx counts for 10 s. A failure is never kept.
   const verified = new Map();
@@ -1045,7 +1045,7 @@ async function unpair(parsed, { env, platform, print }) {
   if (!parsed.all && !Object.hasOwn(config.connectors, parsed.name)) throw unknownLabel(parsed.name);
   const labels = parsed.all ? Object.keys(config.connectors) : [parsed.name];
   const runtime = await engine(env, platform);
-  // By device ID, never by name. A device that the owner removed in Preferences > Phone needs no revoke.
+  // By device ID, never by name. A device that the owner revoked separately needs no revoke.
   const paired = new Set(((await api(runtime, '/api/phone')).devices ?? []).map((device) => device.id));
   const removed = new Map();
   let failed = null;

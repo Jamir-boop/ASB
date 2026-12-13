@@ -118,7 +118,7 @@ def features_reply():
                 ("agy-sessions", "Antigravity sessions", "unavailable", "agy is not installed.", None, True),
                 ("panel", "Top-bar panel", "off", "The extension is not installed.", None, True),
                 ("group", "Machine group", "off", "This PC is alone.", "machines", False),
-                ("connector", "Connector accounts", "on", "2 accounts.", "phone", False))
+                ("connector", "AI accounts", "on", "2 accounts.", "ai-accounts", False))
     return {"features": [{"id": identity, "name": name, "state": state, "detail": detail, "page": page, "switch": switch}
                          for identity, name, state, detail, page, switch in features]}
 
@@ -503,13 +503,13 @@ class WidgetCheck(unittest.TestCase):
                 self.drain(.15)
 
     def connector_editor(self, accounts, **data):
-        """A Phone editor with a fake `asb connector` runner. Gives (editor, group, calls, state): calls has the arguments of each
+        """An AI accounts editor with a fake `asb connector` runner. Gives (editor, group, calls, state): calls has the arguments of each
         command, and state sets the reply of the next ones (the list, the URL, an error). The phone requests are a Mock."""
         GTK_WARNINGS.clear()
         preferences = asb.Adw.Window(application=self.application)
         preferences.closed = False
         self.addCleanup(preferences.destroy)
-        editor = asb.PhoneEditor(SimpleNamespace(closed=False, base="http://127.0.0.1:1"), preferences)
+        editor = asb.AIAccountsEditor(SimpleNamespace(closed=False, base="http://127.0.0.1:1"), preferences)
         preferences.set_content(editor)
         self.addCleanup(editor.close)
         editor.active, editor.request_phone = True, Mock()
@@ -554,6 +554,11 @@ class WidgetCheck(unittest.TestCase):
             self.drain(.02)
         return copied[0] if copied else None
 
+    def phone_status(self, editor, status):
+        """The phone status that the AI accounts editor has read."""
+        editor.status, editor.loaded = status, True
+        editor.connectors.update_switches()
+
     def phone_row_titles(self, editor):
         titles, row = [], editor.devices.get_row_at_index(0)
         while row is not None:
@@ -562,24 +567,22 @@ class WidgetCheck(unittest.TestCase):
             row = row.get_next_sibling()
         return titles
 
-    def test_connector_group_lists_the_accounts_and_takes_their_devices_out_of_the_phones_list(self):
+    def test_ai_accounts_page_holds_the_group_with_no_title_and_lists_the_accounts(self):
         now = int(time.time() * 1000)
         used = connector_account(label="duet-1", app="claude-duet", appName="Claude Duet", title="Duet 1", deviceId="000000000002",
                                  lastRequestAtMs=now - 120_000, requestCount=12, lastClient="claude-ai")
         waiting = connector_account(deviceId="000000000003", lastClient="claude-ai", clientMismatch=True)
         missing = connector_account(label="old", app="other", appName="Other", title="Old tool", deviceId="00000000ffff", deviceMissing=True)
         editor, group, calls, state = self.connector_editor([used, waiting, missing], running=False)
-        editor.render_status({"devices": [{"id": "000000000001", "name": "Pixel"}, {"id": "000000000002", "name": "Claude Duet · Duet 1"},
-                                          {"id": "000000000003", "name": "ChatGPT · Work"}], "addresses": []})
-        # Before the list, all devices are phones.
-        self.assertEqual(self.phone_row_titles(editor), ["Pixel", "Claude Duet · Duet 1", "ChatGPT · Work"])
         self.assertEqual(group.public_address_row.get_subtitle(), "Not set")
         group.refresh()
         self.assertEqual(calls, [["list"], ["tunnel", "status"]])
         self.assertIsInstance(group, asb.Adw.PreferencesGroup)
-        self.assertIs(editor.empty.get_next_sibling(), group)
-        self.assertEqual((group.get_title(), group.get_description()), ("Connector accounts",
-            "Claude and ChatGPT accounts that use this PC through asb connector. Each account has its own URL."))
+        # The page heading says what the group is, so the group has no title of its own.
+        self.assertIs(editor.get_first_child(), group)
+        self.assertIsNone(group.get_next_sibling())
+        self.assertEqual((group.get_title(), group.get_description()), ("",
+            "Claude Duet, ChatGPT, and other AI accounts that use this PC through asb connector. Each account has its own URL."))
         self.assertEqual(group.public_address_row.get_subtitle(), "https://pc.example.net (saved)")
         self.assertEqual(group.service_row.get_title(), "The connector service does not run. Start it: systemctl --user start asb-connector")
         self.assertTrue(group.service_row.get_visible() and group.service_row.has_css_class("warning"))
@@ -593,8 +596,6 @@ class WidgetCheck(unittest.TestCase):
             "Label old · Its device was removed. Remove this account or pair it again."])
         styles = [[group.subtitle_labels[label].has_css_class(name) for name in ("warning", "error")] for label in ("duet-1", "work", "old")]
         self.assertEqual(styles, [[False, False], [True, False], [False, True]])
-        # The accounts leave the phones list, and the list order follows the group.
-        self.assertEqual(self.phone_row_titles(editor), ["Pixel"])
         order, row = [], group.public_address_row
         while row is not None:
             order.append(row)
@@ -604,8 +605,29 @@ class WidgetCheck(unittest.TestCase):
         state.data["running"] = True
         group.refresh()
         self.assertFalse(group.service_row.get_visible())
+        self.assertEqual(GTK_WARNINGS, [])
+
+    def test_the_phones_list_leaves_out_the_devices_named_like_connector_accounts_and_the_page_has_no_group(self):
+        GTK_WARNINGS.clear()
+        preferences = asb.Adw.Window(application=self.application)
+        preferences.closed = False
+        self.addCleanup(preferences.destroy)
+        editor = asb.PhoneEditor(SimpleNamespace(closed=False, base="http://127.0.0.1:1"), preferences)
+        preferences.set_content(editor)
+        self.addCleanup(editor.close)
+        editor.active = True
+        # The names of the engine rule (CONNECTOR_DEVICE in src/asb-server.mjs) are connector accounts. Close names are phones.
+        accounts = ["Claude connector", "Claude connector (duet-1)", "Claude connector (a-b-9)", "Claude connector (" + "x" * 32 + ")"]
+        phones = ["Pixel", "ChatGPT · Work", "Claude connector (Work)", "Claude connector ()", "Claude connector (" + "x" * 33 + ")",
+                  "My Claude connector", "Claude connector 2", "Claude connector (work) "]
+        names = [phones[0], *accounts[:2], *phones[1:5], *accounts[2:], *phones[5:]]
+        editor.render_status({"devices": [{"id": f"{index:012x}", "name": name} for index, name in enumerate(names)], "addresses": []})
+        self.assertEqual(self.phone_row_titles(editor), phones)
+        # The page has no connector group, and it reads no connector list.
+        self.assertFalse(hasattr(editor, "connectors"))
+        self.assertFalse(any(isinstance(widget, asb.ConnectorAccounts) for widget in descendants(editor)))
         # With no phone left, the phones list says so.
-        editor.render_status({"devices": [{"id": "000000000002", "name": "Claude Duet · Duet 1"}], "addresses": []})
+        editor.render_status({"devices": [{"id": "000000000002", "name": "Claude connector (duet-1)"}], "addresses": []})
         self.assertTrue(editor.empty.get_visible())
         self.assertFalse(editor.devices.get_visible())
         self.assertEqual(GTK_WARNINGS, [])
@@ -728,7 +750,7 @@ class WidgetCheck(unittest.TestCase):
         device = "000000000002"
         editor, group, calls, state = self.connector_editor([connector_account(deviceId=device)])
         status = {"devices": [{"id": device, "name": "ChatGPT · Work", "message": False}], "addresses": [], "message": True}
-        editor.render_status(status)
+        self.phone_status(editor, status)
         group.refresh()
         switch = group.message_switches["work"]
         self.assertEqual(switch.get_title(), "Send messages to sessions")
@@ -739,12 +761,11 @@ class WidgetCheck(unittest.TestCase):
                                                     {"answer": False, "approve": False, "message": True})
         # While the request runs, the switch keeps its new position and cannot change.
         editor.loading = True
-        editor.update_controls()
+        group.update_switches()
         self.assertEqual((switch.get_active(), switch.get_sensitive()), (True, False))
         # The reply has the new right: no second request.
         editor.loading = False
-        editor.render_status({**status, "devices": [{**status["devices"][0], "message": True}]})
-        editor.update_controls()
+        self.phone_status(editor, {**status, "devices": [{**status["devices"][0], "message": True}]})
         self.assertEqual((switch.get_active(), switch.get_sensitive()), (True, True))
         group.refresh()
         self.assertTrue(switch.get_active())
@@ -752,13 +773,12 @@ class WidgetCheck(unittest.TestCase):
         # A request that failed leaves the old status: the switch goes back.
         switch.set_active(False)
         self.assertEqual(editor.request_phone.call_count, 2)
-        editor.update_controls()
+        group.update_switches()
         self.assertTrue(switch.get_active())
         self.assertEqual(editor.request_phone.call_count, 2)
-        # The right needs the switch of all phones too.
-        editor.render_status({**editor.status, "message": False})
-        editor.update_controls()
-        self.assertEqual(switch.get_subtitle(), 'Also turn on "Send messages from phones" above.')
+        # The right needs the switch of all phones too, which is on the Phone page.
+        self.phone_status(editor, {**editor.status, "message": False})
+        self.assertEqual(switch.get_subtitle(), 'Also turn on "Send messages from phones" in Preferences > Phone.')
         # A removed device or an unknown right cannot change.
         for changes in ({"deviceMissing": True, "deviceId": "000000000009"}, {"message": None, "deviceId": "000000000009"}):
             state.data["accounts"] = [connector_account(**changes)]
@@ -836,8 +856,8 @@ class WidgetCheck(unittest.TestCase):
         state.tunnel["plan"] = {"next": "install", "text": "Install Tailscale.", "commands": [["pkexec", "apt", "install", "tailscale"]]}
         group.refresh()
         group.setup_button.emit("clicked")
-        for button, name in ((group.setup_button, "Connector accounts"), (group.stop_button, "Connector accounts"),
-                             (group.removal_stop, "Connector accounts"), (group.run_button, "Public address"),
+        for button, name in ((group.setup_button, "AI accounts"), (group.stop_button, "AI accounts"),
+                             (group.removal_stop, "AI accounts"), (group.run_button, "Public address"),
                              (group.continue_button, "Public address"), (self.connector_button(group.plan_row, "Cancel"), "Public address")):
             self.assert_accessible_label(button, f"{button.get_label()} ({name})")
             self.assertTrue(button.get_focusable())
@@ -876,8 +896,8 @@ class WidgetCheck(unittest.TestCase):
         save, clear = self.connector_button(entry, "Save"), self.connector_button(entry, "Clear")
         self.assertEqual((group.public_address_row.get_title(), group.public_address_row.get_subtitle(), save.get_sensitive()),
                          ("Public address", "Not set", False))
-        for widget, expected in ((entry, "New public address (Connector accounts)"), (save, "Save (Connector accounts)"),
-                                 (clear, "Clear (Connector accounts)")):
+        for widget, expected in ((entry, "New public address (AI accounts)"), (save, "Save (AI accounts)"),
+                                 (clear, "Clear (AI accounts)")):
             self.assert_accessible_label(widget, expected)
         entry.set_text("https://pc.example.net")
         self.assertTrue(save.get_sensitive())
@@ -898,17 +918,13 @@ class WidgetCheck(unittest.TestCase):
         accounts = [connector_account(label="duet-1", title="Duet 1", deviceId="000000000002", lastRequestAtMs=now - 120_000, requestCount=2),
                     connector_account(deviceId="000000000003")]
         editor, group, calls, state = self.connector_editor(accounts)
-        editor.render_status({"devices": [{"id": "000000000001", "name": "Pixel"}, {"id": "000000000002", "name": "Duet"},
-                                          {"id": "000000000003", "name": "Work"}], "addresses": []})
         group.refresh()
         rows = dict(group.account_rows)
         rows["work"].set_expanded(True)
-        phone_rows = editor.devices.get_row_at_index(0)
         group.refresh()
-        # The same data keeps the same rows, the open expander, and the phone rows.
+        # The same data keeps the same rows and the open expander.
         self.assertTrue(all(group.account_rows[label] is row for label, row in rows.items()))
         self.assertTrue(rows["work"].get_expanded())
-        self.assertIs(editor.devices.get_row_at_index(0), phone_rows)
         # New numbers change the text and the style in place.
         state.data["accounts"][1].update(lastRequestAtMs=now - 60_000, requestCount=1, lastClient="chatgpt")
         group.refresh()
@@ -921,17 +937,15 @@ class WidgetCheck(unittest.TestCase):
         group.refresh()
         self.assertTrue(all(group.account_rows[label] is not row for label, row in rows.items()))
         self.assertEqual([row.get_title() for row in group.account_rows.values()], ["ChatGPT · Duet 1", "ChatGPT · Work 2"])
-        # A list that fails shows its stderr line, takes the rows away, and puts all devices back in the phones list.
+        # A list that fails shows its stderr line and takes the rows away.
         state.list_error = "asb connector: cannot read the connector configuration"
         group.refresh()
         self.assertEqual((group.status_label.get_label(), group.status_label.has_css_class("error")), (state.list_error, True))
         self.assertEqual((group.account_rows, group.accounts), ({}, []))
-        self.assertEqual(self.phone_row_titles(editor), ["Pixel", "Duet", "Work"])
         # An action keeps its text after a list that works. The error text of a list goes.
         state.list_error = None
         group.refresh()
         self.assertEqual((group.status_label.get_label(), group.status_label.has_css_class("error")), ("", False))
-        self.assertEqual(self.phone_row_titles(editor), ["Pixel"])
         self.connector_button(group.account_rows["duet-1"], "Copy URL").emit("clicked")
         group.refresh()
         self.assertEqual(group.status_label.get_label(), "URL copied.")
@@ -952,6 +966,8 @@ class WidgetCheck(unittest.TestCase):
         with patch.object(asb.GLib, "timeout_add_seconds", return_value=41) as add, patch.object(asb.GLib, "source_remove") as remove:
             editor.set_active(True)
             add.assert_any_call(10, group.refresh)
+            # Each open also reads the phone status, which has the message right of each device.
+            editor.request_phone.assert_called_once_with()
             self.assertEqual([args for args, _done in pending], [["list"]])
             pending[0][1](copy.deepcopy(state.data), None)
             self.assertEqual(list(group.account_rows), ["work"])
@@ -1006,36 +1022,72 @@ class WidgetCheck(unittest.TestCase):
         self.assertEqual(replies, [(main, None, "ASB did not get the Node path from its launcher.")])
         self.assertEqual(GTK_WARNINGS, [])
 
-    def test_the_phone_section_reads_the_connector_list_only_while_it_shows_and_puts_it_below_the_phones(self):
+    def test_ai_accounts_and_phone_in_both_orders_and_narrow_navigation(self):
         GTK_WARNINGS.clear()
-        listed = []
+        listed, requests = [], []
+        def request(_base, route, callback, *_args, **_kwargs):
+            if route == "/api/phone":
+                requests.append(callback)
         for target, name, value in ((asb.SwitchboardWindow, "refresh", lambda *_args, **_kwargs: None),
                                    (asb, "EventStream", lambda *_args, **_kwargs: SimpleNamespace(close=lambda: None, connected=False)),
-                                   (asb, "request_async", lambda *_args, **_kwargs: None),
-                                   (asb.ConnectorAccounts, "run_in_thread", lambda _self, args, _callback: listed.append(args))):
+                                   (asb, "request_async", request),
+                                   (asb.ConnectorAccounts, "run_in_thread", lambda _self, args, callback: listed.append((args, callback)))):
             patcher = patch.object(target, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
-        window = asb.SwitchboardWindow(self.application, "http://127.0.0.1:1", copy.deepcopy(FIXTURE),
-                                      theme_path=False, layout_path=False)
-        self.addCleanup(window.close)
-        window.present(); self.drain(.2)
-        window.open_preferences(); self.drain(.2)
-        preferences = window.preferences_window
-        self.assertEqual((preferences.phone_editor, listed), (None, []))
-        preferences.stack.set_visible_child_name("phone"); self.drain(.1)
-        group = preferences.phone_editor.connectors
-        self.assertEqual(listed, [["list"]])
-        self.assertIs(preferences.phone_editor.empty.get_next_sibling(), group)
-        self.assertIn(call(10, group.refresh), self.poll_calls.call_args_list)
-        self.assertIsNotNone(group.refresh_timer)
-        preferences.stack.set_visible_child_name("sessions"); self.drain(.1)
-        self.assertIsNone(group.refresh_timer)
-        preferences.stack.set_visible_child_name("phone"); self.drain(.1)
-        self.assertEqual(listed, [["list"], ["list"]])
-        self.assertIsNotNone(group.refresh_timer)
-        preferences.close(); self.drain(.1)
-        self.assertIsNone(group.refresh_timer)
+        status = {"addresses": [], "devices": [{"id": "1", "name": "Pixel"}, {"id": "2", "name": "Claude connector"},
+                                               {"id": "3", "name": "Claude connector (work)"}]}
+        for phone_first in (True, False):
+            listed.clear()
+            window = asb.SwitchboardWindow(self.application, "http://127.0.0.1:1", copy.deepcopy(FIXTURE),
+                                          theme_path=False, layout_path=False)
+            self.addCleanup(window.close)
+            window.present(); self.drain(.2)
+            window.open_preferences(); self.drain(.2)
+            preferences = window.preferences_window
+            if phone_first:
+                preferences.show_section("phone")
+                requests.pop()(status, None)
+                self.assertEqual(self.phone_row_titles(preferences.phone_editor), ["Pixel"])
+                self.assertIsNone(preferences.ai_accounts_editor)
+                self.assertEqual(listed, [])
+            preferences.show_section("ai-accounts"); self.drain(.1)
+            if not phone_first:
+                self.assertIsNone(preferences.phone_editor)
+            editor = preferences.ai_accounts_editor
+            group = editor.connectors
+            self.assertTrue(group.get_mapped())
+            self.assertEqual(preferences.ai_accounts.get_prev_sibling().get_label(), "AI accounts")
+            self.assertIn(call(10, group.refresh), self.poll_calls.call_args_list)
+            self.assertIsNotNone(group.refresh_timer)
+            self.assertEqual([args for args, _ in listed], [["list"]])
+            late = requests.pop()
+            preferences.show_section("phone"); self.drain(.1)
+            requests.pop()(status, None)
+            self.assertEqual(self.phone_row_titles(preferences.phone_editor), ["Pixel"])
+            self.assertIsNone(group.refresh_timer)
+            self.assertFalse(group.get_mapped())
+            self.assertEqual(len(listed), 1)
+            preferences.set_default_size(420, 560); self.drain(.3)
+            row = board_listed(preferences.section_list)[4]
+            preferences.section_list.emit("row-activated", row); self.drain(.1)
+            self.assertEqual((preferences.stack.get_visible_child_name(), preferences.title.get_title()), ("ai-accounts", "AI accounts"))
+            self.assertIsNotNone(group.refresh_timer)
+            self.assertEqual(len(listed), 2)
+            late(status, None)
+            listed[0][1](None, "Old error")
+            self.assertFalse(editor.loaded)
+            self.assertEqual(group.status_label.get_label(), "")
+            requests.pop()(status, None)
+            self.assertTrue(editor.loaded)
+            preferences.go_back()
+            self.assertIs(preferences.get_focus(), row)
+            self.assertIsNone(group.refresh_timer)
+            preferences.show_section("ai-accounts")
+            preferences.close(); self.drain(.1)
+            self.assertIsNone(group.refresh_timer)
+            window.close(); self.drain(.1)
+            self.assertTrue(editor.closed)
         self.assertEqual(GTK_WARNINGS, [])
 
     def test_phone_device_switches_use_saved_global_flags_and_post_exact_permissions(self):
@@ -2394,8 +2446,8 @@ class WidgetCheck(unittest.TestCase):
         window.present(); self.drain(.2)
         window.open_preferences(); self.drain(.2)
         preferences = window.preferences_window
-        # 1. Seven sections, in the same order in the narrow list and in the stack.
-        titles = ["Sessions", "Appearance", "Profiles", "Phone", "Machines", "Usage", "Features"]
+        # 1. Eight sections, in the same order in the narrow list and in the stack.
+        titles = ["Sessions", "Appearance", "Profiles", "Phone", "AI accounts", "Machines", "Usage", "Features"]
         pages = preferences.stack.get_pages()
         self.assertEqual([row.get_title() for row in board_listed(preferences.section_list)], titles)
         self.assertEqual([pages.get_item(n).get_title() for n in range(pages.get_n_items())], titles)
@@ -2631,7 +2683,7 @@ class WidgetCheck(unittest.TestCase):
         GTK_WARNINGS.clear()
         preferences.set_default_size(420, 560); self.drain(.3)
         self.assertEqual(preferences.pages.get_visible_child_name(), "list")
-        row = board_listed(preferences.section_list)[5]
+        row = board_listed(preferences.section_list)[6]
         preferences.section_list.emit("row-activated", row); self.drain(.2)
         self.assertEqual((preferences.stack.get_visible_child_name(), preferences.title.get_title()), ("usage", "Usage"))
         reply(status())
@@ -2704,7 +2756,7 @@ class WidgetCheck(unittest.TestCase):
             self.assertEqual(switches[identity].get_valign(), asb.Gtk.Align.CENTER)
         opens = {identity: next(button for button in descendants(editor.rows[identity][0]) if isinstance(button, asb.Gtk.Button))
                  for identity in ("bridge", "phone", "group", "connector")}
-        for identity, title in (("bridge", "ASB Bridge"), ("phone", "Phone access"), ("group", "Machine group"), ("connector", "Connector accounts")):
+        for identity, title in (("bridge", "ASB Bridge"), ("phone", "Phone access"), ("group", "Machine group"), ("connector", "AI accounts")):
             self.assertEqual((opens[identity].get_label(), opens[identity].has_css_class("flat"), opens[identity].get_valign()),
                              ("Open", True, asb.Gtk.Align.CENTER))
             self.assert_accessible_label(opens[identity], "Open " + title)
@@ -2746,6 +2798,10 @@ class WidgetCheck(unittest.TestCase):
         self.assertTrue(editor.status_label.has_css_class("warning"))
         self.assertTrue(switches["phone-answers"].get_active())
         before = rows()
+        opens["connector"].emit("clicked")
+        self.assertEqual(preferences.stack.get_visible_child_name(), "ai-accounts")
+        show("features")
+        reply(listing)
         opens["phone"].emit("clicked")
         self.assertEqual(preferences.stack.get_visible_child_name(), "phone")
         show("features")

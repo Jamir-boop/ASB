@@ -33,7 +33,7 @@ Keep `--install-links`: without it, npm 11 links the package to a temporary fold
 | `agy-sessions` | Antigravity CLI sessions in the list | `asb agent agy-hook install` and `remove` |
 | `panel` | The GNOME top bar (GNOME Shell 45 or later) | Turns the extension on or off; with npm, `add` first links it |
 | `group` | The machine group | Prints the `asb group join` and `asb group leave` commands |
-| `connector` | Claude and ChatGPT accounts | Prints the `asb connector pair` and `unpair` commands |
+| `connector` | AI accounts | Prints the `asb connector pair` and `unpair` commands |
 
 ### Check the system
 
