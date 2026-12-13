@@ -4,6 +4,7 @@
 // Each label (one Claude account) has its own device, token, and secret, so its own rate limit, message switch, and removal.
 // Four tools: `inbox` (read messages from PC sessions), `board` (read the session rows), `send_message` (the phone message route, which goes through ASB Bridge), and
 // `duet_sync` (Claude Duet sends its own threads and tasks, which ASB shows as read-only rows; src/duet-rows.mjs).
+import { execFile } from 'node:child_process';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { chmod, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
@@ -12,10 +13,11 @@ import https from 'node:https';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { text as streamText } from 'node:stream/consumers';
+import { promisify } from 'node:util';
 import { connectorInboxDir, queueInboxMessage, readInbox, removeInbox } from '../src/connector-inbox.mjs';
 import { checkConnectorTitle, checkDuetItems, CONNECTOR_APPS, connectorIdentity, duetRowsDir, removeDuetRows,
   retitleDuetRows, validConnectorApp, writeDuetRows } from '../src/duet-rows.mjs';
-import { configDir } from '../src/platform-paths.mjs';
+import { configDir, stateDir } from '../src/platform-paths.mjs';
 import { api } from './asb-group.mjs';
 import { readServiceRuntime } from './asb-instance.mjs';
 
@@ -36,12 +38,36 @@ const INSTRUCTIONS = 'ASB (Agent Switch Board) lists the coding agent sessions o
   + 'Sessions on the PC can leave messages for this account; read them with inbox. '
   + 'Claude Duet can send its own threads and tasks with duet_sync, so they show on the board too.';
 const usage = 'Usage: asb connector pair [--name <label>] [--app <app>] [--title <title>] [--message] [--port <port>]'
-  + ' | rename [--name <label>] [--app <app>] [--title <title>] | run | list | url [--name <label>]'
-  + ' | send [--name <label>] [--from <name>] <text|-> | unpair [--name <label> | --all]';
+  + ' | rename [--name <label>] [--app <app>] [--title <title>] | run | list | url [--name <label>] | rotate --name <label>'
+  + ' | check [--name <label>] | public-url [<https-origin> | --clear] | send [--name <label>] [--from <name>] <text|-> | unpair [--name <label> | --all]'
+  + '. Add --json to list, pair, url, rotate, rename, unpair, check, and public-url.';
 const failure = (message, code = 1) => Object.assign(new Error(message), { exitCode: code });
 const validPort = (port) => Number.isInteger(port) && port >= 1024 && port <= 65535;
 
 export const connectorPath = (env = process.env, platform = process.platform) => path.join(configDir(env, platform), 'connector.json');
+
+// An https origin without a path, query, fragment, or user information. The text is checked before new URL, which turns
+// "https://host/.." into "https://host/".
+function httpsOrigin(text) {
+  if (typeof text !== 'string' || !/^https:\/\/[^\s/?#@\\]+\/?$/i.test(text)) return null;
+  try { return new URL(text).origin; } catch { return null; }
+}
+
+const execFileAsync = promisify(execFile);
+
+// The public address of the connector: the saved origin, else the https origin that Tailscale Funnel maps to the connector port. The
+// Funnel read is the only tailscale command that ASB runs. ASB never starts a tunnel and never saves a detected origin.
+async function publicAddress({ publicUrl, port }, env) {
+  if (publicUrl) return { publicUrl, source: 'saved' };
+  try {
+    const { stdout } = await execFileAsync('tailscale', ['funnel', 'status', '--json'], { env, timeout: 3000 });
+    for (const [key, site] of Object.entries(JSON.parse(stdout).Web ?? {})) {
+      const origin = key.endsWith(':443') ? httpsOrigin(`https://${key.slice(0, -4)}`) : null;
+      if (origin && site?.Handlers?.['/']?.Proxy === `http://127.0.0.1:${port}`) return { publicUrl: origin, source: 'detected' };
+    }
+  } catch {} // Without tailscale, a Funnel, or JSON, nothing is detected.
+  return { publicUrl: null, source: null };
+}
 
 // One pairing: its device and token at the phone gateway, the gateway it paired with, and its URL secret.
 const validEntry = (value) => value !== null && typeof value === 'object' && /^[a-f0-9]{12}$/.test(value.deviceId)
@@ -50,10 +76,10 @@ const validEntry = (value) => value !== null && typeof value === 'object' && /^[
   && validPort(value.gatewayPort) && Array.isArray(value.addresses) && value.addresses.length >= 1
   && value.addresses.every((address) => typeof address === 'string') && (value.message === null || typeof value.message === 'boolean');
 
-// Schema 2: { schema, port, connectors: { <label>: entry } }. Each secret and each device belongs to one label.
+// Schema 2: { schema, port, publicUrl?, connectors: { <label>: entry } }. Each secret and each device belongs to one label.
 const validConfig = (value) => {
   if (value?.schema !== 2 || !validPort(value.port) || value.connectors === null || typeof value.connectors !== 'object'
-    || Array.isArray(value.connectors)) return false;
+    || Array.isArray(value.connectors) || (value.publicUrl !== undefined && httpsOrigin(value.publicUrl) !== value.publicUrl)) return false;
   const entries = Object.entries(value.connectors);
   return entries.every(([label, entry]) => LABEL.test(label) && validEntry(entry))
     && new Set(entries.map(([, entry]) => entry.secret)).size === entries.length
@@ -107,10 +133,9 @@ export function configLoader(env, platform, { adjust = (value) => value, onError
   };
 }
 
-// The file holds the device token and the URL secret: owner-only, written whole.
-async function writeConfig(env, platform, value) {
-  const file = connectorPath(env, platform);
-  const temporary = `${file}.tmp`;
+// Owner-only, written whole through a temporary file. The connector file holds the device tokens and the URL secrets.
+async function writePrivate(file, value) {
+  const temporary = `${file}.${process.pid}.tmp`;
   await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
   await rm(temporary, { force: true });
   try {
@@ -118,6 +143,102 @@ async function writeConfig(env, platform, value) {
     await rename(temporary, file);
     await chmod(file, 0o600);
   } finally { await rm(temporary, { force: true }); }
+}
+
+const writeConfig = (env, platform, value) => writePrivate(connectorPath(env, platform), value);
+
+// The file stays while it holds a label or the public address, and goes when it holds neither.
+async function saveConfig(env, platform, value) {
+  if (Object.keys(value.connectors).length > 0 || value.publicUrl) await writeConfig(env, platform, value);
+  else await rm(connectorPath(env, platform), { force: true });
+}
+
+// <state dir>/connector-usage.json: for each label, when its last request came, how many came, and the name of the client that
+// said hello last. No secret and no path. `asb connector run` adds to it. pair and unpair remove a label.
+export const usagePath = (env = process.env, platform = process.platform) =>
+  (platform === 'win32' ? path.win32 : path.posix).join(stateDir(env, platform), 'connector-usage.json');
+
+// The entries by label. A missing or bad file is a missing statistic, not an error: the service writes a new file.
+async function readUsage(file) {
+  try {
+    const { schema, labels } = JSON.parse(await readFile(file, 'utf8'));
+    if (schema === 1 && labels !== null && typeof labels === 'object' && !Array.isArray(labels)) return labels;
+  } catch {}
+  return {};
+}
+
+const usageOf = (labels, label) => {
+  const saved = Object.hasOwn(labels, label) ? labels[label] : null;
+  const count = (value) => Number.isSafeInteger(value) && value >= 0 ? value : 0;
+  return { lastRequestAtMs: count(saved?.lastRequestAtMs), requestCount: count(saved?.requestCount),
+    lastClient: typeof saved?.lastClient === 'string' ? saved.lastClient : null };
+};
+
+async function forgetUsage(env, platform, labels) {
+  const file = usagePath(env, platform);
+  const saved = await readUsage(file);
+  if (!labels.some((label) => Object.hasOwn(saved, label))) return;
+  for (const label of labels) delete saved[label];
+  await writePrivate(file, { schema: 1, labels: saved });
+}
+
+// The client name that the usage file may hold, or null: spaces collapsed, at most 64 characters, no control or format characters, and
+// nothing that looks like a URL secret (the file must never hold one).
+function clientName(value) {
+  if (typeof value !== 'string' || /[\p{Cc}\p{Cf}\u2028\u2029]/u.test(value)) return null;
+  const name = value.replace(/\s+/g, ' ').trim();
+  return name && [...name].length <= 64 && !/[A-Za-z0-9_-]{43}/.test(name) ? name : null;
+}
+
+// Counts the requests of each label and saves them at most once in 5 s, and at once after a hello. A save adds the counts to what the
+// file holds, so this service and the CLI never overwrite each other. It skips a label that is not paired any more, so a late save
+// cannot bring back a label that unpair removed.
+const USAGE_SAVE_MS = 5000;
+
+function usageTracker({ file, now, timers, current, onError }) {
+  let pending = new Map();
+  let timer = null;
+  let saving = Promise.resolve();
+  const change = (label) => {
+    if (!pending.has(label)) pending.set(label, { count: 0 });
+    return pending.get(label);
+  };
+  function save() {
+    timers.clearTimeout(timer);
+    timer = null;
+    const batch = pending;
+    pending = new Map();
+    if (batch.size > 0) {
+      saving = saving.then(async () => {
+        const labels = await readUsage(file);
+        const { connectors = {} } = await current() ?? {};
+        for (const [label, { count, atMs, client }] of batch) {
+          if (!Object.hasOwn(connectors, label)) continue;
+          const before = usageOf(labels, label);
+          labels[label] = { lastRequestAtMs: atMs ?? before.lastRequestAtMs, requestCount: before.requestCount + count,
+            lastClient: client ?? before.lastClient };
+        }
+        await writePrivate(file, { schema: 1, labels });
+      }).catch(onError);
+    }
+    return saving;
+  }
+  return {
+    count(label) {
+      const entry = change(label);
+      entry.count += 1;
+      entry.atMs = now();
+      if (!timer) {
+        timer = timers.setTimeout(save, USAGE_SAVE_MS);
+        timer.unref();
+      }
+    },
+    hello(label, client) {
+      if (client) change(label).client = client;
+      return save();
+    },
+    save,
+  };
 }
 
 // One request to the phone gateway. It goes out only after the server certificate matches the fingerprint of the pairing link, so
@@ -239,8 +360,15 @@ const result = (value, isError = false) => ({ content: [{ type: 'text', text: ty
 const NOT_CONFIRMED = 'ASB did not confirm this message. It may have arrived: look at the board before you send it again.';
 const notPaired = (label) => `This connector is not paired with ASB now. On the PC, run: asb connector unpair --name ${label}, `
   + `then asb connector pair --name ${label}.`;
+const CANNOT_CHECK = 'ASB is not running or cannot check this connector now. Try again.';
+// `asb connector check` sends this header, so its own requests are not counted as use of the account.
+const CHECK_HEADER = 'x-asb-connector-check';
 
-async function callTool(name, input, gateway, request, label, { duetDir, inboxDir, identity }) {
+async function callTool(name, input, gateway, request, label, { duetDir, inboxDir, identity, deviceError }) {
+  if (name === 'inbox' || name === 'duet_sync') {
+    const closed = await deviceError(label, gateway);
+    if (closed) return result(closed, true);
+  }
   if (name === 'inbox') {
     try {
       const { messages, more } = await readInbox(inboxDir, label, { ackThrough: input.ack_through });
@@ -297,8 +425,30 @@ function entryOf(config, pathname) {
 
 // The MCP endpoint: POST only, one JSON-RPC message per request, a JSON reply. No sessions and no streams. `config` is a schema 2
 // config, or a function that gives the config of the moment. Each request uses the device token of the label of its path.
-export function createConnector(config, { request = gatewayRequest, version = '0', duetDir = duetRowsDir(), inboxDir = connectorInboxDir() } = {}) {
+export function createConnector(config, { request = gatewayRequest, version = '0', duetDir = duetRowsDir(), inboxDir = connectorInboxDir(),
+  now = Date.now, timers = { setTimeout, clearTimeout }, usageFile, onUsageError = () => {} } = {}) {
   const current = typeof config === 'function' ? config : () => config;
+  // Without a file, no usage is kept (a test must never write the real state folder).
+  const tracker = usageFile ? usageTracker({ file: usageFile, now, timers, current, onError: onUsageError }) : null;
+  // inbox and duet_sync work on local files and never reach the gateway, so a device that the owner removed in Preferences > Phone
+  // would still work. They ask the gateway first, with the label's token, on the lightest route that needs it, and they fail closed:
+  // only a 2xx reply lets the call through (a 401 says that the device is gone). A 2xx counts for 10 s. A failure is never kept.
+  const verified = new Map();
+  const deviceError = async (label, gateway) => {
+    const start = now();
+    const cached = verified.get(label);
+    if (cached?.token === gateway.token && cached.until > start) return null;
+    verified.delete(label);
+    try {
+      const { status } = await request(gateway, '/phone/v1/hello', { timeoutMs: 5000 });
+      if (status >= 200 && status < 300) {
+        verified.set(label, { token: gateway.token, until: start + 10_000 });
+        return null;
+      }
+      if (status === 401) return notPaired(label);
+    } catch {} // No answer (ASB stopped, no network, a timeout) means that the device is not known.
+    return CANNOT_CHECK;
+  };
   const serverInfo = { name: 'asb-connector', title: 'Agent Switch Board', version };
   const handle = async (incoming, response) => {
     const send = (status, value) => {
@@ -313,6 +463,7 @@ export function createConnector(config, { request = gatewayRequest, version = '0
     // Every other path looks like no server at all.
     if (!found) { incoming.resume(); send(404); return; }
     const { label, entry } = found;
+    if (!incoming.headers[CHECK_HEADER]) tracker?.count(label);
     const gateway = { addresses: entry.addresses, port: entry.gatewayPort, fingerprint: entry.fingerprint, token: entry.token };
     if (incoming.headers.origin && !ORIGINS.includes(incoming.headers.origin)) { incoming.resume(); rpcError(403, null, -32600, 'This origin may not use the ASB connector.'); return; }
     if (incoming.method !== 'POST') { incoming.resume(); response.setHeader('allow', 'POST'); send(405); return; }
@@ -356,6 +507,7 @@ export function createConnector(config, { request = gatewayRequest, version = '0
     const identity = connectorIdentity(label, entry);
     const instructions = `${INSTRUCTIONS} This connector is ${identity.title} (app ${CONNECTOR_APPS[identity.app]}, label ${label}).`;
     if (method === 'initialize' && !modern) {
+      if (!incoming.headers[CHECK_HEADER]) await tracker?.hello(label, clientName(params.clientInfo?.name));
       complete({ protocolVersion: LEGACY_VERSIONS.includes(params.protocolVersion) ? params.protocolVersion : LEGACY_VERSIONS[0],
         capabilities: { tools: {} }, serverInfo, instructions });
     } else if (method === 'server/discover' && modern) {
@@ -366,18 +518,22 @@ export function createConnector(config, { request = gatewayRequest, version = '0
     else if (method === 'tools/call') {
       if (!TOOLS.some((tool) => tool.name === params.name)) { rpcError(modern ? 400 : 200, id, -32602, `Unknown tool: ${String(params.name)}`); return; }
       const input = params.arguments !== null && typeof params.arguments === 'object' ? params.arguments : {};
-      complete(await callTool(params.name, input, gateway, request, label, { duetDir, inboxDir, identity }));
+      complete(await callTool(params.name, input, gateway, request, label, { duetDir, inboxDir, identity, deviceError }));
     } else rpcError(modern ? 404 : 200, id, -32601, 'Method not found');
   };
-  // A fault in one request must not stop the connector.
-  return http.createServer((incoming, response) => handle(incoming, response).catch(() => {
+  // A slow client must not hold a connection: 10 s for the headers and 30 s for the whole request. A fault in one request must not
+  // stop the connector.
+  const server = http.createServer({ headersTimeout: 10_000, requestTimeout: 30_000 }, (incoming, response) => handle(incoming, response).catch(() => {
     if (!response.headersSent) response.writeHead(500);
     response.end();
   }));
+  server.on('close', () => { tracker?.save(); });
+  return server;
 }
 
-const FLAGS = { pair: ['--name', '--app', '--title', '--message', '--port'], rename: ['--name', '--app', '--title'],
-  run: [], send: ['--name', '--from'], list: [], url: ['--name'], unpair: ['--name', '--all'] };
+const FLAGS = { pair: ['--name', '--app', '--title', '--message', '--port', '--json'], rename: ['--name', '--app', '--title', '--json'],
+  run: [], send: ['--name', '--from'], list: ['--json'], url: ['--name', '--json'], rotate: ['--name', '--json'], check: ['--name', '--json'],
+  'public-url': ['--clear', '--json'], unpair: ['--name', '--all', '--json'] };
 
 function parseArgs(args) {
   const [command, ...rest] = args;
@@ -385,14 +541,14 @@ function parseArgs(args) {
   const parsed = { command };
   for (let index = 0; index < rest.length; index += 1) {
     const flag = rest[index];
-    if (command === 'send' && !flag.startsWith('--')) {
+    if ((command === 'send' || command === 'public-url') && !flag.startsWith('--')) {
       if (parsed.text !== undefined) return null;
       parsed.text = flag;
       continue;
     }
     const key = String(flag).slice(2);
     if (!FLAGS[command].includes(flag) || Object.hasOwn(parsed, key)) return null;
-    if (flag === '--message' || flag === '--all') parsed[key] = true;
+    if (['--message', '--all', '--clear', '--json'].includes(flag)) parsed[key] = true;
     else if ((flag === '--app' || flag === '--title') && index + 1 < rest.length && !rest[index + 1].startsWith('--')) parsed[key] = rest[++index];
     else if (flag === '--from' && index + 1 < rest.length) parsed.from = rest[++index];
     else if (flag === '--name' && index + 1 < rest.length) {
@@ -403,8 +559,11 @@ function parseArgs(args) {
   }
   if (command === 'send' && parsed.text === undefined) return null;
   if (command === 'rename' && parsed.app === undefined && parsed.title === undefined) return null;
-  if (parsed.all && parsed.name !== undefined) return null;
-  return { message: false, ...parsed, name: parsed.name ?? DEFAULT_LABEL };
+  if (command === 'rotate' && parsed.name === undefined) return null;
+  if ((parsed.all && parsed.name !== undefined) || (parsed.clear && parsed.text !== undefined)) return null;
+  // Without --name, check means every label and pair makes the label from the title.
+  const unnamed = command === 'check' || (command === 'pair' && parsed.title !== undefined);
+  return { message: false, ...parsed, name: parsed.name ?? (unnamed ? undefined : DEFAULT_LABEL) };
 }
 
 const engine = async (env, platform) => {
@@ -415,9 +574,20 @@ const engine = async (env, platform) => {
 
 const unknownLabel = (label) => failure(`No connector has the label "${label}". See: asb connector list`);
 
+// The label of a new account from its title: kebab-case (a to z, 0 to 9, and -; spaces separate words; other characters are dropped), at
+// most 32 characters, "account" when nothing is left, and -2, -3, ... until no other label has it.
+export function labelFromTitle(title, taken) {
+  const base = title.toLowerCase().replace(/[^a-z0-9\s-]/g, '').replace(/[\s-]+/g, '-').replace(/^-|-$/g, '') || 'account';
+  for (let number = 1; ; number += 1) {
+    const suffix = number === 1 ? '' : `-${number}`;
+    const label = base.slice(0, 32 - suffix.length).replace(/-$/, '') + suffix;
+    if (!taken.includes(label)) return label;
+  }
+}
+
 async function pair(parsed, { env, platform, print }) {
-  const { name: label } = parsed;
   const saved = await readConfig(env, platform);
+  const label = parsed.name ?? labelFromTitle(parsed.title, Object.keys(saved?.connectors ?? {}));
   if (saved && Object.hasOwn(saved.connectors, label)) {
     throw failure(`The label "${label}" is paired already. To pair it again, first run: asb connector unpair --name ${label}`);
   }
@@ -435,6 +605,7 @@ async function pair(parsed, { env, platform, print }) {
   const devices = async () => (await api(runtime, '/api/phone')).devices?.filter((device) => device.name === name).map((device) => device.id) ?? [];
   const before = await devices();
   let entry;
+  let written;
   try {
     let reply;
     try { reply = await gatewayRequest(gateway, '/phone/v1/pair', { method: 'POST', body: { code: link.get('c'), deviceName: name } }); }
@@ -448,7 +619,11 @@ async function pair(parsed, { env, platform, print }) {
     // Read the file again just before the write, so a pairing made meanwhile stays.
     const latest = await readConfig(env, platform);
     if (latest && Object.hasOwn(latest.connectors, label)) throw failure(`The label "${label}" was paired meanwhile.`);
-    await writeConfig(env, platform, { schema: 2, port: latest?.port ?? port, connectors: { ...latest?.connectors, [label]: entry } });
+    // The usage that an earlier pairing of this label left is not the usage of this one.
+    await forgetUsage(env, platform, [label]);
+    written = { ...latest, schema: 2, port: Object.keys(latest?.connectors ?? {}).length > 0 ? latest.port : port,
+      connectors: { ...latest?.connectors, [label]: entry } };
+    await writeConfig(env, platform, written);
   } catch (error) {
     // The gateway can have made the device though this command failed (a lost reply too). Such a device has the permissions
     // of a new phone, so remove each device of this name that was not there before.
@@ -457,12 +632,14 @@ async function pair(parsed, { env, platform, print }) {
     }
     throw error;
   }
+  const address = await connectorUrl(written, label, env);
+  if (parsed.json) { print(address); return; }
   const first = !saved || Object.keys(saved.connectors).length === 0;
   print([`Paired with ASB as "${name}". It can read the board. Messages to sessions: ${parsed.message ? 'on' : 'off'}.`,
     first ? '1. Start it: asb connector run' : '1. A running asb connector run serves this label too; else start it: asb connector run',
     `2. Give http://127.0.0.1:${port} a public HTTPS address on port 443, for example with Tailscale Funnel.`,
     '3. In Claude, add a custom connector with no sign-in and this URL:',
-    `   https://<your public address>/mcp/${entry.secret}`,
+    `   ${address.url ?? `https://<your public address>${address.path}`}`,
     `Anyone who has this URL can use the connector, so keep it private. To cut it off, run: asb connector unpair --name ${label}`].join('\n'));
 }
 
@@ -486,7 +663,8 @@ async function run(parsed, { env, platform, print, printError }) {
   const load = configLoader(env, platform, { adjust, onError: (error) => printError(`asb connector: ${error.message} Keeping the last good config.`) });
   await load();
   const version = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
-  const server = createConnector(load, { version, duetDir: duetRowsDir(env, platform), inboxDir: connectorInboxDir(env, platform) });
+  const server = createConnector(load, { version, duetDir: duetRowsDir(env, platform), inboxDir: connectorInboxDir(env, platform),
+    usageFile: usagePath(env, platform), onUsageError: () => printError('asb connector: Cannot save the usage of the accounts.') });
   await new Promise((resolve, reject) => {
     server.once('error', (error) => reject(failure(error.code === 'EADDRINUSE' ? `Port ${config.port} is in use.` : `Cannot start the connector: ${error.message}`)));
     server.listen(config.port, '127.0.0.1', resolve);
@@ -497,12 +675,17 @@ async function run(parsed, { env, platform, print, printError }) {
   await new Promise((resolve) => server.close(resolve));
 }
 
-function accountName(label, entry) {
+function accountOf(label, entry) {
   const { app, title } = connectorIdentity(label, entry);
-  return `${CONNECTOR_APPS[app]} · ${title}`;
+  return { label, app, appName: CONNECTOR_APPS[app], title };
 }
 
-async function renameConnector({ name: label, app, title }, { env, platform, print }) {
+const accountName = (label, entry) => {
+  const { appName, title } = accountOf(label, entry);
+  return `${appName} · ${title}`;
+};
+
+async function renameConnector({ name: label, app, title, json }, { env, platform, print }) {
   const config = await readConfig(env, platform);
   if (!config || !Object.hasOwn(config.connectors, label)) throw unknownLabel(label);
   const entry = config.connectors[label];
@@ -510,31 +693,154 @@ async function renameConnector({ name: label, app, title }, { env, platform, pri
   if (title !== undefined) entry.title = checkConnectorTitle(title);
   await writeConfig(env, platform, config);
   await retitleDuetRows(duetRowsDir(env, platform), label, entry);
-  print(`Renamed "${label}": ${accountName(label, entry)}.`);
+  print(json ? accountOf(label, entry) : `Renamed "${label}": ${accountName(label, entry)}.`);
 }
 
-// Labels, the message switch, and device IDs. Never a secret or a token.
-async function list(parsed, { env, platform, print }) {
-  const config = await readConfig(env, platform);
-  const entries = Object.entries(config?.connectors ?? {}).sort(([a], [b]) => (a < b ? -1 : 1));
-  if (entries.length === 0) { print('The connector is not paired.'); return; }
-  // The engine knows the switch of the moment (Preferences > Phone can change it); without it, the saved value.
+// A client of the other app on a label shows a URL that was given to the wrong account.
+const WRONG_CLIENT = { 'claude-duet': /openai|chatgpt/i, chatgpt: /claude|anthropic/i };
+
+// The accounts of `labels` with the state of their devices and their usage. The engine knows the switch of the moment (Preferences >
+// Phone can change it) and whether the owner removed the device; without it, the saved switch is used and no device is missing.
+async function readAccounts(config, labels, env, platform) {
   let devices = null;
   try { devices = new Map(((await api(await engine(env, platform), '/api/phone')).devices ?? []).map((device) => [device.id, device])); } catch {}
-  for (const [label, entry] of entries) {
+  const used = await readUsage(usagePath(env, platform));
+  const accounts = labels.map((label) => {
+    const entry = config.connectors[label];
     const device = devices?.get(entry.deviceId);
-    const message = device ? device.message : entry.message;
-    print(`${label}  ${accountName(label, entry)}  messages ${message === true ? 'on' : message === false ? 'off' : 'unknown'}  device ${entry.deviceId}`
-      + (devices && !device ? '  (removed in ASB)' : ''));
-  }
+    const account = accountOf(label, entry);
+    const seen = usageOf(used, label);
+    return { ...account, message: device ? device.message : entry.message, deviceId: entry.deviceId, deviceMissing: devices !== null && !device,
+      ...seen, clientMismatch: WRONG_CLIENT[account.app]?.test(seen.lastClient ?? '') === true };
+  });
+  return { engineRunning: devices !== null, accounts };
 }
 
-// The path of one label, for the owner to copy into Claude. Only to stdout.
+// One request for `check` and for the running test of `list --json`, with the certificate check of Node. The reply has a status and a
+// body, or an error. The callers never copy the address or the path into a text.
+function probe(origin, { urlPath = '/', body, timeoutMs }) {
+  return new Promise((resolve) => {
+    const headers = { [CHECK_HEADER]: '1', ...(body ? { 'content-type': 'application/json', accept: 'application/json, text/event-stream' } : {}) };
+    const request = (origin.startsWith('https:') ? https : http).request(origin + urlPath,
+      { method: body ? 'POST' : 'GET', agent: false, signal: AbortSignal.timeout(timeoutMs), headers }, (response) => {
+        const chunks = [];
+        let size = 0;
+        response.on('data', (chunk) => { if ((size += chunk.length) <= 256 * 1024) chunks.push(chunk); });
+        response.on('error', (error) => resolve({ error }));
+        response.on('end', () => resolve({ status: response.statusCode, body: Buffer.concat(chunks).toString('utf8') }));
+      });
+    request.on('error', (error) => resolve({ error }));
+    request.end(body);
+  });
+}
+
+// The reason of a TLS error in plain words: its message ("certificate has expired", without the hint that newer Node versions add after
+// a ;), or the reason that OpenSSL names in a longer message. A message with more in it can hold a name, so then the code shows.
+function tlsReason({ code = 'error', message }) {
+  const plain = (text) => /^[a-z0-9 -]{1,100}$/i.test(text) ? text : null;
+  return plain(message.split(';')[0]) ?? plain(message.match(/SSL routines:[^:]*:([^:]+):/)?.[1] ?? '') ?? code;
+}
+
+// A tools/list request to one address, as a step of `check`. The text of a step never holds the address or the path.
+async function toolsStep(step, { subject, where = '', refused }, origin, secret, timeoutMs) {
+  const reply = await probe(origin, { urlPath: `/mcp/${secret}`, timeoutMs, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) });
+  const failed = (detail) => ({ step, ok: false, detail });
+  if (reply.error) {
+    const { code = 'error', message } = reply.error;
+    if (code === 'ABORT_ERR') return failed(`${subject} did not answer in time.`);
+    if (code === 'ECONNREFUSED' && refused) return failed(refused);
+    if (/CERT|SSL|TLS|ISSUER|SELF_SIGNED|UNABLE_TO_VERIFY|EPROTO/.test(code)) return failed(`TLS failed: ${tlsReason(reply.error)}.`);
+    return failed(`${subject} did not answer (${code}).`);
+  }
+  if (reply.status !== 200) return failed(`${subject} answered HTTP ${reply.status}.`);
+  let tools;
+  try { tools = JSON.parse(reply.body).result.tools; } catch {}
+  if (!Array.isArray(tools)) return failed(`${subject} sent a reply that is not a tool list.`);
+  return { step, ok: true, detail: `${subject} answers${where} with ${tools.length} tools.` };
+}
+
+// Labels, the message switch, and device IDs. Never a secret or a token. With --json also the public address and the usage.
+async function list(parsed, { env, platform, print }) {
+  const config = await readConfig(env, platform) ?? { port: DEFAULT_CONNECTOR_PORT, connectors: {} };
+  const labels = Object.keys(config.connectors).sort();
+  if (!parsed.json && labels.length === 0) { print('The connector is not paired.'); return; }
+  const { accounts } = await readAccounts(config, labels, env, platform);
+  if (!parsed.json) {
+    for (const { label, appName, title, message, deviceId, deviceMissing } of accounts) {
+      print(`${label}  ${appName} · ${title}  messages ${message === true ? 'on' : message === false ? 'off' : 'unknown'}  device ${deviceId}`
+        + (deviceMissing ? '  (removed in ASB)' : ''));
+    }
+    return;
+  }
+  const { publicUrl, source } = await publicAddress(config, env);
+  const running = !(await probe(`http://127.0.0.1:${config.port}`, { timeoutMs: 1000 })).error;
+  print({ publicUrl, publicUrlSource: source, port: config.port, running, accounts });
+}
+
+// For each label: does the service answer with the tools on this PC and at the public address, does the device exist, and can it
+// send messages. A step has no secret in its text.
+async function check(parsed, { env, platform, print }) {
+  const config = await readConfig(env, platform);
+  if (parsed.name !== undefined && !(config && Object.hasOwn(config.connectors, parsed.name))) throw unknownLabel(parsed.name);
+  const labels = parsed.name !== undefined ? [parsed.name] : Object.keys(config?.connectors ?? {}).sort();
+  if (labels.length === 0) { print(parsed.json ? { accounts: [] } : 'The connector is not paired.'); return; }
+  const { engineRunning, accounts } = await readAccounts(config, labels, env, platform);
+  const { publicUrl } = await publicAddress(config, env);
+  const local = `127.0.0.1:${config.port}`;
+  const results = await Promise.all(accounts.map(async ({ label, deviceId, deviceMissing, message, lastRequestAtMs }) => {
+    const { secret } = config.connectors[label];
+    const [onThisPc, atPublicAddress] = await Promise.all([
+      toolsStep('local', { subject: 'The connector', where: ` on ${local}`, refused: `Nothing answers on ${local}. Start it: asb connector run` },
+        `http://${local}`, secret, 3000),
+      publicUrl ? toolsStep('public', { subject: 'The public address' }, publicUrl, secret, 10_000)
+        : { step: 'public', ok: false, detail: 'No public address is set or detected.' }]);
+    const lastRequest = `Last request: ${lastRequestAtMs ? new Date(lastRequestAtMs).toISOString() : 'never'}.`;
+    const steps = [onThisPc, atPublicAddress,
+      { step: 'device', ok: engineRunning && !deviceMissing, detail: `${!engineRunning ? 'ASB is not running.' : deviceMissing
+        ? `Device ${deviceId} is not in ASB. Run: asb connector unpair --name ${label}, then pair it again.` : `Paired device ${deviceId}.`} ${lastRequest}` },
+      { step: 'messages', ok: engineRunning, detail: !engineRunning ? 'ASB is not running.'
+        : `Messages to sessions are ${message === true && !deviceMissing ? 'on' : 'off'}.` }];
+    return { label, ok: steps.every((item) => item.ok), steps };
+  }));
+  if (parsed.json) { print({ accounts: results }); return; }
+  for (const { label, steps } of results) for (const { step, ok, detail } of steps) print(`${label}  ${step}  ${ok ? 'ok' : 'failed'}  ${detail}`);
+}
+
+// The URL of one label as the owner gives it to the AI app: the public address (saved, else detected) and the path with the secret, or
+// the path alone when no public address is known. Only pair, url, and rotate print it, and only to stdout.
+async function connectorUrl(config, label, env) {
+  const { publicUrl } = await publicAddress(config, env);
+  const urlPath = `/mcp/${config.connectors[label].secret}`;
+  return { label, url: publicUrl && publicUrl + urlPath, path: urlPath };
+}
+
+// url prints the URL of one label for the owner to copy into the AI app. rotate gives the label a new secret first.
 async function url(parsed, { env, platform, print }) {
   const config = await readConfig(env, platform);
-  const entry = config && Object.hasOwn(config.connectors, parsed.name) ? config.connectors[parsed.name] : null;
-  if (!entry) throw unknownLabel(parsed.name);
-  print(`/mcp/${entry.secret}`);
+  if (!config || !Object.hasOwn(config.connectors, parsed.name)) throw unknownLabel(parsed.name);
+  // A new secret ends the old URL at once, because the running service reads the file again. The device and the token stay.
+  if (parsed.command === 'rotate') {
+    config.connectors[parsed.name].secret = randomBytes(32).toString('base64url');
+    await writeConfig(env, platform, config);
+  }
+  const address = await connectorUrl(config, parsed.name, env);
+  print(parsed.json ? address : address.url ?? address.path);
+}
+
+// Saves, clears, or prints the public address. The printed address is the one that the other commands use.
+async function publicUrlCommand(parsed, { env, platform, print }) {
+  const config = await readConfig(env, platform) ?? { schema: 2, port: DEFAULT_CONNECTOR_PORT, connectors: {} };
+  if (parsed.text !== undefined) {
+    config.publicUrl = httpsOrigin(parsed.text);
+    if (!config.publicUrl) throw failure('A public address is an https address without a path, query, or user information, like https://my-pc.example.ts.net');
+    await writeConfig(env, platform, config);
+  } else if (parsed.clear && config.publicUrl !== undefined) {
+    delete config.publicUrl;
+    await saveConfig(env, platform, config);
+  }
+  const address = await publicAddress(config, env);
+  print(parsed.json ? address : !address.publicUrl ? 'No public address is set or detected.'
+    : `${address.publicUrl} (${address.source === 'saved' ? 'saved' : 'detected from Tailscale Funnel, not saved'})`);
 }
 
 async function send(parsed, { env, platform, print, stdin }) {
@@ -547,7 +853,7 @@ async function send(parsed, { env, platform, print, stdin }) {
 
 async function unpair(parsed, { env, platform, print }) {
   const config = await readConfig(env, platform);
-  if (!config || Object.keys(config.connectors).length === 0) { print('The connector is not paired.'); return; }
+  if (!config || Object.keys(config.connectors).length === 0) { print(parsed.json ? { removed: [] } : 'The connector is not paired.'); return; }
   if (!parsed.all && !Object.hasOwn(config.connectors, parsed.name)) throw unknownLabel(parsed.name);
   const labels = parsed.all ? Object.keys(config.connectors) : [parsed.name];
   const runtime = await engine(env, platform);
@@ -564,30 +870,33 @@ async function unpair(parsed, { env, platform, print }) {
   }
   const latest = await readConfig(env, platform);
   const rest = Object.fromEntries(Object.entries(latest?.connectors ?? {}).filter(([label, entry]) => removed.get(label) !== entry.deviceId));
-  if (Object.keys(rest).length) await writeConfig(env, platform, { ...latest, connectors: rest });
-  else await rm(connectorPath(env, platform), { force: true });
-  // The Duet list of a removed label leaves the board with it.
+  await saveConfig(env, platform, { ...latest, connectors: rest });
+  // The Duet list, the inbox, and the usage of a removed label leave with it.
   for (const label of removed.keys()) {
     await removeDuetRows(duetRowsDir(env, platform), label);
     await removeInbox(connectorInboxDir(env, platform), label);
   }
-  for (const label of removed.keys()) print(`Removed the connector "${label}". Its URL no longer works.`);
+  await forgetUsage(env, platform, [...removed.keys()]);
+  if (parsed.json) { if (!failed) print({ removed: [...removed.keys()] }); }
+  else for (const label of removed.keys()) print(`Removed the connector "${label}". Its URL no longer works.`);
   if (failed) throw failed;
 }
 
 export async function main(args = process.argv.slice(2), { env = process.env, platform = process.platform,
   stdin = process.stdin, print = (line) => process.stdout.write(`${line}\n`), printError = (line) => process.stderr.write(`${line}\n`) } = {}) {
   const parsed = parseArgs(args);
-  if (!parsed) { printError(usage); return 2; }
+  if (!parsed) { printError(args.includes('--json') ? `asb connector: ${usage}` : usage); return 2; }
   if (parsed.badLabel) { printError('asb connector: A label has 1 to 32 characters: a to z, 0 to 9, and -.'); return 2; }
   if ((parsed.app !== undefined && !validConnectorApp(parsed.app)) || (parsed.title !== undefined && !checkConnectorTitle(parsed.title))) {
     printError(`asb connector: Use one of these apps: ${Object.keys(CONNECTOR_APPS).join(', ')}. A title has 1 to 40 characters, without control or format characters.`);
     return 2;
   }
   try {
-    await { pair, rename: renameConnector, run, list, url, send, unpair }[parsed.command](parsed, { env, platform, stdin, print, printError });
+    // With --json a command gives its result to print as an object, and the output is that one line of JSON.
+    await { pair, rename: renameConnector, run, list, url, rotate: url, check, 'public-url': publicUrlCommand, send, unpair }[parsed.command](parsed,
+      { env, platform, stdin, print: parsed.json ? (value) => print(JSON.stringify(value)) : print, printError });
     return 0;
-  } catch (error) { printError(`asb connector: ${error.message}`); return error.exitCode || 1; }
+  } catch (error) { printError(`asb connector: ${String(error.message).replace(/\s+/g, ' ')}`); return error.exitCode || 1; }
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = await main();

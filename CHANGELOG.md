@@ -5,6 +5,8 @@ ASB has its own release series.
 ## Unreleased
 
 - `asb connector pair` and `rename` let you set an app and title for each account. The board, `list`, and the connector show the account name.
+- `asb connector` has the new commands `public-url`, `rotate`, and `check`, and `--json` for the board. `pair --title` makes the label from the title. The service saves the last request and the client name of each label.
+- `inbox` and `duet_sync` of the connector stop when the device is removed in Preferences > Phone, or when ASB cannot answer (ASB is not running, or phone access is off).
 - `asb agent open-session` opens a local session by reference and can wait for a Send name.
 - On Linux, the board can resume Claude Code CLI, Codex CLI, and agy sessions in a new kitty window.
 
