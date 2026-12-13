@@ -294,7 +294,7 @@ class ChatMarkdownTest {
 
     @Test fun theTurnLabelsFollowTheRole() {
         assertEquals("You", chatTurnLabel(ChatTurn("user", "", "x", 1, false)))
-        assertEquals("You, from the phone", chatTurnLabel(ChatTurn("peer", "Pixel", "x", 1, false, fromPhone = true)))
+        assertEquals("You", chatTurnLabel(ChatTurn("peer", "Pixel", "x", 1, false, fromPhone = true)))
         assertEquals("Peer · docs", chatTurnLabel(ChatTurn("peer", "docs", "x", 1, false)))
         assertEquals("Peer", chatTurnLabel(ChatTurn("peer", "", "x", 1, false)))
         assertEquals("Claude", chatTurnLabel(ChatTurn("assistant", "", "x", 1, false), "claude-desktop-code"))

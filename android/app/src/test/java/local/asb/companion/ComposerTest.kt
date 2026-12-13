@@ -25,7 +25,6 @@ import local.asb.companion.ui.MESSAGE_SENT
 import local.asb.companion.ui.MESSAGE_SENT_AT_PROMPT
 import local.asb.companion.ui.MESSAGE_SENT_WORKING
 import local.asb.companion.ui.MESSAGE_SENDING
-import local.asb.companion.ui.PHONE_TURN_LABEL
 import local.asb.companion.ui.activityColorsOf
 import local.asb.companion.ui.attachLimitsLine
 import local.asb.companion.ui.composerHint
@@ -37,6 +36,7 @@ import local.asb.companion.ui.hex
 import local.asb.companion.ui.messageReasonLine
 import local.asb.companion.ui.newMessageId
 import local.asb.companion.ui.phoneMessageLimit
+import local.asb.companion.ui.chatTurnLabel
 import local.asb.companion.ui.phoneTurnText
 import local.asb.companion.ui.refreshAfterSend
 import local.asb.companion.ui.takeCodePoints
@@ -284,12 +284,12 @@ class ComposerTest {
                 "atMs":1,"cut":false,"fromPhone":true}],"more":false}"""))!!.turns.single()
         assertTrue(turn.fromPhone)
         assertEquals("Look at the build", phoneTurnText(turn.text))
-        assertEquals(PHONE_TURN_LABEL, "You, from the phone")
+        assertEquals("You", chatTurnLabel(turn))
         // A peer turn without the field is a plain peer turn; a text with no line keeps nothing after the cut.
         assertEquals(false, ChatTurn("peer", "Phone", "x", 1, false).fromPhone)
         assertEquals("", phoneTurnText("No first line"))
-        // A phone turn keeps the label only: the peer name is not shown for it.
-        assertNotEquals(turn.name, PHONE_TURN_LABEL)
+        // A phone turn shows as the owner's own turn: the peer name is not shown for it.
+        assertNotEquals(turn.name, chatTurnLabel(turn))
     }
 
     @Test fun draftCounterAndNoticesUseTheSendLimit() {

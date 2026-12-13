@@ -240,7 +240,7 @@ phone`, `Peer · <name>`, or the session's app: `Claude`, `Codex`, `OpenCode`,
 strike, inline code and fenced code blocks with an 18 sp line height, lists, task
 items, quotes, rules, and tables as a grid with a bold header, row dividers fainter than the turn divider,
 column alignment, Markdown in cells, and horizontal scroll; an unclosed code block
-runs to the end of the turn). Owner turns (`You` and `You, from the phone`) use
+runs to the end of the turn). Owner turns (`You`, also for a phone send) use
 the accent color for their label and have a 2 dp accent rule along the leading
 edge. Peer and assistant labels use the muted color. Chat prose uses monospace at 14 sp
 with a 22 sp line height and no extra letter spacing. TalkBack can navigate to Markdown
@@ -346,7 +346,7 @@ when the PC sends `chat: true` for it. When `canMessage: false`, a local openabl
 on PC` button. A non-openable `not-live` row shows `Read-only on the phone. Open
 this session on <machine> to reply.` or uses `the PC` when the name is unknown.
 `relay` shows `The ASB message relay is not running on the PC.` A turn with `fromPhone: true` shows on the user side as
-`You, from the phone`, without its first line. The draft stays in screen memory
+`You`, without its first line. The draft stays in screen memory
 only.
 Under the Messages status bar, a tap on the status list or its `Show meanings`
 button shows what each status means under its word (the PC tooltip sentences); a

@@ -341,7 +341,7 @@ class ChatScreenTest {
         assertEquals("Assistant", chatTurnLabel(assistant, ""))
         assertEquals("Assistant", chatTurnLabel(assistant))
         assertEquals("You", chatTurnLabel(ChatTurn("user", "", "Hi", 1, false), "codex"))
-        assertEquals("You, from the phone",
+        assertEquals("You",
             chatTurnLabel(ChatTurn("peer", "Phone", "Hi", 1, false, fromPhone = true), "codex"))
         assertEquals("Peer · docs", chatTurnLabel(ChatTurn("peer", "docs", "Hi", 1, false), "codex"))
     }

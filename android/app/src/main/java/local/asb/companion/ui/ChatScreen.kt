@@ -138,9 +138,6 @@ internal const val CHAT_TURN_CUT = "The rest of this reply is on the PC."
 const val JUMP_TO_LATEST = "Jump to latest"
 internal const val JUMP_TO_LATEST_NEW_REPLY = "New reply · Jump to latest"
 
-/** The label of a phone turn on the user side. */
-const val PHONE_TURN_LABEL = "You, from the phone"
-
 /** The title of the chat top bar while the board row has no title or is gone. */
 const val CHAT_TITLE = "Chat"
 
@@ -927,9 +924,9 @@ private suspend fun scrollToEnd(list: LazyListState, lastItem: Int) {
 /** The text of a turn that the owner sent from the phone: without its first line, the `[Sent from the owner's phone ...]` line. */
 internal fun phoneTurnText(text: String): String = text.substringAfter("\n", "")
 
-/** The label above a turn: `You` for the owner, `You, from the phone`, `Peer · <name>`, or the session's app. */
+/** The label above a turn: `You` for the owner (also for a phone send), `Peer · <name>`, or the session's app. */
 internal fun chatTurnLabel(turn: ChatTurn, provider: String = ""): String = when {
-    turn.fromPhone -> PHONE_TURN_LABEL
+    turn.fromPhone -> "You"
     turn.role == "peer" -> if (turn.name.isBlank()) "Peer" else "Peer · ${turn.name}"
     turn.role == "assistant" -> when (provider) {
         "codex" -> "Codex"
@@ -1093,7 +1090,7 @@ private fun Modifier.appearOnce(): Modifier {
 
 /**
  * One turn, full width: the label line, then the Markdown body. Owner turns carry a 2 dp accent rule in the leading gutter.
- * A turn that the owner sent from the phone keeps [PHONE_TURN_LABEL] and its text without the first line. The engine text of a
+ * A turn that the owner sent from the phone shows as `You`, with its text without the first line. The engine text of a
  * cut turn ends with … itself, and [CHAT_TURN_CUT] follows it.
  */
 @Composable

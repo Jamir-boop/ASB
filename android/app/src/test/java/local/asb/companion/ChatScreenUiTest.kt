@@ -49,7 +49,6 @@ import local.asb.companion.ui.MESSAGE_REFUSED_NOT_LIVE
 import local.asb.companion.ui.MESSAGE_SENDING
 import local.asb.companion.ui.MESSAGE_SENT
 import local.asb.companion.ui.MESSAGE_SENT_AT_PROMPT
-import local.asb.companion.ui.PHONE_TURN_LABEL
 import local.asb.companion.ui.PickedAttachment
 import local.asb.companion.ui.SEND_ONLY_NOTE
 import local.asb.companion.ui.undeliveredNotes
@@ -144,6 +143,7 @@ class ChatScreenUiTest {
     }
 
     private fun textShown(text: String) = compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+    private fun youLabels() = compose.onAllNodesWithText("You").fetchSemanticsNodes().size
     private fun descriptionShown(description: String) =
         compose.onAllNodesWithContentDescription(description).fetchSemanticsNodes().isNotEmpty()
     private fun requestBodyJson(request: RecordedRequest): JsonObject =
@@ -270,14 +270,15 @@ class ChatScreenUiTest {
         }
         show()
         compose.waitUntil(20_000) { textShown("Answer one") }
+        val owned = youLabels()
         compose.onNode(hasSetTextAction()).performTextInput("Retry me")
         compose.onNodeWithContentDescription("Send").performClick()
         compose.waitUntil(20_000) { textShown(MESSAGE_FAILED) && descriptionShown("Retry") }
         // The text that the send showed at once is gone with the failure; Retry shows it again.
-        assertFalse(textShown(PHONE_TURN_LABEL))
+        assertEquals(owned, youLabels())
         compose.onNodeWithContentDescription("Retry").performClick()
         compose.waitUntil(20_000) { messages.size == 2 && textShown(MESSAGE_SENT) }
-        assertTrue(textShown(PHONE_TURN_LABEL))
+        assertEquals(owned + 1, youLabels())
         val first = requestBodyJson(messages[0])
         val second = requestBodyJson(messages[1])
         assertEquals(first["messageId"]!!.jsonPrimitive.content, second["messageId"]!!.jsonPrimitive.content)
@@ -311,10 +312,11 @@ class ChatScreenUiTest {
         show(clock = { 1_000_000_000L })
         compose.waitUntil(20_000) { textShown("Answer one") }
         assertEquals(1, helloCalls.get())
+        val owned = youLabels()
         val field = compose.onNode(hasSetTextAction())
         field.performTextInput("Phone fast")
         compose.onNodeWithContentDescription("Send").performClick()
-        compose.waitUntil(20_000) { textShown(MESSAGE_SENDING) && textShown(PHONE_TURN_LABEL) }
+        compose.waitUntil(20_000) { textShown(MESSAGE_SENDING) && youLabels() == owned + 1 }
         // The field is still enabled, so the keyboard stays open. Its lock still holds, and Send cannot send twice.
         field.assertIsEnabled().assertTextContains("Phone fast")
         compose.onNodeWithContentDescription("Send").assertIsNotEnabled()
@@ -324,12 +326,13 @@ class ChatScreenUiTest {
         assertEquals(1, helloCalls.get())
         assertEquals(1, messages.size)
         assertTrue(textShown("Phone fast"))
-        assertTrue(textShown(PHONE_TURN_LABEL))
+        assertEquals(owned + 1, youLabels())
         // The PC's clock is far behind the phone's: only the previous turn time (2) matters.
         val phone = """{"role":"peer","name":"Phone","text":"[Sent from the owner's phone (Pixel) through ASB.]\nPhone fast","atMs":3,"cut":false,"fromPhone":true}"""
         chatBody = """{"turns":[{"role":"user","text":"Kept","atMs":1,"cut":false},$phone],"more":false}"""
         compose.waitUntil(20_000) { textShown("Kept") }
-        assertEquals(1, compose.onAllNodesWithText(PHONE_TURN_LABEL).fetchSemanticsNodes().size)
+        // The real turn replaced the echo: the earlier turns plus one phone turn, all labeled You.
+        assertEquals(2, youLabels())
         assertEquals(1, compose.onAllNodesWithText("Phone fast").fetchSemanticsNodes().size)
         assertEquals(1, messages.size)
     }
