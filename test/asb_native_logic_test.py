@@ -1350,6 +1350,98 @@ class UsageBackupChecks(unittest.TestCase):
             request.assert_not_called()
 
 
+class ConnectorChecks(unittest.TestCase):
+    """The text, the phones filter, and the child process of the Connector accounts group of Preferences > Phone."""
+    def account(self, **changes):
+        return {"label": "work", "app": "chatgpt", "appName": "ChatGPT", "title": "Work", "message": True, "deviceId": "2",
+                "deviceMissing": False, "lastRequestAtMs": 0, "requestCount": 0, "lastClient": None, "clientMismatch": False, **changes}
+
+    def test_the_subtitle_says_the_last_request_the_wait_the_missing_device_and_the_client_mismatch(self):
+        with patch.object(SCOPE["time"], "time", return_value=NOW / 1000):
+            used = self.account(lastRequestAtMs=NOW - 120_000, requestCount=3)
+            self.assertEqual(asb.connector_subtitle(used), "Label work · Last request 2m ago · 3 requests")
+            self.assertEqual(asb.connector_subtitle({**used, "lastClient": "claude-ai"}),
+                             "Label work · Last request 2m ago · 3 requests · claude-ai")
+            mismatch = "Requests come from claude-ai, which is not ChatGPT. This account may use the URL of another account."
+            self.assertEqual(asb.connector_subtitle({**used, "lastClient": "claude-ai", "clientMismatch": True}),
+                             "Label work · Last request 2m ago · 3 requests · claude-ai\n" + mismatch)
+            self.assertEqual(asb.connector_subtitle({**used, "lastClient": "claude-ai", "clientMismatch": True, "deviceMissing": True}),
+                             "Label work · Its device was removed. Remove this account or pair it again.\n" + mismatch)
+        self.assertEqual(asb.connector_subtitle(self.account()), "Label work · Waiting for the first request from Work")
+        self.assertEqual(asb.connector_subtitle(self.account(deviceMissing=True)),
+                         "Label work · Its device was removed. Remove this account or pair it again.")
+
+    def test_the_public_address_shows_its_source_or_not_set(self):
+        for source in ("detected", "saved"):
+            self.assertEqual(asb.connector_address({"publicUrl": "https://pc.example.net", "publicUrlSource": source}),
+                             f"https://pc.example.net ({source})")
+        self.assertEqual(asb.connector_address({"publicUrl": "https://pc.example.net", "publicUrlSource": None}), "https://pc.example.net")
+        self.assertEqual(asb.connector_address({"publicUrl": None, "publicUrlSource": None}), "Not set")
+
+    def test_the_phones_list_leaves_out_the_devices_of_accounts(self):
+        devices = [{"id": "1"}, {"id": "2"}, {"id": "3"}]
+        self.assertEqual(asb.paired_phones(devices, [self.account(deviceId="2"), self.account(label="a", deviceId="9")]),
+                         [{"id": "1"}, {"id": "3"}])
+        self.assertEqual(asb.paired_phones(devices, []), devices)
+
+    def command(self, output=b"{}", code=0, error=b"", node="node", args=("list",)):
+        """connector_command with a fake Node child process. Gives the result, the error text, and the launch and timer mocks."""
+        with patch("subprocess.Popen") as launch, patch.object(threading, "Timer") as timer:
+            process = launch.return_value.__enter__.return_value
+            process.returncode = code
+            process.stdout.read.return_value = output
+            process.stderr.readline.return_value = error
+            try:
+                result, problem = asb.connector_command(node, list(args)), None
+            except ValueError as raised:
+                result, problem = None, str(raised)
+            return result, problem, launch, timer, process
+
+    def test_the_command_runs_the_connector_with_json_and_one_timeout_for_each_command(self):
+        import subprocess
+        result, problem, launch, timer, process = self.command(b'{"accounts": []}', args=("check", "--name", "work"))
+        self.assertEqual((result, problem), ({"accounts": []}, None))
+        self.assertEqual(launch.call_args.args[0], ["node", str(SOURCE.with_name("asb.mjs")), "connector", "check", "--name", "work", "--json"])
+        self.assertEqual(timer.call_args.args[0], 15)
+        process.stdout.read.assert_called_once_with(65537)
+        # No env: a secret never goes to the child process in its environment or its input.
+        self.assertEqual(set(launch.call_args.kwargs), {"stdin", "stdout", "stderr"})
+        self.assertIs(launch.call_args.kwargs["stdin"], subprocess.DEVNULL)
+        self.assertEqual(self.command(args=("url", "--name", "work"))[3].call_args.args[0], 10)
+        self.assertEqual(self.command(args=("list",))[3].call_args.args[0], 10)
+
+    def test_the_command_has_no_console_window_on_windows(self):
+        with patch.object(SCOPE["os"], "name", "nt"), patch("subprocess.CREATE_NO_WINDOW", 0x08000000, create=True):
+            launch = self.command()[2]
+        self.assertEqual(launch.call_args.kwargs["creationflags"], 0x08000000)
+
+    def test_a_failed_command_shows_its_stderr_line_and_a_bad_reply_never_shows_the_output(self):
+        secret = b"https://pc.example.net/mcp/0123456789abcdef"
+        self.assertEqual(self.command(secret, 1, b"asb connector: no such account\n")[1], "asb connector: no such account")
+        self.assertEqual(self.command(secret, 2)[1], "The connector command ended with code 2.")
+        self.assertEqual(self.command(b"", 1, b"x" * 300 + b"\n")[1], "x" * 300)
+        for output in (b"", secret, b"\xff\xfe", b"[1]", b'"text"', b"[" * 5000):
+            with self.subTest(output=output):
+                result, problem = self.command(output)[:2]
+                self.assertEqual((result, problem), (None, "The connector response is not valid."))
+        result, problem = self.command(b"x" * 65537)[:2]
+        self.assertEqual((result, problem), (None, "The connector response is too large."))
+        self.assertEqual(self.command(node=None)[1], "ASB did not get the Node path from its launcher.")
+
+    def test_the_command_ends_and_says_so_when_the_timer_kills_the_child_process(self):
+        with patch("subprocess.Popen") as launch, patch.object(threading, "Timer") as timer:
+            process = launch.return_value.__enter__.return_value
+            def read(_size):
+                timer.call_args.args[1]()
+                process.returncode = -9
+                return b""
+            process.stdout.read.side_effect = read
+            with self.assertRaisesRegex(ValueError, "^The connector did not answer in 10 s.$"):
+                asb.connector_command("node", ["list"])
+            process.kill.assert_called_once_with()
+            timer.return_value.cancel.assert_called_once_with()
+
+
 class PhoneChecks(unittest.TestCase):
     def status(self, **changes):
         return {"enabled": True, "bindAddresses": ["192.168.50.4"], "port": 4630,
@@ -1364,6 +1456,7 @@ class PhoneChecks(unittest.TestCase):
         editor.loading = editor.poll_loading = False
         editor.generation, editor.poll_timer, editor.form_loaded = 0, None, None
         editor.status, editor.address_checks, editor.remove_buttons = self.status(), {"192.168.50.4": Mock()}, []
+        editor.connectors = Mock(accounts=[])
         editor.devices_shown = None
         editor.pairing_uri, editor.expires_at, editor.pair_device_ids, editor.matrix = "", 0, set(), None
         for name in ("settings", "apply", "pair", "retry", "message", "status_label", "fingerprint", "enabled",
@@ -1378,6 +1471,43 @@ class PhoneChecks(unittest.TestCase):
         editor.approve.get_active.return_value = False
         editor.devices.get_first_child.return_value = None
         return editor
+
+    def test_the_phones_list_leaves_out_connector_devices_and_rebuilds_its_rows_only_when_they_change(self):
+        editor = self.editor()
+        editor.render_devices = Mock()
+        pixel, duet = {"id": "000000000001", "name": "Pixel"}, {"id": "000000000002", "name": "Claude Duet · Duet 1"}
+        editor.status = self.status(devices=[pixel, duet])
+        editor.connectors.accounts = [{"deviceId": duet["id"]}]
+        editor.update_devices()
+        editor.render_devices.assert_called_once_with([pixel])
+        editor.empty.set_visible.assert_called_with(False)
+        editor.devices.set_visible.assert_called_with(True)
+        editor.update_devices()
+        editor.render_devices.assert_called_once()
+        # Without the list of accounts, all devices are phones again.
+        editor.connectors.accounts = []
+        editor.update_devices()
+        editor.render_devices.assert_called_with([pixel, duet])
+        # A connector device is not a phone, so no phone is left.
+        editor.status = self.status(devices=[duet])
+        editor.connectors.accounts = [{"deviceId": duet["id"]}]
+        editor.update_devices()
+        editor.empty.set_visible.assert_called_with(True)
+        editor.devices.set_visible.assert_called_with(False)
+
+    def test_the_reply_of_a_connector_device_reads_the_connector_list_again_and_other_replies_do_not(self):
+        editor = self.editor()
+        editor.render_status = Mock()
+        editor.connectors.accounts = [{"deviceId": "000000000002"}]
+        request, glib = Mock(), SimpleNamespace(idle_add=Mock(), source_remove=Mock())
+        with patch.dict(SCOPE, {"request_async": request, "GLib": glib}):
+            for route, reads in (("/api/phone/devices/000000000001/permissions", 0), ("/api/phone/devices/000000000002/permissions", 1),
+                                 ("/api/phone", 1), ("/api/phone/devices/000000000002/permissions", 2)):
+                editor.request_phone(route, "POST" if "permissions" in route else "GET", {} if "permissions" in route else None)
+                request.call_args.args[2](self.status(), None)
+                self.assertEqual(editor.connectors.refresh.call_count, reads)
+        # The start and the end of each request make the controls, and so the switches of the accounts, again.
+        self.assertEqual(editor.connectors.update_switches.call_count, 8)
 
     def test_phone_helpers_cover_off_starting_running_error_and_fingerprint(self):
         self.assertEqual(asb.group_fingerprint("abcd" * 16), " ".join(["abcd"] * 16))

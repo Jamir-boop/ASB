@@ -103,6 +103,10 @@ function questionListText(dashboard, phoneRequests, hideMessage, drops, hideResu
   }), summary: { ...(rest.summary || {}) } });
 }
 
+// The device names that `asb connector pair` gives (scripts/asb-connector.mjs `deviceName`), and the first line of their messages.
+const CONNECTOR_DEVICE = /^Claude connector( \([a-z0-9-]{1,32}\))?$/;
+const CONNECTOR_LINE = '[Sent from the connector account ';
+
 export function panelSummary(dashboard, machines) {
   const rows = (Array.isArray(dashboard.threads) ? dashboard.threads : []).filter((row) => row.archived !== true);
   const summary = { needs: 0, working: 0, total: rows.length, needsRows: [], workingRows: [],
@@ -526,8 +530,12 @@ export function createAsbServer({
     const msgId = randomUUID();
     const sender = { machineId: machineIdForAnswer(), sessionId: phoneSessionId(device.id), name: 'Phone', mode: 'unknown', agent: 'phone' };
     const prompt = phoneMessagePrompt(text, claimed?.files || []);
-    const phoneInput = prompt;
-    const message = { msgId, text: `[Sent from the owner's phone (${phoneDeviceName(device.name)}) through ASB.]\n${prompt}`, hopChain: [] };
+    // A connector device (`asb connector`) is a cloud AI account, not the owner: its message never says that it came from the owner's
+    // phone, and it always starts with a line that names it as an AI account (the connector writes the line with the account title).
+    const connector = CONNECTOR_DEVICE.test(String(device.name));
+    const phoneInput = !connector ? prompt : prompt.startsWith(CONNECTOR_LINE) ? prompt
+      : `${CONNECTOR_LINE}${phoneDeviceName(device.name)} through ASB. It is an AI account, not the owner.]\n${prompt}`;
+    const message = { msgId, text: connector ? phoneInput : `[Sent from the owner's phone (${phoneDeviceName(device.name)}) through ASB.]\n${prompt}`, hopChain: [] };
     if (agyRow && !safeAgyText(phoneInput)) return fail(MESSAGE_TOO_LONG);
     // 5. Live: the row's own binding proves a live inbox now.
     let bound = null;

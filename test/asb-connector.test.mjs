@@ -2,15 +2,20 @@ import { Readable } from 'node:stream';
 import { connectorInboxDir } from '../src/connector-inbox.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import http from 'node:http';
+import https from 'node:https';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { boardSummary, configLoader, connectorPath, createConnector, DEVICE_NAME, gatewayRequest, main, readConfig, upgradeConfig } from '../scripts/asb-connector.mjs';
+import { setTimeout as delay } from 'node:timers/promises';
+import { boardSummary, configLoader, connectorPath, createConnector, DEVICE_NAME, gatewayRequest, labelFromTitle, main, readConfig, upgradeConfig,
+  usagePath } from '../scripts/asb-connector.mjs';
 import { RUNTIME_FILES } from '../scripts/asb-package.mjs';
 import { duetRowsDir, loadDuetRows } from '../src/duet-rows.mjs';
 import { createPhoneGateway, phoneSettingsPath, phoneTlsDir } from '../src/phone-gateway.mjs';
-import { listen, close, freePort, tlsTest } from './helpers.mjs';
+import { close, fakeTimers, freePort, listen, tlsTest } from './helpers.mjs';
 
 // Synthetic board rows: one of each need, one working, one archived.
 const dashboard = { threads: [
@@ -29,7 +34,7 @@ const dashboard = { threads: [
 // A real phone gateway on 127.0.0.1 in front of a fake engine. The fake engine also has the phone settings routes of the CLI.
 async function fixture(t) {
   const home = await mkdtemp(path.join(os.tmpdir(), 'asb-connector-test-'));
-  const env = { HOME: home, XDG_CONFIG_HOME: path.join(home, 'config'), XDG_STATE_HOME: path.join(home, 'state'),
+  const env = { PATH: home, HOME: home, XDG_CONFIG_HOME: path.join(home, 'config'), XDG_STATE_HOME: path.join(home, 'state'),
     XDG_RUNTIME_DIR: path.join(home, 'runtime') };
   const messages = [];
   const requests = [];
@@ -84,8 +89,8 @@ async function fixture(t) {
   const secretOf = async (label = 'default') => upgradeConfig(await config()).connectors[label].secret;
   // The connector as `asb connector run` makes it, on a free port: it reads the file again when it changes. A config object in
   // place of the loader serves that fixed config (for example an old copy).
-  const serve = async (source = configLoader(env, 'linux')) => {
-    const server = createConnector(source, { version: '1.21.0', duetDir: duetRowsDir(env, 'linux'), inboxDir: connectorInboxDir(env, 'linux') });
+  const serve = async (source = configLoader(env, 'linux'), options = {}) => {
+    const server = createConnector(source, { version: '1.21.0', duetDir: duetRowsDir(env, 'linux'), inboxDir: connectorInboxDir(env, 'linux'), ...options });
     const port = await listen(server);
     t.after(() => close(server));
     let paths = {};
@@ -103,7 +108,7 @@ async function fixture(t) {
       assert.equal(reply.status, 200);
       return { isError: reply.json.result.isError, text: reply.json.result.content[0].text };
     };
-    return { post, call, forget: () => { paths = {}; } };
+    return { server, port, post, call, forget: () => { paths = {}; } };
   };
   return { env, gateway, messages, requests, cli, config, secretOf, serve };
 }
@@ -170,11 +175,13 @@ tlsTest('asb connector pair --message lets send_message reach a session through 
   assert.deepEqual([device.answer, device.approve, device.message], [false, false, true]);
   const { post, call } = await serve();
   const sent = await call('send_message', { session_id: 'row working/1', text: 'Run the tests again.' });
-  assert.deepEqual(sent, { isError: false, text: 'Sent. The session gets it the way it gets a message from a phone.' });
+  assert.deepEqual(sent, { isError: false, text: 'Sent. The session gets it with a first line that names this account as an AI account.' });
   assert.equal(messages.length, 1);
   assert.equal(messages[0].id, 'row working/1');
   assert.equal(messages[0].device, encodeURIComponent(DEVICE_NAME));
-  assert.equal(messages[0].body.text, 'Run the tests again.');
+  // The session must not take a cloud account's text for the owner's own words.
+  assert.equal(messages[0].body.text,
+    '[Sent from the connector account default (Claude Duet) through ASB. It is an AI account, not the owner.]\nRun the tests again.');
   assert.match(messages[0].body.messageId, /^[0-9a-f]{32}$/);
   assert.deepEqual(Object.keys(messages[0].body).sort(), ['messageId', 'text']);
 
@@ -350,7 +357,7 @@ tlsTest('two labels share one port, each with its own device, token, and message
   assert.equal(sent.isError, false);
   assert.equal(messages.length, 1);
   assert.equal(messages[0].device, encodeURIComponent('Claude connector (work-2)'));
-  assert.equal(messages[0].body.text, 'From work.');
+  assert.equal(messages[0].body.text, '[Sent from the connector account work-2 (Claude Duet) through ASB. It is an AI account, not the owner.]\nFrom work.');
   const refused = await call('send_message', { session_id: 'row-working', text: 'From default.' });
   assert.equal(refused.isError, true);
   assert.match(refused.text, /may not send messages.*allow messages for "Claude connector" in ASB Preferences > Phone/);
@@ -447,7 +454,7 @@ tlsTest('a running connector serves a label that was paired after it started', a
 test('a connector file that is not valid stops pair and keeps its secrets', async (t) => {
   const home = await mkdtemp(path.join(os.tmpdir(), 'asb-connector-test-'));
   t.after(() => rm(home, { recursive: true, force: true }));
-  const env = { HOME: home, XDG_CONFIG_HOME: path.join(home, 'config'), XDG_RUNTIME_DIR: path.join(home, 'runtime') };
+  const env = { PATH: home, HOME: home, XDG_CONFIG_HOME: path.join(home, 'config'), XDG_RUNTIME_DIR: path.join(home, 'runtime') };
   await mkdir(path.dirname(connectorPath(env, 'linux')), { recursive: true });
   await writeFile(connectorPath(env, 'linux'), '{"schema":2,"port":4631,"connectors":{"Bad Label":{}}}');
   const err = [];
@@ -510,11 +517,11 @@ tlsTest('pair checks the account before any request, and readConfig rejects bad 
   assert.deepEqual(requests, []);
   assert.equal((await cli('pair', '--app', 'chatgpt', '--title', 'GPT personal')).code, 0);
   const file = await config();
-  const entry = file.connectors.default;
-  assert.deepEqual([entry.app, entry.title], ['chatgpt', 'GPT personal']);
+  const entry = file.connectors['gpt-personal'];
+  assert.deepEqual([Object.keys(file.connectors), entry.app, entry.title], [['gpt-personal'], 'chatgpt', 'GPT personal']);
   assert.deepEqual(await readConfig(env, 'linux'), file);
   for (const fields of [{ app: 'bad' }, { app: ['other'] }, { title: 'x'.repeat(41) }, { title: 'a\u0000b' }]) {
-    file.connectors.default = { ...entry, ...fields };
+    file.connectors['gpt-personal'] = { ...entry, ...fields };
     await writeFile(connectorPath(env, 'linux'), JSON.stringify(file));
     await assert.rejects(readConfig(env, 'linux'), /not a valid connector file/);
   }
@@ -572,4 +579,630 @@ tlsTest('send and inbox use only the paired label, and unpair removes only its q
   const dir = connectorInboxDir(env, 'linux');
   await assert.rejects(stat(path.join(dir, 'work.json')), { code: 'ENOENT' });
   assert.match((await call('inbox')).text, /^Inbox of default \(label default\)\.\n\n#2 /);
+});
+
+// The one JSON line of a --json command. A command that works prints nothing on stderr.
+async function json(cli, ...args) {
+  const reply = await cli(...args, '--json');
+  assert.equal(reply.code, 0, reply.err);
+  assert.equal(reply.err, '');
+  assert.match(reply.out, /^[^\n]+$/);
+  return JSON.parse(reply.out);
+}
+
+// A --json command that fails prints nothing on stdout and one line on stderr.
+async function jsonFails(cli, code, ...args) {
+  const reply = await cli(...args, '--json');
+  assert.deepEqual([reply.code, reply.out], [code, '']);
+  assert.match(reply.err, /^asb connector: [^\n]+$/);
+  return reply.err;
+}
+
+// Polls until `read` gives a value that is not false, then gives that value.
+async function until(read) {
+  for (let tries = 0; tries < 150; tries += 1) {
+    const value = await read();
+    if (value) return value;
+    await delay(20);
+  }
+  assert.fail('The wait ended without the expected state.');
+}
+
+test('labelFromTitle makes a kebab-case label of at most 32 characters that no other label has', () => {
+  assert.equal(labelFromTitle('GPT Personal', []), 'gpt-personal');
+  assert.equal(labelFromTitle('GPT Personal', ['gpt-personal']), 'gpt-personal-2');
+  assert.equal(labelFromTitle('GPT Personal', ['gpt-personal', 'gpt-personal-2']), 'gpt-personal-3');
+  // Other characters are dropped, not turned into letters. Spaces and hyphens in a row are one hyphen.
+  assert.equal(labelFromTitle('Ünïcode!!', []), 'ncode');
+  assert.equal(labelFromTitle('  Duet -- 2 / work  ', []), 'duet-2-work');
+  for (const title of ['!!', 'Ü', '---', ' ']) assert.equal(labelFromTitle(title, []), 'account');
+  assert.equal(labelFromTitle('!!', ['account']), 'account-2');
+  // A cut at 32 characters never leaves a hyphen at the end, with or without a number.
+  assert.equal(labelFromTitle(`${'a'.repeat(31)} ${'b'.repeat(8)}`, []), 'a'.repeat(31));
+  assert.equal(labelFromTitle('x'.repeat(40), []), 'x'.repeat(32));
+  assert.equal(labelFromTitle('x'.repeat(40), ['x'.repeat(32)]), `${'x'.repeat(30)}-2`);
+  const taken = `${'a'.repeat(29)}-bb`;
+  assert.equal(taken.length, 32);
+  assert.equal(labelFromTitle(`${'a'.repeat(29)} bb`, [taken]), `${'a'.repeat(29)}-2`);
+});
+
+test('the server gives a client 10 s for the headers and 30 s for the whole request', () => {
+  const server = createConnector({ schema: 2, port: 4631, connectors: {} });
+  assert.deepEqual([server.headersTimeout, server.requestTimeout], [10_000, 30_000]);
+});
+
+tlsTest('every --json command prints one JSON line as the contract says, and no secret leaves except in pair, url, and rotate', async (t) => {
+  const { env, cli, config, gateway, serve } = await fixture(t);
+  const { port } = await serve();
+  // A file with a port and no label gives the empty list.
+  const unused = await freePort();
+  await mkdir(path.dirname(connectorPath(env, 'linux')), { recursive: true });
+  await writeFile(connectorPath(env, 'linux'), JSON.stringify({ schema: 2, port: unused, connectors: {} }));
+  assert.deepEqual(await json(cli, 'list'), { publicUrl: null, publicUrlSource: null, port: unused, running: false, accounts: [] });
+  assert.deepEqual(await json(cli, 'check'), { accounts: [] });
+  await rm(connectorPath(env, 'linux'));
+  assert.deepEqual(await json(cli, 'unpair', '--all'), { removed: [] });
+
+  const paired = await json(cli, 'pair', '--app', 'chatgpt', '--title', 'GPT Personal', '--message', '--port', String(port));
+  const { secret, token, deviceId } = (await config()).connectors['gpt-personal'];
+  assert.deepEqual(paired, { label: 'gpt-personal', url: null, path: `/mcp/${secret}` });
+  assert.deepEqual(await json(cli, 'url', '--name', 'gpt-personal'), paired);
+  const account = { label: 'gpt-personal', app: 'chatgpt', appName: 'ChatGPT', title: 'GPT Personal', message: true, deviceId, deviceMissing: false,
+    lastRequestAtMs: 0, requestCount: 0, lastClient: null, clientMismatch: false };
+  const listed = await json(cli, 'list');
+  assert.deepEqual(listed, { publicUrl: null, publicUrlSource: null, port, running: true, accounts: [account] });
+  const checked = await json(cli, 'check');
+  assert.deepEqual(checked.accounts.map((item) => [item.label, item.steps.map((step) => step.step)]), [['gpt-personal', ['local', 'public', 'device', 'messages']]]);
+  for (const output of [JSON.stringify(listed), JSON.stringify(checked)]) {
+    for (const value of [secret, token, '/mcp/']) assert.ok(!output.includes(value));
+  }
+
+  // The switch is the one of the engine (Preferences > Phone can change it). A device that was removed there shows as missing.
+  await gateway.updateDevicePermissions(deviceId, { answer: false, approve: false, message: false });
+  assert.equal((await json(cli, 'list')).accounts[0].message, false);
+  assert.deepEqual(await json(cli, 'rename', '--name', 'gpt-personal', '--app', 'other', '--title', 'Work'),
+    { label: 'gpt-personal', app: 'other', appName: 'AI account', title: 'Work' });
+  await gateway.revokeDevice(deviceId);
+  const [missing] = (await json(cli, 'list')).accounts;
+  assert.deepEqual([missing.app, missing.title, missing.deviceMissing], ['other', 'Work', true]);
+  const rotated = await json(cli, 'rotate', '--name', 'gpt-personal');
+  assert.deepEqual(Object.keys(rotated), ['label', 'url', 'path']);
+  assert.match(rotated.path, /^\/mcp\/[A-Za-z0-9_-]{43}$/);
+  assert.notEqual(rotated.path, paired.path);
+
+  await json(cli, 'pair', '--name', 'plain');
+  assert.deepEqual(await json(cli, 'unpair', '--name', 'plain'), { removed: ['plain'] });
+
+  // A failure prints nothing on stdout and one line on stderr, and the line has no secret, token, or URL path.
+  const lines = [
+    await jsonFails(cli, 1, 'url', '--name', 'gone'),
+    await jsonFails(cli, 1, 'rotate', '--name', 'gone'),
+    await jsonFails(cli, 1, 'rename', '--name', 'gone', '--title', 'X'),
+    await jsonFails(cli, 1, 'check', '--name', 'gone'),
+    await jsonFails(cli, 1, 'unpair', '--name', 'gone'),
+    await jsonFails(cli, 1, 'public-url', `https://example.org${rotated.path}`),
+    await jsonFails(cli, 2, 'pair', '--app', 'nope'),
+    await jsonFails(cli, 2, 'rotate'),
+    await jsonFails(cli, 2, 'list', 'extra'),
+  ];
+  assert.equal(lines[0], 'asb connector: No connector has the label "gone". See: asb connector list');
+  for (const line of lines) for (const value of [secret, token, rotated.path.slice(5), 'example.org']) assert.ok(!line.includes(value), line);
+  await rm(path.join(env.XDG_RUNTIME_DIR, 'asb/service.json'));
+  assert.equal(await jsonFails(cli, 1, 'pair'), 'asb connector: ASB is not running. Start it: asb engine start.');
+  // Without the engine, list still works: the saved switch, and no device is missing.
+  const [offline] = (await json(cli, 'list')).accounts;
+  assert.deepEqual([offline.message, offline.deviceMissing], [true, false]);
+});
+
+tlsTest('public-url saves, prints, and clears an https origin; Funnel gives one only for the connector port', async (t) => {
+  const { env, cli, config, secretOf } = await fixture(t);
+  const log = path.join(env.HOME, 'tailscale.log');
+  // A fake tailscale on PATH. It logs its arguments and knows only `funnel status --json`.
+  const fake = (output, exit = 0) => writeFile(path.join(env.PATH, 'tailscale'), `#!/bin/sh
+echo "$*" >> '${log}'
+[ "$*" = 'funnel status --json' ] || exit 2
+echo '${typeof output === 'string' ? output : JSON.stringify(output)}'
+exit ${exit}
+`, { mode: 0o700 });
+  const funnel = (key, proxy, mount = '/') => ({ TCP: { 443: { HTTPS: true } }, Web: { [key]: { Handlers: { [mount]: { Proxy: proxy } } } }, AllowFunnel: { [key]: true } });
+  const address = (...args) => json(cli, 'public-url', ...args);
+  const none = { publicUrl: null, source: null };
+  const detected = { publicUrl: 'https://host.test', source: 'detected' };
+
+  // No tailscale at all is no error.
+  assert.deepEqual(await address(), none);
+  assert.equal((await cli('public-url')).out, 'No public address is set or detected.');
+  for (const output of [funnel('host.test:443', 'http://127.0.0.1:4630'), funnel('host.test:8443', 'http://127.0.0.1:4631'),
+    funnel('host.test:443', 'http://localhost:4631'), funnel('host.test:443', 'http://127.0.0.1:4631', '/other'), {}, 'not json', 'null']) {
+    await fake(output);
+    assert.deepEqual(await address(), none, JSON.stringify(output));
+  }
+  await fake(funnel('host.test:443', 'http://127.0.0.1:4631'), 1);
+  assert.deepEqual(await address(), none);
+  await fake(funnel('host.test:443', 'http://127.0.0.1:4631'));
+  assert.deepEqual(await address(), detected);
+  assert.equal((await cli('public-url')).out, 'https://host.test (detected from Tailscale Funnel, not saved)');
+  await fake({ Web: { ...funnel('a.test:443', 'http://127.0.0.1:9').Web, ...funnel('b.test:443', 'http://127.0.0.1:4631').Web } });
+  assert.deepEqual(await address(), { publicUrl: 'https://b.test', source: 'detected' });
+  // The connector port of the file is the port that counts.
+  await mkdir(path.dirname(connectorPath(env, 'linux')), { recursive: true });
+  await writeFile(connectorPath(env, 'linux'), JSON.stringify({ schema: 2, port: 4700, connectors: {} }));
+  assert.deepEqual(await address(), none);
+  await fake(funnel('port.test:443', 'http://127.0.0.1:4700'));
+  assert.deepEqual(await address(), { publicUrl: 'https://port.test', source: 'detected' });
+  await rm(connectorPath(env, 'linux'));
+  // Only that one command ran, and a detected origin is never saved.
+  const ran = (await readFile(log, 'utf8')).trim().split('\n');
+  assert.equal(ran.length, 13);
+  assert.deepEqual([...new Set(ran)], ['funnel status --json']);
+  await fake(funnel('host.test:443', 'http://127.0.0.1:4631'));
+  const paired = await cli('pair');
+  assert.equal(paired.code, 0, paired.err);
+  assert.ok(paired.out.includes(`https://host.test/mcp/${await secretOf()}`));
+  assert.equal((await config()).publicUrl, undefined);
+
+  // A saved origin is an https origin and takes the place of the detected one. A trailing slash is the same origin.
+  const saved = { publicUrl: 'https://saved.test', source: 'saved' };
+  assert.deepEqual(await address('https://saved.test/'), saved);
+  assert.equal((await config()).publicUrl, 'https://saved.test');
+  assert.deepEqual(await address(), saved);
+  assert.equal((await cli('public-url')).out, 'https://saved.test (saved)');
+  assert.deepEqual(await address('HTTPS://Saved.Test:443'), saved);
+  const { secret } = (await config()).connectors.default;
+  assert.equal((await cli('url')).out, `https://saved.test/mcp/${secret}`);
+  assert.deepEqual(await json(cli, 'url', '--name', 'default'), { label: 'default', url: `https://saved.test/mcp/${secret}`, path: `/mcp/${secret}` });
+  assert.equal((await json(cli, 'list')).publicUrlSource, 'saved');
+  // unpair of the last label keeps the saved origin, and pair keeps it too.
+  assert.deepEqual(await json(cli, 'unpair', '--all'), { removed: ['default'] });
+  assert.deepEqual(await config(), { schema: 2, port: 4631, connectors: {}, publicUrl: 'https://saved.test' });
+  assert.equal((await cli('pair')).code, 0);
+  assert.equal((await config()).publicUrl, 'https://saved.test');
+  assert.deepEqual(await address('--clear'), detected);
+  assert.equal((await config()).publicUrl, undefined);
+  assert.deepEqual(Object.keys((await config()).connectors), ['default']);
+  assert.equal((await cli('unpair', '--all')).code, 0);
+  assert.deepEqual(await address('https://saved.test'), saved);
+  assert.deepEqual(await address('--clear'), detected);
+  // With no label and no origin the file is gone.
+  await assert.rejects(stat(connectorPath(env, 'linux')), { code: 'ENOENT' });
+
+  // Anything else than an https origin is refused, and the error text does not repeat it.
+  for (const bad of ['http://example.org', 'https://example.org/path', 'https://example.org/?q=1', 'https://example.org/#x', 'https://user@example.org',
+    'https://user:pw@example.org', 'https://example.org/..', 'ftp://example.org', 'example.org', 'https://', 'https://example.org:99999', '']) {
+    const err = await jsonFails(cli, 1, 'public-url', bad);
+    assert.ok(!bad.includes('example.org') || !err.includes('example.org'), err);
+  }
+  assert.equal((await cli('public-url', '--clear', 'https://example.org')).code, 2);
+  await assert.rejects(stat(connectorPath(env, 'linux')), { code: 'ENOENT' });
+  // A file with a bad origin is not a valid connector file.
+  for (const publicUrl of ['http://saved.test', 'https://saved.test/', 'https://saved.test/path', 7]) {
+    await writeFile(connectorPath(env, 'linux'), JSON.stringify({ schema: 2, port: 4631, connectors: {}, publicUrl }));
+    assert.match(await jsonFails(cli, 1, 'list'), /is not a valid connector file/);
+  }
+});
+
+tlsTest('pair makes the label from the title, keeps it unique, and lets --name win', async (t) => {
+  const { cli, config } = await fixture(t);
+  const pairs = async (...args) => (await json(cli, 'pair', ...args)).label;
+  assert.equal(await pairs('--title', 'GPT Personal'), 'gpt-personal');
+  assert.equal(await pairs('--title', 'GPT Personal'), 'gpt-personal-2');
+  assert.equal(await pairs('--title', 'Ünïcode!!'), 'ncode');
+  assert.equal(await pairs('--title', '!!'), 'account');
+  assert.equal(await pairs('--name', 'chosen', '--title', 'GPT Personal'), 'chosen');
+  assert.equal(await pairs(), 'default');
+  const { connectors } = await config();
+  assert.deepEqual(Object.keys(connectors).sort(), ['account', 'chosen', 'default', 'gpt-personal', 'gpt-personal-2', 'ncode']);
+  assert.deepEqual([connectors['gpt-personal-2'].title, connectors.chosen.title, connectors.default.title], ['GPT Personal', 'GPT Personal', 'default']);
+  // The title that makes the label is checked first, and a title is needed to make one.
+  assert.match(await jsonFails(cli, 2, 'pair', '--title', 'a\nb'), /A title has 1 to 40 characters/);
+  assert.equal(Object.keys((await config()).connectors).length, 6);
+});
+
+tlsTest('rotate gives a new secret, ends the old URL at once like a wrong path, and keeps the rest of the pairing', async (t) => {
+  const { env, cli, config, gateway, serve } = await fixture(t);
+  const { post, call } = await serve();
+  assert.equal((await cli('pair', '--name', 'duet-2', '--app', 'claude-duet', '--title', 'Duet 2', '--message')).code, 0);
+  assert.equal((await cli('pair', '--name', 'other')).code, 0);
+  const before = await config();
+  const old = `/mcp/${before.connectors['duet-2'].secret}`;
+  const list = { jsonrpc: '2.0', id: 1, method: 'tools/list' };
+  assert.equal((await post(list, { route: old })).status, 200);
+
+  assert.equal((await cli('rotate')).code, 2);
+  assert.match((await cli('rotate', '--name', 'none')).err, /No connector has the label "none"/);
+  const rotated = await json(cli, 'rotate', '--name', 'duet-2');
+  const after = await config();
+  const fresh = after.connectors['duet-2'].secret;
+  assert.match(fresh, /^[A-Za-z0-9_-]{43}$/);
+  assert.notEqual(fresh, before.connectors['duet-2'].secret);
+  assert.deepEqual(rotated, { label: 'duet-2', url: null, path: `/mcp/${fresh}` });
+  // The device, the token, the app, the title, the switch, and the other label are the same.
+  before.connectors['duet-2'].secret = fresh;
+  assert.deepEqual(after, before);
+  assert.equal((await stat(connectorPath(env, 'linux'))).mode & 0o777, 0o600);
+  const [device] = (await gateway.status()).devices.filter((item) => item.id === before.connectors['duet-2'].deviceId);
+  assert.equal(device.message, true);
+
+  // The running service has the new file at once: the old URL is the same empty 404 as any wrong path.
+  const wrong = await post(list, { route: `/mcp/${'A'.repeat(43)}` });
+  const ended = await post(list, { route: old });
+  assert.deepEqual([ended.status, ended.json, ended.headers.get('cache-control')], [wrong.status, wrong.json, wrong.headers.get('cache-control')]);
+  assert.deepEqual([ended.status, ended.json], [404, null]);
+  assert.equal((await post(list, { route: rotated.path })).status, 200);
+  // The token is the old one: the new URL still reaches the gateway as the same device.
+  assert.equal(JSON.parse((await call('board', {}, 'duet-2')).text).total, 6);
+  assert.equal((await post(list, { label: 'other' })).status, 200);
+  // The text output is the new path, as url prints it.
+  const text = await cli('rotate', '--name', 'duet-2');
+  assert.deepEqual([text.code, text.err, text.out], [0, '', `/mcp/${(await config()).connectors['duet-2'].secret}`]);
+  assert.notEqual(text.out, rotated.path);
+});
+
+tlsTest('usage counts every request of a label, keeps the client of the last initialize, saves every 5 s, and unpair removes it', async (t) => {
+  const { env, cli, config, serve } = await fixture(t);
+  const file = usagePath(env, 'linux');
+  const read = async () => JSON.parse(await readFile(file, 'utf8'));
+  const saved = (check) => until(async () => { try { const value = await read(); return check(value) && value; } catch { return false; } });
+  let time = 1_000;
+  const timers = fakeTimers();
+  const { port, post } = await serve(undefined, { usageFile: file, now: () => time, timers });
+  await json(cli, 'pair', '--port', String(port));
+  await json(cli, 'pair', '--name', 'work', '--app', 'chatgpt');
+  const { connectors } = await config();
+  const list = { jsonrpc: '2.0', id: 1, method: 'tools/list' };
+  const hello = (name, label = 'default') => post({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18',
+    clientInfo: { name } } }, { label });
+  const accounts = async () => Object.fromEntries((await json(cli, 'list')).accounts.map((account) => [account.label, account]));
+
+  // The requests of `asb connector check` are no use of the account: nothing is counted and no timer starts.
+  assert.equal((await json(cli, 'check', '--name', 'default')).accounts[0].steps[0].ok, true);
+  assert.deepEqual(timers.pending, []);
+  // Any method on the path counts; a wrong path and a request with the header of `check` do not. One timer of 5 s holds them all.
+  time = 2_000;
+  assert.equal((await post(null, { method: 'GET' })).status, 405);
+  time = 3_000;
+  assert.equal((await post(list)).status, 200);
+  assert.equal((await post(list, { route: `/mcp/${'A'.repeat(43)}` })).status, 404);
+  assert.equal((await post(list, { headers: { 'x-asb-connector-check': '1' } })).status, 200);
+  assert.deepEqual(timers.pending.map((timer) => timer.ms), [5000]);
+  await assert.rejects(stat(file), { code: 'ENOENT' });
+  timers.pending[0].run();
+  assert.deepEqual(await saved((value) => value.labels.default), { schema: 1, labels: { default: { lastRequestAtMs: 3_000, requestCount: 2, lastClient: null } } });
+  assert.equal((await stat(file)).mode & 0o777, 0o600);
+  assert.deepEqual(timers.pending, []);
+
+  // An initialize saves at once, with its client name (spaces collapsed).
+  time = 4_000;
+  await hello('  OpenAI   client ');
+  assert.deepEqual((await read()).labels.default, { lastRequestAtMs: 4_000, requestCount: 3, lastClient: 'OpenAI client' });
+  assert.deepEqual(timers.pending, []);
+  // Another name that is not a short plain string keeps the old one: it is not a string, it is empty, it is 65 characters, it has a
+  // control or format character, or it is a URL secret. The requests still count.
+  const secret = connectors.default.secret;
+  for (const bad of [undefined, null, 7, '', '   ', '😀'.repeat(65), 'a\u200bb', 'a\u0000b', 'a\nb', secret, `via /mcp/${secret}`]) await hello(bad);
+  assert.deepEqual((await read()).labels.default, { lastRequestAtMs: 4_000, requestCount: 14, lastClient: 'OpenAI client' });
+  assert.ok(!(await readFile(file, 'utf8')).includes(secret));
+  await hello('😀'.repeat(64));
+  assert.equal((await read()).labels.default.lastClient, '😀'.repeat(64));
+
+  // clientMismatch: Claude Duet with an OpenAI client, and ChatGPT with a Claude client. Other pairs and other apps are fine.
+  await hello('OpenAI client');
+  assert.deepEqual((({ requestCount, lastClient, clientMismatch }) => ({ requestCount, lastClient, clientMismatch }))((await accounts()).default),
+    { requestCount: 16, lastClient: 'OpenAI client', clientMismatch: true });
+  await hello('my-chatgpt-app');
+  assert.equal((await accounts()).default.clientMismatch, true);
+  await hello('claude-ai');
+  assert.equal((await accounts()).default.clientMismatch, false);
+  await hello('Anthropic Claude', 'work');
+  assert.deepEqual([(await accounts()).work.lastClient, (await accounts()).work.clientMismatch], ['Anthropic Claude', true]);
+  await hello('CLAUDE', 'work');
+  assert.equal((await accounts()).work.clientMismatch, true);
+  await hello('openai-mcp', 'work');
+  assert.equal((await accounts()).work.clientMismatch, false);
+  assert.equal((await json(cli, 'rename', '--name', 'work', '--app', 'other')).app, 'other');
+  await hello('claude-ai', 'work');
+  assert.equal((await accounts()).work.clientMismatch, false);
+  assert.equal((await accounts()).work.requestCount, 4);
+
+  // Later requests wait for the timer, then add to the file. The label that was not used keeps its own numbers.
+  time = 9_000;
+  for (let index = 0; index < 3; index += 1) await post(list);
+  assert.equal((await read()).labels.default.requestCount, 18);
+  assert.deepEqual(timers.pending.map((timer) => timer.ms), [5000]);
+  timers.pending[0].run();
+  assert.deepEqual((await saved((value) => value.labels.default.requestCount === 21)).labels.default.lastRequestAtMs, 9_000);
+
+  // unpair removes the entry of its label. A save that was waiting does not bring it back.
+  time = 10_000;
+  await post(list, { label: 'work' });
+  assert.equal(timers.pending.length, 1);
+  await json(cli, 'unpair', '--name', 'work');
+  assert.deepEqual(Object.keys((await read()).labels), ['default']);
+  timers.pending[0].run();
+  await delay(100);
+  assert.deepEqual(Object.keys((await read()).labels), ['default']);
+  // A new pairing of that label starts at zero, also when an old entry was left in the file.
+  await writeFile(file, JSON.stringify({ schema: 1, labels: { default: { lastRequestAtMs: 1, requestCount: 1, lastClient: 'x' },
+    work: { lastRequestAtMs: 5, requestCount: 5, lastClient: 'ChatGPT' } } }));
+  await json(cli, 'pair', '--name', 'work');
+  assert.deepEqual(Object.keys((await read()).labels), ['default']);
+  const fresh = (await accounts()).work;
+  assert.deepEqual([fresh.lastRequestAtMs, fresh.requestCount, fresh.lastClient], [0, 0, null]);
+  // A bad file is a missing statistic.
+  await writeFile(file, '{"schema":1,"labels":{"default":{"requestCount":-4,"lastRequestAtMs":"x","lastClient":5}}}');
+  const [bad] = (await json(cli, 'list')).accounts;
+  assert.deepEqual([bad.lastRequestAtMs, bad.requestCount, bad.lastClient], [0, 0, null]);
+  await writeFile(file, 'not json');
+  assert.equal((await json(cli, 'list')).accounts[0].requestCount, 0);
+  // Nothing waits to be saved, so the closing server writes no file into the folder that the test removes.
+  assert.deepEqual(timers.pending, []);
+});
+
+test('inbox and duet_sync ask the gateway first: a 2xx lets them through for 10 s, a 401 says not paired, anything else says ASB cannot check', async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'asb-connector-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const entry = (letter) => ({ deviceId: letter.repeat(12), secret: letter.toUpperCase().repeat(43), message: true, addresses: ['127.0.0.1'], gatewayPort: 1048,
+    fingerprint: letter.repeat(64), token: letter.repeat(43) });
+  const config = { schema: 2, port: 4631, connectors: { default: entry('a'), other: entry('b') } };
+  let time = 0;
+  let answer;
+  const asked = [];
+  const server = createConnector(config, { now: () => time, duetDir: path.join(dir, 'duet'), inboxDir: path.join(dir, 'inbox'),
+    request: async (gateway, route) => { asked.push([gateway.token[0], route]); return answer(); } });
+  const port = await listen(server);
+  t.after(() => close(server));
+  const call = async (name, args = {}, label = 'default') => (await (await fetch(`http://127.0.0.1:${port}/mcp/${config.connectors[label].secret}`, {
+    method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) })).json()).result;
+  const tools = [['inbox', {}], ['duet_sync', { items: [] }]];
+  const refused = async (text, label) => {
+    for (const [name, args] of tools) assert.deepEqual(await call(name, args, label), { content: [{ type: 'text', text }], isError: true });
+  };
+  const works = async (label) => {
+    assert.equal((await call('inbox', {}, label)).isError, false);
+    assert.equal((await call('duet_sync', { items: [] }, label)).isError, false);
+  };
+  const cannotCheck = 'ASB is not running or cannot check this connector now. Try again.';
+  const notPaired = (label) => `This connector is not paired with ASB now. On the PC, run: asb connector unpair --name ${label}, then asb connector pair --name ${label}.`;
+
+  // Anything but a 2xx or a 401 is "cannot check": an error reply, a throw, a bad status. A failure is never kept: a 2xx counts at once.
+  for (const status of [500, 503, 429, 404, 403, 301, 199]) {
+    answer = async () => ({ status, body: null });
+    await refused(cannotCheck);
+  }
+  answer = async () => { throw Object.assign(new Error('connect ECONNREFUSED'), { sent: false }); };
+  await refused(cannotCheck);
+  answer = async () => { throw Object.assign(new Error('ASB did not answer in time.'), { sent: true }); };
+  await refused(cannotCheck);
+  answer = async () => ({ status: 401, body: { error: 'This phone is not paired with ASB.' } });
+  await refused(notPaired('default'));
+  asked.length = 0;
+  answer = async () => ({ status: 204, body: null });
+  await works();
+  // The check is the lightest authenticated route with the token of the label, and one 2xx serves both tools.
+  assert.deepEqual(asked, [['a', '/phone/v1/hello']]);
+
+  // 10 s from the check (here from time 0): the next call asks again, and then a 401 is the answer.
+  answer = async () => ({ status: 401, body: null });
+  time = 9_999;
+  await works();
+  assert.equal(asked.length, 1);
+  time = 10_000;
+  await refused(notPaired('default'));
+  // The other label has its own check and its own token.
+  await refused(notPaired('other'), 'other');
+  assert.deepEqual(asked.slice(1).map(([token]) => token), ['a', 'a', 'b', 'b']);
+  answer = async () => ({ status: 200, body: {} });
+  await works('other');
+  answer = async () => { throw new Error('connect ECONNREFUSED'); };
+  time = 19_999;
+  await works('other');
+  await refused(cannotCheck);
+  time = 20_000;
+  await refused(cannotCheck, 'other');
+  // The other tools use the gateway themselves and are not asked first.
+  asked.length = 0;
+  answer = async () => ({ status: 200, body: { threads: [] } });
+  assert.equal((await call('board')).isError, false);
+  assert.deepEqual(asked, [['a', '/phone/v1/dashboard']]);
+});
+
+tlsTest('inbox and duet_sync stop when the owner removes the device in Preferences > Phone, or when ASB is not running', async (t) => {
+  const { cli, config, gateway, serve } = await fixture(t);
+  await json(cli, 'pair');
+  await json(cli, 'pair', '--name', 'work');
+  await json(cli, 'pair', '--name', 'late');
+  const { connectors } = await config();
+  let time = 0;
+  const { call } = await serve(undefined, { now: () => time });
+  const both = async (label) => ({ inbox: await call('inbox', {}, label), duet: await call('duet_sync', { items: [] }, label) });
+  const notPaired = /^This connector is not paired with ASB now\. On the PC, run: asb connector unpair --name default, then asb connector pair --name default\.$/;
+
+  // The gateway counts a good check for 10 s. The owner removes the device: nothing changes in that time, then both tools refuse.
+  const first = await both();
+  assert.deepEqual([first.inbox.isError, first.duet.isError], [false, false]);
+  await gateway.revokeDevice(connectors.default.deviceId);
+  time = 9_999;
+  assert.equal((await call('inbox')).isError, false);
+  time = 10_000;
+  const gone = await both();
+  for (const reply of [gone.inbox, gone.duet]) {
+    assert.equal(reply.isError, true);
+    assert.match(reply.text, notPaired);
+  }
+  // The same words as the board tool gives for a removed device. Another label is not touched.
+  assert.match((await call('board')).text, notPaired);
+  const work = await both('work');
+  assert.deepEqual([work.inbox.isError, work.duet.isError], [false, false]);
+
+  // ASB stops (the gateway is part of the engine). A label that was checked less than 10 s ago still works. Then each call refuses
+  // with the same words, also for the removed device and for a label that was never checked.
+  await gateway.stop();
+  time = 10_001;
+  assert.equal((await call('inbox', {}, 'work')).isError, false);
+  time = 20_000;
+  const cannotCheck = { isError: true, text: 'ASB is not running or cannot check this connector now. Try again.' };
+  for (const label of ['work', 'default', 'late']) {
+    assert.deepEqual(await call('inbox', {}, label), cannotCheck);
+    assert.deepEqual(await call('duet_sync', { items: [] }, label), cannotCheck);
+  }
+});
+
+tlsTest('check tests the service, the public address, the device, and the switch, and no step holds a URL or a path', async (t) => {
+  const { env, cli, config, gateway, serve } = await fixture(t);
+  const { server, port } = await serve();
+  await json(cli, 'pair', '--port', String(port));
+  const { secret, token, deviceId } = (await config()).connectors.default;
+  const check = async () => {
+    const result = await json(cli, 'check', '--name', 'default');
+    const text = JSON.stringify(result);
+    for (const value of [secret, token, '/mcp/', 'http://', 'https://']) assert.ok(!text.includes(value), value);
+    assert.deepEqual(result.accounts.map((account) => account.label), ['default']);
+    return result.accounts[0];
+  };
+  const step = (account, name) => account.steps.find((item) => item.step === name);
+
+  assert.deepEqual(await check(), { label: 'default', ok: false, steps: [
+    { step: 'local', ok: true, detail: `The connector answers on 127.0.0.1:${port} with 4 tools.` },
+    { step: 'public', ok: false, detail: 'No public address is set or detected.' },
+    { step: 'device', ok: true, detail: `Paired device ${deviceId}. Last request: never.` },
+    { step: 'messages', ok: true, detail: 'Messages to sessions are off.' }] });
+  // The text form has one line for each step.
+  const text = await cli('check');
+  assert.equal(text.code, 0, text.err);
+  assert.deepEqual(text.out.split('\n').map((line) => line.split('  ').slice(0, 3).join(' ')),
+    ['default local ok', 'default public failed', 'default device ok', 'default messages ok']);
+  assert.match(text.out, /^default {2}local {2}ok {2}The connector answers on 127\.0\.0\.1:\d+ with 4 tools\.$/m);
+
+  // A public address with a certificate that nobody trusts, and then with the replies that it can give.
+  const [key, cert] = await Promise.all(['key', 'cert'].map((name) => readFile(path.join(phoneTlsDir(env), `${name}.pem`))));
+  let reply = { status: 500, body: '' };
+  const seen = [];
+  const remote = https.createServer({ key, cert }, (request, response) => {
+    seen.push([request.method, request.url, request.headers['x-asb-connector-check']]);
+    response.writeHead(reply.status, { 'content-type': 'application/json' });
+    response.end(reply.body);
+  });
+  const origin = `https://127.0.0.1:${await listen(remote)}`;
+  t.after(() => close(remote));
+  await json(cli, 'public-url', origin);
+  assert.deepEqual(step(await check(), 'public'), { step: 'public', ok: false, detail: 'TLS failed: self-signed certificate.' });
+  assert.deepEqual(seen, []);
+  // The tests trust that certificate from here on, as a real check trusts a certificate that the system trusts.
+  const request = https.request;
+  t.mock.method(https, 'request', (...args) => typeof args[0] === 'string' ? request(args[0], { ...args[1], rejectUnauthorized: false }, args[2]) : request(...args));
+  assert.deepEqual(step(await check(), 'public'), { step: 'public', ok: false, detail: 'The public address answered HTTP 500.' });
+  reply = { status: 200, body: '{"jsonrpc":"2.0","id":1,"result":{}}' };
+  assert.deepEqual(step(await check(), 'public'), { step: 'public', ok: false, detail: 'The public address sent a reply that is not a tool list.' });
+  reply = { status: 200, body: JSON.stringify({ jsonrpc: '2.0', id: 1, result: { tools: [{}, {}] } }) };
+  const good = await check();
+  assert.deepEqual(step(good, 'public'), { step: 'public', ok: true, detail: 'The public address answers with 2 tools.' });
+  assert.equal(good.ok, true);
+  assert.deepEqual(seen.at(-1), ['POST', `/mcp/${secret}`, '1']);
+  // A port that nothing listens on, and a server that does not speak TLS.
+  const closed = await freePort();
+  await json(cli, 'public-url', `https://127.0.0.1:${closed}`);
+  assert.deepEqual(step(await check(), 'public'), { step: 'public', ok: false, detail: 'The public address did not answer (ECONNREFUSED).' });
+  const plain = http.createServer((incoming, response) => response.end());
+  t.after(() => close(plain));
+  await json(cli, 'public-url', `https://127.0.0.1:${await listen(plain)}`);
+  assert.equal(step(await check(), 'public').detail, 'TLS failed: wrong version number.');
+
+  // The device step shows the last request of the usage file, the switch shows the switch of the engine, and a removed device fails.
+  const when = 1_700_000_000_000;
+  await mkdir(path.dirname(usagePath(env, 'linux')), { recursive: true });
+  await writeFile(usagePath(env, 'linux'), JSON.stringify({ schema: 1, labels: { default: { lastRequestAtMs: when, requestCount: 3, lastClient: null } } }));
+  await gateway.updateDevicePermissions(deviceId, { answer: false, approve: false, message: true });
+  let account = await check();
+  assert.equal(step(account, 'device').detail, `Paired device ${deviceId}. Last request: 2023-11-14T22:13:20.000Z.`);
+  assert.deepEqual(step(account, 'messages'), { step: 'messages', ok: true, detail: 'Messages to sessions are on.' });
+  await gateway.revokeDevice(deviceId);
+  account = await check();
+  assert.deepEqual(step(account, 'device'), { step: 'device', ok: false,
+    detail: `Device ${deviceId} is not in ASB. Run: asb connector unpair --name default, then pair it again. Last request: 2023-11-14T22:13:20.000Z.` });
+  assert.equal(account.ok, false);
+  // The engine is not running: the device and the switch fail with their reason. A switch that is off is not a failure.
+  await rm(path.join(env.XDG_RUNTIME_DIR, 'asb/service.json'));
+  account = await check();
+  assert.deepEqual(step(account, 'device'), { step: 'device', ok: false, detail: 'ASB is not running. Last request: 2023-11-14T22:13:20.000Z.' });
+  assert.deepEqual(step(account, 'messages'), { step: 'messages', ok: false, detail: 'ASB is not running.' });
+
+  // The service answers with another status, then does not answer at all.
+  const file = await config();
+  const empty = createConnector({ schema: 2, port: 4631, connectors: {} });
+  file.port = await listen(empty);
+  t.after(() => close(empty));
+  await writeFile(connectorPath(env, 'linux'), JSON.stringify(file));
+  assert.deepEqual(step(await check(), 'local'), { step: 'local', ok: false, detail: 'The connector answered HTTP 404.' });
+  await close(empty);
+  await close(server);
+  assert.deepEqual(step(await check(), 'local'), { step: 'local', ok: false, detail: `Nothing answers on 127.0.0.1:${file.port}. Start it: asb connector run` });
+});
+
+tlsTest('unpair --json prints nothing when a device cannot be removed, and the label stays', async (t) => {
+  const { cli, config, gateway } = await fixture(t);
+  await json(cli, 'pair', '--name', 'kept');
+  await json(cli, 'pair', '--name', 'gone');
+  const { connectors } = await config();
+  const revoke = gateway.revokeDevice;
+  t.mock.method(gateway, 'revokeDevice', async (id) => {
+    if (id === connectors.kept.deviceId) throw new Error('ASB cannot save phone settings.');
+    return revoke.call(gateway, id);
+  });
+  assert.equal(await jsonFails(cli, 1, 'unpair', '--all'), 'asb connector: ASB cannot save phone settings.');
+  assert.deepEqual(Object.keys((await config()).connectors), ['kept']);
+  // The text form lists what it removed before it fails.
+  await json(cli, 'pair', '--name', 'second');
+  const text = await cli('unpair', '--all');
+  assert.deepEqual([text.code, text.out, text.err], [1, 'Removed the connector "second". Its URL no longer works.', 'asb connector: ASB cannot save phone settings.']);
+});
+
+tlsTest('check says that a service that does not answer in 3 s did not answer in time', async (t) => {
+  const { env, cli, config } = await fixture(t);
+  await json(cli, 'pair');
+  const sockets = new Set();
+  const silent = net.createServer((socket) => sockets.add(socket));
+  const port = await listen(silent);
+  t.after(() => {
+    for (const socket of sockets) socket.destroy();
+    return close(silent);
+  });
+  await writeFile(connectorPath(env, 'linux'), JSON.stringify({ ...await config(), port }));
+  const started = Date.now();
+  const [local] = (await json(cli, 'check')).accounts[0].steps;
+  assert.deepEqual(local, { step: 'local', ok: false, detail: 'The connector did not answer in time.' });
+  assert.ok(Date.now() - started >= 2_900 && Date.now() - started < 8_000);
+});
+
+test('asb connector run saves the usage file in its state folder, and saves what is left when it stops', async (t) => {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'asb-connector-test-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const env = { PATH: home, HOME: home, XDG_CONFIG_HOME: path.join(home, 'config'), XDG_STATE_HOME: path.join(home, 'state'), XDG_RUNTIME_DIR: path.join(home, 'runtime') };
+  const port = await freePort();
+  const secret = 'S'.repeat(43);
+  const entry = { deviceId: 'a'.repeat(12), secret, message: false, addresses: ['127.0.0.1'], gatewayPort: 1048, fingerprint: 'a'.repeat(64), token: 'T'.repeat(43) };
+  await mkdir(path.dirname(connectorPath(env, 'linux')), { recursive: true });
+  await writeFile(connectorPath(env, 'linux'), JSON.stringify({ schema: 2, port, connectors: { default: entry } }));
+  const child = spawn(process.execPath, [path.join(import.meta.dirname, '../scripts/asb-connector.mjs'), 'run'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  t.after(() => child.kill());
+  let output = '';
+  child.stdout.on('data', (chunk) => { output += chunk; });
+  child.stderr.on('data', (chunk) => { output += chunk; });
+  await until(() => output.includes('listening on'));
+  const post = (body) => fetch(`http://127.0.0.1:${port}/mcp/${secret}`, { method: 'POST', body: JSON.stringify(body) });
+  const file = usagePath(env, 'linux');
+  const read = () => readFile(file, 'utf8').then(JSON.parse, () => null);
+  await post({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { clientInfo: { name: 'claude-ai' } } });
+  const first = await read();
+  assert.deepEqual([first.schema, first.labels.default.requestCount, first.labels.default.lastClient], [1, 1, 'claude-ai']);
+  assert.equal(first.labels.default.lastRequestAtMs > 0, true);
+  assert.ok(!(await readFile(file, 'utf8')).includes(secret));
+  // These two requests wait for the 5 s timer. A stop saves them at once.
+  await post({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
+  await (await fetch(`http://127.0.0.1:${port}/mcp/${secret}`)).arrayBuffer();
+  assert.equal((await read()).labels.default.requestCount, 1);
+  const exited = new Promise((resolve) => child.once('exit', (code, signal) => resolve([code, signal])));
+  child.kill('SIGTERM');
+  assert.deepEqual(await exited, [0, null]);
+  assert.equal((await until(async () => { const saved = await read(); return saved.labels.default.requestCount === 3 && saved; })).labels.default.lastClient, 'claude-ai');
+  assert.equal(output.includes(secret), false);
 });

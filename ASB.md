@@ -431,15 +431,20 @@ The same actions work from a terminal while the engine runs. Network access must
 | `asb phone pair` | Print a one-time pairing link and the time when it ends. Scan it as a QR code or paste it in the ASB app. |
 | `asb phone remove <name>` | Remove the phone with this name. When more than one phone has the name, ASB lists their IDs. |
 | `asb phone remove --id <id>` | Remove the phone with this ID. |
-| `asb connector pair [--name <label>] [--app <app>] [--title <title>] [--message] [--port <port>]` | Pair the Claude connector under a label (default `default`, device **Claude connector**; another label pairs **Claude connector (&lt;label&gt;)** with its own URL) and print its URL. It can read the board; with `--message` it can also send messages to sessions. |
+| `asb connector pair [--name <label>] [--app <app>] [--title <title>] [--message] [--port <port>] [--json]` | Pair the Claude connector under a label (default `default`, device **Claude connector**; another label pairs **Claude connector (&lt;label&gt;)** with its own URL) and print its URL. With a `--title` and no `--name`, the label is the title in kebab-case (`gpt-personal`). It can read the board; with `--message` it can also send messages to sessions. |
 | `asb connector run` | Run the connector on `127.0.0.1` for every label until you stop it. A new pairing works without a restart. You give this port a public HTTPS address yourself. |
-| `asb connector rename [--name <label>] [--app <app>] [--title <title>]` | Change the app (`claude-duet`, `chatgpt`, or `other`), the title (1 to 40 characters), or both. The label and URL stay the same. |
-| `asb connector list` | Print each label, its app and title, whether it can send messages, and its device ID. It never prints a secret or token. |
-| `asb connector url [--name <label>]` | Print the path `/mcp/<secret>` of one label, to copy into Claude. |
+| `asb connector rename [--name <label>] [--app <app>] [--title <title>] [--json]` | Change the app (`claude-duet`, `chatgpt`, or `other`), the title (1 to 40 characters), or both. The label and URL stay the same. |
+| `asb connector list [--json]` | Print each label, its app and title, whether it can send messages, and its device ID. It never prints a secret or token. With `--json`, it also gives the public address, whether the service runs, and the usage of each label. |
+| `asb connector url [--name <label>] [--json]` | Print the URL of one label, to copy into Claude: the public address and `/mcp/<secret>`, or only the path when no public address is known. |
+| `asb connector rotate --name <label> [--json]` | Give a label a new URL secret. The old URL stops at once. The device, token, app, title, and message switch stay. |
+| `asb connector check [--name <label>] [--json]` | Test each label (or one): the service on this PC, the public address, the device, and the message switch. A step never shows the URL. |
+| `asb connector public-url [<https-origin> \| --clear] [--json]` | Save, remove, or print the public HTTPS address (no path). With none saved, ASB reads `tailscale funnel status --json` for the address that maps to the connector port. |
 | `asb connector send [--name <label>] [--from <name>] <text\|->` | Leave one message for a paired account. The default label is `default`. The default sender is `PC session`. Use `-` to read from stdin. The account reads the message with `inbox`. |
-| `asb connector unpair [--name <label> \| --all]` | Remove the device and the URL secret of one label (default `default`), or of all labels. |
+| `asb connector unpair [--name <label> \| --all] [--json]` | Remove the device and the URL secret of one label (default `default`), or of all labels. |
 
 See [Claude connector](README.md#claude-connector-optional).
+
+Preferences > Phone > **Connector accounts** does the same in the board. It shows the public address (saved or detected), whether the connector service runs, and one row for each account: app and title, label, last request, request count, and the client name. A new account shows **Waiting for the first request** until its own URL is used. A warning shows when the client name belongs to another app, because then an account may use the URL of another account. Each row has **Copy URL** (the URL goes only to the clipboard), **Test**, **Rotate URL**, and **Remove**, a switch for messages to sessions, and **Rename**. **Add account** pairs a new label from the app, the title, and the message switch, copies its URL, and shows the setup steps for Claude or ChatGPT. The accounts do not show in the list of paired phones. The board runs `asb connector ... --json` for this, so the engine has no connector code.
 
 ## Start and stop
 

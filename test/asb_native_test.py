@@ -101,6 +101,15 @@ def descendants(widget):
         child = child.get_next_sibling()
 
 
+CONNECTOR_URL = "https://pc.example.net/mcp/0123456789abcdef0123456789abcdef"
+
+
+def connector_account(**changes):
+    """One account of `asb connector list --json`, with made-up values."""
+    return {"label": "work", "app": "chatgpt", "appName": "ChatGPT", "title": "Work", "message": False, "deviceId": "000000000002",
+            "deviceMissing": False, "lastRequestAtMs": 0, "requestCount": 0, "lastClient": None, "clientMismatch": False, **changes}
+
+
 def board_rows(count):
     return [{"id": f"s{n}", "provider": "codex", "providerLabel": "Codex", "title": f"Sample session {n}",
              "cwd": f"/example/project-{n % 9}", "projectName": f"project-{n % 9}", "state": "working" if n < 6 else "idle",
@@ -479,6 +488,451 @@ class WidgetCheck(unittest.TestCase):
                 if hasattr(window, "check_geometry"):
                     window.check_geometry()
                 self.drain(.15)
+
+    def connector_editor(self, accounts, **data):
+        """A Phone editor with a fake `asb connector` runner. Gives (editor, group, calls, state): calls has the arguments of each
+        command, and state sets the reply of the next ones (the list, the URL, an error). The phone requests are a Mock."""
+        GTK_WARNINGS.clear()
+        preferences = asb.Adw.Window(application=self.application)
+        preferences.closed = False
+        self.addCleanup(preferences.destroy)
+        editor = asb.PhoneEditor(SimpleNamespace(closed=False, base="http://127.0.0.1:1"), preferences)
+        preferences.set_content(editor)
+        self.addCleanup(editor.close)
+        editor.active, editor.request_phone = True, Mock()
+        state = SimpleNamespace(url=CONNECTOR_URL, error=None, list_error=None,
+                                data={"publicUrl": "https://pc.example.net", "publicUrlSource": "saved", "port": 4631, "running": True,
+                                      "accounts": accounts, **data})
+        calls = []
+        def run(args, done):
+            calls.append(args)
+            if args[0] == "list":
+                done(None, state.list_error) if state.list_error else done(copy.deepcopy(state.data), None)
+            elif state.error:
+                done(None, state.error)
+            elif args[0] in ("url", "rotate", "pair"):
+                done({"label": "x", "url": state.url, "path": "/mcp/x"}, None)
+            elif args[0] == "check":
+                done({"accounts": [{"label": args[2], "ok": False, "steps": [
+                    {"step": "local", "ok": True, "detail": "The connector answers on 127.0.0.1:4631 with 4 tools."},
+                    {"step": "public", "ok": False, "detail": "TLS failed: certificate has expired."}]}]}, None)
+            elif args[0] == "unpair":
+                state.data["accounts"] = [item for item in state.data["accounts"] if item["label"] != args[2]]
+                done({"removed": [args[2]]}, None)
+            else:
+                done({"label": "x"}, None)
+        editor.connectors.runner = run
+        return editor, editor.connectors, calls, state
+
+    def connector_button(self, parent, text):
+        return next(widget for widget in descendants(parent) if isinstance(widget, asb.Gtk.Button)
+                    and text in (widget.get_tooltip_text(), widget.get_label()))
+
+    def clipboard_text(self):
+        copied = []
+        asb.Gdk.Display.get_default().get_clipboard().read_text_async(
+            None, lambda source, result: copied.append(source.read_text_finish(result)))
+        end = time.monotonic() + 2
+        while not copied and time.monotonic() < end:
+            self.drain(.02)
+        return copied[0] if copied else None
+
+    def phone_row_titles(self, editor):
+        titles, row = [], editor.devices.get_row_at_index(0)
+        while row is not None:
+            if not isinstance(row, asb.Adw.SwitchRow):
+                titles.append(row.get_title())
+            row = row.get_next_sibling()
+        return titles
+
+    def test_connector_group_lists_the_accounts_and_takes_their_devices_out_of_the_phones_list(self):
+        now = int(time.time() * 1000)
+        used = connector_account(label="duet-1", app="claude-duet", appName="Claude Duet", title="Duet 1", deviceId="000000000002",
+                                 lastRequestAtMs=now - 120_000, requestCount=12, lastClient="claude-ai")
+        waiting = connector_account(deviceId="000000000003", lastClient="claude-ai", clientMismatch=True)
+        missing = connector_account(label="old", app="other", appName="Other", title="Old tool", deviceId="00000000ffff", deviceMissing=True)
+        editor, group, calls, state = self.connector_editor([used, waiting, missing], running=False)
+        editor.render_status({"devices": [{"id": "000000000001", "name": "Pixel"}, {"id": "000000000002", "name": "Claude Duet · Duet 1"},
+                                          {"id": "000000000003", "name": "ChatGPT · Work"}], "addresses": []})
+        # Before the list, all devices are phones.
+        self.assertEqual(self.phone_row_titles(editor), ["Pixel", "Claude Duet · Duet 1", "ChatGPT · Work"])
+        self.assertEqual(group.public_address_row.get_subtitle(), "Not set")
+        group.refresh()
+        self.assertEqual(calls, [["list"]])
+        self.assertIsInstance(group, asb.Adw.PreferencesGroup)
+        self.assertIs(editor.empty.get_next_sibling(), group)
+        self.assertEqual((group.get_title(), group.get_description()), ("Connector accounts",
+            "Claude and ChatGPT accounts that use this PC through asb connector. Each account has its own URL."))
+        self.assertEqual(group.public_address_row.get_subtitle(), "https://pc.example.net (saved)")
+        self.assertEqual(group.service_row.get_title(), "The connector service does not run. Start it: systemctl --user start asb-connector")
+        self.assertTrue(group.service_row.get_visible() and group.service_row.has_css_class("warning"))
+        rows = list(group.account_rows.values())
+        self.assertTrue(all(isinstance(row, asb.Adw.ExpanderRow) for row in rows))
+        self.assertEqual([row.get_title() for row in rows], ["Claude Duet · Duet 1", "ChatGPT · Work", "Other · Old tool"])
+        self.assertEqual([row.get_subtitle() for row in rows], [
+            "Label duet-1 · Last request 2m ago · 12 requests · claude-ai",
+            "Label work · Waiting for the first request from Work\nRequests come from claude-ai, which is not ChatGPT. "
+            "This account may use the URL of another account.",
+            "Label old · Its device was removed. Remove this account or pair it again."])
+        styles = [[group.subtitle_labels[label].has_css_class(name) for name in ("warning", "error")] for label in ("duet-1", "work", "old")]
+        self.assertEqual(styles, [[False, False], [True, False], [False, True]])
+        # The accounts leave the phones list, and the list order follows the group.
+        self.assertEqual(self.phone_row_titles(editor), ["Pixel"])
+        order, row = [], group.public_address_row
+        while row is not None:
+            order.append(row)
+            row = row.get_next_sibling()
+        self.assertEqual(order, [group.public_address_row, group.public_address_entry, group.service_row, *rows, group.add_account_row])
+        # A service that runs has no warning.
+        state.data["running"] = True
+        group.refresh()
+        self.assertFalse(group.service_row.get_visible())
+        # With no phone left, the phones list says so.
+        editor.render_status({"devices": [{"id": "000000000002", "name": "Claude Duet · Duet 1"}], "addresses": []})
+        self.assertTrue(editor.empty.get_visible())
+        self.assertFalse(editor.devices.get_visible())
+        self.assertEqual(GTK_WARNINGS, [])
+
+    def test_connector_row_buttons_copy_test_rotate_and_remove_without_showing_the_url(self):
+        editor, group, calls, state = self.connector_editor([connector_account()])
+        group.refresh()
+        row, calls[:] = group.account_rows["work"], []
+        out, err = io.StringIO(), io.StringIO()
+        def click(text):
+            button = self.connector_button(row, text)
+            self.assert_accessible_label(button, text + " (ChatGPT · Work)")
+            button.emit("clicked")
+        def only_on_the_clipboard(expected):
+            self.assertEqual(self.clipboard_text(), expected)
+            for widget in descendants(editor):
+                for name in ("get_text", "get_title", "get_subtitle", "get_label", "get_tooltip_text", "get_description"):
+                    with contextlib.suppress(TypeError):
+                        self.assertNotIn("0123456789abcdef", getattr(widget, name, lambda: None)() or "")
+            self.assertNotIn("0123456789abcdef", out.getvalue() + err.getvalue())
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            click("Copy URL")
+            self.assertEqual(calls, [["url", "--name", "work"], ["list"]])
+            self.assertEqual(group.status_label.get_label(), "URL copied.")
+            only_on_the_clipboard(CONNECTOR_URL)
+            # No public address: the status says so, and the clipboard keeps its text.
+            state.url = None
+            click("Copy URL")
+            self.assertEqual(group.status_label.get_label(), "Set a public address first.")
+            only_on_the_clipboard(CONNECTOR_URL)
+            calls[:] = []
+            click("Test")
+            self.assertEqual(calls, [["check", "--name", "work"], ["list"]])
+            self.assertTrue(row.get_expanded())
+            steps = group.step_rows["work"]
+            self.assertEqual([step.get_title() for step in steps], ["✓ The connector answers on 127.0.0.1:4631 with 4 tools.",
+                                                                     "✗ TLS failed: certificate has expired."])
+            self.assertEqual([step.has_css_class("error") for step in steps], [False, True])
+            self.assertTrue(all(step.get_parent() is not None and not step.get_use_markup() for step in steps))
+            click("Test")
+            lines = [widget.get_title() for widget in descendants(row) if isinstance(widget, asb.Adw.ActionRow)
+                     and widget.get_title().startswith(("✓", "✗"))]
+            self.assertEqual(len(lines), 2)
+            state.url = CONNECTOR_URL.replace("0123", "4567")
+            click("Rotate URL")
+            self.assertEqual(calls[-2:], [["rotate", "--name", "work"], ["list"]])
+            self.assertEqual(group.status_label.get_label(), "New URL copied. Paste it in Work again. The old URL no longer works.")
+            only_on_the_clipboard(state.url)
+            self.assertIs(group.account_rows["work"], row)
+            # A command that fails shows its stderr line in the status, with the error style.
+            state.error = "asb connector: no such account"
+            click("Remove")
+            self.assertEqual((group.status_label.get_label(), group.status_label.has_css_class("error")),
+                             ("asb connector: no such account", True))
+            self.assertIs(group.account_rows["work"], row)
+            self.assertFalse(group.action_running)
+            state.error = None
+            click("Remove")
+            self.assertEqual(calls[-2:], [["unpair", "--name", "work"], ["list"]])
+            self.assertEqual((group.status_label.get_label(), group.status_label.has_css_class("error")),
+                             ("Work was removed. Its URL no longer works.", False))
+            self.assertNotIn("work", group.account_rows)
+            self.assertIsNone(row.get_parent())
+            # The removed device leaves the phones list when the phone status is read again.
+            editor.request_phone.assert_called_with()
+        self.assertEqual(GTK_WARNINGS, [])
+
+    def test_connector_add_account_pairs_copies_the_url_and_shows_the_setup_text_of_the_app(self):
+        editor, group, calls, state = self.connector_editor([])
+        group.refresh()
+        self.assertEqual(group.add_account_row.get_title(), "Add account")
+        setup = ["URL copied. In Claude, open Settings > Connectors > Add custom connector, paste the URL, and use no sign-in.",
+                 "URL copied. In ChatGPT on the web, turn on Developer mode (Settings > Apps > Advanced settings), create a connector, "
+                 "paste the URL, and choose No authentication.",
+                 "URL copied. Add it as a remote MCP server (Streamable HTTP) with no sign-in."]
+        entry, apps, messages = group.new_account_title, group.new_account_apps, group.new_account_messages
+        add = self.connector_button(group.add_account_row, "Add")
+        self.assertEqual((entry.get_title(), messages.get_title(), messages.get_active(), add.get_sensitive()),
+                         ("Title", "Can send messages to sessions", False, False))
+        for widget, expected in ((entry, "Title (Add account)"), (apps, "App (Add account)"), (add, "Add (Add account)"),
+                                 (messages, "Can send messages to sessions (Add account)")):
+            self.assert_accessible_label(widget, expected)
+        self.assertEqual([item.get_string() for item in apps.get_model()], ["Claude Duet", "ChatGPT", "Other"])
+        # A title has 1 to 40 characters.
+        for text, valid in (("", False), ("   ", False), ("A", True), ("x" * 40, True), ("x" * 50, True)):
+            entry.set_text(text)
+            self.assertEqual(add.get_sensitive(), valid)
+        self.assertEqual(len(entry.get_text()), 40)
+        for index, (key, text) in enumerate(zip(("claude-duet", "chatgpt", "other"), setup)):
+            state.url = CONNECTOR_URL.replace("0123", f"{index}000")
+            entry.set_text("  Personal  ")
+            apps.set_selected(index)
+            group.add_account_row.set_expanded(True)
+            add.emit("clicked")
+            self.assertEqual(calls[-2:], [["pair", "--app", key, "--title", "Personal"], ["list"]])
+            self.assertEqual(group.status_label.get_label(), text)
+            self.assertEqual(self.clipboard_text(), state.url)
+            # The form is ready for the next account.
+            self.assertEqual((entry.get_text(), group.add_account_row.get_expanded(), add.get_sensitive()), ("", False, False))
+        copied = state.url
+        entry.set_text("Second")
+        messages.set_active(True)
+        entry.emit("entry-activated")
+        self.assertEqual(calls[-2], ["pair", "--app", "other", "--title", "Second", "--message"])
+        self.assertFalse(messages.get_active())
+        # No public address: the status says what to do first, and the clipboard keeps its text.
+        state.url = None
+        entry.set_text("Third")
+        add.emit("clicked")
+        self.assertEqual(group.status_label.get_label(), "Set a public address first, then use Copy URL.")
+        self.assertEqual(self.clipboard_text(), copied)
+        # An empty title sends nothing, also with the Enter key.
+        count = len(calls)
+        entry.set_text("")
+        entry.emit("entry-activated")
+        self.assertEqual(len(calls), count)
+        self.assertEqual(GTK_WARNINGS, [])
+
+    def test_connector_message_switch_follows_the_device_and_rename_saves_the_title_and_app(self):
+        device = "000000000002"
+        editor, group, calls, state = self.connector_editor([connector_account(deviceId=device)])
+        status = {"devices": [{"id": device, "name": "ChatGPT · Work", "message": False}], "addresses": [], "message": True}
+        editor.render_status(status)
+        group.refresh()
+        switch = group.message_switches["work"]
+        self.assertEqual(switch.get_title(), "Send messages to sessions")
+        self.assert_accessible_label(switch, "Send messages to sessions (ChatGPT · Work)")
+        self.assertEqual((switch.get_active(), switch.get_sensitive(), switch.get_subtitle() or ""), (False, True, ""))
+        switch.set_active(True)
+        editor.request_phone.assert_called_once_with("/api/phone/devices/000000000002/permissions", "POST",
+                                                    {"answer": False, "approve": False, "message": True})
+        # While the request runs, the switch keeps its new position and cannot change.
+        editor.loading = True
+        editor.update_controls()
+        self.assertEqual((switch.get_active(), switch.get_sensitive()), (True, False))
+        # The reply has the new right: no second request.
+        editor.loading = False
+        editor.render_status({**status, "devices": [{**status["devices"][0], "message": True}]})
+        editor.update_controls()
+        self.assertEqual((switch.get_active(), switch.get_sensitive()), (True, True))
+        group.refresh()
+        self.assertTrue(switch.get_active())
+        editor.request_phone.assert_called_once()
+        # A request that failed leaves the old status: the switch goes back.
+        switch.set_active(False)
+        self.assertEqual(editor.request_phone.call_count, 2)
+        editor.update_controls()
+        self.assertTrue(switch.get_active())
+        self.assertEqual(editor.request_phone.call_count, 2)
+        # The right needs the switch of all phones too.
+        editor.render_status({**editor.status, "message": False})
+        editor.update_controls()
+        self.assertEqual(switch.get_subtitle(), 'Also turn on "Send messages from phones" above.')
+        # A removed device or an unknown right cannot change.
+        for changes in ({"deviceMissing": True, "deviceId": "000000000009"}, {"message": None, "deviceId": "000000000009"}):
+            state.data["accounts"] = [connector_account(**changes)]
+            group.refresh()
+            self.assertFalse(group.message_switches["work"].get_sensitive())
+        state.data["accounts"] = [connector_account(deviceId=device, message=True)]
+        group.refresh()
+        row = group.account_rows["work"]
+        entry = next(widget for widget in descendants(row) if isinstance(widget, asb.Adw.EntryRow))
+        apps = next(widget for widget in descendants(row) if isinstance(widget, asb.Gtk.DropDown))
+        save = self.connector_button(row, "Save")
+        self.assertEqual((entry.get_title(), entry.get_text(), apps.get_selected(), save.get_sensitive()), ("Rename", "Work", 1, True))
+        for widget, expected in ((entry, "Rename (ChatGPT · Work)"), (apps, "App (ChatGPT · Work)"), (save, "Save (ChatGPT · Work)")):
+            self.assert_accessible_label(widget, expected)
+        entry.set_text("New title")
+        apps.set_selected(2)
+        save.emit("clicked")
+        self.assertEqual(calls[-2:], [["rename", "--name", "work", "--title", "New title", "--app", "other"], ["list"]])
+        self.assertEqual(group.status_label.get_label(), "Account saved.")
+        entry.set_text("")
+        self.assertFalse(save.get_sensitive())
+        self.assertEqual(GTK_WARNINGS, [])
+
+    def test_connector_public_address_saves_and_clears_through_the_command(self):
+        editor, group, calls, state = self.connector_editor([], publicUrl=None, publicUrlSource=None)
+        group.refresh()
+        entry = group.public_address_entry
+        save, clear = self.connector_button(entry, "Save"), self.connector_button(entry, "Clear")
+        self.assertEqual((group.public_address_row.get_title(), group.public_address_row.get_subtitle(), save.get_sensitive()),
+                         ("Public address", "Not set", False))
+        for widget, expected in ((entry, "New public address (Connector accounts)"), (save, "Save (Connector accounts)"),
+                                 (clear, "Clear (Connector accounts)")):
+            self.assert_accessible_label(widget, expected)
+        entry.set_text("https://pc.example.net")
+        self.assertTrue(save.get_sensitive())
+        save.emit("clicked")
+        self.assertEqual(calls[-2:], [["public-url", "https://pc.example.net"], ["list"]])
+        self.assertEqual((group.status_label.get_label(), entry.get_text()), ("Public address saved.", ""))
+        state.data.update(publicUrl="https://pc.example.net", publicUrlSource="detected")
+        clear.emit("clicked")
+        self.assertEqual(calls[-2:], [["public-url", "--clear"], ["list"]])
+        self.assertEqual(group.public_address_row.get_subtitle(), "https://pc.example.net (detected)")
+        entry.set_text("https://other.example.net")
+        entry.emit("entry-activated")
+        self.assertEqual(calls[-2], ["public-url", "https://other.example.net"])
+        self.assertEqual(GTK_WARNINGS, [])
+
+    def test_connector_refresh_keeps_unchanged_rows_shows_list_errors_and_stops_when_hidden(self):
+        now = int(time.time() * 1000)
+        accounts = [connector_account(label="duet-1", title="Duet 1", deviceId="000000000002", lastRequestAtMs=now - 120_000, requestCount=2),
+                    connector_account(deviceId="000000000003")]
+        editor, group, calls, state = self.connector_editor(accounts)
+        editor.render_status({"devices": [{"id": "000000000001", "name": "Pixel"}, {"id": "000000000002", "name": "Duet"},
+                                          {"id": "000000000003", "name": "Work"}], "addresses": []})
+        group.refresh()
+        rows = dict(group.account_rows)
+        rows["work"].set_expanded(True)
+        phone_rows = editor.devices.get_row_at_index(0)
+        group.refresh()
+        # The same data keeps the same rows, the open expander, and the phone rows.
+        self.assertTrue(all(group.account_rows[label] is row for label, row in rows.items()))
+        self.assertTrue(rows["work"].get_expanded())
+        self.assertIs(editor.devices.get_row_at_index(0), phone_rows)
+        # New numbers change the text and the style in place.
+        state.data["accounts"][1].update(lastRequestAtMs=now - 60_000, requestCount=1, lastClient="chatgpt")
+        group.refresh()
+        self.assertTrue(all(group.account_rows[label] is row for label, row in rows.items()))
+        self.assertEqual(rows["work"].get_subtitle(), "Label work · Last request 1m ago · 1 requests · chatgpt")
+        self.assertFalse(group.subtitle_labels["work"].has_css_class("warning"))
+        self.assertTrue(rows["work"].get_expanded())
+        # A new title makes new rows.
+        state.data["accounts"][1]["title"] = "Work 2"
+        group.refresh()
+        self.assertTrue(all(group.account_rows[label] is not row for label, row in rows.items()))
+        self.assertEqual([row.get_title() for row in group.account_rows.values()], ["ChatGPT · Duet 1", "ChatGPT · Work 2"])
+        # A list that fails shows its stderr line, takes the rows away, and puts all devices back in the phones list.
+        state.list_error = "asb connector: cannot read the connector configuration"
+        group.refresh()
+        self.assertEqual((group.status_label.get_label(), group.status_label.has_css_class("error")), (state.list_error, True))
+        self.assertEqual((group.account_rows, group.accounts), ({}, []))
+        self.assertEqual(self.phone_row_titles(editor), ["Pixel", "Duet", "Work"])
+        # An action keeps its text after a list that works. The error text of a list goes.
+        state.list_error = None
+        group.refresh()
+        self.assertEqual((group.status_label.get_label(), group.status_label.has_css_class("error")), ("", False))
+        self.assertEqual(self.phone_row_titles(editor), ["Pixel"])
+        self.connector_button(group.account_rows["duet-1"], "Copy URL").emit("clicked")
+        group.refresh()
+        self.assertEqual(group.status_label.get_label(), "URL copied.")
+        # A reply that is not valid shows a fixed text and no rows.
+        group.runner = lambda args, done: done({"accounts": "no", "running": True}, None)
+        group.refresh()
+        self.assertEqual((group.status_label.get_label(), group.account_rows), ("The connector response is not valid.", {}))
+        group.runner = lambda args, done: done({"accounts": [{"label": "x"}], "running": True}, None)
+        group.refresh()
+        self.assertEqual((group.status_label.get_label(), group.account_rows), ("The connector response is not valid.", {}))
+        self.assertEqual(GTK_WARNINGS, [])
+
+    def test_connector_refresh_runs_every_10_seconds_only_while_the_page_shows_and_one_command_runs_at_a_time(self):
+        editor, group, calls, state = self.connector_editor([connector_account()])
+        pending = []
+        group.runner = lambda args, done: pending.append((args, done))
+        editor.active = False
+        with patch.object(asb.GLib, "timeout_add_seconds", return_value=41) as add, patch.object(asb.GLib, "source_remove") as remove:
+            editor.set_active(True)
+            add.assert_any_call(10, group.refresh)
+            self.assertEqual([args for args, _done in pending], [["list"]])
+            pending[0][1](copy.deepcopy(state.data), None)
+            self.assertEqual(list(group.account_rows), ["work"])
+            # One command runs at a time: the others wait for their turn or never start.
+            group.action(["url", "--name", "work"], lambda result: "Done.")
+            group.action(["unpair", "--name", "work"], lambda result: "No.")
+            self.assertTrue(group.refresh())
+            self.assertEqual([args for args, _done in pending[1:]], [["url", "--name", "work"]])
+            self.assertEqual(group.status_label.get_label(), "Working…")
+            pending[1][1]({"url": None}, None)
+            self.assertEqual((group.status_label.get_label(), pending[2][0]), ("Done.", ["list"]))
+            # A reply after the page was hidden changes nothing, and the timer is gone.
+            editor.set_active(False)
+            remove.assert_called_once_with(41)
+            self.assertIsNone(group.refresh_timer)
+            pending[2][1]({**state.data, "accounts": []}, None)
+            self.assertEqual(list(group.account_rows), ["work"])
+            group.action(["url", "--name", "work"], lambda result: "Late.")
+            late = pending[-1][1]
+            editor.set_active(False)
+            editor.active = True
+            editor.set_active(False)
+            late({"url": None}, None)
+            self.assertEqual(group.status_label.get_label(), "Working…")
+        self.assertEqual(GTK_WARNINGS, [])
+
+    def test_connector_runner_calls_the_command_in_a_worker_thread_and_replies_in_the_main_loop(self):
+        editor, group, _calls, _state = self.connector_editor([])
+        main, seen, replies = threading.get_ident(), [], []
+        def command(node, args):
+            seen.append((node, args, threading.get_ident()))
+            if args[0] == "bad":
+                raise ValueError("asb connector: no such account")
+            return {"url": "kept"}
+        def wait_for(count):
+            end = time.monotonic() + 5
+            while len(replies) < count and time.monotonic() < end:
+                self.drain(.02)
+        reply = lambda result, error: replies.append((threading.get_ident(), result, error))
+        with patch.object(self.application, "launcher", SimpleNamespace(node="/opt/node")), patch.object(asb, "connector_command", command):
+            group.run_in_thread(["url", "--name", "work"], reply)
+            wait_for(1)
+            group.run_in_thread(["bad"], reply)
+            wait_for(2)
+        self.assertEqual([item[:2] for item in seen], [("/opt/node", ["url", "--name", "work"]), ("/opt/node", ["bad"])])
+        self.assertNotIn(main, [item[2] for item in seen])
+        self.assertEqual(replies, [(main, {"url": "kept"}, None), (main, None, "asb connector: no such account")])
+        # A launcher without a Node path gives its error in the main loop and starts nothing.
+        replies.clear()
+        group.run_in_thread(["list"], reply)
+        wait_for(1)
+        self.assertEqual(replies, [(main, None, "ASB did not get the Node path from its launcher.")])
+        self.assertEqual(GTK_WARNINGS, [])
+
+    def test_the_phone_section_reads_the_connector_list_only_while_it_shows_and_puts_it_below_the_phones(self):
+        GTK_WARNINGS.clear()
+        listed = []
+        for target, name, value in ((asb.SwitchboardWindow, "refresh", lambda *_args, **_kwargs: None),
+                                   (asb, "EventStream", lambda *_args, **_kwargs: SimpleNamespace(close=lambda: None, connected=False)),
+                                   (asb, "request_async", lambda *_args, **_kwargs: None),
+                                   (asb.ConnectorAccounts, "run_in_thread", lambda _self, args, _callback: listed.append(args))):
+            patcher = patch.object(target, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        window = asb.SwitchboardWindow(self.application, "http://127.0.0.1:1", copy.deepcopy(FIXTURE),
+                                      theme_path=False, layout_path=False)
+        self.addCleanup(window.close)
+        window.present(); self.drain(.2)
+        window.open_preferences(); self.drain(.2)
+        preferences = window.preferences_window
+        self.assertEqual((preferences.phone_editor, listed), (None, []))
+        preferences.stack.set_visible_child_name("phone"); self.drain(.1)
+        group = preferences.phone_editor.connectors
+        self.assertEqual(listed, [["list"]])
+        self.assertIs(preferences.phone_editor.empty.get_next_sibling(), group)
+        self.assertIn(call(10, group.refresh), self.poll_calls.call_args_list)
+        self.assertIsNotNone(group.refresh_timer)
+        preferences.stack.set_visible_child_name("sessions"); self.drain(.1)
+        self.assertIsNone(group.refresh_timer)
+        preferences.stack.set_visible_child_name("phone"); self.drain(.1)
+        self.assertEqual(listed, [["list"], ["list"]])
+        self.assertIsNotNone(group.refresh_timer)
+        preferences.close(); self.drain(.1)
+        self.assertIsNone(group.refresh_timer)
+        self.assertEqual(GTK_WARNINGS, [])
 
     def test_phone_device_switches_use_saved_global_flags_and_post_exact_permissions(self):
         preferences = asb.Adw.Window(application=self.application)
