@@ -862,7 +862,8 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
           if (denied) { reject(403, denied); return; }
         }
         // Only with the text switch on does the dashboard carry the question text of a waiting Claude session.
-        const query = [url.searchParams.get('force') === '1' ? 'force=1' : '', settings.sendText === true ? 'text=1' : ''].filter(Boolean).join('&');
+        const query = [url.searchParams.get('force') === '1' ? 'force=1' : '',
+          settings.sendText === true ? 'text=1' : '', url.searchParams.get('archived') === '1' ? 'archived=1' : ''].filter(Boolean).join('&');
         const target = dashboard ? `/api/dashboard${query ? `?${query}` : ''}`
           : unread ? '/api/settings/unread' : `/api/threads/${match[1]}/${match[2]}`;
         // An open from the phone sends no activation token (brief WA item 5): the engine's spawn must not raise a window for a

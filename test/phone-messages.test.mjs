@@ -11,7 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { AppSourceRegistry } from '../src/app-sources.mjs';
 import { createPhoneGateway } from '../src/phone-gateway.mjs';
-import { createSwitchboardServer, loadSwitchboardDashboard } from '../src/switchboard.mjs';
+import { createSwitchboardServer, loadSwitchboardDashboard, QUESTION_TEXT } from '../src/switchboard.mjs';
 import { createRelaySupervisor } from '../src/machine-relay.mjs';
 import { parseClaudeChat } from '../src/claude-chat.mjs';
 import { freePort, phoneSessionId } from './helpers.mjs';
@@ -654,3 +654,32 @@ test('a connector device never sends the owner phone line: its message always na
   assert.equal(f.frames.some(({ message }) => message.text.startsWith('[Sent from the connector') && /owner's phone/.test(message.text)), false);
 });
 
+
+test('phone dashboard trims only unused fields and separates archived, active and local lists', async (t) => {
+  const omitted = ['sessionReference', 'appDeepLink', 'externalId', 'referenceScope', 'sourceId', 'sourceName',
+    'retainedUnreadSource', 'questionPending', 'retainedUnread', 'readStatus', 'nativeUnread', 'remoteCache', 'subagentCount',
+    'sourceNumber', 'opensInRune', 'openChoice', 'canResume', 'opensInKitty'];
+  const row = { ...Object.fromEntries(omitted.map((key) => [key, 'synthetic'])), id: 'local:1', title: 'Test', projectName: 'Project',
+    sourceLabel: 'Local', providerLabel: 'Claude', provider: 'claude-desktop-code', machineName: 'PC', state: 'idle', pending: true,
+    pendingSource: 'question', alert: 'input', [QUESTION_TEXT]: 'Ready?', updatedAtMs: 1000, canMessage: true };
+  const { base } = await fixture(t, { rows: [row, { ...row, id: 'local:2', archived: true }] });
+  const headers = { 'x-asb-phone-device-id': 'test' };
+  for (const query of ['', 'text=1']) {
+    const url = `${base}/api/dashboard?${query}`;
+    const local = await fetch(url);
+    const active = await fetch(url, { headers });
+    const all = await fetch(`${url}&archived=1`, { headers });
+    assert.equal(new Set([local, active, all].map((reply) => reply.headers.get('etag'))).size, 3);
+    const { threads } = await local.json();
+    assert.equal(threads.length, 2);
+    assert.ok(threads[0].sessionReference);
+    assert.equal(threads[1].archived, true);
+    const expected = threads.map((item) => Object.fromEntries(Object.entries(item).filter(([key]) => !omitted.includes(key))));
+    assert.deepEqual((await active.json()).threads, expected.slice(0, 1));
+    assert.deepEqual((await all.json()).threads, expected);
+    for (const key of ['pendingSource', 'id', 'title', 'projectName', 'sourceLabel', 'providerLabel', 'provider', 'machineName',
+      'state', 'pending', 'alert', 'updatedAtMs', 'canMessage']) assert.ok(key in expected[0], key);
+    assert.equal(expected[0].questionText, query ? 'Ready?' : undefined);
+    assert.deepEqual((await (await fetch(url)).json()).threads, threads);
+  }
+});
