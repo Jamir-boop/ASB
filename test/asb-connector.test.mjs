@@ -175,11 +175,13 @@ tlsTest('asb connector pair --message lets send_message reach a session through 
   assert.deepEqual([device.answer, device.approve, device.message], [false, false, true]);
   const { post, call } = await serve();
   const sent = await call('send_message', { session_id: 'row working/1', text: 'Run the tests again.' });
-  assert.deepEqual(sent, { isError: false, text: 'Sent. The session gets it the way it gets a message from a phone.' });
+  assert.deepEqual(sent, { isError: false, text: 'Sent. The session gets it with a first line that names this account as an AI account.' });
   assert.equal(messages.length, 1);
   assert.equal(messages[0].id, 'row working/1');
   assert.equal(messages[0].device, encodeURIComponent(DEVICE_NAME));
-  assert.equal(messages[0].body.text, 'Run the tests again.');
+  // The session must not take a cloud account's text for the owner's own words.
+  assert.equal(messages[0].body.text,
+    '[Sent from the connector account default (Claude Duet) through ASB. It is an AI account, not the owner.]\nRun the tests again.');
   assert.match(messages[0].body.messageId, /^[0-9a-f]{32}$/);
   assert.deepEqual(Object.keys(messages[0].body).sort(), ['messageId', 'text']);
 
@@ -355,7 +357,7 @@ tlsTest('two labels share one port, each with its own device, token, and message
   assert.equal(sent.isError, false);
   assert.equal(messages.length, 1);
   assert.equal(messages[0].device, encodeURIComponent('Claude connector (work-2)'));
-  assert.equal(messages[0].body.text, 'From work.');
+  assert.equal(messages[0].body.text, '[Sent from the connector account work-2 (Claude Duet) through ASB. It is an AI account, not the owner.]\nFrom work.');
   const refused = await call('send_message', { session_id: 'row-working', text: 'From default.' });
   assert.equal(refused.isError, true);
   assert.match(refused.text, /may not send messages.*allow messages for "Claude connector" in ASB Preferences > Phone/);

@@ -396,8 +396,10 @@ async function callTool(name, input, gateway, request, label, { duetDir, inboxDi
     const id = typeof input.session_id === 'string' ? encodeURIComponent(input.session_id) : '';
     if (!id || id.length > 512 || typeof input.text !== 'string' || !input.text.trim()) return result('Give session_id (a board row id) and text.', true);
     const reply = await request(gateway, `/phone/v1/threads/${id}/message`,
-      { method: 'POST', body: { messageId: randomBytes(16).toString('hex'), text: input.text } });
-    if (reply.status === 200) return result('Sent. The session gets it the way it gets a message from a phone.');
+      // The session must know that a cloud AI account sent this, not the owner (the engine checks the line for connector devices).
+      { method: 'POST', body: { messageId: randomBytes(16).toString('hex'),
+        text: `[Sent from the connector account ${identity.title} (${CONNECTOR_APPS[identity.app]}) through ASB. It is an AI account, not the owner.]\n${input.text}` } });
+    if (reply.status === 200) return result('Sent. The session gets it with a first line that names this account as an AI account.');
     // The two refusals that only the PC owner can change.
     if (reply.status === 403) return result(`${refused(reply)} The PC owner can allow messages for "${deviceName(label)}" in ASB Preferences > Phone.`, true);
     if (reply.status === 404) return result('Messages from phones are off in ASB on the PC. The PC owner turns on "Send messages from phones" in Preferences > Phone.', true);

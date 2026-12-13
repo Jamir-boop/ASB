@@ -4,6 +4,7 @@ ASB has its own release series.
 
 ## Unreleased
 
+- A message from a connector account (Claude Duet, ChatGPT) now starts with a line that names the account as an AI account, not the owner. It never says that it came from the owner's phone.
 - `asb connector pair` and `rename` let you set an app and title for each account. The board, `list`, and the connector show the account name.
 - `asb connector` has the new commands `public-url`, `rotate`, and `check`, and `--json` for the board. `pair --title` makes the label from the title. The service saves the last request and the client name of each label.
 - `inbox` and `duet_sync` of the connector stop when the device is removed in Preferences > Phone, or when ASB cannot answer (ASB is not running, or phone access is off).

@@ -630,3 +630,22 @@ test('contract H1: a Claude Code CLI row takes a phone message through the same 
   assert.deepEqual([notRow.status, await notRow.json()], [409, { error: 'This session cannot get messages from the phone.' }]);
   assert.equal(target.frames.length, 0);
 });
+
+test('a connector device never sends the owner phone line: its message always names an AI account', async (t) => {
+  const f = await fixture(t);
+  const as = (name) => ({ 'x-asb-phone-device-id': 'connector-1', 'x-asb-phone-device-name': encodeURIComponent(name) });
+  const line = '[Sent from the connector account Duet 2 (Claude Duet) through ASB. It is an AI account, not the owner.]';
+  // The connector writes the line with the account title: it stays as it is, in the native input and in the frame.
+  assert.equal((await f.send(newMessage({ text: `${line}\nRun the tests.` }), as('Claude connector (duet-2)'))).status, 200);
+  // Without the line (another client of the device token), the engine adds one with the device name.
+  assert.equal((await f.send(newMessage({ messageId: 'b'.repeat(32), text: 'Run the tests.' }), as('Claude connector'))).status, 200);
+  // A phone keeps the owner phone line in the frame and its plain native input.
+  assert.equal((await f.send(newMessage({ messageId: 'c'.repeat(32) }), as('Pixel'))).status, 200);
+  assert.deepEqual(f.frames.map(({ message, phoneInput }) => [message.text, phoneInput]), [
+    [`${line}\nRun the tests.`, `${line}\nRun the tests.`],
+    ['[Sent from the connector account Claude connector through ASB. It is an AI account, not the owner.]\nRun the tests.',
+      '[Sent from the connector account Claude connector through ASB. It is an AI account, not the owner.]\nRun the tests.'],
+    ["[Sent from the owner's phone (Pixel) through ASB.]\nHello from the phone.", 'Hello from the phone.']]);
+  assert.equal(f.frames.some(({ message }) => message.text.startsWith('[Sent from the connector') && /owner's phone/.test(message.text)), false);
+});
+
