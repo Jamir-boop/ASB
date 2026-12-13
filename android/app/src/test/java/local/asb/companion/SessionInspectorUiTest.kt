@@ -15,6 +15,9 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performSemanticsAction
+import java.util.concurrent.atomic.AtomicInteger
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -75,6 +78,8 @@ class SessionInspectorUiTest {
         state = "idle", chat = true, canOpen = true, reference = "asb:1/claude-desktop-code/local_1")
     @Volatile private var row = chat
     @Volatile private var sendText = true
+    private val hellos = AtomicInteger()
+    private var rows = emptyList<Thread>()
     private var tapsHandled = 0
     private val question = PhoneQuestion("a".repeat(32), listOf(QuestionItem("Test question?", "", listOf(QuestionOption("Yes")))))
     private val actions = Collections.synchronizedList(mutableListOf<Pair<String, String>>())
@@ -95,8 +100,11 @@ class SessionInspectorUiTest {
                         return MockResponse().setBody("{}")
                     }
                     return MockResponse().setBody(when {
-                        path.endsWith("/dashboard") -> AsbJson.encodeToString(Dashboard(1, threads = listOf(row)))
-                        path.endsWith("/hello") -> """{"api":1,"deviceId":"0123456789ab","sendText":$sendText}"""
+                        path.endsWith("/dashboard") -> AsbJson.encodeToString(Dashboard(1, threads = rows.ifEmpty { listOf(row) }))
+                        path.endsWith("/hello") -> {
+                            hellos.incrementAndGet()
+                            """{"api":1,"deviceId":"0123456789ab","sendText":$sendText}"""
+                        }
                         path.endsWith("/chat") -> """{"turns":[],"more":false}"""
                         else -> "{}"
                     })
@@ -115,14 +123,17 @@ class SessionInspectorUiTest {
         compose.setContent {
             AsbTheme(Palette()) {
                 SessionDashboardPoll(model)
+                var inChat by remember { mutableStateOf(false) }
                 var selected by remember { mutableStateOf<String?>(null) }
                 var pending by remember { mutableStateOf(if (tap) QuestionTap(notificationTag(shown.key, BIT_INPUT), System.currentTimeMillis()) else null) }
-                val id = selected
-                if (id == null) SessionsScreen(model, "Test PC", cardTextScale = 1f, backgroundCounts = false,
-                    onSettings = {}, onUsage = {}, onPairAgain = {}, onChat = { selected = it },
-                    questionTap = pending, onQuestionTapDone = { tapsHandled++; pending = null })
-                else ChatScreen(api, "", id, shown.takeIf { it.id == id }, listOf(shown), onBack = { selected = null },
-                    requestModel = model)
+                ScreenLayers(if (inChat) Screen.CHAT else Screen.SESSIONS, sessions = { covered ->
+                    SessionsScreen(model, "Test PC", cardTextScale = 1f, backgroundCounts = false, covered = covered,
+                        onSettings = {}, onUsage = {}, onPairAgain = {}, onChat = { selected = it; inChat = true },
+                        questionTap = pending, onQuestionTapDone = { tapsHandled++; pending = null })
+                }) {
+                    ChatScreen(api, "", selected!!, shown.takeIf { it.id == selected }, listOf(shown), onBack = { inChat = false },
+                        requestModel = model)
+                }
             }
         }
         waitFor { model.state.value.sendText == text }
@@ -141,6 +152,41 @@ class SessionInspectorUiTest {
 
     private fun waitForText(text: String) = waitFor {
         compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+    }
+
+    @Test fun backKeepsFirstRowAndPartialScrollOffset() {
+        rows = List(40) { chat.copy(id = "row_$it", title = "Session number $it.") }
+        show()
+        model.setFilter(model.state.value.filter.copy(query = "number"))
+        compose.onNodeWithText("number").assertExists()
+        val list = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex))
+        list.performScrollToIndex(10).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 37f) }
+        compose.waitForIdle()
+        val first = model.anchorId
+        assertTrue(!first.isNullOrEmpty())
+        val second = rows[rows.indexOfFirst { it.id == first } + 1]
+        val card = compose.onNode(hasContentDescription(second.title, substring = true) and hasClickAction())
+        val top = card.fetchSemanticsNode().positionInRoot.y
+        card.performClick()
+        waitForText(CHAT_EMPTY)
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("number").assertExists()
+        assertEquals(first, model.anchorId)
+        assertEquals(top, card.fetchSemanticsNode().positionInRoot.y)
+    }
+
+    @Test fun listHelloStopsUnderChatAndResumesOnBack() {
+        show()
+        card("Open chat").performClick()
+        waitForText(CHAT_EMPTY)
+        compose.waitForIdle()
+        val before = hellos.get()
+        compose.mainClock.advanceTimeBy(6_000)
+        compose.waitForIdle()
+        assertEquals(before, hellos.get())
+        compose.onNodeWithContentDescription("Back").performClick()
+        waitFor { hellos.get() > before }
     }
 
     @Test fun doubleZoomDoublesWorkingDotAndCornerCircle() {

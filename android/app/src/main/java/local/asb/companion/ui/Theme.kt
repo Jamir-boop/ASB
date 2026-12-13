@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.safeDrawing
@@ -76,6 +77,10 @@ val SafeContentInsets: WindowInsets
     @Composable get() = if (LocalUseCameraArea.current) WindowInsets.systemBars.union(WindowInsets.ime) else WindowInsets.safeDrawing
 val SafeTopBarInsets: WindowInsets
     @Composable get() = SafeContentInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+/** [SafeContentInsets] without the keyboard. A screen that uses it adds the keyboard with imePadding(), which reads it in layout. */
+val SafeContentInsetsNoIme: WindowInsets
+    @Composable get() = if (LocalUseCameraArea.current) WindowInsets.systemBars
+        else WindowInsets.systemBars.union(WindowInsets.displayCutout)
 
 fun hexColor(value: String): Color = Color(0xff000000L or value.substring(1).toLong(16))
 

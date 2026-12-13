@@ -250,9 +250,9 @@ class ApprovalCardTest {
     @Test fun aNotificationOfARowWithAQuestionAndAnApprovalSaysWaitingForApproval() {
         val both = Thread(id = "one", state = "waiting", questionAttention = true, actionRequired = true,
             actionAttention = true, approval = tool, question = question)
-        assertEquals("Waiting for approval · the PC", notificationTitle(both, BIT_INPUT, "the PC"))
+        assertEquals("Waiting for approval · the PC", notificationTitle(both, "the PC"))
         assertEquals("Needs your answer · the PC", notificationTitle(both.copy(actionRequired = false, actionAttention = false, approval = null),
-            BIT_INPUT, "the PC"))
+            "the PC"))
     }
 
     @Test fun aNotificationTapOpensARowWithAQuestionOrAnApproval() {

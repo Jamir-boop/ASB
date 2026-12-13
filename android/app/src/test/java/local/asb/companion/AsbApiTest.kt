@@ -24,6 +24,8 @@ import local.asb.companion.net.MemoryEngines
 import local.asb.companion.net.MemoryPaths
 import local.asb.companion.net.OLDER_ENGINE
 import local.asb.companion.net.offlineMessage
+import local.asb.companion.net.pinnedClient
+import local.asb.companion.net.pinnedConnections
 import local.asb.companion.net.sha256Hex
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.jsonObject
@@ -39,6 +41,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -95,6 +98,17 @@ class AsbApiTest {
         server.enqueue(MockResponse().setResponseCode(401).setBody("{}"))
         assertSame(AsbError.NotPaired, failure { api.hello() })
         assertTrue(revoked)
+    }
+
+    @Test fun archivedRowsAreOptInEvenOnForcedReads() = runBlocking {
+        val api = api()
+        for (force in listOf(false, true)) for (archived in listOf(false, true)) {
+            server.enqueue(MockResponse().setResponseCode(304))
+            api.dashboard(force = force, archived = archived)
+            val url = server.takeRequest().requestUrl!!
+            assertEquals(if (archived) "1" else null, url.queryParameter("archived"))
+            assertEquals(if (force) "1" else null, url.queryParameter("force"))
+        }
     }
 
     @Test fun notModifiedKeepsEtagAndForceQuery() = runBlocking {
@@ -213,6 +227,8 @@ class AsbApiTest {
         assertSame(AsbError.Throttled, failure { api().hello() })
         server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", server.url("/other")))
         assertTrue(failure { api().hello() } is AsbError.Server)
+        // DISCONNECT_AT_START needs a new socket, not the one shared with the redirect request.
+        pinnedConnections.evictAll()
         server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START))
         assertTrue(failure { api().hello() } is AsbError.Offline)
     }
@@ -609,6 +625,39 @@ class AsbApiTest {
         assertNull(api().hello("").sendText)
         server.enqueue(MockResponse().setBody(hello.dropLast(1) + ""","sendText":"true"}"""))
         assertNull(api().hello("").sendText)
+    }
+
+    @Test fun knownHelloKeepsTheLastReplyOfEachEngineForEveryApiOfThePairing() = runBlocking {
+        val b = peer("workLP")
+        val engines = MemoryEngines(listOf(b.engine))
+        val api = api(up, engines)
+        assertNull(api.knownHello(""))
+        assertNull(api.knownHello(b.engine.machineId))
+        server.enqueue(MockResponse().setBody(hello))
+        val paired = api.hello("")
+        b.server.enqueue(MockResponse().setBody(hello.dropLast(1) + ""","chatTools":true}"""))
+        val other = api.hello(b.engine.machineId)
+        assertTrue(other.chatTools)
+        assertEquals(paired, api.knownHello(""))
+        assertEquals(other, api.knownHello(b.engine.machineId))
+        // The next screen builds its own API object and starts with the same hellos.
+        assertEquals(other, api(up, engines).knownHello(b.engine.machineId))
+        // A reply that is not a hello keeps the last good one.
+        server.enqueue(MockResponse().setBody("not JSON"))
+        assertTrue(failure { api.hello("") } is AsbError.Server)
+        assertEquals(paired, api.knownHello(""))
+        // Another pairing (another pin) has none.
+        assertNull(api(pin = sha256Hex(HeldCertificate.Builder().build().certificate.encoded)).knownHello(""))
+    }
+
+    @Test fun everyApiOfOnePinSharesOneClientAndItsConnection() = runBlocking {
+        assertSame(pinnedClient(fingerprint), pinnedClient(fingerprint))
+        assertNotSame(pinnedClient(fingerprint), pinnedClient(sha256Hex(HeldCertificate.Builder().build().certificate.encoded)))
+        repeat(2) { server.enqueue(MockResponse().setBody(hello)) }
+        api().hello()
+        api().hello()
+        // Two API objects, one connection: the second request is the second one on the connection of the first.
+        assertEquals(listOf(0, 1), listOf(server.takeRequest().sequenceNumber, server.takeRequest().sequenceNumber))
     }
 
     @Test fun onlyA200DashboardReplyKeepsItsEtag() = runBlocking {

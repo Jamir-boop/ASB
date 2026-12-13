@@ -42,17 +42,12 @@ private fun inputKind(row: Thread, inputChange: InputChange?): InputChange =
     inputChange ?: if (actionNeedsAttention(row)) InputChange.APPROVAL else InputChange.QUESTION
 
 /** The card state word and the machine, for example `Needs your answer · studio-pc`. */
-internal fun notificationTitle(
-    row: Thread, kind: Int, serverName: String = "", inputChange: InputChange? = null,
-): String = when (kind) {
-    BIT_DONE -> "Done"
-    BIT_FAILED -> if (row.lastOutcome == "limit") "Usage limit" else if (row.processEnded) "Process ended" else "Failed"
-    else -> when (inputKind(row, inputChange)) {
+internal fun notificationTitle(row: Thread, serverName: String = "", inputChange: InputChange? = null): String =
+    when (inputKind(row, inputChange)) {
         InputChange.APPROVAL -> "Waiting for approval"
         InputChange.QUESTION -> "Needs your answer"
         InputChange.BOTH -> "Waiting for approval · Needs your answer"
-    }
-} + " · " + openMachine(row, serverName)
+    } + " · " + openMachine(row, serverName)
 
 /** The words of a notification; [bigText] is the expanded text, or null for none. */
 internal data class NotificationWords(val title: String, val text: String, val subText: String = "", val bigText: String? = null)
@@ -61,50 +56,33 @@ private fun Thread.notificationQuestionText(): String? =
     questionText.takeIf { it.isNotBlank() && (!muted || questionAttention) }
 
 /** The private version: the card words, and the question text while the PC sends it. */
-internal fun notificationWords(row: Thread, kind: Int, serverName: String, inputChange: InputChange? = null): NotificationWords =
-    NotificationWords(notificationTitle(row, kind, serverName, inputChange), cardTitle(row), row.sourceLabel,
-        if (kind == BIT_INPUT && inputChange != InputChange.APPROVAL) row.notificationQuestionText() else null)
+internal fun notificationWords(row: Thread, serverName: String, inputChange: InputChange? = null): NotificationWords =
+    NotificationWords(notificationTitle(row, serverName, inputChange), cardTitle(row), row.sourceLabel,
+        if (inputChange != InputChange.APPROVAL) row.notificationQuestionText() else null)
 
 /** The public version of the group summary and the connection notification. */
 internal val PUBLIC_WORDS = NotificationWords("ASB", "A session needs attention")
 
-/** The public version (lock screen) of a session notification: the kind only, no session words and no question. */
-internal fun publicWords(row: Thread, kind: Int): NotificationWords = NotificationWords("ASB", when (kind) {
-    BIT_DONE -> "A task is done"
-    BIT_FAILED -> if (row.lastOutcome == "limit") "A task hit a usage limit" else "A task failed"
-    else -> "A session needs your answer"
-})
+/** The public version (lock screen) of a session notification: no session words and no question. */
+internal val PUBLIC_INPUT_WORDS = NotificationWords("ASB", "A session needs your answer")
 
 /** What each kind covers: the channel descriptions and the Settings captions. */
-internal const val ABOUT_DONE = "A session finished a task."
 internal const val ABOUT_INPUT = "A session waits for your answer or approval."
 internal const val ABOUT_APPROVAL = "A session waits for your approval."
 internal const val ABOUT_QUESTION = "A session waits for your answer."
-internal const val ABOUT_FAILED = "A task failed or hit a usage limit."
 /** The Settings caption under the Live notification switch. */
 internal const val ABOUT_LIVE = "Shows the Pending and Working counts. Alerts come within seconds while it is on. " +
     "Without it, Android checks about every 15 minutes."
 
-internal fun notificationCategory(kind: Int): String = when (kind) {
-    BIT_DONE -> Notification.CATEGORY_STATUS
-    BIT_FAILED -> Notification.CATEGORY_ERROR
-    else -> Notification.CATEGORY_REMINDER
-}
-
-/** The group summary text from the child tags (`key:kind`), for example `3 alerts: 1 needs input · 1 failed · 1 done`. */
+/** The group summary text from the child tags (`key:kind`), for example `3 alerts: 2 needs input`. */
 internal fun summaryText(tags: Collection<String>): String {
-    val kinds = tags.mapNotNull { it.substringAfterLast(':', "").toIntOrNull() }
+    val input = tags.count { it.substringAfterLast(':', "").toIntOrNull() == BIT_INPUT }
     // The summary exists only for 2 or more children, so the word is always alerts.
-    return "${tags.size} alerts" + listOf(BIT_INPUT to "needs input", BIT_FAILED to "failed", BIT_DONE to "done")
-        .mapNotNull { (kind, word) -> kinds.count { it == kind }.takeIf { it > 0 }?.let { "$it $word" } }
-        .joinToString(" · ").let { if (it.isEmpty()) "" else ": $it" }
+    return "${tags.size} alerts" + if (input > 0) ": $input needs input" else ""
 }
 
-internal fun channelFor(kind: Int, inputChange: InputChange? = null): String = when (kind) {
-    BIT_DONE -> "asb_done"
-    BIT_FAILED -> "asb_failed"
-    else -> if (inputChange == InputChange.QUESTION) "asb_question" else "asb_input"
-}
+internal fun channelFor(inputChange: InputChange? = null): String =
+    if (inputChange == InputChange.QUESTION) "asb_question" else "asb_input"
 
 /** What a session notification shows; a post and a text-off re-post build from it, so the two are equal. */
 internal data class ChildSpec(
@@ -115,9 +93,9 @@ internal data class ChildSpec(
     val publicWhenMs: Long? get() = whenMs
 }
 
-internal fun childSpec(row: Thread, kind: Int, serverName: String, inputChange: InputChange? = null): ChildSpec = ChildSpec(
-    channelFor(kind, if (kind == BIT_INPUT) inputKind(row, inputChange) else null),
-    notificationWords(row, kind, serverName, inputChange), publicWords(row, kind), notificationCategory(kind), GROUP,
+internal fun childSpec(row: Thread, serverName: String, inputChange: InputChange? = null): ChildSpec = ChildSpec(
+    channelFor(inputKind(row, inputChange)),
+    notificationWords(row, serverName, inputChange), PUBLIC_INPUT_WORDS, Notification.CATEGORY_REMINDER, GROUP,
     listOfNotNull(("Open on PC" to "open").takeIf { row.canOpen },
         ("Mark read" to "mark-read").takeIf { rowMenuActions(row).any { it.action == "mark-read" } }))
 
@@ -174,14 +152,10 @@ class Notifier(private val app: AsbApp) {
                 description = about
             }
         manager.createNotificationChannels(listOf(
-            channel("asb_done", "Done", NotificationManager.IMPORTANCE_DEFAULT, "opencode_staplebops_01",
-                ABOUT_DONE),
             channel("asb_input", "Approvals", NotificationManager.IMPORTANCE_HIGH, "opencode_staplebops_02",
                 ABOUT_APPROVAL),
             channel("asb_question", "Questions", NotificationManager.IMPORTANCE_HIGH, "opencode_staplebops_04",
                 ABOUT_QUESTION),
-            channel("asb_failed", "Failed", NotificationManager.IMPORTANCE_DEFAULT, "opencode_nope_03",
-                ABOUT_FAILED),
             channel("asb_status", "Connection", NotificationManager.IMPORTANCE_LOW, null,
                 "The PC stopped answering or removed this phone."),
             channel("asb_live", "Live sessions", NotificationManager.IMPORTANCE_LOW, null,
@@ -190,6 +164,10 @@ class Notifier(private val app: AsbApp) {
                 setShowBadge(false)
             },
         ))
+        // Done and Failed no longer notify. Deleting their channels removes them from the system settings and takes their posted
+        // notifications with them.
+        manager.deleteNotificationChannel("asb_done")
+        manager.deleteNotificationChannel("asb_failed")
     }
 
     /** [engine] gave the rows of [events]; their actions go to it. */
@@ -198,18 +176,13 @@ class Notifier(private val app: AsbApp) {
         if (events.isEmpty() || !notificationsAllowed(app)) return
         val children = children().toMutableSet()
         for (event in events) {
+            // Only Needs input notifies. A Done or Failed result shows as a card mark, with no notification and no sound.
+            if (event.kind != BIT_INPUT || !app.store.notifyInput) continue
             val row = event.row
-            val on = when (event.kind) {
-                BIT_DONE -> app.store.notifyDone
-                BIT_FAILED -> app.store.notifyFailed
-                BIT_INPUT -> app.store.notifyInput
-                else -> false
-            }
-            if (!on) continue
             // The key, so the same session from another engine of the group replaces its notification.
             val tag = notificationTag(row.key, event.kind)
             val id = notificationId(row.key, event.kind)
-            val spec = childSpec(row, event.kind, app.store.serverName, event.inputChange)
+            val spec = childSpec(row, app.store.serverName, event.inputChange)
             if (show(tag, id, child(spec, event, engine, tag, id))) children.add(tag)
         }
         summary(children)
@@ -228,7 +201,7 @@ class Notifier(private val app: AsbApp) {
         }
         // The same group and channel as now, so the summary and the other children do not change.
         for ((child, row) in textOffReposts(active, threads, engine)) {
-            val spec = childSpec(row, BIT_INPUT, app.store.serverName)
+            val spec = childSpec(row, app.store.serverName)
             show(child.tag, child.id, child(
                 spec.copy(channel = child.channel ?: spec.channel, whenMs = child.whenMs, onlyAlertOnce = true, group = child.group),
                 Event(row, BIT_INPUT), engine, child.tag, child.id))

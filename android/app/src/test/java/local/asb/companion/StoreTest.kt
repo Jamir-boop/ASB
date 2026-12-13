@@ -260,8 +260,6 @@ class StoreTest {
         store.textScale = 1.3f
         store.backgroundCounts = true
         store.view = "compact"
-        store.notifyDone = false
-        store.notifyFailed = false
         store.notifyInput = false
         store.liveNotification = false
         store.useCameraArea = false
@@ -274,8 +272,6 @@ class StoreTest {
         assertTrue(next.backgroundCounts)
         assertEquals("compact", next.view)
         assertFalse(next.useCameraArea)
-        assertFalse(next.notifyDone)
-        assertFalse(next.notifyFailed)
         assertFalse(next.notifyInput)
         assertFalse(next.liveNotification)
     }
@@ -351,6 +347,26 @@ class StoreTest {
         store.saveBaselineIfPaired(token, "{}", "")
         store.clear()
         for (key in listOf("engines", "currentEngine", "currentEngineEndpoint", "baseline", "baselineEngine")) assertFalse(key, preferences.contains(key))
+    }
+
+    @Test fun aBaselineThatDidNotChangeIsNotWrittenAgain() {
+        val memory = MemoryPreferences(mutableMapOf("token" to token))
+        var edits = 0
+        val counting = object : SharedPreferences by memory {
+            override fun edit(): SharedPreferences.Editor { edits++; return memory.edit() }
+        }
+        val store = Store(counting, FakeTokenCipher())
+        store.saveBaselineIfPaired(token, """{"one":1}""", "")
+        // The first save also moved the token to its encrypted form; count from here.
+        val written = edits
+        store.saveBaselineIfPaired(token, """{"one":1}""", "")
+        assertEquals(written, edits)
+        store.saveBaselineIfPaired(token, """{"one":2}""", "")
+        assertEquals(written + 1, edits)
+        // The same marks of another engine are a new baseline.
+        store.saveBaselineIfPaired(token, """{"one":2}""", homeLp.machineId)
+        assertEquals(written + 2, edits)
+        assertEquals(mapOf("one" to Mark(2)), store.loadBaselineIfPaired(token, homeLp.machineId))
     }
 
     @Test fun aBaselineFromBeforeTheEnginesReadsAsNoneOnce() {

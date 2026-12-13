@@ -5,6 +5,7 @@ import java.net.InetSocketAddress
 import java.net.Proxy
 import java.security.cert.CertificateException
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.SSLPeerUnverifiedException
@@ -168,7 +169,6 @@ class AsbApi(
 ) {
     private val client = pinnedClient(fingerprint)
     private val fileUpload = client.newBuilder().readTimeout(100, TimeUnit.SECONDS).writeTimeout(65, TimeUnit.SECONDS).build()
-    private val clients = mutableMapOf(fingerprint to client)
     @Volatile private var pairedTriedAtMs: Long? = null
 
     /** The endpoint that answered last on the current engine, or null before the first answer on this network. */
@@ -181,6 +181,9 @@ class AsbApi(
     fun engineName(id: String): String? = if (id.isEmpty()) null else engines.list.firstOrNull { it.machineId == id }?.name
 
     companion object {
+        // The last hello of each engine, kept for the process: every screen builds its own AsbApi, so none starts with a hello.
+        private val knownHellos = ConcurrentHashMap<String, Hello>()
+
         suspend fun pair(info: PairingInfo, deviceName: String): PairReply {
             val api = AsbApi(MemoryPaths(info.addresses), info.port, info.fingerprint)
             val body = buildJsonObject { put("code", info.code); put("deviceName", deviceName) }
@@ -200,10 +203,14 @@ class AsbApi(
         private fun invalidReply(): Nothing = throw AsbError.Server("ASB sent an invalid response. Try again.")
     }
 
+    /** The hello that [hello] last read from [engine] ("" is the paired PC), or null before the first one; it is as old as that read. */
+    fun knownHello(engine: String): Hello? = knownHellos["$fingerprint/$engine"]
+
     /** Reads hello from [engine] only; null tries engines in order and updates saved endpoints and the engine list. */
     suspend fun hello(engine: String? = null): Hello {
         val response = request("hello", only = engine)
         val reply = validHello(response.body) ?: invalidReply()
+        knownHellos["$fingerprint/${response.engine}"] = reply
         if (engine == null) {
             // Only the paired PC gives the addresses of the pairing; another engine lists its own.
             if (response.engine.isEmpty()) {
@@ -235,11 +242,16 @@ class AsbApi(
         null
     }
 
-    suspend fun dashboard(etag: String? = null, force: Boolean = false, etagEngine: String = ""): DashboardResult {
-        val response = request("dashboard", etag = etag, etagEngine = etagEngine, force = force, allowNotModified = true)
+    suspend fun dashboard(etag: String? = null, force: Boolean = false, etagEngine: String = "",
+                          archived: Boolean = false): DashboardResult {
+        val response = request("dashboard", etag = etag, etagEngine = etagEngine, force = force, allowNotModified = true,
+            query = if (archived) mapOf("archived" to "1") else emptyMap())
         return if (response.code == 304) DashboardResult.NotModified
         // The list keys need unique row IDs; an engine with a reader bug can send a row twice. Keep the first.
-        else DashboardResult.Fetched(decode<Dashboard>(response.body).let { it.copy(threads = it.threads.distinctBy { row -> row.id }) },
+        // A board of hundreds of rows takes tens of milliseconds to decode, so the callers on Main do not wait for it.
+        else DashboardResult.Fetched(withContext(Dispatchers.Default) {
+            decode<Dashboard>(response.body).let { it.copy(threads = it.threads.distinctBy { row -> row.id }) }
+        },
             // Only a full 200 reply gives a snapshot to keep.
             response.etag.takeIf { response.code == 200 }, response.engine)
     }
@@ -358,7 +370,8 @@ class AsbApi(
         }
         // An unchanged log: the shown turns stay, and the size read is skipped.
         if (response.code == 304) return ChatResult.NotModified
-        val reply = try { parseChat(AsbJson.parseToJsonElement(response.body)) } catch (_: SerializationException) { null }
+        val reply = try { withContext(Dispatchers.Default) { parseChat(AsbJson.parseToJsonElement(response.body)) } }
+            catch (_: SerializationException) { null }
         return if (reply != null) ChatResult.Shown(reply, response.etag.takeIf { response.code == 200 }) else ChatResult.Failed
     }
 
@@ -461,8 +474,7 @@ class AsbApi(
     private fun engineTarget(engine: Engine): Target {
         val first = engines.endpoint?.takeIf { engines.current == engine.machineId && it in engine.addresses }
         val endpoints = first?.let { listOf(it) + (engine.addresses - it) } ?: engine.addresses
-        val pinned = synchronized(clients) { clients.getOrPut(engine.fingerprint) { pinnedClient(engine.fingerprint) } }
-        return Target(engine.machineId, endpoints, engine.port, pinned)
+        return Target(engine.machineId, endpoints, engine.port, pinnedClient(engine.fingerprint))
     }
 
     private fun target(id: String): Target? =

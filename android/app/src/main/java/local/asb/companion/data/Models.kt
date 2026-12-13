@@ -99,6 +99,8 @@ private object MessageListSerializer : JsonTransformingSerializer<List<Message>>
 @Serializable
 data class UndeliveredMessage(val atMs: Long, val reason: String, val preview: String)
 
+// Immutable for Compose: every field is a val and no list changes after the decode, so a card of an unchanged row is skipped.
+@androidx.compose.runtime.Immutable
 @Serializable
 data class Thread(
     val id: String = "",

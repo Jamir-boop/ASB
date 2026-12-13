@@ -74,12 +74,6 @@ class Store(private val preferences: SharedPreferences, private val tokenCipher:
     var baseline: String?
         get() = preferences.getString("baseline", null)
         set(value) { preferences.edit().putString("baseline", value).apply() }
-    var notifyDone: Boolean
-        get() = preferences.getBoolean("notifyDone", true)
-        set(value) { preferences.edit().putBoolean("notifyDone", value).apply() }
-    var notifyFailed: Boolean
-        get() = preferences.getBoolean("notifyFailed", true)
-        set(value) { preferences.edit().putBoolean("notifyFailed", value).apply() }
     var notifyInput: Boolean
         get() = preferences.getBoolean("notifyInput", true)
         set(value) { preferences.edit().putBoolean("notifyInput", value).apply() }
@@ -221,7 +215,10 @@ class Store(private val preferences: SharedPreferences, private val tokenCipher:
     // Each engine keeps its own read marks, so the first dashboard of another engine only starts a new baseline.
     @Synchronized
     fun saveBaselineIfPaired(token: String, value: String, engine: String) {
-        if (token.isNotEmpty() && this.token == token) preferences.edit().putString("baseline", value).putString("baselineEngine", engine).apply()
+        if (token.isEmpty() || this.token != token) return
+        // Most polls change nothing, so they write nothing.
+        if (baseline == value && preferences.getString("baselineEngine", null) == engine) return
+        preferences.edit().putString("baseline", value).putString("baselineEngine", engine).apply()
     }
 
     @Synchronized
@@ -248,8 +245,6 @@ class Store(private val preferences: SharedPreferences, private val tokenCipher:
             putFloat("textScale", textScale)
             putBoolean("backgroundCounts", backgroundCounts)
             putInt("cardZoom", cardZoom)
-            putBoolean("notifyDone", notifyDone)
-            putBoolean("notifyFailed", notifyFailed)
             putBoolean("notifyInput", notifyInput)
             putBoolean("liveNotification", liveNotification)
             putBoolean("useCameraArea", useCameraArea)

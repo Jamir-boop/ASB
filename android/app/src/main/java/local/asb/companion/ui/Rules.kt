@@ -168,17 +168,32 @@ fun providerIcon(provider: String): Int = when (provider) {
 }
 
 // The one-column list shows this many rows at first and this many more for each Show more; the rows that need you sort first.
-const val ROW_PAGE = 100
+// A search shows every match, so no match waits behind Show more.
+const val ROW_PAGE = 50
 
-fun pageRows(rows: List<Thread>, shown: Int): List<Thread> = rows.take(shown)
+fun pageRows(rows: List<Thread>, shown: Int, query: String): List<Thread> = if (query.isBlank()) rows.take(shown) else rows
 
 /** The number on Show more: the rows that one tap adds, at most one page. */
 fun showMoreCount(hiddenRows: Int): Int = minOf(hiddenRows, ROW_PAGE)
 
-// Port of filtered_rows
-fun filteredRows(threads: List<Thread>, f: Filter): List<Thread> {
+/** The test of [filteredRows] with no sort, so a count of rows does not pay for the sort. */
+private fun rowMatcher(f: Filter): (Thread) -> Boolean {
     val (query, app) = providerQuery(f.query, f.app)
     val workingOrUnread = f.pendingOnly && f.states == setOf("working")
+    return { row ->
+        (f.archived || !row.archived) &&
+            (!f.drawerOnly || row.drawer) &&
+            (app == "all" || row.provider == app) &&
+            (if (workingOrUnread) row.state == "working" || row.pending || row.unread || row.questionAttention
+             else row.state in f.states && (!f.pendingOnly || row.pending)) &&
+            (query.isEmpty() || query in casefold(listOf(
+                row.title, row.projectName, row.cwd, row.providerLabel, row.sourceLabel,
+            ).joinToString("\n")))
+    }
+}
+
+// Port of filtered_rows
+fun filteredRows(threads: List<Thread>, f: Filter): List<Thread> {
     fun bucket(row: Thread) = if (row.pending) 0 else when (row.state) {
         "working" -> 1
         "idle", "waiting" -> 2
@@ -193,16 +208,7 @@ fun filteredRows(threads: List<Thread>, f: Filter): List<Thread> {
             else -> 4
         }
     fun moment(row: Thread) = if (row.state == "working") row.workingSinceMs.coerceAtLeast(0) else maxOf(row.updatedAtMs, row.mutedAtMs)
-    return threads.filter { row ->
-        (f.archived || !row.archived) &&
-            (!f.drawerOnly || row.drawer) &&
-            (app == "all" || row.provider == app) &&
-            (if (workingOrUnread) row.state == "working" || row.pending || row.unread || row.questionAttention
-             else row.state in f.states && (!f.pendingOnly || row.pending)) &&
-            (query.isEmpty() || query in casefold(listOf(
-                row.title, row.projectName, row.cwd, row.providerLabel, row.sourceLabel,
-            ).joinToString("\n")))
-    }.sortedWith(
+    return threads.filter(rowMatcher(f)).sortedWith(
         compareBy<Thread> { !it.pinned }
             .thenBy { if (it.pinned) it.pinIndex else 0 }
             .thenBy { if (it.pinned) 0 else bucket(it) }
@@ -222,9 +228,9 @@ data class PillCounts(val pending: Int, val working: Int, val drawer: Int)
 fun pillCounts(threads: List<Thread>, f: Filter): PillCounts {
     val base = Filter(archived = f.archived)
     return PillCounts(
-        filteredRows(threads, base.copy(pendingOnly = true)).size,
-        filteredRows(threads, base.copy(states = setOf("working"))).size,
-        filteredRows(threads, base.copy(drawerOnly = true)).size,
+        threads.count(rowMatcher(base.copy(pendingOnly = true))),
+        threads.count(rowMatcher(base.copy(states = setOf("working")))),
+        threads.count(rowMatcher(base.copy(drawerOnly = true))),
     )
 }
 

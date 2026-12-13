@@ -3,9 +3,6 @@ package local.asb.companion
 import local.asb.companion.data.AsbJson
 import local.asb.companion.data.Dashboard
 import local.asb.companion.data.Thread
-import local.asb.companion.notify.BIT_DONE
-import local.asb.companion.notify.BIT_FAILED
-import local.asb.companion.notify.notificationTitle
 import local.asb.companion.ui.attentionIndicator
 import local.asb.companion.ui.indicatorMeaning
 import local.asb.companion.ui.rowPanelNote
@@ -29,7 +26,6 @@ class ProcessEndedTest {
         assertEquals("alert", attentionIndicator(ended))
         assertEquals("The Claude Code process ended during a task. Not read yet.", rowPanelNote(ended))
         assertEquals("Process ended during a task, unread", indicatorMeaning(ended, "alert"))
-        assertEquals("Process ended · the PC", notificationTitle(ended, BIT_FAILED))
         // In the drawer the stored mark is a dot with the same words.
         val drawer = ended.copy(unread = false, alert = false, drawer = true)
         assertEquals("dot", attentionIndicator(drawer, drawer = true))
@@ -39,11 +35,8 @@ class ProcessEndedTest {
         val failed = ended.copy(processEnded = false, state = "idle", lastOutcome = "failed")
         assertEquals("Failed. Not read yet.", rowPanelNote(failed))
         assertEquals("Failed task, unread", indicatorMeaning(failed, "alert"))
-        assertEquals("Failed · the PC", notificationTitle(failed, BIT_FAILED))
         val limit = failed.copy(lastOutcome = "limit")
         assertEquals("Usage limit stopped the task. Not read yet.", rowPanelNote(limit))
-        assertEquals("Usage limit · the PC", notificationTitle(limit, BIT_FAILED))
-        assertEquals("Done · the PC", notificationTitle(ended, BIT_DONE))
     }
 
     @Test fun aReadProcessEndIsAQuietUnknownRow() {

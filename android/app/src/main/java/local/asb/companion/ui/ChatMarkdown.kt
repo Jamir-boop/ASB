@@ -1,5 +1,6 @@
 package local.asb.companion.ui
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
@@ -481,6 +482,11 @@ internal fun ChatMarkdown(
     }
 }
 
+/** The styled text of an inline run, parsed once for [text] and [colors]: a fold tap recomposes every visible block. */
+@Composable
+private fun rememberInline(text: String, colors: ActivityColors): AnnotatedString =
+    remember(text, colors) { mdAnnotated(mdInline(text), colors) }
+
 @Composable
 private fun MdBlockView(
     block: MdBlock,
@@ -490,12 +496,15 @@ private fun MdBlockView(
     blockKey: String,
 ) {
     when (block) {
-        is MdBlock.Heading -> Text(mdAnnotated(mdInline(block.text), colors), fontSize = headingSizeSp(block.level).sp,
+        is MdBlock.Heading -> Text(rememberInline(block.text, colors), fontSize = headingSizeSp(block.level).sp,
             fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, letterSpacing = 0.sp,
             color = colors.text, modifier = Modifier.semantics(mergeDescendants = true) { heading() })
-        is MdBlock.Paragraph -> Text(mdAnnotated(mdInline(block.text), colors), fontSize = 14.sp, lineHeight = 22.sp,
+        is MdBlock.Paragraph -> Text(rememberInline(block.text, colors), fontSize = 14.sp, lineHeight = 22.sp,
             fontFamily = FontFamily.Monospace, letterSpacing = 0.sp, color = colors.text)
-        is MdBlock.Code -> Box(Modifier.fillMaxWidth().background(colors.track, RoundedCornerShape(4.dp))) {
+        // Only a block that folds changes its height by a tap. A smaller block that grows with a turn must not animate: the scroll
+        // to the end would run before the animation ends and stop short.
+        is MdBlock.Code -> Box(Modifier.fillMaxWidth().background(colors.track, RoundedCornerShape(4.dp))
+            .then(if (shouldFoldCode(block.code)) Modifier.animateContentSize() else Modifier)) {
             val scroll = rememberScrollState()
             val lineCount = codeLineCount(block.code)
             val foldable = lineCount > CODE_FOLD_THRESHOLD
@@ -560,7 +569,7 @@ private fun MdTableView(table: MdBlock.Table, colors: ActivityColors) {
         Layout(modifier = Modifier.fillMaxWidth().horizontalScroll(scroll), content = {
             rows.forEachIndexed { row, cells ->
                 cells.forEachIndexed { column, cell ->
-                    Text(mdAnnotated(mdInline(cell), colors), fontSize = 13.sp, color = colors.text,
+                    Text(rememberInline(cell, colors), fontSize = 13.sp, color = colors.text,
                         fontFamily = FontFamily.Monospace, letterSpacing = 0.sp,
                         fontWeight = if (row == 0) FontWeight.SemiBold else null,
                         textAlign = table.alignments.getOrElse(column) { TextAlign.Start },
@@ -644,7 +653,7 @@ private fun MdEntryView(entry: MdEntry, colors: ActivityColors) {
         val marker = entry.task?.let { if (it) "☑" else "☐" } ?: entry.marker
         Text(marker, fontSize = 14.sp, lineHeight = 22.sp, fontFamily = FontFamily.Monospace, letterSpacing = 0.sp,
             color = colors.muted, modifier = Modifier.padding(end = 6.dp))
-        Text(mdAnnotated(mdInline(entry.text), colors), fontSize = 14.sp, lineHeight = 22.sp, color = colors.text,
+        Text(rememberInline(entry.text, colors), fontSize = 14.sp, lineHeight = 22.sp, color = colors.text,
             fontFamily = FontFamily.Monospace, letterSpacing = 0.sp, modifier = Modifier.weight(1f))
     }
 }

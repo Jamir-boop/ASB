@@ -18,6 +18,7 @@ import local.asb.companion.data.otherEngines
 import local.asb.companion.net.AsbApi
 import local.asb.companion.net.Engines
 import local.asb.companion.net.Paths
+import local.asb.companion.net.pinnedClient
 import local.asb.companion.net.pinnedConnections
 import local.asb.companion.notify.CheckWorker
 import local.asb.companion.notify.LiveUpdate
@@ -51,6 +52,10 @@ open class AsbApp : Application() {
         backgroundCounts = store.backgroundCounts
         liveNotification = store.liveNotification
         useCameraArea = store.useCameraArea
+        // Build the TLS client now, off the main thread, so the first request does not wait for it. It reads only the saved pin:
+        // Store.token can migrate or discard the token, so it stays out of this thread.
+        val pin = store.fingerprint
+        if (pin.isNotEmpty() && !store.revoked) Thread { runCatching { pinnedClient(pin) } }.start()
         notifier.createChannels()
         CheckWorker.schedule(this)
         // Registered on the Application for the whole process (no activity to leak), so the

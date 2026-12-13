@@ -17,6 +17,20 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.AnimatedContentTransitionScope.SlideDirection
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.updateTransition
+import androidx.compose.foundation.background
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -52,6 +66,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -183,7 +198,10 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Screen { VERIFY, SESSIONS, CONNECTION, CHAT, USAGE }
+internal enum class Screen { VERIFY, SESSIONS, CONNECTION, CHAT, USAGE }
+
+internal fun startScreen(hasEndpoint: Boolean, revoked: Boolean) =
+    if (hasEndpoint && !revoked) Screen.SESSIONS else Screen.VERIFY
 
 @Composable
 private fun PairedApp(
@@ -198,7 +216,7 @@ private fun PairedApp(
     val token = store.token
     val deviceId = store.deviceId
     val api = remember(deviceId, token) { app.api() }
-    var screen by rememberSaveable(deviceId) { mutableStateOf(Screen.VERIFY) }
+    var screen by rememberSaveable(deviceId) { mutableStateOf(startScreen(store.currentEndpoint != null, store.revoked)) }
     var serverName by rememberSaveable(deviceId) { mutableStateOf(store.serverName) }
     var chatRow by rememberSaveable(deviceId) { mutableStateOf<String?>(null) }
     // A tap that comes while another screen shows opens the app as before, with no inspector.
@@ -246,41 +264,87 @@ private fun PairedApp(
         // Chat and Usage read from the engine that supplied the dashboard.
         val sessionState = sessionsModel.state.collectAsStateWithLifecycle().value
         val engine = sessionState.engine
-        if (screen == Screen.SESSIONS || screen == Screen.CHAT) SessionDashboardPoll(sessionsModel)
-        if (screen == Screen.CHAT && chatRow != null && !sessionState.revoked) {
-            // The dashboard row gives the composer its canMessage and its state; a row that leaves the board drops the composer.
-            val chatThread = sessionState.dashboard?.threads?.firstOrNull { it.id == chatRow }
-            ChatScreen(api, engine, chatRow!!, chatThread, sessionState.dashboard?.threads.orEmpty(),
-                onBack = { screen = Screen.SESSIONS }, requestModel = sessionsModel, offline = sessionState.offline)
-        } else if (screen == Screen.USAGE) {
-            UsageScreen(api, engine, onBack = { screen = Screen.SESSIONS })
-        } else if (screen == Screen.CONNECTION) {
-            SettingsScreen(store, api, notificationsAllowed,
-                onBack = { screen = Screen.SESSIONS },
-                onUnpair = unpair,
-                onRequestNotificationPermission = onRequestNotificationPermission,
-                onCheckNow = { CheckWorker.checkNow(app) },
-                onPersistentUnreadChanged = sessionsModel::refresh,
-                onViewChanged = sessionsModel::setView,
-                onPetChanged = sessionsModel::setPet,
-                onTextScaleChanged = app::useTextScale,
-                backgroundCounts = app.backgroundCounts,
-                onBackgroundCountsChanged = app::useBackgroundCounts,
-                useCameraArea = app.useCameraArea,
-                onUseCameraAreaChanged = app::chooseCameraArea,
-                liveNotification = app.liveNotification,
-                onLiveNotificationChanged = app::useLiveNotification,
-            )
-        } else {
+        SessionDashboardPoll(sessionsModel)
+        val shown = when {
+            sessionState.revoked -> Screen.SESSIONS
+            screen == Screen.CHAT && chatRow != null -> Screen.CHAT
+            screen == Screen.USAGE || screen == Screen.CONNECTION -> screen
+            else -> Screen.SESSIONS
+        }
+        ScreenLayers(shown, sessions = { covered ->
             SessionsScreen(sessionsModel, serverName, cardTextScale = app.textScale, backgroundCounts = app.backgroundCounts,
+                covered = covered,
                 onSettings = { screen = Screen.CONNECTION },
                 onChat = { chatRow = it; screen = Screen.CHAT },
                 onUsage = { screen = Screen.USAGE },
                 onPairAgain = unpair,
-                questionTap = questionTap,
+                questionTap = questionTap.takeIf { shown == Screen.SESSIONS },
                 onQuestionTapDone = onQuestionTapDone)
+        }) { target ->
+            when (target) {
+                Screen.CHAT -> {
+                    // The dashboard row gives the composer its canMessage and its state; a row that leaves the board drops the composer.
+                    val chatThread = sessionState.dashboard?.threads?.firstOrNull { it.id == chatRow }
+                    ChatScreen(api, engine, chatRow!!, chatThread, sessionState.dashboard?.threads.orEmpty(),
+                        onBack = { screen = Screen.SESSIONS }, requestModel = sessionsModel, offline = sessionState.offline)
+                }
+                Screen.USAGE -> UsageScreen(api, engine, onBack = { screen = Screen.SESSIONS })
+                Screen.CONNECTION -> SettingsScreen(store, api, notificationsAllowed,
+                    onBack = { screen = Screen.SESSIONS },
+                    onUnpair = unpair,
+                    onRequestNotificationPermission = onRequestNotificationPermission,
+                    onCheckNow = { CheckWorker.checkNow(app) },
+                    onPersistentUnreadChanged = sessionsModel::refresh,
+                    onViewChanged = sessionsModel::setView,
+                    onPetChanged = sessionsModel::setPet,
+                    onTextScaleChanged = app::useTextScale,
+                    backgroundCounts = app.backgroundCounts,
+                    onBackgroundCountsChanged = app::useBackgroundCounts,
+                    useCameraArea = app.useCameraArea,
+                    onUseCameraAreaChanged = app::chooseCameraArea,
+                    liveNotification = app.liveNotification,
+                    onLiveNotificationChanged = app::useLiveNotification,
+                )
+                else -> Unit
+            }
         }
     }
+}
+
+@Composable
+internal fun ScreenLayers(shown: Screen, sessions: @Composable (Boolean) -> Unit, detail: @Composable (Screen) -> Unit) {
+    val transition = updateTransition(shown, label = "screen")
+    Box(Modifier.fillMaxSize()) {
+        sessions(shown.isDetail() && transition.currentState == shown && !transition.isRunning)
+        // Block touches even in the strip exposed by a sliding detail.
+        if (shown.isDetail() || transition.currentState.isDetail()) Box(Modifier.fillMaxSize().pointerInput(Unit) {})
+        transition.AnimatedContent(Modifier.fillMaxSize(), transitionSpec = { switchScreen() }) { target ->
+            if (target.isDetail()) Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
+                .then(if (target != shown) Modifier.clearAndSetSemantics {} else Modifier)) {
+                detail(target)
+            }
+        }
+    }
+}
+
+// Material 3 emphasized decelerate and accelerate curves.
+private val EnterEase = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)
+private val ExitEase = CubicBezierEasing(0.3f, 0f, 0.8f, 0.15f)
+private fun Screen.isDetail() = this == Screen.CHAT || this == Screen.USAGE || this == Screen.CONNECTION
+
+private fun AnimatedContentTransitionScope<Screen>.switchScreen(): ContentTransform = when {
+    // Push: the detail screen slides in over the list. The list stays opaque and still until the slide ends, so the window
+    // background never shows through.
+    targetState.isDetail() && !initialState.isDetail() ->
+        (slideIntoContainer(SlideDirection.Start, tween(280, easing = EnterEase)) { it / 8 } +
+            fadeIn(tween(200, easing = EnterEase))) togetherWith ExitTransition.KeepUntilTransitionsFinished
+    // Pop: the detail screen slides out over the list, which is already composed under it.
+    !targetState.isDetail() && initialState.isDetail() ->
+        ContentTransform(EnterTransition.None,
+            slideOutOfContainer(SlideDirection.End, tween(200, easing = ExitEase)) { it / 8 } +
+                fadeOut(tween(200, easing = ExitEase)),
+            targetContentZIndex = -1f)
+    else -> fadeIn(tween(150)) togetherWith fadeOut(tween(100))
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

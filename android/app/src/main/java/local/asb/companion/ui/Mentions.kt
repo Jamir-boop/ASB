@@ -5,11 +5,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -232,10 +233,14 @@ internal fun mentionMaxVisibleRows(imeVisible: Boolean, windowHeight: Dp): Int =
 internal fun mentionSubtitle(item: MentionItem, nowMs: Long): String =
     listOf(item.provider, item.machine, idleAge(item.updatedAtMs, nowMs)).filter { it.isNotEmpty() }.joinToString(" · ")
 
-/** The mention list above the composer field: a header with the count and dismiss button, then a scrolling list of item buttons. */
+/**
+ * The mention list above the composer field: a header with the count and dismiss button, then a scrolling list of item buttons.
+ * [imeVisible] changes when the keyboard starts or ends its slide, not at each frame of it, so the list does not recompose then.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun MentionList(mention: Mention, colors: ActivityColors, onPick: (MentionItem) -> Unit,
-    onDismiss: () -> Unit = {}, imeVisible: Boolean = WindowInsets.ime.getBottom(LocalDensity.current) > 0) {
+    onDismiss: () -> Unit = {}, imeVisible: Boolean = WindowInsets.isImeVisible) {
     val rowHeights = remember { mutableStateMapOf<Int, Int>() }
     val windowHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
     val maxRows = mentionMaxVisibleRows(imeVisible, windowHeight)

@@ -1,0 +1,5 @@
+HSPLlocal/asb/companion/**->**(**)**
+Llocal/asb/companion/**;
+HSPLkotlinx/serialization/**->**(**)**
+HSPLokhttp3/**->**(**)**
+HSPLokio/**->**(**)**
