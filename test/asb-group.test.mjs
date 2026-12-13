@@ -9,6 +9,7 @@ import path from 'node:path';
 import { PassThrough, Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { main } from '../scripts/asb-group.mjs';
+import { main as features } from '../scripts/asb-features.mjs';
 import { main as setup } from '../scripts/asb-setup.mjs';
 import { readServiceRuntime } from '../scripts/asb-instance.mjs';
 import { buildJoinLink, groupPath } from '../src/machine-group.mjs';
@@ -29,7 +30,8 @@ const phone = { enabled: true, bindAddresses: ['192.168.1.10', '10.9.9.9'], port
 async function fixture(t, { service = false } = {}) {
   const home = await mkdtemp(path.join(os.tmpdir(), 'asb-group-cli-'));
   t.after(() => rm(home, { recursive: true, force: true }));
-  const env = { HOME: home, XDG_CONFIG_HOME: path.join(home, 'config'), XDG_RUNTIME_DIR: path.join(home, 'runtime'), ASB_NODE: process.execPath, PATH: '/usr/bin:/bin' };
+  const env = { HOME: home, XDG_DATA_HOME: path.join(home, 'data'), XDG_STATE_HOME: path.join(home, 'state'),
+    CLAUDE_CONFIG_DIR: path.join(home, '.claude'), XDG_CONFIG_HOME: path.join(home, 'config'), XDG_RUNTIME_DIR: path.join(home, 'runtime'), ASB_NODE: process.execPath, PATH: '/usr/bin:/bin' };
   const records = [];
   const replies = new Map([
     ['GET /api/group', [200, groupStatus]], ['POST /api/group/invite', [200, { link, fingerprint: '0123456789abcdef'.repeat(4), expiresAtMs: Date.now() + 600_000 }]],
@@ -222,6 +224,19 @@ test('asb phone status, pair, and remove use the phone routes and refuse an uncl
 });
 
 // Step 0 on Linux and Windows: a fake doctor, so that no test runs the Python probe, openssl, or reg.
+test('features add phone keeps saved listed addresses and remove uses the network disable request', async (t) => {
+  const state = await fixture(t, { service: true });
+  state.replies.set('GET /api/phone', [200, { ...phone, enabled: false, bindAddresses: ['10.147.0.1'] }]);
+  const out = [];
+  for (const action of ['add', 'remove']) {
+    assert.equal(await features([action, 'phone', '--json'], { env: state.env, print: (line) => out.push(line),
+      execFile: noProgram, read: async () => '' }), 0);
+    assert.equal(JSON.parse(out.at(-1)).results[0].result, 'done');
+  }
+  assert.equal(out.length, 2);
+  assert.deepEqual(state.posts().map(({ body }) => body), [true, false].map((enabled) => ({ enabled, bindAddresses: ['10.147.0.1'], port: 4630 })));
+});
+
 const doctorData = (status = 'ok') => ({ system: { name: 'Test Linux', family: 'debian', mode: 'normal' },
   checks: [{ id: 'node', group: 'Engine', status, detail: 'Node.js 24.0.0 (/usr/bin/node), built-in SQLite' }], advice: [] });
 const DOCTOR_LINES = ['ASB doctor: Test Linux, family debian', '', 'Engine', '  ok       Node.js 24.0.0 (/usr/bin/node), built-in SQLite'];
@@ -242,7 +257,12 @@ const BOARD_ONLY = 'To add ASB Bridge later, run: asb setup --only bridge';
 const BRIDGE_ONLY = 'The board is not set up. To add it, run: asb setup --only board';
 const BRIDGE_FAILURE = 'asb setup: ASB Bridge is not installed for every app. Fix the warnings above, then run asb setup --only bridge.';
 const EXISTING_BRIDGE = 'Setup does not change an existing ASB Bridge. To see its state, run: asb bridge status';
-const PARTS_LINES = ['Set up which parts of ASB?', '  1. Board and bridge', '  2. Board only', '  3. Bridge only'];
+const LATER = 'To add features later, run asb features add <id>, or open Preferences > Features.';
+const PROMPT = 'Enter numbers, or press Enter for none: ';
+const FEATURE_LINES = ['ASB is set up: the board lists and opens your sessions.', 'Add features? Each one is off until you pick it.',
+  '  1. ASB Bridge (not available)', '  2. Phone access (off)', '  3. Phone answers and approvals (not available)',
+  '  4. Antigravity CLI sessions (not available)', '  5. GNOME top bar (not available)', '  6. Machine group (off)',
+  '  7. Claude and ChatGPT accounts (off)'];
 const CODEX_NEXT = 'Next: open Codex, go to Plugins > ASB Bridge, and trust both hooks. Then restart Codex.';
 const OPENCODE_NEXT = 'OpenCode loads the plugin by itself. A session shows to other agents after it runs a turn.';
 const UPGRADE_NEXT = 'After an ASB upgrade, run the install command again with the same targets.';
@@ -253,7 +273,7 @@ async function runSetup(state, args, { platform = 'linux', answer = '', input = 
   bridgeStatus = async () => NO_APPS,
   bridgeInstall = async (options) => ({ codex: (options.codexHomes || []).map((home) => ({ home, installed: true })),
     claude: options.claudeHome ? { installed: true } : null, opencode: options.opencode ? { installed: true, version: '1.2.3' } : null }),
-  execFile = noProgram, read = async () => '' } = {}) {
+  execFile = noProgram, read = async () => '', ...options } = {}) {
   const out = [];
   const err = [];
   const installs = [];
@@ -267,7 +287,7 @@ async function runSetup(state, args, { platform = 'linux', answer = '', input = 
     installService: async (argv) => { installs.push(['service', argv]); return 0; },
     installEngine: async (argv) => { installs.push(['engine', argv]); return 0; },
     find: (env) => readServiceRuntime(env), doctor: () => { doctorCalls++; return doctor(); }, execFile: (file, argv, options) => { calls.push([file, ...argv]); return execFile(file, argv, options); },
-    read, bridgeStatus: () => { bridgeStatusCalls++; return bridgeStatus(); },
+    ...options, read, bridgeStatus: () => { bridgeStatusCalls++; return bridgeStatus(); },
     bridgeInstall: (options) => { bridgeInstalls.push(options); return bridgeInstall(options); } });
   // `out` leaves out the lines of the default doctor (four on Linux, six on Windows); `all` has them.
   return { code, out: out.slice(doctorCalls ? (platform === 'win32' ? WINDOWS_DOCTOR_LINES : DOCTOR_LINES).length : 0),
@@ -293,7 +313,7 @@ test('asb setup step 0 prints the doctor output on Linux and Windows and stops w
 test('asb setup on Windows prints the doctor lines for a missing board and goes on', async (t) => {
   const state = await fixture(t);
   const advice = ['Install MSYS2 and the board packages:', '  winget install --id MSYS2.MSYS2 -e'];
-  const result = await runSetup(state, ['--yes'], { platform: 'win32', doctor: async () => windowsDoctorData({ window: 'missing', advice }) });
+  const result = await runSetup(state, ['--yes', '--add', 'phone'], { platform: 'win32', doctor: async () => windowsDoctorData({ window: 'missing', advice }) });
   assert.equal(result.code, 0, result.err.join('\n'));
   assert.deepEqual(result.installs, [['engine', ['install']]]);
   assert.deepEqual(result.all.slice(0, 10), [...WINDOWS_DOCTOR_LINES.slice(0, 5), '  missing  PyGObject', '', ...advice,
@@ -305,12 +325,11 @@ test('asb setup installs the autostart, turns on the chosen addresses, and print
   const state = await fixture(t);
   const off = { ...phone, enabled: false, bindAddresses: [] };
   state.replies.set('GET /api/phone', [200, off]);
-  const linux = await runSetup(state, ['--yes']);
+  const linux = await runSetup(state, ['--yes', '--add', 'phone']);
   assert.equal(linux.code, 0, linux.err.join('\n'));
   assert.deepEqual(linux.installs, [['service', ['install']]]);
   assert.deepEqual(linux.all.slice(0, DOCTOR_LINES.length), DOCTOR_LINES);
-  assert.deepEqual(linux.out, ['Network access is on, port 4630: 192.168.1.10 (lan).', NO_APPS_LINE,
-    "On a machine in the group: asb group invite. Here: asb group join '<link>' --name <name>."]);
+  assert.deepEqual(linux.out, ['Network access is on, port 4630: 192.168.1.10 (lan).', 'Phone access: Phone access is on.', LATER]);
   const chosen = await runSetup(state, ['--address', '10.147.0.1', '--address', '192.168.1.10', '--yes']);
   assert.equal(chosen.code, 0);
   const asked = await runSetup(state, ['--only', 'board'], { answer: '2\n' });
@@ -319,22 +338,22 @@ test('asb setup installs the autostart, turns on the chosen addresses, and print
   const kept = await runSetup(state, ['--only', 'board'], { answer: '' });
   assert.equal(kept.code, 0);
   state.replies.set('GET /api/phone', [200, phone]);
-  const windows = await runSetup(state, ['--yes'], { platform: 'win32' });
+  const windows = await runSetup(state, ['--yes', '--add', 'phone'], { platform: 'win32' });
   assert.equal(windows.code, 0);
   assert.deepEqual(windows.installs, [['engine', ['install']]]);
   assert.deepEqual(windows.all.slice(0, WINDOWS_DOCTOR_LINES.length), WINDOWS_DOCTOR_LINES);
   assert.deepEqual(windows.out.slice(1), ['Run this command in an administrator PowerShell to let other machines and phones reach ASB:',
     '  New-NetFirewallRule -DisplayName "ASB engine" -Direction Inbound -Action Allow -Protocol TCP -LocalPort 4630 -LocalAddress 192.168.1.10 '
       + '-Program "C:\\Program Files\\nodejs\\node.exe"',
-    'Windows can already allow node.exe on private networks; then this rule is not needed.', NO_APPS_LINE,
-    'On a machine in the group: asb group invite. Here: asb group join --name <name>, then paste the link.']);
+    'Windows can already allow node.exe on private networks; then this rule is not needed.', 'Phone access: Phone access is on.', LATER]);
   assert.deepEqual(state.posts().map((item) => item.body), [
     { enabled: true, bindAddresses: ['192.168.1.10'], port: 4630 }, { enabled: true, bindAddresses: ['10.147.0.1', '192.168.1.10'], port: 4630 },
     { enabled: true, bindAddresses: ['10.147.0.1'], port: 4630 }, { enabled: true, bindAddresses: ['192.168.1.10'], port: 4630 },
     // --yes keeps the saved selection that is on this PC now.
     { enabled: true, bindAddresses: ['192.168.1.10'], port: 4630 }]);
   const wrong = await runSetup(state, ['--address', '192.168.1.99']);
-  assert.deepEqual([wrong.code, wrong.err], [1, ['asb setup: Choose network addresses on this PC: 192.168.1.10, 10.147.0.1.']]);
+  assert.equal(wrong.out[0], 'Phone access: Choose network addresses on this PC: 192.168.1.10, 10.147.0.1.');
+  assert.deepEqual([wrong.code, wrong.err], [1, ['asb setup: Some features are not set up: phone. Fix the warnings above, then run asb features add phone.']]);
   const badNumber = await runSetup(state, ['--only', 'board'], { answer: '7\n' });
   assert.deepEqual([badNumber.code, badNumber.err], [1, ['asb setup: Enter numbers from 1 to 2.']]);
   assert.equal((await runSetup(state, ['--address'])).code, 2);
@@ -357,8 +376,7 @@ test('asb setup on Linux prints the firewalld rule for the chosen addresses and 
   const rule = (address) => `--add-rich-rule='rule family="ipv4" destination address="${address}" port port="4630" protocol="tcp" accept'`;
   assert.deepEqual(result.out, ['Network access is on, port 4630: 192.168.1.10 (lan).', 'Phone access and machine links through firewalld:',
     `  sudo firewall-cmd --permanent --zone=home ${rule('192.168.1.10')}`, `  sudo firewall-cmd --permanent ${rule('10.147.0.1')}`,
-    '  sudo firewall-cmd --reload', NO_APPS_LINE,
-    "On a machine in the group: asb group invite. Here: asb group join '<link>' --name <name>."]);
+    '  sudo firewall-cmd --reload', 'Phone access: Phone access is on.', LATER]);
   assert.deepEqual(result.calls, [['firewall-cmd', '--state'], ['firewall-cmd', '--get-zone-of-interface=wlan0'],
     ['firewall-cmd', '--get-zone-of-interface=ztabc']]);
   assert.deepEqual(reads, []);
@@ -381,92 +399,78 @@ const assertNoSetup = (result, state) => {
 
 test('asb setup validates parts arguments before anything runs', async (t) => {
   const state = await fixture(t);
-  for (const args of [['--only'], ['--only', 'x'], ['--only', 'board', '--only', 'bridge'],
+  for (const args of [['--add'], ['--add', ''], ['--add', 'bridge,'], ['--add', 'unknown'], ['--only', 'board', '--add', 'phone'], ['--only'], ['--only', 'x'], ['--only', 'board', '--only', 'bridge'],
     ['--only', 'bridge', '--address', '192.168.1.10'], ['--yes', '--yes'], ['--unknown'], ['--address']]) {
     const result = await runSetup(state, args);
     assert.equal(result.code, 2, args.join(' '));
-    assert.deepEqual(result.err, ['Usage: asb setup [--yes] [--only board|bridge] [--address <address>]...']);
+    assert.deepEqual(result.err, ['Usage: asb setup [--yes] [--add <id>[,<id>...]]... [--address <address>]... | --only board|bridge [--yes] [--address <address>]...']);
     assert.deepEqual(result.all, []);
     assert.deepEqual(result.prompts, []);
     assertNoSetup(result, state);
   }
 });
 
-test('asb setup parts question accepts empty input, EOF, and trimmed 1, 2, 3', async (t) => {
-  for (const answer of ['', '\n', ' 1 \n', ' 2 \n', ' 3 \n']) {
+test('asb setup prints all features after core setup and adds none for empty input, EOF or a failed read', async (t) => {
+  for (const input of [Readable.from([]), Readable.from(['\n']), new Readable({ read() { this.destroy(new Error('input failed')); } })]) {
     const state = await fixture(t);
-    const result = await runSetup(state, [], { answer });
-    assert.equal(result.code, 0, result.err.join('\n'));
-    assert.deepEqual(result.all.slice(0, 4), PARTS_LINES);
-    assert.equal(result.prompts[0], 'Enter a number [1]: ');
-    if (answer.trim() === '3') {
-      assert.equal(result.doctorCalls, 0);
-      assert.deepEqual(result.installs, []);
-      assert.deepEqual(state.records, []);
-      assert.deepEqual(result.all, [...PARTS_LINES, NO_APPS_LINE, BRIDGE_ONLY]);
-      assert.deepEqual(result.prompts, ['Enter a number [1]: ']);
-    } else {
-      assert.equal(result.doctorCalls, 1);
-      assert.deepEqual(result.installs, [['service', ['install']]]);
-      assert.equal(state.posts().length, 1);
-      assert.equal(result.all.at(-1), GROUP_HINT);
-      assert.equal(result.prompts.length, 2);
-    }
-    assert.equal(result.bridgeStatusCalls, answer.trim() === '2' ? 0 : 1);
+    const result = await runSetup(state, [], { input });
+    assert.equal(result.code, 0);
+    assert.deepEqual(result.all, [...DOCTOR_LINES, ...FEATURE_LINES, LATER]);
+    assert.deepEqual(result.prompts, [PROMPT]);
+    assert.deepEqual(result.installs, [['service', ['install']]]);
+    assert.deepEqual(state.records, []);
     assert.deepEqual(result.bridgeInstalls, []);
-    if (answer.trim() === '2') assert.deepEqual(result.all.slice(-2), [BOARD_ONLY, GROUP_HINT]);
   }
 });
 
-test('asb setup rejects invalid parts and bridge-only addresses without changes', async (t) => {
+test('asb setup rejects invalid numbers before adding any feature', async (t) => {
   const state = await fixture(t);
-  for (const [args, answer, message] of [[[], '4\n', 'Enter a number from 1 to 3.'],
-    [['--address', '192.168.1.10'], '3\n', 'Bridge only does not use --address.']]) {
-    const result = await runSetup(state, args, { answer });
+  for (const answer of ['9', '2 2', '2 x', '0']) {
+    const result = await runSetup(state, [], { answer });
     assert.equal(result.code, 1);
-    assert.deepEqual(result.err, [`asb setup: ${message}`]);
-    assert.deepEqual(result.all, PARTS_LINES);
-    assert.deepEqual(result.prompts, ['Enter a number [1]: ']);
-    assertNoSetup(result, state);
+    assert.deepEqual(result.err, ['asb setup: Enter numbers from 1 to 7.']);
+    assert.deepEqual(result.bridgeInstalls, []);
+    assert.deepEqual(state.records, []);
   }
 });
 
-test('asb setup --yes selects both without a question or an input read', async (t) => {
+test('asb setup --yes only installs autostart and waits for the engine', async (t) => {
   const state = await fixture(t);
   const input = new Readable({ read() { assert.fail('--yes must not read input'); } });
-  const result = await runSetup(state, ['--yes'], { input });
+  let calls = 0;
+  const hook = () => { calls++; };
+  let waited = false;
+  const result = await runSetup(state, ['--yes'], { input, claudeHook: hook, codexHook: hook, agyHookSetup: hook,
+    find: () => { waited = true; return {}; } });
   assert.equal(result.code, 0);
-  assert.equal(result.doctorCalls, 1);
-  assert.equal(result.bridgeStatusCalls, 1);
-  assert.deepEqual(result.prompts, []);
-  assert.ok(!result.all.includes(PARTS_LINES[0]));
-  assert.deepEqual(result.all.slice(-2), [NO_APPS_LINE, GROUP_HINT]);
+  assert.ok(waited);
+  assert.equal(calls + result.bridgeStatusCalls, 0);
+  assert.deepEqual(result.installs, [['service', ['install']]]);
+  assert.deepEqual(result.all, [...DOCTOR_LINES, LATER]);
+  assert.deepEqual([...result.prompts, ...result.calls, ...state.records, ...result.bridgeInstalls], []);
   input.destroy();
 });
 
-test('asb setup defaults to both parts when the input stream fails', async (t) => {
+test('asb setup keeps the feature and address answers in one chunk', async (t) => {
   const state = await fixture(t);
-  const input = new Readable({ read() { this.destroy(new Error('input failed')); } });
-  const result = await runSetup(state, [], { input });
+  const result = await runSetup(state, [], { answer: '2\n2\n' });
   assert.equal(result.code, 0, result.err.join('\n'));
-  assert.deepEqual(result.err, []);
-  assert.deepEqual(result.all.slice(0, 4), PARTS_LINES);
-  assert.equal(result.prompts[0], 'Enter a number [1]: ');
-  assert.equal(result.doctorCalls, 1);
-  assert.deepEqual(result.installs, [['service', ['install']]]);
-  assert.equal(result.bridgeStatusCalls, 1);
-  assert.deepEqual(result.bridgeInstalls, []);
-  assert.deepEqual(state.posts().map((item) => item.body), [{ enabled: true, bindAddresses: ['192.168.1.10'], port: 4630 }]);
-  assert.deepEqual(result.all.slice(-2), [NO_APPS_LINE, GROUP_HINT]);
+  assert.deepEqual(result.prompts, [PROMPT, 'Turn on network access for which addresses? Enter the numbers [1]: ']);
+  assert.deepEqual(state.posts().map((item) => item.body), [{ enabled: true, bindAddresses: ['10.147.0.1'], port: 4630 }]);
 });
 
-test('asb setup keeps both answers in one chunk 1\\n2\\n', async (t) => {
+test('asb setup accepts 1 5 and repeated --add lists', async (t) => {
   const state = await fixture(t);
-  const result = await runSetup(state, [], { input: Readable.from(['1\n2\n']) });
-  assert.equal(result.code, 0, result.err.join('\n'));
-  assert.equal(result.bridgeStatusCalls, 1);
-  assert.deepEqual(result.prompts, ['Enter a number [1]: ', 'Turn on network access for which addresses? Enter the numbers [1]: ']);
-  assert.deepEqual(state.posts().map((item) => item.body), [{ enabled: true, bindAddresses: ['10.147.0.1'], port: 4630 }]);
+  for (const args of [[], ['--add', 'bridge,panel', '--add', 'panel']]) {
+    const result = await runSetup(state, args, { answer: '1 5\n', bridgeStatus: () => ({ ...NO_APPS, codex: [codexTarget('/fake')] }),
+      execFile: async (file) => ({ stdout: file === 'gnome-shell' ? 'GNOME Shell 46.0' : '[]' }) });
+    assert.equal(result.code, 0);
+    assert.deepEqual(result.bridgeInstalls, [{ codexHomes: ['/fake'] }]);
+    assert.equal(result.calls.filter(([, action]) => action === 'set').length, 1);
+    assert.deepEqual(result.prompts, args.length ? [] : [PROMPT]);
+    assert.equal(result.all.at(-1), LATER);
+    assert.deepEqual(state.records, []);
+  }
 });
 
 test('asb setup installs only missing bridge targets in order and prints separate next steps', async (t) => {
@@ -488,7 +492,7 @@ test('asb setup installs only missing bridge targets in order and prints separat
 });
 
 test('asb setup bridge warnings do not stop other targets and both endings precede failure', async (t) => {
-  for (const args of [['--yes'], ['--only', 'bridge']]) {
+  for (const args of [['--yes', '--add', 'bridge'], ['--only', 'bridge']]) {
     const state = await fixture(t);
     const result = await runSetup(state, args, { bridgeStatus: async () => ({
       codex: [codexTarget('/fake/old', { warning: 'old Codex plugin' }), codexTarget('/fake/bun', { bunOnAppServerPath: false }),
@@ -500,14 +504,18 @@ test('asb setup bridge warnings do not stop other targets and both endings prece
       return { codex: [home === '/fake/skip' ? { skipped: true, warning: 'skipped target' } : { installed: true }] };
     } });
     assert.equal(result.code, 1);
-    assert.deepEqual(result.err, [BRIDGE_FAILURE]);
+    if (args.includes('--yes')) {
+      assert.deepEqual(result.err, ['asb setup: Some features are not set up: bridge. Fix the warnings above, then run asb features add bridge.']);
+      assert.equal(result.all.at(-1), LATER);
+      assert.equal(result.all.at(-2), 'ASB Bridge: Some apps are not set up.');
+    } else assert.deepEqual(result.err, [BRIDGE_FAILURE]);
     assert.deepEqual(result.bridgeInstalls, ['/fake/skip', '/fake/throw', '/fake/good'].map((home) => ({ codexHomes: [home] })));
-    assert.deepEqual(result.all.slice(-11), [
+    assert.deepEqual(result.all.slice(args.includes('--yes') ? -12 : -11), [
       'Warning: /fake/old: old Codex plugin',
       'Warning: /fake/bun: a running Codex cannot find Bun. Make Bun visible to desktop apps and restart Codex, then run asb setup --only bridge.',
       'Warning: /fake/skip: skipped target', 'Warning: /fake/throw: install failed', 'Codex /fake/good: installed',
       'Warning: /fake/claude: skills/bridge is not from ASB. Setup does not change it.', 'Warning: /fake/opencode: old OpenCode plugin',
-      CODEX_NEXT, 'Use $bridge in Codex when you want the usage guide.', UPGRADE_NEXT, args.includes('--yes') ? GROUP_HINT : BRIDGE_ONLY]);
+      CODEX_NEXT, 'Use $bridge in Codex when you want the usage guide.', UPGRADE_NEXT, ...args.includes('--yes') ? ['ASB Bridge: Some apps are not set up.', LATER] : [BRIDGE_ONLY]]);
   }
 });
 
@@ -562,14 +570,14 @@ test('asb setup reports a bridge status failure', async (t) => {
 });
 
 test('asb setup closes the shared readline on return and on failure with input still open', async (t) => {
-  for (const answer of ['3\n', '4\n']) {
+  for (const answer of ['6\n', '9\n']) {
     const state = await fixture(t);
     const input = new PassThrough();
     t.after(() => input.destroy());
     const pending = runSetup(state, [], { input });
     input.write(answer);
     const result = await pending;
-    assert.equal(result.code, answer === '3\n' ? 0 : 1);
+    assert.equal(result.code, answer === '6\n' ? 0 : 1);
     assert.equal(input.destroyed, false);
     assert.equal(input.listenerCount('data'), 0);
     assert.equal(input.listenerCount('end'), 0);
