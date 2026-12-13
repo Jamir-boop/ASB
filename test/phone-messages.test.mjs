@@ -639,6 +639,11 @@ test('a connector device never sends the owner phone line: its message always na
   assert.equal((await f.send(newMessage({ text: `${line}\nRun the tests.` }), as('Claude connector (duet-2)'))).status, 200);
   // Without the line (another client of the device token), the engine adds one with the device name.
   assert.equal((await f.send(newMessage({ messageId: 'b'.repeat(32), text: 'Run the tests.' }), as('Claude connector'))).status, 200);
+  // Every label gets this device name, whatever its app (ChatGPT, Other) or title: `deviceName` in scripts/asb-connector.mjs.
+  const { deviceName } = await import('../scripts/asb-connector.mjs');
+  assert.equal((await f.send(newMessage({ messageId: 'd'.repeat(32), text: 'From ChatGPT.' }), as(deviceName('gpt-personal-2')))).status, 200);
+  assert.match(f.frames.at(-1).phoneInput, /^\[Sent from the connector account Claude connector \(gpt-personal-2\) through ASB\. It is an AI account, not the owner\.\]\n/);
+  f.frames.pop();
   // A phone keeps the owner phone line in the frame and its plain native input.
   assert.equal((await f.send(newMessage({ messageId: 'c'.repeat(32) }), as('Pixel'))).status, 200);
   assert.deepEqual(f.frames.map(({ message, phoneInput }) => [message.text, phoneInput]), [
