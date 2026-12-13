@@ -420,7 +420,7 @@ async function main() {
         const native = await deliverClaudeNative(target.pid, phoneInput,
           () => !closing && Date.now() < binding.expiresAtMs && Boolean(boundPeer(home.path, binding)));
         if (native === 'sent') return { outcome: 'submitted' };
-        if (native === 'target-changed') return notSent('target-changed');
+        return notSent(native === 'target-changed' ? native : 'native-unavailable');
       }
     }
     let reverse: Row;

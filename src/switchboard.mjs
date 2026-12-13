@@ -1618,6 +1618,7 @@ export function createSwitchboardServer(options = {}) {
     }) };
   };
   const server = createAsbServer({
+    platform,
     openSessionForAgent,
     dashboardWatchDebounceMs: 250,
     claudeQuestions,

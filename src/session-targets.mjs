@@ -87,6 +87,9 @@ function resolveFull(reference, sourceId, { threads, sources, tags, machine, mem
   return pick(rows, { machineName: text(member.name), sourceName: null, providerLabel: null }, member.online ? 'found' : 'machine-offline');
 }
 
+export const NATIVE_UNAVAILABLE = 'This session cannot take typing from the phone. Send it on the PC.';
+export const NATIVE_UNAVAILABLE_LINUX = NATIVE_UNAVAILABLE + ' Run the session in kitty or tmux to send from the phone.';
+
 const BOUND_MESSAGES = {
   'member-target': 'This reference is for a session on another machine. This version of ASB Bridge cannot send to it.',
   'peer-upgrade-required': 'The member machine has an older ASB that cannot take a message for one exact session. Update ASB on that machine.',
@@ -110,6 +113,7 @@ const BOUND_MESSAGES = {
   'target-unavailable': 'The target session on the member machine is not available now.',
   'relay-unavailable': 'The message relay on the member machine is not available now.',
   'binding-expired': 'The time for this send ended before the write.',
+  'native-unavailable': NATIVE_UNAVAILABLE,
   'target-changed': 'The target session changed after ASB found it.',
   'invalid-request': 'ASB cannot make a valid request for this message.',
 };

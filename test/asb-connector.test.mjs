@@ -297,6 +297,8 @@ test('a send that ASB did not confirm is not reported as not sent', async (t) =>
   assert.match((await call('send_message', { session_id: 'row', text: 'Hello' })).content[0].text, /may have arrived/);
   answer = { status: 409, body: { error: 'Open the session on the PC to send a message.' } };
   assert.equal((await call('send_message', { session_id: 'row', text: 'Hello' })).content[0].text, 'Open the session on the PC to send a message.');
+  answer = { status: 409, body: { error: 'This session cannot take typing from the phone. Send it on the PC. Run the session in kitty or tmux to send from the phone.' } };
+  assert.equal((await call('send_message', { session_id: 'row', text: 'Hello' })).content[0].text, answer.body.error);
   answer = null;
   fail = Object.assign(new Error('connect ECONNREFUSED'), { sent: false });
   assert.match((await call('send_message', { session_id: 'row', text: 'Hello' })).content[0].text, /^Cannot reach ASB on the PC/);

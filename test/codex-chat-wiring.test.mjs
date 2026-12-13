@@ -208,7 +208,7 @@ test('a phone message to a Codex row sends one frame, gives 200 `sent`, and a Ph
   const reply = await live.send(row.id, message);
   assert.deepEqual([reply.status, await reply.json()], [200, { sent: true }]);
   assert.equal(live.frames.length, 1);
-  assert.equal(live.frames[0].message.text, "[Sent from the owner's phone (phone) through ASB.]\nHello from the phone.");
+  assert.equal(live.frames[0].message.text, 'Hello from the phone.');
   // The frame went to the row's own Codex Bridge ID, not a Desktop hostSessionId.
   assert.equal(live.frames[0].binding.hostSessionId, undefined);
   // A not-sent result keeps its P2 mapping.

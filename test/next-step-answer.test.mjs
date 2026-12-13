@@ -110,7 +110,7 @@ async function rowFixture(t, options = {}) {
     },
   };
   const store = options.claudeQuestions || null;
-  const server = createSwitchboardServer({ sourceToken: TOKEN, pendingStatePath: false, palettePath: '', dashboardWatchPaths: [],
+  const server = createSwitchboardServer({ platform: options.platform ?? 'linux', sourceToken: TOKEN, pendingStatePath: false, palettePath: '', dashboardWatchPaths: [],
     sourceRegistry: registry, answerEnabled: () => options.answer !== false, phonePaired: async () => true,
     ...(store ? { claudeQuestions: store } : {}),
     machineIdentity: () => ({ machineId: MACHINE, machineName: 'synthetic-pc' }), referenceScopes: () => () => SCOPE,
@@ -248,14 +248,13 @@ test('the answer route runs the contract replies and sends one frame with the ex
   const [frame] = f.frames;
   assert.deepEqual(frame.sender, { machineId: MACHINE, sessionId: phoneSessionId('loopback'), name: 'Phone', mode: 'unknown', agent: 'phone' });
   assert.deepEqual(frame.message.hopChain, []);
-  assert.equal(frame.message.text, `[Sent from the owner's phone (phone) through ASB. It answers your question: "${ASK}"]\nGo on`);
-  assert.ok(frame.message.text.includes(`"${ASK}"`), 'a quote stays as it is');
+  assert.equal(frame.message.text, 'Go on');
   // Native input gets the plain reply, with no phone label.
   assert.equal(frame.phoneInput, 'Go on');
   // An "Other" answer is the reply text as typed, with a newline and a tab allowed.
   const other = await rowFixture(t);
   assert.equal((await other.answer([{ selected: [], other: 'line one\nline two\ttab' }])).status, 200);
-  assert.ok(other.frames[0].message.text.endsWith('\nline one\nline two\ttab'));
+  assert.equal(other.frames[0].message.text, 'line one\nline two\ttab');
   assert.equal(other.frames[0].phoneInput, 'line one\nline two\ttab');
   // The same request again: 409 Already answered, and no second frame.
   assert.deepEqual([(await f.answer([{ selected: ['Stop here'] }])).status, (await (await f.answer([{ selected: ['Stop here'] }])).json()).error,
@@ -277,31 +276,6 @@ test('one answer uses one message ID for its binding and its message, as relay.j
   assert.equal(live.length, 1);
 });
 
-test('the frame text follows the contract for a quote, a newline, a tab, 300 characters, and the device names', async (t) => {
-  t.after(() => useClaudeQuestionText(false));
-  useClaudeQuestionText(true);
-  const nowMs = Date.now();
-  // An ask with a newline, a tab, a quote, and 30 words: one line, cut to 200 code points, with the quote as it is.
-  const longAsk = `${'word '.repeat(30)}\n\twith "a quote"`;
-  const f = await rowFixture(t, { nowMs, ask: longAsk, actions: [{ label: 'Go on' }] });
-  assert.equal((await f.answer([{ selected: ['Go on'] }])).status, 200);
-  const flat = [...longAsk.replace(/[\n\t]/g, ' ').trim()].slice(0, 200).join('');
-  assert.equal(f.frames[0].message.text, `[Sent from the owner's phone (phone) through ASB. It answers your question: "${flat}"]\nGo on`);
-  // A 300-character ask is cut to 200 in the line.
-  const long = await rowFixture(t, { nowMs, ask: 'x'.repeat(300) });
-  assert.equal((await long.answer([{ selected: [], other: 'do it' }])).status, 200);
-  assert.equal(long.frames[0].message.text, `[Sent from the owner's phone (phone) through ASB. It answers your question: "${'x'.repeat(200)}"]\ndo it`);
-  // The device names: brackets and a control character go, non-ASCII stays, cut to 64; an empty name is `phone`.
-  for (const [name, expected] of [['Pixel [7]\x07 é', 'Pixel 7 é'], ['', 'phone'], ['é'.repeat(80), 'é'.repeat(64)]]) {
-    const device = await rowFixture(t, { nowMs });
-    assert.equal((await device.answer([{ selected: ['Go on'] }], { 'x-asb-phone-device-id': 'a'.repeat(12),
-      'x-asb-phone-device-name': encodeURIComponent(name) })).status, 200);
-    assert.equal(device.frames[0].message.text, `[Sent from the owner's phone (${expected}) through ASB. It answers your question: "${ASK}"]\nGo on`);
-    assert.equal(device.frames[0].sender.sessionId, phoneSessionId('a'.repeat(12)));
-    assert.match(device.frames[0].sender.sessionId, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-8[0-9a-f]{3}-[0-9a-f]{12}$/);
-  }
-});
-
 test('two concurrent POSTs give one relay call, and the in-flight mark goes away only on not-sent', async (t) => {
   t.after(() => useClaudeQuestionText(false));
   useClaudeQuestionText(true);
@@ -321,12 +295,15 @@ test('two concurrent POSTs give one relay call, and the in-flight mark goes away
   assert.equal(limited.frames.length, 1);
   // The other not-sent reasons.
   for (const [reason, expected] of [['target-unavailable', 'Open the session on the PC to answer.'], ['target-changed', 'Open the session on the PC to answer.'],
+    ['native-unavailable', 'This session cannot take typing from the phone. Send it on the PC. Run the session in kitty or tmux to send from the phone.'],
     ['binding-expired', 'Cannot send now. Answer on the PC.'], ['relay-unavailable', 'Cannot send now. Answer on the PC.']]) {
     const stopped = await rowFixture(t);
     stopped.state.outcome = 'not-sent';
     stopped.state.reason = reason;
     const response = await stopped.answer(answers);
     assert.deepEqual([response.status, (await response.json()).error], [409, expected], reason);
+    stopped.state.outcome = 'submitted';
+    assert.equal((await stopped.answer(answers)).status, 200);
   }
 });
 

@@ -243,14 +243,13 @@ test('the answer passes a device as the headers would; the peer body takes both 
   // No device: the loopback frame.
   assert.deepEqual(await f.server.answerLocalThread(`claude-desktop-code:${LOCAL}`, { requestId: REQUEST_ID, answers }),
     { status: 200, body: { answered: true } });
-  assert.equal(f.frames.at(-1).message.text.includes('(phone)'), true);
+  assert.equal(f.frames.at(-1).message.text, 'Go on');
   assert.equal(f.frames.at(-1).sender.sessionId, phoneSessionId('loopback'));
-  // With a device (a fresh server: the once mark of the first answer stays 10 minutes): its name in the text and its ID in the Phone
-  // session ID.
+  // With a device (a fresh server: the once mark of the first answer stays 10 minutes): its ID in the Phone session ID.
   const withDevice = await memberServer(t);
   assert.deepEqual(await withDevice.server.answerLocalThread(`claude-desktop-code:${LOCAL}`, { requestId: REQUEST_ID, answers }, device),
     { status: 200, body: { answered: true } });
-  assert.equal(withDevice.frames.at(-1).message.text.includes('(Pixel 9)'), true);
+  assert.equal(withDevice.frames.at(-1).message.text, 'Go on');
   assert.equal(withDevice.frames.at(-1).sender.sessionId, phoneSessionId(device.id));
 });
 
@@ -276,11 +275,12 @@ test('the group answer body has the device only with the member flag; else exact
       for (let turn = 0; turn < 20; turn += 1) await new Promise((resolve) => setImmediate(resolve));
     }
   };
+  let answerReply = { status: 200, body: { answered: true } };
   const request = async (options) => {
     if (options.path === '/peer/v1/sessions') return { status: 200, etag: `"${JSON.stringify(flag)}"`, body: sessions(flag) };
     if (options.path === '/peer/v1/hello') return { status: 200, body: { machineId: MEMBER } };
     sent.push(options);
-    return { status: 200, body: { answered: true } };
+    return answerReply;
   };
   const self = { machineId: MACHINE, name: 'apc' };
   const member = { machineId: MEMBER, name: 'member', certFingerprint: MEMBER + 'e'.repeat(48), addresses: [{ kind: 'lan', address: '192.168.1.20' }],
@@ -303,6 +303,8 @@ test('the group answer body has the device only with the member flag; else exact
   await pollSessions();
   assert.deepEqual(await group.answerMember(thread, { requestId: REQUEST_ID, answers: [] }, device), { status: 200, body: { answered: true } });
   assert.deepEqual(Object.keys(sent.at(-1).body).sort(), ['answer', 'threadId']);
+  answerReply = { status: 409, body: { error: 'This session cannot take typing from the phone. Send it on the PC.' } };
+  assert.deepEqual(await group.answerMember(thread, { requestId: REQUEST_ID, answers: [] }, device), answerReply);
   // The peer route takes `{ threadId, answer }` and `{ threadId, answer, device }`; a bad device is 400.
   const peer = async (value) => group.peer.answer(value);
   assert.deepEqual(await peer({ threadId: `claude-desktop-code:${LOCAL}`, answer: {} }), { status: 200, body: { answered: true } });
@@ -516,7 +518,7 @@ test('the member composer runs the P2 checks with its own switch, inbox, relay, 
   // 200: one frame with the device name, the Phone sender, and the text.
   assert.deepEqual(await send(), { status: 200, body: { sent: true } });
   assert.equal(f.frames.length, 1);
-  assert.equal(f.frames[0].message.text, "[Sent from the owner's phone (Pixel 9) through ASB.]\nHello from the phone.");
+  assert.equal(f.frames[0].message.text, 'Hello from the phone.');
   assert.deepEqual(f.frames[0].sender, { machineId: MACHINE, sessionId: phoneSessionId(device.id), name: 'Phone', mode: 'unknown', agent: 'phone' });
   // The same messageId gives the stored 200 with no second frame.
   assert.deepEqual(await send(), { status: 200, body: { sent: true } });
@@ -593,6 +595,8 @@ test('the home maps a member message reply: exact 200, in-flight 409 -> 503, kno
     { error: 'Not confirmed. Try again: the session gets it only once.' });
   // The known P2 texts keep their status and text.
   for (const [status, error] of [[400, 'Invalid message.'], [404, 'Route is not available.'], [409, 'Open the session on the PC to send a message.'],
+    [409, 'This session cannot take typing from the phone. Send it on the PC.'],
+    [409, 'This session cannot take typing from the phone. Send it on the PC. Run the session in kitty or tmux to send from the phone.'],
     [409, 'This session cannot get messages from the phone.'], [409, 'Cannot send now: the ASB message relay is not running on the PC.'],
     [409, 'Cannot send now. Try again on the PC.'], [413, 'The message is too long.'], [429, 'Too many messages. Try again in a minute.'],
     [400, 'A file is missing. Attach it again.'], [413, 'The file is too large.'], [507, 'The phone files folder is full.']]) {
@@ -992,13 +996,13 @@ tlsTest('two engines: a member answer with the device, the member chat, one mess
   const row = dashboard.body.threads.find((item) => item.id === memberRow(b.machineId));
   assert.ok(row, 'the member row is merged');
   assert.deepEqual([row.remote, row.canMessage, row.chat, row.provider, row.surface], [true, true, true, 'claude-desktop-code', 'app']);
-  // The answer with the home device: the member's frame has the device name and the device's Phone session ID.
+  // The answer with the home device: the member's frame has the plain reply and the device's Phone session ID.
   const answered = await a.api(`/api/threads/${encodeURIComponent(memberRow(b.machineId))}/answer`, { method: 'POST',
     headers: { origin: `http://127.0.0.1:${a.port}`, 'content-type': 'application/json', 'x-asb-phone-device-id': device.id,
       'x-asb-phone-device-name': encodeURIComponent(device.name) }, body: askBody() });
   assert.deepEqual([answered.status, answered.body], [200, { answered: true }]);
   assert.equal(b.frames.length, 1);
-  assert.equal(b.frames[0].message.text.includes('(Pixel 9)'), true);
+  assert.equal(b.frames[0].message.text, 'Go on');
   assert.equal(b.frames[0].sender.sessionId, phoneSessionId(device.id));
   // The answer body that the home sent carried the device (the member exposes the flag).
   const answerCall = a.sent.find((item) => item.path === '/peer/v1/answer');
@@ -1024,7 +1028,7 @@ tlsTest('two engines: a member answer with the device, the member chat, one mess
       'x-asb-phone-device-name': encodeURIComponent(device.name) }, body: { messageId, text } });
   assert.deepEqual(await message('Hello from the phone.'), { status: 200, body: { sent: true } });
   assert.equal(b.frames.length, 2);
-  assert.equal(b.frames[1].message.text, "[Sent from the owner's phone (Pixel 9) through ASB.]\nHello from the phone.");
+  assert.equal(b.frames[1].message.text, 'Hello from the phone.');
   const memberCall = a.sent.filter((item) => item.path === '/peer/v1/message');
   assert.deepEqual(Object.keys(memberCall[0].body).sort(), ['device', 'messageId', 'text', 'threadId']);
   assert.equal(memberCall[0].timeoutMs, 25_000);

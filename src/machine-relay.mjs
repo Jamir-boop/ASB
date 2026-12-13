@@ -72,7 +72,7 @@ export function validRelayBody(value, { withMachine = false } = {}) {
 // The exact member routes (SYSTEM_OVERVIEW.md, "Exact member sends"). The one reason enum of both v2 replies.
 export const EXACT_REASONS = ['invalid-reference', 'unsupported-reference-version', 'no-machine-identity', 'unknown-machine', 'stale-source',
   'stale-source-scope', 'ambiguous-identity', 'ambiguous-compact-reference', 'unsupported-platform', 'unsupported-type', 'source-disabled', 'not-found', 'ambiguous-source',
-  'native-scope-unavailable', 'not-live', 'not-mapped', 'target-unavailable', 'relay-unavailable', 'binding-expired', 'target-changed',
+  'native-scope-unavailable', 'native-unavailable', 'not-live', 'not-mapped', 'target-unavailable', 'relay-unavailable', 'binding-expired', 'target-changed',
   'too-large', 'rate-limited'];
 const validTarget = (value, machineId) => {
   if (!keys(value, ['sourceId', 'scopeTag', 'type', 'appId']) || !Object.values(value).every((item) => typeof item === 'string')) return false;

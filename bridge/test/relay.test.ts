@@ -607,7 +607,7 @@ linux('/outbox writes the receipt of an exact member send to the receiver outbox
   }
 }, 30_000);
 
-linux('/deliver-bound with phoneInput sends phone-input to bridge hosts, native line to Claude stream-json, and falls back to userFrame', async () => {
+linux('/deliver-bound with phoneInput sends phone-input to bridge hosts, native line to Claude stream-json, and refuses Claude without native input', async () => {
   const root = mkdtempSync('/tmp/asb-relay-phone-input-');
   mkdirSync(join(root, 'claude', 'sessions'), { recursive: true, mode: 0o700 });
   mkdirSync(join(root, 's'), { mode: 0o700 });
@@ -641,7 +641,7 @@ linux('/deliver-bound with phoneInput sends phone-input to bridge hosts, native 
     await makeTarget('cx-1', 'codex-asb-bridge', ['phone-input']),
     await makeTarget('ag-1', 'agy-asb-bridge', ['phone-input']),
   ];
-  const claudeFallback = await makeTarget('cl-fallback', 'cli', []);
+  const claudeUnavailable = await makeTarget('cl-unavailable', 'cli', []);
   const claudeNative = await makeTarget(
     'cl-native', 'cli', [],
     [process.execPath, '-e', 'const t = await new Response(Bun.stdin.stream()).text(); process.stdout.write(t);', '--', '--input-format', 'stream-json'],
@@ -680,17 +680,14 @@ linux('/deliver-bound with phoneInput sends phone-input to bridge hosts, native 
       expect(reply).toEqual({ outcome: 'submitted' });
       const frame = await until(() => target.frames.find(item => item.type === 'phone-input' && item.msg_id === msgId));
       expect(frame).toMatchObject({ msgV: 1, type: 'phone-input', msg_id: msgId, session_id: target.sessionId, text: 'raw phone text' });
+      expect(target.frames).toEqual([frame]);
       expect('mac' in frame).toBe(false);
       expect('expires_at' in frame).toBe(false);
     }
 
-    // Claude target without stream-json/TTY falls back to peer userFrame with message.text.
-    {
-      const { msgId, reply } = await callBound(claudeFallback, 'fallback peer text', 'raw phone text');
-      expect(reply).toEqual({ outcome: 'submitted' });
-      const frame = await until(() => claudeFallback.frames.find(item => item.type === 'user' && item.msg_id === msgId));
-      expect(frame.type === 'user' && frame.message.content).toContain('\nfallback peer text\n');
-    }
+    const refused = await callBound(claudeUnavailable, 'peer text', 'raw phone text');
+    expect(refused.reply).toEqual({ outcome: 'not-sent', reason: 'native-unavailable' });
+    expect(claudeUnavailable.frames).toEqual([]);
 
     // Claude target with --input-format stream-json and pipe stdin receives native JSON line and replies submitted.
     {
@@ -703,7 +700,7 @@ linux('/deliver-bound with phoneInput sends phone-input to bridge hosts, native 
     }
   } finally {
     relay?.child.kill('SIGKILL');
-    for (const target of [...bridgeTargets, claudeFallback, claudeNative]) await target.close();
+    for (const target of [...bridgeTargets, claudeUnavailable, claudeNative]) await target.close();
     engine.stop(true);
     rmSync(root, { recursive: true, force: true });
   }
