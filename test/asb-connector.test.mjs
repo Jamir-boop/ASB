@@ -140,6 +140,10 @@ tlsTest('asb connector pair makes a device that can only read, and the board too
   assert.equal((await post({ jsonrpc: '2.0', method: 'notifications/initialized' })).status, 202);
   const listed = await post({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, { headers: { 'mcp-protocol-version': '2025-06-18' } });
   assert.deepEqual(listed.json.result.tools.map((tool) => tool.name), ['board', 'send_message', 'inbox', 'ack_inbox']);
+  // The owner asked that each inbox tool says when to call it.
+  const described = Object.fromEntries(listed.json.result.tools.map((tool) => [tool.name, tool.description]));
+  assert.match(described.inbox, /Call inbox at the start of each turn and after you act\./);
+  assert.match(described.ack_inbox, /Call it after you read and handled the messages/);
   assert.doesNotMatch(hello.json.result.instructions, /duet_sync|threads and tasks/i);
   assert.deepEqual(listed.json.result.tools[2].annotations,
     { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });
