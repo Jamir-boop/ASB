@@ -8,7 +8,7 @@ import { changeFeatures, enablePhone, featureContext, features, groupHint, listF
 import { main as serviceMain } from './asb-service.mjs';
 
 export { firewallCommand } from './asb-features.mjs';
-const usage = 'Usage: asb setup [--yes] [--add <id>[,<id>...]]... [--address <address>]... | --only board|bridge [--yes] [--address <address>]...';
+const usage = 'Usage: asb setup [--yes] [--add <id>[,<id>...]]... [--address <address>]... | --only board|bridge [--yes] [--address <address>]... (--address adds phone)';
 const failure = (message) => Object.assign(new Error(message), { exitCode: 1 });
 
 function parseArgs(args) {
