@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { agyHome, agyHooksFile } from '../src/agy-hook.mjs';
 import { QUESTIONS_ONLY } from '../src/claude-hook.mjs';
-import { activeMembers, groupPath, loadGroup } from '../src/machine-group.mjs';
+import { activeMembers, groupPath, validateGroup } from '../src/machine-group.mjs';
 import { phoneSettingsPath } from '../src/phone-gateway.mjs';
 import { agyHookSetup, claudeHook, codexHook } from './asb-agent.mjs';
 import { ROOT, install, nextSteps, status, uninstall } from './asb-bridge.mjs';
@@ -216,12 +216,12 @@ async function featureState(id, context) {
       : { state: 'off', detail: 'The top bar is off.', unreadable: !list };
   }
   if (id === 'group') {
-    try {
-      const { group, warning } = await loadGroup(groupPath(env));
-      if (!group) return { state: 'off', detail: warning || 'Not in a group.' };
-      const count = activeMembers(group).length;
-      return { state: 'on', detail: count === 1 ? '1 machine.' : `${count} machines.` };
-    } catch (error) { return { state: 'off', detail: error.message }; }
+    // Read only: loadGroup would move an invalid file, and a list must change nothing.
+    const group = await settings(groupPath(env));
+    if (!group) return { state: 'off', detail: 'Not in a group.' };
+    if (!validateGroup(group)) return { state: 'off', detail: 'group.json is not valid.' };
+    const count = activeMembers(group).length;
+    return { state: 'on', detail: count === 1 ? '1 machine.' : `${count} machines.` };
   }
   const config = await settings(connectorPath(env, platform));
   const count = config?.schema === 2 && config.connectors && typeof config.connectors === 'object' && !Array.isArray(config.connectors)
@@ -241,7 +241,6 @@ export async function listFeatures(context) {
 
 async function change(id, add, context) {
   const { env, platform, execFile, print } = context;
-  // Manual actions need no discovery. In particular, loadGroup can move an invalid file.
   if (id === 'group') return { result: 'manual', detail: add ? groupHint(platform) : 'To leave the group, run: asb group leave.' };
   if (id === 'connector') return { result: 'manual', detail: add
     ? 'Open Preferences > Phone > Connector accounts, or run: asb connector pair --title <title>.'

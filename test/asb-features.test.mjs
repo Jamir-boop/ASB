@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { main } from '../scripts/asb-features.mjs';
 import { PANEL_UUID } from '../scripts/asb-package.mjs';
+import { groupPath } from '../src/machine-group.mjs';
 import { main as setup } from '../scripts/asb-setup.mjs';
 
 const ids = ['bridge', 'phone', 'phone-answers', 'agy-sessions', 'panel', 'group', 'connector'];
@@ -92,6 +93,11 @@ test('list uses the existing stores and exposes only display fields', async (t) 
   assert.equal(await main([], options), 0);
   assert.equal(out.length, 7);
   for (const i of [0, 2, 3]) assert.match(out[i], /: off\./);
+  // A list changes nothing: an invalid group.json stays where it is.
+  await save('group', { schema: 1 });
+  const bytes = await readFile(groupPath(options.env));
+  assert.equal((await run([])).features[5].detail, 'group.json is not valid.');
+  assert.deepEqual(await readFile(groupPath(options.env)), bytes);
 });
 
 test('features validates all ids before changes and continues after a failure', async (t) => {
