@@ -2056,6 +2056,34 @@ PHONE_OVERLAY_NOTE = "Install and join ZeroTier or Tailscale on this PC and the 
 PHONE_FILES_SUBTITLE = "Files sent from the phone are kept on this PC for 7 days, then deleted."
 
 
+def connector_address(data):
+    if not data.get("publicUrl"):
+        return "Not set"
+    return data["publicUrl"] + (f" ({data['publicUrlSource']})" if data.get("publicUrlSource") else "")
+
+
+def connector_subtitle(account):
+    text = "Label " + account["label"] + " · "
+    if account["deviceMissing"]:
+        text += "Its device was removed. Remove this account or pair it again."
+    elif not account["lastRequestAtMs"]:
+        text += "Waiting for the first request from " + account["title"]
+    else:
+        age = row_meta({"updatedAtMs": account["lastRequestAtMs"]}).split(" · ", 1)[1]
+        text += f"Last request {age} · {account['requestCount']} requests"
+        if account.get("lastClient"):
+            text += " · " + account["lastClient"]
+    if account.get("clientMismatch") and account.get("lastClient"):
+        text += (f"\nRequests come from {account['lastClient']}, which is not {account['appName']}. "
+                 "This account may use the URL of another account.")
+    return text
+
+
+def paired_phones(devices, accounts):
+    connector_ids = {account["deviceId"] for account in accounts}
+    return [device for device in devices if device["id"] not in connector_ids]
+
+
 def phone_files_size(num_bytes):
     if num_bytes < 1024:
         return f"{num_bytes} B"
@@ -2718,6 +2746,45 @@ def follow_engine(node, request, timeout=30):
     if process.returncode:
         raise ValueError(f"The follow helper ended with code {process.returncode}.")
     return output
+
+
+CONNECTOR_SCRIPT = str(Path(__file__).with_name("asb.mjs"))
+
+
+def connector_command(node, args):
+    """Runs `asb connector <args> --json` with Node as a child process and gives its one JSON object. A reply can hold a secret (a
+    URL): nothing here shows, logs, or puts it in an error. A failed command gives ValueError with its one stderr line."""
+    import subprocess
+    if not node:
+        raise ValueError("ASB did not get the Node path from its launcher.")
+    timeout = 15 if args[0] == "check" else 10
+    flags = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
+    command = [node, CONNECTOR_SCRIPT, "connector", *args, "--json"]
+    with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **flags) as process:
+        expired = threading.Event()
+        timer = threading.Timer(timeout, lambda: (expired.set(), process.kill()))
+        timer.start()
+        try:
+            output = process.stdout.read(65537)
+            if len(output) > 65536:
+                process.kill()
+                raise ValueError("The connector response is too large.")
+            # shortcut: stderr is read after stdout, so a child with more than 64 KiB on stderr waits for the timeout; the CLI gives one line.
+            error = process.stderr.readline(300).decode(errors="replace").strip()
+            process.wait()
+        finally:
+            timer.cancel()
+    if expired.is_set():
+        raise ValueError(f"The connector did not answer in {timeout} s.")
+    if process.returncode:
+        raise ValueError(error or f"The connector command ended with code {process.returncode}.")
+    try:
+        result = json.loads(output)
+        if isinstance(result, dict):
+            return result
+    except (ValueError, RecursionError):
+        pass
+    raise ValueError("The connector response is not valid.")
 
 
 # Messages window: pure logic.
@@ -6121,6 +6188,297 @@ class AppSourcesEditor(Gtk.Box):
                 self.dialog.destroy()
 
 
+class ConnectorAccounts(Adw.PreferencesGroup):
+    """The Connector accounts group of Preferences > Phone. It runs `asb connector ... --json` in a worker thread.
+    A URL holds a secret: it goes only to the clipboard, and no widget, log, or error text shows it."""
+    APP_KEYS = ("claude-duet", "chatgpt", "other")
+    APP_NAMES = ("Claude Duet", "ChatGPT", "Other")
+    SETUP_TEXT = {
+        "claude-duet": "URL copied. In Claude, open Settings > Connectors > Add custom connector, paste the URL, and use no sign-in.",
+        "chatgpt": "URL copied. In ChatGPT on the web, turn on Developer mode (Settings > Apps > Advanced settings), create a connector, paste the URL, and choose No authentication.",
+        "other": "URL copied. Add it as a remote MCP server (Streamable HTTP) with no sign-in.",
+    }
+    INVALID_RESPONSE = "The connector response is not valid."
+
+    def __init__(self, phone):
+        super().__init__(title="Connector accounts", description=
+            "Claude and ChatGPT accounts that use this PC through asb connector. Each account has its own URL.")
+        self.phone, self.runner = phone, self.run_in_thread
+        self.refresh_timer, self.generation, self.action_running, self.list_error_shown = None, 0, False, False
+        self.accounts, self.account_keys = [], []
+        self.account_rows, self.message_switches, self.step_rows, self.subtitle_labels = {}, {}, {}, {}
+        self.public_address_row = Adw.ActionRow(title="Public address", subtitle="Not set", use_markup=False)
+        self.add(self.public_address_row)
+        self.public_address_entry = Adw.EntryRow(title="New public address (https)")
+        self.public_address_entry.update_property([Gtk.AccessibleProperty.LABEL], ["New public address (Connector accounts)"])
+        save = self.make_button("Save", "Connector accounts", self.save_public_address)
+        save.set_sensitive(False)
+        self.public_address_entry.add_suffix(save)
+        self.public_address_entry.add_suffix(self.make_button(
+            "Clear", "Connector accounts", functools.partial(self.action, ["public-url", "--clear"], lambda _result: "Saved public address cleared.")))
+        self.public_address_entry.connect("changed", lambda entry: save.set_sensitive(bool(entry.get_text().strip())))
+        self.public_address_entry.connect("entry-activated", lambda _entry: self.save_public_address() if save.get_sensitive() else None)
+        self.add(self.public_address_entry)
+        self.service_row = Adw.ActionRow(visible=False, use_markup=False, title=
+            "The connector service does not run. Start it: systemctl --user start asb-connector")
+        self.service_row.add_css_class("warning")
+        self.add(self.service_row)
+        self.add_account_row = Adw.ExpanderRow(title="Add account", use_markup=False)
+        self.new_account_title, self.new_account_apps = self.title_form(self.add_account_row, "Title", "Add account", "Add", self.add_account)
+        self.new_account_messages = Adw.SwitchRow(title="Can send messages to sessions")
+        self.new_account_messages.update_property([Gtk.AccessibleProperty.LABEL], ["Can send messages to sessions (Add account)"])
+        self.add_account_row.add_row(self.new_account_messages)
+        self.add(self.add_account_row)
+        self.status_label = label("", "caption")
+        self.status_label.set_wrap(True)
+        self.status_label.set_max_width_chars(64)
+        self.status_label.set_margin_top(6)
+        self.add(self.status_label)
+
+    @staticmethod
+    def make_button(text, name, callback, icon=None):
+        """A button with the account in its accessible label. An icon button is flat and its tooltip says the action."""
+        button = Gtk.Button(valign=Gtk.Align.CENTER)
+        if icon:
+            button.set_icon_name(icon)
+            button.set_tooltip_text(text)
+            button.add_css_class("flat")
+        else:
+            button.set_label(text)
+        button.update_property([Gtk.AccessibleProperty.LABEL], [text + " (" + name + ")"])
+        button.connect("clicked", lambda _button: callback())
+        return button
+
+    def title_form(self, parent, entry_title, name, button_text, submit):
+        """An app dropdown, a title entry (1 to 40 characters), and one button, as one row of the expander `parent`.
+        submit(title, app) runs for a valid title. Gives the title entry and the app dropdown."""
+        entry = Adw.EntryRow(title=entry_title)
+        entry.get_delegate().set_max_length(40)
+        entry.update_property([Gtk.AccessibleProperty.LABEL], [entry_title + " (" + name + ")"])
+        apps = Gtk.DropDown.new_from_strings(list(self.APP_NAMES))
+        apps.set_valign(Gtk.Align.CENTER)
+        apps.update_property([Gtk.AccessibleProperty.LABEL], ["App (" + name + ")"])
+        non_autohide_choice(self.phone.preferences, apps)
+        entry.add_prefix(apps)
+        def send():
+            title = entry.get_text().strip()
+            if 1 <= len(title) <= 40:
+                submit(title, self.APP_KEYS[apps.get_selected()])
+        button = self.make_button(button_text, name, send)
+        button.set_sensitive(False)
+        entry.add_suffix(button)
+        entry.connect("changed", lambda _entry: button.set_sensitive(1 <= len(entry.get_text().strip()) <= 40))
+        entry.connect("entry-activated", lambda _entry: send())
+        parent.add_row(entry)
+        return entry, apps
+
+    def run_in_thread(self, args, callback):
+        """Runs the command in a worker thread, so that the GTK main loop never waits. callback(result, error) runs in the main loop."""
+        launcher = self.phone.preferences.get_application().launcher
+        node = launcher.node if launcher else None
+        def work():
+            try:
+                result, error = connector_command(node, args), None
+            except (ValueError, OSError) as problem:
+                result, error = None, str(problem)
+            GLib.idle_add(callback, result, error)
+        threading.Thread(target=work, daemon=True).start()
+
+    def set_active(self, active):
+        """On while the Phone page shows: the list is read now and every 10 s."""
+        if active:
+            self.refresh_timer = GLib.timeout_add_seconds(10, self.refresh)
+            self.refresh()
+        elif self.refresh_timer is not None:
+            if self.refresh_timer:
+                GLib.source_remove(self.refresh_timer)
+            self.refresh_timer = None
+            # A reply that comes after the page was hidden is dropped.
+            self.generation += 1
+            self.action_running = False
+
+    def show_status(self, text, problem=False):
+        self.status_label.set_label(text)
+        (self.status_label.add_css_class if problem else self.status_label.remove_css_class)("error")
+
+    def refresh(self):
+        if self.action_running:
+            return True
+        self.generation += 1
+        generation = self.generation
+        def failed(text):
+            self.list_error_shown = True
+            self.show_status(text, True)
+            # Without the list, the phones list shows all devices.
+            self.render_accounts([])
+        def listed(data, error):
+            if generation != self.generation or not self.phone.active:
+                return
+            if error:
+                return failed(error)
+            try:
+                self.public_address_row.set_subtitle(connector_address(data))
+                self.service_row.set_visible(not data["running"])
+                self.render_accounts(data["accounts"])
+            except (KeyError, TypeError, ValueError):
+                return failed(self.INVALID_RESPONSE)
+            # The list works again: its error text goes, and the text of an action stays.
+            if self.list_error_shown:
+                self.list_error_shown = False
+                self.show_status("")
+        self.runner(["list"], listed)
+        return True
+
+    def action(self, args, handle):
+        """Runs one command at a time. handle(result) gives the status text. The list is read again after it."""
+        if self.action_running:
+            return
+        self.action_running, self.list_error_shown = True, False
+        self.generation += 1
+        generation = self.generation
+        self.show_status("Working…")
+        def finished(result, error):
+            if generation != self.generation or not self.phone.active:
+                return
+            self.action_running = False
+            try:
+                text = error or handle(result)
+            except (KeyError, TypeError, ValueError):
+                text, error = self.INVALID_RESPONSE, True
+            self.show_status(text, bool(error))
+            self.refresh()
+        self.runner(args, finished)
+
+    @staticmethod
+    def copy_url(copied_text, missing_text, result):
+        if not result["url"]:
+            return missing_text
+        Gdk.Display.get_default().get_clipboard().set(result["url"])
+        return copied_text
+
+    def save_public_address(self):
+        def saved(_result):
+            self.public_address_entry.set_text("")
+            return "Public address saved."
+        self.action(["public-url", self.public_address_entry.get_text().strip()], saved)
+
+    def add_account(self, title, app):
+        def added(result):
+            self.new_account_title.set_text("")
+            self.new_account_messages.set_active(False)
+            self.add_account_row.set_expanded(False)
+            return self.copy_url(self.SETUP_TEXT[app], "Set a public address first, then use Copy URL.", result)
+        self.action(["pair", "--app", app, "--title", title] + (["--message"] if self.new_account_messages.get_active() else []), added)
+
+    def show_steps(self, row, label_name, result):
+        found = next((item for item in result["accounts"] if item["label"] == label_name), None)
+        if found is None:
+            raise ValueError(self.INVALID_RESPONSE)
+        for old in self.step_rows[label_name]:
+            row.remove(old)
+        self.step_rows[label_name] = [Adw.ActionRow(title=("✓ " if step["ok"] else "✗ ") + step["detail"], use_markup=False)
+                                      for step in found["steps"]]
+        for line, step in zip(self.step_rows[label_name], found["steps"]):
+            if not step["ok"]:
+                line.add_css_class("error")
+            row.add_row(line)
+        row.set_expanded(True)
+        return ""
+
+    def removed(self, title, _result):
+        # The removed device leaves the phones list only when the phone status is read again.
+        self.phone.request_phone()
+        return f"{title} was removed. Its URL no longer works."
+
+    @staticmethod
+    def find_subtitle(row):
+        """The label of the subtitle in the header of an expander row. A style class on it colors the subtitle and not the buttons."""
+        pending = [row]
+        while pending:
+            widget = pending.pop(0)
+            if isinstance(widget, Gtk.Label) and widget.has_css_class("subtitle"):
+                return widget
+            child = widget.get_first_child()
+            while child:
+                pending.append(child)
+                child = child.get_next_sibling()
+        return row
+
+    def build_account_row(self, account):
+        label_name, title = account["label"], account["title"]
+        name = account["appName"] + " · " + title
+        row = Adw.ExpanderRow(title=name, use_markup=False)
+        self.step_rows[label_name] = []
+        self.subtitle_labels[label_name] = self.find_subtitle(row)
+        # One box keeps the order of the buttons: a libadwaita version can add a suffix of an expander row before the others.
+        buttons = Gtk.Box(valign=Gtk.Align.CENTER)
+        for text, icon, command, handle in (
+                ("Copy URL", "edit-copy-symbolic", "url", functools.partial(self.copy_url, "URL copied.", "Set a public address first.")),
+                ("Test", "network-transmit-receive-symbolic", "check", functools.partial(self.show_steps, row, label_name)),
+                ("Rotate URL", "view-refresh-symbolic", "rotate", functools.partial(
+                    self.copy_url, f"New URL copied. Paste it in {title} again. The old URL no longer works.",
+                    "The old URL no longer works. Set a public address first, then use Copy URL.")),
+                ("Remove", "user-trash-symbolic", "unpair", functools.partial(self.removed, title))):
+            buttons.append(self.make_button(text, name, functools.partial(self.action, [command, "--name", label_name], handle), icon))
+        row.add_suffix(buttons)
+        switch = Adw.SwitchRow(title="Send messages to sessions")
+        switch.update_property([Gtk.AccessibleProperty.LABEL], ["Send messages to sessions (" + name + ")"])
+        switch.connect("notify::active", self.message_changed, account["deviceId"])
+        self.message_switches[label_name] = switch
+        row.add_row(switch)
+        rename, apps = self.title_form(row, "Rename", name, "Save", lambda new_title, app: self.action(
+            ["rename", "--name", label_name, "--title", new_title, "--app", app], lambda _result: "Account saved."))
+        rename.set_text(title)
+        apps.set_selected(self.APP_KEYS.index(account["app"]) if account["app"] in self.APP_KEYS else len(self.APP_KEYS) - 1)
+        return row
+
+    def saved_message(self, account):
+        """The message right of the device: from the phone status, which a permission reply updates, else from the list."""
+        device = next((item for item in self.phone.status.get("devices", []) if item["id"] == account["deviceId"]), {})
+        return device.get("message", account["message"])
+
+    def message_changed(self, switch, _property, device_id):
+        account = next((item for item in self.accounts if item["deviceId"] == device_id), None)
+        if account is None or switch.get_active() == self.saved_message(account):
+            return
+        self.phone.request_phone("/api/phone/devices/" + quote(device_id, safe="") + "/permissions", "POST",
+                                 {"answer": False, "approve": False, "message": switch.get_active()})
+
+    def update_switches(self):
+        hint = "" if not self.phone.loaded or self.phone.status.get("message") else 'Also turn on "Send messages from phones" above.'
+        for account in self.accounts:
+            switch, saved = self.message_switches[account["label"]], self.saved_message(account)
+            switch.set_sensitive(saved is not None and not account["deviceMissing"] and not self.phone.loading)
+            switch.set_subtitle(hint)
+            # The switch keeps the new position while the permission request runs.
+            if saved is not None and not self.phone.loading:
+                switch.set_active(saved)
+
+    def render_accounts(self, accounts):
+        keys = [(item["label"], item["app"], item["appName"], item["title"], item["deviceId"]) for item in accounts]
+        # The rows stay while the accounts stay, so that the focus and the open expanders stay when only the numbers change.
+        # shortcut: an account that is added, removed, or renamed makes all rows again and closes the expanders; keep rows by label if that bothers.
+        if keys != self.account_keys:
+            self.message_switches, self.step_rows, self.subtitle_labels = {}, {}, {}
+            rows = {item["label"]: self.build_account_row(item) for item in accounts}
+            self.remove(self.add_account_row)
+            for row in self.account_rows.values():
+                self.remove(row)
+            self.account_rows, self.account_keys = rows, keys
+            for row in rows.values():
+                self.add(row)
+            self.add(self.add_account_row)
+        self.accounts = accounts
+        for account in accounts:
+            self.account_rows[account["label"]].set_subtitle(connector_subtitle(account))
+            subtitle = self.subtitle_labels[account["label"]]
+            warning = not account["deviceMissing"] and (not account["lastRequestAtMs"] or account["clientMismatch"])
+            (subtitle.add_css_class if account["deviceMissing"] else subtitle.remove_css_class)("error")
+            (subtitle.add_css_class if warning else subtitle.remove_css_class)("warning")
+        self.phone.update_devices()
+        self.phone.update_controls()
+
+
 class PhoneEditor(Gtk.Box):
     DEVICE_SWITCHES = {"answer": "Answer questions from phones", "approve": "Approve requests from phones",
                        "message": "Send messages from phones"}
@@ -6241,6 +6599,8 @@ class PhoneEditor(Gtk.Box):
         self.append(self.devices)
         self.empty = label("No paired phones.", "caption")
         self.append(self.empty)
+        self.connectors = ConnectorAccounts(self)
+        self.append(self.connectors)
         self.update_controls()
 
     def set_active(self, active):
@@ -6248,6 +6608,7 @@ class PhoneEditor(Gtk.Box):
         if self.active == active:
             return
         self.active = active
+        self.connectors.set_active(active)
         if not active:
             self.loading = self.poll_loading = self.files_loading = False
             self.files_generation += 1
@@ -6281,6 +6642,7 @@ class PhoneEditor(Gtk.Box):
 
     def update_controls(self):
         ready = self.loaded and not self.loading and not self.closed
+        self.connectors.update_switches()
         self.settings.set_sensitive(ready)
         self.address_list.set_sensitive(ready)
         self.apply.set_sensitive(ready)
@@ -6395,15 +6757,19 @@ class PhoneEditor(Gtk.Box):
             self.address_note.set_label(note)
             self.address_note.set_visible(bool(note))
             self.port.set_value(port)
-        # The pairing poll every 3 s must not make the same rows again: that drops the keyboard focus of a Remove button.
-        shown = tuple((device["id"], device["name"], device.get("createdAtMs"), device.get("lastSeenAtMs")) for device in status["devices"])
-        if shown != self.devices_shown:
-            self.devices_shown = shown
-            self.render_devices(status["devices"])
-        self.empty.set_visible(not status["devices"])
-        self.devices.set_visible(bool(status["devices"]))
+        self.update_devices()
         if sync_form and self.active:
             self.request_phone_files()
+
+    def update_devices(self):
+        devices = paired_phones(self.status.get("devices", []), self.connectors.accounts)
+        # The pairing poll every 3 s must not make the same rows again: that drops the keyboard focus of a Remove button.
+        shown = tuple((device["id"], device["name"], device.get("createdAtMs"), device.get("lastSeenAtMs")) for device in devices)
+        if shown != self.devices_shown:
+            self.devices_shown = shown
+            self.render_devices(devices)
+        self.empty.set_visible(not devices)
+        self.devices.set_visible(bool(devices))
 
     def render_devices(self, devices):
         child = self.devices.get_first_child()
@@ -6495,6 +6861,8 @@ class PhoneEditor(Gtk.Box):
                     elif not result.get("running") or (result.get("pairing") or {}).get("expiresAtMs") != self.expires_at:
                         self.stop_pairing()
                         self.message.set_label("This pairing code is no longer valid. Pair a phone to make a new one.")
+            if route.endswith("/permissions") and any(account["deviceId"] == route.split("/")[-2] for account in self.connectors.accounts):
+                self.connectors.refresh()
             self.update_controls()
             return False
         request_async(self.base, route, finished, GLib.idle_add, method, body)
