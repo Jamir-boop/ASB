@@ -139,11 +139,12 @@ tlsTest('asb connector pair makes a device that can only read, and the board too
   assert.equal(hello.json.result.serverInfo.name, 'asb-connector');
   assert.equal((await post({ jsonrpc: '2.0', method: 'notifications/initialized' })).status, 202);
   const listed = await post({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, { headers: { 'mcp-protocol-version': '2025-06-18' } });
-  assert.deepEqual(listed.json.result.tools.map((tool) => tool.name), ['board', 'send_message', 'duet_sync', 'inbox']);
+  assert.deepEqual(listed.json.result.tools.map((tool) => tool.name), ['board', 'send_message', 'inbox', 'ack_inbox']);
   assert.doesNotMatch(hello.json.result.instructions, /duet_sync|threads and tasks/i);
-  const retired = listed.json.result.tools[2];
-  assert.equal(retired.title, 'Retired: Claude Duet lists');
-  assert.equal(retired.description, 'ASB no longer shows Claude Duet lists. Do not call this tool.');
+  assert.deepEqual(listed.json.result.tools[2].annotations,
+    { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });
+  assert.deepEqual(listed.json.result.tools[3].annotations,
+    { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false });
   assert.equal(listed.json.result.tools[0].annotations.readOnlyHint, true);
 
   const board = await call('board');
@@ -230,6 +231,10 @@ tlsTest('the connector endpoint answers only its secret path, POST, and matching
     'io.modelcontextprotocol/clientCapabilities': {} };
   const modern = (method, params = {}, headers = {}) => post({ jsonrpc: '2.0', id: 7, method, params: { ...params, _meta: meta } },
     { headers: { 'mcp-protocol-version': '2026-07-28', 'mcp-method': method, ...headers } });
+  const retired = await modern('tools/call', { name: 'duet_sync' }, { 'mcp-name': 'duet_sync' });
+  assert.equal(retired.status, 200);
+  assert.deepEqual(retired.json.result, { resultType: 'complete', isError: true,
+    content: [{ type: 'text', text: 'Unknown tool: duet_sync. ASB no longer has this tool.' }] });
   const discover = await modern('server/discover');
   assert.equal(discover.status, 200);
   assert.ok(discover.json.result.instructions.endsWith('This connector is default (app Claude Duet, label default).'));
@@ -490,7 +495,7 @@ test('connector titles count code points and reject controls and format characte
   for (const bad of [null, '', title + 'x', 'a\tb', 'a b', 'a b', 'a​b']) assert.equal(checkConnectorTitle(bad), null);
 });
 
-tlsTest('duet_sync accepts any input without saving a list; run and unpair delete old lists', async (t) => {
+tlsTest('duet_sync is unknown; run and unpair delete old lists', async (t) => {
   const { env, cli, serve } = await fixture(t);
   const dir = path.join(env.XDG_STATE_HOME, 'asb', 'duet');
   const seed = async () => {
@@ -501,12 +506,13 @@ tlsTest('duet_sync accepts any input without saving a list; run and unpair delet
   assert.match((await cli('run')).err, /not paired/);
   await assert.rejects(stat(dir), { code: 'ENOENT' });
   assert.equal((await cli('pair')).code, 0);
-  const { call } = await serve();
-  const item = { id: 'cmsg_1', kind: 'thread', title: 'Fix the parser', status: 'needs_you', detail: 'Pick a fix' };
-  for (const input of [{ items: [item] }, { items: 'garbage' }]) {
-    assert.deepEqual(await call('duet_sync', input), { isError: false, text: 'ASB no longer shows Claude Duet lists. Do not call this tool.' });
-    await assert.rejects(stat(dir), { code: 'ENOENT' });
-  }
+  const { post } = await serve();
+  const reply = await post({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'duet_sync' } });
+  assert.equal(reply.status, 200);
+  assert.deepEqual(reply.json.result, { isError: true,
+    content: [{ type: 'text', text: 'Unknown tool: duet_sync. ASB no longer has this tool.' }] });
+  const unknown = await post({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'missing' } });
+  assert.deepEqual(unknown.json.error, { code: -32602, message: 'Unknown tool: missing' });
   await seed();
   assert.equal((await cli('unpair')).code, 0);
   await assert.rejects(stat(dir), { code: 'ENOENT' });
@@ -567,9 +573,15 @@ tlsTest('send and inbox use only the paired label, and unpair removes only its q
   assert.equal((await cli('send', '--name', 'work', '--from', 'my session', 'hello')).code, 0);
   assert.match((await call('inbox', {}, 'work')).text, /^Inbox of work \(label work\)\.\n\n#1 \S+Z from my session:\nhello$/);
   assert.equal((await cli('send', '-')).code, 0);
-  assert.equal((await call('inbox', { ack_through: '1' })).isError, true);
+  const file = path.join(connectorInboxDir(env, 'linux'), 'default.json');
+  const before = await readFile(file);
+  assert.deepEqual(await call('inbox', { ack_through: 1 }), { isError: true,
+    text: 'inbox takes no arguments. To remove messages that you read, call ack_inbox with through set to the highest id.' });
+  assert.deepEqual(await call('ack_inbox', { through: '1' }), { isError: true, text: 'through must be a safe integer of 0 or more.' });
   assert.match((await call('inbox')).text, /^Inbox of default \(label default\)\.\n\n#1 \S+Z from PC session:\nhello\n\n#2 \S+Z from PC session:\nfrom stdin$/);
-  assert.match((await call('inbox', { ack_through: 1 })).text, /^Inbox of default \(label default\)\.\n\n#2 \S+Z from PC session:\nfrom stdin$/);
+  assert.deepEqual(await readFile(file), before);
+  assert.deepEqual(await call('ack_inbox', { through: 1 }), { isError: false, text: 'Removed 1 message(s). 1 message(s) wait.' });
+  assert.match((await call('inbox')).text, /^Inbox of default \(label default\)\.\n\n#2 \S+Z from PC session:\nfrom stdin$/);
   assert.equal((await cli('unpair', '--name', 'work')).code, 0);
   const dir = connectorInboxDir(env, 'linux');
   await assert.rejects(stat(path.join(dir, 'work.json')), { code: 'ENOENT' });
@@ -968,6 +980,7 @@ test('inbox asks the gateway first: a 2xx lets it through for 10 s, a 401 says n
   await refused(cannotCheck);
   answer = async () => ({ status: 401, body: { error: 'This phone is not paired with ASB.' } });
   await refused(notPaired('default'));
+  assert.deepEqual(await call('ack_inbox'), { content: [{ type: 'text', text: notPaired('default') }], isError: true });
   asked.length = 0;
   answer = async () => ({ status: 204, body: null });
   await works();

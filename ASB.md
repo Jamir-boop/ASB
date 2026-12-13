@@ -440,14 +440,14 @@ The same actions work from a terminal while the engine runs. Network access must
 | `asb connector check [--name <label>] [--json]` | Test each label (or one): the service on this PC, the public address, the device, and the message switch. A step never shows the URL. |
 | `asb connector tunnel status\|plan\|setup\|stop [--json]` | Linux only. Show the public address status, show the exact commands for the next step, run one step, or stop only the connector mapping. Repeat `setup` to install Tailscale if necessary, start it, sign in, set the operator, and start Funnel. |
 | `asb connector public-url [<https-origin> \| --clear] [--json]` | Save, remove, or print the public HTTPS address (no path). With none saved, ASB reads `tailscale funnel status --json` for the address that maps to the connector port. |
-| `asb connector send [--name <label>] [--from <name>] <text\|->` | Leave one message for a paired account. The default label is `default`. The default sender is `PC session`. Use `-` to read from stdin. The account reads the message with `inbox`. |
+| `asb connector send [--name <label>] [--from <name>] <text\|->` | Leave one message for a paired account. The default label is `default`. The default sender is `PC session`. Use `-` to read from stdin. The account reads with `inbox`. To remove messages, it calls `ack_inbox` with `through` set to the highest ID it read. |
 | `asb connector unpair [--name <label> \| --all] [--json]` | Remove the device and the URL secret of one label (default `default`), or of all labels. |
 
 See [Claude connector](README.md#claude-connector-optional).
 
 Preferences > AI accounts does the same in the board. It shows the public address (saved or detected), whether the connector service runs, and one row for each account: app and title, label, last request, request count, and the client name. A new account shows **Waiting for the first request** until its own URL is used. A warning shows when the client name belongs to another app, because then an account may use the URL of another account. Each row has **Copy URL** (the URL goes only to the clipboard), **Test**, **Rotate URL**, and **Remove**, a switch for messages to sessions, and **Rename**. **Add account** pairs a new label from the app, the title, and the message switch, copies its URL, and shows the setup steps for Claude or ChatGPT. The accounts do not show in the list of paired phones. The board runs `asb connector ... --json` for this, so the engine has no connector code.
 
-The board and the phone no longer show Claude Duet lists. The `duet_sync` tool replies that it is retired.
+The board and the phone no longer show Claude Duet lists.
 
 ## Start and stop
 
