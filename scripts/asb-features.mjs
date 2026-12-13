@@ -186,7 +186,7 @@ async function featureState(id, context) {
     const addresses = phone?.bindAddresses;
     return phone?.enabled === true && Array.isArray(addresses) && addresses.length && addresses.every(isIPv4)
       ? { state: 'on', detail: `On for ${addresses.join(', ')}.` }
-      : { state: 'off', detail: 'Off. Phones and other machines cannot reach ASB.' };
+      : { state: 'off', detail: 'Phones and other machines cannot reach ASB.' };
   }
   if (id === 'phone-answers') {
     const apps = {}, hooks = [];
@@ -212,8 +212,8 @@ async function featureState(id, context) {
       return { state: 'unavailable', detail: 'Needs GNOME Shell 45 or later.' };
     }
     const list = await enabledExtensions({ execFile }).catch(() => null);
-    return list?.includes(PANEL_UUID) ? { state: 'on', detail: 'The top bar is on.' }
-      : { state: 'off', detail: 'The top bar is off.', unreadable: !list };
+    return list?.includes(PANEL_UUID) ? { state: 'on', detail: 'Shows the sessions that need you in the GNOME top bar.' }
+      : { state: 'off', detail: 'Shows the sessions that need you in the GNOME top bar.', unreadable: !list };
   }
   if (id === 'group') {
     // Read only: loadGroup would move an invalid file, and a list must change nothing.
