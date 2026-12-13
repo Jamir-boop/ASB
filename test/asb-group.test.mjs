@@ -403,7 +403,7 @@ test('asb setup validates parts arguments before anything runs', async (t) => {
     ['--only', 'bridge', '--address', '192.168.1.10'], ['--yes', '--yes'], ['--unknown'], ['--address']]) {
     const result = await runSetup(state, args);
     assert.equal(result.code, 2, args.join(' '));
-    assert.deepEqual(result.err, ['Usage: asb setup [--yes] [--add <id>[,<id>...]]... [--address <address>]... | --only board|bridge [--yes] [--address <address>]...']);
+    assert.deepEqual(result.err, ['Usage: asb setup [--yes] [--add <id>[,<id>...]]... [--address <address>]... | --only board|bridge [--yes] [--address <address>]... (--address adds phone)']);
     assert.deepEqual(result.all, []);
     assert.deepEqual(result.prompts, []);
     assertNoSetup(result, state);
