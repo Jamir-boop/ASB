@@ -4,8 +4,11 @@ import { execFile, spawn as spawnProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import http from 'node:http';
 import { promisify } from 'node:util';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { BIT_DONE, BIT_FAILED, BIT_INPUT, INPUT_APPROVAL, INPUT_BOTH, INPUT_QUESTION, SOUND_DIR, WINDOWS_PLAYER_ARGS,
-  createSoundPlayer, createSoundWatcher, soundBaseline, soundBits, soundEvents, soundFile } from '../src/asb-sounds.mjs';
+  createSoundPlayer, createSoundWatcher, soundBaseline, soundBits, soundEvents, soundFile, soundsOn } from '../src/asb-sounds.mjs';
 import { mergePeerRows } from '../src/machine-peers.mjs';
 import { ACTION_AT, buildSwitchboardDashboard, createSwitchboardServer, PendingTracker, QUESTION_AT } from '../src/switchboard.mjs';
 
@@ -405,6 +408,51 @@ test('the switchboard server plays the injected player once after a Working to I
   await scan();
   assert.ok(loads >= 2);
   assert.deepEqual(played, [BIT_DONE]);
+});
+
+test('the engine obeys the Sounds switch of layout.json', async (t) => {
+  const folder = await mkdtemp(path.join(os.tmpdir(), 'asb-sounds-layout-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const layoutPath = path.join(folder, 'layout.json');
+  // One Working to Idle completion, as in the test above, with the given layout.json (null: no file). Gives the sounds that the player got.
+  const played = async (content) => {
+    await rm(layoutPath, { force: true });
+    if (content !== null) await writeFile(layoutPath, content);
+    let clock = now;
+    let loads = 0;
+    const sounds = [];
+    const server = createSwitchboardServer({ now: () => clock, pendingStatePath: false, dashboardWatchPaths: [], layoutPath,
+      playSound: (kind) => sounds.push(kind),
+      loadDashboard: async () => {
+        loads += 1;
+        return { generatedAtMs: clock, providers: [], threads: [{ id: 'a', state: loads === 1 ? 'working' : 'idle', nativeUnread: null,
+          completionAtMs: loads === 1 ? 0 : clock }] };
+      } });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      for (let step = 0; step < 3; step += 1) {
+        await fetch(`http://127.0.0.1:${server.address().port}/api/dashboard`).then((response) => response.json());
+        clock += 2_000;
+      }
+    } finally { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); }
+    return sounds;
+  };
+  assert.deepEqual(await played(JSON.stringify({ version: 1, columnWidth: 240, sounds: false })), []);
+  // No file, a file that is not JSON, and any value but false: on.
+  for (const content of [null, '{', JSON.stringify({ version: 1, columnWidth: 240 }), JSON.stringify({ version: 1, columnWidth: 240, sounds: 'off' })]) {
+    assert.deepEqual(await played(content), [BIT_DONE], String(content));
+  }
+});
+
+test('soundsOn reads the file at each call', async (t) => {
+  const folder = await mkdtemp(path.join(os.tmpdir(), 'asb-sounds-on-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const file = path.join(folder, 'layout.json');
+  assert.equal(soundsOn(file), true);
+  await writeFile(file, JSON.stringify({ sounds: false }));
+  assert.equal(soundsOn(file), false);
+  await writeFile(file, JSON.stringify({ sounds: true }));
+  assert.equal(soundsOn(file), true);
 });
 
 test('a muted session plays no Done or Failed sound, and no Needs input for a question with no time', async () => {

@@ -178,7 +178,7 @@ export async function runEngine({ env = process.env, platform = process.platform
     machineGroup: group, machineRelay: relay, serviceMode: true, platform, env,
     readerPositions: positions, savedListFile: path.join(stateDir(env, platform), 'last-list.json'),
     savedListMachineId: () => machineId, onScanDone: trim.scanEnded, usageLedgerFile: usageLedgerPath(env, platform), usageBackupFile: usageBackupPath(env, platform),
-    playSound: createSoundPlayer({ platform }),
+    playSound: createSoundPlayer({ platform }), layoutPath: path.join(configDir(env, platform), 'layout.json'),
     machineIdentity: () => ({ machineId, machineName: group.selfName() }), referenceScopes: () => referenceScopes,
     // ASB Bridge status uses blocking calls, so it runs in a child process.
     runBridgeCli: (args, { timeoutMs, env: extra }) => execFile(process.execPath, [BRIDGE_SCRIPT, ...args],

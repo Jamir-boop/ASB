@@ -19,7 +19,7 @@ import { createActivityMessages } from './activity-messages.mjs';
 import { createClaudeMessages } from './claude-messages.mjs';
 import { createActivityUsage } from './activity-usage.mjs';
 import { createUsageBackup } from './usage-backup.mjs';
-import { createSoundWatcher, soundFile } from './asb-sounds.mjs';
+import { createSoundWatcher, soundFile, soundsOn } from './asb-sounds.mjs';
 import { openThreadInCodex, openThreadInRune, openerEnv, scopedCommand } from './session-opener.mjs';
 import { cachedOpenCodeRuneHandler, invalidateOpenCodeRune, openCodeRuneSessions, openCodeRuneLink } from './opencode-rune.mjs';
 import { AppSourceRegistry, appSourcesRevision, numberAppSources, sourceName, validateSourceLauncher } from './app-sources.mjs';
@@ -1282,7 +1282,8 @@ export function createSwitchboardServer(options = {}) {
   // The board runs while sounds play, and a PowerShell player costs about 60 MB for 5 minutes after each sound.
   const boardPlays = options.serviceMode && (options.platform ?? process.platform) === 'win32';
   const sound = options.playSound ? createSoundWatcher(boardPlays ? (kind, inputChange) => playBoardSound(soundFile(kind, inputChange)) : options.playSound,
-    () => !options.serviceMode || boardOpen()) : null;
+    // The Sounds switch of the board (layout.json), read at each sound, so a change needs no restart.
+    () => (!options.serviceMode || boardOpen()) && (!options.layoutPath || soundsOn(options.layoutPath))) : null;
   // The scope tag of each registered source, made again only when the sources or the machine identity change.
   let scopes = { revision: null, tagger: null, tags: new Map() };
   const sourceScopes = (sources, tagger) => {

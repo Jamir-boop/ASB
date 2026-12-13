@@ -1,4 +1,5 @@
 import { spawn as spawnProcess } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { ACTION_AT, QUESTION_AT } from './switchboard.mjs';
 
@@ -90,6 +91,11 @@ export function soundBaseline(baseline, rows) {
 
 // Plays at most one sound per dashboard update: Needs input (approval before question), then Failed, then Done.
 // The baseline moves even when canPlay is false, so a board that opens later hears only new events.
+// Preferences > Appearance > Sounds saves `sounds: false` in the board's layout.json. Missing, unreadable, or any other value: on.
+export function soundsOn(layoutPath) {
+  try { return JSON.parse(readFileSync(layoutPath, 'utf8'))?.sounds !== false; } catch { return true; }
+}
+
 export function createSoundWatcher(play, canPlay = () => true) {
   let baseline = null;
   // A member's rows can first arrive after the first update; they are its baseline, not new events.

@@ -4602,6 +4602,19 @@ class WidgetCheck(unittest.TestCase):
         if focused:
             self.assertIs(window.preferences_window.get_focus(), window.pet_tiles[index])
 
+    def test_sounds_preference_is_on_by_default_and_saves_off(self):
+        window, _preferences, layout_path = self.pets_preferences()
+        row = window.sounds_setting
+        # The switch is the row after Background counts in the same list.
+        self.assertIs(row.get_parent(), window.background_counts_setting.get_parent())
+        self.assertEqual((row.get_title(), row.get_active(), window.sounds), ("Sounds", True, True))
+        row.set_active(False); self.drain(.05)
+        self.assertFalse(window.sounds)
+        self.assertIs(json.loads(Path(layout_path).read_text())["sounds"], False)
+        row.set_active(True); self.drain(.05)
+        self.assertTrue(window.sounds)
+        self.assertNotIn("sounds", json.loads(Path(layout_path).read_text()))
+
     def test_pets_preference_saves_and_keeps_the_old_pet_on_error(self):
         window, preferences, layout_path = self.pets_preferences()
         tiles = window.pet_tiles
