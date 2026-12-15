@@ -65,6 +65,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.liveRegion
@@ -316,11 +320,22 @@ private fun PairedApp(
 @Composable
 internal fun ScreenLayers(shown: Screen, sessions: @Composable (Boolean) -> Unit, detail: @Composable (Screen) -> Unit) {
     val transition = updateTransition(shown, label = "screen")
+    val popping = !shown.isDetail() && (transition.currentState.isDetail() || transition.isRunning)
+    val exit = rememberGraphicsLayer()
     Box(Modifier.fillMaxSize()) {
-        sessions(shown.isDetail() && transition.currentState == shown && !transition.isRunning)
+        // During pop the list is first for hit testing. Draw the outgoing detail above it without moving its bounds.
+        Box(if (popping) Modifier.fillMaxSize().pointerInput(Unit) {}.drawWithContent {
+            drawContent()
+            drawLayer(exit)
+        } else Modifier.fillMaxSize()) {
+            sessions(shown.isDetail() && transition.currentState == shown && !transition.isRunning)
+        }
         // Block touches even in the strip exposed by a sliding detail.
-        if (shown.isDetail() || transition.currentState.isDetail()) Box(Modifier.fillMaxSize().pointerInput(Unit) {})
-        transition.AnimatedContent(Modifier.fillMaxSize(), transitionSpec = { switchScreen() using null }) { target ->
+        if (shown.isDetail()) Box(Modifier.fillMaxSize().pointerInput(Unit) {})
+        val layer = if (popping) Modifier.zIndex(-1f).drawWithContent {
+            exit.record { this@drawWithContent.drawContent() }
+        } else Modifier
+        transition.AnimatedContent(layer.fillMaxSize(), transitionSpec = { switchScreen() using null }) { target ->
             if (target.isDetail()) Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
                 .then(if (target != shown) Modifier.clearAndSetSemantics {} else Modifier)) {
                 detail(target)
@@ -344,7 +359,7 @@ private fun AnimatedContentTransitionScope<Screen>.switchScreen(): ContentTransf
     !targetState.isDetail() && initialState.isDetail() ->
         ContentTransform(EnterTransition.None,
             slideOutOfContainer(SlideDirection.End, tween(200, easing = ExitEase)) { it / 8 } +
-                fadeOut(tween(200, easing = ExitEase)),
+                fadeOut(ExitFade),
             targetContentZIndex = -1f)
     else -> fadeIn(EnterFade) togetherWith fadeOut(ExitFade)
 }

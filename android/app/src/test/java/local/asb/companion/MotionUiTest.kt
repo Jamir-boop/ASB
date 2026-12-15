@@ -3,6 +3,10 @@ package local.asb.companion
 import android.app.Application
 import android.provider.Settings
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -75,24 +79,69 @@ class MotionUiTest {
         }
         val bottom = compose.onRoot().fetchSemanticsNode().size.height - 2
         screen = Screen.SESSIONS
-        frame(100)
+        frame(48)
         assertEquals(bottom + 2f, height, 0f)
         val background = pixel(30, bottom)
         assertTrue(background.red > .5f && background.green < .5f)
+        frame(112)
+        assertNotEquals(background, pixel(30, bottom))
         motion(0f)
         frame(64)
         compose.onNodeWithText("Last line").assertDoesNotExist()
     }
 
-    @Test fun reversalSnapsAndInsertionSlides() {
+    @Test fun backPassesTapsAndScrollWhileDetailIsAlive() {
+        var screen by mutableStateOf(Screen.CHAT)
+        var detailAlive = false
+        val list = LazyListState()
+        var opened = -1
+        show {
+            ScreenLayers(screen, {
+                LazyColumn(Modifier.fillMaxSize(), state = list) {
+                    items(50) { index ->
+                        Text("Row $index", Modifier.fillMaxWidth().height(60.dp).clickable { opened = index; screen = Screen.CHAT })
+                    }
+                }
+            }) {
+                DisposableEffect(Unit) {
+                    detailAlive = true
+                    onDispose { detailAlive = false }
+                }
+                Box(Modifier.fillMaxSize().clickable { fail("Outgoing chat took a tap") })
+            }
+        }
+        screen = Screen.SESSIONS
+        frame()
+        compose.onNodeWithText("Row 1").performTouchInput { click() }
+        frame()
+        assertEquals(1, opened)
+        frame(400)
+        screen = Screen.SESSIONS
+        frame(48)
+        compose.onRoot().performTouchInput { swipeUp(durationMillis = 64) }
+        frame(80)
+        assertTrue(list.firstVisibleItemIndex > 0)
+        assertTrue(detailAlive)
+        frame(180)
+        assertFalse(detailAlive)
+        motion(0f)
+        screen = Screen.CHAT
+        frame(64)
+        screen = Screen.SESSIONS
+        frame(64)
+        assertFalse(detailAlive)
+    }
+
+    @Test fun reversalAndInsertionSnapButRemovalSlides() {
         val first = listOf("a", "b", "c").map { Thread(id = it) }
         var rows by mutableStateOf(first)
         show {
-            val reordered = rememberReorderedRows(rows)
+            val reordered = rememberReorderedRows(rows.indices.associateBy { rows[it].id })
             val fade = rememberCardFade(true)
-            LazyColumn {
+            LazyColumn(Modifier.background(Color.Black)) {
                 items(rows, key = { it.id }) {
-                    Text(it.id, cardMotion(it.id in reordered, fade).height(50.dp))
+                    Text(it.id, cardMotion(it.id in reordered, fade, cardIndicator(it, false))
+                        .height(50.dp).fillMaxWidth().background(Color.White))
                 }
             }
         }
@@ -104,10 +153,53 @@ class MotionUiTest {
         rows = rows.take(1) + Thread(id = "new") + rows.drop(1)
         fun middle() = compose.onNodeWithText("b").fetchSemanticsNode().boundsInRoot.top
         frame(96)
+        assertEquals(100f, middle(), 0f)
+        assertTrue(pixel(120, 75).red in 0.01f..0.99f)
+        frame(96)
+        assertEquals(Color.White, pixel(120, 75))
+        rows = first.reversed()
+        frame(96)
         assertTrue("middle=${middle()}", middle() > 50f && middle() < 100f)
+        frame(500)
+        rows = rows.take(1) + listOf(Thread(id = "q", questionAttention = true), Thread(id = "a2", actionRequired = true)) + rows.drop(1)
+        frame()
+        assertEquals(Color.White, pixel(120, 75))
+        assertEquals(Color.White, pixel(120, 125))
         motion(0f)
         frame(64)
+        rows = first.reversed()
+        frame(64)
+        assertEquals(50f, middle(), 0f)
+        rows = rows.take(1) + Thread(id = "new") + rows.drop(1)
+        frame(64)
         assertEquals(100f, middle(), 0f)
+        assertEquals(Color.White, pixel(120, 75))
+    }
+
+    private val peers = listOf(Thread(id = "a", title = "Sketch"), Thread(id = "b", title = "Print")).associateBy { it.id }
+
+    @Test fun twoDeliveriesTwoAnnouncements() {
+        motion(0f)
+        val delivery = DeliveryMotion()
+        show {
+            Box {
+                DeliveryAnnouncements(delivery)
+                SessionCard(peers.getValue("a"), true, true, false, false, false, false, 100, true,
+                    {}, true, {}, {}, {}, {}, { 1f }, roles = delivery.roles("a"))
+            }
+        }
+        val polite = SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
+        delivery.show(Message("a", "b"), 100, peers)
+        frame()
+        compose.onAllNodes(polite).assertCountEquals(1)
+        val first = compose.onNodeWithContentDescription("Sketch sent a message to Print").fetchSemanticsNode().id
+        assertEquals("Sent a message to Print", delivery.roles("a")?.description)
+        assertEquals("Got a message from Sketch", delivery.roles("b")?.description)
+        delivery.show(Message("b", "a"), 200, peers)
+        frame(96)
+        compose.onAllNodes(polite).assertCountEquals(2)
+        assertEquals(first, compose.onNodeWithContentDescription("Sketch sent a message to Print").fetchSemanticsNode().id)
+        compose.onNode(hasStateDescription("Sent a message to Print. Got a message from Print")).assertExists()
     }
 
     @Test fun liveReductionStopsPulseAndLightsBothEnds() {
@@ -118,7 +210,7 @@ class MotionUiTest {
             val reduced = rememberReducedMotion()
             alpha = rememberWorkingAlpha(reduced, true)
             LaunchedEffect(reduced) {
-                if (reduced) delivery.stop(100)
+                if (reduced) delivery.stop(100, peers)
             }
         }
         frame(480)
@@ -127,6 +219,8 @@ class MotionUiTest {
         frame(64)
         assertEquals(1f, alpha())
         assertTrue(delivery.lights.value.isEmpty())
+        assertEquals("Sent a message to Print", delivery.roles("a")?.description)
+        assertEquals("Got a message from Sketch", delivery.roles("b")?.description)
         assertEquals(mapOf("a" to 2100L, "b" to 2100L), delivery.highlights.value)
         motion(1f)
         frame(64)
@@ -195,6 +289,14 @@ class MotionUiTest {
     }
 
     @Test fun marksAndPreviewLights() {
+        motion(0f)
+        show { Column { PetSettings("crab") {} } }
+        compose.onNodeWithContentDescription("Crab").performClick()
+        frame(96)
+        val sample = compose.onNode(hasStateDescription("Write the release notes for 2.4 sent a message to Check the retry limits"))
+        sample.assertExists()
+        frame(2100)
+        sample.assertDoesNotExist()
         assertEquals(1f, cornerStartAlpha("question", true))
         assertEquals(0f, cornerStartAlpha("pin", true))
         assertEquals(1f, cornerStartAlpha("pin", false))
@@ -245,14 +347,21 @@ class MotionUiTest {
             val image = send.captureToImage()
             return image.toPixelMap()[image.width - 24, image.height / 2]
         }
+        val disabledImage = send.captureToImage().toPixelMap()
         val disabled = fill()
         draft.value = draft.value.choose(question, 0, "PNG")
         frame()
         send.assertIsEnabled()
-        frame(60)
+        frame(76)
+        val middleImage = send.captureToImage().toPixelMap()
         val middle = fill()
         frame(160)
         val enabled = fill()
+        val enabledImage = send.captureToImage().toPixelMap()
+        val y = enabledImage.height / 2
+        val x = (enabledImage.width / 2 - 15..enabledImage.width / 2 + 15).minBy { enabledImage[it, y].blue }
+        val labels = listOf(disabledImage, middleImage, enabledImage).map { it[x, y].red }
+        assertTrue("Send label: $labels", labels[0] > labels[1] && labels[1] > labels[2])
         assertTrue("$disabled -> $middle -> $enabled", middle.blue > disabled.blue && middle.blue < enabled.blue)
         motion(0f)
         frame(64)
@@ -263,6 +372,93 @@ class MotionUiTest {
         frame()
         send.assertIsEnabled()
         assertEquals(enabled, fill())
+        assertEquals(enabledImage[x, y], send.captureToImage().toPixelMap()[x, y])
+    }
+
+    @Test fun composerSendColorsMoveTogether() {
+        var draft by mutableStateOf(Composer())
+        show { MessageComposer(draft, false, TextFieldValue(draft.draft), Mention(), 6000, {}, {}, {}) }
+        val send = compose.onNodeWithContentDescription("Send")
+        fun colors(): Pair<Color, Color> {
+            val image = send.captureToImage().toPixelMap()
+            return image[8, 24] to image[24, 24]
+        }
+        val disabled = colors()
+        draft = Composer(draft = "Send this")
+        frame()
+        send.assertIsEnabled()
+        frame(76)
+        val middle = colors()
+        frame(160)
+        val enabled = colors()
+        assertTrue("$disabled $middle $enabled", middle.first.blue > disabled.first.blue && middle.first.blue < enabled.first.blue)
+        assertTrue("$disabled $middle $enabled", middle.second.red < disabled.second.red && middle.second.red > enabled.second.red)
+        motion(0f)
+        frame(64)
+        draft = Composer()
+        frame()
+        assertEquals(disabled, colors())
+    }
+
+    @Test fun attachmentSnapsButDraftGrows() {
+        var draft by mutableStateOf(Composer())
+        show {
+            Box(Modifier.testTag("composer")) {
+                MessageComposer(draft, false, TextFieldValue(draft.draft), Mention(), 6000, {}, {}, {}, attach = true)
+            }
+        }
+        fun height() = compose.onNodeWithTag("composer").fetchSemanticsNode().size.height
+        val initial = height()
+        draft = Composer(attachments = listOf(PickedAttachment("one", "map.png", 1024, { null })))
+        frame()
+        val attached = height()
+        assertTrue(attached > initial)
+        frame(240)
+        assertEquals(attached, height())
+        draft = Composer()
+        frame()
+        assertEquals(initial, height())
+        frame()
+        draft = Composer(draft = "one\ntwo\nthree\nfour")
+        frame(96)
+        val middle = height()
+        frame(200)
+        assertTrue("$initial $middle ${height()}", middle > initial && middle < height())
+        motion(0f)
+        frame(64)
+        draft = Composer()
+        frame()
+        assertEquals(initial, height())
+    }
+
+    @Test fun jumpFadesWithoutScalingAndLoadingIsStaticWhenReduced() {
+        var visible by mutableStateOf(false)
+        show {
+            Column {
+                JumpToLatestArrow(visible, false, activityColors(), {}, Modifier)
+                ActivityLoading()
+            }
+        }
+        val arrow = compose.onNodeWithContentDescription(jumpToLatestLabel(false))
+        val spinner = compose.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate))
+        spinner.assertExists()
+        visible = true
+        frame(64)
+        val bounds = arrow.fetchSemanticsNode().boundsInRoot
+        frame(200)
+        assertEquals(bounds, arrow.fetchSemanticsNode().boundsInRoot)
+        visible = false
+        frame(48)
+        arrow.assertExists()
+        frame(96)
+        arrow.assertDoesNotExist()
+        motion(0f)
+        frame(64)
+        spinner.assertDoesNotExist()
+        compose.onNodeWithText("Loading").assert(hasStateDescription("Loading"))
+        visible = true
+        frame(48)
+        assertEquals(bounds, arrow.fetchSemanticsNode().boundsInRoot)
     }
 
     @Test fun onlyOneProgressBar() {

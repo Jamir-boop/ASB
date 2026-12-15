@@ -11,7 +11,6 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.scrollBy
@@ -991,9 +990,9 @@ private val WHITESPACE = Regex("""[\u0009-\u000D\u001C-\u0020\u0085\u00A0\u1680\
  * call resolves to the ColumnScope overload, which the nested Box scope may not call.
  */
 @Composable
-private fun JumpToLatestArrow(visible: Boolean, hasNewReply: Boolean, colors: ActivityColors, onClick: () -> Unit,
+internal fun JumpToLatestArrow(visible: Boolean, hasNewReply: Boolean, colors: ActivityColors, onClick: () -> Unit,
     modifier: Modifier) {
-    AnimatedVisibility(visible, modifier, enter = fadeIn(EnterFade) + scaleIn(initialScale = .85f), exit = fadeOut(ExitFade)) {
+    AnimatedVisibility(visible, modifier, enter = fadeIn(EnterFade), exit = fadeOut(ExitFade)) {
         Box(Modifier.padding(horizontal = TranscriptInset, vertical = 4.dp)) {
             OutlinedIconButton(
                 onClick = onClick,
