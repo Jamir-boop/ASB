@@ -8332,6 +8332,8 @@ class SwitchboardWindow(Adw.ApplicationWindow):
     text_scale, card_heights, text_scale_signal = 1.0, (ROW_HEIGHT, COMFORTABLE_ROW_HEIGHT), None
     pocket_bottom, board_zoom, zoom_frame = POCKET_BOTTOM, 100, None
     zoom_badge_timer = no_open_toast = None
+    zoom_reset_ms = 1500
+    copy_feedback_ms = 1600
     caption_probe = caption_probe_css = caption_probe_rule = caption_size = context_menu = None
     copy_kind = "absolute"
     mute_for = "30m"
@@ -10087,7 +10089,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
             return
         badge.set_visible(True)
         badge.add_css_class("asb-zoom-ring")
-        self.zoom_badge_timer = GLib.timeout_add(1500 if zoom == 100 else 400, self.rest_zoom_badge)
+        self.zoom_badge_timer = GLib.timeout_add(self.zoom_reset_ms if zoom == 100 else 400, self.rest_zoom_badge)
         if hasattr(badge, "announce"):
             badge.announce(f"Zoom {zoom}%", Gtk.AccessibleAnnouncementPriority.MEDIUM)
 
@@ -13178,7 +13180,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
                 if done:
                     self.update_open_state(widget)
             return False
-        widget.asb_copy_timer = GLib.timeout_add(1600, clear)
+        widget.asb_copy_timer = GLib.timeout_add(self.copy_feedback_ms, clear)
         self.update_card_actions(widget)
         if done:
             self.update_open_state(widget)
@@ -13875,7 +13877,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
             panel.asb_copy_timer = None
             self.clear_copy_feedback(panel)
             return False
-        panel.asb_copy_timer = GLib.timeout_add(1600, clear)
+        panel.asb_copy_timer = GLib.timeout_add(self.copy_feedback_ms, clear)
 
     def clear_copy_feedback(self, panel):
         if panel.asb_copy_timer:
