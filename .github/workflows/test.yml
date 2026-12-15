@@ -21,7 +21,8 @@ jobs:
           node-version: ${{ matrix.node-version }}
       # rpmbuild: the build and its tests make and check the RPM only when it exists.
       - run: sudo apt-get update && sudo apt-get install -y rpm
-      - run: npm test
+      # The runners have 4 cores, so Node runs 3 files at a time by default; many files wait on timers or children, so 8 is faster.
+      - run: npm test -- --test-concurrency=8
       - run: python3 test/asb_native_logic_test.py
       - run: npm run build
       - uses: actions/upload-artifact@v4
@@ -47,7 +48,8 @@ jobs:
         with:
           node-version: ${{ matrix.node-version }}
       # Only the platform-neutral tests (test/windows-tests.json): no POSIX modes, /bin/sh, systemctl, or Unix sockets.
-      - run: node test/run.mjs $(node -p "require('./test/windows-tests.json').join(' ')")
+      # The runners have 4 cores, so Node runs 3 files at a time by default; many files wait on timers or children, so 8 is faster.
+      - run: node test/run.mjs --test-concurrency=8 $(node -p "require('./test/windows-tests.json').join(' ')")
         shell: bash
   bridge-windows:
     runs-on: windows-latest
