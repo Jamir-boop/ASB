@@ -28,8 +28,10 @@ function previousReceiver(root: string, threadId: string, target: Target, endedA
   } finally { db.close(); }
 }
 
-async function revive(root: string) {
-  const child = Bun.spawn([process.execPath, process.env.UDS_HOOK_TEST_ENTRYPOINT ?? join(import.meta.dir, '../src/hook.ts'), '--revive'],
+async function revive(root: string, probeTimeoutMs?: number) {
+  const path = process.env.UDS_HOOK_TEST_ENTRYPOINT ?? join(import.meta.dir, '../src/hook.ts');
+  const args = probeTimeoutMs === undefined ? [path, '--revive'] : ['-e', `import { revive } from ${JSON.stringify(path)}; await revive(${probeTimeoutMs})`];
+  const child = Bun.spawn([process.execPath, ...args],
     { env: { ...process.env, CODEX_HOME: root, CLAUDE_CONFIG_DIR: join(root, 'claude'), XDG_RUNTIME_DIR: root },
       stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' });
   const [code, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
@@ -379,15 +381,17 @@ for (const method of ['initialize', 'thread-owner-discovery', 'thread-stream-fol
     const desktop = await desktopReceiver('idle', false, false, root);
     try {
       desktop.stallAt(method);
+      const probeTimeoutMs = process.platform === 'linux' ? 100 : 250;
       previousReceiver(root, desktop.threadId, { kind: 'desktop', path: desktop.path }, Date.now());
       const start = performance.now();
-      await revive(root);
+      await revive(root, probeTimeoutMs);
       expect(performance.now() - start).toBeLessThan(3000);
       expect(peers(join(root, 'claude'))).toHaveLength(0);
       const deadline = Date.now() + 500;
       while (desktop.connections() && Date.now() < deadline) await Bun.sleep(10);
       expect(desktop.connections()).toBe(0);
-      expect(desktop.requests.filter(request => request.type === 'request').every(request => request.timeoutMs === 1000)).toBe(true);
+      expect(desktop.requests.some(request => request.method === method)).toBe(true);
+      expect(desktop.requests.filter(request => request.type === 'request').every(request => request.timeoutMs === probeTimeoutMs)).toBe(true);
     } finally { await desktop.close(); }
   });
 }

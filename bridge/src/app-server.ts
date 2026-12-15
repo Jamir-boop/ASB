@@ -60,7 +60,7 @@ export class AppServer {
   private refreshing = false;
   private dirty = false;
 
-  constructor(path: string, readonly threadId?: string, onDisconnect?: (error: Error) => void) {
+  constructor(path: string, readonly threadId?: string, onDisconnect?: (error: Error) => void, private readonly timeoutMs = 10000) {
     if (threadId !== undefined) uuid.parse(threadId);
     checkSocketFile(path);
     const options = { maxPayload: 256 * 1024 * 1024, perMessageDeflate: false };
@@ -163,7 +163,7 @@ export class AppServer {
     const id = randomUUID();
     const pending = Promise.withResolvers<unknown>();
     this.pending.set(id, pending);
-    const timer = setTimeout(() => pending.reject(new Error('App-server request timed out; delivery may be unknown')), 10000);
+    const timer = setTimeout(() => pending.reject(new Error('App-server request timed out; delivery may be unknown')), this.timeoutMs);
     try {
       this.socket.send(JSON.stringify({ id, method, params }));
       return await pending.promise;
@@ -302,8 +302,8 @@ export class AppServer {
   close() { this.stopped = true; this.stopQuestions(); this.socket.terminate(); }
 }
 
-export async function withAppServer<T>(path: string, threadId: string, operation: (server: AppServer) => Promise<T>) {
-  const server = new AppServer(path, threadId);
+export async function withAppServer<T>(path: string, threadId: string, operation: (server: AppServer) => Promise<T>, timeoutMs?: number) {
+  const server = new AppServer(path, threadId, undefined, timeoutMs);
   try { await server.connect(); return await operation(server); }
   finally { server.close(); }
 }

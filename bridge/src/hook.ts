@@ -116,7 +116,7 @@ async function runHook(event: Event) {
 }
 
 // Revive the receivers of threads that registered before and that Codex loaded again, e.g. after an app restart.
-async function revive() {
+export async function revive(probeTimeoutMs = 1000) {
   let files: string[];
   try { files = readdirSync(stateDir); } catch { return; }
   let appServerPath: string | undefined;
@@ -165,7 +165,7 @@ async function revive() {
     let event: Event;
     try {
       const cwd = inAppServer ? await readCodexCwd({ kind: 'app-server', path: appServerPath! }, threadId)
-        : await readCodexCwd({ kind: 'desktop', path: ipcPath }, threadId, 1000);
+        : await readCodexCwd({ kind: 'desktop', path: ipcPath }, threadId, probeTimeoutMs);
       event = eventSchema.parse({ session_id: threadId, cwd, hook_event_name: 'SessionStart' });
     } catch { continue; }
     const state = new Bridge(threadId, configDir, stateDir, ipcPath);
@@ -214,7 +214,7 @@ async function launchReceiver(event: Event, generation: string) {
   finally { clearTimeout(timer); child.unref(); }
 }
 
-try {
+if (import.meta.main) try {
   if (process.argv[2] === '--revive') await revive();
   else {
     const event = eventSchema.parse(JSON.parse(await Bun.stdin.text()));

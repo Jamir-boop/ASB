@@ -84,12 +84,12 @@ export function readCodexCwd(target: Target, threadId: string, timeoutMs?: numbe
     : withAppServer(target.path, threadId, server => server.cwd());
 }
 
-export function readCodexInputs(target: Target, threadId: string, awaiting: string[]) {
-  return target.kind === 'desktop' ? readDesktopInputs(target.path, threadId)
+export function readCodexInputs(target: Target, threadId: string, awaiting: string[], timeoutMs?: number) {
+  return target.kind === 'desktop' ? readDesktopInputs(target.path, threadId, timeoutMs)
     : withAppServer(target.path, threadId, server => server.inputs(awaiting));
 }
 
-export function deliverToCodex(target: Target, threadId: string, inputId: string, text: string, phone?: boolean) {
+export function deliverToCodex(target: Target, threadId: string, inputId: string, text: string, phone?: boolean, timeoutMs?: number) {
   return target.kind === 'desktop' ? deliverToDesktop(target.path, threadId, inputId, text)
-    : withAppServer(target.path, threadId, server => server.submit(inputId, text, phone));
+    : withAppServer(target.path, threadId, server => server.submit(inputId, text, phone), timeoutMs);
 }
