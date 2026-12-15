@@ -710,6 +710,10 @@ Check the signed APK. The DN must not be `CN=Android Debug`:
 Android releases have their own tags, `android-v<versionName>` (for example
 `android-v0.1.0`). The desktop tags stay `v<version>`.
 
+Start the release APK once on a device (or install a `.look` test copy) before you install or publish it.
+R8 shrinks only the release build, and the unit tests do not see what it removes.
+The app keeps its own R8 rules in `app/proguard-rules.pro`.
+
 1. Increase `versionCode` and set `versionName` in `app/build.gradle.kts`.
    Keep them as literals: F-Droid reads them with a regular expression.
 2. Add `app/fastlane/metadata/android/en-US/changelogs/<versionCode>.txt`

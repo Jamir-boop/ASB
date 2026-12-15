@@ -40,7 +40,7 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             // Keep this one-token form: fdroidserver deletes this line and builds an unsigned APK.
             signingConfig = releaseSigning
         }
