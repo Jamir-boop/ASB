@@ -115,13 +115,14 @@ test('under dash and bash: a missing launcher, a kill after the reply, exit 1, a
 test('a launcher whose sh child sleeps gives the neutral reply in under 6 s and leaves no process', async (t) => {
   const { dir } = await home(t);
   // The shape of scripts/asb: a sh script with a child (no exec). The odd seconds make the sleep findable.
-  const sleeper = await stub(dir, 'sleeper', 'sleep 30.0713\nprintf x');
-  for (const shell of SHELLS) {
+  await Promise.all(SHELLS.map(async (shell, index) => {
+    const seconds = `30.${process.pid}${index}`;
+    const sleeper = await stub(dir, `sleeper-${index}`, `sleep ${seconds}\nprintf x`);
     const result = await line(shell, sleeper, 'PreToolUse');
     assert.deepEqual([result.code, result.stdout], [0, '{"decision":"ask"}'], shell);
     assert.ok(result.ms < 6000, `${shell}: ${result.ms} ms`);
-    assert.deepEqual([...await processesWith(sleeper), ...await processesWith('30.0713')], [], shell);
-  }
+    assert.deepEqual([...await processesWith(sleeper), ...await processesWith(seconds)], [], shell);
+  }));
 });
 
 test('without timeout on PATH the line gives the neutral reply and exit 0', async (t) => {

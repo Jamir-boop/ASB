@@ -89,7 +89,7 @@ export async function liveClaudeProcessesChanged(records, { windows = false, isA
 // The engine runs on Node with no FFI, so on Windows it checks the PID and, for a record with a message pipe, that the pipe exists.
 // A dead process's pipe goes with it, so a reused PID cannot keep its record. ASB Bridge proves the start time,
 // the pipe server, and the user at the write.
-export async function readLiveClaudeRegistry(roots, { windows = false, isAlive = pidAlive, listPipes = () => fs.readdir('\\\\.\\pipe\\') } = {}) {
+export async function readLiveClaudeRegistry(roots, { windows = false, isAlive = pidAlive, now = Date.now, listPipes = () => fs.readdir('\\\\.\\pipe\\') } = {}) {
   if (!windows && process.platform !== 'linux') return [];
   // The pipe names without the `\\.\pipe\` part, in lower case; null when the list cannot be read, so the PID rule applies.
   const pipes = windows ? await listPipes().then((names) => new Set(names.map((name) => name.toLowerCase())), () => null) : null;
@@ -114,7 +114,7 @@ export async function readLiveClaudeRegistry(roots, { windows = false, isAlive =
     parsedRecords.set(cacheKey, parsed);
     for (const file of files.filter((name) => /^[1-9][0-9]*\.json$/.test(name))) {
       const filePath = path.join(root, file);
-      const readAtMs = Date.now();
+      const readAtMs = now();
       const info = await fs.lstat(filePath).catch(() => null);
       if (!info) continue;
       const cached = previous?.get(file);

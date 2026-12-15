@@ -38,9 +38,14 @@ test('release runtime includes the confirmed filled background glyphs with match
   }
 });
 
-test('release runtime includes the board pets', () => {
+test('release runtime includes the board pets byte for byte as shipped on Android', async () => {
   assert.ok(RUNTIME_FILES.includes('assets/pets/pets.json'));
   assert.ok(RUNTIME_FILES.includes('assets/pets/README.md'));
+  const root = new URL('../', import.meta.url);
+  assert.deepEqual(
+    await readFile(new URL('android/app/src/main/assets/pets/pets.json', root)),
+    await readFile(new URL('assets/pets/pets.json', root)),
+  );
 });
 
 test('release runtime includes all four sound files', () => {

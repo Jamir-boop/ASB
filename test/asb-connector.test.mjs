@@ -10,7 +10,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { boardSummary, configLoader, connectorPath, createConnector, DEVICE_NAME, gatewayRequest, labelFromTitle, main, readConfig, upgradeConfig,
+import { boardSummary, configLoader, connectorPath, createConnector, DEVICE_NAME, gatewayRequest, labelFromTitle, LOCAL_CHECK_MS, main, readConfig, upgradeConfig,
   usagePath } from '../scripts/asb-connector.mjs';
 import { RUNTIME_FILES } from '../scripts/asb-package.mjs';
 import { checkConnectorTitle } from '../src/connector-accounts.mjs';
@@ -32,7 +32,7 @@ const dashboard = { threads: [
 ] };
 
 // A real phone gateway on 127.0.0.1 in front of a fake engine. The fake engine also has the phone settings routes of the CLI.
-async function fixture(t) {
+async function fixture(t, localCheckMs) {
   const home = await mkdtemp(path.join(os.tmpdir(), 'asb-connector-test-'));
   const env = { PATH: home, HOME: home, XDG_CONFIG_HOME: path.join(home, 'config'), XDG_STATE_HOME: path.join(home, 'state'),
     XDG_RUNTIME_DIR: path.join(home, 'runtime') };
@@ -82,7 +82,7 @@ async function fixture(t) {
   const cli = async (...args) => {
     const out = [];
     const err = [];
-    const code = await main(args, { env, platform: 'linux', stdin: Readable.from(['from stdin']), print: (line) => out.push(line), printError: (line) => err.push(line) });
+    const code = await main(args, { env, platform: 'linux', localCheckMs, stdin: Readable.from(['from stdin']), print: (line) => out.push(line), printError: (line) => err.push(line) });
     return { code, out: out.join('\n'), err: err.join('\n') };
   };
   const config = async () => JSON.parse(await readFile(connectorPath(env, 'linux'), 'utf8'));
@@ -1160,8 +1160,10 @@ tlsTest('unpair --json prints nothing when a device cannot be removed, and the l
   assert.deepEqual([text.code, text.out, text.err], [1, 'Removed the connector "second". Its URL no longer works.', 'asb connector: ASB cannot save phone settings.']);
 });
 
-tlsTest('check says that a service that does not answer in 3 s did not answer in time', async (t) => {
-  const { env, cli, config } = await fixture(t);
+tlsTest('check says that a service that does not answer by the deadline did not answer in time', async (t) => {
+  assert.equal(LOCAL_CHECK_MS, 3000);
+  const localCheckMs = process.platform === 'linux' ? 100 : 250;
+  const { env, cli, config } = await fixture(t, localCheckMs);
   await json(cli, 'pair');
   const sockets = new Set();
   const silent = net.createServer((socket) => sockets.add(socket));
@@ -1174,7 +1176,7 @@ tlsTest('check says that a service that does not answer in 3 s did not answer in
   const started = Date.now();
   const [local] = (await json(cli, 'check')).accounts[0].steps;
   assert.deepEqual(local, { step: 'local', ok: false, detail: 'The connector did not answer in time.' });
-  assert.ok(Date.now() - started >= 2_900 && Date.now() - started < 8_000);
+  assert.ok(Date.now() - started >= localCheckMs * 0.95 && Date.now() - started < localCheckMs + 2000);
 });
 
 test('asb connector run saves the usage file in its state folder, and saves what is left when it stops', async (t) => {

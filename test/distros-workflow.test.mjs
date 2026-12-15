@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
@@ -17,23 +20,34 @@ for (const line of workflow.slice(workflow.indexOf('\njobs:\n')).split('\n')) {
   else if (current) current.push(line);
 }
 
-// The matrix rows: `- { job: x, image: 'y', ... }` lines.
-const rows = (lines) => lines.filter((line) => line.startsWith('          - { job:')).map((line) => Object.fromEntries(
-  line.replace(/^\s*- \{ /, '').replace(/ \}$/, '').split(', ').map((pair) => {
-    const colon = pair.indexOf(': ');
-    return [pair.slice(0, colon), pair.slice(colon + 2).replace(/^'(.*)'$/, '$1')];
-  })));
-
 const PACKAGES = { debian: 'deb', fedora: 'rpm', opensuse: 'rpm', arch: 'pkgbuild', alpine: 'none', void: 'none' };
 
-test('the check job has the rows of the probe job, each with the package of its family', () => {
-  assert.ok(jobs.check, 'The check job is missing.');
-  const probe = rows(jobs.probe);
-  const check = rows(jobs.check);
-  assert.equal(probe.length, 15);
-  // The same job, image, runner, family, tier, node, and window, in the same order.
-  assert.deepEqual(check.map(({ package: _package, snapshot: _snapshot, preferences: _preferences, widgets: _widgets, ...row }) => row), probe);
+test('probe and check share the same distributions and only full runs add the extra rows and widgets', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'asb-matrix-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const output = join(dir, 'output');
+  assert.match(workflow, /push:\n    tags: \['v\*'\]/);
+  assert.match(workflow, /workflow_dispatch:\n    inputs:\n      full:\n[^\n]*\n        type: boolean\n        default: false/);
+  assert.ok(jobs.probe.includes('    needs: distros'));
+  for (const job of [jobs.probe, jobs.check]) assert.ok(job.includes('      matrix: ${{ fromJSON(needs.distros.outputs.matrix) }}'));
+  assert.ok(jobs.distros.some(line => line.includes("FULL: ${{ github.event_name == 'push' || inputs.full }}")));
+  const input = jobs.distros.slice(jobs.distros.indexOf('        run: |') + 1).filter(line => line.startsWith('          ')).join('\n');
+  const select = (full) => {
+    const result = spawnSync(process.execPath, ['-'], { input, encoding: 'utf8', env: { ...process.env, FULL: String(full), GITHUB_OUTPUT: output } });
+    assert.equal(result.status, 0, result.stderr);
+    const line = readFileSync(output, 'utf8').trim().split('\n').at(-1);
+    assert.ok(line.startsWith('matrix='));
+    return JSON.parse(line.slice('matrix='.length)).include;
+  };
+  const regular = select(false);
+  const check = select(true);
+  const names = rows => rows.map(row => row.job).sort();
+  assert.deepEqual(names(regular),
+    ['alma-10', 'alpine-3.24', 'arch', 'debian-12', 'debian-13', 'fedora-44', 'leap-16', 'tumbleweed', 'ubuntu-24.04', 'void']);
+  assert.deepEqual(names(check), [...names(regular), 'debian-13-arm', 'fedora-43', 'fedora-44-arm', 'ubuntu-22.04', 'ubuntu-26.04'].sort());
+  assert.ok(regular.every(row => !row.widgets));
   for (const row of check) assert.equal(row.package, PACKAGES[row.family], row.job);
+  assert.equal(regular.find(row => row.job === 'debian-13').tier, 'board');
   assert.ok(jobs.check.includes('    timeout-minutes: 60'));
   // Only the x86_64 debian-13 row runs the board widget tests.
   assert.deepEqual(check.filter((row) => row.widgets).map((row) => [row.job, row.widgets]), [['debian-13', 'run']]);
@@ -44,7 +58,7 @@ test('the check job has the rows of the probe job, each with the package of its 
 test('the check job needs the build job, and the nix job exists', () => {
   assert.ok(jobs.build, 'The build job is missing.');
   assert.ok(jobs.nix, 'The nix job is missing.');
-  assert.ok(jobs.check?.includes('    needs: build'));
+  assert.ok(jobs.check?.includes('    needs: [build, distros]'));
   assert.ok(jobs.check.some((line) => line.includes('sh -eu /asb/test/distro-check.sh "$FAMILY" "$TIER" "$PACKAGE"')));
   assert.ok(jobs.check.some((line) => line.includes('-e ASB_DISTRO_CHECK=1')));
 });

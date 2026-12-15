@@ -974,9 +974,11 @@ async function list(parsed, { env, platform, print, exec }) {
   print({ publicUrl, publicUrlSource: source, port: config.port, running, accounts });
 }
 
+export const LOCAL_CHECK_MS = 3000;
+
 // For each label: does the service answer with the tools on this PC and at the public address, does the device exist, and can it
 // send messages. A step has no secret in its text.
-async function check(parsed, { env, platform, print, exec }) {
+async function check(parsed, { env, platform, print, exec, localCheckMs = LOCAL_CHECK_MS }) {
   const config = await readConfig(env, platform);
   if (parsed.name !== undefined && !(config && Object.hasOwn(config.connectors, parsed.name))) throw unknownLabel(parsed.name);
   const labels = parsed.name !== undefined ? [parsed.name] : Object.keys(config?.connectors ?? {}).sort();
@@ -988,7 +990,7 @@ async function check(parsed, { env, platform, print, exec }) {
     const { secret } = config.connectors[label];
     const [onThisPc, atPublicAddress] = await Promise.all([
       toolsStep('local', { subject: 'The connector', where: ` on ${local}`, refused: `Nothing answers on ${local}. Start it: asb connector run` },
-        `http://${local}`, secret, 3000),
+        `http://${local}`, secret, localCheckMs),
       publicUrl ? toolsStep('public', { subject: 'The public address' }, publicUrl, secret, 10_000)
         : { step: 'public', ok: false, detail: 'No public address is set or detected.' }]);
     const lastRequest = `Last request: ${lastRequestAtMs ? new Date(lastRequestAtMs).toISOString() : 'never'}.`;
@@ -1079,7 +1081,7 @@ async function unpair(parsed, { env, platform, print }) {
 }
 
 export async function main(args = process.argv.slice(2), { env = process.env, platform = process.platform,
-  exec = systemExec(env), osRelease, user, stdin = process.stdin,
+  exec = systemExec(env), osRelease, user, localCheckMs, stdin = process.stdin,
   print = (line) => process.stdout.write(`${line}\n`), printError = (line) => process.stderr.write(`${line}\n`) } = {}) {
   const parsed = parseArgs(args);
   if (!parsed) { printError(args.includes('--json') ? `asb connector: ${usage}` : usage); return 2; }
@@ -1091,7 +1093,7 @@ export async function main(args = process.argv.slice(2), { env = process.env, pl
   try {
     // With --json a command gives its result to print as an object, and the output is that one line of JSON.
     await { tunnel, pair, rename: renameConnector, run, list, url, rotate: url, check, 'public-url': publicUrlCommand, send, unpair }[parsed.command](parsed,
-      { env, platform, exec, osRelease, user, stdin, print: parsed.json ? (value) => print(JSON.stringify(value)) : print, printError });
+      { env, platform, exec, osRelease, user, localCheckMs, stdin, print: parsed.json ? (value) => print(JSON.stringify(value)) : print, printError });
     return 0;
   } catch (error) { printError(`asb connector: ${String(error.message).replace(/\s+/g, ' ')}`); return error.exitCode || 1; }
 }

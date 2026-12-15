@@ -213,7 +213,7 @@ export async function agyFocusTarget(record, { procDir = '/proc' } = {}) {
 // The open of a focusable row: the record is read and rule 2 checked again now; any failure is the one open error. The result also
 // carries the kitty PID and the OS window title for the `asb-raise` event (brief OR item 1b; no title after a failed read).
 export async function focusAgyInKitty({ dataDir, id, procDir = '/proc', startOf = processStart, homeDir = os.homedir(),
-  exec = defaultKitty }) {
+  timeoutMs, exec = (args) => defaultKitty(args, timeoutMs) }) {
   const fail = () => { throw new Error(AGY_FOCUS_ERROR); };
   if (typeof id !== 'string' || !AGY_UUID.test(id) || !dataDir) fail();
   const record = await readRecord(path.join(dataDir, `${id}.json`));
@@ -227,7 +227,7 @@ export async function focusAgyInKitty({ dataDir, id, procDir = '/proc', startOf 
   return { opened: true, method: 'antigravity-kitty-focus', kittyPid: Number(record.kittyPid) || null, title };
 }
 
-const defaultKitty = (args) => new Promise((resolve, reject) => execFile('kitty', args, { timeout: 3000, maxBuffer: 512 * 1024 },
+const defaultKitty = (args, timeout = 3000) => new Promise((resolve, reject) => execFile('kitty', args, { timeout, maxBuffer: 512 * 1024 },
   (error, stdout) => (error ? reject(error) : resolve(stdout))));
 const defaultWait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const compact = (value) => String(value).replace(/\s+/g, '');

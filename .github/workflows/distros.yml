@@ -5,32 +5,53 @@ on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      full:
+        description: Run all distributions and the board widget suite
+        type: boolean
+        default: false
 
 jobs:
+  distros:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.select.outputs.matrix }}
+    steps:
+      - id: select
+        env:
+          FULL: ${{ github.event_name == 'push' || inputs.full }}
+        shell: node {0}
+        run: |
+          const full = process.env.FULL === 'true';
+          const rows = [
+            { job: 'debian-13', image: 'debian:13', runner: 'ubuntu-latest', family: 'debian', tier: 'board', node: 'repository', package: 'deb', widgets: full ? 'run' : '' },
+            { job: 'debian-12', image: 'debian:12', runner: 'ubuntu-latest', family: 'debian', tier: 'engine', node: 'nodesource', package: 'deb' },
+            { job: 'ubuntu-24.04', image: 'ubuntu:24.04', runner: 'ubuntu-latest', family: 'debian', tier: 'board', node: 'nodesource', package: 'deb' },
+            { job: 'ubuntu-22.04', fullOnly: true, image: 'ubuntu:22.04', runner: 'ubuntu-latest', family: 'debian', tier: 'engine', node: 'nodesource', package: 'deb' },
+            { job: 'ubuntu-26.04', fullOnly: true, image: 'ubuntu:26.04', runner: 'ubuntu-latest', family: 'debian', tier: 'board', node: 'repository', package: 'deb' },
+            { job: 'fedora-43', fullOnly: true, image: 'fedora:43', runner: 'ubuntu-latest', family: 'fedora', tier: 'board', node: 'repository', package: 'rpm' },
+            { job: 'fedora-44', image: 'fedora:44', runner: 'ubuntu-latest', family: 'fedora', tier: 'board', node: 'repository', package: 'rpm' },
+            // EL10 has no Xvfb: the check still proves that GTK and Libadwaita load, but it does not open the window.
+            { job: 'alma-10', image: 'almalinux:10', runner: 'ubuntu-latest', family: 'fedora', tier: 'board', node: 'repository', window: 'skip', package: 'rpm' },
+            { job: 'tumbleweed', image: 'opensuse/tumbleweed', runner: 'ubuntu-latest', family: 'opensuse', tier: 'board', node: 'repository', package: 'rpm' },
+            { job: 'leap-16', image: 'opensuse/leap:16.0', runner: 'ubuntu-latest', family: 'opensuse', tier: 'board', node: 'repository', package: 'rpm' },
+            { job: 'arch', image: 'archlinux:latest', runner: 'ubuntu-latest', family: 'arch', tier: 'board', node: 'repository', package: 'pkgbuild' },
+            { job: 'alpine-3.24', image: 'alpine:3.24', runner: 'ubuntu-latest', family: 'alpine', tier: 'board', node: 'repository', package: 'none' },
+            { job: 'void', image: 'ghcr.io/void-linux/void-glibc-full:latest', runner: 'ubuntu-latest', family: 'void', tier: 'board', node: 'repository', package: 'none' },
+            { job: 'debian-13-arm', fullOnly: true, image: 'debian:13', runner: 'ubuntu-24.04-arm', family: 'debian', tier: 'board', node: 'repository', package: 'deb' },
+            { job: 'fedora-44-arm', fullOnly: true, image: 'fedora:44', runner: 'ubuntu-24.04-arm', family: 'fedora', tier: 'board', node: 'repository', package: 'rpm' },
+          ];
+          const include = rows.filter(row => full || !row.fullOnly);
+          require('node:fs').appendFileSync(process.env.GITHUB_OUTPUT, `matrix=${JSON.stringify({ include })}\n`);
+
   # Install every package of the package table in each image, then probe what the image has.
   probe:
+    needs: distros
     name: probe ${{ matrix.job }}
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - { job: debian-13, image: 'debian:13', runner: ubuntu-latest, family: debian, tier: board, node: repository }
-          - { job: debian-12, image: 'debian:12', runner: ubuntu-latest, family: debian, tier: engine, node: nodesource }
-          - { job: ubuntu-24.04, image: 'ubuntu:24.04', runner: ubuntu-latest, family: debian, tier: board, node: nodesource }
-          - { job: ubuntu-22.04, image: 'ubuntu:22.04', runner: ubuntu-latest, family: debian, tier: engine, node: nodesource }
-          - { job: ubuntu-26.04, image: 'ubuntu:26.04', runner: ubuntu-latest, family: debian, tier: board, node: repository }
-          - { job: fedora-43, image: 'fedora:43', runner: ubuntu-latest, family: fedora, tier: board, node: repository }
-          - { job: fedora-44, image: 'fedora:44', runner: ubuntu-latest, family: fedora, tier: board, node: repository }
-          # EL10 has no Xvfb: the probe still checks GTK, Libadwaita, and D-Bus, but not the window.
-          - { job: alma-10, image: 'almalinux:10', runner: ubuntu-latest, family: fedora, tier: board, node: repository, window: skip }
-          - { job: tumbleweed, image: 'opensuse/tumbleweed', runner: ubuntu-latest, family: opensuse, tier: board, node: repository }
-          - { job: leap-16, image: 'opensuse/leap:16.0', runner: ubuntu-latest, family: opensuse, tier: board, node: repository }
-          - { job: arch, image: 'archlinux:latest', runner: ubuntu-latest, family: arch, tier: board, node: repository }
-          - { job: alpine-3.24, image: 'alpine:3.24', runner: ubuntu-latest, family: alpine, tier: board, node: repository }
-          - { job: void, image: 'ghcr.io/void-linux/void-glibc-full:latest', runner: ubuntu-latest, family: void, tier: board, node: repository }
-          - { job: debian-13-arm, image: 'debian:13', runner: ubuntu-24.04-arm, family: debian, tier: board, node: repository }
-          - { job: fedora-44-arm, image: 'fedora:44', runner: ubuntu-24.04-arm, family: fedora, tier: board, node: repository }
+      matrix: ${{ fromJSON(needs.distros.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -95,29 +116,12 @@ jobs:
   # Install ASB in each image from the archive and from the release package, then start the engine (and the board on the board tier).
   check:
     name: check ${{ matrix.job }}
-    needs: build
+    needs: [build, distros]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - { job: debian-13, image: 'debian:13', runner: ubuntu-latest, family: debian, tier: board, node: repository, package: deb, widgets: run }
-          - { job: debian-12, image: 'debian:12', runner: ubuntu-latest, family: debian, tier: engine, node: nodesource, package: deb }
-          - { job: ubuntu-24.04, image: 'ubuntu:24.04', runner: ubuntu-latest, family: debian, tier: board, node: nodesource, package: deb }
-          - { job: ubuntu-22.04, image: 'ubuntu:22.04', runner: ubuntu-latest, family: debian, tier: engine, node: nodesource, package: deb }
-          - { job: ubuntu-26.04, image: 'ubuntu:26.04', runner: ubuntu-latest, family: debian, tier: board, node: repository, package: deb }
-          - { job: fedora-43, image: 'fedora:43', runner: ubuntu-latest, family: fedora, tier: board, node: repository, package: rpm }
-          - { job: fedora-44, image: 'fedora:44', runner: ubuntu-latest, family: fedora, tier: board, node: repository, package: rpm }
-          # EL10 has no Xvfb: the check still proves that GTK and Libadwaita load, but it does not open the window.
-          - { job: alma-10, image: 'almalinux:10', runner: ubuntu-latest, family: fedora, tier: board, node: repository, window: skip, package: rpm }
-          - { job: tumbleweed, image: 'opensuse/tumbleweed', runner: ubuntu-latest, family: opensuse, tier: board, node: repository, package: rpm }
-          - { job: leap-16, image: 'opensuse/leap:16.0', runner: ubuntu-latest, family: opensuse, tier: board, node: repository, package: rpm }
-          - { job: arch, image: 'archlinux:latest', runner: ubuntu-latest, family: arch, tier: board, node: repository, package: pkgbuild }
-          - { job: alpine-3.24, image: 'alpine:3.24', runner: ubuntu-latest, family: alpine, tier: board, node: repository, package: none }
-          - { job: void, image: 'ghcr.io/void-linux/void-glibc-full:latest', runner: ubuntu-latest, family: void, tier: board, node: repository, package: none }
-          - { job: debian-13-arm, image: 'debian:13', runner: ubuntu-24.04-arm, family: debian, tier: board, node: repository, package: deb }
-          - { job: fedora-44-arm, image: 'fedora:44', runner: ubuntu-24.04-arm, family: fedora, tier: board, node: repository, package: rpm }
+      matrix: ${{ fromJSON(needs.distros.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
