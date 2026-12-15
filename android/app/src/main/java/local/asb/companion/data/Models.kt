@@ -591,6 +591,16 @@ fun readableColor(color: String, text: String, surfaces: List<String>): String {
 // Port of highlight_color.
 fun highlightColor(background: String, accent: String): String = mixColor(background, accent, .15)
 
+// The selected answer option: the first accent mix into the background, in 1 % steps, with 1.7:1 against the background,
+// so a selected option is visible in every palette while its text keeps 4.5:1 (PaletteTest checks both).
+fun selectedOptionColor(background: String, accent: String): String {
+    for (percent in 0..100) {
+        val value = mixColor(background, accent, percent / 100.0)
+        if (contrast(value, background) >= 1.7) return value
+    }
+    return accent
+}
+
 // Port of quiet_color: the first mix of color into the background, from fraction up, with 4.5:1 on both surfaces.
 fun quietColor(background: String, color: String, fraction: Double, highlight: String): Pair<String, Double> {
     for (percent in Math.rint(fraction * 100).toInt()..100) {

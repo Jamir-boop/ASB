@@ -32,7 +32,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -53,6 +52,7 @@ import kotlinx.coroutines.delay
 import local.asb.companion.data.PhoneApproval
 import local.asb.companion.data.PhoneQuestion
 import local.asb.companion.data.Thread
+import local.asb.companion.data.selectedOptionColor
 import local.asb.companion.net.Decision
 import local.asb.companion.net.AnswerReply
 
@@ -126,9 +126,10 @@ internal fun QuestionCardPanel(
             }
             Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 val scheme = MaterialTheme.colorScheme
+                val palette = LocalPalette.current
                 val colors = ListItemDefaults.segmentedColors(
                     containerColor = scheme.background, contentColor = text, supportingContentColor = muted,
-                    selectedContainerColor = scheme.primary.copy(alpha = .16f).compositeOver(scheme.background),
+                    selectedContainerColor = hexColor(selectedOptionColor(palette.background, palette.accent)),
                     selectedContentColor = text, selectedSupportingContentColor = muted,
                     disabledContainerColor = scheme.background, disabledContentColor = text.copy(alpha = .72f),
                     disabledSupportingContentColor = muted.copy(alpha = .72f),

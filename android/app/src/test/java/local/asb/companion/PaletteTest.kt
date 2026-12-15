@@ -20,6 +20,7 @@ import local.asb.companion.data.limitedColor
 import local.asb.companion.data.luminance
 import local.asb.companion.data.mixColor
 import local.asb.companion.data.quietColor
+import local.asb.companion.data.selectedOptionColor
 import local.asb.companion.data.quietTones
 import local.asb.companion.data.readableColor
 import local.asb.companion.data.statusTextOn
@@ -139,6 +140,22 @@ class PaletteTest {
         val black = Palette("custom", "#000000", "#ffffff", "#ffb900", "#bcbcbc", "#030303", "#ffb900", "#ffb900")
         assertEquals("#bcbcbc", local.asb.companion.ui.controlOutline(black))
         assertEquals("#5e5e5e", local.asb.companion.ui.controlOutline(black.copy(divider = "#5e5e5e")))
+    }
+
+    // A selected answer option must stay visible (1.6:1 against an unselected one) and readable (4.5:1 for the label and the
+    // description) in the default palette, each GNOME accent on the Adwaita dark background, and a black custom palette.
+    @Test fun selectedAnswerOptionIsVisibleAndReadableInEveryPalette() {
+        val gnome = listOf("#78aeed", "#3584e4", "#2190a4", "#3a944a", "#c88800", "#ed5b00", "#e62d42", "#d56199", "#9141ac", "#6f8396")
+        val palettes = gnome.map { Palette(accent = it) } +
+            Palette("custom", "#000000", "#ffffff", "#ffb900", "#bcbcbc")
+        for (palette in palettes) {
+            val selected = selectedOptionColor(palette.background, palette.accent)
+            val name = "${palette.background} ${palette.accent} -> $selected"
+            assertTrue(name, contrast(selected, palette.background) >= 1.6)
+            assertTrue(name, contrast(selected, palette.background) <= 2.0)
+            assertTrue(name, contrast(palette.text, selected) >= 4.5)
+            assertTrue(name, contrast(palette.muted, selected) >= 4.5)
+        }
     }
 
     @Test fun materialErrorMatchesTheContrastCheckedError() {
