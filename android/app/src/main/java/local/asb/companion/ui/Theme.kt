@@ -90,6 +90,8 @@ internal fun Color.hex(): String = "#" + Integer.toHexString(toArgb() and 0xffff
 internal val SUGGESTED_PILL_SHAPE = CircleShape
 internal const val SUGGESTED_PILL_MIN_HEIGHT = 48
 
+private fun errorColor(palette: Palette) = hexColor(statusTextOn("#f2b8b5", palette.background, palette.text))
+
 // Other (#5d6268) moves toward the text until it has 3:1 on the background; then each data color too near the
 // accent changes only its lightness (the PC accent_guard).
 internal fun activityColorsOf(palette: Palette): ActivityColors {
@@ -109,7 +111,7 @@ internal fun activityColorsOf(palette: Palette): ActivityColors {
         muted = hexColor(palette.muted),
         accent = hexColor(palette.accent),
         divider = hexColor(palette.divider),
-        error = hexColor(statusTextOn("#f2b8b5", palette.background, palette.text)),
+        error = errorColor(palette),
     )
 }
 
@@ -122,6 +124,7 @@ internal fun asbColorScheme(palette: Palette): ColorScheme {
     val highlight = hexColor(palette.highlight)
     return darkColorScheme(
         primary = accent,
+        error = errorColor(palette),
         onPrimary = background,
         background = background,
         onBackground = text,

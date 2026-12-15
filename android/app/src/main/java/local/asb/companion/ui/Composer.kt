@@ -419,7 +419,7 @@ private fun DraftAttachmentChips(items: List<PickedAttachment>, locked: Boolean,
                 }
                 item.progress?.let { ratio ->
                     LinearProgressIndicator(progress = { ratio.coerceIn(0f, 1f) },
-                        modifier = Modifier.width(120.dp).height(2.dp).padding(bottom = 2.dp))
+                        modifier = Modifier.width(120.dp).padding(bottom = 2.dp).height(2.dp))
                 }
             }
         }

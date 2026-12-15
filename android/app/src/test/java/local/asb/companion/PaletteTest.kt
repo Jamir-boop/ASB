@@ -141,6 +141,12 @@ class PaletteTest {
         assertEquals("#5e5e5e", local.asb.companion.ui.controlOutline(black.copy(divider = "#5e5e5e")))
     }
 
+    @Test fun materialErrorMatchesTheContrastCheckedError() {
+        for (palette in listOf(Palette(), Palette(background = "#888888", text = "#000000"))) {
+            assertEquals(activityColorsOf(palette).error, asbColorScheme(palette).error)
+        }
+    }
+
     @Test fun snackbarRolesFollowTheBackgroundAndText() {
         val black = Palette("custom", "#000000", "#ffffff", "#ffb900", "#bcbcbc", "#030303", "#ffb900", "#ffb900")
         // The strip is the background mixed 10% toward the text: 25.5 rounds to 26 (half to even).
