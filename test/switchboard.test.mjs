@@ -17,6 +17,7 @@ import { buildSwitchboardDashboard, createSwitchboardServer, loadSwitchboardDash
 import { BIT_INPUT, soundBits } from '../src/asb-sounds.mjs';
 import { defaultOpenCodeStateDir } from '../src/opencode-data.mjs';
 import { AppSourceRegistry } from '../src/app-sources.mjs';
+import { invalidateOpenCodeRune } from '../src/opencode-rune.mjs';
 import { CLI_SESSION_IDS } from '../src/session-targets.mjs';
 
 const id = '123e4567-e89b-12d3-a456-426614174000';
@@ -2121,6 +2122,40 @@ test('a local OpenCode row opens in a new kitty window only with kitty and openc
   await assert.rejects(openSwitchboardThread(row({}), { platform: 'darwin', spawn }), { message: 'OpenCode cannot open one session from a link.' });
   await assert.rejects(openSwitchboardThread(row({}), { findPrograms: async () => null, spawn }), { message: 'OpenCode cannot open one session from a link.' });
   assert.equal(calls.length, 0);
+});
+
+test('a local OpenCode row opens in the OpenCode app (opencode://) when its desktop file has the window class, and not for another app', async (t) => {
+  const root = await temp(t);
+  const procDir = await temp(t);
+  // Made-up application folders only: the official app (its dev channel) registers the scheme `opencode`.
+  await mkdir(path.join(root, 'applications'), { recursive: true });
+  const desktopFile = (name, windowClass) => writeFile(path.join(root, 'applications', `${name}.desktop`),
+    `[Desktop Entry]\nType=Application\nName=${name}\nExec=/made-up/${name} %u\nMimeType=x-scheme-handler/opencode;\n${windowClass}\n`);
+  await desktopFile('opencode-dev', 'StartupWMClass=ai.opencode.desktop.dev');
+  const env = { XDG_DATA_HOME: root, XDG_DATA_DIRS: path.join(root, 'no-system') };
+  const thread = { id: 'ses_app', externalId: 'ses_app', provider: 'opencode', source: 'opencode-db', title: 'App', cwd: procDir,
+    createdAtMs: now - 60_000, updatedAtMs: now - 1_000, lifecycleRunning: false };
+  const sources = [{ id: 'opencode', provider: 'opencode', label: 'OpenCode', enabled: true, builtin: true, dataDir: root }];
+  const load = (findPrograms) => loadSwitchboardDashboard({ sources, nowMs: now, platform: 'linux', procDir, env, homeDir: procDir, findPrograms,
+    loadCodex: async () => ({ threads: [] }), loadClaude: async () => ({ threads: [] }), loadOpenCode: async () => ({ threads: [thread] }) });
+  invalidateOpenCodeRune();
+  t.after(invalidateOpenCodeRune);
+  // The lookup of the desktop files finds the scheme: the row opens in the app, and xdg-open gets the link as one argv item.
+  const [row] = (await load(async () => null)).threads;
+  assert.deepEqual([row.canOpen, row.opensInRune, 'opensInKitty' in row], [true, true, false]);
+  const calls = [];
+  const opened = await openSwitchboardThread(row, { platform: 'linux', env, homeDir: procDir, procDir, findPrograms: async () => null,
+    runCommand: async (...args) => calls.push(args) });
+  assert.deepEqual(calls, [['xdg-open', ['opencode://session?id=ses_app'], { timeout: 5000 }]]);
+  assert.deepEqual(opened, { opened: true, method: 'opencode-rune', raise: { app: 'opencode-dev.desktop' } });
+  // Another app that claims `opencode://` with no window class of the official app is no handler: the row uses the kitty path.
+  await rm(path.join(root, 'applications', 'opencode-dev.desktop'));
+  await desktopFile('other-app', 'StartupWMClass=other.app');
+  invalidateOpenCodeRune();
+  const [other] = (await load(async () => ({ kitty: '/usr/bin/kitty', opencode: '/usr/bin/opencode' }))).threads;
+  assert.deepEqual([other.canOpen, other.opensInKitty, 'opensInRune' in other], [true, true, false]);
+  const [none] = (await load(async () => null)).threads;
+  assert.deepEqual([none.canOpen, 'opensInRune' in none], [false, false]);
 });
 
 test('the registered OpenCode source loads from its fixed folder, is watched there, and stays off when disabled', async (t) => {

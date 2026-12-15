@@ -1914,6 +1914,7 @@ class WidgetCheck(unittest.TestCase):
         self.assertFalse(editor.provider.get_visible())
         self.assertTrue(editor.provider_fixed.get_visible())
         self.assertTrue(editor.launcher_fixed.get_visible())
+        self.assertEqual(editor.launcher_fixed.get_subtitle(), "Not used: an OpenCode session opens in the OpenCode app when it is installed.")
         self.assertFalse(editor.launcher.get_visible())
         self.assertFalse(editor.data_dir.get_editable())
         self.assertTrue(all(not button.get_sensitive() for button in editor.choose_buttons))
@@ -4359,7 +4360,11 @@ class WidgetCheck(unittest.TestCase):
         window.set_row_hover(card, True)
         self.assertTrue(chips.get_visible())
         self.assertFalse(card.asb_age_label.get_visible())
-        for via, button in (("cli", chips.get_first_child()), ("rune", chips.get_last_child())):
+        for via, button, label, tip in (("cli", chips.get_first_child(), "CLI", "Open on the CLI"),
+                                        ("rune", chips.get_last_child(), "App", "Open in the OpenCode app")):
+            self.assertEqual(button.get_child().get_last_child().get_label(), label)
+            self.assertEqual(button.get_tooltip_text(), tip)
+            self.assert_accessible_label(button, tip)
             with patch.object(asb, "request_async") as request:
                 button.emit("clicked")
                 request.assert_called_once()
@@ -4394,18 +4399,18 @@ class WidgetCheck(unittest.TestCase):
         rows = [self.card_row("rune", **rune), self.card_row("kitty", **{**rune, "opensInKitty": True}),
                 self.card_row("question", inRune=True, questionPending=True, state="waiting", **rune)]
         window = self.card_board(rows)
-        for identity, caption in (("rune", "Opens in OpenCode Rune."), ("kitty", "Opens in kitty."), ("question", "Waits for your answer.")):
+        for identity, caption in (("rune", "Opens in the OpenCode app."), ("kitty", "Opens in kitty."), ("question", "Waits for your answer.")):
             with self.subTest(row=identity):
                 card = window.card_for(identity)
                 self.assertTrue(card.get_activatable())
                 window.show_context(card); self.drain(.2)
                 button = window.context_menu.asb_open
-                self.assertEqual(button.asb_label.get_label(), "Open in OpenCode Rune")
+                self.assertEqual(button.asb_label.get_label(), "Open in the OpenCode app")
                 self.assertEqual(button.asb_caption.get_label(), caption)
                 self.assertTrue(button.get_sensitive())
                 self.assertFalse(button.has_css_class("asb-panel-where"))
                 window.context_menu.popdown(); self.drain(.1)
-        self.assertEqual(asb.tooltip_model({**rows[0]}, NOW, "/home/test")["flags"], "Opens in OpenCode Rune.")
+        self.assertEqual(asb.tooltip_model({**rows[0]}, NOW, "/home/test")["flags"], "Opens in the OpenCode app.")
 
     def test_cli_panel_open_resumes_in_kitty(self):
         window = self.card_board([self.card_row("cli", surface="cli", canOpen=False, canResume=True)])

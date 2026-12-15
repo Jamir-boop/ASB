@@ -377,7 +377,7 @@ The board copies Absolute or Name. To get the app session ID of an Absolute refe
 
 ### Open a session by reference
 
-`asb agent open-session <reference> [--wait <seconds>] [--json]` starts nothing if the session is live. It opens a local Claude Desktop or Codex app chat in its app. It opens OpenCode in Rune or kitty. On Linux, it resumes Claude Code CLI, Codex CLI, or agy in a new kitty window. It never adds a permission flag or resumes a Claude Desktop session in the CLI.
+`asb agent open-session <reference> [--wait <seconds>] [--json]` starts nothing if the session is live. It opens a local Claude Desktop or Codex app chat in its app. It opens OpenCode in the OpenCode app or in kitty. On Linux, it resumes Claude Code CLI, Codex CLI, or agy in a new kitty window. It never adds a permission flag or resumes a Claude Desktop session in the CLI.
 
 Claude Desktop starts a session only when you select it. At 10 live sessions, ASB warns that the open can close an idle session. ASB permits three opens per minute and one open at a time per reference. The board shares these limits for CLI resumes.
 
