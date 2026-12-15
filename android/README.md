@@ -714,6 +714,8 @@ Start the release APK once on a device (or install a `.look` test copy) before y
 R8 shrinks only the release build, and the unit tests do not see what it removes.
 The app keeps its own R8 rules in `app/proguard-rules.pro`.
 
+`assembleRelease` runs `verifyReleaseConstructors`, which fails if R8 removes a constructor that Room, the manifest, or `androidx.startup` needs.
+
 1. Increase `versionCode` and set `versionName` in `app/build.gradle.kts`.
    Keep them as literals: F-Droid reads them with a regular expression.
 2. Add `app/fastlane/metadata/android/en-US/changelogs/<versionCode>.txt`
