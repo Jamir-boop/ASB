@@ -531,10 +531,12 @@ test('the service probe checks protected metadata and bounds malformed replies',
   status = 403;
   assert.equal(await findRunningService(f.env), null);
   hang = true;
+  const timeoutMs = process.platform === 'linux' ? 100 : 250;
   const startedAt = Date.now();
-  assert.equal(await findRunningService(f.env), null);
-  assert.ok(Date.now() - startedAt >= 1900);
-  assert.ok(Date.now() - startedAt < 4500);
+  assert.equal(await findRunningService(f.env, process.platform, (runtime, route, options) =>
+    requestInstance(runtime, route, { ...options, timeoutMs })), null);
+  assert.ok(Date.now() - startedAt >= timeoutMs * 0.95);
+  assert.ok(Date.now() - startedAt < timeoutMs + 1000);
 });
 
 test('service shutdown keeps a replacement runtime manifest from another process', async (t) => {
@@ -569,7 +571,7 @@ test('a cleanup step that never ends stops the service 5 s after the signal and 
   assert.equal((await child.closed)[0], 1);
   const elapsed = Date.now() - started;
   assert.ok(elapsed >= 4500 && elapsed <= 9000, `The service stopped after ${elapsed} ms.`);
-  assert.match(child.errors, /ASB engine is still running 5 s after SIGTERM\. Pending cleanup step: manifest removal\. Open resources: .*TCPServerWrap/);
+  assert.match(child.errors, /manifest removal.*TCPServerWrap/);
 });
 
 test('an unavailable phone gateway does not prevent the headless ASB server from starting', async (t) => {

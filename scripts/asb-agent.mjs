@@ -146,12 +146,12 @@ function uiEvidence(instance, target, acknowledgedAfter = 0) {
     : clients.some((client) => client.status === 'dirty') ? 'dirty' : 'verified', clients };
 }
 
-async function verify(runtime, target, acknowledgedAfter) {
+async function verify(runtime, target, acknowledgedAfter, verificationMs = 2500) {
   const result = { saved: { status: 'unverified', revision: target }, backend: { status: 'unverified' }, ui: { status: 'unverified', clients: [] } };
   try {
     const report = await sources(runtime);
     result.saved = { status: report.revision === target ? 'verified' : 'changed-after-write', revision: report.revision };
-    const deadline = Date.now() + 2500;
+    const deadline = Date.now() + verificationMs;
     do {
       const instance = await status(runtime, Math.max(1, Math.min(2000, deadline - Date.now())));
       result.backend = { status: instance.backendRevision === target ? 'verified' : 'pending', sourcesRevision: instance.backendRevision };
@@ -229,7 +229,7 @@ async function listPeers(list) {
   return { ok: true, command: 'peers', peers, notInAsb };
 }
 
-async function run(args, rememberRuntime) {
+async function run(args, rememberRuntime, verificationMs) {
   const parsed = parseArgs(args);
   const input = parsed.file ? await readInput(parsed.file) : null;
   const runtime = await readServiceRuntime();
@@ -303,7 +303,7 @@ async function run(args, rememberRuntime) {
   if (!unchanged && !revision(savedReport.savedRevision)) throw failure('invalid_response', 'ASB saved the request but did not return its write revision.');
   const target = unchanged ? savedReport.revision : savedReport.savedRevision;
   if (!unchanged && Array.isArray(savedReport.sources) && next) source = savedReport.sources.find((item) => next.id ? item.id === next.id : !report.sources.some((old) => old.id === item.id));
-  const verification = await verify(runtime, target, acknowledgedAfter);
+  const verification = await verify(runtime, target, acknowledgedAfter, verificationMs);
   return { ok: verification.saved.status === 'verified' && verification.backend.status === 'verified', command: parsed.command,
     changed: !unchanged, revision: target, ...(source ? { source } : {}), verification };
 }
@@ -539,7 +539,7 @@ export async function agyHookSetup(args, { env = process.env, platform = process
   return REFUSED.includes(result) || REFUSED.includes(titleResult) ? 1 : 0;
 }
 
-export async function main(args = process.argv.slice(2)) {
+export async function main(args = process.argv.slice(2), { verificationMs } = {}) {
   if (args.length === 1 && args[0] === 'claude-wait') { await claudeWait('claude'); return 0; }
   if (args.length === 1 && args[0] === 'codex-wait') { await claudeWait('codex'); return 0; }
   if (args[0] === 'agy-hook' && ['install', 'remove', 'status'].includes(args[1])) return agyHookSetup(args.slice(1));
@@ -549,7 +549,7 @@ export async function main(args = process.argv.slice(2)) {
   if (args[0] === 'codex-hook') return codexHook(args.slice(1));
   let runtime;
   let result;
-  try { result = await run(args, (value) => { runtime = value; }); }
+  try { result = await run(args, (value) => { runtime = value; }, verificationMs); }
   catch (error) { result = { ok: false, command: args[0] === 'sources' ? `sources.${args[1] || ''}` : args[0] || '', error: { code: error.code || 'agent_error', message: error.message } }; }
   let output = args.includes('--json') ? JSON.stringify(result) : human(result);
   if (runtime) output = output.replaceAll(runtime.sourceToken, '[redacted]');

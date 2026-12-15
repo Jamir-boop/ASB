@@ -139,7 +139,7 @@ test('open focuses the kitty window with the exact argv; failures give the one o
   const put = (fields) => writeFile(path.join(dataDir, `${id(1)}.json`), JSON.stringify(record({ workspace: dataDir, agyPid: stub.agy,
     agyStartTicks: undefined, kittyPid: String(stub.kittyPid), kittyListenOn: listenOn, kittyWindowId: '7', ...fields })), { mode: 0o600 });
   await put({ agyStartTicks: await processStart(stub.agy) });
-  const open = () => focusAgyInKitty({ dataDir, id: id(1) });
+  const open = (timeoutMs) => focusAgyInKitty({ dataDir, id: id(1), timeoutMs });
   await stub.reset();
   assert.deepEqual(await open(), { opened: true, method: 'antigravity-kitty-focus', kittyPid: stub.kittyPid, title: null });
   // The focus call, then the `ls` title read; the stub output is empty, so the raise carries the PID only.
@@ -148,9 +148,11 @@ test('open focuses the kitty window with the exact argv; failures give the one o
   await writeFile(stub.mode, 'fail');
   await assert.rejects(open(), { message: AGY_FOCUS_ERROR });
   await writeFile(stub.mode, 'sleep');
+  const timeoutMs = process.platform === 'linux' ? 100 : 250;
   const started = Date.now();
-  await assert.rejects(open(), { message: AGY_FOCUS_ERROR });
-  assert.ok(Date.now() - started < 6000, 'the 3 s timeout');
+  await assert.rejects(open(timeoutMs), { message: AGY_FOCUS_ERROR });
+  const elapsed = Date.now() - started;
+  assert.ok(elapsed >= timeoutMs * 0.95 && elapsed < timeoutMs + 1000, `${elapsed} ms`);
   await writeFile(stub.mode, '');
   await stub.reset();
   for (const fields of [{ kittyListenOn: '-unix:@x' }, { kittyListenOn: `unix:@kitty-${stub.kittyPid}\u001b` }, { agyStartTicks: '1' },

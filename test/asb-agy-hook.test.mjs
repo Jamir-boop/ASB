@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -266,17 +266,37 @@ test('the client walk finds the first agy ancestor of the dash, bash, and old tr
   }), null);
 });
 
-test('a client whose stdin never closes ends at 3 s with exit 0 and the neutral reply', { skip: process.platform === 'win32' }, async (t) => {
-  const { homeDir, env } = await fixture(t);
-  const started = Date.now();
-  const result = await new Promise((resolve) => {
-    const child = execFile(process.execPath, [path.join(ROOT, 'scripts', 'asb-agent.mjs'), 'agy-hook', 'PreToolUse'],
-      { env: { PATH: process.env.PATH, HOME: homeDir, XDG_STATE_HOME: env.XDG_STATE_HOME } }, (error, stdout) => resolve({ code: error?.code ?? 0, stdout }));
-    child.stdin.write('{"made-up":');
+describe('open stdin', { concurrency: true }, () => {
+  test('a client whose stdin never closes ends at 3 s with exit 0 and the neutral reply', { skip: process.platform === 'win32' }, async (t) => {
+    const { homeDir, env } = await fixture(t);
+    const started = Date.now();
+    const result = await new Promise((resolve) => {
+      const child = execFile(process.execPath, [path.join(ROOT, 'scripts', 'asb-agent.mjs'), 'agy-hook', 'PreToolUse'],
+        { env: { PATH: process.env.PATH, HOME: homeDir, XDG_STATE_HOME: env.XDG_STATE_HOME } }, (error, stdout) => resolve({ code: error?.code ?? 0, stdout }));
+      child.stdin.write('{"made-up":');
+    });
+    const ms = Date.now() - started;
+    assert.deepEqual(result, { code: 0, stdout: '{"decision":"ask"}\n' });
+    assert.ok(ms >= 2900 && ms < 3500, `${ms} ms`);
   });
-  const ms = Date.now() - started;
-  assert.deepEqual(result, { code: 0, stdout: '{"decision":"ask"}\n' });
-  assert.ok(ms >= 2900 && ms < 3500, `${ms} ms`);
+
+  test('PreToolUse replies before stdin is read; a Stop with open stdin prints once at the hard exit', async (t) => {
+    const output = [];
+    await agyHook(['PreToolUse'], { stdin: { async *[Symbol.asyncIterator]() {
+      assert.deepEqual(output, ['{"decision":"ask"}\n']);
+      yield Buffer.from('null');
+    } }, write: line => output.push(line) });
+    assert.equal(output.length, 1);
+    const { homeDir, env } = await fixture(t);
+    const child = spawn(process.execPath, [path.join(ROOT, 'scripts', 'asb-agent.mjs'), 'agy-hook', 'Stop'],
+      { env: { PATH: process.env.PATH, HOME: homeDir, XDG_STATE_HOME: env.XDG_STATE_HOME } });
+    t.after(() => { if (child.exitCode === null) child.kill(); });
+    let stdout = '';
+    child.stdout.on('data', b => { stdout += b; });
+    child.stdin.write('{');
+    assert.deepEqual(await once(child, 'close'), [0, null]);
+    assert.equal(stdout, '{}\n');
+  });
 });
 
 const INPUT = '16a48bd1-8ff3-41c6-8c77-fd1124d4aa7a';
@@ -350,24 +370,6 @@ test('Stop replaces a stale taken marker and continues with the new input', asyn
   assert.equal(await readFile(`${base}.taken`, 'utf8'), INPUT);
   assert.equal((await stat(`${base}.taken`)).mode & 0o777, 0o600);
   assert.deepEqual((await readdir(dir)).sort(), [path.basename(`${base}.continued`), path.basename(`${base}.taken`)]);
-});
-
-test('PreToolUse replies before stdin is read; a Stop with open stdin prints once at the hard exit', async (t) => {
-  const output = [];
-  await agyHook(['PreToolUse'], { stdin: { async *[Symbol.asyncIterator]() {
-    assert.deepEqual(output, ['{"decision":"ask"}\n']);
-    yield Buffer.from('null');
-  } }, write: line => output.push(line) });
-  assert.equal(output.length, 1);
-  const { homeDir, env } = await fixture(t);
-  const child = spawn(process.execPath, [path.join(ROOT, 'scripts', 'asb-agent.mjs'), 'agy-hook', 'Stop'],
-    { env: { PATH: process.env.PATH, HOME: homeDir, XDG_STATE_HOME: env.XDG_STATE_HOME } });
-  t.after(() => { if (child.exitCode === null) child.kill(); });
-  let stdout = '';
-  child.stdout.on('data', b => { stdout += b; });
-  child.stdin.write('{');
-  assert.deepEqual(await once(child, 'close'), [0, null]);
-  assert.equal(stdout, '{}\n');
 });
 
 test('agyTitle writes <id>.title (0600), skips unchanged rewrites, and replaces on rename', async (t) => {

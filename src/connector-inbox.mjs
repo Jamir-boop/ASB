@@ -31,12 +31,12 @@ function inboxFile(dir, label) {
   return path.join(dir, `${label}.json`);
 }
 
-async function withLock(dir, label, action) {
+async function withLock(dir, label, action, lockWaitMs = 2000) {
   const file = inboxFile(dir, label);
   await fs.mkdir(dir, { recursive: true, mode: 0o700 });
   await fs.chmod(dir, 0o700);
   const lock = path.join(dir, `${label}.lock`);
-  const deadline = Date.now() + 2000;
+  const deadline = Date.now() + lockWaitMs;
   let removedStale = false;
   for (;;) {
     try { await fs.mkdir(lock, { mode: 0o700 }); break; }
@@ -92,7 +92,7 @@ async function save(file, inbox) {
   } finally { await fs.rm(temporary, { force: true }); }
 }
 
-export async function queueInboxMessage(dir, label, { from = 'PC session', text }, nowMs = Date.now()) {
+export async function queueInboxMessage(dir, label, { from = 'PC session', text }, nowMs = Date.now(), lockWaitMs) {
   const fields = messageFields(from, text);
   return withLock(dir, label, async (file) => {
     const inbox = await load(file, label);
@@ -105,7 +105,7 @@ export async function queueInboxMessage(dir, label, { from = 'PC session', text 
     inbox.messages.push({ id, atMs: nowMs, ...fields });
     await save(file, inbox);
     return { id };
-  });
+  }, lockWaitMs);
 }
 
 export async function readInbox(dir, label, { nowMs = Date.now() } = {}) {

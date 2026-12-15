@@ -52,9 +52,11 @@ async function fixture(t, mode = 'desktop', { onScan, threads = [], serverOption
   server.on('request', (request) => {
     if (request.method === 'POST' && request.url.startsWith('/api/sources')) posts.push({ route: request.url, revision: request.headers['if-match'] });
   });
-  const command = async (args, { stdin, shell = false, extraEnv = {} } = {}) => {
+  const command = async (args, { stdin, shell = false, extraEnv = {}, verificationMs } = {}) => {
     // As scripts/asb.mjs does: Node.js 22 prints the SQLite ExperimentalWarning on stderr.
-    const child = spawn(shell ? launcher : process.execPath, shell ? ['agent', ...args] : ['--disable-warning=ExperimentalWarning', script, ...args],
+    const entry = verificationMs === undefined ? [script] : ['--input-type=module', '-e',
+      `import { main } from ${JSON.stringify(new URL('../scripts/asb-agent.mjs', import.meta.url).href)}; process.exitCode = await main(process.argv.slice(1), { verificationMs: ${verificationMs} });`];
+    const child = spawn(shell ? launcher : process.execPath, shell ? ['agent', ...args] : ['--disable-warning=ExperimentalWarning', ...entry, ...args],
       { env: { ...env, ...extraEnv }, stdio: ['pipe', 'pipe', 'pipe'] });
     let stdout = '';
     let stderr = '';
@@ -432,7 +434,7 @@ test('agent reports saved/backend evidence separately from current UI reports', 
   await f.reportUi({ dirty: true });
   await f.jsonFile({ color: '#123456' });
   // A dirty editor must not count as visual confirmation.
-  const dirty = await f.command(['sources', 'update', 'codex', '--file', f.input, '--json']);
+  const dirty = await f.command(['sources', 'update', 'codex', '--file', f.input, '--json'], { verificationMs: 250 });
   await Promise.all(reports);
   assert.equal(dirty.result.verification.saved.status, 'verified');
   assert.equal(dirty.result.verification.backend.status, 'verified');
@@ -440,7 +442,7 @@ test('agent reports saved/backend evidence separately from current UI reports', 
   assert.equal(dirty.result.verification.ui.clients[0].dirty, true);
   await f.reportUi({ sourcesRevision: '0'.repeat(64), profilesRevision: '0'.repeat(64) });
   await f.jsonFile({ enabled: false });
-  const pending = await f.command(['sources', 'update', 'codex', '--file', f.input, '--json']);
+  const pending = await f.command(['sources', 'update', 'codex', '--file', f.input, '--json'], { verificationMs: 250 });
   assert.equal(pending.code, 0, pending.stderr);
   assert.equal(pending.result.verification.saved.status, 'verified');
   assert.equal(pending.result.verification.backend.status, 'verified');

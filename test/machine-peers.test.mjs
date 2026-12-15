@@ -431,6 +431,8 @@ tlsTest('the peer client pins the server certificate, sends its own, and limits 
   await assert.rejects(peerRequest({ member: member(), path: '/slow', tls: client, timeoutMs: 200 }), { code: 'timeout' });
 });
 
+const getTimeoutMs = process.platform === 'linux' ? 250 : 1000;
+
 tlsTest('a POST goes to the next address only when it did not go out; a GET tries each address', async (t) => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'asb-peers-handoff-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -441,11 +443,11 @@ tlsTest('a POST goes to the next address only when it did not go out; a GET trie
     addresses: [{ kind: 'lan', address: '127.0.0.1' }, { kind: 'zerotier', address: '127.0.0.1' }] };
   // The first address takes the POST and does not answer: the second address does not get it.
   // The limits leave time for a slow loopback handshake or refusal on Windows (about 1 to 2 s).
-  await assert.rejects(peerRequest({ member: twice, path: '/peer/v1/deliver', method: 'POST', body: { n: 1 }, tls: client, timeoutMs: 2000 }),
+  await assert.rejects(peerRequest({ member: twice, path: '/peer/v1/deliver', method: 'POST', body: { n: 1 }, tls: client, timeoutMs: 2 * getTimeoutMs }),
     (error) => error.code === 'timeout' && error.handedOff === true);
   assert.equal(records.length, 1);
   // A GET tries the next address after any failure.
-  await assert.rejects(peerRequest({ member: twice, path: '/peer/v1/peers', tls: client, timeoutMs: 1000 }), { code: 'timeout' });
+  await assert.rejects(peerRequest({ member: twice, path: '/peer/v1/peers', tls: client, timeoutMs: getTimeoutMs }), { code: 'timeout' });
   assert.equal(records.length, 3);
   // A refused connection: the POST goes to the next address.
   reply = (request, response) => response.end(JSON.stringify({ ok: true }));
@@ -476,15 +478,16 @@ tlsTest('a POST address that hangs before the handoff gets only its share of the
   t.after(() => new Promise((resolve) => { for (const socket of sockets) socket.destroy(); silent.close(resolve); }));
   const member = { machineId: server.fingerprint.slice(0, 16), certFingerprint: server.fingerprint, port,
     addresses: [{ kind: 'lan', address: '127.0.0.2' }, { kind: 'zerotier', address: '127.0.0.1' }] };
+  const postTimeoutMs = 4 * getTimeoutMs;
   const started = Date.now();
-  const reply = await peerRequest({ member, path: '/peer/v1/deliver', method: 'POST', body: { n: 1 }, tls: client, timeoutMs: 4000 });
+  const reply = await peerRequest({ member, path: '/peer/v1/deliver', method: 'POST', body: { n: 1 }, tls: client, timeoutMs: postTimeoutMs });
   assert.deepEqual([reply.status, reply.address, records.length], [200, '127.0.0.1', 1]);
-  assert.ok(Date.now() - started < 4000);
+  assert.ok(Date.now() - started < postTimeoutMs);
   // A GET keeps its full timeout at each address, also before the handoff.
   const getStarted = Date.now();
-  const listed = await peerRequest({ member, path: '/peer/v1/peers', tls: client, timeoutMs: 1000 });
+  const listed = await peerRequest({ member, path: '/peer/v1/peers', tls: client, timeoutMs: getTimeoutMs });
   assert.equal(listed.address, '127.0.0.1');
-  assert.ok(Date.now() - getStarted >= 950, `the GET left the first address after ${Date.now() - getStarted} ms`);
+  assert.ok(Date.now() - getStarted >= getTimeoutMs * 0.95, `the GET left the first address after ${Date.now() - getStarted} ms`);
 });
 
 async function identities(t, prefix, ...names) {

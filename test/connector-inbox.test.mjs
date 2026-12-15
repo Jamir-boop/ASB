@@ -89,9 +89,10 @@ test('only stale locks can be removed', async (t) => {
   await utimes(lock, old, old);
   await send('hello');
   await mkdir(lock);
+  const lockWaitMs = process.platform === 'linux' ? 75 : 250;
   const start = Date.now();
-  await assert.rejects(send('busy'), { message: 'The inbox is busy. Try again.' });
-  assert.ok(Date.now() - start >= 2000);
+  await assert.rejects(queueInboxMessage(dir, 'work', { text: 'busy' }, undefined, lockWaitMs), { message: 'The inbox is busy. Try again.' });
+  assert.ok(Date.now() - start >= lockWaitMs);
 });
 
 test('a broken inbox is not replaced', async (t) => {

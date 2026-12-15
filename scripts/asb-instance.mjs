@@ -107,9 +107,9 @@ export async function serviceAnswers(runtime, request = requestInstance) {
   } catch { return false; }
 }
 
-export async function findRunningService(env = process.env, platform = process.platform) {
+export async function findRunningService(env = process.env, platform = process.platform, request = requestInstance) {
   const runtime = await readServiceRuntime(env, platform);
-  return runtime && await serviceAnswers(runtime) ? runtime : null;
+  return runtime && await serviceAnswers(runtime, request) ? runtime : null;
 }
 
 export async function prepareInstanceRuntime(env = process.env, { platform = process.platform, answers = serviceAnswers,
