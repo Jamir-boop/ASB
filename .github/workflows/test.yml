@@ -5,15 +5,19 @@ on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      full:
+        description: Also run Node.js 22.13.0 (a tag always does)
+        type: boolean
+        default: false
 
 jobs:
   node-test:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        node-version:
-          - 22.13.0
-          - 24
+        # A standard manual run tests Node.js 24 only; a tag or a full run also tests the oldest built-in SQLite version.
+        node-version: ${{ fromJSON((github.event_name == 'push' || inputs.full) && '["22.13.0", "24"]' || '["24"]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -38,9 +42,8 @@ jobs:
     runs-on: windows-latest
     strategy:
       matrix:
-        node-version:
-          - 22.13.0
-          - 24
+        # A standard manual run tests Node.js 24 only; a tag or a full run also tests the oldest built-in SQLite version.
+        node-version: ${{ fromJSON((github.event_name == 'push' || inputs.full) && '["22.13.0", "24"]' || '["24"]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
