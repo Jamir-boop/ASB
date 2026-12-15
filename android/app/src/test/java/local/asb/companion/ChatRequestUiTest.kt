@@ -118,6 +118,8 @@ class ChatRequestUiTest {
         show(row.copy(approval = approval))
         val deny = compose.onNodeWithText("Deny")
         deny.assertIsNotEnabled()
+        // The first chat scroll moves Deny and restarts its one-second guard.
+        waitForText("Last turn")
         textField("Note for the agent (sent with Deny)").performTextInput("Use a different tool")
         compose.mainClock.advanceTimeBy(1_100)
         deny.assertIsEnabled()
