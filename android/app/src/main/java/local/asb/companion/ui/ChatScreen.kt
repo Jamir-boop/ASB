@@ -6,6 +6,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -992,7 +993,8 @@ private val WHITESPACE = Regex("""[\u0009-\u000D\u001C-\u0020\u0085\u00A0\u1680\
 @Composable
 internal fun JumpToLatestArrow(visible: Boolean, hasNewReply: Boolean, colors: ActivityColors, onClick: () -> Unit,
     modifier: Modifier) {
-    AnimatedVisibility(visible, modifier, enter = fadeIn(EnterFade), exit = fadeOut(ExitFade)) {
+    AnimatedVisibility(visible, modifier, enter = if (hasNewReply) EnterTransition.None else fadeIn(EnterFade),
+        exit = fadeOut(ExitFade)) {
         Box(Modifier.padding(horizontal = TranscriptInset, vertical = 4.dp)) {
             OutlinedIconButton(
                 onClick = onClick,

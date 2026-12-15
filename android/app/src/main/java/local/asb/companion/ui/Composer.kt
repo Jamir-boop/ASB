@@ -315,7 +315,7 @@ internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFi
                     modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite })
             }
         }
-        if (composer.status == ComposerStatus.Sending && composer.attachments.none { it.progress != null }) {
+        if (!reduced && composer.status == ComposerStatus.Sending && composer.attachments.none { it.progress != null }) {
             LinearProgressIndicator(
                 modifier = Modifier.fillMaxWidth().height(2.dp),
                 color = colors.accent,
