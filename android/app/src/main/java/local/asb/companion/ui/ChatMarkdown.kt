@@ -1,6 +1,5 @@
 package local.asb.companion.ui
 
-import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
@@ -501,10 +500,7 @@ private fun MdBlockView(
             color = colors.text, modifier = Modifier.semantics(mergeDescendants = true) { heading() })
         is MdBlock.Paragraph -> Text(rememberInline(block.text, colors), fontSize = 14.sp, lineHeight = 22.sp,
             fontFamily = FontFamily.Monospace, letterSpacing = 0.sp, color = colors.text)
-        // Only a block that folds changes its height by a tap. A smaller block that grows with a turn must not animate: the scroll
-        // to the end would run before the animation ends and stop short.
-        is MdBlock.Code -> Box(Modifier.fillMaxWidth().background(colors.track, RoundedCornerShape(4.dp))
-            .then(if (shouldFoldCode(block.code)) Modifier.animateContentSize() else Modifier)) {
+        is MdBlock.Code -> Box(Modifier.fillMaxWidth().background(colors.track, RoundedCornerShape(4.dp))) {
             val scroll = rememberScrollState()
             val lineCount = codeLineCount(block.code)
             val foldable = lineCount > CODE_FOLD_THRESHOLD

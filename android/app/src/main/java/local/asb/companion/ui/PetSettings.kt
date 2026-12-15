@@ -83,6 +83,17 @@ internal fun rememberReducedMotion(): Boolean {
     return reduced
 }
 
+private val Sender = setOf(0)
+private val Receiver = setOf(1)
+private val Both = setOf(0, 1)
+
+internal fun previewLights(sender: Boolean, receiver: Boolean): Set<Int> = when {
+    sender && receiver -> Both
+    sender -> Sender
+    receiver -> Receiver
+    else -> emptySet()
+}
+
 private val SAMPLE_CARDS = listOf(
     Thread(id = "sample-left", provider = "codex", projectName = "docs-site", title = "Write the release notes for 2.4", state = "idle"),
     Thread(id = "sample-right", provider = "claude", projectName = "billing", title = "Check the retry limits", state = "idle"),
@@ -194,7 +205,7 @@ private fun PetStage(pet: String, pets: Pets?, choice: Int, reducedMotion: Boole
                 if (reducedMotion) {
                     if (choice == 0 || played) return@repeatOnLifecycle
                     played = true
-                    lit = setOf(0, 1)
+                    lit = Both
                     delay(2000)
                     lit = emptySet()
                     return@repeatOnLifecycle
@@ -212,10 +223,8 @@ private fun PetStage(pet: String, pets: Pets?, choice: Int, reducedMotion: Boole
                     do {
                         val t = withFrameNanos { (it - start) / 1_000_000.0 }
                         time = t
-                        lit = if (runPlan != null) buildSet {
-                            if (t < 400) add(0)
-                            if (t >= runPlan.ta && t < runPlan.ta + 360) add(1)
-                        } else if (t < 160) setOf(0) else emptySet()
+                        lit = if (runPlan != null) previewLights(t < 400, t >= runPlan.ta && t < runPlan.ta + 360)
+                            else previewLights(t < 160, false)
                     } while (t < end)
                     time = -1.0
                     lit = emptySet()

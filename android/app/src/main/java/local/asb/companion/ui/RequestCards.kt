@@ -1,5 +1,7 @@
 package local.asb.companion.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -12,6 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.LocalTextStyle
@@ -187,6 +190,10 @@ internal fun QuestionCardPanel(
                 overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         }
         val answers = card.answers(question)
+        val canSend = enabled && card.canSend(question, offline, closed)
+        val colors = ButtonDefaults.buttonColors()
+        val target = if (canSend) colors.containerColor else colors.disabledContainerColor
+        val fill = if (rememberReducedMotion()) target else animateColorAsState(target, tween(120), label = "answer-send-fill").value
         Button(
             onClick = {
                 if (answers != null && card.canSend(question, offline, closed) && (!inChat || card.status == CardStatus.Ready)) {
@@ -201,7 +208,8 @@ internal fun QuestionCardPanel(
                     }
                 }
             },
-            enabled = enabled && card.canSend(question, offline, closed),
+            enabled = canSend,
+            colors = colors.copy(containerColor = fill, disabledContainerColor = fill),
             shape = RoundedCornerShape(8.dp),
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 .then(card.sendDescription(question, closed)?.let { description ->

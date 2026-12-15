@@ -8,10 +8,13 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.os.SystemClock
-import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.ReportDrawnWhen
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.layout.offset
@@ -46,6 +49,7 @@ import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -299,11 +303,12 @@ fun SessionsScreen(
     // Each card's bounds in the root: a pet stands on the bottom, and the pet tint fills the card (see the flight canvas).
     val cardBounds = remember { mutableStateMapOf<String, androidx.compose.ui.geometry.Rect>() }
     val pets by rememberPets()
-    var petFlights by remember { mutableStateOf(emptyList<PetFlight>()) }
+    val delivery = remember { DeliveryMotion() }
+    var petFlights by delivery.pets
     var listOrigin by remember { mutableStateOf(Offset.Zero) }
     var listSize by remember { mutableStateOf(IntSize.Zero) }
-    var flights by remember { mutableStateOf(emptyList<MessageFlight>()) }
-    var highlights by remember { mutableStateOf(mapOf<String, Long>()) }
+    var flights by delivery.lights
+    var highlights by delivery.highlights
     var frameNanos by remember { mutableLongStateOf(System.nanoTime()) }
     var motionGeneration by remember { mutableLongStateOf(0L) }
     val threads = state.dashboard?.threads.orEmpty()
@@ -313,6 +318,7 @@ fun SessionsScreen(
     // The column flow does not scroll down, so only the one-column list pages its rows.
     val rows = remember(allRows, shown, flow, state.filter.query) { if (flow) allRows else pageRows(allRows, shown, state.filter.query) }
     val hiddenRows = allRows.size - rows.size
+    val reordered = rememberReorderedRows(rows)
     val cardFade = rememberCardFade(rows.isNotEmpty())
     val rowsById = remember(rows) { rows.associateBy { it.id } }
     val rowIndexes = remember(rows) { rows.mapIndexed { index, row -> row.id to index }.toMap() }
@@ -380,23 +386,9 @@ fun SessionsScreen(
         return PetPoint((center.x / density).toDouble(), (center.y / density).toDouble(), (floor / density).toDouble())
     }
 
-    // One pulse step for every Working sign on screen: a timed step every 200 ms, not a frame at each vsync. It runs only while
-    // this list is shown, the app is in view, and the phone is Live (an Offline row has no sign), and stays still with Android
-    // animations off (the setting is read again each time the app comes back).
-    var workingStep by remember { mutableIntStateOf(0) }
-    var animationsOff by remember { mutableStateOf(false) }
-    val anyWorking = !covered && !state.offline && visibleRows.any { it.state == "working" }
-    LaunchedEffect(lifecycleOwner, anyWorking) {
-        if (anyWorking) lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            animationsOff = systemAnimationsOff(context)
-            workingStep = 0
-            if (!animationsOff) while (isActive) {
-                delay(WORKING_PULSE_STEP_MS)
-                workingStep = (workingStep + 1) % WORKING_PULSE_STEPS
-            }
-        }
-    }
-    val workingAlpha = { workingSignAlpha(animationsOff, workingStep) }
+    val animationsOff = rememberReducedMotion()
+    val reducedMotion by rememberUpdatedState(animationsOff)
+    val workingAlpha = rememberWorkingAlpha(animationsOff, !covered && !state.offline && visibleRows.any { it.state == "working" })
     // While Offline, a Working time stays at the last good dashboard and does not count up.
     val workingNowMs = workingClockMs(nowMs, state.offline, state.lastUpdateMs)
     LaunchedEffect(viewModel, lifecycleOwner, state.revoked, covered) {
@@ -451,7 +443,6 @@ fun SessionsScreen(
         withFrameNanos { }
         if (generation != motionGeneration ||
             !lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) || state.revoked) return@LaunchedEffect
-        val reducedMotion = systemAnimationsOff(context)
         val startedAt = System.nanoTime()
         val highlightEnd = SystemClock.uptimeMillis() + if (reducedMotion) 2000 else 160
         val added = mutableListOf<MessageFlight>()
@@ -491,8 +482,12 @@ fun SessionsScreen(
         delay((next - SystemClock.uptimeMillis()).coerceAtLeast(1))
         highlights = highlights.filterValues { it > SystemClock.uptimeMillis() }
     }
-    LaunchedEffect(covered, flights.isNotEmpty() || petFlights.isNotEmpty()) {
+    LaunchedEffect(covered, animationsOff, flights.isNotEmpty() || petFlights.isNotEmpty()) {
         if (covered) return@LaunchedEffect
+        if (animationsOff) {
+            delivery.stop(SystemClock.uptimeMillis())
+            return@LaunchedEffect
+        }
         while (flights.isNotEmpty() || petFlights.isNotEmpty()) {
             withFrameNanos { frameNanos = it }
             val visible = visibleRows.map { it.id }.toSet()
@@ -869,9 +864,7 @@ fun SessionsScreen(
                     onClick = { viewModel.setFilter(Filter(query = state.filter.query)) })
             }
             HorizontalDivider(thickness = 1.dp, color = hexColor(palette.divider))
-            AnimatedVisibility(state.offline) {
-                OfflineBand(offlineBandAge(state.lastUpdateMs, nowMs), !state.refreshing, viewModel::refresh)
-            }
+            OfflineBand(state.offline, animationsOff, offlineBandAge(state.lastUpdateMs, nowMs), !state.refreshing, viewModel::refresh)
         }
     }
 
@@ -946,7 +939,7 @@ fun SessionsScreen(
                     val messageColor = MaterialTheme.colorScheme.primary
                     Canvas(Modifier.matchParentSize().clipToBounds()) {
                         // Nothing flies most of the time: read no other state then, so a scroll does not redraw this canvas.
-                        if (flights.isEmpty() && petFlights.isEmpty()) return@Canvas
+                        if (animationsOff || (flights.isEmpty() && petFlights.isEmpty())) return@Canvas
                         for (flight in flights) {
                             val start = endpoint(flight.message.from) ?: continue
                             val end = endpoint(flight.message.to) ?: continue
@@ -989,7 +982,7 @@ fun SessionsScreen(
                                             if (index > 0) drawLine(divider, Offset.Zero, Offset(0f, size.height), 1.dp.toPx())
                                         },
                                 ) {
-                                    items(part, key = { it.id }) { row -> card(row, Modifier.animateItem(cardFade, CardPlacement, null)) }
+                                    items(part, key = { it.id }) { row -> card(row, cardMotion(row.id in reordered, cardFade)) }
                                 }
                             }
                         }
@@ -1002,7 +995,7 @@ fun SessionsScreen(
                         }
                         if (rows.isEmpty()) item(key = "empty") { emptyState(Modifier.fillParentMaxSize()) }
                         itemsIndexed(rows, key = { _, row -> row.id }) { index, row ->
-                            Column(Modifier.animateItem(cardFade, CardPlacement, null)) {
+                            Column(cardMotion(row.id in reordered, cardFade)) {
                                 // The Pending rows sort first after the pins; a small header leads them (the pill has the count).
                                 if (pendingHeader(rows, index)) Text(PENDING_HEADER, fontSize = 11.sp,
                                     lineHeight = CAPTION_LINE_HEIGHT.sp, color = hexColor(LocalPalette.current.muted),
@@ -1076,10 +1069,59 @@ private val TopLeftPosition = object : PopupPositionProvider {
     ): IntOffset = IntOffset.Zero
 }
 
-/** True when Android animations are off (Remove animations): the screen then shows still marks. */
-private fun systemAnimationsOff(context: android.content.Context): Boolean = try {
-    Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
-} catch (_: SecurityException) { false }
+@Composable
+internal fun rememberWorkingAlpha(animationsOff: Boolean, anyWorking: Boolean): () -> Float {
+    // One pulse step for every Working sign on screen: a timed step every 200 ms, not a frame at each vsync. It runs only while
+    // this list is shown, the app is in view, and the phone is Live (an Offline row has no sign), and stays still with Android
+    // animations off.
+    var workingStep by remember { mutableIntStateOf(0) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(lifecycleOwner, anyWorking, animationsOff) {
+        if (anyWorking) lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            workingStep = 0
+            if (!animationsOff) while (isActive) {
+                delay(WORKING_PULSE_STEP_MS)
+                workingStep = (workingStep + 1) % WORKING_PULSE_STEPS
+            }
+        }
+    }
+    return { workingSignAlpha(animationsOff, workingStep) }
+}
+
+internal fun cornerStartAlpha(kind: String, settled: Boolean) = if (settled && kind != "question") 0f else 1f
+
+internal class DeliveryMotion {
+    val lights = mutableStateOf(emptyList<MessageFlight>())
+    val pets = mutableStateOf(emptyList<PetFlight>())
+    val highlights = mutableStateOf(emptyMap<String, Long>())
+
+    fun stop(now: Long) {
+        val active = lights.value.map { it.message } + pets.value.map { it.message }
+        if (active.isEmpty()) return
+        highlights.value += active.flatMap { listOf(it.from, it.to) }.associateWith { now + 2000 }
+        lights.value = emptyList()
+        pets.value = emptyList()
+    }
+}
+
+// Drop the whole item modifier for one layout. A fade-only modifier retains the previous placement for a frame.
+internal fun LazyItemScope.cardMotion(reordered: Boolean, fade: FiniteAnimationSpec<Float>?) =
+    if (reordered) Modifier else Modifier.animateItem(fade, CardPlacement, null)
+
+@Composable
+internal fun rememberReorderedRows(rows: List<Thread>): Set<String> {
+    val keys = remember(rows) { rows.map { it.id } }
+    var previous by remember { mutableStateOf(emptyList<String>()) }
+    val reordered = remember(previous, keys) {
+        if (previous == keys) emptySet() else {
+            val positions = previous.withIndex().associate { it.value to it.index }
+            val surviving = keys.mapNotNull { positions[it] }
+            if ((1 until surviving.size).any { surviving[it] < surviving[it - 1] }) positions.keys else emptySet()
+        }
+    }
+    SideEffect { previous = keys }
+    return reordered
+}
 
 // Card motion: one critically damped spring (about 350 ms) for placement and fade in; a leaving card goes at once.
 private val CardPlacement = spring(dampingRatio = 1f, stiffness = 360f, visibilityThreshold = IntOffset.VisibilityThreshold)
@@ -1179,7 +1221,20 @@ private fun SessionChip(
 
 /** The Offline band under the top bar: the age of the saved list, that alerts wait, and Retry (the disc Refresh). */
 @Composable
-private fun OfflineBand(age: String, canRetry: Boolean, onRetry: () -> Unit) {
+internal fun OfflineBand(visible: Boolean, reduced: Boolean, age: String, canRetry: Boolean, onRetry: () -> Unit) {
+    if (reduced) {
+        if (visible) OfflineBandContent(age, canRetry, onRetry)
+        return
+    }
+    AnimatedVisibility(visible,
+        enter = expandVertically(tween(150), expandFrom = Alignment.Top) + fadeIn(EnterFade),
+        exit = shrinkVertically(tween(100), shrinkTowards = Alignment.Top) + fadeOut(ExitFade)) {
+        OfflineBandContent(age, canRetry, onRetry)
+    }
+}
+
+@Composable
+private fun OfflineBandContent(age: String, canRetry: Boolean, onRetry: () -> Unit) {
     val palette = LocalPalette.current
     Row(
         Modifier.fillMaxWidth().background(hexColor(mixColor(palette.background, palette.text, .06)))
@@ -1422,8 +1477,8 @@ private fun SessionCard(
         // Each slot is at least 48 dp inside the card; the read and pin slots keep their places, as on the desktop.
         slots.forEachIndexed { index, control ->
             if (control != null) key(control.kind) {
-                val fade = remember { Animatable(if (settled[0]) 0f else 1f) }
-                LaunchedEffect(Unit) { if (fade.value < 1f) fade.animateTo(1f, tween(150)) }
+                val fade = remember { Animatable(cornerStartAlpha(control.kind, settled[0])) }
+                LaunchedEffect(Unit) { if (fade.value < 1f) fade.animateTo(1f, EnterFade) }
                 Box(Modifier.align(Alignment.TopEnd).offset(x = slotWidth - cornerSlotEnd(slots, index, fontScale).dp)
                     .size(slotWidth).graphicsLayer { alpha = fade.value }) {
                     CornerButton(control, cornerDescription(row, control), alertIsLimit(row), busy, palette, onCorner)
@@ -2109,7 +2164,7 @@ private class InspectorPosition(private val point: Offset, private val safe: Int
     }
 }
 
-private data class PetFlight(
+internal data class PetFlight(
     val message: Message, val startedAtNanos: Long, val pet: Pet, val scale: Double, val plan: PetPlan,
     val arrived: Boolean = false,
 ) {

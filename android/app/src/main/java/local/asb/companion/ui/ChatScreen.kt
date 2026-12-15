@@ -752,7 +752,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                                 }
                                 if (approvalKey != null && approval != null && requestModel != null) item(approvalKey) {
                                     DisableSelection {
-                                        Box(Modifier.animateItem(CardFade, null, null).padding(horizontal = TranscriptInset)) {
+                                        Box(Modifier.padding(horizontal = TranscriptInset)) {
                                             ApprovalCardPanel(id, approval, row?.approval == null, offline, requestModel,
                                                 colors.text, colors.muted, colors.track, approvalDraft,
                                                 showResultOnCard = { active.value && approvalKey in latestRequestKeys },
@@ -762,7 +762,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                                 }
                                 if (questionKey != null && question != null && requestModel != null) item(questionKey) {
                                     DisableSelection {
-                                        Box(Modifier.animateItem(CardFade, null, null).padding(horizontal = TranscriptInset)) {
+                                        Box(Modifier.padding(horizontal = TranscriptInset)) {
                                             QuestionCardPanel(id, question, row?.question == null, offline, requestModel,
                                                 colors.text, colors.muted, colors.track, questionDraft,
                                                 showResultOnCard = { active.value && questionKey in latestRequestKeys },
@@ -988,7 +988,7 @@ private val WHITESPACE = Regex("""[\u0009-\u000D\u001C-\u0020\u0085\u00A0\u1680\
 @Composable
 private fun JumpToLatestArrow(visible: Boolean, hasNewReply: Boolean, colors: ActivityColors, onClick: () -> Unit,
     modifier: Modifier) {
-    AnimatedVisibility(visible, modifier, enter = fadeIn(tween(150)) + scaleIn(initialScale = .85f), exit = fadeOut(tween(100))) {
+    AnimatedVisibility(visible, modifier, enter = fadeIn(EnterFade) + scaleIn(initialScale = .85f), exit = fadeOut(ExitFade)) {
         Box(Modifier.padding(horizontal = TranscriptInset, vertical = 4.dp)) {
             OutlinedIconButton(
                 onClick = onClick,
@@ -1083,10 +1083,13 @@ private val OpenOnPcIcon = ImageVector.Builder("OpenOnPc", 24.dp, 24.dp, 24f, 24
 
 /** The turn of a send that shows at once: it fades in and rises 12 dp, once. The system animator scale applies to it. */
 @Composable
-private fun Modifier.appearOnce(): Modifier {
-    val shown = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { shown.animateTo(1f, tween(180, easing = FastOutSlowInEasing)) }
-    return graphicsLayer { alpha = shown.value; translationY = (1f - shown.value) * 12.dp.toPx() }
+internal fun Modifier.appearOnce(): Modifier {
+    val reduced = rememberReducedMotion()
+    val shown = remember { Animatable(if (reduced) 1f else 0f) }
+    LaunchedEffect(reduced) {
+        if (reduced) shown.snapTo(1f) else shown.animateTo(1f, tween(180, easing = FastOutSlowInEasing))
+    }
+    return graphicsLayer { alpha = .7f + .3f * shown.value; translationY = (1f - shown.value) * 12.dp.toPx() }
 }
 
 /**
