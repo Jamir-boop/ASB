@@ -35,24 +35,68 @@ const readFile = (file) => import('node:fs/promises').then(({ readFile: read }) 
 // Detection with made-up application folders only: no real folder and no real user data.
 const detect = (env) => findOpenCodeRuneHandler({ env, homeDir: '/made-up/home', platform: 'linux', readDir, readFile });
 
-test('detection finds each Rune channel scheme, prefers stable, beta, dev, local, and reads XDG_DATA_DIRS', async (t) => {
+// The one extra line that the desktop file of the official OpenCode app (its dev channel) needs for the scheme `opencode`.
+const officialApp = 'StartupWMClass=ai.opencode.desktop.dev\n';
+
+test('detection finds each app scheme, prefers the official app, then stable, beta, dev, local, and reads XDG_DATA_DIRS', async (t) => {
   const home = await temp(t);
   const system = await temp(t, 'asb-rune-system-');
   await desktopFile(t, path.join(home, 'data'), 'rune', 'MimeType=x-scheme-handler/opencode-rune;');
   assert.equal(await detect({ XDG_DATA_HOME: path.join(home, 'data'), XDG_DATA_DIRS: withoutDrive(system) }), 'opencode-rune');
-  // Each channel alone, then all four together: the preference order is stable, beta, dev, local.
+  // Each scheme alone, then all five together: the preference order is the official app, stable, beta, dev, local.
+  const windowClass = (scheme) => (scheme === 'opencode' ? officialApp : '');
   for (const scheme of RUNE_SCHEMES) {
     const root = await temp(t);
-    await desktopFile(t, root, 'rune', `MimeType=x-scheme-handler/${scheme};`);
+    await desktopFile(t, root, 'rune', `MimeType=x-scheme-handler/${scheme};`, windowClass(scheme));
     assert.equal(await detect({ XDG_DATA_HOME: root }), scheme);
   }
   const all = await temp(t);
-  for (const scheme of RUNE_SCHEMES) await desktopFile(t, all, scheme, `MimeType=x-scheme-handler/${scheme};`);
+  for (const scheme of RUNE_SCHEMES) await desktopFile(t, all, scheme, `MimeType=x-scheme-handler/${scheme};`, windowClass(scheme));
+  assert.equal(await detect({ XDG_DATA_HOME: all }), 'opencode');
+  // Without the official app, stable is first.
+  await rm(path.join(all, 'applications', 'opencode.desktop'));
   assert.equal(await detect({ XDG_DATA_HOME: all }), 'opencode-rune-stable');
   // A scheme only in XDG_DATA_DIRS counts, with the default joined folder.
   await desktopFile(t, system, 'system-rune', 'MimeType=x-scheme-handler/opencode-rune-beta;');
   assert.equal(await detect({ XDG_DATA_HOME: path.join(home, 'empty'), XDG_DATA_DIRS: withoutDrive(system) }), 'opencode-rune-beta');
-  assert.deepEqual(RUNE_SCHEMES, ['opencode-rune-stable', 'opencode-rune-beta', 'opencode-rune', 'opencode-rune-dev']);
+  assert.deepEqual(RUNE_SCHEMES, ['opencode', 'opencode-rune-stable', 'opencode-rune-beta', 'opencode-rune', 'opencode-rune-dev']);
+});
+
+test('the scheme opencode counts only with the window class of the official app, and the Rune schemes need none', async (t) => {
+  // The dev channel and the stable channel of the official app.
+  for (const windowClass of ['ai.opencode.desktop.dev', 'ai.opencode.desktop']) {
+    const root = await temp(t);
+    await desktopFile(t, root, 'opencode', 'MimeType=x-scheme-handler/opencode;', `StartupWMClass=${windowClass}\n`);
+    assert.equal(await detect({ XDG_DATA_HOME: root }), 'opencode', windowClass);
+  }
+  // Another app can claim the generic scheme: no window class, another class, and near misses give no handler.
+  for (const extra of ['', 'StartupWMClass=other.app\n', 'StartupWMClass=ai.opencode.desktopx\n', 'StartupWMClass=ai.opencode.desktop.\n',
+    'StartupWMClass=ai.opencode.desktop.dev.x\n', 'StartupWMClass=xai.opencode.desktop\n', 'Comment=StartupWMClass=ai.opencode.desktop\n']) {
+    const root = await temp(t);
+    await desktopFile(t, root, 'opencode', 'MimeType=x-scheme-handler/opencode;', extra);
+    assert.equal(await detect({ XDG_DATA_HOME: root }), '', JSON.stringify(extra));
+  }
+  // The window class does not rescue a Hidden file.
+  const hidden = await temp(t);
+  await desktopFile(t, hidden, 'opencode', 'MimeType=x-scheme-handler/opencode;', 'StartupWMClass=ai.opencode.desktop\nHidden=true\n');
+  assert.equal(await detect({ XDG_DATA_HOME: hidden }), '');
+  // A Rune scheme keeps its rule: no window class check, so another class does not matter.
+  const rune = await temp(t);
+  await desktopFile(t, rune, 'rune', 'MimeType=x-scheme-handler/opencode-rune-dev;', 'StartupWMClass=other.app\n');
+  assert.equal(await detect({ XDG_DATA_HOME: rune }), 'opencode-rune-dev');
+  // A generic claim does not hide a Rune scheme that the same file registers.
+  const same = await temp(t);
+  await desktopFile(t, same, 'both', 'MimeType=x-scheme-handler/opencode;x-scheme-handler/opencode-rune-beta;');
+  assert.equal(await detect({ XDG_DATA_HOME: same }), 'opencode-rune-beta');
+  // The official app and a Rune scheme both installed: the official app wins. A generic claim of another app does not outrank Rune.
+  const both = await temp(t);
+  await desktopFile(t, both, 'opencode-dev', 'MimeType=x-scheme-handler/opencode;', officialApp);
+  await desktopFile(t, both, 'rune', 'MimeType=x-scheme-handler/opencode-rune-stable;');
+  assert.equal(await detect({ XDG_DATA_HOME: both }), 'opencode');
+  const other = await temp(t);
+  await desktopFile(t, other, 'other', 'MimeType=x-scheme-handler/opencode;', 'StartupWMClass=other.app\n');
+  await desktopFile(t, other, 'rune', 'MimeType=x-scheme-handler/opencode-rune-stable;');
+  assert.equal(await detect({ XDG_DATA_HOME: other }), 'opencode-rune-stable');
 });
 
 test('detection needs a desktop MimeType: no file, another handler, a Hidden file, and a relative XDG value give none', async (t) => {
@@ -105,7 +149,8 @@ test('the handler is cached for 60 s, the clock expires it, and the source check
   invalidateOpenCodeRune();
 });
 
-test('a link needs a Rune scheme, 1 to 256 UTF-8 bytes, no control character, and a well-formed ID, and the ID is percent-encoded', () => {
+test('a link needs an OpenCode app scheme, 1 to 256 UTF-8 bytes, no control character, and a well-formed ID, and the ID is percent-encoded', () => {
+  assert.equal(openCodeRuneLink('opencode', 'ses_x'), 'opencode://session?id=ses_x');
   assert.equal(openCodeRuneLink('opencode-rune', 'ses_abc'), 'opencode-rune://session?id=ses_abc');
   assert.equal(openCodeRuneLink('opencode-rune-dev', 'a b/c?d&e=f#g'), 'opencode-rune-dev://session?id=a%20b%2Fc%3Fd%26e%3Df%23g');
   assert.equal(openCodeRuneLink('opencode-rune-stable', 'é'), 'opencode-rune-stable://session?id=%C3%A9');
@@ -117,14 +162,20 @@ test('a link needs a Rune scheme, 1 to 256 UTF-8 bytes, no control character, an
   assert.equal(openCodeRuneLink('opencode-rune', 'é'.repeat(129)), '');
   assert.equal(openCodeRuneLink('opencode-rune', '😀'.repeat(64)), `opencode-rune://session?id=${encodeURIComponent('😀'.repeat(64))}`);
   assert.equal(openCodeRuneLink('opencode-rune', '😀'.repeat(65)), '');
-  // No ID, a control character, a lone surrogate, and a scheme that is not Rune give no link.
+  // No ID, a control character, a lone surrogate, and a scheme that is not an OpenCode app scheme give no link.
   for (const id of ['', '\u0000', 'ses\nabc', 'ses\tabc', '\u007f', '\ud800', 42, null]) assert.equal(openCodeRuneLink('opencode-rune', id), '', JSON.stringify(id));
-  for (const scheme of ['opencode', 'opencode-rune-x', 'rune', '', null, 'OPENCODE-RUNE']) assert.equal(openCodeRuneLink(scheme, 'ses_a'), '', String(scheme));
+  for (const id of ['', '\u0000', 'a'.repeat(257)]) assert.equal(openCodeRuneLink('opencode', id), '', JSON.stringify(id));
+  for (const scheme of ['opencodex', 'opencode-rune-x', 'opencode-x', 'rune', '', null, 'OPENCODE-RUNE', 'OPENCODE']) assert.equal(openCodeRuneLink(scheme, 'ses_a'), '', String(scheme));
   // Only the canonical link of this ID passes.
   assert.equal(isOpenCodeRuneLink('opencode-rune://session?id=ses_a', 'ses_a'), true);
+  assert.equal(isOpenCodeRuneLink('opencode://session?id=ses_x', 'ses_x'), true);
   for (const [link, id] of [['opencode-rune://session?id=ses_b', 'ses_a'], ['opencode-rune://session?id=ses_a', 'ses_b'],
     ['opencode-rune://session?id=ses%5Fa', 'ses_a'], ['opencode-rune://session/id=ses_a', 'ses_a'], ['https://session?id=ses_a', 'ses_a'],
-    ['opencode-rune://session?id=ses_a&x=1', 'ses_a'], ['', ''], [null, null]]) assert.equal(isOpenCodeRuneLink(link, id), false, String(link));
+    ['opencode-rune://session?id=ses_a&x=1', 'ses_a'], ['', ''], [null, null],
+    ['opencodex://session?id=ses_x', 'ses_x'], ['opencode-rune-x://session?id=ses_x', 'ses_x'], ['opencode://session?id=ses_y', 'ses_x'],
+    ['opencode://session?id=ses_x&x=1', 'ses_x'], ['opencode:session?id=ses_x', 'ses_x'], ['OPENCODE://session?id=ses_x', 'ses_x']]) {
+    assert.equal(isOpenCodeRuneLink(link, id), false, String(link));
+  }
 });
 
 const openCodeThread = (id = 'ses_one', extra = {}) => ({ id, externalId: id, provider: 'opencode', source: 'opencode-db', title: id,
@@ -260,7 +311,7 @@ test('the load gives rows the found scheme only for local OpenCode rows, and a c
 
 test('the open runs xdg-open with exactly the link as one argv item, and refuses every other link', async () => {
   const row = openCodeThread('ses_open');
-  for (const [scheme, link] of [['opencode-rune', 'opencode-rune://session?id=ses_open'],
+  for (const [scheme, link] of [['opencode', 'opencode://session?id=ses_open'], ['opencode-rune', 'opencode-rune://session?id=ses_open'],
     ['opencode-rune-stable', 'opencode-rune-stable://session?id=ses_open'],
     ['opencode-rune-dev', 'opencode-rune-dev://session?id=ses_open'], ['opencode-rune-beta', 'opencode-rune-beta://session?id=ses_open']]) {
     const calls = [];
@@ -272,8 +323,9 @@ test('the open runs xdg-open with exactly the link as one argv item, and refuses
   const calls = [];
   await openThreadInRune({ ...row, externalId: 'a b/c' }, { scheme: 'opencode-rune', platform: 'linux', runCommand: async (...args) => calls.push(args) });
   assert.deepEqual(calls, [['xdg-open', ['opencode-rune://session?id=a%20b%2Fc'], { timeout: 5000 }]]);
-  // The opener's scheme allowlist is exactly the four Rune schemes: another scheme, no scheme, an ID that makes no link.
-  for (const [badScheme, id] of [['opencode', 'ses_a'], ['', 'ses_a'], [null, 'ses_a'], ['opencode-rune', ''], ['opencode-rune', 'a'.repeat(257)]]) {
+  // The opener's scheme allowlist is exactly the official app scheme and the four Rune schemes: another scheme, no scheme, an ID that makes no link.
+  for (const [badScheme, id] of [['opencodex', 'ses_a'], ['opencode-rune-x', 'ses_a'], ['', 'ses_a'], [null, 'ses_a'], ['opencode-rune', ''],
+    ['opencode-rune', 'a'.repeat(257)], ['opencode', '']]) {
     let count = 0;
     await assert.rejects(openThreadInRune({ ...row, externalId: id }, { scheme: badScheme, platform: 'linux', runCommand: async () => { count += 1; } }),
       { message: 'OpenCode cannot open one session from a link.' });

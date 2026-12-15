@@ -105,7 +105,7 @@ async function defaultHandler({ ids, mime, env, homeDir, readFile }) {
 }
 
 // The one `.desktop` id of an app open, or null (brief OR item 1a). A source with a launcher names the file whose Exec first word is
-// the launcher; a builtin source, or a given link type (an OpenCode Rune scheme), names the file that registers that link type. Two or more files that claim the link type use the
+// the launcher; a builtin source, or a given link type (an OpenCode app scheme), names the file that registers that link type. Two or more files that claim the link type use the
 // user's default handler from the mimeapps.list files; with no default, or a default that is not one of them, null: the wrong app
 // is worse than none.
 export async function findDesktopAppId({ launcher, provider, linkType } = {}, { env = {}, homeDir = os.homedir(),

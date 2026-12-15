@@ -125,6 +125,29 @@ test('the open of an OpenCode Rune row carries the raise id of the file that reg
   assert.deepEqual(links, ['opencode-rune://session?id=ses_x', 'opencode-rune-beta://session?id=ses_x', 'opencode-rune-dev://session?id=ses_x']);
 });
 
+test('the link type of the OpenCode app names the one file that registers it, and the open of its row carries that id', async (t) => {
+  const home = await folder(t), config = await folder(t);
+  await desktop(home, 'opencode-dev.desktop', 'Name=OpenCode Dev\nExec=/made-up/opencode-dev %u\nStartupWMClass=ai.opencode.desktop.dev\nMimeType=x-scheme-handler/opencode;\n');
+  await desktop(home, 'opencode-rune.desktop', 'Name=Rune\nExec=/made-up/opencode-rune %u\nMimeType=x-scheme-handler/opencode-rune;\n');
+  const env = { XDG_DATA_HOME: home, XDG_DATA_DIRS: '/made-up/dirs' };
+  assert.equal(await findNow({ ...env, linkType: 'x-scheme-handler/opencode' }), 'opencode-dev.desktop');
+  // A Rune scheme is another link type: it names the Rune file, not the file of the app.
+  assert.equal(await findNow({ ...env, linkType: 'x-scheme-handler/opencode-rune' }), 'opencode-rune.desktop');
+  assert.equal(await findNow({ ...env, linkType: 'x-scheme-handler/opencode-rune-dev' }), null);
+  const links = [];
+  const row = { id: 'opencode:ses_x', externalId: 'ses_x', provider: 'opencode', canOpen: true, opensInRune: true };
+  invalidateDesktopApps();
+  assert.deepEqual(await openSwitchboardThread(row, { platform: 'linux', env, findRune: async () => 'opencode',
+    runCommand: async (_command, args) => { links.push(args.at(-1)); } }),
+  { opened: true, method: 'opencode-rune', raise: { app: 'opencode-dev.desktop' } });
+  assert.deepEqual(links, ['opencode://session?id=ses_x']);
+  // A second file that claims `opencode://` and no default handler in the config folders: no raise, as for any two-claim link type.
+  await desktop(home, 'org.example.claims.desktop', 'Name=Claims\nExec=/made-up/claims %u\nMimeType=x-scheme-handler/opencode;\n');
+  invalidateDesktopApps();
+  assert.equal(await findDesktopAppId({ linkType: 'x-scheme-handler/opencode' }, { platform: 'linux', homeDir: '/made-up',
+    env: { ...env, XDG_CONFIG_HOME: config, XDG_CONFIG_DIRS: config } }), null);
+});
+
 test('a two-claim link type takes the user default from the mimeapps.list files', async (t) => {
   const home = await folder(t), config = await folder(t), configDirs = await folder(t), system = await folder(t);
   await desktop(home, 'a.desktop', 'MimeType=x-scheme-handler/codex;\n');

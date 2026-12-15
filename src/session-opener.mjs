@@ -41,7 +41,7 @@ export function runOpener(command, args, { timeout, activationToken } = {}) {
 const openOptions = (activationToken, platform) => ({ timeout: 5000,
   ...(platform === 'linux' && activationToken ? { activationToken } : {}) });
 
-// The only link that a system opener gets from an OpenCode row: the session link of the ID on the found Rune channel scheme.
+// The only link that a system opener gets from an OpenCode row: the session link of the ID on the found OpenCode app scheme.
 export async function openThreadInRune(thread, {
   scheme,
   platform = process.platform,

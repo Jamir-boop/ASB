@@ -2007,7 +2007,7 @@ def tooltip_model(row, now_ms, home_dir, error="", drawer_view=False, background
     elif row.get("canOpen") and row.get("opensInKitty"):
         flags += (" · " if flags else "") + ("CLI session. " if row.get("inTerminal") else "") + "Opens in kitty."
     elif row.get("canOpen") and row.get("opensInRune"):
-        flags += (" · " if flags else "") + "Opens in OpenCode Rune."
+        flags += (" · " if flags else "") + "Opens in the OpenCode app."
         if row.get("openChoice"):
             flags += " Can open on the CLI."
     elif not row.get("canOpen"):
@@ -5608,7 +5608,7 @@ class AppSourcesEditor(Gtk.Box):
             entry.add_suffix(choose)
             if entry is not self.projects_dir:
                 self.choose_buttons.append(choose)
-        self.launcher_fixed = Adw.ActionRow(title="Open with", subtitle="Not used: an OpenCode session opens in OpenCode Rune when it is installed.")
+        self.launcher_fixed = Adw.ActionRow(title="Open with", subtitle="Not used: an OpenCode session opens in the OpenCode app when it is installed.")
         self.launcher_fixed.set_subtitle_lines(0)
         for row in (self.data_dir, self.launcher, self.launcher_fixed, self.projects_dir):
             self.files_group.add(row)
@@ -5807,7 +5807,7 @@ class AppSourcesEditor(Gtk.Box):
         if self.fixed_provider:
             self.provider_fixed_name.set_label(APP_NAMES.get(provider, provider))
             self.launcher_fixed.set_subtitle("Not used: ASB does not open CLI sessions." if provider == "antigravity"
-                                             else "Not used: an OpenCode session opens in OpenCode Rune when it is installed.")
+                                             else "Not used: an OpenCode session opens in the OpenCode app when it is installed.")
         self.provider.set_visible(not self.fixed_provider)
         self.provider_fixed.set_visible(bool(self.fixed_provider))
         self.launcher_fixed.set_visible(bool(self.fixed_provider))
@@ -12137,8 +12137,8 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         flags_text = model["flags"]
         no_divider_hint = (
             (plain_note, "asb-tooltip-muted") if plain_note and not flags_text
-            else (flags_text, "asb-tooltip-flags") if not plain_note and flags_text in ("Opens in OpenCode Rune.", "Open in Rune now.",
-                                                                                     "Opens in OpenCode Rune. Can open on the CLI.")
+            else (flags_text, "asb-tooltip-flags") if not plain_note and flags_text in ("Opens in the OpenCode app.", "Open in Rune now.",
+                                                                                     "Opens in the OpenCode app. Can open on the CLI.")
             else None
         )
         if no_divider_hint is not None:
@@ -12949,7 +12949,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         if row.get("openChoice") and chips is None:
             chips = widget.asb_open_chips = self.zoom_spacing(Gtk.Box(valign=Gtk.Align.CENTER), 4)
             for via, name, glyph, tip in (("cli", "CLI", "asb-terminal-symbolic", "Open on the CLI"),
-                                          ("rune", "Rune", "asb-opencode-symbolic", "Open in OpenCode Rune")):
+                                          ("rune", "App", "asb-opencode-symbolic", "Open in the OpenCode app")):
                 content = self.zoom_spacing(Gtk.Box(), 4)
                 icon = self.zoom_icon(Gtk.Image(), 11)
                 set_icon(icon, glyph)
@@ -13712,7 +13712,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         if row.get("opensInKitty") and not open_caption:
             open_caption = ("CLI session. " if row.get("inTerminal") else "") + "Opens in kitty."
         if row.get("opensInRune") and not open_caption:
-            open_caption = "Opens in OpenCode Rune."
+            open_caption = "Opens in the OpenCode app."
         if not row.get("canOpen") and not open_caption:
             open_caption = f"Open it on {row.get('machineName') or 'another machine'}." if row.get("remote") else \
                 "ASB does not open CLI sessions." if row.get("surface") == "cli" else \
@@ -13747,7 +13747,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         else:
             # A row that cannot open has the where look; a row that opens now keeps the GTK insensitive look.
             (panel.asb_open.remove_css_class if can_open_row(row) else panel.asb_open.add_css_class)("asb-panel-where")
-            set_panel_label(panel.asb_open, RESUME_LABEL if row.get("canResume") else "Open in OpenCode Rune" if row.get("opensInRune")
+            set_panel_label(panel.asb_open, RESUME_LABEL if row.get("canResume") else "Open in the OpenCode app" if row.get("opensInRune")
                             else ("Open in " if row.get("canOpen") else "Opens only in ") + model["app"])
             panel.asb_open.set_sensitive(can_open_row(row) and row["id"] not in self.opening)
         main = panel.asb_open.get_parent()

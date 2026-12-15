@@ -42,12 +42,12 @@ async function openCodeProgramsFor({ platform = process.platform, env = process.
   return (openCodePrograms ??= Promise.all([findExecutable('kitty', { platform, env }), findExecutable('opencode', { platform, env })])
     .then(([kitty, opencode]) => (kitty && opencode ? { kitty, opencode } : null)));
 }
-// The Rune scheme, from the cached desktop-file lookup. `findRune` replaces it in tests; null means no handler.
+// The scheme of the OpenCode app or Rune, from the cached desktop-file lookup. `findRune` replaces it in tests; null means no handler.
 async function openCodeRuneScheme({ platform = process.platform, env, homeDir, findRune } = {}) {
   if (findRune) return (await findRune()) || null;
   return (await cachedOpenCodeRuneHandler({ platform, ...(env ? { env } : {}), ...(homeDir ? { homeDir } : {}) })) || null;
 }
-// A local OpenCode row that opens in OpenCode Rune: Linux with a Rune handler, not remote, and a session ID that makes a link.
+// A local OpenCode row that opens in the OpenCode app or Rune: Linux with a handler, not remote, and a session ID that makes a link.
 // Kitty stays first: this rule runs only after the kitty rule fails.
 function openCodeRuneRow(thread, scheme) {
   return Boolean(scheme) && thread.remote !== true && Boolean(openCodeRuneLink(scheme, String(thread.externalId || '')));
@@ -399,8 +399,8 @@ export function buildSwitchboardDashboard(threads, providers = [], nowMs = Date.
       const viewOnly = surface === 'cli' || thread.remote === true;
       const focusable = thread.provider === 'antigravity' && thread.canFocus === true && thread.remote !== true;
       const kittyRow = thread.provider === 'opencode' && openCodeKittyRow(thread, opencodePrograms);
-      // A session that runs in a terminal now focuses its kitty window. Every other local row opens in Rune when a handler exists, and a new
-      // kitty window only when Rune cannot open it.
+      // A session that runs in a terminal now focuses its kitty window. Every other local row opens in the OpenCode app (or Rune) when a
+      // handler exists, and a new kitty window only when no app can open it.
       const opensInKitty = kittyRow && (thread.inTerminal === true || !openCodeRuneRow(thread, runeScheme));
       const opensInRune = thread.provider === 'opencode' && !opensInKitty && openCodeRuneRow(thread, runeScheme);
       const status = switchboardStatus(thread, nowMs);
@@ -766,7 +766,7 @@ export async function loadSwitchboardDashboard({
   });
   const inTerminal = unique.some((thread) => thread.provider === 'opencode')
     ? await openCodeTerminalFor({ platform, procDir, exec, nowMs }) : null;
-  // A desktop-file lookup only when a local OpenCode row can open in Rune; no other scan reads the applications folders.
+  // A desktop-file lookup only when a local OpenCode row can open in the OpenCode app; no other scan reads the applications folders.
   const runeScheme = unique.some((thread) => thread.provider === 'opencode' && thread.remote !== true)
     ? await openCodeRuneScheme({ findRune, platform, env, homeDir }) : null;
   const rune = inTerminal && await openCodeRuneSessions({ platform, procDir, env, homeDir, nowMs });
@@ -836,7 +836,7 @@ export async function openSwitchboardThread(thread, options = {}) {
         return { opened: true, method: 'opencode-kitty' };
       }
     }
-    // The row says that it opens in Rune: the same cached handler must still be there, so a profile save that clears it keeps the refusal.
+    // The row says that it opens in the OpenCode app: the same cached handler must still be there, so a profile save that clears it keeps the refusal.
     if (via !== 'cli' && thread.opensInRune === true) {
       const scheme = await openCodeRuneScheme({ ...options, platform: options.platform ?? process.platform });
       if (openCodeRuneRow(thread, scheme)) {

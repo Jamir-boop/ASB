@@ -5378,8 +5378,9 @@ class BoardWindowsLogicChecks(unittest.TestCase):
         active = dict(row, inRune=True)
         self.assertEqual(SCOPE["row_where"](active), ("asb-opencode-symbolic", "Rune"))
         self.assertEqual(SCOPE["tooltip_model"](active, NOW, "/home/test")["flags"], "Open in Rune now.")
+        self.assertEqual(SCOPE["tooltip_model"](row, NOW, "/home/test")["flags"], "Opens in the OpenCode app.")
         self.assertEqual(SCOPE["tooltip_model"](dict(row, openChoice=True), NOW, "/home/test")["flags"],
-                         "Opens in OpenCode Rune. Can open on the CLI.")
+                         "Opens in the OpenCode app. Can open on the CLI.")
 
     def test_activation_body_takes_a_wayland_token_only(self):
         activation_body = SCOPE["activation_body"]
