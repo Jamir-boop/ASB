@@ -1,8 +1,9 @@
 import { expect, test } from 'bun:test';
 import { streamJsonChild } from './stream-json-child';
-import { readFileSync } from 'node:fs';
+import { closeSync, readFileSync, readlinkSync } from 'node:fs';
 import {
   claudeInputLine,
+  defaultPidfdGetFd,
   deliverClaudeNative,
   inForeground,
   isClaudeTarget,
@@ -59,6 +60,44 @@ linux('deliverClaudeNative writes the exact stream-json line to a real child pip
     expect(outcome).toBe('sent');
     const received = await new Response(child.stdout).text();
     expect(received).toBe(claudeInputLine('hello via pipe'));
+  } finally {
+    if (child.exitCode === null) child.kill('SIGKILL');
+    await child.exited;
+  }
+});
+
+function socketChild() {
+  return Bun.spawn(
+    [process.execPath, '-e', 'process.stdout.write(await Bun.stdin.text())', '--', '--input-format', 'stream-json'],
+    { stdin: 'pipe', stdout: 'pipe', stderr: 'ignore' },
+  );
+}
+
+async function canDuplicateChildStdin() {
+  const child = socketChild();
+  try {
+    const fds = defaultPidfdGetFd(child.pid, 0);
+    if (!fds) return false;
+    closeSync(fds.dupFd);
+    closeSync(fds.pidfd);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    child.kill('SIGKILL');
+    await child.exited;
+  }
+}
+
+const socketSkip = process.platform !== 'linux' ? 'Linux only'
+  : await canDuplicateChildStdin() ? '' : 'pidfd_getfd denied on this host';
+test.skipIf(!!socketSkip)(`deliverClaudeNative socket route with a real Desktop-like child${socketSkip ? ` (skipped: ${socketSkip})` : ''}`, async () => {
+  const child = socketChild();
+  try {
+    expect(readlinkSync(`/proc/${child.pid}/fd/0`)).toMatch(/^socket:/);
+    expect(await deliverClaudeNative(child.pid, 'hello via socket', () => true)).toBe('sent');
+    child.stdin.end();
+    expect(await new Response(child.stdout).text()).toBe(claudeInputLine('hello via socket'));
   } finally {
     if (child.exitCode === null) child.kill('SIGKILL');
     await child.exited;
