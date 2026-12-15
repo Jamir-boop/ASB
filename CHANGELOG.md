@@ -4,10 +4,14 @@ ASB has its own release series.
 
 ## Unreleased
 
-- ASB Bridge 0.13.0: Claude Code CLI can take phone input in any Linux terminal that supports typing. If native input is unavailable, the receiver reports `native-unavailable` instead of sending a labeled peer message. The skills cover `asb connector send` and opening sessions by reference. Run `asb bridge install` for each app, then restart its open sessions so they load the new Bridge.
-- Changed: the connector tool `inbox` only reads. The new tool `ack_inbox` removes the messages that you read (`through`). The retired `duet_sync` tool is gone.
+## ASB 1.22.0 - 2026-12-14
+
+- Changed: A Claude session can no longer tell a phone message from a message typed on the PC. Only messages from AI accounts keep a first line that names the account.
+
+- ASB 1.22.0 ships ASB Bridge 0.13.0: Claude Code CLI can take phone input in any Linux terminal that supports typing. If native input is unavailable, the receiver reports `native-unavailable` instead of sending a labeled peer message. The skills cover `asb connector send` and opening sessions by reference. Run `asb bridge install` for each app (`asb bridge install --agy` for agy), then restart its open sessions. Check for the current version with `asb bridge status`.
+- Changed: the connector tool `inbox` only reads. The new tool `ack_inbox` removes the messages that you read (`through`).
 - Changed: Manage Claude Duet, ChatGPT, and other connector accounts in Preferences > AI accounts instead of Phone.
-- Changed: If Claude cannot take native input, ASB refuses a phone message or next-step answer instead of sending a labeled peer message.
+- Removed: the labeled peer fallback for phone messages and next-step answers. If Claude cannot take native input, ASB refuses the send.
 - New: Preferences > Appearance > **Sounds** turns the PC sounds off and on. It is on by default, so an update keeps the sounds.
 - Changed: Android posts session alerts with sound only for `Needs input` (questions and approvals). `Done` and `Failed` keep their card marks without alerts or sound. Settings no longer has their switches. The app deletes their channels at startup. The public lock-screen text is `A session needs your answer`. The group summary reads, for example, `3 alerts: 3 needs input`.
 - Changed: the phone list shows 50 rows at a time. `Show more` adds up to 50. Search shows all matches without `Show more`. The PC sends fewer fields per row and sends archived rows only with `Include archived` on.
@@ -17,7 +21,7 @@ ASB has its own release series.
 - Changed: an answer to the next-step question from the phone goes into the session as the owner's own input, with no `[Sent from the owner's phone ...]` line, when the session has a native input route.
 - Changed: with a saved PC address and an active pairing, Android opens the list directly. A failed read shows `Offline`. Chat, Usage, and Settings slide over the loaded list. Back keeps the scroll position. Dashboard and chat JSON decode off the main thread. The app shares one TLS client per PC. The APK includes a baseline profile.
 
-- Changed: ASB installs a minimal core. `asb setup` sets up the board and the start at login, then asks which features to add, with none picked by default. `asb setup --yes` no longer turns on phone access or installs ASB Bridge; use `--add <id>,...` (for example `--add bridge,phone`). `--address <address>` still turns on phone access, as `--add phone` does. `--only board` and `--only bridge` work as before. Setup and updates never turn a feature off.
+- Changed: ASB installs a minimal core. `asb setup` sets up the board and the start at login, then asks which features to add, with none picked by default. `asb setup --yes` installs only the core; use `--add <id>,...` (for example `--add bridge,phone`). `--address <address>` still turns on phone access, as `--add phone` does. `--only board` and `--only bridge` work as before. Setup and updates never turn a feature off.
 - New: `asb features list|add|remove [--json]` and Preferences > Features show the optional features (ASB Bridge, phone access, phone answers and approvals, Antigravity CLI sessions, the GNOME top bar, the machine group, and AI accounts) with their state, and turn them on and off with the existing commands. Removing a feature keeps your data.
 - Changed: a first per-user install adds the GNOME top-bar extension but does not turn it on. Run `asb features add panel` to turn it on. An update keeps it as it is.
 - New: on Linux, **Set up public address** and `asb connector tunnel setup` can install Tailscale and start Funnel for the connector. **Stop public address** and `asb connector tunnel stop` remove the mapping. ASB also detects addresses on ports 8443 and 10000.
@@ -30,13 +34,13 @@ ASB has its own release series.
 
 - `asb connector send` lets PC sessions leave messages for a paired account. The account reads its own queue with `inbox` and removes messages with `ack_inbox` (`through`).
 - The ASB Bridge skill for Claude Code, Codex, and OpenCode tells agents how to message Claude Duet or another connector account with `asb connector send`. Run `asb bridge install` again to update the skill.
-- Changed: The board and the phone no longer show Claude Duet lists.
+- Changed: The board and the phone do not show Claude Duet lists.
 - `asb connector` pairs more than one Claude account: `asb connector pair --name <label> [--message]` adds the device **Claude connector (&lt;label&gt;)** with its own token and URL secret, so each account has its own rate limit, message switch, and removal in Preferences > AI accounts. One `asb connector run` serves all labels on its port and picks up a new pairing without a restart. New: `asb connector list` (labels, message switch, device IDs; never a secret or token), `asb connector url --name <label>`, and `asb connector unpair --name <label>` or `--all`. `connector.json` is now schema 2; a file from the first release loads as the label `default` and keeps its URL.
 - The board finds a live OpenCode CLI session even when its folder differs from the terminal folder. It marks sessions open in Rune. When neither app shows a session and both can open it, choose CLI or Rune on the card or in its menu. A card click opens Rune.
 - ASB Bridge 0.12.0: the receivers for Codex, OpenCode, and agy take phone messages as native user input. Run `asb bridge install` for each app, then restart its open sessions so they load the new Bridge.
 - Board cards now copy Absolute (default) or Name on all machines. Saved Relative and Session ID choices change to Absolute. To get the app session ID, run `asb agent resolve-session <reference> --json` (`identity.appId`).
 - Android cards: the status marks (working dot, mute bell, usage-limit clock, background counts, provider mark) and the corner badges now grow with the card zoom, the Card text size, and the phone font scale, as the card text does. The corner touch area stays at least 48 dp.
-- Phone messages use native user input where available: a Codex Desktop or CLI user turn, an OpenCode prompt, typed text in agy or Claude Code CLI (kitty, tmux, or on Linux another terminal through its pty, with `kernel.yama.ptrace_scope` `0`), or `stream-json` input with human origin in Claude Desktop Code on Linux. Without a native route, ASB sends a peer message. The text header for peer messages is now `Peer message <id> from <name>, sessionId <id>`.
+- Phone messages use native user input where available: a Codex Desktop or CLI user turn, an OpenCode prompt, typed text in agy or Claude Code CLI (kitty, tmux, or on Linux another terminal through its pty, with `kernel.yama.ptrace_scope` `0`), or `stream-json` input with human origin in Claude Desktop Code on Linux. The text header for peer messages is now `Peer message <id> from <name>, sessionId <id>`.
 - **Send messages from phones** no longer needs **Send message text to phones**. Each message can have up to 12,000 code points (4,000 for agy). Each phone can send up to 20 messages and upload up to 80 files per minute.
 - New: `asb connector` (`pair [--message]`, `run`, `unpair`), an optional MCP server for a Claude custom connector. Claude can list the board (`board`) and, only when you pair with `--message` or turn on the account message switch in Preferences > AI accounts, send a message to a live session the way a paired phone does (`send_message`). It pairs as a device of phone access, listens only on `127.0.0.1`, and reaches Claude only after you give it a public HTTPS address yourself. It cannot answer questions, approve requests, or read chats. See [Claude connector](README.md#claude-connector-optional) and [Privacy](docs/PRIVACY.md#optional-claude-connector).
 - Board tooltips: every tooltip now uses a solid surface and 1 px border instead of a translucent background, and card tooltips keep one consistent width (`300` px at 100% zoom, scaled with board zoom) with long paths and titles wrapping inside it.
@@ -48,6 +52,8 @@ ASB has its own release series.
 - Removed: the web (browser) version of the board. Use the board window, the top-bar menu, or the phone.
 - On GNOME, opening an OpenCode session in OpenCode Rune now raises the running Rune window, as the Codex and Claude opens do (with the top-bar extension).
 - README: a new Words section says that ASB calls each board row a session and lists each app's own word for it (chat for Codex, conversation for Antigravity CLI).
+
+See [ASB 1.22.0 release notes](https://github.com/Jamir-boop/ASB/releases/tag/v1.22.0) for downloads, upgrades, and check limits.
 
 ## ASB 1.21.0 - 2026-12-05
 

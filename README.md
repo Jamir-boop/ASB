@@ -153,9 +153,9 @@ Use `--app` (`claude-duet`, `chatgpt`, or `other`) and `--title` with `pair` or 
 
 On Linux, ASB installs Tailscale if necessary and starts Funnel only when you select **Set up public address** in Preferences > AI accounts or run `asb connector tunnel setup`. Use `asb connector tunnel plan` to see the exact commands. Each `setup` runs one step. Repeat it until the address is on. The system password prompt comes from `pkexec`, not ASB.
 
-ASB uses the Tailscale package from your system repository if available. Otherwise, on Debian, Ubuntu, and Fedora, it adds the official signed repository from `pkgs.tailscale.com`. For a new connection, open the sign-in link from Tailscale. This PC joins your Tailscale network without accepting its DNS settings or routes. ASB can give your user account control of Tailscale. Funnel gives only the connector port a public address. It uses the first free HTTPS port of 443, 8443, and 10000.
+ASB uses the Tailscale package from your system repository if available. Otherwise, on Debian, Ubuntu, and Fedora, it adds Tailscale's package repository and its signing key from `pkgs.tailscale.com`. For a new connection, open the sign-in link from Tailscale. This PC joins your Tailscale network without accepting its DNS settings or routes. ASB can give your user account control of Tailscale. Funnel gives only the connector port a public address. It uses the first free HTTPS port of 443, 8443, and 10000.
 
-Select **Stop public address** or run `asb connector tunnel stop` to remove the connector mapping. This does not remove Tailscale, its repository, or your network membership.
+**Stop public address** removes only the connector mapping. Tailscale stays installed, enabled at system start, and signed in. The command `asb connector tunnel stop` does the same. It keeps the repository.
 
 The secret in the URL is the only protection of the public address: anyone who has the URL can use the tools that are on. That includes reading and removing inbox messages even with the phone message switch off. With messages on, that person can give instructions to your agent sessions. The account itself can too: a message from an account makes a session on this PC act, so turn messages on only for an account that you trust with that. Such a message starts with a line that names the account as an AI account, not you. The `inbox` tool gives the account the text that PC sessions leave for it. Keep the URL private, and leave messages off when you do not use them (the account message switch in Preferences > AI accounts works at once). `asb connector list` shows each label, its app and title, whether it can send messages, and its device ID (never a secret). `asb connector url --name <label>` prints the URL of one label again (the path alone when no public address is known). `asb connector unpair --name <label>` removes one label, so its URL stops working, and `asb connector unpair --all` removes them all. ASB does not add the connector to your AI account. See [Privacy](docs/PRIVACY.md#optional-claude-connector).
 
@@ -269,7 +269,7 @@ For phone answers or approvals, run `asb.cmd agent claude-hook install` or `asb.
 ## Optional parts
 
 - [Android app](android/README.md): your sessions, notifications, message counts, and usage on your phone. Phone access is off by default.
-- [ASB Bridge](bridge/README.md): messages between Codex, Claude Code, and OpenCode sessions. The ASB `1.21.0` packages have ASB Bridge `0.11.4`. See [setup and recovery](docs/INSTALL.md#asb-bridge-optional).
+- [ASB Bridge](bridge/README.md): messages between Codex, Claude Code, and OpenCode sessions. The ASB `1.22.0` packages have ASB Bridge `0.13.0`. See [setup and recovery](docs/INSTALL.md#asb-bridge-optional).
 - [Claude connector](#claude-connector-optional): Claude sees the board and messages your sessions through a custom connector. Off until you pair it.
 
 [User guide](ASB.md) · [Privacy](docs/PRIVACY.md) · [Source setup](ASB.md#start-and-stop) · [Contributing](CONTRIBUTING.md) · [Install guide](docs/INSTALL.md)
