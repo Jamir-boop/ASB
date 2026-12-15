@@ -318,10 +318,10 @@ fun SessionsScreen(
     // The column flow does not scroll down, so only the one-column list pages its rows.
     val rows = remember(allRows, shown, flow, state.filter.query) { if (flow) allRows else pageRows(allRows, shown, state.filter.query) }
     val hiddenRows = allRows.size - rows.size
-    val reordered = rememberReorderedRows(rows)
     val cardFade = rememberCardFade(rows.isNotEmpty())
     val rowsById = remember(rows) { rows.associateBy { it.id } }
-    val rowIndexes = remember(rows) { rows.mapIndexed { index, row -> row.id to index }.toMap() }
+    val rowIndexes = remember(rows) { rows.indices.associateBy { rows[it].id } }
+    val reordered = rememberReorderedRows(rowIndexes)
     val currentRowIndexes by rememberUpdatedState(rowIndexes)
     val currentDensity by rememberUpdatedState(density)
     val providers = state.dashboard?.providers.orEmpty()
@@ -400,6 +400,7 @@ fun SessionsScreen(
                 flights = emptyList()
                 petFlights = emptyList()
                 highlights = emptyMap()
+                delivery.static.clear()
             }
         }
     }
@@ -444,7 +445,7 @@ fun SessionsScreen(
         if (generation != motionGeneration ||
             !lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) || state.revoked) return@LaunchedEffect
         val startedAt = System.nanoTime()
-        val highlightEnd = SystemClock.uptimeMillis() + if (reducedMotion) 2000 else 160
+        val now = SystemClock.uptimeMillis()
         val added = mutableListOf<MessageFlight>()
         val addedPets = mutableListOf<PetFlight>()
         val lit = highlights.toMutableMap()
@@ -452,6 +453,10 @@ fun SessionsScreen(
             val start = endpoint(message.from) ?: continue
             val end = endpoint(message.to) ?: continue
             if (start.outside && end.outside) continue
+            if (reducedMotion) {
+                delivery.show(message, now, rowsById)
+                continue
+            }
             val pet = pets?.pets?.get(state.pet)
             val sender = petPoint(message.from)
             val receiver = petPoint(message.to)
@@ -463,29 +468,30 @@ fun SessionsScreen(
                 lit[message.from] = SystemClock.uptimeMillis() + 400
                 continue
             }
-            lit[message.from] = highlightEnd
-            if (reducedMotion) lit[message.to] = highlightEnd
-            else if (flights.size + petFlights.size + added.size + addedPets.size < MESSAGE_FLIGHT_LIMIT) added += MessageFlight(
+            lit[message.from] = now + 160
+            if (flights.size + petFlights.size + added.size + addedPets.size < MESSAGE_FLIGHT_LIMIT) added += MessageFlight(
                 message, startedAt, messageDuration(((end.point - start.point).getDistance() / density).toDouble()),
                 start.outside,
             )
         }
-        highlights = lit
+        if (!reducedMotion) highlights = lit
         if (added.isNotEmpty() || addedPets.isNotEmpty()) {
             frameNanos = startedAt
             flights = flights + added
             petFlights = petFlights + addedPets
         }
     }
-    LaunchedEffect(highlights) {
-        val next = highlights.values.minOrNull() ?: return@LaunchedEffect
+    LaunchedEffect(highlights, delivery.static.size) {
+        val next = (highlights.values + delivery.static.values.map { it.until }).minOrNull() ?: return@LaunchedEffect
         delay((next - SystemClock.uptimeMillis()).coerceAtLeast(1))
-        highlights = highlights.filterValues { it > SystemClock.uptimeMillis() }
+        val now = SystemClock.uptimeMillis()
+        delivery.static.entries.removeAll { it.value.until <= now }
+        highlights = highlights.filterValues { it > now }
     }
     LaunchedEffect(covered, animationsOff, flights.isNotEmpty() || petFlights.isNotEmpty()) {
         if (covered) return@LaunchedEffect
         if (animationsOff) {
-            delivery.stop(SystemClock.uptimeMillis())
+            delivery.stop(SystemClock.uptimeMillis(), rowsById)
             return@LaunchedEffect
         }
         while (flights.isNotEmpty() || petFlights.isNotEmpty()) {
@@ -558,6 +564,9 @@ fun SessionsScreen(
         }
     }
 
+    fun LazyItemScope.rowMotion(row: Thread) =
+        cardMotion(row.id in reordered, cardFade, cardIndicator(row, state.filter.drawerOnly, nowMs))
+
     // The card reads its font scale from LocalDensity for its text and minimum height, so it matches rowHeight.
     @Composable
     fun card(row: Thread, modifier: Modifier) = CompositionLocalProvider(LocalDensity provides cardDensity) {
@@ -573,6 +582,7 @@ fun SessionsScreen(
             workingNowMs = workingNowMs,
             offline = state.offline,
             messageLit = row.id in highlights,
+            roles = delivery.roles(row.id),
             onProviderCenter = { center -> providerCenters[row.id] = center },
             onCardBounds = { bounds -> cardBounds[row.id] = bounds },
             workingAlpha = workingAlpha,
@@ -588,7 +598,7 @@ fun SessionsScreen(
     @Composable
     fun emptyState(modifier: Modifier) = if (state.dashboard == null && !state.offline && initialError == null &&
         state.lastError == null) Box(modifier.padding(24.dp), contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        if (animationsOff) StaticLoading() else Column(horizontalAlignment = Alignment.CenterHorizontally) {
             CircularProgressIndicator(Modifier.semantics {
                 contentDescription = "Loading sessions"
             })
@@ -982,7 +992,7 @@ fun SessionsScreen(
                                             if (index > 0) drawLine(divider, Offset.Zero, Offset(0f, size.height), 1.dp.toPx())
                                         },
                                 ) {
-                                    items(part, key = { it.id }) { row -> card(row, cardMotion(row.id in reordered, cardFade)) }
+                                    items(part, key = { it.id }) { row -> card(row, rowMotion(row)) }
                                 }
                             }
                         }
@@ -995,7 +1005,7 @@ fun SessionsScreen(
                         }
                         if (rows.isEmpty()) item(key = "empty") { emptyState(Modifier.fillParentMaxSize()) }
                         itemsIndexed(rows, key = { _, row -> row.id }) { index, row ->
-                            Column(cardMotion(row.id in reordered, cardFade)) {
+                            Column(rowMotion(row)) {
                                 // The Pending rows sort first after the pins; a small header leads them (the pill has the count).
                                 if (pendingHeader(rows, index)) Text(PENDING_HEADER, fontSize = 11.sp,
                                     lineHeight = CAPTION_LINE_HEIGHT.sp, color = hexColor(LocalPalette.current.muted),
@@ -1014,6 +1024,7 @@ fun SessionsScreen(
                         }
                         item(key = "bottom-space") { Spacer(Modifier.height(16.dp)) }
                     } }
+                    DeliveryAnnouncements(delivery)
                 }
             }
         }
@@ -1090,45 +1101,83 @@ internal fun rememberWorkingAlpha(animationsOff: Boolean, anyWorking: Boolean): 
 
 internal fun cornerStartAlpha(kind: String, settled: Boolean) = if (settled && kind != "question") 0f else 1f
 
+internal data class StaticDelivery(val sender: String, val receiver: String, val until: Long)
+
+internal data class DeliveryRoles(val sentTo: String = "", val receivedFrom: String = "") {
+    val description = listOfNotNull(
+        sentTo.takeIf { it.isNotEmpty() }?.let { "Sent a message to $it" },
+        receivedFrom.takeIf { it.isNotEmpty() }?.let { "Got a message from $it" },
+    ).joinToString(". ")
+}
+
+@Composable
+internal fun DeliveryAnnouncements(delivery: DeliveryMotion) {
+    if (delivery.static.isEmpty()) return
+    Row {
+        for ((message, item) in delivery.static) key(message) {
+            Box(Modifier.size(1.dp).semantics {
+                liveRegion = LiveRegionMode.Polite
+                contentDescription = "${item.sender} sent a message to ${item.receiver}"
+            })
+        }
+    }
+}
+
 internal class DeliveryMotion {
     val lights = mutableStateOf(emptyList<MessageFlight>())
     val pets = mutableStateOf(emptyList<PetFlight>())
     val highlights = mutableStateOf(emptyMap<String, Long>())
+    val static = mutableStateMapOf<Message, StaticDelivery>()
 
-    fun stop(now: Long) {
+    fun roles(id: String): DeliveryRoles? {
+        if (static.isEmpty()) return null
+        val sent = static.mapNotNull { (message, item) -> item.receiver.takeIf { message.from == id } }.joinToString()
+        val received = static.mapNotNull { (message, item) -> item.sender.takeIf { message.to == id } }.joinToString()
+        return if (sent.isEmpty() && received.isEmpty()) null else DeliveryRoles(sent, received)
+    }
+
+    fun show(message: Message, now: Long, rows: Map<String, Thread>) {
+        val until = now + 2000
+        val sender = rows[message.from] ?: return
+        val receiver = rows[message.to] ?: return
+        static[message] = StaticDelivery(cardTitle(sender), cardTitle(receiver), until)
+        highlights.value += mapOf(message.from to until, message.to to until)
+    }
+
+    fun stop(now: Long, rows: Map<String, Thread>) {
         val active = lights.value.map { it.message } + pets.value.map { it.message }
-        if (active.isEmpty()) return
-        highlights.value += active.flatMap { listOf(it.from, it.to) }.associateWith { now + 2000 }
+        active.forEach { show(it, now, rows) }
         lights.value = emptyList()
         pets.value = emptyList()
     }
 }
 
 // Drop the whole item modifier for one layout. A fade-only modifier retains the previous placement for a frame.
-internal fun LazyItemScope.cardMotion(reordered: Boolean, fade: FiniteAnimationSpec<Float>?) =
-    if (reordered) Modifier else Modifier.animateItem(fade, CardPlacement, null)
+internal fun LazyItemScope.cardMotion(reordered: Boolean, fade: FiniteAnimationSpec<Float>?, indicator: String) =
+    if (reordered) Modifier else Modifier.animateItem(if (indicator == "question") null else fade, CardPlacement, null)
 
 @Composable
-internal fun rememberReorderedRows(rows: List<Thread>): Set<String> {
-    val keys = remember(rows) { rows.map { it.id } }
-    var previous by remember { mutableStateOf(emptyList<String>()) }
-    val reordered = remember(previous, keys) {
-        if (previous == keys) emptySet() else {
-            val positions = previous.withIndex().associate { it.value to it.index }
-            val surviving = keys.mapNotNull { positions[it] }
-            if ((1 until surviving.size).any { surviving[it] < surviving[it - 1] }) positions.keys else emptySet()
+internal fun rememberReorderedRows(positions: Map<String, Int>): Set<String> {
+    var previous by remember { mutableStateOf(emptyMap<String, Int>()) }
+    val reordered = remember(previous, positions) {
+        if (previous === positions) return@remember emptySet()
+        var last = -1
+        for (id in positions.keys) {
+            val index = previous[id]
+            // A new key before a survivor acts like an inversion. Only removals close a gap with the spring.
+            if (index != null && index < last) return@remember previous.keys
+            last = index ?: Int.MAX_VALUE
         }
+        emptySet()
     }
-    SideEffect { previous = keys }
+    SideEffect { previous = positions }
     return reordered
 }
 
-// Card motion: one critically damped spring (about 350 ms) for placement and fade in; a leaving card goes at once.
 private val CardPlacement = spring(dampingRatio = 1f, stiffness = 360f, visibilityThreshold = IntOffset.VisibilityThreshold)
-internal val CardFade = spring<Float>(dampingRatio = 1f, stiffness = 360f)
 
 /**
- * The fade of a card that comes in: none while the first list arrives, so it shows at once, and [CardFade] after it. The list
+ * The fade of a card that comes in: none while the first list arrives, so it shows at once, and [EnterFade] after it. The list
  * lambda must use the value that this returns, not read a flag of its own: the items compose in the measure, after this
  * SideEffect, so such a flag would already be set when the first cards compose.
  */
@@ -1136,7 +1185,7 @@ internal val CardFade = spring<Float>(dampingRatio = 1f, stiffness = 360f)
 internal fun rememberCardFade(hasRows: Boolean): FiniteAnimationSpec<Float>? {
     var listShown by remember { mutableStateOf(false) }
     SideEffect { if (hasRows) listShown = true }
-    return if (listShown) CardFade else null
+    return if (listShown) EnterFade else null
 }
 
 /**
@@ -1298,7 +1347,7 @@ internal fun indicatorMeaning(row: Thread, indicator: String): String = when (in
 internal fun cardDp(value: Float): Dp = (value * LocalDensity.current.fontScale).dp
 
 @Composable
-private fun SessionCard(
+internal fun SessionCard(
     row: Thread, comfortable: Boolean, showBackground: Boolean, drawerView: Boolean, busy: Boolean, opening: Boolean, confirmed: Boolean,
     nowMs: Long, messageLit: Boolean, onProviderCenter: (Offset) -> Unit, sendText: Boolean?, onChat: () -> Unit, onActions: (Offset) -> Unit,
     onCorner: (String) -> Unit, onCardBounds: (androidx.compose.ui.geometry.Rect) -> Unit, workingAlpha: () -> Float,
@@ -1309,6 +1358,7 @@ private fun SessionCard(
     offline: Boolean = false,
     /** The folder path that the search matched, shown instead of the project name (see [pathMatch]). */
     folder: String = "",
+    roles: DeliveryRoles? = null,
 ) {
     val palette = LocalPalette.current
     val interaction = remember { MutableInteractionSource() }
@@ -1368,6 +1418,7 @@ private fun SessionCard(
     val card = modifier.fillMaxWidth().onPlaced { coordinates.value = it }
         .onGloballyPositioned { onCardBounds(androidx.compose.ui.geometry.Rect(it.positionInRoot(), it.size.toSize())) }
         .heightIn(min = (if (comfortable) comfortableCardHeight(fontScale) else compactRowHeight(fontScale)).dp)
+        .then(if (roles == null) Modifier else Modifier.semantics { stateDescription = roles.description })
         .combinedClickable(
             interactionSource = interaction,
             indication = remember(palette.highlight) { HighlightIndication(hexColor(palette.highlight)) },
@@ -1389,13 +1440,14 @@ private fun SessionCard(
         ProviderMark(row, limited, messageLit, palette, Modifier.onGloballyPositioned {
             onProviderCenter(it.positionInRoot() + Offset(it.size.width / 2f, it.size.height / 2f))
         }, quiet = tones.caption == palette.quietCaption)
+        if (roles != null) DeliveryMark(roles)
     }
     if (!comfortable) Row(
         modifier = card.semantics(mergeDescendants = true) { contentDescription = description }.padding(horizontal = 5.dp),
         horizontalArrangement = Arrangement.spacedBy(cardDp(6f)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.clearAndSetSemantics { }) { mark() }
+        Row(Modifier.clearAndSetSemantics { }) { mark() }
         Text(title, fontSize = 13.sp, lineHeight = 16.sp, color = hexColor(tones.title), maxLines = 1,
             overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).clearAndSetSemantics { })
         if (muted) MutedGlyph(tones.caption)
@@ -1503,6 +1555,24 @@ private fun CardTitle(title: String, color: Color, reserve: Dp, modifier: Modifi
         Text(line1, style = style, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(end = reserve))
         if (line2.isNotEmpty()) Text(line2, style = style, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+internal fun DeliveryMark(roles: DeliveryRoles) {
+    val color = MaterialTheme.colorScheme.primary
+    Canvas(Modifier.size(cardDp(16f))) {
+        fun arrow(x: Float, direction: Float) {
+            val y = center.y + direction * size.height * .36f
+            val tip = Offset(x, y)
+            val stroke = size.width * .11f
+            drawLine(color, Offset(x, size.height - y), tip, stroke, StrokeCap.Round)
+            for (side in listOf(-1, 1)) drawLine(color, tip, tip + Offset(side * size.width * .18f,
+                -direction * size.height * .2f), stroke, StrokeCap.Round)
+        }
+        val both = roles.sentTo.isNotEmpty() && roles.receivedFrom.isNotEmpty()
+        if (roles.sentTo.isNotEmpty()) arrow(if (both) size.width * .25f else center.x, -1f)
+        if (roles.receivedFrom.isNotEmpty()) arrow(if (both) size.width * .75f else center.x, 1f)
     }
 }
 

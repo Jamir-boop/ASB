@@ -42,6 +42,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.font.FontWeight
@@ -142,7 +143,14 @@ internal fun MachineChip(machine: ActivityMachine, hue: Color, colors: ActivityC
 
 @Composable
 internal fun ActivityLoading() {
-    Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+    Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) {
+        if (rememberReducedMotion()) StaticLoading() else CircularProgressIndicator()
+    }
+}
+
+@Composable
+internal fun StaticLoading() {
+    Text("Loading", Modifier.semantics { stateDescription = "Loading" })
 }
 
 /** An error page as [StatePanel]; Try again only where a retry can help ([errorCopy]). */

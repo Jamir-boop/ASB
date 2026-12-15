@@ -2,7 +2,6 @@ package local.asb.companion.ui
 
 import java.security.SecureRandom
 import java.util.Locale
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -41,6 +40,7 @@ import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -271,7 +271,13 @@ internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFi
     val overLimit = count > limit
     val atLimit = count == limit
     // From the bottom, so the input row and the newest line stay in place while the lines above them grow in.
-    Column(Modifier.fillMaxWidth().animateContentSize(tween(180, easing = FastOutSlowInEasing), alignment = Alignment.BottomStart)
+    val reduced = rememberReducedMotion()
+    val attachmentKeys = composer.attachments.map { it.key }
+    var previousKeys by remember { mutableStateOf(attachmentKeys) }
+    SideEffect { previousKeys = attachmentKeys }
+    val growth = if (reduced || attachmentKeys != previousKeys) Modifier else
+        Modifier.animateContentSize(tween(180, easing = FastOutSlowInEasing), alignment = Alignment.BottomStart)
+    Column(Modifier.fillMaxWidth().then(growth)
         .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (mention.shown) MentionList(mention, colors, onPick, onDismissMention)
@@ -381,16 +387,14 @@ internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFi
             )
             val retry = composer.status == ComposerStatus.Failed
             val canSend = composer.canSend(limit)
-            // One animated fill for both states, so the button changes between the accent and the grey, not snaps.
-            val sendFill by animateColorAsState(
-                if (!canSend) disabledSend.container else if (refusalOpen) colors.background else colors.accent,
-                tween(120), label = "send-fill")
+            val sendFill = sendColor(if (!canSend) disabledSend.container else if (refusalOpen) colors.background else colors.accent, reduced)
+            val sendLabel = sendColor(if (!canSend) disabledSend.content else if (refusalOpen) colors.accent else colors.background, reduced)
             FilledIconButton(onClick = onSend, enabled = canSend, shape = CircleShape,
                 colors = IconButtonDefaults.filledIconButtonColors(
                     containerColor = sendFill,
-                    contentColor = if (refusalOpen) colors.accent else colors.background,
+                    contentColor = sendLabel,
                     disabledContainerColor = sendFill,
-                    disabledContentColor = disabledSend.content),
+                    disabledContentColor = sendLabel),
                 modifier = Modifier.size(48.dp).then(if (refusalOpen) Modifier.border(1.dp, colors.edge, CircleShape) else Modifier)) {
                 Icon(if (retry) Icons.Default.Refresh else Icons.AutoMirrored.Filled.Send,
                     contentDescription = if (retry) "Retry" else "Send", modifier = Modifier.size(22.dp))

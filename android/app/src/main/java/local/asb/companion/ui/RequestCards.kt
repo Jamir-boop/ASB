@@ -1,7 +1,5 @@
 package local.asb.companion.ui
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -191,33 +189,37 @@ internal fun QuestionCardPanel(
         }
         val answers = card.answers(question)
         val canSend = enabled && card.canSend(question, offline, closed)
-        val colors = ButtonDefaults.buttonColors()
-        val target = if (canSend) colors.containerColor else colors.disabledContainerColor
-        val fill = if (rememberReducedMotion()) target else animateColorAsState(target, tween(120), label = "answer-send-fill").value
-        Button(
-            onClick = {
-                if (answers != null && card.canSend(question, offline, closed) && (!inChat || card.status == CardStatus.Ready)) {
-                    keyboard?.hide()
-                    onPost()
-                    card = card.sending()
-                    viewModel.answer(rowId, card.requestId, answers, nextStep, showResultOnCard,
-                        onError = { card = card.replied(AnswerReply.Text(it)) }) { reply ->
-                        if (reply != null || card.status == CardStatus.Sending) card = card.replied(reply)
-                        // The banner says the result after the inspector closes.
-                        if (reply != null && answerBanner(reply) != null) onDone()
-                    }
+        AnswerSend(canSend, card.sendDescription(question, closed)) {
+            if (answers != null && card.canSend(question, offline, closed) && (!inChat || card.status == CardStatus.Ready)) {
+                keyboard?.hide()
+                onPost()
+                card = card.sending()
+                viewModel.answer(rowId, card.requestId, answers, nextStep, showResultOnCard,
+                    onError = { card = card.replied(AnswerReply.Text(it)) }) { reply ->
+                    if (reply != null || card.status == CardStatus.Sending) card = card.replied(reply)
+                    // The banner says the result after the inspector closes.
+                    if (reply != null && answerBanner(reply) != null) onDone()
                 }
-            },
-            enabled = canSend,
-            colors = colors.copy(containerColor = fill, disabledContainerColor = fill),
-            shape = RoundedCornerShape(8.dp),
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                .then(card.sendDescription(question, closed)?.let { description ->
-                    Modifier.semantics { contentDescription = description }
-                } ?: Modifier),
-        ) {
-            Text("Send", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            }
         }
+    }
+}
+
+@Composable
+private fun AnswerSend(enabled: Boolean, description: String?, onClick: () -> Unit) {
+    val colors = ButtonDefaults.buttonColors()
+    val reduced = rememberReducedMotion()
+    val fill = sendColor(if (enabled) colors.containerColor else colors.disabledContainerColor, reduced)
+    val label = sendColor(if (enabled) colors.contentColor else colors.disabledContentColor, reduced)
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        colors = colors.copy(containerColor = fill, disabledContainerColor = fill, contentColor = label, disabledContentColor = label),
+        shape = RoundedCornerShape(8.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .then(if (description == null) Modifier else Modifier.semantics { contentDescription = description }),
+    ) {
+        Text("Send", fontSize = 13.sp, fontWeight = FontWeight.Bold)
     }
 }
 

@@ -54,6 +54,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -244,7 +245,10 @@ private fun PetStage(pet: String, pets: Pets?, choice: Int, reducedMotion: Boole
     Box(Modifier.fillMaxWidth().heightIn(min = 116.dp).clip(shape).background(hexColor(palette.background))
         .border(1.dp, hexColor(mixColor(palette.background, palette.text, .15)), shape)
         .onGloballyPositioned { origin = it.positionInRoot() }
-        .clearAndSetSemantics { contentDescription = description }) {
+        .clearAndSetSemantics {
+            contentDescription = description
+            if (reducedMotion && lit == Both) stateDescription = "${SAMPLE_CARDS[0].title} sent a message to ${SAMPLE_CARDS[1].title}"
+        }) {
         Row(Modifier.fillMaxWidth().align(Alignment.Center).padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             SAMPLE_CARDS.forEachIndexed { index, row ->
                 val tones = cardTones(palette, row, comfortable = true, drawerView = false, pressed = false)
@@ -266,6 +270,8 @@ private fun PetStage(pet: String, pets: Pets?, choice: Int, reducedMotion: Boole
                             markCenter = it.positionInRoot() + Offset(it.size.width / 2f, it.size.height / 2f)
                             updateEnd()
                         })
+                        if (reducedMotion && index in lit) DeliveryMark(if (index == 0)
+                            DeliveryRoles(sentTo = SAMPLE_CARDS[1].title) else DeliveryRoles(receivedFrom = SAMPLE_CARDS[0].title))
                         Text(row.projectName, fontSize = 11.sp, lineHeight = CAPTION_LINE_HEIGHT.sp, color = hexColor(tones.caption),
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
