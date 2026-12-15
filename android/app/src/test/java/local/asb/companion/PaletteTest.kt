@@ -155,7 +155,14 @@ class PaletteTest {
             assertTrue(name, contrast(selected, palette.background) <= 2.0)
             assertTrue(name, contrast(palette.text, selected) >= 4.5)
             assertTrue(name, contrast(palette.muted, selected) >= 4.5)
+            // Disabled (the answer sends or was sent): a dimmer fill, still not the unselected background, label 4.5:1 at 72 %.
+            val disabled = selectedOptionColor(palette.background, palette.accent, minimumContrast = 1.3)
+            assertTrue("$name disabled $disabled", contrast(disabled, palette.background) in 1.3..1.4)
+            assertTrue("$name disabled $disabled", contrast(selected, disabled) >= 1.2)
+            assertTrue("$name disabled $disabled", contrast(mixColor(disabled, palette.text, .72), disabled) >= 4.5)
         }
+        // The owner's black palette: selected #453200, disabled selected #2e2100.
+        assertEquals("#2e2100", selectedOptionColor("#000000", "#ffb900", minimumContrast = 1.3))
     }
 
     @Test fun materialErrorMatchesTheContrastCheckedError() {

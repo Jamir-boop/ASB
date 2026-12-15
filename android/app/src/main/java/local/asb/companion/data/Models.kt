@@ -592,11 +592,12 @@ fun readableColor(color: String, text: String, surfaces: List<String>): String {
 fun highlightColor(background: String, accent: String): String = mixColor(background, accent, .15)
 
 // The selected answer option: the first accent mix into the background, in 1 % steps, with 1.7:1 against the background,
-// so a selected option is visible in every palette while its text keeps 4.5:1 (PaletteTest checks both).
-fun selectedOptionColor(background: String, accent: String): String {
+// so a selected option is visible in every palette while its text keeps 4.5:1 (PaletteTest checks both). A disabled
+// selected option (the answer sends or was sent) uses 1.3:1: dimmer, but still not the unselected background.
+fun selectedOptionColor(background: String, accent: String, minimumContrast: Double = 1.7): String {
     for (percent in 0..100) {
         val value = mixColor(background, accent, percent / 100.0)
-        if (contrast(value, background) >= 1.7) return value
+        if (contrast(value, background) >= minimumContrast) return value
     }
     return accent
 }

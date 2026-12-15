@@ -134,6 +134,10 @@ internal fun QuestionCardPanel(
                     disabledContainerColor = scheme.background, disabledContentColor = text.copy(alpha = .72f),
                     disabledSupportingContentColor = muted.copy(alpha = .72f),
                 )
+                // ListItemColors has no disabled selected color, so a selected option gets its own disabled fill.
+                val selectedColors = colors.copy(
+                    disabledContainerColor = hexColor(selectedOptionColor(palette.background, palette.accent, minimumContrast = 1.3)),
+                )
                 val style = LocalTextStyle.current
                 item.options.forEachIndexed { optionIndex, option ->
                     val checked = option.label in card.selected[index]
@@ -150,11 +154,11 @@ internal fun QuestionCardPanel(
                     })
                     if (item.multiSelect) SegmentedListItem(
                         checked = checked, onCheckedChange = { choose() }, shapes = shapes, modifier = modifier,
-                        enabled = enabled, colors = colors, supportingContent = description, content = label,
+                        enabled = enabled, colors = if (checked) selectedColors else colors, supportingContent = description, content = label,
                         leadingContent = { Checkbox(checked = checked, onCheckedChange = null, enabled = enabled) },
                     ) else SegmentedListItem(
                         selected = checked, onClick = choose, shapes = shapes, modifier = modifier,
-                        enabled = enabled, colors = colors, supportingContent = description, content = label,
+                        enabled = enabled, colors = if (checked) selectedColors else colors, supportingContent = description, content = label,
                         leadingContent = { RadioButton(selected = checked, onClick = null, enabled = enabled) },
                     )
                 }

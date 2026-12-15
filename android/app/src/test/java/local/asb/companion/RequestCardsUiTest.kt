@@ -20,6 +20,8 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.test.captureToImage
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.CountDownLatch
 import androidx.compose.ui.test.hasClickAction
@@ -42,6 +44,9 @@ import local.asb.companion.data.Thread
 import local.asb.companion.net.ROUTE_NOT_AVAILABLE
 import local.asb.companion.ui.InspectorRequestCards
 import local.asb.companion.ui.QuestionCardPanel
+import local.asb.companion.ui.hexColor
+import local.asb.companion.data.Palette
+import local.asb.companion.data.selectedOptionColor
 import local.asb.companion.ui.SessionsViewModel
 import local.asb.companion.ui.keptApproval
 import local.asb.companion.ui.keptQuestion
@@ -58,6 +63,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /** Working-path and per-phone-rights refusal UI tests for InspectorRequestCards. */
 @RunWith(RobolectricTestRunner::class)
@@ -180,6 +186,37 @@ class RequestCardsUiTest {
         for (label in listOf("Yes", "No", "A", "B")) compose.onNodeWithText(label).assertIsNotEnabled()
         compose.onNodeWithText("Yes").assertIsSelected()
         compose.onNodeWithText("A").assertIsOn()
+        held.countDown()
+    }
+
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test fun aSelectedOptionKeepsItsOwnFillWhileTheCardIsDisabled() {
+        val choices = question.copy(questions = listOf(
+            QuestionItem("Pick one", options = listOf(QuestionOption("Yes"), QuestionOption("No"))),
+            QuestionItem("Pick several", options = listOf(QuestionOption("A"), QuestionOption("B")), multiSelect = true),
+        ))
+        val held = CountDownLatch(1)
+        reply = { held.await(20, TimeUnit.SECONDS); null }
+        compose.setContent {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                QuestionCardPanel(row.id, choices, false, false, model, Color.Black, Color.DarkGray, Color.White, null) {}
+            }
+        }
+        compose.onNodeWithText("Yes").performScrollTo().performClick()
+        compose.onNodeWithText("A").performScrollTo().performClick()
+        compose.onNodeWithText("Send").performScrollTo().performClick()
+        waitFor { answers.size == 1 }
+        // A pixel at the right end of each row, where no text is: the fill of the option.
+        fun fill(label: String): Color {
+            val image = compose.onNodeWithText(label).performScrollTo().assertIsNotEnabled().captureToImage()
+            return image.toPixelMap()[image.width - 24, image.height / 2]
+        }
+        val palette = Palette()
+        val disabledSelected = hexColor(selectedOptionColor(palette.background, palette.accent, minimumContrast = 1.3))
+        for ((selected, unselected) in listOf("Yes" to "No", "A" to "B")) {
+            assertEquals(selected, disabledSelected, fill(selected))
+            assertTrue("$selected vs $unselected", fill(selected) != fill(unselected))
+        }
         held.countDown()
     }
 
