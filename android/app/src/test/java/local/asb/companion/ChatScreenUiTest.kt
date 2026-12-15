@@ -1,6 +1,7 @@
 package local.asb.companion
 
 import android.app.Application
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -37,6 +38,7 @@ import androidx.test.core.app.ApplicationProvider
 import java.net.URLDecoder
 import java.util.Collections
 import java.util.Locale
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.runBlocking
@@ -90,6 +92,7 @@ class ChatScreenUiTest {
     private val chatPaths = Collections.synchronizedList(mutableListOf<String>())
     private var files = false
     private var failUploadOnCall = 0
+    private var uploadGate: CountDownLatch? = null
     private var uploadCount = 0
     private var messageResponse: ((RecordedRequest) -> MockResponse)? = null
     @Volatile private var chatBody = """{"turns":[],"more":false}"""
@@ -116,6 +119,7 @@ class ChatScreenUiTest {
                         }
                         path == "/phone/v1/files" -> {
                             uploads += request
+                            uploadGate?.await(20, TimeUnit.SECONDS)
                             val call = ++uploadCount
                             if (failUploadOnCall == call) {
                                 MockResponse().setResponseCode(429).setBody("""{"error":"Too many files. Try again in a minute."}""")
@@ -212,6 +216,64 @@ class ChatScreenUiTest {
         assertEquals("Hello agy", requestBodyJson(messages[0])["text"]!!.jsonPrimitive.content)
         compose.waitUntil(20_000) { textShown(MESSAGE_SENT_AT_PROMPT) }
         assertEquals(0, chatCalls.get())
+    }
+
+    @Test fun backDuringUploadStillSendsOnceWithUploadedFile() {
+        files = true
+        val gate = CountDownLatch(1)
+        uploadGate = gate
+        val visible = mutableStateOf(true)
+        val shown = row.copy(canAttach = true)
+        compose.setContent {
+            if (visible.value) ChatScreen(api, "", shown.id, shown, listOf(shown), onBack = {},
+                pickAttachments = { _, deliver ->
+                    deliver(listOf(PickedAttachment("k1", "photo.png", 10L, readBytes = { ByteArray(10) })))
+                })
+        }
+        compose.waitUntil(20_000) { descriptionShown("Attach file") }
+        compose.onNodeWithContentDescription("Attach file").performClick()
+        compose.onNodeWithText("Photo").performClick()
+        compose.onNodeWithContentDescription("Send").performClick()
+        try {
+            compose.waitUntil(20_000) { uploads.isNotEmpty() }
+            visible.value = false
+            compose.onNode(hasSetTextAction()).assertDoesNotExist()
+        } finally {
+            gate.countDown()
+        }
+        compose.waitUntil(5_000) { messages.isNotEmpty() }
+        val sent = requestBodyJson(messages.single())
+        assertEquals(listOf("00000000000000000000000000000001"), (sent["files"] as JsonArray).map { it.jsonPrimitive.content })
+    }
+
+    @Test fun backDuringTextSendReopensWithoutDraftOrDuplicate() {
+        val gate = CountDownLatch(1)
+        messageResponse = {
+            gate.await(20, TimeUnit.SECONDS)
+            MockResponse().setBody("""{"sent":true}""")
+        }
+        chatBody = textChat
+        val visible = mutableStateOf(true)
+        compose.setContent {
+            if (visible.value) ChatScreen(api, "", row.id, row, listOf(row), onBack = {})
+        }
+        compose.waitUntil(20_000) { textShown("Answer one") }
+        compose.onNode(hasSetTextAction()).performTextInput("Send once")
+        compose.onNodeWithContentDescription("Send").performClick()
+        try {
+            compose.waitUntil(20_000) { messages.isNotEmpty() }
+            visible.value = false
+            compose.onNode(hasSetTextAction()).assertDoesNotExist()
+            visible.value = true
+            compose.onNodeWithContentDescription("Send").assertIsNotEnabled()
+        } finally {
+            gate.countDown()
+        }
+        compose.waitUntil(20_000) { textShown("Answer one") }
+        compose.onNode(hasSetTextAction()).assertTextContains("")
+        val sent = requestBodyJson(messages.single())
+        assertEquals("Send once", sent["text"]!!.jsonPrimitive.content)
+        assertTrue(sent["messageId"]!!.jsonPrimitive.content.isNotBlank())
     }
 
     @Test fun tappingAttachShowsChipAndSendUploadsThenPostsMessageWithFiles() {

@@ -107,10 +107,12 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonPrimitive
 import local.asb.companion.data.ChatAttachment
 import local.asb.companion.data.ChatReply
@@ -825,41 +827,44 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                         mention = Mention()
                         scope.launch {
                             var current = attempt
-                            val fileIds = mutableListOf<String>()
-                            for (item in attempt.attachments) {
-                                if (item.hasFreshUpload(clock())) {
-                                    fileIds += item.uploadedId!!
-                                    continue
-                                }
-                                composer = composer.attachmentProgress(item.key, 0f)
-                                val bytes = item.readBytes()
-                                if (bytes == null || bytes.isEmpty() || bytes.size > MAX_ATTACHMENT_BYTES) {
-                                    val error = if (bytes != null && bytes.size > MAX_ATTACHMENT_BYTES) ATTACH_TOO_LARGE_LINE
-                                        else ATTACH_UPLOAD_FAILED
-                                    composer = current.uploadFailed(error)
-                                    return@launch
-                                }
-                                val uploaded = api.uploadFile(engine, item.name, bytes) { ratio ->
-                                    scope.launch { composer = composer.attachmentProgress(item.key, ratio) }
-                                }
-                                when (uploaded) {
-                                    is UploadReply.Uploaded -> {
-                                        val doneAt = clock()
-                                        current = current.attachmentUploaded(item.key, uploaded.fileId, doneAt)
-                                        composer = current.sending()
-                                        fileIds += uploaded.fileId
+                            // shortcut: after Back, a failed upload or send has no place to show its error, and the attempt's draft is gone with the screen; upgrade to a ViewModel-owned send if a lost message is reported again.
+                            val (shown, reply) = withContext(NonCancellable) {
+                                val fileIds = mutableListOf<String>()
+                                for (item in attempt.attachments) {
+                                    if (item.hasFreshUpload(clock())) {
+                                        fileIds += item.uploadedId!!
+                                        continue
                                     }
-                                    is UploadReply.Failed -> {
-                                        composer = current.uploadFailed(uploaded.message)
-                                        return@launch
+                                    composer = composer.attachmentProgress(item.key, 0f)
+                                    val bytes = item.readBytes()
+                                    if (bytes == null || bytes.isEmpty() || bytes.size > MAX_ATTACHMENT_BYTES) {
+                                        val error = if (bytes != null && bytes.size > MAX_ATTACHMENT_BYTES) ATTACH_TOO_LARGE_LINE
+                                            else ATTACH_UPLOAD_FAILED
+                                        composer = current.uploadFailed(error)
+                                        return@withContext null
+                                    }
+                                    val uploaded = api.uploadFile(engine, item.name, bytes) { ratio ->
+                                        scope.launch { composer = composer.attachmentProgress(item.key, ratio) }
+                                    }
+                                    when (uploaded) {
+                                        is UploadReply.Uploaded -> {
+                                            val doneAt = clock()
+                                            current = current.attachmentUploaded(item.key, uploaded.fileId, doneAt)
+                                            composer = current.sending()
+                                            fileIds += uploaded.fileId
+                                        }
+                                        is UploadReply.Failed -> {
+                                            composer = current.uploadFailed(uploaded.message)
+                                            return@withContext null
+                                        }
                                     }
                                 }
-                            }
-                            // The text shows as a phone turn at once. This is display only: the message ID and Retry do not change.
-                            val shown = pendingPhoneTurn(attempt.draft,
-                                attempt.attachments.map { ChatAttachment(it.name, it.size.coerceAtLeast(0)) }, state.reply?.turns)
-                            if (readable) pending += shown
-                            val reply = api.sendMessage(id, attempt.messageId, attempt.draft, engine, fileIds)
+                                // The text shows as a phone turn at once. This is display only: the message ID and Retry do not change.
+                                val shown = pendingPhoneTurn(attempt.draft,
+                                    attempt.attachments.map { ChatAttachment(it.name, it.size.coerceAtLeast(0)) }, state.reply?.turns)
+                                if (readable) pending += shown
+                                shown to api.sendMessage(id, attempt.messageId, attempt.draft, engine, fileIds)
+                            } ?: return@launch
                             // A Failed send can still have arrived: a later read shows its turn, and chatShowsAttempt makes it Sent.
                             if (reply != MessageReply.Sent) pending = pending.filterNot { it === shown }
                             composer = current.sending().replied(reply)
