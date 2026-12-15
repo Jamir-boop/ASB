@@ -11,10 +11,8 @@ import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.ReportDrawnWhen
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.layout.offset
@@ -37,7 +35,6 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -74,6 +71,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -318,7 +316,6 @@ fun SessionsScreen(
     // The column flow does not scroll down, so only the one-column list pages its rows.
     val rows = remember(allRows, shown, flow, state.filter.query) { if (flow) allRows else pageRows(allRows, shown, state.filter.query) }
     val hiddenRows = allRows.size - rows.size
-    val cardFade = rememberCardFade(rows.isNotEmpty())
     val rowsById = remember(rows) { rows.associateBy { it.id } }
     val rowIndexes = remember(rows) { rows.indices.associateBy { rows[it].id } }
     val reordered = rememberReorderedRows(rowIndexes)
@@ -565,7 +562,7 @@ fun SessionsScreen(
     }
 
     fun LazyItemScope.rowMotion(row: Thread) =
-        cardMotion(row.id in reordered, cardFade, cardIndicator(row, state.filter.drawerOnly, nowMs))
+        cardMotion(row.id in reordered)
 
     // The card reads its font scale from LocalDensity for its text and minimum height, so it matches rowHeight.
     @Composable
@@ -1024,7 +1021,6 @@ fun SessionsScreen(
                         }
                         item(key = "bottom-space") { Spacer(Modifier.height(16.dp)) }
                     } }
-                    DeliveryAnnouncements(delivery)
                 }
             }
         }
@@ -1110,19 +1106,6 @@ internal data class DeliveryRoles(val sentTo: String = "", val receivedFrom: Str
     ).joinToString(". ")
 }
 
-@Composable
-internal fun DeliveryAnnouncements(delivery: DeliveryMotion) {
-    if (delivery.static.isEmpty()) return
-    Row {
-        for ((message, item) in delivery.static) key(message) {
-            Box(Modifier.size(1.dp).semantics {
-                liveRegion = LiveRegionMode.Polite
-                contentDescription = "${item.sender} sent a message to ${item.receiver}"
-            })
-        }
-    }
-}
-
 internal class DeliveryMotion {
     val lights = mutableStateOf(emptyList<MessageFlight>())
     val pets = mutableStateOf(emptyList<PetFlight>())
@@ -1153,8 +1136,8 @@ internal class DeliveryMotion {
 }
 
 // Drop the whole item modifier for one layout. A fade-only modifier retains the previous placement for a frame.
-internal fun LazyItemScope.cardMotion(reordered: Boolean, fade: FiniteAnimationSpec<Float>?, indicator: String) =
-    if (reordered) Modifier else Modifier.animateItem(if (indicator == "question") null else fade, CardPlacement, null)
+internal fun LazyItemScope.cardMotion(reordered: Boolean) =
+    if (reordered) Modifier else Modifier.animateItem(fadeInSpec = null, placementSpec = CardPlacement, fadeOutSpec = null)
 
 @Composable
 internal fun rememberReorderedRows(positions: Map<String, Int>): Set<String> {
@@ -1175,18 +1158,6 @@ internal fun rememberReorderedRows(positions: Map<String, Int>): Set<String> {
 }
 
 private val CardPlacement = spring(dampingRatio = 1f, stiffness = 360f, visibilityThreshold = IntOffset.VisibilityThreshold)
-
-/**
- * The fade of a card that comes in: none while the first list arrives, so it shows at once, and [EnterFade] after it. The list
- * lambda must use the value that this returns, not read a flag of its own: the items compose in the measure, after this
- * SideEffect, so such a flag would already be set when the first cards compose.
- */
-@Composable
-internal fun rememberCardFade(hasRows: Boolean): FiniteAnimationSpec<Float>? {
-    var listShown by remember { mutableStateOf(false) }
-    SideEffect { if (hasRows) listShown = true }
-    return if (listShown) EnterFade else null
-}
 
 /**
  * When the keys change, keep the list at the same row slot (or at its first item with [top]), as the desktop keeps
@@ -1276,8 +1247,8 @@ internal fun OfflineBand(visible: Boolean, reduced: Boolean, age: String, canRet
         return
     }
     AnimatedVisibility(visible,
-        enter = expandVertically(tween(150), expandFrom = Alignment.Top) + fadeIn(EnterFade),
-        exit = shrinkVertically(tween(100), shrinkTowards = Alignment.Top) + fadeOut(ExitFade)) {
+        enter = fadeIn(EnterFade),
+        exit = fadeOut(ExitFade)) {
         OfflineBandContent(age, canRetry, onRetry)
     }
 }
@@ -1439,8 +1410,7 @@ internal fun SessionCard(
     val mark: @Composable () -> Unit = {
         ProviderMark(row, limited, messageLit, palette, Modifier.onGloballyPositioned {
             onProviderCenter(it.positionInRoot() + Offset(it.size.width / 2f, it.size.height / 2f))
-        }, quiet = tones.caption == palette.quietCaption)
-        if (roles != null) DeliveryMark(roles)
+        }, quiet = tones.caption == palette.quietCaption, roles = roles)
     }
     if (!comfortable) Row(
         modifier = card.semantics(mergeDescendants = true) { contentDescription = description }.padding(horizontal = 5.dp),
@@ -1559,9 +1529,9 @@ private fun CardTitle(title: String, color: Color, reserve: Dp, modifier: Modifi
 }
 
 @Composable
-internal fun DeliveryMark(roles: DeliveryRoles) {
+private fun BoxScope.DeliveryMark(roles: DeliveryRoles) {
     val color = MaterialTheme.colorScheme.primary
-    Canvas(Modifier.size(cardDp(16f))) {
+    Canvas(Modifier.matchParentSize()) {
         fun arrow(x: Float, direction: Float) {
             val y = center.y + direction * size.height * .36f
             val tip = Offset(x, y)
@@ -1579,13 +1549,18 @@ internal fun DeliveryMark(roles: DeliveryRoles) {
 @Composable
 internal fun ProviderMark(
     row: Thread, limited: Boolean, messageLit: Boolean, palette: Palette, modifier: Modifier, dot: Boolean = true,
-    quiet: Boolean = false,
+    quiet: Boolean = false, roles: DeliveryRoles? = null,
 ) {
     val marker = remember(row.sourceColor, row.sourceCount, row.sourceShowMarker, palette) {
         if (!row.sourceShowMarker || row.sourceCount <= 1 || !row.sourceColor.matches(Regex("#[0-9a-fA-F]{6}"))) ""
         else displaySourceColor(row.sourceColor.lowercase(), listOf(palette.background, palette.highlight))
     }
     Box(modifier.size(cardDp(PROVIDER_MARK_SIZE.toFloat()))) {
+        // A static delivery takes the mark's place for its 2000 ms, so no text moves and no fill hides the card color.
+        if (roles != null) {
+            DeliveryMark(roles)
+            return@Box
+        }
         Icon(
             painterResource(providerIcon(row.provider)),
             contentDescription = null,

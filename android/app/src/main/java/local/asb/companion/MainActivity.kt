@@ -353,12 +353,12 @@ private fun AnimatedContentTransitionScope<Screen>.switchScreen(): ContentTransf
     // Push: the detail screen slides in over the list. The list stays opaque and still until the slide ends, so the window
     // background never shows through.
     targetState.isDetail() && !initialState.isDetail() ->
-        (slideIntoContainer(SlideDirection.Start, tween(280, easing = EnterEase)) { it / 8 } +
+        (slideIntoContainer(SlideDirection.Start, tween(200, easing = EnterEase)) { it / 8 } +
             fadeIn(tween(200, easing = EnterEase))) togetherWith ExitTransition.KeepUntilTransitionsFinished
     // Pop: the detail screen slides out over the list, which is already composed under it.
     !targetState.isDetail() && initialState.isDetail() ->
         ContentTransform(EnterTransition.None,
-            slideOutOfContainer(SlideDirection.End, tween(200, easing = ExitEase)) { it / 8 } +
+            slideOutOfContainer(SlideDirection.End, tween(100, easing = ExitEase)) { it / 8 } +
                 fadeOut(ExitFade),
             targetContentZIndex = -1f)
     else -> fadeIn(EnterFade) togetherWith fadeOut(ExitFade)

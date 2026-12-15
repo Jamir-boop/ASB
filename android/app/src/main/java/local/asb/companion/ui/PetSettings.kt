@@ -269,8 +269,7 @@ private fun PetStage(pet: String, pets: Pets?, choice: Int, reducedMotion: Boole
                         ProviderMark(row, false, index in lit, palette, Modifier.onGloballyPositioned {
                             markCenter = it.positionInRoot() + Offset(it.size.width / 2f, it.size.height / 2f)
                             updateEnd()
-                        })
-                        if (reducedMotion && index in lit) DeliveryMark(if (index == 0)
+                        }, roles = if (!reducedMotion || index !in lit) null else if (index == 0)
                             DeliveryRoles(sentTo = SAMPLE_CARDS[1].title) else DeliveryRoles(receivedFrom = SAMPLE_CARDS[0].title))
                         Text(row.projectName, fontSize = 11.sp, lineHeight = CAPTION_LINE_HEIGHT.sp, color = hexColor(tones.caption),
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
