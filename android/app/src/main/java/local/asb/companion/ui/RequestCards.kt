@@ -1,5 +1,7 @@
 package local.asb.companion.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -12,6 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.LocalTextStyle
@@ -22,7 +25,6 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.key
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
@@ -153,18 +155,15 @@ internal fun QuestionCardPanel(
                     val description: (@Composable () -> Unit)? = if (option.description.isEmpty()) null else ({
                         Text(option.description, style = style, fontSize = 11.sp, lineHeight = CAPTION_LINE_HEIGHT.sp)
                     })
-                    // Start the Material fill in its selected state on the same frame as Send.
-                    key(checked) {
-                        if (item.multiSelect) SegmentedListItem(
-                            checked = checked, onCheckedChange = { choose() }, shapes = shapes, modifier = modifier,
-                            enabled = enabled, colors = if (checked) selectedColors else colors, supportingContent = description, content = label,
-                            leadingContent = { Checkbox(checked = checked, onCheckedChange = null, enabled = enabled) },
-                        ) else SegmentedListItem(
-                            selected = checked, onClick = choose, shapes = shapes, modifier = modifier,
-                            enabled = enabled, colors = if (checked) selectedColors else colors, supportingContent = description, content = label,
-                            leadingContent = { RadioButton(selected = checked, onClick = null, enabled = enabled) },
-                        )
-                    }
+                    if (item.multiSelect) SegmentedListItem(
+                        checked = checked, onCheckedChange = { choose() }, shapes = shapes, modifier = modifier,
+                        enabled = enabled, colors = if (checked) selectedColors else colors, supportingContent = description, content = label,
+                        leadingContent = { Checkbox(checked = checked, onCheckedChange = null, enabled = enabled) },
+                    ) else SegmentedListItem(
+                        selected = checked, onClick = choose, shapes = shapes, modifier = modifier,
+                        enabled = enabled, colors = if (checked) selectedColors else colors, supportingContent = description, content = label,
+                        leadingContent = { RadioButton(selected = checked, onClick = null, enabled = enabled) },
+                    )
                 }
             }
             if (item.allowOther) OutlinedTextField(
@@ -191,6 +190,10 @@ internal fun QuestionCardPanel(
                 overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         }
         val answers = card.answers(question)
+        val canSend = enabled && card.canSend(question, offline, closed)
+        val colors = ButtonDefaults.buttonColors()
+        val target = if (canSend) colors.containerColor else colors.disabledContainerColor
+        val fill = if (rememberReducedMotion()) target else animateColorAsState(target, tween(120), label = "answer-send-fill").value
         Button(
             onClick = {
                 if (answers != null && card.canSend(question, offline, closed) && (!inChat || card.status == CardStatus.Ready)) {
@@ -205,7 +208,8 @@ internal fun QuestionCardPanel(
                     }
                 }
             },
-            enabled = enabled && card.canSend(question, offline, closed),
+            enabled = canSend,
+            colors = colors.copy(containerColor = fill, disabledContainerColor = fill),
             shape = RoundedCornerShape(8.dp),
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 .then(card.sendDescription(question, closed)?.let { description ->

@@ -205,39 +205,64 @@ class MotionUiTest {
         }
     }
 
-    @Test fun answerEntersOpaqueAndSelectionMatchesSend() {
-        val question = PhoneQuestion("a".repeat(32), listOf(QuestionItem("Format?",
-            options = listOf(QuestionOption("PNG"), QuestionOption("PDF")), allowOther = false)))
-        val draft = mutableStateOf(QuestionCard(question))
-        val model = SessionsViewModel(AsbApi(MemoryPaths(emptyList()), 1, "0".repeat(64)), "Sample")
+    private val question = PhoneQuestion("a".repeat(32), listOf(QuestionItem("Format?",
+        options = listOf(QuestionOption("PNG"), QuestionOption("PDF")), allowOther = false)))
+    private val draft = mutableStateOf(QuestionCard(question))
+
+    @Composable
+    private fun AnswerPanel() {
+        val colors = activityColors()
+        val model = remember { SessionsViewModel(AsbApi(MemoryPaths(emptyList()), 1, "0".repeat(64)), "Sample") }
+        QuestionCardPanel("sample", question, false, false, model, colors.text, colors.muted, colors.track,
+            draft, showResultOnCard = { true }, onDone = {})
+    }
+
+    @Test fun answerEntersOpaqueAndKeepsOptionNode() {
         var visible by mutableStateOf(false)
         show {
-            val colors = activityColors()
             LazyColumn(Modifier.fillMaxSize()) {
-                if (visible) item {
-                    QuestionCardPanel("sample", question, false, false, model, colors.text, colors.muted, colors.track,
-                        draft, showResultOnCard = { true }, onDone = {})
-                }
+                if (visible) item { AnswerPanel() }
             }
-        }
-        fun fill(label: String): Color {
-            val image = compose.onNodeWithText(label).captureToImage()
-            return image.toPixelMap()[image.width - 24, image.height / 2]
         }
         visible = true
         frame()
-        val initial = fill("PNG")
+        val option = compose.onNodeWithText("PNG")
+        val initial = option.captureToImage().toPixelMap()[24, 8]
         frame(480)
-        assertEquals(initial, fill("PNG"))
-        val palette = Palette()
-        val selected = hexColor(selectedOptionColor(palette.background, palette.accent))
-        for (option in listOf("PNG", "PDF")) {
-            if (option == "PDF") motion(0f)
-            draft.value = draft.value.choose(question, 0, option)
-            frame()
-            compose.onNodeWithText("Send").assertIsEnabled()
-            assertEquals(selected, fill(option))
+        assertEquals(initial, option.captureToImage().toPixelMap()[24, 8])
+        val id = option.fetchSemanticsNode().id
+        option.performClick()
+        frame()
+        option.assertIsSelected()
+        assertEquals(id, option.fetchSemanticsNode().id)
+        compose.onNodeWithText("Send").assertIsEnabled()
+    }
+
+    @Test fun answerSendFillEasesUnlessMotionIsOff() {
+        show { AnswerPanel() }
+        val send = compose.onNodeWithText("Send")
+        fun fill(): Color {
+            val image = send.captureToImage()
+            return image.toPixelMap()[image.width - 24, image.height / 2]
         }
+        val disabled = fill()
+        draft.value = draft.value.choose(question, 0, "PNG")
+        frame()
+        send.assertIsEnabled()
+        frame(60)
+        val middle = fill()
+        frame(160)
+        val enabled = fill()
+        assertTrue("$disabled -> $middle -> $enabled", middle.blue > disabled.blue && middle.blue < enabled.blue)
+        motion(0f)
+        frame(64)
+        draft.value = QuestionCard(question)
+        frame()
+        assertEquals(disabled, fill())
+        compose.onNodeWithText("PNG").performClick()
+        frame()
+        send.assertIsEnabled()
+        assertEquals(enabled, fill())
     }
 
     @Test fun onlyOneProgressBar() {
