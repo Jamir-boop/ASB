@@ -4,6 +4,7 @@ ASB has its own release series.
 
 ## Unreleased
 
+- ASB Bridge 0.13.0: Claude Code CLI can take phone input in any Linux terminal that supports typing. If native input is unavailable, the receiver reports `native-unavailable` instead of sending a labeled peer message. The skills cover `asb connector send` and opening sessions by reference. Run `asb bridge install` for each app, then restart its open sessions so they load the new Bridge.
 - Changed: the connector tool `inbox` only reads. The new tool `ack_inbox` removes the messages that you read (`through`). The retired `duet_sync` tool is gone.
 - Changed: Manage Claude Duet, ChatGPT, and other connector accounts in Preferences > AI accounts instead of Phone.
 - Changed: If Claude cannot take native input, ASB refuses a phone message or next-step answer instead of sending a labeled peer message.
