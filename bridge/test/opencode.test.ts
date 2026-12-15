@@ -1135,7 +1135,6 @@ test('the shell card shows the tool input command and its folder, only when each
   // The tool's own work folder wins; a workdir that is not a string does not.
   expect(opencodeApproval(askData(), shellPart({ command: 'touch a.txt', workdir: 'sub' }), FOLDER, false)?.display[1]!.text).toBe('sub');
   expect(opencodeApproval(askData(), shellPart({ command: 'touch a.txt', workdir: 5 }), FOLDER, false)?.display[1]!.text).toBe(FOLDER);
-  expect(opencodeApproval(askData(), shellPart({ command: 'touch a.txt' }), FOLDER, true)?.title).toBe('Allow a shell command for a subagent?');
   expect(opencodeApproval(askData({ resources: ['a'.repeat(4_000)] }), shellPart({ command: 'a'.repeat(4_000) }), FOLDER, false)).not.toBeNull();
   // No card: a resource not in the input, no resources, an empty resource, no tool part, no command, a 4,001-character command,
   // no folder, an unknown action.

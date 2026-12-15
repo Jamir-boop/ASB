@@ -220,8 +220,10 @@ function engine(machineId: string, machineName: string, configDir: string, other
   return { server, state };
 }
 
-async function startRelay(enginePort: number, relayDir: string): Promise<Relay> {
-  const child = Bun.spawn([process.execPath, join(import.meta.dir, '../src/relay.ts')], { stdin: 'pipe', stdout: 'pipe', stderr: 'inherit',
+async function startRelay(enginePort: number, relayDir: string, refreshMs?: number): Promise<Relay> {
+  const path = join(import.meta.dir, '../src/relay.ts');
+  const args = refreshMs === undefined ? [path] : ['-e', `import { main } from ${JSON.stringify(path)}; await main(${refreshMs})`];
+  const child = Bun.spawn([process.execPath, ...args], { stdin: 'pipe', stdout: 'pipe', stderr: 'inherit',
     env: { ...process.env, ASB_ENGINE_URL: `http://127.0.0.1:${enginePort}`, ASB_SOURCE_TOKEN: SOURCE_TOKEN, ASB_RELAY_DIR: relayDir } });
   const reader = child.stdout.getReader();
   let text = '';
@@ -255,7 +257,8 @@ linux('two relays carry a message, the reply, a receipt, and an offline refusal 
   const codex = await agent(homeB, dirs['b/s']!, 'codex-fixture', 'codex-asb-bridge');
   const relays = () => [alpha.relay, beta.relay].filter(relay => relay !== undefined);
   try {
-    beta.relay = await startRelay(engineB.server.port!, join(root, 'b', 'relay'));
+    engineB.state.hidden = true;
+    beta.relay = await startRelay(engineB.server.port!, join(root, 'b', 'relay'), 300);
     alpha.relay = await startRelay(engineA.server.port!, join(root, 'a', 'relay'));
     // The relay checks its token and its Host.
     expect((await fetch(`http://127.0.0.1:${alpha.relay.port}/peers`)).status).toBe(401);
@@ -272,7 +275,6 @@ linux('two relays carry a message, the reply, a receipt, and an offline refusal 
 
     // Claude writes to the proxy row; the Codex session gets the frame from the reverse row in its own home.
     // Engine B does not list alpha's sessions yet, so the reverse row uses the delivery's data.
-    engineB.state.hidden = true;
     const msgId = randomUUID();
     const hops = ['1'.repeat(24)];
     await sendFrames(homeA, proxy, [userFrame(proxy, claude.address, 'claude-fixture', claude.sessionId, msgId,

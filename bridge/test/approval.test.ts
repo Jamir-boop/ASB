@@ -86,7 +86,7 @@ posix('waitForDecision gives null when the engine is gone for 3 polls in a row',
     return realFetch(input, init);
   }) as typeof fetch;
   try {
-    expect(await waitForDecision(runtime, 'opencode', 'ses_one', approval, signal())).toBeNull();
+    expect(await waitForDecision(runtime, 'opencode', 'ses_one', approval, signal(), process.platform === 'linux' ? 50 : 200)).toBeNull();
     expect(polls).toBe(3);
   } finally { globalThis.fetch = realFetch; done(); }
 });

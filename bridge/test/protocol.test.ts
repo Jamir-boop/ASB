@@ -22,7 +22,9 @@ const posix = test.skipIf(process.platform === 'win32');
 // The ASB engine runs only on Linux and Windows, and these tests use Unix sockets.
 const linux = test.skipIf(process.platform !== 'linux');
 
-async function fixture(prefix = '/tmp/uds-protocol-') {
+const shortTimeoutMs = process.platform === 'linux' ? 100 : 250;
+
+async function fixture(prefix = '/tmp/uds-protocol-', requestTimeoutMs?: number) {
   const root = mkdtempSync(prefix);
   const desktop = await receiver('idle', false, false, root);
   const configDir = join(root, 'claude');
@@ -52,7 +54,7 @@ async function fixture(prefix = '/tmp/uds-protocol-') {
     pid: process.ppid, sessionId: peerId, messagingSocketPath: peerPath, cwd: root, peerProtocol: 1, peerFeatures: ['notify_idle'],
     startedAt: 1700000000000,
   }));
-  const bridge = new Bridge(desktop.threadId, configDir, stateDir, desktop.path);
+  const bridge = new Bridge(desktop.threadId, configDir, stateDir, desktop.path, undefined, requestTimeoutMs);
   await bridge.start(directory, root, bridge.beginSession());
   bridge.updateRuntime({ status: 'idle', mode: 'prompting' });
   const db = new Database(join(stateDir, `${desktop.threadId}.sqlite`));
@@ -393,7 +395,7 @@ posix('an app-server refusal clears unread input, sends a dropped receipt and pe
 });
 
 posix.each(['timeout', 'disconnect'] as const)('an app-server delivery %s preserves unknown input and blocks idle notices', async outcome => {
-  const f = await fixture();
+  const f = await fixture(undefined, outcome === 'timeout' ? shortTimeoutMs : undefined);
   const server = await appServer(undefined, f.desktop.threadId);
   f.bridge.setTarget({ kind: 'app-server', path: server.path });
   server.setState('active');
@@ -439,7 +441,7 @@ posix.each(['refused', 'malformed'] as const)('Desktop %s delivery keeps definit
 });
 
 posix.each(['stall', 'failure'] as const)('a Desktop input check %s drops the message with one delivery-refused receipt', async outcome => {
-  const f = await fixture();
+  const f = await fixture(undefined, outcome === 'stall' ? shortTimeoutMs : undefined);
   if (outcome === 'stall') f.desktop.stallAt('thread-stream-following-changed');
   else f.bridge.setTarget({ kind: 'desktop', path: join(f.root, 'ipc', 'missing.sock') });
   try {

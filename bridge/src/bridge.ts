@@ -81,7 +81,7 @@ export class Bridge {
   private expiryTimer?: ReturnType<typeof setTimeout>;
   private incomingMessages = 0;
   private host: Host;
-  constructor(readonly threadId: string, readonly configDir: string, stateDir: string, readonly ipcPath: string, host?: Host) {
+  constructor(readonly threadId: string, readonly configDir: string, stateDir: string, readonly ipcPath: string, host?: Host, requestTimeoutMs?: number) {
     uuid.parse(threadId);
     mkdirSync(stateDir, { recursive: true, mode: 0o700 });
     privateDirectory(stateDir);
@@ -157,11 +157,11 @@ export class Bridge {
       if (!runtimeColumns.some(column => column.name === name)) this.db.exec(sql);
     }
     this.guard = new PeerGuard(this.db);
-    this.host = host ?? this.codexHost();
+    this.host = host ?? this.codexHost(requestTimeoutMs);
   }
 
   // The default host: the Codex desktop or app-server transport that this class always used.
-  private codexHost(): Host {
+  private codexHost(requestTimeoutMs?: number): Host {
     const bridge = this;
     return {
       entrypoint: 'codex-asb-bridge',
@@ -172,8 +172,8 @@ export class Bridge {
         + 'and when Codex loads a task that registered before. If it stays inactive during a turn, the plugin hooks are not trusted '
         + 'or the SessionStart hook failed: ask the user to check hook trust. No tool restarts it.',
       runtime: () => readCodexRuntime(bridge.target(), bridge.threadId),
-      inputs: awaiting => readCodexInputs(bridge.target(), bridge.threadId, awaiting),
-      deliver: (inputId, text, _namedMessage, _agyQueue, phone) => deliverToCodex(bridge.target(), bridge.threadId, inputId, text, phone),
+      inputs: awaiting => readCodexInputs(bridge.target(), bridge.threadId, awaiting, requestTimeoutMs),
+      deliver: (inputId, text, _namedMessage, _agyQueue, phone) => deliverToCodex(bridge.target(), bridge.threadId, inputId, text, phone, requestTimeoutMs),
     };
   }
 

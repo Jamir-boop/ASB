@@ -4,7 +4,9 @@
 
 [Download v1.22.0](https://github.com/Jamir-boop/ASB/releases/tag/v1.22.0) · [Release notes](../docs/releases/v1.22.0.md) · [Checksums](https://github.com/Jamir-boop/ASB/releases/download/v1.22.0/SHA256SUMS)
 
-Needs Node.js `>=20` (`sqlite3` below `22.13`), Python 3 with PyGObject, GTK `>=4.12`, Libadwaita `>=1.4`, and `xdg-utils`. ASB `1.22.0` also needs `openssl` for the phone certificate. The optional Python `qrcode` module and PyGObject cairo support (Debian: `python3-qrcode` and `python3-gi-cairo`) show the phone pairing QR code. A system with no Python, no PyGObject, or an older GTK or Libadwaita runs ASB with [only the engine](#engine-only).
+Needs Node.js `>=20` (`sqlite3` below `22.13`), Python 3 with PyGObject, GTK `>=4.14`, Libadwaita `>=1.5`, and `xdg-utils`. ASB `1.22.0` also needs `openssl` for the phone certificate. The optional Python `qrcode` module and PyGObject cairo support (Debian: `python3-qrcode` and `python3-gi-cairo`) show the phone pairing QR code. A system with no Python, no PyGObject, or GTK below 4.12 or Libadwaita below 1.4 runs ASB with [only the engine](#engine-only).
+
+The oldest board row in CI is `ubuntu-24.04` (GTK 4.14.5 and Libadwaita 1.5.0). The GTK 4.12 code paths remain, but no CI row tests them.
 
 Install Codex and Claude Desktop first, with working `codex:` and `claude:` URL handlers.
 
@@ -71,7 +73,7 @@ sudo dnf install nodejs sqlite openssl xdg-utils python3-gobject gtk4 gobject-in
 sudo dnf install python3-qrcode-core pipewire-utils
 ```
 
-The default `nodejs` package of RHEL 9 and its rebuilds is the retired Node.js 16. Run `sudo dnf module install nodejs:24` first (see [Node.js](#nodejs)), and leave `nodejs` out of the first command. ASB `1.22.0` runs the window on their GTK 4.12 and Libadwaita 1.4. The `gtk4` package does not require `libglvnd-gles`, but GTK 4.20 stops without it.
+The default `nodejs` package of RHEL 9 and its rebuilds is the retired Node.js 16. Run `sudo dnf module install nodejs:24` first (see [Node.js](#nodejs)), and leave `nodejs` out of the first command. Their GTK 4.12 and Libadwaita 1.4 are below the supported minimum. The `gtk4` package does not require `libglvnd-gles`, but GTK 4.20 stops without it.
 
 **openSUSE Tumbleweed and Leap** (family `opensuse`)
 
@@ -190,7 +192,7 @@ asb
 
 ### Engine only
 
-The window needs Python 3.9, PyGObject, GTK 4.12, and Libadwaita 1.4. When the system has less, `asb` starts the engine, prints the reason, and exits with code 3. The engine keeps running, and the phone and your other machines still show the sessions of this machine. The tray menu has only **Quit ASB**. The per-user install and `asb setup` succeed with a warning. `asb doctor` names the missing or old part. It prints no package for an old GTK or Libadwaita: update the distribution or use the engine only.
+The supported minimum is Python 3.9, PyGObject, GTK 4.14, and Libadwaita 1.5. The launcher still accepts GTK 4.12 and Libadwaita 1.4. If the launcher check fails, `asb` starts the engine, prints the reason, and exits with code 3. The engine keeps running, and the phone and your other machines still show the sessions of this machine. The tray menu has only **Quit ASB**. The per-user install and `asb setup` succeed with a warning. `asb doctor` names the missing or old part. It prints no package for an old GTK or Libadwaita: update the distribution or use the engine only.
 
 ### Start at login without systemd
 
@@ -229,7 +231,7 @@ The main ASB server listens only on `127.0.0.1` and needs no rule. Phone access 
 
 Windows needs Node.js `22.13` or later. Use the npm commands of [Install with npm](#install-with-npm). On Windows, `asb setup` also prints the firewall rule to run.
 
-On Windows, the engine reads Codex and Claude on that PC for the phone and the machine group. Since ASB `1.11.0`, Windows also has the ASB window, the Start menu entry, `asb doctor`, and the PC sounds. The ASB window needs MSYS2 Python with PyGObject, GTK `>=4.12`, and Libadwaita `>=1.4`; without it, only the engine runs. To get the window, install MSYS2 and these packages. `asb doctor` prints these commands (the first only when MSYS2 is missing) and never runs them:
+On Windows, the engine reads Codex and Claude on that PC for the phone and the machine group. Since ASB `1.11.0`, Windows also has the ASB window, the Start menu entry, `asb doctor`, and the PC sounds. The ASB window needs MSYS2 Python with PyGObject, GTK `>=4.14`, and Libadwaita `>=1.5`; without it, only the engine runs. To get the window, install MSYS2 and these packages. `asb doctor` prints these commands (the first only when MSYS2 is missing) and never runs them:
 
 ```powershell
 winget install --id MSYS2.MSYS2 -e

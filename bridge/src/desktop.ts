@@ -298,8 +298,8 @@ export async function readDesktopCwd(path: string, threadId: string, timeoutMs?:
   finally { clearTimeout(timer); connection.close(timeoutMs !== undefined); }
 }
 
-export async function readDesktopInputs(path: string, threadId: string) {
-  const connection = new DesktopConnection(path, threadId);
+export async function readDesktopInputs(path: string, threadId: string, timeoutMs?: number) {
+  const connection = new DesktopConnection(path, threadId, undefined, timeoutMs);
   try { await connection.connect(); return await connection.inputs(); }
   finally { connection.close(); }
 }

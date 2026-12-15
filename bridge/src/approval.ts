@@ -35,7 +35,7 @@ const pause = (ms: number, signal: AbortSignal) => new Promise<void>(resolve => 
 
 // Gives the answered engine record, or null on refusal, close, abort, or loss of the engine.
 async function waitForAnswer(runtime: EngineRuntime | null, provider: string, sessionKey: string,
-  request: { approval: Approval } | { question: { questions: (Question | PhoneQuestionItem)[] } }, signal: AbortSignal) {
+  request: { approval: Approval } | { question: { questions: (Question | PhoneQuestionItem)[] } }, signal: AbortSignal, retryDelayMs = 1_000) {
   if (!runtime || signal.aborted) return null;
   let requestId: string;
   try {
@@ -51,7 +51,7 @@ async function waitForAnswer(runtime: EngineRuntime | null, provider: string, se
     } catch (error) {
       // An HTTP answer (404, 403, ...) ends the wait; a missing engine gets two more tries.
       if (signal.aborted || (error instanceof Error && error.message.startsWith('The ASB engine answered HTTP')) || ++gone >= GONE_POLLS) return null;
-      await pause(1_000, signal);
+      await pause(retryDelayMs, signal);
       continue;
     }
     gone = 0;
@@ -62,8 +62,8 @@ async function waitForAnswer(runtime: EngineRuntime | null, provider: string, se
   return null;
 }
 
-export async function waitForDecision(runtime: EngineRuntime | null, provider: string, sessionKey: string, approval: Approval, signal: AbortSignal): Promise<Decision | null> {
-  const reply = await waitForAnswer(runtime, provider, sessionKey, { approval }, signal);
+export async function waitForDecision(runtime: EngineRuntime | null, provider: string, sessionKey: string, approval: Approval, signal: AbortSignal, retryDelayMs?: number): Promise<Decision | null> {
+  const reply = await waitForAnswer(runtime, provider, sessionKey, { approval }, signal, retryDelayMs);
   if (reply?.decision === 'allow') return { decision: 'allow' };
   if (reply?.decision === 'deny' && (reply.note === undefined || typeof reply.note === 'string')) {
     return reply.note === undefined ? { decision: 'deny' } : { decision: 'deny', note: reply.note };

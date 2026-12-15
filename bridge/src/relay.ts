@@ -212,7 +212,7 @@ type Row = { key: string; home: string; peer: RemotePeer; path: string; keyPath?
   child: Bun.Subprocess<'pipe', 'ignore', 'ignore'>; record: { pid: number; procStart: string; name: string; status: string;
     sessionId: string; messagingSocketPath: string; statusUpdatedAt: number } & Record<string, unknown> };
 
-async function main() {
+export async function main(refreshMs = 5000) {
   const engine = process.env.ASB_ENGINE_URL ?? '';
   const sourceToken = process.env.ASB_SOURCE_TOKEN ?? '';
   // No child of the relay gets the token. Bun.spawn without env uses the start environment, so a delete has no effect.
@@ -547,7 +547,7 @@ async function main() {
   }
   const loop = async () => {
     await tick().catch(() => log('ASB relay: cannot update the proxy rows.'));
-    if (!closing) timer = setTimeout(loop, 5000);
+    if (!closing) timer = setTimeout(loop, refreshMs);
   };
 
   const shutdown = async () => {

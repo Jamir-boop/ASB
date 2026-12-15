@@ -247,7 +247,9 @@ All apps also have Read and Unread, pins, the drawer, Mute for a time (30 min to
 
 ## Install on Linux
 
-Needs Node.js `>=20` (`sqlite3` below `22.13`), Python 3 with PyGObject, GTK `>=4.12`, Libadwaita `>=1.4`, `xdg-utils`, and `openssl`.
+Needs Node.js `>=20` (`sqlite3` below `22.13`), Python 3 with PyGObject, GTK `>=4.14`, Libadwaita `>=1.5`, `xdg-utils`, and `openssl`.
+
+The oldest board row in CI is `ubuntu-24.04` (GTK 4.14.5 and Libadwaita 1.5.0). The GTK 4.12 code paths remain, but no CI row tests them.
 Install Codex and Claude Desktop first, with working `codex:` and `claude:` URL handlers.
 
 ### Install with npm
@@ -262,7 +264,7 @@ The [full install guide](docs/INSTALL.md) has the system checks, the distributio
 
 ## Install on Windows
 
-Use the same npm commands with Node.js `22.13` or later. The board window needs MSYS2 Python with PyGObject, GTK `>=4.12`, and Libadwaita `>=1.4`. See [Windows setup](docs/INSTALL.md#install-on-windows).
+Use the same npm commands with Node.js `22.13` or later. The board window needs MSYS2 Python with PyGObject, GTK `>=4.14`, and Libadwaita `>=1.5`. See [Windows setup](docs/INSTALL.md#install-on-windows).
 
 For phone answers or approvals, run `asb.cmd agent claude-hook install` or `asb.cmd agent codex-hook install` in a terminal under the same Windows account as the ASB engine. The Codex hook is for command approvals. Codex questions and OpenCode 2 forms use ASB Bridge. The installers use `%APPDATA%\npm\asb.cmd` or find `asb.cmd` on `PATH`. Start new Claude Code sessions after installing the hook. Use the Phone switches in Preferences as on Linux. Run the corresponding `remove` commands before uninstalling ASB. Not tested end to end on Windows.
 

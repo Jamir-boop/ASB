@@ -4,6 +4,8 @@ ASB has its own release series.
 
 ## Unreleased
 
+- Changed: The supported minimum for the board is GTK 4.14 and Libadwaita 1.5. The launcher checks have not changed.
+
 ## ASB 1.22.0 - 2026-12-14
 
 - Changed: A Claude session can no longer tell a phone message from a message typed on the PC. Only messages from AI accounts keep a first line that names the account.

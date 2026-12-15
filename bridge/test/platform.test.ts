@@ -89,6 +89,7 @@ test('processStart gives the start time that the system records', async () => {
   if (process.platform === 'linux') {
     const field22 = (await Bun.file(`/proc/${process.pid}/stat`).text()).split(') ').pop()!.split(' ')[19]!;
     expect(await processStart(process.pid)).toBe(field22);
+    expect(field22).toMatch(/^[0-9]+$/);
   } else if (windows) {
     const child = Bun.spawn(['powershell', '-NoProfile', '-Command', `(Get-Process -Id ${process.pid}).StartTime.ToFileTimeUtc()`], { stdout: 'pipe', stderr: 'ignore' });
     expect(await processStart(process.pid)).toBe((await new Response(child.stdout).text()).trim());
