@@ -12,7 +12,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
-import local.asb.companion.ui.CardFade
+import local.asb.companion.ui.EnterFade
 import local.asb.companion.ui.rememberCardFade
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -44,6 +44,6 @@ class CardFadeTest {
         assertEquals(mapOf<String, FiniteAnimationSpec<Float>?>("a" to null, "b" to null), fadeOfFirstComposition)
         compose.runOnIdle { rows = listOf("a", "b", "c") }
         compose.waitForIdle()
-        assertEquals(mapOf<String, FiniteAnimationSpec<Float>?>("a" to null, "b" to null, "c" to CardFade), fadeOfFirstComposition)
+        assertEquals(mapOf<String, FiniteAnimationSpec<Float>?>("a" to null, "b" to null, "c" to EnterFade), fadeOfFirstComposition)
     }
 }
