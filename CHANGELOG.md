@@ -5,6 +5,7 @@ ASB has its own release series.
 ## Unreleased
 
 - Changed: The supported minimum for the board is GTK 4.14 and Libadwaita 1.5. The launcher checks have not changed.
+- Changed: A manual Distros run checks 10 distributions without the board widget tests, unless you set `full`. A version tag still checks all 15.
 
 ## ASB 1.22.0 - 2026-12-14
 
