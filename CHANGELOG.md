@@ -4,6 +4,7 @@ ASB has its own release series.
 
 ## Unreleased
 
+- Changed: The phone app's motion is shorter and never blocks input. After Back, the list takes your next tap at once. A chat opens in 200 ms and closes in 100 ms. New rows and request cards show at once. With Remove animations on, a message between sessions shows an arrow on each row for 2 s, and TalkBack reads who sent it to whom.
 - Fixed: On the phone, a message with a file that is still uploading is no longer lost when you go back from the chat.
 - Changed: The phone app groups answer options and fills selected ones. Upload progress has a wave. Rows that need you show the state in heavier type.
 - Changed: The phone app builds with AGP 9.2.1, Gradle 9.4.1, compileSdk 37.1, and Material 3 1.5.0.
