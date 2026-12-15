@@ -1531,7 +1531,7 @@ private fun CardTitle(title: String, color: Color, reserve: Dp, modifier: Modifi
 @Composable
 private fun BoxScope.DeliveryMark(roles: DeliveryRoles) {
     val color = MaterialTheme.colorScheme.primary
-    Canvas(Modifier.matchParentSize().background(MaterialTheme.colorScheme.surface)) {
+    Canvas(Modifier.matchParentSize()) {
         fun arrow(x: Float, direction: Float) {
             val y = center.y + direction * size.height * .36f
             val tip = Offset(x, y)
@@ -1556,6 +1556,11 @@ internal fun ProviderMark(
         else displaySourceColor(row.sourceColor.lowercase(), listOf(palette.background, palette.highlight))
     }
     Box(modifier.size(cardDp(PROVIDER_MARK_SIZE.toFloat()))) {
+        // A static delivery takes the mark's place for its 2000 ms, so no text moves and no fill hides the card color.
+        if (roles != null) {
+            DeliveryMark(roles)
+            return@Box
+        }
         Icon(
             painterResource(providerIcon(row.provider)),
             contentDescription = null,
@@ -1567,7 +1572,6 @@ internal fun ProviderMark(
             Modifier.align(Alignment.BottomStart).size(cardDp(8f)).background(hexColor(palette.background), CircleShape)
                 .padding(cardDp(1f)).background(hexColor(marker), CircleShape),
         )
-        if (roles != null) DeliveryMark(roles)
     }
 }
 
