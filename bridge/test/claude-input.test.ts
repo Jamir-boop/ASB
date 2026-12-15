@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { streamJsonChild } from './stream-json-child';
 import { readFileSync } from 'node:fs';
 import {
   claudeInputLine,
@@ -52,16 +53,10 @@ test('isStreamJson and parseSsPeerInode parse Linux process and socket lines', (
 });
 
 linux('deliverClaudeNative writes the exact stream-json line to a real child pipe stdin', async () => {
-  const child = Bun.spawn(
-    [process.execPath, '-e', 'const text = await new Response(Bun.stdin.stream()).text(); process.stdout.write(text);', '--', '--input-format', 'stream-json'],
-    { stdin: 'pipe', stdout: 'pipe', stderr: 'ignore' },
-  );
+  const child = await streamJsonChild();
   try {
-    // Wait briefly so Bun finishes exec and sets /proc/<pid>/cmdline.
-    await Bun.sleep(40);
     const outcome = await deliverClaudeNative(child.pid, 'hello via pipe', () => true);
     expect(outcome).toBe('sent');
-    child.stdin.end();
     const received = await new Response(child.stdout).text();
     expect(received).toBe(claudeInputLine('hello via pipe'));
   } finally {
@@ -252,6 +247,8 @@ test('deliverClaudeNative never falls back after the first byte or command went 
     execFile: async (_file, args) => { if (args[0] === 'send-keys') throw new Error('gone'); return ''; } })).toBe('sent');
 });
 
+const linuxNonBlock = 0o4000;
+
 // A Claude Code CLI session (pid 4242) on /dev/pts/5 in a terminal without kitty remote control or tmux. The terminal is
 // process 100 and holds the pty master as fd 4.
 function ptyDeps(over: { stat?: string; holderInfo?: string; copyInfo?: string; pidfdGetFd?: () => { pidfd: number; dupFd: number } | null;
@@ -261,6 +258,7 @@ function ptyDeps(over: { stat?: string; holderInfo?: string; copyInfo?: string; 
   const master = 'pos:\t0\nflags:\t02004002\nmnt_id:\t24\nino:\t93\ntty-index:\t5\n';
   return { writes, closed, deps: {
     platform: 'linux' as const,
+    nonBlockFlag: linuxNonBlock,
     readlink: async (path: string) => path === '/proc/4242/fd/0' ? '/dev/pts/5' : path === '/proc/100/fd/4' ? '/dev/ptmx' : '/dev/null',
     readdir: async (path: string) => path === '/proc' ? ['self', '100', '4242'] : path === '/proc/100/fd' ? ['0', '4'] : ['0'],
     readFile: async (path: string) => {
@@ -278,9 +276,9 @@ function ptyDeps(over: { stat?: string; holderInfo?: string; copyInfo?: string; 
 }
 
 test('ptyMasterInfo and inForeground read the fdinfo and stat lines', () => {
-  expect(ptyMasterInfo('pos:\t0\nflags:\t02004002\nmnt_id:\t24\nino:\t93\ntty-index:\t12\n')).toEqual({ index: '12', nonBlocking: true });
-  expect(ptyMasterInfo('pos:\t0\nflags:\t02100002\nmnt_id:\t24\nino:\t93\ntty-index:\t0\n')).toEqual({ index: '0', nonBlocking: false });
-  expect(ptyMasterInfo('pos:\t0\nflags:\t02004002\nmnt_id:\t24\n')).toBeNull();
+  expect(ptyMasterInfo('pos:\t0\nflags:\t02004002\nmnt_id:\t24\nino:\t93\ntty-index:\t12\n', linuxNonBlock)).toEqual({ index: '12', nonBlocking: true });
+  expect(ptyMasterInfo('pos:\t0\nflags:\t02100002\nmnt_id:\t24\nino:\t93\ntty-index:\t0\n', linuxNonBlock)).toEqual({ index: '0', nonBlocking: false });
+  expect(ptyMasterInfo('pos:\t0\nflags:\t02004002\nmnt_id:\t24\n', linuxNonBlock)).toBeNull();
   expect(inForeground('4242 (claude) S 4000 4242 4000 34821 4242 4194304 0')).toBe(true);
   // The name of the process can have spaces and brackets.
   expect(inForeground('4242 (a b) c) S 4000 4242 4000 34821 4242 4194304 0')).toBe(true);

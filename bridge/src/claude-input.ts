@@ -18,6 +18,7 @@ export type ClaudeNativeOutcome = 'sent' | 'target-changed' | 'fallback';
 
 export type ClaudeInputDeps = {
   platform?: NodeJS.Platform;
+  nonBlockFlag?: number;
   readFile?: (path: string, encoding: 'utf8') => Promise<string>;
   readlink?: (path: string) => Promise<string>;
   readdir?: (path: string) => Promise<string[]>;
@@ -137,10 +138,10 @@ function writeAll(fd: number, payload: Buffer, write: (fd: number, data: Uint8Ar
 }
 
 // The pty number and the non-blocking flag of a pty master, from its /proc fdinfo text.
-export function ptyMasterInfo(fdinfo: string) {
+export function ptyMasterInfo(fdinfo: string, nonBlockFlag = constants.O_NONBLOCK) {
   const index = /^tty-index:\t([0-9]+)$/m.exec(fdinfo)?.[1];
   const flags = /^flags:\t([0-7]+)$/m.exec(fdinfo)?.[1];
-  return index && flags ? { index, nonBlocking: (parseInt(flags, 8) & constants.O_NONBLOCK) !== 0 } : null;
+  return index && flags ? { index, nonBlocking: (parseInt(flags, 8) & nonBlockFlag) !== 0 } : null;
 }
 
 // From /proc/<pid>/stat: the process group of this process has the terminal. After Ctrl+Z the shell has it, and typed text would run there as a command.
@@ -262,7 +263,7 @@ export async function deliverClaudeNative(
     // (pidfd_getfd, so ptrace_scope 0) takes typed text. Not possible or not safe: fallback, with nothing written.
     const pts = /^\/dev\/pts\/([0-9]+)$/.exec(fd0)?.[1];
     if (!pts) return 'fallback';
-    const masterInfo = async (path: string) => { try { return ptyMasterInfo(await readText(path, 'utf8')); } catch { return null; } };
+    const masterInfo = async (path: string) => { try { return ptyMasterInfo(await readText(path, 'utf8'), deps.nonBlockFlag); } catch { return null; } };
     try { if (!inForeground(await readText(`/proc/${pid}/stat`, 'utf8'))) return 'fallback'; } catch { return 'fallback'; }
     const holder = await findProcFd(listDir, readLink, async (link, holderPid, holderFd) =>
       (link === '/dev/ptmx' || link === '/dev/pts/ptmx') && (await masterInfo(`/proc/${holderPid}/fdinfo/${holderFd}`))?.index === pts);

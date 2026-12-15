@@ -1,4 +1,5 @@
 import { test, expect } from 'bun:test';
+import { streamJsonChild } from './stream-json-child';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
@@ -621,9 +622,8 @@ linux('/deliver-bound with phoneInput sends phone-input to bridge hosts, native 
     return Response.json({ ok: true, outcome: 'socket-written' });
   } });
 
-  const makeTarget = async (name: string, entrypoint: string, peerFeatures: string[], cmd?: string[]) => {
-    const child = Bun.spawn(cmd ?? ['cat'], { stdin: 'pipe', stdout: cmd ? 'pipe' : 'ignore', stderr: 'ignore' });
-    if (cmd) await Bun.sleep(40);
+  const makeTarget = async (name: string, entrypoint: string, peerFeatures: string[], nativeChild?: Awaited<ReturnType<typeof streamJsonChild>>) => {
+    const child = nativeChild ?? Bun.spawn(['cat'], { stdin: 'pipe', stdout: 'ignore', stderr: 'ignore' });
     const frames: Frame[] = [];
     const box = await inbox(join(root, 's'), frame => frames.push(frame), `${child.pid}.sock`);
     const sessionId = randomUUID();
@@ -642,10 +642,7 @@ linux('/deliver-bound with phoneInput sends phone-input to bridge hosts, native 
     await makeTarget('ag-1', 'agy-asb-bridge', ['phone-input']),
   ];
   const claudeUnavailable = await makeTarget('cl-unavailable', 'cli', []);
-  const claudeNative = await makeTarget(
-    'cl-native', 'cli', [],
-    [process.execPath, '-e', 'const t = await new Response(Bun.stdin.stream()).text(); process.stdout.write(t);', '--', '--input-format', 'stream-json'],
-  );
+  const claudeNative = await makeTarget('cl-native', 'cli', [], await streamJsonChild());
 
   let relay: Relay | undefined;
   try {
@@ -693,7 +690,6 @@ linux('/deliver-bound with phoneInput sends phone-input to bridge hosts, native 
     {
       const { reply } = await callBound(claudeNative, 'fallback text', 'native claude text');
       expect(reply).toEqual({ outcome: 'submitted' });
-      claudeNative.child.stdin.end();
       const received = await new Response(claudeNative.child.stdout!).text();
       expect(received).toBe(claudeInputLine('native claude text'));
       expect(claudeNative.frames).toEqual([]);
