@@ -201,6 +201,8 @@ async function installPlan(exec, { ID, VERSION_CODENAME }) {
   if (ID === 'fedora') return { text: add, commands: [['pkexec', 'dnf', 'config-manager', 'addrepo',
     `--from-repofile=${repo}/fedora/tailscale.repo`], install('dnf')] };
   if ((ID === 'debian' || ID === 'ubuntu') && VERSION_CODENAME) {
+    try { await exec('curl', ['--version'], { timeoutMs: 3000 }); }
+    catch { return { commands: [], text: 'Install curl first, then run asb connector tunnel setup again.' }; }
     const base = `${repo}/${ID}/${VERSION_CODENAME}`;
     const key = '/usr/share/keyrings/tailscale-archive-keyring.gpg';
     const list = '/etc/apt/sources.list.d/tailscale.list';

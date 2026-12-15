@@ -51,7 +51,7 @@ async function fixture(t) {
       assert.equal(err.length, 1);
       assert.match(err[0], /^asb connector: [^\n]+$/);
       assert.doesNotMatch(err[0], /SECRET/);
-      return;
+      return err[0];
     }
     assert.equal(code, 0, err.join(' '));
     assert.deepEqual(err, []);
@@ -94,12 +94,19 @@ test('status and plan follow the first incomplete step, without changes', async 
   }
 });
 
+test('Debian setup asks for curl before it adds the Tailscale repository', async (t) => {
+  const { run } = await fixture(t);
+  const error = await run('setup', [version, apt, dnf, pacman, ['curl', '--version']],
+    [missing, missing, missing, missing, missing], { error: true });
+  assert.equal(error, 'asb connector: Install curl first, then run asb connector tunnel setup again.');
+});
+
 test('install plan prefers system packages and uses only the official repository as a fallback', async (t) => {
   const { run } = await fixture(t);
-  const plan = async (osRelease, ...answers) => (await run('plan', [version, apt, dnf, pacman].slice(0, answers.length + 1),
+  const plan = async (osRelease, ...answers) => (await run('plan', [version, apt, dnf, pacman, ['curl', '--version']].slice(0, answers.length + 1),
     [missing, ...answers], { osRelease })).commands;
   assert.deepEqual(await plan(debian, candidate), [install]);
-  assert.deepEqual(await plan(debian, 'Candidate: (none)', missing, missing), [['pkexec', 'sh', '-c', `set -e
+  assert.deepEqual(await plan(debian, 'Candidate: (none)', missing, missing, 'curl'), [['pkexec', 'sh', '-c', `set -e
 curl -fsS https://pkgs.tailscale.com/stable/debian/trixie.noarmor.gpg -o /usr/share/keyrings/tailscale-archive-keyring.gpg
 curl -fsS https://pkgs.tailscale.com/stable/debian/trixie.tailscale-keyring.list -o /etc/apt/sources.list.d/tailscale.list
 chmod 644 /usr/share/keyrings/tailscale-archive-keyring.gpg /etc/apt/sources.list.d/tailscale.list
