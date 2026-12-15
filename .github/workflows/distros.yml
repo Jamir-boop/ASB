@@ -49,6 +49,8 @@ jobs:
     needs: distros
     name: probe ${{ matrix.job }}
     runs-on: ${{ matrix.runner }}
+    # A good run takes under 6 minutes; a stalled package mirror ends as one red row after 15.
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.distros.outputs.matrix) }}
@@ -118,7 +120,8 @@ jobs:
     name: check ${{ matrix.job }}
     needs: [build, distros]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
+    # A good run takes under 6 minutes; a stalled package mirror ends as one red row after 15.
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.distros.outputs.matrix) }}

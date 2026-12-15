@@ -48,7 +48,7 @@ test('probe and check share the same distributions and only full runs add the ex
   assert.ok(regular.every(row => !row.widgets));
   for (const row of check) assert.equal(row.package, PACKAGES[row.family], row.job);
   assert.equal(regular.find(row => row.job === 'debian-13').tier, 'board');
-  assert.ok(jobs.check.includes('    timeout-minutes: 60'));
+  for (const job of [jobs.probe, jobs.check]) assert.ok(job.includes('    timeout-minutes: 15'));
   // Only the x86_64 debian-13 row runs the board widget tests.
   assert.deepEqual(check.filter((row) => row.widgets).map((row) => [row.job, row.widgets]), [['debian-13', 'run']]);
   assert.ok(jobs.check.some((line) => line.includes('WIDGETS: ${{ matrix.widgets }}')));
