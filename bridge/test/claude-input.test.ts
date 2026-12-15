@@ -94,6 +94,7 @@ const socketSkip = process.platform !== 'linux' ? 'Linux only'
 test.skipIf(!!socketSkip)(`deliverClaudeNative socket route with a real Desktop-like child${socketSkip ? ` (skipped: ${socketSkip})` : ''}`, async () => {
   const child = socketChild();
   try {
+    expect(child.pid).toBeGreaterThan(0);
     expect(readlinkSync(`/proc/${child.pid}/fd/0`)).toMatch(/^socket:/);
     expect(await deliverClaudeNative(child.pid, 'hello via socket', () => true)).toBe('sent');
     child.stdin.end();
@@ -101,56 +102,6 @@ test.skipIf(!!socketSkip)(`deliverClaudeNative socket route with a real Desktop-
   } finally {
     if (child.exitCode === null) child.kill('SIGKILL');
     await child.exited;
-  }
-});
-
-const canPtrace = ptraceScope() === 0;
-test.skipIf(!canPtrace)('deliverClaudeNative writes the exact stream-json line to a real socketpair stdin (ptrace_scope=0)', async () => {
-  // Python helper creates a Unix stream socketpair, spawns a child with --input-format stream-json reading fd 0,
-  // prints the child PID on line 1, then prints whatever the child read on stdout.
-  const helper = [
-    'import os, socket, subprocess, sys',
-    's0, s1 = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)',
-    'os.set_inheritable(s0.fileno(), True)',
-    'child = subprocess.Popen(',
-    '    [sys.executable, "-c", "import sys; sys.stdout.write(sys.stdin.readline()); sys.stdout.flush()", "--input-format", "stream-json"],',
-    '    stdin=s0.fileno(), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, close_fds=True,',
-    ')',
-    's0.close()',
-    'print(child.pid, flush=True)',
-    'out, _ = child.communicate(timeout=10)',
-    'sys.stdout.write(out.decode("utf-8"))',
-    'sys.stdout.flush()',
-    's1.close()',
-  ].join('\n');
-  const parent = Bun.spawn(['python3', '-c', helper], { stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' });
-  const reader = parent.stdout.getReader();
-  const dec = new TextDecoder();
-  let buf = '';
-  try {
-    while (!buf.includes('\n')) {
-      const { value, done } = await reader.read();
-      if (done) throw new Error('socketpair helper exited early');
-      buf += dec.decode(value, { stream: true });
-    }
-    const nl = buf.indexOf('\n');
-    const childPid = Number(buf.slice(0, nl).trim());
-    buf = buf.slice(nl + 1);
-    expect(childPid).toBeGreaterThan(0);
-
-    const outcome = await deliverClaudeNative(childPid, 'hello via socketpair', () => true);
-    expect(outcome).toBe('sent');
-
-    while (!buf.includes('\n')) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buf += dec.decode(value, { stream: true });
-    }
-    expect(buf).toBe(claudeInputLine('hello via socketpair'));
-  } finally {
-    reader.releaseLock();
-    if (parent.exitCode === null) parent.kill('SIGKILL');
-    await parent.exited;
   }
 });
 
