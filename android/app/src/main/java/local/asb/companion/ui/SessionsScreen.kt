@@ -132,12 +132,13 @@ import androidx.compose.material3.RadioButton
 import local.asb.companion.data.PhoneQuestion
 import local.asb.companion.data.PhoneApproval
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -1280,6 +1281,7 @@ private fun SessionCard(
     val countdown = if (limited) limitText(left) else ""
     val indicator = cardIndicator(row, drawerView, nowMs)
     val state = cardStateLabel(row)
+    val stateWeight = if (indicator == "question") MaterialTheme.typography.labelMediumEmphasized.fontWeight else null
     val working = if (row.state == "working") workingDuration(row.workingSinceMs, workingNowMs) else ""
     val viewOnly = isViewOnly(row)
     val (whereGlyph, where) = rowWhere(row)
@@ -1357,7 +1359,7 @@ private fun SessionCard(
                 addStyle(SpanStyle(color = hexColor(tones.caption)), state.length, compactState.length)
             }
         },
-            fontSize = 11.sp, lineHeight = 14.sp, color = hexColor(tones.state), maxLines = 1,
+            fontSize = 11.sp, lineHeight = 14.sp, color = hexColor(tones.state), fontWeight = stateWeight, maxLines = 1,
             modifier = Modifier.clearAndSetSemantics { })
         BackgroundCounts(row, tones.caption, comfortable = false, shown = showBackground)
         if (where.isNotEmpty()) Text("· $where", fontSize = 11.sp, lineHeight = 14.sp, color = hexColor(tones.caption), maxLines = 1,
@@ -1390,7 +1392,7 @@ private fun SessionCard(
                     if (limited) LimitClock(tones.state)
                     if (workingSign) WorkingDot(tones.state, workingAlpha)
                     Text(if (limited) "Resets in $countdown" else state, fontSize = 11.sp, lineHeight = CAPTION_LINE_HEIGHT.sp,
-                        color = hexColor(tones.state), maxLines = 1)
+                        color = hexColor(tones.state), fontWeight = stateWeight, maxLines = 1)
                     // As the board asb-mute-glyph, with the end of the mute beside the bell: Muted until 22:41, or Muted.
                     if (muted) {
                         MutedGlyph(tones.caption)
@@ -1671,7 +1673,11 @@ private class HighlightNode(private val source: InteractionSource, private val c
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun FilterSheet(filter: Filter, onChange: (Filter) -> Unit, onDismiss: () -> Unit) {
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    val sheetState = rememberBottomSheetState(
+        initialValue = SheetValue.Hidden,
+        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
+    )
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(
             modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp)
                 .padding(bottom = 24.dp),

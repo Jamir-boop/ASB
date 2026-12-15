@@ -7,18 +7,19 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -28,7 +29,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -39,6 +39,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -51,6 +52,7 @@ import kotlinx.coroutines.delay
 import local.asb.companion.data.PhoneApproval
 import local.asb.companion.data.PhoneQuestion
 import local.asb.companion.data.Thread
+import local.asb.companion.data.selectedOptionColor
 import local.asb.companion.net.Decision
 import local.asb.companion.net.AnswerReply
 
@@ -122,27 +124,43 @@ internal fun QuestionCardPanel(
                 Text(item.question, fontSize = 13.sp, lineHeight = TITLE_LINE_HEIGHT.sp, fontWeight = FontWeight.Bold, color = text,
                     modifier = if (index == 0) arrival.heading else Modifier)
             }
-            Column(Modifier.selectableGroup()) {
-                for (option in item.options) {
+            Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                val scheme = MaterialTheme.colorScheme
+                val palette = LocalPalette.current
+                val colors = ListItemDefaults.segmentedColors(
+                    containerColor = scheme.background, contentColor = text, supportingContentColor = muted,
+                    selectedContainerColor = hexColor(selectedOptionColor(palette.background, palette.accent)),
+                    selectedContentColor = text, selectedSupportingContentColor = muted,
+                    disabledContainerColor = scheme.background, disabledContentColor = text.copy(alpha = .72f),
+                    disabledSupportingContentColor = muted.copy(alpha = .72f),
+                )
+                // ListItemColors has no disabled selected color, so a selected option gets its own disabled fill.
+                val selectedColors = colors.copy(
+                    disabledContainerColor = hexColor(selectedOptionColor(palette.background, palette.accent, minimumContrast = 1.3)),
+                )
+                val style = LocalTextStyle.current
+                item.options.forEachIndexed { optionIndex, option ->
                     val checked = option.label in card.selected[index]
                     val choose = { card = card.choose(question, index, option.label) }
-                    // One node per option: its control, label, and description merge, so TalkBack reads them together.
-                    Row(
-                        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(6.dp))
-                            .then(if (item.multiSelect) Modifier.toggleable(checked, enabled = enabled, role = Role.Checkbox) { choose() }
-                                else Modifier.selectable(checked, enabled = enabled, role = Role.RadioButton, onClick = choose))
-                            .padding(vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (item.multiSelect) Checkbox(checked = checked, onCheckedChange = null, enabled = enabled)
-                        else RadioButton(selected = checked, onClick = null, enabled = enabled)
-                        Column(Modifier.weight(1f)) {
-                            Text(option.label, fontSize = 13.sp, lineHeight = TITLE_LINE_HEIGHT.sp, color = text)
-                            if (option.description.isNotEmpty()) Text(option.description, fontSize = 11.sp,
-                                lineHeight = CAPTION_LINE_HEIGHT.sp, color = muted)
-                        }
+                    val shapes = ListItemDefaults.segmentedShapes(index = optionIndex, count = item.options.size)
+                    val modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics {
+                        role = if (item.multiSelect) Role.Checkbox else Role.RadioButton
                     }
+                    val label: @Composable () -> Unit = {
+                        Text(option.label, style = style, fontSize = 13.sp, lineHeight = TITLE_LINE_HEIGHT.sp)
+                    }
+                    val description: (@Composable () -> Unit)? = if (option.description.isEmpty()) null else ({
+                        Text(option.description, style = style, fontSize = 11.sp, lineHeight = CAPTION_LINE_HEIGHT.sp)
+                    })
+                    if (item.multiSelect) SegmentedListItem(
+                        checked = checked, onCheckedChange = { choose() }, shapes = shapes, modifier = modifier,
+                        enabled = enabled, colors = if (checked) selectedColors else colors, supportingContent = description, content = label,
+                        leadingContent = { Checkbox(checked = checked, onCheckedChange = null, enabled = enabled) },
+                    ) else SegmentedListItem(
+                        selected = checked, onClick = choose, shapes = shapes, modifier = modifier,
+                        enabled = enabled, colors = if (checked) selectedColors else colors, supportingContent = description, content = label,
+                        leadingContent = { RadioButton(selected = checked, onClick = null, enabled = enabled) },
+                    )
                 }
             }
             if (item.allowOther) OutlinedTextField(

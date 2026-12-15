@@ -584,7 +584,7 @@ dialog or a settings page that is open over the app.
 
 - JDK 21. The build uses Java and Kotlin target 17.
 - Android command-line tools in `$HOME/Android/Sdk/cmdline-tools/latest`.
-- Android SDK platform 36 and Build Tools 36.0.0.
+- Android SDK platform 37.1 and Build Tools 37.0.0.
 - The existing `/usr/local/bin/adb` for device checks. Do not install another
   platform-tools package for this setup.
 
@@ -615,7 +615,7 @@ The user must read and accept the SDK licenses:
 After license acceptance, install the two SDK packages:
 
 ```bash
-~/Android/Sdk/cmdline-tools/latest/bin/sdkmanager --sdk_root="$HOME/Android/Sdk" "platforms;android-36" "build-tools;36.0.0"
+~/Android/Sdk/cmdline-tools/latest/bin/sdkmanager --sdk_root="$HOME/Android/Sdk" "platforms;android-37.1" "build-tools;37.0.0"
 ```
 
 Create `android/local.properties` with the local SDK path. This file is ignored:
@@ -670,7 +670,7 @@ new app beside the old one. Pair the new app again, then uninstall the old one.
 The build turns off the AGP dependency metadata (`dependenciesInfo`), so the
 APK has no dependency block that only Google can read.
 
-The minimum SDK is 29. The compile and target SDK are 36.
+The minimum SDK is 29. The compile SDK is 37.1. The target SDK stays at 36.
 
 AGP can print `WARNING: platform-tools package is not installed.` with this
 setup. The APK build works without that package. Use the external `adb`
@@ -702,13 +702,19 @@ Without the key, you cannot publish updates of the app.
 Check the signed APK. The DN must not be `CN=Android Debug`:
 
 ```bash
-~/Android/Sdk/build-tools/36.0.0/apksigner verify --print-certs app/build/outputs/apk/release/app-release.apk
+~/Android/Sdk/build-tools/37.0.0/apksigner verify --print-certs app/build/outputs/apk/release/app-release.apk
 ```
 
 ## Release
 
 Android releases have their own tags, `android-v<versionName>` (for example
 `android-v0.1.0`). The desktop tags stay `v<version>`.
+
+Start the release APK once on a device (or install a `.look` test copy) before you install or publish it.
+R8 shrinks only the release build, and the unit tests do not see what it removes.
+The app keeps its own R8 rules in `app/proguard-rules.pro`.
+
+`assembleRelease` runs `verifyReleaseConstructors`, which fails if R8 removes a constructor that Room, the manifest, or `androidx.startup` needs.
 
 1. Increase `versionCode` and set `versionName` in `app/build.gradle.kts`.
    Keep them as literals: F-Droid reads them with a regular expression.
@@ -765,14 +771,17 @@ CurrentVersionCode: 1
 
 | Component | Version |
 | --- | --- |
-| Gradle | 8.14.3 |
-| Android Gradle plugin | 8.11.1 |
-| Kotlin and Kotlin plugins | 2.2.0 |
-| Compose BOM | 2025.07.00 |
+| Gradle | 9.4.1 |
+| Android Gradle plugin | 9.2.1 |
+| Kotlin (AGP built-in Kotlin) and Kotlin plugins | 2.2.10 |
+| Compose BOM | 2026.12.00 |
+| Material 3 | 1.5.0 |
+| Compile SDK | 37.1 |
 | Activity Compose | 1.10.1 |
-| SDK Build Tools | 36.0.0 |
+| SDK Build Tools | 37.0.0 |
 
-The app uses Lifecycle 2.9.2 and WorkManager 2.10.2. The QR scanner uses
+The build requests Lifecycle 2.9.2 and WorkManager 2.10.2. The release build
+resolves Lifecycle 2.10.0. The QR scanner uses
 CameraX 1.6.2 (`camera-camera2`, `camera-lifecycle`, and `camera-view`) and
 ZXing core 3.5.3. Both are Apache-2.0.
 Networking and tests use OkHttp 4.12.0, kotlinx.serialization 1.9.0,
@@ -797,17 +806,15 @@ rows, and check that the scanner state closes on a result, Back, and unpair.
 Compose UI tests run on Robolectric 4.18.1 and render the real ChatScreen: the
 composer's Send state and message body, an `@` mention pick, and an open tool run.
 
-`buildToolsVersion` is set to `36.0.0` to use the installed package. AGP
-8.11.1 otherwise selects Build Tools 35.0.0 by default. JDK 21 runs Gradle;
-the build does not request or download a JDK 17 toolchain.
+JDK 21 runs Gradle. The build does not request or download a JDK 17 toolchain.
 
-The Gradle 8.14.3 archive was checked against its
-[official SHA-256](https://services.gradle.org/distributions/gradle-8.14.3-bin.zip.sha256)
-before execution. The wrapper pins this checksum in
+The wrapper checks each new Gradle 9.4.1 download against the
+[official SHA-256](https://services.gradle.org/distributions/gradle-9.4.1-bin.zip.sha256)
+before execution. The checksum is in
 `gradle/wrapper/gradle-wrapper.properties`:
 
 ```text
-bd71102213493060956ec229d946beee57158dbd89d0e62b91bca0fa2c5f3531
+2ab2958f2a1e51120c326cad6f385153bb11ee93b3c216c5fccebfdfbb7ec6cb
 ```
 
 ## Assets

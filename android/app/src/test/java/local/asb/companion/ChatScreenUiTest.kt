@@ -1,6 +1,7 @@
 package local.asb.companion
 
 import android.app.Application
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -9,7 +10,10 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertTouchHeightIsEqualTo
+import androidx.compose.ui.test.assertTouchWidthIsEqualTo
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasProgressBarRangeInfo
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.isEnabled
@@ -26,6 +30,9 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.width
 import androidx.test.core.app.ApplicationProvider
 import java.net.URLDecoder
 import java.util.Collections
@@ -44,11 +51,14 @@ import local.asb.companion.net.AsbApi
 import local.asb.companion.ui.ATTACHMENTS_ON_PC
 import local.asb.companion.ui.AttachmentKind
 import local.asb.companion.ui.ChatScreen
+import local.asb.companion.ui.Composer
 import local.asb.companion.ui.MESSAGE_FAILED
 import local.asb.companion.ui.MESSAGE_REFUSED_NOT_LIVE
 import local.asb.companion.ui.MESSAGE_SENDING
 import local.asb.companion.ui.MESSAGE_SENT
 import local.asb.companion.ui.MESSAGE_SENT_AT_PROMPT
+import local.asb.companion.ui.Mention
+import local.asb.companion.ui.MessageComposer
 import local.asb.companion.ui.PickedAttachment
 import local.asb.companion.ui.SEND_ONLY_NOTE
 import local.asb.companion.ui.undeliveredNotes
@@ -148,6 +158,25 @@ class ChatScreenUiTest {
         compose.onAllNodesWithContentDescription(description).fetchSemanticsNodes().isNotEmpty()
     private fun requestBodyJson(request: RecordedRequest): JsonObject =
         AsbJson.parseToJsonElement(request.body.readUtf8()) as JsonObject
+
+    @Test fun attachmentControlsFitBesideALongNameAndExposeUploadProgressOnce() {
+        val name = "long-name-".repeat(20) + ".png"
+        val file = PickedAttachment("key", name, 10L, readBytes = { null }, progress = .5f)
+        compose.setContent {
+            MessageComposer(Composer(attachments = listOf(file)), working = false, field = TextFieldValue(),
+                mention = Mention(), limit = 100, onField = {}, onPick = {}, onSend = {}, attach = true)
+        }
+        for (label in listOf("Attach file", "Remove $name")) {
+            compose.onNodeWithContentDescription(label).assertIsDisplayed()
+                .assertTouchWidthIsEqualTo(48.dp).assertTouchHeightIsEqualTo(48.dp)
+        }
+        // A long name ellipsizes; it never squeezes the Remove button.
+        assertEquals(32.dp, compose.onNodeWithContentDescription("Remove $name").getUnclippedBoundsInRoot().width)
+        val bar = compose.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo(.5f, 0f..1f)))
+            .assertIsDisplayed().fetchSemanticsNode()
+        // Material extends the semantics bounds beyond the canvas, even if its height is zero.
+        assertTrue(bar.layoutInfo.getModifierInfo().last().coordinates.size.height > 0)
+    }
 
     @Test fun anEmptyFieldDisablesSendAndAClickPostsTheExactText() {
         chatBody = textChat

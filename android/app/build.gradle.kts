@@ -1,8 +1,10 @@
+import com.android.build.api.artifact.SingleArtifact
+import org.w3c.dom.Element
+import javax.xml.parsers.DocumentBuilderFactory
 import java.util.Properties
 
 plugins {
     alias(libs.plugins.android.application)
-    alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
 }
@@ -12,8 +14,10 @@ val keystoreFile = rootProject.file("keystore.properties")
 
 android {
     namespace = "local.asb.companion"
-    compileSdk = 36
-    buildToolsVersion = "36.0.0"
+    compileSdk {
+        version = release(37) { minorApiLevel = 1 }
+    }
+    buildToolsVersion = "37.0.0"
 
     defaultConfig {
         applicationId = "io.github.jamir_boop.asb"
@@ -39,7 +43,7 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             // Keep this one-token form: fdroidserver deletes this line and builds an unsigned APK.
             signingConfig = releaseSigning
         }
@@ -110,4 +114,41 @@ dependencies {
     testImplementation(libs.compose.ui.test.junit4)
     // ui-test-manifest gives the test an Activity host for its Compose content; test scope only.
     debugImplementation(libs.compose.ui.test.manifest)
+}
+
+androidComponents.onVariants(androidComponents.selector().withBuildType("release")) { variant ->
+    val manifest = variant.artifacts.get(SingleArtifact.MERGED_MANIFEST)
+    val seeds = layout.buildDirectory.file("outputs/mapping/release/seeds.txt")
+    val marker = layout.buildDirectory.file("verification/release-constructors.txt")
+    val verifyReleaseConstructors = tasks.register("verifyReleaseConstructors") {
+        dependsOn("minifyReleaseWithR8")
+        inputs.files(manifest, seeds).withPathSensitivity(PathSensitivity.NAME_ONLY)
+        outputs.file(marker)
+        outputs.cacheIf { true }
+        doLast {
+            val kept = seeds.get().asFile.readLines().toSet()
+            // Only Room database classes have a kept class line ending in _Impl.
+            val required = kept.filterTo(sortedSetOf()) { ':' !in it && it.endsWith("_Impl") }
+            val root = DocumentBuilderFactory.newInstance().newDocumentBuilder()
+                .parse(manifest.get().asFile).documentElement
+            val packageName = root.getAttribute("package")
+            val elements = root.getElementsByTagName("*")
+            for (index in 0 until elements.length) {
+                val element = elements.item(index) as Element
+                when (element.tagName) {
+                    "application", "activity", "service", "receiver", "provider" -> Unit
+                    "meta-data" -> if (element.getAttribute("android:value") != "androidx.startup") continue
+                    else -> continue
+                }
+                val name = element.getAttribute("android:name")
+                if (name.isNotEmpty()) required.add(if (name.startsWith('.')) packageName + name else name)
+            }
+            val missing = required.filter { "$it: ${it.substringAfterLast('.')}()" !in kept }
+            if (missing.isNotEmpty()) {
+                throw GradleException(missing.joinToString("\n") { "Missing constructor: $it.<init>()" })
+            }
+            marker.get().asFile.writeText(required.joinToString("\n", postfix = "\n"))
+        }
+    }
+    tasks.matching { it.name == "assembleRelease" }.configureEach { dependsOn(verifyReleaseConstructors) }
 }

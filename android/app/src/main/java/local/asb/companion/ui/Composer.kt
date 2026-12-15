@@ -37,6 +37,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -401,6 +402,7 @@ internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFi
 @Composable
 private fun DraftAttachmentChips(items: List<PickedAttachment>, locked: Boolean, colors: ActivityColors,
     onRemove: (String) -> Unit) {
+    val reducedMotion = rememberReducedMotion()
     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
         for (item in items) {
@@ -418,8 +420,12 @@ private fun DraftAttachmentChips(items: List<PickedAttachment>, locked: Boolean,
                     }
                 }
                 item.progress?.let { ratio ->
-                    LinearProgressIndicator(progress = { ratio.coerceIn(0f, 1f) },
-                        modifier = Modifier.width(120.dp).height(2.dp).padding(bottom = 2.dp))
+                    val bar = Modifier.width(120.dp).padding(bottom = 2.dp)
+                    val progress = { ratio.coerceIn(0f, 1f) }
+                    if (reducedMotion) LinearProgressIndicator(progress = progress, modifier = bar.height(2.dp),
+                        color = colors.accent, trackColor = colors.track)
+                    else LinearWavyProgressIndicator(progress = progress, modifier = bar,
+                        color = colors.accent, trackColor = colors.track)
                 }
             }
         }
