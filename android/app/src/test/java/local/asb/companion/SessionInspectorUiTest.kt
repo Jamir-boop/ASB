@@ -29,6 +29,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import java.util.Collections
 import kotlinx.serialization.encodeToString
@@ -152,6 +153,20 @@ class SessionInspectorUiTest {
 
     private fun waitForText(text: String) = waitFor {
         compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+    }
+
+    @Test fun questionStateIsHeavierThanWorking() {
+        rows = listOf(chat.copy(state = "waiting", questionAttention = true, question = question),
+            chat.copy(id = "local_2", title = "Other session", state = "working"))
+        show()
+        waitFor { compose.onAllNodesWithText("Working", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        fun weight(state: String): Int {
+            val results = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText(state, useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+            return results.single().layoutInput.style.fontWeight!!.weight
+        }
+        assertTrue(weight("Waiting") > weight("Working"))
     }
 
     @Test fun backKeepsFirstRowAndPartialScrollOffset() {

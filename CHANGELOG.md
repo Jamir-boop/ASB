@@ -4,6 +4,7 @@ ASB has its own release series.
 
 ## Unreleased
 
+- Changed: The phone app groups answer options and fills selected ones. Upload progress has a wave. Rows that need you show the state in heavier type.
 - Changed: The phone app builds with AGP 9.2.1, Gradle 9.4.1, compileSdk 37.1, and Material 3 1.5.0.
 - Fixed: The phone app shows file upload progress again. Settings and Pair errors use the ASB error color, which has a contrast check.
 - Changed: The supported minimum for the board is GTK 4.14 and Libadwaita 1.5. The launcher checks have not changed.
