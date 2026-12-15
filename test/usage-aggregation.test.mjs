@@ -141,3 +141,20 @@ test('All time weeks start on local Mondays across a DST change in Europe/Berlin
     assert.equal(new Date(endMs).toISOString(), '2026-10-25T23:00:00.000Z');`;
   execFileSync(process.execPath, ['--input-type=module', '-e', script], { env: { ...process.env, TZ: 'Europe/Berlin' } });
 });
+
+for (const [zone, times, expected] of [
+  ['America/New_York', ['2026-11-01T06:03:00Z', '2026-11-01T06:59:00Z'], '2026-11-01T06:00:00Z'],
+  ['Europe/Berlin', ['2026-10-25T01:30:00Z'], '2026-10-25T01:00:00Z'],
+]) {
+  test(`the repeated hour stays current in ${zone}`, () => {
+    const script = `import assert from 'node:assert/strict';
+      import { periodBuckets } from ${JSON.stringify(new URL('../src/usage-aggregation.mjs', import.meta.url).href)};
+      for (const time of ${JSON.stringify(times)}) {
+        const now = Date.parse(time);
+        const buckets = periodBuckets('24h', now);
+        assert.equal(buckets.startsMs.at(-1), Date.parse(${JSON.stringify(expected)}));
+        assert.ok(now < buckets.endMs);
+      }`;
+    execFileSync(process.execPath, ['--input-type=module', '-e', script], { env: { ...process.env, TZ: zone } });
+  });
+}

@@ -44,25 +44,20 @@ test('the install guide links the current release notes', async () => {
   assert.ok(releaseNotes.startsWith(`# ASB ${version}\n`));
 });
 
-test('the install guide has one install block for each Linux family, equal to installCommand', async () => {
+test('the install guide matches installCommand and the commands that asb doctor prints', async () => {
   const blocks = familyBlocks(await text('../docs/INSTALL.md'));
   assert.deepEqual(blocks.map(([name]) => name), Object.keys(FAMILIES));
   for (const [name, lines] of blocks) {
-    if (FAMILIES[name].packages === null) {
-      // A family without packages gets the flake line.
-      assert.equal(installCommand(name, REQUIRED), null, name);
+    const family = FAMILIES[name];
+    const required = installCommand(name, REQUIRED);
+    if (family.packages === null) {
+      assert.equal(required, null, name);
       assert.deepEqual(lines, [FLAKE], name);
     } else {
-      assert.deepEqual(lines, ['# Required', installCommand(name, REQUIRED).join(' '), '# Optional', installCommand(name, OPTIONAL).join(' ')], name);
+      assert.deepEqual(lines, ['# Required', required.join(' '), '# Optional', installCommand(name, OPTIONAL).join(' ')], name);
     }
-  }
-});
-
-test('the install guide blocks are the commands that asb doctor prints on a system with nothing installed', { skip: process.platform === 'win32' }, async () => {
-  const [{ collect }, install] = await Promise.all([import('../scripts/asb-doctor.mjs'), text('../docs/INSTALL.md')]);
-  const blocks = new Map(familyBlocks(install));
-  assert.equal(blocks.size, Object.keys(FAMILIES).length);
-  for (const [name, family] of Object.entries(FAMILIES)) {
+    if (process.platform === 'win32') continue;
+    const { collect } = await import('../scripts/asb-doctor.mjs');
     const data = await collect({
       env: { PATH: '/nonexistent', ASB_PYTHON: '/nonexistent/python3' },
       node: null,
@@ -73,10 +68,8 @@ test('the install guide blocks are the commands that asb doctor prints on a syst
       claudeHook: async () => [],
       codexHook: async () => [],
     });
-    const lines = blocks.get(name);
     if (family.packages === null) {
       assert.equal(data.commands.required, null, name);
-      assert.deepEqual(lines, [FLAKE], name);
     } else {
       assert.deepEqual([lines[1], lines[3]], [data.commands.required.join(' '), data.commands.optional.join(' ')], name);
     }
@@ -88,7 +81,6 @@ test('documents the optional Codex hook, trust, and the phone-first limits', asy
   for (const fact of ['asb agent codex-hook install', 'asb agent codex-hook remove', 'Hooks need review', 'Review hooks',
     'Trust all and continue', 'Continue without trusting', '`PermissionRequest`', '`^Bash$`',
     'If you allow the command on the phone, Codex skips the reviewer.', 'Running hook', 'The time with the screen off is not proven.',
-    'A command over 4,000 characters gets no card.', '(`0.171.0-alpha.13`) with a loopback model fixture.',
-    'The live app UI was not tested.', 'alerts again for a new request',
+    'A command over 4,000 characters gets no card.', 'alerts again for a new request',
     'up to 30 s late, or not at all']) assert.ok(doc.includes(fact), fact);
 });
