@@ -20,6 +20,10 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasText
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.CountDownLatch
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -138,6 +142,45 @@ class RequestCardsUiTest {
         compose.runOnIdle { closed.value = true }
         yes.assertIsNotEnabled()
         first.assertIsNotEnabled().assertIsOn()
+    }
+
+    // TalkBack reads one node per option: one merged node with the role, state, label, and description, and no second
+    // node from the inner RadioButton or Checkbox (they have no callback). The role is set once (counted in the raw tree).
+    @Test fun eachOptionIsOneAccessibilityNodeAndIsDisabledWhileTheAnswerSends() {
+        val choices = question.copy(questions = listOf(
+            QuestionItem("Pick one", options = listOf(QuestionOption("Yes", "Accept"), QuestionOption("No"))),
+            QuestionItem("Pick several", options = listOf(QuestionOption("A", "First"), QuestionOption("B")), multiSelect = true),
+        ))
+        val held = CountDownLatch(1)
+        reply = { held.await(20, TimeUnit.SECONDS); null }
+        compose.setContent {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                QuestionCardPanel(row.id, choices, false, false, model, Color.Black, Color.DarkGray, Color.White, null) {}
+            }
+        }
+        val radio = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton)
+        val checkbox = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox)
+        val stateful = SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected) or
+            SemanticsMatcher.keyIsDefined(SemanticsProperties.ToggleableState)
+        for ((label, description, role) in listOf(Triple("Yes", "Accept", radio), Triple("A", "First", checkbox))) {
+            compose.onAllNodesWithText(label).assertCountEquals(1)
+            compose.onNodeWithText(label).assert(role).assert(hasText(description)).assert(hasClickAction()).assertIsEnabled()
+        }
+        compose.onNodeWithText("Yes").assertIsNotSelected()
+        compose.onNodeWithText("A").assertIsOff()
+        // Raw tree: exactly one role and one state holder per option, so neither is set twice.
+        compose.onAllNodes(radio, useUnmergedTree = true).assertCountEquals(2)
+        compose.onAllNodes(checkbox, useUnmergedTree = true).assertCountEquals(2)
+        compose.onAllNodes(stateful, useUnmergedTree = true).assertCountEquals(4)
+        compose.onAllNodes(stateful and hasClickAction(), useUnmergedTree = true).assertCountEquals(4)
+        compose.onNodeWithText("Yes").performScrollTo().performClick().assertIsSelected()
+        compose.onNodeWithText("A").performScrollTo().performClick().assertIsOn()
+        compose.onNodeWithText("Send").performScrollTo().performClick()
+        waitFor { answers.size == 1 }
+        for (label in listOf("Yes", "No", "A", "B")) compose.onNodeWithText(label).assertIsNotEnabled()
+        compose.onNodeWithText("Yes").assertIsSelected()
+        compose.onNodeWithText("A").assertIsOn()
+        held.countDown()
     }
 
     @Test fun twoCardsShowTheApprovalFirstAndEachPostsItsOwnAnswer() {
