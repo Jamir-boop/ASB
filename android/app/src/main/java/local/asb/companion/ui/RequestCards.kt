@@ -22,6 +22,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
@@ -152,15 +153,18 @@ internal fun QuestionCardPanel(
                     val description: (@Composable () -> Unit)? = if (option.description.isEmpty()) null else ({
                         Text(option.description, style = style, fontSize = 11.sp, lineHeight = CAPTION_LINE_HEIGHT.sp)
                     })
-                    if (item.multiSelect) SegmentedListItem(
-                        checked = checked, onCheckedChange = { choose() }, shapes = shapes, modifier = modifier,
-                        enabled = enabled, colors = if (checked) selectedColors else colors, supportingContent = description, content = label,
-                        leadingContent = { Checkbox(checked = checked, onCheckedChange = null, enabled = enabled) },
-                    ) else SegmentedListItem(
-                        selected = checked, onClick = choose, shapes = shapes, modifier = modifier,
-                        enabled = enabled, colors = if (checked) selectedColors else colors, supportingContent = description, content = label,
-                        leadingContent = { RadioButton(selected = checked, onClick = null, enabled = enabled) },
-                    )
+                    // Start the Material fill in its selected state on the same frame as Send.
+                    key(checked) {
+                        if (item.multiSelect) SegmentedListItem(
+                            checked = checked, onCheckedChange = { choose() }, shapes = shapes, modifier = modifier,
+                            enabled = enabled, colors = if (checked) selectedColors else colors, supportingContent = description, content = label,
+                            leadingContent = { Checkbox(checked = checked, onCheckedChange = null, enabled = enabled) },
+                        ) else SegmentedListItem(
+                            selected = checked, onClick = choose, shapes = shapes, modifier = modifier,
+                            enabled = enabled, colors = if (checked) selectedColors else colors, supportingContent = description, content = label,
+                            leadingContent = { RadioButton(selected = checked, onClick = null, enabled = enabled) },
+                        )
+                    }
                 }
             }
             if (item.allowOther) OutlinedTextField(

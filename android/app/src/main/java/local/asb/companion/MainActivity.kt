@@ -86,6 +86,8 @@ import local.asb.companion.notify.LiveService
 import local.asb.companion.notify.LiveUpdate
 import local.asb.companion.notify.Notifier
 import local.asb.companion.ui.AsbTheme
+import local.asb.companion.ui.EnterFade
+import local.asb.companion.ui.ExitFade
 import local.asb.companion.ui.ChatScreen
 import local.asb.companion.ui.EndpointList
 import local.asb.companion.ui.UsageScreen
@@ -318,11 +320,11 @@ internal fun ScreenLayers(shown: Screen, sessions: @Composable (Boolean) -> Unit
         sessions(shown.isDetail() && transition.currentState == shown && !transition.isRunning)
         // Block touches even in the strip exposed by a sliding detail.
         if (shown.isDetail() || transition.currentState.isDetail()) Box(Modifier.fillMaxSize().pointerInput(Unit) {})
-        transition.AnimatedContent(Modifier.fillMaxSize(), transitionSpec = { switchScreen() }) { target ->
+        transition.AnimatedContent(Modifier.fillMaxSize(), transitionSpec = { switchScreen() using null }) { target ->
             if (target.isDetail()) Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
                 .then(if (target != shown) Modifier.clearAndSetSemantics {} else Modifier)) {
                 detail(target)
-            }
+            } else Box(Modifier.fillMaxSize())
         }
     }
 }
@@ -344,7 +346,7 @@ private fun AnimatedContentTransitionScope<Screen>.switchScreen(): ContentTransf
             slideOutOfContainer(SlideDirection.End, tween(200, easing = ExitEase)) { it / 8 } +
                 fadeOut(tween(200, easing = ExitEase)),
             targetContentZIndex = -1f)
-    else -> fadeIn(tween(150)) togetherWith fadeOut(tween(100))
+    else -> fadeIn(EnterFade) togetherWith fadeOut(ExitFade)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
