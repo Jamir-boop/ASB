@@ -180,14 +180,17 @@ test('deliverClaudeNative checks recheck before writing and falls back on unsupp
   })).toBe('fallback');
 
   // Stream-json socket when pidfd_getfd returns null falls back.
+  const ssCalls: string[][] = [];
   expect(await deliverClaudeNative(4242, 'hi', () => true, {
     platform: 'linux',
     readlink: async p => p === '/proc/4242/fd/0' ? 'socket:[111]' : 'socket:[222]',
     readFile: async () => 'claude\0--input-format\0stream-json\0',
-    execFile: async () => 'u_str ESTAB 0 0 * 111 * 222\n',
+    execFile: async (file, args) => { ssCalls.push([file, ...args]); return 'u_str ESTAB 0 0 * 111 * 222\n'; },
     readdir: async p => p === '/proc' ? ['99'] : ['5'],
     pidfdGetFd: () => null,
   })).toBe('fallback');
+  // No -p: with process lists, ss printed more than 4 MiB on a busy desktop and every phone send failed.
+  expect(ssCalls).toEqual([['ss', '-xH']]);
 });
 
 test('deliverClaudeNative writes the whole line through short writes', async () => {

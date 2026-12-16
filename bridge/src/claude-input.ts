@@ -209,7 +209,8 @@ export async function deliverClaudeNative(
     const sock = /^socket:\[(\d+)\]$/.exec(fd0);
     if (sock) {
       let ssOut: string;
-      try { ssOut = await runFile('ss', ['-xpH']); } catch { return 'fallback'; }
+      // No -p: the peer comes from /proc below, and process lists can make the output larger than maxBuffer.
+      try { ssOut = await runFile('ss', ['-xH']); } catch { return 'fallback'; }
       const peerInode = parseSsPeerInode(ssOut, sock[1]!);
       if (!peerInode) return 'fallback';
       const peer = await findProcFd(listDir, readLink, link => link === `socket:[${peerInode}]`);
