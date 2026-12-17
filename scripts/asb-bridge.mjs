@@ -10,6 +10,9 @@ import { piAgentDir } from '../src/pi-data.mjs';
 import { contents, safeParents } from './asb-package.mjs';
 import { agyHome, agyHooksFile, agyHookStatus } from '../src/agy-hook.mjs';
 import { agyMailboxDir, privateAgyMailbox } from '../src/agy-mailbox.mjs';
+import { mcodeDataDir } from '../src/mcode-data.mjs';
+import { changeMcodeMcp, mcodeHooksFile, mcodeHookStatus, mcodeMcpStatus } from '../src/mcode-hook.mjs';
+import { mcodeMailboxDir } from '../src/mcode-mailbox.mjs';
 // The tests and the Windows checks use the PATH search by this name.
 export { executable };
 
@@ -23,7 +26,7 @@ export function nextSteps({ codex = false, claude = false, opencode = false } = 
     opencode ? 'OpenCode loads the plugin by itself. A session shows to other agents after it runs a turn.' : null,
     guide, 'After an ASB upgrade, run the install command again with the same targets.'].filter(Boolean).join('\n');
 }
-const USAGE = 'Use: asb bridge status [--json] [--claude-home <path> ...]\n     asb bridge install (--all | --codex-home <path> ... | --claude | --opencode | --agy | --pi) [--opencode-config <path>] [--force]\n     asb bridge uninstall (--all | --codex-home <path> ... | --claude | --opencode | --agy | --pi) [--opencode-config <path>] [--force]\n     asb bridge link-claude <profile-home> <shared-home>';
+const USAGE = 'Use: asb bridge status [--json] [--claude-home <path> ...]\n     asb bridge install (--all | --codex-home <path> ... | --claude | --opencode | --agy | --pi | --mcode) [--opencode-config <path>] [--force]\n     asb bridge uninstall (--all | --codex-home <path> ... | --claude | --opencode | --agy | --pi | --mcode) [--opencode-config <path>] [--force]\n     asb bridge link-claude <profile-home> <shared-home>';
 const RECORD = '.asb-bridge.json';
 const OLD_PLUGIN = 'claude-uds-bridge@leonkohli';
 const OLD_WARNING = 'the old claude-uds-bridge plugin is installed here; run bridge/scripts/migrate-from-claude-uds-bridge.mjs first';
@@ -567,6 +570,53 @@ export async function statusAgy(options, root = ROOT, expectedVersion = null, ro
     version: versionMatches ? packageVersion : agyBundleVersion(installed),
     liveReceivers: live.length, liveReceiverSessions: sessionIds(live) };
 }
+// MiniMax Code: only <data>/mcp.json and the copied Bridge bundle.
+function mcodePaths(options) {
+  const env = options.env || process.env, home = absolute(options.home || os.homedir());
+  const dataDir = mcodeDataDir({ env, homeDir: home });
+  const directory = path.join(home, '.local/share/asb-bridge/mcode');
+  return { env: { ...env, HOME: home }, home, dataDir, directory, bundle: path.join(directory, 'mcode.js') };
+}
+async function checkMcodeTarget(options, install) {
+  if ((options.platform || process.platform) !== 'linux') throw new Error('ASB Bridge for mcode needs Linux.');
+  const paths = mcodePaths(options), bun = install ? await executable('bun', paths) : null;
+  if (install && !bun) throw new Error('ASB Bridge needs bun on PATH.');
+  if (install && await mcodeHookStatus(mcodeHooksFile(paths.dataDir)) !== 'installed') throw new Error('Install the ASB mcode hook first: asb agent mcode-hook install.');
+  await checkSkill(paths.directory, options.force);
+  const current = await mcodeMcpStatus(path.join(paths.dataDir, 'mcp.json'), { bundle: paths.bundle });
+  if (current.invalid) throw new Error('Invalid mcode MCP config.');
+  if (current.foreign && !options.force) throw new Error('ASB will not change a foreign asb-bridge entry in mcode.');
+  return { ...paths, bun };
+}
+async function installMcode(target, root, force, beforeRename) {
+  const bytes = await contents(path.join(root, 'bridge/dist/mcode.js'));
+  if (!bytes) throw new Error('Missing ASB Bridge runtime file: bridge/dist/mcode.js');
+  await copySkill(new Map([['mcode.js', bytes]]), target.directory, force);
+  const result = await changeMcodeMcp('install', target.dataDir, { bundle: target.bundle, command: target.bun, beforeRename });
+  if (result !== 'installed' && result !== 'unchanged') throw new Error(`mcode MCP install failed: ${result}.`);
+  return { directory: target.directory, installed: true };
+}
+async function uninstallMcode(target, beforeRename) {
+  const mailbox = mcodeMailboxDir(target.env);
+  if (mailbox && await info(mailbox) && !await privateAgyMailbox(mailbox)) throw new Error('ASB will not remove a non-private mcode mailbox.');
+  const result = await changeMcodeMcp('remove', target.dataDir, { bundle: target.bundle, beforeRename });
+  if (!['removed', 'not installed'].includes(result)) throw new Error(`mcode MCP removal failed: ${result}.`);
+  await rm(target.directory, { recursive: true, force: true });
+  if (mailbox) await rm(mailbox, { recursive: true, force: true });
+  return { directory: target.directory, removed: true };
+}
+export async function statusMcode(options, root = ROOT, expectedVersion = null, rows = []) {
+  const paths = mcodePaths(options), files = await skillState(paths.directory);
+  const shipped = files === 'ok' ? await contents(path.join(root, 'bridge/dist/mcode.js')) : null;
+  const installed = files === 'ok' ? await contents(paths.bundle).catch(() => null) : null;
+  const current = await mcodeMcpStatus(path.join(paths.dataDir, 'mcp.json'), { bundle: paths.bundle });
+  const live = rows.filter(row => row.entrypoint === 'mcode-asb-bridge');
+  return { detected: Boolean(await executable('mcode', paths)), bun: Boolean(await executable('bun', paths)),
+    hook: await mcodeHookStatus(mcodeHooksFile(paths.dataDir)), files, registered: current.installed === true,
+    foreign: current.foreign === true, expectedVersion: agyBundleVersion(shipped) ?? expectedVersion,
+    versionMatches: Boolean(shipped && installed?.equals(shipped)),
+    liveReceivers: live.length, liveReceiverSessions: sessionIds(live) };
+}
 // Pi: only <Pi agent folder>/extensions/asb-bridge. ASB changes no other file in the Pi agent folder.
 function piPaths(options) {
   const env = options.env || process.env;
@@ -661,6 +711,7 @@ export async function install(options = {}) {
   const root = await checkRoot(options.sourceRoot || ROOT);
   const agyTarget = options.agy ? await checkAgyTarget(options, true) : null;
   const piTarget = options.pi ? await checkPiTarget(options) : null;
+  const mcodeTarget = options.mcode ? await checkMcodeTarget(options, true) : null;
   // Check the Claude and OpenCode folders before Codex changes anything, so their refusal leaves no partial install.
   if (options.claudeHome) await checkSkill(path.join(absolute(options.claudeHome), 'skills/bridge'), options.force);
   const openCodePaths = options.opencode ? await opencodePaths(options) : null;
@@ -670,13 +721,15 @@ export async function install(options = {}) {
   const claude = options.claudeHome ? await installClaude(options.claudeHome, options) : null;
   const opencode = openCodePaths ? await installOpencode(options, openCodePaths) : null;
   return { codex, claude, opencode, ...(agyTarget ? { agy: await installAgy(agyTarget, root, options.force, options.print) } : {}),
-    ...(piTarget ? { pi: await installPi(piTarget, root) } : {}) };
+    ...(piTarget ? { pi: await installPi(piTarget, root) } : {}),
+    ...(mcodeTarget ? { mcode: await installMcode(mcodeTarget, root, options.force, options.beforeRename) } : {}) };
 }
 export async function uninstall(options = {}) {
   const tools = options.codexHomes?.length ? await checkDependencies(['codex']) : {};
   await checkRoot(options.sourceRoot || ROOT);
   const agyTarget = options.agy ? await checkAgyTarget(options, false) : null;
   const piTarget = options.pi ? await checkPiTarget(options) : null;
+  const mcodeTarget = options.mcode ? await checkMcodeTarget(options, false) : null;
   // Check the Claude and OpenCode folders before Codex changes anything, so their refusal leaves no partial uninstall.
   if (options.claudeHome) await checkSkill(path.join(absolute(options.claudeHome), 'skills/bridge'), options.force);
   const openCodePaths = options.opencode ? await opencodePaths(options) : null;
@@ -702,7 +755,8 @@ export async function uninstall(options = {}) {
     await rm(path.join(claude.home, 'skills/bridge'), { recursive: true, force: true });
   }
   const opencode = openCodePaths ? await uninstallOpencode(options, openCodePaths) : null;
-  return { codex, claude, opencode, ...(agyTarget ? { agy: await uninstallAgy(agyTarget) } : {}), ...(piTarget ? { pi: await uninstallPi(piTarget) } : {}) };
+  return { codex, claude, opencode, ...(agyTarget ? { agy: await uninstallAgy(agyTarget) } : {}), ...(piTarget ? { pi: await uninstallPi(piTarget) } : {}),
+    ...(mcodeTarget ? { mcode: await uninstallMcode(mcodeTarget, options.beforeRename) } : {}) };
 }
 async function entries(directory) {
   try { return await readdir(directory, { withFileTypes: true }); }
@@ -790,6 +844,7 @@ export async function status(options = {}) {
     },
     agy: await statusAgy(options, root, expectedVersion, rows),
     pi: await statusPi(options, root, rows),
+    mcode: await statusMcode(options, root, expectedVersion, rows),
     liveReceivers: receivers.length, liveReceiverSessions: sessionIds(receivers), versions: { bun: await toolVersion('bun'), codex: await toolVersion('codex'), opencode: opencodeVersionRaw },
   };
 }
@@ -835,6 +890,8 @@ export async function main(args = process.argv.slice(2), context = {}) {
       const p = result.pi;
       console.log(`Pi ${p.directory}: extension ${p.extension}${p.version ? ` ${p.version}` : ''}; pi ${p.detected ? 'found' : 'not found'}; bun ${p.bun ? 'found' : 'missing'}; live receivers ${p.liveReceivers}`);
       if (p.extension === 'old') console.log('Pi: update needed; asb bridge install --pi');
+      const m = result.mcode;
+      console.log(`MiniMax Code: ${m.detected ? 'mcode found' : 'mcode not found'}; hook ${m.hook}; ${m.registered ? 'registered' : 'not registered; asb bridge install --mcode'}; live receivers ${m.liveReceivers}`);
       console.log(`Live receivers: ${result.liveReceivers}; bun: ${result.versions.bun || 'missing'}; codex: ${result.versions.codex || 'missing'}`);
     }
     for (const item of result.codex) if (item.bunOnAppServerPath === false) warnBun(item.home);
@@ -849,13 +906,14 @@ export async function main(args = process.argv.slice(2), context = {}) {
     else if (args[i] === '--opencode') opencode = true;
     else if (args[i] === '--agy') options.agy = true;
     else if (args[i] === '--pi') options.pi = true;
+    else if (args[i] === '--mcode') options.mcode = true;
     else if (args[i] === '--force') options.force = true;
     else if (args[i] === '--opencode-config' && args[i + 1] && !args[i + 1].startsWith('--')) options.opencodeConfig = absolute(args[++i]);
     else if (args[i] === '--codex-home' && args[i + 1] && !args[i + 1].startsWith('--')) options.codexHomes.push(absolute(args[++i]));
     else throw new Error(USAGE);
   }
-  if (all && (claude || opencode || options.agy || options.pi || options.codexHomes.length)) throw new Error(USAGE);
-  if (all || (!claude && !opencode && !options.agy && !options.pi && !options.codexHomes.length)) {
+  if (all && (claude || opencode || options.agy || options.pi || options.mcode || options.codexHomes.length)) throw new Error(USAGE);
+  if (all || (!claude && !opencode && !options.agy && !options.pi && !options.mcode && !options.codexHomes.length)) {
     const targets = await detectTargets(context);
     if (!all) {
       console.log(`Detected Codex homes: ${targets.codexHomes.join(', ') || 'none'}\nDetected Claude home: ${targets.claudeHome || 'none'}\nDetected OpenCode config: ${targets.opencodeConfig || 'none'}\n${USAGE}`);
@@ -881,6 +939,7 @@ export async function main(args = process.argv.slice(2), context = {}) {
   if (result.opencode) console.log(`OpenCode ${result.opencode.config}: ${command === 'install' ? `installed ${result.opencode.version}` : `removed; message history stays at ${result.opencode.historyKept}`}`);
   if (result.agy) console.log(`agy ${result.agy.directory}: ${command === 'install' ? 'installed; start a new agy session' : 'removed; message history kept'}`);
   if (result.pi) console.log(`Pi ${result.pi.directory}: ${command === 'install' ? `${result.pi.changed ? 'installed' : 'unchanged'} ${result.pi.version}; start new Pi sessions to use it` : 'removed; message history kept'}`);
+  if (result.mcode) console.log(`MiniMax Code ${result.mcode.directory}: ${command === 'install' ? 'installed; start a new mcode session' : 'removed; message history kept'}`);
   // OpenCode keeps the loaded plugin in memory, so it can register sessions again until it restarts.
   if (result.opencode && command === 'uninstall') console.log('Restart OpenCode to unload the ASB Bridge plugin.');
   if (command === 'install') {

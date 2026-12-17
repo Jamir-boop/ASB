@@ -335,6 +335,7 @@ class ChatScreenTest {
         assertEquals("OpenCode", chatTurnLabel(assistant, "opencode"))
         assertEquals("Antigravity", chatTurnLabel(assistant, "antigravity"))
         assertEquals("Pi", chatTurnLabel(assistant, "pi"))
+        assertEquals("MiniMax Code", chatTurnLabel(assistant, "mcode"))
         assertEquals("Claude", chatTurnLabel(assistant, "claude-desktop-code"))
         assertEquals("Claude", chatTurnLabel(assistant, "claude-code"))
         assertEquals("Claude", chatTurnLabel(assistant, "claude"))

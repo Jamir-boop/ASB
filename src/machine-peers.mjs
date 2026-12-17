@@ -197,7 +197,7 @@ export function mergePeerRows(dashboard, peerStates, self, nowMs = Date.now()) {
       // member set `chat`. Contract H3: a Codex row whose member set `chat` (a resolvable rollout). An agy or Pi row whose member set `chat`.
       const memberChat = flags?.chat === true && (row.provider === 'claude-desktop-code'
         ? (row.surface === 'app' || (row.surface === 'cli' && chat === true))
-        : ['opencode', 'codex', 'antigravity', 'pi'].includes(row.provider) && chat === true);
+        : ['opencode', 'codex', 'antigravity', 'pi', 'mcode'].includes(row.provider) && chat === true);
       peerRows.push(Object.defineProperties({ ...row, ...reference, ...(compactReference ? { compactReference } : {}), ...(sessionReference ? { sessionReference } : {}), id: rowId(row.id),
         machineId: member.machineId, machineName: member.name, remote: true, globalId: `${member.machineId}:${row.id}`,
         remoteCache: false, canOpen: false, appDeepLink: '',

@@ -94,7 +94,7 @@ test('agent source commands preserve partial fields and repeat without duplicate
   const f = await fixture(t);
   const list = await f.command(['sources', 'list', '--json']);
   assert.equal(list.code, 0, list.stderr);
-  assert.deepEqual(list.result.sources.map((item) => item.provider), ['codex', 'claude-desktop-code', 'opencode', 'antigravity', 'pi']);
+  assert.deepEqual(list.result.sources.map((item) => item.provider), ['codex', 'claude-desktop-code', 'opencode', 'antigravity', 'pi', 'mcode']);
   const source = { provider: 'codex', label: 'Test profile', dataDir: f.dataDir, launcher: f.appLauncher,
     enabled: true, color: '#A28CAA', showMarker: false };
   await f.jsonFile(source);
@@ -135,7 +135,7 @@ test('agent source commands preserve partial fields and repeat without duplicate
   assert.equal((await f.command(['sources', 'remove', id, '--json'])).result.changed, false);
   assert.equal(f.posts.length, 3);
   assert.equal((await f.command(['sources', 'get', id, '--json'])).result.error.code, 'source_not_found');
-  assert.equal((await f.registry.read()).length, 5);
+  assert.equal((await f.registry.read()).length, 6);
 });
 
 test('agent repeats Add for a missing source folder without duplicate writes', async (t) => {
@@ -249,7 +249,7 @@ test('agent selects sources by id or name and rejects ambiguous names', async (t
   assert.equal((await f.registry.read()).some((source) => source.id === id), false);
   // Settings saved before names existed can hold the same label twice, or a label that names another source's id.
   const legacy = (id, label) => ({ id, provider: 'codex', label, dataDir: path.join(f.home, id), launcher: f.appLauncher, enabled: true });
-  const defaults = (await f.registry.read()).map(({ builtin, ...source }) => source);
+  const defaults = (await f.registry.read()).filter((source) => source.provider !== 'mcode').map(({ builtin, ...source }) => source);
   await writeFile(f.registry.configPath, JSON.stringify({ version: 1, sources: [...defaults,
     legacy('codex-a', 'Same'), legacy('codex-b', 'Same'), legacy('codex-c', 'Claude Desktop Code')] }));
   const exact = await f.command(['sources', 'get', 'claude-desktop-code', '--json']);
@@ -286,11 +286,19 @@ test('agent peers lists live Claude registry agents by app instance without othe
   await dir('claude-proxy');
   await symlink('../.claude/sessions', path.join(f.home, 'claude-proxy', 'sessions'));
   const elsewhere = await dir('elsewhere');
-  await f.registry.update({ provider: 'codex', label: 'ChatGPT Personal', dataDir: path.join(f.home, '.codex-personal'), launcher: f.appLauncher, enabled: true });
   const missingHome = path.join(f.home, 'missing-home');
-  await f.registry.update({ provider: 'codex', label: 'Missing Home', dataDir: missingHome, launcher: f.appLauncher, enabled: true });
-  await f.registry.update({ provider: 'claude-desktop-code', label: 'Claude Proxy', dataDir: await dir('claude-proxy-app'),
-    projectsDir: path.join(f.home, 'claude-proxy', 'projects'), launcher: f.appLauncher, enabled: true });
+  const additions = [
+    { id: 'codex-personal', provider: 'codex', label: 'ChatGPT Personal', dataDir: path.join(f.home, '.codex-personal'), launcher: f.appLauncher, enabled: true },
+    { id: 'codex-missing', provider: 'codex', label: 'Missing Home', dataDir: missingHome, launcher: f.appLauncher, enabled: true },
+    { id: 'claude-proxy', provider: 'claude-desktop-code', label: 'Claude Proxy', dataDir: await dir('claude-proxy-app'),
+      projectsDir: path.join(f.home, 'claude-proxy', 'projects'), launcher: f.appLauncher, enabled: true },
+  ];
+  // Full settings from before mcode support stay valid and do not gain its fixed source.
+  const defaults = await f.registry.read();
+  await mkdir(path.dirname(f.registry.configPath), { recursive: true });
+  await writeFile(f.registry.configPath, JSON.stringify({ version: 1,
+    sources: [...defaults.filter((source) => source.provider !== 'mcode'), ...additions] }));
+  await f.registry.read();
   const record = async (peer, fields) => writeFile(path.join(sessions, `${peer.pid}.json`), JSON.stringify({ pid: peer.pid, procStart: peer.procStart,
     sessionId: randomUUID(), cwd: f.home, status: 'idle', kind: 'interactive', peerToken: auth, messagingSocketPath: path.join(f.home, 's.sock'), ...fields }));
   const claudeDefault = await start({});

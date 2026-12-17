@@ -12,6 +12,7 @@ import { piSessionsDir } from './pi-data.mjs';
 import { antigravityRoots, expandHome, readAntigravityUsage } from './usage-antigravity.mjs';
 import { modelMaker, TIER_TAG, roundUsd } from './usage-pricing.mjs';
 import { openCodeDatabases, readOpenCodeUsage } from './usage-opencode.mjs';
+import { mcodeDatabases, readMcodeUsage } from './usage-mcode.mjs';
 import { createRateLoader } from './usage-rates.mjs';
 import { suggestName, validName } from './machine-group.mjs';
 import { encodeLedger, exportDocument, loadLedger, MACHINE_ID, mergeRecord, mergeRecords, readExport, recordKey, validRecord } from './usage-ledger.mjs';
@@ -60,10 +61,14 @@ const validMemberRecord = (record) => typeof record?.app === 'string' && typeof 
 // The first source of each resolved transcript root owns that root.
 function usageRoots(sources, homeDir, env) {
   const roots = new Map();
-  const databases = new Set();
+  const databases = new Map();
   const add = (root, app, fileName) => {
     root = path.resolve(root);
     if (!roots.has(root)) roots.set(root, { root, app, fileName });
+  };
+  const addDatabase = (provider, dataDir) => {
+    dataDir = path.resolve(dataDir);
+    databases.set(`${provider}:${dataDir}`, { provider, dataDir });
   };
   for (const source of sources) {
     if (!source?.enabled) continue;
@@ -71,11 +76,11 @@ function usageRoots(sources, homeDir, env) {
       add(path.join(source.dataDir, 'sessions'), 'codex');
       add(path.join(source.dataDir, 'archived_sessions'), 'codex');
     } else if (source.provider === 'claude-desktop-code') add(source.projectsDir || path.join(homeDir, '.claude', 'projects'), 'claude');
-    else if (source.provider === 'opencode') databases.add(path.resolve(source.dataDir));
+    else if (source.provider === 'opencode' || source.provider === 'mcode') addDatabase(source.provider, source.dataDir);
   }
   add(path.resolve(expandHome(env.GROK_HOME?.trim() || path.join(homeDir, '.grok'), homeDir), 'sessions'), 'grok', 'updates.jsonl');
   add(piSessionsDir({ env, homeDir }), 'pi');
-  return { roots: [...roots.values()], databases };
+  return { roots: [...roots.values()], databases: [...databases.values()] };
 }
 
 // One record per machine, app, model without its tier tag, and bucket, in first-seen order: the sums of the tokens and
@@ -156,7 +161,7 @@ export function createActivityUsage({ readSources = async () => [], machine = {}
   log = console.error, maxCacheFiles = MAX_CACHE_FILES, ledgerFile = '', members = null, busy = () => false, changes = null, timers = { setTimeout, clearTimeout } } = {}) {
   const cacheFile = path.join(cacheDir, 'usage', 'usage-cache.json.gz');
   const sessionsFile = path.join(cacheDir, 'usage', 'usage-sessions.json.gz');
-  const stats = { bytesRead: 0, scans: 0, saves: 0, openCodeQueries: 0, openCodePages: 0, partBuilds: 0, parts: 0, ledgerSaves: 0, releases: 0, memberBuilds: 0 };
+  const stats = { bytesRead: 0, scans: 0, saves: 0, openCodeQueries: 0, mcodeQueries: 0, openCodePages: 0, partBuilds: 0, parts: 0, ledgerSaves: 0, releases: 0, memberBuilds: 0 };
   const progress = { complete: false, files: 0, scannedFiles: 0 };
   let cache = null;
   // The session ID of each cache key (pathKey of the transcript), only in memory.
@@ -253,23 +258,25 @@ export function createActivityUsage({ readSources = async () => [], machine = {}
     if (stopped) return;
     const found = [];
     const queried = new Map();
-    let openCodeChanged = databases.size !== openCodeReads.size;
-    for (const dataDir of databases) {
-      const databaseFiles = await openCodeDatabases(dataDir);
+    let openCodeChanged = databases.length !== openCodeReads.size;
+    for (const { provider, dataDir } of databases) {
+      const databaseFiles = provider === 'mcode' ? await mcodeDatabases(dataDir) : await openCodeDatabases(dataDir);
       const signature = (await Promise.all(databaseFiles.map(async (database) => {
         const info = await Promise.all([database, `${database}-wal`].map((file) => fs.stat(file)
           .then((stat) => `${stat.size}:${stat.mtimeMs}`, () => 'null')));
         return `${path.basename(database)}:${info.join('|')}`;
       }))).join('/');
-      let last = openCodeReads.get(dataDir);
+      const key = `${provider}:${dataDir}`;
+      let last = openCodeReads.get(key);
       if (last?.signature !== signature && (!last || now() - last.readAtMs >= 60_000)) {
         let records = [];
-        try { records = await readOpenCodeUsage(dataDir, 0, { stats, pause }); } catch { /* No database or another schema: no usage. */ }
-        stats.openCodeQueries += 1;
+        try { records = provider === 'mcode' ? await readMcodeUsage(dataDir, 0) : await readOpenCodeUsage(dataDir, 0, { stats, pause }); }
+        catch { /* No database or another schema: no usage. */ }
+        stats[provider === 'mcode' ? 'mcodeQueries' : 'openCodeQueries'] += 1;
         last = { signature, records, readAtMs: now() };
         openCodeChanged = true;
       }
-      queried.set(dataDir, last);
+      queried.set(key, last);
       found.push(...last.records);
     }
     openCodeReads = queried;

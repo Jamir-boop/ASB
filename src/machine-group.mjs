@@ -604,7 +604,7 @@ export function createMachineGroup({ file = groupPath(), gateway, server = () =>
         // Antigravity CLI (agy) or Pi row that has a reader (`chat`).
         const phoneRow = (row) => !row.remote && ((row.provider === 'claude-desktop-code'
           && (row.surface === 'app' || (row.surface === 'cli' && row.chat === true)))
-          || (['opencode', 'codex', 'antigravity', 'pi'].includes(row.provider) && row.chat === true));
+          || (['opencode', 'codex', 'antigravity', 'pi', 'mcode'].includes(row.provider) && row.chat === true));
         const messageRows = message ? new Map(localRows.filter((row) => phoneRow(row)
           && (typeof row.canMessage === 'boolean' || row.chat === true)).map((row) => [row.id, row])) : new Map();
         const chatRows = chat ? new Set(localRows.filter((row) => phoneRow(row) && row.chat === true).map((row) => row.id)) : new Set();

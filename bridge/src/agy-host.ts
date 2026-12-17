@@ -21,28 +21,44 @@ export type WithdrawnReason = 'agy-not-at-stop' | 'expired-in-mailbox' | 'paste-
 const PASTED_CHUNK = /^\s*\[Pasted\s+text\s+#\d+\s+(?:(\d+)\s+chars?|\+(\d+)\s+lines?)\]/;
 const PASTE_CHUNK_LIMIT = 2048;
 export const agyReceiverError = 'This agy conversation has no active ASB receiver or another receiver already registered it.';
+export const mcodeReceiverError = 'This MiniMax Code session has no active ASB receiver or another receiver already registered it.';
 
 export function agyRuntime(record: AgyRecord | undefined): Runtime {
   return { status: !record ? 'unknown' : record.background || record.state === 'working' || record.state === 'question' ? 'busy' : 'idle', mode: 'unknown' };
 }
 
 const isPromptBorder = (line: string) => /^[─━═╭╮╰╯│┃ ]{10,}$/.test(line) && /[─━═]/.test(line);
+// A long mcode prompt shows the count of hidden lines in its top border.
+const MCODE_MORE_BORDER = /^\s*─+ ↑ (\d+) more ─+\s*$/;
+type Provider = 'agy' | 'mcode';
 
-export function promptZone(screen: string): string[] | null {
+function promptBox(screen: string, provider: Provider) {
   const lines = screen.trimEnd().split('\n');
-  const borders = lines.flatMap((line, i) => isPromptBorder(line) ? [i] : []);
+  const borders = lines.flatMap((line, i) => isPromptBorder(line) || provider === 'mcode' && MCODE_MORE_BORDER.test(line) ? [i] : []);
   const top = borders.at(-2), bottom = borders.at(-1);
   if (top === undefined || bottom === undefined || bottom - top < 2 || /allow calling this tool\?/i.test(screen)
-    || /allow once|permission required|run this command\?|submit answers|select an option/i.test(lines.slice(top).join('\n'))) return null;
-  return lines.slice(top + 1, bottom).map(line => line.replace(/^[ │┃>›❯]+/, '').replace(/[ │┃]+$/, ''));
+    || /allow once|permission required|run this command\?|submit answers|select an option/i.test(lines.slice(top).join('\n'))) {
+    return { lines, top: undefined, zone: null };
+  }
+  const zone = lines.slice(top + 1, bottom).map(line => line.replace(/^[ │┃>›❯]+/, '').replace(/[ │┃]+$/, ''));
+  if (provider !== 'mcode') return { lines, top, zone };
+  const more = MCODE_MORE_BORDER.exec(lines[top]!);
+  // The `↑ N more lines` head lets typedAsOne verify a long text by its tail.
+  if (more) return { lines, top, zone: [`↑ ${more[1]} more lines`, ...zone] };
+  return { lines, top, zone: zone.length === 1 && zone[0] === 'Ask Mcode to do anything' ? [''] : zone };
+}
+
+export function promptZone(screen: string, provider: Provider = 'agy'): string[] | null {
+  return promptBox(screen, provider).zone;
 }
 
 // The prompt lines and the screen above the prompt border (a new turn that started there changes it).
-export function promptLayout(screen: string): { zone: string[] | null; above: string } {
-  const lines = screen.trimEnd().split('\n');
-  const zone = promptZone(screen);
-  const bottom = lines.findLastIndex(isPromptBorder);
-  return { zone, above: zone ? lines.slice(0, bottom - zone.length - 1).join('\n') : lines.join('\n') };
+export function promptLayout(screen: string, provider: Provider = 'agy'): { zone: string[] | null; above: string } {
+  const { lines, top, zone } = promptBox(screen, provider);
+  if (!zone || top === undefined) return { zone, above: lines.join('\n') };
+  // mcode shows a hint line above the top border that changes while you type.
+  const hint = provider === 'mcode' ? 1 : 0;
+  return { zone, above: lines.slice(0, top - hint).join('\n') };
 }
 
 const oldEnough = (record: AgyRecord | undefined, now: number) => record && (record.event === 'Stop' || record.event === 'SessionStart')
@@ -104,6 +120,7 @@ type AgyHostParts = {
   exec?: typeof kitty;
   wait?: (ms: number) => Promise<unknown>;
   now?: () => number;
+  provider?: Provider;
 };
 type Waiting = { id: string; text: string; message: boolean; expires: number; checkpoint?: AgyQueue['checkpoint'];
   published?: true; typingStarted?: true; goneAt?: number; takenAt?: number; returnedAt?: number };
@@ -111,7 +128,7 @@ type Outcome = 'consumed' | 'lost' | 'withdrawn';
 type Settled = { id: string; clientId: string; reason?: WithdrawnReason };
 
 export function createAgyHost({ id, pid, mailbox, read, kittyDelivery, focus = agyFocusTarget, exec = kitty,
-  wait = Bun.sleep, now = Date.now }: AgyHostParts): Host & { poll(record: AgyRecord | undefined): Promise<void>; close(): Promise<void> } {
+  wait = Bun.sleep, now = Date.now, provider = 'agy' }: AgyHostParts): Host & { poll(record: AgyRecord | undefined): Promise<void>; close(): Promise<void> } {
   const base = mailbox && join(mailbox, id);
   const waiting: Waiting[] = [];
   const results: Record<Outcome, Settled[]> = { consumed: [], lost: [], withdrawn: [] };
@@ -170,7 +187,7 @@ export function createAgyHost({ id, pid, mailbox, read, kittyDelivery, focus = a
       return !closed && sameEvent(gate, current) && Boolean(sameTarget(gate, current)) && Boolean(oldEnough(current, now()));
     };
     // `layout`: the prompt lines and the lines above the prompt border (a turn started there).
-    const layout = (text: string) => ({ ...promptLayout(text) });
+    const layout = (text: string) => ({ ...promptLayout(text, provider) });
     // The prompt layout now when it is empty and idle and the session is unchanged, else null.
     const ready = async () => {
       try {
@@ -320,13 +337,14 @@ export function createAgyHost({ id, pid, mailbox, read, kittyDelivery, focus = a
   }
 
   return {
-    entrypoint: 'agy-asb-bridge', transport: 'agy', remoteAgent: 'claude',
-    identity: { pid }, nameBase: cwd => bridgeNameBase('agy', undefined, cwd), extraRow: { agyConversationId: id },
-    receiverError: agyReceiverError,
+    entrypoint: provider === 'mcode' ? 'mcode-asb-bridge' : 'agy-asb-bridge', transport: provider, remoteAgent: 'claude',
+    identity: { pid }, nameBase: cwd => bridgeNameBase(provider, undefined, cwd),
+    extraRow: provider === 'mcode' ? { mcodeSessionId: id } : { agyConversationId: id },
+    receiverError: provider === 'mcode' ? mcodeReceiverError : agyReceiverError,
     async runtime() { return agyRuntime(await read()); },
     async deliver(inputId, text, message = false, queue, phone = false) {
       const clean = typedAgyText(text, phone);
-      if (closed || !safeAgyText(clean)) throw new DeliveryRefused('agy accepts at most 6000 characters and 60 lines after control characters are removed.');
+      if (closed || !safeAgyText(clean)) throw new DeliveryRefused(`${provider} accepts at most 6000 characters and 60 lines after control characters are removed.`);
       known.add(inputId);
       if (queue?.expiresAt != null && now() >= queue.expiresAt) {
         results.withdrawn.push({ id: inputId, clientId: inputId, reason: 'receiver-closed' });

@@ -4,6 +4,7 @@ import { readdir, readFile, stat as fileStat } from 'node:fs/promises';
 import path from 'node:path';
 import { findExecutable as locate } from './platform-paths.mjs';
 import { PI_SESSION_FILE } from './pi-data.mjs';
+import { MCODE_SESSION_ID } from './mcode-data.mjs';
 
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const refused = (message) => ({ result: 'refused', message });
@@ -29,7 +30,8 @@ export function createOpenLimit(now = Date.now) {
 }
 
 export function resumeProgram(provider) {
-  return provider === 'claude-desktop-code' ? 'claude' : provider === 'codex' ? 'codex' : provider === 'antigravity' ? 'agy' : provider === 'pi' ? 'pi' : null;
+  return provider === 'claude-desktop-code' ? 'claude' : provider === 'codex' ? 'codex' : provider === 'antigravity' ? 'agy'
+    : provider === 'pi' ? 'pi' : provider === 'mcode' ? 'mcode' : null;
 }
 
 async function piFile(file, platform, stat) {
@@ -52,6 +54,13 @@ export async function liveSessionProcess(name, id, { procDir = '/proc', uid = pr
     } catch { /* The process ended or its command line is private. */ }
   }
   return false;
+}
+
+function mcodeProfile(dataDir) {
+  const base = path.basename(dataDir || '');
+  if (!base.startsWith('.minimax-')) return [];
+  const profile = base.slice(9);
+  return /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(profile) ? ['--profile', profile] : [];
 }
 
 // A Pi session opens in a new tab of its own Windows Terminal window, so phase 2 can find that window by name.
@@ -80,14 +89,14 @@ export async function resumeSession(row, dataDir, {
 } = {}) {
   const { provider, externalId, cwd } = row;
   const pi = provider === 'pi';
+  const mcode = provider === 'mcode';
   if (platform !== 'linux' && !(pi && platform === 'win32')) {
     return refused(pi ? 'Opening Pi sessions needs kitty on Linux or Windows Terminal on Windows.' : 'CLI resume needs kitty on Linux.');
   }
   const name = resumeProgram(provider);
   const file = pi ? row[PI_SESSION_FILE] : '';
-  if (!name || typeof externalId !== 'string' || (pi ? !(await piFile(file, platform, stat)) : !UUID.test(externalId))) {
-    return refused('ASB cannot open this session.');
-  }
+  const validId = pi ? await piFile(file, platform, stat) : mcode ? MCODE_SESSION_ID.test(externalId) : UUID.test(externalId);
+  if (!name || typeof externalId !== 'string' || !validId) return refused('ASB cannot open this session.');
   if (platform === 'linux' && await liveSessionProcess(name, pi ? file : externalId, { procDir, uid })) return { result: 'live' };
   try {
     if (!(platform === 'win32' ? path.win32 : path).isAbsolute(cwd) || !(await stat(cwd)).isDirectory()) return refused('The session folder is gone.');
@@ -100,8 +109,9 @@ export async function resumeSession(row, dataDir, {
   const env = { ...process.env };
   if (name === 'claude') env.CLAUDE_CONFIG_DIR = dataDir;
   if (name === 'codex') env.CODEX_HOME = dataDir;
-  const action = name === 'claude' ? '--resume' : name === 'codex' ? 'resume' : pi ? '--session' : '--conversation';
-  const child = spawn(kitty, ['--directory', cwd, binary, action, pi ? file : externalId], { env, detached: true, stdio: 'ignore' });
+  const action = name === 'claude' ? '--resume' : name === 'codex' ? 'resume' : pi || mcode ? '--session' : '--conversation';
+  const child = spawn(kitty, ['--directory', cwd, binary, action, pi ? file : externalId,
+    ...(mcode ? mcodeProfile(dataDir) : [])], { env, detached: true, stdio: 'ignore' });
   await once(child, 'spawn');
   child.unref();
   return { result: 'opened' };

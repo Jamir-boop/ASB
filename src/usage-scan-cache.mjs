@@ -264,7 +264,7 @@ export async function saveUsageCache(file, cache, options) {
 
 export const USAGE_SESSIONS_VERSION = 1;
 export const MAX_SESSION_PARTS = 500_000;
-const USAGE_APPS = new Set([...Object.keys(FORMATS), 'opencode', 'antigravity']);
+const USAGE_APPS = new Set([...Object.keys(FORMATS), 'opencode', 'antigravity', 'mcode']);
 const TOKEN_KEYS = ['uncached', 'cacheRead', 'cacheWrite', 'output'];
 
 // The session parts of the last completed scan: the app, model, and session ID strings once each, then per part their

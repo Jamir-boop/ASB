@@ -252,6 +252,14 @@ Limits:
 - ASB cannot rename or archive Pi sessions.
 - On Windows, ASB focuses a live Pi session only in the Windows Terminal window that ASB opened for it. A Pi that you started in Windows Terminal yourself cannot be focused, and ASB never starts a second Pi for a live session.
 
+## MiniMax Code
+
+ASB lists MiniMax Code (mcode) sessions of the last 7 days from its read-only v2 SQLite store. The data folder is MINIMAX_DATA_DIR, else MAVIS_DATA_DIR, else ~/.minimax-<MINIMAX_PROFILE> for a non-default profile, else ~/.minimax. Rows use the stored session title, else MiniMax Code session <8 hex>; ASB never uses message text as a title. A live turn lease shows Working, a started session without one shows Unknown, and a pending ask_user request shows Waiting. With Send message text to phones on, the phone can read messages.jsonl chat. Usage reads local_runtime_token_usage. The search filter mcode: selects MiniMax Code.
+
+On Linux, ASB opens a session in kitty with mcode --session <id>. A profile-style ~/.minimax-<name> source adds --profile <name>. ASB does not support mcode on Windows.
+
+ASB does not write the mcode store, rename or archive sessions, answer questions or approvals, or send messages without the separate opt-in hook and Bridge. The optional Linux Bridge installs only explicit ASB-owned hook and MCP entries, with backups. It is off by default.
+
 ## Support by app
 
 | App | Cards | Status | Questions | Approvals | Phone answers | Open | Messages | Background | Usage | Rename | Archive | Windows |
@@ -263,6 +271,7 @@ Limits:
 | OpenCode 2 | ✓ | ✓ | ✓ with ASB Bridge | ✓ with ASB Bridge | ✓ with ASB Bridge | ✓ Linux, opens in kitty | ✓ no reference sends to it | ✓ | ✓ | ✗ ASB work | ✗ ASB work | ✓ |
 | Antigravity CLI | ✓ with the hook | ✓ with the hook | ✓ with the hook | ✓ Linux, with the hook and kitty remote control | ✓ Linux, with the hook and kitty remote control | ✓ live kitty sessions, with remote control | ✓ ASB Bridge; idle kitty with a file socket or at Stop | ✓ subagents only | ✓ | ✗ Not checked | ✗ Not checked | ✓ cards and status, with the hook |
 | Pi | ✓ | ✓ with the ASB Pi extension | ✗ Pi: no question tool | ✗ Pi: no approval gate | ✗ Pi: no question tool | ✓ Linux kitty, Windows Terminal | ✓ with the ASB Pi extension and Bun | ✗ Not checked | ✓ | ✗ Not planned | ✗ Not planned | ✓ no kitty focus |
+| MiniMax Code | ✓ | ✓ SQLite and turn leases | ✓ pending state only | ✗ Not supported | ✗ Not supported | ✓ Linux kitty | ✓ with the opt-in hook and ASB Bridge | ✗ Not supported | ✓ | ✗ Not planned | ✗ Not planned | ✗ Not supported |
 | Claude Code on the web | ✓ Claude app cache | ✓ fresh cache only | ✓ one signal | ✓ one signal | ✗ Not planned: login | ✓ | ✗ Anthropic: cloud only | ✗ Anthropic: cloud only | ✗ Anthropic: cloud only | ✗ Not planned: login | ✗ Not planned: login | ✗ ASB work: cache format |
 
 ✓ works. ✗ not yet: the note says what it waits on. "ASB work" means only ASB code is missing. Rename and Archive mean from the board.

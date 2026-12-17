@@ -120,11 +120,11 @@ val USAGE_PERIODS = listOf("24h", "7d", "30d", "90d", "all")
 
 /** The apps in chart order; "" is Other. */
 val APP_ORDER = listOf("codex", "claude", "opencode")
-val USAGE_APP_ORDER = APP_ORDER + listOf("antigravity", "grok", "pi")
+val USAGE_APP_ORDER = APP_ORDER + listOf("antigravity", "grok", "pi", "mcode")
 
 val MACHINE_HUES = listOf("#b692c3", "#7cc48a", "#00898a", "#d6a15e", "#e38fb0", "#b4b86c")
 val APP_COLORS = mapOf("codex" to "#c9ccd1", "claude" to "#d97757", "opencode" to "#7d848c",
-    "antigravity" to "#4f8fe0", "grok" to "#e8e46a", "pi" to "#c678dd", "" to "#5d6268")
+    "antigravity" to "#4f8fe0", "grok" to "#e8e46a", "pi" to "#c678dd", "mcode" to "#e0705a", "" to "#5d6268")
 val TOKEN_TYPES = listOf("cacheRead" to "Cache read", "cacheWrite" to "Cache write", "uncached" to "Uncached input", "output" to "Output")
 
 fun periodLabel(period: String): String = when (period) {
@@ -146,6 +146,7 @@ fun appLabel(app: String): String = when (app) {
     "antigravity" -> "Antigravity"
     "grok" -> "Grok"
     "pi" -> "Pi"
+    "mcode" -> "MiniMax Code"
     else -> "Other"
 }
 

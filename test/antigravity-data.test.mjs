@@ -391,7 +391,7 @@ test('Antigravity CLI is a default source with fixed folder, no launcher, the ei
   await writeFile(configPath, JSON.stringify({ version: 1, sources: stored }));
   const old = new AppSourceRegistry({ homeDir, env, platform: 'linux', configPath, discoverPersonal: false });
   assert.equal((await old.read()).at(-1).id, 'antigravity');
-  const full = [...stored, ...[1, 2, 3, 4].map((n) => ({ id: `claude-extra-${n}`, provider: 'claude-desktop-code', label: `Extra ${n}`,
+  const full = [...stored, ...[1, 2, 3].map((n) => ({ id: `claude-extra-${n}`, provider: 'claude-desktop-code', label: `Extra ${n}`,
     dataDir: path.join(homeDir, `extra-${n}`), projectsDir: path.join(homeDir, `extra-${n}`, 'projects'), launcher: '/usr/bin/claude', enabled: false }))];
   await writeFile(configPath, JSON.stringify({ version: 1, sources: full }));
   const eight = new AppSourceRegistry({ homeDir, env, platform: 'linux', configPath, discoverPersonal: false });

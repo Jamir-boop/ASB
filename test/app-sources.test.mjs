@@ -77,7 +77,7 @@ test('source names come from labels, stay unique against names and ids, and are 
   await registry.update(source(path.join(homeDir, 'symbols'), { label: '!!!' }));
   const report = await registry.report({});
   const symbols = report.sources.find((item) => item.label === '!!!');
-  assert.deepEqual(report.sources.map((item) => item.name), ['main', 'claude-desktop-code', 'opencode', 'antigravity-cli', 'pi', 'work-profile', symbols.id]);
+  assert.deepEqual(report.sources.map((item) => item.name), ['main', 'claude-desktop-code', 'opencode', 'antigravity-cli', 'pi', 'minimax-code', 'work-profile', symbols.id]);
   assert.equal(sourceName({ id: 'x', label: `${'a'.repeat(79)} b` }), 'a'.repeat(79));
   assert.equal(report.revision, appSourcesRevision(await registry.read()));
   assert.ok(JSON.parse(await readFile(registry.configPath, 'utf8')).sources.every((item) => !Object.hasOwn(item, 'name')));
@@ -107,7 +107,7 @@ test('queued source changes check the current revision and stale edits or remova
   await assert.rejects(registry.update({ ...edit, label: 'Stale label' }, current), { statusCode: 409 });
   assert.equal((await registry.read()).at(-1).label, 'External label');
   await registry.remove(edit.id, appSourcesRevision(await registry.read()));
-  assert.equal((await registry.read()).length, 5);
+  assert.equal((await registry.read()).length, 6);
 });
 
 test('source edits validate local app paths, protect defaults, and save only ASB settings with owner access', async (t) => {
@@ -145,7 +145,7 @@ test('source edits validate local app paths, protect defaults, and save only ASB
   await registry.update({ ...builtinEdit, enabled: false });
   assert.equal((await registry.read())[0].enabled, false);
   await registry.remove(added.id);
-  assert.equal((await registry.read()).length, 5);
+  assert.equal((await registry.read()).length, 6);
 });
 
 test('version 1 settings without colors or marker flags gain defaults without changing stored settings or profile IDs', async (t) => {
@@ -232,7 +232,7 @@ test('the registry rejects the same real store and caps source count, including 
   await mkdir(linked);
   await link(path.join(dataDir, 'state_5.sqlite'), path.join(linked, 'state_5.sqlite'));
   await assert.rejects(registry.update(source(linked)), /already registered/);
-  for (let index = 6; index < MAX_APP_SOURCES; index += 1) await registry.update(source(path.join(homeDir, `missing-${index}`)));
+  for (let index = 7; index < MAX_APP_SOURCES; index += 1) await registry.update(source(path.join(homeDir, `missing-${index}`)));
   assert.equal((await registry.read()).length, MAX_APP_SOURCES);
   await assert.rejects(registry.update(source(path.join(homeDir, 'one-too-many'))), /up to 8/);
 });
@@ -277,11 +277,11 @@ test('initial Personal discovery needs its known store and launcher, and never c
   assert.equal(personal.color, '#b28f80');
   assert.notEqual(personal.color, concurrent[0].find((item) => item.id === 'codex').color);
   await registry.remove(personal.id);
-  assert.equal((await new AppSourceRegistry({ homeDir, env: {}, platform: 'linux' }).read()).length, 5);
+  assert.equal((await new AppSourceRegistry({ homeDir, env: {}, platform: 'linux' }).read()).length, 6);
   await rm(registry.configPath);
   await rm(launcher);
   const missingLauncher = new AppSourceRegistry({ homeDir, env: {}, platform: 'linux' });
-  assert.equal((await missingLauncher.read()).length, 5);
+  assert.equal((await missingLauncher.read()).length, 6);
   await assert.rejects(stat(registry.configPath), { code: 'ENOENT' });
 });
 
@@ -311,8 +311,9 @@ test('settings that ASB cannot use are kept as .bad before the next save', async
     assert.equal(await readFile(`${registry.configPath}.bad`, 'utf8'), content);
     assert.equal(registry.warning, '');
     assert.deepEqual(JSON.parse(await readFile(registry.configPath, 'utf8')).sources, await registry.read());
+    await registry.remove((await registry.read()).at(-1).id);
   }
-  await registry.remove((await registry.read())[5].id);
+  await registry.remove((await registry.read())[6].id);
   assert.equal(await readFile(`${registry.configPath}.bad`, 'utf8'), '{"version":1,"sources":[');
 });
 
@@ -383,7 +384,8 @@ test('enabled sources load independently and Claude uses its registered profile 
   await mkdir(failed);
   await mkdir(claudeDir);
   await registry.update(source(failed));
-  await registry.update(source(path.join(homeDir, 'disabled'), { enabled: false }));
+  const { builtin: _mcodeBuiltin, ...mcode } = (await registry.read()).find((item) => item.provider === 'mcode');
+  await registry.update({ ...mcode, enabled: false });
   await registry.update(source(claudeDir, { provider: 'claude-desktop-code', projectsDir }));
   const sources = await registry.read();
   const dashboard = await loadSwitchboardDashboard({ sources, nowMs: now,
@@ -402,9 +404,9 @@ test('enabled sources load independently and Claude uses its registered profile 
   assert.equal(dashboard.threads[0].appDeepLink, `claude://code/continue?session=local_${uuid}`);
   assert.equal(dashboard.threads[0].sourceColor, sources.at(-1).color);
   const report = await registry.report(dashboard);
-  assert.deepEqual(report.sources.map((item) => item.status), ['missing', 'missing', 'missing', 'missing', 'missing', 'error', 'disabled', 'ready']);
+  assert.deepEqual(report.sources.map((item) => item.status), ['missing', 'missing', 'missing', 'missing', 'missing', 'disabled', 'error', 'ready']);
   assert.equal(report.sources.at(-1).sessionCount, 1);
-  assert.deepEqual(report.sources.map((item) => [item.sourceNumber, item.sourceCount]), [[1, 3], [1, 2], [1, 1], [1, 1], [1, 1], [2, 3], [3, 3], [2, 2]]);
+  assert.deepEqual(report.sources.map((item) => [item.sourceNumber, item.sourceCount]), [[1, 2], [1, 2], [1, 1], [1, 1], [1, 1], [1, 1], [2, 2], [2, 2]]);
   assert.deepEqual([dashboard.threads[0].sourceNumber, dashboard.threads[0].sourceCount], [2, 2]);
   dashboard.providers.at(-1).status = 'warning';
   assert.equal((await registry.report(dashboard)).sources.at(-1).status, 'warning');
@@ -597,7 +599,7 @@ test('source APIs enforce exact bodies and local actions, refresh rows, and upda
   const initialResponse = await fetch(`${server.base}/api/sources`);
   assert.equal(initialResponse.status, 200);
   const initialSources = (await initialResponse.json()).sources;
-  assert.deepEqual(initialSources.map((item) => item.color), ['#8296b4', '#a28caa', '#899e91', '#ae9c78', '#c678dd']);
+  assert.deepEqual(initialSources.map((item) => item.color), ['#8296b4', '#a28caa', '#899e91', '#ae9c78', '#c678dd', '#e0705a']);
   assert.ok(initialSources.every((item) => item.showMarker === true));
   const otherOrigin = await server.post('/api/sources', { source: source(extraDir) }, { origin: 'http://example.test' });
   assert.equal(otherOrigin.status, 403);
@@ -797,6 +799,7 @@ test('a saved file that already has eight sources stays valid and does not gain 
   const sources = await full.read();
   assert.equal(sources.length, MAX_APP_SOURCES);
   assert.equal(sources.some((item) => item.id === 'opencode' || item.provider === 'opencode'), false);
+  assert.equal(sources.some((item) => item.id === 'mcode' || item.provider === 'mcode'), false);
   assert.equal(full.warning, '');
 });
 
@@ -804,12 +807,16 @@ test('OpenCode is the third default source, old settings gain it in memory, and 
   const { registry, homeDir, source, launcher } = await fixture(t);
   const defaults = await registry.read();
   assert.deepEqual(defaults.map((item) => [item.id, item.provider, item.builtin]),
-    [['codex', 'codex', true], ['claude-desktop-code', 'claude-desktop-code', true], ['opencode', 'opencode', true], ['antigravity', 'antigravity', true], ['pi', 'pi', true]]);
+    [['codex', 'codex', true], ['claude-desktop-code', 'claude-desktop-code', true], ['opencode', 'opencode', true], ['antigravity', 'antigravity', true], ['pi', 'pi', true], ['mcode', 'mcode', true]]);
   const openCode = defaults[2];
   assert.deepEqual(openCode, { id: 'opencode', provider: 'opencode', label: 'OpenCode', dataDir: path.join(homeDir, '.local', 'share', 'opencode'),
     launcher: '', enabled: true, builtin: true, color: '#899e91', showMarker: true });
   assert.deepEqual(defaults[4], { id: 'pi', provider: 'pi', label: 'Pi', dataDir: path.join(homeDir, '.pi', 'agent', 'sessions'),
     launcher: '', enabled: true, builtin: true, color: '#c678dd', showMarker: true });
+  assert.deepEqual(defaults[5], { id: 'mcode', provider: 'mcode', label: 'MiniMax Code', dataDir: path.join(homeDir, '.minimax'),
+    launcher: '', enabled: true, builtin: true, color: '#e0705a', showMarker: true });
+  assert.equal(new AppSourceRegistry({ homeDir, env: { MINIMAX_DATA_DIR: '/mcode-data' }, platform: 'linux', discoverPersonal: false })
+    .sources.find((item) => item.id === 'mcode').dataDir, '/mcode-data');
   assert.equal(new AppSourceRegistry({ homeDir, env: { PI_CODING_AGENT_SESSION_DIR: '/pi-sessions' }, platform: 'linux', discoverPersonal: false })
     .sources.find((item) => item.id === 'pi').dataDir, '/pi-sessions');
   const xdg = new AppSourceRegistry({ homeDir, env: { XDG_DATA_HOME: path.join(homeDir, 'xdg') }, platform: 'linux', discoverPersonal: false });

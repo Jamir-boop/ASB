@@ -4,16 +4,19 @@ import { cutText } from './activity-messages.mjs';
 import { chatBefore, chatFileEnd, chatFileIdentity, chatPage, CHAT_POSITION, filePosition,
   fitChatTurns, fitClaudeTools, readChatTail, recordAtMs } from './claude-chat.mjs';
 
-export function parsePiChat(text, { tools = false, offset = 0 } = {}) {
+const piMessage = (entry) => entry?.type === 'message' ? entry.message : null;
+
+export function parsePiChat(text, { tools = false, offset = 0, messageFrom = piMessage } = {}) {
   const items = [];
   for (const line of text.split('\n')) {
     const start = offset;
     offset += Buffer.byteLength(line) + 1;
     let entry;
     try { entry = JSON.parse(line); } catch { continue; }
-    if (entry?.type !== 'message' || !entry.message) continue;
-    const { role, content, isError, toolName } = entry.message;
-    const atMs = recordAtMs(entry);
+    const message = messageFrom(entry);
+    if (!message) continue;
+    const { role, content, isError, toolName } = message;
+    const atMs = recordAtMs(entry) || recordAtMs(message);
     const tool = (value, state) => {
       if (typeof value !== 'string') return;
       const name = [...value.split('\n')[0].replace(/[\x00-\x1f\x7f-\x9f]/g, '').trim()].slice(0, 64).join('');

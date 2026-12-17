@@ -7,3 +7,4 @@ export function agyMailboxDir(env?: NodeJS.ProcessEnv): string | null;
 export function privateAgyMailbox(dir: string | null): Promise<boolean>;
 export function readAgyMailboxFile(file: string): Promise<{ text: string; at: number } | null>;
 export function takeAgyMailbox(hook: { conversationId: string; continuationActive?: boolean }, env?: NodeJS.ProcessEnv): Promise<string | null>;
+export function takeMailbox(hook: { conversationId: string; continuationActive?: boolean }, options: { dir: string | null; idPattern: RegExp }): Promise<string | null>;

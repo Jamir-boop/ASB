@@ -81,7 +81,7 @@ const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const bridgeRuntimeFiles = [
   '.agents/plugins/marketplace.json', 'bridge/.codex-plugin/plugin.json', 'bridge/.mcp.json',
   'bridge/hooks/hooks.json', 'bridge/dist/server.js', 'bridge/dist/hook.js', 'bridge/dist/relay.js',
-  'bridge/dist/opencode.js', 'bridge/dist/agy.js', 'bridge/dist/pi.js', 'bridge/dist/pi-host.js', 'bridge/LICENSE',
+  'bridge/dist/opencode.js', 'bridge/dist/agy.js', 'bridge/dist/mcode.js', 'bridge/dist/pi.js', 'bridge/dist/pi-host.js', 'bridge/LICENSE',
   'bridge/agent-skills/claude/bridge/SKILL.md', 'bridge/agent-skills/codex/bridge/SKILL.md',
   'bridge/agent-skills/opencode/bridge/SKILL.md',
   'bridge/agent-skills/codex/bridge/agents/openai.yaml', 'scripts/asb-bridge.mjs',
@@ -541,7 +541,7 @@ test('the npm package has the runtime files, the asb command, and no tests, docu
 
 const panelNames = ['metadata.json', 'extension.js', 'model.js', 'stylesheet.css', 'icons/asb-chat-symbolic.svg',
   'icons/asb-claude-symbolic.svg', 'icons/asb-openai-symbolic.svg', 'icons/asb-opencode-symbolic.svg', 'icons/asb-antigravity-symbolic.svg',
-  'icons/asb-pi-symbolic.svg'].sort();
+  'icons/asb-pi-symbolic.svg', 'icons/asb-mcode-symbolic.svg'].sort();
 const panelFolder = (options) => path.join(options.dataDir, 'gnome-shell/extensions', PANEL_UUID);
 const panelOptions = async (t) => {
   const temporary = await mkdtemp(path.join(os.tmpdir(), 'asb-panel-package-'));

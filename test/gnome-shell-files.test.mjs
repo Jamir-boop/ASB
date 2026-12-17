@@ -6,7 +6,7 @@ import {MACHINE_HUES, providerIcon} from '../gnome-shell/model.js';
 const read = async path => (await readFile(new URL(path, import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
 
 test('GNOME symbolic icons are byte copies of the board icons', async () => {
-  for (const name of ['chat', 'claude', 'openai', 'opencode', 'antigravity']) {
+  for (const name of ['chat', 'claude', 'openai', 'opencode', 'antigravity', 'mcode']) {
     const filename = `asb-${name}-symbolic.svg`;
     assert.deepEqual(await readFile(new URL(`../gnome-shell/icons/${filename}`, import.meta.url)),
       await readFile(new URL(`../assets/icons/${filename}`, import.meta.url)));

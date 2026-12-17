@@ -1,0 +1,50 @@
+import { promises as fs } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { MCODE_SESSION_ID } from './mcode-data.mjs';
+import { validAgyRecord, readRecord, AGY_LISTEN_ON } from './antigravity-data.mjs';
+import { recordsDir } from './platform-paths.mjs';
+
+// mcode strips XDG variables from hook environments, so Linux always uses the default state folder on both sides.
+export const mcodeRecordsDir = (env = process.env, homeDir = os.homedir(), platform = process.platform) => platform === 'win32'
+  ? recordsDir('mcode', env, homeDir, platform) : path.join(homeDir, '.local', 'state', 'asb', 'mcode');
+const statFields = (text) => text.slice(text.lastIndexOf(') ') + 2).split(' ');
+const readProc = (pid, name) => fs.readFile('/proc/' + pid + '/' + name, 'utf8');
+const digits = (value, max) => typeof value === 'string' && new RegExp('^[0-9]{1,' + max + '}$').test(value);
+
+export async function mcodeProcess(parentPid = process.ppid, read = readProc) {
+  try {
+    let pid = parentPid;
+    for (let level = 0; level < 10; level++) {
+      const current = Number(statFields(await read(pid, 'stat'))[1]);
+      if (!Number.isInteger(current) || current <= 1) return null;
+      pid = current;
+      const argv = (await read(pid, 'cmdline')).split(String.fromCharCode(0));
+      if (!argv.some((arg) => path.basename(arg) === 'mcode' || arg.includes('.minimax-code'))) continue;
+      const ticks = statFields(await read(pid, 'stat'))[19];
+      if (!/^[0-9]{1,20}$/.test(ticks || '')) return null;
+      const record = { agyPid: pid, agyStartTicks: ticks };
+      const environ = (await read(pid, 'environ')).split(String.fromCharCode(0));
+      for (const item of environ) {
+        const index = item.indexOf('=');
+        const key = item.slice(0, index), value = item.slice(index + 1);
+        if (key === 'KITTY_WINDOW_ID' && digits(value, 10)) record.kittyWindowId = value;
+        if (key === 'KITTY_PID' && digits(value, 10)) record.kittyPid = value;
+        if (key === 'KITTY_LISTEN_ON' && value.length <= 300 && AGY_LISTEN_ON.test(value)) record.kittyListenOn = value;
+      }
+      return record;
+    }
+  } catch { /* The process ended or its command line is private. */ }
+  return null;
+}
+
+export async function readMcodeRecords(dataDir, homeDir = os.homedir()) {
+  const records = [];
+  for (const name of await fs.readdir(dataDir).catch(() => [])) {
+    const id = name.slice(0, -5);
+    if (!name.endsWith('.json') || !MCODE_SESSION_ID.test(id) || id !== id.toLowerCase()) continue;
+    const record = await readRecord(path.join(dataDir, name));
+    if (validAgyRecord(record, id, homeDir)) records.push(record);
+  }
+  return records;
+}

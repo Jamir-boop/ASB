@@ -37,7 +37,7 @@ const phoneInputSchema = z.strictObject({
 export type PhoneInputFrame = z.infer<typeof phoneInputSchema>;
 export function supportsPhoneInput(peer: Peer) {
   return peer.peerFeatures.includes('phone-input')
-    && ['codex-asb-bridge', 'opencode-asb-bridge', 'agy-asb-bridge', 'pi-asb-bridge'].some(entrypoint => entrypoint === peer.entrypoint);
+    && ['codex-asb-bridge', 'opencode-asb-bridge', 'agy-asb-bridge', 'pi-asb-bridge', 'mcode-asb-bridge'].some(entrypoint => entrypoint === peer.entrypoint);
 }
 
 // Separate from peer user frames so an older receiver rejects it instead of showing raw text as a peer message.

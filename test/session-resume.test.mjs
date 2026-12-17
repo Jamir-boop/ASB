@@ -147,3 +147,39 @@ test('pi: a live Pi process with the session file in its argv is live', { skip: 
   }
   assert.deepEqual(await resumeSession(piRow, '', { ...piIo, ...options, spawn: assert.fail }), { result: 'live' });
 });
+
+
+const mcodeRow = { provider: 'mcode', cwd: '/some folder', externalId: 'mvs_00000000000000000000000000000001', title: 'Fix it' };
+
+test('mcode: Linux opens the session ID and passes only a profile-style source folder', async () => {
+  assert.equal(resumeProgram('mcode'), 'mcode');
+  for (const [dataDir, suffix] of [['/home/test/.minimax', []], ['/home/test/.minimax-work', ['--profile', 'work']]]) {
+    const spawn = fakeChild((...args) => {
+      assert.deepEqual(args, ['/bin/kitty', ['--directory', mcodeRow.cwd, '/bin/mcode', '--session', mcodeRow.externalId, ...suffix],
+        { env: { ...process.env }, detached: true, stdio: 'ignore' }]);
+    });
+    assert.equal((await resumeSession(mcodeRow, dataDir, { ...io, spawn })).result, 'opened');
+  }
+});
+
+test('mcode: rejects a bad ID, other platforms, and missing programs', async () => {
+  for (const [row, options, message] of [
+    [{ ...mcodeRow, externalId: 'mvs_bad' }, {}, 'ASB cannot open this session.'],
+    [mcodeRow, { platform: 'darwin' }, 'CLI resume needs kitty on Linux.'],
+    [mcodeRow, { platform: 'win32' }, 'CLI resume needs kitty on Linux.'],
+    [mcodeRow, { findExecutable: (name) => name === 'kitty' ? '/kitty' : '' }, 'mcode is not installed.'],
+  ]) assert.deepEqual(await resumeSession(row, '', { ...io, ...options, spawn: assert.fail }), { result: 'refused', message });
+});
+
+test('mcode: a live mcode process with the exact session ID is live', { skip: process.platform === 'win32' && 'needs /proc' }, async (t) => {
+  const procDir = await mkdtemp(path.join(os.tmpdir(), 'fake-mcode-proc-'));
+  t.after(() => rm(procDir, { force: true, recursive: true }));
+  await mkdir(path.join(procDir, '101'));
+  const cmdline = path.join(procDir, '101', 'cmdline');
+  const options = { procDir, uid: process.getuid() };
+  await writeFile(cmdline, ['/usr/bin/mcode', '--session', `${mcodeRow.externalId}x`].join('\0'));
+  assert.equal(await liveSessionProcess('mcode', mcodeRow.externalId, options), false);
+  await writeFile(cmdline, ['/usr/bin/mcode', '--session', mcodeRow.externalId].join('\0'));
+  assert.equal(await liveSessionProcess('mcode', mcodeRow.externalId, options), true);
+  assert.deepEqual(await resumeSession(mcodeRow, '', { ...io, ...options, spawn: assert.fail }), { result: 'live' });
+});

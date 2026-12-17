@@ -7,12 +7,13 @@ import { discoverCodexStateDatabase } from './codex-data.mjs';
 import { configDir } from './platform-paths.mjs';
 import { agyRecordsDir } from './antigravity-data.mjs';
 import { piSessionsDir } from './pi-data.mjs';
+import { mcodeDataDir } from './mcode-data.mjs';
 
 export const MAX_APP_SOURCES = 8;
-const PROVIDERS = ['codex', 'claude-desktop-code', 'opencode', 'antigravity', 'pi'];
-const BUILTIN_IDS = ['codex', 'claude-desktop-code', 'opencode', 'antigravity', 'pi'];
+const PROVIDERS = ['codex', 'claude-desktop-code', 'opencode', 'antigravity', 'pi', 'mcode'];
+const BUILTIN_IDS = ['codex', 'claude-desktop-code', 'opencode', 'antigravity', 'pi', 'mcode'];
 // The default sources with a fixed folder and no launcher, added in memory to a settings file that lacks them.
-const FIXED_IDS = ['opencode', 'antigravity', 'pi'];
+const FIXED_IDS = ['opencode', 'antigravity', 'pi', 'mcode'];
 const SOURCE_FIELDS = ['id', 'provider', 'label', 'dataDir', 'launcher', 'enabled', 'projectsDir', 'remoteClaude', 'color', 'showMarker'];
 const REMOTE_CLAUDE = ['auto', 'bridge', 'native'];
 const SOURCE_COLORS = ['#8296b4', '#b28f80', '#a28caa', '#899e91'];
@@ -26,6 +27,7 @@ function defaultSourceColor(id) {
   if (id === 'opencode') return SOURCE_COLORS[3];
   if (id === 'antigravity') return '#ae9c78';
   if (id === 'pi') return '#c678dd';
+  if (id === 'mcode') return '#e0705a';
   return SOURCE_COLORS[createHash('sha256').update(id).digest()[0] % SOURCE_COLORS.length];
 }
 
@@ -68,6 +70,7 @@ export function defaultAppSources({ homeDir = os.homedir(), env = process.env, p
     { id: 'antigravity', provider: 'antigravity', label: 'Antigravity CLI',
       dataDir: agyRecordsDir(env, homeDir, platform), launcher: '', enabled: true, builtin: true },
     { id: 'pi', provider: 'pi', label: 'Pi', dataDir: piSessionsDir({ env, homeDir }), launcher: '', enabled: true, builtin: true },
+    { id: 'mcode', provider: 'mcode', label: 'MiniMax Code', dataDir: mcodeDataDir({ env, homeDir }), launcher: '', enabled: true, builtin: true },
   ].map((source) => ({ ...source, color: defaultSourceColor(source.id), showMarker: true }));
 }
 
