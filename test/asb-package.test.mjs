@@ -258,7 +258,7 @@ test('release payloads are reproducible and the user installer preserves other f
   assert.equal(await readFile(desktop, 'utf8'), 'User replacement\n');
 });
 
-test('package commands reject extra arguments before checks or writes and install only prints the bridge hint', async (t) => {
+test('package commands reject extra arguments before checks or writes and install skips unavailable defaults', async (t) => {
   const temporary = await mkdtemp(path.join(os.tmpdir(), 'asb-package-bridge-'));
   t.after(() => rm(temporary, { recursive: true, force: true }));
   const source = path.join(temporary, 'source');
@@ -275,8 +275,6 @@ test('package commands reject extra arguments before checks or writes and instal
   await writeFile(packageScript, code.slice(0, start)
     + 'export async function checkRuntime() { await writeFile(process.env.ASB_PACKAGE_TEST_LOG, "runtime\\n", { flag: "a" }); return { nodeExecutable: process.execPath, pythonExecutable: "/usr/bin/python3" }; }\n'
     + code.slice(end));
-  await writeFile(path.join(source, 'scripts/asb-bridge.mjs'),
-    'import { appendFileSync } from "node:fs"; appendFileSync(process.env.ASB_PACKAGE_TEST_LOG, "bridge\\n");\n');
   const home = path.join(temporary, 'home');
   const log = path.join(temporary, 'actions.log');
   const staged = path.join(temporary, 'staged');
@@ -309,6 +307,49 @@ test('package commands reject extra arguments before checks or writes and instal
   assert.ok((await lstat(path.join(home, '.local/bin/asb'))).isFile());
   await assert.rejects(lstat(path.join(env.XDG_DATA_HOME, 'asb/.install-lock')), { code: 'ENOENT' });
   assert.deepEqual(await readdir(path.dirname(installedRoot)), [version]);
+});
+
+test('package install and updates add the agy hook and Bridge, honor off and warn on failure', async (t) => {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'asb-package-agy-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const binDir = path.join(home, 'bin');
+  const env = { HOME: home, PATH: binDir, XDG_CONFIG_HOME: path.join(home, 'config') };
+  const lines = [];
+  const options = { sourceRoot, dataDir: path.join(home, 'data'), binDir, env, check: async () => ({ boardOk: false }),
+    print: (line) => lines.push(line) };
+  await mkdir(binDir);
+  await mkdir(path.join(home, '.gemini'));
+  await writeFile(path.join(binDir, 'bun'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  const agy = path.join(binDir, 'agy');
+  await writeFile(agy, `#!/bin/sh
+if [ "$2" = add ]; then echo "$@" >> "$HOME/calls"; fi
+`, { mode: 0o755 });
+  const { launcher } = await install(options);
+  assert.ok((await readFile(path.join(home, '.gemini/config/hooks.json'), 'utf8')).includes(launcher));
+  assert.ok((await readFile(path.join(home, 'calls'), 'utf8')).startsWith('mcp add asb-bridge '));
+  assert.deepEqual(lines, ['Turned on: Antigravity CLI sessions (agy found). To turn it off: asb features remove agy-sessions.']);
+  const file = path.join(env.XDG_CONFIG_HOME, 'asb/features.json');
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(file, '{"version":1,"off":["agy-sessions"]}');
+  await writeFile(agy, '#!/bin/sh\nexit 1\n');
+  await install(options);
+  assert.equal(lines.length, 1);
+  await rm(file);
+  await install(options);
+  assert.match(lines.at(-1), /^Warning: Antigravity CLI sessions: agy mcp add failed/);
+});
+
+test('npm postinstall applies defaults only to a global install with its own launcher', async (t) => {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'asb-npm-agy-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  await mkdir(path.join(home, '.gemini'));
+  const hooks = path.join(home, '.gemini/config/hooks.json');
+  const run = (global) => execFileSync(process.execPath, [path.join(sourceRoot, 'scripts/asb-features.mjs')], { encoding: 'utf8',
+    env: { HOME: home, PATH: home, ASB_INSTALLED_LAUNCHER: '/other/asb', npm_lifecycle_event: 'postinstall', npm_config_global: global } });
+  assert.equal(run('false'), '');
+  await assert.rejects(lstat(hooks), { code: 'ENOENT' });
+  assert.match(run('true'), /Warning: Antigravity CLI sessions: ASB Bridge needs agy on PATH/);
+  assert.ok((await readFile(hooks, 'utf8')).includes(path.join(sourceRoot, 'scripts/asb.mjs')));
 });
 
 test('the install check refuses without the engine tier and continues without the window', async (t) => {

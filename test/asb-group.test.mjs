@@ -258,8 +258,8 @@ const BRIDGE_ONLY = 'The board is not set up. To add it, run: asb setup --only b
 const BRIDGE_FAILURE = 'asb setup: ASB Bridge is not installed for every app. Fix the warnings above, then run asb setup --only bridge.';
 const EXISTING_BRIDGE = 'Setup does not change an existing ASB Bridge. To see its state, run: asb bridge status';
 const LATER = 'To add features later, run asb features add <id>, or open Preferences > Features.';
-const PROMPT = 'Enter numbers, or press Enter for none: ';
-const FEATURE_LINES = ['ASB is set up: the board lists and opens your sessions.', 'Add features? Each one is off until you pick it.',
+const PROMPT = 'Enter numbers, or press Enter for no other features: ';
+const FEATURE_LINES = ['ASB is set up: the board lists and opens your sessions.', 'Some features are on by default. Add other features?',
   '  1. ASB Bridge (not available)', '  2. Phone access (off)', '  3. Phone answers and approvals (not available)',
   '  4. Antigravity CLI sessions (not available)', '  5. GNOME top bar (not available)', '  6. Machine group (off)',
   '  7. AI accounts (off)'];
@@ -434,7 +434,7 @@ test('asb setup rejects invalid numbers before adding any feature', async (t) =>
   }
 });
 
-test('asb setup --yes only installs autostart and waits for the engine', async (t) => {
+test('asb setup --yes only installs autostart and waits for the engine when agy is unavailable', async (t) => {
   const state = await fixture(t);
   const input = new Readable({ read() { assert.fail('--yes must not read input'); } });
   let calls = 0;

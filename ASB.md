@@ -554,7 +554,7 @@ Keep `--install-links`: without it, npm 11 links the package to a temporary fold
 
 1. It prints the checks of `asb doctor`. It stops when the engine cannot run (Node.js without built-in SQLite). A missing window does not stop it; the checks then show how to install it.
 2. It writes the autostart value and starts the engine, then waits up to 20 s for the engine to answer.
-3. It lists the features with their state and asks which to add. Each feature is off until you pick it, and an empty answer adds none. `--add <id>[,<id>...]` adds features with no question, and `--yes` adds none. Setup never turns a feature off.
+3. It lists the features with their state and asks which to add. If agy has run, setup selects the agy hook unless you turned it off with `asb features remove agy-sessions` or Preferences > Features. Windows does not support ASB Bridge for agy. An empty answer or `--yes` adds no other features. `--add <id>[,<id>...]` adds the specified features without a question. Setup never turns a feature off.
 
 Phone access lists the network addresses of the PC and asks which to turn on. `--yes` keeps the saved addresses (else the first home network address). `--address <address>` selects an address with no question and adds phone access; you can give it more than once. Then it prints the firewall rule for the selected addresses and the phone port. ASB never runs this rule and never changes the firewall. To let phones and other machines reach ASB, run the rule in an administrator PowerShell. When Windows already allows `node.exe` on private networks, the rule is not needed.
 

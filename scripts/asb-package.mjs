@@ -389,6 +389,11 @@ export async function install(options = {}) {
       finally { process.off('SIGINT', interrupt); process.off('SIGTERM', terminate); }
     }
   }
+  try {
+    const { addDefaultFeatures, featureContext } = await import('./asb-features.mjs');
+    const env = { ...(options.env || process.env), ASB_INSTALLED_LAUNCHER: paths.launcher };
+    await addDefaultFeatures(featureContext({ ...options, env }));
+  } catch (error) { console.warn(`Warning: ${error.message}`); }
   console.log('Optional features (ASB Bridge, phone access, the top bar, and more): run asb features list.');
   return installed;
 }
@@ -603,4 +608,5 @@ export async function main(args = process.argv.slice(2)) {
   }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = await main();
+// Finish module evaluation first: the feature installer imports the panel helpers above.
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main().then((code) => { process.exitCode = code; });

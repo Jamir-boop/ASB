@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { claudeHook, codexHook } from '../scripts/asb-agent.mjs';
+import { addDefaultFeatures, featureContext, listFeatures, changeFeatures } from '../scripts/asb-features.mjs';
 import { instanceRuntimePath } from '../scripts/asb-instance.mjs';
 
 const profiles = [
@@ -119,4 +120,22 @@ test('the installed command passes stdin and args through real Windows shells', 
     });
     assert.deepEqual(JSON.parse(stdout), [['agent', wait], input]);
   }
+});
+
+test('Windows agy sessions default, state and removal use only the hook', async (t) => {
+  const { home, env } = await fixture(t);
+  await mkdir(path.join(home, '.gemini'));
+  const calls = [];
+  const unexpected = () => { calls.push('unexpected'); throw new Error('Unexpected Bridge or command'); };
+  const context = featureContext({ platform: 'win32', env, execFile: unexpected, print: () => {},
+    featuresFile: path.join(home, 'config', 'features.json'), agyStatus: unexpected, bridgeInstall: unexpected, bridgeUninstall: unexpected,
+    bridgeStatus: () => ({ codex: [], claude: {}, opencode: {} }) });
+  const state = async () => (await listFeatures(context)).find(({ id }) => id === 'agy-sessions').state;
+  assert.equal(await state(), 'off');
+  await addDefaultFeatures(context);
+  assert.equal(await state(), 'on');
+  assert.equal((await changeFeatures(['agy-sessions'], 'remove', context))[0].result, 'done');
+  await addDefaultFeatures(context);
+  assert.equal(await state(), 'off');
+  assert.deepEqual(calls, []);
 });

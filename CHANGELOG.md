@@ -4,6 +4,7 @@ ASB has its own release series.
 
 ## Unreleased
 
+- Changed: Setup (including `--yes`) and updates add the agy hook by default when ASB finds agy. On Linux they also add ASB Bridge for agy. ASB remembers `asb features remove agy-sessions`.
 - Added: Put in drawer can be timed: 1 hour, 8 hours, 1 day, or Always. When the time ends, the card comes back as new attention with its sound and phone alert.
 - Changed: At the end of a timed mute, an open question that was asked before the mute plays the Needs input sound again on the PC, as the phone already alerts again.
 - Added: A GNOME shortcut can run `env ASB_OPEN_WINDOW=search asb` to open the board with keyboard focus in the search field.

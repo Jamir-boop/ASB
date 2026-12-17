@@ -4,7 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { collect, engineReady, format } from './asb-doctor.mjs';
 import { main as engineMain } from './asb-engine.mjs';
-import { changeFeatures, enablePhone, featureContext, features, groupHint, listFeatures, setupBridge, stateWords } from './asb-features.mjs';
+import { addDefaultFeatures, changeFeatures, defaultFeatures, enablePhone, featureContext, features, groupHint, listFeatures, setupBridge, stateWords } from './asb-features.mjs';
 import { main as serviceMain } from './asb-service.mjs';
 
 export { firewallCommand } from './asb-features.mjs';
@@ -58,10 +58,14 @@ async function run(parsed, context) {
   let ids = parsed.add;
   if (!parsed.yes && !ids.length) {
     print('ASB is set up: the board lists and opens your sessions.');
-    print('Add features? Each one is off until you pick it.');
+    print('Some features are on by default. Add other features?');
+    const defaults = await defaultFeatures({ ...context, print: () => {} });
     const rows = await listFeatures(context);
-    rows.forEach((row, index) => print(`  ${index + 1}. ${row.name} (${stateWords[row.state]})`));
-    const answer = await ask('Enter numbers, or press Enter for none: ');
+    rows.forEach((row, index) => {
+      const picked = row.state !== 'unavailable' && defaults.some(({ id }) => id === row.id);
+      print(`  ${index + 1}. ${row.name} (${stateWords[row.state]}${picked ? ', picked by default' : ''})`);
+    });
+    const answer = await ask('Enter numbers, or press Enter for no other features: ');
     if (answer) {
       const numbers = answer.split(/[\s,]+/);
       if (numbers.some((number) => !/^[1-7]$/.test(number)) || new Set(numbers).size !== numbers.length) {
@@ -71,6 +75,7 @@ async function run(parsed, context) {
     }
   }
   const results = await changeFeatures(ids, 'add', { ...context, runtime, parsed });
+  await addDefaultFeatures(context, ids);
   print('To add features later, run asb features add <id>, or open Preferences > Features.');
   const failed = results.filter(({ result }) => result === 'failed' || result === 'unavailable').map(({ id }) => id);
   if (failed.length) throw failure(`Some features are not set up: ${failed.join(', ')}. Fix the warnings above, then run asb features add ${failed.join(' ')}.`);

@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, stat, symlink } from 'node:fs/promises';
+import { lstat, mkdir, readFile, stat, symlink } from 'node:fs/promises';
 import { isIPv4 } from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,8 +7,10 @@ import { agyHome, agyHooksFile } from '../src/agy-hook.mjs';
 import { QUESTIONS_ONLY } from '../src/claude-hook.mjs';
 import { activeMembers, groupPath, validateGroup } from '../src/machine-group.mjs';
 import { phoneSettingsPath } from '../src/phone-gateway.mjs';
+import { configDir } from '../src/platform-paths.mjs';
+import { writePrivateJson } from '../src/usage-scan-cache.mjs';
 import { agyHookSetup, claudeHook, codexHook } from './asb-agent.mjs';
-import { ROOT, install, nextSteps, status, uninstall } from './asb-bridge.mjs';
+import { ROOT, install, nextSteps, status, statusAgy, uninstall } from './asb-bridge.mjs';
 import { connectorPath } from './asb-connector.mjs';
 import { execFileAsync, firewallState, linuxFirewallLines, readText, rootCommand } from './asb-doctor.mjs';
 import { api, main as groupMain, networkText } from './asb-group.mjs';
@@ -20,7 +22,7 @@ export const features = [
   { id: 'bridge', name: 'ASB Bridge', page: 'profiles', switch: false },
   { id: 'phone', name: 'Phone access', page: 'phone', switch: false },
   { id: 'phone-answers', name: 'Phone answers and approvals', page: 'phone', switch: true },
-  { id: 'agy-sessions', name: 'Antigravity CLI sessions', page: null, switch: true },
+  { id: 'agy-sessions', name: 'Antigravity CLI sessions', page: null, switch: true, defaultOn: true, found: 'agy' },
   { id: 'panel', name: 'GNOME top bar', page: null, switch: true },
   { id: 'group', name: 'Machine group', page: 'machines', switch: false },
   { id: 'connector', name: 'AI accounts', page: 'ai-accounts', switch: false },
@@ -136,10 +138,15 @@ export function featureContext({ env = process.env, platform = process.platform,
   execFile = (file, args, options) => execFileAsync(file, args, { env, ...options }), read = readText, node = process.execPath,
   find = findRunningService, ...commands } = {}) {
   const home = platform === 'win32' ? env.USERPROFILE : env.HOME;
-  return { env, platform, print, printError, execFile, read, node, find, api, groupMain, claudeHook, codexHook, agyHookSetup,
+  // npm links the executable directly, without the per-user install wrapper.
+  const agyEnv = platform !== 'win32' && !env.ASB_INSTALLED_LAUNCHER ? { ...env, ASB_INSTALLED_LAUNCHER: path.join(ROOT, 'scripts/asb.mjs') } : env;
+  return { env, platform, print, printError, execFile, read, node, find, api, groupMain, claudeHook, codexHook,
+    agyHookSetup: (args, options) => agyHookSetup(args, { ...options, env: agyEnv }),
     enablePanel, disablePanel, gnomeShellMajor,
+    featuresFile: path.join(configDir(env, platform, home), 'features.json'),
+    agyStatus: () => statusAgy({ env, platform, home }),
     bridgeStatus: () => status({ env, platform, home, claudeHome: env.CLAUDE_CONFIG_DIR || (home && path.join(home, '.claude')) }),
-    bridgeInstall: (options) => install({ env, platform, ...options }),
+    bridgeInstall: (options) => install({ env, platform, print: () => {}, ...options }),
     bridgeUninstall: (options) => uninstall({ env, platform, ...options }), ...commands };
 }
 
@@ -171,14 +178,13 @@ async function featureState(id, context) {
   const { env, platform, execFile } = context;
   if (id === 'bridge') {
     const bridge = await context.bridgeStatus();
-    const { codex, claude, opencode, agy } = bridge;
+    const { codex, claude, opencode } = bridge;
     const apps = {};
     if (codex.length) apps.Codex = codex.map(({ plugin }) => Number(plugin.installed));
     if (claude.detected) apps['Claude Code'] = [Number(['ok', 'modified'].includes(claude.skill))];
     if (opencode.detected) apps.OpenCode = [Number(['ok', 'modified'].includes(opencode.plugin))];
     const info = Object.keys(apps).length ? installation(apps)
       : { state: 'unavailable', detail: 'ASB did not find Codex, Claude Code, or OpenCode.' };
-    if (agy?.detected && !agy.registered) info.detail += ' For agy, run asb bridge install --agy.';
     return { ...info, bridge };
   }
   if (id === 'phone') {
@@ -204,8 +210,11 @@ async function featureState(id, context) {
     if (!(await stat(folder).catch(() => null))?.isDirectory()) return { state: 'unavailable', detail: 'agy has not run for this user.' };
     const targets = await hookTargets(context.agyHookSetup, context);
     const { state } = targets.find(({ kind }) => kind === 'hooks');
-    return { state: state === 'installed' ? 'on' : state === 'not installed' ? 'off' : 'partial',
-      detail: `The agy hook is ${state}.`, hooks: [context.agyHookSetup] };
+    const registered = platform === 'linux' ? Boolean((await context.agyStatus()).registered) : null;
+    const on = state === 'installed' && registered !== false;
+    const off = state === 'not installed' && !registered;
+    const detail = `The agy hook is ${state}.` + (registered === null ? '' : ` ASB Bridge is ${registered ? '' : 'not '}registered.`);
+    return { state: on ? 'on' : off ? 'off' : 'partial', detail, hooks: [context.agyHookSetup], registered };
   }
   if (id === 'panel') {
     if (platform !== 'linux' || await context.gnomeShellMajor({ execFile }) < 45) {
@@ -231,7 +240,9 @@ async function featureState(id, context) {
 }
 
 export async function listFeatures(context) {
-  return Promise.all(features.map(async (feature) => {
+  const bridge = Promise.resolve().then(context.bridgeStatus);
+  context = { ...context, bridgeStatus: () => bridge, agyStatus: async () => (await bridge).agy || { registered: false } };
+  return Promise.all(features.map(async ({ defaultOn, found, ...feature }) => {
     try {
       const { state, detail } = await featureState(feature.id, context);
       return { ...feature, state, detail };
@@ -239,13 +250,13 @@ export async function listFeatures(context) {
   }));
 }
 
-async function change(id, add, context) {
+async function change(id, add, context, current) {
   const { env, platform, execFile, print } = context;
   if (id === 'group') return { result: 'manual', detail: add ? groupHint(platform) : 'To leave the group, run: asb group leave.' };
   if (id === 'connector') return { result: 'manual', detail: add
     ? 'Open Preferences > AI accounts, or run: asb connector pair --title <title>.'
     : 'To remove an account, run: asb connector unpair --name <label>.' };
-  const { state, detail, bridge, hooks, unreadable } = await featureState(id, context);
+  const { state, detail, bridge, hooks, registered, unreadable } = current || await featureState(id, context);
   if (state === 'unavailable') return { result: 'unavailable', detail };
   const lines = [];
   const log = (line) => { lines.push(...line.split('\n')); print(line); };
@@ -272,6 +283,11 @@ async function change(id, add, context) {
     for (const hook of hooks) {
       const code = await hook([add ? 'install' : 'remove'], { env, platform, log, error: log });
       if (code) failed = true;
+    }
+    if (typeof registered === 'boolean' && registered !== add && (!add || !failed)) {
+      if (add) await context.bridgeInstall({ agy: true });
+      else await context.bridgeUninstall({ agy: true });
+      log(`agy Bridge: ${add ? 'registered' : 'removed'}`);
     }
     const changed = lines.some((line) => !/(?:^|: )(unchanged|not installed|not found|other|no agy)$/.test(line));
     if (add && changed && !failed) lines.push(`Start new ${id === 'agy-sessions' ? 'agy' : 'Claude Code and Codex'} sessions to use it.`);
@@ -303,14 +319,60 @@ async function change(id, add, context) {
   return { result: 'done', detail: 'Restart GNOME Shell to show it: on X11, press Alt+F2, type r, and press Enter. On Wayland, log out and log in again.' };
 }
 
+async function rememberedOff({ featuresFile }) {
+  try {
+    if (!(await lstat(featuresFile)).isFile()) throw new Error();
+    const data = JSON.parse(await readFile(featuresFile, 'utf8'));
+    if (data?.version === 1 && Array.isArray(data.off) && data.off.every((id) => typeof id === 'string' && /^[a-z0-9]+(-[a-z0-9]+)*$/.test(id))) {
+      return new Set(data.off);
+    }
+  } catch (error) {
+    if (error.code === 'ENOENT') return new Set();
+  }
+  throw failure('Cannot read features.json. Check the file before you change the default features.');
+}
+
+export async function defaultFeatures(context) {
+  try {
+    const off = await rememberedOff(context);
+    return features.filter(({ id, defaultOn }) => defaultOn && !off.has(id));
+  } catch (error) {
+    context.print(`Warning: ${error.message}`);
+    return [];
+  }
+}
+
+export async function addDefaultFeatures(context, selected = []) {
+  for (const { id, name, found = id } of await defaultFeatures(context)) {
+    if (selected.includes(id)) continue;
+    try {
+      const current = await featureState(id, context);
+      if (!['off', 'partial'].includes(current.state)) continue;
+      const { result, detail } = await change(id, true, { ...context, print: () => {} }, current);
+      if (result === 'failed') throw failure(detail);
+      context.print(`Turned on: ${name} (${found} found). To turn it off: asb features remove ${id}.`);
+    } catch (error) { context.print(`Warning: ${name}: ${error.message}`); }
+  }
+}
+
 export async function changeFeatures(ids, action, context) {
   const results = [];
   for (const id of ids) {
     let value;
-    try { value = await change(id, action === 'add', context); }
-    catch (error) { value = { result: 'failed', detail: error.message }; }
+    const feature = features.find((item) => item.id === id);
+    try {
+      if (feature.defaultOn) {
+        const off = await rememberedOff(context);
+        if (off.has(id) !== (action === 'remove')) {
+          if (action === 'remove') off.add(id);
+          else off.delete(id);
+          await writePrivateJson(context.featuresFile, { version: 1, off: [...off] }, context);
+        }
+      }
+      value = await change(id, action === 'add', context);
+    } catch (error) { value = { result: 'failed', detail: error.message }; }
     results.push({ id, ...value });
-    context.print(`${features.find((item) => item.id === id).name}: ${value.detail}`);
+    context.print(`${feature.name}: ${value.detail}`);
   }
   return results;
 }
@@ -334,4 +396,11 @@ export async function main(args = process.argv.slice(2), options = {}) {
   return results.some(({ result }) => result === 'failed' || result === 'unavailable') ? 1 : 0;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = await main();
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  if (process.env.npm_lifecycle_event === 'postinstall') {
+    if (process.env.npm_config_global === 'true') {
+      const env = { ...process.env, ASB_INSTALLED_LAUNCHER: '' };
+      await addDefaultFeatures(featureContext({ env }));
+    }
+  } else process.exitCode = await main();
+}

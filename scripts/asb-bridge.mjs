@@ -495,8 +495,8 @@ async function agyConfig(file) {
 function ownAgyServer(server, bundle) {
   return Array.isArray(server?.args) && server.args.length === 1 && server.args[0] === bundle;
 }
-function showAgyConfig(stage, config) {
-  console.log(`agy MCP ${stage}: keys ${JSON.stringify(config.keys)}; sha256 ${config.bytes ? digest(config.bytes) : 'missing'}`);
+function showAgyConfig(stage, config, print = console.log) {
+  print(`agy MCP ${stage}: keys ${JSON.stringify(config.keys)}; sha256 ${config.bytes ? digest(config.bytes) : 'missing'}`);
 }
 async function checkAgyTarget(options, install) {
   if ((options.platform || process.platform) !== 'linux') throw new Error('ASB Bridge for agy needs Linux.');
@@ -511,17 +511,17 @@ async function checkAgyTarget(options, install) {
   if (config.server && !ownAgyServer(config.server, paths.bundle) && !options.force) throw new Error('ASB will not change a foreign asb-bridge entry in agy.');
   return { ...paths, agy, bun, before: config };
 }
-async function installAgy(target, root, force) {
+async function installAgy(target, root, force, print) {
   const bytes = await contents(path.join(root, 'bridge/dist/agy.js'));
   if (!bytes) throw new Error('Missing ASB Bridge runtime file: bridge/dist/agy.js');
-  showAgyConfig('before', target.before);
+  showAgyConfig('before', target.before, print);
   if (target.before.bytes) {
     try { await writeFile(`${target.config}.asb-backup`, target.before.bytes, { flag: 'wx', mode: 0o600 }); }
     catch (error) { if (error.code !== 'EEXIST') throw error; }
   }
   await copySkill(new Map([['agy.js', bytes]]), target.directory, force);
   runAgy(target.agy, target.env, ['add', 'asb-bridge', absolute(target.bun), target.bundle]);
-  showAgyConfig('after', await agyConfig(target.config));
+  showAgyConfig('after', await agyConfig(target.config), print);
   return { directory: target.directory, installed: true };
 }
 async function uninstallAgy(target) {
@@ -534,7 +534,7 @@ async function uninstallAgy(target) {
 }
 // Bun embeds the bridge package manifest in the bundle. Read it without running the installed code.
 const agyBundleVersion = (bytes) => bytes?.toString().match(/\{name:"asb-bridge",version:"(\d+\.\d+\.\d+)"/)?.[1] ?? null;
-async function statusAgy(options, root, expectedVersion, rows) {
+export async function statusAgy(options, root = ROOT, expectedVersion = null, rows = []) {
   const paths = agyPaths(options);
   const agy = (options.platform || process.platform) === 'linux' && await executable('agy', paths);
   const bun = agy && await executable('bun', paths);
@@ -591,7 +591,7 @@ export async function install(options = {}) {
   for (const home of codexHomes) codex.push(await installCodex(home, options));
   const claude = options.claudeHome ? await installClaude(options.claudeHome, options) : null;
   const opencode = openCodePaths ? await installOpencode(options, openCodePaths) : null;
-  return { codex, claude, opencode, ...(agyTarget ? { agy: await installAgy(agyTarget, root, options.force) } : {}) };
+  return { codex, claude, opencode, ...(agyTarget ? { agy: await installAgy(agyTarget, root, options.force, options.print) } : {}) };
 }
 export async function uninstall(options = {}) {
   const tools = options.codexHomes?.length ? await checkDependencies(['codex']) : {};

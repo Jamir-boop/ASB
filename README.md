@@ -190,7 +190,9 @@ At the top of the chat, tap **Show older turns** when it is available. The app k
 
 ASB lists Antigravity CLI (agy) sessions from the records of an agy hook and shows their state. A live row in a kitty with remote control opens by focusing its kitty window. A live row with the ASB Bridge also takes a message from a Codex, OpenCode, or agy peer and from the phone. With **Send message text to phones** on, the phone can also read the chat of an agy session on demand from the conversation's `transcript.jsonl` (ASB keeps no text). ASB counts each agy subagent on the card of the session that started it and does not show a separate card. agy hooks do not give the parent session, so ASB uses this rule: a new conversation that starts in the agy process of one working session is a subagent of that session.
 
-Run `asb agent agy-hook install` to add the hook. It writes one `asb` key into `~/.gemini/config/hooks.json`, keeps the old file as `hooks.json.asb-backup`, and leaves other hooks as they are. `asb agent agy-hook status` shows the state, and `asb agent agy-hook remove` takes the hook out. On Windows, the hook gives cards and status; focus, phone answers, and ASB Bridge need Linux.
+If ASB finds `~/.gemini`, `asb setup` (including `--yes`) adds the agy hook by default. On Linux it also registers ASB Bridge for agy. Per-user installs and updates do the same. Global npm installs and updates do this when npm runs install scripts. To keep it off, run `asb features remove agy-sessions` or turn off **Antigravity CLI sessions** in Preferences > Features. ASB keeps this choice until you turn the feature on again. Run `asb features add agy-sessions` to turn it on again.
+
+The hook installer (`asb agent agy-hook install`) writes one `asb` key into `~/.gemini/config/hooks.json`, keeps the old file as `hooks.json.asb-backup`, and leaves other hooks as they are. `asb agent agy-hook status` shows the state, and `asb agent agy-hook remove` takes the hook out. On Windows, the hook gives cards and status; focus, phone answers, and ASB Bridge need Linux.
 
 `asb agent agy-hook install` also sets agy's window title command (`title` in `~/.gemini/antigravity-cli/settings.json`) to `asb agent agy-title`, unless you have your own `title` setting. After you name a conversation with `/rename`, the board shows that name as the row title, and the kitty window title shows it too (`agy · <folder>` before a rename). `remove` takes the setting out.
 
@@ -216,7 +218,7 @@ Limits:
 
 ### ASB Bridge for agy
 
-On Linux, install the ASB agy hook, then run `asb bridge install --agy` with agy and Bun on `PATH`. Start a new agy session. It shows to other agents after its first turn. `asb bridge status` checks the installation. `asb bridge uninstall --agy` removes it.
+On Linux, ASB needs agy and Bun on `PATH` to register the Bridge. If this step fails, fix `PATH` and run `asb features add agy-sessions`. To install only the Bridge after the hook, run `asb bridge install --agy`. Start a new agy session. It shows to other agents after its first turn. `asb bridge status` checks the installation. `asb bridge uninstall --agy` removes it.
 
 Use the `asb-bridge` MCP tools to list peers and send to one peer by its session ID or reference. agy shows "Allow calling this tool?" for each Bridge tool call unless you allow that tool always. To reply with `send_message`, allow this tool each time agy asks. A deny interrupts the turn. A worker needs you there unless you choose an "always" option in agy. The MCP allow prompt with `--dangerously-skip-permissions` is not tested. Another agent can send to agy by session ID. When kitty typing cannot deliver a message, the message can arrive through the `Stop` hook at the end of a turn. If agy stays idle and kitty typing cannot deliver it, the message waits. ASB does not need kitty for the Stop path. The Stop path delivers every input kind, including idle notices, and each one starts a model turn on your agy account, as in Codex and OpenCode. In a session started with `--dangerously-skip-permissions`, a message delivered through Stop can run tools with no agy permission prompt.
 
@@ -259,7 +261,7 @@ npm install -g --install-links github:Jamir-boop/ASB
 asb setup
 ```
 
-Keep `--install-links`: npm 11 needs it. `asb setup` sets up the core: the board lists and opens your sessions, and the engine starts when you sign in. Then it asks which features to add. Each feature is off until you pick it: ASB Bridge, phone access, phone answers and approvals, Antigravity CLI sessions, the GNOME top bar, the machine group, and AI accounts. To add one later, run `asb features add <id>` or open Preferences > Features. `asb features list` shows each feature and its state.
+Keep `--install-links`: npm 11 needs it. `asb setup` sets up the core: the board lists and opens your sessions, and the engine starts when you sign in. It selects [Antigravity CLI sessions](#antigravity-cli) by default when it finds agy, unless you turned them off. This also applies to `--yes`. It asks which other features to add: ASB Bridge for Codex, Claude Code and OpenCode, phone access, phone answers and approvals, the GNOME top bar, the machine group, and AI accounts. To add one later, run `asb features add <id>` or open Preferences > Features. `asb features list` shows each feature and its state.
 The [full install guide](docs/INSTALL.md) has the system checks, the distribution and release packages, and engine-only use.
 
 ### Search shortcut

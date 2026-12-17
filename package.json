@@ -41,6 +41,7 @@
     "test": "node test/run.mjs",
     "desktop": "node scripts/asb-desktop.mjs",
     "build": "node scripts/asb-package.mjs build",
+    "postinstall": "node scripts/asb-features.mjs",
     "install:user": "node scripts/asb-package.mjs install",
     "uninstall:user": "node scripts/asb-package.mjs uninstall",
     "check:runtime": "node scripts/asb-package.mjs check",

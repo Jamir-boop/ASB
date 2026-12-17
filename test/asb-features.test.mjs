@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { Readable } from 'node:stream';
 import { main } from '../scripts/asb-features.mjs';
 import { PANEL_UUID } from '../scripts/asb-package.mjs';
 import { groupPath } from '../src/machine-group.mjs';
@@ -10,7 +11,7 @@ import { main as setup } from '../scripts/asb-setup.mjs';
 
 const ids = ['bridge', 'phone', 'phone-answers', 'agy-sessions', 'panel', 'group', 'connector'];
 const none = { codex: [], claude: { detected: false }, opencode: { detected: false } };
-const installed = { codex: [{ home: '/fake', plugin: { installed: true } }], claude: { detected: true, home: '/claude', skill: 'modified' },
+const installed = { agy: { registered: true }, codex: [{ home: '/fake', plugin: { installed: true } }], claude: { detected: true, home: '/claude', skill: 'modified' },
   opencode: { detected: true, config: '/open', plugin: 'ok' } };
 
 async function fixture(t) {
@@ -33,6 +34,7 @@ async function fixture(t) {
   const options = { env, platform: 'linux', print: (line) => out.push(line), printError: (line) => err.push(line),
     doctor: async () => ({ system: { name: 'Test', family: 'test' }, checks: [], advice: [] }),
     installService: async (args) => { calls.push(['service', ...args]); return 0; }, find: async () => null,
+    agyStatus: () => options.bridgeStatus().agy || { registered: false },
     bridgeStatus: () => none, bridgeInstall: (args) => { calls.push(['install', args]); return {}; },
     bridgeUninstall: (args) => { calls.push(['uninstall', args]); return { codex: [] }; },
     groupMain: (args) => { calls.push(args); return 0; }, claudeHook: hook('claude'), codexHook: hook('codex'), agyHookSetup: hook('agy'),
@@ -86,7 +88,7 @@ test('list uses the existing stores and exposes only display fields', async (t) 
   states.agy = 'changed';
   const partial = (await run([])).features;
   assert.deepEqual(partial.slice(0, 4).map((row) => row.state), ['partial', 'on', 'partial', 'partial']);
-  assert.equal(partial[0].detail, 'Installed for Claude Code and OpenCode. Not installed for Codex. For agy, run asb bridge install --agy.');
+  assert.equal(partial[0].detail, 'Installed for Claude Code and OpenCode. Not installed for Codex.');
   assert.equal(partial[6].detail, '1 account paired.');
   options.bridgeStatus = () => ({ ...none, claude: { detected: true, skill: 'missing' } });
   states.agy = states.claude = 'not installed';
@@ -119,7 +121,7 @@ test('setup never removes an existing feature and adds only the selected hooks',
   await allOn();
   options.find = () => ({});
   for (const args of [['--yes'], ['--add', 'bridge']]) assert.equal(await setup(args, options), 0);
-  assert.deepEqual(calls, [['service', 'install'], ['service', 'install']]);
+  assert.deepEqual(calls.filter(([, action]) => action !== 'status'), [['service', 'install'], ['service', 'install']]);
   assert.equal(await setup(['--add', 'phone-answers,agy-sessions,group,connector'], options), 0);
   assert.deepEqual(calls.filter(([, action]) => action === 'install').slice(3), [['claude', 'install'], ['codex', 'install'], ['agy', 'install']]);
   assert.match(out.join('\n'), /Machine group: On a machine/);
@@ -128,7 +130,7 @@ test('setup never removes an existing feature and adds only the selected hooks',
   calls.length = 0;
   const { results } = await run(['remove', 'phone-answers', 'agy-sessions', 'bridge', 'group', 'connector']);
   assert.deepEqual(results.map((row) => row.result), ['done', 'done', 'done', 'manual', 'manual']);
-  assert.deepEqual(calls.filter(([, action]) => action !== 'status'), [['claude', 'remove'], ['agy', 'remove'],
+  assert.deepEqual(calls.filter(([, action]) => action !== 'status'), [['claude', 'remove'], ['agy', 'remove'], ['uninstall', { agy: true }],
     ['uninstall', { codexHomes: ['/fake'], claudeHome: '/claude', opencode: true, opencodeConfig: '/open' }]]);
 });
 
@@ -160,4 +162,61 @@ test('panel on Windows is unavailable without running commands', async (t) => {
   options.platform = 'win32';
   assert.deepEqual((await run(['add', 'panel'], 1)).results, [{ id: 'panel', result: 'unavailable', detail: 'Needs GNOME Shell 45 or later.' }]);
   assert.deepEqual(calls, []);
+});
+
+test('agy sessions count the hook and Linux Bridge separately', async (t) => {
+  const { options, states, run, calls } = await fixture(t);
+  await mkdir(path.join(options.env.HOME, '.gemini'));
+  for (const registered of [false, true]) {
+    options.bridgeStatus = () => ({ ...none, agy: { registered } });
+    for (const hook of [false, true]) {
+      states.agy = hook ? 'installed' : 'not installed';
+      const rows = (await run([])).features;
+      assert.equal(rows[3].state, hook !== registered ? 'partial' : hook ? 'on' : 'off');
+      assert.doesNotMatch(rows[0].detail, /agy/);
+    }
+  }
+  options.find = () => ({});
+  states.agy = 'not installed';
+  assert.equal(await setup(['--yes'], options), 0);
+  assert.ok(calls.some(([id, action]) => id === 'agy' && action === 'install'));
+  assert.ok(!calls.some(([action]) => action === 'install'));
+});
+
+for (const args of [[], ['--yes']]) test(`setup ${args[0] || 'interactive'} picks agy by default and respects remove and add`, async (t) => {
+  const { options, calls, run, config, out } = await fixture(t);
+  options.find = () => ({});
+  const setupOnce = async () => {
+    calls.length = out.length = 0;
+    assert.equal(await setup(args, { ...options, input: Readable.from(['\n']), output: { write() {} } }), 0);
+    return calls.filter(([id, action]) => id === 'install' || id === 'agy' && action === 'install');
+  };
+  assert.deepEqual(await setupOnce(), []);
+  await mkdir(path.join(options.env.HOME, '.gemini'));
+  assert.deepEqual(await setupOnce(), [['agy', 'install'], ['install', { agy: true }]]);
+  if (!args.length) assert.ok(out.includes('  4. Antigravity CLI sessions (off, picked by default)'));
+  assert.ok(out.includes('Turned on: Antigravity CLI sessions (agy found). To turn it off: asb features remove agy-sessions.'));
+  await run(['remove', 'agy-sessions']);
+  const file = path.join(config, 'features.json');
+  assert.deepEqual(JSON.parse(await readFile(file)), { version: 1, off: ['agy-sessions'] });
+  assert.equal((await stat(file)).mode & 0o777, 0o600);
+  assert.deepEqual(await setupOnce(), []);
+  assert.ok(!out.some((line) => line.includes('picked by default')));
+  await run(['add', 'agy-sessions']);
+  assert.deepEqual(JSON.parse(await readFile(file)).off, []);
+  for (const invalid of ['{', '{"version":1,"off":[true]}', '{"version":2,"off":[]}']) {
+    await writeFile(file, invalid);
+    assert.deepEqual(await setupOnce(), []);
+    assert.equal(out.filter((line) => /^Warning: .*features.json/.test(line)).length, 1);
+    assert.equal(await readFile(file, 'utf8'), invalid);
+  }
+});
+
+test('a failed agy default warns without failing setup', async (t) => {
+  const { options, out } = await fixture(t);
+  options.find = () => ({});
+  await mkdir(path.join(options.env.HOME, '.gemini'));
+  options.bridgeInstall = () => { throw new Error('no bun'); };
+  assert.equal(await setup(['--yes'], options), 0);
+  assert.ok(out.includes('Warning: Antigravity CLI sessions: no bun'));
 });
