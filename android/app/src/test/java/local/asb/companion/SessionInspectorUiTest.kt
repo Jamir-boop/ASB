@@ -95,6 +95,8 @@ class SessionInspectorUiTest {
                         actions += path to body
                         val now = System.currentTimeMillis()
                         when (path.substringAfterLast('/')) {
+                            "drawer-in" -> row = row.copy(drawer = true, drawerUntilMs = if (body == "{}") 0L else now + 3_600_000L)
+                            "drawer-out" -> row = row.copy(drawer = false, drawerUntilMs = 0L)
                             "mute" -> row = row.copy(muted = true, mutedAtMs = now, mutedUntilMs = now + 1_800_000L)
                             "unmute" -> row = row.copy(muted = false, mutedAtMs = 0L, mutedUntilMs = 0L)
                         }
@@ -140,7 +142,7 @@ class SessionInspectorUiTest {
         waitFor { model.state.value.sendText == text }
     }
 
-    private fun card(label: String) = compose.onNode(hasContentDescription(row.title, substring = true) and hasClickAction())
+    private fun card(label: String) = compose.onNode(hasContentDescription(row.title, substring = true) and SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick))
         .assert(SemanticsMatcher("click label is $label") { it.config[SemanticsActions.OnClick].label == label })
 
     private fun mute(state: String) = compose.onNodeWithContentDescription("Mute, $state")
@@ -223,6 +225,26 @@ class SessionInspectorUiTest {
         card("Open session menu").performTouchInput { click() }
         compose.onNodeWithText("Open on Test PC").assertExists()
         assertTrue(actions.isEmpty())
+    }
+
+    @Test fun drawerSwitchOpensTimePageAndPostsTimedAlwaysAndTakeOut() {
+        show(chat.copy(unread = true, pending = true))
+        card("Open chat").performTouchInput { longClick() }
+        fun drawer(state: String) = compose.onNodeWithContentDescription("In the drawer, $state").performScrollTo()
+        drawer("Off").performClick()
+        compose.onNodeWithText("Put in drawer").assertExists()
+        compose.onNodeWithText("30 min").assertDoesNotExist()
+        compose.onNodeWithText("1 hour").performClick()
+        waitFor { model.state.value.dashboard?.threads?.single()?.drawer == true }
+        val end = muteEndText(3_600_000L, row.drawerUntilMs - 3_600_000L)
+        drawer("Until $end").performClick()
+        waitFor { model.state.value.dashboard?.threads?.single()?.drawer == false }
+        drawer("Off").performClick()
+        compose.onNodeWithText("Always").performClick()
+        waitFor { model.state.value.dashboard?.threads?.single()?.drawer == true }
+        drawer("Always").assertExists()
+        assertEquals(listOf("/phone/v1/threads/local_1/drawer-in" to "{\"durationMs\":3600000}",
+            "/phone/v1/threads/local_1/drawer-out" to "{}", "/phone/v1/threads/local_1/drawer-in" to "{}"), actions.toList())
     }
 
     @Test fun timedMuteAndUnmutePostTheOldActionsAndReturnToTheInspector() {

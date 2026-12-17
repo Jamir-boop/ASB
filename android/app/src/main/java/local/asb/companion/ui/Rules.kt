@@ -824,6 +824,8 @@ val MUTE_CHOICES: List<Pair<String, Long?>> = listOf(
     "30 min" to 1_800_000L, "1 hour" to 3_600_000L, "8 hours" to 28_800_000L, "1 day" to 86_400_000L, "Always" to null,
 )
 
+val DRAWER_CHOICES = MUTE_CHOICES.drop(1) // No 30 min choice for the drawer.
+
 /** The end of a mute of [durationMs] that starts at [nowMs], in 24 hours: `22:41`, with the weekday when not today; "" for Always. */
 fun muteEndText(durationMs: Long?, nowMs: Long, zone: ZoneId = ZoneId.systemDefault()): String {
     if (durationMs == null) return ""
@@ -858,7 +860,26 @@ fun muteActive(row: Thread, nowMs: Long = System.currentTimeMillis()): Boolean =
 fun muteFlagText(row: Thread, nowMs: Long = System.currentTimeMillis(), zone: ZoneId = ZoneId.systemDefault()): String {
     if (!muteActive(row, nowMs)) return ""
     if (row.mutedUntilMs <= 0) return "Muted"
-    val end = Instant.ofEpochMilli(row.mutedUntilMs).atZone(zone)
-    val today = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate() == end.toLocalDate()
-    return "Muted until " + DateTimeFormatter.ofPattern(if (today) "HH:mm" else "EEEE HH:mm", Locale.US).format(end)
+    return "Muted until " + muteEndText(row.mutedUntilMs - nowMs, nowMs, zone)
+}
+
+fun drawerBody(durationMs: Long?): String = muteBody(durationMs)
+
+fun drawerActive(row: Thread, nowMs: Long = System.currentTimeMillis()): Boolean =
+    row.drawer && (row.drawerUntilMs <= 0 || nowMs < row.drawerUntilMs)
+
+fun timeState(active: Boolean, untilMs: Long, nowMs: Long, zone: ZoneId = ZoneId.systemDefault()): String = when {
+    !active -> "Off"
+    untilMs <= 0 -> "Always"
+    else -> "Until ${muteEndText(untilMs - nowMs, nowMs, zone)}"
+}
+
+fun drawerFlagText(row: Thread, nowMs: Long): String {
+    if (!drawerActive(row, nowMs) || row.drawerUntilMs <= 0) return ""
+    val minutes = 1 + (row.drawerUntilMs - nowMs - 1) / 60_000
+    return when {
+        minutes == 1440L -> "1d"
+        minutes % 60 == 0L -> "${minutes / 60}h"
+        else -> durationText(minutes * 60)
+    }
 }
