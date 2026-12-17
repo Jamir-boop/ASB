@@ -11,6 +11,7 @@ ASB has its own release series.
 - Added: With the extension and Bun, a Pi session takes messages from the phone (**Send messages from phones**) and from other agent sessions. A phone message steers a running turn, as typing in Pi does. A message from another agent waits for the end of the turn. Pi gets the tools `list_sessions`, `send_message`, and `status`. `asb doctor` shows one Pi line with the extension state and Bun.
 - Fixed: On Windows, a global npm install or update now finds `pi` and `agy` on `PATH` and adds their default features. Before, it looked only for a `PATH` key, and Windows names it `Path`.
 - Fixed: On Windows, ASB finds Windows Terminal (`wt.exe`), an app execution alias, so Pi rows can open there.
+- Fixed: A Pi session on another machine of the group shows its chat on the phone and takes phone messages, as an agy session does.
 - ASB Bridge `0.14.0` adds the Pi extension and its Bun sidecar (receiver kind `pi-asb-bridge`).
 - Changed: Setup (including `--yes`) and updates add the agy hook by default when ASB finds agy. On Linux they also add ASB Bridge for agy. ASB remembers `asb features remove agy-sessions`.
 - Added: Put in drawer can be timed: 1 hour, 8 hours, 1 day, or Always. When the time ends, the card comes back as new attention with its sound and phone alert.

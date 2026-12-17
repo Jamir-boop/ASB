@@ -919,6 +919,33 @@ test('a member agy row retains its message capability and reason without a chat 
   assert.deepEqual(await scan(base, false), [false, 'unsupported', undefined, undefined]);
 });
 
+test('a member Pi row with a reader keeps its chat and message capability; without a reader it is unsupported', async () => {
+  const { createSwitchboardServer: createBoard } = await import('../src/switchboard.mjs');
+  const PI = '01a28479-2dfc-733c-a7e6-b6763a9c96c5';
+  const base = { id: `pi:${PI}`, externalId: PI, provider: 'pi', providerLabel: 'Pi', surface: 'cli', sourceId: 'pi', sourceLabel: 'Pi',
+    title: 'Member Pi', state: 'idle', updatedAtMs: 1_000, referenceScope: SCOPE, canMessage: true, chat: true };
+  const scan = async (memberRow) => {
+    const sessions = { ...exportLocalSessions({ threads: [], messages: [] }, { machineId: MEMBER, name: 'member' }, 1_000),
+      rows: [memberRow], keys: {}, incoming: [], phoneMessages: { api: 1, device: true, chat: true, message: true } };
+    const server = createBoard({ sourceToken: TOKEN, pendingStatePath: false, palettePath: false, dashboardWatchPaths: [], messageReady: () => true,
+      phoneGateway: { sendTextReady: () => true, messageReady: () => true },
+      machineIdentity: () => ({ machineId: MACHINE, machineName: 'home' }), referenceScopes: () => () => SCOPE,
+      readSources: async () => [], readClaudeRegistryFolder: async () => [],
+      machineGroup: { merge: (dashboard) => mergePeerRows(dashboard, [{ member: { machineId: MEMBER, name: 'member' }, online: true,
+        lastOkAtMs: Date.now(), sessions }], { machineId: MACHINE, name: 'home' }), memberIds: () => [MEMBER] },
+      loadDashboard: async () => ({ providers: [], threads: [] }) });
+    try {
+      const row = (await server.dashboardForRequest({ force: true })).threads.find((item) => item.provider === 'pi');
+      return [row?.canMessage, row?.messageReason, row?.chat];
+    } finally {
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  };
+  assert.deepEqual(await scan(base), [true, undefined, true]);
+  assert.deepEqual(await scan({ ...base, chat: undefined }), [false, 'unsupported', undefined]);
+});
+
 test('a member row keeps its member\'s canMessage false and its reason, and the home refuses the send', async (t) => {
   // The member row loop of the dashboard scan, over the member export rows with the member's own message state.
   const { createSwitchboardServer: createBoard } = await import('../src/switchboard.mjs');

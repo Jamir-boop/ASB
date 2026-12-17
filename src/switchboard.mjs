@@ -1838,7 +1838,7 @@ export function createSwitchboardServer(options = {}) {
         // Codex row when it marks the row `chat` (a resolvable rollout).
         const supported = memberValue !== null && ((row.provider === 'claude-desktop-code'
           && (row.surface === 'app' || (row.surface === 'cli' && (row.chat === true || memberValue === true))))
-          || ((row.provider === 'opencode' || row.provider === 'codex') && row.chat === true)
+          || ((row.provider === 'opencode' || row.provider === 'codex' || row.provider === 'pi') && row.chat === true)
           || row.provider === 'antigravity');
         row.canMessage = supported && memberValue === true;
         if (row.canMessage && row[MEMBER_FILES]) row.canAttach = true;
