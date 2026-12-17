@@ -52,9 +52,13 @@ async function executableFile(file, platform) {
   }
 }
 
+// The PATH of an environment. On Windows a copy of process.env is a plain object, so its key keeps the case of the system (`Path`).
+export const envPath = (env, platform = process.platform) =>
+  (platform === 'win32' ? env[Object.keys(env).find((key) => key.toUpperCase() === 'PATH')] : env.PATH) || '';
+
 // The PATH search of a shell, with the file it found ('' when none). Windows splits PATH with ';' and tries
 // each PATHEXT extension; other systems need the execute bit.
-export async function findExecutable(name, { platform = process.platform, env = process.env, searchPath = env.PATH || '', cwd = process.cwd() } = {}) {
+export async function findExecutable(name, { platform = process.platform, env = process.env, searchPath = envPath(env, platform), cwd = process.cwd() } = {}) {
   const windows = platform === 'win32';
   const names = windows ? (env.PATHEXT || '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean).map((extension) => name + extension.toLowerCase()) : [name];
   for (const directory of searchPath.split(windows ? ';' : path.delimiter)) {
@@ -79,7 +83,7 @@ export function bunFolders({ platform = process.platform, env = process.env } = 
 
 // Node cannot start a `.cmd` file (for example the npm shim of Bun) without a shell.
 export function bunOnPath({ platform = process.platform, env = process.env } = {}) {
-  return findExecutable('bun', { platform, env: platform === 'win32' ? { PATHEXT: '.EXE' } : env, searchPath: env.PATH || '' });
+  return findExecutable('bun', { platform, env: platform === 'win32' ? { PATHEXT: '.EXE' } : env, searchPath: envPath(env, platform) });
 }
 
 // The Bun file for the engine ('' when none): PATH first, then the folders of bunFolders. `check` tells if a file can run.

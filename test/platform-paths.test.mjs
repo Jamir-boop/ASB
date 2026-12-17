@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { bunFolders, bunNotFound, cacheDir, configDir, findBun, runtimeDir, stateDir } from '../src/platform-paths.mjs';
+import { bunFolders, bunNotFound, cacheDir, configDir, findBun, findExecutable, runtimeDir, stateDir } from '../src/platform-paths.mjs';
 import { addressKind, listPhoneAddresses, tlsFiles, WINDOWS_CERTIFICATE_SCRIPT } from '../src/phone-gateway.mjs';
 import { defaultClaudeAppDir } from '../src/claude-data.mjs';
 import { openCommandForUrl } from '../src/session-opener.mjs';
@@ -130,6 +130,15 @@ test('the Bun lookup takes PATH first, then BUN_INSTALL/bin, then ~/.bun/bin, an
   assert.equal(await find(), standard);
   const onPath = await bun(pathFolder);
   assert.equal(await find(), onPath);
+});
+
+test('on Windows the PATH lookup also reads the Path key of a plain copy of process.env', async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'asb-path-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await writeFile(path.join(dir, 'pi.cmd'), '');
+  const env = { Path: dir, PATHEXT: '.CMD' };
+  assert.equal(await findExecutable('pi', { platform: 'win32', env }), path.join(dir, 'pi.cmd'));
+  assert.equal(await findExecutable('pi', { platform: 'linux', env }), '');
 });
 
 test('the network kinds know the Linux and Windows adapter names', () => {
