@@ -16,6 +16,8 @@ import { AGY_TRANSCRIPT_PATH } from './antigravity-data.mjs';
 import { readAgyChat, readAgyChatReply } from './agy-chat.mjs';
 import { PI_SESSION_FILE } from './pi-data.mjs';
 import { readPiChat } from './pi-chat.mjs';
+import { MCODE_HISTORY_FILE } from './mcode-data.mjs';
+import { readMcodeChat } from './mcode-chat.mjs';
 import { answersFor, checkedDecision, MAX_WAIT_MS, PROVIDERS, REPLACED_ERROR } from './claude-questions.mjs';
 import { claudeChatFile, MAX_REPLY_BYTES as CHAT_MAX_REPLY_BYTES, readClaudeChat, validChatReply, validChatCursor, INVALID_CHAT_CURSOR } from './claude-chat.mjs';
 import { openCodeDeliverOutcome, readOpenCodeChat } from './opencode-chat.mjs';
@@ -704,6 +706,14 @@ export function createAsbServer({
       if (typeof file !== 'string' || !file) return { status: 404, body: { error: 'No chat for this session.' } };
       try {
         return { status: 200, body: { api: 1, threadId: thread.id, ...await readPiChat(file, options) } };
+      } catch (error) { return readError(error); }
+    }
+    // A local MiniMax Code row reads its checked messages.jsonl tail.
+    if (thread?.provider === 'mcode') {
+      const file = !thread.remote && !thread.remoteCache ? thread[MCODE_HISTORY_FILE] : '';
+      if (typeof file !== 'string' || !file) return { status: 404, body: { error: 'No chat for this session.' } };
+      try {
+        return { status: 200, body: { api: 1, threadId: thread.id, ...await readMcodeChat(file, options) } };
       } catch (error) { return readError(error); }
     }
     // Contract H3: a local Codex row reads its rollout tail (`readCodexChat`); a member row reaches here only through chatMember.
@@ -1743,6 +1753,7 @@ export function createAsbServer({
       || !(thread.provider === 'codex' || thread.provider === 'opencode'
         || thread.provider === 'antigravity' && Boolean(thread[AGY_TRANSCRIPT_PATH])
         || thread.provider === 'pi' && Boolean(thread[PI_SESSION_FILE])
+        || thread.provider === 'mcode' && Boolean(thread[MCODE_HISTORY_FILE])
         || thread.provider === 'claude-desktop-code' && thread[CLI_SESSION_IDS]?.length)) {
       return { status: 404, body: { error: 'Thread not found' } };
     }

@@ -10,6 +10,7 @@ import { loadSwitchboardClaudeThreads, claudeRemoteDeepLink, claudeRemoteStatus,
 import { normalizeDashboardThreads } from './insights.mjs';
 import { AGY_QUIET_REASON, AGY_TRANSCRIPT_PATH, agyRecordsDir, answerAgyInKitty, approveAgyInKitty, focusAgyInKitty, loadAntigravityDashboard, watchAgyApproval } from './antigravity-data.mjs';
 import { focusPiInKitty, focusPiInWindowsTerminal, loadPiDashboard, PI_LIVE, PI_SESSION_FILE, piAgentDir, piRecordsDir, piSessionsDir } from './pi-data.mjs';
+import { MCODE_HISTORY_FILE } from './mcode-data.mjs';
 import { loadOpenCodeDashboard, invalidateOpenCodeData, retainOpenCodeDataScopes, opencodeBridgeId, defaultOpenCodeStateDir, OPENCODE_APPROVAL_WAIT, OPENCODE_QUESTION_WAIT } from './opencode-data.mjs';
 import { checkOpenTarget, createAsbServer } from './asb-server.mjs';
 import { claudeHookStatus, hookTargets, phoneHookLauncher } from './claude-hook.mjs';
@@ -241,6 +242,7 @@ export function switchboardStatus(thread, nowMs = Date.now()) {
   if (thread.source === 'claude-remote-cache') return claudeRemoteStatus(thread, nowMs);
   if (thread.source === 'agy-cli' && thread.agyStatus) return thread.agyStatus;
   if (thread.source === 'pi' && thread.piStatus) return thread.piStatus;
+  if (thread.source === 'mcode' && thread.mcodeStatus) return thread.mcodeStatus;
   const questionAt = Number(thread.latestBlockingQuestionAtMs || 0);
   if (thread.userQuestionBlocking && questionAt >= Number(thread.latestLifecycleAtMs || 0)
     && nowMs - questionAt <= ACTIVITY_WINDOW_MS) {
@@ -340,7 +342,8 @@ const plainObject = (value) => Boolean(value) && typeof value === 'object' && Ob
 // Arrays with the same items: equal values, or plain objects with the same keys and equal values (for example, the incoming messages).
 const sameItems = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((x, index) => x === b[index]
   || plainObject(x) && plainObject(b[index]) && sameFields(x, b[index], () => false));
-const sameRowThread = (a, b) => a[AGY_TRANSCRIPT_PATH] === b[AGY_TRANSCRIPT_PATH] && a[PI_SESSION_FILE] === b[PI_SESSION_FILE] && sameFields(a, b, (key, x, y) => sameItems(x, y));
+const sameRowThread = (a, b) => a[AGY_TRANSCRIPT_PATH] === b[AGY_TRANSCRIPT_PATH] && a[PI_SESSION_FILE] === b[PI_SESSION_FILE]
+  && a[MCODE_HISTORY_FILE] === b[MCODE_HISTORY_FILE] && sameFields(a, b, (key, x, y) => sameItems(x, y));
 
 // The non-enumerable fields of a row, for its copies.
 function hiddenFields(row) {
@@ -517,11 +520,14 @@ export function buildSwitchboardDashboard(threads, providers = [], nowMs = Date.
         && typeof thread[PI_SESSION_FILE] === 'string' && thread[PI_SESSION_FILE] ? thread[PI_SESSION_FILE] : '';
       if (piFile) Object.defineProperty(row, PI_SESSION_FILE, { value: piFile });
       if (piFile && thread.live === true) Object.defineProperty(row, PI_LIVE, { value: true });
+      const mcodeFile = thread.provider === 'mcode' && thread.remote !== true && !thread.remoteCache
+        && typeof thread[MCODE_HISTORY_FILE] === 'string' && thread[MCODE_HISTORY_FILE] ? thread[MCODE_HISTORY_FILE] : '';
+      if (mcodeFile) Object.defineProperty(row, MCODE_HISTORY_FILE, { value: mcodeFile });
       if (row[CLI_SESSION_IDS]?.length) row.chat = true;
       else if (thread.provider === 'opencode' && thread.remote !== true) row.chat = true;
       else if (isCodex && thread.remote !== true && !thread.archived && thread.source !== 'claude-remote-cache'
         && typeof thread.rolloutPath === 'string' && thread.rolloutPath) row.chat = true;
-      else if (agyTranscript || piFile) row.chat = true;
+      else if (agyTranscript || piFile || mcodeFile) row.chat = true;
       if (nextStep) Object.defineProperty(row, NEXT_STEP, { value: nextStep, configurable: true, writable: true });
       if (nextStep && (thread.pendingTools || []).some((tool) => tool.tool === 'AskUserQuestion' && !String(tool.id).startsWith('wrap-up:'))) {
         Object.defineProperty(row, REAL_QUESTION, { value: true });
@@ -571,7 +577,7 @@ export function sessionMessageKeys(dashboard) {
   return dashboard?.[MESSAGE_KEYS] || { keysByRow: new Map(), ambiguous: [], unresolved: [] };
 }
 
-const USAGE_ROW_APPS = { codex: 'codex', 'claude-desktop-code': 'claude', opencode: 'opencode', pi: 'pi' };
+const USAGE_ROW_APPS = { codex: 'codex', 'claude-desktop-code': 'claude', opencode: 'opencode', pi: 'pi', mcode: 'mcode' };
 // The Usage session titles (activity contract 2.3): (app, native session ID) -> the title of the local row of that app and
 // session ID, or ''. Rows only: no transcript text becomes a title.
 export function usageSessionTitles(board) {
