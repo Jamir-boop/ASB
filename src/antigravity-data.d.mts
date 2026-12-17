@@ -19,3 +19,4 @@ export function agyProcess(pid?: number, read?: (pid: number, name: string) => P
 export function readAgyRecords(dataDir: string, homeDir?: string): Promise<AgyRecord[]>;
 export function agyFocusTarget(record: AgyRecord): Promise<{ listenOn: string; windowId: string } | null>;
 export function agyProcessStart(pid: number): Promise<string | null>;
+export function windowsProcessStart(pid: number): Promise<string | null>;

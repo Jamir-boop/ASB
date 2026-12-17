@@ -1,6 +1,6 @@
 # ASB
 
-**Agent Switch Board** is a native switch board with GTK 4 and Libadwaita, for GNOME on Linux and for Windows. It lists your Codex chats and Claude Desktop Code sessions and opens each one in its own app. It also shows your OpenCode 2, Claude Code CLI, and Codex CLI sessions. On Linux, an OpenCode 2 card first focuses a kitty window that runs the session, either a TUI started with `--session <id>`, or a TUI in the session folder whose window title shows the session title. Else it opens a new kitty window with `opencode --session`. Two sessions with the same title in the same folder can match the wrong one. On Linux, the board and `asb agent open-session` can resume Claude Code CLI, Codex CLI, and agy sessions in a new kitty window. ASB reads app stores in read-only mode. It reads no credentials and makes no model calls by default. To answer an OpenCode question form from the phone, ASB Bridge reads OpenCode's password and uses it only for the reply to the loopback server.
+**Agent Switch Board** is a native switch board with GTK 4 and Libadwaita, for GNOME on Linux and for Windows. It lists your Codex chats and Claude Desktop Code sessions and opens each one in its own app. It also shows your OpenCode 2, Claude Code CLI, Codex CLI, and Pi sessions. On Linux, an OpenCode 2 card first focuses a kitty window that runs the session, either a TUI started with `--session <id>`, or a TUI in the session folder whose window title shows the session title. Else it opens a new kitty window with `opencode --session`. Two sessions with the same title in the same folder can match the wrong one. On Linux, the board and `asb agent open-session` can resume Claude Code CLI, Codex CLI, agy, and Pi sessions in a new kitty window. On Windows, ASB opens Pi sessions in Windows Terminal. ASB reads app stores in read-only mode. It reads no credentials and makes no model calls by default. To answer an OpenCode question form from the phone, ASB Bridge reads OpenCode's password and uses it only for the reply to the loopback server.
 
 ![ASB banner](docs/media/asb-banner.png)
 
@@ -11,7 +11,7 @@
 - **One board:** all your sessions in one window, with Pending attention, unread marks, pins, a drawer, and Done, Needs input, and Failed sounds.
 - **All your machines:** an optional machine group adds the sessions of your other computers. Away from home, the machines use ZeroTier or Tailscale when the home network does not answer. On Linux, turn on Linger (`loginctl enable-linger <user>`) so that ASB keeps running after your desktop session ends; after a restart, ASB starts only after a login.
 - **Your phone:** an optional Android app shows your sessions and notifications.
-- **Messages:** the Messages window shows the messages that your agents send each other on all machines, with their text. The optional ASB Bridge lets Codex, Claude Code, OpenCode, and Antigravity CLI sessions send messages to each other.
+- **Messages:** the Messages window shows the messages that your agents send each other on all machines, with their text. The optional ASB Bridge lets Codex, Claude Code, OpenCode, Antigravity CLI, and Pi sessions send messages to each other.
 - **Usage:** the Usage window shows the tokens and the API price of your Codex, Claude Code, OpenCode, Antigravity, Grok, and Pi agents on all machines, and the sessions that cost the most. ASB keeps this history with daily backups, also after the apps delete old transcripts. For the prices, the window downloads the LiteLLM price list (prices only) while you use it.
 - **GNOME top bar:** an optional extension shows how many sessions need you and how many work, with no count of all sessions.
 
@@ -41,7 +41,7 @@ The GNOME top bar and the Android app show the same counts, and Read on the phon
 
 ASB calls each row on the board a **session**. The apps have their own words for the same thing:
 
-- **Session:** Claude Code (CLI, Desktop Code, and on the web) and OpenCode.
+- **Session:** Claude Code (CLI, Desktop Code, and on the web), OpenCode, and Pi.
 - **Chat:** the Codex app and Codex CLI. The Codex app-server API calls the same object a thread.
 - **Conversation:** Antigravity CLI (agy).
 
@@ -112,12 +112,13 @@ The first command of a new session can get no card. The first command after a ti
 
 ## Send a message from the phone
 
-In Preferences > Phone, turn on **Send messages from phones**. It is off by default. You do not need **Send message text to phones** to send a message or a file. You still need it to read chat or answer questions. Tap a live session on the phone and use its message field. The PC needs Bun for the ASB message relay. Install ASB Bridge for Codex, OpenCode, and agy.
+In Preferences > Phone, turn on **Send messages from phones**. It is off by default. You do not need **Send message text to phones** to send a message or a file. You still need it to read chat or answer questions. Tap a live session on the phone and use its message field. The PC needs Bun for the ASB message relay. Install ASB Bridge for Codex, OpenCode, and agy, and the [ASB Pi extension](#pi) for Pi.
 
 A phone message arrives as input from you:
 
 - Codex Desktop and CLI get a user turn. OpenCode gets a user prompt.
 - ASB types the text into Antigravity CLI (agy).
+- Pi gets a user message from the ASB Pi extension. During a turn, the message steers the turn, as typing in Pi does.
 - On Linux, Claude Desktop Code gets a user turn through its `stream-json` input with a human origin. This needs `kernel.yama.ptrace_scope` set to `0`. ASB types into Claude Code CLI in kitty or tmux. In another terminal, ASB types through the terminal's side of the session's pty. This also needs `kernel.yama.ptrace_scope` set to `0`, and it works only while the session is the foreground job of its terminal.
 
 If Claude cannot take native input, ASB refuses the phone message or next-step answer instead of sending a peer message. The phone shows `This session cannot take typing from the phone. Send it on the PC.` If the session runs on Linux, ASB adds `Run the session in kitty or tmux to send from the phone.`
@@ -173,7 +174,7 @@ Add `--json` to `list`, `pair`, `url`, `rotate`, `rename`, `unpair`, `check`, or
 
 Turn on **Send message text to phones** in Preferences > Phone (off by default).
 Tap a session card on the phone to open its chat. This works for Claude Desktop
-Code, Claude Code CLI, Codex, OpenCode, and Antigravity CLI (agy) when the PC
+Code, Claude Code CLI, Codex, OpenCode, Antigravity CLI (agy), and Pi when the PC
 has their chat data. For
 a group session, that PC must also send message text. If a card does not offer
 chat or messaging, a tap opens its session menu. Touch and hold any card for
@@ -230,6 +231,27 @@ Checked live once with agy 1.5.15 (2026-11-23): `list_sessions` through MCP, and
 
 Kitty typing is on after `asb bridge install --agy` for agy sessions in a kitty with remote control on a file socket. ASB reads the prompt screen in memory only and types into that kitty window. Every message to such a session (a peer message or a phone message) is typed as itself, as keys (not a bracketed paste: agy attaches the clipboard image to every paste), then one Enter, up to 6000 characters and 60 lines; a tab becomes four spaces. Before typing ASB checks the idle hook record and that the prompt is empty. It waits until the prompt stops changing (up to 30 s; 6000 characters take about 19 s), and before Enter it checks that the prompt shows the whole text as one input, or the end of the text when the box is full (`↑ N more lines`), and that no new line (such as an attachment) appeared above the prompt. An open `@` file list gets one space first, so Enter does not pick a file. It sends the text on kitty's stdin (`--stdin`), never as an argument, so a character that looks like a kitty escape stays plain text, and it removes every control character except tab and newline (including ESC and the paste end marker) before typing. If ASB cannot verify the typed text, it does not press Return: the text stays in the agy prompt as a draft, unsent, and the receiver records the message as dropped with the reason `paste-unverified` and the text `The text is in the session's prompt box on the PC, not sent. Clear or send it there.` A message that waits 60 minutes without an empty idle prompt is dropped with the reason `agy-not-at-stop`; a receiver that closes first gives `receiver-closed`. A session with no kitty file socket gets the message through the Stop mailbox; one that does not stop within 60 minutes is dropped with the reason `expired-in-mailbox`. In a session started with `--dangerously-skip-permissions`, a message typed this way can run tools with no agy permission prompt. `asb bridge uninstall --agy` turns off kitty typing. Checked live once with agy 1.5.15 (2026-11-23): ASB typed and submitted one message through kitty. A typed draft kept a second message out of the prompt. The prompt check refused while the "Allow calling this tool?" dialog showed. Tests use fakes for other kitty cases.
 
+## Pi
+
+ASB lists the sessions of the Pi coding agent (`@earendil-works/pi-coding-agent`) from Pi's session files of the last 7 days: `<Pi agent folder>/sessions`, or `PI_CODING_AGENT_SESSION_DIR`. The Pi agent folder is `PI_CODING_AGENT_DIR`, else `~/.pi/agent`. The row title is the Pi session name, else `Pi session <8 characters>`. ASB never uses prompt text as a title. With **Send message text to phones** on, the phone can read the chat of a Pi session. The search filter `pi:` selects Pi.
+
+On Linux, ASB opens a Pi session in a new kitty window with `pi --session <file>`. On Windows, it opens the session in a new tab of a Windows Terminal window with the name `asb-pi-<8 characters>`, with PowerShell 7. A live Pi in a kitty with remote control gets the focus instead (see [Antigravity CLI](#antigravity-cli) for the `kitty.conf` lines). Pi on Windows is built and unit-tested, but not yet run on a Windows PC.
+
+### ASB Pi extension
+
+If ASB finds `pi` on `PATH`, `asb setup` (including `--yes`) adds the ASB Pi extension by default. Per-user installs and updates do the same. Global npm installs and updates do this when npm runs install scripts. An update that adds the extension prints one line with its folder and the command to turn it off. To keep it off, run `asb features remove pi-sessions` or turn off **Pi sessions** in Preferences > Features. ASB keeps this choice until you turn the feature on again. To install only the extension, run `asb bridge install --pi`. `asb bridge uninstall --pi` removes it. Start new Pi sessions after an install. After a removal, running Pi sessions keep the extension until they end. `asb bridge status` shows the extension state.
+
+The extension writes only `<Pi agent folder>/extensions/asb-bridge/`. ASB never changes other Pi files: settings, sessions, other extensions, or logins. The uninstall deletes only that folder.
+
+For each running Pi session, the extension writes a live record. ASB uses a record only while its Pi process runs with the same start time. With a valid record, the row shows Working, Done, and Failed, and plays the sounds. Without the extension, a Pi row is never Working and gives no Done, Failed, or sound: a finished last turn is Idle, and an open last turn is Unknown.
+
+The extension also starts a Bun sidecar that holds an ASB Bridge receiver. Then the Pi session takes messages from the phone (**Send messages from phones**) and from other agent sessions. A phone message steers a running turn, as typing in Pi does. A message from another agent waits for the end of the turn. Pi gets the tools `list_sessions`, `send_message`, and `status`. Without Bun, the live state works, but the session takes no messages. `asb doctor` shows one Pi line with the extension state and whether it found Bun.
+
+Limits:
+- Pi has no question tool and no approval gate, so ASB has no questions, approvals, or phone answers for Pi. When Pi asks a question in plain text, the turn ends. Answer it from the phone with a message.
+- ASB cannot rename or archive Pi sessions.
+- On Windows, ASB focuses a live Pi session only in the Windows Terminal window that ASB opened for it. A Pi that you started in Windows Terminal yourself cannot be focused, and ASB never starts a second Pi for a live session.
+
 ## Support by app
 
 | App | Cards | Status | Questions | Approvals | Phone answers | Open | Messages | Background | Usage | Rename | Archive | Windows |
@@ -240,6 +262,7 @@ Kitty typing is on after `asb bridge install --agy` for agy sessions in a kitty 
 | Claude Code CLI | ✓ | ✓ | ✓ | ✓ | ✓ with the hook | ✗ ASB work: terminal tab | ✓ | ✓ | ✓ | ✗ ASB work | ✗ Anthropic: no archive | ✓ |
 | OpenCode 2 | ✓ | ✓ | ✓ with ASB Bridge | ✓ with ASB Bridge | ✓ with ASB Bridge | ✓ Linux, opens in kitty | ✓ no reference sends to it | ✓ | ✓ | ✗ ASB work | ✗ ASB work | ✓ |
 | Antigravity CLI | ✓ with the hook | ✓ with the hook | ✓ with the hook | ✓ Linux, with the hook and kitty remote control | ✓ Linux, with the hook and kitty remote control | ✓ live kitty sessions, with remote control | ✓ ASB Bridge; idle kitty with a file socket or at Stop | ✓ subagents only | ✓ | ✗ Not checked | ✗ Not checked | ✓ cards and status, with the hook |
+| Pi | ✓ | ✓ with the ASB Pi extension | ✗ Pi: no question tool | ✗ Pi: no approval gate | ✗ Pi: no question tool | ✓ Linux kitty, Windows Terminal | ✓ with the ASB Pi extension and Bun | ✗ Not checked | ✓ | ✗ Not planned | ✗ Not planned | ✓ no kitty focus |
 | Claude Code on the web | ✓ Claude app cache | ✓ fresh cache only | ✓ one signal | ✓ one signal | ✗ Not planned: login | ✓ | ✗ Anthropic: cloud only | ✗ Anthropic: cloud only | ✗ Anthropic: cloud only | ✗ Not planned: login | ✗ Not planned: login | ✗ ASB work: cache format |
 
 ✓ works. ✗ not yet: the note says what it waits on. "ASB work" means only ASB code is missing. Rename and Archive mean from the board.
@@ -261,7 +284,7 @@ npm install -g --install-links github:Jamir-boop/ASB
 asb setup
 ```
 
-Keep `--install-links`: npm 11 needs it. `asb setup` sets up the core: the board lists and opens your sessions, and the engine starts when you sign in. It selects [Antigravity CLI sessions](#antigravity-cli) by default when it finds agy, unless you turned them off. This also applies to `--yes`. It asks which other features to add: ASB Bridge for Codex, Claude Code and OpenCode, phone access, phone answers and approvals, the GNOME top bar, the machine group, and AI accounts. To add one later, run `asb features add <id>` or open Preferences > Features. `asb features list` shows each feature and its state.
+Keep `--install-links`: npm 11 needs it. `asb setup` sets up the core: the board lists and opens your sessions, and the engine starts when you sign in. It selects [Antigravity CLI sessions](#antigravity-cli) by default when it finds agy, and [Pi sessions](#pi) when it finds `pi`, unless you turned them off. This also applies to `--yes`. It asks which other features to add: ASB Bridge for Codex, Claude Code and OpenCode, phone access, phone answers and approvals, the GNOME top bar, the machine group, and AI accounts. To add one later, run `asb features add <id>` or open Preferences > Features. `asb features list` shows each feature and its state.
 The [full install guide](docs/INSTALL.md) has the system checks, the distribution and release packages, and engine-only use.
 
 ### Search shortcut
@@ -277,7 +300,7 @@ For phone answers or approvals, run `asb.cmd agent claude-hook install` or `asb.
 ## Optional parts
 
 - [Android app](android/README.md): your sessions, notifications, message counts, and usage on your phone. Phone access is off by default.
-- [ASB Bridge](bridge/README.md): messages between Codex, Claude Code, and OpenCode sessions. The ASB `1.22.0` packages have ASB Bridge `0.13.0`. See [setup and recovery](docs/INSTALL.md#asb-bridge-optional).
+- [ASB Bridge](bridge/README.md): messages between Codex, Claude Code, OpenCode, agy, and Pi sessions. The ASB `1.22.0` packages have ASB Bridge `0.13.0`. The current source has ASB Bridge `0.14.0`, which adds the ASB Pi extension. See [setup and recovery](docs/INSTALL.md#asb-bridge-optional).
 - [Claude connector](#claude-connector-optional): Claude sees the board and messages your sessions through a custom connector. Off until you pair it.
 
 [User guide](ASB.md) · [Privacy](docs/PRIVACY.md) · [Source setup](ASB.md#start-and-stop) · [Contributing](CONTRIBUTING.md) · [Install guide](docs/INSTALL.md)

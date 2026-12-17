@@ -11,12 +11,13 @@ import { once } from 'node:events';
 import { homedir } from 'node:os';
 import { z } from 'zod';
 import { BurstBudget } from './guard';
+import { maxLineLength } from './tool-inputs';
 import { checkPeerSocket, inboxPath, isWindows, keyName, listenPrivate, ownedJson, pidDomain, pipeProof, privateDirectory, processStart } from './platform';
 
 export { checkSocket, ownedJson, privateDirectory, processStart } from './platform';
 
 export const uuid = z.uuid();
-export const maxLineLength = 1048576;
+export { maxLineLength };
 const sendBudget = new BurstBudget();
 export class SendRefused extends Error {}
 const registry = z.object({
@@ -36,7 +37,7 @@ const phoneInputSchema = z.strictObject({
 export type PhoneInputFrame = z.infer<typeof phoneInputSchema>;
 export function supportsPhoneInput(peer: Peer) {
   return peer.peerFeatures.includes('phone-input')
-    && ['codex-asb-bridge', 'opencode-asb-bridge', 'agy-asb-bridge'].some(entrypoint => entrypoint === peer.entrypoint);
+    && ['codex-asb-bridge', 'opencode-asb-bridge', 'agy-asb-bridge', 'pi-asb-bridge'].some(entrypoint => entrypoint === peer.entrypoint);
 }
 
 // Separate from peer user frames so an older receiver rejects it instead of showing raw text as a peer message.
@@ -98,7 +99,7 @@ export function peers(configDir: string): Peer[] {
 
 // A relay deletes every .sock file in its own folder, and a receiver row can carry any folder: only a native Claude row names a folder for a new receiver socket.
 export function nativePeer(rows: Peer[]) {
-  return rows.find(peer => peer.entrypoint !== 'asb-relay' && peer.entrypoint !== 'codex-asb-bridge' && peer.entrypoint !== 'opencode-asb-bridge' && peer.entrypoint !== 'agy-asb-bridge');
+  return rows.find(peer => peer.entrypoint !== 'asb-relay' && !peer.entrypoint?.endsWith('-asb-bridge'));
 }
 
 export function findPeer(configDir: string, sessionId: string): Peer {

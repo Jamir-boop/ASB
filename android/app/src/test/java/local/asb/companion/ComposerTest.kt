@@ -182,7 +182,7 @@ class ComposerTest {
 
     @Test fun onlyAntigravityUsesTheLowerSendLimit() {
         assertEquals(4_000, phoneMessageLimit("antigravity"))
-        for (provider in listOf("claude", "claude-code", "claude-desktop-code", "codex", "opencode", null)) {
+        for (provider in listOf("claude", "claude-code", "claude-desktop-code", "codex", "opencode", "pi", null)) {
             assertEquals(12_000, phoneMessageLimit(provider))
         }
     }

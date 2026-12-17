@@ -301,6 +301,7 @@ class ChatMarkdownTest {
         assertEquals("Codex", chatTurnLabel(ChatTurn("assistant", "", "x", 1, false), "codex"))
         assertEquals("OpenCode", chatTurnLabel(ChatTurn("assistant", "", "x", 1, false), "opencode"))
         assertEquals("Antigravity", chatTurnLabel(ChatTurn("assistant", "", "x", 1, false), "antigravity"))
+        assertEquals("Pi", chatTurnLabel(ChatTurn("assistant", "", "x", 1, false), "pi"))
         assertEquals("Assistant", chatTurnLabel(ChatTurn("assistant", "", "x", 1, false)))
         assertTrue(chatTurnLabelIsYours(ChatTurn("user", "", "x", 1, false)))
         assertTrue(chatTurnLabelIsYours(ChatTurn("peer", "Pixel", "x", 1, false, fromPhone = true)))

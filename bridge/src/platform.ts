@@ -3,7 +3,7 @@
 import net from 'node:net';
 import { once } from 'node:events';
 import { createHash, randomBytes } from 'node:crypto';
-import { constants, openSync, closeSync, fstatSync, readFileSync, readdirSync, lstatSync, chmodSync } from 'node:fs';
+import { constants, openSync, closeSync, fstatSync, readFileSync, readdirSync, lstatSync, chmodSync, mkdirSync } from 'node:fs';
 import { basename, dirname, join, isAbsolute } from 'node:path';
 import { hostname } from 'node:os';
 import { dlopen, FFIType, ptr, read, type Pointer } from 'bun:ffi';
@@ -37,6 +37,20 @@ export function privateDirectory(path: string, platform: string = process.platfo
     || (!isWindows(platform) && (stat.uid !== process.getuid?.() || (stat.mode & 0o077)))) {
     throw new Error('Socket/state directory must be private and owned by the current user');
   }
+}
+
+// The receiver socket folder of a plugin receiver (OpenCode, Pi): the runtime folder, else a private folder in /tmp.
+export function bridgeSocketDirectory() {
+  let directory = join(process.env.XDG_RUNTIME_DIR ?? '/tmp', 'asb-bridge-socks');
+  try {
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    privateDirectory(directory);
+  } catch {
+    directory = `/tmp/asb-bridge-socks-${process.getuid?.() ?? 0}`;
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    privateDirectory(directory);
+  }
+  return directory;
 }
 
 export function checkSocket(path: string) {

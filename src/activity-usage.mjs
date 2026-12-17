@@ -8,6 +8,7 @@ import path from 'node:path';
 import * as zlib from 'node:zlib';
 import { cacheDir as defaultCacheDir } from './platform-paths.mjs';
 import { aggregateBuckets, aggregateHourly, memberSessions, periodBuckets, priceSessions, sessionSums, topSessions, USAGE_PERIODS, validSessions } from './usage-aggregation.mjs';
+import { piSessionsDir } from './pi-data.mjs';
 import { antigravityRoots, expandHome, readAntigravityUsage } from './usage-antigravity.mjs';
 import { modelMaker, TIER_TAG, roundUsd } from './usage-pricing.mjs';
 import { openCodeDatabases, readOpenCodeUsage } from './usage-opencode.mjs';
@@ -73,9 +74,7 @@ function usageRoots(sources, homeDir, env) {
     else if (source.provider === 'opencode') databases.add(path.resolve(source.dataDir));
   }
   add(path.resolve(expandHome(env.GROK_HOME?.trim() || path.join(homeDir, '.grok'), homeDir), 'sessions'), 'grok', 'updates.jsonl');
-  const piSessions = env.PI_CODING_AGENT_SESSION_DIR?.trim();
-  add(piSessions ? expandHome(piSessions, homeDir)
-    : path.resolve(expandHome(env.PI_CODING_AGENT_DIR?.trim() || path.join(homeDir, '.pi', 'agent'), homeDir), 'sessions'), 'pi');
+  add(piSessionsDir({ env, homeDir }), 'pi');
   return { roots: [...roots.values()], databases };
 }
 

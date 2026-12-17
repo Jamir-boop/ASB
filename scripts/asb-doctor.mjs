@@ -13,6 +13,7 @@ import { codexHookStatus, readCodexHookTargets } from '../src/codex-hook.mjs';
 import { detectFamily, FAMILIES, installCommand, nodeRoute, parseOsRelease } from '../src/linux-distros.mjs';
 import { atLeast, BOARD_FLOORS, boardCheck, engineCheck, nodeFacts, pythonCandidates, shellText, shortVersion } from '../src/linux-system.mjs';
 import { bunOnPath, findBun, findExecutable, runtimeDir } from '../src/platform-paths.mjs';
+import { piDoctor } from './asb-bridge.mjs';
 import { RUN_KEY } from './asb-engine.mjs';
 import { api as groupApi } from './asb-group.mjs';
 import { findRunningService } from './asb-instance.mjs';
@@ -153,7 +154,7 @@ async function bunCheck(add, env, platform) {
 }
 
 // Windows needs Node.js with built-in SQLite for the engine, and MSYS2 Python with PyGObject, GTK, and Libadwaita for the window.
-async function collectWindows({ env, execFile, exists: present, node, platform, claudeHook, codexHook, find, api, firewall }) {
+async function collectWindows({ env, execFile, exists: present, node, platform, claudeHook, codexHook, find, api, firewall, pi }) {
   const system = { name: os.version() || 'Windows', id: null, versionId: os.release(), family: 'windows', mode: 'normal' };
   const checks = [];
   const add = (id, group, status, detail) => checks.push({ id, group, status, detail });
@@ -189,6 +190,7 @@ async function collectWindows({ env, execFile, exists: present, node, platform, 
   }
   const phone = firewall ? await phoneStatus(env, platform, find, api) : null;
   await hookChecks(add, advice, claudeHook, codexHook, phone?.answer === true, phone?.approve === true);
+  await pi(add);
   return { schema: 1, system, checks, board: { ok: board.ok, reason: board.reason }, commands, advice };
 }
 
@@ -197,8 +199,8 @@ export async function collect({ env = process.env, execFile = execFileAsync, rea
   find = findRunningService, api = (runtime, route) => groupApi(runtime, route, { timeoutMs: 2000 }), firewall = true, platform = process.platform, userInfo = os.userInfo,
   claudeHook = () => readClaudeHook(env, platform), codexHook = () => readCodexHook(env, platform),
   kitty = (add, advice) => agyKittyDoctor(add, advice, { env, read }),
-  agy = (add, advice) => agyHookDoctor(add, advice, { env, platform }) } = {}) {
-  if (platform === 'win32') return collectWindows({ env, execFile, exists: present, node, platform, claudeHook, codexHook, find, api, firewall });
+  agy = (add, advice) => agyHookDoctor(add, advice, { env, platform }), pi = (add) => piDoctor(add, { env, platform }) } = {}) {
+  if (platform === 'win32') return collectWindows({ env, execFile, exists: present, node, platform, claudeHook, codexHook, find, api, firewall, pi });
   const release = parseOsRelease(await read('/etc/os-release'));
   const { family, mode } = detectFamily(release, { ostreeBooted: await present('/run/ostree-booted') });
   const system = { name: release.PRETTY_NAME || release.NAME || 'Linux', id: release.ID || null, versionId: release.VERSION_ID || null, family, mode };
@@ -322,6 +324,7 @@ export async function collect({ env = process.env, execFile = execFileAsync, rea
   await hookChecks(add, advice, claudeHook, codexHook, phone?.answer === true, phone?.approve === true);
   await kitty(add, advice);
   await agy(add, advice);
+  await pi(add);
   return { schema: 1, system, checks, board: { ok: board.ok, reason: board.reason }, commands, advice };
 }
 

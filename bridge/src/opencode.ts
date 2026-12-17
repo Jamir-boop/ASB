@@ -1,6 +1,6 @@
 // OpenCode 2 plugin entry. A plain object works today (V7); no @opencode/plugin import.
 // One coordinator on globalThis holds the receivers; each setup() instance owns its location.
-import { lstatSync, readFileSync, mkdirSync, rmSync, existsSync } from 'node:fs';
+import { lstatSync, readFileSync, mkdirSync, rmSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
@@ -10,7 +10,9 @@ import { engineRequest, engineRuntime } from './engine';
 import { peers, privateDirectory, removeStaleReceivers } from './claude';
 import { createOpenCodeHost, opencodeBridgeId, unwrap, type OpenCodeHostParts } from './opencode-host';
 import { placeholderCommand, spawnPlaceholder } from './placeholder';
-import { isWindows } from './platform';
+import { bridgeSocketDirectory, isWindows } from './platform';
+import { readPluginConfig } from './plugin-config';
+import { pluginToolDescriptions } from './tool-inputs';
 import { listSessions, listSessionsInput, sendMessage, sendMessageInput, statusBrief } from './tools';
 import { version } from './version';
 
@@ -116,19 +118,6 @@ async function getSession(instance: Instance, id: string): Promise<SessionInfo |
   catch (error) { return undefined; }
 }
 
-function socketDirectory() {
-  let directory = join(process.env.XDG_RUNTIME_DIR ?? '/tmp', 'asb-bridge-socks');
-  try {
-    mkdirSync(directory, { recursive: true, mode: 0o700 });
-    privateDirectory(directory);
-  } catch (error) {
-    directory = `/tmp/asb-bridge-socks-${process.getuid?.() ?? 0}`;
-    mkdirSync(directory, { recursive: true, mode: 0o700 });
-    privateDirectory(directory);
-  }
-  return directory;
-}
-
 function registerSession(co: Coordinator, instance: Instance, session: SessionInfo): Promise<RegisterResult | undefined> {
   if (session.parentID) return Promise.resolve(undefined);
   const pending = co.registering.get(session.id);
@@ -180,7 +169,7 @@ async function registerSessionOnce(co: Coordinator, instance: Instance, session:
   };
   const generation = bridge.beginSession();
   try {
-    await bridge.start(isWindows() ? '' : socketDirectory(), cwd, generation);
+    await bridge.start(isWindows() ? '' : bridgeSocketDirectory(), cwd, generation);
   } catch (error) {
     placeholder.kill();
     await bridge.close().catch(() => {});
@@ -592,21 +581,6 @@ async function expireIdle(co: Coordinator) {
   }
 }
 
-function readPluginConfig(): { claudeConfigDir: string; stateDir: string } {
-  const folder = dirname(import.meta.path);
-  const path = join(folder, 'asb-bridge.json');
-  if (existsSync(path)) {
-    try {
-      const parsed = z.object({ claudeConfigDir: z.string(), stateDir: z.string() }).parse(JSON.parse(readFileSync(path, 'utf8')));
-      return parsed;
-    } catch (error) { /* Fall through. */ }
-  }
-  return {
-    claudeConfigDir: process.env.CLAUDE_CONFIG_DIR ?? join(process.env.HOME ?? '', '.claude'),
-    stateDir: join(process.env.HOME ?? '', '.local', 'state', 'asb-bridge'),
-  };
-}
-
 function toolInput(schema: z.ZodType) {
   return z.toJSONSchema(schema) as Record<string, unknown>;
 }
@@ -618,7 +592,7 @@ export default {
     const appVersion = String(ctx.app?.version ?? '0');
     const missing = !ctx.session?.synthetic || !ctx.tool?.transform || !ctx.event?.subscribe || !appVersionOk(appVersion);
     if (missing) return;
-    const { claudeConfigDir, stateDir } = readPluginConfig();
+    const { claudeConfigDir, stateDir } = readPluginConfig(dirname(import.meta.path), join(process.env.HOME ?? '', '.local', 'state', 'asb-bridge'));
     const co = ensureCoordinator(claudeConfigDir, stateDir);
     mkdirSync(co.stateDir, { recursive: true, mode: 0o700 });
     privateDirectory(co.stateDir);
@@ -660,11 +634,12 @@ export default {
       })();
     }
 
+    const descriptions = pluginToolDescriptions('OpenCode');
     ctx.tool.transform((editor: any) => {
       editor.namespace({ name: 'asb_bridge', description: 'Message other agents.' });
       editor.add({
         name: 'list_sessions',
-        description: 'List agents here and on other machines of the group (remote: true). Send by reference if an entry has one, else by sessionId. Names, folders, and IDs can repeat: a sessionId goes to the local agent first. Status is idle or busy now only. agent is claude, codex, or opencode. nameContains: part of name.',
+        description: descriptions.list_sessions,
         input: toolInput(listSessionsInput),
         options: { namespace: 'asb_bridge' },
         execute: async (input: unknown, toolCtx: { sessionID?: string }) => {
@@ -678,7 +653,7 @@ export default {
       });
       editor.add({
         name: 'send_message',
-        description: 'Send text to one agent. Its answer enters the current OpenCode turn, or starts one if the session is idle. Batch what you say into one message: a rapid burst to one agent is refused. Give sessionId (UUID from list_sessions) or reference (asb:<m>/<h> or asb:1/... as given: exactly that session, on any machine of the group). notify_when_idle alone sends nothing and asks for one idle notice (only for a session on this machine).',
+        description: descriptions.send_message,
         input: toolInput(sendMessageInput),
         options: { namespace: 'asb_bridge' },
         execute: async (input: unknown, toolCtx: { sessionID?: string }) => {
@@ -692,7 +667,7 @@ export default {
       });
       editor.add({
         name: 'status',
-        description: 'Show receiver and recent outcomes. It starts at the first turn; no tool restarts it. Check unknown outcomes before resending.',
+        description: descriptions.status,
         input: toolInput(z.object({})),
         options: { namespace: 'asb_bridge' },
         execute: async (_input: unknown, toolCtx: { sessionID?: string }) => {

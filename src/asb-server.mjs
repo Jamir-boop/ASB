@@ -14,6 +14,8 @@ import { CLAUDE_QUESTION, DRAWER_DURATIONS_MS, MUTE_DURATIONS_MS, NEXT_STEP, OFF
 import { AGY_MAILBOX_TTL_MS, safeAgyText } from './agy-mailbox.mjs';
 import { AGY_TRANSCRIPT_PATH } from './antigravity-data.mjs';
 import { readAgyChat, readAgyChatReply } from './agy-chat.mjs';
+import { PI_SESSION_FILE } from './pi-data.mjs';
+import { readPiChat } from './pi-chat.mjs';
 import { answersFor, checkedDecision, MAX_WAIT_MS, PROVIDERS, REPLACED_ERROR } from './claude-questions.mjs';
 import { claudeChatFile, MAX_REPLY_BYTES as CHAT_MAX_REPLY_BYTES, readClaudeChat, validChatReply, validChatCursor, INVALID_CHAT_CURSOR } from './claude-chat.mjs';
 import { openCodeDeliverOutcome, readOpenCodeChat } from './opencode-chat.mjs';
@@ -469,7 +471,9 @@ export function createAsbServer({
     // An agy row takes a message through its agy Bridge (kitty typing, or the Stop hook without kitty remote control).
     const agyRow = thread?.provider === 'antigravity' && !thread.archived && !thread.remoteCache && thread.isSubagent !== true;
     if (agyRow && points > 4000) return MESSAGE_TOO_LONG;
-    if (!thread || !(openCodeRow || codexRow || agyRow || thread.provider === 'claude-desktop-code'
+    // A Pi row takes a message through the sidecar of its ASB Pi extension.
+    const piRow = thread?.provider === 'pi' && !thread.archived && !thread.remoteCache;
+    if (!thread || !(openCodeRow || codexRow || agyRow || piRow || thread.provider === 'claude-desktop-code'
       && (thread.surface === 'app' || (thread.surface === 'cli' && thread.chat === true)))) return MESSAGE_NOT_ROW;
     if (thread.remote) {
       if (hasFiles) {
@@ -577,8 +581,8 @@ export function createAsbServer({
       await claimed?.markUsed();
       return send(200, { sent: true });
     }
-    // OpenCode, Codex, and agy do not give a Phone receipt. A relay write does not prove that the app got the input.
-    const result = openCodeRow || codexRow || agyRow ? openCodeDeliverOutcome(outcome) : outcome;
+    // OpenCode, Codex, agy, and Pi do not give a Phone receipt. A relay write does not prove that the app got the input.
+    const result = openCodeRow || codexRow || agyRow || piRow ? openCodeDeliverOutcome(outcome) : outcome;
     if (result?.outcome === 'not-sent') {
       agyPhoneSends.delete(msgId);
       if (result.reason === 'native-unavailable') return fail(nativeUnavailable);
@@ -692,6 +696,14 @@ export function createAsbServer({
       try {
         const chat = await readAgyChat(transcriptPath, { ...options, conversationId: String(thread.externalId || ''), ...(homeDir ? { homeDir } : {}) });
         return { status: 200, body: { api: 1, threadId: thread.id, ...chat } };
+      } catch (error) { return readError(error); }
+    }
+    // A local Pi row reads its checked session file tail (`readPiChat`).
+    if (thread?.provider === 'pi') {
+      const file = !thread.remote && !thread.remoteCache ? thread[PI_SESSION_FILE] : '';
+      if (typeof file !== 'string' || !file) return { status: 404, body: { error: 'No chat for this session.' } };
+      try {
+        return { status: 200, body: { api: 1, threadId: thread.id, ...await readPiChat(file, options) } };
       } catch (error) { return readError(error); }
     }
     // Contract H3: a local Codex row reads its rollout tail (`readCodexChat`); a member row reaches here only through chatMember.
@@ -1730,6 +1742,7 @@ export function createAsbServer({
     if (!thread || thread.remote || thread.remoteCache
       || !(thread.provider === 'codex' || thread.provider === 'opencode'
         || thread.provider === 'antigravity' && Boolean(thread[AGY_TRANSCRIPT_PATH])
+        || thread.provider === 'pi' && Boolean(thread[PI_SESSION_FILE])
         || thread.provider === 'claude-desktop-code' && thread[CLI_SESSION_IDS]?.length)) {
       return { status: 404, body: { error: 'Thread not found' } };
     }

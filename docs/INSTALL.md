@@ -23,7 +23,7 @@ asb setup
 
 Keep `--install-links`: without it, npm 11 links the package to a temporary folder that it then deletes, and `asb` stops working.
 
-`asb setup` sets up the core. It checks the system as `asb doctor` does, and stops when the engine cannot run. Then it makes the engine start when you sign in and waits for it. If ASB finds `~/.gemini`, `asb setup` (including `--yes`) adds the agy hook by default. On Linux it also registers ASB Bridge for agy. Per-user installs and updates do the same. Global npm installs and updates do this when npm runs install scripts. To keep it off, run `asb features remove agy-sessions` or turn off **Antigravity CLI sessions** in Preferences > Features. ASB keeps this choice until you turn the feature on again. An empty answer or `--yes` adds no other features. `asb setup --add bridge,phone` also adds these two features with no question. `--address <address>` adds phone access for that address. Phone access asks which network addresses to turn on, and prints the firewall rule when firewalld or ufw is active. ASB never runs that rule itself. [ASB Bridge](#asb-bridge-optional) is installed for each app that does not have it yet; a bridge that is already installed does not change. Setup never turns a feature off. `asb setup --only board` (the core and phone access) and `asb setup --only bridge` work as before.
+`asb setup` sets up the core. It checks the system as `asb doctor` does, and stops when the engine cannot run. Then it makes the engine start when you sign in and waits for it. If ASB finds `~/.gemini`, `asb setup` (including `--yes`) adds the agy hook by default. On Linux it also registers ASB Bridge for agy. Per-user installs and updates do the same. Global npm installs and updates do this when npm runs install scripts. To keep it off, run `asb features remove agy-sessions` or turn off **Antigravity CLI sessions** in Preferences > Features. ASB keeps this choice until you turn the feature on again. In the same way, if ASB finds `pi` on `PATH`, setup, per-user installs and updates, and global npm installs add the [ASB Pi extension](../README.md#asb-pi-extension) (`pi-sessions`). It writes only `<Pi agent folder>/extensions/asb-bridge/`. An update that adds it prints one line with the folder and the command to turn it off. To keep it off, run `asb features remove pi-sessions` or turn off **Pi sessions** in Preferences > Features. An empty answer or `--yes` adds no other features. `asb setup --add bridge,phone` also adds these two features with no question. `--address <address>` adds phone access for that address. Phone access asks which network addresses to turn on, and prints the firewall rule when firewalld or ufw is active. ASB never runs that rule itself. [ASB Bridge](#asb-bridge-optional) is installed for each app that does not have it yet; a bridge that is already installed does not change. Setup never turns a feature off. `asb setup --only board` (the core and phone access) and `asb setup --only bridge` work as before.
 
 `asb features list` shows each feature and its state. `asb features add <id>...` and `asb features remove <id>...` turn features on and off; `--json` gives one JSON object. Preferences > Features shows the same list. Removing a feature keeps your data: `remove phone` keeps the paired phones, and `remove panel` keeps the extension files.
 
@@ -33,13 +33,14 @@ Keep `--install-links`: without it, npm 11 links the package to a temporary fold
 | `phone` | Phone access for paired phones and other machines | `asb network enable` and `disable` |
 | `phone-answers` | Answers and approvals from the phone | `asb agent claude-hook` and `codex-hook` `install` and `remove` |
 | `agy-sessions` | Antigravity CLI sessions (on by default when found) | The agy hook and, on Linux only, `asb bridge install --agy` and `uninstall --agy` |
+| `pi-sessions` | Pi sessions (on by default when `pi` is found) | `asb bridge install --pi` and `uninstall --pi` (the ASB Pi extension) |
 | `panel` | The GNOME top bar (GNOME Shell 45 or later) | Turns the extension on or off; with npm, `add` first links it |
 | `group` | The machine group | Prints the `asb group join` and `asb group leave` commands |
 | `connector` | AI accounts | Prints the `asb connector pair` and `unpair` commands |
 
 ### Check the system
 
-ASB `1.22.0` has `asb doctor`. Run it to check the system. It prints one line for each check: Node.js, `openssl`, `xdg-open`, PyGObject, GTK, Libadwaita, the QR code, the sound player, the tray host, Bun, the autostart, and the runtime folder. The Node.js line shows the built-in SQLite. A `sqlite3` line comes only when Node.js has no built-in SQLite, and a Python line only when Python is missing or older than 3.9. It also checks the handlers of `codex:` and `claude:` links. Then `asb doctor` prints one command for the missing packages and one command for the optional packages. The commands use the package manager of your distribution. ASB never runs them.
+ASB `1.22.0` has `asb doctor`. Run it to check the system. It prints one line for each check: Node.js, `openssl`, `xdg-open`, PyGObject, GTK, Libadwaita, the QR code, the sound player, the tray host, Bun, the autostart, and the runtime folder. The Node.js line shows the built-in SQLite. A `sqlite3` line comes only when Node.js has no built-in SQLite, and a Python line only when Python is missing or older than 3.9. It also checks the handlers of `codex:` and `claude:` links. When `pi` is on `PATH` or the ASB Pi extension is installed, one Pi line shows the extension state and whether ASB found Bun. Then `asb doctor` prints one command for the missing packages and one command for the optional packages. The commands use the package manager of your distribution. ASB never runs them.
 
 `asb doctor` exits with code 0 when the engine can run, else with code 1. `asb doctor --json` prints the same data for a script.
 
@@ -283,7 +284,7 @@ ASB `1.22.0` also lists OpenCode 2 sessions from the local OpenCode database. Op
 
 ## CLI sessions
 
-On Linux, ASB can resume local Claude Code CLI, Codex CLI, and agy sessions in kitty. See [CLI sessions](../ASB.md#cli-sessions).
+On Linux, ASB can resume local Claude Code CLI, Codex CLI, agy, and Pi sessions in kitty. See [CLI sessions](../ASB.md#cli-sessions). On Windows, ASB opens Pi sessions in a new tab of Windows Terminal with PowerShell 7. See [Pi](../README.md#pi).
 
 ## Local agent commands
 
@@ -293,7 +294,7 @@ ASB has `asb agent status` and `asb agent sources` commands to list, get, add, u
 
 ASB Bridge lets local Claude Code sessions, Codex tasks, and OpenCode 2 sessions message each other. When ASB Bridge is installed, a message that one agent sends starts a turn in the receiving app.
 
-The ASB `1.22.0` packages include ASB Bridge `0.13.0`; ASB `1.8.1` or older packages do not. It needs Bun. From a source checkout, run `scripts/asb bridge install --all`. With an ASB `1.22.0` package, run `asb bridge install --all`. `asb setup --add bridge` also installs it for the apps that do not have it (`asb setup --only bridge` installs only the bridge), and Preferences > Profiles shows its state for each profile, with **Install** or **Update**. Then open Plugins > ASB Bridge in Codex, trust both hooks, and restart Codex. `asb bridge install --opencode` adds the OpenCode plugin; `--all` adds it when the OpenCode config folder exists. Without a target flag, `asb bridge install` shows usage and changes nothing. See the [bridge guide](../bridge/README.md) for explicit targets and the usage skills.
+The ASB `1.22.0` packages include ASB Bridge `0.13.0`; ASB `1.8.1` or older packages do not. The current source has ASB Bridge `0.14.0`, which adds the ASB Pi extension (`asb bridge install --pi`; `--all` does not add it). It needs Bun. From a source checkout, run `scripts/asb bridge install --all`. With an ASB `1.22.0` package, run `asb bridge install --all`. `asb setup --add bridge` also installs it for the apps that do not have it (`asb setup --only bridge` installs only the bridge), and Preferences > Profiles shows its state for each profile, with **Install** or **Update**. Then open Plugins > ASB Bridge in Codex, trust both hooks, and restart Codex. `asb bridge install --opencode` adds the OpenCode plugin; `--all` adds it when the OpenCode config folder exists. Without a target flag, `asb bridge install` shows usage and changes nothing. See the [bridge guide](../bridge/README.md) for explicit targets and the usage skills.
 
 Codex tasks and OpenCode sessions can send by session reference (`asb:<m>/<h>` or `asb:1/...`). Claude Code sessions first run `asb agent resolve-session <reference>`, which prints the `SendMessage` name on the `Send name:` line. If it prints `Send name: none`, send nothing. `asb bridge status` says when an installed bridge skill is out of date and which `asb bridge install` target updates it.
 
@@ -311,4 +312,4 @@ To remove the per-user install, run these commands in the unpacked folder (for e
 ./uninstall.sh
 ```
 
-The first command removes the start at login. The second removes ASB Bridge from Codex, Claude Code, and OpenCode. `./uninstall.sh` removes the files that the install wrote. ASB settings, pins, and unread state stay.
+The first command removes the start at login. The second removes ASB Bridge from Codex, Claude Code, and OpenCode. To also remove the ASB Pi extension, run `./scripts/asb bridge uninstall --pi` before `./uninstall.sh`. `./uninstall.sh` removes the files that the install wrote. ASB settings, pins, and unread state stay.

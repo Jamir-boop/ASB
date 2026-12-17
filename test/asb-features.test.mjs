@@ -9,9 +9,9 @@ import { PANEL_UUID } from '../scripts/asb-package.mjs';
 import { groupPath } from '../src/machine-group.mjs';
 import { main as setup } from '../scripts/asb-setup.mjs';
 
-const ids = ['bridge', 'phone', 'phone-answers', 'agy-sessions', 'panel', 'group', 'connector'];
+const ids = ['bridge', 'phone', 'phone-answers', 'agy-sessions', 'pi-sessions', 'panel', 'group', 'connector'];
 const none = { codex: [], claude: { detected: false }, opencode: { detected: false } };
-const installed = { agy: { registered: true }, codex: [{ home: '/fake', plugin: { installed: true } }], claude: { detected: true, home: '/claude', skill: 'modified' },
+const installed = { agy: { registered: true }, pi: { detected: true, extension: 'current', directory: '/pi' }, codex: [{ home: '/fake', plugin: { installed: true } }], claude: { detected: true, home: '/claude', skill: 'modified' },
   opencode: { detected: true, config: '/open', plugin: 'ok' } };
 
 async function fixture(t) {
@@ -70,17 +70,20 @@ test('list uses the existing stores and exposes only display fields', async (t) 
   const { run, options, states, allOn, save, out } = await fixture(t);
   const empty = (await run([])).features;
   assert.deepEqual(empty.map((row) => row.id), ids);
-  assert.deepEqual(empty.map((row) => row.switch), [false, false, true, true, true, false, false]);
-  assert.deepEqual(empty.map((row) => row.page), ['profiles', 'phone', 'phone', null, null, 'machines', 'ai-accounts']);
-  assert.equal(empty[6].name, 'AI accounts');
-  assert.deepEqual(empty.map((row) => row.state), ['unavailable', 'off', 'unavailable', 'unavailable', 'off', 'off', 'off']);
+  assert.deepEqual(empty.map((row) => row.switch), [false, false, true, true, true, true, false, false]);
+  assert.deepEqual(empty.map((row) => row.page), ['profiles', 'phone', 'phone', null, null, null, 'machines', 'ai-accounts']);
+  assert.equal(empty[4].name, 'Pi sessions');
+  assert.equal(empty[7].name, 'AI accounts');
+  assert.deepEqual(empty.map((row) => row.state), ['unavailable', 'off', 'unavailable', 'unavailable', 'unavailable', 'off', 'off', 'off']);
+  assert.equal(empty[4].detail, 'Pi is not installed.');
   await allOn();
   const rows = (await run(['list'])).features;
   assert.ok(rows.every((row) => row.state === 'on'));
   assert.doesNotMatch(out[0], /private|token|secret|https|\/fake/);
   assert.equal(rows[1].detail, 'On for 192.168.1.1, 10.0.0.1.');
-  assert.equal(rows[5].detail, '1 machine.');
-  assert.equal(rows[6].detail, '2 accounts paired.');
+  assert.equal(rows[4].detail, 'The ASB Pi extension is installed.');
+  assert.equal(rows[6].detail, '1 machine.');
+  assert.equal(rows[7].detail, '2 accounts paired.');
   await save('connector', { schema: 1, deviceId: 'a', token: 'private' });
   options.bridgeStatus = () => ({ ...installed, codex: [...installed.codex, { plugin: { installed: false } }], agy: { detected: true } });
   states.claude = 'installed (questions only)';
@@ -89,17 +92,17 @@ test('list uses the existing stores and exposes only display fields', async (t) 
   const partial = (await run([])).features;
   assert.deepEqual(partial.slice(0, 4).map((row) => row.state), ['partial', 'on', 'partial', 'partial']);
   assert.equal(partial[0].detail, 'Installed for Claude Code and OpenCode. Not installed for Codex.');
-  assert.equal(partial[6].detail, '1 account paired.');
+  assert.equal(partial[7].detail, '1 account paired.');
   options.bridgeStatus = () => ({ ...none, claude: { detected: true, skill: 'missing' } });
   states.agy = states.claude = 'not installed';
   out.length = 0;
   assert.equal(await main([], options), 0);
-  assert.equal(out.length, 7);
+  assert.equal(out.length, 8);
   for (const i of [0, 2, 3]) assert.match(out[i], /: off\./);
   // A list changes nothing: an invalid group.json stays where it is.
   await save('group', { schema: 1 });
   const bytes = await readFile(groupPath(options.env));
-  assert.equal((await run([])).features[5].detail, 'group.json is not valid.');
+  assert.equal((await run([])).features[6].detail, 'group.json is not valid.');
   assert.deepEqual(await readFile(groupPath(options.env)), bytes);
 });
 
@@ -253,3 +256,56 @@ for (const step of ['makeContext', 'add']) {
     assert.deepEqual(warnings, [`Warning: ASB default features: ${step} failed`]);
   });
 }
+
+test('pi sessions: not available without pi, on by default, an update names the folder once, and an explicit off stays', async (t) => {
+  const { options, calls, run, config, out } = await fixture(t);
+  options.find = () => ({});
+  let pi = { detected: false, extension: 'missing', directory: '/home/test/.pi/agent/extensions/asb-bridge' };
+  options.piStatus = async () => pi;
+  options.bridgeStatus = () => ({ ...none, pi });
+  options.bridgeInstall = (args) => {
+    calls.push(['install', args]);
+    const changed = pi.extension !== 'current';
+    pi = { ...pi, extension: 'current' };
+    return { pi: { directory: pi.directory, changed, version: '0.14.0' } };
+  };
+  options.bridgeUninstall = (args) => { calls.push(['uninstall', args]); pi = { ...pi, extension: 'missing' }; return { codex: [] }; };
+  const installs = () => calls.filter(([action, args]) => ['install', 'uninstall'].includes(action) && args?.pi);
+  // No pi on PATH: not available, and no default changes anything.
+  assert.equal(await setup(['--yes'], options), 0);
+  assert.deepEqual(installs(), []);
+  assert.deepEqual((await run(['add', 'pi-sessions'], 1)).results, [{ id: 'pi-sessions', result: 'unavailable', detail: 'Pi is not installed.' }]);
+  // pi found: setup adds it by default.
+  pi = { ...pi, detected: true };
+  out.length = 0;
+  assert.equal(await setup(['--yes'], options), 0);
+  assert.deepEqual(installs(), [['install', { pi: true }]]);
+  assert.ok(out.includes('Turned on: Pi sessions (pi found). To turn it off: asb features remove pi-sessions.'));
+  assert.equal((await run([])).features.find(({ id }) => id === 'pi-sessions').state, 'on');
+  // An update adds a missing extension and names its folder once; a current one prints nothing.
+  pi = { ...pi, extension: 'missing' };
+  calls.length = out.length = 0;
+  const update = featureContext({ ...options, uid: 1000 });
+  for (let i = 0; i < 2; i++) await addDefaultFeatures(update, [], { update: true });
+  assert.deepEqual(out, [`ASB added its Pi extension to ${pi.directory}. To turn it off: asb features remove pi-sessions`]);
+  assert.deepEqual(installs(), [['install', { pi: true }]]);
+  // remove is remembered: setup and updates do not add it again.
+  calls.length = 0;
+  const removed = (await run(['remove', 'pi-sessions'])).results[0];
+  assert.deepEqual([removed.result, installs()], ['done', [['uninstall', { pi: true }]]]);
+  assert.deepEqual(JSON.parse(await readFile(path.join(config, 'features.json'))), { version: 1, off: ['pi-sessions'] });
+  calls.length = 0;
+  assert.equal(await setup(['--yes'], options), 0);
+  await addDefaultFeatures(update, [], { update: true });
+  assert.deepEqual(installs(), []);
+  // add clears the mark and installs; the next step is to start a new session.
+  const added = (await run(['add', 'pi-sessions'])).results[0];
+  assert.deepEqual([added.result, added.detail], ['done', 'Start new Pi sessions to use it.']);
+  assert.deepEqual(JSON.parse(await readFile(path.join(config, 'features.json'))).off, []);
+  assert.equal((await run(['add', 'pi-sessions'])).results[0].result, 'unchanged');
+  // Root: no default at all.
+  pi = { ...pi, extension: 'missing' };
+  calls.length = 0;
+  await addDefaultFeatures(featureContext({ ...options, uid: 0 }), [], { update: true });
+  assert.deepEqual(installs(), []);
+});

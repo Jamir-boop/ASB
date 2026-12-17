@@ -24,6 +24,7 @@ internal fun appMark(app: String): Int = when (usageAppKey(app)) {
     "codex" -> R.drawable.ic_provider_openai
     "claude" -> R.drawable.ic_provider_claude
     "opencode" -> R.drawable.ic_provider_opencode
+    "pi" -> R.drawable.ic_provider_pi
     "antigravity" -> R.drawable.ic_provider_antigravity
     "" -> R.drawable.ic_machine
     else -> R.drawable.ic_terminal
@@ -47,7 +48,7 @@ data class MenuAction(val label: String, val action: String)
 private const val PYTHON_SPACE = """[\u0009-\u000D\u001C-\u0020\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]"""
 private val pythonSpace = Regex(PYTHON_SPACE)
 private val providerPrefix = Regex(
-    "^$PYTHON_SPACE*(cl|claude|cx|codex|oc|opencode)$PYTHON_SPACE*:$PYTHON_SPACE*(.*)$",
+    "^$PYTHON_SPACE*(cl|claude|cx|codex|oc|opencode|pi)$PYTHON_SPACE*:$PYTHON_SPACE*(.*)$",
     setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
 )
 
@@ -153,17 +154,19 @@ fun providerQuery(query: String, app: String = "all"): Pair<String, String> {
     val selectedApp = if (match == null) app else when (match.groupValues[1].lowercase()) {
         "cl", "claude" -> "claude-desktop-code"
         "oc", "opencode" -> "opencode"
+        "pi" -> "pi"
         else -> "codex"
     }
     return casefold((match?.groupValues?.get(2) ?: query).trim { pythonSpace.matches(it.toString()) }) to selectedApp
 }
 
-val APP_FILTERS = listOf("all" to "All", "codex" to "Codex", "claude-desktop-code" to "Claude", "opencode" to "OpenCode", "antigravity" to "Antigravity")
+val APP_FILTERS = listOf("all" to "All", "codex" to "Codex", "claude-desktop-code" to "Claude", "opencode" to "OpenCode", "antigravity" to "Antigravity", "pi" to "Pi")
 
 fun providerIcon(provider: String): Int = when (provider) {
     "codex" -> R.drawable.ic_provider_openai
     "opencode" -> R.drawable.ic_provider_opencode
     "antigravity" -> R.drawable.ic_provider_antigravity
+    "pi" -> R.drawable.ic_provider_pi
     else -> R.drawable.ic_provider_claude
 }
 

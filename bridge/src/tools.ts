@@ -1,18 +1,16 @@
-// Shared bodies of the bridge tools. The Codex MCP server and the OpenCode plugin both call these,
+// Shared bodies of the bridge tools. The Codex MCP server, the OpenCode plugin, and the Pi sidecar all call these,
 // so the arguments, results, limits, and error texts stay identical.
-import { z } from 'zod';
-import { maxLineLength, peers, uuid } from './claude';
+import { peers, uuid } from './claude';
 import { resolve } from 'node:path';
 import { engineRuntime, listReferences, referenceText, remotePeers, type ListedReference } from './engine';
 import type { Bridge } from './bridge';
+import { listSessionsInput, sendMessageInput } from './tool-inputs';
 
-export const listSessionsInput = z.object({ nameContains: z.string().min(1).max(128).optional() });
-export const sendMessageInput = z.object({ sessionId: z.string().optional(), reference: z.string().optional(),
-  text: z.string().min(1).max(maxLineLength).optional(), notify_when_idle: z.boolean().default(false) });
+export { listSessionsInput, sendMessageInput };
 
 export function agentLabel(entrypoint: string | undefined) {
   return entrypoint === 'codex-asb-bridge' ? 'codex' as const : entrypoint === 'opencode-asb-bridge' ? 'opencode' as const
-    : entrypoint === 'agy-asb-bridge' ? 'agy' as const : 'claude' as const;
+    : entrypoint === 'agy-asb-bridge' ? 'agy' as const : entrypoint === 'pi-asb-bridge' ? 'pi' as const : 'claude' as const;
 }
 
 // startedAt in whole seconds: the sort below uses the milliseconds of the peer row, so the order does not change.
@@ -23,7 +21,7 @@ export function brief(status: ReturnType<Bridge['status']>) {
   return { ...status, messages: status.messages.slice(0, 5).map(row => Object.fromEntries(Object.entries(row).filter(([, value]) => value !== null))) };
 }
 
-export type ListedSession = { sessionId: string; name: string; agent: 'codex' | 'opencode' | 'agy' | 'claude'; cwd?: string;
+export type ListedSession = { sessionId: string; name: string; agent: 'codex' | 'opencode' | 'agy' | 'pi' | 'claude'; cwd?: string;
   status: string; startedAt?: string; remote?: boolean; machine?: string } & Partial<ListedReference>;
 
 export async function listSessions(caller: string, configDir: string, nameContains?: string): Promise<ListedSession[]> {

@@ -261,8 +261,8 @@ const LATER = 'To add features later, run asb features add <id>, or open Prefere
 const PROMPT = 'Enter numbers, or press Enter for no other features: ';
 const FEATURE_LINES = ['ASB is set up: the board lists and opens your sessions.', 'Some features are on by default. Add other features?',
   '  1. ASB Bridge (not available)', '  2. Phone access (off)', '  3. Phone answers and approvals (not available)',
-  '  4. Antigravity CLI sessions (not available)', '  5. GNOME top bar (not available)', '  6. Machine group (off)',
-  '  7. AI accounts (off)'];
+  '  4. Antigravity CLI sessions (not available)', '  5. Pi sessions (not available)', '  6. GNOME top bar (not available)',
+  '  7. Machine group (off)', '  8. AI accounts (off)'];
 const CODEX_NEXT = 'Next: open Codex, go to Plugins > ASB Bridge, and trust both hooks. Then restart Codex.';
 const OPENCODE_NEXT = 'OpenCode loads the plugin by itself. A session shows to other agents after it runs a turn.';
 const UPGRADE_NEXT = 'After an ASB upgrade, run the install command again with the same targets.';
@@ -428,7 +428,7 @@ test('asb setup rejects invalid numbers before adding any feature', async (t) =>
   for (const answer of ['9', '2 2', '2 x', '0']) {
     const result = await runSetup(state, [], { answer });
     assert.equal(result.code, 1);
-    assert.deepEqual(result.err, ['asb setup: Enter numbers from 1 to 7.']);
+    assert.deepEqual(result.err, ['asb setup: Enter numbers from 1 to 8.']);
     assert.deepEqual(result.bridgeInstalls, []);
     assert.deepEqual(state.records, []);
   }
@@ -459,10 +459,10 @@ test('asb setup keeps the feature and address answers in one chunk', async (t) =
   assert.deepEqual(state.posts().map((item) => item.body), [{ enabled: true, bindAddresses: ['10.147.0.1'], port: 4630 }]);
 });
 
-test('asb setup accepts 1 5 and repeated --add lists', async (t) => {
+test('asb setup accepts 1 6 and repeated --add lists', async (t) => {
   const state = await fixture(t);
   for (const args of [[], ['--add', 'bridge,panel', '--add', 'panel']]) {
-    const result = await runSetup(state, args, { answer: '1 5\n', bridgeStatus: () => ({ ...NO_APPS, codex: [codexTarget('/fake')] }),
+    const result = await runSetup(state, args, { answer: '1 6\n', bridgeStatus: () => ({ ...NO_APPS, codex: [codexTarget('/fake')] }),
       execFile: async (file) => ({ stdout: file === 'gnome-shell' ? 'GNOME Shell 46.0' : '[]' }) });
     assert.equal(result.code, 0);
     assert.deepEqual(result.bridgeInstalls, [{ codexHomes: ['/fake'] }]);
@@ -570,14 +570,14 @@ test('asb setup reports a bridge status failure', async (t) => {
 });
 
 test('asb setup closes the shared readline on return and on failure with input still open', async (t) => {
-  for (const answer of ['6\n', '9\n']) {
+  for (const answer of ['7\n', '9\n']) {
     const state = await fixture(t);
     const input = new PassThrough();
     t.after(() => input.destroy());
     const pending = runSetup(state, [], { input });
     input.write(answer);
     const result = await pending;
-    assert.equal(result.code, answer === '6\n' ? 0 : 1);
+    assert.equal(result.code, answer === '7\n' ? 0 : 1);
     assert.equal(input.destroyed, false);
     assert.equal(input.listenerCount('data'), 0);
     assert.equal(input.listenerCount('end'), 0);

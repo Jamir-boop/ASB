@@ -10,7 +10,7 @@ import { phoneSettingsPath } from '../src/phone-gateway.mjs';
 import { configDir } from '../src/platform-paths.mjs';
 import { writePrivateJson } from '../src/usage-scan-cache.mjs';
 import { agyHookSetup, claudeHook, codexHook } from './asb-agent.mjs';
-import { ROOT, install, nextSteps, status, statusAgy, uninstall } from './asb-bridge.mjs';
+import { ROOT, install, nextSteps, status, statusAgy, statusPi, uninstall } from './asb-bridge.mjs';
 import { connectorPath } from './asb-connector.mjs';
 import { execFileAsync, firewallState, linuxFirewallLines, readText, rootCommand } from './asb-doctor.mjs';
 import { api, main as groupMain, networkText } from './asb-group.mjs';
@@ -23,6 +23,7 @@ export const features = [
   { id: 'phone', name: 'Phone access', page: 'phone', switch: false },
   { id: 'phone-answers', name: 'Phone answers and approvals', page: 'phone', switch: true },
   { id: 'agy-sessions', name: 'Antigravity CLI sessions', page: null, switch: true, defaultOn: true, found: 'agy' },
+  { id: 'pi-sessions', name: 'Pi sessions', page: null, switch: true, defaultOn: true, found: 'pi' },
   { id: 'panel', name: 'GNOME top bar', page: null, switch: true },
   { id: 'group', name: 'Machine group', page: 'machines', switch: false },
   { id: 'connector', name: 'AI accounts', page: 'ai-accounts', switch: false },
@@ -145,6 +146,7 @@ export function featureContext({ env = process.env, platform = process.platform,
     enablePanel, disablePanel, gnomeShellMajor,
     featuresFile: path.join(configDir(env, platform, home), 'features.json'),
     agyStatus: () => statusAgy({ env, platform, home }),
+    piStatus: () => statusPi({ env, platform, home }),
     bridgeStatus: () => status({ env, platform, home, claudeHome: env.CLAUDE_CONFIG_DIR || (home && path.join(home, '.claude')) }),
     bridgeInstall: (options) => install({ env, platform, print: () => {}, ...options }),
     bridgeUninstall: (options) => uninstall({ env, platform, ...options }), ...commands };
@@ -216,6 +218,13 @@ async function featureState(id, context) {
     const detail = `The agy hook is ${state}.` + (registered === null ? '' : ` ASB Bridge is ${registered ? '' : 'not '}registered.`);
     return { state: on ? 'on' : off ? 'off' : 'partial', detail, hooks: [context.agyHookSetup], registered };
   }
+  if (id === 'pi-sessions') {
+    const pi = await context.piStatus();
+    if (!pi.detected) return { state: 'unavailable', detail: 'Pi is not installed.' };
+    const words = { current: 'is installed', old: 'is out of date', missing: 'is not installed', modified: 'folder was changed. ASB does not change it' };
+    return { state: pi.extension === 'missing' ? 'off' : pi.extension === 'current' ? 'on' : 'partial',
+      detail: `The ASB Pi extension ${words[pi.extension]}.`, pi };
+  }
   if (id === 'panel') {
     if (platform !== 'linux' || await context.gnomeShellMajor({ execFile }) < 45) {
       return { state: 'unavailable', detail: 'Needs GNOME Shell 45 or later.' };
@@ -241,7 +250,8 @@ async function featureState(id, context) {
 
 export async function listFeatures(context) {
   const bridge = Promise.resolve().then(context.bridgeStatus);
-  context = { ...context, bridgeStatus: () => bridge, agyStatus: async () => (await bridge).agy || { registered: false } };
+  context = { ...context, bridgeStatus: () => bridge, agyStatus: async () => (await bridge).agy || { registered: false },
+    piStatus: async () => (await bridge).pi || { detected: false } };
   return Promise.all(features.map(async ({ defaultOn, found, ...feature }) => {
     try {
       const { state, detail } = await featureState(feature.id, context);
@@ -256,8 +266,18 @@ async function change(id, add, context, current) {
   if (id === 'connector') return { result: 'manual', detail: add
     ? 'Open Preferences > AI accounts, or run: asb connector pair --title <title>.'
     : 'To remove an account, run: asb connector unpair --name <label>.' };
-  const { state, detail, bridge, hooks, registered, unreadable } = current || await featureState(id, context);
+  const { state, detail, bridge, hooks, registered, unreadable, pi } = current || await featureState(id, context);
   if (state === 'unavailable') return { result: 'unavailable', detail };
+  if (pi) {
+    if (!add) {
+      if (state === 'off') return { result: 'unchanged', detail };
+      await context.bridgeUninstall({ pi: true });
+      return { result: 'done', detail: 'Removed. Running Pi sessions keep it until they end.' };
+    }
+    if (state === 'on') return { result: 'unchanged', detail, folder: pi.directory };
+    const result = (await context.bridgeInstall({ pi: true })).pi;
+    return { result: result.changed ? 'done' : 'unchanged', detail: result.changed ? 'Start new Pi sessions to use it.' : detail, folder: result.directory };
+  }
   const lines = [];
   const log = (line) => { lines.push(...line.split('\n')); print(line); };
   if (bridge) {
@@ -342,7 +362,8 @@ export async function defaultFeatures(context) {
   }
 }
 
-export async function addDefaultFeatures(context, selected = []) {
+// `update`: an install or update of the package (not `asb setup`); it names the folder of a new Pi extension once.
+export async function addDefaultFeatures(context, selected = [], { update = false } = {}) {
   if (context.uid === 0) {
     context.print('Skipped default features: running as root. Run asb setup --yes as your user to add them.');
     return;
@@ -352,9 +373,11 @@ export async function addDefaultFeatures(context, selected = []) {
     try {
       const current = await featureState(id, context);
       if (!['off', 'partial'].includes(current.state)) continue;
-      const { result, detail } = await change(id, true, { ...context, print: () => {} }, current);
+      const { result, detail, folder } = await change(id, true, { ...context, print: () => {} }, current);
       if (result === 'failed') throw failure(detail);
-      context.print(`Turned on: ${name} (${found} found). To turn it off: asb features remove ${id}.`);
+      if (update && id === 'pi-sessions') {
+        if (current.state === 'off' && result === 'done') context.print(`ASB added its Pi extension to ${folder}. To turn it off: asb features remove pi-sessions`);
+      } else context.print(`Turned on: ${name} (${found} found). To turn it off: asb features remove ${id}.`);
     } catch (error) { context.print(`Warning: ${name}: ${error.message}`); }
   }
 }
@@ -403,7 +426,7 @@ export async function main(args = process.argv.slice(2), options = {}) {
 export async function runPostinstall({ env = process.env, makeContext = featureContext, add = addDefaultFeatures, warn = console.error } = {}) {
   try {
     if (env.npm_config_global === 'true') {
-      await add(makeContext({ env: { ...env, ASB_INSTALLED_LAUNCHER: '' } }));
+      await add(makeContext({ env: { ...env, ASB_INSTALLED_LAUNCHER: '' } }), [], { update: true });
     }
   } catch (error) { warn(`Warning: ASB default features: ${error?.message ?? error}`); }
   return 0;

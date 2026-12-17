@@ -1,11 +1,11 @@
 {
   "name": "asb-bridge",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "private": true,
   "type": "module",
   "scripts": {
     "start": "bun src/server.ts",
-    "build": "bun build src/server.ts src/hook.ts src/relay.ts src/opencode.ts src/agy.ts --target=bun --minify --outdir=dist",
+    "build": "bun build src/server.ts src/hook.ts src/relay.ts src/opencode.ts src/agy.ts src/pi-host.ts --target=bun --minify --outdir=dist && bun build src/pi.ts --target=node --format=esm --minify --outfile=dist/pi.js",
     "check": "tsc --noEmit",
     "test": "bun test",
     "test:native": "bun test/native.ts"

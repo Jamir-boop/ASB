@@ -119,7 +119,7 @@ const BOUND_MESSAGES = {
 };
 const refuse = (code) => ({ apiVersion: 1, ok: false, code, message: BOUND_MESSAGES[code] });
 const BINDING_LIFE_MS = 10_000;
-const BOUND_TYPES = ['codex', 'claude-cli', 'claude-local', 'opencode', 'agy'];
+const BOUND_TYPES = ['codex', 'claude-cli', 'claude-local', 'opencode', 'agy', 'pi'];
 const CONTROLS = /[\x00-\x1f\x7f-\x9f]/g;
 // A writer must prove its target before the first byte: Linux checks the socket owner, and on Windows ASB Bridge proves the pipe server.
 const exactPlatform = (io) => io.platform === 'linux' || io.platform === 'win32';
@@ -131,7 +131,7 @@ export const notSentMessage = (code) => BOUND_MESSAGES[code] ?? MESSAGES[code];
 async function callerRecord(caller, io) {
   const registry = await io.registry(caller.configDir);
   const own = registry?.records.filter((record) => record.sessionId === caller.runtimeSessionId) ?? [];
-  return own.length === 1 && ['codex-asb-bridge', 'opencode-asb-bridge', 'agy-asb-bridge'].includes(own[0].entrypoint) ? { registry, record: own[0] } : null;
+  return own.length === 1 && ['codex-asb-bridge', 'opencode-asb-bridge', 'agy-asb-bridge', 'pi-asb-bridge'].includes(own[0].entrypoint) ? { registry, record: own[0] } : null;
 }
 
 // The live receiver of the identity in the given registries. It never selects one of more candidates.
@@ -140,9 +140,10 @@ async function bindIn(identity, reference, context, io, registries, msgId, remai
   if (identity.type === 'codex') {
     if (context.threads.some((row) => !row.remote && row.provider === 'codex' && row.externalId === identity.appId
       && row.reference !== reference)) return refuse('ambiguous-source');
-  } else if (identity.type === 'agy') {
-    // An agy row's externalId is the conversation ID of its `agy-asb-bridge` record.
-    if (context.threads.some((row) => !row.remote && row.provider === 'antigravity' && row.externalId === identity.appId
+  } else if (identity.type === 'agy' || identity.type === 'pi') {
+    // An agy row's externalId is the conversation ID of its `agy-asb-bridge` record, a Pi row's the session ID of its `pi-asb-bridge` record.
+    const provider = identity.type === 'agy' ? 'antigravity' : 'pi';
+    if (context.threads.some((row) => !row.remote && row.provider === provider && row.externalId === identity.appId
       && row.reference !== reference)) return refuse('ambiguous-source');
   } else if (identity.type === 'opencode') {
     if (context.threads.some((row) => !row.remote && row.provider === 'opencode' && row.externalId === identity.appId
@@ -174,7 +175,7 @@ async function bindIn(identity, reference, context, io, registries, msgId, remai
     const row = context.threads.find((item) => !item.remote && item.reference === reference);
     const ids = new Set(row?.[CLI_SESSION_IDS] ?? []);
     if (!['claude-desktop', 'claude-desktop-3p'].includes(target.entrypoint) || !ids.has(target.sessionId)) return refuse('not-mapped');
-  } else if (identity.type === 'agy' ? target.entrypoint !== 'agy-asb-bridge'
+  } else if (identity.type === 'agy' ? target.entrypoint !== 'agy-asb-bridge' : identity.type === 'pi' ? target.entrypoint !== 'pi-asb-bridge'
     : identity.type === 'opencode' ? target.entrypoint !== 'opencode-asb-bridge' : target.entrypoint !== 'cli') return refuse('not-mapped');
   return { apiVersion: 1, ok: true, pid: io.pid, binding: { registryHome: registry.root, runtimeSessionId: target.sessionId,
     pid: target.pid, procStart: target.procStart, messagingSocketPath: target.messagingSocketPath, msgId,
@@ -219,11 +220,11 @@ export async function memberTarget({ reference, caller }, context, io) {
   const name = typeof own.record.name === 'string' ? own.record.name.replace(CONTROLS, ' ').slice(0, 128) : '';
   // Internal: the receipts of the member go to the outbox of this receiver process only. No route reply has it.
   const { sessionId: runtimeSessionId, pid, procStart, messagingSocketPath } = own.record;
-  return { ok: true, identity, name: name || ({ 'opencode-asb-bridge': 'OpenCode', 'agy-asb-bridge': 'Antigravity CLI' }[own.record.entrypoint] || 'Codex'), returnTo: { runtimeSessionId, pid, procStart, messagingSocketPath, configDir: caller.configDir } };
+  return { ok: true, identity, name: name || ({ 'opencode-asb-bridge': 'OpenCode', 'agy-asb-bridge': 'Antigravity CLI', 'pi-asb-bridge': 'Pi' }[own.record.entrypoint] || 'Codex'), returnTo: { runtimeSessionId, pid, procStart, messagingSocketPath, configDir: caller.configDir } };
 }
 
 const LIST_MAX = 256;
-const LOCAL_TYPES = ['cli', 'codex-asb-bridge', 'agy-asb-bridge'];
+const LOCAL_TYPES = ['cli', 'codex-asb-bridge', 'agy-asb-bridge', 'pi-asb-bridge'];
 
 // The references that a send of this caller accepts now, for list_sessions (SYSTEM_OVERVIEW.md, "Session references").
 // The caller registry is read one time; each item is checked like a send, and only the reference or the reason code goes out.

@@ -73,6 +73,7 @@ async function fixture(t, options = {}) {
   const server = createSwitchboardServer({ platform: options.platform ?? 'linux', sourceToken: TOKEN, pendingStatePath: false, palettePath: '', dashboardWatchPaths: [],
     sourceRegistry: registry, machineIdentity: () => ({ machineId: MACHINE, machineName: 'synthetic-pc' }), referenceScopes: () => () => SCOPE,
     machineRelay, messageReady: () => state.message, readClaudeRegistryFolder: liveInboxRead,
+    ...(options.phoneGateway ? { phoneGateway: options.phoneGateway } : {}),
     ...(options.now ? { now: options.now } : {}), sendTextReady: () => state.sendText,
     onMessage: (on) => { state.message = on; },
     bindMemberTarget: async (request) => {
@@ -631,6 +632,53 @@ test('contract H1: a Claude Code CLI row takes a phone message through the same 
   const notRow = await target.send(newMessage({ messageId: 'c'.repeat(32) }));
   assert.deepEqual([notRow.status, await notRow.json()], [409, { error: 'This session cannot get messages from the phone.' }]);
   assert.equal(target.frames.length, 0);
+});
+
+test('a Pi row takes a phone message while its Bridge receiver is live: the phone text stays plain, a connector keeps its first line', async (t) => {
+  const piId = '019b2c3d-4e5f-7a6b-8c7d-0e1f2a3b4c5d';
+  const piRow = { id: `pi:${piId}`, externalId: piId, provider: 'pi', providerLabel: 'Pi', source: 'pi', surface: 'cli',
+    state: 'idle', title: 'Made-up Pi session', updatedAtMs: 1_200 };
+  // The Pi Bridge record keys by the Pi session ID, the row's externalId, in the same Claude registry.
+  const inboxRecords = [{ entrypoint: 'pi-asb-bridge', sessionId: piId, messagingSocketPath: '/synthetic/pi.sock' }];
+  const f = await fixture(t, { rows: [piRow], inboxRecords });
+  assert.deepEqual(await f.row().then((value) => [value.canMessage, value.messageReason]), [true, undefined]);
+  // No live receiver: not-live, and the send is the 409.
+  const off = await fixture(t, { rows: [piRow], inboxRecords: [], bind: false });
+  assert.deepEqual(await off.row().then((value) => [value.canMessage, value.messageReason]), [false, 'not-live']);
+  const refused = await off.send(newMessage());
+  assert.deepEqual([refused.status, await refused.json()], [409, { error: 'Open the session on the PC to send a message.' }]);
+  assert.equal(off.frames.length, 0);
+  // An archived Pi row: unsupported.
+  const archived = await fixture(t, { rows: [{ ...piRow, archived: true }], inboxRecords });
+  assert.deepEqual(await archived.row().then((value) => [value.canMessage, value.messageReason]), [false, 'unsupported']);
+  // The phone: one frame with the plain prompt as the phone input, so the Bridge delivers it as kind phone (Pi steer).
+  assert.deepEqual(await f.send(newMessage()).then(async (reply) => [reply.status, await reply.json()]), [200, { sent: true }]);
+  // A connector: the phone input keeps the AI-account first line, so the Bridge delivers it as kind connector (Pi followUp).
+  const as = { 'x-asb-phone-device-id': 'connector-1', 'x-asb-phone-device-name': encodeURIComponent('Claude connector (duet-2)') };
+  assert.equal((await f.send(newMessage({ messageId: 'b'.repeat(32), text: 'Run the tests.' }), as)).status, 200);
+  assert.deepEqual(f.frames.map(({ message, phoneInput }) => [message.text, phoneInput]), [
+    ['Hello from the phone.', 'Hello from the phone.'],
+    ['[Sent from the connector account Claude connector (duet-2) through ASB. It is an AI account, not the owner.]\nRun the tests.',
+      '[Sent from the connector account Claude connector (duet-2) through ASB. It is an AI account, not the owner.]\nRun the tests.']]);
+  // A peer message never takes this route: the Bridge frames it with its sender (bridge/test/pi.test.ts).
+});
+
+test('a Pi row takes phone files as the other CLI rows do: the saved file paths go into the text before the message', async (t) => {
+  const piId = '019b2c3d-4e5f-7a6b-8c7d-0e1f2a3b4c5d';
+  const piRow = { id: `pi:${piId}`, externalId: piId, provider: 'pi', providerLabel: 'Pi', source: 'pi', surface: 'cli',
+    state: 'idle', title: 'Made-up Pi session', updatedAtMs: 1_200 };
+  const fileId = 'f'.repeat(32);
+  const used = [];
+  const files = { claimForSend: async (_deviceId, ids) => ({ ok: true, release() {}, markUsed: async () => { used.push(...ids); },
+    files: [{ fileId, name: 'shot.png', size: 2048, path: `/made-up/phone-files/${fileId}/shot.png` }] }) };
+  const f = await fixture(t, { rows: [piRow], phoneGateway: { files },
+    inboxRecords: [{ entrypoint: 'pi-asb-bridge', sessionId: piId, messagingSocketPath: '/synthetic/pi.sock' }] });
+  assert.deepEqual(await f.row().then((value) => [value.canMessage, value.canAttach]), [true, true]);
+  const sent = await f.send(newMessage({ text: 'Look at this.', files: [fileId] }));
+  assert.deepEqual([sent.status, await sent.json()], [200, { sent: true }]);
+  const prompt = `Attached file: /made-up/phone-files/${fileId}/shot.png (shot.png, 2 KB)\nLook at this.`;
+  assert.deepEqual(f.frames.map(({ message, phoneInput }) => [message.text, phoneInput]), [[prompt, prompt]]);
+  assert.deepEqual(used, [fileId]);
 });
 
 test('a connector device never sends the owner phone line: its message always names an AI account', async (t) => {

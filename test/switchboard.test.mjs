@@ -13,12 +13,13 @@ import path from 'node:path';
 import { defaultClaudeAppDir, normalizeClaudeDesktopCodeSession, loadClaudeDesktopCodeThreads, parseClaudeJsonlSignals } from '../src/claude-data.mjs';
 import { loadCodexDashboard, readThreads, discoverCodexStateDatabase, parseRolloutSignals, readRolloutSignals, getCodexCacheStats, codexNativeReadStatus } from '../src/codex-data.mjs';
 import { buildSwitchboardDashboard, createSwitchboardServer, loadSwitchboardDashboard, localMachineName, openSwitchboardThread, switchboardStatus, switchboardWatchPaths, PendingTracker,
-  isSwitchboardRoot, MUTE_DURATIONS_MS, OFFLINE_MEMBER, resolveSessionMessages, sessionMessageKeys } from '../src/switchboard.mjs';
+  isSwitchboardRoot, MUTE_DURATIONS_MS, usageSessionTitles, OFFLINE_MEMBER, resolveSessionMessages, sessionMessageKeys } from '../src/switchboard.mjs';
 import { BIT_INPUT, soundBits } from '../src/asb-sounds.mjs';
 import { defaultOpenCodeStateDir } from '../src/opencode-data.mjs';
 import { AppSourceRegistry } from '../src/app-sources.mjs';
 import { invalidateOpenCodeRune } from '../src/opencode-rune.mjs';
 import { CLI_SESSION_IDS } from '../src/session-targets.mjs';
+import { PI_SESSION_FILE } from '../src/pi-data.mjs';
 
 const id = '123e4567-e89b-12d3-a456-426614174000';
 const localId = `local_${id}`;
@@ -2746,4 +2747,42 @@ test('contract H1: a local row with a chat reader carries chat true, and its CLI
   const shared = await serve({ threads: [cli({ cliSharedSource: true }), desktop, codex] });
   assert.deepEqual([shared[`cli:${cliId}`].chat, shared[`cli:${cliId}`].canMessage, shared[`cli:${cliId}`].messageReason],
     [true, false, 'unsupported']);
+});
+
+test('Pi rows: loader dispatch, label, chat flag, hidden session file, Usage title, watch path, and canResume', async (t) => {
+  const dir = await temp(t);
+  const id = '0f1e2d3c-4b5a-4697-8877-665544332211';
+  const nowMs = Date.parse('2026-12-17T12:00:00Z');
+  await mkdir(path.join(dir, '--w--'));
+  const file = path.join(dir, '--w--', `1_${id}.jsonl`);
+  await writeFile(file, [{ type: 'session', version: 3, id, timestamp: '2026-12-17T11:00:00Z', cwd: dir },
+    { type: 'session_info', name: 'Pi work' }].map((entry) => JSON.stringify(entry)).join('\n'));
+  await utimes(file, nowMs / 1000 - 60, nowMs / 1000 - 60);
+  const sources = [{ id: 'pi', provider: 'pi', label: 'Pi', dataDir: dir, launcher: '', enabled: true, builtin: true }];
+  const board = await loadSwitchboardDashboard({ sources, nowMs });
+  const row = board.threads[0];
+  assert.deepEqual([board.threads.length, row.id, row.providerLabel, row.title, row.chat, row.state, row[PI_SESSION_FILE]],
+    [1, `pi:${id}`, 'Pi', 'Pi work', true, 'unknown', file]);
+  assert.ok(!Object.keys(row).some((key) => key === 'piStatus') && !JSON.stringify(board).includes(file));
+  assert.equal(usageSessionTitles(board)('pi', id), 'Pi work');
+  const remote = buildSwitchboardDashboard([{ ...board.threads[0], remote: true }], [], nowMs).threads[0];
+  assert.equal(remote.chat, undefined);
+
+  const spec = switchboardWatchPaths({ homeDir: dir, piDir: dir }).find((item) => item.source === 'pi');
+  assert.deepEqual([spec.path, spec.recursive, spec.optional], [dir, true, true]);
+  assert.deepEqual([['a.jsonl', 'change'], ['a.json', 'change'], ['--w--', 'rename'], ['', 'change']].map(([name, event]) => spec.acceptEvent(name, event)),
+    [true, false, true, true]);
+
+  const resumable = async (platform, names) => {
+    const server = createSwitchboardServer({ pendingStatePath: false, palettePath: false, dashboardWatchPaths: [],
+      sourceRegistry: { read: async () => sources }, loadDashboard: async () => ({ providers: [], threads: [row] }),
+      sessionResume: { platform, findExecutable: (name) => names.includes(name) ? `/bin/${name}` : '' } });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => { server.closeAllConnections(); return new Promise((resolve) => server.close(resolve)); });
+    return (await (await fetch(`http://127.0.0.1:${server.address().port}/api/dashboard`)).json()).threads[0].canResume === true;
+  };
+  assert.deepEqual(await Promise.all([
+    resumable('linux', ['kitty', 'pi']), resumable('linux', ['kitty']), resumable('win32', ['wt', 'pwsh', 'pi']),
+    resumable('win32', ['wt', 'pi', 'kitty']), resumable('darwin', ['kitty', 'pi', 'wt', 'pwsh']),
+  ]), [true, false, true, false, false]);
 });

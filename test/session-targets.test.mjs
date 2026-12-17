@@ -442,6 +442,33 @@ test('an agy target binds by its agy-asb-bridge record and its reference resolve
 });
 
 
+// A Pi row: provider `pi`, externalId the Pi session ID of its `pi-asb-bridge` record.
+const PI = '019b2c3d-4e5f-7a6b-8c7d-0e1f2a3b4c5d';
+const SCOPE_P = 'ad'.repeat(16);
+const piSources = [...sources, { id: 'pi', provider: 'pi', label: 'Pi', enabled: true }];
+const piRef = rowReference({ provider: 'pi', externalId: PI, sourceId: 'pi' }, { machineId: SELF, sourceId: 'pi', scopeTag: SCOPE_P });
+const piRow = { ...local({ provider: 'pi', sourceId: 'pi', externalId: PI, providerLabel: 'Pi', surface: 'cli', sourceName: 'pi' }),
+  ...piRef, compactReference: formatCompactReference(piRef.reference) };
+const piContext = { ...boundContext, sources: piSources, tags: new Map([...tags, ['pi', SCOPE_P]]), threads: [...boundContext.threads, piRow] };
+const piTarget = record(50, PI, 'pi-asb-bridge');
+
+test('a Pi target binds by its pi-asb-bridge record and its reference resolves', async () => {
+  const resolved = resolveSessionReference({ reference: piRow.reference }, piContext);
+  assert.equal(resolved.ok, true);
+  assert.equal(resolved.identity.type, 'pi');
+  const bindPi = (io) => bindLocalTarget({ reference: piRow.reference, caller: { runtimeSessionId: CALLER, configDir: '/synthetic/claude' },
+    msgId: MSG, remainingMs: 10_000 }, piContext, io);
+  assert.deepEqual(await bindPi(fakeIo({ registry: async () => ({ root: ROOT, records: [callerRecord, piTarget] }) }).io), { apiVersion: 1, ok: true,
+    pid: 999, binding: { registryHome: ROOT, runtimeSessionId: PI, pid: 50, procStart: '500', messagingSocketPath: '/synthetic/s/50.sock', msgId: MSG,
+      expiresAtMs: 11_000 } });
+  // No live record: not-live. An agy record for the same ID: not-mapped.
+  failed(await bindPi(fakeIo().io), 'not-live');
+  failed(await bindPi(fakeIo({ registry: async () => ({ root: ROOT, records: [callerRecord, { ...piTarget, entrypoint: 'agy-asb-bridge' }] }) }).io), 'not-mapped');
+  const { io: homesIo, calls } = homeIo({ [HOME_1]: [piTarget] });
+  assert.equal((await bindMemberTarget({ reference: piRow.reference, msgId: MSG, remainingMs: 10_000 }, piContext, homesIo)).binding?.runtimeSessionId, PI);
+  assert.deepEqual(calls.slice(0, 2), [['targetHomes', 'pi', 'pi'], ['registry', HOME_1]]);
+});
+
 test('bindMemberTarget binds in the homes of the target source only, with no caller registry', async () => {
   const { io, calls } = homeIo({ [HOME_1]: [cliTarget], [HOME_2]: [codexTarget] });
   assert.deepEqual(await bindMember(soloRow.reference, io), { apiVersion: 1, ok: true, pid: 999, binding: { registryHome: `${HOME_2}/sessions`,
