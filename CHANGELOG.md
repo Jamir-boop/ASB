@@ -4,6 +4,7 @@ ASB has its own release series.
 
 ## Unreleased
 
+- Added: Tests and [documentation](docs/LOCAL_CLIENTS.md) for the local routes and row fields that the Life Dashboard and GNOME extension use.
 - Changed: OpenCode sessions open in the new OpenCode desktop app (`opencode://`), the successor of OpenCode Rune. Rune links stay as a fallback. The board text says "the OpenCode app" where it said "OpenCode Rune", and the card button says **App**.
 - Changed: The phone app's motion is shorter and never blocks input. After Back, the list takes your next tap at once. A chat opens in 200 ms and closes in 100 ms. New rows and request cards show at once. With Remove animations on, a message between sessions shows an arrow on each row for 2 s, and TalkBack reads who sent it to whom.
 - Fixed: On the phone, a message with a file that is still uploading is no longer lost when you go back from the chat.
