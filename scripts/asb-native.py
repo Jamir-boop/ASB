@@ -306,11 +306,13 @@ def mute_active(row, now_ms=None):
     return bool(row.get("muted")) and (not until or now_ms < until)
 
 
-def mute_left_text(until_ms, now_ms):
+def mute_left_text(until_ms, now_ms, *, show_minutes=False):
     minutes = max(1, math.ceil((until_ms - now_ms) / 60_000))
     hours, minutes = divmod(minutes, 60)
     if hours >= 24:
         return "1d"
+    if show_minutes and hours and minutes:
+        return f"{hours}h{minutes}m"
     # Minutes show only in the last hour: 23h50m reads as 23h.
     return f"{hours}h" if hours else f"{minutes}m"
 
@@ -413,6 +415,32 @@ MUTE_TIPS = dict(zip(MUTE_CHOICES, ("Mute for 30 minutes", "Mute for 1 hour", "M
 MUTE_DONE = {choice: text.replace("Mute ", "Muted ", 1) for choice, text in MUTE_TIPS.items()}
 
 
+DRAWER_CHOICES = ("1h", "8h", "1d", "always")
+DRAWER_WORDS = {choice: MUTE_WORDS[choice] for choice in DRAWER_CHOICES}
+DRAWER_DURATIONS = {choice: MUTE_DURATIONS[choice] for choice in DRAWER_CHOICES}
+DRAWER_TIPS = dict(zip(DRAWER_CHOICES, ("Put in drawer for 1 hour", "Put in drawer for 8 hours", "Put in drawer for 1 day",
+                                      "Put in drawer until you take it out")))
+
+
+def validate_drawer_for(value):
+    if value not in DRAWER_CHOICES:
+        raise ValueError("Drawer time must be 1 hour, 8 hours, 1 day, or Always.")
+    return value
+
+
+def drawer_until_ms(row):
+    until = row.get("drawerUntilMs")
+    return until if row.get("drawer") and type(until) is int and until > 0 else 0
+
+
+def drawer_caption_text(row, now_ms):
+    until = drawer_until_ms(row)
+    if not until:
+        return "Until you take it out"
+    today = time.localtime(until / 1000)[:3] == time.localtime(now_ms / 1000)[:3]
+    return ("Back at " if today else "Back ") + local_end_text(until, now_ms)
+
+
 def validate_mute_for(value):
     if value not in MUTE_CHOICES:
         raise ValueError("Mute for must be 30 min, 1 hour, 8 hours, 1 day, or Always.")
@@ -425,13 +453,13 @@ def mute_end_text(choice, now_ms):
     return local_end_text(now_ms + duration, now_ms) if duration else "Until you unmute"
 
 
-def mute_body(choice):
-    duration = MUTE_DURATIONS[choice]
+def mute_body(choice, durations=MUTE_DURATIONS):
+    duration = durations[choice]
     return {"durationMs": duration} if duration else {}
 
 
-def mute_step(choice, step):
-    return MUTE_CHOICES[max(0, min(len(MUTE_CHOICES) - 1, MUTE_CHOICES.index(choice) + step))]
+def mute_step(choice, step, choices=MUTE_CHOICES):
+    return choices[max(0, min(len(choices) - 1, choices.index(choice) + step))]
 
 
 def mute_button_tip(row, choice, now_ms=None):
@@ -1588,11 +1616,11 @@ def validate_card_limit(value):
 
 def read_layout(path):
     if not path or not Path(path).exists():
-        return {"columnWidth": DEFAULT_COLUMN_WIDTH, "view": "compact", "cardLimit": DEFAULT_CARD_LIMIT, "copyKind": "absolute", "pet": "off", "muteFor": "30m",
+        return {"columnWidth": DEFAULT_COLUMN_WIDTH, "view": "compact", "cardLimit": DEFAULT_CARD_LIMIT, "copyKind": "absolute", "pet": "off", "muteFor": "30m", "drawerFor": "always",
                 "zoom": 100, "backgroundCounts": False, "sounds": True}
     value = json.loads(Path(path).read_text())
     if not isinstance(value, dict) or not {"version", "columnWidth"}.issubset(value) \
-            or set(value) - {"version", "columnWidth", "view", "showAppPills", "cardLimit", "copyKind", "pet", "muteFor", "zoom", "backgroundCounts", "sounds"} or value["version"] != 1:
+            or set(value) - {"version", "columnWidth", "view", "showAppPills", "cardLimit", "copyKind", "pet", "muteFor", "drawerFor", "zoom", "backgroundCounts", "sounds"} or value["version"] != 1:
         raise ValueError("The saved layout is not valid. Reset the width.")
     view = value.get("view", "compact")
     if view not in ("compact", "comfortable"):
@@ -1600,6 +1628,7 @@ def read_layout(path):
     return {"columnWidth": validate_column_width(value["columnWidth"]), "view": view,
             "cardLimit": validate_card_limit(value.get("cardLimit", DEFAULT_CARD_LIMIT)),
             "copyKind": "absolute" if value.get("copyKind") in ("relative", "session-id") else validate_copy_kind(value.get("copyKind", "absolute")), "pet": validate_pet(value.get("pet", "off")),
+            "drawerFor": validate_drawer_for(value.get("drawerFor", "always")),
             "muteFor": validate_mute_for(value.get("muteFor", "30m")), "zoom": validate_zoom(value.get("zoom", 100)),
             # Off unless saved as true; an invalid value reads as off.
             "backgroundCounts": value.get("backgroundCounts") is True,
@@ -1608,9 +1637,9 @@ def read_layout(path):
 
 
 def write_layout(path, width=None, view=None, card_limit=None, copy_kind=None, pet=None, mute_for=None, zoom=None,
-                 background_counts=None, sounds=None):
+                 background_counts=None, sounds=None, drawer_for=None):
     if view is None or card_limit is None or copy_kind is None or pet is None or mute_for is None or zoom is None \
-            or background_counts is None or sounds is None:
+            or background_counts is None or sounds is None or drawer_for is None:
         saved = read_layout(path)
         background_counts = saved["backgroundCounts"] if background_counts is None else background_counts
         sounds = saved["sounds"] if sounds is None else sounds
@@ -1619,12 +1648,14 @@ def write_layout(path, width=None, view=None, card_limit=None, copy_kind=None, p
         card_limit = saved["cardLimit"] if card_limit is None else card_limit
         copy_kind = saved["copyKind"] if copy_kind is None else copy_kind
         pet = saved["pet"] if pet is None else pet
+        drawer_for = saved["drawerFor"] if drawer_for is None else drawer_for
         mute_for = saved["muteFor"] if mute_for is None else mute_for
     if view not in ("compact", "comfortable"):
         raise ValueError("Choose Compact or Comfortable view.")
     validate_card_limit(card_limit)
     validate_copy_kind(copy_kind)
     validate_pet(pet)
+    validate_drawer_for(drawer_for)
     validate_mute_for(mute_for)
     validate_zoom(zoom)
     if type(background_counts) is not bool:
@@ -1632,7 +1663,7 @@ def write_layout(path, width=None, view=None, card_limit=None, copy_kind=None, p
     if type(sounds) is not bool:
         raise ValueError("Sounds must be on or off.")
     if width is None and view == "compact" and card_limit == DEFAULT_CARD_LIMIT and copy_kind == "absolute" and pet == "off" \
-            and mute_for == "30m" and zoom == 100 and not background_counts and sounds:
+            and drawer_for == "always" and mute_for == "30m" and zoom == 100 and not background_counts and sounds:
         write_config(path, None)
         return
     value = {"version": 1, "columnWidth": validate_column_width(DEFAULT_COLUMN_WIDTH if width is None else width)}
@@ -1643,6 +1674,8 @@ def write_layout(path, width=None, view=None, card_limit=None, copy_kind=None, p
     value["copyKind"] = copy_kind
     if pet != "off":
         value["pet"] = pet
+    if drawer_for != "always":
+        value["drawerFor"] = drawer_for
     if mute_for != "30m":
         value["muteFor"] = mute_for
     if zoom != 100:
@@ -1773,7 +1806,7 @@ def limit_left(row, now_ms=None):
 
 def clock_wait(threads, now_ms=None):
     """Seconds to the next local clock tick. Times show whole minutes, so the clock wakes when a Working time or a reset countdown
-    reaches its next whole minute, when a timed mute ends or its caption changes, else after 60 seconds."""
+    reaches its next whole minute, when a mute or drawer timer ends or its caption changes, else after 60 seconds."""
     now_ms = time.time() * 1000 if now_ms is None else now_ms
     wait = 60
     for row in threads:
@@ -1783,8 +1816,10 @@ def clock_wait(threads, now_ms=None):
         if not row.get("archived") and working_duration(row, now_ms):
             elapsed = now_ms - row["workingSinceMs"]
             wait = min(wait, (60_000 - elapsed % 60_000) / 1000)
-        if mute_active(row, now_ms) and mute_until_ms(row):
-            left = mute_until_ms(row) - now_ms
+        for until in (mute_until_ms(row) if row.get("muted") else 0, drawer_until_ms(row)):
+            if until <= now_ms:
+                continue
+            left = until - now_ms
             # At 24 rounded hours the caption stays 1d until it becomes 23h59m.
             change = left - 1439 * 60_000 if left > 1439 * 60_000 else (left % 60_000 or 60_000)
             wait = min(wait, left / 1000, change / 1000)
@@ -4744,6 +4779,7 @@ class SessionStrip(Gtk.Box):
             if copy_tag and root is not None and hasattr(root, "hide_copy_tag"):
                 root.hide_copy_tag(getattr(card, "asb_copy_button", None), keep_focused=True)
                 root.hide_copy_tag(getattr(card, "asb_mute_button", None), keep_focused=True)
+                root.hide_copy_tag(getattr(card, "asb_drawer_button", None), keep_focused=True)
         if self.hover_rect is None and self.hover_target is None and self.hover_from is None:
             return
         self.hover_rect = self.hover_target = self.hover_from = self.hover_to = None
@@ -8336,6 +8372,7 @@ class SwitchboardWindow(Adw.ApplicationWindow):
     copy_feedback_ms = 1600
     caption_probe = caption_probe_css = caption_probe_rule = caption_size = context_menu = None
     copy_kind = "absolute"
+    drawer_for = "always"
     mute_for = "30m"
     pet = "off"
     pet_load_failed = False
@@ -8383,6 +8420,7 @@ class SwitchboardWindow(Adw.ApplicationWindow):
             self.column_width, self.view = layout["columnWidth"], layout["view"]
             self.card_limit = layout["cardLimit"]
             self.copy_kind = layout["copyKind"]
+            self.drawer_for = layout["drawerFor"]
             self.mute_for = layout["muteFor"]
             self.pet = layout["pet"]
             self.board_zoom = layout["zoom"]
@@ -9947,7 +9985,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         if selected == self.card_limit:
             return
         try:
-            write_layout(self.layout_path, self.column_width, self.view, card_limit=selected, copy_kind=self.copy_kind, pet=self.pet, mute_for=self.mute_for, zoom=getattr(self, "board_zoom", 100), background_counts=self.background_counts, sounds=self.sounds)
+            write_layout(self.layout_path, self.column_width, self.view, card_limit=selected, copy_kind=self.copy_kind, pet=self.pet, mute_for=self.mute_for, drawer_for=self.drawer_for, zoom=getattr(self, "board_zoom", 100), background_counts=self.background_counts, sounds=self.sounds)
         except (OSError, ValueError) as error:
             self.card_limit_setting.set_selected(limits.index(self.card_limit))
             self.card_limit_error.set_label(str(error))
@@ -9961,7 +9999,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         if pet == self.pet:
             return True
         try:
-            write_layout(self.layout_path, self.column_width, self.view, self.card_limit, self.copy_kind, pet=pet, mute_for=self.mute_for, zoom=getattr(self, "board_zoom", 100), background_counts=self.background_counts, sounds=self.sounds)
+            write_layout(self.layout_path, self.column_width, self.view, self.card_limit, self.copy_kind, pet=pet, mute_for=self.mute_for, drawer_for=self.drawer_for, zoom=getattr(self, "board_zoom", 100), background_counts=self.background_counts, sounds=self.sounds)
         except (OSError, ValueError) as error:
             self.layout_error.set_label(str(error))
             return False
@@ -9987,7 +10025,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
             return
         try:
             write_layout(self.layout_path, self.column_width, self.view,
-                         self.card_limit, copy_kind=kind, pet=self.pet, mute_for=self.mute_for, zoom=getattr(self, "board_zoom", 100), background_counts=self.background_counts, sounds=self.sounds)
+                         self.card_limit, copy_kind=kind, pet=self.pet, mute_for=self.mute_for, drawer_for=self.drawer_for, zoom=getattr(self, "board_zoom", 100), background_counts=self.background_counts, sounds=self.sounds)
         except (OSError, ValueError) as error:
             self.layout_error.set_label(str(error))
             self.set_notice(str(error), temporary=True)
@@ -9999,23 +10037,31 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
                 widget.asb_action_signature = None
                 self.update_card_actions(widget)
 
-    def change_mute_for(self, choice):
-        if choice == self.mute_for:
+    def change_mute_for(self, choice, *, drawer=False):
+        if choice == (self.drawer_for if drawer else self.mute_for):
             return
         try:
             write_layout(self.layout_path, self.column_width, self.view, self.card_limit,
-                         copy_kind=self.copy_kind, pet=self.pet, mute_for=choice, zoom=getattr(self, "board_zoom", 100), background_counts=self.background_counts, sounds=self.sounds)
+                         copy_kind=self.copy_kind, pet=self.pet, mute_for=self.mute_for if drawer else choice,
+                         drawer_for=choice if drawer else self.drawer_for, zoom=getattr(self, "board_zoom", 100), background_counts=self.background_counts, sounds=self.sounds)
         except (OSError, ValueError) as error:
             self.layout_error.set_label(str(error))
             self.set_notice(str(error), temporary=True)
             return
-        self.mute_for = choice
+        if drawer:
+            self.drawer_for = choice
+        else:
+            self.mute_for = choice
         self.layout_error.set_label("")
         for widget in list(getattr(self, "focus_widgets", {}).values()):
             if getattr(widget, "asb_view", None) == "comfortable":
                 widget.asb_action_signature = None
                 self.update_card_actions(widget)
         self.sync_row_panel()
+
+    def step_drawer_for(self, widget, step):
+        if drawer_offer(widget.asb_thread):
+            self.change_mute_for(mute_step(self.drawer_for, step, DRAWER_CHOICES), drawer=True)
 
     def step_mute_for(self, widget, step):
         if not mute_active(widget.asb_thread):
@@ -10108,7 +10154,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
     def save_width(self):
         try:
             write_layout(self.layout_path, self.column_width, self.view, card_limit=self.card_limit, copy_kind=self.copy_kind, pet=self.pet,
-                         mute_for=self.mute_for, zoom=getattr(self, "board_zoom", 100), background_counts=self.background_counts, sounds=self.sounds)
+                         mute_for=self.mute_for, drawer_for=self.drawer_for, zoom=getattr(self, "board_zoom", 100), background_counts=self.background_counts, sounds=self.sounds)
             self.layout_error.set_label("")
         except (OSError, ValueError) as error:
             self.layout_error.set_label(str(error))
@@ -10118,7 +10164,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         self.width_control.set_value(DEFAULT_COLUMN_WIDTH)
         self.dragging = False
         try:
-            write_layout(self.layout_path, view=self.view, card_limit=self.card_limit, copy_kind=self.copy_kind, pet=self.pet, mute_for=self.mute_for, zoom=getattr(self, "board_zoom", 100), background_counts=self.background_counts, sounds=self.sounds)
+            write_layout(self.layout_path, view=self.view, card_limit=self.card_limit, copy_kind=self.copy_kind, pet=self.pet, mute_for=self.mute_for, drawer_for=self.drawer_for, zoom=getattr(self, "board_zoom", 100), background_counts=self.background_counts, sounds=self.sounds)
             self.layout_error.set_label("")
         except (OSError, ValueError):
             self.layout_error.set_label("Cannot reset the width. Check the ASB config folder.")
@@ -10153,7 +10199,8 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
             return True
         # The kind switch takes the wheel only after the pointer rests on the copy button, or while the tag shows.
         copy = getattr(self, "copy_hover", None)
-        if copy is not None and not (copy.asb_card_action == "mute" and mute_active(copy.asb_card.asb_thread)):
+        if copy is not None and not (copy.asb_card_action == "mute" and mute_active(copy.asb_card.asb_thread)) \
+                and not (copy.asb_card_action == "drawer" and copy.asb_action != "win.drawer-in"):
             unit = controller.get_unit() if controller else Gdk.ScrollUnit.WHEEL
             now = time.monotonic()
             if copy_wheel_captured(getattr(copy, "asb_rest_at", None), now, bool(getattr(copy, "asb_tag_shown", False)),
@@ -10163,7 +10210,9 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
                 if step:
                     # A wheel step on a corner button is real motion for the order hold.
                     self.order_motion_at = self.order_pointer_at = now
-                    if copy.asb_card_action == "mute":
+                    if copy.asb_card_action == "drawer":
+                        self.step_drawer_for(copy.asb_card, step)
+                    elif copy.asb_card_action == "mute":
                         self.step_mute_for(copy.asb_card, step)
                     else:
                         self.step_copy_kind(step)
@@ -10267,7 +10316,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
             self.sync_row_hover()
         self.start_motion()
         button = getattr(self, "choice_tag_button", None)
-        if button is not None and button.asb_card_action == "mute" and button.asb_card is not None:
+        if button is not None and button.asb_card_action in ("mute", "drawer") and button.asb_card is not None:
             ready = self.copy_has_keyboard_focus(button) or (self.copy_hover is button and copy_rest_ready(button.asb_rest_at, time.monotonic()))
             fits = ready and self.mute_tag_fits(button)
             if fits != button.asb_tag_shown:
@@ -10519,7 +10568,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         old = getattr(self, "copy_focus_button", None)
         if focus is not None and getattr(focus, "asb_card_action", None):
             self.restore_card_controls(row)
-        if self.get_focus_visible() and focus is not None and getattr(focus, "asb_card_action", None) in ("copy", "mute"):
+        if self.get_focus_visible() and focus is not None and getattr(focus, "asb_card_action", None) in ("copy", "mute", "drawer"):
             if old is not None and old is not focus and old is not self.copy_hover:
                 self.show_copy_tag(old, False)
             self.copy_focus_button = focus
@@ -10562,7 +10611,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
                            getattr(card, "asb_copy_button", None), card.asb_pin_button):
                 if button is not None:
                     button.set_can_target(False)
-            for button in (getattr(card, "asb_copy_button", None), getattr(card, "asb_mute_button", None)):
+            for button in (getattr(card, "asb_copy_button", None), getattr(card, "asb_mute_button", None), getattr(card, "asb_drawer_button", None)):
                 self.hide_copy_tag(button)
             focus = self.get_focus()
             if focus is not None and focus is not card and focus.is_ancestor(card):
@@ -11619,7 +11668,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
             return
         try:
             write_layout(self.layout_path, self.column_width, self.view, self.card_limit, self.copy_kind, pet=self.pet,
-                         mute_for=self.mute_for, zoom=getattr(self, "board_zoom", 100), background_counts=self.background_counts, sounds=on)
+                         mute_for=self.mute_for, drawer_for=self.drawer_for, zoom=getattr(self, "board_zoom", 100), background_counts=self.background_counts, sounds=on)
         except (OSError, ValueError) as error:
             self.layout_error.set_label(str(error))
             row.set_active(self.sounds)
@@ -11634,7 +11683,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
             return
         try:
             write_layout(self.layout_path, self.column_width, self.view, self.card_limit, self.copy_kind, pet=self.pet,
-                         mute_for=self.mute_for, zoom=getattr(self, "board_zoom", 100), background_counts=shown, sounds=self.sounds)
+                         mute_for=self.mute_for, drawer_for=self.drawer_for, zoom=getattr(self, "board_zoom", 100), background_counts=shown, sounds=self.sounds)
         except (OSError, ValueError) as error:
             self.layout_error.set_label(str(error))
             row.set_active(self.background_counts)
@@ -11957,6 +12006,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         if not hovered:
             self.hide_copy_tag(getattr(widget, "asb_copy_button", None), keep_focused=True)
             self.hide_copy_tag(getattr(widget, "asb_mute_button", None), keep_focused=True)
+            self.hide_copy_tag(getattr(widget, "asb_drawer_button", None), keep_focused=True)
 
     def sync_row_hover(self):
         surface = self.get_surface()
@@ -11987,16 +12037,12 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
             widget.remove_controller(controller)
         widget.asb_handlers.clear()
         # GTK owns the copy button, so Python cannot collect the cycle between it and its card.
-        copy = getattr(widget, "asb_copy_button", None)
-        if copy is not None:
-            self.hide_copy_tag(copy)
-            copy.asb_card = None
-            widget.asb_copy_button = None
-        mute = getattr(widget, "asb_mute_button", None)
-        if mute is not None:
-            self.hide_copy_tag(mute)
-            mute.asb_card = None
-            widget.asb_mute_button = None
+        for name in ("asb_copy_button", "asb_mute_button", "asb_drawer_button"):
+            button = getattr(widget, name, None)
+            if button is not None:
+                self.hide_copy_tag(button)
+                button.asb_card = None
+                setattr(widget, name, None)
         # Free the panel first, or GTK frees its card and leaves the panel pointing to freed memory.
         child = widget.get_first_child()
         while child:
@@ -12177,7 +12223,9 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         dots = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL if mute else Gtk.Orientation.VERTICAL,
                        spacing=2, valign=Gtk.Align.CENTER)
         children = []
-        for _choice in MUTE_CHOICES if mute else COPY_KINDS:
+        for _choice in choices:
+            if _choice == "unmute":
+                continue
             dot = Gtk.Box()
             dot.add_css_class("asb-copy-tag-dot")
             dots.append(dot)
@@ -12209,17 +12257,18 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
             self.sync_pocket(card)
 
     def sync_pocket(self, card):
-        """While a copy or mute tag shows, the pocket covers the text column from its edge; else it fades over 16 px."""
+        """While a corner tag shows, the pocket covers the text column from its edge; else it fades over 16 px."""
         spacer = getattr(card, "asb_corner_spacer", None)
         if spacer is None:
             return
         corner = card.asb_actions
-        tagged = any(tag is not None and tag.get_visible() for tag in (getattr(card, "asb_copy_tag", None), getattr(card, "asb_mute_tag", None)))
+        tags = (getattr(card, "asb_copy_tag", None), getattr(card, "asb_mute_tag", None), getattr(card, "asb_drawer_tag", None))
+        tagged = any(tag is not None and tag.get_visible() for tag in tags)
         if tagged and not spacer.get_visible():
             # A tag that reaches into the mark-to-text gap keeps the old 16 px pocket, so GTK never allocates the corner below its size.
             width = corner.measure(Gtk.Orientation.HORIZONTAL, -1)[1] - 16 + POCKET_TAG_FADE
             # A revealer starts at width 0; use the full tag width before its slide so the corner cannot overflow at the end.
-            for tag in (getattr(card, "asb_copy_tag", None), getattr(card, "asb_mute_tag", None)):
+            for tag in tags:
                 if tag is not None and tag.get_visible():
                     width += tag.get_child().measure(Gtk.Orientation.HORIZONTAL, -1)[1] - tag.measure(Gtk.Orientation.HORIZONTAL, -1)[1]
             tagged = width <= card.get_width() - zoomed(5, self.board_zoom) - POCKET_TAG_START
@@ -12231,15 +12280,16 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         (corner.add_css_class if tagged else corner.remove_css_class)("asb-corner-tagged")
         self.draw_pocket_text(card)
 
-    def update_mute_tag(self, words, dots, muted=False):
-        choice = "unmute" if muted else self.mute_for
+    def update_mute_tag(self, words, dots, muted=False, *, drawer=False):
+        choices = DRAWER_CHOICES if drawer else MUTE_CHOICES
+        choice = self.drawer_for if drawer else "unmute" if muted else self.mute_for
         old = words.get_visible_child_name()
         if old != choice:
-            longer = old in MUTE_CHOICES and choice in MUTE_CHOICES and MUTE_CHOICES.index(choice) > MUTE_CHOICES.index(old)
+            longer = old in choices and choice in choices and choices.index(choice) > choices.index(old)
             words.set_transition_type(Gtk.StackTransitionType.SLIDE_UP if longer else Gtk.StackTransitionType.SLIDE_DOWN)
             words.set_visible_child_name(choice)
         dots[0].get_parent().set_visible(not muted)
-        for name, dot in zip(MUTE_CHOICES, dots):
+        for name, dot in zip(choices, dots):
             (dot.add_css_class if name == choice else dot.remove_css_class)("asb-copy-tag-on")
 
     def ensure_card_controls(self, widget):
@@ -12252,6 +12302,8 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         copy = Gtk.Button(child=self.zoom_icon(Gtk.Image(icon_name="edit-copy-symbolic"), 12))
         mute = Gtk.Button(child=self.zoom_icon(Gtk.Image(), 12))
         tag, tag_words, dots = self.choice_tag(COPY_KIND_WORDS)
+        drawer_tag, widget.asb_drawer_words, widget.asb_drawer_dots = self.choice_tag(DRAWER_WORDS, mute=True)
+        widget.asb_drawer_tag = drawer_tag
         mute_tag, mute_words, mute_dots = self.choice_tag({**MUTE_WORDS, "unmute": "Unmute"}, mute=True)
         for button, name in ((mute, "mute"), (copy, "copy"), (drawer, "drawer")):
             button.add_css_class("flat")
@@ -12261,7 +12313,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
             button.update_property([Gtk.AccessibleProperty.KEY_SHORTCUTS], [CARD_ACTION_KEYS[name]])
             button.asb_identity, button.asb_action = row["id"], None
             button.connect("clicked", self.card_action_clicked)
-        for button, reveal in ((copy, tag), (mute, mute_tag)):
+        for button, reveal in ((copy, tag), (mute, mute_tag), (drawer, drawer_tag)):
             button.asb_card, button.asb_tag, button.asb_tag_shown, button.asb_rest_at = widget, reveal, False, None
             motion = Gtk.EventControllerMotion()
             motion.connect("enter", self.copy_button_enter)
@@ -12277,10 +12329,10 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         # The drawer is at the left end, so the other controls keep their x when it shows; the Tab order follows.
         # The spacer shows only with a tag out: it fills the pocket to the text edge, so no title ink shows left of the tag.
         spacer = Gtk.Box(hexpand=True, visible=False)
-        for child in (copy, mute, mute_tag, tag, drawer, spacer):
+        for child in (copy, mute, mute_tag, tag, drawer, drawer_tag, spacer):
             actions.prepend(child)
         widget.asb_corner_spacer = spacer
-        for reveal in (tag, mute_tag):
+        for reveal in (tag, mute_tag, drawer_tag):
             reveal.connect("notify::visible", self.tag_visible_changed)
         widget.asb_action_signature = None
         self.update_card_actions(widget)
@@ -12427,15 +12479,14 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
             widget.asb_view = self.view
             widget.asb_action_signature = None
             self.cancel_card_copy(widget)
-            copy = getattr(widget, "asb_copy_button", None)
-            if copy is not None:
-                self.hide_copy_tag(copy)
-                copy.asb_card = None
-            mute = getattr(widget, "asb_mute_button", None)
-            if mute is not None:
-                self.hide_copy_tag(mute)
-                mute.asb_card = None
-            for name in ("asb_mute_button", "asb_mute_tag", "asb_mute_words", "asb_mute_dots", "asb_actions", "asb_folder", "asb_pin_button", "asb_read_button", "asb_drawer_button", "asb_copy_button", "asb_age_label", "asb_limited",
+            for name in ("asb_copy_button", "asb_mute_button", "asb_drawer_button"):
+                button = getattr(widget, name, None)
+                if button is not None:
+                    self.hide_copy_tag(button)
+                    button.asb_card = None
+                    setattr(widget, name, None)
+            for name in ("asb_drawer_tag", "asb_drawer_words", "asb_drawer_dots", "asb_drawer_time", "asb_drawer_box",
+                         "asb_mute_button", "asb_mute_tag", "asb_mute_words", "asb_mute_dots", "asb_actions", "asb_folder", "asb_pin_button", "asb_read_button", "asb_drawer_button", "asb_copy_button", "asb_age_label", "asb_limited",
                          "asb_mute_glyph", "asb_mute_time", "asb_mute_box", "asb_where_icon", "asb_where_label", "asb_more_glyph", "asb_copy_tag", "asb_copy_words",
                          "asb_copy_dots", "asb_feedback", "asb_feedback_label", "asb_footer_stack",
                          "asb_footer_line", "asb_where_box", "asb_open_chips", "asb_compact_pin", "asb_working_time", "asb_state_box",
@@ -12851,7 +12902,9 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         width = button.asb_tag.get_child().measure(Gtk.Orientation.HORIZONTAL, -1)[1]
         # A shown drawer button moves left of the tag, so it must fit too.
         drawer = getattr(button.asb_card, "asb_drawer_button", None)
-        if drawer is not None and drawer.get_visible():
+        if button is drawer and button.asb_action != "win.drawer-in":
+            return False
+        if drawer is not None and button is not drawer and drawer.get_visible():
             width += drawer.get_width() + zoomed(2, self.board_zoom)
         # The word and dots must fit inside the content; the pocket keeps its fade in the mark-to-text gap.
         return self.column_pixel_width >= zoomed(240, self.board_zoom) and found and bounds.origin.x - width - zoomed(2, self.board_zoom) >= 8
@@ -12865,7 +12918,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
             if other is not None and other is not button:
                 self.show_copy_tag(other, False)
             self.choice_tag_button = button
-            if getattr(button, "asb_card_action", None) == "mute":
+            if getattr(button, "asb_card_action", None) in ("mute", "drawer"):
                 shown = self.mute_tag_fits(button)
         elif getattr(self, "choice_tag_button", None) is button:
             self.choice_tag_button = None
@@ -12969,7 +13022,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
             show = corner_active and not widget.has_css_class("asb-dismissed")
             chips.set_visible(show)
             widget.asb_age_label.set_visible(not show and not limit_left(row, now_ms))
-        signature = (corner_active, self.mute_for, self.column_pixel_width >= zoomed(240, self.board_zoom), mute_button_tip(row, self.mute_for, now_ms),
+        signature = (corner_active, self.drawer_for, self.mute_for, self.column_pixel_width >= zoomed(240, self.board_zoom), mute_button_tip(row, self.mute_for, now_ms),
                      getattr(widget, "asb_mute_done", None), indicator, row.get("state"), row.get("actionRequired"), row.get("actionAttention"), row.get("unread"), row.get("discardResult"),
                      row.get("pinned"), row.get("drawer"), mute_active(row, now_ms), row.get("title"), pending, bool(widget.asb_read_timer),
                      self.column_pixel_width >= zoomed(190, self.board_zoom), bool(getattr(widget, "asb_copy_timer", None)), copy_choice,
@@ -13042,7 +13095,9 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
             drawer.set_visible(shown)
             (drawer.remove_css_class if offered else drawer.add_css_class)("asb-corner-off")
             drawer.set_sensitive(offered)
-            if offered:
+            if offered and not tucked:
+                drawer.update_property([Gtk.AccessibleProperty.DESCRIPTION], [MUTE_TIME_KEYS])
+            elif offered:
                 drawer.reset_property(Gtk.AccessibleProperty.DESCRIPTION)
             else:
                 drawer.update_property([Gtk.AccessibleProperty.DESCRIPTION], [PANEL_GONE_TEXT])
@@ -13052,8 +13107,9 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
             # A Waiting row keeps its wait in the drawer; other rows keep their unread mark.
             waiting = row.get("state") == "waiting"
             drawer_name = ("Take out of drawer: waits on the board again" if waiting else "Take out of drawer: unread on the board again") \
-                if tucked else "Put in drawer: keeps waiting in the drawer" if waiting else "Put in drawer: stays unread in the drawer"
-            controls.append((drawer, drawer_name, offered and not pending))
+                if tucked else DRAWER_TIPS[self.drawer_for]
+            self.update_mute_tag(widget.asb_drawer_words, widget.asb_drawer_dots, drawer=True)
+            controls.append((drawer, drawer_name if tucked else drawer_name + ". Scroll to change.", offered and not pending))
             if not offered:
                 controls[-1] = (drawer, PANEL_GONE_TEXT, False)
         for button, text, enabled in controls:
@@ -13239,7 +13295,10 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         muted = mute_active(row, now_ms)
         mute_time = mute_left_text(mute_until_ms(row), now_ms) if muted and mute_until_ms(row) else ""
         mute_flag = mute_flag_text(row, now_ms)
-        signature = (duration, meta, countdown, muted, mute_time, mute_flag)
+        drawer = bool(row.get("drawer"))
+        until = drawer_until_ms(row)
+        drawer_time = mute_left_text(until, now_ms, show_minutes=True) if until else ""
+        signature = (duration, meta, countdown, muted, mute_time, mute_flag, drawer, drawer_time)
         if signature == widget.asb_time_signature:
             return
         widget.asb_time_signature = signature
@@ -13269,6 +13328,25 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
             widget.asb_mute_box.set_visible(muted)
             widget.asb_mute_time.set_label(mute_time)
             widget.asb_mute_time.set_visible(bool(mute_time))
+        if drawer and not hasattr(widget, "asb_drawer_box"):
+            if widget.asb_mute_glyph is None:
+                self.ensure_card_part(widget, "mute")
+            anchor = getattr(widget, "asb_mute_box", widget.asb_mute_glyph)
+            box = Gtk.Box(spacing=4, valign=Gtk.Align.CENTER)
+            glyph = self.zoom_icon(Gtk.Image(), 12)
+            set_icon(glyph, "asb-drawer-symbolic")
+            glyph.add_css_class("dim-label")
+            box.append(glyph)
+            clock = label("", "caption" if widget.asb_view == "comfortable" else "asb-state")
+            clock.add_css_class("asb-mute-time")
+            clock.add_css_class("dim-label")
+            box.append(clock)
+            anchor.get_parent().insert_child_after(box, anchor)
+            widget.asb_drawer_box, widget.asb_drawer_time = box, clock
+        if hasattr(widget, "asb_drawer_box"):
+            widget.asb_drawer_box.set_visible(drawer)
+            widget.asb_drawer_time.set_label(drawer_time)
+            widget.asb_drawer_time.set_visible(bool(drawer_time))
         if getattr(widget, "asb_view", None) == "comfortable":
             self.update_card_actions(widget)
         state_text = state_word(row)
@@ -13360,6 +13438,9 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         if key in (Gdk.KEY_Up, Gdk.KEY_Down) and _state & Gdk.ModifierType.ALT_MASK \
                 and not _state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.SUPER_MASK | Gdk.ModifierType.META_MASK):
             focus = self.get_focus()
+            if getattr(focus, "asb_card_action", None) == "drawer":
+                self.step_drawer_for(focus.asb_card, 1 if key == Gdk.KEY_Down else -1)
+                return True
             if getattr(focus, "asb_card_action", None) == "mute":
                 self.step_mute_for(focus.asb_card, 1 if key == Gdk.KEY_Down else -1)
                 return True
@@ -13484,29 +13565,30 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
                     part.set_valign(Gtk.Align.BASELINE_CENTER)
                     line.append(part)
                 button.update_property([Gtk.AccessibleProperty.KEY_SHORTCUTS], [CARD_ACTION_KEYS[slot]])
-        mute_button = panel.asb_actions["mute"]
         panel.asb_mute_tag, panel.asb_mute_words, panel.asb_mute_dots = self.choice_tag(MUTE_WORDS, mute=True, reveal=False)
-        # Mute, its time tag 8 px after the label, a free gap, then the hint at the row end as on the other rows.
-        # A centered line centers the label and hint baselines on the taller tag.
-        line = mute_button.asb_label.get_parent()
-        self.zoom_spacing(line, 8)
-        mute_button.asb_label.set_hexpand(False)
-        line.insert_child_after(panel.asb_mute_tag, mute_button.asb_label)
-        line.insert_child_after(Gtk.Box(hexpand=True), panel.asb_mute_tag)
-        wheel = Gtk.EventControllerScroll(flags=Gtk.EventControllerScrollFlags.VERTICAL, propagation_phase=Gtk.PropagationPhase.CAPTURE)
-        wheel.connect("scroll", self.panel_mute_scroll)
-        mute_button.add_controller(wheel)
-        # Ctrl+wheel anywhere on the panel zooms the board; the panel takes it before the Mute row, so the time does not change.
+        panel.asb_drawer_tag, panel.asb_drawer_words, panel.asb_drawer_dots = self.choice_tag(DRAWER_WORDS, mute=True, reveal=False)
+        panel.asb_time_slot = "mute"
+        for slot, tag in (("mute", panel.asb_mute_tag), ("drawer", panel.asb_drawer_tag)):
+            button = panel.asb_actions[slot]
+            line = button.asb_label.get_parent()
+            self.zoom_spacing(line, 8)
+            line.insert_child_after(tag, button.asb_label)
+            if slot == "mute":
+                button.asb_label.set_hexpand(False)
+                line.insert_child_after(Gtk.Box(hexpand=True), tag)
+            button.asb_wheel = dict(COPY_WHEEL_STATE)
+            wheel = Gtk.EventControllerScroll(flags=Gtk.EventControllerScrollFlags.VERTICAL, propagation_phase=Gtk.PropagationPhase.CAPTURE)
+            wheel.connect("scroll", self.panel_mute_scroll)
+            button.add_controller(wheel)
+        # The panel takes Ctrl+wheel before either time row.
         zoom = Gtk.EventControllerScroll(flags=Gtk.EventControllerScrollFlags.BOTH_AXES, propagation_phase=Gtk.PropagationPhase.CAPTURE)
         zoom.connect("scroll", self.zoom_wheel)
         panel.add_controller(zoom)
-        panel.asb_mute_wheel = dict(COPY_WHEEL_STATE)
-        # A click or tap on the time tag shows the time list. The Mute button claims its press in the capture phase,
-        # so the main page claims a press on the tag first, and the Mute row does not mute.
+        # The main page claims presses on time tags before the row buttons.
         panel.asb_mute_tag.set_tooltip_text("Choose how long to mute")
         tag_click = Gtk.GestureClick(propagation_phase=Gtk.PropagationPhase.CAPTURE)
         tag_click.connect("pressed", self.panel_tag_pressed)
-        tag_click.connect("released", lambda gesture, *_args: self.show_mute_times(gesture.get_widget().get_ancestor(Gtk.Popover), True))
+        tag_click.connect("released", lambda gesture, *_args: self.show_mute_times(gesture.get_widget().get_ancestor(Gtk.Popover), True, gesture.asb_slot))
         main.add_controller(tag_click)
         times = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.START)
         panel.asb_pages.add_named(times, "times")
@@ -13699,8 +13781,8 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
             mute_caption = "Until " + mute_flag_text(row, now_ms).removeprefix("Muted until ") if mute_until_ms(row) else "Until you unmute"
         read_note = question_wait_note(row) if controls.get("read", (None,))[0] == "mark-read" else ""
         unread_caption = "The dot shows when this task ends." if row.get("state") == "working" and controls.get("read", (None,))[0] == "mark-unread" else ""
-        drawer_caption = ({"drawer-in": "Keeps waiting in the drawer.", "drawer-out": "Waits on the board again."} if row.get("state") == "waiting" else
-                          {"drawer-in": "Stays unread in the drawer.", "drawer-out": "Unread on the board again."}).get(controls.get("drawer", (None,))[0], "")
+        drawer_action = controls.get("drawer", (None,))[0]
+        drawer_caption = drawer_caption_text(row, now_ms) if drawer_action == "drawer-out" else ""
         # An Unknown row says why; a process end that is not read yet says so with its "!" words.
         open_caption = "Waits for your permission." if row.get("actionRequired") else "Waits for your answer." if row.get("questionPending") \
             else model["note"] if row.get("processEnded") and attention_indicator(row, True) == "alert" \
@@ -13719,7 +13801,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
             open_caption = f"Open it on {row.get('machineName') or 'another machine'}." if row.get("remote") else \
                 "ASB does not open CLI sessions." if row.get("surface") == "cli" else \
                 "ASB cannot open OpenCode sessions." if row.get("provider") == "opencode" else "ASB cannot open this session."
-        signature = (self.mute_for, self.copy_kind, mute_caption, read_note, unread_caption, drawer_caption, open_caption, model["title"], model["path"], model["app"], model["background"], bool(row.get("canOpen")), bool(row.get("canResume")), tuple(controls.items()),
+        signature = (self.drawer_for, panel.asb_time_slot, self.mute_for, self.copy_kind, mute_caption, read_note, unread_caption, drawer_caption, open_caption, model["title"], model["path"], model["app"], model["background"], bool(row.get("canOpen")), bool(row.get("canResume")), tuple(controls.items()),
                      bool(row.get("actionRequired")), bool(row.get("questionPending")), pending, row["id"] in self.opening, self.open_errors.get(row["id"], ""), values,
                      panel.asb_copied, panel.asb_copy_error, row_where(row), moves, row.get("openChoice"))
         if signature == panel.asb_signature:
@@ -13784,6 +13866,14 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
             button.asb_caption.set_visible(bool(caption))
             (button.add_css_class if caption else button.remove_css_class)("asb-panel-captioned")
         mute_button = panel.asb_actions["mute"]
+        drawer_button = panel.asb_actions["drawer"]
+        panel.asb_drawer_tag.set_visible(drawer_action == "drawer-in")
+        self.update_mute_tag(panel.asb_drawer_words, panel.asb_drawer_dots, drawer=True)
+        tip = DRAWER_TIPS[self.drawer_for] if drawer_action == "drawer-in" else None
+        panel.asb_drawer_tag.set_tooltip_text(tip)
+        drawer_button.set_tooltip_text(tip)
+        if tip:
+            drawer_button.update_property([Gtk.AccessibleProperty.LABEL], [tip])
         panel.asb_mute_tag.set_visible(not mute_caption)
         self.update_mute_tag(panel.asb_mute_words, panel.asb_mute_dots)
         if not mute_caption:
@@ -13793,12 +13883,15 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         (mute_button.add_css_class if mute_caption else mute_button.remove_css_class)("asb-panel-captioned")
         mute_button.update_property([Gtk.AccessibleProperty.DESCRIPTION], [mute_caption or PANEL_MUTE_KEYS])
         mute_button.set_tooltip_text(None if mute_caption else PANEL_MUTE_TIP)
+        drawer_times = panel.asb_time_slot == "drawer"
+        selected = self.drawer_for if drawer_times else self.mute_for
         for choice, button in panel.asb_times.items():
-            if button.asb_icon.has_css_class("asb-radio-on") != (choice == self.mute_for):
-                (button.asb_icon.add_css_class if choice == self.mute_for else button.asb_icon.remove_css_class)("asb-radio-on")
+            if button.asb_icon.has_css_class("asb-radio-on") != (choice == selected):
+                (button.asb_icon.add_css_class if choice == selected else button.asb_icon.remove_css_class)("asb-radio-on")
                 button.asb_icon.queue_draw()
-            button.update_state([Gtk.AccessibleState.CHECKED], [int(Gtk.AccessibleTristate.TRUE if choice == self.mute_for else Gtk.AccessibleTristate.FALSE)])
-        if mute_caption and panel.asb_pages.get_visible_child_name() == "times":
+            button.update_state([Gtk.AccessibleState.CHECKED], [int(Gtk.AccessibleTristate.TRUE if choice == selected else Gtk.AccessibleTristate.FALSE)])
+        can_pick = drawer_action == "drawer-in" if drawer_times else not mute_caption
+        if not can_pick and panel.asb_pages.get_visible_child_name() == "times":
             self.show_mute_times(panel, False)
         # A pin move at an end stays focusable with no action, as an unavailable copy row; pin_move_body then has no target.
         ends = {slot for slot, open_side in zip(("pin-up", "pin-down"), moves or (True, True)) if not open_side}
@@ -13817,8 +13910,8 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
                 button.update_property([Gtk.AccessibleProperty.DESCRIPTION], [PANEL_GONE_TEXT])
             elif slot == "read" and (read_note or unread_caption):
                 button.update_property([Gtk.AccessibleProperty.DESCRIPTION], [read_note or unread_caption])
-            elif slot == "drawer" and drawer_caption:
-                button.update_property([Gtk.AccessibleProperty.DESCRIPTION], [drawer_caption])
+            elif slot == "drawer":
+                button.update_property([Gtk.AccessibleProperty.DESCRIPTION], [drawer_caption or PANEL_MUTE_KEYS])
             elif slot not in ("open", "mute"):
                 button.reset_property(Gtk.AccessibleProperty.DESCRIPTION)
         # Alt+C follows the card choice, not the last panel copy.
@@ -13938,11 +14031,18 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         panel.popdown()
         self.get_application().show_activity("messages", seat=identity, title=title)
 
-    def show_mute_times(self, panel, shown):
-        """Show the Mute time list page, with the focus on the checked time, or the main page with the focus on the Mute row."""
-        card = self.focus_widgets.get(panel.asb_identity)
-        if shown and (card is None or mute_active(card.asb_thread)):
-            return
+    def show_mute_times(self, panel, shown, slot="mute"):
+        if shown:
+            card = self.focus_widgets.get(panel.asb_identity)
+            if not card or row_panel_controls(card.asb_thread).get(slot, (None,))[0] not in ("drawer-in", "mute"):
+                return
+            panel.asb_time_slot = slot
+            title = "Put in drawer" if slot == "drawer" else "Mute"
+            set_panel_label(panel.asb_times_back, title)
+            panel.asb_times_back.update_property([Gtk.AccessibleProperty.LABEL], ["Back to " + title])
+            panel.asb_time_group.update_property([Gtk.AccessibleProperty.LABEL], [slot.capitalize() + " time"])
+            panel.asb_times["30m"].set_visible(slot == "mute")
+            self.update_row_panel(panel, card.asb_thread)
         target = "times" if shown else "main"
         if panel.asb_pages.get_visible_child_name() != target:
             if panel.asb_last_press:
@@ -13962,14 +14062,15 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
             self.update_mute_ends(panel)
         else:
             self.stop_mute_ends(panel)
-        (panel.asb_times[self.mute_for] if shown else panel.asb_actions["mute"]).grab_focus()
+        selected = self.drawer_for if panel.asb_time_slot == "drawer" else self.mute_for
+        (panel.asb_times[selected] if shown else panel.asb_actions[panel.asb_time_slot]).grab_focus()
 
     def update_mute_ends(self, panel):
-        """Show when a mute for each time would end; while the list shows, again at each new minute."""
+        """Update the end times when the list opens and at each new minute."""
         self.stop_mute_ends(panel)
         now_ms = time.time() * 1000
         for choice, button in panel.asb_times.items():
-            text = mute_end_text(choice, now_ms)
+            text = "" if panel.asb_time_slot == "drawer" and choice == "always" else mute_end_text(choice, now_ms)
             if button.asb_end.get_label() != text:
                 button.asb_end.set_label(text)
                 button.update_property([Gtk.AccessibleProperty.DESCRIPTION], [text])
@@ -13997,6 +14098,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
                                                                           panel.asb_times_back, *panel.asb_times.values())]
         rows += [(button, (button.asb_label.get_label(), *PANEL_SLOT_LABELS.get(slot, ())))
                  for slot, button in panel.asb_actions.items() if button.get_visible()]
+        drawer_tag = panel.asb_drawer_tag.get_visible()
         tag = panel.asb_mute_tag.get_visible()
         for button, texts in rows:
             shown = button.asb_label.get_label()
@@ -14005,8 +14107,11 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
                 # Mute has its time tag; Unmute has none.
                 if button is panel.asb_actions["mute"]:
                     panel.asb_mute_tag.set_visible(text == "Mute")
+                if button is panel.asb_actions["drawer"]:
+                    panel.asb_drawer_tag.set_visible(text == "Put in drawer")
                 width = max(width, button.measure(Gtk.Orientation.HORIZONTAL, -1)[1])
             button.asb_label.set_label(shown)
+        panel.asb_drawer_tag.set_visible(drawer_tag)
         panel.asb_mute_tag.set_visible(tag)
         root.set_size_request(width, -1)
         clamp = panel.get_child()
@@ -14040,18 +14145,22 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
 
     @staticmethod
     def panel_on_tag(panel, widget, x, y):
-        """True for a point (widget coordinates) on the Mute tag, 4 px beside it, over the full Mute row height."""
-        tag, mute = panel.asb_mute_tag, panel.asb_actions["mute"]
-        found, bounds = tag.compute_bounds(widget)
-        row_found, row = mute.compute_bounds(widget)
-        return tag.get_mapped() and found and row_found and bounds.origin.x - 4 <= x <= bounds.origin.x + bounds.size.width + 4 \
-            and row.origin.y <= y <= row.origin.y + row.size.height
+        # Extend the hit area 4 px on each side over the full row height.
+        for slot, tag in (("mute", panel.asb_mute_tag), ("drawer", panel.asb_drawer_tag)):
+            if not tag.get_mapped():
+                continue
+            found, bounds = tag.compute_bounds(widget)
+            row_found, row = panel.asb_actions[slot].compute_bounds(widget)
+            if found and row_found and bounds.origin.x - 4 <= x <= bounds.origin.x + bounds.size.width + 4 \
+                    and row.origin.y <= y <= row.origin.y + row.size.height:
+                return slot
+        return None
 
     @staticmethod
     def panel_tag_pressed(gesture, _presses, x, y):
         main = gesture.get_widget()
-        on_tag = SwitchboardWindow.panel_on_tag(main.get_ancestor(Gtk.Popover), main, x, y)
-        gesture.set_state(Gtk.EventSequenceState.CLAIMED if on_tag else Gtk.EventSequenceState.DENIED)
+        gesture.asb_slot = SwitchboardWindow.panel_on_tag(main.get_ancestor(Gtk.Popover), main, x, y)
+        gesture.set_state(Gtk.EventSequenceState.CLAIMED if gesture.asb_slot else Gtk.EventSequenceState.DENIED)
 
     @staticmethod
     def panel_event_point(panel, event):
@@ -14068,8 +14177,9 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         if SwitchboardWindow.panel_press_dropped(panel, x, y):
             return
         target = panel.pick(x, y, Gtk.PickFlags.DEFAULT)
-        if SwitchboardWindow.panel_on_tag(panel, panel, x, y):
-            panel.asb_forward = "tag"
+        slot = SwitchboardWindow.panel_on_tag(panel, panel, x, y)
+        if slot:
+            panel.asb_forward = slot
         elif target is not None:
             panel.asb_forward = target if isinstance(target, Gtk.Button) else target.get_ancestor(Gtk.Button)
 
@@ -14077,9 +14187,9 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         target, panel.asb_forward = panel.asb_forward, None
         if not panel.get_visible():
             return
-        if target == "tag":
-            if self.panel_on_tag(panel, panel, x, y):
-                self.show_mute_times(panel, True)
+        if isinstance(target, str):
+            if self.panel_on_tag(panel, panel, x, y) == target:
+                self.show_mute_times(panel, True, target)
             return
         # A normal click: the release is on the pressed row, which is still shown and sensitive.
         found, bounds = target.compute_bounds(panel) if target else (False, None)
@@ -14087,17 +14197,20 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
             target.emit("clicked")
 
     def panel_mute_pick(self, button, choice):
-        """A pick saves the time as the wheel does, mutes for it, and closes the panel, as the Mute row does."""
+        """Save the time, close the panel and apply the selected action."""
         panel = button.get_ancestor(Gtk.Popover)
         if panel.asb_identity in self.session_actions:
             return
-        self.change_mute_for(choice)
-        if self.mute_for != choice:
+        drawer = panel.asb_time_slot == "drawer"
+        if drawer and (choice not in DRAWER_CHOICES or panel.asb_controls.get("drawer", (None,))[0] != "drawer-in"):
+            return
+        self.change_mute_for(choice, drawer=drawer)
+        if (self.drawer_for if drawer else self.mute_for) != choice:
             return
         # The second press of a double click must not reach the board under the closed panel.
         self.pick_press = self.panel_press_in_window(panel)
         panel.popdown()
-        self.activate_action("win.mute", GLib.Variant("s", panel.asb_identity))
+        self.activate_action("win.drawer-in" if drawer else "win.mute", GLib.Variant("s", panel.asb_identity))
 
     def panel_press_in_window(self, panel):
         """The last pointer press on the panel, in board window coordinates, with its time; None after a key."""
@@ -14121,11 +14234,15 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
     def panel_mute_scroll(self, controller, dx, dy):
         panel = controller.get_widget().get_ancestor(Gtk.Popover)
         card = self.focus_widgets.get(panel.asb_identity)
-        if card and not mute_active(card.asb_thread):
-            step, panel.asb_mute_wheel = copy_wheel_step(panel.asb_mute_wheel, dy or dx, time.monotonic(),
-                                                       surface=controller.get_unit() != Gdk.ScrollUnit.WHEEL)
+        button = controller.get_widget()
+        if card and (button is panel.asb_actions["drawer"] or not mute_active(card.asb_thread)):
+            step, button.asb_wheel = copy_wheel_step(button.asb_wheel, dy or dx, time.monotonic(),
+                                                     surface=controller.get_unit() != Gdk.ScrollUnit.WHEEL)
             if step:
-                self.step_mute_for(card, step)
+                if button is panel.asb_actions["drawer"]:
+                    self.step_drawer_for(card, step)
+                else:
+                    self.step_mute_for(card, step)
         return True
 
     def panel_key(self, controller, key, _code, state):
@@ -14133,10 +14250,12 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         panel.asb_last_press = None
         if self.card_key(key, state, panel.asb_identity):
             return True
-        if key in (Gdk.KEY_Left, Gdk.KEY_Right) and not state & SHORTCUT_MASK and self.get_focus() is panel.asb_actions["mute"]:
+        if key in (Gdk.KEY_Left, Gdk.KEY_Right) and not state & SHORTCUT_MASK \
+                and self.get_focus() in (panel.asb_actions["mute"], panel.asb_actions["drawer"]):
             card = self.focus_widgets.get(panel.asb_identity)
             if card:
-                self.step_mute_for(card, 1 if key == Gdk.KEY_Right else -1)
+                step = self.step_drawer_for if self.get_focus() is panel.asb_actions["drawer"] else self.step_mute_for
+                step(card, 1 if key == Gdk.KEY_Right else -1)
             return True
         times = panel.asb_pages.get_visible_child_name() == "times"
         if times and key == Gdk.KEY_Escape and not state & SHORTCUT_MASK:
@@ -14161,6 +14280,8 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
                 self.session_action(identity, "move-pin", body)
         elif name in ("mute", "unmute"):
             self.session_action(identity, name, mute_body(self.mute_for) if name == "mute" else {})
+        elif name == "drawer-in":
+            self.session_action(identity, name, mute_body(self.drawer_for, DRAWER_DURATIONS))
         elif name == "discard-result":
             # An Idle card arms the next task. A Working card sends no body, so a late click on it still fails when its task is over.
             card = self.card_for(identity)
