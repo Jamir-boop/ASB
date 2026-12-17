@@ -83,8 +83,10 @@ export function soundBaseline(baseline, rows) {
     const old = baseline?.get(row.id);
     if (mark.questionAt !== null) mark.questionAt = Math.max(mark.questionAt, old?.questionAt || 0);
     if (mark.actionAt !== null) mark.actionAt = Math.max(mark.actionAt, old?.actionAt || 0);
-    // A hidden ask must play again on take-out or expiry, unlike an ask hidden by Working.
-    if (!row.drawer && !row.muted) mark.askedAt = Math.max(mark.askedAt || 0, old?.askedAt || 0) || null;
+    // An ask that the drawer or a mute hides plays again at take-out or at the end, as on the phone. An ask that a Working turn
+    // hides, or one that broke through the mute (newer than its start), already played and keeps its mark.
+    const hidden = row.drawer || row.muted && !((old?.askedAt || 0) > (row.mutedAtMs || 0));
+    mark.askedAt = Math.max(mark.askedAt || 0, hidden ? 0 : old?.askedAt || 0) || null;
     next.set(row.id, mark);
   }
   return next;

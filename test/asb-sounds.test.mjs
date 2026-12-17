@@ -95,6 +95,25 @@ test('a next-step ask that a Working turn hides and then shows again sounds once
   assert.deepEqual(played, [BIT_INPUT, BIT_INPUT]);
 });
 
+test('a muted ask: one from before the mute plays at the end, one that broke through plays once', () => {
+  const played = [];
+  const watch = createSoundWatcher((kind) => played.push(kind));
+  const mutedAtMs = now + 1000;
+  const ask = (at, fields) => ({ id: 'a', state: 'idle', questionPending: true, [QUESTION_AT]: at, ...fields });
+  watch({ threads: [] });
+  // An ask before the mute sounds, the mute hides it, and it sounds again as new when the mute ends.
+  watch({ threads: [ask(now, { questionAttention: true })] });
+  watch({ threads: [ask(now, { questionAttention: false, muted: true, mutedAtMs })] });
+  watch({ threads: [ask(now, { questionAttention: true })] });
+  assert.deepEqual(played, [BIT_INPUT, BIT_INPUT]);
+  // An ask after the mute start breaks through once; a Working turn and a second show do not replay it.
+  const late = mutedAtMs + 5000;
+  watch({ threads: [ask(late, { questionAttention: true, muted: true, mutedAtMs })] });
+  watch({ threads: [ask(late, { questionAttention: false, state: 'working', muted: true, mutedAtMs })] });
+  watch({ threads: [ask(late, { questionAttention: true, muted: true, mutedAtMs })] });
+  assert.deepEqual(played, [BIT_INPUT, BIT_INPUT, BIT_INPUT]);
+});
+
 test('a wait that gets a timestamp late does not replay', () => {
   const played = [];
   const watch = createSoundWatcher((kind) => played.push(kind));
