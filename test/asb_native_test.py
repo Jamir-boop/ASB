@@ -2923,7 +2923,8 @@ class WidgetCheck(unittest.TestCase):
             for button in panel.asb_actions.values():
                 if button.get_visible():
                     # The Mute row names the chosen time.
-                    self.assert_accessible_label(button, "Mute for 30 minutes" if button is panel.asb_actions["mute"] else button.asb_label.get_label())
+                    self.assert_accessible_label(button, "Mute for 30 minutes" if button is panel.asb_actions["mute"] else
+                                                 "Put in drawer until you take it out" if button is panel.asb_actions["drawer"] else button.asb_label.get_label())
             self.assert_accessible_label(panel.asb_open, "Open in Codex")
             self.assert_accessible_label(panel.asb_copies["name"], "Copy name")
             self.assert_accessible_label(panel.asb_copies["absolute"], "Copy absolute reference")
@@ -2934,7 +2935,7 @@ class WidgetCheck(unittest.TestCase):
                 panel.asb_actions["pin-down"].emit("clicked")
                 action.assert_not_called()
                 panel.asb_actions["drawer"].emit("clicked")
-                action.assert_called_once_with("second", "drawer-in")
+                action.assert_called_once_with("second", "drawer-in", {})
                 action.reset_mock()
                 panel.asb_actions["read"].emit("clicked")
                 action.assert_called_once_with("second", "mark-read")
@@ -4494,6 +4495,94 @@ class WidgetCheck(unittest.TestCase):
             self.assertEqual((window.mute_for, panel.get_visible()), (choice, False))
             window.session_action.reset_mock()
             self.drain(asb.Gtk.Settings.get_default().get_property("gtk-double-click-time") / 1000)
+
+    def test_drawer_panel_wheel_tag_and_pick(self):
+        window = self.mute_wheel_board()
+        window.session_action = Mock()
+        card = window.focus_widgets["unread"]
+        window.show_context(card, 100, 10); self.drain(.4)
+        panel = window.context_menu
+        button = panel.asb_actions["drawer"]
+        self.assertEqual(len(panel.asb_drawer_dots), 4)
+        zoom = next(c for c in panel.observe_controllers() if isinstance(c, asb.Gtk.EventControllerScroll))
+        with patch.object(zoom, "get_current_event_state", return_value=asb.Gdk.ModifierType.CONTROL_MASK), \
+                patch.object(window, "set_board_zoom") as change:
+            self.assertTrue(zoom.emit("scroll", 0, -1))
+            change.assert_called_once()
+        self.assertEqual(window.drawer_for, "always")
+        wheel = next(c for c in button.observe_controllers() if isinstance(c, asb.Gtk.EventControllerScroll))
+        for _ in range(2):
+            wheel.emit("scroll", 0, -1)
+        self.assertEqual(asb.read_layout(window.layout_path)["drawerFor"], "8h")
+        self.assertEqual(panel.asb_drawer_words.get_visible_child_name(), "8h")
+        for part in (button, panel.asb_drawer_tag):
+            self.assertEqual(part.get_tooltip_text(), "Put in drawer for 8 hours")
+        button.emit("clicked")
+        window.session_action.assert_called_once_with("unread", "drawer-in", {"durationMs": 28800000})
+        window.session_action.reset_mock()
+        main = panel.asb_pages.get_child_by_name("main")
+        gesture = next(c for c in main.observe_controllers() if isinstance(c, asb.Gtk.GestureClick))
+        tag = panel.asb_drawer_tag
+        found, point = tag.compute_point(main, asb.Graphene.Point().init(tag.get_width() / 2, tag.get_height() / 2))
+        self.assertTrue(found)
+        gesture.emit("pressed", 1, point.x, point.y)
+        gesture.emit("released", 1, point.x, point.y); self.drain(.4)
+        self.assertEqual(panel.asb_pages.get_visible_child_name(), "times")
+        self.assert_accessible_label(panel.asb_times_back, "Back to Put in drawer")
+        self.assert_accessible_label(panel.asb_time_group, "Drawer time")
+        self.assertEqual([choice for choice, row in panel.asb_times.items() if row.get_visible()], list(asb.DRAWER_CHOICES))
+        self.assertTrue(panel.asb_times["8h"].asb_icon.has_css_class("asb-radio-on"))
+        for choice in asb.DRAWER_CHOICES:
+            row = panel.asb_times[choice]
+            self.assertEqual(row.get_accessible_role(), asb.Gtk.AccessibleRole.RADIO)
+            self.assertEqual(row.asb_label.get_label(), asb.DRAWER_WORDS[choice])
+            self.assertEqual(bool(row.asb_end.get_label()), choice != "always")
+        panel.asb_times["1h"].emit("clicked"); self.drain(.3)
+        window.session_action.assert_called_once_with("unread", "drawer-in", {"durationMs": 3600000})
+        self.assertEqual(asb.read_layout(window.layout_path)["drawerFor"], "1h")
+        self.assertFalse(panel.get_visible())
+
+    def test_drawer_corner_wheel_click_and_alt_d(self):
+        window = self.mute_wheel_board()
+        window.session_action = Mock()
+        card = window.focus_widgets["unread"]
+        window.set_row_hover(card, True)
+        button = card.asb_drawer_button
+        window.copy_button_enter(SimpleNamespace(get_widget=lambda: button), 0, 0); self.drain(.6)
+        self.assertTrue(button.asb_tag_shown)
+        window.scroll_horizontal(None, 0, -1); self.drain(.3)
+        self.assertEqual(card.asb_drawer_words.get_visible_child_name(), "1d")
+        button.emit("clicked")
+        window.session_action.assert_called_once_with("unread", "drawer-in", {"durationMs": 86400000})
+        window.session_action.reset_mock()
+        window.card_key(asb.Gdk.KEY_d, asb.CARD_KEY_ALT, "unread")
+        window.session_action.assert_called_once_with("unread", "drawer-in", {"durationMs": 86400000})
+
+    def test_drawer_card_clock_and_take_out_caption(self):
+        now = int(time.time() * 1000)
+        window = self.mute_wheel_board(threads=[{"id": "stored", "title": "Review the invoice", "projectName": "web-app",
+                                               "provider": "codex", "state": "idle", "updatedAtMs": now, "drawer": True,
+                                               "drawerUntilMs": now + 432 * 60000}])
+        for view in (1, 0):
+            window.view_filter.set_selected(view); self.drain(.3)
+            card = window.focus_widgets["stored"]
+            card.asb_thread.update(muted=True, mutedUntilMs=now + 3600000, drawerUntilMs=now + 432 * 60000)
+            window.update_row_text(card, now)
+            self.assertIs(card.asb_mute_box.get_next_sibling(), card.asb_drawer_box)
+            self.assertEqual(card.asb_drawer_time.get_label(), "7h12m")
+            window.update_row_text(card, now + 60000)
+            self.assertEqual(card.asb_drawer_time.get_label(), "7h11m")
+            card.asb_thread.update(drawerUntilMs=0)
+            window.update_row_text(card, now)
+            self.assertTrue(card.asb_drawer_box.get_visible())
+            self.assertFalse(card.asb_drawer_time.get_visible())
+        window.show_context(card, 100, 10); self.drain(.4)
+        panel = window.context_menu
+        self.assertFalse(panel.asb_drawer_tag.get_visible())
+        self.assertEqual(panel.asb_actions["drawer"].asb_caption.get_label(), "Until you take it out")
+        card.asb_thread.update(drawerUntilMs=now + 3600000)
+        window.sync_row_panel()
+        self.assertEqual(panel.asb_actions["drawer"].asb_caption.get_label(), asb.drawer_caption_text(card.asb_thread, now))
 
     def test_row_panel_mute_tag_opens_a_list_of_times(self):
         window = self.mute_wheel_board()
