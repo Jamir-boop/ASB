@@ -82,8 +82,8 @@ test('the window gets the engine URL and token on stdin, never in its arguments 
   assert.equal(starts, 1);
 });
 
-for (const shown of [true, false]) {
-  test(`a running engine ${shown ? 'shows the open board, and the launcher exits 0 with no engine start or board' : 'with no open board leaves the normal start'}`, async (t) => {
+for (const [kind, shown] of [['messages', true], ['messages', false], ['search', true]]) {
+  test(`${kind}: a running engine ${shown ? 'shows the open board, and the launcher exits 0 with no engine start or board' : 'with no open board leaves the normal start'}`, async (t) => {
     // An isolated env: a temp HOME and runtime folder, no display or session bus, and a fake engine on port 0 with its runtime record.
     const home = await mkdtemp(path.join(os.tmpdir(), 'asb-launcher-show-'));
     t.after(() => rm(home, { recursive: true, force: true }));
@@ -103,7 +103,7 @@ for (const shown of [true, false]) {
     await writeFile(path.join(home, 'asb', 'service.json'), JSON.stringify(record), { mode: 0o600 });
     const owner = launcherProcess();
     owner.platform = 'linux';
-    owner.env = { HOME: home, XDG_RUNTIME_DIR: home, ASB_OPEN_WINDOW: 'messages' };
+    owner.env = { HOME: home, XDG_RUNTIME_DIR: home, ASB_OPEN_WINDOW: kind };
     let starts = 0;
     const loaded = [];
     const loadEngine = async (specifier) => { loaded.push(specifier); starts += 1; return { startEngine: async () => engine }; };
@@ -117,7 +117,7 @@ for (const shown of [true, false]) {
       spawn: (program) => { spawned.push(program); return native; },
     });
     const show = requests.filter((request) => request.url === '/api/engine/show-window');
-    assert.deepEqual(show, [{ method: 'POST', url: '/api/engine/show-window', token: record.sourceToken, body: '{"window":"messages"}' }]);
+    assert.deepEqual(show, [{ method: 'POST', url: '/api/engine/show-window', token: record.sourceToken, body: JSON.stringify({ window: kind }) }]);
     if (shown) {
       assert.equal(owner.exitCode, undefined);
       // A click that only shows the open board loads no engine module, and its start never begins.

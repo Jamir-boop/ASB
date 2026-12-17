@@ -262,6 +262,10 @@ asb setup
 Keep `--install-links`: npm 11 needs it. `asb setup` sets up the core: the board lists and opens your sessions, and the engine starts when you sign in. Then it asks which features to add. Each feature is off until you pick it: ASB Bridge, phone access, phone answers and approvals, Antigravity CLI sessions, the GNOME top bar, the machine group, and AI accounts. To add one later, run `asb features add <id>` or open Preferences > Features. `asb features list` shows each feature and its state.
 The [full install guide](docs/INSTALL.md) has the system checks, the distribution and release packages, and engine-only use.
 
+### Search shortcut
+
+In GNOME, go to **Settings > Keyboard > Custom Shortcuts**. Add a shortcut named **Search ASB**. Set the command to `env ASB_OPEN_WINDOW=search asb` and select a key combination, for example **Super+Alt+Space**. Press the shortcut, type a session name, and press **Enter**. On Wayland, enable the ASB top-bar extension to raise an open board.
+
 ## Install on Windows
 
 Use the same npm commands with Node.js `22.13` or later. The board window needs MSYS2 Python with PyGObject, GTK `>=4.14`, and Libadwaita `>=1.5`. See [Windows setup](docs/INSTALL.md#install-on-windows).

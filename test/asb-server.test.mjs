@@ -20,6 +20,35 @@ async function serve(t, options, create = createAsbServer) {
   return { server, base, post: (route, body = '{}', headers = {}) => fetch(base + route, { method: 'POST', headers: { Origin: base, ...headers }, body }) };
 }
 
+test('show-window raises only a reporting board for board and search', async (t) => {
+  let clock = 10_000;
+  const { base, post } = await serve(t, { sourceToken: 'window-token', now: () => clock });
+  const headers = { 'X-ASB-Source-Token': 'window-token' };
+  const show = (window) => post('/api/engine/show-window', JSON.stringify({ window }), headers);
+  const stream = await fetch(base + '/api/events', { signal: AbortSignal.timeout(5000) });
+  const reader = stream.body.pipeThrough(new TextDecoderStream()).getReader();
+  t.after(() => reader.cancel());
+  assert.equal((await show('invalid')).status, 400);
+  assert.deepEqual(await (await show('search')).json(), { shown: false });
+  const clientId = '123e4567-e89b-12d3-a456-426614174000';
+  const report = { clientId, sourcesRevision: 'a'.repeat(64), profilesRevision: null, profilesVisible: false, dirty: false };
+  assert.ok((await post('/api/agent/ui', JSON.stringify(report), headers)).ok);
+  for (const window of ['messages', 'usage', 'board', 'search']) {
+    clock += 3000; // Keep each request outside the raise limit.
+    assert.deepEqual(await (await show(window)).json(), { shown: true });
+  }
+  let text = '';
+  while (!/"window":"search".*\n\nevent: asb-raise\ndata: .*\n\n/.test(text)) {
+    const { value, done } = await reader.read();
+    assert.equal(done, false);
+    text += value;
+  }
+  const events = [...text.matchAll(/^event: (show-window|asb-raise)\ndata: (.*)$/gm)].map(([, event, data]) => [event, JSON.parse(data)]);
+  const shown = (window) => ['show-window', { window, clientId }];
+  const raise = ['asb-raise', { app: 'local.asb.AgentSwitchBoard.desktop' }];
+  assert.deepEqual(events, [shown('messages'), shown('usage'), shown('board'), raise, shown('search'), raise]);
+});
+
 // The row counts each time that a JSON list holds it, so the count is the number of list serializations (and of action replies that hold it).
 const counted = (counter, row) => Object.defineProperty(row, 'toJSON', { value() { counter.count += 1; return { ...this }; } });
 // The tag of a parsed reply: the hash of all fields except `generatedAtMs`, in the order of the reply.

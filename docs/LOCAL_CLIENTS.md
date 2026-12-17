@@ -47,7 +47,8 @@ Use `/api/threads/<id>/<action>` with these actions:
 - `drawer-in`, `drawer-out`, `keep-result`
 - `discard-result` with `{}` or `{"next":true}`
 
-Use `POST /api/engine/show-window` with `window` to show a window.
+Use `POST /api/engine/show-window` with `window` set to `board`, `messages`, `usage`, or `search`.
+For `board` and `search`, the engine also asks the GNOME extension to raise the board if the reply is `shown: true`.
 
 ## GNOME extension
 

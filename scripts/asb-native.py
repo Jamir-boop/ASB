@@ -4059,7 +4059,7 @@ class EventStream:
                                     value = json.loads("\n".join(data))
                                 except ValueError:
                                     value = None
-                                if isinstance(value, dict) and value.get("window") in ("board", "messages", "usage") and isinstance(value.get("clientId"), str):
+                                if isinstance(value, dict) and value.get("window") in ("board", "messages", "usage", "search") and isinstance(value.get("clientId"), str):
                                     self.dispatch(self.on_show_window, value["window"], value["clientId"])
                             elif event == "sound" and data and self.on_sound:
                                 try:
@@ -8877,8 +8877,10 @@ class SwitchboardWindow(Adw.ApplicationWindow):
     def show_window_event(self, window, client_id):
         # Only the Board that reported last opens the window, so two Boards do not both open it.
         if client_id == self.ui_client_id and not self.closed:
-            if window == "board":
+            if window in ("board", "search"):
                 self.present()
+                if window == "search":
+                    self.open_search()
             else:
                 self.get_application().show_activity(window)
         return False
@@ -18672,13 +18674,15 @@ class SwitchboardApplication(Adw.Application):
         # The tray starts the launcher with ASB_OPEN_WINDOW when no Board is open; a later child process must not open it again.
         opened = os.environ.pop("ASB_OPEN_WINDOW", "")
         window = self.get_active_window()
-        if window is None:
+        new_board = window is None
+        if new_board:
             window = SwitchboardWindow(self, self.base, first_load=self.first_load)
-            window.present()
+        window.present()
+        if opened == "search":
+            window.open_search()
+        elif new_board:
             # GTK focuses the search field on show; its cursor blink repaints the window.
             window.set_focus(None)
-        else:
-            window.present()
         if opened in ("messages", "usage"):
             GLib.idle_add(lambda: self.show_activity(opened) and False)
 

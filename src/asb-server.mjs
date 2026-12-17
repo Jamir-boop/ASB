@@ -5,6 +5,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { gzip } from 'node:zlib';
+import { ASB_APP_ID } from '../scripts/asb-icon.mjs';
 import { DashboardSnapshot } from './dashboard-snapshot.mjs';
 import { acceptsGzip, exactKeys, gzipHead, gzipWithTail, parseBooleanSearchParam, readJsonBody, sendJson,
   threadNotFound } from './local-http.mjs';
@@ -988,7 +989,7 @@ export function createAsbServer({
       }
       let body;
       try { body = await readBody(request, 1024); } catch { body = null; }
-      if (!exactKeys(body, ['window']) || !['board', 'messages', 'usage'].includes(body.window)) {
+      if (!exactKeys(body, ['window']) || !['board', 'messages', 'usage', 'search'].includes(body.window)) {
         sendJson(response, 400, { error: 'Invalid window request.' });
         return;
       }
@@ -999,6 +1000,7 @@ export function createAsbServer({
       }
       // Each report re-inserts its client, so the last key is the board that reported last.
       snapshot.broadcastEvent('show-window', { window: body.window, clientId: [...uiClients.keys()].at(-1) });
+      if (body.window === 'board' || body.window === 'search') raiseEvent({ app: `${ASB_APP_ID}.desktop` });
       sendJson(response, 200, { shown: true });
       return;
     }

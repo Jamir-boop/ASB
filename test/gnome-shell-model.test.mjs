@@ -204,6 +204,7 @@ test('light ink keeps accents and machine hues at the contrast on light menus', 
 
 test('raiseRead takes exactly one known shape and nothing else', () => {
   const raise = (data) => model.raiseRead({event: 'asb-raise', data});
+  assert.deepEqual(raise('{"app":"local.asb.AgentSwitchBoard.desktop"}'), {app: 'local.asb.AgentSwitchBoard.desktop'});
   assert.deepEqual(raise('{"app":"org.example.App.desktop"}'), {app: 'org.example.App.desktop'});
   assert.deepEqual(raise('{"window":{"pid":7}}'), {window: {pid: 7}});
   assert.deepEqual(raise('{"window":{"pid":7,"title":"OC | Session"}}'), {window: {pid: 7, title: 'OC | Session'}});

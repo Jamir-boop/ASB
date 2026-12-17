@@ -110,7 +110,7 @@ test('local clients can post session and engine actions but cannot open from ano
     [one + 'move-pin', { targetId: 'two', placement: 'before' }], [one + 'unpin'],
     [one + 'mute', { durationMs: 1_800_000 }], [one + 'unmute'], [one + 'drawer-in'], [one + 'drawer-out'],
     [one + 'discard-result'], [one + 'keep-result'], [one + 'discard-result', { next: true }],
-    ['/api/engine/show-window', { window: 'board' }], ['/api/engine/stop'],
+    ['/api/engine/show-window', { window: 'board' }], ['/api/engine/show-window', { window: 'search' }], ['/api/engine/stop'],
   ]) {
     const response = await post(route, body);
     assert.ok(response.ok, `${route} ${JSON.stringify(body)}: ${response.status} ${await response.text()}`);

@@ -5228,6 +5228,7 @@ class BoardWindowsLogicChecks(unittest.TestCase):
                   b'event: show-window\ndata: not json\n\n'
                   b'event: show-window\ndata: {"window":"messages","clientId":"board-a"}\n\n'
                   b'event: show-window\ndata: {"window":"board","clientId":"board-a"}\n\n'
+                  b'event: show-window\ndata: {"window":"search","clientId":"board-a"}\n\n'
                   b'event: dashboard\ndata: {"reason":"source-dirty"}\n\n')
         requests, done = [], threading.Event()
 
@@ -5260,7 +5261,7 @@ class BoardWindowsLogicChecks(unittest.TestCase):
                 self.assertTrue(activity_dashboards.wait(2))
                 # The bad data did not drop the connection: one request each, and the dashboard after it still came.
                 self.assertEqual(requests, ["/api/events", "/api/events"])
-                self.assertEqual(board_calls, [("usage", "board-b"), ("messages", "board-a"), ("board", "board-a")])
+                self.assertEqual(board_calls, [("usage", "board-b"), ("messages", "board-a"), ("board", "board-a"), ("search", "board-a")])
             finally:
                 done.set()
                 for stream in (board, activity):
@@ -5279,6 +5280,12 @@ class BoardWindowsLogicChecks(unittest.TestCase):
         application.show_activity.assert_not_called()
         self.assertFalse(window.show_window_event("usage", "board-a"))
         application.show_activity.assert_called_once_with("usage")
+        calls = []
+        window.present = lambda: calls.append("present")
+        window.open_search = lambda: calls.append("search")
+        window.show_window_event("board", "board-a")
+        window.show_window_event("search", "board-a")
+        self.assertEqual(calls, ["present", "present", "search"])
         window.closed = True
         window.show_window_event("messages", "board-a")
         application.show_activity.assert_called_once_with("usage")
@@ -5422,11 +5429,12 @@ class BoardWindowsLogicChecks(unittest.TestCase):
         order = []
         board = Mock()
         board.present.side_effect = lambda: order.append("board")
+        board.open_search.side_effect = lambda: order.append("search")
         application.get_active_window = lambda: board
         application.show_activity = Mock(side_effect=lambda kind: order.append(kind))
         with patch.dict(SCOPE, {"GLib": SimpleNamespace(idle_add=lambda callback: order.append("idle") or callback())}):
             for value, expected in (("usage", ["board", "idle", "usage"]), ("messages", ["board", "idle", "messages"]),
-                                    ("x", ["board"]), ("", ["board"])):
+                                    ("search", ["board", "search"]), ("board", ["board"]), ("x", ["board"]), ("", ["board"])):
                 with self.subTest(value=value), patch.dict(os.environ, {"ASB_OPEN_WINDOW": value}):
                     order.clear()
                     application.on_activate()

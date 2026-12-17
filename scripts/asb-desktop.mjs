@@ -35,8 +35,8 @@ async function start() {
   const windows = process.platform === 'win32';
   const running = await findRunningService(process.env, process.platform).catch(() => null);
   if (running) {
-    // The same rule as the board: only these two names open a second window.
-    const kind = ['messages', 'usage'].includes(process.env.ASB_OPEN_WINDOW) ? process.env.ASB_OPEN_WINDOW : 'board';
+    // The same names as the board: messages and usage open a second window, search focuses the board search.
+    const kind = ['messages', 'usage', 'search'].includes(process.env.ASB_OPEN_WINDOW) ? process.env.ASB_OPEN_WINDOW : 'board';
     try {
       // An open board shows the window itself, as for the tray; without one, this launcher opens a board.
       const reply = await requestInstance(running, '/api/engine/show-window', { method: 'POST', body: { window: kind }, timeoutMs: 5000 });

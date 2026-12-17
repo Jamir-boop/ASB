@@ -6509,7 +6509,7 @@ class BoardWindowsCheck(ActivityFixture, unittest.TestCase):
             self.addCleanup(patcher.stop)
         # The Board of the start reads no layout or theme file of this machine.
         board = lambda application, base, first_load=None: original(application, base, mock_dashboard(), theme_path=False, layout_path=False)
-        for value, expected in (("usage", ["usage"]), ("x", [])):
+        for value, expected in (("usage", ["usage"]), ("x", []), ("search", []), ("board", [])):
             with self.subTest(value=value), patch.dict(os.environ, {"ASB_OPEN_WINDOW": value}):
                 with patch.object(asb, "SwitchboardWindow", board):
                     self.application.on_activate()
@@ -6522,6 +6522,14 @@ class BoardWindowsCheck(ActivityFixture, unittest.TestCase):
                 if expected:
                     self.assertTrue(self.application.activity_windows["usage"].get_visible())
                     self.assertTrue(boards[0].get_visible())
+                if value in ("board", "search"):
+                    window = boards[0]
+                    if value == "board":
+                        self.assertIsNone(window.get_focus())
+                        window.show_window_event("search", window.ui_client_id)
+                        self.drain(.3)
+                    self.assertTrue(window.search_row.get_reveal_child())
+                    self.assertTrue(window.search.has_focus() or window.get_focus().is_ancestor(window.search))
                 self.close_windows()
 
     def test_messages_and_usage_keep_their_own_size(self):
