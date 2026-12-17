@@ -86,7 +86,7 @@ INACTIVE_POPOVER_MS = 100
 APP_ID = "local.asb.AgentSwitchBoard"
 STATES = ("working", "waiting", "idle", "unknown")
 SOURCE_PROVIDERS = ("codex", "claude-desktop-code")
-APP_NAMES = {"codex": "Codex", "claude-desktop-code": "Claude Desktop Code", "opencode": "OpenCode", "antigravity": "Antigravity CLI"}
+APP_NAMES = {"codex": "Codex", "claude-desktop-code": "Claude Desktop Code", "opencode": "OpenCode", "antigravity": "Antigravity CLI", "pi": "Pi"}
 # How Claude in a profile reaches Claude sessions on other machines (`remoteClaude`, plan 9.6).
 REMOTE_CLAUDE = (("auto", "Automatic", "Claude in this profile reaches Claude sessions on other machines through ASB, unless both machines use Claude Remote Control."),
                  ("bridge", "Through ASB", "Claude in this profile always reaches Claude sessions on other machines through ASB."),
@@ -233,13 +233,13 @@ def source_marker_color(row):
 
 
 def provider_icon(provider):
-    return {"codex": "asb-openai-symbolic", "opencode": "asb-opencode-symbolic", "antigravity": "asb-antigravity-symbolic"}.get(provider, "asb-claude-symbolic")
+    return {"codex": "asb-openai-symbolic", "opencode": "asb-opencode-symbolic", "antigravity": "asb-antigravity-symbolic", "pi": "asb-pi-symbolic"}.get(provider, "asb-claude-symbolic")
 
 
 def source_form_body(provider, name, data_dir, launcher, enabled, identity="", projects_dir="", color=None, show_marker=None,
                      remote_claude=None):
-    # Only the default OpenCode and Antigravity CLI sources exist; new sources stay Codex or Claude.
-    if provider not in SOURCE_PROVIDERS and not (provider in ("opencode", "antigravity") and identity == provider) or type(enabled) is not bool:
+    # Only the default OpenCode, Antigravity CLI, and Pi sources exist; new sources stay Codex or Claude.
+    if provider not in SOURCE_PROVIDERS and not (provider in ("opencode", "antigravity", "pi") and identity == provider) or type(enabled) is not bool:
         raise ValueError("Choose an app and its Enabled setting.")
     if not isinstance(name, str) or not name.strip() or len(name) > 80 or re.search(r"[\x00-\x1f\x7f]", name):
         raise ValueError("Name must have 1–80 characters with no control characters.")
@@ -769,16 +769,16 @@ def ignore_discard_after_read(action, last_read_at, now=None):
 
 
 def provider_query(query, app="all"):
-    match = re.match(r"^\s*(cl|claude|cx|codex|oc|opencode)\s*:\s*(.*)$", query, re.IGNORECASE | re.DOTALL)
+    match = re.match(r"^\s*(cl|claude|cx|codex|oc|opencode|pi)\s*:\s*(.*)$", query, re.IGNORECASE | re.DOTALL)
     if match:
         app = {"cl": "claude-desktop-code", "claude": "claude-desktop-code", "cx": "codex",
-               "codex": "codex", "oc": "opencode", "opencode": "opencode"}[match[1].lower()]
+               "codex": "codex", "oc": "opencode", "opencode": "opencode", "pi": "pi"}[match[1].lower()]
         query = match[2]
     return query.strip().casefold(), app
 
 
-# App order in the Filters popover and in profile chips: Codex, Claude, OpenCode.
-APP_ORDER = ("codex", "claude-desktop-code", "opencode")
+# App order in the Filters popover and in profile chips: Codex, Claude, OpenCode, Pi.
+APP_ORDER = ("codex", "claude-desktop-code", "opencode", "pi")
 
 
 def order_of(provider):
@@ -1896,10 +1896,12 @@ def no_open_title(row):
     if row.get("remote"):
         machine = row.get("machineName") or "another machine"
         return f"Runs on {machine}. Open it on {machine}."
-    if row.get("surface") == "cli":
+    if row.get("surface") == "cli" and row.get("provider") != "pi":
         return "Runs in a terminal. ASB does not open CLI sessions."
     if row.get("provider") == "opencode":
         return "ASB cannot open OpenCode sessions. Open it in OpenCode."
+    if row.get("provider") == "pi":
+        return "ASB cannot open this Pi session. Open Pi in a terminal."
     app = row.get("providerLabel") or APP_NAMES.get(row.get("provider"), "")
     return "ASB cannot open this session." + (f" Open it in {app}." if app else "")
 
@@ -2366,7 +2368,7 @@ USAGE_APPS = ACTIVITY_APPS + ("antigravity", "grok", "pi")
 USAGE_OTHER_MAKER = "Other"
 ACTIVITY_MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
 ACTIVITY_APP_LABELS = {"codex": "Codex", "claude": "Claude Code", "opencode": "OpenCode", "": "Other", "antigravity": "Antigravity", "grok": "Grok", "pi": "Pi"}
-ACTIVITY_APP_ICONS = {"codex": "asb-openai-symbolic", "claude": "asb-claude-symbolic", "opencode": "asb-opencode-symbolic", "": "asb-machine-symbolic", "antigravity": "asb-antigravity-symbolic", "grok": "asb-terminal-symbolic", "pi": "asb-terminal-symbolic"}
+ACTIVITY_APP_ICONS = {"codex": "asb-openai-symbolic", "claude": "asb-claude-symbolic", "opencode": "asb-opencode-symbolic", "": "asb-machine-symbolic", "antigravity": "asb-antigravity-symbolic", "grok": "asb-terminal-symbolic", "pi": "asb-pi-symbolic"}
 ACTIVITY_APP_COLORS = {"codex": "#c9ccd1", "claude": "#d97757", "opencode": "#7d848c", "": "#5d6268", "antigravity": "#4f8fe0", "grok": "#e8e46a", "pi": "#c678dd"}
 ACTIVITY_STATUSES = ("accepted", "written", "held", "not-sent", "unknown")
 ACTIVITY_STATUS_LABELS = {"accepted": "Accepted", "written": "No receipt", "held": "On hold", "not-sent": "Not sent", "unknown": "Status unknown"}
@@ -5838,11 +5840,12 @@ class AppSourcesEditor(Gtk.Box):
         self.source_id.set_label("ID: " + (self.editing_id or "Assigned when saved"))
         self.source_id.set_visible(True)
         provider = source.get("provider", "codex")
-        # The default OpenCode and Antigravity CLI sources keep their app, folder, and empty launcher.
+        # The default OpenCode, Antigravity CLI, and Pi sources keep their app, folder, and empty launcher.
         self.fixed_provider = provider if provider not in SOURCE_PROVIDERS else ""
         if self.fixed_provider:
             self.provider_fixed_name.set_label(APP_NAMES.get(provider, provider))
-            self.launcher_fixed.set_subtitle("Not used: ASB does not open CLI sessions." if provider == "antigravity"
+            self.launcher_fixed.set_subtitle("Not used: ASB opens Pi sessions in kitty or Windows Terminal." if provider == "pi"
+                                             else "Not used: ASB does not open CLI sessions." if provider == "antigravity"
                                              else "Not used: an OpenCode session opens in the OpenCode app when it is installed.")
         self.provider.set_visible(not self.fixed_provider)
         self.provider_fixed.set_visible(bool(self.fixed_provider))
@@ -8527,7 +8530,7 @@ class SwitchboardWindow(Adw.ApplicationWindow):
         self.search.set_margin_end(4)
         self.search.set_margin_bottom(4)
         self.search.set_tooltip_text("Search title or folder. cl: or claude: selects Claude; cx: or codex: selects Codex; "
-                                     "oc: or opencode: selects OpenCode.")
+                                     "oc: or opencode: selects OpenCode; pi: selects Pi.")
         self.search.connect("search-changed", self.filter_changed)
         self.search.connect("stop-search", self.clear_search)
         # Always SLIDE_DOWN: GTK skips the slide with animations off, but a hidden NONE revealer keeps its child's height.
@@ -13799,7 +13802,8 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
             open_caption = "Opens in the OpenCode app."
         if not row.get("canOpen") and not open_caption:
             open_caption = f"Open it on {row.get('machineName') or 'another machine'}." if row.get("remote") else \
-                "ASB does not open CLI sessions." if row.get("surface") == "cli" else \
+                "ASB does not open CLI sessions." if row.get("surface") == "cli" and row.get("provider") != "pi" else \
+                "ASB cannot open this Pi session. Open Pi in a terminal." if row.get("provider") == "pi" else \
                 "ASB cannot open OpenCode sessions." if row.get("provider") == "opencode" else "ASB cannot open this session."
         signature = (self.drawer_for, panel.asb_time_slot, self.mute_for, self.copy_kind, mute_caption, read_note, unread_caption, drawer_caption, open_caption, model["title"], model["path"], model["app"], model["background"], bool(row.get("canOpen")), bool(row.get("canResume")), tuple(controls.items()),
                      bool(row.get("actionRequired")), bool(row.get("questionPending")), pending, row["id"] in self.opening, self.open_errors.get(row["id"], ""), values,

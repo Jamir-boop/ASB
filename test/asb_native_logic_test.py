@@ -3387,6 +3387,40 @@ class NativeLogicChecks(unittest.TestCase):
             for entry in (window.data_dir, window.launcher):
                 entry.set_editable.assert_called_with(True)
 
+    def test_pi_name_icon_order_query_and_fixed_source(self):
+        self.assertEqual(asb.APP_NAMES["pi"], "Pi")
+        self.assertEqual(asb.provider_icon("pi"), "asb-pi-symbolic")
+        self.assertEqual(asb.ACTIVITY_APP_ICONS["pi"], "asb-pi-symbolic")
+        self.assertEqual(asb.APP_ORDER, ("codex", "claude-desktop-code", "opencode", "pi"))
+        self.assertEqual(asb.order_of("pi"), 3)
+        for prefix in ("pi:", " PI : "):
+            self.assertEqual(asb.provider_query(prefix + "FIND", "codex"), ("find", "pi"))
+        body = SCOPE["source_form_body"]
+        for enabled in (True, False):
+            self.assertEqual(body("pi", "Pi", "/state/asb/pi", "", enabled, "pi"),
+                             {"source": {"id": "pi", "provider": "pi", "label": "Pi", "dataDir": "/state/asb/pi",
+                                         "launcher": "", "enabled": enabled}})
+        for identity in ("", "opencode", "pi-2"):
+            with self.subTest(identity=identity), self.assertRaises(ValueError):
+                body("pi", "Pi", "/state/asb/pi", "", True, identity)
+        fixture = ProfileSyncChecks()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        window = fixture.editor()
+        default = {"id": "pi", "provider": "pi", "label": "Pi", "builtin": True,
+                   "enabled": True, "launcher": "", "dataDir": "/state/asb/pi"}
+        with patch.dict(SCOPE, {"Gtk": SimpleNamespace(AccessibleProperty=SimpleNamespace(LABEL=0, DESCRIPTION=1, KEY_SHORTCUTS=3), AccessibleState=SimpleNamespace(BUSY=0))}):
+            window.sources = [default]
+            window.set_form(default)
+            self.assertEqual(window.fixed_provider, "pi")
+            window.provider_fixed_name.set_label.assert_called_with("Pi")
+            window.launcher_fixed.set_subtitle.assert_called_with("Not used: ASB opens Pi sessions in kitty or Windows Terminal.")
+            window.provider.set_visible.assert_called_with(False)
+            for entry in (window.data_dir, window.launcher):
+                entry.set_editable.assert_called_with(False)
+        self.assertEqual(asb.no_open_title({"provider": "pi", "surface": "cli"}),
+                         "ASB cannot open this Pi session. Open Pi in a terminal.")
+
     def test_only_the_default_antigravity_source_can_be_edited(self):
         body = SCOPE["source_form_body"]
         for enabled in (True, False):

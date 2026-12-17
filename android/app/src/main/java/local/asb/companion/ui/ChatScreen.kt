@@ -940,6 +940,7 @@ internal fun chatTurnLabel(turn: ChatTurn, provider: String = ""): String = when
         "codex" -> "Codex"
         "opencode" -> "OpenCode"
         "antigravity" -> "Antigravity"
+        "pi" -> "Pi"
         "claude-desktop-code", "claude-code", "claude" -> "Claude"
         else -> "Assistant"
     }

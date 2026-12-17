@@ -9,6 +9,7 @@ import { loadSwitchboardClaudeThreads, claudeRemoteDeepLink, claudeRemoteStatus,
   invalidateClaudeRemoteData, isClaudeRemoteCacheEvent, shutdownClaudeRemoteParser } from './claude-remote-data.mjs';
 import { normalizeDashboardThreads } from './insights.mjs';
 import { AGY_QUIET_REASON, AGY_TRANSCRIPT_PATH, agyRecordsDir, answerAgyInKitty, approveAgyInKitty, focusAgyInKitty, loadAntigravityDashboard, watchAgyApproval } from './antigravity-data.mjs';
+import { loadPiDashboard, PI_SESSION_FILE, piSessionsDir } from './pi-data.mjs';
 import { loadOpenCodeDashboard, invalidateOpenCodeData, retainOpenCodeDataScopes, opencodeBridgeId, defaultOpenCodeStateDir, OPENCODE_APPROVAL_WAIT, OPENCODE_QUESTION_WAIT } from './opencode-data.mjs';
 import { checkOpenTarget, createAsbServer } from './asb-server.mjs';
 import { claudeHookStatus, hookTargets, phoneHookLauncher } from './claude-hook.mjs';
@@ -195,7 +196,8 @@ export function switchboardRefreshInterval(dashboard) {
 export function switchboardWatchPaths({ homeDir = os.homedir(), appDir = defaultClaudeAppDir(),
   codexDir = path.join(homeDir, '.codex'), projectsDir = path.join(homeDir, '.claude', 'projects'),
   openCodeDir = path.join(process.env.XDG_DATA_HOME || path.join(homeDir, '.local', 'share'), 'opencode'),
-  agyDir = path.join(process.env.XDG_STATE_HOME || path.join(homeDir, '.local', 'state'), 'asb', 'agy') } = {}) {
+  agyDir = path.join(process.env.XDG_STATE_HOME || path.join(homeDir, '.local', 'state'), 'asb', 'agy'),
+  piDir = piSessionsDir({ homeDir }) } = {}) {
   const directoryOrFile = (pattern) => (filename, event) => !filename || pattern.test(path.basename(filename))
     || (event === 'rename' && !path.extname(path.basename(filename)));
   return [
@@ -219,6 +221,7 @@ export function switchboardWatchPaths({ homeDir = os.homedir(), appDir = default
       acceptEvent: (filename) => !filename || /^opencode\.db(?:-wal)?$/.test(filename) },
     { path: agyDir, source: 'antigravity', optional: true,
       acceptEvent: (filename) => !filename || /^[0-9a-f-]{36}\.(?:json|title)$/i.test(filename) },
+    { path: piDir, source: 'pi', recursive: true, optional: true, acceptEvent: directoryOrFile(/\.jsonl$/) },
   ];
 }
 
@@ -235,6 +238,7 @@ function pendingToolStale(thread, nowMs) {
 export function switchboardStatus(thread, nowMs = Date.now()) {
   if (thread.source === 'claude-remote-cache') return claudeRemoteStatus(thread, nowMs);
   if (thread.source === 'agy-cli' && thread.agyStatus) return thread.agyStatus;
+  if (thread.source === 'pi' && thread.piStatus) return thread.piStatus;
   const questionAt = Number(thread.latestBlockingQuestionAtMs || 0);
   if (thread.userQuestionBlocking && questionAt >= Number(thread.latestLifecycleAtMs || 0)
     && nowMs - questionAt <= ACTIVITY_WINDOW_MS) {
@@ -334,7 +338,7 @@ const plainObject = (value) => Boolean(value) && typeof value === 'object' && Ob
 // Arrays with the same items: equal values, or plain objects with the same keys and equal values (for example, the incoming messages).
 const sameItems = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((x, index) => x === b[index]
   || plainObject(x) && plainObject(b[index]) && sameFields(x, b[index], () => false));
-const sameRowThread = (a, b) => a[AGY_TRANSCRIPT_PATH] === b[AGY_TRANSCRIPT_PATH] && sameFields(a, b, (key, x, y) => sameItems(x, y));
+const sameRowThread = (a, b) => a[AGY_TRANSCRIPT_PATH] === b[AGY_TRANSCRIPT_PATH] && a[PI_SESSION_FILE] === b[PI_SESSION_FILE] && sameFields(a, b, (key, x, y) => sameItems(x, y));
 
 // The non-enumerable fields of a row, for its copies.
 function hiddenFields(row) {
@@ -422,7 +426,7 @@ export function buildSwitchboardDashboard(threads, providers = [], nowMs = Date.
           sourceShowMarker: thread.sourceShowMarker } : {}),
         provider: isCodex ? 'codex' : thread.provider,
         providerLabel: isCodex ? (surface === 'cli' ? 'Codex CLI' : 'Codex') : thread.provider === 'opencode' ? 'OpenCode'
-          : thread.provider === 'antigravity' ? 'Antigravity CLI' : surface === 'cli' ? 'Claude Code CLI' : 'Claude Desktop Code',
+          : thread.provider === 'antigravity' ? 'Antigravity CLI' : thread.provider === 'pi' ? 'Pi' : surface === 'cli' ? 'Claude Code CLI' : 'Claude Desktop Code',
         surface,
         machineId: machine.machineId,
         machineName: machine.machineName,
@@ -507,11 +511,14 @@ export function buildSwitchboardDashboard(threads, providers = [], nowMs = Date.
         && thread.source !== 'claude-remote-cache' && typeof thread[AGY_TRANSCRIPT_PATH] === 'string' && thread[AGY_TRANSCRIPT_PATH]
         ? thread[AGY_TRANSCRIPT_PATH] : '';
       if (agyTranscript) Object.defineProperty(row, AGY_TRANSCRIPT_PATH, { value: agyTranscript });
+      const piFile = thread.provider === 'pi' && thread.remote !== true && !thread.remoteCache
+        && typeof thread[PI_SESSION_FILE] === 'string' && thread[PI_SESSION_FILE] ? thread[PI_SESSION_FILE] : '';
+      if (piFile) Object.defineProperty(row, PI_SESSION_FILE, { value: piFile });
       if (row[CLI_SESSION_IDS]?.length) row.chat = true;
       else if (thread.provider === 'opencode' && thread.remote !== true) row.chat = true;
       else if (isCodex && thread.remote !== true && !thread.archived && thread.source !== 'claude-remote-cache'
         && typeof thread.rolloutPath === 'string' && thread.rolloutPath) row.chat = true;
-      else if (agyTranscript) row.chat = true;
+      else if (agyTranscript || piFile) row.chat = true;
       if (nextStep) Object.defineProperty(row, NEXT_STEP, { value: nextStep, configurable: true, writable: true });
       if (nextStep && (thread.pendingTools || []).some((tool) => tool.tool === 'AskUserQuestion' && !String(tool.id).startsWith('wrap-up:'))) {
         Object.defineProperty(row, REAL_QUESTION, { value: true });
@@ -561,7 +568,7 @@ export function sessionMessageKeys(dashboard) {
   return dashboard?.[MESSAGE_KEYS] || { keysByRow: new Map(), ambiguous: [], unresolved: [] };
 }
 
-const USAGE_ROW_APPS = { codex: 'codex', 'claude-desktop-code': 'claude', opencode: 'opencode' };
+const USAGE_ROW_APPS = { codex: 'codex', 'claude-desktop-code': 'claude', opencode: 'opencode', pi: 'pi' };
 // The Usage session titles (activity contract 2.3): (app, native session ID) -> the title of the local row of that app and
 // session ID, or ''. Rows only: no transcript text becomes a title.
 export function usageSessionTitles(board) {
@@ -706,6 +713,7 @@ export async function loadSwitchboardDashboard({
     }
     if (source.provider === 'opencode') return loadOpenCode({ ...sourceOptions, nowMs, maxCount: 5000 });
     if (source.provider === 'antigravity') return loadAntigravityDashboard({ dataDir: source.dataDir, nowMs });
+    if (source.provider === 'pi') return loadPiDashboard({ dataDir: source.dataDir, nowMs });
     return source.provider === 'codex' ? loadCodex({
       ...codexOptions, ...sourceOptions, nowMs, fileScan: providerScan,
       codexNativeReadEnabled: true,
@@ -1467,8 +1475,9 @@ export function createSwitchboardServer(options = {}) {
         acceptEvent: (filename) => !filename || filename === path.basename(registry.configPath) }] : []),
       ...sources.filter((source) => source.enabled).flatMap((source) => switchboardWatchPaths(
         source.provider === 'codex' ? { codexDir: source.dataDir } : source.provider === 'opencode' ? { openCodeDir: source.dataDir }
-          : source.provider === 'antigravity' ? { agyDir: source.dataDir } : { appDir: source.dataDir, projectsDir: source.projectsDir }).filter((spec) =>
-            spec.source === (['codex', 'opencode', 'antigravity'].includes(source.provider) ? source.provider : 'claude'))),
+          : source.provider === 'antigravity' ? { agyDir: source.dataDir } : source.provider === 'pi' ? { piDir: source.dataDir }
+            : { appDir: source.dataDir, projectsDir: source.projectsDir }).filter((spec) =>
+            spec.source === (['codex', 'opencode', 'antigravity', 'pi'].includes(source.provider) ? source.provider : 'claude'))),
     ];
   };
   // The check reads the rows of the server made below; it runs only after a request.
@@ -1560,7 +1569,7 @@ export function createSwitchboardServer(options = {}) {
     return programs.get(name);
   } };
   const resumeKind = (row) => !row.remote && !row.remoteCache && !row.archived && row.surface === 'cli'
-    && (row.provider === 'codex' || (row.provider === 'antigravity' && !row.isSubagent)
+    && (row.provider === 'codex' || (row.provider === 'antigravity' && !row.isSubagent) || (row.provider === 'pi' && Boolean(row[PI_SESSION_FILE]))
       || (row.provider === 'claude-desktop-code' && row.chat === true && !row[SHARED_CLI]));
   const limitedOpen = createOpenLimit(options.sessionResume?.now);
   const resumeRow = async (row, context) => {
@@ -1713,8 +1722,11 @@ export function createSwitchboardServer(options = {}) {
       for (const row of loaded.threads || []) {
         if (row.remote) continue;
         delete row.canResume;
-        if (resumeOptions.platform === 'linux' && resumeKind(row) && !row.canFocus
-          && await resumeOptions.findExecutable('kitty') && await resumeOptions.findExecutable(resumeProgram(row.provider))) row.canResume = true;
+        // Pi also opens in Windows Terminal with PowerShell 7 on Windows.
+        const resumePrograms = resumeOptions.platform === 'linux' ? ['kitty', resumeProgram(row.provider)]
+          : resumeOptions.platform === 'win32' && row.provider === 'pi' ? ['wt', 'pwsh', 'pi'] : null;
+        if (resumePrograms && resumeKind(row) && !row.canFocus
+          && (await Promise.all(resumePrograms.map((name) => resumeOptions.findExecutable(name)))).every(Boolean)) row.canResume = true;
         // Only a registered source has a tag.
         const scopeTag = tags.get(row.sourceId);
         const sessionReference = shortReference(row);
