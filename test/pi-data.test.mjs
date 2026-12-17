@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { appendFile, mkdir, mkdtemp, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { focusPiInKitty, loadPiDashboard, PI_FOCUS_ERROR, PI_SESSION_FILE, piRecordsDir, piSessionsDir } from '../src/pi-data.mjs';
+import { focusPiInKitty, loadPiDashboard, PI_FOCUS_ERROR, PI_SESSION_FILE, piRecordsDir, piSessionsDir, validPiRecord } from '../src/pi-data.mjs';
+import { piBridgeStateDir } from '../src/platform-paths.mjs';
 import { BIT_DONE, soundBaseline, soundBits, soundEvents } from '../src/asb-sounds.mjs';
 import { buildSwitchboardDashboard, openSwitchboardThread, PendingTracker } from '../src/switchboard.mjs';
 
@@ -144,6 +145,25 @@ test('the records folder is the pi folder of the ASB state folder', () => {
   const homeDir = path.resolve('/home/someone');
   assert.equal(piRecordsDir({}, homeDir, 'linux'), path.join(homeDir, '.local', 'state', 'asb', 'pi'));
   assert.equal(piRecordsDir({ XDG_STATE_HOME: '/state' }, homeDir, 'linux'), path.join('/state', 'asb', 'pi'));
+});
+
+test('the Bridge state folder of the Pi sidecar: ~/.local/state on Linux, the ASB state folder on Windows (no .local in the profile)', () => {
+  assert.equal(piBridgeStateDir({ XDG_STATE_HOME: '/state' }, '/home/someone', 'linux'), '/home/someone/.local/state/asb-bridge/pi');
+  assert.equal(piBridgeStateDir({ LOCALAPPDATA: 'C:\\Users\\someone\\AppData\\Local' }, 'C:\\Users\\someone', 'win32'),
+    'C:\\Users\\someone\\AppData\\Local\\asb\\state\\asb-bridge\\pi');
+  assert.equal(piBridgeStateDir({}, 'C:\\Users\\someone', 'win32'), 'C:\\Users\\someone\\AppData\\Local\\asb\\state\\asb-bridge\\pi');
+});
+
+test('a record with a Windows Terminal value that is not a GUID session or an asb-pi- window name is invalid', () => {
+  const id = '11111111-0000-4000-8000-000000000000';
+  const record = { sessionId: id, state: 'idle', lastOutcome: '', stateAtMs: 1, piPid: 4242, piStartTicks: '777' };
+  for (const fields of [{}, { wtSession: '0f1E2d3C-4b5A-6978-8a9b-0c1d2e3f4a5b' }, { wtWindow: 'asb-pi-1' }, { wtWindow: 'asb-pi-Ab_-1234' }]) {
+    assert.equal(validPiRecord({ ...record, ...fields }, id), true, JSON.stringify(fields));
+  }
+  for (const fields of [{ wtSession: '' }, { wtSession: '0f1e2d3c4b5a69788a9b0c1d2e3f4a5b' }, { wtSession: '{0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b}' },
+    { wtSession: 7 }, { wtWindow: 'asb-pi-' }, { wtWindow: 'asb-pi-123456789' }, { wtWindow: 'asb-pi-a b' }, { wtWindow: 'other-1' }, { wtWindow: null }]) {
+    assert.equal(validPiRecord({ ...record, ...fields }, id), false, JSON.stringify(fields));
+  }
 });
 
 test('live records: Working, Done, Failed, and Idle; a stale, bad, or oversized record keeps the file rules and is not deleted', async (t) => {

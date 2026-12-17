@@ -9,7 +9,7 @@ import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { AGY_LISTEN_ON, agyProcessStart, windowsProcessStart } from '../../src/antigravity-data.mjs';
-import { PI_SESSION_ID, piRecordsDir } from '../../src/pi-data.mjs';
+import { PI_SESSION_ID, PI_WT_SESSION, PI_WT_WINDOW, piRecordsDir } from '../../src/pi-data.mjs';
 import { encode, readLines, unavailable, type PiKind, type PiState, type ToExtension, type ToHost } from './pi-protocol';
 import { listSessionsInput, pluginToolDescriptions, sendMessageInput } from './tool-inputs';
 
@@ -36,6 +36,14 @@ type Result = { ok: boolean; text: string };
 const DELIVER_AS: Record<PiKind, 'steer' | 'followUp'> = { phone: 'steer', peer: 'followUp', connector: 'followUp' };
 const CALL_MS = 60_000;
 const TOOLS = { list_sessions: listSessionsInput, send_message: sendMessageInput, status: z.object({}) };
+// The delivery IDs kept: the host can send a delivery again after its answer wait, and Pi must get the text only once.
+const DELIVERED_KEPT = 500;
+// Pi's env can hold model API keys: the sidecar gets only the folders and paths, and the names that the pi-host.ts graph reads.
+const SIDECAR_ENV = new Set(['HOME', 'USERPROFILE', 'PATH', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'LOCALAPPDATA', 'APPDATA', 'TMP', 'TEMP', 'TMPDIR',
+  'SystemRoot', 'windir']);
+
+export const sidecarEnv = (env: NodeJS.ProcessEnv) =>
+  Object.fromEntries(Object.entries(env).filter(([name]) => SIDECAR_ENV.has(name) || name.startsWith('XDG_')));
 
 // The outcome of a settled run from the last assistant message: stop or length is done, error is failed, and aborted is none.
 export function piOutcome(branch: unknown): '' | 'done' | 'failed' {
@@ -74,8 +82,11 @@ function setup(pi: PiApi, parts: PiExtensionParts) {
   let startTicks: Promise<string | null> | undefined;
   let writing: Promise<unknown> = Promise.resolve();
   const calls = new Map<string, (result: Result) => void>();
+  const delivered = new Set<string>();
   const kittyWindowId = /^[0-9]{1,10}$/.test(env.KITTY_WINDOW_ID ?? '') ? env.KITTY_WINDOW_ID : undefined;
   const kittyListenOn = (env.KITTY_LISTEN_ON?.length ?? 0) <= 300 && AGY_LISTEN_ON.test(env.KITTY_LISTEN_ON ?? '') ? env.KITTY_LISTEN_ON : undefined;
+  const wtSession = PI_WT_SESSION.test(env.WT_SESSION ?? '') ? env.WT_SESSION : undefined;
+  const wtWindow = PI_WT_WINDOW.test(env.ASB_PI_WT_WINDOW ?? '') ? env.ASB_PI_WT_WINDOW : undefined;
   const fileOf = (id: string) => join(recordsDir, `${id}.json`);
   // Record writes and removals run in order, so a late write never brings back a removed record.
   const queue = (work: () => Promise<unknown>) => writing = writing.then(work).catch(() => {});
@@ -88,7 +99,7 @@ function setup(pi: PiApi, parts: PiExtensionParts) {
     await mkdir(recordsDir, { recursive: true, mode: 0o700 });
     if (platform !== 'win32') await chmod(recordsDir, 0o700);
     const record = { sessionId: current.id, sessionFile: current.file, cwd: current.cwd, state, lastOutcome, stateAtMs, piPid: pid, piStartTicks,
-      kittyWindowId, kittyListenOn, wtSession: env.WT_SESSION, wtWindow: env.ASB_PI_WT_WINDOW, receiver };
+      kittyWindowId, kittyListenOn, wtSession, wtWindow, receiver };
     const file = fileOf(current.id);
     const temp = `${file}.${randomUUID()}.tmp`;
     try {
@@ -127,7 +138,11 @@ function setup(pi: PiApi, parts: PiExtensionParts) {
     } else if (value.t === 'deliver') {
       const id = String(value.id);
       try {
-        pi.sendUserMessage(String(value.text), { deliverAs: DELIVER_AS[value.kind] ?? 'followUp' });
+        if (!delivered.has(id)) {
+          pi.sendUserMessage(String(value.text), { deliverAs: DELIVER_AS[value.kind] ?? 'followUp' });
+          delivered.add(id);
+          if (delivered.size > DELIVERED_KEPT) delivered.delete(delivered.values().next().value!);
+        }
         send(item, { t: 'delivered', id });
       } catch (error) { send(item, { t: 'refused', id, reason: message(error) }); }
     }
@@ -143,7 +158,7 @@ function setup(pi: PiApi, parts: PiExtensionParts) {
   function startSidecar(current: NonNullable<typeof session>) {
     let item: ChildProcess;
     try {
-      item = parts.spawn(configuredBun(), [join(folder, 'host.js')], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true, env });
+      item = parts.spawn(configuredBun(), [join(folder, 'host.js')], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true, env: sidecarEnv(env) });
     } catch (error) {
       reason = `Bun cannot start: ${message(error)}`;
       save();

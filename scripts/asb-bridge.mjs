@@ -5,7 +5,7 @@ import { lstat, mkdir, mkdtemp, open, readFile, readdir, readlink, rename, rm, r
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { findBun, findExecutable as executable, stripWindowsVerbatimPath } from '../src/platform-paths.mjs';
+import { findBun, findExecutable as executable, piBridgeStateDir, stripWindowsVerbatimPath } from '../src/platform-paths.mjs';
 import { piAgentDir } from '../src/pi-data.mjs';
 import { contents, safeParents } from './asb-package.mjs';
 import { agyHome, agyHooksFile, agyHookStatus } from '../src/agy-hook.mjs';
@@ -585,7 +585,7 @@ async function piFiles(root, target) {
   const bun = await findBun({ env: target.env, platform: target.platform });
   const json = (value) => Buffer.from(`${JSON.stringify(value, null, 2)}\n`);
   return { version, files: new Map([['index.js', index], ['host.js', host], ['package.json', json({ name: 'asb-bridge', version, type: 'module' })],
-    ['asb-bridge.json', json({ schema: 1, claudeConfigDir, stateDir: path.join(target.home, '.local', 'state', 'asb-bridge', 'pi'), ...(bun ? { bun } : {}) })]]) };
+    ['asb-bridge.json', json({ schema: 1, claudeConfigDir, stateDir: piBridgeStateDir(target.env, target.home, target.platform), ...(bun ? { bun } : {}) })]]) };
 }
 async function checkPiTarget(options) {
   const target = piPaths(options);

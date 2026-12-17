@@ -22,6 +22,10 @@ export function stateDir(env = process.env, platform = process.platform, home = 
 export const recordsDir = (name, env = process.env, homeDir = os.homedir(), platform = process.platform) =>
   (platform === 'win32' ? path.win32 : path).join(stateDir(env, platform, homeDir), name);
 
+// The Bridge state folder of the Pi sidecar: Windows keeps it in ASB's own state folder, so the user profile gets no `.local`.
+export const piBridgeStateDir = (env = process.env, homeDir = os.homedir(), platform = process.platform) => platform === 'win32'
+  ? path.win32.join(stateDir(env, platform, homeDir), 'asb-bridge', 'pi') : path.posix.join(homeDir, '.local', 'state', 'asb-bridge', 'pi');
+
 // Linux uses an absolute XDG_RUNTIME_DIR. Without it, asb/run in an absolute XDG_STATE_HOME, else in <home>/.local/state
 // (plan L7, the same rule as ASB Bridge). stateDir keeps the old rule for the logs.
 const absolute = (value) => typeof value === 'string' && path.posix.isAbsolute(value);

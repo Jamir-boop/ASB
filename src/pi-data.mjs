@@ -31,15 +31,21 @@ export function piSessionsDir({ env = process.env, homeDir = os.homedir() } = {}
 // The live records that the ASB Pi extension writes, one per running Pi session.
 export const piRecordsDir = (env = process.env, homeDir = os.homedir(), platform = process.platform) => recordsDir('pi', env, homeDir, platform);
 
+// The Windows Terminal values of a record: WT_SESSION is a GUID, and the window name is the one that src/session-resume.mjs makes.
+export const PI_WT_SESSION = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+export const PI_WT_WINDOW = /^asb-pi-[A-Za-z0-9_-]{1,8}$/;
+
 const digits = (value, max) => typeof value === 'string' && new RegExp(`^[0-9]{1,${max}}$`).test(value);
 
 export function validPiRecord(record, id) {
   if (!record || typeof record !== 'object' || Array.isArray(record)) return false;
-  const { sessionId, state, lastOutcome, stateAtMs, piPid, piStartTicks, kittyWindowId, kittyListenOn } = record;
+  const { sessionId, state, lastOutcome, stateAtMs, piPid, piStartTicks, kittyWindowId, kittyListenOn, wtSession, wtWindow } = record;
   return sessionId === id && ['idle', 'working'].includes(state) && ['', 'done', 'failed'].includes(lastOutcome)
     && Number.isFinite(stateAtMs) && stateAtMs > 0 && Number.isInteger(piPid) && piPid > 1 && digits(piStartTicks, 20)
     && (kittyWindowId === undefined || digits(kittyWindowId, 10))
-    && (kittyListenOn === undefined || (typeof kittyListenOn === 'string' && kittyListenOn.length <= 300 && AGY_LISTEN_ON.test(kittyListenOn)));
+    && (kittyListenOn === undefined || (typeof kittyListenOn === 'string' && kittyListenOn.length <= 300 && AGY_LISTEN_ON.test(kittyListenOn)))
+    && (wtSession === undefined || (typeof wtSession === 'string' && PI_WT_SESSION.test(wtSession)))
+    && (wtWindow === undefined || (typeof wtWindow === 'string' && PI_WT_WINDOW.test(wtWindow)));
 }
 
 const defaultStart = (platform) => (platform === 'win32' ? windowsProcessStart : processStart);

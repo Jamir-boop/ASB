@@ -73,6 +73,7 @@ async function fixture(t, options = {}) {
   const server = createSwitchboardServer({ platform: options.platform ?? 'linux', sourceToken: TOKEN, pendingStatePath: false, palettePath: '', dashboardWatchPaths: [],
     sourceRegistry: registry, machineIdentity: () => ({ machineId: MACHINE, machineName: 'synthetic-pc' }), referenceScopes: () => () => SCOPE,
     machineRelay, messageReady: () => state.message, readClaudeRegistryFolder: liveInboxRead,
+    ...(options.phoneGateway ? { phoneGateway: options.phoneGateway } : {}),
     ...(options.now ? { now: options.now } : {}), sendTextReady: () => state.sendText,
     onMessage: (on) => { state.message = on; },
     bindMemberTarget: async (request) => {
@@ -660,6 +661,24 @@ test('a Pi row takes a phone message while its Bridge receiver is live: the phon
     ['[Sent from the connector account Claude connector (duet-2) through ASB. It is an AI account, not the owner.]\nRun the tests.',
       '[Sent from the connector account Claude connector (duet-2) through ASB. It is an AI account, not the owner.]\nRun the tests.']]);
   // A peer message never takes this route: the Bridge frames it with its sender (bridge/test/pi.test.ts).
+});
+
+test('a Pi row takes phone files as the other CLI rows do: the saved file paths go into the text before the message', async (t) => {
+  const piId = '019b2c3d-4e5f-7a6b-8c7d-0e1f2a3b4c5d';
+  const piRow = { id: `pi:${piId}`, externalId: piId, provider: 'pi', providerLabel: 'Pi', source: 'pi', surface: 'cli',
+    state: 'idle', title: 'Made-up Pi session', updatedAtMs: 1_200 };
+  const fileId = 'f'.repeat(32);
+  const used = [];
+  const files = { claimForSend: async (_deviceId, ids) => ({ ok: true, release() {}, markUsed: async () => { used.push(...ids); },
+    files: [{ fileId, name: 'shot.png', size: 2048, path: `/made-up/phone-files/${fileId}/shot.png` }] }) };
+  const f = await fixture(t, { rows: [piRow], phoneGateway: { files },
+    inboxRecords: [{ entrypoint: 'pi-asb-bridge', sessionId: piId, messagingSocketPath: '/synthetic/pi.sock' }] });
+  assert.deepEqual(await f.row().then((value) => [value.canMessage, value.canAttach]), [true, true]);
+  const sent = await f.send(newMessage({ text: 'Look at this.', files: [fileId] }));
+  assert.deepEqual([sent.status, await sent.json()], [200, { sent: true }]);
+  const prompt = `Attached file: /made-up/phone-files/${fileId}/shot.png (shot.png, 2 KB)\nLook at this.`;
+  assert.deepEqual(f.frames.map(({ message, phoneInput }) => [message.text, phoneInput]), [[prompt, prompt]]);
+  assert.deepEqual(used, [fileId]);
 });
 
 test('a connector device never sends the owner phone line: its message always names an AI account', async (t) => {

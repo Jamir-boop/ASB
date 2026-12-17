@@ -1,6 +1,8 @@
 // The Bun sidecar of the ASB Pi extension: one Bridge receiver for one Pi session, keyed by the Pi session ID.
 // Policy, receipts, idle notices, limits, and hop chains stay in Bridge; the extension calls pi.sendUserMessage for each delivery.
-import { dirname, join } from 'node:path';
+import { homedir } from 'node:os';
+import { dirname } from 'node:path';
+import { piBridgeStateDir } from '../../src/platform-paths.mjs';
 import { Bridge, type Host } from './bridge';
 import { bridgeNameBase, uuid } from './claude';
 import type { Inputs } from './desktop-input';
@@ -15,6 +17,9 @@ export const piReceiverError = 'This Pi session has no active ASB receiver. The 
 // The first line of a connector message (src/asb-server.mjs CONNECTOR_LINE).
 const CONNECTOR_LINE = '[Sent from the connector account ';
 const ANSWER_MS = 10_000;
+// Not a DeliveryRefused: the deliver line is already in the pipe, so Bridge records the outcome as unknown and sends nothing again.
+export const piAnswerTimeout = 'The Pi extension did not answer; delivery may be unknown';
+const LATE_KEPT = 500;
 
 export const piKind = (text: string, phone: boolean): PiKind => !phone ? 'peer' : text.startsWith(CONNECTOR_LINE) ? 'connector' : 'phone';
 
@@ -24,6 +29,8 @@ export function createPiHost({ sessionId, title, pid, send, wait = ANSWER_MS }: 
   send(message: ToExtension): void; wait?: number }) {
   const waiting = new Map<string, Waiting>();
   const consumed: Array<{ id: string; clientId: string }> = [];
+  // Deliveries past their answer wait: a late `delivered` still marks the input as consumed.
+  const late = new Map<string, { id: string; clientId: string }>();
   let state: PiState = 'idle';
   // The input origin of the turn: a delivered input, or null for the owner at the Pi prompt.
   let latest: Inputs['latest'] = null;
@@ -44,7 +51,12 @@ export function createPiHost({ sessionId, title, pid, send, wait = ANSWER_MS }: 
       if (kind !== 'phone' || idle) nextRun = row;
       try {
         await new Promise<void>((resolve, reject) => {
-          const timer = setTimeout(() => { waiting.delete(inputId); reject(new Error('The Pi extension did not answer.')); }, wait);
+          const timer = setTimeout(() => {
+            waiting.delete(inputId);
+            late.set(inputId, row);
+            if (late.size > LATE_KEPT) late.delete(late.keys().next().value!);
+            reject(new Error(piAnswerTimeout));
+          }, wait);
           waiting.set(inputId, { resolve, reject, timer });
           send({ t: 'deliver', id: inputId, kind, text });
         });
@@ -69,7 +81,12 @@ export function createPiHost({ sessionId, title, pid, send, wait = ANSWER_MS }: 
     },
     answer(message: Extract<ToHost, { t: 'delivered' | 'refused' }>) {
       const item = waiting.get(message.id);
-      if (!item) return;
+      if (!item) {
+        const row = late.get(message.id);
+        late.delete(message.id);
+        if (row && message.t === 'delivered') consumed.push(row);
+        return;
+      }
       waiting.delete(message.id);
       clearTimeout(item.timer);
       if (message.t === 'delivered') item.resolve();
@@ -89,8 +106,7 @@ export function createPiHost({ sessionId, title, pid, send, wait = ANSWER_MS }: 
 // The sidecar loop on stdin and stdout. It exits and unregisters on stdin EOF and on `shutdown`.
 export function runPiHost({ input = process.stdin, write = (text: string) => { process.stdout.write(text); },
   folder = dirname(import.meta.path), exit = (code: number) => process.exit(code) } = {}) {
-  const home = process.env.HOME ?? '';
-  const { claudeConfigDir, stateDir } = readPluginConfig(folder, join(home, '.local', 'state', 'asb-bridge', 'pi'));
+  const { claudeConfigDir, stateDir } = readPluginConfig(folder, piBridgeStateDir(process.env, homedir()));
   const send = (message: ToExtension) => { try { write(encode(message)); } catch { void shutdown(); } };
   let piHost: ReturnType<typeof createPiHost> | undefined;
   let bridge: Bridge | undefined;

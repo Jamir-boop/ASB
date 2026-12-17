@@ -8,8 +8,8 @@ import { randomUUID } from 'node:crypto';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { Bridge } from '../src/bridge';
 import { DeliveryRefused } from '../src/delivery';
-import { createPiExtension, piOutcome, type PiApi } from '../src/pi';
-import { createPiHost, piKind } from '../src/pi-host';
+import { createPiExtension, piOutcome, sidecarEnv, type PiApi } from '../src/pi';
+import { createPiHost, piAnswerTimeout, piKind } from '../src/pi-host';
 import { encode, readLines, unavailable, type ToExtension, type ToHost } from '../src/pi-protocol';
 import { until } from './until';
 
@@ -210,6 +210,45 @@ posix('missing Bun: the record says receiver false and the tools name the reason
   } finally { missing.done(); throwing.done(); }
 });
 
+posix('a repeat deliver line with the same ID gives Pi the text once and answers delivered two times', async () => {
+  const t = setup();
+  try {
+    await t.emit('session_start', { reason: 'startup' }, t.ctx(ID));
+    const [host] = t.children;
+    host!.reply({ t: 'deliver', id: 'm1', kind: 'peer', text: 'Once.' });
+    host!.reply({ t: 'deliver', id: 'm1', kind: 'peer', text: 'Once.' });
+    await until(() => host!.toHost.filter((message) => message.t === 'delivered').length === 2, 'two answers');
+    expect(t.sent).toEqual([['Once.', 'followUp']]);
+    expect(host!.toHost.filter((message) => message.t === 'delivered')).toEqual([{ t: 'delivered', id: 'm1' }, { t: 'delivered', id: 'm1' }]);
+  } finally { t.done(); }
+});
+
+posix('the sidecar env keeps only the folders and paths: no model API keys', async () => {
+  const keep = { HOME: '/home/someone', PATH: '/usr/bin', XDG_RUNTIME_DIR: '/run/user/1000', XDG_STATE_HOME: '/state', CLAUDE_CONFIG_DIR: '/c',
+    CODEX_HOME: '/codex', TMPDIR: '/tmp' };
+  const t = setup({ env: { ...keep, ANTHROPIC_API_KEY: 'sk-made-up', OPENAI_API_KEY: 'sk-made-up', PI_CODING_AGENT_DIR: '/pi' } });
+  try {
+    await t.emit('session_start', { reason: 'startup' }, t.ctx(ID));
+    expect((t.spawned[0]![2] as { env: Record<string, string> }).env).toEqual(keep);
+    expect(sidecarEnv({ USERPROFILE: 'C:\\Users\\x', LOCALAPPDATA: 'L', APPDATA: 'A', TMP: 'T', TEMP: 'T', SystemRoot: 'S', windir: 'W', XDG_X: 'x',
+      GEMINI_API_KEY: 'k' })).toEqual({ USERPROFILE: 'C:\\Users\\x', LOCALAPPDATA: 'L', APPDATA: 'A', TMP: 'T', TEMP: 'T', SystemRoot: 'S', windir: 'W',
+      XDG_X: 'x' });
+  } finally { t.done(); }
+});
+
+posix('the record keeps the Windows Terminal values only when they match the record rules', async () => {
+  const good = setup({ env: { WT_SESSION: '0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b', ASB_PI_WT_WINDOW: 'asb-pi-019b2c3d' } });
+  const bad = setup({ env: { WT_SESSION: 'not-a-guid', ASB_PI_WT_WINDOW: 'asb-pi-../x' } });
+  try {
+    for (const t of [good, bad]) {
+      await t.emit('session_start', { reason: 'startup' }, t.ctx(ID));
+      await until(() => existsSync(t.file()), 'record');
+    }
+    expect([read(good.file()).wtSession, read(good.file()).wtWindow]).toEqual(['0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b', 'asb-pi-019b2c3d']);
+    expect(['wtSession', 'wtWindow'].filter((key) => key in read(bad.file()))).toEqual([]);
+  } finally { good.done(); bad.done(); }
+});
+
 test('a throwing Pi API never throws from the extension factory', () => {
   const pi = { on() { throw new Error('no'); }, registerTool() { throw new Error('no'); }, sendUserMessage() {} };
   expect(() => createPiExtension({ recordsDir: '/nonexistent' })(pi)).not.toThrow();
@@ -245,7 +284,7 @@ test('host delivery kinds: phone text is plain, a peer keeps its sender frame, a
   } });
   const refused = await refusing.host.deliver('r1', 'x', true, undefined, true).catch((error) => error);
   expect([refused instanceof DeliveryRefused, refused.message]).toEqual([true, 'Pi is not ready']);
-  await expect(refusing.host.deliver('r2', 'x', true, undefined, true)).rejects.toThrow('The Pi extension did not answer.');
+  await expect(refusing.host.deliver('r2', 'x', true, undefined, true)).rejects.toThrow(piAnswerTimeout);
   refusing.close();
   expect(await refusing.host.deliver('r3', 'x', true, undefined, true).catch((error) => error instanceof DeliveryRefused)).toBe(true);
 });
@@ -330,6 +369,48 @@ setInterval(() => {}, 1000);
   } finally {
     if (parent.exitCode === null) parent.kill('SIGKILL');
     if (childPid && alive(childPid)) process.kill(childPid, 'SIGKILL');
+    home.done();
+  }
+}, 30_000);
+
+// The deliver line waits in the pipe longer than the host waits for the answer (Pi's Node loop is busy), then Pi reads it.
+linux('a late answer: Pi gets the text once, Bridge records the delivery as unknown, and the sender gets no drop receipt', async () => {
+  const home = sidecarHome();
+  const t = setup();
+  const idle = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+  let receiver: Bridge | undefined;
+  let sender: Bridge | undefined;
+  try {
+    await t.emit('session_start', { reason: 'startup' }, t.ctx(ID));
+    const [extension] = t.children;
+    const held: ToExtension[] = [];
+    const piHost = createPiHost({ sessionId: ID, title: 'Demo', pid: process.pid, wait: 100, send: (message) => { held.push(message); } });
+    readLines<ToHost>(extension!.child.stdin, (message) => { if (message.t === 'delivered' || message.t === 'refused') piHost.answer(message); });
+    receiver = new Bridge(ID, home.configDir, join(home.root, 'pi-state'), '', piHost.host);
+    const socks = join(home.root, 'socks');
+    mkdirSync(socks, { recursive: true, mode: 0o700 });
+    await receiver.start(socks, home.root);
+    const senderHost = createPiHost({ sessionId: randomUUID(), title: 'Sender', pid: idle.pid!, send: () => {} });
+    sender = new Bridge(randomUUID(), home.configDir, join(home.root, 'sender-state'), '', senderHost.host);
+    await sender.start(socks, home.root);
+    await sender.sendMessage(ID, 'hello pi');
+    const inbound = () => receiver!.status().messages.find((message) => message.direction === 'in');
+    await until(() => inbound()?.status === 'unknown', 'unknown outcome');
+    expect(t.sent).toEqual([]);
+    for (const message of held.splice(0)) extension!.reply(message);
+    await until(() => t.sent.length === 1 && extension!.toHost.some((message) => message.t === 'delivered'), 'late delivery');
+    await Bun.sleep(100);
+    expect(t.sent).toHaveLength(1);
+    expect(t.sent[0]![0]).toEndWith('\nhello pi');
+    expect(inbound()?.status).toBe('unknown');
+    // The late answer still marks the input as consumed.
+    expect((await piHost.host.inputs([])).consumed).toHaveLength(1);
+    expect(sender.status().messages.find((message) => message.direction === 'out')?.status).not.toBe('dropped');
+  } finally {
+    await sender?.close();
+    await receiver?.close();
+    idle.kill('SIGKILL');
+    t.done();
     home.done();
   }
 }, 30_000);
