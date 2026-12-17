@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { bunFolders, bunNotFound, cacheDir, configDir, findBun, findExecutable, runtimeDir, stateDir } from '../src/platform-paths.mjs';
@@ -139,6 +139,19 @@ test('on Windows the PATH lookup also reads the Path key of a plain copy of proc
   const env = { Path: dir, PATHEXT: '.CMD' };
   assert.equal(await findExecutable('pi', { platform: 'win32', env }), path.join(dir, 'pi.cmd'));
   assert.equal(await findExecutable('pi', { platform: 'linux', env }), '');
+});
+
+test('on Windows an app execution alias counts as a program: stat cannot open it, but it is a link', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, async (t) => {
+  // A link into a folder without access gives the same EACCES from stat as a WindowsApps alias.
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'asb-alias-'));
+  t.after(async () => { await chmod(path.join(dir, 'locked'), 0o700); await rm(dir, { recursive: true, force: true }); });
+  await mkdir(path.join(dir, 'locked'));
+  await writeFile(path.join(dir, 'locked', 'wt.exe'), '');
+  await symlink(path.join(dir, 'locked', 'wt.exe'), path.join(dir, 'wt.exe'));
+  await chmod(path.join(dir, 'locked'), 0);
+  const env = { Path: dir, PATHEXT: '.EXE' };
+  assert.equal(await findExecutable('wt', { platform: 'win32', env }), path.join(dir, 'wt.exe'));
+  assert.equal(await findExecutable('wt', { platform: 'linux', env: { PATH: dir } }), '');
 });
 
 test('the network kinds know the Linux and Windows adapter names', () => {

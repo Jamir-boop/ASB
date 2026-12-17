@@ -1,5 +1,5 @@
 import { constants } from 'node:fs';
-import { access, stat } from 'node:fs/promises';
+import { access, lstat, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -47,6 +47,8 @@ async function executableFile(file, platform) {
     await access(file, platform === 'win32' ? constants.F_OK : constants.X_OK);
     return (await stat(file)).isFile();
   } catch (error) {
+    // An app execution alias (for example wt.exe in WindowsApps) is a link that stat cannot open, but Windows starts it.
+    if (platform === 'win32' && error.code === 'EACCES') return (await lstat(file).catch(() => null))?.isSymbolicLink() === true;
     if (['ENOENT', 'EACCES', 'ENOTDIR'].includes(error.code)) return false;
     throw error;
   }
