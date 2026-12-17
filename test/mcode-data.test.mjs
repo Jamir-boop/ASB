@@ -139,19 +139,37 @@ test('statuses follow live locks and terminal session states', async (t) => {
     [id(4)]: 'idle', [id(5)]: 'idle', [id(6)]: 'idle', [id(7)]: 'idle', [id(8)]: 'unknown' });
 });
 
-test('a pending question overrides the stored terminal state without reading its text', async (t) => {
+test('a pending question with a live turn overrides the stored terminal state without reading its text', async (t) => {
   const { dataDir, database } = await fixture(t);
   addSession(database, 1, { status: 'idle' });
+  addLock(database, 1);
   addQuestion(database, 1);
   database.prepare('insert into questionnaire_requests values (?, ?, ?, ?, ?)')
     .run('answered', id(1), 'answered', nowMs + 1000, 'PRIVATE_QUESTION');
-  const result = await loadMcodeDashboard({ dataDir, nowMs });
+  const result = await loadMcodeDashboard({ dataDir, nowMs, isAlive: (pid) => pid === 4242 });
   const thread = result.threads[0];
   assert.deepEqual(thread.mcodeStatus, { state: 'waiting', reason: 'The current tool is waiting for an answer.' });
   assert.deepEqual([thread.userQuestionBlocking, thread.awaitingUserInput, thread.latestUserQuestionAtMs,
     thread.latestBlockingQuestionAtMs, thread.latestLifecycleKind], [true, true, nowMs - 1000, nowMs - 1000, undefined]);
   assert.equal(buildSwitchboardDashboard(result.threads, [], nowMs).threads[0].state, 'waiting');
   assert.equal(JSON.stringify(result).includes('PRIVATE_QUESTION'), false);
+});
+
+test('a pending question without a live turn or in an archived session does not wait', async (t) => {
+  const { dataDir, database } = await fixture(t);
+  addSession(database, 1, { status: 'idle' });
+  addQuestion(database, 1);
+  addSession(database, 2, { status: 'started', archived: 1 });
+  addLock(database, 2);
+  addQuestion(database, 2);
+  addSession(database, 3, { status: 'started' });
+  addLock(database, 3, { owner_id: 'turn-lease:4343:instance.uuid' });
+  addQuestion(database, 3);
+  const result = await loadMcodeDashboard({ dataDir, nowMs, isAlive: (pid) => pid === 4242 });
+  const rows = new Map(result.threads.map((row) => [row.externalId, row]));
+  assert.deepEqual([1, 2, 3].map((n) => rows.get(id(n)).mcodeStatus.state), ['idle', 'working', 'unknown']);
+  for (const n of [1, 2, 3]) assert.equal(rows.get(id(n)).awaitingUserInput, undefined);
+  assert.equal(buildSwitchboardDashboard(result.threads, [], nowMs).threads.some((row) => row.state === 'waiting'), false);
 });
 
 test('maxCount keeps the newest rows and one bad row is skipped', async (t) => {

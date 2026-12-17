@@ -271,22 +271,22 @@ class ActivityTest {
     }
 
     @Test fun usageAppsExtendTheChartOrder() {
-        val apps = listOf("codex", "claude", "grok", "pi", "cursor", "antigravity")
+        val apps = listOf("codex", "claude", "grok", "pi", "cursor", "antigravity", "mcode")
         val reply = usage.copy(records = apps.map { UsageRecord(machineId = "m1", app = it, tokens = TokenParts(output = 100)) })
         val totals = usageTotals(reply)
-        val expected = listOf("codex", "claude", "opencode", "antigravity", "grok", "pi", "")
+        val expected = listOf("codex", "claude", "opencode", "antigravity", "grok", "pi", "mcode", "")
         assertEquals(expected, totals.apps)
         assertEquals(100L, totals.byApp.getValue("").tokens)
         assertEquals(expected, chartSeries(totals, false))
         assertEquals(expected, machineRows(totals, Metric.TOKENS).first().segments.map { it.first })
         assertEquals(expected.filter { it != "opencode" }, roundArcs(reply, totals, Metric.TOKENS).mapNotNull { it.app })
         assertTrue(totals.apps.all { it in APP_COLORS })
-        assertEquals(listOf("Antigravity", "Grok", "Pi"), USAGE_APP_ORDER.drop(3).map(::appLabel))
-        assertEquals(listOf("#4f8fe0", "#e8e46a", "#c678dd"), USAGE_APP_ORDER.drop(3).map { APP_COLORS.getValue(it) })
+        assertEquals(listOf("Antigravity", "Grok", "Pi", "MiniMax Code"), USAGE_APP_ORDER.drop(3).map(::appLabel))
+        assertEquals(listOf("#4f8fe0", "#e8e46a", "#c678dd", "#e0705a"), USAGE_APP_ORDER.drop(3).map { APP_COLORS.getValue(it) })
         assertEquals(APP_ORDER, usageTotals(reply.copy(records = reply.records.take(1))).apps)
         assertEquals(APP_ORDER, usageTotals(reply, setOf("m1")).apps)
         assertEquals(APP_ORDER, usageTotals(reply.copy(records = reply.records.map { it.copy(tokens = TokenParts(), app = "pi") })).apps)
-        for (app in listOf("antigravity", "grok", "pi")) {
+        for (app in listOf("antigravity", "grok", "pi", "mcode")) {
             assertEquals(app, usageAppKey(app))
         }
         assertEquals("", usageAppKey("cursor"))

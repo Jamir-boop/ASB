@@ -79,7 +79,8 @@ export async function changeMcodeHook(action, file, { launcher = '', beforeRenam
   try { target = await readJson(file); } catch { return 'invalid settings'; }
   const hasMine = ownHandlers(target.value).length > 0;
   if (action === 'remove' && !hasMine) return 'not installed';
-  const other = withoutMine(target.value), hooks = action === 'install' ? { ...other, ...mcodeHookEntry(launcher) } : other;
+  const other = withoutMine(target.value), hooks = action === 'install' ? { ...other, ...Object.fromEntries(EVENTS.map((event) =>
+    [event, [...(Array.isArray(other[event]) ? other[event] : []), group(event, launcher)]])) } : other;
   const next = nextDocument(target.value, hooks);
   if (action === 'install' && JSON.stringify(next) === JSON.stringify(target.value)) return 'unchanged';
   try { await writeTarget(target, next, { beforeRename }); }

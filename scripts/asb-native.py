@@ -5847,7 +5847,7 @@ class AppSourcesEditor(Gtk.Box):
         if self.fixed_provider:
             self.provider_fixed_name.set_label(APP_NAMES.get(provider, provider))
             self.launcher_fixed.set_subtitle("Not used: ASB opens Pi sessions in kitty or Windows Terminal." if provider == "pi"
-                                             else "Not used: ASB opens MiniMax Code sessions in kitty or Windows Terminal." if provider == "mcode"
+                                             else "Not used: ASB opens MiniMax Code sessions in kitty." if provider == "mcode"
                                              else "Not used: ASB does not open CLI sessions." if provider == "antigravity"
                                              else "Not used: an OpenCode session opens in the OpenCode app when it is installed.")
         self.provider.set_visible(not self.fixed_provider)

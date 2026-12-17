@@ -3437,7 +3437,7 @@ class NativeLogicChecks(unittest.TestCase):
             window.set_form(mcode_default)
             self.assertEqual(window.fixed_provider, "mcode")
             window.provider_fixed_name.set_label.assert_called_with("MiniMax Code")
-            window.launcher_fixed.set_subtitle.assert_called_with("Not used: ASB opens MiniMax Code sessions in kitty or Windows Terminal.")
+            window.launcher_fixed.set_subtitle.assert_called_with("Not used: ASB opens MiniMax Code sessions in kitty.")
         self.assertEqual(asb.no_open_title({"provider": "pi", "surface": "cli"}),
                          "ASB cannot open this Pi session. Open Pi in a terminal.")
         self.assertEqual(asb.no_open_title({"provider": "mcode", "surface": "cli"}),

@@ -30,16 +30,16 @@ export function mcodeNextState(hook) {
 }
 
 export async function writeMcodeRecord(hook, { env = process.env, homeDir = os.homedir(), nowMs = Date.now(),
-  parentPid = process.ppid, platform = process.platform, read, dir = mcodeRecordsDir(env, homeDir, platform) } = {}) {
+  parentPid = process.pid, platform = process.platform, read, dir = mcodeRecordsDir(env, homeDir, platform) } = {}) {
   const next = mcodeNextState(hook), id = hook.session_id;
   if (!next || typeof id !== 'string' || !MCODE_SESSION_ID.test(id) || typeof hook.cwd !== 'string' || !path.isAbsolute(hook.cwd)) return null;
   const file = path.join(dir, id + '.json');
   const previous = await readRecord(file, platform);
-  const identity = platform === 'win32' ? null : (previous?.agyPid && previous?.agyStartTicks
-    ? { agyPid: previous.agyPid, agyStartTicks: previous.agyStartTicks } : await mcodeProcess(parentPid, read));
-  const kitty = identity || previous || {};
+  // Look the process up on each event: a resumed session runs in a new mcode process.
+  const found = platform === 'win32' ? null : await mcodeProcess(parentPid, read);
+  const kitty = found || previous || {};
   const record = { conversationId: id, workspace: hook.cwd, state: next.state, stateAtMs: nowMs, event: next.event,
-    createdAtMs: previous?.createdAtMs || nowMs, ...(identity || {}),
+    createdAtMs: previous?.createdAtMs || nowMs, ...(found ? { agyPid: found.agyPid, agyStartTicks: found.agyStartTicks } : {}),
     ...(kitty.kittyWindowId ? { kittyWindowId: kitty.kittyWindowId } : {}),
     ...(kitty.kittyPid ? { kittyPid: kitty.kittyPid } : {}),
     ...(kitty.kittyListenOn ? { kittyListenOn: kitty.kittyListenOn } : {}) };

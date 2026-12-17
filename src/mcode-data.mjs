@@ -50,7 +50,8 @@ function mcodeThread(dataDir, row) {
 }
 
 function applyStatus(thread, row, liveLock, questionAtMs, nowMs) {
-  if (questionAtMs != null) {
+  // A question row stays pending after mcode was killed, so only a live turn shows it.
+  if (questionAtMs != null && liveLock && !thread.archived) {
     Object.assign(thread, { lifecycleRunning: true, agentActivityAtMs: Math.max(thread.agentActivityAtMs || 0, questionAtMs),
       latestLifecycleAtMs: questionAtMs, userQuestionBlocking: true, latestBlockingQuestionAtMs: questionAtMs,
       awaitingUserInput: true, latestUserQuestionAtMs: questionAtMs,

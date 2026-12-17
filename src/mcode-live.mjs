@@ -5,7 +5,9 @@ import { MCODE_SESSION_ID } from './mcode-data.mjs';
 import { validAgyRecord, readRecord, AGY_LISTEN_ON } from './antigravity-data.mjs';
 import { recordsDir } from './platform-paths.mjs';
 
-export const mcodeRecordsDir = (env = process.env, homeDir = os.homedir(), platform = process.platform) => recordsDir('mcode', env, homeDir, platform);
+// mcode strips XDG variables from hook environments, so Linux always uses the default state folder on both sides.
+export const mcodeRecordsDir = (env = process.env, homeDir = os.homedir(), platform = process.platform) => platform === 'win32'
+  ? recordsDir('mcode', env, homeDir, platform) : path.join(homeDir, '.local', 'state', 'asb', 'mcode');
 const statFields = (text) => text.slice(text.lastIndexOf(') ') + 2).split(' ');
 const readProc = (pid, name) => fs.readFile('/proc/' + pid + '/' + name, 'utf8');
 const digits = (value, max) => typeof value === 'string' && new RegExp('^[0-9]{1,' + max + '}$').test(value);
