@@ -663,6 +663,21 @@ test('a Pi row takes a phone message while its Bridge receiver is live: the phon
   // A peer message never takes this route: the Bridge frames it with its sender (bridge/test/pi.test.ts).
 });
 
+test('an mcode row has the agy typed-keys limit: 4,000 code points and 60 lines', async (t) => {
+  const mcodeId = `mvs_${'0'.repeat(31)}1`;
+  const mcodeRow = { id: `mcode:${mcodeId}`, externalId: mcodeId, provider: 'mcode', providerLabel: 'MiniMax Code', source: 'mcode',
+    surface: 'cli', state: 'idle', title: 'Made-up mcode session', updatedAtMs: 1_200 };
+  const f = await fixture(t, { rows: [mcodeRow],
+    inboxRecords: [{ entrypoint: 'mcode-asb-bridge', sessionId: mcodeId, messagingSocketPath: '/synthetic/mcode.sock' }] });
+  assert.equal((await f.send(newMessage({ text: '🪁'.repeat(4000) }))).status, 200);
+  assert.equal((await f.send(newMessage({ messageId: 'd'.repeat(32), text: Array(60).fill('x').join('\n') }))).status, 200);
+  for (const text of ['🪁'.repeat(4001), Array(61).fill('x').join('\n')]) {
+    const tooLong = await f.send(newMessage({ messageId: 'c'.repeat(32), text }));
+    assert.deepEqual([tooLong.status, await tooLong.json()], [413, { error: 'The message is too long.' }]);
+  }
+  assert.equal(f.frames.length, 2);
+});
+
 test('a Pi row takes phone files as the other CLI rows do: the saved file paths go into the text before the message', async (t) => {
   const piId = '019b2c3d-4e5f-7a6b-8c7d-0e1f2a3b4c5d';
   const piRow = { id: `pi:${piId}`, externalId: piId, provider: 'pi', providerLabel: 'Pi', source: 'pi', surface: 'cli',

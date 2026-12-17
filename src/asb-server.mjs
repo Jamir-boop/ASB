@@ -472,10 +472,11 @@ export function createAsbServer({
     const codexRow = thread?.provider === 'codex' && !thread.archived && !thread.remoteCache;
     // An agy row takes a message through its agy Bridge (kitty typing, or the Stop hook without kitty remote control).
     const agyRow = thread?.provider === 'antigravity' && !thread.archived && !thread.remoteCache && thread.isSubagent !== true;
-    if (agyRow && points > 4000) return MESSAGE_TOO_LONG;
     // A Pi row takes a message through the sidecar of its ASB Pi extension.
     const piRow = thread?.provider === 'pi' && !thread.archived && !thread.remoteCache;
+    // An mcode row uses the same agy host (kitty typing or the Stop hook), so it has the same length limit.
     const mcodeRow = thread?.provider === 'mcode' && !thread.archived && !thread.remoteCache;
+    if ((agyRow || mcodeRow) && points > 4000) return MESSAGE_TOO_LONG;
     if (!thread || !(openCodeRow || codexRow || agyRow || piRow || mcodeRow || thread.provider === 'claude-desktop-code'
       && (thread.surface === 'app' || (thread.surface === 'cli' && thread.chat === true)))) return MESSAGE_NOT_ROW;
     if (thread.remote) {
@@ -553,7 +554,7 @@ export function createAsbServer({
     const phoneInput = !connector ? prompt : prompt.startsWith(CONNECTOR_LINE) ? prompt
       : `${CONNECTOR_LINE}${phoneDeviceName(device.name)} through ASB. It is an AI account, not the owner.]\n${prompt}`;
     const message = { msgId, text: phoneInput, hopChain: [] };
-    if (agyRow && !safeAgyText(phoneInput)) return fail(MESSAGE_TOO_LONG);
+    if ((agyRow || mcodeRow) && !safeAgyText(phoneInput)) return fail(MESSAGE_TOO_LONG);
     // 5. Live: the row's own binding proves a live inbox now.
     let bound = null;
     try { bound = await bindTarget({ reference: thread.reference, msgId, remainingMs: 10_000 }); }
