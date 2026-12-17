@@ -825,3 +825,17 @@ test('hello keeps valid builds in memory and clears invalid or missing build fie
   assert.deepEqual(actual(), ['b'.repeat(40), Number.MAX_SAFE_INTEGER]);
   poller.stop();
 });
+
+test('a merged member row keeps its local drawer timer across exports', async () => {
+  const tracker = new PendingTracker(false);
+  const read = async () => {
+    const sessions = JSON.parse(exportBody(exportLocalSessions(board([asking(1, nowMs - 1000)], B), B, nowMs)).body);
+    const merged = mergePeerRows(board([], A), [peerState(sessions)], A, nowMs);
+    return (await tracker.observe(merged)).threads[0];
+  };
+  const row = await read();
+  assert.deepEqual([row.remote, row.drawer, row.drawerUntilMs], [true, false, 0]);
+  await tracker.setDrawer(row, true, nowMs + 3_600_000, nowMs);
+  const next = await read();
+  assert.deepEqual([next.drawer, next.drawerUntilMs, next.pending], [true, nowMs + 3_600_000, false]);
+});

@@ -29,7 +29,9 @@ Read `/api/dashboard` again after an event. Also poll at long intervals as a bac
 After an engine restart, read `service.json` again. The port and token can change. Increase the delay between connection attempts.
 
 The client reads these row fields from `/api/dashboard`:
-`id`, `title`, `projectName`, `machineName`, `providerLabel`, `provider`, `surface`, `state`, `updatedAtMs`, `workingSinceMs`, `limitResetsAtMs`, `pinned`, `pinIndex`, `muted`, `mutedAtMs`, `mutedUntilMs`, `unread`, `pending`, `alert`, `archived`, `drawer`, `remote`, `canOpen`, `canResume`, `openChoice`, `discardResult`, `lastOutcome`, `questionPending`, `questionAttention`, `actionRequired`, and `actionAttention`.
+`id`, `title`, `projectName`, `machineName`, `providerLabel`, `provider`, `surface`, `state`, `updatedAtMs`, `workingSinceMs`, `limitResetsAtMs`, `pinned`, `pinIndex`, `muted`, `mutedAtMs`, `mutedUntilMs`, `unread`, `pending`, `alert`, `archived`, `drawer`, `drawerUntilMs`, `remote`, `canOpen`, `canResume`, `openChoice`, `discardResult`, `lastOutcome`, `questionPending`, `questionAttention`, `actionRequired`, and `actionAttention`.
+
+`drawerUntilMs` is the end time in milliseconds. It is 0 for Always or a row outside the drawer.
 
 The client tile is a manual copy of the board design at `831c7f7`. Board design changes do not update the tile.
 
@@ -44,7 +46,8 @@ Use `/api/threads/<id>/<action>` with these actions:
 - `mark-read`, `mark-unread`, `pin`, `unpin`
 - `move-pin` with `targetId` and `placement`
 - `mute` with `durationMs`, or `unmute`
-- `drawer-in`, `drawer-out`, `keep-result`
+- `drawer-in` with `{}` for Always or `{"durationMs":N}` for 3600000, 28800000, or 86400000 ms from the time of the request
+- `drawer-out`, `keep-result`
 - `discard-result` with `{}` or `{"next":true}`
 
 Use `POST /api/engine/show-window` with `window` set to `board`, `messages`, `usage`, or `search`.

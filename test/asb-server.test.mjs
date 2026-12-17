@@ -467,6 +467,27 @@ test('the session actions of the tracker change a cached row, and the next reply
   }
 });
 
+test('drawer-in takes only Always or one allowed duration from server time', async (t) => {
+  let clock = 1_760_000_000_000;
+  const { post } = await serve(t, { pendingTracker: new PendingTracker(false), palettePath: '', now: () => clock,
+    loadDashboard: async () => ({ generatedAtMs: clock, providers: [], threads: [{ id: 'one', state: 'waiting', questionPending: true }] }) }, createSwitchboardServer);
+  const route = '/api/threads/one/drawer-in';
+  for (const durationMs of [3_600_000, 28_800_000, 86_400_000, 0]) {
+    clock += 1000;
+    const response = await post(route, JSON.stringify(durationMs ? { durationMs } : {}));
+    assert.equal(response.status, 200);
+    const { thread } = await response.json();
+    assert.deepEqual([thread.drawer, thread.drawerUntilMs], [true, durationMs ? clock + durationMs : 0]);
+  }
+  // An empty body is Always, as for every other action.
+  clock += 1000;
+  assert.deepEqual((await (await post(route, '')).json()).thread.drawerUntilMs, 0);
+  for (const body of ['{"durationMs":1800000}', '{"durationMs":"3600000"}', '{"durationMs":3600000,"extra":1}', '{"":1}', 'null']) {
+    const response = await post(route, body);
+    assert.deepEqual([response.status, await response.json()], [400, { error: 'Invalid ASB session action.' }], body);
+  }
+});
+
 test('malformed JSON bodies get 400 on every action route', async (t) => {
   let calls = 0;
   const count = async () => { calls += 1; return { opened: true }; };

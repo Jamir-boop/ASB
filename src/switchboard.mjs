@@ -138,6 +138,7 @@ const RETAINED_SOURCES = ['native-unread', 'observed-completion', 'observed-fail
 const RECORD_KEEP_MS = 30 * 86_400_000;
 const RECORD_TOUCH_MS = 86_400_000;
 export const MUTE_DURATIONS_MS = Object.freeze([1_800_000, 3_600_000, 28_800_000, 86_400_000]);
+export const DRAWER_DURATIONS_MS = Object.freeze([3_600_000, 28_800_000, 86_400_000]);
 const muteActive = (record, atMs) => record?.muted === 1 && (record.mutedUntil === 0 || atMs < record.mutedUntil);
 // pending.json has each record without the fields that hold their default (0 or the empty string). The loader reads a missing field as that default,
 // also the loader of ASB 1.10.0. These five are always saved: ASB 1.10.0 rejects a record that lacks one of the first four, and `lastSeen` has no default.
@@ -929,6 +930,7 @@ export class PendingTracker {
             this.records[id].discardNext = record.discard === 1 && record.discardNext === 1 ? 1 : 0;
             this.records[id].discardNative = record.discardNative === 1 ? 1 : 0;
             this.records[id].drawer = record.drawer === 1 ? 1 : 0;
+            this.records[id].drawerUntil = record.drawer === 1 && Number.isSafeInteger(record.drawerUntil) && record.drawerUntil > 0 ? record.drawerUntil : 0;
             this.records[id].muted = record.muted === 1 ? 1 : 0;
             this.records[id].mutedUntil = record.muted === 1 && Number.isSafeInteger(record.mutedUntil) && record.mutedUntil > 0 ? record.mutedUntil : 0;
             this.records[id].mutedAt = record.muted === 1 && Number.isSafeInteger(record.mutedAt) && record.mutedAt > 0 ? record.mutedAt : 0;
@@ -980,6 +982,7 @@ export class PendingTracker {
     await this.load();
     const nowMs = Number(dashboard.generatedAtMs || Date.now());
     const today = nowMs - nowMs % RECORD_TOUCH_MS;
+    let nextEnd = Infinity;
     for (const row of dashboard.threads) {
       const completion = Math.max(Number(row.completionAtMs || 0), Number(row.failedAtMs || 0));
       let record = this.records[row.id];
@@ -987,7 +990,7 @@ export class PendingTracker {
         record = this.records[row.id] = { seen: completion, working: 0, pending: 0, ack: 0, manual: 0, retained: '', pendingKind: '',
           questionSeen: 0, questionAck: 0, actionSeen: 0, actionAck: 0, nativeAt: 0, nativeAck: 0, nativeSeen: 0,
           discard: 0, discardNext: 0, discardedAt: 0, discardStart: 0, discardEnd: 0, discardNative: 0,
-          drawer: 0, drawerSeen: 0, drawerAsk: 0, muted: 0, mutedUntil: 0, mutedAt: 0, lastSeen: today };
+          drawer: 0, drawerUntil: 0, drawerSeen: 0, drawerAsk: 0, muted: 0, mutedUntil: 0, mutedAt: 0, lastSeen: today };
         this.dirty = true;
       }
       if (record.lastSeen < today) this.set(record, 'lastSeen', today);
@@ -1055,11 +1058,12 @@ export class PendingTracker {
       // A result that the user discarded is not new attention for a drawer card.
       if (discardedSuccess) this.set(record, 'drawerSeen', record.seen);
       this.apply(row, nowMs);
+      // Rebuild when the first mute or drawer timer ends.
+      if (row.mutedUntilMs > nowMs) nextEnd = Math.min(nextEnd, row.mutedUntilMs);
+      if (row.drawerUntilMs > nowMs) nextEnd = Math.min(nextEnd, row.drawerUntilMs);
     }
-    // The engine builds the dashboard again when a timed mute ends, so the attention that still applies comes back on time.
-    const muteEnd = Math.min(...dashboard.threads.filter((row) => row.muted && row.mutedUntilMs > nowMs).map((row) => row.mutedUntilMs));
-    if (muteEnd < (dashboard.nextStatusCheckAtMs || Infinity)) {
-      Object.defineProperty(dashboard, 'nextStatusCheckAtMs', { value: muteEnd, configurable: true });
+    if (nextEnd < (dashboard.nextStatusCheckAtMs || Infinity)) {
+      Object.defineProperty(dashboard, 'nextStatusCheckAtMs', { value: nextEnd, configurable: true });
     }
     this.prune(nowMs, members, dashboard.threads);
     await this.save();
@@ -1080,6 +1084,8 @@ export class PendingTracker {
     for (const id in this.records) {
       const record = this.records[id];
       const machine = active && /^m:([a-f0-9]{16}):/.exec(id)?.[1];
+      // A row can be absent when its timer ends.
+      if (record.drawerUntil > 0 && record.drawerUntil <= nowMs) this.clearDrawer(record);
       const kept = pinned.has(id) || record.manual === 1 || record.drawer === 1 || muteActive(record, nowMs) || record.discard === 1 || record.retained
         || record.pending > record.ack || record.questionSeen > record.questionAck || record.actionSeen > record.actionAck
         || record.nativeAt > record.nativeAck;
@@ -1118,10 +1124,14 @@ export class PendingTracker {
     // for when it went in keeps its place, and an unknown read state for a time keeps its place.
     const newAsk = Boolean(row.questionAttention && record?.questionSeen > record?.drawerAsk
       || row.actionAttention && record?.actionSeen > record?.drawerAsk);
-    if (record?.drawer === 1 && (record.seen > record.drawerSeen || row.state === 'working' || newAsk
+    if (record?.drawer === 1 && (record.drawerUntil > 0 && record.drawerUntil <= nowMs
+      || record.seen > record.drawerSeen || row.state === 'working' || newAsk
       || !(record.manual === 1 || record.retained || record.pending > record.ack || row[OFFLINE_MEMBER] || row.state === 'waiting' || row.questionAttention
-        || row.actionAttention || row.nativeUnread !== false && record.nativeAt > record.nativeAck))) this.set(record, 'drawer', 0);
+        || row.actionAttention || row.nativeUnread !== false && record.nativeAt > record.nativeAck))) this.clearDrawer(record);
     row.drawer = record?.drawer === 1;
+    row.drawerUntilMs = row.drawer ? record.drawerUntil : 0;
+    // Clear the result bits in both notification baselines until the timer ends.
+    if (row.drawerUntilMs) row.nativeAttention = row.failedAttention = row.completionAttention = false;
     // A drawer chat looks read here: its open question or permission request is not Pending.
     if (row.drawer) row.questionAttention = row.actionAttention = false;
     row.muted = muteActive(record, nowMs);
@@ -1162,27 +1172,34 @@ export class PendingTracker {
 
   async markUnread(id) {
     await this.load();
-    if (this.records[id]) { this.set(this.records[id], 'manual', 1); this.set(this.records[id], 'drawer', 0); }
+    if (this.records[id]) { this.set(this.records[id], 'manual', 1); this.clearDrawer(this.records[id]); }
     await this.save();
   }
 
-  async setDrawer(row, enabled) {
+  clearDrawer(record) {
+    this.set(record, 'drawer', 0);
+    this.set(record, 'drawerUntil', 0);
+  }
+
+  async setDrawer(row, enabled, untilMs = 0, atMs = Date.now()) {
     await this.load();
     const record = this.records[row.id];
     if (!record) throw Object.assign(new Error('This session is not known to ASB.'), { statusCode: 400 });
-    if (enabled && (row.state === 'working' || row.unread !== true && row.state !== 'waiting' && !row.questionAttention && !row.actionAttention)) {
+    if (enabled && (row.state === 'working' || record.drawer !== 1 && row.unread !== true && row.state !== 'waiting' && !row.questionAttention && !row.actionAttention)) {
       throw Object.assign(new Error('The drawer takes only unread or waiting sessions.'), { statusCode: 400 });
     }
     if (!enabled && record.drawer !== 1) throw Object.assign(new Error('This session is not in the drawer.'), { statusCode: 400 });
-    this.set(record, 'drawer', enabled ? 1 : 0);
-    if (enabled) {
+    if (!enabled) this.clearDrawer(record);
+    else {
+      this.set(record, 'drawer', 1);
+      this.set(record, 'drawerUntil', untilMs);
       this.set(record, 'drawerSeen', record.seen);
       // The question or permission request open now stays in the drawer; a later one brings the chat out.
       this.set(record, 'drawerAsk', row.state === 'waiting' || row.questionAttention || row.actionAttention
         ? Math.max(record.questionSeen, record.actionSeen) : 0);
     }
     await this.save();
-    this.apply(row);
+    this.apply(row, atMs);
   }
 
   async setMuted(row, enabled, untilMs = 0, atMs = Date.now()) {
@@ -1257,7 +1274,7 @@ export class PendingTracker {
       this.set(record, 'questionAck', record.questionSeen);
       this.set(record, 'actionAck', record.actionSeen);
       this.set(record, 'nativeAck', record.nativeAt);
-      this.set(record, 'drawer', 0);
+      this.clearDrawer(record);
     }
     await this.save();
   }
@@ -1848,7 +1865,7 @@ export function createSwitchboardServer(options = {}) {
       if (thread.remote) throw Object.assign(new Error('Mark read when done does not work on a session on another machine.'), { statusCode: 400, expose: true });
       return tracker.setDiscard(thread, enabled, next);
     },
-    drawerThread: (thread, enabled) => tracker.setDrawer(thread, enabled),
+    drawerThread: (thread, enabled, untilMs, atMs) => tracker.setDrawer(thread, enabled, untilMs, atMs),
     muteThread: (thread, enabled, untilMs, atMs) => tracker.setMuted(thread, enabled, untilMs, atMs),
     setUnreadSettings: (enabled, dashboard) => tracker.setPersistentUnread(enabled, dashboard),
     pinThread: async (thread, action, body) => {

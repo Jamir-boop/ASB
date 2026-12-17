@@ -50,7 +50,7 @@ test('a drawer card is read in the list, keeps its mark fields, and survives a s
   const older = new PendingTracker(statePath);
   const kept = await older.observe(plain('idle', { completionAtMs: 10 }));
   assert.deepEqual([view(kept.threads[0]), stateWarning(kept)], [[true, false, false], undefined]);
-  assert.deepEqual(Object.keys(older.records[id]).filter((key) => /^drawer/.test(key)).sort(), ['drawer', 'drawerAsk', 'drawerSeen']);
+  assert.deepEqual(Object.keys(older.records[id]).filter((key) => /^drawer/.test(key)).sort(), ['drawer', 'drawerAsk', 'drawerSeen', 'drawerUntil']);
 
   for (const [drawer, drawerSeen] of [['1', 10], [7, 10], [-1, 10], [true, 10], [1, '10'], [1, -1], [1, null]]) {
     await writeFile(statePath, JSON.stringify({ ...saved, records: { [id]: { ...saved.records[id], drawer, drawerSeen } } }));
@@ -296,7 +296,7 @@ test('the drawer takes a card with an unread dot or a card that waits for an ans
   await tracker.markUnread(id);
   const unread = await scan(tracker, 'idle');
   await tracker.setDrawer(unread, true);
-  await refused(tracker, unread, true);
+  await tracker.setDrawer(unread, true);
   assert.deepEqual([tracker.records[id].drawer, view(unread)], [1, [true, false, false]]);
 });
 
@@ -449,7 +449,7 @@ test('drawer-in and drawer-out are local session actions', async (t) => {
   const put = await (await post('drawer-in')).json();
   assert.deepEqual([put.changed, put.threadId, view(put.thread), put.thread.completionAttention], [true, id, [true, false, false], true]);
   assert.deepEqual(view(await row()), [true, false, false]);
-  assert.equal((await post('drawer-in')).status, 400);
+  assert.equal((await post('drawer-in')).status, 200);
   const out = await (await post('drawer-out')).json();
   assert.deepEqual([out.changed, out.threadId, view(out.thread)], [true, id, [false, true, true]]);
   assert.deepEqual(view(await row()), [false, true, true]);
@@ -511,4 +511,63 @@ test('a state file from 1.5.0 loads with no warning and keeps its marks, pins, a
     ['armed', false, false, false, false, true, ''], ['read', false, false, false, false, false, '']]);
   for (const stored of Object.values(tracker.records)) assert.deepEqual([stored.drawer, stored.drawerSeen], [0, 0]);
   await assert.rejects(readFile(`${statePath}.bad`), { code: 'ENOENT' });
+});
+
+const now = 1_800_000_000_000;
+const hour = 3_600_000;
+const timedBoard = (generatedAtMs, extra = {}) => ({ ...plain('idle', { nativeUnread: true, ...extra }), generatedAtMs });
+
+test('an unread drawer timer survives restart and clears at exactly one hour', async (t) => {
+  const statePath = path.join(await temp(t), 'pending.json');
+  const tracker = new PendingTracker(statePath);
+  const [row] = (await tracker.observe(timedBoard(now))).threads;
+  await tracker.setDrawer(row, true, now + hour, now);
+  const restarted = new PendingTracker(statePath);
+  const [before] = (await restarted.observe(timedBoard(now + hour - 1))).threads;
+  assert.deepEqual([view(before), before.drawerUntilMs], [[true, false, false], now + hour]);
+  const [after] = (await restarted.observe(timedBoard(now + hour))).threads;
+  assert.deepEqual([view(after), after.drawerUntilMs], [[false, true, true], 0]);
+  assert.deepEqual([restarted.records[id].drawer, restarted.records[id].drawerUntil], [0, 0]);
+  const saved = JSON.parse(await readFile(statePath)).records[id];
+  assert.equal(saved.drawer ?? saved.drawerUntil, undefined);
+});
+
+test('drawer expiry restores a question or permission as Pending', async () => {
+  for (const [flag, attention, source] of [['questionPending', 'questionAttention', 'user-question'], ['actionRequired', 'actionAttention', 'user-action']]) {
+    const tracker = new PendingTracker(false);
+    const at = async (time) => (await tracker.observe(timedBoard(time, { state: 'waiting', nativeUnread: null, [flag]: true }))).threads[0];
+    const row = await at(now);
+    await tracker.setDrawer(row, true, now + hour, now);
+    assert.deepEqual([row.pending, row[attention]], [false, false]);
+    const back = await at(now + hour);
+    assert.deepEqual([back.drawer, back.drawerUntilMs, back.pending, back[attention], back.pendingSource], [false, 0, true, true, source]);
+  }
+});
+
+test('drawer timers can move, end early, or change to Always', async () => {
+  const tracker = new PendingTracker(false);
+  const [row] = (await tracker.observe(timedBoard(now))).threads;
+  await tracker.setDrawer(row, true, now + hour, now);
+  await tracker.setDrawer(row, true, now + 2 * hour, now + 1000);
+  const [kept] = (await tracker.observe(timedBoard(now + hour))).threads;
+  assert.equal(kept.drawerUntilMs, now + 2 * hour);
+  await tracker.setDrawer(kept, false, 0, now + hour);
+  assert.deepEqual([kept.drawer, kept.drawerUntilMs, tracker.records[id].drawerUntil], [false, 0, 0]);
+  await tracker.setDrawer(kept, true, now + 2 * hour, now + hour);
+  await tracker.setDrawer(kept, true, 0, now + hour);
+  const [always] = (await tracker.observe(timedBoard(now + 100 * hour))).threads;
+  assert.deepEqual([always.drawer, always.drawerUntilMs, always.pending], [true, 0, false]);
+});
+
+test('observe wakes at the earliest drawer end unless another check is earlier', async () => {
+  const tracker = new PendingTracker(false);
+  const board = (time) => ({ generatedAtMs: time, providers: [], threads: ['a', 'b'].map((id) => ({ id, state: 'waiting' })) });
+  const [a, b] = (await tracker.observe(board(now))).threads;
+  await tracker.setDrawer(a, true, now + 8 * hour, now);
+  await tracker.setDrawer(b, true, now + hour, now);
+  assert.equal((await tracker.observe({ ...board(now), nextStatusCheckAtMs: now + 1000 })).nextStatusCheckAtMs, now + 1000);
+  assert.equal((await tracker.observe(board(now))).nextStatusCheckAtMs, now + hour);
+  assert.equal((await tracker.observe(board(now + hour))).nextStatusCheckAtMs, now + 8 * hour);
+  assert.equal((await tracker.observe({ ...board(now + 8 * hour), threads: [] })).nextStatusCheckAtMs, undefined);
+  assert.deepEqual([tracker.records.a.drawer, tracker.records.a.drawerUntil], [0, 0]);
 });

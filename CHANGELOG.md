@@ -4,6 +4,7 @@ ASB has its own release series.
 
 ## Unreleased
 
+- Added: Put in drawer can be timed: 1 hour, 8 hours, 1 day, or Always. When the time ends, the card comes back as new attention with its sound and phone alert.
 - Added: A GNOME shortcut can run `env ASB_OPEN_WINDOW=search asb` to open the board with keyboard focus in the search field.
 - Changed: When the tray, the launcher, or a local client such as the Life Dashboard shows an open board, the GNOME top-bar extension now raises it, as it does for the search shortcut.
 - Added: Tests and [documentation](docs/LOCAL_CLIENTS.md) for the local routes and row fields that the Life Dashboard and GNOME extension use.

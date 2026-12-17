@@ -771,3 +771,29 @@ test('a task of a member that ended before a short outage plays no Done sound ag
   const back = await at({ state: 'idle', completionAtMs: now + 5_000 });
   assert.deepEqual([back.state, back.completionAttention, played], ['idle', true, [BIT_DONE]]);
 });
+
+test('drawer and mute expiry restore the same phone attention bits and play each sound once', async () => {
+  for (const [fields, kind, change] of [
+    [{ state: 'waiting', questionPending: true, [QUESTION_AT]: now - 1 }, BIT_INPUT, INPUT_QUESTION],
+    [{ state: 'waiting', actionRequired: true, [ACTION_AT]: now - 1 }, BIT_INPUT, INPUT_APPROVAL],
+    [{ nativeUnread: true }, BIT_DONE, null],
+    [{ nativeUnread: true, lastOutcome: 'failed' }, BIT_FAILED, null],
+  ]) for (const method of ['setDrawer', 'setMuted']) {
+    const tracker = new PendingTracker(false);
+    const played = [];
+    const watch = createSoundWatcher((...event) => played.push(event));
+    const scan = async (generatedAtMs, bits) => {
+      const board = await tracker.observe({ generatedAtMs, providers: [], threads: [row({ state: 'idle', nativeUnread: null, ...fields })] });
+      assert.equal(soundBits(board.threads[0]), bits, method);
+      watch(board);
+      return board.threads[0];
+    };
+    const before = await scan(now, kind);
+    await tracker[method](before, true, now + 3_600_000, now);
+    await scan(now + 1, 0);
+    assert.deepEqual(played, []);
+    await scan(now + 3_600_000, kind);
+    await scan(now + 3_600_001, kind);
+    assert.deepEqual(played, [[kind, change]], method);
+  }
+});

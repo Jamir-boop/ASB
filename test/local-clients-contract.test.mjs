@@ -12,7 +12,7 @@ const ROW_FIELDS = [
   ['updatedAtMs', 'number'], ['workingSinceMs', 'number'], ['limitResetsAtMs', 'number'],
   ['pinned', 'boolean'], ['pinIndex', 'number'], ['muted', 'boolean'], ['mutedAtMs', 'number'],
   ['mutedUntilMs', 'number'], ['unread', 'boolean'], ['pending', 'boolean'], ['alert', 'boolean'],
-  ['archived', 'boolean'], ['drawer', 'boolean'], ['remote', 'boolean'], ['canOpen', 'boolean'],
+  ['archived', 'boolean'], ['drawer', 'boolean'], ['drawerUntilMs', 'number'], ['remote', 'boolean'], ['canOpen', 'boolean'],
   ['canResume', 'boolean'], ['openChoice', 'boolean'], ['discardResult', 'boolean'], ['lastOutcome', 'string'],
   ['questionPending', 'boolean'], ['questionAttention', 'boolean'], ['actionRequired', 'boolean'], ['actionAttention', 'boolean'],
 ];
@@ -108,7 +108,7 @@ test('local clients can post session and engine actions but cannot open from ano
     [one + 'open'], [two + 'open', { via: 'resume' }], [one + 'open', { via: 'cli' }],
     [one + 'mark-read'], [one + 'mark-unread'], [one + 'pin'], [two + 'pin'],
     [one + 'move-pin', { targetId: 'two', placement: 'before' }], [one + 'unpin'],
-    [one + 'mute', { durationMs: 1_800_000 }], [one + 'unmute'], [one + 'drawer-in'], [one + 'drawer-out'],
+    [one + 'mute', { durationMs: 1_800_000 }], [one + 'unmute'], [one + 'drawer-in'], [one + 'drawer-in', { durationMs: 3_600_000 }], [one + 'drawer-out'],
     [one + 'discard-result'], [one + 'keep-result'], [one + 'discard-result', { next: true }],
     ['/api/engine/show-window', { window: 'board' }], ['/api/engine/show-window', { window: 'search' }], ['/api/engine/stop'],
   ]) {

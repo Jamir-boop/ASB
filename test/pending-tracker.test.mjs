@@ -841,9 +841,9 @@ function loadAsV110(record) {
     drawer: record.drawer === 1 ? 1 : 0, muted: record.muted === 1 ? 1 : 0, lastSeen: number(record.lastSeen) ? record.lastSeen : null });
 }
 const asV110 = (records) => Object.fromEntries(Object.entries(records).map(([key, record]) => [key, loadAsV110(record)]));
-// `discardNext`, `actionSeen`, `actionAck`, `mutedUntil`, `mutedAt`, and `drawerAsk` are newer than ASB 1.10.0, which ignores them.
+// `discardNext`, `actionSeen`, `actionAck`, `mutedUntil`, `mutedAt`, `drawerUntil`, and `drawerAsk` are newer than ASB 1.10.0, which ignores them.
 const withoutNext = (records) => Object.fromEntries(Object.entries(records)
-  .map(([key, { discardNext, actionSeen, actionAck, mutedUntil, mutedAt, drawerAsk, ...record }]) => [key, record]));
+  .map(([key, { discardNext, actionSeen, actionAck, mutedUntil, mutedAt, drawerAsk, drawerUntil, ...record }]) => [key, record]));
 
 test('pending.json has no field that holds its default, and it keeps the fields that ASB 1.10.0 needs', async (t) => {
   const statePath = path.join(await temp(t), 'pending.json');
@@ -868,7 +868,7 @@ test('pending.json has no field that holds its default, and it keeps the fields 
   assert.deepEqual(file.records.rich, rich);
   assert.equal(text.includes('""'), false);
   // This ASB and ASB 1.10.0 read the same records as from the full form (with the one change that the call made).
-  const expected = { rich: { ...rich, mutedUntil: 0, mutedAt: 0 }, zero: { ...zero, manual: 1, mutedUntil: 0, mutedAt: 0 }, some: { ...some, mutedUntil: 0, mutedAt: 0 } };
+  const expected = { rich: { ...rich, mutedUntil: 0, mutedAt: 0, drawerUntil: 0 }, zero: { ...zero, manual: 1, mutedUntil: 0, mutedAt: 0, drawerUntil: 0 }, some: { ...some, mutedUntil: 0, mutedAt: 0, drawerUntil: 0 } };
   const loaded = new PendingTracker(statePath);
   await loaded.load();
   assert.deepEqual([{ ...loaded.records }, loaded.warning], [expected, '']);

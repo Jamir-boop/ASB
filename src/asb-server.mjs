@@ -10,7 +10,7 @@ import { DashboardSnapshot } from './dashboard-snapshot.mjs';
 import { acceptsGzip, exactKeys, gzipHead, gzipWithTail, parseBooleanSearchParam, readJsonBody, sendJson,
   threadNotFound } from './local-http.mjs';
 import { USAGE_PERIODS } from './usage-aggregation.mjs';
-import { CLAUDE_QUESTION, MUTE_DURATIONS_MS, NEXT_STEP, OFFLINE_MEMBER, QUESTION_TEXT, REAL_QUESTION, SOURCE_DIR } from './switchboard.mjs';
+import { CLAUDE_QUESTION, DRAWER_DURATIONS_MS, MUTE_DURATIONS_MS, NEXT_STEP, OFFLINE_MEMBER, QUESTION_TEXT, REAL_QUESTION, SOURCE_DIR } from './switchboard.mjs';
 import { AGY_MAILBOX_TTL_MS, safeAgyText } from './agy-mailbox.mjs';
 import { AGY_TRANSCRIPT_PATH } from './antigravity-data.mjs';
 import { readAgyChat, readAgyChatReply } from './agy-chat.mjs';
@@ -1382,8 +1382,8 @@ export function createAsbServer({
     }
     if (localAction) {
       try {
-        const body = await readBody(request);
         const action = localAction[2];
+        const body = await readBody(request);
         const fields = body && typeof body === 'object' && !Array.isArray(body) ? Object.keys(body).sort().join(',') : 'invalid';
         const validMove = fields === 'direction' && ['up', 'down'].includes(body.direction)
           || fields === 'placement,targetId' && typeof body.targetId === 'string' && ['before', 'after'].includes(body.placement);
@@ -1391,9 +1391,10 @@ export function createAsbServer({
         const nextDiscard = action === 'discard-result' && fields === 'next' && body.next === true;
         // Mute also takes exactly {"durationMs":N} with an allowed N: the end is the server time plus N.
         const timedMute = action === 'mute' && fields === 'durationMs' && MUTE_DURATIONS_MS.includes(body.durationMs);
+        const timedDrawer = action === 'drawer-in' && fields === 'durationMs' && DRAWER_DURATIONS_MS.includes(body.durationMs);
         let threadId = null;
         try { threadId = decodeURIComponent(localAction[1]); } catch {}
-        if (threadId === null || (action === 'move-pin' && !validMove) || (action !== 'move-pin' && fields !== '' && !nextDiscard && !timedMute)) {
+        if (threadId === null || (action === 'move-pin' && !validMove) || (action !== 'move-pin' && !exactKeys(body, []) && !nextDiscard && !timedMute && !timedDrawer)) {
           sendJson(response, 400, { error: 'Invalid ASB session action.' });
           return;
         }
@@ -1413,8 +1414,9 @@ export function createAsbServer({
           invalidateDashboard('asb-discard', { hard: false, dirty: false });
           sendJson(response, 200, { changed: true, threadId: thread.id, thread });
         } else if (action === 'drawer-in' || action === 'drawer-out') {
-          await drawerThread(thread, action === 'drawer-in');
-          invalidateDashboard('asb-drawer', { hard: false, dirty: false });
+          const atMs = now();
+          await drawerThread(thread, action === 'drawer-in', timedDrawer ? atMs + body.durationMs : 0, atMs);
+          invalidateDashboard('asb-drawer', { hard: timedDrawer, dirty: timedDrawer });
           sendJson(response, 200, { changed: true, threadId: thread.id, thread });
         } else if (action === 'mute' || action === 'unmute') {
           const atMs = now();

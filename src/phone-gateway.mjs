@@ -12,7 +12,7 @@ import { acceptsGzip, sendJson } from './local-http.mjs';
 import { configDir, stateDir } from './platform-paths.mjs';
 import { createPhoneFiles, FILE_IN_FLIGHT, FILES_PROXY_TIMEOUT_MS, INVALID_FILE } from './phone-files.mjs';
 import { scopeInput } from './session-references.mjs';
-import { MUTE_DURATIONS_MS } from './switchboard.mjs';
+import { DRAWER_DURATIONS_MS, MUTE_DURATIONS_MS } from './switchboard.mjs';
 import { validChatCursor } from './claude-chat.mjs';
 import { USAGE_PERIODS } from './usage-aggregation.mjs';
 
@@ -838,10 +838,11 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
           try { value = JSON.parse(body.toString('utf8')); } catch {}
           if (value?.via === 'resume') { reject(404, 'Route is not available.'); return; }
         }
-        if (match?.[2] === 'mute' || match?.[2] === 'unmute') {
+        if (match?.[2] === 'mute' || match?.[2] === 'unmute' || match?.[2] === 'drawer-in') {
           let value;
           try { value = JSON.parse(body.toString('utf8')); } catch {}
-          if (!fields(value, []) && !(match[2] === 'mute' && fields(value, ['durationMs']) && MUTE_DURATIONS_MS.includes(value.durationMs))) {
+          const durations = match[2] === 'drawer-in' ? DRAWER_DURATIONS_MS : match[2] === 'mute' ? MUTE_DURATIONS_MS : [];
+          if (!fields(value, []) && !(fields(value, ['durationMs']) && durations.includes(value.durationMs))) {
             reject(400, 'Invalid ASB session action.'); return;
           }
         }

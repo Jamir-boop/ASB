@@ -243,7 +243,7 @@ Kitty typing is on after `asb bridge install --agy` for agy sessions in a kitty 
 ✓ works. ✗ not yet: the note says what it waits on. "ASB work" means only ASB code is missing. Rename and Archive mean from the board.
 Background counts the commands and subagents that a session runs in the background now. It is an option in Preferences > Appearance and in Android Settings, off by default.
 Usage is the tokens and the API price of the session in the Usage window.
-All apps also have Read and Unread, pins, the drawer, Mute for a time (30 min to Always), Discard, Copy (Absolute or Name), sounds, the GNOME top bar, and the phone. Cards of other machines do not open and have no Discard. All cards have the same two copy choices. For an agent, use Absolute (the compact `asb:<m>/<h>` reference when available). Name copies the session title.
+All apps also have Read and Unread, pins, the drawer (1 hour, 8 hours, 1 day, or Always), Mute for a time (30 min to Always), Discard, Copy (Absolute or Name), sounds, the GNOME top bar, and the phone. Cards of other machines do not open and have no Discard. All cards have the same two copy choices. For an agent, use Absolute (the compact `asb:<m>/<h>` reference when available). Name copies the session title.
 
 ## Install on Linux
 

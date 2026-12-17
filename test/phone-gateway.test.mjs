@@ -15,7 +15,8 @@ import { createPhoneGateway, DEFAULT_PHONE_PORT, PHONE_API_VERSION, phoneSetting
 import { RUNTIME_FILES } from '../scripts/asb-package.mjs';
 import { createMachineGroup } from '../src/machine-group.mjs';
 import { closePeerAgents, PEER_IDLE_SOCKET_MS, peerRequest } from '../src/machine-peers.mjs';
-import { buildSwitchboardDashboard } from '../src/switchboard.mjs';
+import { BIT_INPUT, soundBaseline, soundEvents } from '../src/asb-sounds.mjs';
+import { buildSwitchboardDashboard, PendingTracker } from '../src/switchboard.mjs';
 import { listen, close, freePort, tlsTest as gatewayTest } from './helpers.mjs';
 
 const sha256 = (text) => createHash('sha256').update(text).digest('hex');
@@ -497,6 +498,22 @@ gatewayTest('the activity routes proxy only a valid period, ask for messages wit
   for (const route of ['/phone/v1/activity/thread?period=7d&seat=x', '/phone/v1/activity/thread?period=7d&seat=x&limit=120', '/phone/v1/activity/thread?period=24h&all=1&from=1&to=2', '/api/activity/thread?period=24h&all=1&from=1&to=2', '/phone/v1/activity/thread', '/phone/v1/activity', '/api/activity/thread?period=7d&seat=x',
     '/api/activity/messages?period=7d', '/phone/v1/activity/messages/x']) {
     assert.equal((await request(route, { token })).status, 404, route);
+  }
+  assert.deepEqual(records, []);
+});
+
+gatewayTest('drawer-in forwards only Always and the three allowed durations', async (t) => {
+  const { request, pair, records } = await fixture(t);
+  const token = (await pair()).json.token;
+  const send = (body) => request('/phone/v1/threads/x/drawer-in', { method: 'POST', token, body });
+  for (const body of [{}, { durationMs: 3_600_000 }, { durationMs: 28_800_000 }, { durationMs: 86_400_000 }]) {
+    assert.equal((await send(body)).status, 200);
+    const record = records.pop();
+    assert.deepEqual([record.url, record.body], ['/api/threads/x/drawer-in', JSON.stringify(body)]);
+  }
+  for (const body of [{ durationMs: 1_800_000 }, { durationMs: '3600000' }, { durationMs: 3_600_000, extra: 1 }, [], '', '{']) {
+    const response = await send(body);
+    assert.deepEqual([response.status, response.json], [400, { error: 'Invalid ASB session action.' }]);
   }
   assert.deepEqual(records, []);
 });
@@ -1817,4 +1834,28 @@ gatewayTest('older chat reads have their own per-device budget and do not thrott
   assert.equal((await request(older, { token: other })).status, 200);
   advance(5_000);
   assert.equal((await request(older, { token })).status, 200);
+});
+
+gatewayTest('phone dashboard posts Needs input again at drawer and mute expiry', async (t) => {
+  let dashboard;
+  const { request, pair } = await fixture(t, { reply: (request, response) => {
+    response.writeHead(200, { 'content-type': 'application/json' });
+    response.end(JSON.stringify(dashboard));
+  } });
+  const token = (await pair()).json.token;
+  const now = 1_800_000_000_000;
+  for (const method of ['setDrawer', 'setMuted']) for (const flag of ['questionPending', 'actionRequired']) {
+    const tracker = new PendingTracker(false);
+    const read = async (generatedAtMs) => {
+      dashboard = await tracker.observe({ generatedAtMs, providers: [], threads: [{ id: 'one', state: 'waiting', [flag]: true }] });
+      return (await request('/phone/v1/dashboard', { token })).json.threads;
+    };
+    const baseline = soundBaseline(null, await read(now));
+    await tracker[method](dashboard.threads[0], true, now + 3_600_000, now);
+    const hidden = await read(now + 1);
+    assert.equal(hidden[0].drawerUntilMs, method === 'setDrawer' ? now + 3_600_000 : 0);
+    assert.deepEqual(soundEvents(baseline, hidden), []);
+    const events = soundEvents(soundBaseline(baseline, hidden), await read(now + 3_600_000));
+    assert.deepEqual(events.map(({ kind }) => kind), [BIT_INPUT]);
+  }
 });
