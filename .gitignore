@@ -7,8 +7,7 @@ dist/
 build/
 __pycache__/
 *.py[cod]
-.impeccable/review/
-.impeccable/options/
+.impeccable/
 demo/out/
 demo/.cache/
 
