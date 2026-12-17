@@ -10,6 +10,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ASB_APP_ID } from '../scripts/asb-icon.mjs';
 import { build, checkRuntime, contents, disablePanel, enablePanel, formatStringList, gnomeShellMajor, install, PANEL_UUID, parseStringList, replace, RUNTIME_FILES,
   safeParents, stage, uninstall } from '../scripts/asb-package.mjs';
+// The install adds default features for programs on PATH (agy, pi): these installs must not find the real ones.
+const NO_AGENT_ENV = { ...process.env, PATH: '/nonexistent' };
 
 test('release runtime includes every ASB symbolic icon that the native board loads', async () => {
   const board = await readFile(new URL('../scripts/asb-native.py', import.meta.url), 'utf8');
@@ -207,7 +209,7 @@ test('release payloads are reproducible and the user installer preserves other f
   const dataDir = path.join(home, '.local/share');
   const binDir = path.join(home, '.local/bin');
   const runtime = { nodeExecutable: process.execPath, pythonExecutable: '/usr/bin/python3' };
-  const options = { sourceRoot, dataDir, binDir, check: async () => runtime };
+  const options = { sourceRoot, dataDir, binDir, env: NO_AGENT_ENV, check: async () => runtime };
   await assert.rejects(install({ ...options, check: async () => { throw new Error('Missing GTK.'); } }), /Missing GTK/);
   await assert.rejects(lstat(home), { code: 'ENOENT' });
   await mkdir(binDir, { recursive: true });
@@ -399,7 +401,7 @@ test('an install without the board writes no icon or desktop entry, and uninstal
   const temporary = await mkdtemp(path.join(os.tmpdir(), 'asb-package-engine-only-'));
   t.after(() => rm(temporary, { recursive: true, force: true }));
   const dataDir = path.join(temporary, 'data');
-  const options = { sourceRoot, dataDir, binDir: path.join(temporary, 'bin'),
+  const options = { sourceRoot, dataDir, binDir: path.join(temporary, 'bin'), env: NO_AGENT_ENV,
     check: async () => ({ nodeExecutable: process.execPath, pythonExecutable: '/opt/python3', boardOk: false }) };
   const result = await install(options);
   const icon = path.join(dataDir, 'icons/hicolor/scalable/apps', `${ASB_APP_ID}.svg`);
@@ -419,7 +421,7 @@ test('an install without the board removes the icon and desktop entry of a board
   t.after(() => rm(temporary, { recursive: true, force: true }));
   for (const edited of [false, true]) {
     const dataDir = path.join(temporary, `data-${edited}`);
-    const options = { sourceRoot, dataDir, binDir: path.join(temporary, `bin-${edited}`) };
+    const options = { sourceRoot, dataDir, binDir: path.join(temporary, `bin-${edited}`), env: NO_AGENT_ENV };
     const runtime = { nodeExecutable: process.execPath, pythonExecutable: '/opt/python3' };
     const icon = path.join(dataDir, 'icons/hicolor/scalable/apps', `${ASB_APP_ID}.svg`);
     const desktop = path.join(dataDir, 'applications', `${ASB_APP_ID}.desktop`);
@@ -444,7 +446,7 @@ test('an install without the board removes the icon and desktop entry of a board
 test('safe unknown install-record files stay managed and edited, linked, or unlisted files stay protected', async (t) => {
   const temporary = await mkdtemp(path.join(os.tmpdir(), 'asb-managed-package-'));
   t.after(() => rm(temporary, { recursive: true, force: true }));
-  const options = { sourceRoot, dataDir: path.join(temporary, 'data'), binDir: path.join(temporary, 'bin'),
+  const options = { sourceRoot, dataDir: path.join(temporary, 'data'), binDir: path.join(temporary, 'bin'), env: NO_AGENT_ENV,
     check: async () => ({ nodeExecutable: process.execPath, pythonExecutable: '/usr/bin/python3' }) };
   const current = await install(options);
   const manifestPath = path.join(options.dataDir, 'asb/install.json');
@@ -544,7 +546,7 @@ const panelFolder = (options) => path.join(options.dataDir, 'gnome-shell/extensi
 const panelOptions = async (t) => {
   const temporary = await mkdtemp(path.join(os.tmpdir(), 'asb-panel-package-'));
   t.after(() => rm(temporary, { recursive: true, force: true }));
-  return { sourceRoot, dataDir: path.join(temporary, 'data'), binDir: path.join(temporary, 'bin'),
+  return { sourceRoot, dataDir: path.join(temporary, 'data'), binDir: path.join(temporary, 'bin'), env: NO_AGENT_ENV,
     check: async () => ({ boardOk: false, gnomeShell: 48 }) };
 };
 const copySource = async (folder) => {
