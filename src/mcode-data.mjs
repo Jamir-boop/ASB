@@ -96,12 +96,12 @@ export async function loadMcodeDashboard({ dataDir, nowMs = Date.now(), maxCount
   const since = Math.trunc(nowMs - RECENT_MS);
   const now = Math.trunc(nowMs);
   const [sessionRows, lockRows, questionRows] = await Promise.all([
-    query(databasePath, `select session_id, workspace_dir, title, status, archived, visibility, session_kind,
-      session_type, parent_session_id, created_at_ms, updated_at_ms, extra_data_json, history_relative_dir, columnar_version
-      from local_runtime_sessions where parent_session_id is null and session_kind not in ('task', 'peek', 'cron')
-      and visibility = 'visible' and updated_at_ms >= ${since} order by updated_at_ms desc limit ${limit};`),
-    query(databasePath, `select session_id, owner_id, owner_kind, acquired_at_ms, expires_at_ms
-      from local_runtime_session_locks where owner_kind = 'turn' and expires_at_ms > ${now};`),
+    query(databasePath, `select session_id, workspace_dir, title, status, archived, created_at_ms, updated_at_ms,
+      extra_data_json, history_relative_dir from local_runtime_sessions
+      where parent_session_id is null and session_kind not in ('task', 'peek', 'cron') and visibility = 'visible'
+      and updated_at_ms >= ${since} order by updated_at_ms desc limit ${limit};`),
+    query(databasePath, `select session_id, owner_id, acquired_at_ms from local_runtime_session_locks
+      where owner_kind = 'turn' and expires_at_ms > ${now};`),
     query(databasePath, `select session_id, max(created_at) as created_at from questionnaire_requests
       where status = 'pending' group by session_id;`),
   ]);

@@ -12,7 +12,7 @@ import { agyHome, agyHooksFile, agyHookStatus } from '../src/agy-hook.mjs';
 import { agyMailboxDir, privateAgyMailbox } from '../src/agy-mailbox.mjs';
 import { mcodeDataDir } from '../src/mcode-data.mjs';
 import { changeMcodeMcp, mcodeHooksFile, mcodeHookStatus, mcodeMcpStatus } from '../src/mcode-hook.mjs';
-import { mcodeMailboxDir, privateMcodeMailbox } from '../src/mcode-mailbox.mjs';
+import { mcodeMailboxDir } from '../src/mcode-mailbox.mjs';
 // The tests and the Windows checks use the PATH search by this name.
 export { executable };
 
@@ -598,7 +598,7 @@ async function installMcode(target, root, force, beforeRename) {
 }
 async function uninstallMcode(target, beforeRename) {
   const mailbox = mcodeMailboxDir(target.env);
-  if (mailbox && await info(mailbox) && !await privateMcodeMailbox(mailbox)) throw new Error('ASB will not remove a non-private mcode mailbox.');
+  if (mailbox && await info(mailbox) && !await privateAgyMailbox(mailbox)) throw new Error('ASB will not remove a non-private mcode mailbox.');
   const result = await changeMcodeMcp('remove', target.dataDir, { bundle: target.bundle, beforeRename });
   if (!['removed', 'not installed'].includes(result)) throw new Error(`mcode MCP removal failed: ${result}.`);
   await rm(target.directory, { recursive: true, force: true });

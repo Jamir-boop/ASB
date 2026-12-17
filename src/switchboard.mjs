@@ -1767,9 +1767,9 @@ export function createSwitchboardServer(options = {}) {
       for (const row of loaded.threads || []) {
         if (row.remote) continue;
         delete row.canResume;
-        // Pi and MiniMax Code also open in Windows Terminal with PowerShell 7 on Windows.
+        // Pi also opens in Windows Terminal with PowerShell 7 on Windows.
         const resumePrograms = resumeOptions.platform === 'linux' ? ['kitty', resumeProgram(row.provider)]
-          : resumeOptions.platform === 'win32' && ['pi', 'mcode'].includes(row.provider) ? ['wt', 'pwsh', resumeProgram(row.provider)] : null;
+          : resumeOptions.platform === 'win32' && row.provider === 'pi' ? ['wt', 'pwsh', 'pi'] : null;
         if (resumePrograms && resumeKind(row) && !row.canFocus && !row[PI_LIVE] && !(row.provider === 'mcode' && row.state === 'waiting')
           && (await Promise.all(resumePrograms.map((name) => resumeOptions.findExecutable(name)))).every(Boolean)) row.canResume = true;
         // Only a registered source has a tag.

@@ -430,9 +430,9 @@ loadMcodeDashboard in src/mcode-data.mjs reads the fixed mcode source from mcode
 
 A started session with a live turn lease is Working. The lease needs owner_kind turn, a future expires_at_ms, a strict turn-lease PID, and a live process. Started without that lease is Unknown. Idle records task_complete at updated_at_ms, error records failed, and aborted or interrupted has no end outcome. A pending questionnaire request shows Waiting from its millisecond created_at time. ASB does not read record_json or question text. The watcher accepts runtime-state.sqlite and its WAL.
 
-The phone chat reader shares parsePiChat through an mcode envelope option and reads only a safe, owned messages.jsonl file tail. Usage reads local_runtime_token_usage read-only and keeps the session ID, model, millisecond ts, and token counts. Linux opens mcode --session <id> in kitty; Windows uses asb-mcode-<8 hex> in Windows Terminal with PowerShell 7. A .minimax-<name> source adds --profile <name>. A Working or Waiting row never starts a second mcode. Windows support is built and unit-tested, not yet run on a Windows PC.
+The phone chat reader shares parsePiChat through an mcode envelope option and reads only a safe, owned messages.jsonl file tail. Usage reads local_runtime_token_usage read-only and keeps the session ID, model, millisecond ts, and token counts. Linux opens mcode --session <id> in kitty. A .minimax-<name> source adds --profile <name>. A Working or Waiting row never starts a second mcode. mcode has no Windows support.
 
-The optional Linux hook and Bridge are opt-in only. Setup does not install them. Their backups change only ASB-owned entries in <data>/hooks.json and <data>/mcp.json, not the session store. Phone answers, approvals, rename, and archive are not supported.
+The optional Linux hook and Bridge are opt-in only. Setup does not install them. Their backups change only ASB-owned entries in <data>/hooks.json and <data>/mcp.json, not the session store. In a kitty with remote control on a file socket, the Bridge types each message as keys, as for agy; else the Stop hook takes it from the mailbox. Each message has at most 6000 characters and 60 lines. Phone answers, approvals, rename, and archive are not supported.
 
 ### Session messages
 

@@ -8,7 +8,7 @@ import { once } from 'node:events';
 import { agyProcess, type AgyRecord } from '../../src/antigravity-data.mjs';
 import { AGY_MAILBOX_TTL_MS, takeAgyMailbox } from '../../src/agy-mailbox.mjs';
 import { bindAgy, checkAgyCaller } from '../src/agy';
-import { agyReceiverError, agyRuntime, createAgyHost, promptZone, sameAboveTail } from '../src/agy-host';
+import { agyReceiverError, agyRuntime, createAgyHost, promptLayout, promptZone, sameAboveTail } from '../src/agy-host';
 import { Bridge } from '../src/bridge';
 import { DeliveryRefused } from '../src/delivery';
 import { peers } from '../src/claude';
@@ -21,7 +21,7 @@ const screen = (text = '', tail = '') => `case output\n╭───────�
   text.split('\n').map((line, index) => `│ ${index ? ' ' : '›'} ${line}   │`).join('\n')
 }\n╰───────────╯\n${tail}`;
 
-function fixture(kittyDelivery = true, listenOn = 'unix:/fake/kitty.sock') {
+function fixture(kittyDelivery = true, listenOn = 'unix:/fake/kitty.sock', provider: 'agy' | 'mcode' = 'agy') {
   const root = mkdtempSync('/tmp/asb-agy-');
   const mailbox = join(root, 'asb-agy-mailbox');
   const id = randomUUID();
@@ -43,7 +43,7 @@ function fixture(kittyDelivery = true, listenOn = 'unix:/fake/kitty.sock') {
   let validFocus = true;
   const runStop = () => takeAgyMailbox({ conversationId: id }, env);
   const makeHost = () => createAgyHost({ id, pid: process.pid, mailbox, now: () => time, read: async () => record,
-    kittyDelivery, focus: async () => { checks++; return validFocus ? { listenOn, windowId: '2' } : null; },
+    kittyDelivery, provider, focus: async () => { checks++; return validFocus ? { listenOn, windowId: '2' } : null; },
     exec: async (args: string[], input?: string) => {
       calls.push(args);
       if (input !== undefined) pasted.push(input);
@@ -370,6 +370,54 @@ test('the MCP permission dialog is not an idle prompt with one or two borders', 
   expect(promptZone([title, border, options, hint].join('\n'))).toBeNull();
   expect(promptZone([title, border, options, border, hint].join('\n'))).toBeNull();
   expect(promptZone(`${title}\n${border}\n${options}\n${hint}\n${screen()}`)).toBeNull();
+});
+
+// The mcode prompt in kitty: a hint line above the box, and a count of hidden lines in the top border of a long text.
+const mcodeBorder = '   ───────────────────────────────────────────────────────────────────';
+const mcodeEmpty = ['case output', '   Start · @ file or Plugin · / autocomplete', mcodeBorder, ' ›  Ask Mcode to do anything', mcodeBorder, '',
+  ' ~/proj │ Auto │ ✦ M3.1-Flash · Effort default │ Context 512K'].join('\n');
+const mcodeHi = ['case output', '   Prompt · Enter send · Shift+Enter newline', mcodeBorder, ' ›  hi', mcodeBorder].join('\n');
+const mcodeLong = (tail: string) => ['case output', '   ─── ↑ 48 more ─────────────────────', ` ›  ${tail}`, `    ${tail}`,
+  '   ─────────────────────────────'].join('\n');
+
+test('mcode screen rules: the placeholder is empty, the hint line is not above, and a counted border opens a tail zone', () => {
+  expect(promptZone(mcodeEmpty, 'mcode')).toEqual(['']);
+  expect(promptLayout(mcodeEmpty, 'mcode')).toEqual({ zone: [''], above: 'case output' });
+  expect(promptLayout(mcodeHi, 'mcode')).toEqual({ zone: ['hi'], above: 'case output' });
+  expect(promptLayout(mcodeLong('word word word'), 'mcode'))
+    .toEqual({ zone: ['↑ 48 more lines', 'word word word', 'word word word'], above: 'case output' });
+});
+
+test('agy reads the mcode screens as before', () => {
+  expect(promptLayout(mcodeEmpty)).toEqual({ zone: ['Ask Mcode to do anything'], above: 'case output\n   Start · @ file or Plugin · / autocomplete' });
+  expect(promptLayout(mcodeHi)).toEqual({ zone: ['hi'], above: 'case output\n   Prompt · Enter send · Shift+Enter newline' });
+  expect(promptLayout(mcodeLong('word word word'))).toEqual({ zone: null, above: mcodeLong('word word word') });
+});
+
+linux('mcode types into an empty prompt and verifies a short text with a new hint line and a long text by its tail', async () => {
+  const long = 'word '.repeat(700).trimEnd();
+  for (const [text, typed, verified] of [['hi', mcodeHi, true], [long, mcodeLong('word word word'), true],
+    [long, mcodeLong('word word wrong'), false]] as const) {
+    const f = fixture(true, 'unix:/fake/kitty.sock', 'mcode');
+    try {
+      const id = randomUUID();
+      f.setScreen(mcodeEmpty);
+      f.afterPaste(() => f.setScreen(typed));
+      await f.host.deliver(id, text, true);
+      await f.poll();
+      expect(f.pasted).toEqual([text]);
+      expect(f.calls.filter(args => args[3] === 'send-key')).toHaveLength(verified ? 1 : 0);
+      expect((await f.host.inputs([id])).withdrawn).toEqual(verified ? [] : [{ id, clientId: id, reason: 'paste-unverified' }]);
+    } finally { await f.host.close(); f.close(); }
+  }
+});
+
+linux('mcode refuses a text over the agy limit with its own name', async () => {
+  const f = fixture(true, 'unix:/fake/kitty.sock', 'mcode');
+  try {
+    await expect(f.host.deliver(randomUUID(), 'x'.repeat(6001), true))
+      .rejects.toThrow('mcode accepts at most 6000 characters and 60 lines after control characters are removed.');
+  } finally { await f.host.close(); f.close(); }
 });
 
 linux('a session without kitty typing uses the Stop mailbox without reading the screen', async () => {

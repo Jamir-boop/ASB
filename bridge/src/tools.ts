@@ -22,7 +22,7 @@ export function brief(status: ReturnType<Bridge['status']>) {
   return { ...status, messages: status.messages.slice(0, 5).map(row => Object.fromEntries(Object.entries(row).filter(([, value]) => value !== null))) };
 }
 
-export type ListedSession = { sessionId: string; name: string; agent: 'codex' | 'opencode' | 'agy' | 'pi' | 'claude'; cwd?: string;
+export type ListedSession = { sessionId: string; name: string; agent: 'codex' | 'opencode' | 'agy' | 'pi' | 'mcode' | 'claude'; cwd?: string;
   status: string; startedAt?: string; remote?: boolean; machine?: string } & Partial<ListedReference>;
 
 export async function listSessions(caller: string, configDir: string, nameContains?: string): Promise<ListedSession[]> {

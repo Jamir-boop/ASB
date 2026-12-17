@@ -8,14 +8,11 @@ import { mcodeProcess, mcodeRecordsDir, readMcodeRecords } from '../../src/mcode
 import { agyProcessStart, type AgyIdentity, type AgyRecord } from '../../src/antigravity-data.mjs';
 import { mcodeMailboxDir } from '../../src/mcode-mailbox.mjs';
 import { Bridge, policySchema } from './bridge';
-import { mcodeReceiverError, agyRuntime, cleanAgyMailbox } from './agy-host';
-import { createMcodeHost } from './mcode-host';
+import { mcodeReceiverError, agyRuntime, cleanAgyMailbox, createAgyHost } from './agy-host';
 import { peers, privateDirectory } from './claude';
 import { brief, listSessions, listSessionsInput, sendMessage, sendMessageInput, statusBrief } from './tools';
 import { version } from './version';
 
-// Stop delivery uses the mailbox and mcode hook.
-const MCODE_KITTY_DELIVERY = false;
 const NO_RECORD = 'ASB has no mcode hook record for this process. The ASB mcode hook writes its first record on the first turn.';
 
 
@@ -35,7 +32,7 @@ function socketDirectory(env: NodeJS.ProcessEnv) {
   return directory;
 }
 
-type Bound = { bridge: Bridge; host: ReturnType<typeof createMcodeHost>; stateAtMs: number };
+type Bound = { bridge: Bridge; host: ReturnType<typeof createAgyHost>; stateAtMs: number };
 
 export function bindMcode({ identity, env, home, kittyDelivery, pid = process.pid, now = Date.now,
   read = () => readMcodeRecords(mcodeRecordsDir(env, home), home), startOf = agyProcessStart, installed = () => true }:
@@ -88,7 +85,7 @@ export function bindMcode({ identity, env, home, kittyDelivery, pid = process.pi
     const id = record.conversationId;
     if (receiver && receiver.bridge.threadId !== id) await release();
     if (!receiver) {
-      const host = createMcodeHost({ id, pid, mailbox, read: () => readBound(id), kittyDelivery, now });
+      const host = createAgyHost({ id, pid, mailbox, read: () => readBound(id), provider: 'mcode', kittyDelivery, now });
       let bridge: Bridge | undefined;
       try {
         bridge = new Bridge(id, config, state, '', host);
@@ -129,7 +126,7 @@ export function bindMcode({ identity, env, home, kittyDelivery, pid = process.pi
 
 async function main() {
   const env = process.env, home = homedir();
-  const binding = bindMcode({ identity: await mcodeProcess(process.pid), env, home, kittyDelivery: MCODE_KITTY_DELIVERY,
+  const binding = bindMcode({ identity: await mcodeProcess(process.pid), env, home, kittyDelivery: true,
     installed: () => existsSync(import.meta.path) });
   const server = new McpServer({ name: 'asb-bridge', version }, { instructions: 'Message other agents.' });
   const result = (value: unknown) => ({ content: [{ type: 'text' as const, text: JSON.stringify(value) }] });

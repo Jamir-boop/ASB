@@ -5,8 +5,8 @@ ASB has its own release series.
 ## Unreleased
 
 - Added: ASB lists MiniMax Code sessions read-only from its v2 SQLite store, with live turn state, pending questions, phone chat, usage, and an original icon. The search filter `mcode:` selects MiniMax Code.
-- Added: ASB opens MiniMax Code sessions in kitty on Linux and Windows Terminal on Windows. Windows support is built and unit-tested, not yet run on a Windows PC.
-- Added: Explicit mcode hook and ASB Bridge 0.15.0 installation with backups. It is off by default and never changes the mcode session store.
+- Added: ASB opens MiniMax Code sessions in kitty on Linux.
+- Added: Explicit mcode hook and ASB Bridge 0.15.0 installation with backups. It is off by default and never changes the mcode session store. The Bridge types messages into an mcode in kitty, as for agy (at most 6000 characters and 60 lines).
 
 - Fixed: The board again marks OpenCode sessions that the official OpenCode desktop app shows.
 

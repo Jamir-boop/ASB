@@ -28,22 +28,37 @@ export function agyRuntime(record: AgyRecord | undefined): Runtime {
 }
 
 const isPromptBorder = (line: string) => /^[─━═╭╮╰╯│┃ ]{10,}$/.test(line) && /[─━═]/.test(line);
+// A long mcode prompt shows the count of hidden lines in its top border.
+const MCODE_MORE_BORDER = /^\s*─+ ↑ (\d+) more ─+\s*$/;
+type Provider = 'agy' | 'mcode';
 
-export function promptZone(screen: string): string[] | null {
+function promptBox(screen: string, provider: Provider) {
   const lines = screen.trimEnd().split('\n');
-  const borders = lines.flatMap((line, i) => isPromptBorder(line) ? [i] : []);
+  const borders = lines.flatMap((line, i) => isPromptBorder(line) || provider === 'mcode' && MCODE_MORE_BORDER.test(line) ? [i] : []);
   const top = borders.at(-2), bottom = borders.at(-1);
   if (top === undefined || bottom === undefined || bottom - top < 2 || /allow calling this tool\?/i.test(screen)
-    || /allow once|permission required|run this command\?|submit answers|select an option/i.test(lines.slice(top).join('\n'))) return null;
-  return lines.slice(top + 1, bottom).map(line => line.replace(/^[ │┃>›❯]+/, '').replace(/[ │┃]+$/, ''));
+    || /allow once|permission required|run this command\?|submit answers|select an option/i.test(lines.slice(top).join('\n'))) {
+    return { lines, top: undefined, zone: null };
+  }
+  const zone = lines.slice(top + 1, bottom).map(line => line.replace(/^[ │┃>›❯]+/, '').replace(/[ │┃]+$/, ''));
+  if (provider !== 'mcode') return { lines, top, zone };
+  const more = MCODE_MORE_BORDER.exec(lines[top]!);
+  // The `↑ N more lines` head lets typedAsOne verify a long text by its tail.
+  if (more) return { lines, top, zone: [`↑ ${more[1]} more lines`, ...zone] };
+  return { lines, top, zone: zone.length === 1 && zone[0] === 'Ask Mcode to do anything' ? [''] : zone };
+}
+
+export function promptZone(screen: string, provider: Provider = 'agy'): string[] | null {
+  return promptBox(screen, provider).zone;
 }
 
 // The prompt lines and the screen above the prompt border (a new turn that started there changes it).
-export function promptLayout(screen: string): { zone: string[] | null; above: string } {
-  const lines = screen.trimEnd().split('\n');
-  const zone = promptZone(screen);
-  const bottom = lines.findLastIndex(isPromptBorder);
-  return { zone, above: zone ? lines.slice(0, bottom - zone.length - 1).join('\n') : lines.join('\n') };
+export function promptLayout(screen: string, provider: Provider = 'agy'): { zone: string[] | null; above: string } {
+  const { lines, top, zone } = promptBox(screen, provider);
+  if (!zone || top === undefined) return { zone, above: lines.join('\n') };
+  // The mcode hint line above a plain top border changes while you type; a long prompt has none.
+  const hint = provider === 'mcode' && isPromptBorder(lines[top]!) ? 1 : 0;
+  return { zone, above: lines.slice(0, top - hint).join('\n') };
 }
 
 const oldEnough = (record: AgyRecord | undefined, now: number) => record && (record.event === 'Stop' || record.event === 'SessionStart')
@@ -95,7 +110,7 @@ export function kitty(args: string[], input?: string): Promise<string> {
   });
 }
 
-export type AgyHostParts = {
+type AgyHostParts = {
   id: string;
   pid: number;
   mailbox: string | null;
@@ -105,7 +120,7 @@ export type AgyHostParts = {
   exec?: typeof kitty;
   wait?: (ms: number) => Promise<unknown>;
   now?: () => number;
-  provider?: 'agy' | 'mcode';
+  provider?: Provider;
 };
 type Waiting = { id: string; text: string; message: boolean; expires: number; checkpoint?: AgyQueue['checkpoint'];
   published?: true; typingStarted?: true; goneAt?: number; takenAt?: number; returnedAt?: number };
@@ -172,7 +187,7 @@ export function createAgyHost({ id, pid, mailbox, read, kittyDelivery, focus = a
       return !closed && sameEvent(gate, current) && Boolean(sameTarget(gate, current)) && Boolean(oldEnough(current, now()));
     };
     // `layout`: the prompt lines and the lines above the prompt border (a turn started there).
-    const layout = (text: string) => ({ ...promptLayout(text) });
+    const layout = (text: string) => ({ ...promptLayout(text, provider) });
     // The prompt layout now when it is empty and idle and the session is unchanged, else null.
     const ready = async () => {
       try {
@@ -329,9 +344,7 @@ export function createAgyHost({ id, pid, mailbox, read, kittyDelivery, focus = a
     async runtime() { return agyRuntime(await read()); },
     async deliver(inputId, text, message = false, queue, phone = false) {
       const clean = typedAgyText(text, phone);
-      const valid = provider === 'mcode' ? typeof clean === 'string' && clean.length > 0 && clean.length <= 12000
-        && clean.split('\n').length <= 60 && !/[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test(clean) : safeAgyText(clean);
-      if (closed || !valid) throw new DeliveryRefused(`${provider} does not accept this message length or its control characters.`);
+      if (closed || !safeAgyText(clean)) throw new DeliveryRefused(`${provider} accepts at most 6000 characters and 60 lines after control characters are removed.`);
       known.add(inputId);
       if (queue?.expiresAt != null && now() >= queue.expiresAt) {
         results.withdrawn.push({ id: inputId, clientId: inputId, reason: 'receiver-closed' });
