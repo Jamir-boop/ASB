@@ -56,8 +56,8 @@ export function promptZone(screen: string, provider: Provider = 'agy'): string[]
 export function promptLayout(screen: string, provider: Provider = 'agy'): { zone: string[] | null; above: string } {
   const { lines, top, zone } = promptBox(screen, provider);
   if (!zone || top === undefined) return { zone, above: lines.join('\n') };
-  // The mcode hint line above a plain top border changes while you type; a long prompt has none.
-  const hint = provider === 'mcode' && isPromptBorder(lines[top]!) ? 1 : 0;
+  // mcode shows a hint line above the top border that changes while you type.
+  const hint = provider === 'mcode' ? 1 : 0;
   return { zone, above: lines.slice(0, top - hint).join('\n') };
 }
 

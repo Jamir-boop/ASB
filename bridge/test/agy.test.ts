@@ -377,7 +377,7 @@ const mcodeBorder = '   ──────────────────�
 const mcodeEmpty = ['case output', '   Start · @ file or Plugin · / autocomplete', mcodeBorder, ' ›  Ask Mcode to do anything', mcodeBorder, '',
   ' ~/proj │ Auto │ ✦ M3.1-Flash · Effort default │ Context 512K'].join('\n');
 const mcodeHi = ['case output', '   Prompt · Enter send · Shift+Enter newline', mcodeBorder, ' ›  hi', mcodeBorder].join('\n');
-const mcodeLong = (tail: string) => ['case output', '   ─── ↑ 48 more ─────────────────────', ` ›  ${tail}`, `    ${tail}`,
+const mcodeLong = (tail: string) => ['case output', '   Long draft · Ctrl+G edit · Enter send', '   ─── ↑ 48 more ─────────────────────', ` ›  ${tail}`, `    ${tail}`,
   '   ─────────────────────────────'].join('\n');
 
 test('mcode screen rules: the placeholder is empty, the hint line is not above, and a counted border opens a tail zone', () => {
