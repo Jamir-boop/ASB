@@ -55,7 +55,7 @@ Keep the ASB name in native app identity and the approved Palatine disc icon. Ke
 
 The user approved option 2, Column Flow, from `.impeccable/options/index.html`. Those five studies use sample data and retain their original review notes. They are historical evidence, not current product authority.
 
-The current implementation is in `scripts/asb-native.py` and `src/switchboard.mjs`. Native mock captures are in `.impeccable/review/horizontal/`. `ASB.md` records runtime, data limits, controls, and checks. `DESIGN.md` records the native design system; `.impeccable/briefs/column-flow.md` records this surface.
+The current implementation is in `scripts/asb-native.py` and `src/switchboard.mjs`. Native mock captures are in `.impeccable/review/horizontal/`. `ASB.md` records runtime, data limits, controls, and checks. `DESIGN.md` records the native design system. The `.impeccable/` paths above, including the Column Flow brief (`.impeccable/briefs/column-flow.md`), are local design files that git does not track.
 
 ## Product Principles
 
