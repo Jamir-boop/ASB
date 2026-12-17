@@ -10,7 +10,8 @@ export { listSessionsInput, sendMessageInput };
 
 export function agentLabel(entrypoint: string | undefined) {
   return entrypoint === 'codex-asb-bridge' ? 'codex' as const : entrypoint === 'opencode-asb-bridge' ? 'opencode' as const
-    : entrypoint === 'agy-asb-bridge' ? 'agy' as const : entrypoint === 'pi-asb-bridge' ? 'pi' as const : 'claude' as const;
+    : entrypoint === 'agy-asb-bridge' ? 'agy' as const : entrypoint === 'pi-asb-bridge' ? 'pi' as const
+      : entrypoint === 'mcode-asb-bridge' ? 'mcode' as const : 'claude' as const;
 }
 
 // startedAt in whole seconds: the sort below uses the milliseconds of the peer row, so the order does not change.

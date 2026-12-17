@@ -47,7 +47,8 @@ export function providerIcon(provider) {
     return provider === 'codex' ? 'asb-openai-symbolic.svg'
         : provider === 'opencode' ? 'asb-opencode-symbolic.svg'
         : provider === 'antigravity' ? 'asb-antigravity-symbolic.svg'
-        : provider === 'pi' ? 'asb-pi-symbolic.svg' : 'asb-claude-symbolic.svg';
+        : provider === 'pi' ? 'asb-pi-symbolic.svg'
+        : provider === 'mcode' ? 'asb-mcode-symbolic.svg' : 'asb-claude-symbolic.svg';
 }
 
 export function runtimePath(env, home) {

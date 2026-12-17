@@ -10,7 +10,7 @@ import { loadSwitchboardClaudeThreads, claudeRemoteDeepLink, claudeRemoteStatus,
 import { normalizeDashboardThreads } from './insights.mjs';
 import { AGY_QUIET_REASON, AGY_TRANSCRIPT_PATH, agyRecordsDir, answerAgyInKitty, approveAgyInKitty, focusAgyInKitty, loadAntigravityDashboard, watchAgyApproval } from './antigravity-data.mjs';
 import { focusPiInKitty, focusPiInWindowsTerminal, loadPiDashboard, PI_LIVE, PI_SESSION_FILE, piAgentDir, piRecordsDir, piSessionsDir } from './pi-data.mjs';
-import { MCODE_HISTORY_FILE } from './mcode-data.mjs';
+import { loadMcodeDashboard, MCODE_HISTORY_FILE, mcodeDataDir } from './mcode-data.mjs';
 import { loadOpenCodeDashboard, invalidateOpenCodeData, retainOpenCodeDataScopes, opencodeBridgeId, defaultOpenCodeStateDir, OPENCODE_APPROVAL_WAIT, OPENCODE_QUESTION_WAIT } from './opencode-data.mjs';
 import { checkOpenTarget, createAsbServer } from './asb-server.mjs';
 import { claudeHookStatus, hookTargets, phoneHookLauncher } from './claude-hook.mjs';
@@ -199,7 +199,7 @@ export function switchboardWatchPaths({ homeDir = os.homedir(), appDir = default
   codexDir = path.join(homeDir, '.codex'), projectsDir = path.join(homeDir, '.claude', 'projects'),
   openCodeDir = path.join(process.env.XDG_DATA_HOME || path.join(homeDir, '.local', 'share'), 'opencode'),
   agyDir = path.join(process.env.XDG_STATE_HOME || path.join(homeDir, '.local', 'state'), 'asb', 'agy'),
-  piDir = piSessionsDir({ homeDir }), piLiveDir = piRecordsDir(process.env, homeDir) } = {}) {
+  piDir = piSessionsDir({ homeDir }), piLiveDir = piRecordsDir(process.env, homeDir), mcodeDir = mcodeDataDir({ homeDir }) } = {}) {
   const directoryOrFile = (pattern) => (filename, event) => !filename || pattern.test(path.basename(filename))
     || (event === 'rename' && !path.extname(path.basename(filename)));
   return [
@@ -225,6 +225,8 @@ export function switchboardWatchPaths({ homeDir = os.homedir(), appDir = default
       acceptEvent: (filename) => !filename || /^[0-9a-f-]{36}\.(?:json|title)$/i.test(filename) },
     { path: piDir, source: 'pi', recursive: true, optional: true, acceptEvent: directoryOrFile(/\.jsonl$/) },
     { path: piLiveDir, source: 'pi', optional: true, acceptEvent: (filename) => !filename || /^[A-Za-z0-9_-]{1,128}\.json$/.test(filename) },
+    { path: path.join(mcodeDir, 'v2', 'sqlite'), source: 'mcode', optional: true,
+      acceptEvent: (filename) => !filename || /^runtime-state\.sqlite(?:-wal)?$/.test(filename) },
   ];
 }
 
@@ -431,7 +433,8 @@ export function buildSwitchboardDashboard(threads, providers = [], nowMs = Date.
           sourceShowMarker: thread.sourceShowMarker } : {}),
         provider: isCodex ? 'codex' : thread.provider,
         providerLabel: isCodex ? (surface === 'cli' ? 'Codex CLI' : 'Codex') : thread.provider === 'opencode' ? 'OpenCode'
-          : thread.provider === 'antigravity' ? 'Antigravity CLI' : thread.provider === 'pi' ? 'Pi' : surface === 'cli' ? 'Claude Code CLI' : 'Claude Desktop Code',
+          : thread.provider === 'antigravity' ? 'Antigravity CLI' : thread.provider === 'pi' ? 'Pi'
+            : thread.provider === 'mcode' ? 'MiniMax Code' : surface === 'cli' ? 'Claude Code CLI' : 'Claude Desktop Code',
         surface,
         machineId: machine.machineId,
         machineName: machine.machineName,
@@ -723,6 +726,7 @@ export async function loadSwitchboardDashboard({
     if (source.provider === 'opencode') return loadOpenCode({ ...sourceOptions, nowMs, maxCount: 5000 });
     if (source.provider === 'antigravity') return loadAntigravityDashboard({ dataDir: source.dataDir, nowMs });
     if (source.provider === 'pi') return loadPiDashboard({ dataDir: source.dataDir, nowMs, ...(procDir ? { procDir } : {}) });
+    if (source.provider === 'mcode') return loadMcodeDashboard({ dataDir: source.dataDir, nowMs });
     return source.provider === 'codex' ? loadCodex({
       ...codexOptions, ...sourceOptions, nowMs, fileScan: providerScan,
       codexNativeReadEnabled: true,
@@ -1430,7 +1434,8 @@ export function createSwitchboardServer(options = {}) {
     const codex = new Set();
     const agy = new Set();
     const pi = new Set();
-    if (!machine.machineId) return { live, desktop, cli, opencode, codex, agy, pi };
+    const mcode = new Set();
+    if (!machine.machineId) return { live, desktop, cli, opencode, codex, agy, pi, mcode };
     // Each folder once per scan, keyed by its real path (the folder path when it does not resolve), so a home that a Desktop
     // source and a non-Desktop Bridge share is not read twice; every record still feeds its own set.
     const reads = new Map();
@@ -1485,15 +1490,21 @@ export function createSwitchboardServer(options = {}) {
           && typeof record.sessionId === 'string') pi.add(record.sessionId);
       }
     }
-    return { live, desktop, cli, opencode, codex, agy, pi };
+    if (threads.some((row) => !row.remote && row.provider === 'mcode')) {
+      for (const record of await recordsOf(path.join(codexRegistryHome(), 'sessions'))) {
+        if (typeof record.messagingSocketPath === 'string' && record.entrypoint === 'mcode-asb-bridge'
+          && typeof record.sessionId === 'string') mcode.add(record.sessionId);
+      }
+    }
+    return { live, desktop, cli, opencode, codex, agy, pi, mcode };
   };
   const nextStepBinder = typeof options.bindMemberTarget === 'function' ? options.bindMemberTarget : defaultBinder;
   // The homes where the receiving engine looks for the target of an exact member send: a CLI or Desktop Code session
   // only in its own source home, a Codex task in the homes that the relay serves.
   const targetHomes = async (type, source) => ['claude-cli', 'claude-local'].includes(type) ? [path.dirname(source.projectsDir || DEFAULT_CLAUDE_PROJECTS_DIR)]
     : type === 'opencode' ? [await openCodeBridgeHome()]
-      // A Codex, agy, or Pi receiver registers in a Claude config home of the relay.
-      : type === 'codex' || type === 'agy' || type === 'pi'
+      // These CLI receivers register in a Claude config home of the relay.
+      : ['codex', 'agy', 'pi', 'mcode'].includes(type)
         ? options.machineRelay ? (await options.machineRelay.homes(registeredLoad ? await registry.read() : [])).homes.map((home) => home.path) : []
         : [];
   const sourceWatchPaths = async () => {
@@ -1505,8 +1516,8 @@ export function createSwitchboardServer(options = {}) {
       ...sources.filter((source) => source.enabled).flatMap((source) => switchboardWatchPaths(
         source.provider === 'codex' ? { codexDir: source.dataDir } : source.provider === 'opencode' ? { openCodeDir: source.dataDir }
           : source.provider === 'antigravity' ? { agyDir: source.dataDir } : source.provider === 'pi' ? { piDir: source.dataDir }
-            : { appDir: source.dataDir, projectsDir: source.projectsDir }).filter((spec) =>
-            spec.source === (['codex', 'opencode', 'antigravity', 'pi'].includes(source.provider) ? source.provider : 'claude'))),
+            : source.provider === 'mcode' ? { mcodeDir: source.dataDir } : { appDir: source.dataDir, projectsDir: source.projectsDir }).filter((spec) =>
+            spec.source === (['codex', 'opencode', 'antigravity', 'pi', 'mcode'].includes(source.provider) ? source.provider : 'claude'))),
     ];
   };
   // The check reads the rows of the server made below; it runs only after a request.
@@ -1573,9 +1584,11 @@ export function createSwitchboardServer(options = {}) {
     const agyRow = row.provider === 'antigravity' && !row.archived && !row.remoteCache && row.isSubagent !== true;
     // A Pi row takes a message only while the sidecar of its ASB Pi extension has a live receiver.
     const piRow = row.provider === 'pi' && !row.archived && !row.remoteCache;
+    const mcodeRow = row.provider === 'mcode' && !row.archived && !row.remoteCache;
     const live = desktopRow ? inboxes.live.has(row.externalId) : openCodeRow ? inboxes.opencode.has(opencodeBridgeId(String(row.externalId)))
-      : codexRow ? inboxes.codex.has(row.externalId) : agyRow ? inboxes.agy.has(row.externalId) : piRow ? inboxes.pi.has(row.externalId) : false;
-    return { supported: desktopRow || openCodeRow || codexRow || agyRow || piRow, live };
+      : codexRow ? inboxes.codex.has(row.externalId) : agyRow ? inboxes.agy.has(row.externalId)
+        : piRow ? inboxes.pi.has(row.externalId) : mcodeRow ? inboxes.mcode.has(row.externalId) : false;
+    return { supported: desktopRow || openCodeRow || codexRow || agyRow || piRow || mcodeRow, live };
   };
   const resolveSession = async (request, dashboard, context) => {
     const result = resolveSessionReference(request, context ?? await referenceContext(dashboard));
@@ -1601,7 +1614,7 @@ export function createSwitchboardServer(options = {}) {
   } };
   const resumeKind = (row) => !row.remote && !row.remoteCache && !row.archived && row.surface === 'cli'
     && (row.provider === 'codex' || (row.provider === 'antigravity' && !row.isSubagent) || (row.provider === 'pi' && Boolean(row[PI_SESSION_FILE]))
-      || (row.provider === 'claude-desktop-code' && row.chat === true && !row[SHARED_CLI]));
+      || row.provider === 'mcode' || (row.provider === 'claude-desktop-code' && row.chat === true && !row[SHARED_CLI]));
   const limitedOpen = createOpenLimit(options.sessionResume?.now);
   const resumeRow = async (row, context) => {
     const source = context.sources.find((item) => item.id === row.sourceId && item.enabled);
@@ -1609,7 +1622,8 @@ export function createSwitchboardServer(options = {}) {
     if (!resumeKind(row) || !source || source.provider !== row.provider || (row[SOURCE_DIR] && source.dataDir !== row[SOURCE_DIR])) return refused;
     const claude = row.provider === 'claude-desktop-code';
     const inboxes = await liveDesktopInboxes(context.sources, context.machine, [row]);
-    if (inboxStatus(row, inboxes).live || row.state === 'working' || row.canFocus || row[PI_LIVE] || (claude && inboxes.cli.has(row.externalId))) {
+    if (inboxStatus(row, inboxes).live || row.state === 'working' || row.provider === 'mcode' && row.state === 'waiting'
+      || row.canFocus || row[PI_LIVE] || (claude && inboxes.cli.has(row.externalId))) {
       return { result: 'live' };
     }
     if (claude && context.threads.some((app) => !app.remote && app.surface === 'app'
@@ -1753,10 +1767,10 @@ export function createSwitchboardServer(options = {}) {
       for (const row of loaded.threads || []) {
         if (row.remote) continue;
         delete row.canResume;
-        // Pi also opens in Windows Terminal with PowerShell 7 on Windows.
+        // Pi and MiniMax Code also open in Windows Terminal with PowerShell 7 on Windows.
         const resumePrograms = resumeOptions.platform === 'linux' ? ['kitty', resumeProgram(row.provider)]
-          : resumeOptions.platform === 'win32' && row.provider === 'pi' ? ['wt', 'pwsh', 'pi'] : null;
-        if (resumePrograms && resumeKind(row) && !row.canFocus && !row[PI_LIVE]
+          : resumeOptions.platform === 'win32' && ['pi', 'mcode'].includes(row.provider) ? ['wt', 'pwsh', resumeProgram(row.provider)] : null;
+        if (resumePrograms && resumeKind(row) && !row.canFocus && !row[PI_LIVE] && !(row.provider === 'mcode' && row.state === 'waiting')
           && (await Promise.all(resumePrograms.map((name) => resumeOptions.findExecutable(name)))).every(Boolean)) row.canResume = true;
         // Only a registered source has a tag.
         const scopeTag = tags.get(row.sourceId);
@@ -1844,7 +1858,7 @@ export function createSwitchboardServer(options = {}) {
         // Codex row when it marks the row `chat` (a resolvable rollout).
         const supported = memberValue !== null && ((row.provider === 'claude-desktop-code'
           && (row.surface === 'app' || (row.surface === 'cli' && (row.chat === true || memberValue === true))))
-          || ((row.provider === 'opencode' || row.provider === 'codex' || row.provider === 'pi') && row.chat === true)
+          || ((row.provider === 'opencode' || row.provider === 'codex' || row.provider === 'pi' || row.provider === 'mcode') && row.chat === true)
           || row.provider === 'antigravity');
         row.canMessage = supported && memberValue === true;
         if (row.canMessage && row[MEMBER_FILES]) row.canAttach = true;

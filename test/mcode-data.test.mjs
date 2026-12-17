@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { loadMcodeDashboard, MCODE_HISTORY_FILE, mcodeDataDir } from '../src/mcode-data.mjs';
-import { buildSwitchboardDashboard } from '../src/switchboard.mjs';
+import { buildSwitchboardDashboard, loadSwitchboardDashboard, switchboardWatchPaths } from '../src/switchboard.mjs';
 
 const nowMs = Date.parse('2026-12-17T12:00:00Z');
 const dayMs = 86_400_000;
@@ -162,4 +162,19 @@ test('maxCount keeps the newest rows and one bad row is skipped', async (t) => {
   addSession(database, 4, { session_id: 'bad-id', updated_at_ms: nowMs });
   const result = await loadMcodeDashboard({ dataDir, nowMs, maxCount: 3 });
   assert.deepEqual(result.threads.map((row) => row.externalId), [id(2), id(3)]);
+});
+
+
+test('the source loader keeps mcode labels and the watcher accepts only its database and WAL', async (t) => {
+  const { dataDir, database } = await fixture(t);
+  addSession(database, 1);
+  const dashboard = await loadSwitchboardDashboard({ sources: [{ id: 'mcode', provider: 'mcode', label: 'MiniMax Code',
+    dataDir, launcher: '', enabled: true, builtin: true }], nowMs });
+  assert.deepEqual([dashboard.providers[0].status, dashboard.threads.length], ['ready', 1]);
+  assert.deepEqual([dashboard.threads[0].sourceId, dashboard.threads[0].providerLabel, dashboard.threads[0].chat],
+    ['mcode', 'MiniMax Code', true]);
+  const spec = switchboardWatchPaths({ mcodeDir: dataDir }).find((item) => item.source === 'mcode');
+  assert.deepEqual([spec.path, spec.optional], [path.join(dataDir, 'v2', 'sqlite'), true]);
+  assert.deepEqual(['runtime-state.sqlite', 'runtime-state.sqlite-wal', 'other.sqlite', ''].map((name) => spec.acceptEvent(name)),
+    [true, true, false, true]);
 });

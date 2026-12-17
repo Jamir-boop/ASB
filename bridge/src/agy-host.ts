@@ -21,6 +21,7 @@ export type WithdrawnReason = 'agy-not-at-stop' | 'expired-in-mailbox' | 'paste-
 const PASTED_CHUNK = /^\s*\[Pasted\s+text\s+#\d+\s+(?:(\d+)\s+chars?|\+(\d+)\s+lines?)\]/;
 const PASTE_CHUNK_LIMIT = 2048;
 export const agyReceiverError = 'This agy conversation has no active ASB receiver or another receiver already registered it.';
+export const mcodeReceiverError = 'This MiniMax Code session has no active ASB receiver or another receiver already registered it.';
 
 export function agyRuntime(record: AgyRecord | undefined): Runtime {
   return { status: !record ? 'unknown' : record.background || record.state === 'working' || record.state === 'question' ? 'busy' : 'idle', mode: 'unknown' };
@@ -94,7 +95,7 @@ export function kitty(args: string[], input?: string): Promise<string> {
   });
 }
 
-type AgyHostParts = {
+export type AgyHostParts = {
   id: string;
   pid: number;
   mailbox: string | null;
@@ -104,6 +105,7 @@ type AgyHostParts = {
   exec?: typeof kitty;
   wait?: (ms: number) => Promise<unknown>;
   now?: () => number;
+  provider?: 'agy' | 'mcode';
 };
 type Waiting = { id: string; text: string; message: boolean; expires: number; checkpoint?: AgyQueue['checkpoint'];
   published?: true; typingStarted?: true; goneAt?: number; takenAt?: number; returnedAt?: number };
@@ -111,7 +113,7 @@ type Outcome = 'consumed' | 'lost' | 'withdrawn';
 type Settled = { id: string; clientId: string; reason?: WithdrawnReason };
 
 export function createAgyHost({ id, pid, mailbox, read, kittyDelivery, focus = agyFocusTarget, exec = kitty,
-  wait = Bun.sleep, now = Date.now }: AgyHostParts): Host & { poll(record: AgyRecord | undefined): Promise<void>; close(): Promise<void> } {
+  wait = Bun.sleep, now = Date.now, provider = 'agy' }: AgyHostParts): Host & { poll(record: AgyRecord | undefined): Promise<void>; close(): Promise<void> } {
   const base = mailbox && join(mailbox, id);
   const waiting: Waiting[] = [];
   const results: Record<Outcome, Settled[]> = { consumed: [], lost: [], withdrawn: [] };
@@ -320,13 +322,16 @@ export function createAgyHost({ id, pid, mailbox, read, kittyDelivery, focus = a
   }
 
   return {
-    entrypoint: 'agy-asb-bridge', transport: 'agy', remoteAgent: 'claude',
-    identity: { pid }, nameBase: cwd => bridgeNameBase('agy', undefined, cwd), extraRow: { agyConversationId: id },
-    receiverError: agyReceiverError,
+    entrypoint: provider === 'mcode' ? 'mcode-asb-bridge' : 'agy-asb-bridge', transport: provider, remoteAgent: 'claude',
+    identity: { pid }, nameBase: cwd => bridgeNameBase(provider, undefined, cwd),
+    extraRow: provider === 'mcode' ? { mcodeSessionId: id } : { agyConversationId: id },
+    receiverError: provider === 'mcode' ? mcodeReceiverError : agyReceiverError,
     async runtime() { return agyRuntime(await read()); },
     async deliver(inputId, text, message = false, queue, phone = false) {
       const clean = typedAgyText(text, phone);
-      if (closed || !safeAgyText(clean)) throw new DeliveryRefused('agy accepts at most 6000 characters and 60 lines after control characters are removed.');
+      const valid = provider === 'mcode' ? typeof clean === 'string' && clean.length > 0 && clean.length <= 12000
+        && clean.split('\n').length <= 60 && !/[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test(clean) : safeAgyText(clean);
+      if (closed || !valid) throw new DeliveryRefused(`${provider} does not accept this message length or its control characters.`);
       known.add(inputId);
       if (queue?.expiresAt != null && now() >= queue.expiresAt) {
         results.withdrawn.push({ id: inputId, clientId: inputId, reason: 'receiver-closed' });

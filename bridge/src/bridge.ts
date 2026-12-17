@@ -47,7 +47,7 @@ export type AgyQueue = { expiresAt: number | null; checkpoint(expiresAt: number 
 
 // Policy, receipts, idle notices, limits, and hop chains stay in Bridge and do not depend on the host.
 export type Host = {
-  entrypoint: 'codex-asb-bridge' | 'opencode-asb-bridge' | 'agy-asb-bridge' | 'pi-asb-bridge';
+  entrypoint: 'codex-asb-bridge' | 'opencode-asb-bridge' | 'agy-asb-bridge' | 'pi-asb-bridge' | 'mcode-asb-bridge';
   transport: string;
   remoteAgent: 'codex' | 'claude';
   identity: { pid: number };
@@ -283,7 +283,7 @@ export class Bridge {
         extra: this.host.extraRow,
       });
       if (this.closing) throw new Error('Receiver is closing');
-      if (this.host.transport === 'agy') {
+      if (this.host.transport === 'agy' || this.host.transport === 'mcode') {
         // Only rows with a checkpoint are safe to resume. Do not route them or admit them a second time.
         for (const message of this.db.query<Message & { desktop_input_id: string }, []>(`SELECT * FROM messages WHERE direction='in' AND status='accepted'
           AND expires_at IS NOT NULL AND desktop_input_id IS NOT NULL ORDER BY expires_at,rowid`).all()) {
@@ -343,7 +343,7 @@ export class Bridge {
     const delivered: Message[] = [];
     const withdrawn = this.db.transaction(() => {
       for (const input of inputs.consumed) {
-        if (this.host.transport === 'agy') {
+        if (this.host.transport === 'agy' || this.host.transport === 'mcode') {
           const released = this.db.query<Message, [string | null]>(
             "SELECT * FROM messages WHERE direction='in' AND desktop_input_id=? AND status='accepted' AND released_from_hold=1 AND awaiting_input=1",
           ).get(input.clientId);

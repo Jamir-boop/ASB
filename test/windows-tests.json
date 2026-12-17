@@ -50,7 +50,7 @@
   "test/agy-chat.test.mjs",
   "test/pi-chat.test.mjs",
   "test/pi-data.test.mjs",
-  "test/pi-extension.test.mjs",
+  "test/mcode-chat.test.mjs","test/mcode-data.test.mjs","test/usage-mcode.test.mjs","test/pi-extension.test.mjs",
   "test/session-resume.test.mjs",
   "test/phone-files.test.mjs",
   "test/test-home.test.mjs"

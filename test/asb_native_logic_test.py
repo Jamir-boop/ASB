@@ -3387,39 +3387,61 @@ class NativeLogicChecks(unittest.TestCase):
             for entry in (window.data_dir, window.launcher):
                 entry.set_editable.assert_called_with(True)
 
-    def test_pi_name_icon_order_query_and_fixed_source(self):
+    def test_pi_and_mcode_name_icon_order_query_and_fixed_source(self):
         self.assertEqual(asb.APP_NAMES["pi"], "Pi")
+        self.assertEqual(asb.APP_NAMES["mcode"], "MiniMax Code")
         self.assertEqual(asb.provider_icon("pi"), "asb-pi-symbolic")
+        self.assertEqual(asb.provider_icon("mcode"), "asb-mcode-symbolic")
         self.assertEqual(asb.ACTIVITY_APP_ICONS["pi"], "asb-pi-symbolic")
-        self.assertEqual(asb.APP_ORDER, ("codex", "claude-desktop-code", "opencode", "pi"))
+        self.assertEqual(asb.ACTIVITY_APP_ICONS["mcode"], "asb-mcode-symbolic")
+        self.assertEqual(asb.ACTIVITY_APP_LABELS["mcode"], "MiniMax Code")
+        self.assertEqual(asb.ACTIVITY_APP_COLORS["mcode"], "#e0705a")
+        self.assertEqual(asb.USAGE_APPS, ("codex", "claude", "opencode", "antigravity", "grok", "pi", "mcode"))
+        self.assertEqual(asb.APP_ORDER, ("codex", "claude-desktop-code", "opencode", "pi", "mcode"))
         self.assertEqual(asb.order_of("pi"), 3)
+        self.assertEqual(asb.order_of("mcode"), 4)
         for prefix in ("pi:", " PI : "):
             self.assertEqual(asb.provider_query(prefix + "FIND", "codex"), ("find", "pi"))
+        for prefix in ("mcode:", " MCODE : "):
+            self.assertEqual(asb.provider_query(prefix + "FIND", "codex"), ("find", "mcode"))
         body = SCOPE["source_form_body"]
         for enabled in (True, False):
             self.assertEqual(body("pi", "Pi", "/state/asb/pi", "", enabled, "pi"),
                              {"source": {"id": "pi", "provider": "pi", "label": "Pi", "dataDir": "/state/asb/pi",
                                          "launcher": "", "enabled": enabled}})
-        for identity in ("", "opencode", "pi-2"):
-            with self.subTest(identity=identity), self.assertRaises(ValueError):
-                body("pi", "Pi", "/state/asb/pi", "", True, identity)
+            self.assertEqual(body("mcode", "MiniMax Code", "/state/asb/minimax", "", enabled, "mcode"),
+                             {"source": {"id": "mcode", "provider": "mcode", "label": "MiniMax Code", "dataDir": "/state/asb/minimax",
+                                         "launcher": "", "enabled": enabled}})
+        for provider, label, data_dir, identities in (("pi", "Pi", "/state/asb/pi", ("", "opencode", "pi-2")),
+                                                       ("mcode", "MiniMax Code", "/state/asb/minimax", ("", "opencode", "mcode-2"))):
+            for identity in identities:
+                with self.subTest(provider=provider, identity=identity), self.assertRaises(ValueError):
+                    body(provider, label, data_dir, "", True, identity)
         fixture = ProfileSyncChecks()
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
         window = fixture.editor()
-        default = {"id": "pi", "provider": "pi", "label": "Pi", "builtin": True,
-                   "enabled": True, "launcher": "", "dataDir": "/state/asb/pi"}
+        pi_default = {"id": "pi", "provider": "pi", "label": "Pi", "builtin": True,
+                      "enabled": True, "launcher": "", "dataDir": "/state/asb/pi"}
+        mcode_default = {"id": "mcode", "provider": "mcode", "label": "MiniMax Code", "builtin": True,
+                         "enabled": True, "launcher": "", "dataDir": "/state/asb/minimax"}
         with patch.dict(SCOPE, {"Gtk": SimpleNamespace(AccessibleProperty=SimpleNamespace(LABEL=0, DESCRIPTION=1, KEY_SHORTCUTS=3), AccessibleState=SimpleNamespace(BUSY=0))}):
-            window.sources = [default]
-            window.set_form(default)
+            window.sources = [pi_default, mcode_default]
+            window.set_form(pi_default)
             self.assertEqual(window.fixed_provider, "pi")
             window.provider_fixed_name.set_label.assert_called_with("Pi")
             window.launcher_fixed.set_subtitle.assert_called_with("Not used: ASB opens Pi sessions in kitty or Windows Terminal.")
             window.provider.set_visible.assert_called_with(False)
             for entry in (window.data_dir, window.launcher):
                 entry.set_editable.assert_called_with(False)
+            window.set_form(mcode_default)
+            self.assertEqual(window.fixed_provider, "mcode")
+            window.provider_fixed_name.set_label.assert_called_with("MiniMax Code")
+            window.launcher_fixed.set_subtitle.assert_called_with("Not used: ASB opens MiniMax Code sessions in kitty or Windows Terminal.")
         self.assertEqual(asb.no_open_title({"provider": "pi", "surface": "cli"}),
                          "ASB cannot open this Pi session. Open Pi in a terminal.")
+        self.assertEqual(asb.no_open_title({"provider": "mcode", "surface": "cli"}),
+                         "ASB cannot open this MiniMax Code session. Open MiniMax Code in a terminal.")
 
     def test_only_the_default_antigravity_source_can_be_edited(self):
         body = SCOPE["source_form_body"]

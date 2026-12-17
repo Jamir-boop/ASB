@@ -37,6 +37,7 @@ test('provider icons follow the board fallback', () => {
   assert.equal(model.providerIcon('opencode'), 'asb-opencode-symbolic.svg');
   assert.equal(model.providerIcon('antigravity'), 'asb-antigravity-symbolic.svg');
   assert.equal(model.providerIcon('pi'), 'asb-pi-symbolic.svg');
+  assert.equal(model.providerIcon('mcode'), 'asb-mcode-symbolic.svg');
   for (const value of ['claude-desktop-code', 'other', '', null]) assert.equal(model.providerIcon(value), 'asb-claude-symbolic.svg');
 });
 

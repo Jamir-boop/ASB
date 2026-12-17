@@ -15,7 +15,7 @@ const editable = ['provider', 'label', 'dataDir', 'launcher', 'enabled', 'projec
 const revision = (value) => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 const object = (value) => value && typeof value === 'object' && !Array.isArray(value);
 const failure = (code, message, details = {}) => Object.assign(new Error(message), { code, ...details });
-const usage = 'Usage: asb agent status [--json] | peers [--json] | sources list [--json] | sources get <id|name> [--json] | sources add --file <json-file|-> [--json] | sources update <id|name> --file <json-file|-> [--json] | sources remove <id|name> [--json] | resolve-session <reference> [--source <source-id>] [--json] | open-session <reference> [--wait <seconds>] [--json] | claude-wait | codex-wait | agy-hook <event> | agy-hook install|remove|status [--file <path>] [--json] | claude-hook install|remove|status [--config-dir <dir>] [--json] | codex-hook install|remove|status [--codex-home <dir>] [--json]';
+const usage = 'Usage: asb agent status [--json] | peers [--json] | sources list [--json] | sources get <id|name> [--json] | sources add --file <json-file|-> [--json] | sources update <id|name> --file <json-file|-> [--json] | sources remove <id|name> [--json] | resolve-session <reference> [--source <source-id>] [--json] | open-session <reference> [--wait <seconds>] [--json] | claude-wait | codex-wait | agy-hook <event> | agy-hook install|remove|status [--file <path>] [--json] | mcode-hook install|remove|status [--file <path>] [--data-dir <dir>] [--json] | claude-hook install|remove|status [--config-dir <dir>] [--json] | codex-hook install|remove|status [--codex-home <dir>] [--json]';
 const SOURCE_ID = /^[a-z0-9][a-z0-9-]{0,79}$/;
 
 function parseArgs(args) {
@@ -543,8 +543,11 @@ export async function main(args = process.argv.slice(2), { verificationMs } = {}
   if (args.length === 1 && args[0] === 'claude-wait') { await claudeWait('claude'); return 0; }
   if (args.length === 1 && args[0] === 'codex-wait') { await claudeWait('codex'); return 0; }
   if (args[0] === 'agy-hook' && ['install', 'remove', 'status'].includes(args[1])) return agyHookSetup(args.slice(1));
+  if (args[0] === 'mcode-hook' && ['install', 'remove', 'status'].includes(args[1]))
+    return (await import('../src/mcode-hook.mjs')).mcodeHookSetup(args.slice(1));
   if (args[0] === 'agy-hook') return (await import('./asb-agy-hook.mjs')).agyHook(args.slice(1));
   if (args[0] === 'agy-title') return (await import('./asb-agy-hook.mjs')).agyTitle();
+  if (args[0] === 'mcode-hook') return (await import('./asb-mcode-hook.mjs')).mcodeHook(args.slice(1));
   if (args[0] === 'claude-hook') return claudeHook(args.slice(1));
   if (args[0] === 'codex-hook') return codexHook(args.slice(1));
   let runtime;

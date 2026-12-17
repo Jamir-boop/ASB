@@ -147,3 +147,52 @@ test('pi: a live Pi process with the session file in its argv is live', { skip: 
   }
   assert.deepEqual(await resumeSession(piRow, '', { ...piIo, ...options, spawn: assert.fail }), { result: 'live' });
 });
+
+
+const mcodeRow = { provider: 'mcode', cwd: '/some folder', externalId: 'mvs_00000000000000000000000000000001', title: 'Fix it' };
+
+test('mcode: Linux opens the session ID and passes only a profile-style source folder', async () => {
+  assert.equal(resumeProgram('mcode'), 'mcode');
+  for (const [dataDir, suffix] of [['/home/test/.minimax', []], ['/home/test/.minimax-work', ['--profile', 'work']]]) {
+    const spawn = fakeChild((...args) => {
+      assert.deepEqual(args, ['/bin/kitty', ['--directory', mcodeRow.cwd, '/bin/mcode', '--session', mcodeRow.externalId, ...suffix],
+        { env: { ...process.env }, detached: true, stdio: 'ignore' }]);
+    });
+    assert.equal((await resumeSession(mcodeRow, dataDir, { ...io, spawn })).result, 'opened');
+  }
+});
+
+test('mcode: Windows opens a named Windows Terminal window with its profile and doubled quotes', async () => {
+  const row = { ...mcodeRow, cwd: 'C:\\work' };
+  const findExecutable = (name) => ({ wt: 'C:\\wt.exe', pwsh: 'C:\\pwsh.exe', mcode: "C:\\o'neil\\mcode.cmd" })[name] || '';
+  const spawn = fakeChild((program, args, options) => {
+    assert.equal(program, 'C:\\wt.exe');
+    assert.deepEqual(args.slice(0, -1), ['-w', 'asb-mcode-00000000', 'new-tab', '-d', 'C:\\work', '--title', 'MiniMax Code: Fix it',
+      '--suppressApplicationTitle', 'C:\\pwsh.exe', '-NoExit', '-EncodedCommand']);
+    assert.equal(Buffer.from(args.at(-1), 'base64').toString('utf16le'),
+      "& 'C:\\o''neil\\mcode.cmd' --session 'mvs_00000000000000000000000000000001' --profile 'work'");
+    assert.deepEqual(options, { env: { ...process.env }, detached: true, stdio: 'ignore', windowsHide: false });
+  });
+  assert.equal((await resumeSession(row, 'C:\\Users\\test\\.minimax-work', { ...io, platform: 'win32', findExecutable, spawn })).result, 'opened');
+});
+
+test('mcode: rejects a bad ID, other platforms, and missing programs', async () => {
+  for (const [row, options, message] of [
+    [{ ...mcodeRow, externalId: 'mvs_bad' }, {}, 'ASB cannot open this session.'],
+    [mcodeRow, { platform: 'darwin' }, 'Opening MiniMax Code sessions needs kitty on Linux or Windows Terminal on Windows.'],
+    [mcodeRow, { findExecutable: (name) => name === 'kitty' ? '/kitty' : '' }, 'mcode is not installed.'],
+  ]) assert.deepEqual(await resumeSession(row, '', { ...io, ...options, spawn: assert.fail }), { result: 'refused', message });
+});
+
+test('mcode: a live mcode process with the exact session ID is live', { skip: process.platform === 'win32' && 'needs /proc' }, async (t) => {
+  const procDir = await mkdtemp(path.join(os.tmpdir(), 'fake-mcode-proc-'));
+  t.after(() => rm(procDir, { force: true, recursive: true }));
+  await mkdir(path.join(procDir, '101'));
+  const cmdline = path.join(procDir, '101', 'cmdline');
+  const options = { procDir, uid: process.getuid() };
+  await writeFile(cmdline, ['/usr/bin/mcode', '--session', `${mcodeRow.externalId}x`].join('\0'));
+  assert.equal(await liveSessionProcess('mcode', mcodeRow.externalId, options), false);
+  await writeFile(cmdline, ['/usr/bin/mcode', '--session', mcodeRow.externalId].join('\0'));
+  assert.equal(await liveSessionProcess('mcode', mcodeRow.externalId, options), true);
+  assert.deepEqual(await resumeSession(mcodeRow, '', { ...io, ...options, spawn: assert.fail }), { result: 'live' });
+});
