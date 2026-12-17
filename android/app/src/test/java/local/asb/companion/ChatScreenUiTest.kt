@@ -23,6 +23,7 @@ import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onParent
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
@@ -443,6 +444,38 @@ class ChatScreenUiTest {
         val after = send.assertIsDisplayed().getUnclippedBoundsInRoot()
         assertEquals(before, after)
         assertFalse(textShown("Made-up reply 1"))
+    }
+
+    @Config(qualifiers = "w380dp-h840dp-mdpi")
+    @Test fun transcriptExtendsBehindComposerAndKeepsLastReplyAndJumpClear() {
+        chatBody = (1..30).joinToString(",", """{"turns":[""", """],"more":false}""") {
+            """{"role":"assistant","text":"Made-up reply $it","atMs":$it,"cut":false}"""
+        }
+        show()
+        compose.waitUntil(20_000) { textShown("Made-up reply 30") }
+        val list = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex))
+        val field = compose.onNode(hasSetTextAction())
+        val composer = field.onParent()
+        fun checkEnd() {
+            val band = composer.getUnclippedBoundsInRoot()
+            val viewport = list.getUnclippedBoundsInRoot()
+            val last = compose.onNodeWithText("Made-up reply 30").assertIsDisplayed().getUnclippedBoundsInRoot()
+            assertEquals(viewport.bottom, band.bottom)
+            assertTrue("$last $band $viewport", last.top >= viewport.top && last.bottom <= band.top - 16.dp)
+        }
+        checkEnd()
+        assertFalse(composer.fetchSemanticsNode().layoutInfo.getModifierInfo().any {
+            it.modifier.javaClass.simpleName.contains("Background")
+        })
+        val before = composer.getUnclippedBoundsInRoot()
+        field.performTextInput("First line\nSecond line\nThird line")
+        checkEnd()
+        val grown = composer.getUnclippedBoundsInRoot()
+        assertTrue(grown.top < before.top)
+        list.performScrollToIndex(0)
+        compose.waitUntil(20_000) { descriptionShown("Jump to latest") }
+        val arrow = compose.onNodeWithContentDescription("Jump to latest").assertIsDisplayed()
+        assertTrue(arrow.getUnclippedBoundsInRoot().bottom <= grown.top)
     }
 
     @Test fun largeMarkdownTableRendersAndScrollsWithoutCrashing() {

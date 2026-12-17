@@ -86,6 +86,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -477,10 +478,13 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
             list.scrollToItem(count - keys.size + requestIndex)
         } else scrollToEnd(list, count - 1)
     }
+    var composerHeight by remember(list, row?.canMessage) { mutableIntStateOf(0) }
+    // Measure against the inset applied in composition, not the next animation frame from onSizeChanged.
+    val appliedHeight by rememberUpdatedState(composerHeight)
     val keepEndOnResize = remember(list) {
         var height = 0
         Modifier.layout { measurable, constraints ->
-            val newHeight = constraints.maxHeight
+            val newHeight = constraints.maxHeight - appliedHeight
             if (height > 0 && newHeight != height && latestRequestKeys.isNotEmpty()) armEpoch++
             // Read the old scroll state before the smaller viewport makes more content scrollable.
             if (height > 0 && newHeight < height && !list.canScrollForward && !fingerDown && latestRequestKeys.isEmpty()) {
@@ -699,10 +703,12 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                 }
             }
             val shownPending = if (readable && !state.off && !state.none) pending else emptyList()
-            if (reply != null || requestKeys.isNotEmpty() || shownPending.isNotEmpty()) {
-                // The weight goes on the Column's direct child; on the inner list it would not reach the Column, and the list
-                // would push the composer off the screen.
-                Box(Modifier.weight(1f).fillMaxWidth()) {
+            val hasList = reply != null || requestKeys.isNotEmpty() || shownPending.isNotEmpty()
+            val canMessage = row?.canMessage
+            val messageLimit = phoneMessageLimit(row?.provider)
+            val composerInset = with(density) { composerHeight.toDp() }
+            Box(if (hasList || readable) Modifier.weight(1f).fillMaxWidth() else Modifier.fillMaxWidth()) {
+                if (hasList) {
                     if (reply != null && reply.turns.isEmpty() && requestKeys.isEmpty() && shownPending.isEmpty()) {
                         Text(CHAT_EMPTY, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp, color = colors.muted,
                             modifier = Modifier.padding(16.dp))
@@ -711,7 +717,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                         val keys = remember(entries) { chatEntryKeys(entries) }
                         SelectionContainer(Modifier.fillMaxSize()) {
                             LazyColumn(state = list, modifier = Modifier.fillMaxSize().then(keepEndOnResize).then(listTouch),
-                                contentPadding = PaddingValues(vertical = 16.dp),
+                                contentPadding = PaddingValues(top = 16.dp, bottom = 16.dp + composerInset),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 if (reply?.older != null) item(key = "more") {
                                     OlderTurnsButton(loadingOlder, failedOlder, colors, loadOlder)
@@ -788,17 +794,13 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                                 hasNewReply = false
                             }
                         },
-                        modifier = Modifier.align(Alignment.BottomEnd),
+                        modifier = Modifier.align(Alignment.BottomEnd).padding(bottom = composerInset),
                     )
                 }
-            } else if (readable) {
-                // The list's space is kept while the first read loads, so the composer starts at the bottom and does not jump down.
-                Box(Modifier.weight(1f))
-            }
-            val canMessage = row?.canMessage
-            val messageLimit = phoneMessageLimit(row?.provider)
-            when {
-                canMessage == true -> MessageComposer(composer, working, field, mention, limit = messageLimit, atPrompt = !readable,
+                if (canMessage == true) MessageComposer(composer, working, field, mention,
+                    modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { composerHeight = it.height }
+                        .semantics { isTraversalGroup = true; traversalIndex = 1f },
+                    limit = messageLimit, atPrompt = !readable,
                     messageLabel = if (row.question != null && questionKey != null) "Message (not the answer)" else "Message",
                     cannotReachPc = failureNotice != null && reply != null, onDismissMention = dismissMention,
                     attach = filesAvailable && row.canAttach, onAttach = onAttach,
@@ -881,20 +883,20 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                         }
                     }
                 })
-                // An older PC sends no canMessage field: no composer and no line.
-                canMessage == false -> {
-                    chatFooterLine(row, machineName)?.let {
-                        Text(it, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp, color = colors.muted,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp)
-                                .semantics { liveRegion = LiveRegionMode.Polite })
-                    }
-                    if (openOnPcOffered(row)) {
-                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Button(onClick = runOpenOnPc, enabled = !opening, shape = MaterialTheme.shapes.small,
-                                modifier = Modifier.heightIn(min = 48.dp)) {
-                                Text(if (opening) OPENING else OPEN_ON_PC, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                            }
+            }
+            // An older PC sends no canMessage field: no composer and no line.
+            if (canMessage == false) {
+                chatFooterLine(row, machineName)?.let {
+                    Text(it, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp, color = colors.muted,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp)
+                            .semantics { liveRegion = LiveRegionMode.Polite })
+                }
+                if (openOnPcOffered(row)) {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Button(onClick = runOpenOnPc, enabled = !opening, shape = MaterialTheme.shapes.small,
+                            modifier = Modifier.heightIn(min = 48.dp)) {
+                            Text(if (opening) OPENING else OPEN_ON_PC, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }

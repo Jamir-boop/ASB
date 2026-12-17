@@ -261,7 +261,7 @@ internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFi
     attach: Boolean = false, onAttach: (AttachmentKind) -> Unit = {}, onRemoveAttachment: (String) -> Unit = {},
     onDismissMention: () -> Unit = {}, showRefusalOpen: Boolean = false, openingOnPc: Boolean = false,
     openOnPcNote: String = "", onOpenOnPc: () -> Unit = {}, cannotReachPc: Boolean = false,
-    messageLabel: String = "Message") {
+    messageLabel: String = "Message", modifier: Modifier = Modifier) {
     val colors = activityColors()
     val disabledSend = remember(colors) { disabledSendButtonColors(colors) }
     var attachMenu by remember { mutableStateOf(false) }
@@ -277,22 +277,23 @@ internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFi
     SideEffect { previousKeys = attachmentKeys }
     val growth = if (reduced || attachmentKeys != previousKeys) Modifier else
         Modifier.animateContentSize(tween(180, easing = FastOutSlowInEasing), alignment = Alignment.BottomStart)
-    Column(Modifier.fillMaxWidth().then(growth)
+    val plate = Modifier.background(colors.background, RoundedCornerShape(8.dp)).padding(horizontal = 8.dp)
+    Column(modifier.fillMaxWidth().then(growth)
         .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (mention.shown) MentionList(mention, colors, onPick, onDismissMention)
         if (composer.draftCut) {
             Text(DRAFT_CUT_NOTICE, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp, color = colors.error,
-                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                modifier = plate.semantics { liveRegion = LiveRegionMode.Polite })
         }
         draftCountText(count, limit)?.let { counter ->
             Text(counter, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp,
                 color = if (overLimit || atLimit) colors.error else colors.muted, textAlign = TextAlign.End,
-                modifier = Modifier.fillMaxWidth())
+                modifier = Modifier.align(Alignment.End).then(plate))
         }
         if (overLimit) {
             Text(draftOverLimitNotice(limit), fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp, color = colors.error,
-                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                modifier = plate.semantics { liveRegion = LiveRegionMode.Polite })
         } else if (atLimit) {
             Box(Modifier.semantics {
                 liveRegion = LiveRegionMode.Polite
@@ -303,16 +304,16 @@ internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFi
             DraftAttachmentChips(composer.attachments, composer.locked, colors, onRemoveAttachment)
         }
         if (composer.attachNote.isNotEmpty()) Text(composer.attachNote, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp,
-            color = colors.muted, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            color = colors.muted, modifier = plate.semantics { liveRegion = LiveRegionMode.Polite })
         if (mention.note.isNotEmpty()) Text(mention.note, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp,
-            color = colors.muted, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            color = colors.muted, modifier = plate.semantics { liveRegion = LiveRegionMode.Polite })
         composer.note(working, atPrompt)?.let { note ->
             if (composer.noteIsError()) {
                 Text(note, fontSize = 13.sp, lineHeight = 20.sp, color = colors.error,
-                    modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite })
+                    modifier = plate.semantics { liveRegion = LiveRegionMode.Polite })
             } else {
                 Text(note, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp, color = colors.muted,
-                    modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite })
+                    modifier = plate.semantics { liveRegion = LiveRegionMode.Polite })
             }
         }
         if (!reduced && composer.status == ComposerStatus.Sending && composer.attachments.none { it.progress != null }) {
@@ -335,10 +336,10 @@ internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFi
         }
         if (openOnPcNote.isNotEmpty()) {
             Text(openOnPcNote, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp, color = colors.muted,
-                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                modifier = plate.semantics { liveRegion = LiveRegionMode.Polite })
         }
         if (cannotReachPc) Text(CHAT_CANNOT_REACH_PC, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp,
-            color = colors.muted)
+            color = colors.muted, modifier = plate)
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.text)
             val fieldShape = RoundedCornerShape(24.dp)
@@ -412,7 +413,8 @@ private fun DraftAttachmentChips(items: List<PickedAttachment>, locked: Boolean,
         for (item in items) {
             val sizeLabel = if (item.size >= 0L) ", ${fileSizeText(item.size)}" else ""
             val progressLabel = item.progress?.let { " · ${(it.coerceIn(0f, 1f) * 100f).roundToInt()}%" }.orEmpty()
-            Column(Modifier.border(1.dp, colors.divider, RoundedCornerShape(6.dp))
+            Column(Modifier.background(colors.background, RoundedCornerShape(6.dp))
+                .border(1.dp, colors.divider, RoundedCornerShape(6.dp))
                 .padding(start = 8.dp, end = 2.dp, top = 2.dp, bottom = 2.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("${item.name}$sizeLabel$progressLabel", fontSize = 11.sp, color = colors.text,
