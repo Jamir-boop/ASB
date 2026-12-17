@@ -44,6 +44,22 @@ test('install appends to user hook groups, a second install is unchanged, and re
   assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), foreign);
 });
 
+test('a hooks.json without a top-level hooks object is invalid to mcode, so ASB never writes it; other top-level keys stay', async (t) => {
+  const dir = await temp(t), flat = path.join(dir, 'flat.json'), enabled = path.join(dir, 'enabled.json'), absent = path.join(dir, 'new.json');
+  const flatText = JSON.stringify({ description: 'made-up', Stop: [{ matcher: '*', hooks: [{ type: 'command', command: 'notify-send done' }] }] });
+  await writeFile(flat, flatText);
+  for (const action of ['install', 'remove']) {
+    assert.equal(await changeMcodeHook(action, flat, { launcher: LAUNCHER, platform: 'linux' }), 'invalid settings');
+  }
+  assert.equal(await mcodeHookStatus(flat), 'invalid settings');
+  assert.equal(await readFile(flat, 'utf8'), flatText);
+  await writeFile(enabled, JSON.stringify({ enabled: false, hooks: {} }));
+  assert.equal(await changeMcodeHook('install', enabled, { launcher: LAUNCHER, platform: 'linux' }), 'installed');
+  assert.equal(JSON.parse(await readFile(enabled, 'utf8')).enabled, false);
+  assert.equal(await changeMcodeHook('install', absent, { launcher: LAUNCHER, platform: 'linux' }), 'installed');
+  assert.deepEqual(Object.keys(JSON.parse(await readFile(absent, 'utf8'))), ['hooks']);
+});
+
 test('hook records keep the kitty fields of the live mcode process on every event', async (t) => {
   const dir = await temp(t), read = mcodeTree(400, '4377321');
   const hook = (event) => ({ hook_event_name: event, session_id: ID, cwd: '/work/demo' });

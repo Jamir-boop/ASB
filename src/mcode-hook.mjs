@@ -17,7 +17,8 @@ export function mcodeHookEntry(launcher) {
   return Object.fromEntries(EVENTS.map((event) => [event, [group(event, launcher)]]));
 }
 
-const documentHooks = (document) => object(document?.hooks) ? document.hooks : document || {};
+// mcode's user hooks.json must have a top-level `hooks` object (the flat form is only for plugin hook files).
+const documentHooks = (document) => document?.hooks || {};
 function ownHandlers(document) {
   return Object.values(documentHooks(document)).flatMap((groups) => Array.isArray(groups)
     ? groups.flatMap((group) => Array.isArray(group?.hooks) ? group.hooks.filter(ownHandler) : []) : []);
@@ -37,12 +38,7 @@ function withoutMine(document) {
   return result;
 }
 
-function nextDocument(original, hooks) {
-  if (object(original?.hooks)) return { ...original, hooks };
-  const metadata = Object.fromEntries(['modules', 'description'].filter((key) => original?.[key] !== undefined)
-    .map((key) => [key, original[key]]));
-  return { ...metadata, hooks };
-}
+const nextDocument = (original, hooks) => ({ ...original, hooks });
 
 async function readJson(file) {
   const entry = await fs.lstat(file).catch((error) => error);
@@ -55,7 +51,7 @@ async function readJson(file) {
   if (!info.isFile() || info.size > MAX_SETTINGS_BYTES) throw new Error('Invalid mcode hooks file.');
   let value;
   try { value = JSON.parse(await fs.readFile(real, 'utf8')); } catch { throw new Error('Invalid mcode hooks file.'); }
-  if (!object(value)) throw new Error('Invalid mcode hooks file.');
+  if (!object(value) || !object(value.hooks)) throw new Error('Invalid mcode hooks file.');
   return { file: real, info, value };
 }
 
