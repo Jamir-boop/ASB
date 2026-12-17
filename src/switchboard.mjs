@@ -9,7 +9,7 @@ import { loadSwitchboardClaudeThreads, claudeRemoteDeepLink, claudeRemoteStatus,
   invalidateClaudeRemoteData, isClaudeRemoteCacheEvent, shutdownClaudeRemoteParser } from './claude-remote-data.mjs';
 import { normalizeDashboardThreads } from './insights.mjs';
 import { AGY_QUIET_REASON, AGY_TRANSCRIPT_PATH, agyRecordsDir, answerAgyInKitty, approveAgyInKitty, focusAgyInKitty, loadAntigravityDashboard, watchAgyApproval } from './antigravity-data.mjs';
-import { focusPiInKitty, loadPiDashboard, PI_SESSION_FILE, piAgentDir, piRecordsDir, piSessionsDir } from './pi-data.mjs';
+import { focusPiInKitty, focusPiInWindowsTerminal, loadPiDashboard, PI_LIVE, PI_SESSION_FILE, piAgentDir, piRecordsDir, piSessionsDir } from './pi-data.mjs';
 import { loadOpenCodeDashboard, invalidateOpenCodeData, retainOpenCodeDataScopes, opencodeBridgeId, defaultOpenCodeStateDir, OPENCODE_APPROVAL_WAIT, OPENCODE_QUESTION_WAIT } from './opencode-data.mjs';
 import { checkOpenTarget, createAsbServer } from './asb-server.mjs';
 import { claudeHookStatus, hookTargets, phoneHookLauncher } from './claude-hook.mjs';
@@ -516,6 +516,7 @@ export function buildSwitchboardDashboard(threads, providers = [], nowMs = Date.
       const piFile = thread.provider === 'pi' && thread.remote !== true && !thread.remoteCache
         && typeof thread[PI_SESSION_FILE] === 'string' && thread[PI_SESSION_FILE] ? thread[PI_SESSION_FILE] : '';
       if (piFile) Object.defineProperty(row, PI_SESSION_FILE, { value: piFile });
+      if (piFile && thread.live === true) Object.defineProperty(row, PI_LIVE, { value: true });
       if (row[CLI_SESSION_IDS]?.length) row.chat = true;
       else if (thread.provider === 'opencode' && thread.remote !== true) row.chat = true;
       else if (isCodex && thread.remote !== true && !thread.archived && thread.source !== 'claude-remote-cache'
@@ -863,6 +864,10 @@ export async function openSwitchboardThread(thread, options = {}) {
       ? { ...result, raise: { window: { pid: result.kittyPid, ...(result.title ? { title: result.title } : {}) } } } : result;
   }
   if (thread.provider === 'pi' && thread.canFocus === true && thread.remote !== true) {
+    if ((options.platform ?? process.platform) === 'win32') {
+      return focusPiInWindowsTerminal({ id: thread.externalId, startOf: options.startOf, findExecutable: options.findExecutable, spawn: options.spawn,
+        ...(options.piRecordsDir ? { dataDir: options.piRecordsDir } : {}) });
+    }
     const result = await focusPiInKitty({ id: thread.externalId, procDir: options.procDir, startOf: options.startOf,
       ...(options.piRecordsDir ? { dataDir: options.piRecordsDir } : {}), ...(options.exec ? { exec: options.exec } : {}) });
     return { ...result, ...(raiseWindow(result) || {}) };
@@ -1598,7 +1603,7 @@ export function createSwitchboardServer(options = {}) {
     if (!resumeKind(row) || !source || source.provider !== row.provider || (row[SOURCE_DIR] && source.dataDir !== row[SOURCE_DIR])) return refused;
     const claude = row.provider === 'claude-desktop-code';
     const inboxes = await liveDesktopInboxes(context.sources, context.machine, [row]);
-    if (inboxStatus(row, inboxes).live || row.state === 'working' || row.canFocus || (claude && inboxes.cli.has(row.externalId))) {
+    if (inboxStatus(row, inboxes).live || row.state === 'working' || row.canFocus || row[PI_LIVE] || (claude && inboxes.cli.has(row.externalId))) {
       return { result: 'live' };
     }
     if (claude && context.threads.some((app) => !app.remote && app.surface === 'app'
@@ -1745,7 +1750,7 @@ export function createSwitchboardServer(options = {}) {
         // Pi also opens in Windows Terminal with PowerShell 7 on Windows.
         const resumePrograms = resumeOptions.platform === 'linux' ? ['kitty', resumeProgram(row.provider)]
           : resumeOptions.platform === 'win32' && row.provider === 'pi' ? ['wt', 'pwsh', 'pi'] : null;
-        if (resumePrograms && resumeKind(row) && !row.canFocus
+        if (resumePrograms && resumeKind(row) && !row.canFocus && !row[PI_LIVE]
           && (await Promise.all(resumePrograms.map((name) => resumeOptions.findExecutable(name)))).every(Boolean)) row.canResume = true;
         // Only a registered source has a tag.
         const scopeTag = tags.get(row.sourceId);

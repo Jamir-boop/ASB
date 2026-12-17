@@ -1,3 +1,5 @@
+import { spawn as spawnChild } from 'node:child_process';
+import { once } from 'node:events';
 import { lstat, open, readdir } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -5,13 +7,16 @@ import { claudeTitle, mapWithConcurrency, projectNameFromCwd } from './claude-da
 import { processStart } from './claude-registry.mjs';
 import { AGY_LISTEN_ON, agyFocusTarget, focusKittyTarget, kittyAncestor, readRecord, windowsProcessStart } from './antigravity-data.mjs';
 import { defaultKitty } from './kitty-window.mjs';
-import { recordsDir } from './platform-paths.mjs';
+import { findExecutable as locate, recordsDir } from './platform-paths.mjs';
 import { expandHome } from './usage-antigravity.mjs';
 
 export const PI_SESSION_FILE = Symbol('piSessionFile');
 // The Pi session IDs that ASB uses as a record file name: Pi's UUIDs and the custom IDs of `--session-id` with no path text.
 export const PI_SESSION_ID = /^[A-Za-z0-9_-]{1,128}$/;
 export const PI_FOCUS_ERROR = 'ASB could not focus this Pi session in kitty.';
+export const PI_WT_FOCUS_ERROR = 'ASB could not focus this Pi session in Windows Terminal.';
+// The hidden mark of a row with a valid live record: ASB never starts a second Pi on its session file.
+export const PI_LIVE = Symbol('piLive');
 const RECENT_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_BYTES = 64 * 1024 * 1024;
 const MAX_RECORDS = 500;
@@ -92,6 +97,21 @@ export async function focusPiInKitty({ dataDir = piRecordsDir(), id, procDir = '
   return { opened: true, method: 'pi-kitty-focus', kittyPid: target.kittyPid, title };
 }
 
+// Windows Terminal has no tab lookup: a command on the named window that ASB opened the session in brings that window to the front.
+export async function focusPiInWindowsTerminal({ dataDir = piRecordsDir(), id, startOf = windowsProcessStart,
+  findExecutable = (name) => locate(name, { platform: 'win32' }), spawn = spawnChild }) {
+  try {
+    if (typeof id !== 'string' || !PI_SESSION_ID.test(id)) throw new Error();
+    const record = await liveRecord(path.join(dataDir, `${id}.json`), id, { platform: 'win32', startOf });
+    const wt = record?.wtWindow && await findExecutable('wt');
+    if (!wt) throw new Error();
+    const child = spawn(wt, ['-w', record.wtWindow, 'focus-tab', '--target', '0'], { detached: true, stdio: 'ignore', windowsHide: false });
+    await once(child, 'spawn');
+    child.unref();
+  } catch { throw new Error(PI_WT_FOCUS_ERROR); }
+  return { opened: true, method: 'pi-wt-focus' };
+}
+
 // The live state of a valid record. Without one, the file rules stay: never Working, and no attention or sound.
 function applyLive(row, record, { nowMs, canFocus }) {
   const { state, lastOutcome, stateAtMs } = record;
@@ -161,7 +181,7 @@ async function readSession({ file, size, mtimeMs }) {
 }
 
 export async function loadPiDashboard({ dataDir, recordsDir: liveDir = piRecordsDir(), nowMs = Date.now(), maxCount = 500,
-  platform = process.platform, startOf = defaultStart(platform), procDir = '/proc' }) {
+  platform = process.platform, startOf = defaultStart(platform), procDir = '/proc', findExecutable = (name) => locate(name, { platform }) }) {
   const entries = await readdir(dataDir, { withFileTypes: true }).catch((error) => {
     if (error.code !== 'ENOENT') throw error;
     return null;
@@ -185,6 +205,7 @@ export async function loadPiDashboard({ dataDir, recordsDir: liveDir = piRecords
   });
   const recent = candidates.filter(Boolean).sort((a, b) => b.mtimeMs - a.mtimeMs);
   const live = await liveRecords(liveDir, { platform, startOf });
+  let wt;
   const threads = [];
   const retained = new Set();
   for (const candidate of recent) {
@@ -193,8 +214,9 @@ export async function loadPiDashboard({ dataDir, recordsDir: liveDir = piRecords
     const row = await readSession(candidate).catch(() => null);
     if (!row) continue;
     const record = live.get(row.externalId);
-    // kitty focus is Linux only.
-    if (record) applyLive(row, record, { nowMs, canFocus: platform !== 'win32' && Boolean(await piFocusTarget(record, procDir)) });
+    // Windows: only the named Windows Terminal window that ASB opened; elsewhere a kitty window.
+    if (record) applyLive(row, record, { nowMs, canFocus: platform === 'win32' ? Boolean(record.wtWindow) && Boolean(await (wt ??= findExecutable('wt')))
+      : Boolean(await piFocusTarget(record, procDir)) });
     threads.push(row);
   }
   for (const file of cache.keys()) if (!retained.has(file)) cache.delete(file);

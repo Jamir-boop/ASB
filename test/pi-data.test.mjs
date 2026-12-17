@@ -3,10 +3,13 @@ import assert from 'node:assert/strict';
 import { appendFile, mkdir, mkdtemp, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { focusPiInKitty, loadPiDashboard, PI_FOCUS_ERROR, PI_SESSION_FILE, piRecordsDir, piSessionsDir, validPiRecord } from '../src/pi-data.mjs';
+import { EventEmitter } from 'node:events';
+import { focusPiInKitty, focusPiInWindowsTerminal, loadPiDashboard, PI_FOCUS_ERROR, PI_SESSION_FILE, PI_WT_FOCUS_ERROR, piRecordsDir, piSessionsDir,
+  validPiRecord } from '../src/pi-data.mjs';
 import { piBridgeStateDir } from '../src/platform-paths.mjs';
 import { BIT_DONE, soundBaseline, soundBits, soundEvents } from '../src/asb-sounds.mjs';
-import { buildSwitchboardDashboard, openSwitchboardThread, PendingTracker } from '../src/switchboard.mjs';
+import { buildSwitchboardDashboard, createSwitchboardServer, openSwitchboardThread, PendingTracker } from '../src/switchboard.mjs';
+import { close, listen } from './helpers.mjs';
 
 const ID = '0f1e2d3c-4b5a-4697-8877-665544332211';
 const nowMs = Date.parse('2026-12-17T12:00:00Z');
@@ -254,4 +257,82 @@ test('open focuses the kitty window of a live record, checks it again, and fails
   await assert.rejects(focusPiInKitty({ dataDir: recordsDir, id: ID, procDir, startOf, exec: async () => { throw new Error('no kitty'); } }),
     new RegExp(PI_FOCUS_ERROR));
   assert.deepEqual(calls, []);
+});
+
+// A stand-in spawn: it records each call and emits `spawn`, or `error` when the program is `fail`.
+function spawnSpy() {
+  const calls = [];
+  const spawn = (program, args, options) => {
+    calls.push([program, args, options]);
+    const child = new EventEmitter();
+    child.unref = () => {};
+    queueMicrotask(() => (program === 'fail' ? child.emit('error', new Error('no wt')) : child.emit('spawn')));
+    return child;
+  };
+  return { calls, spawn };
+}
+
+test('Windows: a record with an ASB window name focuses that Windows Terminal window, checks it again, and fails with one error otherwise', async (t) => {
+  const { dataDir, recordsDir, put, startOf, load } = await live(t);
+  const USER = '11111111-0000-4000-8000-000000000000';
+  await session(dataDir, 'live.jsonl', [header()]);
+  await session(dataDir, 'user.jsonl', [header(USER)]);
+  const fields = { kittyWindowId: undefined, kittyListenOn: undefined, wtSession: '0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b' };
+  await put(ID, { ...fields, wtWindow: 'asb-pi-0f1e2d3c' });
+  // A Pi that the user started in Windows Terminal has no ASB window name.
+  await put(USER, fields);
+  const findExecutable = async (name) => (name === 'wt' ? 'C:\\wt.exe' : '');
+  const rows = async (options) => new Map((await load({ platform: 'win32', ...options })).threads.map((row) => [row.externalId, row]));
+  const found = await rows({ findExecutable });
+  assert.deepEqual([found.get(ID).canFocus, found.get(USER).canFocus, found.get(USER).live], [true, undefined, true]);
+  assert.equal((await rows({ findExecutable: async () => '' })).get(ID).canFocus, undefined);
+  const row = buildSwitchboardDashboard([found.get(ID)], [], nowMs).threads[0];
+  assert.deepEqual([row.canFocus, row.canOpen], [true, true]);
+  const { calls, spawn } = spawnSpy();
+  assert.deepEqual(await openSwitchboardThread(row, { platform: 'win32', piRecordsDir: recordsDir, startOf, findExecutable, spawn }),
+    { opened: true, method: 'pi-wt-focus' });
+  assert.deepEqual(calls, [['C:\\wt.exe', ['-w', 'asb-pi-0f1e2d3c', 'focus-tab', '--target', '0'], { detached: true, stdio: 'ignore', windowsHide: false }]]);
+  // A stale record, a bad ID, no window name, no wt, or a failed start: one error, and no other wt call.
+  calls.length = 0;
+  const focus = (options) => focusPiInWindowsTerminal({ dataDir: recordsDir, id: ID, startOf, findExecutable, spawn, ...options });
+  for (const options of [{ startOf: async () => '1' }, { id: '../x' }, { id: USER }, { findExecutable: async () => '' }]) {
+    await assert.rejects(focus(options), { message: PI_WT_FOCUS_ERROR });
+  }
+  assert.deepEqual(calls, []);
+  await assert.rejects(focus({ findExecutable: async () => 'fail' }), { message: PI_WT_FOCUS_ERROR });
+});
+
+test('a live Pi row with no focus target never starts a second Pi: no canResume, and an open request answers live', async (t) => {
+  // A Windows host reads a record only by the win32 rules (no uid).
+  for (const platform of process.platform === 'win32' ? ['win32'] : ['linux', 'win32']) {
+    const { dataDir, procDir, put, load } = await live(t);
+    const STALE = '22222222-0000-4000-8000-000000000000';
+    await session(dataDir, 'live.jsonl', [header()]);
+    await session(dataDir, 'stale.jsonl', [header(STALE)]);
+    // Live, but no kitty values and no Windows Terminal window name: no focus.
+    await put(ID, { kittyWindowId: undefined, kittyListenOn: undefined });
+    await put(STALE, { piStartTicks: '1' });
+    const threads = buildSwitchboardDashboard((await load({ platform, findExecutable: async () => 'wt' })).threads
+      .map((row) => Object.assign(row, { sourceId: 'pi' })), [], nowMs).threads;
+    const { calls, spawn } = spawnSpy();
+    const sources = [{ id: 'pi', provider: 'pi', label: 'Pi', dataDir, launcher: '', enabled: true, builtin: true }];
+    const server = createSwitchboardServer({ sourceToken: 'token', pendingStatePath: false, palettePath: false, dashboardWatchPaths: [],
+      machineIdentity: () => ({ machineId: '1234567890abcdef', machineName: 'test' }), referenceScopes: () => () => 'ab'.repeat(16),
+      sourceRegistry: { read: async () => sources }, loadDashboard: async () => ({ providers: [], threads }), readClaudeRegistryFolder: async () => [],
+      sessionResume: { platform, procDir, spawn, stat: async () => ({ isDirectory: () => true, isFile: () => true }), findExecutable: async (name) => name } });
+    const base = `http://127.0.0.1:${await listen(server)}`;
+    t.after(() => close(server));
+    const board = new Map((await (await fetch(`${base}/api/dashboard`)).json()).threads.map((row) => [row.externalId, row]));
+    assert.deepEqual([board.get(ID).canFocus, board.get(ID).canResume, board.get(STALE).canResume], [undefined, undefined, true], platform);
+    const open = async (id) => (await (await fetch(`${base}/api/agent/open-session`, { method: 'POST',
+      headers: { origin: base, 'x-asb-source-token': 'token' }, body: JSON.stringify({ reference: `pi/${id}` }) })).json()).result;
+    const resume = async (id) => (await (await fetch(`${base}/api/threads/pi:${id}/open`, { method: 'POST', headers: { origin: base },
+      body: JSON.stringify({ via: 'resume' }) })).json()).detail;
+    assert.equal(await open(ID), 'live', platform);
+    assert.equal(await resume(ID), 'This session cannot open from ASB.', platform);
+    assert.deepEqual(calls, [], platform);
+    // The stale record is not live: that row starts Pi.
+    assert.equal(await open(STALE), 'opened', platform);
+    assert.equal(calls.length, 1, platform);
+  }
 });
