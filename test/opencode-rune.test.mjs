@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { openCodeRuneSessions, cachedOpenCodeRuneHandler, findOpenCodeRuneHandler, invalidateOpenCodeRune, isOpenCodeRuneLink, openCodeRuneLink,
@@ -232,6 +232,71 @@ test('live Rune windows contribute sessions independently, with an absolute data
     setUrl(value);
     assert.deepEqual(await scan(), []);
   }
+});
+
+// A made-up UI store of one app folder whose one window shows `id`.
+function appStore(dataHome, folder, id) {
+  return mkdir(path.join(dataHome, folder), { recursive: true }).then(() => {
+    const db = new DatabaseSync(path.join(dataHome, folder, 'opencode.sqlite'));
+    db.exec('CREATE TABLE state(name TEXT, key TEXT, value TEXT, PRIMARY KEY(name,key))');
+    db.prepare('INSERT INTO state VALUES(?,?,?)').run('opencode.settings', 'windowIds', '["w1"]');
+    db.prepare('INSERT INTO state VALUES(?,?,?)').run('opencode.window.w1.dat', 'lastActiveUrl', JSON.stringify(`/server/eA/session/${id}`));
+    db.close();
+  });
+}
+
+// A made-up process: an exe link and a comm file under the fake proc folder.
+async function fakeProcess(procDir, pid, { exe, comm = 'other\n' } = {}) {
+  await mkdir(path.join(procDir, pid), { recursive: true });
+  await writeFile(path.join(procDir, pid, 'comm'), comm);
+  if (exe) await symlink(exe, path.join(procDir, pid, 'exe'));
+}
+
+test('the official app counts only with its bundled CLI beside it, and each running app adds its own store', { skip: process.platform !== 'linux' }, async (t) => {
+  const tmp = await temp(t);
+  const dataHome = path.join(tmp, 'data');
+  for (const [folder, id] of [['rune-opencode.stable', 'ses_stable'], ['rune-opencode', 'ses_dev']]) await appStore(dataHome, folder, id);
+  const root = path.join(tmp, 'root');
+  await mkdir(path.join(root, 'bin'), { recursive: true });
+  let clock = now;
+  const scan = async (procDir) => [...await openCodeRuneSessions({ procDir, homeDir: tmp, env: { XDG_DATA_HOME: dataHome }, platform: 'linux', nowMs: clock += 5000 })].sort();
+  const procs = async (name) => {
+    const dir = path.join(tmp, name);
+    await mkdir(dir);
+    return dir;
+  };
+  // The standalone CLI: the same exe path, but no `share/opencode/opencode-cli`.
+  const standalone = await procs('proc-standalone');
+  await fakeProcess(standalone, '50', { exe: path.join(root, 'bin', 'opencode') });
+  assert.deepEqual(await scan(standalone), []);
+  // The background server of the app outlives the window and never counts.
+  const server = await procs('proc-server');
+  await fakeProcess(server, '51', { exe: path.join(dataHome, 'rune-opencode.stable', 'cli', 'x', 'opencode-cli'), comm: 'opencode-cli\n' });
+  assert.deepEqual(await scan(server), []);
+  // The stable app with its bundled CLI reads `rune-opencode.stable`.
+  await mkdir(path.join(root, 'share', 'opencode'), { recursive: true });
+  await writeFile(path.join(root, 'share', 'opencode', 'opencode-cli'), '');
+  const stable = await procs('proc-stable');
+  await fakeProcess(stable, '50', { exe: path.join(root, 'bin', 'opencode') });
+  assert.deepEqual(await scan(stable), ['ses_stable']);
+  // A replaced binary (`(deleted)` link) still counts.
+  const deleted = await procs('proc-deleted');
+  await fakeProcess(deleted, '52', { exe: `${path.join(root, 'bin', 'opencode')} (deleted)` });
+  assert.deepEqual(await scan(deleted), ['ses_stable']);
+  // The dev slug reads `rune-opencode`.
+  await mkdir(path.join(root, 'share', 'opencode-dev'), { recursive: true });
+  await writeFile(path.join(root, 'share', 'opencode-dev', 'opencode-cli'), '');
+  const dev = await procs('proc-dev');
+  await fakeProcess(dev, '53', { exe: path.join(root, 'bin', 'opencode-dev') });
+  assert.deepEqual(await scan(dev), ['ses_dev']);
+  // The stable app and the old Rune (comm) both live: the union of both stores.
+  const both = await procs('proc-both');
+  await fakeProcess(both, '50', { exe: path.join(root, 'bin', 'opencode') });
+  await fakeProcess(both, '60', { comm: 'opencode-rune\n' });
+  assert.deepEqual(await scan(both), ['ses_dev', 'ses_stable']);
+  // A broken stable store gives no IDs for that store only.
+  await writeFile(path.join(dataHome, 'rune-opencode.stable', 'opencode.sqlite'), 'not a database');
+  assert.deepEqual(await scan(both), ['ses_dev']);
 });
 
 test('a local OpenCode row opens in Rune, or in kitty only when it runs in a terminal now or Rune cannot open it', () => {

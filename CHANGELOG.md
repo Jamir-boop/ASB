@@ -4,6 +4,8 @@ ASB has its own release series.
 
 ## Unreleased
 
+- Fixed: The board again marks OpenCode sessions that the official OpenCode desktop app shows.
+
 ## ASB 1.23.0 - 2026-12-17
 
 - Added: ASB lists Pi coding agent sessions (`@earendil-works/pi-coding-agent`) of the last 7 days from Pi's session files. The row title is the Pi session name, else `Pi session <8 characters>`, never prompt text. The phone can read their chat. The board, the top bar, and the phone show a Pi icon, and the search filter `pi:` selects Pi. Usage shows the titles of Pi sessions.

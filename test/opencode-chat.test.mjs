@@ -128,6 +128,18 @@ test('the OpenCode reader gives 404-side errors for a missing table or column, a
   await assert.rejects(readOpenCodeChat({ dbPath: path.join(runeDir, 'opencode.db'), sessionId: DB }), /No OpenCode chat database/);
 });
 
+test('the OpenCode reader refuses a readable database in the official app folder `rune-opencode.stable`', async (t) => {
+  const { home } = await fixture(t);
+  const stableDir = path.join(home, '.local', 'share', 'rune-opencode.stable');
+  await mkdir(stableDir, { recursive: true });
+  const dbPath = path.join(stableDir, 'opencode.db');
+  const db = createDatabase(dbPath);
+  addSession(db, DB);
+  addMessage(db, 'm1', DB, 'user', later(1000), [text('Never read.')]);
+  db.close();
+  await assert.rejects(readOpenCodeChat({ dbPath, sessionId: DB }), /No OpenCode chat database/);
+});
+
 // The row symbols: the source folder, as a local row carries it but never in its JSON.
 const SOURCE_DIR = Object.getOwnPropertySymbols(buildSwitchboardDashboard([{ id: 'x', provider: 'opencode', source: 'opencode-db',
   externalId: DB, title: 't', updatedAtMs: 1, sourceDataDir: '/synthetic/opencode' }], [], later(5000)).threads[0])

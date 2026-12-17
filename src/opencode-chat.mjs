@@ -26,8 +26,8 @@ const PEER_HEADER = /^Peer message(?: \S+)? from (?:([^,\[\]\r\n]+), )?sessionId
 const LEGACY_PEER_HEADER = /^\[ASB Bridge peer message(?: \S+)? from (?:(.+?), )?sessionId ([^\n]+?)\. [^\n]*\]\n/;
 // The name of a phone row (contract P2a).
 const PHONE_NAME = /^Phone(-[0-9]+)?$/;
-// Rune's own store holds its internal sessions; ASB never opens it.
-const RUNE_DIR = /(?:^|[\\/])rune-opencode(?:[\\/]|$)/i;
+// The stores of Rune and the official app (`rune-opencode`, `rune-opencode.stable`, `.beta`, backups) hold internal sessions; ASB never opens them.
+const RUNE_DIR = /(?:^|[\\/])rune-opencode[^\\/]*(?:[\\/]|$)/i;
 
 const atMs = (value) => {
   const at = Number(value);

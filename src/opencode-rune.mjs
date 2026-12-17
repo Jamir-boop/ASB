@@ -1,5 +1,7 @@
 // The OpenCode desktop app (scheme `opencode`) and OpenCode Rune (discontinued) open one session from a link:
 // <scheme>://session?id=<id>, with no confirm dialog. ASB finds the scheme in a desktop file of the user and never starts the app to detect it.
+// The sessions that a running app shows come from its UI store `$XDG_DATA_HOME/<data folder>/opencode.sqlite`: `rune-opencode.stable`
+// (slug `opencode`), `rune-opencode.beta` (`opencode-rune`), `rune-opencode` (`opencode-dev`, `opencode-dev-local`, and the old Rune).
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -76,20 +78,29 @@ export function invalidateOpenCodeRune() {
   handlers.clear();
 }
 
-async function runeRunning(procDir) {
+// The data folder (under $XDG_DATA_HOME) of each package slug of the official app: deb/rpm `<root>/bin/<slug>` and AppImage mounts
+// alike have the bundled CLI at `<root>/share/<slug>/opencode-cli`. The standalone CLI and the background server have none.
+const APP_FOLDERS = { opencode: 'rune-opencode.stable', 'opencode-dev': 'rune-opencode', 'opencode-rune': 'rune-opencode.beta',
+  'opencode-dev-local': 'rune-opencode' };
+const APP_EXE = /^(.+)\/bin\/(opencode|opencode-dev|opencode-rune|opencode-dev-local)$/;
+
+// The data folder names of the running official apps of this user, and `rune-opencode` for a live old Rune (comm `opencode-rune`).
+async function runningAppFolders(procDir) {
+  const folders = new Set();
   for (const pid of await fs.readdir(procDir)) {
     if (!/^[0-9]+$/.test(pid)) continue;
     const dir = path.join(procDir, pid);
     try {
       if ((await fs.stat(dir)).uid !== process.getuid()) continue;
-      if (/^opencode-rune\n?$/.test(await fs.readFile(path.join(dir, 'comm'), 'utf8'))) return true;
+      const exe = APP_EXE.exec((await fs.readlink(path.join(dir, 'exe')).catch(() => '')).replace(/ \(deleted\)$/, ''));
+      if (exe && (await fs.stat(path.join(exe[1], 'share', exe[2], 'opencode-cli')).catch(() => null))?.isFile()) folders.add(APP_FOLDERS[exe[2]]);
+      else if (/^opencode-rune\n?$/.test(await fs.readFile(path.join(dir, 'comm'), 'utf8'))) folders.add('rune-opencode');
     } catch { /* The process can exit during the scan. */ }
   }
-  return false;
+  return folders;
 }
 
-async function readRuneSessions(procDir, database) {
-  if (!await runeRunning(procDir)) return new Set();
+function readStoreSessions(database) {
   return withSqliteDatabase(database, async (query) => {
     const settings = await query("SELECT value FROM state WHERE name='opencode.settings' AND key='windowIds' LIMIT 2");
     if (settings.length !== 1 || typeof settings[0].value !== 'string') return new Set();
@@ -111,16 +122,22 @@ async function readRuneSessions(procDir, database) {
   });
 }
 
+// The union of the sessions of each running app; an error in one store gives no IDs for that store only.
+async function readRuneSessions(procDir, dataHome) {
+  const folders = [...await runningAppFolders(procDir)].sort().slice(0, 3);
+  const stores = await Promise.all(folders.map((folder) => readStoreSessions(path.join(dataHome, folder, 'opencode.sqlite')).catch(() => new Set())));
+  return new Set(stores.flatMap((ids) => [...ids]));
+}
+
 let runeScan;
 export async function openCodeRuneSessions({ platform = process.platform, procDir = '/proc', env = process.env,
   homeDir = os.homedir(), nowMs = Date.now() } = {}) {
   if (platform !== 'linux') return new Set();
   const dataHome = path.isAbsolute(env.XDG_DATA_HOME || '') ? env.XDG_DATA_HOME : path.join(homeDir, '.local', 'share');
-  const database = path.join(dataHome, 'rune-opencode', 'opencode.sqlite');
-  while (runeScan?.pending && (runeScan.procDir !== procDir || runeScan.database !== database)) await runeScan.result;
-  if (runeScan?.procDir === procDir && runeScan.database === database && (runeScan.pending || nowMs >= runeScan.atMs && nowMs - runeScan.atMs < 5000)) return runeScan.result;
-  const entry = { procDir, database, atMs: nowMs, pending: true };
-  entry.result = readRuneSessions(procDir, database).catch(() => new Set()).finally(() => { entry.pending = false; });
+  while (runeScan?.pending && (runeScan.procDir !== procDir || runeScan.dataHome !== dataHome)) await runeScan.result;
+  if (runeScan?.procDir === procDir && runeScan.dataHome === dataHome && (runeScan.pending || nowMs >= runeScan.atMs && nowMs - runeScan.atMs < 5000)) return runeScan.result;
+  const entry = { procDir, dataHome, atMs: nowMs, pending: true };
+  entry.result = readRuneSessions(procDir, dataHome).catch(() => new Set()).finally(() => { entry.pending = false; });
   runeScan = entry;
   return entry.result;
 }
