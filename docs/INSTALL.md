@@ -292,7 +292,7 @@ ASB has `asb agent status` and `asb agent sources` commands to list, get, add, u
 
 ## ASB Bridge (optional)
 
-ASB Bridge lets local Claude Code sessions, Codex tasks, and OpenCode 2 sessions message each other. When ASB Bridge is installed, a message that one agent sends starts a turn in the receiving app.
+ASB Bridge lets local Claude Code sessions, Codex tasks, OpenCode 2 sessions, agy sessions (on Linux, `asb bridge install --agy`), and Pi sessions (`asb bridge install --pi`) message each other. When ASB Bridge is installed, a message that one agent sends starts a turn in the receiving app.
 
 The ASB `1.22.0` packages include ASB Bridge `0.13.0`; ASB `1.8.1` or older packages do not. The current source has ASB Bridge `0.14.0`, which adds the ASB Pi extension (`asb bridge install --pi`; `--all` does not add it). It needs Bun. From a source checkout, run `scripts/asb bridge install --all`. With an ASB `1.22.0` package, run `asb bridge install --all`. `asb setup --add bridge` also installs it for the apps that do not have it (`asb setup --only bridge` installs only the bridge), and Preferences > Profiles shows its state for each profile, with **Install** or **Update**. Then open Plugins > ASB Bridge in Codex, trust both hooks, and restart Codex. `asb bridge install --opencode` adds the OpenCode plugin; `--all` adds it when the OpenCode config folder exists. Without a target flag, `asb bridge install` shows usage and changes nothing. See the [bridge guide](../bridge/README.md) for explicit targets and the usage skills.
 
@@ -312,4 +312,4 @@ To remove the per-user install, run these commands in the unpacked folder (for e
 ./uninstall.sh
 ```
 
-The first command removes the start at login. The second removes ASB Bridge from Codex, Claude Code, and OpenCode. To also remove the ASB Pi extension, run `./scripts/asb bridge uninstall --pi` before `./uninstall.sh`. `./uninstall.sh` removes the files that the install wrote. ASB settings, pins, and unread state stay.
+The first command removes the start at login. The second removes ASB Bridge from Codex, Claude Code, and OpenCode. To also remove ASB Bridge from agy and the ASB Pi extension, run `./scripts/asb bridge uninstall --agy` and `./scripts/asb bridge uninstall --pi` before `./uninstall.sh`. `./uninstall.sh` removes the files that the install wrote. ASB settings, pins, and unread state stay.
