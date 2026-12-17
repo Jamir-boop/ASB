@@ -42,13 +42,13 @@ export function cacheDir(env = process.env, platform = process.platform, home = 
 }
 
 // A regular file; other systems than Windows also need the execute bit.
-async function executableFile(file, platform) {
+async function executableFile(file, platform, appAlias = false) {
   try {
     await access(file, platform === 'win32' ? constants.F_OK : constants.X_OK);
     return (await stat(file)).isFile();
   } catch (error) {
-    // An app execution alias (for example wt.exe in WindowsApps) is a link that stat cannot open, but Windows starts it.
-    if (platform === 'win32' && error.code === 'EACCES') return (await lstat(file).catch(() => null))?.isSymbolicLink() === true;
+    // An app execution alias is a link that stat cannot open, but Windows starts it.
+    if (appAlias && platform === 'win32' && error.code === 'EACCES') return (await lstat(file).catch(() => null))?.isSymbolicLink() === true;
     if (['ENOENT', 'EACCES', 'ENOTDIR'].includes(error.code)) return false;
     throw error;
   }
@@ -66,7 +66,8 @@ export async function findExecutable(name, { platform = process.platform, env = 
   for (const directory of searchPath.split(windows ? ';' : path.delimiter)) {
     for (const candidate of names) {
       const file = path.resolve(cwd, directory, candidate);
-      if (await executableFile(file, platform)) return file;
+      // Windows Terminal installs wt.exe only as an app execution alias. Other aliases, such as the Store stub of python3.exe, do not count.
+      if (await executableFile(file, platform, windows && name === 'wt')) return file;
     }
   }
   return '';
