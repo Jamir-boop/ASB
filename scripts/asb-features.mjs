@@ -140,7 +140,7 @@ export function featureContext({ env = process.env, platform = process.platform,
   const home = platform === 'win32' ? env.USERPROFILE : env.HOME;
   // npm links the executable directly, without the per-user install wrapper.
   const agyEnv = platform !== 'win32' && !env.ASB_INSTALLED_LAUNCHER ? { ...env, ASB_INSTALLED_LAUNCHER: path.join(ROOT, 'scripts/asb.mjs') } : env;
-  return { env, platform, print, printError, execFile, read, node, find, api, groupMain, claudeHook, codexHook,
+  return { env, platform, uid: process.getuid?.(), print, printError, execFile, read, node, find, api, groupMain, claudeHook, codexHook,
     agyHookSetup: (args, options) => agyHookSetup(args, { ...options, env: agyEnv }),
     enablePanel, disablePanel, gnomeShellMajor,
     featuresFile: path.join(configDir(env, platform, home), 'features.json'),
@@ -343,6 +343,10 @@ export async function defaultFeatures(context) {
 }
 
 export async function addDefaultFeatures(context, selected = []) {
+  if (context.uid === 0) {
+    context.print('Skipped default features: running as root. Run asb setup --yes as your user to add them.');
+    return;
+  }
   for (const { id, name, found = id } of await defaultFeatures(context)) {
     if (selected.includes(id)) continue;
     try {
@@ -396,11 +400,15 @@ export async function main(args = process.argv.slice(2), options = {}) {
   return results.some(({ result }) => result === 'failed' || result === 'unavailable') ? 1 : 0;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  if (process.env.npm_lifecycle_event === 'postinstall') {
-    if (process.env.npm_config_global === 'true') {
-      const env = { ...process.env, ASB_INSTALLED_LAUNCHER: '' };
-      await addDefaultFeatures(featureContext({ env }));
+export async function runPostinstall({ env = process.env, makeContext = featureContext, add = addDefaultFeatures, warn = console.error } = {}) {
+  try {
+    if (env.npm_config_global === 'true') {
+      await add(makeContext({ env: { ...env, ASB_INSTALLED_LAUNCHER: '' } }));
     }
-  } else process.exitCode = await main();
+  } catch (error) { warn(`Warning: ASB default features: ${error?.message ?? error}`); }
+  return 0;
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  process.exitCode = process.env.npm_lifecycle_event === 'postinstall' ? await runPostinstall() : await main();
 }

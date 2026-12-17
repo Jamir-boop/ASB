@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { Readable } from 'node:stream';
-import { main } from '../scripts/asb-features.mjs';
+import { addDefaultFeatures, featureContext, main, runPostinstall } from '../scripts/asb-features.mjs';
 import { PANEL_UUID } from '../scripts/asb-package.mjs';
 import { groupPath } from '../src/machine-group.mjs';
 import { main as setup } from '../scripts/asb-setup.mjs';
@@ -220,3 +220,36 @@ test('a failed agy default warns without failing setup', async (t) => {
   assert.equal(await setup(['--yes'], options), 0);
   assert.ok(out.includes('Warning: Antigravity CLI sessions: no bun'));
 });
+
+test('default features skip root before checking agy', async (t) => {
+  const { options, calls, out } = await fixture(t);
+  await mkdir(path.join(options.env.HOME, '.gemini'));
+  const context = featureContext({ ...options, uid: 0 });
+  await addDefaultFeatures(context);
+  assert.deepEqual(calls, []);
+  await assert.rejects(stat(context.featuresFile), { code: 'ENOENT' });
+  assert.deepEqual(out, ['Skipped default features: running as root. Run asb setup --yes as your user to add them.']);
+});
+
+for (const [platform, uid] of [['linux', 1000], ['win32', undefined]]) {
+  test(`default features add agy on ${platform} with uid ${uid}`, async (t) => {
+    const { options, calls } = await fixture(t);
+    await mkdir(path.join(options.env.HOME, '.gemini'));
+    const context = featureContext({ ...options, platform, uid });
+    assert.equal(context.uid, uid);
+    await addDefaultFeatures(context);
+    assert.ok(calls.some(([id, action]) => id === 'agy' && action === 'install'));
+    assert.equal(calls.some(([id]) => id === 'install'), platform === 'linux');
+  });
+}
+
+for (const step of ['makeContext', 'add']) {
+  test(`global postinstall warns and exits 0 when ${step} fails`, async () => {
+    const warnings = [];
+    const code = await runPostinstall({ env: { npm_config_global: 'true' }, warn: (line) => warnings.push(line),
+      makeContext: () => ({}), add: async () => { throw new Error('add failed'); },
+      ...(step === 'makeContext' && { makeContext: () => { throw new Error('makeContext failed'); } }) });
+    assert.equal(code, 0);
+    assert.deepEqual(warnings, [`Warning: ASB default features: ${step} failed`]);
+  });
+}
