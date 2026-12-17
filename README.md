@@ -235,7 +235,7 @@ Kitty typing is on after `asb bridge install --agy` for agy sessions in a kitty 
 
 ASB lists the sessions of the Pi coding agent (`@earendil-works/pi-coding-agent`) from Pi's session files of the last 7 days: `<Pi agent folder>/sessions`, or `PI_CODING_AGENT_SESSION_DIR`. The Pi agent folder is `PI_CODING_AGENT_DIR`, else `~/.pi/agent`. The row title is the Pi session name, else `Pi session <8 characters>`. ASB never uses prompt text as a title. With **Send message text to phones** on, the phone can read the chat of a Pi session. The search filter `pi:` selects Pi.
 
-On Linux, ASB opens a Pi session in a new kitty window with `pi --session <file>`. On Windows, it opens the session in a new tab of a Windows Terminal window with the name `asb-pi-<8 characters>`, with PowerShell 7. A live Pi in a kitty with remote control gets the focus instead (see [Antigravity CLI](#antigravity-cli) for the `kitty.conf` lines).
+On Linux, ASB opens a Pi session in a new kitty window with `pi --session <file>`. On Windows, it opens the session in a new tab of a Windows Terminal window with the name `asb-pi-<8 characters>`, with PowerShell 7. A live Pi in a kitty with remote control gets the focus instead (see [Antigravity CLI](#antigravity-cli) for the `kitty.conf` lines). Pi on Windows is built and unit-tested, but not yet run on a Windows PC.
 
 ### ASB Pi extension
 
