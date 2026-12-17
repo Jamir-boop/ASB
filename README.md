@@ -250,7 +250,7 @@ The extension also starts a Bun sidecar that holds an ASB Bridge receiver. Then 
 Limits:
 - Pi has no question tool and no approval gate, so ASB has no questions, approvals, or phone answers for Pi. When Pi asks a question in plain text, the turn ends. Answer it from the phone with a message.
 - ASB cannot rename or archive Pi sessions.
-- kitty focus is on Linux only.
+- On Windows, ASB focuses a live Pi session only in the Windows Terminal window that ASB opened for it. A Pi that you started in Windows Terminal yourself cannot be focused, and ASB never starts a second Pi for a live session.
 
 ## Support by app
 
