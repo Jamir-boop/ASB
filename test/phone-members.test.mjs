@@ -921,7 +921,7 @@ test('a member agy row retains its message capability and reason without a chat 
 
 test('a member Pi row with a reader keeps its chat and message capability; without a reader it is unsupported', async () => {
   const { createSwitchboardServer: createBoard } = await import('../src/switchboard.mjs');
-  const PI = '01a28479-2dfc-733c-a7e6-b6763a9c96c5';
+  const PI = '01a20000-0000-7000-8000-000000000001';
   const base = { id: `pi:${PI}`, externalId: PI, provider: 'pi', providerLabel: 'Pi', surface: 'cli', sourceId: 'pi', sourceLabel: 'Pi',
     title: 'Member Pi', state: 'idle', updatedAtMs: 1_000, referenceScope: SCOPE, canMessage: true, chat: true };
   const scan = async (memberRow) => {
