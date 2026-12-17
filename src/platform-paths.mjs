@@ -18,6 +18,10 @@ export function stateDir(env = process.env, platform = process.platform, home = 
   return path.posix.join(env.XDG_STATE_HOME || path.posix.join(home, '.local', 'state'), 'asb');
 }
 
+// The folder of ASB's own live session records of one app (`agy`, `pi`).
+export const recordsDir = (name, env = process.env, homeDir = os.homedir(), platform = process.platform) =>
+  (platform === 'win32' ? path.win32 : path).join(stateDir(env, platform, homeDir), name);
+
 // Linux uses an absolute XDG_RUNTIME_DIR. Without it, asb/run in an absolute XDG_STATE_HOME, else in <home>/.local/state
 // (plan L7, the same rule as ASB Bridge). stateDir keeps the old rule for the logs.
 const absolute = (value) => typeof value === 'string' && path.posix.isAbsolute(value);

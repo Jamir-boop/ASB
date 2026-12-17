@@ -2,13 +2,12 @@
 // ASB reads only KITTY_WINDOW_ID and KITTY_LISTEN_ON from the environment of an OpenCode process, and keeps nothing.
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { agyFocusTarget, procInfo } from './antigravity-data.mjs';
+import { agyFocusTarget, kittyAncestor, procInfo } from './antigravity-data.mjs';
 import { defaultKitty, readKittyWindowTitle } from './kitty-window.mjs';
 
 const MAX_CANDIDATES = 64;
 const MAX_ENVIRON = 256 * 1024;
 const MAX_LS = 1024 * 1024;
-const KITTY_LEVELS = 8;
 const PID = /^[0-9]{1,20}$/;
 const SESSION_ID = /^ses_[A-Za-z0-9]{1,64}$/;
 
@@ -28,19 +27,6 @@ async function kittyEnv(pid, procDir) {
     }
     return { windowId, listenOn };
   } finally { await handle.close(); }
-}
-
-// The kitty ancestor of an OpenCode process, up to the same level limit as agy.
-async function kittyAncestor(pid, procDir) {
-  let current = pid;
-  let info = await procInfo(current, procDir);
-  for (let level = 0; level < KITTY_LEVELS && info; level++) {
-    current = info.ppid;
-    if (!Number.isInteger(current) || current <= 0) return null;
-    info = await procInfo(current, procDir);
-    if (info?.comm === 'kitty') return current;
-  }
-  return null;
 }
 
 function* sessionArguments(args) {

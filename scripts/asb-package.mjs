@@ -48,7 +48,7 @@ export const RUNTIME_FILES = [
   'src/usage-pricing.mjs', 'src/usage-rates.mjs', 'src/usage-scan-cache.mjs', 'src/usage-ledger.mjs', 'src/usage-backup.mjs', 'THIRD_PARTY_NOTICES.md',
   '.agents/plugins/marketplace.json',
   'bridge/.codex-plugin/plugin.json', 'bridge/.mcp.json', 'bridge/hooks/hooks.json',
-  'bridge/dist/server.js', 'bridge/dist/hook.js', 'bridge/dist/relay.js', 'bridge/dist/opencode.js', 'bridge/dist/agy.js', 'bridge/LICENSE',
+  'bridge/dist/server.js', 'bridge/dist/hook.js', 'bridge/dist/relay.js', 'bridge/dist/opencode.js', 'bridge/dist/agy.js', 'bridge/dist/pi.js', 'bridge/dist/pi-host.js', 'bridge/LICENSE',
   'bridge/agent-skills/claude/bridge/SKILL.md', 'bridge/agent-skills/codex/bridge/SKILL.md',
   'bridge/agent-skills/opencode/bridge/SKILL.md',
   'bridge/agent-skills/codex/bridge/agents/openai.yaml', 'scripts/asb-bridge.mjs',
@@ -392,7 +392,7 @@ export async function install(options = {}) {
   try {
     const { addDefaultFeatures, featureContext } = await import('./asb-features.mjs');
     const env = { ...(options.env || process.env), ASB_INSTALLED_LAUNCHER: paths.launcher };
-    await addDefaultFeatures(featureContext({ ...options, env }));
+    await addDefaultFeatures(featureContext({ ...options, env }), [], { update: true });
   } catch (error) { console.warn(`Warning: ${error.message}`); }
   console.log('Optional features (ASB Bridge, phone access, the top bar, and more): run asb features list.');
   return installed;

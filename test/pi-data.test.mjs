@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { appendFile, mkdir, mkdtemp, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { loadPiDashboard, PI_SESSION_FILE, piSessionsDir } from '../src/pi-data.mjs';
-import { soundBits } from '../src/asb-sounds.mjs';
-import { buildSwitchboardDashboard, PendingTracker } from '../src/switchboard.mjs';
+import { focusPiInKitty, loadPiDashboard, PI_FOCUS_ERROR, PI_SESSION_FILE, piRecordsDir, piSessionsDir } from '../src/pi-data.mjs';
+import { BIT_DONE, soundBaseline, soundBits, soundEvents } from '../src/asb-sounds.mjs';
+import { buildSwitchboardDashboard, openSwitchboardThread, PendingTracker } from '../src/switchboard.mjs';
 
 const ID = '0f1e2d3c-4b5a-4697-8877-665544332211';
 const nowMs = Date.parse('2026-12-17T12:00:00Z');
@@ -118,4 +118,120 @@ test('an unchanged file is not read again, and a changed size or mtime is', asyn
   await appendFile(file, jsonl([{ type: 'session_info', name: 'Second' }]));
   await utimes(file, info.atime, info.mtime);
   assert.equal((await loadPiDashboard({ dataDir: dir, nowMs })).threads[0].title, 'Second');
+});
+
+// A live fixture: Pi PID 4242 (start 777) runs in kitty PID 300; records go to a temp records folder.
+async function live(t) {
+  const dir = await home(t);
+  const dataDir = path.join(dir, 'sessions');
+  const recordsDir = path.join(dir, 'records');
+  const procDir = path.join(dir, 'proc');
+  await mkdir(recordsDir, { recursive: true });
+  for (const [pid, comm, ppid] of [[4242, 'pi', 300], [300, 'kitty', 1]]) {
+    await mkdir(path.join(procDir, String(pid)), { recursive: true });
+    await writeFile(path.join(procDir, String(pid), 'stat'), `${pid} (${comm}) S ${ppid}\n`);
+  }
+  const put = (id, fields) => writeFile(path.join(recordsDir, `${id}.json`), JSON.stringify({ sessionId: id, sessionFile: '/x.jsonl',
+    cwd: '/work/demo', state: 'idle', lastOutcome: '', stateAtMs: nowMs - 30_000, piPid: 4242, piStartTicks: '777',
+    kittyWindowId: '7', kittyListenOn: 'unix:@kitty-300', receiver: true, ...fields }), { mode: 0o600 });
+  const startOf = async (pid) => (pid === 4242 ? '777' : null);
+  const load = (options = {}) => loadPiDashboard({ dataDir, recordsDir, nowMs,
+    platform: process.platform, startOf, procDir, ...options });
+  return { dir, dataDir, recordsDir, procDir, put, startOf, load };
+}
+
+test('the records folder is the pi folder of the ASB state folder', () => {
+  const homeDir = path.resolve('/home/someone');
+  assert.equal(piRecordsDir({}, homeDir, 'linux'), path.join(homeDir, '.local', 'state', 'asb', 'pi'));
+  assert.equal(piRecordsDir({ XDG_STATE_HOME: '/state' }, homeDir, 'linux'), path.join('/state', 'asb', 'pi'));
+});
+
+test('live records: Working, Done, Failed, and Idle; a stale, bad, or oversized record keeps the file rules and is not deleted', async (t) => {
+  const { dataDir, recordsDir, put, load } = await live(t);
+  const ids = ['working', 'done', 'failed', 'idle', 'stale', 'bad', 'big', 'wrongid'].map((name, index) => [name, `${String(index + 1).repeat(8)}-0000-4000-8000-000000000000`]);
+  const idOf = Object.fromEntries(ids);
+  for (const [, id] of ids) await session(dataDir, `${id}.jsonl`, [header(id), message(0, { role: 'user', content: 'hi' })]);
+  await put(idOf.working, { state: 'working' });
+  await put(idOf.done, { lastOutcome: 'done' });
+  await put(idOf.failed, { lastOutcome: 'failed' });
+  await put(idOf.idle, { kittyWindowId: undefined });
+  await put(idOf.stale, { state: 'working', piStartTicks: '778' });
+  await writeFile(path.join(recordsDir, `${idOf.bad}.json`), '{"sessionId":');
+  await put(idOf.big, { state: 'working', pad: 'x'.repeat(17 * 1024) });
+  await put(idOf.wrongid, { sessionId: idOf.working, state: 'working' });
+  const loaded = (await load()).threads;
+  const raw = new Map(loaded.map((row) => [row.externalId, row]));
+  const rows = new Map(buildSwitchboardDashboard(loaded, [], nowMs).threads.map((row) => [row.externalId, row]));
+  const view = (name) => {
+    const row = rows.get(idOf[name]);
+    return [row.state, row.reason, raw.get(idOf[name]).live === true, row.canFocus === true];
+  };
+  // kitty focus is Linux only.
+  const linux = process.platform !== 'win32';
+  assert.deepEqual(view('working'), ['working', 'The Pi session works on a task.', true, linux]);
+  assert.deepEqual(view('done'), ['idle', 'The last task ended.', true, linux]);
+  assert.deepEqual(view('failed'), ['idle', 'The last task failed.', true, linux]);
+  assert.equal(rows.get(idOf.failed).lastOutcome, 'failed');
+  // No kitty window ID: live, but no focus.
+  assert.deepEqual(view('idle'), ['idle', 'The last task ended.', true, false]);
+  for (const name of ['stale', 'bad', 'big', 'wrongid']) {
+    assert.deepEqual(view(name), ['unknown', 'No live Pi process is known for this session.', false, false], name);
+  }
+  // Stale and bad records stay on disk.
+  for (const name of ['stale', 'bad', 'big']) await stat(path.join(recordsDir, `${idOf[name]}.json`));
+  const windows = await load({ platform: 'win32' });
+  const working = windows.threads.find((row) => row.externalId === idOf.working);
+  assert.deepEqual([working.piStatus.state, working.canFocus === true], ['working', false]);
+});
+
+test('a turn that ends under a live record raises one Done and one sound; a stale record raises none', async (t) => {
+  const { dataDir, put, load } = await live(t);
+  const STALE = '99999999-0000-4000-8000-000000000000';
+  await session(dataDir, 'live.jsonl', [header(), message(0, { role: 'user', content: 'go' })]);
+  await session(dataDir, 'stale.jsonl', [header(STALE), message(0, { role: 'user', content: 'go' })]);
+  const tracker = new PendingTracker(false);
+  let baseline = null;
+  const sounds = [];
+  const scan = async (scanNowMs) => {
+    const rows = (await tracker.observe(buildSwitchboardDashboard((await load({ nowMs: scanNowMs })).threads, [], scanNowMs))).threads;
+    sounds.push(...soundEvents(baseline, rows).map((event) => [event.row.externalId, event.kind]));
+    baseline = soundBaseline(baseline, rows);
+    return new Map(rows.map((row) => [row.externalId, row]));
+  };
+  await put(ID, { state: 'working', stateAtMs: nowMs - 10_000 });
+  await put(STALE, { state: 'working', stateAtMs: nowMs - 10_000, piStartTicks: '1' });
+  const first = await scan(nowMs);
+  assert.deepEqual([first.get(ID).state, first.get(STALE).state], ['working', 'unknown']);
+  await put(ID, { state: 'idle', lastOutcome: 'done', stateAtMs: nowMs + 500 });
+  await put(STALE, { state: 'idle', lastOutcome: 'done', stateAtMs: nowMs + 500, piStartTicks: '1' });
+  const second = await scan(nowMs + 1000);
+  assert.deepEqual([second.get(ID).state, second.get(ID).reason, second.get(ID).completionAttention, second.get(ID).pending],
+    ['idle', 'The last task ended.', true, true]);
+  assert.deepEqual([second.get(STALE).state, second.get(STALE).pending, soundBits(second.get(STALE))], ['unknown', false, 0]);
+  await scan(nowMs + 2000);
+  assert.deepEqual(sounds, [[ID, BIT_DONE]]);
+});
+
+test('open focuses the kitty window of a live record, checks it again, and fails with one error otherwise', { skip: process.platform === 'win32' }, async (t) => {
+  const { dataDir, recordsDir, procDir, put, startOf, load } = await live(t);
+  await session(dataDir, 'live.jsonl', [header()]);
+  await put(ID, { state: 'working' });
+  const calls = [];
+  const exec = async (args) => {
+    calls.push(args);
+    return args[2] === 'ls' || args[3] === 'ls' ? JSON.stringify([{ id: 1, tabs: [{ windows: [{ id: 7, title: 'pi' }] }], wm_class: 'kitty' }]) : '';
+  };
+  const row = (await load()).threads[0];
+  assert.equal(row.canFocus, true);
+  const result = await openSwitchboardThread(row, { piRecordsDir: recordsDir, procDir, startOf, exec, raiseWindow: async () => {} });
+  assert.equal(result.method, 'pi-kitty-focus');
+  assert.equal(result.kittyPid, 300);
+  assert.deepEqual(calls[0], ['@', '--to', 'unix:@kitty-300', 'focus-window', '--match', 'id:7']);
+  // The record goes stale before the click: one error, no kitty call.
+  calls.length = 0;
+  await assert.rejects(focusPiInKitty({ dataDir: recordsDir, id: ID, procDir, startOf: async () => '1', exec }), new RegExp(PI_FOCUS_ERROR));
+  await assert.rejects(focusPiInKitty({ dataDir: recordsDir, id: '../x', procDir, startOf, exec }), new RegExp(PI_FOCUS_ERROR));
+  await assert.rejects(focusPiInKitty({ dataDir: recordsDir, id: ID, procDir, startOf, exec: async () => { throw new Error('no kitty'); } }),
+    new RegExp(PI_FOCUS_ERROR));
+  assert.deepEqual(calls, []);
 });

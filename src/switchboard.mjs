@@ -9,7 +9,7 @@ import { loadSwitchboardClaudeThreads, claudeRemoteDeepLink, claudeRemoteStatus,
   invalidateClaudeRemoteData, isClaudeRemoteCacheEvent, shutdownClaudeRemoteParser } from './claude-remote-data.mjs';
 import { normalizeDashboardThreads } from './insights.mjs';
 import { AGY_QUIET_REASON, AGY_TRANSCRIPT_PATH, agyRecordsDir, answerAgyInKitty, approveAgyInKitty, focusAgyInKitty, loadAntigravityDashboard, watchAgyApproval } from './antigravity-data.mjs';
-import { loadPiDashboard, PI_SESSION_FILE, piSessionsDir } from './pi-data.mjs';
+import { focusPiInKitty, loadPiDashboard, PI_SESSION_FILE, piAgentDir, piRecordsDir, piSessionsDir } from './pi-data.mjs';
 import { loadOpenCodeDashboard, invalidateOpenCodeData, retainOpenCodeDataScopes, opencodeBridgeId, defaultOpenCodeStateDir, OPENCODE_APPROVAL_WAIT, OPENCODE_QUESTION_WAIT } from './opencode-data.mjs';
 import { checkOpenTarget, createAsbServer } from './asb-server.mjs';
 import { claudeHookStatus, hookTargets, phoneHookLauncher } from './claude-hook.mjs';
@@ -182,12 +182,13 @@ export function localMachineName(hostName = os.hostname()) {
 // Contract H2: a PC can take a phone message with no member when a Desktop source is enabled, or an OpenCode source is
 // enabled and its Bridge is installed. Contract H3: the same goes for a Codex source whose Bridge is installed. The Desktop
 // term stands alone.
-export const phoneMessageSource = (sources, bridgeCovered, codexCovered, agyCovered) =>
+export const phoneMessageSource = (sources, bridgeCovered, codexCovered, agyCovered, piCovered) =>
   (sources || []).some((source) => source.enabled && source.provider === 'claude-desktop-code')
   || ((sources || []).some((source) => source.enabled && source.provider === 'opencode') && bridgeCovered === true)
   || ((sources || []).some((source) => source.enabled && source.provider === 'codex') && codexCovered === true)
-  // An agy-only PC needs the installed agy Bridge bundle.
-  || ((sources || []).some((source) => source.enabled && source.provider === 'antigravity') && agyCovered === true);
+  // An agy-only PC needs the installed agy Bridge bundle, and a Pi-only PC the installed ASB Pi extension.
+  || ((sources || []).some((source) => source.enabled && source.provider === 'antigravity') && agyCovered === true)
+  || ((sources || []).some((source) => source.enabled && source.provider === 'pi') && piCovered === true);
 
 export function switchboardRefreshInterval(dashboard) {
   return dashboard.threads?.some((row) => !row.archived && isSwitchboardRoot(row) && row.state === 'working') ? 2_000 : 5_000;
@@ -197,7 +198,7 @@ export function switchboardWatchPaths({ homeDir = os.homedir(), appDir = default
   codexDir = path.join(homeDir, '.codex'), projectsDir = path.join(homeDir, '.claude', 'projects'),
   openCodeDir = path.join(process.env.XDG_DATA_HOME || path.join(homeDir, '.local', 'share'), 'opencode'),
   agyDir = path.join(process.env.XDG_STATE_HOME || path.join(homeDir, '.local', 'state'), 'asb', 'agy'),
-  piDir = piSessionsDir({ homeDir }) } = {}) {
+  piDir = piSessionsDir({ homeDir }), piLiveDir = piRecordsDir(process.env, homeDir) } = {}) {
   const directoryOrFile = (pattern) => (filename, event) => !filename || pattern.test(path.basename(filename))
     || (event === 'rename' && !path.extname(path.basename(filename)));
   return [
@@ -222,6 +223,7 @@ export function switchboardWatchPaths({ homeDir = os.homedir(), appDir = default
     { path: agyDir, source: 'antigravity', optional: true,
       acceptEvent: (filename) => !filename || /^[0-9a-f-]{36}\.(?:json|title)$/i.test(filename) },
     { path: piDir, source: 'pi', recursive: true, optional: true, acceptEvent: directoryOrFile(/\.jsonl$/) },
+    { path: piLiveDir, source: 'pi', optional: true, acceptEvent: (filename) => !filename || /^[A-Za-z0-9_-]{1,128}\.json$/.test(filename) },
   ];
 }
 
@@ -402,7 +404,7 @@ export function buildSwitchboardDashboard(threads, providers = [], nowMs = Date.
         : thread.surface === 'cli' ? 'cli' : 'app';
       // A CLI session or a session on another machine shows as a card but never opens from ASB.
       const viewOnly = surface === 'cli' || thread.remote === true;
-      const focusable = thread.provider === 'antigravity' && thread.canFocus === true && thread.remote !== true;
+      const focusable = ['antigravity', 'pi'].includes(thread.provider) && thread.canFocus === true && thread.remote !== true;
       const kittyRow = thread.provider === 'opencode' && openCodeKittyRow(thread, opencodePrograms);
       // A session that runs in a terminal now focuses its kitty window. Every other local row opens in the OpenCode app (or Rune) when a
       // handler exists, and a new kitty window only when no app can open it.
@@ -463,7 +465,7 @@ export function buildSwitchboardDashboard(threads, providers = [], nowMs = Date.
         completionAtMs: lastOutcome === 'limit' ? 0 : thread.groupCompletionAtMs ?? (['turn_aborted', 'turn_cancelled', 'task_cancelled', 'cancelled', 'failed'].includes(thread.latestLifecycleKind) ? 0
           : Math.max(thread.latestLifecycleKind === 'task_complete' ? Number(thread.latestLifecycleAtMs || 0) : 0,
             Number(thread.latestAgentFinalAtMs || 0))),
-        // A live agy row whose kitty passed rule 2 opens by a focus of its kitty window; the kitty data stays in the record.
+        // A live agy or Pi row whose kitty passed rule 2 opens by a focus of its kitty window; the kitty data stays in the record.
         // A local OpenCode row on Linux with kitty and opencode on PATH opens in a new kitty window.
         canOpen: focusable || opensInKitty || opensInRune || !viewOnly && Boolean(appDeepLink) && thread.sourceCanOpen !== false,
         ...(focusable ? { canFocus: true } : {}),
@@ -713,7 +715,7 @@ export async function loadSwitchboardDashboard({
     }
     if (source.provider === 'opencode') return loadOpenCode({ ...sourceOptions, nowMs, maxCount: 5000 });
     if (source.provider === 'antigravity') return loadAntigravityDashboard({ dataDir: source.dataDir, nowMs });
-    if (source.provider === 'pi') return loadPiDashboard({ dataDir: source.dataDir, nowMs });
+    if (source.provider === 'pi') return loadPiDashboard({ dataDir: source.dataDir, nowMs, ...(procDir ? { procDir } : {}) });
     return source.provider === 'codex' ? loadCodex({
       ...codexOptions, ...sourceOptions, nowMs, fileScan: providerScan,
       codexNativeReadEnabled: true,
@@ -859,6 +861,11 @@ export async function openSwitchboardThread(thread, options = {}) {
       startOf: options.startOf, ...(options.exec ? { exec: options.exec } : {}) });
     return Number.isSafeInteger(result.kittyPid) && result.kittyPid > 0
       ? { ...result, raise: { window: { pid: result.kittyPid, ...(result.title ? { title: result.title } : {}) } } } : result;
+  }
+  if (thread.provider === 'pi' && thread.canFocus === true && thread.remote !== true) {
+    const result = await focusPiInKitty({ id: thread.externalId, procDir: options.procDir, startOf: options.startOf,
+      ...(options.piRecordsDir ? { dataDir: options.piRecordsDir } : {}), ...(options.exec ? { exec: options.exec } : {}) });
+    return { ...result, ...(raiseWindow(result) || {}) };
   }
   if (thread.surface === 'cli' || thread.remote === true) throw new Error('This session cannot open from ASB.');
   const externalId = thread.externalId || thread.id;
@@ -1386,6 +1393,9 @@ export function createSwitchboardServer(options = {}) {
   // Contract agy: the installed bundle of `asb bridge install --agy` (its path is fixed by `agyPaths`).
   const agyBridgeInstalled = async () => fs.stat(path.join(homeDir, '.local', 'share', 'asb-bridge', 'agy', 'agy.js'))
     .then((info) => info.isFile(), () => false);
+  // The ASB Pi extension of `asb bridge install --pi` (its folder is fixed by the Pi agent folder).
+  const piBridgeInstalled = async () => fs.stat(path.join(piAgentDir({ env, homeDir }), 'extensions', 'asb-bridge', 'index.js'))
+    .then((info) => info.isFile(), () => false);
   const openCodeBridgeHome = async () => {
     const record = path.join(env.XDG_CONFIG_HOME || path.join(homeDir, '.config'), 'opencode', 'plugins', 'asb-bridge', 'asb-bridge.json');
     try {
@@ -1408,7 +1418,8 @@ export function createSwitchboardServer(options = {}) {
     const opencode = new Set();
     const codex = new Set();
     const agy = new Set();
-    if (!machine.machineId) return { live, desktop, cli, opencode, codex, agy };
+    const pi = new Set();
+    if (!machine.machineId) return { live, desktop, cli, opencode, codex, agy, pi };
     // Each folder once per scan, keyed by its real path (the folder path when it does not resolve), so a home that a Desktop
     // source and a non-Desktop Bridge share is not read twice; every record still feeds its own set.
     const reads = new Map();
@@ -1456,15 +1467,22 @@ export function createSwitchboardServer(options = {}) {
           && typeof record.sessionId === 'string') agy.add(record.sessionId);
       }
     }
-    return { live, desktop, cli, opencode, codex, agy };
+    // A Pi Bridge record (`pi-asb-bridge`) keys by the Pi session ID, the row's externalId. Its sidecar registers in the same home.
+    if (threads.some((row) => !row.remote && row.provider === 'pi')) {
+      for (const record of await recordsOf(path.join(codexRegistryHome(), 'sessions'))) {
+        if (typeof record.messagingSocketPath === 'string' && record.entrypoint === 'pi-asb-bridge'
+          && typeof record.sessionId === 'string') pi.add(record.sessionId);
+      }
+    }
+    return { live, desktop, cli, opencode, codex, agy, pi };
   };
   const nextStepBinder = typeof options.bindMemberTarget === 'function' ? options.bindMemberTarget : defaultBinder;
   // The homes where the receiving engine looks for the target of an exact member send: a CLI or Desktop Code session
   // only in its own source home, a Codex task in the homes that the relay serves.
   const targetHomes = async (type, source) => ['claude-cli', 'claude-local'].includes(type) ? [path.dirname(source.projectsDir || DEFAULT_CLAUDE_PROJECTS_DIR)]
     : type === 'opencode' ? [await openCodeBridgeHome()]
-      // A Codex or agy receiver registers in a Claude config home of the relay.
-      : type === 'codex' || type === 'agy'
+      // A Codex, agy, or Pi receiver registers in a Claude config home of the relay.
+      : type === 'codex' || type === 'agy' || type === 'pi'
         ? options.machineRelay ? (await options.machineRelay.homes(registeredLoad ? await registry.read() : [])).homes.map((home) => home.path) : []
         : [];
   const sourceWatchPaths = async () => {
@@ -1542,9 +1560,11 @@ export function createSwitchboardServer(options = {}) {
     // An agy row (Antigravity CLI) takes a message through its Bridge receiver (kitty typing or the Stop hook). The kitty
     // socket decides how it arrives, not whether it can.
     const agyRow = row.provider === 'antigravity' && !row.archived && !row.remoteCache && row.isSubagent !== true;
+    // A Pi row takes a message only while the sidecar of its ASB Pi extension has a live receiver.
+    const piRow = row.provider === 'pi' && !row.archived && !row.remoteCache;
     const live = desktopRow ? inboxes.live.has(row.externalId) : openCodeRow ? inboxes.opencode.has(opencodeBridgeId(String(row.externalId)))
-      : codexRow ? inboxes.codex.has(row.externalId) : agyRow ? inboxes.agy.has(row.externalId) : false;
-    return { supported: desktopRow || openCodeRow || codexRow || agyRow, live };
+      : codexRow ? inboxes.codex.has(row.externalId) : agyRow ? inboxes.agy.has(row.externalId) : piRow ? inboxes.pi.has(row.externalId) : false;
+    return { supported: desktopRow || openCodeRow || codexRow || agyRow || piRow, live };
   };
   const resolveSession = async (request, dashboard, context) => {
     const result = resolveSessionReference(request, context ?? await referenceContext(dashboard));
@@ -1903,7 +1923,7 @@ export function createSwitchboardServer(options = {}) {
   // Contract H2: with no other member the relay also runs for an OpenCode-only PC whose Bridge is installed. The Desktop
   // rule stays its own term, so a non-Desktop source never turns it off.
   server.phoneMessageSource = async () => phoneMessageSource(await registry.read().catch(() => []),
-    await openCodeBridgeInstalled(), await codexBridgeInstalled(), await agyBridgeInstalled());
+    await openCodeBridgeInstalled(), await codexBridgeInstalled(), await agyBridgeInstalled(), await piBridgeInstalled());
   // The engine starts the background usage ledger after its group, and saves the ledger first when it stops.
   server.usageLedger = { start: () => { usage?.start(); backup?.start(); },
     stop: async () => { await backup?.stop(); await (usage?.stop() ?? Promise.resolve()); },

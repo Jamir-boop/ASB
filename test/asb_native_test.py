@@ -116,6 +116,7 @@ def features_reply():
                 ("phone", "Phone access", "off", "No phone can connect.", "phone", False),
                 ("phone-answers", "Phone answers", "partial", "The hook is installed. The switch is off.", None, True),
                 ("agy-sessions", "Antigravity sessions", "unavailable", "agy is not installed.", None, True),
+                ("pi-sessions", "Pi sessions", "on", "The ASB Pi extension is installed.", None, True),
                 ("panel", "Top-bar panel", "off", "The extension is not installed.", None, True),
                 ("group", "Machine group", "off", "This PC is alone.", "machines", False),
                 ("connector", "AI accounts", "on", "2 accounts.", "ai-accounts", False))
@@ -2752,13 +2753,14 @@ class WidgetCheck(unittest.TestCase):
         self.assertTrue(editor.feature_list.has_css_class("boxed-list"))
         self.assertEqual(editor.feature_list.get_selection_mode(), asb.Gtk.SelectionMode.NONE)
         self.assertEqual([editor.rows[item["id"]][1].get_label() for item in listed],
-                         ["On", "Off", "Partly on", "Not available", "Off", "Off", "On"])
+                         ["On", "Off", "Partly on", "Not available", "On", "Off", "Off", "On"])
         self.assertTrue(all(editor.rows[item["id"]][1].has_css_class(name) for item in listed for name in ("dim-label", "caption")))
-        switches = {identity: editor.rows[identity][2] for identity in ("phone-answers", "agy-sessions", "panel")}
+        switches = {identity: editor.rows[identity][2] for identity in ("phone-answers", "agy-sessions", "pi-sessions", "panel")}
         self.assertEqual([editor.rows[identity][2] for identity in ("bridge", "phone", "group", "connector")], [None] * 4)
         self.assertEqual([(switch.get_active(), switch.get_sensitive()) for switch in switches.values()],
-                         [(True, True), (False, False), (False, True)])
-        for identity, title in (("phone-answers", "Phone answers"), ("agy-sessions", "Antigravity sessions"), ("panel", "Top-bar panel")):
+                         [(True, True), (False, False), (True, True), (False, True)])
+        for identity, title in (("phone-answers", "Phone answers"), ("agy-sessions", "Antigravity sessions"), ("pi-sessions", "Pi sessions"),
+                                ("panel", "Top-bar panel")):
             self.assert_accessible_label(switches[identity], title)
             self.assertEqual(switches[identity].get_valign(), asb.Gtk.Align.CENTER)
         opens = {identity: next(button for button in descendants(editor.rows[identity][0]) if isinstance(button, asb.Gtk.Button))
@@ -2787,12 +2789,12 @@ class WidgetCheck(unittest.TestCase):
         self.assertFalse(editor.status_label.has_css_class("warning"))
         self.assertTrue(all(not switch.get_sensitive() for switch in switches.values()))
         listing = features_reply()
-        listing["features"][4].update(state="on", detail="The extension is on.")
+        listing["features"][5].update(state="on", detail="The extension is on.")
         reply(listing)
         self.assertEqual(len(commands()), 3)
         self.assertEqual((editor.rows["panel"][0].get_subtitle(), editor.rows["panel"][1].get_label()), ("The extension is on.", "On"))
         self.assertEqual([(switch.get_active(), switch.get_sensitive()) for switch in switches.values()],
-                         [(True, True), (False, False), (True, True)])
+                         [(True, True), (False, False), (True, True), (True, True)])
         self.assertEqual(editor.status_label.get_label(), "The extension is on. Log out and in to load it.")
 
         switches["phone-answers"].set_active(False)

@@ -68,8 +68,8 @@ async function run(parsed, context) {
     const answer = await ask('Enter numbers, or press Enter for no other features: ');
     if (answer) {
       const numbers = answer.split(/[\s,]+/);
-      if (numbers.some((number) => !/^[1-7]$/.test(number)) || new Set(numbers).size !== numbers.length) {
-        throw failure('Enter numbers from 1 to 7.');
+      if (numbers.some((number) => !/^[1-9][0-9]*$/.test(number) || Number(number) > rows.length) || new Set(numbers).size !== numbers.length) {
+        throw failure(`Enter numbers from 1 to ${rows.length}.`);
       }
       ids = numbers.map((number) => rows[number - 1].id);
     }

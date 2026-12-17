@@ -47,7 +47,7 @@ export type AgyQueue = { expiresAt: number | null; checkpoint(expiresAt: number 
 
 // Policy, receipts, idle notices, limits, and hop chains stay in Bridge and do not depend on the host.
 export type Host = {
-  entrypoint: 'codex-asb-bridge' | 'opencode-asb-bridge' | 'agy-asb-bridge';
+  entrypoint: 'codex-asb-bridge' | 'opencode-asb-bridge' | 'agy-asb-bridge' | 'pi-asb-bridge';
   transport: string;
   remoteAgent: 'codex' | 'claude';
   identity: { pid: number };

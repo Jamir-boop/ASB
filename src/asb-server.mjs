@@ -471,7 +471,9 @@ export function createAsbServer({
     // An agy row takes a message through its agy Bridge (kitty typing, or the Stop hook without kitty remote control).
     const agyRow = thread?.provider === 'antigravity' && !thread.archived && !thread.remoteCache && thread.isSubagent !== true;
     if (agyRow && points > 4000) return MESSAGE_TOO_LONG;
-    if (!thread || !(openCodeRow || codexRow || agyRow || thread.provider === 'claude-desktop-code'
+    // A Pi row takes a message through the sidecar of its ASB Pi extension.
+    const piRow = thread?.provider === 'pi' && !thread.archived && !thread.remoteCache;
+    if (!thread || !(openCodeRow || codexRow || agyRow || piRow || thread.provider === 'claude-desktop-code'
       && (thread.surface === 'app' || (thread.surface === 'cli' && thread.chat === true)))) return MESSAGE_NOT_ROW;
     if (thread.remote) {
       if (hasFiles) {
@@ -579,8 +581,8 @@ export function createAsbServer({
       await claimed?.markUsed();
       return send(200, { sent: true });
     }
-    // OpenCode, Codex, and agy do not give a Phone receipt. A relay write does not prove that the app got the input.
-    const result = openCodeRow || codexRow || agyRow ? openCodeDeliverOutcome(outcome) : outcome;
+    // OpenCode, Codex, agy, and Pi do not give a Phone receipt. A relay write does not prove that the app got the input.
+    const result = openCodeRow || codexRow || agyRow || piRow ? openCodeDeliverOutcome(outcome) : outcome;
     if (result?.outcome === 'not-sent') {
       agyPhoneSends.delete(msgId);
       if (result.reason === 'native-unavailable') return fail(nativeUnavailable);

@@ -8,7 +8,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { processStart } from './claude-registry.mjs';
 import { readKittyWindowTitle } from './kitty-window.mjs';
-import { findExecutable, stateDir } from './platform-paths.mjs';
+import { findExecutable, recordsDir } from './platform-paths.mjs';
 
 export const AGY_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const AGY_TRANSCRIPT_PATH = Symbol('ASB agy transcript path');
@@ -32,7 +32,7 @@ export const AGY_QUIET_REASON = 'No news from the agy session for 10 minutes.';
 
 export const agyAbsolutePath = (value) => typeof value === 'string' && PATH_TEXT.test(value) && path.isAbsolute(value) ? path.resolve(value) : '';
 export const agyRecordsDir = (env = process.env, homeDir = os.homedir(), platform = process.platform) =>
-  (platform === 'win32' ? path.win32 : path).join(stateDir(env, platform, homeDir), 'agy');
+  recordsDir('agy', env, homeDir, platform);
 
 export function validAgyTitle(value) {
   if (typeof value !== 'string') return '';
@@ -220,11 +220,28 @@ export async function focusAgyInKitty({ dataDir, id, procDir = '/proc', startOf 
   if (!validAgyRecord(record, id, homeDir) || record.agyPid === undefined || await startOf(record.agyPid) !== record.agyStartTicks) fail();
   const target = await agyFocusTarget(record, { procDir });
   if (!target) fail();
-  // A kitty `@` call: the focus first, then the title read shares this one call. `exec` gives a promise of its stdout text.
+  const title = await focusKittyTarget(target, exec, fail);
+  return { opened: true, method: 'antigravity-kitty-focus', kittyPid: Number(record.kittyPid) || null, title };
+}
+
+// A kitty `@` call: the focus first, then the title read shares this one call. `exec` gives a promise of its stdout text.
+export async function focusKittyTarget(target, exec, fail) {
   const run = (args) => Promise.resolve(exec(args));
   await run(['@', '--to', target.listenOn, 'focus-window', '--match', `id:${target.windowId}`]).catch(fail);
-  const title = await readKittyWindowTitle(target.listenOn, target.windowId, { exec: run });
-  return { opened: true, method: 'antigravity-kitty-focus', kittyPid: Number(record.kittyPid) || null, title };
+  return readKittyWindowTitle(target.listenOn, target.windowId, { exec: run });
+}
+
+// The kitty ancestor of a process of this user, at most eight levels up, or null.
+export async function kittyAncestor(pid, procDir = '/proc') {
+  let current = pid;
+  let info = await procInfo(current, procDir);
+  for (let level = 0; level < KITTY_LEVELS && info; level++) {
+    current = info.ppid;
+    if (!Number.isInteger(current) || current <= 0) return null;
+    info = await procInfo(current, procDir);
+    if (info?.comm === 'kitty') return current;
+  }
+  return null;
 }
 
 const defaultKitty = (args, timeout = 3000) => new Promise((resolve, reject) => execFile('kitty', args, { timeout, maxBuffer: 512 * 1024 },
@@ -500,7 +517,7 @@ export async function agyKittyDoctor(add, advice, { env = process.env, read } = 
   if (!ready) advice.push('In kitty.conf:', '  allow_remote_control socket-only', '  listen_on unix:${XDG_RUNTIME_DIR}/kitty-{kitty_pid}');
 }
 
-async function readRecord(file, platform = process.platform) {
+export async function readRecord(file, platform = process.platform) {
   let handle;
   try {
     const windows = platform === 'win32';
