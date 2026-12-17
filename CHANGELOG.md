@@ -4,15 +4,17 @@ ASB has its own release series.
 
 ## Unreleased
 
+## ASB 1.23.0 - 2026-12-17
+
 - Added: ASB lists Pi coding agent sessions (`@earendil-works/pi-coding-agent`) of the last 7 days from Pi's session files. The row title is the Pi session name, else `Pi session <8 characters>`, never prompt text. The phone can read their chat. The board, the top bar, and the phone show a Pi icon, and the search filter `pi:` selects Pi. Usage shows the titles of Pi sessions.
-- Added: On Linux, ASB opens a Pi session in a new kitty window (`pi --session <file>`). On Windows, it opens the session in a new tab of a named Windows Terminal window (`asb-pi-<8 characters>`) with PowerShell 7. A live Pi in kitty gets the focus instead. On Windows this is built and unit-tested, but not yet run on a Windows PC.
+- Added: On Linux, ASB opens a Pi session in a new kitty window (`pi --session <file>`). On Windows, it opens the session in a new tab of a named Windows Terminal window (`asb-pi-<8 characters>`) with PowerShell 7. A live Pi in kitty gets the focus instead. On Windows, this was checked on one Windows 10 PC.
 - Added: The ASB Pi extension (feature `pi-sessions`). It is on by default when ASB finds `pi` on `PATH`, as `agy-sessions` is. `asb setup`, per-user installs and updates, and global npm installs add it, or run `asb bridge install --pi`. It writes only `<Pi agent folder>/extensions/asb-bridge/`. `asb bridge uninstall --pi` or `asb features remove pi-sessions` removes only that folder, and ASB keeps this choice. An update that adds the extension prints one line with the folder and the command to turn it off.
 - Added: With the extension, a Pi row shows Working, Done, and Failed, plays the sounds, and focuses its kitty window. Without it, a Pi row is never Working and gives no Done, Failed, or sound: a finished last turn is Idle, and an open last turn is Unknown.
 - Added: With the extension and Bun, a Pi session takes messages from the phone (**Send messages from phones**) and from other agent sessions. A phone message steers a running turn, as typing in Pi does. A message from another agent waits for the end of the turn. Pi gets the tools `list_sessions`, `send_message`, and `status`. `asb doctor` shows one Pi line with the extension state and Bun.
 - Fixed: On Windows, a global npm install or update now finds `pi` and `agy` on `PATH` and adds their default features. Before, it looked only for a `PATH` key, and Windows names it `Path`.
 - Fixed: On Windows, ASB finds Windows Terminal (`wt.exe`), an app execution alias, so Pi rows can open there.
 - Fixed: A Pi session on another machine of the group shows its chat on the phone and takes phone messages, as an agy session does.
-- ASB Bridge `0.14.0` adds the Pi extension and its Bun sidecar (receiver kind `pi-asb-bridge`).
+- ASB 1.23.0 ships ASB Bridge `0.14.0`. It adds the Pi extension and its Bun sidecar (receiver kind `pi-asb-bridge`). Fixed: a phone message to Claude Desktop Code on a busy Linux desktop no longer fails with `native-unavailable` (the relay finds the stdin peer with `ss -xH`, without the process list). Run `asb bridge install` for each app (`asb bridge install --agy` for agy, `asb bridge install --pi` for Pi), then restart its open sessions. Check for the current version with `asb bridge status`.
 - Changed: Setup (including `--yes`) and updates add the agy hook by default when ASB finds agy. On Linux they also add ASB Bridge for agy. ASB remembers `asb features remove agy-sessions`.
 - Added: Put in drawer can be timed: 1 hour, 8 hours, 1 day, or Always. When the time ends, the card comes back as new attention with its sound and phone alert.
 - Changed: At the end of a timed mute, an open question that was asked before the mute plays the Needs input sound again on the PC, as the phone already alerts again.
@@ -28,6 +30,8 @@ ASB has its own release series.
 - Changed: The supported minimum for the board is GTK 4.14 and Libadwaita 1.5. The launcher checks have not changed.
 - Changed: A manual Distros run checks 10 distributions without the board widget tests, unless you set `full`. A version tag still checks all 15.
 - Changed: A manual Test run uses Node.js 24 only, unless you set `full`. A version tag also tests Node.js 22.13.0.
+
+See [ASB 1.23.0 release notes](https://github.com/Jamir-boop/ASB/releases/tag/v1.23.0) for downloads, upgrades, and check limits.
 
 ## ASB 1.22.0 - 2026-12-14
 

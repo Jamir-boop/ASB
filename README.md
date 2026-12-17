@@ -235,7 +235,7 @@ Kitty typing is on after `asb bridge install --agy` for agy sessions in a kitty 
 
 ASB lists the sessions of the Pi coding agent (`@earendil-works/pi-coding-agent`) from Pi's session files of the last 7 days: `<Pi agent folder>/sessions`, or `PI_CODING_AGENT_SESSION_DIR`. The Pi agent folder is `PI_CODING_AGENT_DIR`, else `~/.pi/agent`. The row title is the Pi session name, else `Pi session <8 characters>`. ASB never uses prompt text as a title. With **Send message text to phones** on, the phone can read the chat of a Pi session. The search filter `pi:` selects Pi.
 
-On Linux, ASB opens a Pi session in a new kitty window with `pi --session <file>`. On Windows, it opens the session in a new tab of a Windows Terminal window with the name `asb-pi-<8 characters>`, with PowerShell 7. A live Pi in a kitty with remote control gets the focus instead (see [Antigravity CLI](#antigravity-cli) for the `kitty.conf` lines). Pi on Windows is built and unit-tested, but not yet run on a Windows PC.
+On Linux, ASB opens a Pi session in a new kitty window with `pi --session <file>`. On Windows, it opens the session in a new tab of a Windows Terminal window with the name `asb-pi-<8 characters>`, with PowerShell 7. A live Pi in a kitty with remote control gets the focus instead (see [Antigravity CLI](#antigravity-cli) for the `kitty.conf` lines). Pi on Windows was checked on one Windows 10 PC.
 
 ### ASB Pi extension
 
@@ -300,7 +300,7 @@ For phone answers or approvals, run `asb.cmd agent claude-hook install` or `asb.
 ## Optional parts
 
 - [Android app](android/README.md): your sessions, notifications, message counts, and usage on your phone. Phone access is off by default.
-- [ASB Bridge](bridge/README.md): messages between Codex, Claude Code, OpenCode, agy, and Pi sessions. The ASB `1.22.0` packages have ASB Bridge `0.13.0`. The current source has ASB Bridge `0.14.0`, which adds the ASB Pi extension. See [setup and recovery](docs/INSTALL.md#asb-bridge-optional).
+- [ASB Bridge](bridge/README.md): messages between Codex, Claude Code, OpenCode, agy, and Pi sessions. The ASB `1.23.0` packages have ASB Bridge `0.14.0`, which adds the ASB Pi extension. See [setup and recovery](docs/INSTALL.md#asb-bridge-optional).
 - [Claude connector](#claude-connector-optional): Claude sees the board and messages your sessions through a custom connector. Off until you pair it.
 
 [User guide](ASB.md) · [Privacy](docs/PRIVACY.md) · [Source setup](ASB.md#start-and-stop) · [Contributing](CONTRIBUTING.md) · [Install guide](docs/INSTALL.md)
