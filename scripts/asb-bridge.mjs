@@ -622,8 +622,12 @@ export async function statusPi(options, root = ROOT, rows = []) {
   }
   let version = null;
   try { version = JSON.parse(await contents(path.join(target.directory, 'package.json')))?.version ?? null; } catch { /* Missing or unreadable. */ }
+  // The extension starts the Bun that the install saved first, so that Bun counts even when PATH has none.
+  let savedBun = '';
+  try { savedBun = JSON.parse(await contents(path.join(target.directory, 'asb-bridge.json')))?.bun ?? ''; } catch { /* Missing or unreadable. */ }
+  const bunFound = Boolean(await findBun(lookup)) || (typeof savedBun === 'string' && path.isAbsolute(savedBun) && Boolean((await stat(savedBun).catch(() => null))?.isFile()));
   const live = rows.filter((row) => row.entrypoint === 'pi-asb-bridge');
-  return { detected: Boolean(await executable('pi', lookup)), bun: Boolean(await findBun(lookup)), directory: target.directory,
+  return { detected: Boolean(await executable('pi', lookup)), bun: bunFound, directory: target.directory,
     extension: files === 'missing' ? 'missing' : files !== 'ok' ? 'modified' : current ? 'current' : 'old', version,
     liveReceivers: live.length, liveReceiverSessions: sessionIds(live) };
 }

@@ -103,6 +103,10 @@ test('the doctor line names the extension state and Bun, and is absent without p
   // The install keeps the Bun that it found for a Pi started without it on PATH.
   assert.equal(JSON.parse(await readFile(path.join(f.folder, 'asb-bridge.json'), 'utf8')).bun, path.join(f.bin, 'bun'));
   assert.deepEqual(await lines(), [['pi', 'Options', 'ok', 'Pi extension: current; Bun: found']]);
+  // The saved Bun counts when PATH has no Bun, as the extension starts it.
+  const noPath = [];
+  await piDoctor((...check) => noPath.push(check), { env: { ...f.env, PATH: '/nonexistent' }, home: f.dir, platform: 'linux' });
+  assert.deepEqual(noPath, [['pi', 'Options', 'ok', 'Pi extension: current; Bun: found']]);
   await writeFile(path.join(f.folder, 'index.js'), 'changed');
   assert.deepEqual(await lines(), [['pi', 'Options', 'warn', 'Pi extension: modified; Bun: found']]);
   // No Bun: no receiver, so a current extension warns too.
