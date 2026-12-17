@@ -38,6 +38,11 @@ import local.asb.companion.ui.muteActive
 import local.asb.companion.ui.muteBody
 import local.asb.companion.ui.muteChoiceDescription
 import local.asb.companion.ui.muteChoiceLines
+import local.asb.companion.ui.DRAWER_CHOICES
+import local.asb.companion.ui.drawerActive
+import local.asb.companion.ui.drawerBody
+import local.asb.companion.ui.drawerFlagText
+import local.asb.companion.ui.timeState
 import local.asb.companion.ui.muteFlagText
 import local.asb.companion.ui.pageRows
 import local.asb.companion.ui.pathMatch
@@ -688,6 +693,25 @@ class RulesTest {
         assertEquals(60, shownIds("red").size)
         assertEquals(120, shownIds("codex").size)
         assertEquals(emptyList<String>(), shownIds("green"))
+    }
+
+    @Test fun timedDrawerChoicesAndCardTimes() {
+        val t = 1_800_014_400_000L
+        val row = AsbJson.decodeFromString<Thread>("""{"id":"one","drawer":true,"drawerUntilMs":${t + 86_400_000}}""")
+        assertEquals(0L, AsbJson.decodeFromString<Thread>("""{"id":"one"}""").drawerUntilMs)
+        assertEquals(listOf("1 hour", "8 hours", "1 day", "Always"), DRAWER_CHOICES.map { it.first })
+        assertEquals(listOf("""{"durationMs":3600000}""", """{"durationMs":28800000}""", """{"durationMs":86400000}""", "{}"),
+            DRAWER_CHOICES.map { drawerBody(it.second) })
+        assertEquals("Until Saturday 12:00", timeState(drawerActive(row, t), row.drawerUntilMs, t, ZoneOffset.UTC))
+        assertFalse(drawerActive(row.copy(drawer = false), t))
+        assertFalse(drawerActive(row, row.drawerUntilMs))
+        val always = row.copy(drawerUntilMs = 0)
+        assertEquals("Always", timeState(drawerActive(always, t), always.drawerUntilMs, t))
+        assertEquals("", drawerFlagText(always, t))
+        for ((left, expected) in listOf(86_400_000L to "1d", 28_800_000L to "8h", 25_920_000L to "7h12m",
+            2_460_001L to "42m", 1L to "1m", 0L to "")) {
+            assertEquals(expected, drawerFlagText(row, row.drawerUntilMs - left))
+        }
     }
 
     @Test fun copyReferenceAndMuteRules() {

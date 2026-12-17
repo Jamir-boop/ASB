@@ -207,6 +207,14 @@ class EventsTest {
         assertEquals(emptyList<Event>(), diff(mapOf(row.id to Mark(BIT_DONE, 100)), listOf(done.copy(completionAttention = false))))
     }
 
+    @Test fun timedDrawerReturnsTheSameApprovalAsNewInput() {
+        val waiting = approval("a").copy(actionAttention = true)
+        val tucked = waiting.copy(drawer = true, drawerUntilMs = reset, actionAttention = false)
+        val saved = update(null, listOf(waiting))
+        assertEquals(emptyList<Event>(), diff(saved, listOf(tucked)))
+        assertEquals(listOf(Event(waiting, BIT_INPUT, InputChange.APPROVAL)), diff(update(saved, listOf(tucked)), listOf(waiting)))
+    }
+
     @Test fun drawerInDoesNotEmitAnEvent() {
         val done = row.copy(completionAttention = true, unread = true, pending = true)
         val drawer = done.copy(drawer = true, unread = false, pending = false)

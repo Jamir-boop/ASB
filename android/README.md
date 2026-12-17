@@ -425,6 +425,11 @@ open the Mute page in the same popup. It offers `30 min`, `1 hour`, `8 hours`,
 shows only while the row is muted. Select a time or **Unmute** to apply it and
 return to the inspector. Back returns without a change. The card still shows
 the muted bell and `Muted until 14:30` (or `Muted`) after the folder.
+Turn on **In the drawer** to open **Put in drawer**. Select `1 hour`, `8 hours`,
+`1 day`, or `Always`. Back returns without a change. The switch shows the end
+time or `Always`. Turn it off to take the session out early. A Comfortable card
+shows the time left beside a drawer mark. When the time ends, the PC returns
+any attention that still applies. A request can then alert again.
 The inspector stays open after a change. An action error shows as a caption
 below the switches. Other messages show in the message pill over the panel.
 On the main inspector page, Back or a tap outside closes the inspector.

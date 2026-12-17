@@ -1361,6 +1361,7 @@ internal fun SessionCard(
     val working = if (row.state == "working") workingDuration(row.workingSinceMs, workingNowMs) else ""
     val viewOnly = isViewOnly(row)
     val (whereGlyph, where) = rowWhere(row)
+    val drawerTime = drawerFlagText(row, nowMs)
     val cardName = cardTitle(row)
     val description = listOf(
         cardName, folder.ifEmpty { row.projectName }, state,
@@ -1371,7 +1372,8 @@ internal fun SessionCard(
         indicatorMeaning(row, indicator),
         muteFlagText(row, nowMs),
         if (row.pinned) "Pinned" else "",
-        if (row.drawer) "In the drawer" else "",
+        if (drawerActive(row, nowMs)) "In the drawer" else "",
+        drawerTime,
         row.sourceLabel.ifEmpty { row.providerLabel },
         if (!row.canOpen && !viewOnly) "No direct link" else "",
         // As the board label: On homeLP. CLI session. View only.
@@ -1420,6 +1422,7 @@ internal fun SessionCard(
         Row(Modifier.clearAndSetSemantics { }) { mark() }
         Text(title, fontSize = 13.sp, lineHeight = 16.sp, color = hexColor(tones.title), maxLines = 1,
             overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).clearAndSetSemantics { })
+        if (drawerActive(row, nowMs)) DrawerGlyph(hexColor(tones.caption), hexColor(palette.background))
         if (muted) MutedGlyph(tones.caption)
         // The card description says the mark's meaning, so the glyph text is not read after it.
         if (indicator.isNotEmpty()) Box(Modifier.clearAndSetSemantics { }) {
@@ -1470,6 +1473,11 @@ internal fun SessionCard(
                     if (workingSign) WorkingDot(tones.state, workingAlpha)
                     Text(if (limited) "Resets in $countdown" else state, fontSize = 11.sp, lineHeight = CAPTION_LINE_HEIGHT.sp,
                         color = hexColor(tones.state), fontWeight = stateWeight, maxLines = 1)
+                    // Always already has the drawer button in the corner.
+                    if (drawerTime.isNotEmpty()) {
+                        DrawerGlyph(hexColor(tones.caption), hexColor(palette.background))
+                        Text(drawerTime, fontSize = 11.sp, lineHeight = CAPTION_LINE_HEIGHT.sp, color = hexColor(tones.caption), maxLines = 1)
+                    }
                     // As the board asb-mute-glyph, with the end of the mute beside the bell: Muted until 22:41, or Muted.
                     if (muted) {
                         MutedGlyph(tones.caption)
@@ -1861,9 +1869,9 @@ private fun SessionInspector(
     val focusers = remember(row.id) { mutableMapOf<String, FocusRequester>() }
     var focused by remember(row.id) { mutableStateOf<String?>(null) }
     var refocus by remember(row.id) { mutableStateOf<String?>(null) }
-    var mutePage by remember(row.id) { mutableStateOf(false) }
+    var timePage by remember(row.id) { mutableStateOf<String?>(null) }
     val inspectorScroll = rememberScrollState()
-    fun closeMute() { mutePage = false; refocus = "mute" }
+    fun closeTimePage() { refocus = timePage; timePage = null }
     fun focusable(key: String) = Modifier.focusRequester(focusers.getOrPut(key) { FocusRequester() })
         .onFocusChanged { if (it.isFocused) focused = key else if (focused == key) focused = null }
     fun started(key: String): Boolean {
@@ -1877,7 +1885,7 @@ private fun SessionInspector(
     var keptRequest by remember(row.id, showRequests) { mutableStateOf<PhoneApproval?>(null) }
     val approvalCard = keptApproval(keptRequest, row.approval)
     SideEffect { if (showRequests) row.approval?.let { keptRequest = it } }
-    // Keep request drafts while the Mute page replaces the main inspector content.
+    // Keep request drafts while a time page replaces the main inspector content.
     val questionDraft = remember(row.id, questionCard.question?.requestId) {
         questionCard.question?.let { mutableStateOf(QuestionCard(it)) }
     }
@@ -1885,16 +1893,20 @@ private fun SessionInspector(
         approvalCard.approval?.let { mutableStateOf(ApprovalCard(it)) }
     }
     val controls = rowPanelControls(row)
-    LaunchedEffect(row, busy, refocus, mutePage) {
+    LaunchedEffect(row, busy, refocus, timePage) {
         if (!busy) {
             chosen.clear()
             val key = panelFocusReturn(refocus, controls)
             refocus = null
-            if (!mutePage && key != null) focusers[key]?.requestFocus()
+            if (timePage == null && key != null) focusers[key]?.requestFocus()
         }
     }
     fun change(key: String, value: Boolean, action: String?) {
         if (action == null) return
+        if (action == "drawer-in") {
+            timePage = "drawer"
+            return
+        }
         viewModel.action(row.id, action)
         // An action that sends nothing leaves the row idle, so the control returns to the row state.
         if (started(key)) chosen[key] = value
@@ -1919,7 +1931,7 @@ private fun SessionInspector(
     val shape = RoundedCornerShape(12.dp)
     Popup(
         popupPositionProvider = remember(point, safe) { InspectorPosition(point, safe) },
-        onDismissRequest = { if (mutePage) closeMute() else onDismiss() },
+        onDismissRequest = { if (timePage != null) closeTimePage() else onDismiss() },
         properties = PopupProperties(focusable = true),
         content = {
             Column(
@@ -1928,33 +1940,37 @@ private fun SessionInspector(
                     .background(hexColor(surface), shape).border(1.dp, hexColor(ring), shape)
                     .semantics { paneTitle = title },
             ) {
-                if (mutePage) {
+                if (timePage != null) {
+                    val drawerPage = timePage == "drawer"
                     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = ::closeMute) {
+                        IconButton(onClick = ::closeTimePage) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = text)
                         }
-                        Text("Mute", style = MaterialTheme.typography.titleMedium, color = text, modifier = Modifier.semantics { heading() })
+                        Text(if (drawerPage) "Put in drawer" else "Mute", style = MaterialTheme.typography.titleMedium, color = text, modifier = Modifier.semantics { heading() })
                     }
                     Column(
                         Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
                             .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        for (choices in MUTE_CHOICES.chunked(3)) {
+                        for (choices in (if (drawerPage) DRAWER_CHOICES else MUTE_CHOICES).chunked(3)) {
                             Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 for ((words, duration) in choices) {
-                                    MuteChip(muteChoiceLines(words, duration, nowMs), muteChoiceDescription(words, duration, nowMs),
+                                    val description = if (drawerPage && duration == null) "Always, until you take it out"
+                                        else muteChoiceDescription(words, duration, nowMs)
+                                    TimeChip(muteChoiceLines(words, duration, nowMs), description,
                                         hexColor(move), text, !busy, Modifier.weight(1f).fillMaxHeight()) {
-                                        viewModel.action(row.id, "mute", muteBody(duration))
-                                        closeMute()
+                                        if (drawerPage) viewModel.action(row.id, "drawer-in", drawerBody(duration))
+                                        else viewModel.action(row.id, "mute", muteBody(duration))
+                                        closeTimePage()
                                     }
                                 }
                                 repeat(3 - choices.size) { Spacer(Modifier.weight(1f)) }
                             }
                         }
-                        if (muteActive(row, nowMs)) OutlinedButton(onClick = {
+                        if (!drawerPage && muteActive(row, nowMs)) OutlinedButton(onClick = {
                             viewModel.action(row.id, "unmute")
-                            closeMute()
+                            closeTimePage()
                         }, enabled = !busy, shape = RoundedCornerShape(8.dp),
                             border = androidx.compose.foundation.BorderStroke(1.dp, hexColor(palette.divider)),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = hexColor(palette.accent)),
@@ -2052,21 +2068,19 @@ private fun SessionInspector(
                             val control = controls[key] ?: return
                             // A dimmed switch says why under its label.
                             val reason = panelReason(row, key, controls)
+                            val caption = if (reason.isEmpty()) note else "$note. $reason"
+                            val description = if (key == "drawer") Modifier.semantics { contentDescription = "$label, $caption" } else Modifier
                             item {
-                                PanelSwitch(label, reason.ifEmpty { note }, chosen[key] ?: control.on, control.action != null && !busy, text, muted,
-                                    palette, group, focusable(key)) { change(key, it, control.action) }
+                                PanelSwitch(label, caption, chosen[key] ?: control.on, control.action != null && !busy, text, muted,
+                                    palette, group, focusable(key).then(description)) { change(key, it, control.action) }
                             }
                         }
                         switch("unread", "Unread", rowPanelNote(row))
                         item {
-                            val muteState = when {
-                                !muteActive(row, nowMs) -> "Off"
-                                row.mutedUntilMs <= 0 -> "Always"
-                                else -> "Until ${muteEndText(row.mutedUntilMs - nowMs, nowMs)}"
-                            }
+                            val muteState = timeState(muteActive(row, nowMs), row.mutedUntilMs, nowMs)
                             Row(
                                 Modifier.fillMaxWidth().heightIn(min = 48.dp).then(focusable("mute"))
-                                    .clickable(role = Role.Button) { mutePage = true }
+                                    .clickable(role = Role.Button) { timePage = "mute" }
                                     .semantics { contentDescription = "Mute, $muteState" }
                                     .padding(horizontal = 12.dp, vertical = 4.dp),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2080,7 +2094,7 @@ private fun SessionInspector(
                             }
                         }
                         switch("pinned", "Pinned")
-                        switch("drawer", "In the drawer")
+                        switch("drawer", "In the drawer", timeState(drawerActive(row, nowMs), row.drawerUntilMs, nowMs))
                         if ("order" in controls) item {
                             Row(
                                 // The same end inset as the switches, so the buttons end at the switch column.
@@ -2160,9 +2174,9 @@ private fun PanelButton(
     }
 }
 
-/** One inspector mute choice: a chip that fills its [modifier] width, 48 dp high, the time over its end, centered. */
+/** One inspector time choice: a chip that fills its [modifier] width, 48 dp high, the time over its end, centered. */
 @Composable
-private fun MuteChip(
+private fun TimeChip(
     lines: Pair<String, String>, description: String, background: Color, text: Color, enabled: Boolean, modifier: Modifier, onClick: () -> Unit,
 ) {
     Box(
