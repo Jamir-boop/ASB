@@ -13,9 +13,9 @@ const LAUNCHER = '/opt/made-up/bin/asb';
 const KITTY = { kittyWindowId: '7', kittyPid: '3100', kittyListenOn: 'unix:/tmp/made-up-kitty.sock' };
 const stat22 = (pid, comm, parent, ticks) => `${pid} (${comm}) S ${parent} ${Array(17).fill('0').join(' ')} ${ticks} 0 0\n`;
 // A made-up process tree: this hook process -> mcode (direct parent, pid mcodePid) -> shell 300.
-const mcodeTree = (mcodePid, ticks) => async (pid, name) => {
+const mcodeTree = (mcodePid, ticks, cmdline = '/usr/bin/mcode\0--session\0x\0') => async (pid, name) => {
   const files = { [`${process.pid}/stat`]: stat22(process.pid, 'node', mcodePid, '1'),
-    [`${mcodePid}/stat`]: stat22(mcodePid, 'mcode', 300, ticks), [`${mcodePid}/cmdline`]: '/usr/bin/mcode\0--session\0x\0',
+    [`${mcodePid}/stat`]: stat22(mcodePid, 'mcode', 300, ticks), [`${mcodePid}/cmdline`]: cmdline,
     [`${mcodePid}/environ`]: `HOME=/x\0KITTY_WINDOW_ID=${KITTY.kittyWindowId}\0KITTY_PID=${KITTY.kittyPid}\0KITTY_LISTEN_ON=${KITTY.kittyListenOn}\0` };
   if (!(`${pid}/${name}` in files)) throw Object.assign(new Error('no such process'), { code: 'ENOENT' });
   return files[`${pid}/${name}`];
@@ -190,4 +190,11 @@ test('a subagent tool event (agent_id set) writes no record and opens no request
   assert.deepEqual(posted, []);
   assert.deepEqual((await readdir(dir)).sort(), [`${ID}.json`]);
   assert.equal(JSON.parse(await readFile(path.join(dir, `${ID}.json`), 'utf8')).stateAtMs, 1000);
+});
+
+test('the live mcode renames its process to minimax-code, and the hook still finds it', async (t) => {
+  const dir = await temp(t);
+  const record = await writeMcodeRecord({ hook_event_name: 'SessionStart', session_id: ID, cwd: '/work/demo' },
+    { env: {}, dir, read: mcodeTree(402, '6000000', 'minimax-code\0'), platform: 'linux', nowMs: 3000 });
+  assert.deepEqual([record.agyPid, record.agyStartTicks, record.kittyWindowId], [402, '6000000', KITTY.kittyWindowId]);
 });

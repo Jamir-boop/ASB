@@ -32,7 +32,7 @@ export async function mcodeProcess(parentPid = process.ppid, read = readProc) {
       if (!Number.isInteger(current) || current <= 1) return null;
       pid = current;
       const argv = (await read(pid, 'cmdline')).split(String.fromCharCode(0));
-      if (!argv.some((arg) => path.basename(arg) === 'mcode' || arg.includes('.minimax-code'))) continue;
+      if (!argv.some((arg) => ['mcode', 'minimax-code'].includes(path.basename(arg)) || arg.includes('.minimax-code'))) continue;
       const ticks = statFields(await read(pid, 'stat'))[19];
       if (!/^[0-9]{1,20}$/.test(ticks || '')) return null;
       const record = { agyPid: pid, agyStartTicks: ticks };
