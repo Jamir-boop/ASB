@@ -135,19 +135,21 @@ tlsTest('asb connector pair makes a device that can read and send messages but n
     params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } } });
   assert.equal(hello.status, 200);
   assert.equal(hello.json.result.protocolVersion, '2025-06-18');
-  assert.deepEqual(hello.json.result.capabilities, { tools: {} });
+  assert.deepEqual(hello.json.result.capabilities, { tools: {}, events: {} });
   assert.equal(hello.json.result.serverInfo.name, 'asb-connector');
   assert.equal((await post({ jsonrpc: '2.0', method: 'notifications/initialized' })).status, 202);
   const listed = await post({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, { headers: { 'mcp-protocol-version': '2025-06-18' } });
-  assert.deepEqual(listed.json.result.tools.map((tool) => tool.name), ['board', 'send_message', 'inbox', 'ack_inbox']);
+  assert.deepEqual(listed.json.result.tools.map((tool) => tool.name), ['board', 'send_message', 'message_account', 'inbox', 'ack_inbox']);
   // The owner asked that each inbox tool says when to call it.
   const described = Object.fromEntries(listed.json.result.tools.map((tool) => [tool.name, tool.description]));
   assert.match(described.inbox, /Call inbox at the start of each turn and after you act\./);
   assert.match(described.ack_inbox, /Call it after you read and handled the messages/);
   assert.doesNotMatch(hello.json.result.instructions, /duet_sync|threads and tasks/i);
   assert.deepEqual(listed.json.result.tools[2].annotations,
-    { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });
+    { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false });
   assert.deepEqual(listed.json.result.tools[3].annotations,
+    { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });
+  assert.deepEqual(listed.json.result.tools[4].annotations,
     { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false });
   assert.equal(listed.json.result.tools[0].annotations.readOnlyHint, true);
 
@@ -250,7 +252,7 @@ tlsTest('the connector endpoint answers only its secret path, POST, and matching
   assert.equal(discover.json.result._meta['io.modelcontextprotocol/serverInfo'].name, 'asb-connector');
   const tools = await modern('tools/list');
   assert.equal(tools.json.result.resultType, 'complete');
-  assert.equal(tools.json.result.tools.length, 4);
+  assert.equal(tools.json.result.tools.length, 5);
   const board = await modern('tools/call', { name: 'board', arguments: {} }, { 'mcp-name': 'board' });
   assert.equal(board.json.result.resultType, 'complete');
   assert.equal(JSON.parse(board.json.result.content[0].text).total, 6);
@@ -989,6 +991,135 @@ tlsTest('usage counts every request of a label, keeps the client of the last ini
   assert.deepEqual(timers.pending, []);
 });
 
+// Three paired accounts with made-up secrets and tokens, behind a fake gateway.
+async function accountsFixture(t, { answer = async () => ({ status: 200, body: { threads: [] } }) } = {}) {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'asb-connector-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const entry = (letter, extra) => ({ deviceId: letter.repeat(12), secret: letter.toUpperCase().repeat(43), message: true, addresses: ['127.0.0.1'],
+    gatewayPort: 1048, fingerprint: letter.repeat(64), token: letter.repeat(43), ...extra });
+  const config = { schema: 2, port: 4631, connectors: { work: entry('c', { app: 'chatgpt', title: 'GPT work' }), default: entry('a'),
+    home: entry('b', { app: 'other', title: 'Home bot' }) } };
+  const state = { time: 0, answer, asked: [], events: [] };
+  const server = createConnector(config, { now: () => state.time, inboxDir: path.join(dir, 'inbox'),
+    request: async (gateway, route) => { state.asked.push([gateway.token[0], route]); return state.answer(); },
+    onEventsCall: (record) => state.events.push(record) });
+  const port = await listen(server);
+  t.after(() => close(server));
+  const post = async (body, { label = 'default', headers = {} } = {}) => {
+    const response = await fetch(`http://127.0.0.1:${port}/mcp/${config.connectors[label].secret}`, { method: 'POST', headers, body: JSON.stringify(body) });
+    return { status: response.status, json: await response.json() };
+  };
+  const call = async (name, args = {}, label = 'default') => {
+    const { result } = (await post({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }, { label })).json;
+    return { isError: result.isError, text: result.content[0].text };
+  };
+  return { config, state, post, call };
+}
+
+test('board lists the other paired accounts by label, with title and app name and no secret', async (t) => {
+  const { config, call } = await accountsFixture(t);
+  const board = JSON.parse((await call('board')).text);
+  assert.deepEqual(board.accounts, [{ label: 'home', title: 'Home bot', app: 'AI account' }, { label: 'work', title: 'GPT work', app: 'ChatGPT' }]);
+  assert.deepEqual(JSON.parse((await call('board', {}, 'work')).text).accounts.map((account) => account.label), ['default', 'home']);
+  const text = JSON.stringify(board);
+  for (const entry of Object.values(config.connectors)) {
+    for (const value of [entry.secret, entry.token, entry.deviceId, entry.fingerprint]) assert.ok(!text.includes(value));
+  }
+  assert.doesNotMatch(text, /secret|token|device|fingerprint|address|port/i);
+});
+
+test('message_account leaves a message in the inbox of another account, at most 10 an hour to each', async (t) => {
+  const { state, call } = await accountsFixture(t);
+  const sent = await call('message_account', { account: 'work', text: 'Please review the plan.' });
+  assert.deepEqual(sent, { isError: false, text: 'Left message 1 in the inbox of GPT work (label work). It reads it at its next turn.' });
+  assert.match((await call('inbox', {}, 'work')).text,
+    /^Inbox of GPT work \(label work\)\.\n\n#1 \S+Z from default \(Claude Duet account\):\nPlease review the plan\.$/);
+  assert.equal((await call('inbox')).text, 'Inbox of default (label default).\n\nNo messages.');
+
+  const bad = 'Give account (a label from accounts in board) and text.';
+  for (const args of [{}, { account: 'work' }, { text: 'Hi' }, { account: 'work', text: ' ' }, { account: 7, text: 'Hi' }, { account: 'Work!', text: 'Hi' }]) {
+    assert.deepEqual(await call('message_account', args), { isError: true, text: bad });
+  }
+  assert.deepEqual(await call('message_account', { account: 'nobody', text: 'Hi' }),
+    { isError: true, text: 'No AI account has the label "nobody". Call board and use a label from accounts.' });
+  assert.deepEqual(await call('message_account', { account: 'default', text: 'Hi' }),
+    { isError: true, text: 'This is your own account. Use the label of another account.' });
+  // The inbox checks the text: an error there is the tool error, and it does not use a slot of the limit.
+  assert.match((await call('message_account', { account: 'work', text: 'x'.repeat(8001) })).text, /^Message text needs 1 to 8000 characters/);
+
+  // 10 in any 60 minutes to one account; other pairs have their own count.
+  for (let index = 2; index <= 10; index += 1) {
+    state.time = index * 60_000;
+    assert.equal((await call('message_account', { account: 'work', text: `Note ${index}` })).isError, false);
+  }
+  assert.deepEqual(await call('message_account', { account: 'work', text: 'Eleven' }),
+    { isError: true, text: 'You sent 10 messages to work in the last hour. Wait before you send more.' });
+  assert.equal((await call('message_account', { account: 'home', text: 'Hi' })).isError, false);
+  assert.equal((await call('message_account', { account: 'work', text: 'Hi' }, 'home')).isError, false);
+  // The first send was at time 0: 60 minutes later its slot is free, and one send works again.
+  state.time = 3_600_000;
+  assert.equal((await call('message_account', { account: 'work', text: 'Eleven' })).isError, false);
+  assert.equal((await call('message_account', { account: 'work', text: 'Twelve' })).isError, true);
+
+  // A device that the owner revoked is refused before any queue.
+  state.time = 10_000_000;
+  state.answer = async () => ({ status: 401, body: null });
+  state.asked.length = 0;
+  const refused = await call('message_account', { account: 'home', text: 'Late' });
+  assert.equal(refused.isError, true);
+  assert.match(refused.text, /^This connector is not paired with ASB now\./);
+  assert.deepEqual(state.asked, [['a', '/phone/v1/hello']]);
+  state.answer = async () => ({ status: 200, body: {} });
+  assert.doesNotMatch((await call('inbox', {}, 'home')).text, /Late/);
+});
+
+test('the connector lists one MCP event, delivers none, and records events calls without a URL path or secret', async (t) => {
+  const { state, post } = await accountsFixture(t);
+  const hello = await post({ jsonrpc: '2.0', id: 0, method: 'initialize', params: { protocolVersion: '2025-06-18', clientInfo: { name: 'openai-mcp', version: '1' } } });
+  assert.deepEqual(hello.json.result.capabilities, { tools: {}, events: {} });
+  const listed = await post({ jsonrpc: '2.0', id: 1, method: 'events/list' });
+  assert.equal(listed.status, 200);
+  assert.deepEqual(listed.json.result.events.map((event) => [event.name, event.delivery]), [['inbox.message', ['webhook']]]);
+  assert.deepEqual(listed.json.result.events[0].payloadSchema.required, ['from', 'waiting']);
+
+  const meta = { 'io.modelcontextprotocol/protocolVersion': '2026-07-28' };
+  const modern = (method, params = {}) => post({ jsonrpc: '2.0', id: 2, method, params: { ...params, _meta: meta } },
+    { headers: { 'mcp-protocol-version': '2026-07-28', 'mcp-method': method } });
+  const discover = await modern('server/discover');
+  assert.deepEqual(discover.json.result.capabilities, { tools: {}, events: {} });
+  const modernList = await modern('events/list');
+  assert.deepEqual([modernList.status, modernList.json.result.resultType, modernList.json.result.ttlMs, modernList.json.result.cacheScope],
+    [200, 'complete', 3_600_000, 'public']);
+  assert.deepEqual(modernList.json.result.events, listed.json.result.events);
+
+  const delivery = { mode: 'webhook', url: 'https://connectors.api.openai.com/webhook/mcp-events/abc', secret: 'whsec_madeup123' };
+  const subscribe = await post({ jsonrpc: '2.0', id: 3, method: 'events/subscribe', params: { name: 'inbox.message', arguments: { x: 'value' }, delivery } });
+  assert.equal(subscribe.status, 200);
+  assert.deepEqual(subscribe.json.error, { code: -32603, message: 'ASB does not deliver events yet.' });
+  const modernSubscribe = await modern('events/subscribe', { name: 'inbox.message', delivery });
+  assert.deepEqual([modernSubscribe.status, modernSubscribe.json.error.code], [500, -32603]);
+  const unsubscribe = await post({ jsonrpc: '2.0', id: 4, method: 'events/unsubscribe', params: { delivery: { url: 'http://example.com/x' } } });
+  assert.equal(unsubscribe.json.error.code, -32603);
+
+  assert.deepEqual(state.events.map((record) => record.method), ['events/list', 'events/list', 'events/subscribe', 'events/subscribe', 'events/unsubscribe']);
+  assert.deepEqual(state.events[0], { label: 'default', method: 'events/list', client: 'openai-mcp' });
+  assert.deepEqual(state.events[2], { label: 'default', method: 'events/subscribe', client: 'openai-mcp', callbackHost: 'connectors.api.openai.com',
+    mode: 'webhook', paramKeys: ['arguments', 'delivery', 'name'], deliveryKeys: ['mode', 'secret', 'url'] });
+  assert.equal(state.events[4].callbackHost, null);
+  const records = JSON.stringify(state.events);
+  assert.doesNotMatch(records, /whsec_|\/webhook|value|example\.com/);
+});
+
+test('a throw in onEventsCall does not break the reply', async (t) => {
+  const entry = { deviceId: 'a'.repeat(12), secret: 'S'.repeat(43), message: true, addresses: ['127.0.0.1'], gatewayPort: 1048,
+    fingerprint: 'a'.repeat(64), token: 'T'.repeat(43) };
+  const server = createConnector({ schema: 2, port: 4631, connectors: { default: entry } }, { onEventsCall: () => { throw new Error('probe'); } });
+  const port = await listen(server);
+  t.after(() => close(server));
+  const reply = await fetch(`http://127.0.0.1:${port}/mcp/${entry.secret}`, { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'events/list' }) });
+  assert.equal((await reply.json()).result.events[0].name, 'inbox.message');
+});
+
 test('inbox asks the gateway first: a 2xx lets it through for 10 s, a 401 says not paired, anything else says ASB cannot check', async (t) => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'asb-connector-test-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -1106,7 +1237,7 @@ tlsTest('check tests the service, the public address, the device, and the switch
   const step = (account, name) => account.steps.find((item) => item.step === name);
 
   assert.deepEqual(await check(), { label: 'default', ok: false, steps: [
-    { step: 'local', ok: true, detail: `The connector answers on 127.0.0.1:${port} with 4 tools.` },
+    { step: 'local', ok: true, detail: `The connector answers on 127.0.0.1:${port} with 5 tools.` },
     { step: 'public', ok: false, detail: 'No public address is set or detected.' },
     { step: 'device', ok: true, detail: `Paired device ${deviceId}. Last request: never.` },
     { step: 'messages', ok: true, detail: 'Messages to sessions are on.' }] });
@@ -1115,7 +1246,7 @@ tlsTest('check tests the service, the public address, the device, and the switch
   assert.equal(text.code, 0, text.err);
   assert.deepEqual(text.out.split('\n').map((line) => line.split('  ').slice(0, 3).join(' ')),
     ['default local ok', 'default public failed', 'default device ok', 'default messages ok']);
-  assert.match(text.out, /^default {2}local {2}ok {2}The connector answers on 127\.0\.0\.1:\d+ with 4 tools\.$/m);
+  assert.match(text.out, /^default {2}local {2}ok {2}The connector answers on 127\.0\.0\.1:\d+ with 5 tools\.$/m);
 
   // A public address with a certificate that nobody trusts, and then with the replies that it can give.
   const [key, cert] = await Promise.all(['key', 'cert'].map((name) => readFile(path.join(phoneTlsDir(env), `${name}.pem`))));

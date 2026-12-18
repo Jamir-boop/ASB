@@ -131,10 +131,11 @@ With ASB Bridge `0.11.4` or later, the phone shows `Not delivered` above the mes
 
 ## Claude connector (optional)
 
-`asb connector` lets Claude (claude.ai and the Claude apps) see your board and message your sessions, as a custom connector. It is off until you pair it, and it has four tools:
+`asb connector` lets Claude (claude.ai and the Claude apps) see your board and message your sessions, as a custom connector. It is off until you pair it, and it has five tools:
 
-- `board`: the sessions on the board with their app, machine, state, and what they need from you.
+- `board`: the sessions on the board with their app, machine, state, and what they need from you, and the other paired AI accounts (label, title, and app).
 - `send_message`: a message to one live session. It uses the route of [Send a message from the phone](#send-a-message-from-the-phone), so the session gets it the way it gets a phone message (as input from you where the app has native input), with the same limits and the same switch in Preferences > Phone.
+- `message_account`: a message to the inbox of another paired AI account. That account reads it with `inbox` at its next turn. One account can send at most 10 messages an hour to each other account.
 - `inbox`: a PC session can leave a message with `asb connector send --name work "Tests passed"`. The account with that label gets the text when it calls `inbox`. Reading does not remove messages. ASB does not push messages.
 - `ack_inbox`: set `through` to the highest ID you read. This removes that message and all earlier messages.
 

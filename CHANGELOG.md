@@ -4,6 +4,8 @@ ASB has its own release series.
 
 ## Unreleased
 
+- Added: The connector tool `message_account` leaves a message in the inbox of another paired AI account. That account reads it with `inbox`. One account can send at most 10 messages an hour to each other account. The `board` tool lists the other accounts (label, title, and app) in `accounts`.
+- Added: The connector shows MCP Events (`events: {}`) and lists one event, `inbox.message`. It does not deliver events yet: `events/subscribe` gets an error. `asb connector run` writes one line for each events call to stderr (the label, the method, the client, and the host of the callback; never the callback path or a secret), so that we can learn if a client uses events.
 - Fixed: The connector `board` tool gives each session its `asb:` reference, and the connector instructions say that `send_message` takes it. Before, an AI account could not match the reference that the owner named and asked which session it was.
 - Changed: Usage prices a free model variant (`:free`, `-free`) at the API price of its paid model. A model that only resellers sell, at different prices, gets the lower median reseller price (before, it was Unpriced). A name with no price tries the name without `-latest` or `-thinking`, with `-preview`, and its newest dated name (for example `claude-sonnet-4-20250514`). A missing cache price or long-request price comes from other entries of the same model with the same input and output prices when they agree.
 - Changed: OpenCode, MiniMax Code, Antigravity, and Pi usage gets the long-request prices (above 200,000 and 272,000 prompt tokens) per model call, as Codex and Claude. Grok does not, because one Grok record holds a whole turn.
