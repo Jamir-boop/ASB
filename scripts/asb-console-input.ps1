@@ -4,12 +4,15 @@
 #
 # Input: one UTF-8 JSON object on stdin (never in argv or in a file):
 #   { "pid": <agent PID>, "startTicks": "<CreationDate.ToFileTimeUtc() of that PID>",
-#     "expect": { "lines": [<regex of one whole row, or null for up to 12 other rows>, ...], "region": "bottom", "absent": [<regex>, ...] },
+#     "expect": { "lines": [<regex of one whole row, or null for up to 12 other rows>, ...], "region": "bottom", "absent": [<regex>, ...],
+#                 "cutOf": { "text": "<text without whitespace>", "min": <count> } (optional) },
 #     "keys": [ { "text": "<one line>" } | { "key": "enter" | "escape" } | { "check": <expect>, "done": <expect> (optional) } ... ] }
 # Rows are the visible window only (no scrollback), each with its trailing spaces removed. The `lines` match consecutive rows, and
 # with region "bottom" the last row of the block is the last visible row that matches the last pattern. No visible row may match an
-# `absent` pattern. A `check` item waits (up to 3 s) until its expect matches before the next keys. When its `done` expect matches
-# first, the run types no more keys and ends as complete with after "gone" (the agent took the keys before that step).
+# `absent` pattern. With `cutOf`, a match whose group `cut` took part must show a start of that text: the group without whitespace
+# and frame borders has at least `min` characters, fewer than the text, and the text starts with it. A `check` item waits (up to
+# 3 s) until its expect matches before the next keys. When its `done` expect matches first, the run types no more keys and ends as
+# complete with after "gone" (the agent took the keys before that step).
 # Output: one JSON line { "ok", "reason", "typed", "complete", "after" }. typed: a key went out. complete: all keys went out. after:
 # "gone" (the last matched expect no longer matches), "same" (it matches, and the screen did not change), or "changed".
 $ErrorActionPreference = 'Stop'
@@ -46,14 +49,22 @@ function New-Expect($expect) {
   $parts = foreach ($line in $lines) { if ($null -eq $line) { '(?:[^\n]*\n){0,12}?' } else { '(?:' + [string]$line + ')\n' } }
   $pattern = '(?m)^' + ($parts -join '')
   if ([string]$expect.region -eq 'bottom') { $pattern += '(?![\s\S]*^(?:' + [string]$lines[-1] + ')$)' }
-  @{ block = (New-Regex $pattern); absent = @(@($expect.absent) | Where-Object { $null -ne $_ } | ForEach-Object { New-Regex ('(?m)^(?:' + [string]$_ + ')$') }) }
+  @{ block = (New-Regex $pattern); cutOf = $expect.cutOf
+    absent = @(@($expect.absent) | Where-Object { $null -ne $_ } | ForEach-Object { New-Regex ('(?m)^(?:' + [string]$_ + ')$') }) }
 }
 
 # 'match', 'blocked' (an absent pattern matched), or 'no-match'.
 function Test-Expect($compiled, [string]$screen) {
   try {
     foreach ($absent in $compiled.absent) { if ($absent.IsMatch($screen)) { return 'blocked' } }
-    if ($compiled.block.IsMatch($screen)) { return 'match' }
+    $found = $compiled.block.Match($screen)
+    if ($found.Success -and $compiled.cutOf -and $found.Groups['cut'].Success) {
+      $shown = $found.Groups['cut'].Value -replace '[\s\u2502]+', ''
+      $text = [string]$compiled.cutOf.text
+      if ($shown.Length -ge [int]$compiled.cutOf.min -and $shown.Length -lt $text.Length -and $text.StartsWith($shown, [StringComparison]::Ordinal)) { return 'match' }
+      return 'no-match'
+    }
+    if ($found.Success) { return 'match' }
   } catch { }
   return 'no-match'
 }

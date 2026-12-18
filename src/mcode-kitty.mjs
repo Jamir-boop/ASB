@@ -93,36 +93,60 @@ const CHOICE_PANELS = String.raw`Ask|Cancel this question\?|◆ Approval require
 export const MCODE_CHOICE_PANEL_ROW = String.raw`\s*╭─ (?:${CHOICE_PANELS}) .*`;
 export const MCODE_KEY_PANEL_ROW = String.raw`\s*╭─ (?:${CHOICE_PANELS}|◌ Applying permission…) .*`;
 const CHOICE_PANEL = new RegExp(`^${MCODE_CHOICE_PANEL_ROW}$`, 'm');
-// mcode cut the text: a `…` at a cut line end, or the Details line of a long evidence (`Ctrl+E`, or `PgUp/PgDn` when it scrolls).
-export const MCODE_CUT = String.raw`…|Ctrl\+E|PgUp/PgDn`;
-// The compacted characters of a cut Command or File text that must show (the whole text when it is shorter).
+// The compacted characters of a cut Command or File text that must show.
 export const MCODE_TEXT_PREFIX = 24;
-// A whole text must end where the shown text ends: `ls -la` is not `ls -lab` or `ls -la/x`.
-export const MCODE_TEXT_END = '(?![A-Za-z0-9_./-])';
 const escapeText = (text) => text.replace(/[\\^$.*+?()[\]{}|/-]/g, '\\$&');
 // The characters of a text without whitespace, each escaped, with any whitespace or frame border between them: the text can wrap.
 export const mcodeSpanned = (text) => [...text.replace(/\s+/g, '')].map(escapeText).join(String.raw`[\s│]*`);
+// A text as the check compares it: no whitespace, and no control character (mcode strips them before it shows a text).
+export const mcodeSqueeze = (text) => String(text).replace(/[\s\x00-\x1f\x7f-\x9f]+/g, '');
+// The escaped compacted characters of a text, for the Windows rows.
+export const mcodeTextChars = (text) => [...mcodeSqueeze(text)].map(escapeText);
 
-// The Command or File text of an mcode approval card, or undefined.
-export const mcodeApprovalText = (approval) => approval?.display?.find?.((item) => ['Command', 'File'].includes(item.label))?.text;
+// The Command or File item of an mcode approval card (`{ label, text }`), or undefined.
+export const mcodeApprovalItem = (approval) => approval?.display?.find?.((item) => ['Command', 'File'].includes(item.label));
 
 // The frame title ends with exactly this tool label (` Bash ─╮` of `Mcp x Bash` is another tool).
 const titleOf = (frame, tool) => frame.title.trimEnd().endsWith(`─ ${mcodeToolLabel(tool)} ─╮`);
 
-// Whether these body rows show the text (whitespace and frame borders aside): whole, or when mcode cut it, its first
-// MCODE_TEXT_PREFIX characters with the cut after them.
-function textShown(rows, value) {
-  const want = [...compact(value ?? '')];
-  if (!want.length) return false;
-  const body = rows.join('\n');
-  return new RegExp(mcodeSpanned(want.join('')) + MCODE_TEXT_END).test(body) || (want.length > MCODE_TEXT_PREFIX
-    && new RegExp(`${mcodeSpanned(want.slice(0, MCODE_TEXT_PREFIX).join(''))}[\\s\\S]*?(?:${MCODE_CUT})`).test(body));
+// A wrapped row of the command (launcher `XK`: the rows after the first have four spaces in place of `  $ `).
+const CONTINUED = /^ {4} *\S/;
+// The status line of `Zk` when `Xk` cut the evidence to 6 rows: `Details 6 of 9 lines · Ctrl+E review all`, `6/9 · Ctrl+E`, or
+// the forms with `PgUp/PgDn` while it scrolls.
+export const MCODE_DETAILS = String.raw`(?:Details )?\d+(?:-\d+)?(?: of |/)\d+\b.*(?:Ctrl\+E|PgUp/PgDn).*`;
+const DETAILS = new RegExp(String.raw`^\s*` + MCODE_DETAILS + '$');
+
+// The Command or File text of the dialog as mcode shows it, or null. A command: the `  $ ` (or `  › `) row and its wrapped rows,
+// without the marker column (`XK`), cut when the `Zk` status line follows. A file: the path of the first `  ┌ <path> · …` header
+// row (launcher `wD`), cut when `tu` ended the row with `…` before the first ` · `.
+function dialogText(rows, file) {
+  if (file) {
+    const header = rows.find((row) => row.startsWith('  ┌ '));
+    if (!header) return null;
+    const rest = header.slice(4), at = rest.indexOf(' · ');
+    return at >= 0 ? { text: rest.slice(0, at), cut: false } : rest.endsWith('…') ? { text: rest.slice(0, -1), cut: true } : null;
+  }
+  const first = rows.findIndex((row) => /^ {2}[$›] /.test(row));
+  if (first < 0) return null;
+  let end = first + 1;
+  while (end < rows.length && CONTINUED.test(rows[end])) end += 1;
+  return { text: rows.slice(first, end).map((row) => row.slice(4)).join(''), cut: rows.slice(end).some((row) => DETAILS.test(row)) };
+}
+
+// Whether these body rows show the card's Command or File text: the whole text, whitespace aside. Only when mcode cut it, the
+// shown text may be a part of it from the start, with at least MCODE_TEXT_PREFIX characters.
+function textShown(rows, item) {
+  const want = typeof item?.text === 'string' ? mcodeSqueeze(item.text) : '';
+  const shown = want && dialogText(rows, item.label === 'File');
+  if (!shown) return false;
+  const seen = mcodeSqueeze(shown.text);
+  return seen === want || (shown.cut && seen.length >= MCODE_TEXT_PREFIX && seen.length < want.length && want.startsWith(seen));
 }
 
 // The approval list of this tool and this Command or File text, or null: the `◆ Approval required` title with exactly the tool
 // label, the text in the body above the rows, the last rows `1 Allow…`, an optional `2 Always allow…`, and the Deny row with the
 // next number, and `Esc deny` in the footer. `always`: the list has the `2 Always allow…` row.
-export function mcodeApprovalView(screen, tool, text) {
+export function mcodeApprovalView(screen, tool, item) {
   const frame = lastFrame(screen, '◆ Approval required');
   if (!frame || typeof tool !== 'string' || !titleOf(frame, tool) || !frame.footer.includes('Esc deny')) return null;
   const deny = frame.body.findLastIndex((line) => DENY.test(line));
@@ -130,7 +154,7 @@ export function mcodeApprovalView(screen, tool, text) {
   const always = DENY.exec(frame.body[deny])[1] === '3';
   const allow = deny - (always ? 2 : 1);
   if (allow < 0 || !ALLOW_ONCE.test(frame.body[allow]) || (always && !ALWAYS.test(frame.body[deny - 1]))) return null;
-  return textShown(frame.body.slice(0, allow), text) ? { always } : null;
+  return textShown(frame.body.slice(0, allow), item) ? { always } : null;
 }
 
 // The confirm step of `2 Always allow` for this tool: `◆ Save permission rule`, `Always allow matching actions?`, `Enter save…`.
@@ -240,7 +264,7 @@ export async function answerMcodeInKitty({ dataDir, id, questions, items, reques
 // no key went out, or MCODE_UNKNOWN once a key went out without that proof.
 export async function approveMcodeInKitty({ dataDir, id, approval, decision, requestAtMs, procDir = '/proc', startOf = processStart,
   homeDir = os.homedir(), exec = defaultKitty, wait = defaultWait }) {
-  const tool = approval?.display?.find?.((item) => item.label === 'Tool')?.text, text = mcodeApprovalText(approval);
+  const tool = approval?.display?.find?.((item) => item.label === 'Tool')?.text, item = mcodeApprovalItem(approval);
   if (!['allow', 'deny'].includes(decision) || typeof tool !== 'string') return false;
   const found = await mcodeTarget({ dataDir, id, procDir, startOf, homeDir });
   if (!found) return false;
@@ -254,12 +278,12 @@ export async function approveMcodeInKitty({ dataDir, id, approval, decision, req
   const send = (...args) => { sent = true; return cmd(...args); };
   try {
     const before = await screen();
-    const view = mcodeApprovalView(before, tool, text);
+    const view = mcodeApprovalView(before, tool, item);
     if (!view) return lastFrame(before, '◆ Approval required') ? false : null;
     if (decision === 'deny') {
       await send('send-key', ['escape']);
       await wait(SETTLE_MS);
-      return mcodeApprovalView(await screen(), tool, text) ? MCODE_UNKNOWN : true;
+      return mcodeApprovalView(await screen(), tool, item) ? MCODE_UNKNOWN : true;
     }
     if (!view.always) return false;
     await send('send-text', ['--', '2']);

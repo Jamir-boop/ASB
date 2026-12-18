@@ -5,8 +5,8 @@ import { spawn as spawnChild } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readRecord, validAgyRecord } from './antigravity-data.mjs';
-import { MCODE_CHOICE_PANEL_ROW, MCODE_CUT, MCODE_KEY_PANEL_ROW, MCODE_TEXT_END, MCODE_TEXT_PREFIX, MCODE_UNKNOWN, mcodeAnswerFits,
-  mcodeApprovalText, mcodeSpanned as spanned, mcodeToolLabel } from './mcode-kitty.mjs';
+import { MCODE_CHOICE_PANEL_ROW, MCODE_DETAILS, MCODE_KEY_PANEL_ROW, MCODE_TEXT_PREFIX, MCODE_UNKNOWN, mcodeAnswerFits, mcodeApprovalItem,
+  mcodeSpanned as spanned, mcodeSqueeze, mcodeTextChars, mcodeToolLabel } from './mcode-kitty.mjs';
 import { MCODE_SESSION_ID, readMcodeAskAtMs } from './mcode-live.mjs';
 import { findExecutable as locate } from './platform-paths.mjs';
 
@@ -35,23 +35,40 @@ export function mcodeAskExpect(questions, index, marks = new Set()) {
     ...FRAME_END, row(multi ? '.*Space toggle.*?' : '.* select .*?'), BOTTOM] };
 }
 
-// The Command or File text of an approval in its body: whole, or, when it is longer than MCODE_TEXT_PREFIX characters, that prefix
-// and a cut mark of mcode after it (as the kitty rule).
-function approvalTextRow(text) {
-  const whole = String.raw`[^\n]*` + spanned(text) + MCODE_TEXT_END + String.raw`[^\n]*`;
-  const want = [...text.replace(/\s+/g, '')];
-  if (want.length <= MCODE_TEXT_PREFIX) return whole;
-  return `(?:${whole}|` + String.raw`[^\n]*` + spanned(want.slice(0, MCODE_TEXT_PREFIX).join('')) + String.raw`[\s\S]*?(?:${MCODE_CUT})[^\n]*)`;
+// The Command or File text block of an approval, as the kitty rule reads it: from the first marker row, the whole block, its
+// characters in order with only spaces between them (and for a command the breaks into its wrapped rows), and nothing after it.
+// When the text is longer than MCODE_TEXT_PREFIX characters, also the block that mcode cut, in the group `cut`, with the `Zk`
+// status line below it (a command) or `…` at the end of the row (a file): the helper then checks `cutOf`, so the shown part must
+// start the card text, with at least MCODE_TEXT_PREFIX characters.
+function approvalTextRows(item) {
+  const chars = typeof item?.text === 'string' ? mcodeTextChars(item.text) : [];
+  const file = item?.label === 'File';
+  // A file path with the ` · ` separator of the header cannot be read back.
+  if (!chars.length || (file && chars.includes('·'))) return { pattern: '(?!)' };
+  // Between two characters: spaces, and for a command the end of a row and the four spaces of its next wrapped row.
+  const wrapped = String.raw`[ ]*│\n[ ]*│ {5}(?= *[^ │\n])`;
+  const between = file ? ' *' : `(?: |${wrapped})*`;
+  const marker = file ? String.raw`[ ]*│ {3}┌ ` : String.raw`[ ]*│ {3}[$›] `;
+  // The first marker row after the title, as the kitty rule: a later row (model text of the description) never counts.
+  const start = String.raw`(?:(?!` + marker + String.raw`)[^\n]*\n)*?` + marker;
+  // The block ends: the next row is not a wrapped row of it.
+  const end = String.raw`[ ]*│(?=\n(?![ ]*│ {5} *[^ │\n]))`;
+  const whole = start + chars.join(between) + (file ? String.raw` · [^\n]*` : end);
+  if (chars.length <= MCODE_TEXT_PREFIX) return { pattern: whole };
+  const cut = file ? start + String.raw`(?<cut>[^\n│…]*)…[ ]*│`
+    : start + String.raw`(?<cut>[^\n│]*(?:` + wrapped + String.raw`[^\n│]*)*)` + end + String.raw`\n(?:[^\n]*\n)*?[ ]*│ ` + MCODE_DETAILS;
+  return { pattern: `(?:${whole}|${cut})`, cutOf: { text: mcodeSqueeze(item.text), min: MCODE_TEXT_PREFIX } };
 }
 
 // The approval list of this tool with this Command or File text: the allow row `1`, the always-allow row `2`, and the Deny row
 // `3`. `always` false: the list without the always-allow row, where `2` is Deny (only for a deny).
-export function mcodeApprovalExpect(tool, text, { always = true } = {}) {
+export function mcodeApprovalExpect(tool, item, { always = true } = {}) {
+  const text = approvalTextRows(item);
   const tail = String.raw`(?:\s{2,}\S.*?)?`;
   const allow = row(`(?:› |  )1 Allow(?: for this conversation| this conversation| conversation)?${tail}`);
   const alwaysRow = row(`(?:› |  )2 Always allow(?: matching actions| matching)?${tail}`);
   const deny = (number) => row(`(?:› |  )${number} Deny(?: and guide MCode| and guide)?${tail}`);
-  return { region: 'bottom', lines: [String.raw`\s*╭─ ◆ Approval required ─+ ${escape(mcodeToolLabel(tool))} ─╮`, null, approvalTextRow(text), null,
+  return { region: 'bottom', ...(text.cutOf ? { cutOf: text.cutOf } : {}), lines: [String.raw`\s*╭─ ◆ Approval required ─+ ${escape(mcodeToolLabel(tool))} ─╮`, text.pattern, null,
     always ? `${allow}\n${alwaysRow}\n${deny(3)}` : `(?:${allow}\n${alwaysRow}\n${deny(3)}|${allow}\n${deny(2)})`, ...FRAME_END, row('.*Esc deny.*?'), BOTTOM] };
 }
 
@@ -106,10 +123,10 @@ export function mcodeAnswerInput(record, questions, items) {
 
 // Allow is `2` (`Always allow matching actions`), then Enter on its confirm step, or the run ends when mcode took it at once; deny is
 // Esc. mcode has no one-time allow, and `1` is never typed.
-export const mcodeApprovalInput = (record, tool, text, decision) => decision === 'allow'
-  ? { ...identity(record), expect: mcodeApprovalExpect(tool, text),
+export const mcodeApprovalInput = (record, tool, item, decision) => decision === 'allow'
+  ? { ...identity(record), expect: mcodeApprovalExpect(tool, item),
     keys: [{ text: '2' }, { check: mcodeSaveRuleExpect(tool), done: NO_CHOICE_PANEL }, { key: 'enter' }] }
-  : { ...identity(record), expect: mcodeApprovalExpect(tool, text, { always: false }), keys: [{ key: 'escape' }] };
+  : { ...identity(record), expect: mcodeApprovalExpect(tool, item, { always: false }), keys: [{ key: 'escape' }] };
 
 const AFTER = new Set(['gone', 'same', 'changed']);
 // A helper that may have typed (a timeout, a crash, an output that does not parse) counts as typed and not complete.
@@ -164,14 +181,14 @@ export async function answerMcodeInConsole({ recordsDir, id, questions, items, r
 }
 
 export async function approveMcodeInConsole({ recordsDir, id, approval, decision, requestAtMs, homeDir, run = runConsoleHelper }) {
-  const tool = approval?.display?.find?.((item) => item.label === 'Tool')?.text, text = mcodeApprovalText(approval);
+  const tool = approval?.display?.find?.((item) => item.label === 'Tool')?.text, item = mcodeApprovalItem(approval);
   // No Command or File text to check on screen: the request is not bound to a dialog, so nothing is typed.
-  if (!['allow', 'deny'].includes(decision) || typeof tool !== 'string' || typeof text !== 'string' || !text.trim()) return false;
+  if (!['allow', 'deny'].includes(decision) || typeof tool !== 'string' || typeof item?.text !== 'string' || !item.text.trim()) return false;
   const record = await liveRecord(recordsDir, id, homeDir);
   if (!record) return false;
   // The hook writes a `question` record at PermissionRequest; a later event of the session ends the approval.
   if (record.state !== 'question') return null;
   // A newer PermissionRequest wrote the record after this request opened (its wait POST can fail): the dialog is another request.
   if (!(Number(record.stateAtMs) <= Number(requestAtMs))) return null;
-  return keyResult(await run(mcodeApprovalInput(record, tool, text, decision)));
+  return keyResult(await run(mcodeApprovalInput(record, tool, item, decision)));
 }

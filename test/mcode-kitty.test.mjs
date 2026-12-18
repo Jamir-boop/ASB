@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { answerMcodeInKitty, approveMcodeInKitty, MCODE_UNKNOWN, mcodeApprovalView, mcodeAskView } from '../src/mcode-kitty.mjs';
-import { approvalPanel, askPanel, frame, fruit, NO_ALWAYS_ROWS, saveRulePanel, screenOf, size, toppings } from './mcode-screens.mjs';
+import { approvalPanel, askPanel, frame, fruit, NO_ALWAYS_ROWS, saveRulePanel, screenOf, size, toppings, WHOLE_CASES } from './mcode-screens.mjs';
 
 // Made-up sessions, processes, and screens only. The screens copy the mcode 0.8.9 frames (launcher `Ge`, `$n`, `Ee`, `renderSingleOptions`).
 const ID = `mvs_${'c'.repeat(32)}`;
@@ -250,23 +250,16 @@ test('the approval check needs that tool title exactly and the card command in t
   for (const decision of ['allow', 'deny']) assert.deepEqual(await approve(decision, [screenOf(approvalPanel())], toolOnly), { result: false, keys: [] });
   assert.deepEqual(await approve('allow', [screenOf(null)]), { result: null, keys: [] });
   assert.deepEqual(all.filter((args) => args[3] !== 'get-text'), []);
-  // A long command that wraps, or that mcode cuts (Details line): the whole text, or its first 24 characters before the cut.
-  const long = 'npm run build -- --filter @synthetic/package-with-a-long-name --verbose';
-  const card = { ...bashApproval, display: [bashApproval.display[0], { label: 'Command', text: long, mono: true }] };
-  const wrapped = screenOf(approvalPanel('Bash', undefined, { command: ['$ npm run build -- --filter @synthetic/package-with-a-', 'long-name --verbose'] }));
-  assert.deepEqual(await approve('allow', [wrapped, screenOf(null)], card), { result: true, keys: [['send-text', '2']] });
-  const cut = screenOf(approvalPanel('Bash', undefined, { command: ['$ npm run build -- --filter @synthetic/', 'Details 6 of 9 lines · Ctrl+E review all'] }));
-  assert.deepEqual(await approve('allow', [cut, screenOf(null)], card), { result: true, keys: [['send-text', '2']] });
-  const short = screenOf(approvalPanel('Bash', undefined, { command: ['$ npm run build -- --filter @synthetic/'] }));
-  assert.deepEqual(await approve('allow', [short], card), { result: false, keys: [] });
-  const fewer = screenOf(approvalPanel('Bash', undefined, { command: ['$ npm run build -- --fil', 'Details 6 of 9 lines · Ctrl+E review all'] }));
-  assert.deepEqual(await approve('allow', [fewer], card), { result: false, keys: [] });
-  // A File card matches the path in the body.
-  const fileCard = { kind: 'tool', title: 'Allow write_file?', display: [{ label: 'Tool', text: 'write_file', mono: true }, { label: 'File', text: '/work/demo/a.txt', mono: true }], note: false };
-  const fileDialog = (path) => screenOf(frame('◆ Approval required', 'Write file', ['Write this file?', '', `  ┌ ${path} · 1 line · Proposed`, '',
-    '› 1 Allow for this conversation', '  2 Always allow matching actions', '  3 Deny and guide MCode'], '↑/↓ choose · Enter confirm · Esc deny · Ctrl+C stop'));
-  assert.deepEqual(await approve('allow', [fileDialog('/work/demo/a.txt'), screenOf(null)], fileCard), { result: true, keys: [['send-text', '2']] });
-  assert.deepEqual(await approve('allow', [fileDialog('/work/demo/b.txt')], fileCard), { result: false, keys: [] });
+  assert.deepEqual(typedKeys(all).filter((key) => key === '1'), []);
+});
+
+test('the dialog command or file must be the whole card text, or a cut start of it with the mcode cut mark', async (t) => {
+  const place = await setup(t, { state: 'question', event: 'PreToolUse' });
+  const all = [];
+  const approve = approver(place, all);
+  for (const [name, approval, dialog, keyed] of WHOLE_CASES) {
+    assert.deepEqual(await approve('allow', [screenOf(dialog), screenOf(null)], approval), keyed ? { result: true, keys: [['send-text', '2']] } : { result: false, keys: [] }, name);
+  }
   assert.deepEqual(typedKeys(all).filter((key) => key === '1'), []);
 });
 
@@ -291,8 +284,9 @@ test('second approval, same tool, wait POST lost: the Allow of the first card ty
 test('the screen matchers read the frames of the panels', () => {
   assert.deepEqual(mcodeAskView(screenOf(askPanel([toppings], 0, { marks: new Set([2]) })), [toppings], 0), { textMode: false, marks: new Set([2]) });
   assert.equal(mcodeAskView(screenOf(askPanel([fruit], 0)), [fruit, size], 0), null);
-  assert.equal(mcodeApprovalView(screenOf(approvalPanel('Mcp made up tool')), 'mcp__made_up', 'ls -la'), null);
-  assert.deepEqual(mcodeApprovalView(screenOf(approvalPanel('Mcp made up tool')), 'mcp__made_up_tool', 'ls -la'), { always: true });
-  assert.deepEqual(mcodeApprovalView(screenOf(approvalPanel('Bash', NO_ALWAYS_ROWS)), 'bash', 'ls -la'), { always: false });
-  assert.equal(mcodeApprovalView(screenOf(approvalPanel('Mcp x Bash')), 'bash', 'ls -la'), null);
+  const ls = { label: 'Command', text: 'ls -la' };
+  assert.equal(mcodeApprovalView(screenOf(approvalPanel('Mcp made up tool')), 'mcp__made_up', ls), null);
+  assert.deepEqual(mcodeApprovalView(screenOf(approvalPanel('Mcp made up tool')), 'mcp__made_up_tool', ls), { always: true });
+  assert.deepEqual(mcodeApprovalView(screenOf(approvalPanel('Bash', NO_ALWAYS_ROWS)), 'bash', ls), { always: false });
+  assert.equal(mcodeApprovalView(screenOf(approvalPanel('Mcp x Bash')), 'bash', ls), null);
 });

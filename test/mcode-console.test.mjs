@@ -10,20 +10,25 @@ import { PassThrough } from 'node:stream';
 import { answerMcodeInConsole, approveMcodeInConsole, mcodeAnswerInput, mcodeApprovalExpect, mcodeApprovalInput, mcodeAskExpect, mcodeConsoleText,
   mcodeMessageInput, mcodePromptExpect, mcodeSaveRuleExpect, mcodeTypedExpect, runConsoleHelper } from '../src/mcode-console.mjs';
 import { MCODE_UNKNOWN, mcodeApprovalView, mcodeAskView } from '../src/mcode-kitty.mjs';
-import { approvalPanel, askPanel, frame, fruit, NO_ALWAYS_ROWS, PROMPT, saveRulePanel, screenOf, size, toppings } from './mcode-screens.mjs';
+import { approvalPanel, askPanel, CUT_AFTER, frame, fruit, LONG_COMMAND, NO_ALWAYS_ROWS, PROMPT, saveRulePanel, screenOf, size, toppings,
+  WHOLE_CASES } from './mcode-screens.mjs';
 
 const ID = `mvs_${'c'.repeat(32)}`;
 const RECORD = { conversationId: ID, workspace: path.resolve('/work/demo'), state: 'idle', stateAtMs: 5, createdAtMs: 1, event: 'Stop',
   agyPid: 4100, agyStartTicks: '134085888000000001' };
 
 // The match rule of the helper (see its header), in JavaScript: the visible rows without trailing spaces, the `lines` on
-// consecutive rows (null: up to 12 other rows), region "bottom", and no row that matches an `absent` pattern.
+// consecutive rows (null: up to 12 other rows), region "bottom", no row that matches an `absent` pattern, and `cutOf`.
 function helperMatch(expect, screen) {
   const text = `${screen.split('\n').map((line) => line.replace(/ +$/, '')).join('\n')}\n`;
   if ((expect.absent || []).some((absent) => new RegExp(`^(?:${absent})$`, 'm').test(text))) return false;
   let pattern = `^${expect.lines.map((line) => line === null ? String.raw`(?:[^\n]*\n){0,12}?` : `(?:${line})\n`).join('')}`;
   if (expect.region === 'bottom') pattern += String.raw`(?![\s\S]*^(?:${expect.lines.at(-1)})$)`;
-  return new RegExp(pattern, 'm').test(text);
+  const found = new RegExp(pattern, 'm').exec(text);
+  // `cutOf`: the group `cut`, without whitespace and frame borders, must start the text, with at least `min` characters.
+  if (!found || !expect.cutOf || found.groups?.cut === undefined) return Boolean(found);
+  const shown = found.groups.cut.replace(/[\s│]+/g, '');
+  return shown.length >= expect.cutOf.min && shown.length < expect.cutOf.text.length && expect.cutOf.text.startsWith(shown);
 }
 
 test('the Ask rows match exactly where the kitty rules see that step, and fail closed elsewhere', () => {
@@ -52,10 +57,10 @@ test('a narrow window that wraps an option label, or a panel above the window, g
   // The visible window starts below the panel title: the helper reads only those rows.
   const rows = screenOf(askPanel([fruit], 0)).split('\n');
   assert.equal(helperMatch(mcodeAskExpect([fruit], 0), rows.slice(rows.findIndex((line) => line.includes('╭─ Ask')) + 1).join('\n')), false);
-  assert.equal(helperMatch(mcodeApprovalExpect('bash', 'ls -la'), screenOf(approvalPanel()).split('\n').slice(2).join('\n')), false);
+  assert.equal(helperMatch(mcodeApprovalExpect('bash', command('ls -la')), screenOf(approvalPanel()).split('\n').slice(2).join('\n')), false);
 });
 
-const LONG = 'npm run build -- --filter @synthetic/package-with-a-long-name --verbose';
+const command = (text) => ({ label: 'Command', text });
 test('the approval rows match where the kitty rules see the list of that tool and that command', () => {
   const lists = [approvalPanel(), approvalPanel('Bash', ['› 1 Allow conversation', '  2 Deny and guide MCode']), approvalPanel('Bash', NO_ALWAYS_ROWS),
     approvalPanel('Bash', ['› 1 Always allow matching actions', '  2 Allow for this conversation', '  3 Deny and guide MCode']),
@@ -64,31 +69,46 @@ test('the approval rows match where the kitty rules see the list of that tool an
     approvalPanel('Bash', undefined, { command: ['$ rm -rf build'] }), approvalPanel('Bash', undefined, { command: ['$ ls -lab'] }),
     approvalPanel('Bash', undefined, { command: [] }), saveRulePanel(),
     approvalPanel('Bash', undefined, { command: ['$ npm run build -- --filter @synthetic/package-with-a-', 'long-name --verbose'] }),
-    approvalPanel('Bash', undefined, { command: ['$ npm run build -- --filter @synthetic/', 'Details 6 of 9 lines · Ctrl+E review all'] }),
-    approvalPanel('Bash', undefined, { command: ['$ npm run build -- --fil', 'Details 6 of 9 lines · Ctrl+E review all'] }),
+    approvalPanel('Bash', undefined, { command: ['$ npm run build -- --filter @synthetic/'], after: CUT_AFTER }),
+    approvalPanel('Bash', undefined, { command: ['$ npm run build -- --fil'], after: CUT_AFTER }),
     approvalPanel('Bash', undefined, { command: ['$ npm run build -- --filter @synthetic/'] }), null];
   let allows = 0;
-  for (const [tool, text] of [['bash', 'ls -la'], ['mcp__made_up_tool', 'ls -la'], ['bash', LONG], ['bash', 'rm -rf build']]) {
+  for (const [tool, text] of [['bash', command('ls -la')], ['mcp__made_up_tool', command('ls -la')], ['bash', command(LONG_COMMAND)], ['bash', command('rm -rf build')]]) {
     for (const panel of lists) {
       const view = mcodeApprovalView(screenOf(panel), tool, text);
-      assert.equal(helperMatch(mcodeApprovalExpect(tool, text), screenOf(panel)), Boolean(view?.always), `${tool} ${text} ${panel}`);
-      assert.equal(helperMatch(mcodeApprovalExpect(tool, text, { always: false }), screenOf(panel)), Boolean(view), `${tool} ${text} ${panel}`);
+      assert.equal(helperMatch(mcodeApprovalExpect(tool, text), screenOf(panel)), Boolean(view?.always), `${tool} ${text.text} ${panel}`);
+      assert.equal(helperMatch(mcodeApprovalExpect(tool, text, { always: false }), screenOf(panel)), Boolean(view), `${tool} ${text.text} ${panel}`);
       if (view?.always) allows += 1;
     }
   }
   assert.equal(allows, 5);
   // A6: no Always allow row, or the row with another command: the allow expect does not match.
-  assert.equal(helperMatch(mcodeApprovalExpect('bash', 'ls -la'), screenOf(approvalPanel('Bash', NO_ALWAYS_ROWS))), false);
-  assert.equal(helperMatch(mcodeApprovalExpect('bash', 'ls -la'), screenOf(approvalPanel('Bash', undefined, { command: ['$ rm -rf build'] }))), false);
+  assert.equal(helperMatch(mcodeApprovalExpect('bash', command('ls -la')), screenOf(approvalPanel('Bash', NO_ALWAYS_ROWS))), false);
+  assert.equal(helperMatch(mcodeApprovalExpect('bash', command('ls -la')), screenOf(approvalPanel('Bash', undefined, { command: ['$ rm -rf build'] }))), false);
   // The confirm step of that tool only.
   assert.equal(helperMatch(mcodeSaveRuleExpect('bash'), screenOf(saveRulePanel())), true);
   assert.equal(helperMatch(mcodeSaveRuleExpect('bash'), screenOf(saveRulePanel('Write'))), false);
   assert.equal(helperMatch(mcodeSaveRuleExpect('bash'), screenOf(approvalPanel())), false);
   // The end of the run without the confirm step: no panel that takes a decision key.
-  const { done } = mcodeApprovalInput(RECORD, 'bash', 'ls -la', 'allow').keys[1];
+  const { done } = mcodeApprovalInput(RECORD, 'bash', command('ls -la'), 'allow').keys[1];
   assert.equal(helperMatch(done, screenOf(null)), true);
   assert.equal(helperMatch(done, screenOf(frame('◌ Applying permission…', 'Bash', ['Saving the permission rule and allowing this action…'], ''))), true);
   for (const panel of [saveRulePanel(), approvalPanel(), askPanel([fruit], 0)]) assert.equal(helperMatch(done, screenOf(panel)), false);
+});
+
+test('on Windows the dialog command or file must be the whole card text, or a cut start of it with the mcode cut mark', () => {
+  const item = (approval) => approval.display[1];
+  for (const [name, approval, dialog, keyed] of WHOLE_CASES) {
+    assert.equal(helperMatch(mcodeApprovalExpect(approval.display[0].text, item(approval)), screenOf(dialog)), keyed, name);
+  }
+  // Each card against each dialog: the helper rows agree with the kitty rule.
+  for (const [, approval] of WHOLE_CASES) {
+    for (const [name, , dialog] of WHOLE_CASES) {
+      const tool = approval.display[0].text;
+      assert.equal(helperMatch(mcodeApprovalExpect(tool, item(approval)), screenOf(dialog)), Boolean(mcodeApprovalView(screenOf(dialog), tool, item(approval))?.always),
+        `${item(approval).text} / ${name}`);
+    }
+  }
 });
 
 test('the Ask expect has the whole question text, not its first 40 characters (R4)', () => {
@@ -180,8 +200,8 @@ test('an approval allows with 2 and Enter on its confirm step, or denies with Es
   assert.equal(await approve('deny'), true);
   assert.deepEqual(inputs.map((input) => input.keys), [[{ text: '2' }, { check: mcodeSaveRuleExpect('bash'), done: inputs[0].keys[1].done }, { key: 'enter' }],
     [{ key: 'escape' }]]);
-  assert.deepEqual(inputs[0].expect, mcodeApprovalExpect('bash', 'ls -la'));
-  assert.deepEqual(inputs[1].expect, mcodeApprovalExpect('bash', 'ls -la', { always: false }));
+  assert.deepEqual(inputs[0].expect, mcodeApprovalExpect('bash', command('ls -la')));
+  assert.deepEqual(inputs[1].expect, mcodeApprovalExpect('bash', command('ls -la'), { always: false }));
   // The confirm step did not show after 2 and the dialog did not leave: a key went out, so unknown.
   assert.equal(await approve('allow', { typed: true, reason: 'check' }), MCODE_UNKNOWN);
   assert.equal(await approve('allow', { typed: true, complete: true, after: 'same' }), MCODE_UNKNOWN);
