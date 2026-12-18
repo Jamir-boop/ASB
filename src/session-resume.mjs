@@ -39,8 +39,9 @@ async function piFile(file, platform, stat) {
   try { return (await stat(file)).isFile(); } catch { return false; }
 }
 
-export async function liveSessionProcess(name, id, { procDir = '/proc', uid = process.getuid?.() } = {}) {
-  const wanted = id.toLowerCase();
+// The argv of each process of this user that runs the program `name`.
+export async function programArgs(name, { procDir = '/proc', uid = process.getuid?.() } = {}) {
+  const found = [];
   for (const pid of await readdir(procDir)) {
     if (!/^\d+$/.test(pid)) continue;
     const folder = path.join(procDir, pid);
@@ -50,10 +51,15 @@ export async function liveSessionProcess(name, id, { procDir = '/proc', uid = pr
       // A Node-run Pi has argv like `node .../cli.js --session <file>`; its session key is the file path.
       const program = name === 'pi' ? argv.some((arg) => path.basename(arg) === 'pi' || arg.endsWith('/pi') || arg.includes('pi-coding-agent'))
         : argv.some((arg) => path.basename(arg) === name);
-      if (program && argv.some((arg) => name === 'pi' ? arg === id : arg.toLowerCase() === wanted)) return true;
+      if (program) found.push(argv);
     } catch { /* The process ended or its command line is private. */ }
   }
-  return false;
+  return found;
+}
+
+export async function liveSessionProcess(name, id, options = {}) {
+  const wanted = id.toLowerCase();
+  return (await programArgs(name, options)).some((argv) => argv.some((arg) => name === 'pi' ? arg === id : arg.toLowerCase() === wanted));
 }
 
 function mcodeProfile(dataDir) {

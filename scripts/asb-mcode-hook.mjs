@@ -62,8 +62,9 @@ export async function mcodeHook(args, { stdin = process.stdin, write = (text) =>
     const hook = JSON.parse(text);
     if (!hook || typeof hook !== 'object' || Array.isArray(hook) || hook.hook_event_name !== event) return 0;
     if (event === 'SessionEnd') {
-      if (typeof hook.session_id === 'string' && MCODE_SESSION_ID.test(hook.session_id))
-        await fs.rm(path.join(mcodeRecordsDir(env), hook.session_id + '.json'), { force: true });
+      // mcode 0.8.9 D8a (chunk-NMEGD435 line 4580) sends idle_timeout (TUI still open) and archive as "other"; keep the record unless logout or archive.
+      if (['archive', 'logout'].includes(hook.reason) && typeof hook.session_id === 'string' && MCODE_SESSION_ID.test(hook.session_id))
+        await fs.rm(path.join(options.dir || mcodeRecordsDir(env), hook.session_id + '.json'), { force: true });
     } else await (options.writeRecord || writeMcodeRecord)(hook, { ...options, env });
     if (event === 'Stop') {
       const continuation = await takeMcodeMailbox(hook, env);

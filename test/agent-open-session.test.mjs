@@ -24,7 +24,7 @@ async function fixture(t, threads, records = [], options = {}) {
   const procDir = await temporaryHome(t);
   const homes = [];
   const calls = [];
-  const sources = [claude, 'codex', 'opencode', 'antigravity'].map((provider) => ({ id: provider, provider, enabled: true,
+  const sources = [claude, 'codex', 'opencode', 'antigravity', 'mcode'].map((provider) => ({ id: provider, provider, enabled: true,
     label: provider, builtin: true, projectsDir: `/config/${provider}/projects`, dataDir: `/profile/${provider}` }));
   const server = createSwitchboardServer({ sourceToken: 'token', pendingStatePath: false, palettePath: false,
     machineIdentity: () => ({ machineId: '1234567890abcdef', machineName: 'test' }), referenceScopes: () => () => 'ab'.repeat(16),
@@ -217,4 +217,25 @@ test('only eligible local Linux rows have canResume, never phone or member rows'
     const other = await fixture(t, [row('codex')], [], options);
     assert.ok(!('canResume' in (await (await fetch(`${other.base}/api/dashboard`)).json()).threads[0]));
   }
+});
+
+test('an mcode session open in a live mcode is live for resume and has no canResume', async (t) => {
+  const mcode = (n) => row('mcode', 'cli', `mvs_${String(n).padStart(32, '0')}`);
+  const [argv, record, dead, otherTicks, older, newer] = [1, 2, 3, 4, 5, 6].map(mcode);
+  const hookRecords = () => [
+    { conversationId: record.id, agyPid: 5151, agyStartTicks: '777', stateAtMs: 1 },
+    { conversationId: dead.id, agyPid: 6060, agyStartTicks: '777', stateAtMs: 1 },
+    { conversationId: otherTicks.id, agyPid: 5151, agyStartTicks: '778', stateAtMs: 1 },
+    { conversationId: older.id, agyPid: 7070, agyStartTicks: '9', stateAtMs: 10 },
+    { conversationId: newer.id, agyPid: 7070, agyStartTicks: '9', stateAtMs: 20 }];
+  const processStart = (pid) => ({ 5151: '777', 7070: '9' })[pid] ?? null;
+  const { open, base, procDir, calls } = await fixture(t, [argv, record, dead, otherTicks, older, newer], [], { hookRecords, processStart });
+  await mkdir(path.join(procDir, '42'));
+  await writeFile(path.join(procDir, '42', 'cmdline'), ['/usr/bin/mcode', '--session', argv.id].join('\0'));
+  const dashboard = await (await fetch(`${base}/api/dashboard`)).json();
+  assert.deepEqual(dashboard.threads.filter((item) => item.canResume).map((item) => item.id), [dead.id, otherTicks.id, older.id]);
+  for (const target of [argv, record, newer]) assert.equal((await open(target)).result, 'live', target.id);
+  assert.deepEqual(calls, []);
+  for (const target of [dead, otherTicks, older]) assert.equal((await open(target)).result, 'opened', target.id);
+  assert.deepEqual(calls.map((args) => args.at(-1)), [dead.id, otherTicks.id, older.id]);
 });

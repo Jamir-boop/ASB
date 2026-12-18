@@ -5,7 +5,7 @@ import { claudeTitle, projectNameFromCwd } from './claude-data.mjs';
 import { querySqliteJson } from './codex-data.mjs';
 import { expandHome } from './usage-antigravity.mjs';
 import { agyProcessStart } from './antigravity-data.mjs';
-import { liveSessionProcess } from './session-resume.mjs';
+import { programArgs } from './session-resume.mjs';
 import { MCODE_SESSION_ID, mcodeRecordsDir, readMcodeRecords } from './mcode-live.mjs';
 
 export { MCODE_SESSION_ID };
@@ -23,6 +23,26 @@ export function mcodeDataDir({ env = process.env, homeDir = os.homedir() } = {})
 const processIsAlive = (pid) => {
   try { process.kill(pid, 0); return true; } catch { return false; }
 };
+
+// Whether a live mcode has a session open: its argv has `--session <id>`, or its newest ASB hook record is for the session.
+// One mcode process can switch sessions (/resume), so an older record of the same process does not count. Each check reads
+// the hook records and the process list at most once; not on Windows.
+export function mcodeOpenCheck({ platform = process.platform, procDir, uid,
+  liveSessions = async () => new Set((await programArgs('mcode', { procDir, uid })).flat().map((arg) => arg.toLowerCase())),
+  hookRecords = () => readMcodeRecords(mcodeRecordsDir()), processStart = agyProcessStart } = {}) {
+  let records, argvIds;
+  return async (id) => {
+    if (platform === 'win32') return false;
+    try {
+      records ??= await hookRecords();
+      const record = records.find((item) => item.conversationId === id);
+      const newer = (other) => other.agyPid === record.agyPid && other.agyStartTicks === record.agyStartTicks
+        && Number(other.stateAtMs) > Number(record.stateAtMs);
+      if (record?.agyPid && !records.some(newer) && await processStart(record.agyPid) === record.agyStartTicks) return true;
+    } catch { /* A failed record check falls back to the argv check. */ }
+    try { return (argvIds ??= await liveSessions()).has(id.toLowerCase()); } catch { return false; }
+  };
+}
 
 function historyFile(dataDir, value) {
   if (typeof value !== 'string' || !value || value.includes('\0') || path.isAbsolute(value) || path.win32.isAbsolute(value)
@@ -89,8 +109,7 @@ function applyStatus(thread, row, liveLock, questionAtMs, sessionOpen, nowMs) {
 // Reads only session metadata, turn locks, question times, and background task owners, never question text or task text.
 export async function loadMcodeDashboard({ dataDir, nowMs = Date.now(), maxCount = MAX_THREADS,
   query = querySqliteJson, isAlive = processIsAlive, platform = process.platform,
-  liveSession = (id) => liveSessionProcess('mcode', id), hookRecords = () => readMcodeRecords(mcodeRecordsDir()),
-  processStart = agyProcessStart } = {}) {
+  liveSessions, hookRecords, processStart } = {}) {
   const databasePath = path.join(dataDir, 'v2', 'sqlite', 'runtime-state.sqlite');
   const main = await fs.stat(databasePath).catch((error) => {
     if (error.code === 'ENOENT') return null;
@@ -147,18 +166,9 @@ export async function loadMcodeDashboard({ dataDir, nowMs = Date.now(), maxCount
     for (const row of childRows) subagents.set(row.root_id, row);
   }
   const questions = new Map(questionRows.map((row) => [row.session_id, Number(row.created_at)]));
-  let records;
   // The TUI ask_user tool ends the turn, so a waiting question often has no turn lock: check the hook record, then argv.
-  const sessionOpen = async (id) => {
-    if (liveLocks.has(id)) return true;
-    if (platform === 'win32') return false;
-    try {
-      records ??= new Map((await hookRecords()).map((record) => [record.conversationId, record]));
-      const record = records.get(id);
-      if (record?.agyPid && await processStart(record.agyPid) === record.agyStartTicks) return true;
-    } catch { /* A failed record check falls back to the argv check. */ }
-    try { return await liveSession(id); } catch { return false; }
-  };
+  const openCheck = mcodeOpenCheck({ platform, liveSessions, hookRecords, processStart });
+  const sessionOpen = async (id) => liveLocks.has(id) || openCheck(id);
   const threads = [];
   for (const row of sessionRows) {
     try {

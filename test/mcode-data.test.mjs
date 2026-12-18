@@ -10,7 +10,7 @@ import { buildSwitchboardDashboard, loadSwitchboardDashboard, switchboardWatchPa
 const nowMs = Date.parse('2026-12-17T12:00:00Z');
 const dayMs = 86_400_000;
 const id = (n) => `mvs_${String(n).padStart(32, '0')}`;
-const closed = { liveSession: () => false, hookRecords: () => [] };
+const closed = { liveSessions: () => new Set(), hookRecords: () => [] };
 
 async function fixture(t, { create = true } = {}) {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), 'asb-mcode-data-'));
@@ -190,14 +190,14 @@ async function waitingState(t, options) {
   addSession(database, 1, { status: 'idle' });
   addQuestion(database, 1);
   const result = await loadMcodeDashboard({ dataDir, nowMs, platform: 'linux', isAlive: () => false,
-    liveSession: () => false, hookRecords: () => [], processStart: () => null, ...options });
+    liveSessions: () => new Set(), hookRecords: () => [], processStart: () => null, ...options });
   assert.equal(result.threads[0].awaitingUserInput, true);
   assert.equal(buildSwitchboardDashboard(result.threads, [], nowMs).threads[0].state, 'waiting');
   return result.threads[0].mcodeStatus;
 }
 
 test('a pending question waits without a turn lock when a live mcode has --session in its argv', async (t) => {
-  assert.deepEqual(await waitingState(t, { liveSession: (sessionId) => sessionId === id(1) }),
+  assert.deepEqual(await waitingState(t, { liveSessions: () => new Set([id(1)]) }),
     { state: 'waiting', reason: 'The current tool is waiting for an answer.' });
 });
 
@@ -215,7 +215,7 @@ test('a pending question with a stale hook record or in an archived session does
   addSession(database, 3, { status: 'idle', archived: 1 });
   addQuestion(database, 3);
   const result = await loadMcodeDashboard({ dataDir, nowMs, platform: 'linux', isAlive: () => false,
-    liveSession: (sessionId) => sessionId === id(3),
+    liveSessions: () => new Set([id(3)]),
     hookRecords: () => [{ conversationId: id(1), agyPid: 6060, agyStartTicks: '777' },
       { conversationId: id(2), agyPid: 5151, agyStartTicks: '778' }, { conversationId: id(3), agyPid: 5151, agyStartTicks: '777' }],
     processStart: (pid) => pid === 5151 ? '777' : null });
@@ -226,6 +226,20 @@ test('a pending question with a stale hook record or in an archived session does
   }
 });
 
+test('of two records of one mcode process, only the newer one is open (/resume)', async (t) => {
+  const { dataDir, database } = await fixture(t);
+  addSession(database, 1, { status: 'idle' });
+  addQuestion(database, 1);
+  addSession(database, 2, { status: 'idle' });
+  addQuestion(database, 2);
+  const result = await loadMcodeDashboard({ dataDir, nowMs, platform: 'linux', isAlive: () => false, liveSessions: () => new Set(),
+    hookRecords: () => [{ conversationId: id(1), agyPid: 5151, agyStartTicks: '777', stateAtMs: nowMs - 9000 },
+      { conversationId: id(2), agyPid: 5151, agyStartTicks: '777', stateAtMs: nowMs - 2000 }],
+    processStart: (pid) => pid === 5151 ? '777' : null });
+  const rows = new Map(result.threads.map((row) => [row.externalId, row]));
+  assert.deepEqual([rows.get(id(1)).mcodeStatus.state, rows.get(id(2)).mcodeStatus.state], ['idle', 'waiting']);
+});
+
 test('only a pending question without a turn lock checks processes, and never on Windows', async (t) => {
   const { dataDir, database } = await fixture(t);
   addSession(database, 1, { status: 'idle' });
@@ -234,19 +248,19 @@ test('only a pending question without a turn lock checks processes, and never on
   addSession(database, 3, { status: 'idle' });
   addLock(database, 3);
   addQuestion(database, 3);
-  const calls = { liveSession: 0, hookRecords: 0, processStart: 0 };
+  const calls = { liveSessions: 0, hookRecords: 0, processStart: 0 };
   const stubs = { isAlive: (pid) => pid === 4242,
-    liveSession: () => { calls.liveSession++; return true; }, hookRecords: () => { calls.hookRecords++; return []; },
+    liveSessions: () => { calls.liveSessions++; return new Set(); }, hookRecords: () => { calls.hookRecords++; return []; },
     processStart: () => { calls.processStart++; return null; } };
   const result = await loadMcodeDashboard({ dataDir, nowMs, platform: 'linux', ...stubs });
   assert.deepEqual([1, 2, 3].map((n) => result.threads.find((row) => row.externalId === id(n)).mcodeStatus.state),
     ['idle', 'working', 'waiting']);
-  assert.deepEqual(calls, { liveSession: 0, hookRecords: 0, processStart: 0 });
+  assert.deepEqual(calls, { liveSessions: 0, hookRecords: 0, processStart: 0 });
   addSession(database, 4, { status: 'idle' });
   addQuestion(database, 4);
   const windows = await loadMcodeDashboard({ dataDir, nowMs, platform: 'win32', ...stubs });
   assert.equal(windows.threads.find((row) => row.externalId === id(4)).mcodeStatus.state, 'idle');
-  assert.deepEqual(calls, { liveSession: 0, hookRecords: 0, processStart: 0 });
+  assert.deepEqual(calls, { liveSessions: 0, hookRecords: 0, processStart: 0 });
 });
 
 test('live background commands and subagents count on the root row without their text', async (t) => {

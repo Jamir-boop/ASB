@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { Readable } from 'node:stream';
 import os from 'node:os';
 import path from 'node:path';
-import { writeMcodeRecord } from '../scripts/asb-mcode-hook.mjs';
+import { mcodeHook, writeMcodeRecord } from '../scripts/asb-mcode-hook.mjs';
 import { changeMcodeHook, mcodeHookStatus } from '../src/mcode-hook.mjs';
 import { mcodeRecordsDir } from '../src/mcode-live.mjs';
 
@@ -86,4 +87,18 @@ test('mcode records use one folder with and without XDG_STATE_HOME', () => {
   const expected = path.join(homeDir, '.local', 'state', 'asb', 'mcode');
   assert.equal(mcodeRecordsDir({}, homeDir, 'linux'), expected);
   assert.equal(mcodeRecordsDir({ XDG_STATE_HOME: path.resolve('/custom/state') }, homeDir, 'linux'), expected);
+});
+
+test('SessionEnd keeps the record of an idle or unknown end and deletes it only on logout or archive', async (t) => {
+  const dir = await temp(t), file = path.join(dir, ID + '.json');
+  const end = async (reason) => {
+    await writeFile(file, JSON.stringify({ conversationId: ID, workspace: '/work/demo', state: 'done', stateAtMs: 1 }));
+    const payload = JSON.stringify({ hook_event_name: 'SessionEnd', session_id: ID, cwd: '/work/demo', ...(reason ? { reason } : {}) });
+    const output = [];
+    assert.equal(await mcodeHook(['SessionEnd'], { stdin: Readable.from([Buffer.from(payload)]), write: (text) => output.push(text), env: {}, dir }), 0);
+    assert.deepEqual(output, ['{}\n']);
+    return access(file).then(() => true, () => false);
+  };
+  for (const reason of ['idle_timeout', 'other', 'clear', 'resume', 'made-up', undefined]) assert.equal(await end(reason), true, reason);
+  for (const reason of ['logout', 'archive']) assert.equal(await end(reason), false, reason);
 });

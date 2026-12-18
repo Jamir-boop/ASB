@@ -10,7 +10,7 @@ import { loadSwitchboardClaudeThreads, claudeRemoteDeepLink, claudeRemoteStatus,
 import { normalizeDashboardThreads } from './insights.mjs';
 import { AGY_QUIET_REASON, AGY_TRANSCRIPT_PATH, agyRecordsDir, answerAgyInKitty, approveAgyInKitty, focusAgyInKitty, loadAntigravityDashboard, watchAgyApproval } from './antigravity-data.mjs';
 import { focusPiInKitty, focusPiInWindowsTerminal, loadPiDashboard, PI_LIVE, PI_SESSION_FILE, piAgentDir, piRecordsDir, piSessionsDir } from './pi-data.mjs';
-import { loadMcodeDashboard, MCODE_HISTORY_FILE, mcodeDataDir } from './mcode-data.mjs';
+import { loadMcodeDashboard, MCODE_HISTORY_FILE, mcodeDataDir, mcodeOpenCheck } from './mcode-data.mjs';
 import { loadOpenCodeDashboard, invalidateOpenCodeData, retainOpenCodeDataScopes, opencodeBridgeId, defaultOpenCodeStateDir, OPENCODE_APPROVAL_WAIT, OPENCODE_QUESTION_WAIT } from './opencode-data.mjs';
 import { checkOpenTarget, createAsbServer } from './asb-server.mjs';
 import { claudeHookStatus, hookTargets, phoneHookLauncher } from './claude-hook.mjs';
@@ -1623,7 +1623,8 @@ export function createSwitchboardServer(options = {}) {
     const claude = row.provider === 'claude-desktop-code';
     const inboxes = await liveDesktopInboxes(context.sources, context.machine, [row]);
     if (inboxStatus(row, inboxes).live || row.state === 'working' || row.provider === 'mcode' && row.state === 'waiting'
-      || row.canFocus || row[PI_LIVE] || (claude && inboxes.cli.has(row.externalId))) {
+      || row.canFocus || row[PI_LIVE] || (claude && inboxes.cli.has(row.externalId))
+      || (row.provider === 'mcode' && resumeOptions.platform === 'linux' && await mcodeOpenCheck(resumeOptions)(row.externalId))) {
       return { result: 'live' };
     }
     if (claude && context.threads.some((app) => !app.remote && app.surface === 'app'
@@ -1764,6 +1765,7 @@ export function createSwitchboardServer(options = {}) {
       // A server without a machine identity gets no full reference.
       const tagger = machine.machineId ? options.referenceScopes?.() || null : null;
       const tags = sourceScopes(sources, tagger);
+      const mcodeOpen = mcodeOpenCheck(resumeOptions);
       for (const row of loaded.threads || []) {
         if (row.remote) continue;
         delete row.canResume;
@@ -1771,7 +1773,8 @@ export function createSwitchboardServer(options = {}) {
         const resumePrograms = resumeOptions.platform === 'linux' ? ['kitty', resumeProgram(row.provider)]
           : resumeOptions.platform === 'win32' && row.provider === 'pi' ? ['wt', 'pwsh', 'pi'] : null;
         if (resumePrograms && resumeKind(row) && !row.canFocus && !row[PI_LIVE] && !(row.provider === 'mcode' && row.state === 'waiting')
-          && (await Promise.all(resumePrograms.map((name) => resumeOptions.findExecutable(name)))).every(Boolean)) row.canResume = true;
+          && (await Promise.all(resumePrograms.map((name) => resumeOptions.findExecutable(name)))).every(Boolean)
+          && !(row.provider === 'mcode' && await mcodeOpen(row.externalId))) row.canResume = true;
         // Only a registered source has a tag.
         const scopeTag = tags.get(row.sourceId);
         const sessionReference = shortReference(row);
