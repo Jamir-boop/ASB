@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, createHmac } from 'node:crypto';
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -150,6 +150,8 @@ test('subscribe refuses a failed challenge, a timeout, and bad params with the r
   await refused(subscribeParams(delivery({ mode: 'poll' })), 'Only webhook delivery is supported.');
   assert.equal(state.posts.length, posts);
 
+  // The four failed tries above used 4 of the 10 subscribe calls of this hour; a new hour starts.
+  state.time += 3_600_000;
   // Five subscriptions for one account; a sixth new one is refused, a refresh of one of the five is fine.
   for (let index = 0; index < 5; index += 1) {
     assert.ok((await rpc('events/subscribe', subscribeParams(delivery({ url: `${CALLBACK}-${index}` })))).result);
@@ -338,6 +340,35 @@ test('a rotate, a removed device, an unsubscribe, and forgetConnectorEvents end 
   assert.deepEqual([Object.values(left.subscriptions).map((subscription) => subscription.label), Object.keys(left.notified)], [['default'], ['default']]);
   assert.equal((await stat(eventsFile)).mode & 0o777, 0o600);
   assert.doesNotMatch(state.logs.join('\n'), /whsec_|cb-path/);
+});
+
+test('subscribe calls are limited to 10 an hour for each label, refused before the verification POST', async (t) => {
+  const { state, start, subscribeParams } = await eventsFixture(t);
+  const { rpc } = await start();
+  for (let call = 0; call < 10; call += 1) assert.ok((await rpc('events/subscribe', subscribeParams())).result.id);
+  assert.equal(state.posts.length, 10);
+  const refused = await rpc('events/subscribe', subscribeParams());
+  assert.deepEqual([refused.error.code, refused.error.message], [-32602, 'Too many subscribe calls for this account. Try again later.']);
+  assert.equal(state.posts.length, 10);
+  // Another label has its own limit, and the hour ends.
+  assert.ok((await rpc('events/subscribe', subscribeParams(), { label: 'default' })).result.id);
+  state.time += 3_600_000;
+  assert.ok((await rpc('events/subscribe', subscribeParams())).result.id);
+});
+
+test('a stored callback that is no longer allowed gets no POST and is deleted', async (t) => {
+  const { state, start, events, store, eventsFile, inboxDir, subscribeParams } = await eventsFixture(t);
+  const { server, rpc } = await start();
+  const id = (await rpc('events/subscribe', subscribeParams())).result.id;
+  const changed = await store();
+  changed.subscriptions[id].url = 'https://evil.example/x';
+  await writeFile(eventsFile, JSON.stringify(changed));
+  await queueInboxMessage(inboxDir, 'work', { from: 'Session', text: 'new' }, state.time);
+  server.connectorEvents.poke('work');
+  await until(async () => !Object.hasOwn((await store()).subscriptions, id));
+  await delay(50);
+  assert.equal(events().length, 0);
+  assert.ok(state.posts.every((request) => request.url.startsWith('https://connectors.api.openai.com/')));
 });
 
 test('connectorEventsPath is in the ASB state folder', () => {

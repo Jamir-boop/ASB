@@ -14,6 +14,8 @@ export const INBOX_EVENT_NAME = 'inbox.message';
 export const DEFAULT_CALLBACK_HOSTS = ['connectors.api.openai.com'];
 export const EVENTS_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;
 export const MAX_SUBSCRIPTIONS_PER_LABEL = 5;
+// Each subscribe call sends one verification POST, so a URL secret holder gets at most 10 of them an hour (a refresh needs one in 7 days).
+export const MAX_SUBSCRIBE_CALLS_PER_HOUR = 10;
 export const EVENTS_COALESCE_MS = 60_000;
 export const EVENTS_SCAN_MS = 60_000;
 export const EVENTS_RETRY_WAITS_MS = [5000, 30_000];
@@ -93,12 +95,14 @@ export async function forgetConnectorEvents(file, labels) {
   if (JSON.stringify(store) !== before) await saveStore(file, store);
 }
 
-// Deletes the subscriptions whose label is gone, whose label has a new URL secret, or whose time is over, and the marks of labels
-// that are gone.
-function prune(store, connectors, nowMs) {
+// Deletes the subscriptions whose label is gone, whose label has a new URL secret, whose time is over, or whose callback is no longer
+// allowed (the store is a file, and the host list can change), and the marks of labels that are gone.
+function prune(store, connectors, nowMs, hosts) {
   for (const [id, subscription] of Object.entries(store.subscriptions)) {
     const entry = Object.hasOwn(connectors, subscription.label) ? connectors[subscription.label] : null;
-    if (!entry || ownerOf(entry) !== subscription.owner || subscription.refreshBeforeMs < nowMs) delete store.subscriptions[id];
+    if (!entry || ownerOf(entry) !== subscription.owner || subscription.refreshBeforeMs < nowMs || !callbackAllowed(subscription.url, hosts)) {
+      delete store.subscriptions[id];
+    }
   }
   for (const label of Object.keys(store.notified)) if (!Object.hasOwn(connectors, label)) delete store.notified[label];
 }
@@ -151,6 +155,8 @@ export function createConnectorEvents({ file, inboxDir, current, deviceCheck, po
     return { 'content-type': 'application/json', 'webhook-id': webhookId, 'webhook-timestamp': timestamp,
       'webhook-signature': signWebhook(secret, webhookId, timestamp, body), 'X-MCP-Subscription-Id': id };
   };
+  // The times of the subscribe calls of the last hour, by label.
+  const subscribeCalls = new Map();
   const countOf = (store, label, owner, nowMs) => Object.values(store.subscriptions)
     .filter((subscription) => subscription.label === label && subscription.owner === owner && subscription.refreshBeforeMs >= nowMs).length;
 
@@ -181,6 +187,10 @@ export function createConnectorEvents({ file, inboxDir, current, deviceCheck, po
     if (delivery.mode !== 'webhook') throw refuse('bad_delivery', 'Only webhook delivery is supported.');
     if (!callbackAllowed(delivery.url, callbackHosts)) throw refuse('callback_not_allowed', 'The callback URL is not allowed.');
     if (!validWebhookSecret(delivery.secret)) throw refuse('bad_secret', 'The delivery secret is not valid.');
+    const calls = (subscribeCalls.get(label) ?? []).filter((atMs) => now() - atMs < 3_600_000);
+    subscribeCalls.set(label, calls);
+    if (calls.length >= MAX_SUBSCRIBE_CALLS_PER_HOUR) throw refuse('rate_limited', 'Too many subscribe calls for this account. Try again later.');
+    calls.push(now());
     const id = subscriptionId(label, delivery.url, params.name);
     const owner = ownerOf(entry);
     const tooMany = (store, nowMs) => !Object.hasOwn(store.subscriptions, id) && countOf(store, label, owner, nowMs) >= MAX_SUBSCRIPTIONS_PER_LABEL;
@@ -199,7 +209,7 @@ export function createConnectorEvents({ file, inboxDir, current, deviceCheck, po
     try { baseline = (await inboxTail(inboxDir, label, { nowMs })).newest?.id ?? 0; } catch {}
     const connectors = await connectorsNow();
     await update((store) => {
-      prune(store, connectors, nowMs);
+      prune(store, connectors, nowMs, callbackHosts);
       if (tooMany(store, nowMs)) throw refuse('too_many', TOO_MANY);
       store.subscriptions[id] = { label, owner, name: params.name, url: delivery.url, secret: delivery.secret, refreshBeforeMs };
       if (!Object.hasOwn(store.notified, label)) store.notified[label] = baseline;
@@ -226,6 +236,10 @@ export function createConnectorEvents({ file, inboxDir, current, deviceCheck, po
     const subscription = (await loadStore(file)).subscriptions[id];
     const connectors = await connectorsNow();
     const entry = subscription && Object.hasOwn(connectors, subscription.label) ? connectors[subscription.label] : null;
+    if (subscription && !callbackAllowed(subscription.url, callbackHosts)) {
+      await update((store) => { delete store.subscriptions[id]; });
+      return null;
+    }
     return entry && ownerOf(entry) === subscription.owner && subscription.refreshBeforeMs >= now() ? subscription : null;
   }
 
@@ -260,7 +274,7 @@ export function createConnectorEvents({ file, inboxDir, current, deviceCheck, po
     const connectors = await connectorsNow();
     const nowMs = now();
     const live = await update((store) => {
-      prune(store, connectors, nowMs);
+      prune(store, connectors, nowMs, callbackHosts);
       return Object.keys(store.subscriptions).filter((id) => store.subscriptions[id].label === label);
     });
     if (!live.length) return;
