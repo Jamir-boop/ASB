@@ -239,3 +239,14 @@ test('an mcode session open in a live mcode is live for resume and has no canRes
   for (const target of [dead, otherTicks, older]) assert.equal((await open(target)).result, 'opened', target.id);
   assert.deepEqual(calls.map((args) => args.at(-1)), [dead.id, otherTicks.id, older.id]);
 });
+
+test('a Working CLI row with no live process found has no canResume, as its resume is refused', async (t) => {
+  // A live mcode sets its argv to `minimax-code`, so without a hook record only the Working state shows that it is open.
+  const working = [{ ...row('mcode', 'cli', `mvs_${'1'.repeat(32)}`), state: 'working' }, { ...row('codex'), state: 'working' }];
+  const idle = row('mcode', 'cli', `mvs_${'2'.repeat(32)}`);
+  const { open, base, calls } = await fixture(t, [...working, idle]);
+  const dashboard = await (await fetch(`${base}/api/dashboard`)).json();
+  assert.deepEqual(dashboard.threads.filter((item) => item.canResume).map((item) => item.id), [idle.id]);
+  for (const target of working) assert.equal((await open(target)).result, 'live', target.id);
+  assert.deepEqual(calls, []);
+});

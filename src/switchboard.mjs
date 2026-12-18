@@ -1795,7 +1795,8 @@ export function createSwitchboardServer(options = {}) {
         // Pi and mcode also open in Windows Terminal with PowerShell 7 on Windows.
         const resumePrograms = resumeOptions.platform === 'linux' ? ['kitty', resumeProgram(row.provider)]
           : resumeOptions.platform === 'win32' && ['pi', 'mcode'].includes(row.provider) ? ['wt', 'pwsh', resumeProgram(row.provider)] : null;
-        if (resumePrograms && resumeKind(row) && !row.canFocus && !row[PI_LIVE] && !(row.provider === 'mcode' && row.state === 'waiting')
+        // The resume refuses a Working row (and a Waiting mcode row) as live, so such a row offers no resume.
+        if (resumePrograms && resumeKind(row) && !row.canFocus && !row[PI_LIVE] && row.state !== 'working' && !(row.provider === 'mcode' && row.state === 'waiting')
           && (await Promise.all(resumePrograms.map((name) => resumeOptions.findExecutable(name)))).every(Boolean)
           && !(row.provider === 'mcode' && await mcodeOpen(row.externalId))) row.canResume = true;
         // Only a registered source has a tag.
