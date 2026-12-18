@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgyRecord } from '../../src/antigravity-data.mjs';
 import { mcodeBridgeId, readMcodeWt } from '../../src/mcode-live.mjs';
@@ -14,7 +15,7 @@ const identity = { agyPid: 4100, agyStartTicks: '134085888000000001' };
 const guid = '0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b';
 
 async function bindOnce(extra: NodeJS.ProcessEnv) {
-  const root = mkdtempSync('/tmp/asb-mcode-wt-');
+  const root = mkdtempSync(join(tmpdir(), 'asb-mcode-wt-'));
   const recordsDir = join(root, 'records');
   mkdirSync(recordsDir, { mode: 0o700 });
   const record: AgyRecord = { ...identity, conversationId: id, workspace: root, state: 'idle', event: 'SessionStart', stateAtMs: 1, createdAtMs: 1 };
@@ -35,7 +36,7 @@ test('the mcode Bridge saves the ASB Windows Terminal window and tab of its proc
 });
 
 test('the mcode Bridge registers its receiver under the UUID of the mvs_ session ID and keeps the mvs_ ID in its row', async () => {
-  const root = mkdtempSync('/tmp/asb-mcode-id-');
+  const root = mkdtempSync(join(tmpdir(), 'asb-mcode-id-'));
   const record: AgyRecord = { ...identity, conversationId: id, workspace: root, state: 'idle', event: 'SessionStart', stateAtMs: 1, createdAtMs: 1 };
   const config = join(root, 'claude');
   const binding = bindMcode({ identity, env: { HOME: root, XDG_RUNTIME_DIR: root, CLAUDE_CONFIG_DIR: config }, home: root, kittyDelivery: false,

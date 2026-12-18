@@ -15,9 +15,11 @@ const closed = { liveSessions: () => new Set(), hookRecords: () => [] };
 
 async function fixture(t, { create = true } = {}) {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), 'asb-mcode-data-'));
-  t.after(() => rm(dataDir, { recursive: true, force: true }));
   const databasePath = path.join(dataDir, 'v2', 'sqlite', 'runtime-state.sqlite');
-  if (!create) return { dataDir, databasePath };
+  if (!create) {
+    t.after(() => rm(dataDir, { recursive: true, force: true }));
+    return { dataDir, databasePath };
+  }
   await mkdir(path.dirname(databasePath), { recursive: true });
   const database = new DatabaseSync(databasePath);
   database.exec(`
@@ -34,7 +36,11 @@ async function fixture(t, { create = true } = {}) {
       request_id text primary key, session_id text, status text, created_at integer, request_json text
     );
   `);
-  t.after(() => { try { database.close(); } catch { /* Already closed. */ } });
+  // Close before the folder goes: Windows cannot delete an open database file.
+  t.after(async () => {
+    try { database.close(); } catch { /* Already closed. */ }
+    await rm(dataDir, { recursive: true, force: true });
+  });
   return { dataDir, databasePath, database };
 }
 
