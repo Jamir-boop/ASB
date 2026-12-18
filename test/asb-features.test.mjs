@@ -333,4 +333,11 @@ test('setup and updates install an ASB mcode hook again when it is not current, 
   assert.deepEqual([current.description, current.enabled, current.hooks.Stop[0].hooks[0].command], ['made-up', true, 'made-up-notify']);
   assert.equal(await mcodeHookStatus(file), 'installed');
   await access(`${file}.asb-backup`);
+  // An explicit enabled: false is the user's choice: an update leaves the file and says how to turn the hook on.
+  const off = JSON.stringify({ ...current, enabled: false });
+  await writeFile(file, off);
+  out.length = 0;
+  await addDefaultFeatures(update, [], { update: true });
+  assert.deepEqual(out, ['The mcode hooks file has enabled: false, so mcode runs no ASB hook. Run: asb agent mcode-hook install']);
+  assert.equal(await readFile(file, 'utf8'), off);
 });

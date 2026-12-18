@@ -387,10 +387,16 @@ export async function addDefaultFeatures(context, selected = [], { update = fals
 }
 
 // An ASB mcode hook that is not current (an older ASB wrote no `"enabled": true`, so mcode ran none of it) is installed again.
-// A user without the ASB mcode hook gets no change.
+// A user without the ASB mcode hook gets no change. A top-level `enabled: false` is the user's choice (true also turns on their
+// other hooks in the file), so only the explicit install command changes it.
 async function refreshMcodeHook({ env, platform, print, mcodeHookSetup: setupHook }) {
   const file = mcodeHooksFile(mcodeDataDir({ env, homeDir: platform === 'win32' ? env.USERPROFILE : env.HOME }));
   if (await mcodeHookStatus(file, { platform }) !== 'changed') return;
+  const enabled = await readFile(file, 'utf8').then((text) => JSON.parse(text).enabled, () => undefined);
+  if (enabled === false) {
+    print('The mcode hooks file has enabled: false, so mcode runs no ASB hook. Run: asb agent mcode-hook install');
+    return;
+  }
   const code = await setupHook(['install'], { log: () => {}, error: () => {} });
   print(code ? 'Warning: ASB could not update its mcode hook. Run: asb agent mcode-hook install'
     : 'Updated the ASB mcode hook. Start new mcode sessions to use it.');
