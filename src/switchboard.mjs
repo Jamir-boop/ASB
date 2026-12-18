@@ -4,7 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { promises as fs, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { loadCodexDashboard, applyBridgeWaits, invalidateCodexData, discoverCodexStateDatabase, querySqliteJson, retainCodexDataScopes, SESSION_MESSAGE_WINDOW_MS } from './codex-data.mjs';
-import { CLAUDE_APPROVAL_GRACE_MS, DEFAULT_CLAUDE_PROJECTS_DIR, defaultClaudeAppDir, invalidateClaudeData, nextStepQuestion, openClaudeThread, PERMISSION_WAIT, retainClaudeDataSources } from './claude-data.mjs';
+import { CLAUDE_APPROVAL_GRACE_MS, DEFAULT_CLAUDE_PROJECTS_DIR, defaultClaudeAppDir, invalidateClaudeData, isClaudeQuestionTool, nextStepQuestion, openClaudeThread, PERMISSION_WAIT, retainClaudeDataSources } from './claude-data.mjs';
 import { loadSwitchboardClaudeThreads, claudeRemoteDeepLink, claudeRemoteStatus,
   invalidateClaudeRemoteData, isClaudeRemoteCacheEvent, shutdownClaudeRemoteParser } from './claude-remote-data.mjs';
 import { normalizeDashboardThreads } from './insights.mjs';
@@ -101,7 +101,8 @@ function markOpenCodeTerminals(threads, scan, rune) {
 }
 const ACTIVITY_WINDOW_MS = 6 * 60 * 60 * 1000;
 export const QUESTION_AT = Symbol('ASB question timestamp');
-// The question text of a pending Claude AskUserQuestion (only while the phone text switch is on): only `/api/dashboard?text=1` sends it.
+// The question text of a pending Claude question (AskUserQuestion or the offer card; only while the phone text switch is on): only
+// `/api/dashboard?text=1` sends it.
 export const QUESTION_TEXT = Symbol('ASB question text');
 // A local Claude row with a current pending AskUserQuestion: its CLI session IDs, for the open phone questions (src/claude-questions.mjs).
 export const QUESTION_SESSIONS = Symbol('ASB pending question sessions');
@@ -462,7 +463,7 @@ export function buildSwitchboardDashboard(threads, providers = [], nowMs = Date.
         questionPending: Boolean(thread.awaitingUserInput) && !pendingToolStale(thread, nowMs),
         // A permission wait that the reader knows (past its grace) asks for action also while a question is pending.
         actionRequired: status.state === 'waiting' && (thread.source === 'claude-remote-cache'
-          || (thread.pendingTools || []).some((tool) => tool.tool !== 'AskUserQuestion')
+          || (thread.pendingTools || []).some((tool) => !isClaudeQuestionTool(tool))
           || (thread.awaitingPermission && (!thread.awaitingUserInput || Boolean(thread[PERMISSION_WAIT])))),
         lastOutcome,
         // A process end counts from the last transcript activity, as the process check does.
@@ -488,12 +489,12 @@ export function buildSwitchboardDashboard(threads, providers = [], nowMs = Date.
       row.limitResetsAtMs = limit > nowMs && status.state !== 'working' && !(status.state === 'waiting' && row.actionRequired) ? limit : 0;
       Object.defineProperty(row, QUESTION_AT, { value: Number(thread.latestUserQuestionAtMs || 0) });
       // The first pending question with a kept text in `pendingTools` order (finishClaudeSignals sorts it newest first); a wrap-up question has none.
-      const questionText = row.questionPending && (thread.pendingTools || []).find((tool) => tool.tool === 'AskUserQuestion' && typeof tool.question === 'string' && tool.question)?.question;
+      const questionText = row.questionPending && (thread.pendingTools || []).find((tool) => isClaudeQuestionTool(tool) && typeof tool.question === 'string' && tool.question)?.question;
       if (questionText) Object.defineProperty(row, QUESTION_TEXT, { value: questionText });
       // With a question pending too, the time of the action alone (its permission wait or other pending tools), so a mute and the
       // read mark judge each kind by its own time. Writable: the engine sets the time of a held phone approval (`loadDashboard`).
       const actionAtMs = thread.awaitingUserInput ? Math.max(Number(thread.permissionAtMs || 0), ...(thread.pendingTools || [])
-        .filter((tool) => tool.tool !== 'AskUserQuestion').map((tool) => Number(tool.signalAtMs || 0))) : 0;
+        .filter((tool) => !isClaudeQuestionTool(tool)).map((tool) => Number(tool.signalAtMs || 0))) : 0;
       Object.defineProperty(row, ACTION_AT, { value: actionAtMs || Number(thread.pendingToolAtMs || 0), writable: true });
       Object.defineProperty(row, DISCARD_TASK, { value: status.processEnded ? { atMs: row.failedAtMs, kind: 'failed',
         rootStart: Number(thread.latestTaskStartedAtMs || thread.agentStartedAtMs || 0), rootEnd: row.failedAtMs } : {

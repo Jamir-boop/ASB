@@ -105,6 +105,74 @@ test('ignores ordinary unresolved Claude tool uses as user pending work', () => 
   assert.deepEqual(signals.pendingTools, []);
 });
 
+// The Claude Desktop card "Start this in its own session?": a start_session tool_use with `initiation: 'offer'` gets its result
+// only after the user clicks, so it waits like a question. Made-up data only.
+const OFFER_TITLE = 'Synthetic side task';
+const offerAt = '2026-05-09T02:01:00.000Z';
+const offerUse = (initiation, id = 'tool_offer') => ({ type: 'assistant', timestamp: offerAt, message: { role: 'assistant', content: [
+  { type: 'tool_use', id, name: 'mcp__ccd_session__start_session',
+    input: { ...(initiation === undefined ? {} : { initiation }), title: OFFER_TITLE }, caller: { type: 'direct' } }] } });
+const offerPrompt = { type: 'user', timestamp: '2026-05-09T02:00:00.000Z', sessionId: 'ses_cli', cwd: '/work/synthetic',
+  message: { role: 'user', content: 'Synthetic task' } };
+async function offerRow(records, nowMs = Date.parse('2026-05-09T02:05:00.000Z')) {
+  const signals = parseClaudeJsonlSignals(jsonl(records));
+  const thread = normalizeClaudeDesktopCodeSession({ sessionId: 'local_offer', cliSessionId: '123e4567-e89b-12d3-a456-426614174000',
+    originCwd: '/work/synthetic', lastActivityAt: nowMs - 60_000 }, { signals }, nowMs);
+  const row = (await new PendingTracker(false).observe(buildSwitchboardDashboard([thread], [], nowMs))).threads[0];
+  return { signals, thread, row };
+}
+
+test('a Claude Desktop offer card waits as a question that keeps its own tool name', async () => {
+  const { signals, thread, row } = await offerRow([offerPrompt, offerUse('offer')]);
+  assert.deepEqual(signals.pendingTools.map((tool) => tool.tool), ['mcp__ccd_session__start_session']);
+  assert.equal(thread.awaitingUserInput, true);
+  assert.equal(thread.latestUserQuestionAtMs, Date.parse(offerAt));
+  assert.deepEqual([row.state, row.questionPending, row.actionRequired, row.questionAttention], ['waiting', true, false, true]);
+});
+
+test('the result of a Claude Desktop offer card ends its wait, and other initiations never wait', async () => {
+  const result = { type: 'user', timestamp: '2026-05-09T02:03:00.000Z', message: { role: 'user', content: [
+    { tool_use_id: 'tool_offer', type: 'tool_result', content: [{ type: 'text', text: 'The user chose "Do it here".' }] }] } };
+  assert.equal((await offerRow([offerPrompt, offerUse('offer')])).row.state, 'waiting');
+  const answered = await offerRow([offerPrompt, offerUse('offer'), result]);
+  assert.equal(answered.signals.pendingToolCount, 0);
+  assert.equal(answered.thread.awaitingUserInput, false);
+  assert.notEqual(answered.row.state, 'waiting');
+  for (const initiation of ['user_asked', 'own_initiative', undefined]) {
+    const { signals, thread, row } = await offerRow([offerPrompt, offerUse(initiation)]);
+    assert.equal(signals.pendingToolCount, 0, String(initiation));
+    assert.equal(thread.awaitingUserInput, false, String(initiation));
+    assert.notEqual(row.state, 'waiting', String(initiation));
+  }
+});
+
+test('a Claude Desktop offer card keeps its card text and title only while the question text switch is on', async (t) => {
+  t.after(() => useClaudeQuestionText(false));
+  const text = jsonl([offerPrompt, offerUse('offer')]);
+  assert.equal(parseClaudeJsonlSignals(text).pendingTools[0].question, undefined);
+  assert.equal(JSON.stringify(parseClaudeJsonlSignals(text)).includes(OFFER_TITLE), false);
+  useClaudeQuestionText(true);
+  assert.equal(parseClaudeJsonlSignals(text).pendingTools[0].question, `Start this in its own session? ${OFFER_TITLE}`);
+  // The title is cut as a question text is: at most 300 characters, at a word, with `...`.
+  const long = parseClaudeJsonlSignals(text.replace(OFFER_TITLE, 'word '.repeat(80).trim())).pendingTools[0].question;
+  assert.ok(long.length <= 300 && long.startsWith('Start this in its own session? word') && long.endsWith('word...'), long);
+});
+
+test('a wrap-up ask and an offer card in one Claude chat both count as questions', async (t) => {
+  t.after(() => useClaudeQuestionText(false));
+  useClaudeQuestionText(true);
+  const wrapUpAt = '2026-05-09T02:02:00.000Z';
+  const { signals, thread, row } = await offerRow([offerPrompt, offerUse('offer'),
+    { type: 'assistant', timestamp: wrapUpAt, message: { role: 'assistant', content: [{ type: 'tool_use', id: 'wrap',
+      name: 'mcp__ccd_turn__wrap_up', input: { recap: 'Synthetic recap', ask: 'Synthetic ask?' } }] } },
+    { type: 'user', timestamp: wrapUpAt, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'wrap', content: 'ok' }] } }]);
+  assert.deepEqual(signals.pendingTools.map((tool) => tool.tool).sort(), ['AskUserQuestion', 'mcp__ccd_session__start_session']);
+  assert.equal(thread.awaitingUserInput, true);
+  assert.equal(thread.latestUserQuestionAtMs, Date.parse(wrapUpAt));
+  assert.deepEqual([row.state, row.questionPending, row.actionRequired], ['waiting', true, false]);
+  assert.equal(nextStepQuestion(thread)?.ask, 'Synthetic ask?');
+});
+
 test('keeps ordinary Claude tool results out of user pending work', () => {
   const resolvedByToolResult = parseClaudeJsonlSignals(jsonl([
     {

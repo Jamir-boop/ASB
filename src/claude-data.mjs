@@ -133,8 +133,18 @@ function contentText(content, { includeToolResults = false } = {}) {
     .join('\n');
 }
 
+// The Claude Desktop card "Start this in its own session?": with `initiation: 'offer'` the tool result comes only after the user
+// clicks a button, so the chat waits like a question. Other initiations return at once.
+const OFFER_TOOL = 'mcp__ccd_session__start_session';
+const OFFER_QUESTION = 'Start this in its own session?';
+
+// A pending tool that asks the user a question: AskUserQuestion (also a wrap-up ask) or the offer card. Only AskUserQuestion takes
+// an answer from the phone; the offer is answered on the PC.
+export const isClaudeQuestionTool = (tool) => tool?.tool === 'AskUserQuestion' || tool?.tool === OFFER_TOOL;
+
 function isPermissionToolUse(item) {
   const name = String(item?.name || item?.tool || '');
+  if (name === OFFER_TOOL) return item?.input?.initiation === 'offer';
   return /(^AskUserQuestion$|^ExitPlanMode$|permission|approval|request.*directory|request.*folder|allow_cowork_file_delete|ask.*user)/i.test(name);
 }
 
@@ -501,16 +511,18 @@ function handleAssistantEvent(signals, event, timestampMs) {
   }
 }
 
-// Only while the phone text switch is on (useClaudeQuestionText): the first question of a pending AskUserQuestion, in memory only.
+// Only while the phone text switch is on (useClaudeQuestionText): the first question of a pending AskUserQuestion, or the offer
+// card text with its title, in memory only.
 let keepQuestionText = false;
 let questionTextGeneration = 0;
 const MAX_QUESTION_CHARS = 300;
 
-// The first question, trimmed, at most 300 characters (cut at a word, with `...`), as a flat copy: a JSON.parse value can be a slice
-// of its whole record line. Nothing else from the tool input is kept.
+// The first question (an offer: its card text and title), trimmed, at most 300 characters (cut at a word, with `...`), as a flat
+// copy: a JSON.parse value can be a slice of its whole record line. Nothing else from the tool input is kept.
 function pendingQuestionText(item) {
   const input = item?.input;
-  const value = Array.isArray(input?.questions) ? input.questions[0]?.question : input?.question;
+  const value = item?.name === OFFER_TOOL ? `${OFFER_QUESTION} ${typeof input?.title === 'string' ? input.title : ''}`
+    : Array.isArray(input?.questions) ? input.questions[0]?.question : input?.question;
   if (typeof value !== 'string') return '';
   let text = value.trim();
   const points = [...text];
@@ -550,14 +562,14 @@ export function nextStepQuestion(thread) {
     questions: [{ question: text.ask, header: '', options: text.replies.map((label) => ({ label, description: '' })), multiSelect: false, allowOther: true }] };
 }
 
-// The phone text switch. A change drops the cached reads of transcripts with a pending AskUserQuestion, so the next read keeps
+// The phone text switch. A change drops the cached reads of transcripts with a pending question, so the next read keeps
 // the question text (on) or no text (off). Returns true when the value changed.
 export function useClaudeQuestionText(on) {
   if (keepQuestionText === (on === true)) return false;
   keepQuestionText = on === true;
   questionTextGeneration += 1;
   // A wrap-up question is a pending AskUserQuestion too, so this drops its read with the others.
-  const asks = (tools) => [...(tools || [])].some((tool) => tool.tool === 'AskUserQuestion');
+  const asks = (tools) => [...(tools || [])].some(isClaudeQuestionTool);
   for (const [key, cached] of [...claudeJsonlSignalCache]) {
     if (asks(cached.state?.pendingToolsById?.values()) || asks(cached.signals?.pendingTools)) claudeJsonlSignalCache.delete(key);
   }
@@ -567,7 +579,7 @@ export function useClaudeQuestionText(on) {
 }
 
 function rememberPendingTool(signals, id, item, timestampMs) {
-  const question = keepQuestionText && item.name === 'AskUserQuestion' ? pendingQuestionText(item) : '';
+  const question = keepQuestionText && isClaudeQuestionTool({ tool: item.name }) ? pendingQuestionText(item) : '';
   signals.pendingToolsById.set(id, {
     id,
     tool: String(item.name || 'tool'),
@@ -946,7 +958,7 @@ export function baseClaudeThread({
   extra = {},
 }) {
   const pendingTools = Array.isArray(signals?.pendingTools) ? signals.pendingTools : [];
-  const questions = pendingTools.filter((tool) => tool.tool === 'AskUserQuestion');
+  const questions = pendingTools.filter(isClaudeQuestionTool);
   return {
     id,
     externalId,
@@ -1343,7 +1355,7 @@ async function savedClaudeTail(filePath, signature, maxBytes) {
   const visiblePart = record.signals === 'state' ? record.state : record.signals;
   // With the text switch on, a pending question needs the full read, because no record holds question text. A wrap-up question
   // is a pending AskUserQuestion too, and its card text comes from that read.
-  if (keepQuestionText && visiblePart.pending.some(([, tool]) => tool === 'AskUserQuestion')) return null;
+  if (keepQuestionText && visiblePart.pending.some(([, tool]) => isClaudeQuestionTool({ tool }))) return null;
   const guard = await readClaudeGuard(filePath, record.size, record.guardBytes);
   if (!guard || claudeTailPositions.digest(guard) !== record.guard) return null;
   const { state, offset } = record;
@@ -1604,9 +1616,9 @@ export async function readClaudeRootSignals(entry, subagents, options, agentLogs
   const unblockedWrapUp = wrapUpTools.length > 0 && wrapUpTools.length === signals.pendingTools.length && !blockedWrapUp;
   return {
     signals: { ...signals,
-      // Only AskUserQuestion is pending and a linked child has recent open work: the question does not stop the group. A wrap-up
+      // Only questions are pending and a linked child has recent open work: the question does not stop the group. A wrap-up
       // ask with `blocked: true` stops it: the work waits for the owner's answer.
-      questionNonBlocking: !blockedWrapUp && signals.pendingTools.length > 0 && signals.pendingTools.every((tool) => tool.tool === 'AskUserQuestion')
+      questionNonBlocking: !blockedWrapUp && signals.pendingTools.length > 0 && signals.pendingTools.every(isClaudeQuestionTool)
         && (recent.some((item) => item !== root) || (running === true && unblockedWrapUp)),
       lifecycleRunning: running,
       childWorkUnknown: unknown,

@@ -171,3 +171,29 @@ test('a saved reader record never holds question text, and with the switch off n
     assert.equal(JSON.stringify(records).includes('Synthetic question'), false);
   }
 });
+
+test('a Claude Desktop offer card is a read-only question: text=1 has its text but no answer card, and the answer route refuses', async (t) => {
+  t.after(() => useClaudeQuestionText(false));
+  useClaudeQuestionText(true);
+  const nowMs = Date.now();
+  const offer = { type: 'assistant', timestamp: at(nowMs, -30_000), message: { role: 'assistant', content: [{ type: 'tool_use',
+    id: 'offer-1', name: 'mcp__ccd_session__start_session', input: { initiation: 'offer', title: 'Synthetic side task' } }] } };
+  const { homeDir } = await claudeHome(t, nowMs, [offer]);
+  const registry = new AppSourceRegistry({ homeDir, env: {}, platform: 'linux', discoverPersonal: false });
+  const server = createSwitchboardServer({ pendingStatePath: false, palettePath: '', dashboardWatchPaths: [], sourceRegistry: registry,
+    answerEnabled: () => true, approveEnabled: () => true, phonePaired: async () => true,
+    loadDashboard: (options) => loadSwitchboardDashboard({ ...options, loadCodex: async () => ({ threads: [] }), loadOpenCode: async () => ({ threads: [] }) }) });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); return new Promise((resolve) => server.close(resolve)); });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const row = JSON.parse(await (await fetch(`${base}/api/dashboard?text=1`)).text()).threads.find((item) => item.provider === 'claude-desktop-code');
+  assert.deepEqual([row.state, row.questionPending, row.actionRequired, row.questionText],
+    ['waiting', true, false, 'Start this in its own session? Synthetic side task']);
+  // No answer card and no approval: the phone shows the question with no buttons, and the user answers on the PC.
+  assert.equal('question' in row || 'approval' in row, false);
+  const reply = await fetch(`${base}/api/threads/${encodeURIComponent(row.id)}/answer`, { method: 'POST',
+    headers: { origin: base, 'content-type': 'application/json' },
+    body: JSON.stringify({ requestId: 'f'.repeat(32), answers: [{ selected: ['Do it here'] }] }) });
+  assert.equal(reply.status, 409);
+  assert.deepEqual(await reply.json(), { error: 'This question is closed.' });
+});
