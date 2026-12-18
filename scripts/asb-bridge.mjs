@@ -595,7 +595,10 @@ async function checkMcodeTarget(options, install) {
 async function installMcode(target, root, force, beforeRename) {
   const bytes = await contents(path.join(root, 'bridge/dist/mcode.js'));
   if (!bytes) throw new Error('Missing ASB Bridge runtime file: bridge/dist/mcode.js');
-  await copySkill(new Map([['mcode.js', bytes]]), target.directory, force);
+  // On Windows the Bridge types a message with the console helper, next to its bundle.
+  const helper = target.platform === 'win32' ? await contents(path.join(root, 'scripts/asb-console-input.ps1')) : null;
+  if (target.platform === 'win32' && !helper) throw new Error('Missing ASB runtime file: scripts/asb-console-input.ps1');
+  await copySkill(new Map([['mcode.js', bytes], ...(helper ? [['asb-console-input.ps1', helper]] : [])]), target.directory, force);
   const result = await changeMcodeMcp('install', target.dataDir, { bundle: target.bundle, command: target.bun, beforeRename });
   if (result !== 'installed' && result !== 'unchanged') throw new Error(`mcode MCP install failed: ${result}.`);
   return { directory: target.directory, installed: true };

@@ -78,7 +78,7 @@ export function mcodeAskView(screen, questions, index) {
 }
 
 // The mcode tool label of the approval title: `-` and `_` become spaces, then the first letter is upper case (`$K`).
-const toolLabel = (name) => {
+export const mcodeToolLabel = (name) => {
   const text = name.replaceAll(/[-_]+/gu, ' ').trim();
   return text ? text.replace(/^\p{Ll}/u, (letter) => letter.toLocaleUpperCase()) : 'Unknown';
 };
@@ -92,7 +92,7 @@ const DENY = new RegExp(`${ROW}([23]) Deny(?: and guide MCode| and guide)?${TAIL
 // `1 Allow…`, an optional `2 Always allow…`, and the Deny row with the next number, and `Esc deny` in the footer.
 export function mcodeApprovalView(screen, tool) {
   const frame = lastFrame(screen, '◆ Approval required');
-  if (!frame || typeof tool !== 'string' || !frame.title.includes(` ${toolLabel(tool)} ─╮`) || !frame.footer.includes('Esc deny')) return false;
+  if (!frame || typeof tool !== 'string' || !frame.title.includes(` ${mcodeToolLabel(tool)} ─╮`) || !frame.footer.includes('Esc deny')) return false;
   const deny = frame.body.findLastIndex((line) => DENY.test(line));
   if (deny < 1) return false;
   const always = DENY.exec(frame.body[deny])[1] === '3';
@@ -124,16 +124,21 @@ const otherText = (value, question) => {
 
 // Types a phone answer into the mcode Ask panel. Returns true when the panel left each step after its key, null when no Ask panel
 // shows before the first key, MCODE_UNKNOWN when a step still shows after its key, or false (nothing more typed) on any mismatch.
-export async function answerMcodeInKitty({ dataDir, id, questions, items, procDir = '/proc', startOf = processStart,
-  homeDir = os.homedir(), exec = defaultKitty, wait = defaultWait }) {
+// Whether these answer items fit the steps: known option labels, and either marked options or one usable Other text per step.
+export function mcodeAnswerFits(questions, items) {
   if (!Array.isArray(questions) || !questions.length || !Array.isArray(items) || items.length !== questions.length) return false;
-  for (const [index, item] of items.entries()) {
+  return items.every((item, index) => {
     const question = questions[index];
     const selected = Array.isArray(item?.selected) ? item.selected : [];
     // The panel keeps either the marked options or one Other text.
     if (item?.other !== undefined && (selected.length || !otherText(item.other, question))) return false;
-    if (selected.some((label) => !question.options.some((option) => option.label === label))) return false;
-  }
+    return selected.every((label) => question.options.some((option) => option.label === label));
+  });
+}
+
+export async function answerMcodeInKitty({ dataDir, id, questions, items, procDir = '/proc', startOf = processStart,
+  homeDir = os.homedir(), exec = defaultKitty, wait = defaultWait }) {
+  if (!mcodeAnswerFits(questions, items)) return false;
   const found = await mcodeTarget({ dataDir, id, procDir, startOf, homeDir });
   if (!found) return false;
   const cmd = command(exec, found.target);

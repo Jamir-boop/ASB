@@ -13,6 +13,7 @@ import { focusPiInKitty, focusPiInWindowsTerminal, loadPiDashboard, PI_LIVE, PI_
 import { focusMcodeInWindowsTerminal, loadMcodeDashboard, MCODE_HISTORY_FILE, mcodeDataDir, mcodeOpenCheck } from './mcode-data.mjs';
 import { mcodeRecordsDir, readMcodeRecords } from './mcode-live.mjs';
 import { answerMcodeInKitty, approveMcodeInKitty } from './mcode-kitty.mjs';
+import { answerMcodeInConsole, approveMcodeInConsole } from './mcode-console.mjs';
 import { loadOpenCodeDashboard, invalidateOpenCodeData, retainOpenCodeDataScopes, opencodeBridgeId, defaultOpenCodeStateDir, OPENCODE_APPROVAL_WAIT, OPENCODE_QUESTION_WAIT } from './opencode-data.mjs';
 import { checkOpenTarget, createAsbServer } from './asb-server.mjs';
 import { claudeHookStatus, hookTargets, phoneHookLauncher } from './claude-hook.mjs';
@@ -1707,12 +1708,13 @@ export function createSwitchboardServer(options = {}) {
       dataDir: thread[SOURCE_DIR] || agyRecordsDir(), id: thread.externalId, approval, decision,
       procDir: options.procDir, startOf: options.startOf,
     })),
-    answerMcode: options.answerMcode || ((thread, questions, items) => answerMcodeInKitty({
-      dataDir: mcodeRecordsDir(), id: thread.externalId, questions, items, procDir: options.procDir, startOf: options.startOf,
-    })),
-    approveMcode: options.approveMcode || ((thread, approval, decision) => approveMcodeInKitty({
-      dataDir: mcodeRecordsDir(), id: thread.externalId, approval, decision, procDir: options.procDir, startOf: options.startOf,
-    })),
+    // Windows types into the console of the live mcode (Windows Terminal); Linux into its kitty window.
+    answerMcode: options.answerMcode || ((thread, questions, items) => platform === 'win32'
+      ? answerMcodeInConsole({ recordsDir: mcodeRecordsDir(), id: thread.externalId, questions, items })
+      : answerMcodeInKitty({ dataDir: mcodeRecordsDir(), id: thread.externalId, questions, items, procDir: options.procDir, startOf: options.startOf })),
+    approveMcode: options.approveMcode || ((thread, approval, decision) => platform === 'win32'
+      ? approveMcodeInConsole({ recordsDir: mcodeRecordsDir(), id: thread.externalId, approval, decision })
+      : approveMcodeInKitty({ dataDir: mcodeRecordsDir(), id: thread.externalId, approval, decision, procDir: options.procDir, startOf: options.startOf })),
     watchAgy: options.watchAgy || ((requestId, sessionKey, approval) => watchAgyApproval({
       dataDir: agyRecordsDir(), id: sessionKey, approval, procDir: options.procDir, startOf: options.startOf,
       isOpen: () => claudeQuestions.openRecords().some((record) => record.requestId === requestId),

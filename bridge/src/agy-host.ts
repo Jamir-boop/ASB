@@ -9,11 +9,13 @@ import type { AgyQueue, Host } from './bridge';
 import type { Inputs } from './desktop-input';
 import type { Runtime } from './desktop';
 import { DeliveryRefused } from './delivery';
+import { PROMPT_BORDER_ROW, MCODE_KEY_PANEL_ROW, mcodeConsoleText, type McodeConsoleOutcome } from '../../src/mcode-console.mjs';
 
 const PROOF_MS = 5_000;
 const CLAIM_MS = 10_000;
 // agy took 18.7 s to draw 5,560 typed characters in 60 lines.
 const TYPE_SETTLE_MS = 30_000;
+const CONSOLE_RETRY_MS = 10_000;
 const IGNORED = /[\s│┃>›❯]/g;
 // The reasons of a withdrawn (never read) input: the sender learns why, not a generic refusal.
 export type WithdrawnReason = 'agy-not-at-stop' | 'expired-in-mailbox' | 'paste-unverified' | 'receiver-closed';
@@ -27,12 +29,13 @@ export function agyRuntime(record: AgyRecord | undefined): Runtime {
   return { status: !record ? 'unknown' : record.background || record.state === 'working' || record.state === 'question' ? 'busy' : 'idle', mode: 'unknown' };
 }
 
-const isPromptBorder = (line: string) => /^[─━═╭╮╰╯│┃ ]{10,}$/.test(line) && /[─━═]/.test(line);
+const PROMPT_BORDER = new RegExp(`^(?:${PROMPT_BORDER_ROW})$`);
+const isPromptBorder = (line: string) => PROMPT_BORDER.test(line);
 // A long mcode prompt shows the count of hidden lines in its top border.
 const MCODE_MORE_BORDER = /^\s*─+ ↑ (\d+) more ─+\s*$/;
 type Provider = 'agy' | 'mcode';
 // The mcode panels that take keys (the Ask panel and the approval dialog with their sub-steps): a message would answer them.
-const MCODE_KEY_PANEL = /^\s*╭─ (?:Ask|Cancel this question\?|◆ Approval required|◆ Save permission rule|× Deny action|◌ Applying permission…) /m;
+const MCODE_KEY_PANEL = new RegExp(`^${MCODE_KEY_PANEL_ROW}`, 'm');
 
 function promptBox(screen: string, provider: Provider) {
   const lines = screen.trimEnd().split('\n');
@@ -124,14 +127,16 @@ type AgyHostParts = {
   wait?: (ms: number) => Promise<unknown>;
   now?: () => number;
   provider?: Provider;
+  // Windows: one console helper run types a message into the live mcode (no kitty there).
+  consoleInput?: (record: AgyRecord, text: string) => Promise<McodeConsoleOutcome>;
 };
 type Waiting = { id: string; text: string; message: boolean; expires: number; checkpoint?: AgyQueue['checkpoint'];
-  published?: true; typingStarted?: true; goneAt?: number; takenAt?: number; returnedAt?: number };
+  published?: true; typingStarted?: true; goneAt?: number; takenAt?: number; returnedAt?: number; retryAt?: number };
 type Outcome = 'consumed' | 'lost' | 'withdrawn';
 type Settled = { id: string; clientId: string; reason?: WithdrawnReason };
 
 export function createAgyHost({ id, pid, mailbox, read, kittyDelivery, focus = agyFocusTarget, exec = kitty,
-  wait = Bun.sleep, now = Date.now, provider = 'agy' }: AgyHostParts): Host & { poll(record: AgyRecord | undefined): Promise<void>; close(): Promise<void> } {
+  wait = Bun.sleep, now = Date.now, provider = 'agy', consoleInput }: AgyHostParts): Host & { poll(record: AgyRecord | undefined): Promise<void>; close(): Promise<void> } {
   const base = mailbox && join(mailbox, id);
   const waiting: Waiting[] = [];
   const results: Record<Outcome, Settled[]> = { consumed: [], lost: [], withdrawn: [] };
@@ -290,9 +295,28 @@ export function createAgyHost({ id, pid, mailbox, read, kittyDelivery, focus = a
     });
   }
 
+  // Windows: the helper types only on a positive match of the empty prompt (advisor W3); no match leaves the message queued, and
+  // the next try waits CONSOLE_RETRY_MS, because each run starts PowerShell. Text that did not verify stays in the prompt box.
+  async function typeInConsole(item: Waiting, gate: AgyRecord): Promise<boolean> {
+    if (!item.message || !oldEnough(gate, now()) || now() < (item.retryAt ?? 0) || gate.agyPid === undefined) return false;
+    const current = await read();
+    if (closed || !current || !sameEvent(gate, current) || !oldEnough(current, now())) return false;
+    const result = await consoleInput!(gate, item.text);
+    if (!result.typed) {
+      item.retryAt = now() + CONSOLE_RETRY_MS;
+      return false;
+    }
+    item.checkpoint?.(null);
+    item.typingStarted = true;
+    if (result.complete) item.returnedAt = now(); // Enter went out: the PreInvocation proof decides.
+    else settle(item, 'withdrawn', 'paste-unverified');
+    return true;
+  }
+
   // A failure before typing leaves the message queued. If the text does not verify, it stays unsent in the prompt box,
   // without a retry.
   async function paste(item: Waiting, gate: AgyRecord): Promise<boolean> {
+    if (consoleInput) return typeInConsole(item, gate);
     if (!kittyDelivery || !item.message || !oldEnough(gate, now())) return false;
     const p = prompt(gate);
     const before = await p.ready();
@@ -346,8 +370,14 @@ export function createAgyHost({ id, pid, mailbox, read, kittyDelivery, focus = a
     receiverError: provider === 'mcode' ? mcodeReceiverError : agyReceiverError,
     async runtime() { return agyRuntime(await read()); },
     async deliver(inputId, text, message = false, queue, phone = false) {
-      const clean = typedAgyText(text, phone);
+      let clean = typedAgyText(text, phone);
       if (closed || !safeAgyText(clean)) throw new DeliveryRefused(`${provider} accepts at most 6000 characters and 60 lines after control characters are removed.`);
+      if (consoleInput) {
+        // Shift+Enter arrives as Enter in a Windows console, and the screen read cannot show characters outside the BMP.
+        const line = mcodeConsoleText(clean);
+        if (!line) throw new DeliveryRefused('MiniMax Code on Windows takes one line of text with no emoji.');
+        clean = line;
+      }
       known.add(inputId);
       if (queue?.expiresAt != null && now() >= queue.expiresAt) {
         results.withdrawn.push({ id: inputId, clientId: inputId, reason: 'receiver-closed' });
@@ -373,7 +403,7 @@ export function createAgyHost({ id, pid, mailbox, read, kittyDelivery, focus = a
         lastInvocation = record.stateAtMs;
         latest = null;
       }
-      const typed = kittyDelivery && kittySession(record);
+      const typed = consoleInput ? record?.agyPid !== undefined : kittyDelivery && kittySession(record);
       const usesKitty = (item: Waiting) => typed && item.message;
       const expiryReason = (item: Waiting): WithdrawnReason => usesKitty(item) ? 'agy-not-at-stop' : 'expired-in-mailbox';
       const head = waiting[0];

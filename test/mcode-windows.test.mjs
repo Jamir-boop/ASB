@@ -115,6 +115,8 @@ test('asb bridge install, status, and uninstall --mcode work on Windows with bun
   assert.deepEqual(JSON.parse(await readFile(path.join(dataDir, 'mcp.json'), 'utf8')),
     { mcpServers: { 'asb-bridge': { command: path.join(bin, 'bun.exe'), args: [bundle], env: {} } } });
   assert.deepEqual(await readFile(bundle), await readFile(new URL('../bridge/dist/mcode.js', import.meta.url)));
+  // The Bridge types a message with the console helper next to its bundle.
+  assert.deepEqual(await readFile(path.join(directory, 'asb-console-input.ps1')), await readFile(new URL('../scripts/asb-console-input.ps1', import.meta.url)));
   assert.deepEqual(await statusMcode(options), { detected: true, bun: true, hook: 'installed', files: 'ok', registered: true, foreign: false,
     expectedVersion: (await statusMcode(options)).expectedVersion, versionMatches: true, liveReceivers: 0, liveReceiverSessions: [] });
   // A second install (an update) reads the mcp.json that the first one wrote.

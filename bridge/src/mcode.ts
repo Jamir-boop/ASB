@@ -4,12 +4,13 @@ import { existsSync, mkdirSync } from 'node:fs';
 import { rename, rm, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import { MCODE_WT_SESSION, MCODE_WT_WINDOW, mcodeProcess, mcodeRecordsDir, mcodeWindowsProcess, mcodeWtFile, readMcodeRecords } from '../../src/mcode-live.mjs';
 import { agyProcessStart, windowsProcessStart, type AgyIdentity, type AgyRecord } from '../../src/antigravity-data.mjs';
 import { stateDir } from '../../src/platform-paths.mjs';
 import { mcodeMailboxDir } from '../../src/mcode-mailbox.mjs';
+import { mcodeMessageInput, runConsoleHelper, type McodeConsoleOutcome } from '../../src/mcode-console.mjs';
 import { Bridge, policySchema } from './bridge';
 import { mcodeReceiverError, agyRuntime, cleanAgyMailbox, createAgyHost } from './agy-host';
 import { peers, privateDirectory } from './claude';
@@ -52,9 +53,13 @@ async function writeWt(dir: string, id: string, identity: AgyIdentity, env: Node
 
 export function bindMcode({ identity, env, home, kittyDelivery, pid = process.pid, now = Date.now, windows = isWindows(),
   recordsDir = mcodeRecordsDir(env, home), read = () => readMcodeRecords(recordsDir, home),
-  startOf = windows ? windowsProcessStart : agyProcessStart, installed = () => true }:
+  startOf = windows ? windowsProcessStart : agyProcessStart, installed = () => true,
+  // The helper ships next to this bundle (asb bridge install --mcode copies both).
+  consoleInput = windows ? (record: AgyRecord, text: string) => runConsoleHelper(mcodeMessageInput(record, text),
+    { helper: join(dirname(import.meta.path), 'asb-console-input.ps1') }) : undefined }:
   { identity: AgyIdentity | null; env: NodeJS.ProcessEnv; home: string; kittyDelivery: boolean; pid?: number; windows?: boolean; recordsDir?: string;
-    now?: () => number; read?: () => Promise<AgyRecord[]>; startOf?: (pid: number) => Promise<string | null>; installed?: () => boolean }) {
+    now?: () => number; read?: () => Promise<AgyRecord[]>; startOf?: (pid: number) => Promise<string | null>; installed?: () => boolean;
+    consoleInput?: (record: AgyRecord, text: string) => Promise<McodeConsoleOutcome> }) {
   const config = env.CLAUDE_CONFIG_DIR || join(home, '.claude');
   // Windows keeps the Bridge state in ASB's own state folder, as Pi does, so the user profile gets no `.local`.
   const state = windows ? join(stateDir(env, 'win32', home), 'asb-bridge', 'mcode') : join(home, '.local', 'state', 'asb-bridge', 'mcode');
@@ -107,7 +112,7 @@ export function bindMcode({ identity, env, home, kittyDelivery, pid = process.pi
     if (wtFor !== id) { wtFor = id; await writeWt(recordsDir, id, identity, env); }
     if (receiver && receiver.bridge.threadId !== id) await release();
     if (!receiver) {
-      const host = createAgyHost({ id, pid, mailbox, read: () => readBound(id), provider: 'mcode', kittyDelivery, now });
+      const host = createAgyHost({ id, pid, mailbox, read: () => readBound(id), provider: 'mcode', kittyDelivery, now, consoleInput });
       let bridge: Bridge | undefined;
       try {
         bridge = new Bridge(id, config, state, '', host);

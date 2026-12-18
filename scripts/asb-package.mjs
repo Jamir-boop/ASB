@@ -36,7 +36,7 @@ export const RUNTIME_FILES = [
   'src/switchboard.mjs', 'src/app-sources.mjs', 'src/asb-server.mjs', 'src/dashboard-snapshot.mjs', 'src/local-http.mjs', 'src/session-opener.mjs',
   'src/codex-data.mjs', 'src/claude-data.mjs', 'src/claude-registry.mjs', 'src/claude-cli-data.mjs', 'src/claude-remote-data.mjs', 'src/insights.mjs', 'src/data-cache.mjs',
   'src/thread-classification.mjs', 'src/phone-gateway.mjs', 'src/phone-files.mjs', 'src/machine-group.mjs', 'src/machine-peers.mjs', 'src/machine-relay.mjs', 'src/connector-accounts.mjs', 'src/connector-inbox.mjs', 'src/asb-sounds.mjs', 'src/opencode-data.mjs', 'src/opencode-kitty.mjs', 'src/opencode-rune.mjs', 'src/antigravity-data.mjs', 'src/pi-data.mjs', 'src/mcode-data.mjs', 'src/agy-mailbox.mjs', 'src/agy-hook.mjs', 'src/platform-paths.mjs',
-  'src/session-references.mjs', 'src/mcode-hook.mjs', 'src/mcode-live.mjs', 'src/mcode-mailbox.mjs', 'src/mcode-kitty.mjs', 'src/linux-system.mjs', 'src/linux-distros.mjs', 'scripts/asb-doctor.mjs',
+  'src/session-references.mjs', 'src/mcode-hook.mjs', 'src/mcode-live.mjs', 'src/mcode-mailbox.mjs', 'src/mcode-kitty.mjs', 'src/mcode-console.mjs', 'src/linux-system.mjs', 'src/linux-distros.mjs', 'scripts/asb-doctor.mjs',
   'src/session-targets.mjs', 'src/session-resume.mjs', 'src/app-raise.mjs', 'src/kitty-window.mjs',
   'src/reader-positions.mjs',
   'src/memory-trim.mjs',

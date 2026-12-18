@@ -4,39 +4,11 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { answerMcodeInKitty, approveMcodeInKitty, MCODE_UNKNOWN, mcodeApprovalView, mcodeAskView } from '../src/mcode-kitty.mjs';
+import { approvalPanel, askPanel, frame, fruit, screenOf, size, toppings } from './mcode-screens.mjs';
 
 // Made-up sessions, processes, and screens only. The screens copy the mcode 0.8.9 frames (launcher `Ge`, `$n`, `Ee`, `renderSingleOptions`).
 const ID = `mvs_${'c'.repeat(32)}`;
 const startOf = async (pid) => ({ 400: '4377321' })[pid] ?? null;
-const W = 72;
-const row = (text) => `   │ ${text.padEnd(W - 4)} │`;
-const frame = (title, meta, body, footer) => [`   ╭─ ${title} ${'─'.repeat(W - title.length - meta.length - 10)} ${meta} ─╮`, ...body.map(row),
-  `   ├${'─'.repeat(W - 2)}┤`, row(footer), `   ╰${'─'.repeat(W - 2)}╯`].join('\n');
-const PROMPT = ['   ───────────────────────────────────────────────', ' ›  Ask Mcode to do anything', '   ───────────────────────────────────────────────'].join('\n');
-const screenOf = (panel) => ['case output', ...(panel ? [panel] : []), PROMPT].join('\n');
-
-const fruit = { question: 'Synthetic: which fruit?', header: 'Fruit', options: [{ label: 'Kiwi', description: 'Green' }, { label: 'Plum' }], multiSelect: false };
-const size = { question: 'Synthetic: which size?', options: [{ label: 'Small' }, { label: 'Large' }, { label: 'Huge' }], multiSelect: false };
-const toppings = { question: 'Synthetic: which toppings?', options: [{ label: 'Salt' }, { label: 'Pepper' }, { label: 'Lime' }], multiSelect: true };
-
-// The Ask panel of step `index` (a single or multiple choice list, or the text field of Other).
-function askPanel(questions, index, { answered = index, marks = new Set(), text = null, countdown = false, focus = 0 } = {}) {
-  const question = questions[index];
-  const meta = questions.length === 1 ? '1 of 1' : `${answered}/${questions.length} answered`;
-  const intro = [...(questions.length > 1 ? [questions.map((item, at) => ` ${at === index ? '●' : '○'} ${item.header || `Question ${at + 1}`}`).join('')] : [])
-    , ...(questions.length === 1 && question.header ? [question.header] : []), question.question,
-    ...(countdown ? ['◷ Auto-continue in 0:42 with the recommended option'] : []), ''];
-  const enter = questions.slice(index + 1).length ? 'next' : 'send';
-  if (text !== null) return frame('Ask', meta, [...intro, `› ${text}`], `Type your answer · Enter ${enter} · Esc back`);
-  const n = question.options.length;
-  if (question.multiSelect) {
-    return frame('Ask', meta, [...intro, ...question.options.map((option, at) => `${at === focus ? '→' : ' '} ${marks.has(at + 1) ? '●' : '○'} ${at + 1}  ${option.label}`),
-      '    o  Other…'], `↑↓ move · Space toggle · Enter ${enter} · Esc cancel`);
-  }
-  return frame('Ask', meta, [...intro, ...question.options.map((option, at) => `${at === focus ? '›' : ' '} ${at + 1}  ${option.label}${option.description ? `      ${option.description}` : ''}`),
-    `  ${n + 1}  Other…      Type another answer`], `↑↓ move · 1-${n + 1} select · Enter ${enter} · Esc cancel`);
-}
-
 // A made-up mcode TUI: it takes the keys of the Ask panel as mcode does, or ignores them (`stuck`).
 function fakeAsk(questions, { stuck = false, panel = null } = {}) {
   let index = 0, marks = new Set(), text = null;
@@ -177,9 +149,6 @@ test('no kitty remote control, a dead mcode, or other start ticks: no kitty call
 });
 
 const bashApproval = { kind: 'tool', title: 'Allow bash?', display: [{ label: 'Tool', text: 'bash', mono: true }, { label: 'Command', text: 'ls -la', mono: true }], note: false };
-const approvalPanel = (tool = 'Bash', rows = ['› 1 Allow for this conversation      Ask again in a new conversation',
-  '  2 Always allow matching actions     Stop asking for the scope below', '  3 Deny and guide MCode             Add guidance for MCode']) =>
-  frame('◆ Approval required', tool, ['Run this command?', '', '  ls -la', '', ...rows], '↑/↓ choose · Enter confirm · Esc deny · Ctrl+C stop');
 
 test('an approval allows with 1 or denies with Esc on the verified list only, and never types Always allow', async (t) => {
   const place = await setup(t, { state: 'question', event: 'PreToolUse' });
