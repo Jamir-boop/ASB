@@ -197,6 +197,16 @@ test('an unknown model ID takes the generation model name; only without one is i
   assert.deepEqual(records.map((record) => record.model), ['gemini-gen-model', 'antigravity-model-9998', 'antigravity-model-777', 'gemini-gen-model']);
 });
 
+test('a step with only a model ID takes the name that a generation in any file gives that ID', { skip: !sqlite }, async (t) => {
+  const { dir, seed } = await setup(t);
+  // Generation data: usage (4), model ID (3), name (19), time (9).
+  await seed('a.db', [bytes(1, [...bytes(4, usage('gen-0')), ...num(3, 1532), ...text(19, 'Gemini Known (High)'), ...bytes(9, bytes(4, stamp(AT)))])]);
+  const idStep = (id, key) => [...bytes(9, usage(key, 10, num(1, id))), ...bytes(8, stamp(AT))];
+  await seed('b.db', [], [idStep(1532, 'step-known'), idStep(777, 'step-other')]);
+  const records = await readAntigravityUsage([dir], 0);
+  assert.deepEqual(records.map((record) => record.model).sort(), ['antigravity-model-777', 'gemini-known', 'gemini-known']);
+});
+
 test('each usage is one model call: its prompt size gives the tier tag after the merge', { skip: !sqlite }, async (t) => {
   const { dir, seed } = await setup(t);
   // Prompt: 199,993 uncached + 4 cache read + 3 cache write = 200,000 (no tag); one more token is above 200k.

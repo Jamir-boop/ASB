@@ -134,6 +134,8 @@ function usageCandidates(generations, steps, trajectoryTimestamp, fallbackTimest
           record: { app: 'antigravity', timestampMs: entry.timestampMs ?? trajectoryTimestamp ?? fallbackTimestamp,
             model: MODEL_IDS[numberAt(usage, 1)] || entry.model || (source === 'step' ? generationModels.get(idx) : '')
               || unknownModel(entry.modelId) || unknownModel(numberAt(usage, 1)) || 'antigravity-unknown', tokens, dedupeKey: null },
+          // A generation names its own model ID; readAntigravityUsage gives that name to the calls with only that ID.
+          ...(source === 'generation' && entry.model && entry.modelId > 0 ? { idName: [entry.modelId, entry.model] } : {}),
           keys, timestampQuality: entry.timestampMs !== null ? 2 : trajectoryTimestamp !== null ? 1 : 0,
         });
       }
@@ -274,9 +276,14 @@ export async function readAntigravityUsage(roots, sinceMs, { cache = new Map(), 
       if (index % 256 === 255) await pause();
     }
   }
+  // A step with no generation of its own has only a model ID: it takes the name that a generation gives that ID, in any file.
+  const idNames = new Map();
+  for (const { idName } of groups) if (idName && !idNames.has(idName[0])) idNames.set(idName[0], idName[1]);
+  const nameOf = (model) => idNames.get(Number(/^antigravity-model-(\d+)$/.exec(model)?.[1])) ?? model;
   // Each usage is one model call: the tier tag comes from its prompt size, after the merge of its copies.
   const result = groups.flatMap(({ parent, record }, index) => parent === index && record.timestampMs >= sinceMs
-    ? [{ ...record, model: tierModel(record.model.replace(/-(?:low|medium|high)$/, ''), record.tokens.uncached + record.tokens.cacheRead + record.tokens.cacheWrite) }] : []);
+    ? [{ ...record, model: tierModel(nameOf(record.model).replace(/-(?:low|medium|high)$/, ''),
+      record.tokens.uncached + record.tokens.cacheRead + record.tokens.cacheWrite) }] : []);
   lastResults.set(cache, { signature, result });
   return result;
 }
