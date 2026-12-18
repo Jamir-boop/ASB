@@ -15,6 +15,7 @@ import { AGY_MAILBOX_TTL_MS, safeAgyText } from './agy-mailbox.mjs';
 import { AGY_TRANSCRIPT_PATH } from './antigravity-data.mjs';
 import { readAgyChat, readAgyChatReply } from './agy-chat.mjs';
 import { PI_SESSION_FILE } from './pi-data.mjs';
+import { CONNECTOR_DEVICE } from './phone-gateway.mjs';
 import { readPiChat } from './pi-chat.mjs';
 import { MCODE_HISTORY_FILE } from './mcode-data.mjs';
 import { readMcodeChat } from './mcode-chat.mjs';
@@ -116,8 +117,7 @@ function questionListText(dashboard, phoneRequests, hideMessage, drops, phoneVar
   }), summary: { ...(rest.summary || {}) } });
 }
 
-// The device names that `asb connector pair` gives (scripts/asb-connector.mjs `deviceName`), and the first line of their messages.
-const CONNECTOR_DEVICE = /^Claude connector( \([a-z0-9-]{1,32}\))?$/;
+// The first line of the messages of a connector device (CONNECTOR_DEVICE in src/phone-gateway.mjs).
 const CONNECTOR_LINE = '[Sent from the connector account ';
 
 export function panelSummary(dashboard, machines) {

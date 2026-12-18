@@ -1545,7 +1545,7 @@ class PhoneChecks(unittest.TestCase):
         editor.empty.set_visible.assert_called_with(True)
         editor.devices.set_visible.assert_called_with(False)
 
-    def test_ai_accounts_reads_phone_permissions_and_refreshes_after_each_save(self):
+    def test_ai_accounts_reads_the_phone_status_and_updates_the_message_hint(self):
         editor = object.__new__(asb.AIAccountsEditor)
         editor.owner, editor.preferences = SimpleNamespace(closed=False), SimpleNamespace(closed=False)
         editor.base, editor.closed, editor.active, editor.loading = "http://127.0.0.1:1", False, False, False
@@ -1554,17 +1554,19 @@ class PhoneChecks(unittest.TestCase):
         with patch.dict(SCOPE, {"request_async": request, "GLib": Mock()}):
             editor.set_active(True)
             self.assertEqual(request.call_args.args[1], "/api/phone")
+            self.assertEqual(len(request.call_args.args), 4)
             request.call_args.args[2](self.status(), None)
-            editor.connectors.refresh.assert_not_called()
-            for result, error in ((self.status(message=True), None), (None, "Cannot save."), ({}, None)):
-                editor.request_phone("/api/phone/devices/000000000002/permissions", "POST", {"message": True})
+            self.assertTrue(editor.loaded)
+            for result, error in ((self.status(message=True), None), (None, "Cannot read."), ({}, None)):
+                editor.request_phone()
                 self.assertTrue(editor.loading)
+                self.assertEqual(request.call_args.args[1], "/api/phone")
                 request.call_args.args[2](result, error)
                 self.assertFalse(editor.loading)
                 self.assertTrue(editor.status["message"])
             editor.connectors.show_status.assert_called_with("The phone access response is not valid. Try again.", True)
-            self.assertEqual(editor.connectors.refresh.call_count, 3)
-            self.assertEqual(editor.connectors.update_switches.call_count, 8)
+            editor.connectors.refresh.assert_not_called()
+            self.assertEqual(editor.connectors.update_message_hint.call_count, 4)
 
     def test_phone_helpers_cover_off_starting_running_error_and_fingerprint(self):
         self.assertEqual(asb.group_fingerprint("abcd" * 16), " ".join(["abcd"] * 16))

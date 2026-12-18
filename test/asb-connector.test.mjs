@@ -113,21 +113,21 @@ async function fixture(t, localCheckMs) {
   return { env, gateway, messages, requests, cli, config, secretOf, serve };
 }
 
-tlsTest('asb connector pair makes a device that can only read, and the board tool lists the rows', async (t) => {
+tlsTest('asb connector pair makes a device that can read and send messages but not answer or approve, and the board tool lists the rows', async (t) => {
   const { env, gateway, messages, cli, config, serve } = await fixture(t);
   const paired = await cli('pair');
   assert.equal(paired.code, 0, paired.err);
   const file = await config();
   const saved = file.connectors.default;
-  assert.deepEqual([file.schema, Object.keys(file.connectors), saved.message], [2, ['default'], false]);
-  assert.match(paired.out, /Messages to sessions: off\./);
+  assert.deepEqual([file.schema, Object.keys(file.connectors), saved.message], [2, ['default'], true]);
+  assert.match(paired.out, /It can read the board and send messages to sessions\./);
   assert.ok(paired.out.includes(`/mcp/${saved.secret}`));
   assert.equal(file.port, 4631);
   assert.equal((await stat(connectorPath(env, 'linux'))).mode & 0o777, 0o600);
-  // A new phone may answer, approve, and message; the connector may not.
+  // A new phone may answer, approve, and message; the connector may only message.
   const [device] = (await gateway.status()).devices;
   assert.deepEqual({ id: device.id, name: device.name, answer: device.answer, approve: device.approve, message: device.message },
-    { id: saved.deviceId, name: DEVICE_NAME, answer: false, approve: false, message: false });
+    { id: saved.deviceId, name: DEVICE_NAME, answer: false, approve: false, message: true });
   assert.match((await cli('pair')).err, /paired already/);
 
   const { post, call } = await serve();
@@ -164,10 +164,7 @@ tlsTest('asb connector pair makes a device that can only read, and the board too
     { id: 'same', title: 'S', providerLabel: 'Codex', sourceLabel: 'Codex', state: 'idle' }] });
   assert.deepEqual(named.sessions.map((row) => row.app), ['Codex · Personal', 'Codex']);
 
-  // Without --message the PC refuses the message, and the engine never sees it.
-  const refused = await call('send_message', { session_id: 'row-working', text: 'Hello' });
-  assert.equal(refused.isError, true);
-  assert.match(refused.text, /may not send messages.*Preferences > AI accounts/);
+  // A blank text never reaches the engine.
   assert.equal((await call('send_message', { session_id: 'row-working', text: ' ' })).isError, true);
   assert.equal(messages.length, 0);
   const unknown = await post({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'approve', arguments: {} } });
@@ -175,9 +172,10 @@ tlsTest('asb connector pair makes a device that can only read, and the board too
   assert.equal((await post({ jsonrpc: '2.0', id: 4, method: 'resources/list' })).json.error.code, -32601);
 });
 
-tlsTest('asb connector pair --message lets send_message reach a session through the phone gateway', async (t) => {
+tlsTest('asb connector pair lets send_message reach a session through the phone gateway', async (t) => {
   const { env, gateway, messages, cli, config, serve } = await fixture(t);
-  assert.equal((await cli('pair', '--message', '--port', '4700')).code, 0);
+  assert.equal((await cli('pair', '--port', '4700')).code, 0);
+  assert.equal((await cli('pair', '--message')).code, 2);
   const old = await config();
   assert.equal(old.port, 4700);
   const [device] = (await gateway.status()).devices;
@@ -193,6 +191,11 @@ tlsTest('asb connector pair --message lets send_message reach a session through 
     '[Sent from the connector account default (Claude Duet) through ASB. It is an AI account, not the owner.]\nRun the tests again.');
   assert.match(messages[0].body.messageId, /^[0-9a-f]{32}$/);
   assert.deepEqual(Object.keys(messages[0].body).sort(), ['messageId', 'text']);
+  // A saved message: false permission (from an older ASB) does not block a connector device.
+  await gateway.updateDevicePermissions(device.id, { answer: false, approve: false, message: false });
+  assert.equal((await gateway.status()).devices[0].message, true);
+  assert.equal((await call('send_message', { session_id: 'row-working', text: 'Again.' })).isError, false);
+  assert.equal(messages.length, 2);
 
   // The PC owner turns messages from phones off: the tool says who can change it.
   await gateway.updateSettings({ enabled: true, bindAddresses: ['127.0.0.1'], port: (await gateway.status()).port, sendText: true, message: false });
@@ -210,7 +213,7 @@ tlsTest('asb connector pair --message lets send_message reach a session through 
   const board = await (await serve(old)).call('board');
   assert.equal(board.isError, true);
   assert.match(board.text, /not paired/);
-  assert.equal(messages.length, 1);
+  assert.equal(messages.length, 2);
   assert.equal((await cli('run')).err, 'asb connector: The connector is not paired. Run: asb connector pair');
 });
 
@@ -284,7 +287,7 @@ tlsTest('a pairing that fails after the gateway made the device leaves no device
   const blocked = path.join(env.HOME, 'blocked');
   await writeFile(blocked, 'not a folder');
   const err = [];
-  const code = await main(['pair', '--message'], { env: { ...env, XDG_CONFIG_HOME: blocked }, platform: 'linux', print: () => {},
+  const code = await main(['pair'], { env: { ...env, XDG_CONFIG_HOME: blocked }, platform: 'linux', print: () => {},
     printError: (line) => err.push(line) });
   assert.equal(code, 1);
   assert.match(err.join('\n'), /^asb connector: /);
@@ -363,14 +366,14 @@ tlsTest('a schema 1 connector file loads as the label default and keeps its secr
   const { port, connectors: { default: entry } } = await config();
   const { message, app, title, ...rest } = entry;
   assert.deepEqual([app, title], ['claude-duet', 'default']);
-  assert.equal(message, false);
+  assert.equal(message, true);
   await writeFile(connectorPath(env, 'linux'), JSON.stringify({ schema: 1, ...rest, port }), { mode: 0o600 });
   const { call, post } = await serve();
   assert.equal(JSON.parse((await call('board')).text).total, 6);
   const hello = await post({ jsonrpc: '2.0', id: 1, method: 'initialize' });
   assert.ok(hello.json.result.instructions.endsWith('This connector is default (app Claude Duet, label default).'));
-  // The message switch was not saved in schema 1: `list` asks the engine.
-  assert.equal((await cli('list')).out, `default  Claude Duet · default  messages off  device ${entry.deviceId}`);
+  // The message right was not saved in schema 1: `list` asks the engine.
+  assert.equal((await cli('list')).out, `default  Claude Duet · default  messages on  device ${entry.deviceId}`);
   assert.equal((await cli('url')).out, `/mcp/${entry.secret}`);
   // The next write saves schema 2 with the old secret and token.
   assert.equal((await cli('pair', '--name', 'work')).code, 0);
@@ -383,12 +386,12 @@ tlsTest('a schema 1 connector file loads as the label default and keeps its secr
   assert.equal((await gateway.status()).devices.length, 2);
 });
 
-tlsTest('two labels share one port, each with its own device, token, and message switch', async (t) => {
+tlsTest('two labels share one port, each with its own device and token', async (t) => {
   const { gateway, messages, cli, config, serve } = await fixture(t);
   assert.equal((await cli('pair')).code, 0);
-  const second = await cli('pair', '--name', 'work-2', '--message');
+  const second = await cli('pair', '--name', 'work-2');
   assert.equal(second.code, 0, second.err);
-  assert.match(second.out, /as "Claude connector \(work-2\)"\. .*Messages to sessions: on\./);
+  assert.match(second.out, /as "Claude connector \(work-2\)"\. It can read the board and send messages to sessions\./);
   assert.match((await cli('pair', '--name', 'work-2')).err, /"work-2" is paired already/);
   assert.match((await cli('pair', '--name', 'other', '--port', '4700')).err, /uses port 4631 for every label/);
   assert.equal((await cli('pair', '--name', 'Work')).code, 2);
@@ -403,21 +406,14 @@ tlsTest('two labels share one port, each with its own device, token, and message
     [DEVICE_NAME, 'Claude connector (work-2)']);
 
   const { post, call } = await serve();
-  // Each label sends with its own device: work-2 may send, default may not, and its refusal names its own device.
+  // Each label sends with its own device, also with a saved message: false permission.
+  await gateway.updateDevicePermissions(connectors['work-2'].deviceId, { answer: false, approve: false, message: false });
   const sent = await call('send_message', { session_id: 'row-working', text: 'From work.' }, 'work-2');
   assert.equal(sent.isError, false);
   assert.equal(messages.length, 1);
   assert.equal(messages[0].device, encodeURIComponent('Claude connector (work-2)'));
   assert.equal(messages[0].body.text, '[Sent from the connector account work-2 (Claude Duet) through ASB. It is an AI account, not the owner.]\nFrom work.');
-  const refused = await call('send_message', { session_id: 'row-working', text: 'From default.' });
-  assert.equal(refused.isError, true);
-  assert.match(refused.text, /may not send messages.*allow messages for "Claude connector" in ASB Preferences > AI accounts/);
-  assert.equal(messages.length, 1);
-  // The PC owner turns messages on for default only, at once.
-  await gateway.updateDevicePermissions(connectors.default.deviceId, { answer: false, approve: false, message: true });
-  await gateway.updateDevicePermissions(connectors['work-2'].deviceId, { answer: false, approve: false, message: false });
-  assert.equal((await call('send_message', { session_id: 'row-working', text: 'Now default.' })).isError, false);
-  assert.match((await call('send_message', { session_id: 'row-working', text: 'Now work.' }, 'work-2')).text, /"Claude connector \(work-2\)"/);
+  assert.equal((await call('send_message', { session_id: 'row-working', text: 'From default.' })).isError, false);
   assert.deepEqual(messages.map((item) => item.device), [encodeURIComponent('Claude connector (work-2)'), encodeURIComponent(DEVICE_NAME)]);
 
   // A wrong secret is no server at all, also with two labels.
@@ -445,7 +441,7 @@ tlsTest('unpair removes one label by its device ID, and unpair --all removes the
   assert.equal((await cli('unpair', '--all', '--name', 'b')).code, 2);
   // A device that the owner revoked separately still leaves the file cleanly.
   await gateway.revokeDevice(connectors.b.deviceId);
-  assert.match((await cli('list')).out, /^b {2}Claude Duet · b {2}messages off {2}device [a-f0-9]{12} {2}\(removed in ASB\)$/m);
+  assert.match((await cli('list')).out, /^b {2}Claude Duet · b {2}messages on {2}device [a-f0-9]{12} {2}\(removed in ASB\)$/m);
   const all = await cli('unpair', '--all');
   assert.equal(all.code, 0, all.err);
   assert.equal((await gateway.status()).devices.length, 0);
@@ -458,11 +454,11 @@ tlsTest('unpair removes one label by its device ID, and unpair --all removes the
 tlsTest('list and url never print a token, and list prints no secret', async (t) => {
   const { cli, config } = await fixture(t);
   assert.equal((await cli('pair')).code, 0);
-  assert.equal((await cli('pair', '--name', 'phone-2', '--app', 'other', '--title', 'Second', '--message')).code, 0);
+  assert.equal((await cli('pair', '--name', 'phone-2', '--app', 'other', '--title', 'Second')).code, 0);
   const { connectors } = await config();
   const listed = await cli('list');
   assert.equal(listed.code, 0);
-  assert.equal(listed.out, [`default  Claude Duet · default  messages off  device ${connectors.default.deviceId}`,
+  assert.equal(listed.out, [`default  Claude Duet · default  messages on  device ${connectors.default.deviceId}`,
     `phone-2  AI account · Second  messages on  device ${connectors['phone-2'].deviceId}`].join('\n'));
   for (const entry of Object.values(connectors)) {
     for (const value of [entry.secret, entry.token]) assert.ok(!listed.out.includes(value) && !listed.err.includes(value));
@@ -690,7 +686,7 @@ tlsTest('every --json command prints one JSON line as the contract says, and no 
   await rm(connectorPath(env, 'linux'));
   assert.deepEqual(await json(cli, 'unpair', '--all'), { removed: [] });
 
-  const paired = await json(cli, 'pair', '--app', 'chatgpt', '--title', 'GPT Personal', '--message', '--port', String(port));
+  const paired = await json(cli, 'pair', '--app', 'chatgpt', '--title', 'GPT Personal', '--port', String(port));
   const { secret, token, deviceId } = (await config()).connectors['gpt-personal'];
   assert.deepEqual(paired, { label: 'gpt-personal', url: null, path: `/mcp/${secret}` });
   assert.deepEqual(await json(cli, 'url', '--name', 'gpt-personal'), paired);
@@ -704,9 +700,9 @@ tlsTest('every --json command prints one JSON line as the contract says, and no 
     for (const value of [secret, token, '/mcp/']) assert.ok(!output.includes(value));
   }
 
-  // The switch is the one of the engine (Preferences > AI accounts can change it). A device revoked separately shows as missing.
+  // The message right comes from the engine, which keeps it on for a connector device. A device revoked separately shows as missing.
   await gateway.updateDevicePermissions(deviceId, { answer: false, approve: false, message: false });
-  assert.equal((await json(cli, 'list')).accounts[0].message, false);
+  assert.equal((await json(cli, 'list')).accounts[0].message, true);
   assert.deepEqual(await json(cli, 'rename', '--name', 'gpt-personal', '--app', 'other', '--title', 'Work'),
     { label: 'gpt-personal', app: 'other', appName: 'AI account', title: 'Work' });
   await gateway.revokeDevice(deviceId);
@@ -848,7 +844,7 @@ tlsTest('pair makes the label from the title, keeps it unique, and lets --name w
 tlsTest('rotate gives a new secret, ends the old URL at once like a wrong path, and keeps the rest of the pairing', async (t) => {
   const { env, cli, config, gateway, serve } = await fixture(t);
   const { post, call } = await serve();
-  assert.equal((await cli('pair', '--name', 'duet-2', '--app', 'claude-duet', '--title', 'Duet 2', '--message')).code, 0);
+  assert.equal((await cli('pair', '--name', 'duet-2', '--app', 'claude-duet', '--title', 'Duet 2')).code, 0);
   assert.equal((await cli('pair', '--name', 'other')).code, 0);
   const before = await config();
   const old = `/mcp/${before.connectors['duet-2'].secret}`;
@@ -1105,7 +1101,7 @@ tlsTest('check tests the service, the public address, the device, and the switch
     { step: 'local', ok: true, detail: `The connector answers on 127.0.0.1:${port} with 4 tools.` },
     { step: 'public', ok: false, detail: 'No public address is set or detected.' },
     { step: 'device', ok: true, detail: `Paired device ${deviceId}. Last request: never.` },
-    { step: 'messages', ok: true, detail: 'Messages to sessions are off.' }] });
+    { step: 'messages', ok: true, detail: 'Messages to sessions are on.' }] });
   // The text form has one line for each step.
   const text = await cli('check');
   assert.equal(text.code, 0, text.err);
@@ -1147,11 +1143,11 @@ tlsTest('check tests the service, the public address, the device, and the switch
   await json(cli, 'public-url', `https://127.0.0.1:${await listen(plain)}`);
   assert.equal(step(await check(), 'public').detail, 'TLS failed: wrong version number.');
 
-  // The device step shows the last request of the usage file, the switch shows the switch of the engine, and a removed device fails.
+  // The device step shows the last request of the usage file, a saved message: false does not turn messages off, and a removed device fails.
   const when = 1_700_000_000_000;
   await mkdir(path.dirname(usagePath(env, 'linux')), { recursive: true });
   await writeFile(usagePath(env, 'linux'), JSON.stringify({ schema: 1, labels: { default: { lastRequestAtMs: when, requestCount: 3, lastClient: null } } }));
-  await gateway.updateDevicePermissions(deviceId, { answer: false, approve: false, message: true });
+  await gateway.updateDevicePermissions(deviceId, { answer: false, approve: false, message: false });
   let account = await check();
   assert.equal(step(account, 'device').detail, `Paired device ${deviceId}. Last request: 2023-11-14T22:13:20.000Z.`);
   assert.deepEqual(step(account, 'messages'), { step: 'messages', ok: true, detail: 'Messages to sessions are on.' });

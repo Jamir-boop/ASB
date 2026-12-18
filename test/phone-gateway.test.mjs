@@ -11,7 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { createPhoneGateway, DEFAULT_PHONE_PORT, PHONE_API_VERSION, phoneSettingsPath, phoneTlsDir,
-  listPhoneAddresses, isAllowedRemote, acceptsGzip } from '../src/phone-gateway.mjs';
+  listPhoneAddresses, isAllowedRemote, acceptsGzip, CONNECTOR_DEVICE } from '../src/phone-gateway.mjs';
 import { RUNTIME_FILES } from '../scripts/asb-package.mjs';
 import { createMachineGroup } from '../src/machine-group.mjs';
 import { closePeerAgents, PEER_IDLE_SOCKET_MS, peerRequest } from '../src/machine-peers.mjs';
@@ -138,6 +138,24 @@ test('per-phone defaults, strict device file, private writes, restart and revoke
   assert.deepEqual((await restarted.status()).devices, [{ ...visible, ...off }]);
   assert.deepEqual((await restarted.revokeDevice(id)).devices, []);
   assert.deepEqual(JSON.parse(await readFile(devicesPath, 'utf8')), { schema: 1, devices: {} });
+});
+
+test('a connector device always may send messages; a phone with the message right off may not', async (t) => {
+  const store = await storage(t);
+  const connector = { id: 'aaaaaaaaaaaa', name: 'Claude connector (x)', tokenSha256: sha256('connector'), createdAtMs: 1, lastSeenAtMs: 0 };
+  const phone = { id: 'bbbbbbbbbbbb', name: 'Phone', tokenSha256: sha256('phone'), createdAtMs: 1, lastSeenAtMs: 0 };
+  await mkdir(path.dirname(store.settingsPath), { recursive: true });
+  await writeFile(store.settingsPath, JSON.stringify(settings({ devices: [connector, phone] })));
+  const gateway = createPhoneGateway({ localPort: 12345, asbVersion: '1.8.1', ...store, listAddresses: () => [] });
+  const off = { answer: false, approve: false, message: false };
+  await gateway.updateDevicePermissions(connector.id, off);
+  const { devices } = await gateway.updateDevicePermissions(phone.id, off);
+  assert.deepEqual(devices.map(({ name, answer, approve, message }) => ({ name, answer, approve, message })),
+    [{ name: connector.name, answer: false, approve: false, message: true }, { name: phone.name, ...off }]);
+  assert.equal(gateway.deviceDenial(connector.id, 'message'), null);
+  assert.equal(gateway.deviceDenial(connector.id, 'answer'), 'This phone may not answer questions.');
+  assert.equal(gateway.deviceDenial(phone.id, 'message'), 'This phone may not send messages.');
+  assert.ok(CONNECTOR_DEVICE.test('Claude connector') && !CONNECTOR_DEVICE.test('Claude connector (X)'));
 });
 
 gatewayTest('revoking a phone stops an upload that already passed authorization', async (t) => {

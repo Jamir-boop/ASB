@@ -1,7 +1,7 @@
 // asb connector: a small MCP server (Streamable HTTP) for a Claude custom connector. It is a paired device on the phone gateway of
 // this PC, so it gets only what a phone gets, and the PC owner can limit or remove it in Preferences > AI accounts. It listens only on
 // 127.0.0.1, at one secret path for each label; the owner gives that port a public HTTPS address (for example with Tailscale Funnel).
-// Each label (one Claude account) has its own device, token, and secret, so its own rate limit, message switch, and removal.
+// Each label (one Claude account) has its own device, token, and secret, so its own rate limit and removal.
 // `inbox` reads messages from PC sessions, `ack_inbox` removes them, `board` lists sessions, and `send_message` uses the phone message route.
 import { userInfo } from 'node:os';
 import { execFile, spawn } from 'node:child_process';
@@ -35,7 +35,7 @@ const ORIGINS = ['https://claude.ai', 'https://claude.com'];
 const INSTRUCTIONS = 'ASB (Agent Switch Board) lists the coding agent sessions on the user\'s PCs. Use board to see them and what '
   + 'needs the user. send_message gives a live session a message that its agent acts on, so send only what the user asked for. '
   + 'Sessions on the PC can leave messages for this account; read them with inbox and remove them with ack_inbox.';
-const usage = 'Usage: asb connector pair [--name <label>] [--app <app>] [--title <title>] [--message] [--port <port>]'
+const usage = 'Usage: asb connector pair [--name <label>] [--app <app>] [--title <title>] [--port <port>]'
   + ' | rename [--name <label>] [--app <app>] [--title <title>] | run | list | url [--name <label>] | rotate --name <label>'
   + ' | check [--name <label>] | public-url [<https-origin> | --clear] | send [--name <label>] [--from <name>] <text|-> | unpair [--name <label> | --all]'
   + ' | tunnel status|plan|setup|stop [--json]'
@@ -292,7 +292,7 @@ const validConfig = (value) => {
 };
 
 // A schema 1 file holds one pairing. It becomes the label "default" and keeps its secret, so its URL still works. It never saved
-// the message switch, so that stays unknown (null) in the file; `list` asks the engine. The next write saves schema 2.
+// the message right, so that stays unknown (null) in the file; `list` asks the engine. The next write saves schema 2.
 export function upgradeConfig(value) {
   if (value?.schema !== 1) return value;
   const { port, deviceId, token, secret, addresses, gatewayPort, fingerprint } = value;
@@ -507,7 +507,7 @@ const TOOLS = [
   { name: 'send_message', title: 'Message a session',
     description: 'Send a message to one live session on the board, the way a paired phone does. The agent in that session gets it as input '
       + 'from the user (or, where the app has no such input, as a peer message with the sender name Phone) and acts on it. Works only for a row with '
-      + 'can_message true, and only while the PC owner allows messages for this connector. At most 20 messages a minute.',
+      + 'can_message true. At most 20 messages a minute.',
     inputSchema: { type: 'object', properties: { session_id: { type: 'string', description: 'The id of a board row with can_message true, or the asb: reference of that session.' },
       text: { type: 'string', description: 'The message text, at most 12,000 characters (4,000 for an Antigravity CLI session).' } }, required: ['session_id', 'text'],
     additionalProperties: false },
@@ -603,7 +603,7 @@ async function callTool(name, input, gateway, request, label, { inboxDir, identi
         text: `[Sent from the connector account ${identity.title} (${CONNECTOR_APPS[identity.app]}) through ASB. It is an AI account, not the owner.]\n${input.text}` } });
     if (reply.status === 200) return result('Sent. The session gets it with a first line that names this account as an AI account.');
     // The two refusals that only the PC owner can change.
-    if (reply.status === 403) return result(`${refused(reply)} The PC owner can allow messages for "${deviceName(label)}" in ASB Preferences > AI accounts.`, true);
+    if (reply.status === 403) return result(refused(reply), true);
     if (reply.status === 404) return result('Messages from phones are off in ASB on the PC. The PC owner turns on "Send messages from phones" in Preferences > Phone.', true);
     // A 5xx reply comes after the gateway or the engine passed the message on (a lost confirmation of another machine, too).
     if (reply.status >= 500) return result(NOT_CONFIRMED, true);
@@ -737,7 +737,7 @@ export function createConnector(config, { request = gatewayRequest, version = '0
   return server;
 }
 
-const FLAGS = { tunnel: ['--json'], pair: ['--name', '--app', '--title', '--message', '--port', '--json'], rename: ['--name', '--app', '--title', '--json'],
+const FLAGS = { tunnel: ['--json'], pair: ['--name', '--app', '--title', '--port', '--json'], rename: ['--name', '--app', '--title', '--json'],
   run: [], send: ['--name', '--from'], list: ['--json'], url: ['--name', '--json'], rotate: ['--name', '--json'], check: ['--name', '--json'],
   'public-url': ['--clear', '--json'], unpair: ['--name', '--all', '--json'] };
 
@@ -754,7 +754,7 @@ function parseArgs(args) {
     }
     const key = String(flag).slice(2);
     if (!FLAGS[command].includes(flag) || Object.hasOwn(parsed, key)) return null;
-    if (['--message', '--all', '--clear', '--json'].includes(flag)) parsed[key] = true;
+    if (['--all', '--clear', '--json'].includes(flag)) parsed[key] = true;
     else if ((flag === '--app' || flag === '--title') && index + 1 < rest.length && !rest[index + 1].startsWith('--')) parsed[key] = rest[++index];
     else if (flag === '--from' && index + 1 < rest.length) parsed.from = rest[++index];
     else if (flag === '--name' && index + 1 < rest.length) {
@@ -770,7 +770,7 @@ function parseArgs(args) {
   if ((parsed.all && parsed.name !== undefined) || (parsed.clear && parsed.text !== undefined)) return null;
   // Without --name, check means every label and pair makes the label from the title.
   const unnamed = command === 'check' || (command === 'pair' && parsed.title !== undefined);
-  return { message: false, ...parsed, name: parsed.name ?? (unnamed ? undefined : DEFAULT_LABEL) };
+  return { ...parsed, name: parsed.name ?? (unnamed ? undefined : DEFAULT_LABEL) };
 }
 
 const engine = async (env, platform) => {
@@ -818,11 +818,11 @@ async function pair(parsed, { env, platform, print, exec }) {
     try { reply = await gatewayRequest(gateway, '/phone/v1/pair', { method: 'POST', body: { code: link.get('c'), deviceName: name } }); }
     catch (error) { throw failure(`Cannot reach the ASB phone gateway: ${error.message}`); }
     if (reply.status !== 200) throw failure(text(reply.body?.error) ? reply.body.error : `ASB returned HTTP ${reply.status}.`);
-    entry = { ...connectorIdentity(label, parsed), deviceId: reply.body?.deviceId, token: reply.body?.token, secret: randomBytes(32).toString('base64url'), message: parsed.message,
+    entry = { ...connectorIdentity(label, parsed), deviceId: reply.body?.deviceId, token: reply.body?.token, secret: randomBytes(32).toString('base64url'), message: true,
       addresses: gateway.addresses, gatewayPort: gateway.port, fingerprint: gateway.fingerprint };
     if (!validEntry(entry)) throw failure('ASB sent an invalid pairing reply.');
-    // A new device may answer, approve, and message. The connector never answers or approves, and messages only with --message.
-    await api(runtime, `/api/phone/devices/${entry.deviceId}/permissions`, { method: 'POST', body: { answer: false, approve: false, message: parsed.message } });
+    // A new device may answer, approve, and message. The connector never answers or approves; it always may send messages.
+    await api(runtime, `/api/phone/devices/${entry.deviceId}/permissions`, { method: 'POST', body: { answer: false, approve: false, message: true } });
     // Read the file again just before the write, so a pairing made meanwhile stays.
     const latest = await readConfig(env, platform);
     if (latest && Object.hasOwn(latest.connectors, label)) throw failure(`The label "${label}" was paired meanwhile.`);
@@ -842,7 +842,7 @@ async function pair(parsed, { env, platform, print, exec }) {
   const address = await connectorUrl(written, label, exec);
   if (parsed.json) { print(address); return; }
   const first = !saved || Object.keys(saved.connectors).length === 0;
-  print([`Paired with ASB as "${name}". It can read the board. Messages to sessions: ${parsed.message ? 'on' : 'off'}.`,
+  print([`Paired with ASB as "${name}". It can read the board and send messages to sessions.`,
     first ? '1. Start it: asb connector run' : '1. A running asb connector run serves this label too; else start it: asb connector run',
     `2. Give http://127.0.0.1:${port} a public HTTPS address on port 443, for example with Tailscale Funnel.`,
     '3. In Claude, add a custom connector with no sign-in and this URL:',
@@ -968,7 +968,7 @@ async function toolsStep(step, { subject, where = '', refused }, origin, secret,
   return { step, ok: true, detail: `${subject} answers${where} with ${tools.length} tools.` };
 }
 
-// Labels, the message switch, and device IDs. Never a secret or a token. With --json also the public address and the usage.
+// Labels, the message right, and device IDs. Never a secret or a token. With --json also the public address and the usage.
 async function list(parsed, { env, platform, print, exec }) {
   const config = await readConfig(env, platform) ?? { port: DEFAULT_CONNECTOR_PORT, connectors: {} };
   const labels = Object.keys(config.connectors).sort();

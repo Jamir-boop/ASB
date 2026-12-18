@@ -2125,7 +2125,7 @@ def connector_subtitle(account):
     return text
 
 
-# The engine names the device of a connector account like this (CONNECTOR_DEVICE in src/asb-server.mjs). It is not a phone.
+# The engine names the device of a connector account like this (CONNECTOR_DEVICE in src/phone-gateway.mjs). It is not a phone.
 CONNECTOR_DEVICE = re.compile(r"Claude connector( \([a-z0-9-]{1,32}\))?")
 
 
@@ -6305,7 +6305,7 @@ class ConnectorAccounts(Adw.PreferencesGroup):
         self.page, self.runner = page, self.run_in_thread
         self.refresh_timer, self.generation, self.action_running, self.list_error_shown = None, 0, False, False
         self.accounts, self.account_keys = [], []
-        self.account_rows, self.message_switches, self.step_rows, self.subtitle_labels = {}, {}, {}, {}
+        self.account_rows, self.step_rows, self.subtitle_labels = {}, {}, {}
         self.connector_port, self.planned_step = None, None
         self.tunnel_row = Adw.ActionRow(title="Public address: …", use_markup=False)
         self.setup_button = self.make_button("Set up public address", "AI accounts", self.plan_tunnel)
@@ -6350,11 +6350,12 @@ class ConnectorAccounts(Adw.PreferencesGroup):
             "The connector service does not run. Start it: systemctl --user start asb-connector")
         self.service_row.add_css_class("warning")
         self.add(self.service_row)
+        self.messages_row = Adw.ActionRow(visible=False, use_markup=False, title=
+            'AI accounts cannot send messages to sessions until "Send messages from phones" is on in Preferences > Phone.')
+        self.messages_row.add_css_class("warning")
+        self.add(self.messages_row)
         self.add_account_row = Adw.ExpanderRow(title="Add account", use_markup=False)
         self.new_account_title, self.new_account_apps = self.title_form(self.add_account_row, "Title", "Add account", "Add", self.add_account)
-        self.new_account_messages = Adw.SwitchRow(title="Can send messages to sessions")
-        self.new_account_messages.update_property([Gtk.AccessibleProperty.LABEL], ["Can send messages to sessions (Add account)"])
-        self.add_account_row.add_row(self.new_account_messages)
         self.add(self.add_account_row)
         self.status_label = label("", "caption")
         self.status_label.set_wrap(True)
@@ -6591,10 +6592,9 @@ class ConnectorAccounts(Adw.PreferencesGroup):
     def add_account(self, title, app):
         def added(result):
             self.new_account_title.set_text("")
-            self.new_account_messages.set_active(False)
             self.add_account_row.set_expanded(False)
             return self.copy_url(self.SETUP_TEXT[app], "Set a public address first, then use Copy URL.", result)
-        self.action(["pair", "--app", app, "--title", title] + (["--message"] if self.new_account_messages.get_active() else []), added)
+        self.action(["pair", "--app", app, "--title", title], added)
 
     def show_steps(self, row, label_name, result):
         found = next((item for item in result["accounts"] if item["label"] == label_name), None)
@@ -6612,8 +6612,6 @@ class ConnectorAccounts(Adw.PreferencesGroup):
         return ""
 
     def removed(self, title, _result):
-        # The removed device leaves the phone status only when it is read again.
-        self.page.request_phone()
         self.removal_text = f"{title} was removed. Its URL no longer works."
         return self.removal_text
 
@@ -6648,46 +6646,21 @@ class ConnectorAccounts(Adw.PreferencesGroup):
                 ("Remove", "user-trash-symbolic", "unpair", functools.partial(self.removed, title))):
             buttons.append(self.make_button(text, name, functools.partial(self.action, [command, "--name", label_name], handle), icon))
         row.add_suffix(buttons)
-        switch = Adw.SwitchRow(title="Send messages to sessions")
-        switch.update_property([Gtk.AccessibleProperty.LABEL], ["Send messages to sessions (" + name + ")"])
-        switch.connect("notify::active", self.message_changed, account["deviceId"])
-        self.message_switches[label_name] = switch
-        row.add_row(switch)
         rename, apps = self.title_form(row, "Rename", name, "Save", lambda new_title, app: self.action(
             ["rename", "--name", label_name, "--title", new_title, "--app", app], lambda _result: "Account saved."))
         rename.set_text(title)
         apps.set_selected(self.APP_KEYS.index(account["app"]) if account["app"] in self.APP_KEYS else len(self.APP_KEYS) - 1)
         return row
 
-    def saved_message(self, account):
-        """The message right of the device: from the phone status, which a permission reply updates, else from the list."""
-        device = next((item for item in self.page.status.get("devices", []) if item["id"] == account["deviceId"]), {})
-        return device.get("message", account["message"])
-
-    def message_changed(self, switch, _property, device_id):
-        account = next((item for item in self.accounts if item["deviceId"] == device_id), None)
-        if account is None or switch.get_active() == self.saved_message(account):
-            return
-        self.page.request_phone("/api/phone/devices/" + quote(device_id, safe="") + "/permissions", "POST",
-                                {"answer": False, "approve": False, "message": switch.get_active()})
-
-    def update_switches(self):
-        hint = "" if not self.page.loaded or self.page.status.get("message") \
-            else 'Also turn on "Send messages from phones" in Preferences > Phone.'
-        for account in self.accounts:
-            switch, saved = self.message_switches[account["label"]], self.saved_message(account)
-            switch.set_sensitive(saved is not None and not account["deviceMissing"] and not self.page.loading)
-            switch.set_subtitle(hint)
-            # The switch keeps the new position while the permission request runs.
-            if saved is not None and not self.page.loading:
-                switch.set_active(saved)
+    def update_message_hint(self):
+        self.messages_row.set_visible(self.page.loaded and not self.page.status.get("message"))
 
     def render_accounts(self, accounts):
         keys = [(item["label"], item["app"], item["appName"], item["title"], item["deviceId"]) for item in accounts]
         # The rows stay while the accounts stay, so that the focus and the open expanders stay when only the numbers change.
         # shortcut: an account that is added, removed, or renamed makes all rows again and closes the expanders; keep rows by label if that bothers.
         if keys != self.account_keys:
-            self.message_switches, self.step_rows, self.subtitle_labels = {}, {}, {}
+            self.step_rows, self.subtitle_labels = {}, {}
             rows = {item["label"]: self.build_account_row(item) for item in accounts}
             self.remove(self.add_account_row)
             for row in self.account_rows.values():
@@ -6703,12 +6676,11 @@ class ConnectorAccounts(Adw.PreferencesGroup):
             warning = not account["deviceMissing"] and (not account["lastRequestAtMs"] or account["clientMismatch"])
             (subtitle.add_css_class if account["deviceMissing"] else subtitle.remove_css_class)("error")
             (subtitle.add_css_class if warning else subtitle.remove_css_class)("warning")
-        self.update_switches()
 
 
 class AIAccountsEditor(Gtk.Box):
-    """The AI accounts page of Preferences. A connector account is a paired device of phone access, so the page also reads the phone
-    status (GET /api/phone) for the message right of each device and sets it (POST /api/phone/devices/<id>/permissions)."""
+    """The AI accounts page of Preferences. A connector account is a paired device of phone access, and it can send messages only
+    while "Send messages from phones" is on, so the page also reads the phone status (GET /api/phone) for that switch."""
 
     def __init__(self, owner, preferences):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=12)
@@ -6725,7 +6697,7 @@ class AIAccountsEditor(Gtk.Box):
         self.active = active
         self.connectors.set_active(active)
         if active:
-            # The rights can change while the page is hidden, so each open reads them again.
+            # The switch can change while the page is hidden, so each open reads it again.
             self.loaded = False
             self.request_phone()
         else:
@@ -6733,13 +6705,12 @@ class AIAccountsEditor(Gtk.Box):
             self.loading = False
             self.generation += 1
 
-    def request_phone(self, route="/api/phone", method="GET", body=None):
+    def request_phone(self):
         if self.closed or self.owner.closed or not self.active or self.loading:
             return
         self.generation += 1
         generation = self.generation
         self.loading = True
-        self.connectors.update_switches()
         def finished(result, error):
             if self.closed or self.owner.closed or not self.active or generation != self.generation:
                 return False
@@ -6750,13 +6721,9 @@ class AIAccountsEditor(Gtk.Box):
                 self.connectors.show_status(error, True)
             else:
                 self.status, self.loaded = result, True
-                if method == "POST":
-                    self.connectors.show_status("Saved.")
-            if route.endswith("/permissions"):
-                self.connectors.refresh()
-            self.connectors.update_switches()
+            self.connectors.update_message_hint()
             return False
-        request_async(self.base, route, finished, GLib.idle_add, method, body)
+        request_async(self.base, "/api/phone", finished, GLib.idle_add)
 
     def close(self):
         self.set_active(False)

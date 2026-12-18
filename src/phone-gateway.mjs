@@ -149,6 +149,8 @@ function chatQuery(params) {
 const validAddresses = (value) => Array.isArray(value) && value.length <= 8
   && value.every((address) => typeof address === 'string') && new Set(value).size === value.length;
 
+// The device names that `asb connector pair` gives (scripts/asb-connector.mjs `deviceName`).
+export const CONNECTOR_DEVICE = /^Claude connector( \([a-z0-9-]{1,32}\))?$/;
 const SWITCHES = ['sendText', 'answer', 'approve'];
 const DEVICE_DEFAULTS = { answer: true, approve: true, message: true };
 const DEVICE_ERRORS = {
@@ -248,7 +250,12 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
   let messageOn = false;
   const devicesPath = settingsPath && path.join(path.dirname(settingsPath), 'phone-devices.json');
   let permissions = new Map();
-  const devicePermissions = (id) => permissions.get(id) ?? DEVICE_DEFAULTS;
+  // A connector device (an AI account) always may send messages; "Send messages from phones" still gates them all.
+  const devicePermissions = (id) => {
+    const flags = permissions.get(id) ?? DEVICE_DEFAULTS;
+    const connector = settings.devices.some((device) => device.id === id && CONNECTOR_DEVICE.test(String(device.name)));
+    return connector ? { ...flags, message: true } : flags;
+  };
   const deviceDenial = (id, right) => {
     const flags = devicePermissions(id);
     return !flags[right] || (right === 'approve' && !flags.answer) ? DEVICE_ERRORS[right] : null;

@@ -106,7 +106,7 @@ CONNECTOR_URL = "https://pc.example.net/mcp/0123456789abcdef0123456789abcdef"
 
 def connector_account(**changes):
     """One account of `asb connector list --json`, with made-up values."""
-    return {"label": "work", "app": "chatgpt", "appName": "ChatGPT", "title": "Work", "message": False, "deviceId": "000000000002",
+    return {"label": "work", "app": "chatgpt", "appName": "ChatGPT", "title": "Work", "message": True, "deviceId": "000000000002",
             "deviceMissing": False, "lastRequestAtMs": 0, "requestCount": 0, "lastClient": None, "clientMismatch": False, **changes}
 
 
@@ -564,7 +564,7 @@ class WidgetCheck(unittest.TestCase):
     def phone_status(self, editor, status):
         """The phone status that the AI accounts editor has read."""
         editor.status, editor.loaded = status, True
-        editor.connectors.update_switches()
+        editor.connectors.update_message_hint()
 
     def phone_row_titles(self, editor):
         titles, row = [], editor.devices.get_row_at_index(0)
@@ -607,7 +607,8 @@ class WidgetCheck(unittest.TestCase):
         while row is not None:
             order.append(row)
             row = row.get_next_sibling()
-        self.assertEqual(order, [group.public_address_row, group.public_address_entry, group.service_row, *rows, group.add_account_row])
+        self.assertEqual(order, [group.public_address_row, group.public_address_entry, group.service_row, group.messages_row, *rows,
+                                 group.add_account_row])
         # A service that runs has no warning.
         state.data["running"] = True
         group.refresh()
@@ -623,7 +624,7 @@ class WidgetCheck(unittest.TestCase):
         preferences.set_content(editor)
         self.addCleanup(editor.close)
         editor.active = True
-        # The names of the engine rule (CONNECTOR_DEVICE in src/asb-server.mjs) are connector accounts. Close names are phones.
+        # The names of the engine rule (CONNECTOR_DEVICE in src/phone-gateway.mjs) are connector accounts. Close names are phones.
         accounts = ["Claude connector", "Claude connector (duet-1)", "Claude connector (a-b-9)", "Claude connector (" + "x" * 32 + ")"]
         phones = ["Pixel", "ChatGPT · Work", "Claude connector (Work)", "Claude connector ()", "Claude connector (" + "x" * 33 + ")",
                   "My Claude connector", "Claude connector 2", "Claude connector (work) "]
@@ -698,8 +699,6 @@ class WidgetCheck(unittest.TestCase):
                              ("Work was removed. Its URL no longer works.", False))
             self.assertNotIn("work", group.account_rows)
             self.assertIsNone(row.get_parent())
-            # The removed device leaves the phones list when the phone status is read again.
-            editor.request_phone.assert_called_with()
         self.assertEqual(GTK_WARNINGS, [])
 
     def test_connector_add_account_pairs_copies_the_url_and_shows_the_setup_text_of_the_app(self):
@@ -710,12 +709,12 @@ class WidgetCheck(unittest.TestCase):
                  "URL copied. In ChatGPT on the web, turn on Developer mode (Settings > Apps > Advanced settings), create a connector, "
                  "paste the URL, and choose No authentication.",
                  "URL copied. Add it as a remote MCP server (Streamable HTTP) with no sign-in."]
-        entry, apps, messages = group.new_account_title, group.new_account_apps, group.new_account_messages
+        entry, apps = group.new_account_title, group.new_account_apps
         add = self.connector_button(group.add_account_row, "Add")
-        self.assertEqual((entry.get_title(), messages.get_title(), messages.get_active(), add.get_sensitive()),
-                         ("Title", "Can send messages to sessions", False, False))
-        for widget, expected in ((entry, "Title (Add account)"), (apps, "App (Add account)"), (add, "Add (Add account)"),
-                                 (messages, "Can send messages to sessions (Add account)")):
+        self.assertEqual((entry.get_title(), add.get_sensitive()), ("Title", False))
+        # Every AI account can send messages, so Add account has no switch.
+        self.assertFalse(any(isinstance(widget, asb.Adw.SwitchRow) for widget in descendants(group.add_account_row)))
+        for widget, expected in ((entry, "Title (Add account)"), (apps, "App (Add account)"), (add, "Add (Add account)")):
             self.assert_accessible_label(widget, expected)
         self.assertEqual([item.get_string() for item in apps.get_model()], ["Claude Duet", "ChatGPT", "Other"])
         # A title has 1 to 40 characters.
@@ -736,10 +735,8 @@ class WidgetCheck(unittest.TestCase):
             self.assertEqual((entry.get_text(), group.add_account_row.get_expanded(), add.get_sensitive()), ("", False, False))
         copied = state.url
         entry.set_text("Second")
-        messages.set_active(True)
         entry.emit("entry-activated")
-        self.assertEqual(calls[-3], ["pair", "--app", "other", "--title", "Second", "--message"])
-        self.assertFalse(messages.get_active())
+        self.assertEqual(calls[-3], ["pair", "--app", "other", "--title", "Second"])
         # No public address: the status says what to do first, and the clipboard keeps its text.
         state.url = None
         entry.set_text("Third")
@@ -753,46 +750,23 @@ class WidgetCheck(unittest.TestCase):
         self.assertEqual(len(calls), count)
         self.assertEqual(GTK_WARNINGS, [])
 
-    def test_connector_message_switch_follows_the_device_and_rename_saves_the_title_and_app(self):
-        device = "000000000002"
-        editor, group, calls, state = self.connector_editor([connector_account(deviceId=device)])
-        status = {"devices": [{"id": device, "name": "ChatGPT · Work", "message": False}], "addresses": [], "message": True}
+    def test_connector_rows_have_no_message_switch_the_hint_follows_phone_messages_and_rename_saves_the_title_and_app(self):
+        editor, group, calls, state = self.connector_editor([connector_account()])
+        group.refresh()
+        self.assertFalse(any(isinstance(widget, asb.Adw.SwitchRow) for widget in descendants(group)))
+        hint = group.messages_row
+        self.assertEqual(hint.get_title(),
+                         'AI accounts cannot send messages to sessions until "Send messages from phones" is on in Preferences > Phone.')
+        self.assertTrue(hint.has_css_class("warning") and not hint.get_use_markup())
+        # Before the phone status is read, the hint stays hidden.
+        self.assertFalse(hint.get_visible())
+        status = {"devices": [], "addresses": [], "message": True}
         self.phone_status(editor, status)
-        group.refresh()
-        switch = group.message_switches["work"]
-        self.assertEqual(switch.get_title(), "Send messages to sessions")
-        self.assert_accessible_label(switch, "Send messages to sessions (ChatGPT · Work)")
-        self.assertEqual((switch.get_active(), switch.get_sensitive(), switch.get_subtitle() or ""), (False, True, ""))
-        switch.set_active(True)
-        editor.request_phone.assert_called_once_with("/api/phone/devices/000000000002/permissions", "POST",
-                                                    {"answer": False, "approve": False, "message": True})
-        # While the request runs, the switch keeps its new position and cannot change.
-        editor.loading = True
-        group.update_switches()
-        self.assertEqual((switch.get_active(), switch.get_sensitive()), (True, False))
-        # The reply has the new right: no second request.
-        editor.loading = False
-        self.phone_status(editor, {**status, "devices": [{**status["devices"][0], "message": True}]})
-        self.assertEqual((switch.get_active(), switch.get_sensitive()), (True, True))
-        group.refresh()
-        self.assertTrue(switch.get_active())
-        editor.request_phone.assert_called_once()
-        # A request that failed leaves the old status: the switch goes back.
-        switch.set_active(False)
-        self.assertEqual(editor.request_phone.call_count, 2)
-        group.update_switches()
-        self.assertTrue(switch.get_active())
-        self.assertEqual(editor.request_phone.call_count, 2)
-        # The right needs the switch of all phones too, which is on the Phone page.
-        self.phone_status(editor, {**editor.status, "message": False})
-        self.assertEqual(switch.get_subtitle(), 'Also turn on "Send messages from phones" in Preferences > Phone.')
-        # A removed device or an unknown right cannot change.
-        for changes in ({"deviceMissing": True, "deviceId": "000000000009"}, {"message": None, "deviceId": "000000000009"}):
-            state.data["accounts"] = [connector_account(**changes)]
-            group.refresh()
-            self.assertFalse(group.message_switches["work"].get_sensitive())
-        state.data["accounts"] = [connector_account(deviceId=device, message=True)]
-        group.refresh()
+        self.assertFalse(hint.get_visible())
+        self.phone_status(editor, {**status, "message": False})
+        self.assertTrue(hint.get_visible())
+        self.phone_status(editor, status)
+        self.assertFalse(hint.get_visible())
         row = group.account_rows["work"]
         entry = next(widget for widget in descendants(row) if isinstance(widget, asb.Adw.EntryRow))
         apps = next(widget for widget in descendants(row) if isinstance(widget, asb.Gtk.DropDown))
@@ -973,7 +947,7 @@ class WidgetCheck(unittest.TestCase):
         with patch.object(asb.GLib, "timeout_add_seconds", return_value=41) as add, patch.object(asb.GLib, "source_remove") as remove:
             editor.set_active(True)
             add.assert_any_call(10, group.refresh)
-            # Each open also reads the phone status, which has the message right of each device.
+            # Each open also reads the phone status, which has the switch "Send messages from phones".
             editor.request_phone.assert_called_once_with()
             self.assertEqual([args for args, _done in pending], [["list"]])
             pending[0][1](copy.deepcopy(state.data), None)
