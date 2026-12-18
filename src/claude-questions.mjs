@@ -46,9 +46,12 @@ export function checkedQuestions(questions) {
   return copy;
 }
 
-// A copy of an approval (`{ kind, title, display, note }`, exact keys), or null when a value is outside the limits.
+// A copy of an approval (`{ kind, title, display, note, allowLabel? }`, exact keys), or null when a value is outside the limits.
+// `allowLabel` names the app's own allow button when it is not "Allow once" (mcode only).
 export function checkedApproval(approval) {
-  if (!exact(approval, ['display', 'kind', 'note', 'title']) || !['tool', 'plan'].includes(approval.kind) || typeof approval.note !== 'boolean'
+  const keys = ['display', 'kind', 'note', 'title'];
+  if (!(exact(approval, keys) || (exact(approval, ['allowLabel', ...keys]) && text(approval.allowLabel, 1, 64) && approval.allowLabel.trim() === approval.allowLabel))
+    || !['tool', 'plan'].includes(approval.kind) || typeof approval.note !== 'boolean'
     || !text(approval.title, 1, 300) || !Array.isArray(approval.display) || approval.display.length > 8) return null;
   const plan = approval.kind === 'plan';
   const display = [];
@@ -60,7 +63,8 @@ export function checkedApproval(approval) {
     display.push({ label: item.label, text: item.text, mono: item.mono });
   }
   if (display.reduce((sum, item) => sum + item.text.length, 0) > (plan ? 16_500 : 8_000)) return null;
-  return { kind: approval.kind, title: approval.title, display, note: approval.note };
+  return { kind: approval.kind, title: approval.title, display, note: approval.note,
+    ...(approval.allowLabel !== undefined ? { allowLabel: approval.allowLabel } : {}) };
 }
 
 // A phone decision on an approval (`{ decision, note? }`, exact keys), or null. A note goes only with a deny of an approval that takes one.
@@ -142,7 +146,7 @@ export function createClaudeQuestions({ now = Date.now, randomBytes = cryptoRand
       if (!PROVIDERS.includes(provider) || typeof sessionKey !== 'string' || !sessionKey) throw fail(400, 'Invalid request.');
       const kind = approval === undefined ? 'question' : 'approval';
       const payload = kind === 'question' ? checkedQuestions(questions) : questions === undefined ? checkedApproval(approval) : null;
-      if (!payload) throw fail(400, kind === 'question' ? 'Invalid question.' : 'Invalid approval.');
+      if (!payload || (payload.allowLabel !== undefined && provider !== 'mcode')) throw fail(400, kind === 'question' ? 'Invalid question.' : 'Invalid approval.');
       const open = openList();
       if (!hasRoom(open, provider, sessionKey, kind)) throw fail(503, 'Too many open questions.');
       for (const record of open) if (sameSlot(record, provider, sessionKey, kind)) { record.replaced = true; end(record, 'closed'); }

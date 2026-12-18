@@ -101,6 +101,13 @@ test('the store checks an approval and keeps one open record per session and kin
   bad(approval({ display: [{ label: 'L', text: 'x'.repeat(4001), mono: true }] })); bad(approval({ display: [{ label: 'L', text: 'a\x1b', mono: true }] }));
   ok(approval({ display: [{ label: 'L', text: 'a\tb\nc', mono: true }] })); bad(approval({ display: [{ label: 'L\t', text: '', mono: true }] }));
   bad(approval({ display: [{ label: 'L', text: '', mono: 1 }] })); bad(approval({ display: [{ label: 'L', text: '', mono: true, extra: 1 }] }));
+  // Only mcode can name its allow button: a string of 1 to 64 printable characters.
+  const mcode = (value) => store.open({ provider: 'mcode', sessionKey: `m-${n += 1}`, approval: value });
+  for (const allowLabel of ['A', 'l'.repeat(64), 'Always allow matching actions']) assert.ok(mcode(approval({ allowLabel })).requestId, allowLabel);
+  for (const allowLabel of ['', 'l'.repeat(65), 'Tab\there', 'Line\nbreak', ' Allow', 7, null, true]) {
+    assert.throws(() => mcode(approval({ allowLabel })), { statusCode: 400, message: 'Invalid approval.' }, String(allowLabel));
+  }
+  bad(approval({ allowLabel: 'Always allow matching actions' }));
   assert.throws(() => store.open({ provider: 'claude', sessionKey: 'x', questions: [], approval: approval() }), { statusCode: 400 });
   assert.throws(() => store.open({ provider: 'other', sessionKey: 'x', approval: approval() }), { statusCode: 400 });
   assert.throws(() => store.open({ provider: 'claude', sessionKey: '', approval: approval() }), { statusCode: 400 });
@@ -1347,6 +1354,24 @@ test('an mcode question closes when its session has no pending row, and an appro
   assert.equal(open('approval'), late.requestId);
   await scan();
   assert.equal(open('approval'), undefined);
+});
+
+test('an mcode approval keeps its allow label on the text=1 row; other approvals have none', async (t) => {
+  const store = createClaudeQuestions();
+  const record = { conversationId: 'key-mcode', state: 'question', stateAtMs: Date.now() - 10 };
+  const e = await engine(t, { store, sessionResume: { hookRecords: () => [record] },
+    extraRows: [{ id: 'row-mcode', provider: 'mcode', externalId: 'key-mcode', userQuestionBlocking: true }] });
+  const labeled = approval({ allowLabel: 'Always allow matching actions' });
+  const mcode = await openWait(e, { provider: 'mcode', sessionKey: 'key-mcode', approval: labeled });
+  const claude = await openWait(e, { provider: 'claude', sessionKey: SESSION, approval: approval() });
+  const rows = await e.rows();
+  assert.deepEqual(rows.find((row) => row.id === 'row-mcode').approval, { requestId: mcode.requestId, ...labeled });
+  assert.deepEqual(rows.find((row) => row.id === e.row).approval, { requestId: claude.requestId, ...approval() });
+  // The phone route reads the same list with the device header.
+  const phone = JSON.parse(await (await fetch(`${e.base}/api/dashboard?text=1`, { headers: { 'x-asb-phone-device-id': 'test' } })).text()).threads;
+  assert.equal(phone.find((row) => row.id === 'row-mcode').approval.allowLabel, 'Always allow matching actions');
+  assert.equal('allowLabel' in phone.find((row) => row.id === e.row).approval, false);
+  assert.deepEqual(await (await e.post('/api/agent/wait', { provider: 'claude', sessionKey: SESSION, approval: labeled })).json(), { error: 'Invalid approval.' });
 });
 
 test('an mcode answer goes to the kitty keys: refused, gone, and unknown outcomes; an unknown outcome closes the request', async (t) => {

@@ -133,7 +133,8 @@ test('an ask_user PreToolUse sends the ASB question shape, and bad input sends n
 });
 
 test('a PermissionRequest sends an approval with the tool name and its command or file, never a decision', async () => {
-  const approval = (display, title = 'Allow bash?') => ({ kind: 'tool', title, display: [{ label: 'Tool', text: title.slice(6, -1), mono: true }, ...display], note: false });
+  const approval = (display, title = 'Allow bash?') => ({ kind: 'tool', title, display: [{ label: 'Tool', text: title.slice(6, -1), mono: true }, ...display], note: false,
+    allowLabel: 'Always allow matching actions' });
   const cases = [
     ['bash', { command: 'ls -la' }, approval([{ label: 'Command', text: 'ls -la', mono: true }])],
     ['write', { path: '/work/demo/a.txt', content: 'secret text' }, approval([{ label: 'File', text: '/work/demo/a.txt', mono: true }], 'Allow write?')],

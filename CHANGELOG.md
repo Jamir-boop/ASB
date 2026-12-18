@@ -19,6 +19,7 @@ ASB has its own release series.
 - Added: On Windows, ASB types a phone answer (single or multiple choice), an approval (`1` or Esc), and a one-line phone message into the console of the live mcode with the console helper `scripts/asb-console-input.ps1`. The helper types only when the visible window shows that request or the empty prompt, and stops when the window size changes. Other text answers and messages with a newline or emoji stay on the PC. An engine in session 0 answers `Answer on the PC`.
 - Fixed: `asb bridge install --mcode` can run again, and `asb bridge status` shows a registered mcode Bridge. Before, the reader of `<data>/mcp.json` wanted the `hooks` key of hooks.json.
 - Fixed: The mcode Bridge receiver starts. ASB Bridge takes only UUIDs, so the receiver registers under a UUID v5 of the mcode session ID (`mcode:<mvs_...>`). The engine uses the same UUID to find the live receiver of an mcode row.
+- Changed: The phone shows the true allow button of a MiniMax Code approval, "Always allow matching actions" (mcode saves a permanent permission rule). The engine sends this label with each mcode approval (`allowLabel`), and the Android app shows it on the button and in the TalkBack text. An older app still shows "Allow once". Claude Code, Codex, OpenCode, and agy approvals keep their labels.
 
 ## ASB 1.23.0 - 2026-12-17
 

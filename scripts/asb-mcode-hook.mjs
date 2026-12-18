@@ -98,7 +98,8 @@ export async function mcodeApprovalPayload(hook) {
     if (!whole(file) || !file) return null;
     display.push({ label: 'File', text: file, mono: true });
   }
-  const approval = checkedApproval({ kind: 'tool', title: `Allow ${name}?`, display, note: false });
+  // The ASB Allow sends mcode's key 2, which saves a permanent mcode rule: the clients show that true label.
+  const approval = checkedApproval({ kind: 'tool', title: `Allow ${name}?`, display, note: false, allowLabel: 'Always allow matching actions' });
   return approval ? { provider: 'mcode', sessionKey: hook.session_id, approval } : null;
 }
 

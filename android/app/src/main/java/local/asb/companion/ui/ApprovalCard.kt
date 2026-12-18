@@ -37,7 +37,7 @@ fun inspectorCards(approval: KeptApproval, question: KeptCard, row: Thread): Lis
 data class ApprovalLabels(val deny: String, val allow: String)
 
 fun approvalLabels(approval: PhoneApproval): ApprovalLabels =
-    if (approval.kind == "plan") ApprovalLabels("Keep planning", "Approve plan") else ApprovalLabels("Deny", "Allow once")
+    if (approval.kind == "plan") ApprovalLabels("Keep planning", "Approve plan") else ApprovalLabels("Deny", approval.allowLabel ?: "Allow once")
 
 /** What TalkBack reads first for the card; the display items follow. */
 fun approvalHeading(approval: PhoneApproval): String = "Approval request: ${approval.title}"

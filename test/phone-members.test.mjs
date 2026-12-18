@@ -708,6 +708,15 @@ test('a member row with an approval phoneRequest and a phoneQuestion passes the 
   assert.deepEqual([alone.phoneRequest, alone.phoneQuestion], [question, undefined]);
 });
 
+test('a member approval keeps its allow label through validExport', () => {
+  const exported = exportLocalSessions({ threads: [desktopRow()], messages: [] }, { machineId: MEMBER, name: 'member' }, 1_000);
+  const phoneRequest = { kind: 'approval', requestId: 'a'.repeat(32), approval: checkedApproval({ kind: 'tool', title: 'Allow bash?',
+    display: [{ label: 'Command', text: 'echo synthetic', mono: true }], note: false, allowLabel: 'Always allow matching actions' }) };
+  assert.equal(phoneRequest.approval.allowLabel, 'Always allow matching actions');
+  const accepted = validExport({ ...exported, rows: [{ ...exported.rows[0], phoneRequest }] }, { machineId: MEMBER }).rows[0];
+  assert.deepEqual(accepted.phoneRequest, phoneRequest);
+});
+
 test('validExport keeps the phoneMessages flag and new row fields', () => {
   const self = { machineId: MEMBER, name: 'member' };
   const exported = exportLocalSessions({ threads: [desktopRow()], messages: [] }, self, 1_000);
