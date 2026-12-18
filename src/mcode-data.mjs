@@ -86,7 +86,7 @@ function applyStatus(thread, row, liveLock, questionAtMs, sessionOpen, nowMs) {
   });
 }
 
-// Reads only session metadata, turn locks, and question times, never record_json or question text.
+// Reads only session metadata, turn locks, question times, and background task owners, never question text or task text.
 export async function loadMcodeDashboard({ dataDir, nowMs = Date.now(), maxCount = MAX_THREADS,
   query = querySqliteJson, isAlive = processIsAlive, platform = process.platform,
   liveSession = (id) => liveSessionProcess('mcode', id), hookRecords = () => readMcodeRecords(mcodeRecordsDir()),
@@ -111,13 +111,40 @@ export async function loadMcodeDashboard({ dataDir, nowMs = Date.now(), maxCount
     query(databasePath, `select session_id, max(created_at) as created_at from questionnaire_requests
       where status = 'pending' group by session_id;`),
   ]);
+  const ownerAlive = async (ownerId, kind) => {
+    const match = typeof ownerId === 'string' ? new RegExp(`^${kind}:(\\d+):`).exec(ownerId) : null;
+    try { return Boolean(match) && await isAlive(Number(match[1])); } catch { return false; /* A failed process check is not live. */ }
+  };
   const liveLocks = new Map();
   for (const row of lockRows) {
-    const match = typeof row.owner_id === 'string' ? /^turn-lease:(\d+):/.exec(row.owner_id) : null;
-    if (!match || !MCODE_SESSION_ID.test(row.session_id)) continue;
-    let alive = false;
-    try { alive = await isAlive(Number(match[1])); } catch { /* A failed process check is not a live lock. */ }
-    if (alive) liveLocks.set(row.session_id, row);
+    if (MCODE_SESSION_ID.test(row.session_id) && await ownerAlive(row.owner_id, 'turn-lease')) liveLocks.set(row.session_id, row);
+  }
+  const background = new Map(), subagents = new Map();
+  const rootIds = sessionRows.map((row) => row.session_id).filter((id) => MCODE_SESSION_ID.test(id));
+  if (rootIds.length) {
+    const roots = rootIds.map((id) => `'${id}'`).join(', ');
+    const record = `case when json_valid(record_json) then record_json end`;
+    const [taskRows, childRows] = await Promise.all([
+      // Only the owner ID leaves SQLite: record_json also holds the task description and the command.
+      query(databasePath, `select owner_session_id, kind, json_extract(${record}, '$.metadata.runtimeOwnerId') as owner_id
+        from local_runtime_background_tasks where is_deleted = 0 and status in ('queued', 'running', 'stopping')
+        and kind in ('bash', 'subagent') and json_extract(${record}, '$.metadata.executionMode') is not 'foreground'
+        and owner_session_id in (${roots});`).catch(() => []), // An older mcode has no background task table.
+      query(databasePath, `with recursive tree(root_id, session_id) as (
+          select parent_session_id, session_id from local_runtime_sessions where session_kind = 'task' and parent_session_id in (${roots})
+          union all select tree.root_id, child.session_id from local_runtime_sessions child
+          join tree on child.parent_session_id = tree.session_id where child.session_kind = 'task')
+        select tree.root_id, count(*) as count, max(session.updated_at_ms) as updated_at_ms
+        from tree join local_runtime_sessions session on session.session_id = tree.session_id group by tree.root_id;`),
+    ]);
+    // A killed mcode leaves its tasks running in the table, so only a task of a live owner process counts.
+    for (const row of taskRows) {
+      if (!await ownerAlive(row.owner_id, 'background-task')) continue;
+      const counts = background.get(row.owner_session_id) || { commands: 0, agents: 0 };
+      counts[row.kind === 'bash' ? 'commands' : 'agents'] += 1;
+      background.set(row.owner_session_id, counts);
+    }
+    for (const row of childRows) subagents.set(row.root_id, row);
   }
   const questions = new Map(questionRows.map((row) => [row.session_id, Number(row.created_at)]));
   let records;
@@ -137,6 +164,11 @@ export async function loadMcodeDashboard({ dataDir, nowMs = Date.now(), maxCount
     try {
       const thread = mcodeThread(dataDir, row);
       if (!thread) continue;
+      const counts = background.get(row.session_id), children = subagents.get(row.session_id);
+      if (counts?.commands) thread.backgroundCommands = counts.commands;
+      if (counts?.agents) thread.backgroundAgents = counts.agents;
+      if (children) Object.assign(thread, { embeddedSubagentCount: Number(children.count),
+        embeddedSubagentUpdatedAtMs: Number(children.updated_at_ms) || null });
       const questionAtMs = Number.isFinite(questions.get(row.session_id)) ? questions.get(row.session_id) : null;
       const open = questionAtMs != null && !thread.archived && await sessionOpen(row.session_id);
       applyStatus(thread, row, liveLocks.get(row.session_id), questionAtMs, open, nowMs);
