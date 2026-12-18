@@ -4,6 +4,7 @@ ASB has its own release series.
 
 ## Unreleased
 
+- Fixed: The connector `send_message` takes the `asb:` reference of a session (full or short). Before, it took only the board row ID, and ASB said that the session "cannot get messages from the phone". An unknown reference now gets `No session on the board has the reference ...`.
 - Fixed: With eight profiles, ASB dropped the newest app sources (for example MiniMax Code) with no warning. The limit of eight now counts only the profiles you add; OpenCode, Antigravity CLI, Pi, and MiniMax Code are always present.
 - Added: ASB lists MiniMax Code sessions read-only from its v2 SQLite store, with live turn state, pending questions, phone chat, usage, and an original icon. The search filter `mcode:` selects MiniMax Code.
 - Added: ASB opens MiniMax Code sessions in kitty on Linux.

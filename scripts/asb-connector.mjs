@@ -508,7 +508,7 @@ const TOOLS = [
     description: 'Send a message to one live session on the board, the way a paired phone does. The agent in that session gets it as input '
       + 'from the user (or, where the app has no such input, as a peer message with the sender name Phone) and acts on it. Works only for a row with '
       + 'can_message true, and only while the PC owner allows messages for this connector. At most 20 messages a minute.',
-    inputSchema: { type: 'object', properties: { session_id: { type: 'string', description: 'The id of a board row with can_message true.' },
+    inputSchema: { type: 'object', properties: { session_id: { type: 'string', description: 'The id of a board row with can_message true, or the asb: reference of that session.' },
       text: { type: 'string', description: 'The message text, at most 12,000 characters (4,000 for an Antigravity CLI session).' } }, required: ['session_id', 'text'],
     additionalProperties: false },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false } },
@@ -583,8 +583,20 @@ async function callTool(name, input, gateway, request, label, { inboxDir, identi
       const reply = await request(gateway, '/phone/v1/dashboard');
       return reply.status === 200 ? result(boardSummary(reply.body)) : result(refused(reply), true);
     }
-    const id = typeof input.session_id === 'string' ? encodeURIComponent(input.session_id) : '';
+    let id = typeof input.session_id === 'string' ? encodeURIComponent(input.session_id) : '';
     if (!id || id.length > 512 || typeof input.text !== 'string' || !input.text.trim()) return result('Give session_id (a board row id) and text.', true);
+    // The owner names sessions by their asb: reference (full or short); the message route takes only the board row id.
+    if (input.session_id.startsWith('asb:')) {
+      // No message went out yet, so a failure here is never "may have arrived".
+      const board = await request(gateway, '/phone/v1/dashboard').catch((error) => ({ error }));
+      if (board.error) return result(`Cannot reach ASB on the PC: ${board.error.message}`, true);
+      if (board.status !== 200) return result(refused(board), true);
+      const rows = (Array.isArray(board.body?.threads) ? board.body.threads : [])
+        .filter((row) => row && (row.reference === input.session_id || row.compactReference === input.session_id));
+      if (!rows.length) return result(`No session on the board has the reference ${input.session_id}. Call board and use the id of a row with can_message true.`, true);
+      if (rows.length > 1) return result(`More than one session has the reference ${input.session_id}. Use the full reference or the board row id.`, true);
+      id = encodeURIComponent(String(rows[0].id));
+    }
     const reply = await request(gateway, `/phone/v1/threads/${id}/message`,
       // The session must know that a cloud AI account sent this, not the owner (the engine checks the line for connector devices).
       { method: 'POST', body: { messageId: randomBytes(16).toString('hex'),

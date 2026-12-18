@@ -320,6 +320,42 @@ test('a send that ASB did not confirm is not reported as not sent', async (t) =>
   assert.equal(large.status, 413);
 });
 
+test('send_message takes the asb: reference of a session and sends to its board row', async (t) => {
+  const entry = { deviceId: 'a'.repeat(12), secret: 'S'.repeat(43), message: true, addresses: ['127.0.0.1'], gatewayPort: 1048,
+    fingerprint: 'a'.repeat(64), token: 'T'.repeat(43) };
+  const config = { schema: 2, port: 4631, connectors: { default: entry } };
+  const full = 'asb:1/a211dbd7c4d59f96/source-1/0123456789abcdef0123456789abcdef/claude-local:local_1';
+  let threads = [{ id: 'source-1:claude-desktop-code:local_1', reference: full, compactReference: 'asb:a211/tpc6jec2', canMessage: true },
+    { id: 'other-row', reference: 'asb:1/x/y/z/w', compactReference: 'asb:a211/other00', canMessage: true }];
+  const routes = [];
+  const server = createConnector(config, { request: async (gateway, route) => {
+    routes.push(route);
+    return route === '/phone/v1/dashboard' ? { status: 200, body: { threads } } : { status: 200, body: { sent: true } };
+  } });
+  const port = await listen(server);
+  t.after(() => close(server));
+  const call = async (args) => (await (await fetch(`http://127.0.0.1:${port}/mcp/${entry.secret}`, { method: 'POST',
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_message', arguments: args } }) })).json()).result;
+  const target = `/phone/v1/threads/${encodeURIComponent(threads[0].id)}/message`;
+  for (const session_id of ['asb:a211/tpc6jec2', full]) {
+    routes.length = 0;
+    assert.equal((await call({ session_id, text: 'Hello' })).isError, false);
+    assert.deepEqual(routes, ['/phone/v1/dashboard', target]);
+  }
+  // An unknown reference never reaches the message route, and the text does not say that the session cannot get messages.
+  routes.length = 0;
+  const unknown = await call({ session_id: 'asb:a211/zzzzzzzz', text: 'Hello' });
+  assert.equal(unknown.isError, true);
+  assert.match(unknown.content[0].text, /^No session on the board has the reference asb:a211\/zzzzzzzz\./);
+  assert.deepEqual(routes, ['/phone/v1/dashboard']);
+  threads = [...threads, { ...threads[0], id: 'twin' }];
+  assert.match((await call({ session_id: 'asb:a211/tpc6jec2', text: 'Hello' })).content[0].text, /^More than one session/);
+  // A board row id goes straight to the message route.
+  routes.length = 0;
+  assert.equal((await call({ session_id: 'other-row', text: 'Hello' })).isError, false);
+  assert.deepEqual(routes, ['/phone/v1/threads/other-row/message']);
+});
+
 tlsTest('a schema 1 connector file loads as the label default and keeps its secret', async (t) => {
   const { env, gateway, cli, config, serve } = await fixture(t);
   assert.equal((await cli('pair')).code, 0);
