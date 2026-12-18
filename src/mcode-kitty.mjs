@@ -166,7 +166,7 @@ export function mcodeSaveRuleView(screen, tool) {
 
 // The kitty window of a live mcode, or null: the hook record of the session, the mcode PID with its start ticks, and the kitty checks
 // of agy (an ancestor kitty and a socket of this user). A record without kitty remote control gives null with no kitty call.
-async function mcodeTarget({ dataDir, id, procDir, startOf, homeDir }) {
+export async function mcodeTarget({ dataDir, id, procDir, startOf, homeDir }) {
   if (typeof id !== 'string' || !MCODE_SESSION_ID.test(id) || !dataDir) return null;
   const record = await readRecord(path.join(dataDir, `${id}.json`));
   if (!validAgyRecord(record, id, homeDir) || record.agyPid === undefined || await startOf(record.agyPid) !== record.agyStartTicks) return null;

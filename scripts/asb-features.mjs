@@ -6,6 +6,8 @@ import { fileURLToPath } from 'node:url';
 import { agyHome, agyHooksFile } from '../src/agy-hook.mjs';
 import { QUESTIONS_ONLY } from '../src/claude-hook.mjs';
 import { activeMembers, groupPath, validateGroup } from '../src/machine-group.mjs';
+import { mcodeDataDir } from '../src/mcode-data.mjs';
+import { mcodeHookSetup, mcodeHooksFile, mcodeHookStatus } from '../src/mcode-hook.mjs';
 import { phoneSettingsPath } from '../src/phone-gateway.mjs';
 import { configDir } from '../src/platform-paths.mjs';
 import { writePrivateJson } from '../src/usage-scan-cache.mjs';
@@ -143,6 +145,7 @@ export function featureContext({ env = process.env, platform = process.platform,
   const agyEnv = platform !== 'win32' && !env.ASB_INSTALLED_LAUNCHER ? { ...env, ASB_INSTALLED_LAUNCHER: path.join(ROOT, 'scripts/asb.mjs') } : env;
   return { env, platform, uid: process.getuid?.(), print, printError, execFile, read, node, find, api, groupMain, claudeHook, codexHook,
     agyHookSetup: (args, options) => agyHookSetup(args, { ...options, env: agyEnv }),
+    mcodeHookSetup: (args, options) => mcodeHookSetup(args, { ...options, env: agyEnv, platform }),
     enablePanel, disablePanel, gnomeShellMajor,
     featuresFile: path.join(configDir(env, platform, home), 'features.json'),
     agyStatus: () => statusAgy({ env, platform, home }),
@@ -368,6 +371,7 @@ export async function addDefaultFeatures(context, selected = [], { update = fals
     context.print('Skipped default features: running as root. Run asb setup --yes as your user to add them.');
     return;
   }
+  await refreshMcodeHook(context);
   for (const { id, name, found = id } of await defaultFeatures(context)) {
     if (selected.includes(id)) continue;
     try {
@@ -380,6 +384,16 @@ export async function addDefaultFeatures(context, selected = [], { update = fals
       } else context.print(`Turned on: ${name} (${found} found). To turn it off: asb features remove ${id}.`);
     } catch (error) { context.print(`Warning: ${name}: ${error.message}`); }
   }
+}
+
+// An ASB mcode hook that is not current (an older ASB wrote no `"enabled": true`, so mcode ran none of it) is installed again.
+// A user without the ASB mcode hook gets no change.
+async function refreshMcodeHook({ env, platform, print, mcodeHookSetup: setupHook }) {
+  const file = mcodeHooksFile(mcodeDataDir({ env, homeDir: platform === 'win32' ? env.USERPROFILE : env.HOME }));
+  if (await mcodeHookStatus(file, { platform }) !== 'changed') return;
+  const code = await setupHook(['install'], { log: () => {}, error: () => {} });
+  print(code ? 'Warning: ASB could not update its mcode hook. Run: asb agent mcode-hook install'
+    : 'Updated the ASB mcode hook. Start new mcode sessions to use it.');
 }
 
 export async function changeFeatures(ids, action, context) {

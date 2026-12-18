@@ -5,6 +5,8 @@ ASB has its own release series.
 ## Unreleased
 
 - Changed: AI accounts can always send messages to sessions. The "Send messages to sessions" switch of each account and `asb connector pair --message` are gone. "Send messages from phones" in Preferences > Phone still turns all messages off.
+- Fixed: mcode 0.8.9 runs no user hook unless `~/.minimax/hooks.json` has a top-level `"enabled": true`, so the ASB mcode hook never ran. `asb agent mcode-hook install` now sets it, and its status is `changed` without it. `asb setup` and updates install an existing ASB mcode hook again; they do not add the hook for a user who did not install it. `asb agent mcode-hook remove` keeps `enabled` for the user's own hooks.
+- Fixed: On Linux, a click on a live MiniMax Code session in kitty with remote control focuses its kitty window. Before, the open failed with "This session is live in another window." On Windows, a live session in its ASB Windows Terminal window now also opens from the board by a focus.
 - Fixed: The connector `send_message` takes the `asb:` reference of a session (full or short). Before, it took only the board row ID, and ASB said that the session "cannot get messages from the phone". An unknown reference now gets `No session on the board has the reference ...`.
 - Fixed: With eight profiles, ASB dropped the newest app sources (for example MiniMax Code) with no warning. The limit of eight now counts only the profiles you add; OpenCode, Antigravity CLI, Pi, and MiniMax Code are always present.
 - Added: ASB lists MiniMax Code sessions read-only from its v2 SQLite store, with live turn state, pending questions, phone chat, usage, and an original icon. The search filter `mcode:` selects MiniMax Code.

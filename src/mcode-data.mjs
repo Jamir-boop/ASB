@@ -6,7 +6,9 @@ import { querySqliteJson } from './codex-data.mjs';
 import { expandHome } from './usage-antigravity.mjs';
 import { spawn as spawnChild } from 'node:child_process';
 import { once } from 'node:events';
-import { agyProcessStart, windowsProcessStart } from './antigravity-data.mjs';
+import { agyFocusTarget, agyProcessStart, focusKittyTarget, windowsProcessStart } from './antigravity-data.mjs';
+import { defaultKitty } from './kitty-window.mjs';
+import { mcodeTarget } from './mcode-kitty.mjs';
 import { programArgs } from './session-resume.mjs';
 import { MCODE_SESSION_ID, mcodeRecordsDir, mcodeWindowsSessions, readMcodeRecords, readMcodeWt } from './mcode-live.mjs';
 import { findExecutable as locate } from './platform-paths.mjs';
@@ -75,6 +77,17 @@ export async function focusMcodeInWindowsTerminal({ id, recordsDir = mcodeRecord
   return { opened: true, method: 'mcode-wt-focus' };
 }
 
+export const MCODE_KITTY_FOCUS_ERROR = 'ASB could not focus this MiniMax Code session in kitty.';
+
+// As Pi on Linux: the hook record is read and its process start checked again now; any failure is the one open error.
+export async function focusMcodeInKitty({ id, recordsDir = mcodeRecordsDir(), procDir = '/proc', startOf = agyProcessStart, exec = (args) => defaultKitty(args) }) {
+  const fail = () => { throw new Error(MCODE_KITTY_FOCUS_ERROR); };
+  const found = await mcodeTarget({ dataDir: recordsDir, id, procDir, startOf }).catch(() => null);
+  if (!found) fail();
+  const title = await focusKittyTarget(found.target, exec, fail);
+  return { opened: true, method: 'mcode-kitty-focus', kittyPid: Number(found.record.kittyPid) || null, title };
+}
+
 function historyFile(dataDir, value) {
   if (typeof value !== 'string' || !value || value.includes('\0') || path.isAbsolute(value) || path.win32.isAbsolute(value)
     || value.split(/[\/]/).includes('..')) return '';
@@ -141,7 +154,7 @@ function applyStatus(thread, row, liveLock, questionAtMs, sessionOpen, nowMs) {
 export async function loadMcodeDashboard({ dataDir, nowMs = Date.now(), maxCount = MAX_THREADS,
   query = querySqliteJson, isAlive = processIsAlive, platform = process.platform, run, recordsDir = mcodeRecordsDir(),
   hookRecords = () => readMcodeRecords(recordsDir), processStart = platform === 'win32' ? windowsProcessStart : agyProcessStart,
-  liveSessions, findExecutable = (name) => locate(name, { platform }) } = {}) {
+  liveSessions, findExecutable = (name) => locate(name, { platform }), procDir = '/proc' } = {}) {
   const databasePath = path.join(dataDir, 'v2', 'sqlite', 'runtime-state.sqlite');
   const main = await fs.stat(databasePath).catch((error) => {
     if (error.code === 'ENOENT') return null;
@@ -201,9 +214,15 @@ export async function loadMcodeDashboard({ dataDir, nowMs = Date.now(), maxCount
   // The TUI ask_user tool ends the turn, so a waiting question often has no turn lock: check the hook record, then argv.
   const openCheck = mcodeOpenCheck({ platform, run, liveSessions, hookRecords, processStart });
   const sessionOpen = async (id) => liveLocks.has(id) || openCheck(id);
-  // Windows: a live session that ASB opened in a named Windows Terminal window can come to the front.
-  let focusRecords = platform === 'win32' && await findExecutable('wt') ? null : [];
-  const canFocus = async (id) => Boolean(await mcodeWtWindow(focusRecords ??= await hookRecords().catch(() => []), id, { recordsDir, processStart }));
+  // A live session can come to the front: on Linux its kitty window (kitty remote control), on Windows the named Windows Terminal
+  // window that ASB opened it in.
+  let focusRecords = platform === 'linux' || (platform === 'win32' && await findExecutable('wt')) ? null : [];
+  const canFocus = async (id) => {
+    const records = focusRecords ??= await Promise.resolve().then(hookRecords).catch(() => []);
+    if (platform === 'win32') return Boolean(await mcodeWtWindow(records, id, { recordsDir, processStart }));
+    const record = await liveHookRecord(records, id, processStart);
+    return Boolean(record && await agyFocusTarget(record, { procDir }));
+  };
   const threads = [];
   for (const row of sessionRows) {
     try {

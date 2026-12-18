@@ -55,8 +55,15 @@ test('Windows install writes commandWindows with the double-quoted launcher for 
   assert.equal(await mcodeHookStatus(linux, { platform: 'win32' }), 'changed');
   assert.equal(await changeMcodeHook('install', linux, { launcher: LAUNCHER, platform: 'win32' }), 'installed');
   assert.equal(await mcodeHookStatus(linux, { launcher: LAUNCHER, platform: 'win32' }), 'installed');
+  // The same `"enabled": true` rule as on Linux: without it the status is changed, and a remove keeps it.
+  const off = { ...JSON.parse(await readFile(file, 'utf8')), enabled: false };
+  await writeFile(file, JSON.stringify(off));
+  assert.equal(await mcodeHookStatus(file, { launcher: LAUNCHER, platform: 'win32' }), 'changed');
+  assert.equal(await changeMcodeHook('install', file, { launcher: LAUNCHER, platform: 'win32' }), 'installed');
+  assert.equal(await mcodeHookStatus(file, { launcher: LAUNCHER, platform: 'win32' }), 'installed');
   assert.equal(await changeMcodeHook('remove', file, { platform: 'win32' }), 'removed');
-  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')).hooks, { Stop: [{ matcher: '*', hooks: [{ type: 'command', command: 'made-up-notify' }] }] });
+  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), { hooks: { Stop: [{ matcher: '*', hooks: [{ type: 'command', command: 'made-up-notify' }] }] },
+    enabled: true });
 });
 
 test('Windows install refuses a launcher that cmd.exe cannot run safely', async (t) => {
