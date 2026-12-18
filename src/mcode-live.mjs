@@ -1,7 +1,7 @@
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { validAgyRecord, readRecord, AGY_LISTEN_ON } from './antigravity-data.mjs';
+import { validAgyRecord, readRecord, AGY_LISTEN_ON, windowsAncestor } from './antigravity-data.mjs';
 import { recordsDir } from './platform-paths.mjs';
 
 // Kept here, not in mcode-data.mjs, so that mcode-data.mjs can import this module without an import cycle.
@@ -38,6 +38,11 @@ export async function mcodeProcess(parentPid = process.ppid, read = readProc) {
   } catch { /* The process ended or its command line is private. */ }
   return null;
 }
+
+// On Windows mcode runs as node.exe with `...\@minimax-ai\code\cli.js` (the npm shim mcode.cmd starts it). The hook runs as
+// mcode node.exe -> cmd.exe -> node.exe (asb), and the Bridge as mcode node.exe -> bun.exe: the first such node.exe from `pid` up.
+export const mcodeWindowsProcess = (pid, run) => windowsAncestor(pid,
+  String.raw`$x.Name -ieq 'node.exe' -and $x.CommandLine -match '[\\/]@minimax-ai[\\/]code[\\/]'`, 5, run);
 
 export async function readMcodeRecords(dataDir, homeDir = os.homedir()) {
   const records = [];

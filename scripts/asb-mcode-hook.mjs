@@ -4,7 +4,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { readRecord } from '../src/antigravity-data.mjs';
 import { MCODE_SESSION_ID } from '../src/mcode-data.mjs';
-import { mcodeProcess, mcodeRecordsDir } from '../src/mcode-live.mjs';
+import { mcodeProcess, mcodeRecordsDir, mcodeWindowsProcess } from '../src/mcode-live.mjs';
 import { mcodeMailboxDir, takeMcodeMailbox } from '../src/mcode-mailbox.mjs';
 import { checkedApproval, checkedQuestions } from '../src/claude-questions.mjs';
 import { readServiceRuntime, requestInstance } from './asb-instance.mjs';
@@ -31,15 +31,21 @@ export function mcodeNextState(hook) {
   return null;
 }
 
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+
 export async function writeMcodeRecord(hook, { env = process.env, homeDir = os.homedir(), nowMs = Date.now(),
-  parentPid = process.pid, platform = process.platform, read, dir = mcodeRecordsDir(env, homeDir, platform) } = {}) {
+  parentPid = process.pid, platform = process.platform, read, run, isAlive = alive, dir = mcodeRecordsDir(env, homeDir, platform) } = {}) {
   const next = mcodeNextState(hook), id = hook.session_id;
   if (!next || typeof id !== 'string' || !MCODE_SESSION_ID.test(id) || typeof hook.cwd !== 'string' || !path.isAbsolute(hook.cwd)) return null;
   const file = path.join(dir, id + '.json');
   const previous = await readRecord(file, platform);
-  // Look the process up on each event: a resumed session runs in a new mcode process.
-  const found = platform === 'win32' ? null : await mcodeProcess(parentPid, read);
-  const kitty = found || previous || {};
+  // Look the process up on each event: a resumed session runs in a new mcode process. A Windows lookup starts PowerShell, so it
+  // runs only at SessionStart or when the recorded process is gone; Windows has no kitty fields.
+  const windows = platform === 'win32';
+  const found = !windows ? await mcodeProcess(parentPid, read)
+    : next.event === 'SessionStart' || !previous?.agyPid || !isAlive(previous.agyPid) ? await mcodeWindowsProcess(parentPid, run)
+      : { agyPid: previous.agyPid, agyStartTicks: previous.agyStartTicks };
+  const kitty = windows ? {} : found || previous || {};
   const record = { conversationId: id, workspace: hook.cwd, state: next.state, stateAtMs: nowMs, event: next.event,
     createdAtMs: previous?.createdAtMs || nowMs, ...(found ? { agyPid: found.agyPid, agyStartTicks: found.agyStartTicks } : {}),
     ...(kitty.kittyWindowId ? { kittyWindowId: kitty.kittyWindowId } : {}),
@@ -97,8 +103,9 @@ export async function mcodeApprovalPayload(hook) {
 }
 
 // mcode strips XDG variables from hook environments, so the engine runtime file uses the mailbox fallback folder.
-async function postMcodeWait(body, { env = process.env } = {}) {
-  const runtime = await readServiceRuntime({ ...env, XDG_RUNTIME_DIR: path.dirname(mcodeMailboxDir(env)) });
+// Windows keeps it in LOCALAPPDATA, which the hook env keeps.
+async function postMcodeWait(body, { env = process.env, platform = process.platform } = {}) {
+  const runtime = await readServiceRuntime(platform === 'win32' ? env : { ...env, XDG_RUNTIME_DIR: path.dirname(mcodeMailboxDir(env)) }, platform);
   if (!runtime) return;
   await requestInstance(runtime, '/api/agent/wait', { method: 'POST', maxBytes: 4096, timeoutMs: 1500, body });
 }
@@ -122,7 +129,7 @@ export async function mcodeHook(args, { stdin = process.stdin, write = (text) =>
       await (options.writeRecord || writeMcodeRecord)(hook, { ...options, env });
       const payload = event === 'PreToolUse' && hook.tool_name === 'ask_user' ? mcodeQuestionPayload(hook)
         : event === 'PermissionRequest' ? await mcodeApprovalPayload(hook) : null;
-      if (payload) await (options.postWait || postMcodeWait)(payload, { env }).catch(() => {});
+      if (payload) await (options.postWait || postMcodeWait)(payload, { env, platform: options.platform }).catch(() => {});
     }
     if (event === 'Stop' && !subagent) {
       const continuation = await takeMcodeMailbox(hook, env);
