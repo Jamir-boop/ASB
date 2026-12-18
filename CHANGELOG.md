@@ -8,6 +8,7 @@ ASB has its own release series.
 - Added: ASB opens MiniMax Code sessions in kitty on Linux.
 - Added: Explicit mcode hook and ASB Bridge 0.15.0 installation with backups. It is off by default and never changes the mcode session store. The Bridge types messages into an mcode in kitty, as for agy (at most 6000 characters and 60 lines). A phone message to an mcode session can have at most 4,000 code points and 60 lines, as for agy.
 - Fixed: The board again marks OpenCode sessions that the official OpenCode desktop app shows.
+- Fixed: MiniMax Code sessions in the TUI show Waiting again while a question waits.
 
 ## ASB 1.23.0 - 2026-12-17
 

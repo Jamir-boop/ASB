@@ -1,10 +1,11 @@
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { MCODE_SESSION_ID } from './mcode-data.mjs';
 import { validAgyRecord, readRecord, AGY_LISTEN_ON } from './antigravity-data.mjs';
 import { recordsDir } from './platform-paths.mjs';
 
+// Kept here, not in mcode-data.mjs, so that mcode-data.mjs can import this module without an import cycle.
+export const MCODE_SESSION_ID = /^mvs_[0-9a-f]{32}$/;
 // mcode strips XDG variables from hook environments, so Linux always uses the default state folder on both sides.
 export const mcodeRecordsDir = (env = process.env, homeDir = os.homedir(), platform = process.platform) => platform === 'win32'
   ? recordsDir('mcode', env, homeDir, platform) : path.join(homeDir, '.local', 'state', 'asb', 'mcode');
