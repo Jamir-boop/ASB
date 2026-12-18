@@ -7,3 +7,4 @@ export const MCODE_WT_WINDOW: RegExp;
 export const MCODE_WT_SESSION: RegExp;
 export function mcodeWtFile(dir: string, id: string): string;
 export function readMcodeWt(dir: string, id: string, identity: AgyIdentity | null, platform?: NodeJS.Platform): Promise<{ wtWindow?: string; wtSession?: string } | null>;
+export function mcodeWindowsSessions(run?: unknown): Promise<Set<string>>;

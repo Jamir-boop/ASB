@@ -10,7 +10,7 @@ import { loadSwitchboardClaudeThreads, claudeRemoteDeepLink, claudeRemoteStatus,
 import { normalizeDashboardThreads } from './insights.mjs';
 import { AGY_QUIET_REASON, AGY_TRANSCRIPT_PATH, agyRecordsDir, answerAgyInKitty, approveAgyInKitty, focusAgyInKitty, loadAntigravityDashboard, watchAgyApproval } from './antigravity-data.mjs';
 import { focusPiInKitty, focusPiInWindowsTerminal, loadPiDashboard, PI_LIVE, PI_SESSION_FILE, piAgentDir, piRecordsDir, piSessionsDir } from './pi-data.mjs';
-import { loadMcodeDashboard, MCODE_HISTORY_FILE, mcodeDataDir, mcodeOpenCheck } from './mcode-data.mjs';
+import { focusMcodeInWindowsTerminal, loadMcodeDashboard, MCODE_HISTORY_FILE, mcodeDataDir, mcodeOpenCheck } from './mcode-data.mjs';
 import { mcodeRecordsDir, readMcodeRecords } from './mcode-live.mjs';
 import { answerMcodeInKitty, approveMcodeInKitty } from './mcode-kitty.mjs';
 import { loadOpenCodeDashboard, invalidateOpenCodeData, retainOpenCodeDataScopes, opencodeBridgeId, defaultOpenCodeStateDir, OPENCODE_APPROVAL_WAIT, OPENCODE_QUESTION_WAIT } from './opencode-data.mjs';
@@ -884,6 +884,10 @@ export async function openSwitchboardThread(thread, options = {}) {
       ...(options.piRecordsDir ? { dataDir: options.piRecordsDir } : {}), ...(options.exec ? { exec: options.exec } : {}) });
     return { ...result, ...(raiseWindow(result) || {}) };
   }
+  if (thread.provider === 'mcode' && thread.canFocus === true && thread.remote !== true && (options.platform ?? process.platform) === 'win32') {
+    return focusMcodeInWindowsTerminal({ id: thread.externalId, processStart: options.startOf, findExecutable: options.findExecutable,
+      spawn: options.spawn, recordsDir: options.mcodeRecordsDir });
+  }
   if (thread.surface === 'cli' || thread.remote === true) throw new Error('This session cannot open from ASB.');
   const externalId = thread.externalId || thread.id;
   const valid = (thread.provider === 'codex' && UUID.test(externalId)
@@ -1626,7 +1630,7 @@ export function createSwitchboardServer(options = {}) {
     const inboxes = await liveDesktopInboxes(context.sources, context.machine, [row]);
     if (inboxStatus(row, inboxes).live || row.state === 'working' || row.provider === 'mcode' && row.state === 'waiting'
       || row.canFocus || row[PI_LIVE] || (claude && inboxes.cli.has(row.externalId))
-      || (row.provider === 'mcode' && resumeOptions.platform === 'linux' && await mcodeOpenCheck(resumeOptions)(row.externalId))) {
+      || (row.provider === 'mcode' && ['linux', 'win32'].includes(resumeOptions.platform) && await mcodeOpenCheck(resumeOptions)(row.externalId))) {
       return { result: 'live' };
     }
     if (claude && context.threads.some((app) => !app.remote && app.surface === 'app'
@@ -1777,9 +1781,9 @@ export function createSwitchboardServer(options = {}) {
       for (const row of loaded.threads || []) {
         if (row.remote) continue;
         delete row.canResume;
-        // Pi also opens in Windows Terminal with PowerShell 7 on Windows.
+        // Pi and mcode also open in Windows Terminal with PowerShell 7 on Windows.
         const resumePrograms = resumeOptions.platform === 'linux' ? ['kitty', resumeProgram(row.provider)]
-          : resumeOptions.platform === 'win32' && row.provider === 'pi' ? ['wt', 'pwsh', 'pi'] : null;
+          : resumeOptions.platform === 'win32' && ['pi', 'mcode'].includes(row.provider) ? ['wt', 'pwsh', resumeProgram(row.provider)] : null;
         if (resumePrograms && resumeKind(row) && !row.canFocus && !row[PI_LIVE] && !(row.provider === 'mcode' && row.state === 'waiting')
           && (await Promise.all(resumePrograms.map((name) => resumeOptions.findExecutable(name)))).every(Boolean)
           && !(row.provider === 'mcode' && await mcodeOpen(row.externalId))) row.canResume = true;

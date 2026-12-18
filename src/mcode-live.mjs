@@ -1,7 +1,7 @@
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { validAgyRecord, readRecord, AGY_LISTEN_ON, windowsAncestor } from './antigravity-data.mjs';
+import { validAgyRecord, readRecord, AGY_LISTEN_ON, powershell, windowsAncestor } from './antigravity-data.mjs';
 import { recordsDir } from './platform-paths.mjs';
 
 // Kept here, not in mcode-data.mjs, so that mcode-data.mjs can import this module without an import cycle.
@@ -43,6 +43,14 @@ export async function mcodeProcess(parentPid = process.ppid, read = readProc) {
 // mcode node.exe -> cmd.exe -> node.exe (asb), and the Bridge as mcode node.exe -> bun.exe: the first such node.exe from `pid` up.
 export const mcodeWindowsProcess = (pid, run) => windowsAncestor(pid,
   String.raw`$x.Name -ieq 'node.exe' -and $x.CommandLine -match '[\\/]@minimax-ai[\\/]code[\\/]'`, 5, run);
+
+// The session IDs after `--session` in the command lines of the mcode node.exe processes: one CIM scan. Only the IDs leave PowerShell.
+export async function mcodeWindowsSessions(run) {
+  const script = String.raw`Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction Stop | ForEach-Object {
+  if ($_.CommandLine -match '[\\/]@minimax-ai[\\/]code[\\/]' -and $_.CommandLine -match '\s--session\s+["'']?(mvs_[0-9a-fA-F]{32})(?![0-9a-zA-Z_])') { $Matches[1] }
+}`;
+  return new Set((await powershell(script, run)).split(/\r?\n/).map((line) => line.toLowerCase()).filter((line) => MCODE_SESSION_ID.test(line)));
+}
 
 // The Windows Terminal values that the mcode Bridge (an MCP child of mcode, which gets the full env) saves next to the hook record:
 // the window name of a session that ASB opened (src/session-resume.mjs), and the tab GUID. The hook env has neither.

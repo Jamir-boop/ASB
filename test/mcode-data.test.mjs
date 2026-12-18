@@ -240,7 +240,7 @@ test('of two records of one mcode process, only the newer one is open (/resume)'
   assert.deepEqual([rows.get(id(1)).mcodeStatus.state, rows.get(id(2)).mcodeStatus.state], ['idle', 'waiting']);
 });
 
-test('only a pending question without a turn lock checks processes, and never on Windows', async (t) => {
+test('only a pending question without a turn lock checks processes, also on Windows', async (t) => {
   const { dataDir, database } = await fixture(t);
   addSession(database, 1, { status: 'idle' });
   addSession(database, 2, { status: 'started' });
@@ -258,9 +258,9 @@ test('only a pending question without a turn lock checks processes, and never on
   assert.deepEqual(calls, { liveSessions: 0, hookRecords: 0, processStart: 0 });
   addSession(database, 4, { status: 'idle' });
   addQuestion(database, 4);
-  const windows = await loadMcodeDashboard({ dataDir, nowMs, platform: 'win32', ...stubs });
+  const windows = await loadMcodeDashboard({ dataDir, nowMs, platform: 'win32', findExecutable: () => '', ...stubs });
   assert.equal(windows.threads.find((row) => row.externalId === id(4)).mcodeStatus.state, 'idle');
-  assert.deepEqual(calls, { liveSessions: 0, hookRecords: 0, processStart: 0 });
+  assert.deepEqual(calls, { liveSessions: 1, hookRecords: 1, processStart: 0 });
 });
 
 test('live background commands and subagents count on the root row without their text', async (t) => {

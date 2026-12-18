@@ -8,7 +8,10 @@ import path from 'node:path';
 import { install, statusMcode, uninstall } from '../scripts/asb-bridge.mjs';
 import { mcodeHook, writeMcodeRecord } from '../scripts/asb-mcode-hook.mjs';
 import { changeMcodeHook, mcodeHookStatus } from '../src/mcode-hook.mjs';
-import { mcodeWindowsProcess, readMcodeWt } from '../src/mcode-live.mjs';
+import { mcodeWindowsProcess, mcodeWindowsSessions, readMcodeWt } from '../src/mcode-live.mjs';
+import { focusMcodeInWindowsTerminal, loadMcodeDashboard, MCODE_WT_FOCUS_ERROR, mcodeOpenCheck } from '../src/mcode-data.mjs';
+import { openSwitchboardThread } from '../src/switchboard.mjs';
+import { EventEmitter } from 'node:events';
 import { Readable } from 'node:stream';
 
 const ID = `mvs_${'c'.repeat(32)}`;
@@ -136,4 +139,80 @@ test('the WT file names the same mcode process, and SessionEnd at archive remove
   await mcodeHook(['SessionEnd'], { stdin: Readable.from([Buffer.from(payload)]), write: () => {}, env: {}, dir });
   await assert.rejects(access(file));
   await assert.rejects(access(path.join(dir, `${ID}.json`)));
+});
+
+test('the Windows session scan reads only mcode IDs after --session from node.exe command lines', async () => {
+  const { run, scripts } = fakeWalk(`MVS_${'A'.repeat(32)}\r\nmvs_${'b'.repeat(32)}\r\nmade-up line\r\nmvs_short\r\n`);
+  assert.deepEqual(await mcodeWindowsSessions(run), new Set([`mvs_${'a'.repeat(32)}`, `mvs_${'b'.repeat(32)}`]));
+  assert.match(scripts[0], /Get-CimInstance Win32_Process -Filter "Name='node\.exe'"/);
+  assert.ok(scripts[0].includes(String.raw`-match '[\\/]@minimax-ai[\\/]code[\\/]'`));
+  assert.ok(scripts[0].includes(String.raw`'\s--session\s+["'']?(mvs_[0-9a-fA-F]{32})(?![0-9a-zA-Z_])'`));
+  assert.ok(scripts[0].includes('{ $Matches[1] }'), 'only the ID leaves PowerShell');
+});
+
+test('the Windows open check: a live hook record first, else one session scan per check', async () => {
+  const other = `mvs_${'e'.repeat(32)}`;
+  const records = [{ conversationId: ID, agyPid: 4100, agyStartTicks: '134085888000000001', stateAtMs: 1 }];
+  const { run, scripts } = fakeWalk(`${other}\r\n`);
+  const check = mcodeOpenCheck({ platform: 'win32', run, hookRecords: async () => records,
+    processStart: async (pid) => pid === 4100 ? '134085888000000001' : null });
+  assert.equal(await check(ID), true);
+  assert.equal(scripts.length, 0);
+  assert.equal(await check(other), true);
+  assert.equal(await check(`mvs_${'f'.repeat(32)}`), false);
+  assert.equal(scripts.length, 1);
+  const stale = mcodeOpenCheck({ platform: 'win32', run: fakeWalk('').run, hookRecords: async () => records, processStart: async () => '9' });
+  assert.equal(await stale(ID), false);
+});
+
+// A made-up hook record and WT file of a live mcode, and the fake process start of that mcode.
+async function focusFixture(t, wt = { wtWindow: 'asb-mcode-cccccccc' }, pid = 4100) {
+  const recordsDir = await temp(t), identity = { agyPid: 4100, agyStartTicks: '134085888000000001' };
+  await writeFile(path.join(recordsDir, `${ID}.json`), JSON.stringify({ conversationId: ID, workspace: CWD, state: 'idle', stateAtMs: 5,
+    createdAtMs: 1, event: 'Stop', ...identity }));
+  await writeFile(path.join(recordsDir, `${ID}.wt.json`), JSON.stringify({ ...identity, agyPid: pid, ...wt }));
+  return { recordsDir, processStart: async (value) => value === 4100 ? identity.agyStartTicks : null };
+}
+const fakeSpawn = (calls) => (...args) => {
+  calls.push(args);
+  const child = new EventEmitter();
+  child.unref = () => {};
+  queueMicrotask(() => child.emit('spawn'));
+  return child;
+};
+const findWt = async (name) => name === 'wt' ? 'C:\\made-up\\wt.exe' : '';
+
+test('focus brings the named Windows Terminal window of a live mcode to the front, and fails closed on any mismatch', async (t) => {
+  const calls = [], spawn = fakeSpawn(calls);
+  const good = await focusFixture(t);
+  assert.deepEqual(await focusMcodeInWindowsTerminal({ id: ID, ...good, findExecutable: findWt, spawn }), { opened: true, method: 'mcode-wt-focus' });
+  assert.deepEqual(calls, [['C:\\made-up\\wt.exe', ['-w', 'asb-mcode-cccccccc', 'focus-tab', '--target', '0'],
+    { detached: true, stdio: 'ignore', windowsHide: false }]]);
+  const cases = [[await focusFixture(t, {}), findWt], [await focusFixture(t, undefined, 4101), findWt],
+    [{ ...good, processStart: async () => '9' }, findWt], [good, async () => '']];
+  for (const [fixture, findExecutable] of cases) {
+    await assert.rejects(focusMcodeInWindowsTerminal({ id: ID, ...fixture, findExecutable, spawn }), { message: MCODE_WT_FOCUS_ERROR });
+  }
+  await assert.rejects(focusMcodeInWindowsTerminal({ id: 'mvs_bad', ...good, findExecutable: findWt, spawn }), { message: MCODE_WT_FOCUS_ERROR });
+  assert.equal(calls.length, 1);
+  // The board open of a focusable row takes the same path.
+  const row = { provider: 'mcode', externalId: ID, surface: 'cli', canFocus: true };
+  assert.deepEqual(await openSwitchboardThread(row, { platform: 'win32', mcodeRecordsDir: good.recordsDir, startOf: good.processStart,
+    findExecutable: findWt, spawn }), { opened: true, method: 'mcode-wt-focus' });
+  assert.equal(calls.length, 2);
+});
+
+test('the Windows dashboard marks only a live session with an ASB Windows Terminal window as focusable', async (t) => {
+  const { recordsDir, processStart } = await focusFixture(t);
+  const dataDir = await temp(t), other = `mvs_${'e'.repeat(32)}`;
+  await mkdir(path.join(dataDir, 'v2', 'sqlite'), { recursive: true });
+  await writeFile(path.join(dataDir, 'v2', 'sqlite', 'runtime-state.sqlite'), '');
+  const session = (id, archived = 0) => ({ session_id: id, workspace_dir: CWD, title: 'Made-up', status: 'idle', archived,
+    created_at_ms: 1, updated_at_ms: Date.now(), extra_data_json: '{}', history_relative_dir: 'x' });
+  const query = async (file, sql) => sql.includes('select session_id, workspace_dir') ? [session(ID), session(other)] : [];
+  const load = (findExecutable) => loadMcodeDashboard({ dataDir, platform: 'win32', query, recordsDir, processStart, findExecutable,
+    liveSessions: async () => new Set() });
+  const rows = new Map((await load(findWt)).threads.map((row) => [row.externalId, row]));
+  assert.deepEqual([rows.get(ID).canFocus, rows.get(other).canFocus], [true, undefined]);
+  assert.equal((await load(async () => '')).threads.find((row) => row.externalId === ID).canFocus, undefined);
 });

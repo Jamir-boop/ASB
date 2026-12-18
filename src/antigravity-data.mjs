@@ -139,7 +139,7 @@ const execFileAsync = promisify(execFile);
 const START_CHECK_MS = 60_000;
 
 // PowerShell 5.1 drops the double quotes of a native argument, so the script goes as UTF-16LE base64.
-async function powershell(script, run) {
+export async function powershell(script, run = execFileAsync) {
   const command = Buffer.from(`$ProgressPreference='SilentlyContinue';${script}`, 'utf16le').toString('base64');
   const { stdout } = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', command],
     { windowsHide: true, timeout: 2000, maxBuffer: 4096 });
