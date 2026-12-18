@@ -53,13 +53,13 @@ test('keeps the canonical rate separate from a reseller in either order', () => 
   }
 });
 
-test('adds a bare alias when every qualified entry has the same rate, and leaves an ambiguous one unpriced', () => {
+test('adds a bare alias when every qualified entry has the same rate, and the lower median rate of resellers that differ', () => {
   const same = parseRateTable({ 'provider-a/example-model': rate(1), 'provider-b/example-model': rate(1) });
   assert.deepEqual(lookupRate(same, 'example-model'), lookupRate(same, 'provider-a/example-model'));
   const ambiguous = parseRateTable({ 'provider-a/example-model': rate(1), 'provider-b/example-model': rate(3) });
   assert.equal(lookupRate(ambiguous, 'provider-a/example-model').input, 1);
   assert.equal(lookupRate(ambiguous, 'provider-b/example-model').input, 3);
-  assert.equal(lookupRate(ambiguous, 'example-model'), null);
+  assert.equal(lookupRate(ambiguous, 'example-model').input, 1);
 });
 
 test('the disk form of a table gives the same table, and bad entries are dropped', () => {
@@ -91,9 +91,12 @@ test('first-party aliases resolve reseller differences, including old cached tab
   assert.deepEqual(table.get('mimo-v2.6-pro'), table.get('xiaomi_mimo/mimo-v2.6-pro'));
   const cached = Object.fromEntries([...table].filter(([key]) => key.includes('/')));
   assert.deepEqual(rateTableFromModels(cached).get('mimo-v2.6-pro'), table.get('xiaomi_mimo/mimo-v2.6-pro'));
-  assert.equal(parseRateTable({ 'x/test': rate(1), 'y/test': rate(2) }).has('test'), false);
-  assert.equal(parseRateTable({ 'gemini/test': rate(1), 'xai/test': rate(2) }).has('test'), false);
-  assert.equal(parseRateTable({ 'route/xai/test': rate(1), 'y/test': rate(2) }).has('test'), false);
+  // Resellers that differ: no alias in the table, and the lookup takes their lower median rate.
+  for (const document of [{ 'x/test': rate(2), 'y/test': rate(1) }, { 'gemini/test': rate(1), 'xai/test': rate(2) }, { 'route/xai/test': rate(1), 'y/test': rate(2) }]) {
+    const resellers = parseRateTable(document);
+    assert.equal(resellers.has('test'), false);
+    assert.equal(lookupRate(resellers, 'test').input, 1);
+  }
   assert.equal(parseRateTable({ 'x/test': rate(1), 'y/test': rate(1) }).get('test').input, 1);
   assert.equal(parseRateTable({ test: rate(3), 'gemini/test': rate(1), 'y/test': rate(2) }).get('test').input, 3);
 });
@@ -103,8 +106,8 @@ test('the entry of the model maker gives the rate when the qualified entries dif
   assert.equal(glm.get('glm-5.2').input, 1);
   const mimo = parseRateTable({ 'opencode_go/mimo-v2.6-pro': rate(1e-7, 3.625e-9), 'xiaomi_mimo/mimo-v2.6-pro': rate(1e-7, 3.6e-9) });
   assert.equal(mimo.get('mimo-v2.6-pro').cacheRead, 3.6e-9);
-  // DashScope is not DeepSeek, so a DeepSeek model with only a DashScope first-party entry stays Unpriced.
-  assert.equal(parseRateTable({ 'dashscope/deepseek-test': rate(1), 'y/deepseek-test': rate(2) }).has('deepseek-test'), false);
+  // DashScope is not DeepSeek, so a DeepSeek model with only resellers takes their lower median rate.
+  assert.equal(lookupRate(parseRateTable({ 'dashscope/deepseek-test': rate(2), 'y/deepseek-test': rate(1) }), 'deepseek-test').input, 1);
   assert.equal(parseRateTable({ 'dashscope/glm-test': rate(1), 'y/glm-test': rate(1) }).get('glm-test').input, 1);
 });
 
@@ -116,8 +119,8 @@ test('a prefix that LiteLLM does not know takes the rate of the bare name, with 
   // A key of the table wins over the bare name.
   assert.equal(lookupRate(table, 'openrouter/z-ai/glm-5.2').input, 4);
   assert.equal(lookupRate(table, 'deepseek-ai/deepseek-test').input, 1);
-  // Ambiguous, unknown, and bare family names stay Unpriced.
-  assert.equal(lookupRate(table, 'vendor/x-test'), null);
+  // Resellers that differ give the lower median rate; unknown and bare family names stay Unpriced.
+  assert.equal(lookupRate(table, 'vendor/x-test').input, 1);
   assert.equal(lookupRate(table, 'vendor/kimi-test'), null);
   assert.equal(priceTokens(parseRateTable({ opus: rate(1) }), 'vendor/opus', tokens), null);
 });
@@ -173,9 +176,70 @@ test('the disk form keeps the tier fields, an old entry gets null tier fields, a
   }
 });
 
-test('a bare alias needs the same tier rates too', () => {
-  const ambiguous = parseRateTable({ 'provider-a/tiered-model': TIERED, 'provider-b/tiered-model': { ...TIERED, output_cost_per_token_above_272k_tokens: 9e-6 } });
-  assert.equal(lookupRate(ambiguous, 'tiered-model'), null);
+test('a bare alias needs the same tier rates too, else resellers with the same base rates go by key', () => {
+  const ambiguous = parseRateTable({ 'provider-b/tiered-model': { ...TIERED, output_cost_per_token_above_272k_tokens: 9e-6 }, 'provider-a/tiered-model': TIERED });
+  assert.deepEqual(lookupRate(ambiguous, 'tiered-model'), lookupRate(ambiguous, 'provider-a/tiered-model'));
   const same = parseRateTable({ 'provider-a/tiered-model': TIERED, 'provider-b/tiered-model': { ...TIERED } });
   assert.deepEqual(lookupRate(same, 'tiered-model'), lookupRate(same, 'provider-a/tiered-model'));
+});
+
+test('a bare name sold only by resellers at different rates takes the lower median rate, with its bands', () => {
+  const band = { input_cost_per_token_above_200k_tokens: 9, output_cost_per_token_above_200k_tokens: 10 };
+  const table = parseRateTable({ 'r1/maker-flash-1': rate(4), 'r2/maker-flash-1': { ...rate(2), ...band }, 'r3/maker-flash-1': rate(1),
+    'r4/maker-flash-1': rate(3), 'r5/maker/maker-flash-1': rate(2, 0.5), 'deepseek/deepseek-test': rate(8), 'r1/deepseek-test': rate(1) });
+  // Sorted by input, then output, then key: r3 (1), r2 (2), r5 (2), r4 (3), r1 (4); the lower median is index floor(4 / 2) = 2, r5.
+  // r5 has no band, and r2 has the same input and output rates: item 5 fills the band from r2.
+  const median = lookupRate(table, 'maker-flash-1');
+  assert.deepEqual(median, { ...table.get('r5/maker/maker-flash-1'), above200k: table.get('r2/maker-flash-1').above200k });
+  assert.deepEqual(lookupRate(table, 'Other-Org/Maker-Flash-1'), median);
+  const even = parseRateTable({ 'a/even-model': rate(1), 'b/even-model': { ...rate(2), ...band }, 'c/even-model': rate(3), 'd/even-model': rate(4) });
+  assert.deepEqual(lookupRate(even, 'even-model').above200k, { input: 9, output: 10, cacheRead: null, cacheWrite: null, cacheWrite1h: null });
+  // The maker's own entry still wins.
+  assert.equal(lookupRate(table, 'deepseek-test').input, 8);
+  // A tier tag uses the band of the median rate.
+  assert.equal(lookupRate(even, 'even-model[200k+]').input, 9);
+});
+
+test('a free variant has the rate of its paid model, else it stays Unpriced', () => {
+  const table = parseRateTable({ 'maker-pro': rate(2, 0.2), 'a/maker-flash-1017': rate(1), 'b/maker-flash-1017': rate(3), 'zero-free': rate(0) });
+  assert.deepEqual(lookupRate(table, 'vendor/maker-pro:free'), table.get('maker-pro'));
+  assert.deepEqual(lookupRate(table, 'maker-pro-free'), table.get('maker-pro'));
+  assert.equal(lookupRate(table, 'vendor/maker-flash-1017-free').input, 1);
+  assert.equal(lookupRate(table, 'hungerg-free'), null);
+  assert.equal(lookupRate(table, 'opus:free'), null);
+  // A free model that has its own rate keeps it.
+  assert.equal(lookupRate(table, 'zero-free').input, 0);
+});
+
+test('a name with no rate tries -latest and -thinking off, -preview on, then its newest dated bare key', () => {
+  const table = parseRateTable({ 'maker-3': rate(1), 'maker-3.1-pro-preview': rate(2), 'maker-3.1-pro-preview-latest': rate(9),
+    'claude-test-4-20250514': rate(3), 'claude-test-4-20250201': rate(4), 'claude-test-4-2025-06-01': rate(5), 'claude-test-4-2025060': rate(6),
+    'opus-20240229': rate(7), 'r1/maker-3.1-pro': rate(8), 'r2/maker-3.1-pro': rate(9) });
+  assert.equal(lookupRate(table, 'maker-3-latest').input, 1);
+  assert.equal(lookupRate(table, 'maker-3-thinking').input, 1);
+  // A -preview key wins over the reseller median of the bare name.
+  assert.equal(lookupRate(table, 'maker-3.1-pro').input, 2);
+  assert.equal(lookupRate(table, 'vendor/maker-3.1-pro').input, 2);
+  // The largest date of the bare keys: 2025-06-01 beats 20250514; 7 digits are no date.
+  assert.equal(lookupRate(table, 'claude-test-4').input, 5);
+  // A key of the table is never replaced by a variant.
+  assert.equal(lookupRate(table, 'claude-test-4-20250201').input, 4);
+  for (const family of ['opus', 'sonnet', 'haiku', 'fable', 'synthetic', 'opus-latest']) assert.equal(lookupRate(table, family), null, family);
+});
+
+test('a missing cache rate or band of a bare name comes from same-priced keys of that name that agree', () => {
+  const band = (input) => ({ input_cost_per_token_above_200k_tokens: input, output_cost_per_token_above_200k_tokens: input * 2 });
+  const table = parseRateTable({ 'claude-test-4-5': rate(3), 'vertex/claude-test-4-5': { ...rate(3, 0.3), ...band(6), cache_creation_input_token_cost: 4 },
+    'bedrock/claude-test-4-5': { ...rate(3), ...band(6) }, 'cheap/claude-test-4-5': { ...rate(2, 0.1), ...band(5) },
+    'gem-3-pro': rate(2), 'a/gem-3-pro': rate(2, 0.2), 'b/gem-3-pro': rate(2, 0.25),
+    'set-model': rate(1, 0.5), 'a/set-model': rate(1, 0.1) });
+  const filled = lookupRate(table, 'claude-test-4-5');
+  assert.deepEqual([filled.cacheRead, filled.cacheWrite, filled.above200k.input], [0.3, 4, 6]);
+  // The source keys do not change.
+  assert.equal(table.get('bedrock/claude-test-4-5').cacheRead, null);
+  // Same-priced keys that disagree fill nothing; a set field never changes.
+  assert.equal(lookupRate(table, 'gem-3-pro').cacheRead, null);
+  assert.equal(lookupRate(table, 'set-model').cacheRead, 0.5);
+  // The disk form keeps the filled rates.
+  assert.deepEqual(rateTableFromModels(JSON.parse(JSON.stringify(rateTableModels(table)))), table);
 });

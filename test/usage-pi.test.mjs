@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parsePiLine } from '../src/usage-pi.mjs';
+import { parsePiLine, piUsageFormat } from '../src/usage-pi.mjs';
 import { parseRateTable, priceTokens } from '../src/usage-pricing.mjs';
 
 const timestamp = '2026-10-20T12:00:00Z';
@@ -31,9 +31,38 @@ test('Pi usage is priced by its bare model name, and two providers keep two dedu
   assert.notEqual(parse(entry('openrouter'))[0].dedupeKey, record.dedupeKey);
 });
 
-test('tool and summary entries have no model attribution', () => {
+test('tool results have no model; a summary with no earlier model in its file stays Tools/summaries', () => {
   check({ ...identity, type: 'message', message: { role: 'toolResult', usage } }, 'Tools/summaries');
   for (const type of ['compaction', 'branch_summary']) check({ ...identity, type, usage }, 'Tools/summaries');
+});
+
+test('a summary takes its own provider and model, else the model of the newest earlier message of the file', () => {
+  const state = piUsageFormat.initialState();
+  const line = (entry) => parsePiLine(JSON.stringify(entry), state);
+  const summaryKey = (id) => JSON.stringify(['pi', id, timestamp, 'Tools/summaries']);
+  assert.deepEqual(line({ id: 'c0', timestamp, type: 'compaction', usage }).map((record) => record.model), ['Tools/summaries']);
+  line({ id: 'm1', timestamp, type: 'message', message: { ...message, model: 'model-old' } });
+  line({ id: 'm2', timestamp, type: 'message', message: { ...message, model: 'model-a', responseModel: 'model-b' } });
+  line({ id: 't1', timestamp, type: 'message', message: { role: 'toolResult', usage } });
+  const [compaction] = line({ id: 'c1', timestamp, type: 'compaction', usage });
+  assert.deepEqual([compaction.model, compaction.dedupeKey], ['model-b', summaryKey('c1')]);
+  const [own] = line({ id: 'b1', timestamp, type: 'branch_summary', provider: 'provider-test', model: 'model-own', usage });
+  assert.deepEqual([own.model, own.dedupeKey], ['model-own', summaryKey('b1')]);
+  // The state is valid for the scan cache.
+  assert.ok(piUsageFormat.validState(JSON.parse(JSON.stringify(state))));
+  assert.ok(!piUsageFormat.validState(null));
+});
+
+test('messages, usage entries, and branch summaries are one model call each and get the tier tag; a compaction can join two', () => {
+  const big = { input: 250_000, cacheRead: 60_000, cacheWrite: 1, output: 8 };
+  const state = piUsageFormat.initialState();
+  const [assistant] = parsePiLine(JSON.stringify({ ...identity, type: 'message', message: { ...message, usage: big } }), state);
+  assert.deepEqual([assistant.model, assistant.dedupeKey], ['model-test[272k+]', JSON.stringify(['pi', identity.id, timestamp, 'provider-test/model-test'])]);
+  const [usageEntry] = parsePiLine(JSON.stringify({ ...identity, type: 'usage', provider: 'provider-test', model: 'model-test', usage: { ...big, input: 140_000 } }), state);
+  assert.equal(usageEntry.model, 'model-test[200k+]');
+  assert.equal(parsePiLine(JSON.stringify({ ...identity, type: 'branch_summary', usage: big }), state)[0].model, 'model-test[272k+]');
+  assert.equal(parsePiLine(JSON.stringify({ ...identity, type: 'compaction', usage: big }), state)[0].model, 'model-test');
+  assert.equal(parsePiLine(JSON.stringify({ ...identity, type: 'message', message: { role: 'toolResult', usage: big } }), state)[0].model, 'Tools/summaries');
 });
 
 test('only the Entry union with valid identity, time, and usage is accepted', () => {

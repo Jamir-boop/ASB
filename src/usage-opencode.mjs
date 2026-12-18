@@ -3,6 +3,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { loadNativeSqlite, querySqliteJson } from './codex-data.mjs';
+import { tierModel } from './usage-pricing.mjs';
 import { createYielder } from './usage-scan-cache.mjs';
 
 // shortcut: node:sqlite is synchronous, so a page on a cold disk can still block the event loop for about 0.1 s (the largest row alone
@@ -22,7 +23,8 @@ export async function openCodeDatabases(dataDir) {
 
 export function openCodeUsageSql(sinceMs, { table = 'session_message', timeCreated = true, paged = false, sessionColumn = false } = {}) {
   const at = timeCreated ? "coalesce(json_extract(data, '$.time.created'), time_created)" : "json_extract(data, '$.time.created')";
-  const role = table === 'session_message' ? "type = 'assistant'" : "json_extract(data, '$.role') = 'assistant'";
+  // A compaction row is the model call of a summary; its token counts have the same fields.
+  const role = table === 'session_message' ? "type in ('assistant', 'compaction')" : "json_extract(data, '$.role') = 'assistant'";
   return `select id, json_extract(data, '$.tokens.input') as input, json_extract(data, '$.tokens.output') as output,
     json_extract(data, '$.tokens.reasoning') as reasoning, json_extract(data, '$.tokens.cache.read') as cache_read,
     json_extract(data, '$.tokens.cache.write') as cache_write,
@@ -49,7 +51,8 @@ export async function readOpenCodeUsage(dataDir, sinceMs, { query = querySqliteJ
         if (seen.has(row.id)) continue;
         seen.add(row.id);
       }
-      records.push({ app: 'opencode', timestampMs, model: row.model, tokens, dedupeKey: null,
+      // A message holds the tokens of its last step, one model call.
+      records.push({ app: 'opencode', timestampMs, model: tierModel(row.model, tokens.uncached + tokens.cacheRead + tokens.cacheWrite), tokens, dedupeKey: null,
         ...(typeof row.session === 'string' && row.session ? { session: row.session } : {}) });
     }
   };

@@ -53,6 +53,49 @@ export const mergeRecords = (records, list) => {
   return grew;
 };
 
+// The apps whose record models changed: tier tags, and the models of Antigravity and Pi summary records.
+export const RENAMED_APPS = new Set(['opencode', 'pi', 'mcode', 'antigravity']);
+
+// For each (hour, app) of a renamed app in `fresh` (a complete view of those hours): the larger total of `records` keeps
+// only what `fresh` does not have, on the keys whose own count is above `fresh`, in model order. Each such key becomes its
+// `fresh` count plus its share. Without a rename this equals the merge by the larger value per key, except when a key grew
+// while another lost tokens in the same hour; with a rename the old model does not count two times. The record objects of
+// `records` do not change, so a copy of the Map is enough for a view. Returns whether anything changed.
+export function rekeyRecords(records, fresh) {
+  const zero = () => Object.fromEntries(TOKEN_TYPES.map((type) => [type, 0]));
+  const groups = new Map();
+  for (const record of fresh) {
+    if (!RENAMED_APPS.has(record.app)) continue;
+    const id = `${record.hourMs}\0${record.app}`;
+    let group = groups.get(id);
+    if (!group) groups.set(id, group = { fresh: new Map(), left: zero(), old: [] });
+    group.fresh.set(record.model, record.tokens);
+    for (const type of TOKEN_TYPES) group.left[type] -= record.tokens[type];
+  }
+  for (const [key, record] of records) {
+    const group = groups.get(`${record.hourMs}\0${record.app}`);
+    if (!group) continue;
+    group.old.push([key, record]);
+    for (const type of TOKEN_TYPES) group.left[type] += record.tokens[type];
+  }
+  let changed = false;
+  for (const { fresh: live, left, old } of groups.values()) {
+    for (const [key, record] of old.sort((a, b) => text(a[1].model, b[1].model))) {
+      const now = live.get(record.model);
+      const tokens = Object.fromEntries(TOKEN_TYPES.map((type) => {
+        const share = Math.max(0, Math.min(record.tokens[type] - (now?.[type] ?? 0), left[type]));
+        left[type] -= share;
+        return [type, (now?.[type] ?? 0) + share];
+      }));
+      if (TOKEN_TYPES.every((type) => tokens[type] === record.tokens[type])) continue;
+      changed = true;
+      if (TOKEN_TYPES.some((type) => tokens[type] > 0)) records.set(key, { ...record, tokens });
+      else records.delete(key);
+    }
+  }
+  return changed;
+}
+
 // Code-point order, so the same records give the same file on every machine.
 const text = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 export const sortedTuples = (records) => [...records].sort((a, b) => a.hourMs - b.hourMs || text(a.app, b.app) || text(a.model, b.model)).map(toTuple);

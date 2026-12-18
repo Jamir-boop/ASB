@@ -4,6 +4,15 @@ ASB has its own release series.
 
 ## Unreleased
 
+- Changed: Usage prices a free model variant (`:free`, `-free`) at the API price of its paid model. A model that only resellers sell, at different prices, gets the lower median reseller price (before, it was Unpriced). A name with no price tries the name without `-latest` or `-thinking`, with `-preview`, and its newest dated name (for example `claude-sonnet-4-20250514`). A missing cache price or long-request price comes from other entries of the same model with the same input and output prices when they agree.
+- Changed: OpenCode, MiniMax Code, Antigravity, and Pi usage gets the long-request prices (above 200,000 and 272,000 prompt tokens) per model call, as Codex and Claude. Grok does not, because one Grok record holds a whole turn.
+- Fixed: Antigravity usage with a model ID that ASB does not know takes the model name of its generation, not `antigravity-model-<id>` (Unpriced).
+- Fixed: A Pi compaction or branch summary takes the model of the session (its own, else the model of the message before it), not `Tools/summaries` (Unpriced).
+- Fixed: OpenCode compaction calls count in Usage.
+- Fixed: A model that this version renames (tier tags and the new Antigravity and Pi models) does not count two times in an hour that the usage ledger already has. Member copies and imports use the same rule.
+- Fixed: In a time zone with a 30- or 45-minute offset, a member, imported, or ledger-only usage hour that crosses a day or hour edge goes to the two buckets by its minutes.
+- Fixed: With no saved profiles, the built-in Codex profile uses an absolute `CODEX_HOME`, and the built-in Claude profile reads its transcripts from `<CLAUDE_CONFIG_DIR>/projects`.
+- Fixed: The usage scan reads a grown transcript again from the start when the bytes before its saved position changed. Before, it checked only the first 64 bytes.
 - Changed: The MiniMax Code icon on the board, in the top bar, and in the phone app is the official MiniMax Code symbol, in the same gray as the other app marks.
 - Fixed: A Working CLI session no longer offers Resume on the board, the widget, or the phone: ASB refuses that resume as live, so the click failed with "Action failed".
 - Changed: AI accounts can always send messages to sessions. The "Send messages to sessions" switch of each account and `asb connector pair --message` are gone. "Send messages from phones" in Preferences > Phone still turns all messages off.

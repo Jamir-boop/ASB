@@ -9,7 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { mkdtemp, mkdir, writeFile, readFile, rm, stat, chmod, symlink, link } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { AppSourceRegistry, MAX_APP_SOURCES, appSourcesRevision, numberAppSources, sourceName, validateSourceLauncher } from '../src/app-sources.mjs';
+import { AppSourceRegistry, MAX_APP_SOURCES, appSourcesRevision, defaultAppSources, numberAppSources, sourceName, validateSourceLauncher } from '../src/app-sources.mjs';
 const FIXED_SOURCE_IDS = ['opencode', 'antigravity', 'pi', 'mcode'];
 import { buildSwitchboardDashboard, createSwitchboardServer, loadSwitchboardDashboard, openSwitchboardThread, PendingTracker } from '../src/switchboard.mjs';
 
@@ -147,6 +147,25 @@ test('source edits validate local app paths, protect defaults, and save only ASB
   assert.equal((await registry.read())[0].enabled, false);
   await registry.remove(added.id);
   assert.equal((await registry.read()).length, 6);
+});
+
+test('the built-in Codex and Claude sources follow an absolute CODEX_HOME and CLAUDE_CONFIG_DIR; a saved file keeps its folders', async (t) => {
+  const { homeDir } = await fixture(t);
+  const pick = (sources) => [sources.find((item) => item.id === 'codex').dataDir, sources.find((item) => item.id === 'claude-desktop-code').projectsDir];
+  const codexHome = path.join(homeDir, 'codex-home');
+  const claudeHome = path.join(homeDir, 'claude-home');
+  const defaults = [path.join(homeDir, '.codex'), path.join(homeDir, '.claude', 'projects')];
+  assert.deepEqual(pick(defaultAppSources({ homeDir, env: {}, platform: 'linux' })), defaults);
+  assert.deepEqual(pick(defaultAppSources({ homeDir, env: { CODEX_HOME: 'relative', CLAUDE_CONFIG_DIR: '' }, platform: 'linux' })), defaults);
+  const env = { CODEX_HOME: `${codexHome}/`, CLAUDE_CONFIG_DIR: claudeHome };
+  assert.deepEqual(pick(defaultAppSources({ homeDir, env, platform: 'linux' })), [codexHome, path.join(claudeHome, 'projects')]);
+  // The same env gives the same paths to every registry (the engine service and the board's engine).
+  const first = new AppSourceRegistry({ homeDir, env, platform: 'linux', discoverPersonal: false });
+  assert.deepEqual(pick(await first.read()), [codexHome, path.join(claudeHome, 'projects')]);
+  // A saved file keeps the folders it has, with or without the env.
+  await mkdir(path.dirname(first.configPath), { recursive: true });
+  await writeFile(first.configPath, JSON.stringify({ version: 1, sources: defaultAppSources({ homeDir, env: {}, platform: 'linux' }).map(({ color, showMarker, ...item }) => item) }));
+  assert.deepEqual(pick(await new AppSourceRegistry({ homeDir, env, platform: 'linux', discoverPersonal: false }).read()), defaults);
 });
 
 test('version 1 settings without colors or marker flags gain defaults without changing stored settings or profile IDs', async (t) => {

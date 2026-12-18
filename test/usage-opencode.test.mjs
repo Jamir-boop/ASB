@@ -71,7 +71,7 @@ test('SQL uses JSON fields, never a bare data value, for both table layouts', ()
     assert.match(sql, new RegExp(`>= ${SINCE}`));
     assert.match(sql, /rowid > \? and rowid <= \?/);
     assert.equal(sql.includes('time_created'), timeCreated);
-    assert.ok(sql.includes(table === 'message' ? "json_extract(data, '$.role') = 'assistant'" : "type = 'assistant'"));
+    assert.ok(sql.includes(table === 'message' ? "json_extract(data, '$.role') = 'assistant'" : "type in ('assistant', 'compaction')"));
   }
 });
 
@@ -135,4 +135,21 @@ test('database discovery skips links and non-files', { skip: process.platform ==
   await fs.symlink(path.join(dir, 'opencode.db'), path.join(dir, 'opencode-link.db'));
   await fs.mkdir(path.join(dir, 'opencode-folder.db'));
   assert.equal((await readOpenCodeUsage(dir, SINCE)).length, 3);
+});
+
+test('compaction rows with token counts count once with the message table, and each record has the tier of its prompt', { skip: !DatabaseSync }, async (t) => {
+  const dir = await folder(t);
+  const db = new DatabaseSync(path.join(dir, 'opencode.db'));
+  db.exec('create table session_message (id text, type text, time_created integer, data text); create table message (id text, data text, time_created integer)');
+  const row = (id, type, data) => db.prepare('insert into session_message values (?, ?, ?, ?)').run(id, type, SINCE, JSON.stringify(data));
+  row('c1', 'compaction', { tokens: { input: 150_000, output: 5, cache: { read: 60_000, write: 0 } }, model: { id: 'claude-test-5' } });
+  row('c2', 'compaction', { model: { id: 'claude-test-5' } });
+  row('a1', 'assistant', { tokens: { input: 10, output: 5 }, model: { id: 'claude-test-5' } });
+  row('u1', 'user', { tokens: { input: 10, output: 5 }, model: { id: 'claude-test-5' } });
+  // The same compaction in the old message table counts once.
+  db.prepare('insert into message values (?, ?, ?)').run('c1', JSON.stringify({ role: 'assistant', tokens: { input: 150_000, output: 5 }, modelID: 'claude-test-5' }), SINCE);
+  db.close();
+  const records = await readOpenCodeUsage(dir, SINCE);
+  assert.deepEqual(records.map(({ model, tokens }) => [model, tokens.uncached, tokens.cacheRead]),
+    [['claude-test-5[200k+]', 150_000, 60_000], ['claude-test-5', 10, 0]]);
 });

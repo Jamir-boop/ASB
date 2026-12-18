@@ -70,3 +70,13 @@ test('a missing mcode database gives no files or records', async (t) => {
   assert.deepEqual(await mcodeDatabases(dataDir), []);
   assert.deepEqual(await readMcodeUsage(dataDir, 0), []);
 });
+
+test('each mcode row is one model call: its prompt size gives the tier tag', async (t) => {
+  const { dataDir, file } = await fixture(t);
+  const database = new DatabaseSync(file);
+  database.prepare('insert into local_runtime_token_usage values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(6, ID, 'synthetic/model', NOW - 500, 100_000, 10, 0, 150_000, 30_000, 0, 'PRIVATE_RAW');
+  database.close();
+  const records = await readMcodeUsage(dataDir, NOW - 3000);
+  assert.deepEqual(records.map((record) => record.model), ['synthetic/model', 'synthetic/model', 'synthetic/model[272k+]']);
+});

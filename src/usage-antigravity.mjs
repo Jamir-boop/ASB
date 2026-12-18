@@ -2,6 +2,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { loadNativeSqlite } from './codex-data.mjs';
+import { tierModel } from './usage-pricing.mjs';
 import { createYielder } from './usage-scan-cache.mjs';
 
 // One frozen empty result without node:sqlite: the same array at each scan lets the usage engine keep its summed parts.
@@ -86,8 +87,9 @@ function modelName(name, id) {
     return normalized.startsWith('claude-')
       ? normalized.replace(/^claude-(4(?:\.\d+)?)-(sonnet|opus|haiku)/, 'claude-$2-$1').replaceAll('.', '-') : normalized;
   }
-  return MODEL_IDS[id] ?? (id > 0 ? `antigravity-model-${id}` : '');
+  return MODEL_IDS[id] ?? '';
 }
+const unknownModel = (id) => id > 0 ? `antigravity-model-${id}` : '';
 
 function metadata(bytes, step) {
   const root = fields(bytes);
@@ -104,6 +106,7 @@ function metadata(bytes, step) {
   }
   return {
     model: modelName(textAt(model, step ? 12 : 19) || textAt(model, step ? 8 : 21), numberAt(model, step ? 1 : 3)),
+    modelId: numberAt(model, step ? 1 : 3),
     timestampMs: step ? timestamp(nested(data, 8)) ?? timestamp(nested(data, 1)) : timestamp(nested(nested(data, 9), 4)),
     usages,
   };
@@ -130,7 +133,7 @@ function usageCandidates(generations, steps, trajectoryTimestamp, fallbackTimest
         records.push({
           record: { app: 'antigravity', timestampMs: entry.timestampMs ?? trajectoryTimestamp ?? fallbackTimestamp,
             model: MODEL_IDS[numberAt(usage, 1)] || entry.model || (source === 'step' ? generationModels.get(idx) : '')
-              || modelName('', numberAt(usage, 1)) || 'antigravity-unknown', tokens, dedupeKey: null },
+              || unknownModel(entry.modelId) || unknownModel(numberAt(usage, 1)) || 'antigravity-unknown', tokens, dedupeKey: null },
           keys, timestampQuality: entry.timestampMs !== null ? 2 : trajectoryTimestamp !== null ? 1 : 0,
         });
       }
@@ -271,8 +274,9 @@ export async function readAntigravityUsage(roots, sinceMs, { cache = new Map(), 
       if (index % 256 === 255) await pause();
     }
   }
-  const result = groups.flatMap((group, index) => group.parent === index && group.record.timestampMs >= sinceMs
-    ? [{ ...group.record, model: group.record.model.replace(/-(?:low|medium|high)$/, '') }] : []);
+  // Each usage is one model call: the tier tag comes from its prompt size, after the merge of its copies.
+  const result = groups.flatMap(({ parent, record }, index) => parent === index && record.timestampMs >= sinceMs
+    ? [{ ...record, model: tierModel(record.model.replace(/-(?:low|medium|high)$/, ''), record.tokens.uncached + record.tokens.cacheRead + record.tokens.cacheWrite) }] : []);
   lastResults.set(cache, { signature, result });
   return result;
 }

@@ -55,22 +55,56 @@ function stripVariantSuffix(key) {
 const MAKER_PROVIDERS = { Google: 'gemini', xAI: 'xai', 'Xiaomi MiMo': 'xiaomi_mimo', 'Moonshot AI': 'moonshot', 'Z.ai': 'zai',
   Qwen: 'dashscope', DeepSeek: 'deepseek', MiniMax: 'minimax', 'Mistral AI': 'mistral' };
 
+const FILL_FIELDS = ['cacheRead', 'cacheWrite', 'cacheWrite1h', 'above200k', 'above272k'];
+const sameValue = (field, a, b) => field.startsWith('above') ? sameBand(a, b) : a === b;
+
+// Each missing cache rate or band of a bare name's rate comes from the other keys of that bare name with the same input and
+// output rates, when all of them that have the field agree on it. A field that is set never changes.
+function fillMissing(rate, others) {
+  let filled = rate;
+  const same = others.filter((other) => other !== rate && other.input === rate.input && other.output === rate.output);
+  for (const field of FILL_FIELDS) {
+    if (rate[field] !== null) continue;
+    const values = same.map((other) => other[field]).filter((value) => value !== null);
+    if (values.length && values.every((value) => sameValue(field, value, values[0]))) {
+      if (filled === rate) filled = { ...rate };
+      filled[field] = values[0];
+    }
+  }
+  return filled;
+}
+
+// The rate of each bare name that only resellers sell, at differing rates. The lookup tries it last, after the name variants.
+const resellerMedians = new WeakMap();
+
 function addBareAliases(table) {
-  const candidates = new Map();
+  const medians = new Map();
+  resellerMedians.set(table, medians);
+  const groups = new Map();
   for (const [key, rate] of table) {
     const alias = bareModelName(key);
-    if (!alias || alias === key || table.has(alias)) continue;
-    if (!candidates.has(alias)) candidates.set(alias, []);
-    candidates.get(alias).push({ key, rate });
+    if (!alias) continue;
+    if (!groups.has(alias)) groups.set(alias, []);
+    groups.get(alias).push({ key, rate });
   }
-  for (const [alias, entries] of candidates) {
-    if (entries.every(({ rate }) => sameTokenRates(rate, entries[0].rate))) table.set(alias, entries[0].rate);
-    else {
-      // The rate of the model's own company resolves reseller differences without guessing between resellers.
+  for (const [alias, entries] of groups) {
+    let chosen = table.get(alias);
+    let target = table;
+    if (!chosen) {
+      // The rate of the model's own company resolves reseller differences.
       const provider = MAKER_PROVIDERS[modelMaker(alias)];
       const own = provider && entries.find(({ key }) => key === `${provider}/${alias}`);
-      if (own) table.set(alias, own.rate);
+      if (entries.every(({ rate }) => sameTokenRates(rate, entries[0].rate))) chosen = entries[0].rate;
+      else if (own) chosen = own.rate;
+      else {
+        // Resellers only: the lower median entry by input rate, then output rate, then key.
+        const sorted = [...entries].sort((a, b) => a.rate.input - b.rate.input || a.rate.output - b.rate.output || (a.key < b.key ? -1 : 1));
+        chosen = sorted[Math.floor((sorted.length - 1) / 2)].rate;
+        target = medians;
+      }
     }
+    const filled = fillMissing(chosen, entries.map(({ rate }) => rate));
+    if (filled !== target.get(alias)) target.set(alias, filled);
   }
 }
 
@@ -142,15 +176,46 @@ function tierRate(base, tag) {
   return tag.includes('1h') ? { ...rate, cacheWrite: rate.cacheWrite1h ?? rate.cacheWrite } : rate;
 }
 
+// The newest dated bare key of each name: `<name>-YYYYMMDD` or `<name>-YYYY-MM-DD`.
+const datedKeys = new WeakMap();
+function newestDated(table, name) {
+  let index = datedKeys.get(table);
+  if (!index) {
+    datedKeys.set(table, index = new Map());
+    for (const key of table.keys()) {
+      const match = !key.includes('/') && /^(.+)-(\d{8}|\d{4}-\d{2}-\d{2})$/.exec(key);
+      if (!match) continue;
+      const date = match[2].replaceAll('-', '');
+      if (!index.has(match[1]) || date > index.get(match[1]).date) index.set(match[1], { date, key });
+    }
+  }
+  return index.get(name)?.key;
+}
+
+// The rate of a normalized name without its variant: the key, else its bare name. A name with no rate tries, in order, the
+// paid model of a free variant, the name without `-latest` or `-thinking`, with `-preview`, its newest dated bare key, and
+// the lower median rate of its resellers.
+function baseRate(table, key) {
+  const bareName = bareModelName(key);
+  if (bareName.length === 0 || UNPRICEABLE_MODELS.has(bareName)) return null;
+  // A prefix that LiteLLM does not know (z-ai/glm-5.2) takes the rate of the bare name, which the maker rule chose.
+  const rate = table.get(key) ?? table.get(bareName);
+  if (rate) return rate;
+  const free = /(?::|-)free$/.exec(key);
+  if (free) return baseRate(table, key.slice(0, free.index));
+  const plain = /-(?:latest|thinking)$/.exec(key);
+  const variant = (plain && baseRate(table, key.slice(0, plain.index))) || (!key.endsWith('-preview') && baseRate(table, `${key}-preview`));
+  if (variant) return variant;
+  const dated = newestDated(table, bareName);
+  return (dated && table.get(dated)) || resellerMedians.get(table)?.get(bareName) || null;
+}
+
 export function lookupRate(table, model) {
   let resolved = resolvedRates.get(table);
   if (!resolved) resolvedRates.set(table, resolved = new Map());
   let rate = resolved.get(model);
   if (rate === undefined) {
-    const key = stripVariantSuffix(normalizeRateKey(model));
-    const bareName = bareModelName(key);
-    // A prefix that LiteLLM does not know (z-ai/glm-5.2) takes the rate of the bare name, which the maker rule chose.
-    rate = bareName.length === 0 || UNPRICEABLE_MODELS.has(bareName) ? null : table.get(key) ?? table.get(bareName) ?? null;
+    rate = baseRate(table, stripVariantSuffix(normalizeRateKey(model)));
     const tag = TIER_TAG.exec(model.trim())?.[0];
     if (rate && tag) rate = tierRate(rate, tag);
     resolved.set(model, rate);

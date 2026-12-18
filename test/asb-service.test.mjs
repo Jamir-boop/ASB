@@ -892,7 +892,7 @@ test('a read right after the engine listens gets rows with a machine ID, so the 
   const f = await fixture(t);
   // The Claude app folder and a CLI transcript give the first scan one synthetic row.
   await mkdir(path.join(f.env.XDG_CONFIG_HOME, 'Claude'), { recursive: true });
-  const projects = path.join(f.home, '.claude/projects/project');
+  const projects = path.join(f.env.CLAUDE_CONFIG_DIR, 'projects/project');
   await mkdir(projects, { recursive: true });
   const at = (offsetMs) => new Date(Date.now() + offsetMs).toISOString();
   await writeFile(path.join(projects, 'first-read.jsonl'), [
@@ -1349,7 +1349,7 @@ test('the engine stop request publishes its quit marker before runtime removal',
 test('the engine keeps a usage ledger in its config folder, starts it after the group, and saves it first when it stops', { timeout: 20_000 }, async (t) => {
   const f = await fixture(t);
   await mkdir(path.join(f.env.XDG_CONFIG_HOME, 'Claude'), { recursive: true });
-  const projects = path.join(f.home, '.claude/projects/project');
+  const projects = path.join(f.env.CLAUDE_CONFIG_DIR, 'projects/project');
   await mkdir(projects, { recursive: true });
   const atMs = Date.now() - 60 * 60_000;
   await writeFile(path.join(projects, 'usage.jsonl'), `${JSON.stringify({ type: 'assistant', timestamp: new Date(atMs).toISOString(), requestId: 'r-1',
@@ -1380,7 +1380,7 @@ test('the engine keeps a usage ledger in its config folder, starts it after the 
 test('the engine has daily usage backups in its config folder, and asb usage backup now writes one private file there', { timeout: 20_000 }, async (t) => {
   const f = await fixture(t);
   await mkdir(path.join(f.env.XDG_CONFIG_HOME, 'Claude'), { recursive: true });
-  const projects = path.join(f.home, '.claude/projects/project');
+  const projects = path.join(f.env.CLAUDE_CONFIG_DIR, 'projects/project');
   await mkdir(projects, { recursive: true });
   await writeFile(path.join(projects, 'usage.jsonl'), `${JSON.stringify({ type: 'assistant', timestamp: new Date(Date.now() - 60 * 60_000).toISOString(), requestId: 'r-1',
     message: { id: 'm-1', model: 'claude-test-5', content: [], usage: { input_tokens: 10, cache_read_input_tokens: 1000, cache_creation_input_tokens: 50, output_tokens: 7 } } })}\n`);

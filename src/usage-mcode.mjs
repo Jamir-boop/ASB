@@ -1,6 +1,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { querySqliteJson } from './codex-data.mjs';
+import { tierModel } from './usage-pricing.mjs';
 
 const number = (value) => Number.isFinite(Number(value)) && Number(value) > 0 ? Math.trunc(Number(value)) : 0;
 
@@ -25,7 +26,8 @@ export async function readMcodeUsage(dataDir, sinceMs, { query = querySqliteJson
         const tokens = { uncached: number(row.input), cacheRead: number(row.cache_read), cacheWrite: number(row.cache_write),
           output: number(row.output) + number(row.reasoning) };
         if (!Object.values(tokens).some((count) => count > 0)) continue;
-        records.push({ app: 'mcode', timestampMs, model: row.model, tokens, dedupeKey: null,
+        // A row is one model call.
+        records.push({ app: 'mcode', timestampMs, model: tierModel(row.model, tokens.uncached + tokens.cacheRead + tokens.cacheWrite), tokens, dedupeKey: null,
           ...(typeof row.session === 'string' && row.session ? { session: row.session } : {}) });
       }
     } catch { /* An unreadable database gives no usage. */ }

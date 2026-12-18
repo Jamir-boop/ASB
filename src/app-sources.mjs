@@ -59,11 +59,13 @@ export async function validateSourceLauncher(launcher, platform = process.platfo
   return value;
 }
 
+// The built-in Codex and Claude sources follow an absolute CODEX_HOME and CLAUDE_CONFIG_DIR. A saved sources.json keeps its own folders.
 export function defaultAppSources({ homeDir = os.homedir(), env = process.env, platform = process.platform } = {}) {
+  const absoluteEnv = (name) => typeof env[name] === 'string' && path.isAbsolute(env[name]) ? path.resolve(env[name]) : '';
   return [
-    { id: 'codex', provider: 'codex', label: 'Codex', dataDir: path.join(homeDir, '.codex'), launcher: '', enabled: true, builtin: true },
+    { id: 'codex', provider: 'codex', label: 'Codex', dataDir: absoluteEnv('CODEX_HOME') || path.join(homeDir, '.codex'), launcher: '', enabled: true, builtin: true },
     { id: 'claude-desktop-code', provider: 'claude-desktop-code', label: 'Claude Desktop Code',
-      dataDir: defaultClaudeAppDir(platform, homeDir, env), projectsDir: path.join(homeDir, '.claude', 'projects'),
+      dataDir: defaultClaudeAppDir(platform, homeDir, env), projectsDir: path.join(absoluteEnv('CLAUDE_CONFIG_DIR') || path.join(homeDir, '.claude'), 'projects'),
       launcher: '', enabled: true, builtin: true },
     { id: 'opencode', provider: 'opencode', label: 'OpenCode',
       dataDir: path.join(env.XDG_DATA_HOME || path.join(homeDir, '.local', 'share'), 'opencode'), launcher: '', enabled: true, builtin: true },

@@ -41,7 +41,8 @@ test('a grown file reads only its new bytes, with the model carried over', async
   const partial = count(usage(10, 7), usage(120, 32), 3000);
   await fs.appendFile(file, tail + partial);
   const second = await scanFile(file, await fs.stat(file), first, 'codex', { stats });
-  assert.equal(stats.bytesRead - (head.length + 64), 64 + tail.length + partial.length);
+  // The head guard and the tail guard (64 bytes each), then the new bytes.
+  assert.equal(stats.bytesRead - (head.length + 64), 2 * 64 + tail.length + partial.length);
   assert.equal(second.offset, head.length + tail.length);
   assert.equal(sum(second), 25);
   assert.equal(second.records[0][1], 'gpt-test-1');
@@ -294,4 +295,57 @@ test('the cache keeps its tier start and is dropped for another one', async (t) 
   await saveUsageCache(file, cache, { tiersFromMs: at });
   assert.deepEqual(await loadUsageCache(file, { tiersFromMs: at }), cache);
   assert.deepEqual(await loadUsageCache(file, { tiersFromMs: at + 3_600_000 }), new Map());
+});
+
+test('a grown file resumes only when the 64 bytes before its offset, ending in a newline, did not change', async (t) => {
+  const dir = await folder(t);
+  const file = path.join(dir, 'rollout.jsonl');
+  const first = [turn('gpt-test-1'), count(usage(100, 20), usage(100, 20))];
+  await fs.writeFile(file, `${first.join('\n')}\n`);
+  const entry = await scanFile(file, await fs.stat(file), undefined, 'codex');
+  assert.equal(entry.tailLength, 64);
+  assert.match(entry.tailHash, /^[0-9a-f]{32}$/);
+  // Same first bytes and the same length before the offset, but the last line before it changed (output 20 -> 29), then growth.
+  const changed = [turn('gpt-test-1'), count(usage(100, 29), usage(100, 29))];
+  assert.equal(changed.join('\n').length, first.join('\n').length);
+  await fs.writeFile(file, `${changed.join('\n')}\n${count(usage(10, 5), usage(110, 34), 2000)}\n`);
+  const rescanned = await scanFile(file, await fs.stat(file), entry, 'codex');
+  assert.equal(sum(rescanned), 34);
+  // An old entry with no tail guard is read again from 0 one time; then it resumes.
+  const { tailLength, tailHash, ...old } = rescanned;
+  await fs.appendFile(file, `${count(usage(10, 1), usage(120, 35), 3000)}\n`);
+  const stats = {};
+  const again = await scanFile(file, await fs.stat(file), old, 'codex', { stats });
+  // The whole file, then the new head guard.
+  assert.equal(stats.bytesRead, (await fs.stat(file)).size + 64);
+  assert.equal(sum(again), 35);
+  const line = `${count(usage(10, 2), usage(130, 37), 4000)}\n`;
+  await fs.appendFile(file, line);
+  const resumedStats = {};
+  const resumed = await scanFile(file, await fs.stat(file), again, 'codex', { stats: resumedStats });
+  assert.equal(sum(resumed), 37);
+  assert.equal(resumedStats.bytesRead, 2 * 64 + line.length);
+  // A saved offset whose byte before it is not a newline is read again from 0, even with a matching tail hash.
+  const cut = again.offset - 1;
+  const bytes = (await fs.readFile(file)).subarray(cut - 64, cut);
+  const hash = (await import('node:crypto')).createHash('sha256').update(bytes).digest('hex').slice(0, 32);
+  const broken = { ...again, offset: cut, tailHash: hash, records: [] };
+  const fresh = await scanFile(file, await fs.stat(file), broken, 'codex');
+  assert.equal(sum(fresh), 37);
+});
+
+test('a cache saved before a format got a new version drops only the entries of that format', async () => {
+  const codex = { app: 'codex', size: 10, mtimeMs: 1, offset: 10, guardLength: 10, guardHash: 'a'.repeat(32), tailLength: 10, tailHash: 'b'.repeat(32),
+    state: { model: 'gpt-test-1', lastUsageSignature: null, lastCumulativeUsage: null, malformedRecords: 0, sawSessionMeta: false,
+      suppressingForkCopies: false, forkCopyAnchorMs: 0 }, records: [[1, 'gpt-test-1', 1, 2, 3, 4, null]] };
+  const pi = { ...codex, app: 'pi', state: { model: 'model-test' }, records: [[1, 'model-test', 1, 2, 3, 4, 'key']] };
+  const encoded = encodeScanCache(new Map([[pathKey('codex'), codex], [pathKey('pi'), pi]]));
+  assert.deepEqual(encoded.fv, { codex: 1, claude: 1, grok: 1, pi: 2 });
+  assert.deepEqual(decodeScanCache(encoded), new Map([[pathKey('codex'), codex], [pathKey('pi'), pi]]));
+  const { fv, ...old } = encoded;
+  assert.deepEqual([...decodeScanCache(old).keys()], [pathKey('codex')]);
+  // A bad tail guard drops the entry.
+  const bad = structuredClone(encoded);
+  bad.files[pathKey('codex')].tl = 9;
+  assert.deepEqual([...decodeScanCache(bad).keys()], [pathKey('pi')]);
 });

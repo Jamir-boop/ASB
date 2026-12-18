@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import * as zlib from 'node:zlib';
 import { cacheDir as defaultCacheDir } from './platform-paths.mjs';
-import { aggregateBuckets, aggregateHourly, memberSessions, periodBuckets, priceSessions, sessionSums, topSessions, USAGE_PERIODS, validSessions } from './usage-aggregation.mjs';
+import { aggregateBuckets, aggregateHourly, memberSessions, periodBuckets, priceSessions, sessionSums, splitHours, topSessions, USAGE_PERIODS, validSessions } from './usage-aggregation.mjs';
 import { piSessionsDir } from './pi-data.mjs';
 import { antigravityRoots, expandHome, readAntigravityUsage } from './usage-antigravity.mjs';
 import { modelMaker, TIER_TAG, roundUsd } from './usage-pricing.mjs';
@@ -15,7 +15,7 @@ import { openCodeDatabases, readOpenCodeUsage } from './usage-opencode.mjs';
 import { mcodeDatabases, readMcodeUsage } from './usage-mcode.mjs';
 import { createRateLoader } from './usage-rates.mjs';
 import { suggestName, validName } from './machine-group.mjs';
-import { encodeLedger, exportDocument, loadLedger, MACHINE_ID, mergeRecord, mergeRecords, readExport, recordKey, validRecord } from './usage-ledger.mjs';
+import { encodeLedger, exportDocument, loadLedger, MACHINE_ID, mergeRecord, mergeRecords, readExport, recordKey, rekeyRecords, validRecord } from './usage-ledger.mjs';
 import { createYielder, encodeUsageSessions, loadUsageCache, loadUsageSessions, MAX_CACHE_FILES, pathKey, QUARTER_HOUR_MS, readPrivateJson, saveUsageCache,
   saveUsageSessions, scanFile, SCAN_REST_RATIO, writePrivateJson } from './usage-scan-cache.mjs';
 
@@ -300,7 +300,10 @@ export function createActivityUsage({ readSources = async () => [], machine = {}
     if (!keptFile) await saveKept();
     if (ledgerFile) {
       const nowMs = now();
-      if (mergeRecords(ledger.self.records, liveHourly().filter((record) => validRecord(record, nowMs)))) changeLedger();
+      const live = liveHourly().filter((record) => validRecord(record, nowMs));
+      // A model that a new ASB version renamed (the apps of RENAMED_APPS) must not keep its old record in the hours of the scan.
+      if (rekeyRecords(ledger.self.records, live)) changeLedger();
+      if (mergeRecords(ledger.self.records, live)) changeLedger();
       adoptSelf();
       if (ledgerDirty && (ledgerSavedAtMs === null || nowMs - ledgerSavedAtMs >= SAVE_INTERVAL_MS)) await saveLedger();
     }
@@ -351,7 +354,9 @@ export function createActivityUsage({ readSources = async () => [], machine = {}
     const exportName = (validName(name) ? name : suggestName(name)).toLowerCase();
     for (const [id, copy] of ledger.machines) {
       if (id !== machineId && copy.name.toLowerCase() !== exportName) continue;
-      mergeRecords(ledger.self.records, copy.records.values());
+      const records = new Map(copy.records);
+      rekeyRecords(records, ledger.self.records.values());
+      mergeRecords(ledger.self.records, records.values());
       ledger.machines.delete(id);
       changeLedger();
     }
@@ -449,7 +454,11 @@ export function createActivityUsage({ readSources = async () => [], machine = {}
     mergeRecords(merged, live);
     if (ledger) {
       const byKey = new Map(live.map((record) => [recordKey(record.hourMs, record.app, record.model), record.tokens]));
-      for (const [key, record] of ledger.self.records) {
+      // The rule of the scan merge on a copy: a scan that is not complete yet or a ledger that is older than the scan does not
+      // count a renamed model two times.
+      const selfRecords = new Map(ledger.self.records);
+      rekeyRecords(selfRecords, live);
+      for (const [key, record] of selfRecords) {
         const tokens = Object.fromEntries(TOKEN_TYPES.map((type) => [type, Math.max(0, record.tokens[type] - (byKey.get(key)?.[type] ?? 0))]));
         if (TOKEN_TYPES.some((type) => tokens[type] > 0)) extras.push({ app: record.app, model: record.model, atMs: record.hourMs, tokens, key: null });
         mergeRecord(merged, record);
@@ -489,7 +498,12 @@ export function createActivityUsage({ readSources = async () => [], machine = {}
       keptReplies.add(usage);
       let target = ledger.machines.get(member.machineId);
       if (!target) ledger.machines.set(member.machineId, target = { machineId: member.machineId, name: member.name, exportedAtMs: 0, records: new Map() });
-      const grew = mergeRecords(target.records, usage.filter((record) => validMemberRecord(record) && validRecord(record, nowMs)));
+      const valid = usage.filter((record) => validMemberRecord(record) && validRecord(record, nowMs));
+      // A reply has the record models of the member: the saved copy moves the hours of the reply to them. A full reply can miss
+      // some records of its oldest hour, so that hour does not move.
+      const oldest = usage.length >= MAX_HOURLY_RECORDS ? valid.reduce((first, record) => Math.min(first, record.hourMs), Infinity) : -Infinity;
+      const moved = rekeyRecords(target.records, valid.filter((record) => record.hourMs > oldest));
+      const grew = mergeRecords(target.records, valid) || moved;
       const at = Number.isSafeInteger(member.lastReportAtMs) && member.lastReportAtMs > 0 ? member.lastReportAtMs : 0;
       if (grew || target.name !== member.name || at > target.exportedAtMs) {
         Object.assign(target, { name: member.name, exportedAtMs: Math.max(target.exportedAtMs, at) });
@@ -628,10 +642,11 @@ export function createActivityUsage({ readSources = async () => [], machine = {}
       const table = rates.table();
       const { machineId, name } = self();
       const withMachine = (id) => ({ app, model, bucket, tokens, cost }) => ({ machineId: id, app, model, maker: modelMaker(model), bucket, tokens, cost });
-      const records = aggregateBuckets(localParts(), { startsMs, endMs, rates: table }).map(withMachine(machineId));
+      const parts = ledgerFile ? [...allParts(), ...splitHours(ledgerViews().extras, startsMs, endMs)] : allParts();
+      const records = aggregateBuckets(parts, { startsMs, endMs, rates: table }).map(withMachine(machineId));
       const scan = scanState();
-      const addMachine = (id, usage) => records.push(...aggregateBuckets(usage.map(({ app, model, hourMs, tokens }) => ({ app, model, atMs: hourMs, tokens, key: null })),
-        { startsMs, endMs: Infinity, rates: table }).map(withMachine(id)));
+      const addMachine = (id, usage) => records.push(...aggregateBuckets(splitHours(usage.map(({ app, model, hourMs, tokens }) => ({ app, model, atMs: hourMs, tokens, key: null })),
+        startsMs, Infinity), { startsMs, endMs: Infinity, rates: table }).map(withMachine(id)));
       for (const member of members) {
         addMachine(member.machineId, memberUsage(member));
         // A member that never answered has no scan and adds nothing.
@@ -711,13 +726,17 @@ export function createActivityUsage({ readSources = async () => [], machine = {}
         await ensureLedger();
         const selfId = self().machineId;
         for (const { machineId, name, records } of machines) {
+          // An export from before a model rename does not add the old model again to the hours that the ledger has.
+          const fresh = new Map(records);
           if (machineId === selfId) {
-            if (mergeRecords(ledger.self.records, records.values())) changeLedger();
+            rekeyRecords(fresh, ledger.self.records.values());
+            if (mergeRecords(ledger.self.records, fresh.values())) changeLedger();
             continue;
           }
           let target = ledger.machines.get(machineId);
           if (!target) ledger.machines.set(machineId, target = { machineId, name, exportedAtMs: 0, records: new Map() });
-          const grew = mergeRecords(target.records, records.values());
+          rekeyRecords(fresh, target.records.values());
+          const grew = mergeRecords(target.records, fresh.values());
           if (grew || target.name !== name || target.exportedAtMs < document.exportedAtMs) {
             Object.assign(target, { name, exportedAtMs: Math.max(target.exportedAtMs, document.exportedAtMs) });
             changeLedger();

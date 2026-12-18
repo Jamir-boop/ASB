@@ -95,6 +95,24 @@ export function aggregateBuckets(parts, { startsMs, endMs, rates }) {
   }).sort(order).map(({ app, model, slot, tokens }) => ({ app, model, bucket: slot, tokens, cost: priceTokens(rates, model, tokens) }));
 }
 
+// Hour parts (member, imported, and ledger-only records) that cross a bucket edge, in a time zone with a 30- or 45-minute
+// offset, go to the two buckets by the minutes in each: integer tokens that sum to the whole. Other parts stay as they are.
+export function splitHours(parts, startsMs, endMs) {
+  const edges = Number.isFinite(endMs) ? [...startsMs, endMs] : startsMs;
+  return parts.flatMap((part) => {
+    let low = 0, high = edges.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (edges[middle] > part.atMs) high = middle; else low = middle + 1;
+    }
+    const edgeMs = edges[low];
+    if (edgeMs === undefined || edgeMs >= part.atMs + HOUR_MS) return [part];
+    const first = Object.fromEntries(TOKEN_TYPES.map((type) => [type, Math.round(part.tokens[type] * (edgeMs - part.atMs) / HOUR_MS)]));
+    return [{ ...part, tokens: first },
+      { ...part, atMs: edgeMs, tokens: Object.fromEntries(TOKEN_TYPES.map((type) => [type, part.tokens[type] - first[type]])) }];
+  });
+}
+
 // Records per (app, model, UTC hour start) with tokens only, for the hours in [sinceMs, untilMs).
 export function aggregateHourly(parts, sinceMs, untilMs) {
   return sumParts(parts, (atMs) => atMs < sinceMs || atMs >= untilMs ? null : Math.floor(atMs / HOUR_MS) * HOUR_MS)

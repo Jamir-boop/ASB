@@ -27,6 +27,8 @@ const YIELD_AFTER_MS = 25;
 export const SCAN_REST_RATIO = 3;
 export const MAX_REST_MS = 200;
 const FORMATS = { codex: codexUsageFormat, claude: claudeUsageFormat, grok: grokUsageFormat, pi: piUsageFormat };
+// A format with a new cacheVersion drops its old entries, so only its files are read again.
+const formatVersion = (app) => FORMATS[app].cacheVersion ?? 1;
 const HEX32 = /^[0-9a-f]{32}$/;
 
 export const pathKey = (file) => createHash('sha256').update(file).digest('hex');
@@ -109,6 +111,7 @@ async function readExactly(handle, length, position, stats) {
 }
 
 async function scanCompressed(file, info, format, handle, stats, pause, options) {
+  // A compressed file is never resumed, so it has no tail guard.
   const entry = { app: format.app, size: info.size, mtimeMs: info.mtimeMs, offset: info.size,
     guardLength: Math.min(GUARD_LENGTH, info.size), state: format.initialState(), records: [] };
   const seen = new Map();
@@ -132,8 +135,9 @@ async function scanCompressed(file, info, format, handle, stats, pause, options)
   return entry;
 }
 
-// Reads the usage of one transcript. An unchanged file gives the old entry with no read. A grown file whose first bytes
-// did not change is read from its offset; a shorter file, or one whose first bytes changed, is read again from 0.
+// Reads the usage of one transcript. An unchanged file gives the old entry with no read. A grown file whose first bytes and
+// the last bytes before its offset (the tail guard, which ends with a newline) did not change is read from its offset; a
+// shorter file, or one whose guards changed or that has no tail guard yet, is read again from 0.
 // Live files need a newline for their last line; compressed files also count their last line at end of stream.
 // Codex and Claude records at or after tiersFromMs get tier tags in their model names (no tags without it).
 export async function scanFile(file, info, previous, app, { stats = {}, pause = createYielder(), tiersFromMs } = {}) {
@@ -145,9 +149,16 @@ export async function scanFile(file, info, previous, app, { stats = {}, pause = 
     const options = { tiersFromMs };
     if (file.endsWith('.zst')) return await scanCompressed(file, info, format, handle, stats, pause, options);
     let entry = null;
+    // The bytes that end at the offset of the entry.
+    let tail = Buffer.alloc(0);
     if (same && previous.offset <= info.size && previous.guardLength <= previous.offset
+      && (previous.offset === 0 || previous.tailLength === Math.min(GUARD_LENGTH, previous.offset))
       && guardHash(await readExactly(handle, previous.guardLength, 0, stats)) === previous.guardHash) {
-      entry = { ...previous, state: structuredClone(previous.state), records: previous.records.map((record) => record.slice()) };
+      const before = previous.offset === 0 ? tail : await readExactly(handle, previous.tailLength, previous.offset - previous.tailLength, stats);
+      if (previous.offset === 0 || (before.at(-1) === 10 && guardHash(before) === previous.tailHash)) {
+        tail = before;
+        entry = { ...previous, state: structuredClone(previous.state), records: previous.records.map((record) => record.slice()) };
+      }
     }
     entry ||= { app, size: 0, mtimeMs: 0, offset: 0, guardLength: 0, guardHash: guardHash(Buffer.alloc(0)),
       state: format.initialState(), records: [] };
@@ -163,9 +174,12 @@ export async function scanFile(file, info, previous, app, { stats = {}, pause = 
       const data = pending.length ? Buffer.concat([...pending, chunk.subarray(0, newline + 1)]) : chunk.subarray(0, newline + 1);
       readLines(data, format, entry, seen, options);
       entry.offset += data.length;
+      tail = Buffer.concat([tail, data.subarray(-GUARD_LENGTH)]).subarray(-GUARD_LENGTH);
       pending = newline + 1 < chunk.length ? [chunk.subarray(newline + 1)] : [];
       await pause();
     }
+    entry.tailLength = tail.length;
+    entry.tailHash = guardHash(tail);
     const guardLength = Math.min(GUARD_LENGTH, entry.offset);
     if (guardLength !== entry.guardLength) {
       entry.guardLength = guardLength;
@@ -188,9 +202,11 @@ export function encodeScanCache(cache, { tiersFromMs } = {}) {
   const files = {};
   for (const [key, entry] of cache) {
     files[key] = { s: entry.size, m: entry.mtimeMs, o: entry.offset, gl: entry.guardLength, gh: entry.guardHash, a: entry.app,
+      ...(entry.tailHash === undefined ? {} : { tl: entry.tailLength, th: entry.tailHash }),
       cs: entry.state, r: entry.records.map(([quarter, model, ...rest]) => [quarter, intern(model), ...(rest[4] === null ? rest.slice(0, 4) : rest)]) };
   }
-  return { version: USAGE_CACHE_VERSION, ...(tiersFromMs === undefined ? {} : { t: tiersFromMs }), models, files };
+  return { version: USAGE_CACHE_VERSION, ...(tiersFromMs === undefined ? {} : { t: tiersFromMs }),
+    fv: Object.fromEntries(Object.keys(FORMATS).map((app) => [app, formatVersion(app)])), models, files };
 }
 
 const count = (value) => Number.isSafeInteger(value) && value >= 0;
@@ -202,8 +218,10 @@ export function decodeScanCache(document, { tiersFromMs } = {}) {
     || !document.models.every((model) => typeof model === 'string') || typeof document.files !== 'object' || document.files === null) return cache;
   for (const [key, raw] of Object.entries(document.files)) {
     const format = FORMATS[raw?.a];
-    if (!/^[0-9a-f]{64}$/.test(key) || !format || !Number.isFinite(raw.s) || !Number.isFinite(raw.m) || !count(raw.o)
-      || !count(raw.gl) || raw.gl > GUARD_LENGTH || raw.gl > raw.o || !HEX32.test(raw.gh) || !format.validState(raw.cs)
+    const tailGuard = raw.th !== undefined || raw.tl !== undefined;
+    if (!/^[0-9a-f]{64}$/.test(key) || !format || (document.fv?.[raw.a] ?? 1) !== formatVersion(raw.a) || !Number.isFinite(raw.s)
+      || !Number.isFinite(raw.m) || !count(raw.o) || !count(raw.gl) || raw.gl > GUARD_LENGTH || raw.gl > raw.o || !HEX32.test(raw.gh)
+      || (tailGuard && (raw.tl !== Math.min(GUARD_LENGTH, raw.o) || !HEX32.test(raw.th))) || !format.validState(raw.cs)
       || !Array.isArray(raw.r)) continue;
     const records = [];
     for (const row of raw.r) {
@@ -212,7 +230,8 @@ export function decodeScanCache(document, { tiersFromMs } = {}) {
       records.push([row[0], document.models[row[1]], row[2], row[3], row[4], row[5], row[6] ?? null]);
     }
     if (records.length !== raw.r.length) continue;
-    cache.set(key, { app: raw.a, size: raw.s, mtimeMs: raw.m, offset: raw.o, guardLength: raw.gl, guardHash: raw.gh, state: raw.cs, records });
+    cache.set(key, { app: raw.a, size: raw.s, mtimeMs: raw.m, offset: raw.o, guardLength: raw.gl, guardHash: raw.gh,
+      ...(tailGuard ? { tailLength: raw.tl, tailHash: raw.th } : {}), state: raw.cs, records });
   }
   return cache;
 }

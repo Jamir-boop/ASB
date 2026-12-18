@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { createActivityUsage, LEDGER_FIRST_MS, MAX_HOURLY_RECORDS, LEDGER_REFRESH_MS, RELEASE_AFTER_MS, SAVE_INTERVAL_MS } from '../src/activity-usage.mjs';
-import { usageLedgerPath } from '../src/usage-ledger.mjs';
+import { mergeRecords, rekeyRecords, usageLedgerPath } from '../src/usage-ledger.mjs';
 import { parseRateTable, priceTokens } from '../src/usage-pricing.mjs';
 
 // Synthetic transcripts, models, and machines only. Tests never use the network: the price download is a fake fetch.
@@ -966,4 +966,114 @@ test('the report folds the tagged parts into their model with summed tokens and 
   assert.deepEqual(records[0].cost, Object.fromEntries(Object.keys(parts[0]).map((field) =>
     [field, Math.round(parts.reduce((sum, cost) => sum + cost[field], 0) * 1e6) / 1e6])));
   assert.equal(records[1].cost, null);
+});
+
+test('in a +5:30 time zone, a member or ledger-only hour that crosses a bucket edge is split by its minutes', async (t) => {
+  const zone = process.env.TZ;
+  t.after(() => { if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone; });
+  const { service, ledgerFile } = await setup(t);
+  // Local midnight in +5:30 is 18:30 UTC: the UTC hour 18:00 has 30 minutes on each local day.
+  const day = new Date(BASE - 3 * DAY);
+  const crossing = Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate(), 18);
+  const inside = crossing - 5 * HOUR;
+  await fs.mkdir(path.dirname(ledgerFile), { recursive: true, mode: 0o700 });
+  await fs.writeFile(ledgerFile, JSON.stringify({ version: 1, self: { machineId: SELF, name: 'engine-a', records: [
+    [crossing, 'codex', 'gpt-test-1', 60, 0, 0, 7], [inside, 'codex', 'gpt-test-1', 5, 0, 0, 1]] }, machines: [] }), { mode: 0o600 });
+  const member = { machineId: MEMBER, name: 'engine-b', state: 'online', lastReportAtMs: BASE,
+    usage: [{ app: 'codex', model: 'gpt-test-1', hourMs: crossing, tokens: tokens(61, 0, 0, 1) }] };
+  const usage = service();
+  await usage.refresh();
+  const run = (name) => {
+    process.env.TZ = name;
+    const report = usage.report('7d', [member]);
+    return [SELF, MEMBER].map((id) => sums(report, id).map(([, , bucket, value]) => [bucket, value]));
+  };
+  const kolkata = run('Asia/Kolkata');
+  if (new Date(crossing).getTimezoneOffset() !== -330) return t.skip('this system ignores TZ=Asia/Kolkata');
+  const [selfRows, memberRows] = kolkata;
+  const edge = selfRows[0][0];
+  // The inside hour (13:00 UTC, 18:30 local) is in the earlier local day, with the first half of the crossing hour.
+  assert.deepEqual(selfRows, [[edge, tokens(5 + 30, 0, 0, 1 + 4)], [edge + 1, tokens(30, 0, 0, 3)]]);
+  assert.deepEqual(memberRows, [[edge, tokens(31, 0, 0, 1)], [edge + 1, tokens(30, 0, 0, 0)]]);
+  // A whole-hour zone gives each hour to one bucket, as before.
+  const [utcSelf, utcMember] = run('UTC');
+  assert.deepEqual(utcSelf.map(([, value]) => value), [tokens(65, 0, 0, 8)]);
+  assert.deepEqual(utcMember.map(([, value]) => value), [tokens(61, 0, 0, 1)]);
+});
+
+test('a model that a new version renamed does not count two times in an hour of the ledger and the live scan', async (t) => {
+  const { root, service, ledgerFile } = await setup(t);
+  const sessions = path.join(root, 'pi-sessions', 'project');
+  await fs.mkdir(sessions, { recursive: true });
+  const env = { PI_CODING_AGENT_SESSION_DIR: path.dirname(sessions) };
+  const hour = hourOf(BASE - 2 * HOUR);
+  const gone = hourOf(BASE - 3 * DAY);
+  // The Pi file: one call above 200k (now tagged) and a compaction (now with the model of the message before it).
+  const entry = (id, type, extra) => JSON.stringify({ id, type, timestamp: iso(hour + 60_000), ...extra });
+  const file = path.join(sessions, '2026-10-20T00-00-00-000Z_123e4567-e89b-12d3-a456-426614174000.jsonl');
+  await fs.writeFile(file, `${[entry('m1', 'message', { message: { role: 'assistant', provider: 'p', model: 'model-x', usage: { input: 250_000, output: 9 } } }),
+    entry('c1', 'compaction', { usage: { input: 100, output: 1 } })].join('\n')}\n`);
+  // The ledger of the old version: the untagged model, Tools/summaries with 30 more tokens from a file that is gone, and an
+  // hour whose files are all gone.
+  await fs.mkdir(path.dirname(ledgerFile), { recursive: true, mode: 0o700 });
+  await fs.writeFile(ledgerFile, JSON.stringify({ version: 1, self: { machineId: SELF, name: 'engine-a', records: [
+    [gone, 'pi', 'Tools/summaries', 50, 0, 0, 5], [hour, 'pi', 'Tools/summaries', 130, 0, 0, 1], [hour, 'pi', 'model-x', 250_000, 0, 0, 9]] }, machines: [] }), { mode: 0o600 });
+  const piHours = (usage) => usage.localHourly('all').usage.filter((record) => record.app === 'pi')
+    .map(({ hourMs, model, tokens: value }) => [hourMs, model, value.uncached]).sort((a, b) => a[0] - b[0] || (a[1] < b[1] ? -1 : 1));
+  const expected = [[gone, 'Tools/summaries', 50], [hour, 'Tools/summaries', 30], [hour, 'model-x', 100], [hour, 'model-x[200k+]', 250_000]];
+  // Before the scan (the old ledger) and after it.
+  const usage = service({ env });
+  await usage.ready();
+  assert.equal(piHours(usage).reduce((sum, [, , value]) => sum + value, 0), 250_000 + 130 + 50);
+  await usage.refresh();
+  assert.deepEqual(piHours(usage), expected);
+  const total = (report) => report.records.filter((record) => record.app === 'pi').reduce((sum, record) => sum + record.tokens.uncached, 0);
+  assert.equal(total(usage.report('all')), 250_000 + 100 + 30 + 50);
+  await usage.stop();
+  const saved = JSON.parse(await fs.readFile(ledgerFile, 'utf8')).self.records.filter((record) => record[1] === 'pi');
+  assert.deepEqual(saved.map(([hourMs, , model, uncached]) => [hourMs, model, uncached]), expected);
+  // The file is gone: the ledger keeps the new models and the hours still count once.
+  await fs.rm(file);
+  const later = service({ env, cacheDir: path.join(root, 'later-cache') });
+  await later.refresh();
+  assert.deepEqual(piHours(later), expected);
+  assert.equal(total(later.report('all')), 250_000 + 100 + 30 + 50);
+  // An export of the old ledger imported again does not bring the old model back to that hour.
+  await later.importAll({ format: 'asb-usage-export', version: 1, exportedAtMs: BASE, machines: [{ machineId: SELF, name: 'engine-a', records: [
+    [hour, 'pi', 'Tools/summaries', 130, 0, 0, 1], [hour, 'pi', 'model-x', 250_000, 0, 0, 9]] }] });
+  assert.deepEqual(piHours(later), expected);
+});
+
+test('a member reply with renamed models replaces the old models of its hours in the saved copy', async (t) => {
+  const { service } = await setup(t);
+  const hour = hourOf(BASE - 2 * HOUR);
+  const usage = service();
+  await usage.refresh();
+  const reply = (records) => ({ machineId: MEMBER, name: 'engine-b', state: 'online', lastReportAtMs: BASE,
+    usage: records.map(([model, uncached]) => ({ app: 'opencode', model, hourMs: hour, tokens: tokens(uncached, 0, 0, 1) })) });
+  usage.report('24h', [reply([['model-y', 250_000], ['model-z', 5]])]);
+  const after = usage.report('24h', [reply([['model-y[200k+]', 250_000], ['model-z', 5]])]);
+  assert.deepEqual(sums(after, MEMBER).map(([, model, , value]) => [model, value.uncached]), [['model-y', 250_000], ['model-z', 5]]);
+  // Offline: the saved copy alone.
+  const offline = usage.report('24h', [{ machineId: MEMBER, name: 'engine-b', state: 'offline', lastReportAtMs: BASE, usage: [] }]);
+  assert.equal(sums(offline, MEMBER).reduce((sum, [, , , value]) => sum + value.uncached, 0), 250_005);
+});
+
+test('the re-key equals the merge by the larger value when nothing was renamed, and only touches renamed apps', () => {
+  const hour = hourOf(BASE);
+  const record = (app, model, uncached) => ({ hourMs: hour, app, model, tokens: tokens(uncached, 0, 0, 0) });
+  const ledgerOf = (list) => { const map = new Map(); mergeRecords(map, list); return map; };
+  // A file is gone (model a lost 40, model b is gone) and model c is new: the same as the merge by the larger value.
+  const old = [record('pi', 'a', 100), record('pi', 'b', 50), record('claude', 'x', 9)];
+  const live = [record('pi', 'a', 60), record('pi', 'c', 0), record('claude', 'y', 3)];
+  const rekeyed = ledgerOf(old);
+  rekeyRecords(rekeyed, live);
+  mergeRecords(rekeyed, live);
+  const merged = ledgerOf(old);
+  mergeRecords(merged, live);
+  assert.deepEqual(rekeyed, merged);
+  // A rename moves the tokens: a -> a[200k+].
+  const renamed = ledgerOf([record('pi', 'a', 100), record('claude', 'x', 9)]);
+  assert.equal(rekeyRecords(renamed, [record('pi', 'a[200k+]', 100), record('claude', 'x[200k+]', 9)]), true);
+  assert.deepEqual([...renamed.values()].map(({ model }) => model), ['x']);
 });

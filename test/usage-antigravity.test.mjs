@@ -183,3 +183,25 @@ test('configured and default roots use home expansion, conversations, and dedupe
   const none = await readAntigravityUsage([dir], 0, { native: Promise.resolve(null) });
   assert.equal(await readAntigravityUsage([dir], 0, { native: Promise.resolve(null) }), none);
 });
+
+test('an unknown model ID takes the generation model name; only without one is it antigravity-model-<id>', { skip: !sqlite }, async (t) => {
+  const { dir, seed } = await setup(t);
+  const unknownStep = (counts, id) => [...bytes(9, counts), ...bytes(24, num(1, id)), ...bytes(8, stamp(AT))];
+  await seed('a.db', [generation(usage('gen-0'), 'Gemini Gen Model')], [
+    unknownStep(usage('step-0'), 9999),
+    unknownStep(usage('step-1'), 9998),
+    [...bytes(9, usage('step-2', 10, num(1, 777))), ...bytes(8, stamp(AT))],
+  ]);
+  // Steps first, then the generation: step 0 takes the name of generation 0; step 1 has no generation; step 2 has only a usage ID.
+  const records = await readAntigravityUsage([dir], 0);
+  assert.deepEqual(records.map((record) => record.model), ['gemini-gen-model', 'antigravity-model-9998', 'antigravity-model-777', 'gemini-gen-model']);
+});
+
+test('each usage is one model call: its prompt size gives the tier tag after the merge', { skip: !sqlite }, async (t) => {
+  const { dir, seed } = await setup(t);
+  // Prompt: 199,993 uncached + 4 cache read + 3 cache write = 200,000 (no tag); one more token is above 200k.
+  await seed('a.db', [generation(usage('small', 199_993), 'Gemini Test'), generation(usage('large', 199_994), 'Gemini Test'),
+    generation(usage('huge', 300_000), 'Gemini Test')]);
+  const records = await readAntigravityUsage([dir], 0);
+  assert.deepEqual(records.map((record) => record.model), ['gemini-test', 'gemini-test[200k+]', 'gemini-test[272k+]']);
+});

@@ -22,7 +22,8 @@ async function fixture(t, mode = 'desktop', { onScan, threads = [], serverOption
     XDG_RUNTIME_DIR: path.join(home, 'runtime'), XDG_CACHE_HOME: path.join(home, 'cache'), XDG_DATA_HOME: path.join(home, 'data'),
     CODEX_HOME: path.join(home, 'codex'), CLAUDE_APP_DIR: path.join(home, 'claude'), CLAUDE_CONFIG_DIR: path.join(home, 'claude-code'),
     CLAUDE_CODE_CONFIG_DIR: path.join(home, 'claude-code'), ASB_NODE: process.execPath, PATH: '/usr/bin:/bin' };
-  const registry = new AppSourceRegistry({ homeDir: home, env, discoverPersonal: false });
+  // The default sources keep ~/.codex and ~/.claude: the agent processes of the tests set their own homes.
+  const registry = new AppSourceRegistry({ homeDir: home, env: { ...env, CODEX_HOME: '', CLAUDE_CONFIG_DIR: '' }, discoverPersonal: false });
   const server = createSwitchboardServer({ sourceToken: 'a'.repeat(64), sourceRegistry: registry, serviceMode: mode === 'service',
     phoneGateway: {}, pendingStatePath: false, palettePath: false,
     loadDashboard: async ({ sources }) => {

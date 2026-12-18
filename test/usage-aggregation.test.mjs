@@ -2,7 +2,7 @@
 process.env.TZ = 'America/New_York';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { aggregateBuckets, aggregateHourly, bucketIndex, periodBuckets, USAGE_PERIODS } from '../src/usage-aggregation.mjs';
+import { aggregateBuckets, aggregateHourly, bucketIndex, periodBuckets, splitHours, USAGE_PERIODS } from '../src/usage-aggregation.mjs';
 import { execFileSync } from 'node:child_process';
 import { parseRateTable } from '../src/usage-pricing.mjs';
 
@@ -158,3 +158,23 @@ for (const [zone, times, expected] of [
     execFileSync(process.execPath, ['--input-type=module', '-e', script], { env: { ...process.env, TZ: zone } });
   });
 }
+
+test('an hour part that crosses a bucket edge is split by its minutes into integer tokens that sum to the whole', () => {
+  const HOUR_MS = 3_600_000;
+  const at = Date.UTC(2026, 10, 3, 18);
+  // Edges at :45 (a +5:45 zone): 45 minutes before the edge and 15 after.
+  const startsMs = [at - 15 * 60_000 - 24 * HOUR_MS, at + 45 * 60_000];
+  const endMs = at + 45 * 60_000 + 24 * HOUR_MS;
+  const part = { app: 'codex', model: 'gpt-test-1', atMs: at, tokens: { uncached: 7, cacheRead: 101, cacheWrite: 0, output: 1 }, key: null };
+  assert.deepEqual(splitHours([part], startsMs, endMs), [
+    { ...part, tokens: { uncached: 5, cacheRead: 76, cacheWrite: 0, output: 1 } },
+    { ...part, atMs: at + 45 * 60_000, tokens: { uncached: 2, cacheRead: 25, cacheWrite: 0, output: 0 } }]);
+  // Hours on whole-hour edges stay as they are; an hour that starts before the first bucket gives its later minutes to it.
+  const whole = { ...part, atMs: at + 2 * HOUR_MS };
+  assert.deepEqual(splitHours([whole], [at, at + 24 * HOUR_MS], at + 48 * HOUR_MS), [whole]);
+  const early = splitHours([part], [at + 30 * 60_000], at + 24 * HOUR_MS);
+  assert.deepEqual(aggregateBuckets(early, { startsMs: [at + 30 * 60_000], endMs: at + 24 * HOUR_MS, rates: new Map() }).map(({ tokens }) => tokens),
+    [{ uncached: 3, cacheRead: 50, cacheWrite: 0, output: 0 }]);
+  // With no finite end, the last bucket keeps the whole hour.
+  assert.deepEqual(splitHours([part], [at - HOUR_MS], Infinity), [part]);
+});
