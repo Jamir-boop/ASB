@@ -10,7 +10,7 @@ import { loadSwitchboardClaudeThreads, claudeRemoteDeepLink, claudeRemoteStatus,
 import { normalizeDashboardThreads } from './insights.mjs';
 import { AGY_QUIET_REASON, AGY_TRANSCRIPT_PATH, agyRecordsDir, answerAgyInKitty, approveAgyInKitty, focusAgyInKitty, loadAntigravityDashboard, watchAgyApproval } from './antigravity-data.mjs';
 import { focusPiInKitty, focusPiInWindowsTerminal, loadPiDashboard, PI_LIVE, PI_SESSION_FILE, piAgentDir, piRecordsDir, piSessionsDir } from './pi-data.mjs';
-import { focusMcodeInWindowsTerminal, loadMcodeDashboard, MCODE_HISTORY_FILE, mcodeDataDir, mcodeOpenCheck } from './mcode-data.mjs';
+import { focusMcodeInKitty, focusMcodeInWindowsTerminal, loadMcodeDashboard, MCODE_HISTORY_FILE, mcodeDataDir, mcodeOpenCheck } from './mcode-data.mjs';
 import { mcodeBridgeId, mcodeRecordsDir, readMcodeRecords } from './mcode-live.mjs';
 import { answerMcodeInKitty, approveMcodeInKitty } from './mcode-kitty.mjs';
 import { answerMcodeInConsole, approveMcodeInConsole } from './mcode-console.mjs';
@@ -413,7 +413,7 @@ export function buildSwitchboardDashboard(threads, providers = [], nowMs = Date.
         : thread.surface === 'cli' ? 'cli' : 'app';
       // A CLI session or a session on another machine shows as a card but never opens from ASB.
       const viewOnly = surface === 'cli' || thread.remote === true;
-      const focusable = ['antigravity', 'pi'].includes(thread.provider) && thread.canFocus === true && thread.remote !== true;
+      const focusable = ['antigravity', 'pi', 'mcode'].includes(thread.provider) && thread.canFocus === true && thread.remote !== true;
       const kittyRow = thread.provider === 'opencode' && openCodeKittyRow(thread, opencodePrograms);
       // A session that runs in a terminal now focuses its kitty window. Every other local row opens in the OpenCode app (or Rune) when a
       // handler exists, and a new kitty window only when no app can open it.
@@ -475,7 +475,8 @@ export function buildSwitchboardDashboard(threads, providers = [], nowMs = Date.
         completionAtMs: lastOutcome === 'limit' ? 0 : thread.groupCompletionAtMs ?? (['turn_aborted', 'turn_cancelled', 'task_cancelled', 'cancelled', 'failed'].includes(thread.latestLifecycleKind) ? 0
           : Math.max(thread.latestLifecycleKind === 'task_complete' ? Number(thread.latestLifecycleAtMs || 0) : 0,
             Number(thread.latestAgentFinalAtMs || 0))),
-        // A live agy or Pi row whose kitty passed rule 2 opens by a focus of its kitty window; the kitty data stays in the record.
+        // A live agy, Pi, or mcode row whose kitty passed rule 2 opens by a focus of its kitty window (Pi and mcode on Windows: their
+        // Windows Terminal window); the kitty data stays in the record.
         // A local OpenCode row on Linux with kitty and opencode on PATH opens in a new kitty window.
         canOpen: focusable || opensInKitty || opensInRune || !viewOnly && Boolean(appDeepLink) && thread.sourceCanOpen !== false,
         ...(focusable ? { canFocus: true } : {}),
@@ -887,9 +888,14 @@ export async function openSwitchboardThread(thread, options = {}) {
       ...(options.piRecordsDir ? { dataDir: options.piRecordsDir } : {}), ...(options.exec ? { exec: options.exec } : {}) });
     return { ...result, ...(raiseWindow(result) || {}) };
   }
-  if (thread.provider === 'mcode' && thread.canFocus === true && thread.remote !== true && (options.platform ?? process.platform) === 'win32') {
-    return focusMcodeInWindowsTerminal({ id: thread.externalId, processStart: options.startOf, findExecutable: options.findExecutable,
-      spawn: options.spawn, recordsDir: options.mcodeRecordsDir });
+  if (thread.provider === 'mcode' && thread.canFocus === true && thread.remote !== true) {
+    if ((options.platform ?? process.platform) === 'win32') {
+      return focusMcodeInWindowsTerminal({ id: thread.externalId, processStart: options.startOf, findExecutable: options.findExecutable,
+        spawn: options.spawn, recordsDir: options.mcodeRecordsDir });
+    }
+    const result = await focusMcodeInKitty({ id: thread.externalId, procDir: options.procDir, startOf: options.startOf,
+      ...(options.mcodeRecordsDir ? { recordsDir: options.mcodeRecordsDir } : {}), ...(options.exec ? { exec: options.exec } : {}) });
+    return { ...result, ...(raiseWindow(result) || {}) };
   }
   if (thread.surface === 'cli' || thread.remote === true) throw new Error('This session cannot open from ASB.');
   const externalId = thread.externalId || thread.id;

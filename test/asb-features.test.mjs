@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -308,4 +308,29 @@ test('pi sessions: not available without pi, on by default, an update names the 
   calls.length = 0;
   await addDefaultFeatures(featureContext({ ...options, uid: 0 }), [], { update: true });
   assert.deepEqual(installs(), []);
+});
+
+test('setup and updates install an ASB mcode hook again when it is not current, and leave other users alone', async (t) => {
+  const { options, out } = await fixture(t);
+  const { changeMcodeHook, mcodeHookStatus } = await import('../src/mcode-hook.mjs');
+  const update = featureContext({ ...options, uid: 1000 });
+  const file = path.join(options.env.HOME, '.minimax', 'hooks.json');
+  // No ASB mcode hook: nothing is written.
+  await addDefaultFeatures(update, [], { update: true });
+  await assert.rejects(stat(path.dirname(file)), { code: 'ENOENT' });
+  // An ASB hook from an older ASB: no top-level enabled, so mcode ran none of it.
+  await mkdir(path.dirname(file));
+  await writeFile(file, JSON.stringify({ description: 'made-up', hooks: { Stop: [{ matcher: '*', hooks: [{ type: 'command', command: 'made-up-notify' }] }] } }));
+  assert.equal(await changeMcodeHook('install', file, { launcher: '/opt/made-up/bin/asb', platform: 'linux' }), 'installed');
+  const old = JSON.parse(await readFile(file, 'utf8'));
+  delete old.enabled;
+  await writeFile(file, JSON.stringify(old));
+  assert.equal(await mcodeHookStatus(file), 'changed');
+  out.length = 0;
+  for (let i = 0; i < 2; i++) await addDefaultFeatures(update, [], { update: true });
+  assert.deepEqual(out, ['Updated the ASB mcode hook. Start new mcode sessions to use it.']);
+  const current = JSON.parse(await readFile(file, 'utf8'));
+  assert.deepEqual([current.description, current.enabled, current.hooks.Stop[0].hooks[0].command], ['made-up', true, 'made-up-notify']);
+  assert.equal(await mcodeHookStatus(file), 'installed');
+  await access(`${file}.asb-backup`);
 });

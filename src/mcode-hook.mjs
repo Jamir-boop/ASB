@@ -40,7 +40,9 @@ function withoutMine(document) {
   return result;
 }
 
-const nextDocument = (original, hooks) => ({ ...original, hooks });
+// mcode 0.8.9 runs no user hook unless the file has a top-level `"enabled": true`, so an install sets it; a remove keeps it for the
+// user's own hooks.
+const nextDocument = (original, hooks, install) => ({ ...original, hooks, ...(install ? { enabled: true } : {}) });
 
 // `hooksFile`: mcode's hooks.json must have a top-level `hooks` object; mcp.json needs only an object.
 async function readJson(file, hooksFile = true) {
@@ -69,7 +71,7 @@ export async function mcodeHookStatus(file, { launcher = '', platform = process.
         && (launcher ? actual[0].commandWindows === expected.commandWindows : actual[0].commandWindows.endsWith(`" agent mcode-hook ${event}`)));
       return actual.length === 1 && actual[0].type === 'command' && actual[0].timeout === 5 && windows
         && (launcher ? actual[0].command === expected.command : actual[0].command.endsWith(`agent mcode-hook ${event}`));
-    }) ? 'installed' : 'changed';
+    }) && target.value.enabled === true ? 'installed' : 'changed';
   } catch { return 'invalid settings'; }
 }
 
@@ -82,7 +84,7 @@ export async function changeMcodeHook(action, file, { launcher = '', beforeRenam
   if (action === 'remove' && !hasMine) return 'not installed';
   const other = withoutMine(target.value), hooks = action === 'install' ? { ...other, ...Object.fromEntries(EVENTS.map((event) =>
     [event, [...(Array.isArray(other[event]) ? other[event] : []), group(event, launcher, platform)]])) } : other;
-  const next = nextDocument(target.value, hooks);
+  const next = nextDocument(target.value, hooks, action === 'install');
   if (action === 'install' && JSON.stringify(next) === JSON.stringify(target.value)) return 'unchanged';
   try { await writeTarget(target, next, { beforeRename }); }
   catch (error) { return error === CHANGED ? 'settings changed' : 'cannot write'; }

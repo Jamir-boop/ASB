@@ -27,7 +27,7 @@ async function temp(t) {
   return dir;
 }
 
-test('install appends to user hook groups, a second install is unchanged, and remove gives back the user document', async (t) => {
+test('install appends to user hook groups and turns on user hooks, a second install is unchanged, and remove keeps enabled', async (t) => {
   const file = path.join(await temp(t), 'hooks.json');
   const foreign = { description: 'made-up', hooks: {
     Stop: [{ matcher: '*', hooks: [{ type: 'command', command: 'notify-send done' }] }],
@@ -39,10 +39,34 @@ test('install appends to user hook groups, a second install is unchanged, and re
   assert.deepEqual(installed.hooks.PreToolUse[0], foreign.hooks.PreToolUse[0]);
   assert.equal(installed.hooks.Stop[1].hooks[0].command, `'${LAUNCHER}' agent mcode-hook Stop`);
   assert.equal(installed.hooks.PreToolUse[1].hooks[0].command, `'${LAUNCHER}' agent mcode-hook PreToolUse`);
+  // mcode 0.8.9 runs no user hook without a top-level `"enabled": true`.
+  assert.deepEqual([installed.description, installed.enabled], ['made-up', true]);
   assert.equal(await mcodeHookStatus(file, { launcher: LAUNCHER }), 'installed');
   assert.equal(await changeMcodeHook('install', file, { launcher: LAUNCHER, platform: 'linux' }), 'unchanged');
   assert.equal(await changeMcodeHook('remove', file, { platform: 'linux' }), 'removed');
-  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), foreign);
+  // The user's own hooks may need `enabled`, so a remove keeps it.
+  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), { ...foreign, enabled: true });
+});
+
+test('ASB handlers without a top-level enabled true are changed, and an install turns user hooks on', async (t) => {
+  const dir = await temp(t);
+  for (const [name, enabled] of [['absent.json', undefined], ['off.json', false]]) {
+    const file = path.join(dir, name);
+    await writeFile(file, JSON.stringify({ enabled: true, hooks: {} }));
+    assert.equal(await changeMcodeHook('install', file, { launcher: LAUNCHER, platform: 'linux' }), 'installed');
+    const old = JSON.parse(await readFile(file, 'utf8'));
+    if (enabled === undefined) delete old.enabled; else old.enabled = enabled;
+    await writeFile(file, JSON.stringify(old));
+    assert.equal(await mcodeHookStatus(file, { launcher: LAUNCHER }), 'changed', name);
+    assert.equal(await mcodeHookStatus(file), 'changed', name);
+    assert.equal(await changeMcodeHook('install', file, { launcher: LAUNCHER, platform: 'linux' }), 'installed', name);
+    assert.equal(JSON.parse(await readFile(file, 'utf8')).enabled, true, name);
+    assert.equal(await mcodeHookStatus(file, { launcher: LAUNCHER }), 'installed', name);
+  }
+  // A file with no ASB handler stays not installed, also with user hooks turned off.
+  const user = path.join(dir, 'user.json');
+  await writeFile(user, JSON.stringify({ enabled: false, hooks: { Stop: [{ matcher: '*', hooks: [{ type: 'command', command: 'notify-send done' }] }] } }));
+  assert.equal(await mcodeHookStatus(user), 'not installed');
 });
 
 test('a hooks.json without a top-level hooks object is invalid to mcode, so ASB never writes it; other top-level keys stay', async (t) => {
@@ -54,11 +78,12 @@ test('a hooks.json without a top-level hooks object is invalid to mcode, so ASB 
   }
   assert.equal(await mcodeHookStatus(flat), 'invalid settings');
   assert.equal(await readFile(flat, 'utf8'), flatText);
-  await writeFile(enabled, JSON.stringify({ enabled: false, hooks: {} }));
+  await writeFile(enabled, JSON.stringify({ enabled: false, description: 'made-up', hooks: {} }));
   assert.equal(await changeMcodeHook('install', enabled, { launcher: LAUNCHER, platform: 'linux' }), 'installed');
-  assert.equal(JSON.parse(await readFile(enabled, 'utf8')).enabled, false);
+  assert.deepEqual(Object.entries(JSON.parse(await readFile(enabled, 'utf8'))).filter(([key]) => key !== 'hooks'),
+    [['enabled', true], ['description', 'made-up']]);
   assert.equal(await changeMcodeHook('install', absent, { launcher: LAUNCHER, platform: 'linux' }), 'installed');
-  assert.deepEqual(Object.keys(JSON.parse(await readFile(absent, 'utf8'))), ['hooks']);
+  assert.deepEqual(Object.keys(JSON.parse(await readFile(absent, 'utf8'))), ['hooks', 'enabled']);
 });
 
 test('hook records keep the kitty fields of the live mcode process on every event', async (t) => {

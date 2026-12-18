@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { loadMcodeDashboard, MCODE_HISTORY_FILE, mcodeDataDir } from '../src/mcode-data.mjs';
-import { buildSwitchboardDashboard, loadSwitchboardDashboard, switchboardWatchPaths } from '../src/switchboard.mjs';
+import { focusMcodeInKitty, loadMcodeDashboard, MCODE_HISTORY_FILE, MCODE_KITTY_FOCUS_ERROR, mcodeDataDir } from '../src/mcode-data.mjs';
+import { buildSwitchboardDashboard, loadSwitchboardDashboard, openSwitchboardThread, switchboardWatchPaths } from '../src/switchboard.mjs';
+import { checkOpenTarget } from '../src/asb-server.mjs';
 
 const nowMs = Date.parse('2026-12-17T12:00:00Z');
 const dayMs = 86_400_000;
@@ -255,12 +256,13 @@ test('only a pending question without a turn lock checks processes, also on Wind
   const result = await loadMcodeDashboard({ dataDir, nowMs, platform: 'linux', ...stubs });
   assert.deepEqual([1, 2, 3].map((n) => result.threads.find((row) => row.externalId === id(n)).mcodeStatus.state),
     ['idle', 'working', 'waiting']);
-  assert.deepEqual(calls, { liveSessions: 0, hookRecords: 0, processStart: 0 });
+  // The Linux kitty focus reads the hook records once per scan.
+  assert.deepEqual(calls, { liveSessions: 0, hookRecords: 1, processStart: 0 });
   addSession(database, 4, { status: 'idle' });
   addQuestion(database, 4);
   const windows = await loadMcodeDashboard({ dataDir, nowMs, platform: 'win32', findExecutable: () => '', ...stubs });
   assert.equal(windows.threads.find((row) => row.externalId === id(4)).mcodeStatus.state, 'idle');
-  assert.deepEqual(calls, { liveSessions: 1, hookRecords: 1, processStart: 0 });
+  assert.deepEqual(calls, { liveSessions: 1, hookRecords: 2, processStart: 0 });
 });
 
 test('live background commands and subagents count on the root row without their text', async (t) => {
@@ -341,4 +343,64 @@ test('the source loader keeps mcode labels and the watcher accepts only its data
   assert.deepEqual([spec.path, spec.optional], [path.join(dataDir, 'v2', 'sqlite'), true]);
   assert.deepEqual(['runtime-state.sqlite', 'runtime-state.sqlite-wal', 'other.sqlite', ''].map((name) => spec.acceptEvent(name)),
     [true, true, false, true]);
+});
+
+// Made-up hook records and a made-up /proc: kitty 300 -> mcode 400 (start ticks 4377321), kitty remote control on `unix:@kitty-300`.
+async function kittyPlace(t, records) {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'asb-mcode-focus-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const recordsDir = path.join(home, 'records'), procDir = path.join(home, 'proc');
+  for (const [pid, comm, ppid] of [[300, 'kitty', 1], [400, 'node', 300], [500, 'node', 1]]) {
+    await mkdir(path.join(procDir, String(pid)), { recursive: true });
+    await writeFile(path.join(procDir, String(pid), 'stat'), `${pid} (${comm}) S ${ppid} ${Array(17).fill('0').join(' ')} 1 0 0\n`);
+  }
+  await mkdir(recordsDir, { recursive: true });
+  for (const [number, fields] of records) {
+    await writeFile(path.join(recordsDir, `${id(number)}.json`), JSON.stringify({ conversationId: id(number), workspace: '/work/demo',
+      state: 'working', stateAtMs: nowMs - 1000, createdAtMs: nowMs - 9000, event: 'PreInvocation', agyPid: 400, agyStartTicks: '4377321',
+      kittyWindowId: '7', kittyPid: '300', kittyListenOn: 'unix:@kitty-300', ...fields }), { mode: 0o600 });
+  }
+  return { recordsDir, procDir, startOf: async (pid) => ({ 400: '4377321', 500: '88' })[pid] ?? null };
+}
+
+test('on Linux a live session with a kitty window can focus; a dead process or a bad kitty target cannot', { skip: process.platform === 'win32' }, async (t) => {
+  const { dataDir, database } = await fixture(t);
+  for (const n of [1, 2, 3, 4]) {
+    addSession(database, n, { status: 'started', ...(n === 4 ? { archived: 1 } : {}) });
+    addLock(database, n);
+  }
+  // 2: the process ended (other start ticks); 3: mcode 500 has no kitty ancestor; 4: archived.
+  const place = await kittyPlace(t, [[1, {}], [2, { agyStartTicks: '1' }], [3, { agyPid: 500, agyStartTicks: '88' }], [4, {}]]);
+  const result = await loadMcodeDashboard({ dataDir, nowMs, platform: 'linux', isAlive: (pid) => pid === 4242, liveSessions: () => new Set(),
+    recordsDir: place.recordsDir, procDir: place.procDir, processStart: place.startOf });
+  const rows = new Map(result.threads.map((row) => [row.externalId, row]));
+  assert.deepEqual([1, 2, 3, 4].map((n) => rows.get(id(n)).canFocus), [true, undefined, undefined, undefined]);
+  const built = buildSwitchboardDashboard(result.threads, [], nowMs).threads.find((row) => row.externalId === id(1));
+  assert.deepEqual([built.canFocus, built.canOpen, built.state], [true, true, 'working']);
+  // A focusable row never takes the resume path.
+  assert.throws(() => checkOpenTarget({ ...built, canResume: true }, 'resume'), /cannot open from ASB/);
+  // The board open focuses its kitty window (and raises kitty), not a new mcode.
+  const calls = [];
+  const exec = async (args) => { calls.push(args); return args.includes('ls') ? JSON.stringify([{ id: 1, wm_class: 'kitty',
+    tabs: [{ windows: [{ id: 7, title: 'minimax-code' }] }] }]) : ''; };
+  const opened = await openSwitchboardThread(built, { platform: 'linux', mcodeRecordsDir: place.recordsDir, procDir: place.procDir,
+    startOf: place.startOf, exec });
+  assert.equal(opened.method, 'mcode-kitty-focus');
+  assert.equal(opened.raise.window.pid, 300);
+  assert.deepEqual(calls[0], ['@', '--to', 'unix:@kitty-300', 'focus-window', '--match', 'id:7']);
+});
+
+test('focusMcodeInKitty checks the record again and fails with one error', { skip: process.platform === 'win32' }, async (t) => {
+  const place = await kittyPlace(t, [[1, {}]]);
+  const calls = [];
+  const exec = async (args) => { calls.push(args); return ''; };
+  const result = await focusMcodeInKitty({ id: id(1), ...place, exec });
+  assert.deepEqual([result.opened, result.method, result.kittyPid], [true, 'mcode-kitty-focus', 300]);
+  assert.deepEqual(calls[0], ['@', '--to', 'unix:@kitty-300', 'focus-window', '--match', 'id:7']);
+  calls.length = 0;
+  await assert.rejects(focusMcodeInKitty({ id: id(1), ...place, startOf: async () => '1', exec }), { message: MCODE_KITTY_FOCUS_ERROR });
+  await assert.rejects(focusMcodeInKitty({ id: id(2), ...place, exec }), { message: MCODE_KITTY_FOCUS_ERROR });
+  await assert.rejects(focusMcodeInKitty({ id: '../x', ...place, exec }), { message: MCODE_KITTY_FOCUS_ERROR });
+  assert.deepEqual(calls, []);
+  await assert.rejects(focusMcodeInKitty({ id: id(1), ...place, exec: async () => { throw new Error('no kitty'); } }), { message: MCODE_KITTY_FOCUS_ERROR });
 });
