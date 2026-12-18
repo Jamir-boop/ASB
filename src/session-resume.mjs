@@ -4,7 +4,7 @@ import { readdir, readFile, stat as fileStat } from 'node:fs/promises';
 import path from 'node:path';
 import { findExecutable as locate } from './platform-paths.mjs';
 import { PI_SESSION_FILE } from './pi-data.mjs';
-import { MCODE_SESSION_ID } from './mcode-data.mjs';
+import { MCODE_SESSION_ID } from './mcode-live.mjs';
 
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const refused = (message) => ({ result: 'refused', message });

@@ -4,9 +4,12 @@ import path from 'node:path';
 import { claudeTitle, projectNameFromCwd } from './claude-data.mjs';
 import { querySqliteJson } from './codex-data.mjs';
 import { expandHome } from './usage-antigravity.mjs';
+import { agyProcessStart } from './antigravity-data.mjs';
+import { liveSessionProcess } from './session-resume.mjs';
+import { MCODE_SESSION_ID, mcodeRecordsDir, readMcodeRecords } from './mcode-live.mjs';
 
+export { MCODE_SESSION_ID };
 export const MCODE_HISTORY_FILE = Symbol('mcodeHistoryFile');
-export const MCODE_SESSION_ID = /^mvs_[0-9a-f]{32}$/;
 const RECENT_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_THREADS = 500;
 const LIVE_CHECK_MS = 30_000;
@@ -49,9 +52,9 @@ function mcodeThread(dataDir, row) {
   return thread;
 }
 
-function applyStatus(thread, row, liveLock, questionAtMs, nowMs) {
-  // A question row stays pending after mcode was killed, so only a live turn shows it.
-  if (questionAtMs != null && liveLock && !thread.archived) {
+function applyStatus(thread, row, liveLock, questionAtMs, sessionOpen, nowMs) {
+  // A question row stays pending after mcode was killed, so only a session open in a live mcode shows it.
+  if (questionAtMs != null && sessionOpen && !thread.archived) {
     Object.assign(thread, { lifecycleRunning: true, agentActivityAtMs: Math.max(thread.agentActivityAtMs || 0, questionAtMs),
       latestLifecycleAtMs: questionAtMs, userQuestionBlocking: true, latestBlockingQuestionAtMs: questionAtMs,
       awaitingUserInput: true, latestUserQuestionAtMs: questionAtMs,
@@ -85,7 +88,9 @@ function applyStatus(thread, row, liveLock, questionAtMs, nowMs) {
 
 // Reads only session metadata, turn locks, and question times, never record_json or question text.
 export async function loadMcodeDashboard({ dataDir, nowMs = Date.now(), maxCount = MAX_THREADS,
-  query = querySqliteJson, isAlive = processIsAlive } = {}) {
+  query = querySqliteJson, isAlive = processIsAlive, platform = process.platform,
+  liveSession = (id) => liveSessionProcess('mcode', id), hookRecords = () => readMcodeRecords(mcodeRecordsDir()),
+  processStart = agyProcessStart } = {}) {
   const databasePath = path.join(dataDir, 'v2', 'sqlite', 'runtime-state.sqlite');
   const main = await fs.stat(databasePath).catch((error) => {
     if (error.code === 'ENOENT') return null;
@@ -115,13 +120,26 @@ export async function loadMcodeDashboard({ dataDir, nowMs = Date.now(), maxCount
     if (alive) liveLocks.set(row.session_id, row);
   }
   const questions = new Map(questionRows.map((row) => [row.session_id, Number(row.created_at)]));
+  let records;
+  // The TUI ask_user tool ends the turn, so a waiting question often has no turn lock: check the hook record, then argv.
+  const sessionOpen = async (id) => {
+    if (liveLocks.has(id)) return true;
+    if (platform === 'win32') return false;
+    try {
+      records ??= new Map((await hookRecords()).map((record) => [record.conversationId, record]));
+      const record = records.get(id);
+      if (record?.agyPid && await processStart(record.agyPid) === record.agyStartTicks) return true;
+    } catch { /* A failed record check falls back to the argv check. */ }
+    try { return await liveSession(id); } catch { return false; }
+  };
   const threads = [];
   for (const row of sessionRows) {
     try {
       const thread = mcodeThread(dataDir, row);
       if (!thread) continue;
-      const questionAtMs = questions.get(row.session_id);
-      applyStatus(thread, row, liveLocks.get(row.session_id), Number.isFinite(questionAtMs) ? questionAtMs : null, nowMs);
+      const questionAtMs = Number.isFinite(questions.get(row.session_id)) ? questions.get(row.session_id) : null;
+      const open = questionAtMs != null && !thread.archived && await sessionOpen(row.session_id);
+      applyStatus(thread, row, liveLocks.get(row.session_id), questionAtMs, open, nowMs);
       threads.push(thread);
     } catch { /* One bad session row does not hide the others. */ }
   }
