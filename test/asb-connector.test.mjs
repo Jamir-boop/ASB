@@ -1106,8 +1106,12 @@ test('the connector lists one MCP event, delivers none, and records events calls
   assert.deepEqual(state.events[2], { label: 'default', method: 'events/subscribe', client: 'openai-mcp', callbackHost: 'connectors.api.openai.com',
     mode: 'webhook', paramKeys: ['arguments', 'delivery', 'name'], deliveryKeys: ['mode', 'secret', 'url'] });
   assert.equal(state.events[4].callbackHost, null);
+  const many = Object.fromEntries([...Array.from({ length: 20 }, (_, index) => [`k${String(index).padStart(2, '0')}`, 1]), ['bad key/whsec_x', 1]]);
+  await post({ jsonrpc: '2.0', id: 5, method: 'events/subscribe', params: { ...many, delivery: { ...many, url: `https://${'a'.repeat(250)}.com/x` } } });
+  assert.deepEqual([state.events[5].paramKeys.length, state.events[5].paramKeys.at(-1), state.events[5].deliveryKeys.length, state.events[5].callbackHost],
+    [12, 'k10', 12, null]);
   const records = JSON.stringify(state.events);
-  assert.doesNotMatch(records, /whsec_|\/webhook|value|example\.com/);
+  assert.doesNotMatch(records, /whsec_|\/webhook|value|example\.com|bad key/);
 });
 
 test('a throw in onEventsCall does not break the reply', async (t) => {

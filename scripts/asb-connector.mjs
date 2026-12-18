@@ -696,10 +696,12 @@ function eventsRecord(label, method, params, client) {
   let callbackHost = null;
   try {
     const url = new URL(delivery.url);
-    if (url.protocol === 'https:') callbackHost = url.host;
+    if (url.protocol === 'https:' && url.host.length <= 253) callbackHost = url.host;
   } catch {}
+  // The caller chooses these names, so the line keeps at most 12 plain ones of each.
+  const keys = (value) => Object.keys(value).filter((key) => /^[A-Za-z0-9_.-]{1,40}$/.test(key)).sort().slice(0, 12);
   return { ...record, callbackHost, ...(typeof delivery.mode === 'string' && delivery.mode.length <= 20 ? { mode: delivery.mode } : {}),
-    paramKeys: Object.keys(params).sort(), deliveryKeys: Object.keys(delivery).sort() };
+    paramKeys: keys(params), deliveryKeys: keys(delivery) };
 }
 
 const decodeName = (value) => /^=\?base64\?.*\?=$/.test(value) ? Buffer.from(value.slice(9, -2), 'base64').toString('utf8') : value;
