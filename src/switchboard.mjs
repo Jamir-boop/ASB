@@ -10,7 +10,10 @@ import { loadSwitchboardClaudeThreads, claudeRemoteDeepLink, claudeRemoteStatus,
 import { normalizeDashboardThreads } from './insights.mjs';
 import { AGY_QUIET_REASON, AGY_TRANSCRIPT_PATH, agyRecordsDir, answerAgyInKitty, approveAgyInKitty, focusAgyInKitty, loadAntigravityDashboard, watchAgyApproval } from './antigravity-data.mjs';
 import { focusPiInKitty, focusPiInWindowsTerminal, loadPiDashboard, PI_LIVE, PI_SESSION_FILE, piAgentDir, piRecordsDir, piSessionsDir } from './pi-data.mjs';
-import { loadMcodeDashboard, MCODE_HISTORY_FILE, mcodeDataDir } from './mcode-data.mjs';
+import { focusMcodeInWindowsTerminal, loadMcodeDashboard, MCODE_HISTORY_FILE, mcodeDataDir, mcodeOpenCheck } from './mcode-data.mjs';
+import { mcodeBridgeId, mcodeRecordsDir, readMcodeRecords } from './mcode-live.mjs';
+import { answerMcodeInKitty, approveMcodeInKitty } from './mcode-kitty.mjs';
+import { answerMcodeInConsole, approveMcodeInConsole } from './mcode-console.mjs';
 import { loadOpenCodeDashboard, invalidateOpenCodeData, retainOpenCodeDataScopes, opencodeBridgeId, defaultOpenCodeStateDir, OPENCODE_APPROVAL_WAIT, OPENCODE_QUESTION_WAIT } from './opencode-data.mjs';
 import { checkOpenTarget, createAsbServer } from './asb-server.mjs';
 import { claudeHookStatus, hookTargets, phoneHookLauncher } from './claude-hook.mjs';
@@ -616,6 +619,7 @@ export function resolveSessionMessages(threads, rows, { sinceMs, untilMs }) {
     const externalId = String(thread.externalId || thread.id || '');
     add(externalId, rowId);
     if (thread.provider === 'opencode') add(opencodeBridgeId(externalId), rowId);
+    if (thread.provider === 'mcode') add(mcodeBridgeId(externalId), rowId);
     if (thread.provider !== 'claude-desktop-code') continue;
     if (thread.source === 'claude-remote-cache') { addBridge(externalId, rowId); continue; }
     add(String(thread.cliSessionId || ''), rowId);
@@ -882,6 +886,10 @@ export async function openSwitchboardThread(thread, options = {}) {
     const result = await focusPiInKitty({ id: thread.externalId, procDir: options.procDir, startOf: options.startOf,
       ...(options.piRecordsDir ? { dataDir: options.piRecordsDir } : {}), ...(options.exec ? { exec: options.exec } : {}) });
     return { ...result, ...(raiseWindow(result) || {}) };
+  }
+  if (thread.provider === 'mcode' && thread.canFocus === true && thread.remote !== true && (options.platform ?? process.platform) === 'win32') {
+    return focusMcodeInWindowsTerminal({ id: thread.externalId, processStart: options.startOf, findExecutable: options.findExecutable,
+      spawn: options.spawn, recordsDir: options.mcodeRecordsDir });
   }
   if (thread.surface === 'cli' || thread.remote === true) throw new Error('This session cannot open from ASB.');
   const externalId = thread.externalId || thread.id;
@@ -1491,6 +1499,7 @@ export function createSwitchboardServer(options = {}) {
           && typeof record.sessionId === 'string') pi.add(record.sessionId);
       }
     }
+    // An mcode Bridge record keys by `mcodeBridgeId` of the row's externalId (the Bridge takes only UUIDs).
     if (threads.some((row) => !row.remote && row.provider === 'mcode')) {
       for (const record of await recordsOf(path.join(codexRegistryHome(), 'sessions'))) {
         if (typeof record.messagingSocketPath === 'string' && record.entrypoint === 'mcode-asb-bridge'
@@ -1588,7 +1597,7 @@ export function createSwitchboardServer(options = {}) {
     const mcodeRow = row.provider === 'mcode' && !row.archived && !row.remoteCache;
     const live = desktopRow ? inboxes.live.has(row.externalId) : openCodeRow ? inboxes.opencode.has(opencodeBridgeId(String(row.externalId)))
       : codexRow ? inboxes.codex.has(row.externalId) : agyRow ? inboxes.agy.has(row.externalId)
-        : piRow ? inboxes.pi.has(row.externalId) : mcodeRow ? inboxes.mcode.has(row.externalId) : false;
+        : piRow ? inboxes.pi.has(row.externalId) : mcodeRow ? inboxes.mcode.has(mcodeBridgeId(row.externalId)) : false;
     return { supported: desktopRow || openCodeRow || codexRow || agyRow || piRow || mcodeRow, live };
   };
   const resolveSession = async (request, dashboard, context) => {
@@ -1624,7 +1633,8 @@ export function createSwitchboardServer(options = {}) {
     const claude = row.provider === 'claude-desktop-code';
     const inboxes = await liveDesktopInboxes(context.sources, context.machine, [row]);
     if (inboxStatus(row, inboxes).live || row.state === 'working' || row.provider === 'mcode' && row.state === 'waiting'
-      || row.canFocus || row[PI_LIVE] || (claude && inboxes.cli.has(row.externalId))) {
+      || row.canFocus || row[PI_LIVE] || (claude && inboxes.cli.has(row.externalId))
+      || (row.provider === 'mcode' && ['linux', 'win32'].includes(resumeOptions.platform) && await mcodeOpenCheck(resumeOptions)(row.externalId))) {
       return { result: 'live' };
     }
     if (claude && context.threads.some((app) => !app.remote && app.surface === 'app'
@@ -1701,6 +1711,13 @@ export function createSwitchboardServer(options = {}) {
       dataDir: thread[SOURCE_DIR] || agyRecordsDir(), id: thread.externalId, approval, decision,
       procDir: options.procDir, startOf: options.startOf,
     })),
+    // Windows types into the console of the live mcode (Windows Terminal); Linux into its kitty window.
+    answerMcode: options.answerMcode || ((thread, questions, items, requestAtMs) => platform === 'win32'
+      ? answerMcodeInConsole({ recordsDir: mcodeRecordsDir(), id: thread.externalId, questions, items, requestAtMs })
+      : answerMcodeInKitty({ dataDir: mcodeRecordsDir(), id: thread.externalId, questions, items, requestAtMs, procDir: options.procDir, startOf: options.startOf })),
+    approveMcode: options.approveMcode || ((thread, approval, decision, requestAtMs) => platform === 'win32'
+      ? approveMcodeInConsole({ recordsDir: mcodeRecordsDir(), id: thread.externalId, approval, decision, requestAtMs })
+      : approveMcodeInKitty({ dataDir: mcodeRecordsDir(), id: thread.externalId, approval, decision, requestAtMs, procDir: options.procDir, startOf: options.startOf })),
     watchAgy: options.watchAgy || ((requestId, sessionKey, approval) => watchAgyApproval({
       dataDir: agyRecordsDir(), id: sessionKey, approval, procDir: options.procDir, startOf: options.startOf,
       isOpen: () => claudeQuestions.openRecords().some((record) => record.requestId === requestId),
@@ -1765,14 +1782,16 @@ export function createSwitchboardServer(options = {}) {
       // A server without a machine identity gets no full reference.
       const tagger = machine.machineId ? options.referenceScopes?.() || null : null;
       const tags = sourceScopes(sources, tagger);
+      const mcodeOpen = mcodeOpenCheck(resumeOptions);
       for (const row of loaded.threads || []) {
         if (row.remote) continue;
         delete row.canResume;
-        // Pi also opens in Windows Terminal with PowerShell 7 on Windows.
+        // Pi and mcode also open in Windows Terminal with PowerShell 7 on Windows.
         const resumePrograms = resumeOptions.platform === 'linux' ? ['kitty', resumeProgram(row.provider)]
-          : resumeOptions.platform === 'win32' && row.provider === 'pi' ? ['wt', 'pwsh', 'pi'] : null;
+          : resumeOptions.platform === 'win32' && ['pi', 'mcode'].includes(row.provider) ? ['wt', 'pwsh', resumeProgram(row.provider)] : null;
         if (resumePrograms && resumeKind(row) && !row.canFocus && !row[PI_LIVE] && !(row.provider === 'mcode' && row.state === 'waiting')
-          && (await Promise.all(resumePrograms.map((name) => resumeOptions.findExecutable(name)))).every(Boolean)) row.canResume = true;
+          && (await Promise.all(resumePrograms.map((name) => resumeOptions.findExecutable(name)))).every(Boolean)
+          && !(row.provider === 'mcode' && await mcodeOpen(row.externalId))) row.canResume = true;
         // Only a registered source has a tag.
         const scopeTag = tags.get(row.sourceId);
         const sessionReference = shortReference(row);
@@ -1810,8 +1829,8 @@ export function createSwitchboardServer(options = {}) {
         const open = (kind) => keys.map(([provider, key]) => claudeQuestions.forSession(provider, key, kind)).find(Boolean);
         Object.defineProperty(row, CLAUDE_QUESTION, { configurable: true, get: () => {
           const approval = open('approval'), question = open('question');
-          return [...(approval ? [{ kind: 'approval', requestId: approval.requestId, approval: approval.approval }] : []),
-            ...(question ? [{ kind: 'question', requestId: question.requestId, questions: question.questions }] : [])];
+          return [...(approval ? [{ kind: 'approval', requestId: approval.requestId, approval: approval.approval, createdAtMs: approval.createdAtMs }] : []),
+            ...(question ? [{ kind: 'question', requestId: question.requestId, questions: question.questions, createdAtMs: question.createdAtMs }] : [])];
         } });
         // An open approval of a Waiting row that the reader does not show as one (a question wait hides the permission dialog) asks
         // for action too, after the same grace as a reader wait. Its time is the request's own, for the read mark and the mute.
@@ -1880,6 +1899,18 @@ export function createSwitchboardServer(options = {}) {
       claudeQuestions.reconcile('antigravity', 'question', new Set(
         dashboard.threads.filter((row) => !row.remote && row.provider === 'antigravity'
           && (row.userQuestionBlocking === true || (row.state === 'waiting' && row.questionPending === true))).map((row) => row.externalId)));
+      claudeQuestions.reconcile('mcode', 'question', new Set(dashboard.threads.filter((row) => !row.remote && row.provider === 'mcode'
+        && row.userQuestionBlocking === true).map((row) => row.externalId)));
+      // The hook writes the PermissionRequest record just before it opens the approval, so any later hook event of the session ends it.
+      const mcodeApprovals = claudeQuestions.openRecords().filter((record) => record.provider === 'mcode' && record.kind === 'approval');
+      if (mcodeApprovals.length) {
+        const records = new Map((await (resumeOptions.hookRecords || (() => readMcodeRecords(mcodeRecordsDir())))())
+          .map((record) => [record.conversationId, record]));
+        for (const { requestId, sessionKey, createdAtMs } of mcodeApprovals) {
+          const record = records.get(sessionKey);
+          if (record?.state !== 'question' || record.stateAtMs > createdAtMs) claudeQuestions.close(requestId);
+        }
+      }
       const codexRecords = openCodexApprovals();
       if (codexRecords.length) {
         const localCodex = new Set(dashboard.threads.filter((row) => !row.remote && row.provider === 'codex').map((row) => row.externalId));

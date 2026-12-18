@@ -4,6 +4,7 @@
 import { sourceName } from './app-sources.mjs';
 import { parseCompactReference, parseReference, parseShortReference, validMachineId } from './session-references.mjs';
 import { opencodeBridgeId } from './opencode-data.mjs';
+import { mcodeBridgeId } from './mcode-live.mjs';
 
 export const CLI_SESSION_IDS = Symbol('ASB Claude CLI session IDs');
 
@@ -141,7 +142,7 @@ async function bindIn(identity, reference, context, io, registries, msgId, remai
     if (context.threads.some((row) => !row.remote && row.provider === 'codex' && row.externalId === identity.appId
       && row.reference !== reference)) return refuse('ambiguous-source');
   } else if (['agy', 'pi', 'mcode'].includes(identity.type)) {
-    // The external ID is the session ID of this provider's ASB Bridge record.
+    // The external ID is the session ID of this provider's ASB Bridge record (for mcode, through mcodeBridgeId).
     const provider = identity.type === 'agy' ? 'antigravity' : identity.type;
     if (context.threads.some((row) => !row.remote && row.provider === provider && row.externalId === identity.appId
       && row.reference !== reference)) return refuse('ambiguous-source');
@@ -160,8 +161,9 @@ async function bindIn(identity, reference, context, io, registries, msgId, remai
       if (other.id !== source.id && other.provider === 'claude-desktop-code' && await io.claudeRoot(other) === root) return refuse('ambiguous-source');
     }
   }
-  // An OpenCode receiver registers under the bridge ID of its session (opencodeBridgeId in bridge/src/opencode-host.ts).
-  const targetSessionId = identity.type === 'opencode' ? opencodeBridgeId(identity.appId) : identity.appId;
+  // An OpenCode or mcode receiver registers under the bridge ID of its session (opencodeBridgeId, mcodeBridgeId).
+  const targetSessionId = identity.type === 'opencode' ? opencodeBridgeId(identity.appId)
+    : identity.type === 'mcode' ? mcodeBridgeId(identity.appId) : identity.appId;
   const candidates = registries.flatMap((registry) => registry.records.filter((record) => record.entrypoint !== 'asb-relay'
     && (identity.type === 'claude-local' ? record.hostSessionId === identity.appId : record.sessionId === targetSessionId)
     && typeof record.messagingSocketPath === 'string').map((record) => ({ registry, record })));

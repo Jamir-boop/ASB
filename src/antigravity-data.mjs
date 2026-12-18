@@ -139,7 +139,7 @@ const execFileAsync = promisify(execFile);
 const START_CHECK_MS = 60_000;
 
 // PowerShell 5.1 drops the double quotes of a native argument, so the script goes as UTF-16LE base64.
-async function powershell(script, run) {
+export async function powershell(script, run = execFileAsync) {
   const command = Buffer.from(`$ProgressPreference='SilentlyContinue';${script}`, 'utf16le').toString('base64');
   const { stdout } = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', command],
     { windowsHide: true, timeout: 2000, maxBuffer: 4096 });
@@ -148,14 +148,15 @@ async function powershell(script, run) {
 
 const windowsPid = (pid) => Number.isInteger(pid) && pid > 1 && pid <= 0xffffffff;
 
-// The Windows hook client is agy.exe -> cmd.exe -> node.exe. Find the first agy.exe, at most 4 levels from the parent.
-export async function agyWindowsProcess(parentPid, run = execFileAsync) {
+// The first process from `parentPid` up, at most `levels` levels, whose Win32_Process `$x` passes `test` (a fixed PowerShell
+// condition, never caller text): its PID and start ticks, or null.
+export async function windowsAncestor(parentPid, test, levels, run = execFileAsync) {
   if (!windowsPid(parentPid)) return null;
   const script = `$p = ${parentPid}
-for ($i = 0; $i -lt 4 -and $p -gt 1; $i++) {
+for ($i = 0; $i -lt ${levels} -and $p -gt 1; $i++) {
   $x = Get-CimInstance Win32_Process -Filter "ProcessId=$p" -ErrorAction Stop
   if (-not $x) { break }
-  if ($x.Name -ieq 'agy.exe') { "$($x.ProcessId) $($x.CreationDate.ToFileTimeUtc())"; break }
+  if (${test}) { "$($x.ProcessId) $($x.CreationDate.ToFileTimeUtc())"; break }
   $p = $x.ParentProcessId
 }`;
   try {
@@ -163,6 +164,9 @@ for ($i = 0; $i -lt 4 -and $p -gt 1; $i++) {
     return match && Number(match[1]) > 1 ? { agyPid: Number(match[1]), agyStartTicks: match[2] } : null;
   } catch { return null; }
 }
+
+// The Windows hook client is agy.exe -> cmd.exe -> node.exe. Find the first agy.exe, at most 4 levels from the parent.
+export const agyWindowsProcess = (parentPid, run = execFileAsync) => windowsAncestor(parentPid, "$x.Name -ieq 'agy.exe'", 4, run);
 
 const windowsStarts = new Map();
 

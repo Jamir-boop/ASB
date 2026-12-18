@@ -165,10 +165,36 @@ test('mcode: Linux opens the session ID and passes only a profile-style source f
 test('mcode: rejects a bad ID, other platforms, and missing programs', async () => {
   for (const [row, options, message] of [
     [{ ...mcodeRow, externalId: 'mvs_bad' }, {}, 'ASB cannot open this session.'],
-    [mcodeRow, { platform: 'darwin' }, 'CLI resume needs kitty on Linux.'],
-    [mcodeRow, { platform: 'win32' }, 'CLI resume needs kitty on Linux.'],
+    [mcodeRow, { platform: 'darwin' }, 'Opening MiniMax Code sessions needs kitty on Linux or Windows Terminal on Windows.'],
     [mcodeRow, { findExecutable: (name) => name === 'kitty' ? '/kitty' : '' }, 'mcode is not installed.'],
   ]) assert.deepEqual(await resumeSession(row, '', { ...io, ...options, spawn: assert.fail }), { result: 'refused', message });
+});
+
+test('mcode: Windows opens a named Windows Terminal window with PowerShell 7, the quoted profile, and the window name in env', async () => {
+  const row = { ...mcodeRow, cwd: 'C:\\work', externalId: 'mvs_0123abcd000000000000000000000009', title: 'y'.repeat(80) };
+  const findExecutable = (name) => ({ wt: 'C:\\wt.exe', pwsh: 'C:\\pwsh.exe', mcode: "C:\\o'neil\\npm\\mcode.cmd" })[name] || '';
+  for (const [dataDir, profile] of [['C:\\Users\\o\\.minimax', ''], ['C:\\Users\\o\\.minimax-work.2', " --profile 'work.2'"],
+    ['C:\\Users\\o\\.minimax-nul', ''], ['C:\\Users\\o\\.minimax-a..b', '']]) {
+    let spawned = false;
+    const spawn = fakeChild((program, args, options) => {
+      spawned = true;
+      assert.equal(program, 'C:\\wt.exe');
+      assert.deepEqual(args.slice(0, -1), ['-w', 'asb-mcode-0123abcd', 'new-tab', '-d', 'C:\\work', '--title', `MiniMax Code: ${'y'.repeat(46)}`,
+        '--suppressApplicationTitle', 'C:\\pwsh.exe', '-NoExit', '-EncodedCommand']);
+      assert.equal(Buffer.from(args.at(-1), 'base64').toString('utf16le'),
+        `& 'C:\\o''neil\\npm\\mcode.cmd' --session 'mvs_0123abcd000000000000000000000009'${profile}`);
+      assert.deepEqual(options, { env: { ...process.env, ASB_MCODE_WT_WINDOW: 'asb-mcode-0123abcd' }, detached: true, stdio: 'ignore', windowsHide: false });
+    });
+    assert.equal((await resumeSession(row, dataDir, { ...io, platform: 'win32', findExecutable, spawn })).result, 'opened', dataDir);
+    assert.ok(spawned);
+  }
+  await resumeSession({ ...row, cwd: 'C:\\a;b', title: 'x; new-tab cmd' }, '', { ...io, platform: 'win32', findExecutable, spawn: fakeChild((program, args) => {
+    assert.deepEqual(args.slice(3, 7), ['-d', 'C:\\a\\;b', '--title', 'MiniMax Code: x\\; new-tab cmd']);
+  }) });
+  for (const [missing, message] of [['wt', 'Windows Terminal is not installed.'], ['pwsh', 'PowerShell 7 is not installed.'], ['mcode', 'mcode is not installed.']]) {
+    assert.deepEqual(await resumeSession(row, '', { ...io, platform: 'win32', spawn: assert.fail,
+      findExecutable: (name) => name === missing ? '' : findExecutable(name) }), { result: 'refused', message });
+  }
 });
 
 test('mcode: a live mcode process with the exact session ID is live', { skip: process.platform === 'win32' && 'needs /proc' }, async (t) => {

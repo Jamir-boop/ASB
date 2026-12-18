@@ -614,8 +614,11 @@ test('Codex alone sends one soft invalidation per open, answer, and close', asyn
 });
 
 test('the contract: a record of each provider and kind gives the same row field and takes the same answer body', async (t) => {
-  const others = { codex: 'codex', opencode: 'opencode', antigravity: 'antigravity' };
+  const others = { codex: 'codex', opencode: 'opencode', antigravity: 'antigravity', mcode: 'mcode' };
+  // The mcode hook writes its PermissionRequest record before it opens the approval.
   const e = await engine(t, { phoneSeenWithin: async () => true, answerAgy: async () => true, approveAgy: async () => true, watchAgy: () => () => {},
+    answerMcode: async () => true, approveMcode: async () => true,
+    sessionResume: { hookRecords: () => [{ conversationId: 'key-mcode', state: 'question', stateAtMs: 0 }] },
     extraRows: Object.entries(others).map(([provider]) => ({ id: `row-${provider}`, provider, externalId: `key-${provider}` })) });
   // The made-up rows of other apps have no CLI session IDs: a record is for the row's own ID in that app.
   const rowOf = { claude: e.row, ...Object.fromEntries(Object.keys(others).map((provider) => [provider, `row-${provider}`])) };
@@ -1308,4 +1311,79 @@ gatewayTest('no approval text stays at rest or in a log after a phone deny with 
     for (const file of await filesUnder(directory)) assert.equal((await readFile(file, 'latin1')).includes(marker), false, file);
   }
   assert.equal(logged.some((line) => line.includes(marker)), false);
+});
+
+test('an mcode question closes when its session has no pending row, and an approval closes at the next hook event of its session', async (t) => {
+  let at = Date.now();
+  const store = createClaudeQuestions({ now: () => at });
+  let record = { conversationId: 'key-mcode', state: 'question', stateAtMs: at - 10 };
+  // `userQuestionBlocking` stands for the pending questionnaire row of an open session (src/mcode-data.mjs).
+  const mcodeRow = { id: 'row-mcode', provider: 'mcode', externalId: 'key-mcode', userQuestionBlocking: true };
+  const e = await engine(t, { store, sessionResume: { hookRecords: () => [record] }, extraRows: [mcodeRow] });
+  const questions = [{ question: 'Synthetic?', options: [{ label: 'A' }, { label: 'B' }], multiSelect: false }];
+  const asked = await openWait(e, { provider: 'mcode', sessionKey: 'key-mcode', question: { questions } });
+  const approved = await openWait(e, { provider: 'mcode', sessionKey: 'key-mcode', approval: approval() });
+  assert.deepEqual([asked.wait, approved.wait], [true, true]);
+  const open = (kind) => store.forSession('mcode', 'key-mcode', kind)?.requestId;
+  const scan = () => e.rows('?force=1');
+  await scan();
+  assert.deepEqual([open('question'), open('approval')], [asked.requestId, approved.requestId]);
+  // No sweep closes them: the hook never waits on a request.
+  at += 120_000;
+  store.sweep();
+  await scan();
+  assert.deepEqual([open('question'), open('approval')], [asked.requestId, approved.requestId]);
+  // A later hook event of the session (here PostToolUse) closes the approval.
+  record = { ...record, state: 'working', stateAtMs: at };
+  await scan();
+  assert.deepEqual([open('question'), open('approval')], [asked.requestId, undefined]);
+  // The questionnaire row left `pending` (answered on the PC): the question closes.
+  mcodeRow.userQuestionBlocking = false;
+  await scan();
+  assert.equal(open('question'), undefined);
+  // A new approval of a session whose record is not a PermissionRequest record closes at the next scan.
+  const late = await openWait(e, { provider: 'mcode', sessionKey: 'key-mcode', approval: approval() });
+  assert.match(late.requestId, /^[0-9a-f]{32}$/);
+  assert.equal(open('approval'), late.requestId);
+  await scan();
+  assert.equal(open('approval'), undefined);
+});
+
+test('an mcode answer goes to the kitty keys: refused, gone, and unknown outcomes; an unknown outcome closes the request', async (t) => {
+  const store = createClaudeQuestions();
+  const outcomes = [];
+  const calls = [];
+  const keys = (kind) => async (row, value, items, requestAtMs) => { calls.push([kind, row.id, value, items, requestAtMs]); return outcomes.shift(); };
+  const e = await engine(t, { store, answerMcode: keys('question'), approveMcode: keys('approval'),
+    sessionResume: { hookRecords: () => [{ conversationId: 'key-mcode', state: 'question', stateAtMs: 0 }] },
+    extraRows: [{ id: 'row-mcode', provider: 'mcode', externalId: 'key-mcode', userQuestionBlocking: true }] });
+  const questions = [{ question: 'Synthetic?', options: [{ label: 'A' }, { label: 'B' }], multiSelect: false }];
+  const asked = await openWait(e, { provider: 'mcode', sessionKey: 'key-mcode', question: { questions } });
+  const send = async (body) => { const reply = await e.post(answerRoute('row-mcode'), body); return [reply.status, await reply.json()]; };
+  const pick = { requestId: asked.requestId, answers: [{ selected: ['B'] }] };
+  const askedAt = store.forSession('mcode', 'key-mcode', 'question')?.createdAtMs;
+  outcomes.push(false);
+  assert.deepEqual(await send(pick), [409, { error: 'Cannot answer in MiniMax Code now. Answer on the PC.' }]);
+  outcomes.push(null);
+  assert.deepEqual(await send(pick), [409, { error: 'This question is closed.' }]);
+  assert.equal(store.forSession('mcode', 'key-mcode', 'question')?.requestId, asked.requestId);
+  outcomes.push('unknown');
+  assert.deepEqual(await send(pick), [409, { error: 'ASB typed the answer, but MiniMax Code still shows the request. Answer on the PC.' }]);
+  assert.equal(store.forSession('mcode', 'key-mcode', 'question'), null);
+  // No second key: the request is closed.
+  assert.deepEqual(await send(pick), [409, { error: 'This question is closed.' }]);
+  assert.deepEqual(calls.map(([kind, row, value, items]) => [kind, row, value[0].question, items]),
+    Array(3).fill(['question', 'row-mcode', 'Synthetic?', [{ selected: ['B'] }]]));
+  // A question answer gets its request's own open time too (R4).
+  assert.ok(Number.isFinite(askedAt) && askedAt > 0);
+  assert.deepEqual(calls.map((call) => call[4]), [askedAt, askedAt, askedAt]);
+  const approved = await openWait(e, { provider: 'mcode', sessionKey: 'key-mcode', approval: approval() });
+  const openedAt = store.forSession('mcode', 'key-mcode', 'approval')?.createdAtMs;
+  outcomes.push(true);
+  assert.deepEqual(await send({ requestId: approved.requestId, decision: 'deny' }), [200, { answered: true }]);
+  assert.deepEqual(calls.at(-1).slice(0, 3), ['approval', 'row-mcode', approval()]);
+  assert.equal(calls.at(-1)[3], 'deny');
+  // The keys get the request's own open time, so a newer dialog of the same tool is not answered.
+  assert.ok(Number.isFinite(openedAt) && openedAt > 0);
+  assert.equal(calls.at(-1)[4], openedAt);
 });

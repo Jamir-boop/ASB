@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { Readable } from 'node:stream';
 import os from 'node:os';
 import path from 'node:path';
-import { writeMcodeRecord } from '../scripts/asb-mcode-hook.mjs';
+import { mcodeHook, writeMcodeRecord } from '../scripts/asb-mcode-hook.mjs';
 import { changeMcodeHook, mcodeHookStatus } from '../src/mcode-hook.mjs';
-import { mcodeRecordsDir } from '../src/mcode-live.mjs';
+import { mcodeRecordsDir, readMcodeAskAtMs } from '../src/mcode-live.mjs';
 
 const ID = `mvs_${'a'.repeat(32)}`;
 const LAUNCHER = '/opt/made-up/bin/asb';
@@ -81,9 +82,111 @@ test('a resumed session replaces the dead mcode process of an earlier run', asyn
   assert.deepEqual([record.agyPid, record.agyStartTicks, record.createdAtMs], [401, '5000000', 1]);
 });
 
+test('an ask_user PreToolUse saves its time next to the record before the question goes out; later events keep it', async (t) => {
+  const dir = await temp(t), read = mcodeTree(400, '4377321'), askFile = path.join(dir, `${ID}.ask.json`);
+  const seen = [];
+  const run = (event, fields, nowMs) => mcodeHook([event], { stdin: Readable.from([Buffer.from(JSON.stringify({ hook_event_name: event,
+    session_id: ID, cwd: '/work/demo', ...fields }))]), write: () => {}, env: {}, dir, read, platform: 'linux',
+  writeRecord: (hook, options) => writeMcodeRecord(hook, { ...options, nowMs }),
+  postWait: async () => { seen.push(JSON.parse(await readFile(askFile, 'utf8'))); } });
+  await run('UserPromptSubmit', { prompt: 'x' }, 1000);
+  await assert.rejects(readFile(askFile, 'utf8'));
+  await run('PreToolUse', { tool_name: 'ask_user', tool_input: { steps: [step()] } }, 2000);
+  assert.deepEqual(seen, [{ askAtMs: 2000 }]);
+  await run('PostToolUse', { tool_name: 'ask_user', tool_input: {}, tool_response: 'x' }, 3000);
+  await run('Stop', {}, 4000);
+  assert.deepEqual(JSON.parse(await readFile(askFile, 'utf8')), { askAtMs: 2000 });
+  assert.equal((await stat(askFile)).mode & 0o777, 0o600);
+  assert.equal(await readMcodeAskAtMs(dir, ID), 2000);
+  assert.equal(JSON.parse(await readFile(path.join(dir, `${ID}.json`), 'utf8')).stateAtMs, 4000);
+  // A logout deletes it with the record.
+  await mcodeHook(['SessionEnd'], { stdin: Readable.from([Buffer.from(JSON.stringify({ hook_event_name: 'SessionEnd', session_id: ID, cwd: '/work/demo',
+    reason: 'logout' }))]), write: () => {}, env: {}, dir });
+  assert.deepEqual(await readdir(dir), []);
+});
+
 test('mcode records use one folder with and without XDG_STATE_HOME', () => {
   const homeDir = path.resolve('/home/someone');
   const expected = path.join(homeDir, '.local', 'state', 'asb', 'mcode');
   assert.equal(mcodeRecordsDir({}, homeDir, 'linux'), expected);
   assert.equal(mcodeRecordsDir({ XDG_STATE_HOME: path.resolve('/custom/state') }, homeDir, 'linux'), expected);
+});
+
+test('SessionEnd keeps the record of an idle or unknown end and deletes it only on logout or archive', async (t) => {
+  const dir = await temp(t), file = path.join(dir, ID + '.json');
+  const end = async (reason) => {
+    await writeFile(file, JSON.stringify({ conversationId: ID, workspace: '/work/demo', state: 'done', stateAtMs: 1 }));
+    const payload = JSON.stringify({ hook_event_name: 'SessionEnd', session_id: ID, cwd: '/work/demo', ...(reason ? { reason } : {}) });
+    const output = [];
+    assert.equal(await mcodeHook(['SessionEnd'], { stdin: Readable.from([Buffer.from(payload)]), write: (text) => output.push(text), env: {}, dir }), 0);
+    assert.deepEqual(output, ['{}\n']);
+    return access(file).then(() => true, () => false);
+  };
+  for (const reason of ['idle_timeout', 'other', 'clear', 'resume', 'made-up', undefined]) assert.equal(await end(reason), true, reason);
+  for (const reason of ['logout', 'archive']) assert.equal(await end(reason), false, reason);
+});
+
+const runHook = async (event, payload, options = {}) => {
+  const output = [], posted = [], written = [];
+  const code = await mcodeHook([event], { stdin: Readable.from([Buffer.from(JSON.stringify({ hook_event_name: event, session_id: ID,
+    cwd: '/work/demo', ...payload }))]), write: (text) => output.push(text), env: {},
+  writeRecord: async (hook) => { written.push(hook.hook_event_name); }, postWait: async (body) => { posted.push(body); }, ...options });
+  return { code, output, posted, written };
+};
+const step = (fields = {}) => ({ header: 'Synthetic header', question: 'Synthetic: which color?', description: 'Made-up',
+  options: [{ id: 'a', label: 'Teal', description: 'Cool' }, { label: 'Amber', recommended: true }], ...fields });
+
+test('an ask_user PreToolUse sends the ASB question shape, and bad input sends nothing; the output is always {}', async () => {
+  const sent = await runHook('PreToolUse', { tool_name: 'ask_user', tool_use_id: 'u1', tool_input: { title: 'T',
+    steps: [step(), step({ question: '  Synthetic: which sizes?  ', header: 'h'.repeat(120), selectionMode: 'multiple', options: [{ label: 'S' }, { label: ' M ' }] })] } });
+  assert.deepEqual(sent.output, ['{}\n']);
+  assert.deepEqual(sent.written, ['PreToolUse']);
+  assert.deepEqual(sent.posted, [{ provider: 'mcode', sessionKey: ID, question: { questions: [
+    { question: 'Synthetic: which color?', header: 'Synthetic header', options: [{ label: 'Teal', description: 'Cool' }, { label: 'Amber' }], multiSelect: false },
+    { question: 'Synthetic: which sizes?', header: 'h'.repeat(100), options: [{ label: 'S' }, { label: 'M' }], multiSelect: true }] } }]);
+  for (const input of [{}, { steps: [] }, { steps: [step(), step(), step(), step(), step()] }, { steps: [step({ options: [{ label: 'One' }] })] },
+    { steps: [step({ options: Array.from({ length: 5 }, (_, index) => ({ label: `L${index}` })) })] }, { steps: [step({ question: '' })] },
+    { steps: [step({ question: 'Bell\x07' })] }, { steps: [step({ options: [{ label: 'Same' }, { label: 'Same' }] })] },
+    { mode: 'feature-enable', steps: [step()] }, { steps: [step({ options: [{ label: 3 }, { label: 'B' }] })] }, 'text']) {
+    const bad = await runHook('PreToolUse', { tool_name: 'ask_user', tool_input: input });
+    assert.deepEqual([bad.output, bad.posted], [['{}\n'], []], JSON.stringify(input));
+  }
+  const other = await runHook('PreToolUse', { tool_name: 'bash', tool_input: { command: 'ls' } });
+  assert.deepEqual([other.output, other.posted, other.written], [['{}\n'], [], ['PreToolUse']]);
+});
+
+test('a PermissionRequest sends an approval with the tool name and its command or file, never a decision', async () => {
+  const approval = (display, title = 'Allow bash?') => ({ kind: 'tool', title, display: [{ label: 'Tool', text: title.slice(6, -1), mono: true }, ...display], note: false });
+  const cases = [
+    ['bash', { command: 'ls -la' }, approval([{ label: 'Command', text: 'ls -la', mono: true }])],
+    ['write', { path: '/work/demo/a.txt', content: 'secret text' }, approval([{ label: 'File', text: '/work/demo/a.txt', mono: true }], 'Allow write?')],
+    ['edit', { file_path: '/work/demo/b.txt', old_string: 'x', new_string: 'y' }, approval([{ label: 'File', text: '/work/demo/b.txt', mono: true }], 'Allow edit?')],
+    ['mcp__made_up__tool', { query: 'private words' }, approval([], 'Allow mcp__made_up__tool?')],
+  ];
+  for (const [tool_name, tool_input, expected] of cases) {
+    const sent = await runHook('PermissionRequest', { tool_name, tool_input, agent_type: 'main' });
+    assert.deepEqual([sent.output, sent.written], [['{}\n'], ['PermissionRequest']], tool_name);
+    assert.deepEqual(sent.posted, [{ provider: 'mcode', sessionKey: ID, approval: expected }], tool_name);
+    assert.ok(!JSON.stringify(sent.posted).includes('secret text') && !JSON.stringify(sent.posted).includes('private words'));
+  }
+  for (const [tool_name, tool_input] of [['bash', { command: 'rm‮ x' }], ['bash', { command: '' }], ['bad name!', {}], ['write', { path: 'x'.repeat(4001) }]]) {
+    const bad = await runHook('PermissionRequest', { tool_name, tool_input });
+    assert.deepEqual([bad.output, bad.posted], [['{}\n'], []], tool_name);
+  }
+});
+
+test('a subagent tool event (agent_id set) writes no record and opens no request, so the root record stays the newest', async (t) => {
+  const dir = await temp(t), read = mcodeTree(400, '4377321'), child = `mvs_${'b'.repeat(32)}`;
+  const run = (event, fields, nowMs) => mcodeHook([event], { stdin: Readable.from([Buffer.from(JSON.stringify({ hook_event_name: event,
+    session_id: ID, cwd: '/work/demo', ...fields }))]), write: () => {}, env: {}, dir, read, platform: 'linux', nowMs,
+  writeRecord: (hook, options) => writeMcodeRecord(hook, { ...options, nowMs }), postWait: async (body) => posted.push(body) });
+  const posted = [];
+  await run('UserPromptSubmit', { prompt: 'x' }, 1000);
+  for (const [event, fields] of [['PreToolUse', { tool_name: 'ask_user', tool_input: { steps: [step()] } }],
+    ['PermissionRequest', { tool_name: 'bash', tool_input: { command: 'ls' } }], ['PostToolUse', { tool_name: 'bash', tool_input: {}, tool_response: 'x' }]]) {
+    await run(event, { ...fields, session_id: child, agent_id: 'agent-1', agent_type: 'explore' }, 2000);
+  }
+  assert.deepEqual(posted, []);
+  assert.deepEqual((await readdir(dir)).sort(), [`${ID}.json`]);
+  assert.equal(JSON.parse(await readFile(path.join(dir, `${ID}.json`), 'utf8')).stateAtMs, 1000);
 });

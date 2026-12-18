@@ -15,6 +15,7 @@
     "scripts/asb-native.py",
     "scripts/asb-tray.py",
     "scripts/asb-tray.ps1",
+    "scripts/asb-console-input.ps1",
     "assets/",
     "gnome-shell/",
     "bridge/dist/",

@@ -18,6 +18,7 @@ import { PI_SESSION_FILE } from './pi-data.mjs';
 import { readPiChat } from './pi-chat.mjs';
 import { MCODE_HISTORY_FILE } from './mcode-data.mjs';
 import { readMcodeChat } from './mcode-chat.mjs';
+import { MCODE_UNKNOWN } from './mcode-kitty.mjs';
 import { answersFor, checkedDecision, MAX_WAIT_MS, PROVIDERS, REPLACED_ERROR } from './claude-questions.mjs';
 import { claudeChatFile, MAX_REPLY_BYTES as CHAT_MAX_REPLY_BYTES, readClaudeChat, validChatReply, validChatCursor, INVALID_CHAT_CURSOR } from './claude-chat.mjs';
 import { openCodeDeliverOutcome, readOpenCodeChat } from './opencode-chat.mjs';
@@ -179,6 +180,7 @@ export function createAsbServer({
   // Contract P2b §2: the home's sendText switch, the gate of a member's chat on the loopback route (the gateway has its own).
   sendTextReady = () => false,
   phoneSeenWithin = async () => false, claudeHookStatus = null, codexHookStatus = null, answerAgy = null, approveAgy = null, watchAgy = null,
+  answerMcode = null, approveMcode = null,
   claudeWaitMs = MAX_WAIT_MS, claudeQuestionTickMs = 5_000, claudeQuestionReloadMs = 30_000, homeDir, ...snapshotOptions
 } = {}) {
   // The top-bar reply, and its short tag in each `dashboard` event: the tag changes exactly when the reply would change.
@@ -272,6 +274,8 @@ export function createAsbServer({
   const nextStepHeld = { status: 409, body: { error: 'The session asks another question. Answer that one first.' } };
   const invalidAnswer = { status: 400, body: { error: 'Invalid answer.' } };
   const agyUnavailable = { status: 409, body: { error: 'Cannot answer in agy now. Answer on the PC.' } };
+  const mcodeUnavailable = { status: 409, body: { error: 'Cannot answer in MiniMax Code now. Answer on the PC.' } };
+  const mcodeUnknown = { status: 409, body: { error: 'ASB typed the answer, but MiniMax Code still shows the request. Answer on the PC.' } };
   // The reply of one next-step answer, or null: exactly one selected label of the card, or `other` with 1 to 4000 code points
   // after trim and no control character but a newline and a tab. Both, neither, or an unknown label is invalid.
   const nextStepReply = (questions, answers) => {
@@ -635,21 +639,27 @@ export function createAsbServer({
     const answer = kind === 'question' ? answersFor(open.questions, body.answers) : checkedDecision(open.approval, decision);
     if (!answer) return invalidAnswer;
     if (thread.remote) return machineGroup?.answerMember?.(thread, body) ?? closedAnswer;
-    if (thread.provider === 'antigravity') {
-      if (answeringRequests.has(requestId)) return agyUnavailable;
+    // agy and mcode take the answer as keys in their kitty window.
+    if (thread.provider === 'antigravity' || thread.provider === 'mcode') {
+      const mcode = thread.provider === 'mcode';
+      const unavailable = mcode ? mcodeUnavailable : agyUnavailable;
+      const [answerKeys, approveKeys] = mcode ? [answerMcode, approveMcode] : [answerAgy, approveAgy];
+      if (answeringRequests.has(requestId)) return unavailable;
       answeringRequests.add(requestId);
       let typed = false;
       try {
         typed = kind === 'question'
-          ? (answerAgy ? await answerAgy(thread, open.questions, body.answers) : false)
-          : (approveAgy ? await approveAgy(thread, open.approval, answer.decision) : false);
+          ? (answerKeys ? await answerKeys(thread, open.questions, body.answers, open.createdAtMs) : false)
+          : (approveKeys ? await approveKeys(thread, open.approval, answer.decision, open.createdAtMs) : false);
       } finally { answeringRequests.delete(requestId); }
+      // A key went out but the prompt stayed: the request closes, so no second answer types more keys.
+      if (mcode && typed === MCODE_UNKNOWN) { claudeQuestions.close(requestId); return mcodeUnknown; }
       if (typed !== true) {
         return typed === null
           ? (kind === 'approval' ? { status: 409, body: { error: 'This request is closed.' } } : closedAnswer)
-          : agyUnavailable;
+          : unavailable;
       }
-      stopAgyWatcher(requestId);
+      if (!mcode) stopAgyWatcher(requestId);
     }
     return claudeQuestions.answer(requestId, answer) ? { status: 200, body: { answered: true } }
       : claudeQuestions.replaced(requestId) ? replacedAnswer : closedAnswer;

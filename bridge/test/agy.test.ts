@@ -412,6 +412,44 @@ linux('mcode types into an empty prompt and verifies a short text with a new hin
   }
 });
 
+// Made-up mcode panels in their frames (launcher Ge/$n/Ee): the Ask panel, and the approval dialog of a bash call.
+const mcodeAsk = ['   ╭─ Ask ─────────────────────────────────────────────── 1 of 1 ─╮', '   │ Synthetic header                                              │',
+  '   │ Synthetic: which color?                                       │', '   │                                                               │',
+  '   │ › 1  Teal                                                     │', '   │   2  Amber                                                    │',
+  '   │   3  Other…                                                   │', '   ├───────────────────────────────────────────────────────────────┤',
+  '   │ ↑↓ move · 1-3 select · Enter send · Esc cancel                │', '   ╰───────────────────────────────────────────────────────────────╯'].join('\n');
+const mcodeApproval = ['   ╭─ ◆ Approval required ───────────────────────────────── Bash ─╮', '   │ Run this command?                                             │',
+  '   │                                                               │', '   │   ls -la                                                      │', '   │                                                               │',
+  '   │ › 1 Allow for this conversation                               │', '   │   2 Always allow matching actions                             │',
+  '   │   3 Deny and guide MCode                                      │', '   ├───────────────────────────────────────────────────────────────┤',
+  '   │ ↑/↓ choose · Enter confirm · Esc deny · Ctrl+C stop           │', '   ╰───────────────────────────────────────────────────────────────╯'].join('\n');
+
+linux('mcode never types a message while the Ask panel or the approval dialog is on screen, with or without the prompt box', async () => {
+  const [head, ...prompt] = mcodeEmpty.split('\n');
+  for (const panel of [mcodeAsk, mcodeApproval]) {
+    for (const view of [[head, panel, ...prompt].join('\n'), [head, panel].join('\n')]) {
+      expect(promptZone(view, 'mcode')).toBeNull();
+      const f = fixture(true, 'unix:/fake/kitty.sock', 'mcode');
+      try {
+        f.update({ state: 'done', event: 'Stop' });
+        const id = randomUUID();
+        f.setScreen(view);
+        await f.host.deliver(id, 'hi', true);
+        await f.poll();
+        expect(f.calls.filter(args => args[3] !== 'get-text')).toEqual([]);
+        expect(f.pasted).toEqual([]);
+        // The panel leaves: the same message is typed into the empty prompt.
+        f.setScreen(mcodeEmpty);
+        f.afterPaste(() => f.setScreen(mcodeHi));
+        await f.poll();
+        expect(f.pasted).toEqual(['hi']);
+      } finally { await f.host.close(); f.close(); }
+    }
+  }
+  // agy keeps its own rules for the same screens.
+  expect(promptZone([head, mcodeAsk, ...prompt].join('\n'))).toEqual(['Ask Mcode to do anything']);
+});
+
 linux('mcode refuses a text over the agy limit with its own name', async () => {
   const f = fixture(true, 'unix:/fake/kitty.sock', 'mcode');
   try {

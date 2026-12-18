@@ -9,6 +9,7 @@ import http from 'node:http';
 import https from 'node:https';
 import os from 'node:os';
 import path from 'node:path';
+import { mcodeBridgeId } from '../src/mcode-live.mjs';
 import { AppSourceRegistry } from '../src/app-sources.mjs';
 import { createPhoneGateway } from '../src/phone-gateway.mjs';
 import { createSwitchboardServer, loadSwitchboardDashboard, QUESTION_TEXT } from '../src/switchboard.mjs';
@@ -668,7 +669,7 @@ test('an mcode row has the agy typed-keys limit: 4,000 code points and 60 lines'
   const mcodeRow = { id: `mcode:${mcodeId}`, externalId: mcodeId, provider: 'mcode', providerLabel: 'MiniMax Code', source: 'mcode',
     surface: 'cli', state: 'idle', title: 'Made-up mcode session', updatedAtMs: 1_200 };
   const f = await fixture(t, { rows: [mcodeRow],
-    inboxRecords: [{ entrypoint: 'mcode-asb-bridge', sessionId: mcodeId, messagingSocketPath: '/synthetic/mcode.sock' }] });
+    inboxRecords: [{ entrypoint: 'mcode-asb-bridge', sessionId: mcodeBridgeId(mcodeId), messagingSocketPath: '/synthetic/mcode.sock' }] });
   assert.equal((await f.send(newMessage({ text: '🪁'.repeat(4000) }))).status, 200);
   assert.equal((await f.send(newMessage({ messageId: 'd'.repeat(32), text: Array(60).fill('x').join('\n') }))).status, 200);
   for (const text of ['🪁'.repeat(4001), Array(61).fill('x').join('\n')]) {
@@ -676,6 +677,18 @@ test('an mcode row has the agy typed-keys limit: 4,000 code points and 60 lines'
     assert.deepEqual([tooLong.status, await tooLong.json()], [413, { error: 'The message is too long.' }]);
   }
   assert.equal(f.frames.length, 2);
+});
+
+test('an mcode row is live with a Bridge record under mcodeBridgeId of its mvs_ ID, not under the raw mvs_ ID', async (t) => {
+  const mcodeId = `mvs_${'0'.repeat(31)}2`;
+  const mcodeRow = { id: `mcode:${mcodeId}`, externalId: mcodeId, provider: 'mcode', providerLabel: 'MiniMax Code', source: 'mcode',
+    surface: 'cli', state: 'idle', title: 'Made-up mcode session', updatedAtMs: 1_200 };
+  const mapped = await fixture(t, { rows: [mcodeRow],
+    inboxRecords: [{ entrypoint: 'mcode-asb-bridge', sessionId: mcodeBridgeId(mcodeId), messagingSocketPath: '/synthetic/mcode.sock' }] });
+  assert.equal((await mapped.row()).canMessage, true);
+  const raw = await fixture(t, { rows: [mcodeRow],
+    inboxRecords: [{ entrypoint: 'mcode-asb-bridge', sessionId: mcodeId, messagingSocketPath: '/synthetic/mcode.sock' }] });
+  assert.notEqual((await raw.row()).canMessage, true);
 });
 
 test('a Pi row takes phone files as the other CLI rows do: the saved file paths go into the text before the message', async (t) => {

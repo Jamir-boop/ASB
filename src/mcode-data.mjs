@@ -4,9 +4,12 @@ import path from 'node:path';
 import { claudeTitle, projectNameFromCwd } from './claude-data.mjs';
 import { querySqliteJson } from './codex-data.mjs';
 import { expandHome } from './usage-antigravity.mjs';
-import { agyProcessStart } from './antigravity-data.mjs';
-import { liveSessionProcess } from './session-resume.mjs';
-import { MCODE_SESSION_ID, mcodeRecordsDir, readMcodeRecords } from './mcode-live.mjs';
+import { spawn as spawnChild } from 'node:child_process';
+import { once } from 'node:events';
+import { agyProcessStart, windowsProcessStart } from './antigravity-data.mjs';
+import { programArgs } from './session-resume.mjs';
+import { MCODE_SESSION_ID, mcodeRecordsDir, mcodeWindowsSessions, readMcodeRecords, readMcodeWt } from './mcode-live.mjs';
+import { findExecutable as locate } from './platform-paths.mjs';
 
 export { MCODE_SESSION_ID };
 export const MCODE_HISTORY_FILE = Symbol('mcodeHistoryFile');
@@ -23,6 +26,54 @@ export function mcodeDataDir({ env = process.env, homeDir = os.homedir() } = {})
 const processIsAlive = (pid) => {
   try { process.kill(pid, 0); return true; } catch { return false; }
 };
+
+// The hook record of a session whose mcode process runs now and has not switched to another session since (/resume), or null.
+async function liveHookRecord(records, id, processStart) {
+  const record = records.find((item) => item.conversationId === id);
+  const newer = (other) => other.agyPid === record.agyPid && other.agyStartTicks === record.agyStartTicks
+    && Number(other.stateAtMs) > Number(record.stateAtMs);
+  return record?.agyPid && !records.some(newer) && await processStart(record.agyPid) === record.agyStartTicks ? record : null;
+}
+
+// Whether a live mcode has a session open: its argv has `--session <id>`, or its newest ASB hook record is for the session.
+// One mcode process can switch sessions (/resume), so an older record of the same process does not count. Each check reads
+// the hook records and the process list at most once (on Windows one Win32_Process scan).
+export function mcodeOpenCheck({ platform = process.platform, procDir, uid, run,
+  liveSessions = platform === 'win32' ? () => mcodeWindowsSessions(run)
+    : async () => new Set((await programArgs('mcode', { procDir, uid })).flat().map((arg) => arg.toLowerCase())),
+  hookRecords = () => readMcodeRecords(mcodeRecordsDir()), processStart = platform === 'win32' ? windowsProcessStart : agyProcessStart } = {}) {
+  let records, argvIds;
+  return async (id) => {
+    try {
+      records ??= await hookRecords();
+      if (await liveHookRecord(records, id, processStart)) return true;
+    } catch { /* A failed record check falls back to the argv check. */ }
+    try { return (argvIds ??= await liveSessions()).has(id.toLowerCase()); } catch { return false; }
+  };
+}
+
+export const MCODE_WT_FOCUS_ERROR = 'ASB could not focus this MiniMax Code session in Windows Terminal.';
+
+// The Windows Terminal window name of a live session that ASB opened there, or ''.
+async function mcodeWtWindow(records, id, { recordsDir, processStart }) {
+  const record = await liveHookRecord(records, id, processStart);
+  return record ? (await readMcodeWt(recordsDir, id, record, 'win32'))?.wtWindow || '' : '';
+}
+
+// As Pi: a command on the named window that ASB opened the session in brings that window to the front (no tab lookup).
+export async function focusMcodeInWindowsTerminal({ id, recordsDir = mcodeRecordsDir(), hookRecords = () => readMcodeRecords(recordsDir),
+  processStart = windowsProcessStart, findExecutable = (name) => locate(name, { platform: 'win32' }), spawn = spawnChild }) {
+  try {
+    if (typeof id !== 'string' || !MCODE_SESSION_ID.test(id)) throw new Error();
+    const window = await mcodeWtWindow(await hookRecords(), id, { recordsDir, processStart });
+    const wt = window && await findExecutable('wt');
+    if (!wt) throw new Error();
+    const child = spawn(wt, ['-w', window, 'focus-tab', '--target', '0'], { detached: true, stdio: 'ignore', windowsHide: false });
+    await once(child, 'spawn');
+    child.unref();
+  } catch { throw new Error(MCODE_WT_FOCUS_ERROR); }
+  return { opened: true, method: 'mcode-wt-focus' };
+}
 
 function historyFile(dataDir, value) {
   if (typeof value !== 'string' || !value || value.includes('\0') || path.isAbsolute(value) || path.win32.isAbsolute(value)
@@ -86,11 +137,11 @@ function applyStatus(thread, row, liveLock, questionAtMs, sessionOpen, nowMs) {
   });
 }
 
-// Reads only session metadata, turn locks, and question times, never record_json or question text.
+// Reads only session metadata, turn locks, question times, and background task owners, never question text or task text.
 export async function loadMcodeDashboard({ dataDir, nowMs = Date.now(), maxCount = MAX_THREADS,
-  query = querySqliteJson, isAlive = processIsAlive, platform = process.platform,
-  liveSession = (id) => liveSessionProcess('mcode', id), hookRecords = () => readMcodeRecords(mcodeRecordsDir()),
-  processStart = agyProcessStart } = {}) {
+  query = querySqliteJson, isAlive = processIsAlive, platform = process.platform, run, recordsDir = mcodeRecordsDir(),
+  hookRecords = () => readMcodeRecords(recordsDir), processStart = platform === 'win32' ? windowsProcessStart : agyProcessStart,
+  liveSessions, findExecutable = (name) => locate(name, { platform }) } = {}) {
   const databasePath = path.join(dataDir, 'v2', 'sqlite', 'runtime-state.sqlite');
   const main = await fs.stat(databasePath).catch((error) => {
     if (error.code === 'ENOENT') return null;
@@ -111,35 +162,62 @@ export async function loadMcodeDashboard({ dataDir, nowMs = Date.now(), maxCount
     query(databasePath, `select session_id, max(created_at) as created_at from questionnaire_requests
       where status = 'pending' group by session_id;`),
   ]);
+  const ownerAlive = async (ownerId, kind) => {
+    const match = typeof ownerId === 'string' ? new RegExp(`^${kind}:(\\d+):`).exec(ownerId) : null;
+    try { return Boolean(match) && await isAlive(Number(match[1])); } catch { return false; /* A failed process check is not live. */ }
+  };
   const liveLocks = new Map();
   for (const row of lockRows) {
-    const match = typeof row.owner_id === 'string' ? /^turn-lease:(\d+):/.exec(row.owner_id) : null;
-    if (!match || !MCODE_SESSION_ID.test(row.session_id)) continue;
-    let alive = false;
-    try { alive = await isAlive(Number(match[1])); } catch { /* A failed process check is not a live lock. */ }
-    if (alive) liveLocks.set(row.session_id, row);
+    if (MCODE_SESSION_ID.test(row.session_id) && await ownerAlive(row.owner_id, 'turn-lease')) liveLocks.set(row.session_id, row);
+  }
+  const background = new Map(), subagents = new Map();
+  const rootIds = sessionRows.map((row) => row.session_id).filter((id) => MCODE_SESSION_ID.test(id));
+  if (rootIds.length) {
+    const roots = rootIds.map((id) => `'${id}'`).join(', ');
+    const record = `case when json_valid(record_json) then record_json end`;
+    const [taskRows, childRows] = await Promise.all([
+      // Only the owner ID leaves SQLite: record_json also holds the task description and the command.
+      query(databasePath, `select owner_session_id, kind, json_extract(${record}, '$.metadata.runtimeOwnerId') as owner_id
+        from local_runtime_background_tasks where is_deleted = 0 and status in ('queued', 'running', 'stopping')
+        and kind in ('bash', 'subagent') and json_extract(${record}, '$.metadata.executionMode') is not 'foreground'
+        and owner_session_id in (${roots});`).catch(() => []), // An older mcode has no background task table.
+      query(databasePath, `with recursive tree(root_id, session_id) as (
+          select parent_session_id, session_id from local_runtime_sessions where session_kind = 'task' and parent_session_id in (${roots})
+          union all select tree.root_id, child.session_id from local_runtime_sessions child
+          join tree on child.parent_session_id = tree.session_id where child.session_kind = 'task')
+        select tree.root_id, count(*) as count, max(session.updated_at_ms) as updated_at_ms
+        from tree join local_runtime_sessions session on session.session_id = tree.session_id group by tree.root_id;`),
+    ]);
+    // A killed mcode leaves its tasks running in the table, so only a task of a live owner process counts.
+    for (const row of taskRows) {
+      if (!await ownerAlive(row.owner_id, 'background-task')) continue;
+      const counts = background.get(row.owner_session_id) || { commands: 0, agents: 0 };
+      counts[row.kind === 'bash' ? 'commands' : 'agents'] += 1;
+      background.set(row.owner_session_id, counts);
+    }
+    for (const row of childRows) subagents.set(row.root_id, row);
   }
   const questions = new Map(questionRows.map((row) => [row.session_id, Number(row.created_at)]));
-  let records;
   // The TUI ask_user tool ends the turn, so a waiting question often has no turn lock: check the hook record, then argv.
-  const sessionOpen = async (id) => {
-    if (liveLocks.has(id)) return true;
-    if (platform === 'win32') return false;
-    try {
-      records ??= new Map((await hookRecords()).map((record) => [record.conversationId, record]));
-      const record = records.get(id);
-      if (record?.agyPid && await processStart(record.agyPid) === record.agyStartTicks) return true;
-    } catch { /* A failed record check falls back to the argv check. */ }
-    try { return await liveSession(id); } catch { return false; }
-  };
+  const openCheck = mcodeOpenCheck({ platform, run, liveSessions, hookRecords, processStart });
+  const sessionOpen = async (id) => liveLocks.has(id) || openCheck(id);
+  // Windows: a live session that ASB opened in a named Windows Terminal window can come to the front.
+  let focusRecords = platform === 'win32' && await findExecutable('wt') ? null : [];
+  const canFocus = async (id) => Boolean(await mcodeWtWindow(focusRecords ??= await hookRecords().catch(() => []), id, { recordsDir, processStart }));
   const threads = [];
   for (const row of sessionRows) {
     try {
       const thread = mcodeThread(dataDir, row);
       if (!thread) continue;
+      const counts = background.get(row.session_id), children = subagents.get(row.session_id);
+      if (counts?.commands) thread.backgroundCommands = counts.commands;
+      if (counts?.agents) thread.backgroundAgents = counts.agents;
+      if (children) Object.assign(thread, { embeddedSubagentCount: Number(children.count),
+        embeddedSubagentUpdatedAtMs: Number(children.updated_at_ms) || null });
       const questionAtMs = Number.isFinite(questions.get(row.session_id)) ? questions.get(row.session_id) : null;
       const open = questionAtMs != null && !thread.archived && await sessionOpen(row.session_id);
       applyStatus(thread, row, liveLocks.get(row.session_id), questionAtMs, open, nowMs);
+      if (!thread.archived && await canFocus(row.session_id)) thread.canFocus = true;
       threads.push(thread);
     } catch { /* One bad session row does not hide the others. */ }
   }
