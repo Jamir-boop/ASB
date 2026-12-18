@@ -369,7 +369,7 @@ test('bad files are skipped, at most 500 files are read, and old records that ar
   assert.deepEqual((await loadAntigravityDashboard({ dataDir: path.join(homeDir, 'none'), nowMs: now })).provider, { installed: false, status: 'missing', message: '' });
 });
 
-test('Antigravity CLI is a default source with fixed folder, no launcher, the eight-source limit, and a watch path', async (t) => {
+test('Antigravity CLI is a default source with fixed folder, no launcher, outside the profile limit, and a watch path', async (t) => {
   const { homeDir, put } = await fixture(t);
   const env = { XDG_STATE_HOME: path.join(homeDir, 'state') };
   const configPath = path.join(homeDir, 'config', 'sources.json');
@@ -385,7 +385,7 @@ test('Antigravity CLI is a default source with fixed folder, no launcher, the ei
   const { id: _id, builtin: _builtin, ...copy } = agy;
   await assert.rejects(registry.update({ ...copy, dataDir: path.join(homeDir, 'copy') }), { message: 'Only the default Antigravity CLI profile is supported.' });
   await assert.rejects(registry.remove('antigravity'), { statusCode: 400 });
-  // A file from before the support gains the source in memory; a file with eight sources does not.
+  // A file from before the support gains the source in memory, also a file with eight sources (fixed sources do not count).
   await mkdir(path.dirname(configPath), { recursive: true });
   const stored = sources.filter((item) => item.id !== 'antigravity').map(({ builtin: _b, ...item }) => item);
   await writeFile(configPath, JSON.stringify({ version: 1, sources: stored }));
@@ -395,7 +395,7 @@ test('Antigravity CLI is a default source with fixed folder, no launcher, the ei
     dataDir: path.join(homeDir, `extra-${n}`), projectsDir: path.join(homeDir, `extra-${n}`, 'projects'), launcher: '/usr/bin/claude', enabled: false }))];
   await writeFile(configPath, JSON.stringify({ version: 1, sources: full }));
   const eight = new AppSourceRegistry({ homeDir, env, platform: 'linux', configPath, discoverPersonal: false });
-  assert.equal((await eight.read()).some((item) => item.provider === 'antigravity'), false);
+  assert.equal((await eight.read()).some((item) => item.provider === 'antigravity'), true);
   // The loader runs for the source, and the engine watches its folder.
   await put(1);
   const board = await loadSwitchboardDashboard({ sources, nowMs: now, loadCodex: async () => ({ threads: [] }),

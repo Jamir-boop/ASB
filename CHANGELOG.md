@@ -4,6 +4,7 @@ ASB has its own release series.
 
 ## Unreleased
 
+- Fixed: With eight profiles, ASB dropped the newest app sources (for example MiniMax Code) with no warning. The limit of eight now counts only the profiles you add; OpenCode, Antigravity CLI, Pi, and MiniMax Code are always present.
 - Added: ASB lists MiniMax Code sessions read-only from its v2 SQLite store, with live turn state, pending questions, phone chat, usage, and an original icon. The search filter `mcode:` selects MiniMax Code.
 - Added: ASB opens MiniMax Code sessions in kitty on Linux.
 - Added: Explicit mcode hook and ASB Bridge 0.15.0 installation with backups. It is off by default and never changes the mcode session store. The Bridge types messages into an mcode in kitty, as for agy (at most 6000 characters and 60 lines). A phone message to an mcode session can have at most 4,000 code points and 60 lines, as for agy.

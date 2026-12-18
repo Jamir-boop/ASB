@@ -9,6 +9,7 @@ import { agyRecordsDir } from './antigravity-data.mjs';
 import { piSessionsDir } from './pi-data.mjs';
 import { mcodeDataDir } from './mcode-data.mjs';
 
+// The limit of the profiles that a user can have; the fixed app sources (FIXED_IDS) are always present and do not count.
 export const MAX_APP_SOURCES = 8;
 const PROVIDERS = ['codex', 'claude-desktop-code', 'opencode', 'antigravity', 'pi', 'mcode'];
 const BUILTIN_IDS = ['codex', 'claude-desktop-code', 'opencode', 'antigravity', 'pi', 'mcode'];
@@ -151,7 +152,7 @@ export class AppSourceRegistry {
   }
 
   async validateStores(sources) {
-    if (sources.length > MAX_APP_SOURCES) throw invalid(`ASB supports up to ${MAX_APP_SOURCES} profiles.`);
+    if (sources.filter((source) => !FIXED_IDS.includes(source.id)).length > MAX_APP_SOURCES) throw invalid(`ASB supports up to ${MAX_APP_SOURCES} profiles.`);
     const identities = await Promise.all(sources.map(storeIdentity));
     if (new Set(identities).size !== identities.length) throw invalid('This session store is already registered.');
     if (new Set(sources.map((source) => source.id)).size !== sources.length) throw invalid('Duplicate profile ID.');
@@ -171,7 +172,7 @@ export class AppSourceRegistry {
           if (info.size > 256 * 1024) throw invalid('Profile settings are too large.');
           const value = JSON.parse(await fs.readFile(this.configPath, 'utf8'));
           if (value?.version !== 1 || Object.keys(value).sort().join(',') !== 'sources,version'
-            || !Array.isArray(value.sources) || value.sources.length > MAX_APP_SOURCES) throw invalid('Invalid profile settings.');
+            || !Array.isArray(value.sources) || value.sources.length > MAX_APP_SOURCES + FIXED_IDS.length) throw invalid('Invalid profile settings.');
           const sources = await Promise.all(value.sources.map((source) => this.validate(source, { stored: true })));
           for (const builtin of ['codex', 'claude-desktop-code']) {
             const source = sources.find((item) => item.id === builtin);
@@ -182,7 +183,7 @@ export class AppSourceRegistry {
             if (kept && (kept.id !== fixed.id || kept.provider !== fixed.provider)) throw invalid('Invalid profile settings.');
             // The folder is fixed; a file from before the support of this app gets the default source.
             if (kept) Object.assign(kept, { dataDir: fixed.dataDir, launcher: '' });
-            else if (sources.length < MAX_APP_SOURCES) sources.push({ ...fixed });
+            else sources.push({ ...fixed });
           }
           for (const source of sources) source.builtin = BUILTIN_IDS.includes(source.id);
           await this.validateStores(sources);
@@ -294,6 +295,6 @@ export class AppSourceRegistry {
       return { ...source, name: sourceName(source), sessionCount: dashboard.threads?.filter((row) => (row.sourceId || row.provider) === source.id).length || 0,
         status: !source.enabled ? 'disabled' : provider?.status || 'missing',
         message: provider?.message || this.warning || '' };
-    }), maxSources: MAX_APP_SOURCES };
+    }), maxSources: MAX_APP_SOURCES + this.fixedSources.length };
   }
 }

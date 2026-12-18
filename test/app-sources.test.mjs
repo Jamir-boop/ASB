@@ -10,6 +10,7 @@ import { mkdtemp, mkdir, writeFile, readFile, rm, stat, chmod, symlink, link } f
 import os from 'node:os';
 import path from 'node:path';
 import { AppSourceRegistry, MAX_APP_SOURCES, appSourcesRevision, numberAppSources, sourceName, validateSourceLauncher } from '../src/app-sources.mjs';
+const FIXED_SOURCE_IDS = ['opencode', 'antigravity', 'pi', 'mcode'];
 import { buildSwitchboardDashboard, createSwitchboardServer, loadSwitchboardDashboard, openSwitchboardThread, PendingTracker } from '../src/switchboard.mjs';
 
 const uuid = '123e4567-e89b-12d3-a456-426614174000';
@@ -232,8 +233,11 @@ test('the registry rejects the same real store and caps source count, including 
   await mkdir(linked);
   await link(path.join(dataDir, 'state_5.sqlite'), path.join(linked, 'state_5.sqlite'));
   await assert.rejects(registry.update(source(linked)), /already registered/);
-  for (let index = 7; index < MAX_APP_SOURCES; index += 1) await registry.update(source(path.join(homeDir, `missing-${index}`)));
-  assert.equal((await registry.read()).length, MAX_APP_SOURCES);
+  // The cap counts the added profiles; the four fixed app sources (OpenCode, agy, Pi, MiniMax Code) do not count.
+  const profiles = async () => (await registry.read()).filter((item) => !FIXED_SOURCE_IDS.includes(item.id)).length;
+  while (await profiles() < MAX_APP_SOURCES) await registry.update(source(path.join(homeDir, `missing-${await profiles()}`)));
+  assert.equal(await profiles(), MAX_APP_SOURCES);
+  assert.equal((await registry.read()).length, MAX_APP_SOURCES + FIXED_SOURCE_IDS.length);
   await assert.rejects(registry.update(source(path.join(homeDir, 'one-too-many'))), /up to 8/);
 });
 
@@ -619,7 +623,7 @@ test('source APIs enforce exact bodies and local actions, refresh rows, and upda
   assert.equal(response.status, 200);
   const result = await response.json();
   assert.equal(result.changed, true);
-  assert.equal(result.maxSources, MAX_APP_SOURCES);
+  assert.equal(result.maxSources, MAX_APP_SOURCES + FIXED_SOURCE_IDS.length);
   const added = result.sources.find((item) => !item.builtin);
   assert.equal(added.sessionCount, 1);
   assert.equal(added.status, 'ready');
@@ -789,7 +793,7 @@ test('an extra profile without a launcher retains its rows but cannot use the de
   await assert.rejects(registry.update({ ...edit, launcher, enabled: true }), /existing executable/);
 });
 
-test('a saved file that already has eight sources stays valid and does not gain the OpenCode source', async (t) => {
+test('a saved file with eight profiles stays valid and still gains the fixed app sources', async (t) => {
   const { registry, homeDir, source } = await fixture(t);
   const defaults = (await registry.read()).slice(0, 2);
   const extra = Array.from({ length: 6 }, (_, index) => ({ ...source(path.join(homeDir, `extra-${index}`), { id: `codex-extra-${index}` }), builtin: false }));
@@ -797,9 +801,8 @@ test('a saved file that already has eight sources stays valid and does not gain 
   await writeFile(registry.configPath, JSON.stringify({ version: 1, sources: [...defaults, ...extra] }));
   const full = new AppSourceRegistry({ homeDir, env: {}, platform: 'linux', discoverPersonal: false });
   const sources = await full.read();
-  assert.equal(sources.length, MAX_APP_SOURCES);
-  assert.equal(sources.some((item) => item.id === 'opencode' || item.provider === 'opencode'), false);
-  assert.equal(sources.some((item) => item.id === 'mcode' || item.provider === 'mcode'), false);
+  assert.equal(sources.length, MAX_APP_SOURCES + FIXED_SOURCE_IDS.length);
+  assert.deepEqual(sources.slice(MAX_APP_SOURCES).map((item) => item.id), FIXED_SOURCE_IDS);
   assert.equal(full.warning, '');
 });
 
