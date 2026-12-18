@@ -1714,9 +1714,9 @@ export function createSwitchboardServer(options = {}) {
     answerMcode: options.answerMcode || ((thread, questions, items) => platform === 'win32'
       ? answerMcodeInConsole({ recordsDir: mcodeRecordsDir(), id: thread.externalId, questions, items })
       : answerMcodeInKitty({ dataDir: mcodeRecordsDir(), id: thread.externalId, questions, items, procDir: options.procDir, startOf: options.startOf })),
-    approveMcode: options.approveMcode || ((thread, approval, decision) => platform === 'win32'
-      ? approveMcodeInConsole({ recordsDir: mcodeRecordsDir(), id: thread.externalId, approval, decision })
-      : approveMcodeInKitty({ dataDir: mcodeRecordsDir(), id: thread.externalId, approval, decision, procDir: options.procDir, startOf: options.startOf })),
+    approveMcode: options.approveMcode || ((thread, approval, decision, requestAtMs) => platform === 'win32'
+      ? approveMcodeInConsole({ recordsDir: mcodeRecordsDir(), id: thread.externalId, approval, decision, requestAtMs })
+      : approveMcodeInKitty({ dataDir: mcodeRecordsDir(), id: thread.externalId, approval, decision, requestAtMs, procDir: options.procDir, startOf: options.startOf })),
     watchAgy: options.watchAgy || ((requestId, sessionKey, approval) => watchAgyApproval({
       dataDir: agyRecordsDir(), id: sessionKey, approval, procDir: options.procDir, startOf: options.startOf,
       isOpen: () => claudeQuestions.openRecords().some((record) => record.requestId === requestId),
@@ -1828,7 +1828,7 @@ export function createSwitchboardServer(options = {}) {
         const open = (kind) => keys.map(([provider, key]) => claudeQuestions.forSession(provider, key, kind)).find(Boolean);
         Object.defineProperty(row, CLAUDE_QUESTION, { configurable: true, get: () => {
           const approval = open('approval'), question = open('question');
-          return [...(approval ? [{ kind: 'approval', requestId: approval.requestId, approval: approval.approval }] : []),
+          return [...(approval ? [{ kind: 'approval', requestId: approval.requestId, approval: approval.approval, createdAtMs: approval.createdAtMs }] : []),
             ...(question ? [{ kind: 'question', requestId: question.requestId, questions: question.questions }] : [])];
         } });
         // An open approval of a Waiting row that the reader does not show as one (a question wait hides the permission dialog) asks

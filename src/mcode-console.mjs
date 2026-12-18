@@ -140,12 +140,14 @@ export async function answerMcodeInConsole({ recordsDir, id, questions, items, h
   return input ? keyResult(await run(input)) : false;
 }
 
-export async function approveMcodeInConsole({ recordsDir, id, approval, decision, homeDir, run = runConsoleHelper }) {
+export async function approveMcodeInConsole({ recordsDir, id, approval, decision, requestAtMs, homeDir, run = runConsoleHelper }) {
   const tool = approval?.display?.find?.((item) => item.label === 'Tool')?.text;
   if (!['allow', 'deny'].includes(decision) || typeof tool !== 'string') return false;
   const record = await liveRecord(recordsDir, id, homeDir);
   if (!record) return false;
   // The hook writes a `question` record at PermissionRequest; a later event of the session ends the approval.
   if (record.state !== 'question') return null;
+  // A newer PermissionRequest wrote the record after this request opened (its wait POST can fail): the dialog is another request.
+  if (!(Number(record.stateAtMs) <= Number(requestAtMs))) return null;
   return keyResult(await run(mcodeApprovalInput(record, tool, decision)));
 }

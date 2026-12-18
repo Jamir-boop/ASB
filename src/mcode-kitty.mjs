@@ -187,7 +187,7 @@ export async function answerMcodeInKitty({ dataDir, id, questions, items, procDi
 
 // Allows once (key `1`) or denies (Esc) the mcode approval list of this tool. Never `Always allow`. Returns true when the list left
 // after the key, null when the session asks no approval now, MCODE_UNKNOWN when the list still shows, or false on any mismatch.
-export async function approveMcodeInKitty({ dataDir, id, approval, decision, procDir = '/proc', startOf = processStart,
+export async function approveMcodeInKitty({ dataDir, id, approval, decision, requestAtMs, procDir = '/proc', startOf = processStart,
   homeDir = os.homedir(), exec = defaultKitty, wait = defaultWait }) {
   const tool = approval?.display?.find?.((item) => item.label === 'Tool')?.text;
   if (!['allow', 'deny'].includes(decision) || typeof tool !== 'string') return false;
@@ -195,6 +195,8 @@ export async function approveMcodeInKitty({ dataDir, id, approval, decision, pro
   if (!found) return false;
   // The hook writes a `question` record at PermissionRequest; a later event of the session ends the approval.
   if (found.record.state !== 'question') return null;
+  // A newer PermissionRequest wrote the record after this request opened (its wait POST can fail): the dialog is another request.
+  if (!(Number(found.record.stateAtMs) <= Number(requestAtMs))) return null;
   const cmd = command(exec, found.target);
   const screen = () => cmd('get-text', ['--extent', 'screen']);
   try {

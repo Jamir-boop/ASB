@@ -1353,7 +1353,7 @@ test('an mcode answer goes to the kitty keys: refused, gone, and unknown outcome
   const store = createClaudeQuestions();
   const outcomes = [];
   const calls = [];
-  const keys = (kind) => async (row, value, items) => { calls.push([kind, row.id, value, items]); return outcomes.shift(); };
+  const keys = (kind) => async (row, value, items, requestAtMs) => { calls.push([kind, row.id, value, items, requestAtMs]); return outcomes.shift(); };
   const e = await engine(t, { store, answerMcode: keys('question'), approveMcode: keys('approval'),
     sessionResume: { hookRecords: () => [{ conversationId: 'key-mcode', state: 'question', stateAtMs: 0 }] },
     extraRows: [{ id: 'row-mcode', provider: 'mcode', externalId: 'key-mcode', userQuestionBlocking: true }] });
@@ -1374,8 +1374,12 @@ test('an mcode answer goes to the kitty keys: refused, gone, and unknown outcome
   assert.deepEqual(calls.map(([kind, row, value, items]) => [kind, row, value[0].question, items]),
     Array(3).fill(['question', 'row-mcode', 'Synthetic?', [{ selected: ['B'] }]]));
   const approved = await openWait(e, { provider: 'mcode', sessionKey: 'key-mcode', approval: approval() });
+  const openedAt = store.forSession('mcode', 'key-mcode', 'approval')?.createdAtMs;
   outcomes.push(true);
   assert.deepEqual(await send({ requestId: approved.requestId, decision: 'deny' }), [200, { answered: true }]);
   assert.deepEqual(calls.at(-1).slice(0, 3), ['approval', 'row-mcode', approval()]);
   assert.equal(calls.at(-1)[3], 'deny');
+  // The keys get the request's own open time, so a newer dialog of the same tool is not answered.
+  assert.ok(Number.isFinite(openedAt) && openedAt > 0);
+  assert.equal(calls.at(-1)[4], openedAt);
 });

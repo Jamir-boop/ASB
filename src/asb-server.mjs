@@ -650,7 +650,7 @@ export function createAsbServer({
       try {
         typed = kind === 'question'
           ? (answerKeys ? await answerKeys(thread, open.questions, body.answers) : false)
-          : (approveKeys ? await approveKeys(thread, open.approval, answer.decision) : false);
+          : (approveKeys ? await approveKeys(thread, open.approval, answer.decision, open.createdAtMs) : false);
       } finally { answeringRequests.delete(requestId); }
       // A key went out but the prompt stayed: the request closes, so no second answer types more keys.
       if (mcode && typed === MCODE_UNKNOWN) { claudeQuestions.close(requestId); return mcodeUnknown; }

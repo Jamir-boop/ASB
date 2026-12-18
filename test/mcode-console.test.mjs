@@ -133,7 +133,7 @@ test('an approval allows with 1 or denies with Esc, never Always allow, and only
   const approval = { kind: 'tool', title: 'Allow bash?', display: [{ label: 'Tool', text: 'bash', mono: true }], note: false };
   const inputs = [];
   const approve = (decision, result = { ok: true, typed: true, complete: true, after: 'gone' }, dir = recordsDir) => approveMcodeInConsole({ recordsDir: dir, id: ID,
-    approval, decision, run: async (input) => { inputs.push(input); return outcome(result); } });
+    approval, decision, requestAtMs: Number.MAX_SAFE_INTEGER, run: async (input) => { inputs.push(input); return outcome(result); } });
   assert.equal(await approve('allow'), true);
   assert.equal(await approve('deny'), true);
   assert.deepEqual(inputs.map((input) => input.keys), [[{ text: '1' }], [{ key: 'escape' }]]);
@@ -144,6 +144,18 @@ test('an approval allows with 1 or denies with Esc, never Always allow, and only
   assert.equal(await approve('allow', undefined, await records(t, { state: 'working', event: 'PostToolUse' })), null);
   assert.equal(inputs.length, 4);
   assert.ok(inputs.every((input) => JSON.stringify(input.keys) === '[{"text":"1"}]' || JSON.stringify(input.keys) === '[{"key":"escape"}]'));
+});
+
+test('second approval, same tool, wait POST lost: the Allow of the first card runs no helper', async (t) => {
+  // Request A opened at 1000. Hook B wrote its record at 2000, but its wait POST failed, so the dialog on screen is B's.
+  const recordsDir = await records(t, { state: 'question', event: 'PreToolUse', stateAtMs: 2000 });
+  const approval = { kind: 'tool', title: 'Allow bash?', display: [{ label: 'Tool', text: 'bash', mono: true }], note: false };
+  const inputs = [];
+  const run = async (input) => { inputs.push(input); return outcome({ ok: true, typed: true, complete: true, after: 'gone' }); };
+  assert.equal(await approveMcodeInConsole({ recordsDir, id: ID, approval, decision: 'allow', requestAtMs: 1000, run }), null);
+  assert.equal(await approveMcodeInConsole({ recordsDir, id: ID, approval, decision: 'allow', run }), null);
+  assert.equal(await approveMcodeInConsole({ recordsDir, id: ID, approval, decision: 'allow', requestAtMs: 2000, run }), true);
+  assert.equal(inputs.length, 1);
 });
 
 // A fake PowerShell process: it keeps its argv and stdin, then prints `stdout` and exits.

@@ -156,7 +156,7 @@ test('an approval allows with 1 or denies with Esc on the verified list only, an
   const approve = async (decision, screens, approval = bashApproval) => {
     const calls = [];
     let shown = 0;
-    const result = await approveMcodeInKitty({ ...place, id: ID, approval, decision, startOf, wait: async () => {},
+    const result = await approveMcodeInKitty({ ...place, id: ID, approval, decision, requestAtMs: 1000, startOf, wait: async () => {},
       exec: async (args) => { calls.push(args); all.push(args); return args[3] === 'get-text' ? screens[Math.min(shown++, screens.length - 1)] : ''; } });
     return { result, keys: calls.filter((args) => args[3] !== 'get-text').map((args) => [args[3], args.at(-1)]) };
   };
@@ -188,6 +188,18 @@ test('an approval allows with 1 or denies with Esc on the verified list only, an
   const later = await setup(t, { state: 'working', event: 'PostToolUse' });
   assert.equal(await approveMcodeInKitty({ ...later, id: ID, approval: bashApproval, decision: 'allow', startOf,
     exec: async () => { throw new Error('no kitty call'); }, wait: async () => {} }), null);
+});
+
+test('second approval, same tool, wait POST lost: the Allow of the first card types nothing', async (t) => {
+  // Request A opened at 1000. Hook B wrote its record at 2000, but its wait POST failed, so the dialog on screen is B's.
+  const place = await setup(t, { state: 'question', event: 'PreToolUse', stateAtMs: 2000 });
+  const calls = [];
+  const result = await approveMcodeInKitty({ ...place, id: ID, approval: bashApproval, decision: 'allow', requestAtMs: 1000, startOf,
+    wait: async () => {}, exec: async (args) => { calls.push(args); return args[3] === 'get-text' ? screenOf(approvalPanel()) : ''; } });
+  assert.deepEqual([result, calls], [null, []]);
+  // Without a request time nothing is typed either.
+  assert.equal(await approveMcodeInKitty({ ...place, id: ID, approval: bashApproval, decision: 'deny', startOf, wait: async () => {},
+    exec: async () => { throw new Error('no kitty call'); } }), null);
 });
 
 test('the screen matchers read the frames of the panels', () => {
