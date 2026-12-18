@@ -20,6 +20,7 @@ ASB has its own release series.
 - Fixed: `asb bridge install --mcode` can run again, and `asb bridge status` shows a registered mcode Bridge. Before, the reader of `<data>/mcp.json` wanted the `hooks` key of hooks.json.
 - Fixed: The mcode Bridge receiver starts. ASB Bridge takes only UUIDs, so the receiver registers under a UUID v5 of the mcode session ID (`mcode:<mvs_...>`). The engine uses the same UUID to find the live receiver of an mcode row.
 - Changed: The phone shows the true allow button of a MiniMax Code approval, "Always allow matching actions" (mcode saves a permanent permission rule). The engine sends this label with each mcode approval (`allowLabel`), and the Android app shows it on the button and in the TalkBack text. An older app still shows "Allow once". Claude Code, Codex, OpenCode, and agy approvals keep their labels.
+- Fixed: ASB Bridge `list_sessions` gives a reference for a live MiniMax Code or OpenCode session. Before, it showed `not-found` or `unsupported-type`, because their receivers register under a bridge UUID and not under the session ID.
 
 ## ASB 1.23.0 - 2026-12-17
 
