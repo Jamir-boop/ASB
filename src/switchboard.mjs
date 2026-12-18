@@ -12,6 +12,7 @@ import { AGY_QUIET_REASON, AGY_TRANSCRIPT_PATH, agyRecordsDir, answerAgyInKitty,
 import { focusPiInKitty, focusPiInWindowsTerminal, loadPiDashboard, PI_LIVE, PI_SESSION_FILE, piAgentDir, piRecordsDir, piSessionsDir } from './pi-data.mjs';
 import { loadMcodeDashboard, MCODE_HISTORY_FILE, mcodeDataDir, mcodeOpenCheck } from './mcode-data.mjs';
 import { mcodeRecordsDir, readMcodeRecords } from './mcode-live.mjs';
+import { answerMcodeInKitty, approveMcodeInKitty } from './mcode-kitty.mjs';
 import { loadOpenCodeDashboard, invalidateOpenCodeData, retainOpenCodeDataScopes, opencodeBridgeId, defaultOpenCodeStateDir, OPENCODE_APPROVAL_WAIT, OPENCODE_QUESTION_WAIT } from './opencode-data.mjs';
 import { checkOpenTarget, createAsbServer } from './asb-server.mjs';
 import { claudeHookStatus, hookTargets, phoneHookLauncher } from './claude-hook.mjs';
@@ -1701,6 +1702,12 @@ export function createSwitchboardServer(options = {}) {
     approveAgy: options.approveAgy || ((thread, approval, decision) => approveAgyInKitty({
       dataDir: thread[SOURCE_DIR] || agyRecordsDir(), id: thread.externalId, approval, decision,
       procDir: options.procDir, startOf: options.startOf,
+    })),
+    answerMcode: options.answerMcode || ((thread, questions, items) => answerMcodeInKitty({
+      dataDir: mcodeRecordsDir(), id: thread.externalId, questions, items, procDir: options.procDir, startOf: options.startOf,
+    })),
+    approveMcode: options.approveMcode || ((thread, approval, decision) => approveMcodeInKitty({
+      dataDir: mcodeRecordsDir(), id: thread.externalId, approval, decision, procDir: options.procDir, startOf: options.startOf,
     })),
     watchAgy: options.watchAgy || ((requestId, sessionKey, approval) => watchAgyApproval({
       dataDir: agyRecordsDir(), id: sessionKey, approval, procDir: options.procDir, startOf: options.startOf,

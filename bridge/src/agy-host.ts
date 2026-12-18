@@ -31,12 +31,15 @@ const isPromptBorder = (line: string) => /^[─━═╭╮╰╯│┃ ]{10,}$/
 // A long mcode prompt shows the count of hidden lines in its top border.
 const MCODE_MORE_BORDER = /^\s*─+ ↑ (\d+) more ─+\s*$/;
 type Provider = 'agy' | 'mcode';
+// The mcode panels that take keys (the Ask panel and the approval dialog with their sub-steps): a message would answer them.
+const MCODE_KEY_PANEL = /^\s*╭─ (?:Ask|Cancel this question\?|◆ Approval required|◆ Save permission rule|× Deny action|◌ Applying permission…) /m;
 
 function promptBox(screen: string, provider: Provider) {
   const lines = screen.trimEnd().split('\n');
   const borders = lines.flatMap((line, i) => isPromptBorder(line) || provider === 'mcode' && MCODE_MORE_BORDER.test(line) ? [i] : []);
   const top = borders.at(-2), bottom = borders.at(-1);
   if (top === undefined || bottom === undefined || bottom - top < 2 || /allow calling this tool\?/i.test(screen)
+    || provider === 'mcode' && MCODE_KEY_PANEL.test(screen)
     || /allow once|permission required|run this command\?|submit answers|select an option/i.test(lines.slice(top).join('\n'))) {
     return { lines, top: undefined, zone: null };
   }

@@ -617,6 +617,7 @@ test('the contract: a record of each provider and kind gives the same row field 
   const others = { codex: 'codex', opencode: 'opencode', antigravity: 'antigravity', mcode: 'mcode' };
   // The mcode hook writes its PermissionRequest record before it opens the approval.
   const e = await engine(t, { phoneSeenWithin: async () => true, answerAgy: async () => true, approveAgy: async () => true, watchAgy: () => () => {},
+    answerMcode: async () => true, approveMcode: async () => true,
     sessionResume: { hookRecords: () => [{ conversationId: 'key-mcode', state: 'question', stateAtMs: 0 }] },
     extraRows: Object.entries(others).map(([provider]) => ({ id: `row-${provider}`, provider, externalId: `key-${provider}` })) });
   // The made-up rows of other apps have no CLI session IDs: a record is for the row's own ID in that app.
@@ -1346,4 +1347,35 @@ test('an mcode question closes when its session has no pending row, and an appro
   assert.equal(open('approval'), late.requestId);
   await scan();
   assert.equal(open('approval'), undefined);
+});
+
+test('an mcode answer goes to the kitty keys: refused, gone, and unknown outcomes; an unknown outcome closes the request', async (t) => {
+  const store = createClaudeQuestions();
+  const outcomes = [];
+  const calls = [];
+  const keys = (kind) => async (row, value, items) => { calls.push([kind, row.id, value, items]); return outcomes.shift(); };
+  const e = await engine(t, { store, answerMcode: keys('question'), approveMcode: keys('approval'),
+    sessionResume: { hookRecords: () => [{ conversationId: 'key-mcode', state: 'question', stateAtMs: 0 }] },
+    extraRows: [{ id: 'row-mcode', provider: 'mcode', externalId: 'key-mcode', userQuestionBlocking: true }] });
+  const questions = [{ question: 'Synthetic?', options: [{ label: 'A' }, { label: 'B' }], multiSelect: false }];
+  const asked = await openWait(e, { provider: 'mcode', sessionKey: 'key-mcode', question: { questions } });
+  const send = async (body) => { const reply = await e.post(answerRoute('row-mcode'), body); return [reply.status, await reply.json()]; };
+  const pick = { requestId: asked.requestId, answers: [{ selected: ['B'] }] };
+  outcomes.push(false);
+  assert.deepEqual(await send(pick), [409, { error: 'Cannot answer in MiniMax Code now. Answer on the PC.' }]);
+  outcomes.push(null);
+  assert.deepEqual(await send(pick), [409, { error: 'This question is closed.' }]);
+  assert.equal(store.forSession('mcode', 'key-mcode', 'question')?.requestId, asked.requestId);
+  outcomes.push('unknown');
+  assert.deepEqual(await send(pick), [409, { error: 'ASB typed the answer, but MiniMax Code still shows the request. Answer on the PC.' }]);
+  assert.equal(store.forSession('mcode', 'key-mcode', 'question'), null);
+  // No second key: the request is closed.
+  assert.deepEqual(await send(pick), [409, { error: 'This question is closed.' }]);
+  assert.deepEqual(calls.map(([kind, row, value, items]) => [kind, row, value[0].question, items]),
+    Array(3).fill(['question', 'row-mcode', 'Synthetic?', [{ selected: ['B'] }]]));
+  const approved = await openWait(e, { provider: 'mcode', sessionKey: 'key-mcode', approval: approval() });
+  outcomes.push(true);
+  assert.deepEqual(await send({ requestId: approved.requestId, decision: 'deny' }), [200, { answered: true }]);
+  assert.deepEqual(calls.at(-1).slice(0, 3), ['approval', 'row-mcode', approval()]);
+  assert.equal(calls.at(-1)[3], 'deny');
 });
