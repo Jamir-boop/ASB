@@ -20,6 +20,7 @@ import { AppSourceRegistry } from '../src/app-sources.mjs';
 import { invalidateOpenCodeRune } from '../src/opencode-rune.mjs';
 import { CLI_SESSION_IDS } from '../src/session-targets.mjs';
 import { PI_SESSION_FILE } from '../src/pi-data.mjs';
+import { mcodeBridgeId } from '../src/mcode-live.mjs';
 
 const id = '123e4567-e89b-12d3-a456-426614174000';
 const localId = `local_${id}`;
@@ -2429,7 +2430,7 @@ test('sendName T2 engine selects one live unique local or member registry name',
   const self = { machineId: 'a'.repeat(16), name: 'desk' };
   const member = { machineId: 'b'.repeat(16), name: 'homelp', online: true };
   const scope = 'ab'.repeat(16);
-  const sources = ['codex', 'claude-desktop-code', 'opencode', 'antigravity'].map((provider) => ({ id: provider, provider, label: provider, enabled: true }));
+  const sources = ['codex', 'claude-desktop-code', 'opencode', 'antigravity', 'mcode'].map((provider) => ({ id: provider, provider, label: provider, enabled: true }));
   let memberOnline = true;
   let memberMode = false;
   let current;
@@ -2467,10 +2468,12 @@ test('sendName T2 engine selects one live unique local or member registry name',
     ['claude-cli', 'claude-desktop-code', uuid, uuid, 'cli', 'sample'],
     ['opencode', 'opencode', 'ses_asbTestOpenCode01', '18284f68-b2c6-5cca-8fb7-12d5973743f9', 'cli', 'sample'],
     ['agy', 'antigravity', uuid, uuid, 'agy-asb-bridge', 'agy-asb-af'],
+    // An mcode receiver registers under mcodeBridgeId of the row's mvs_ ID.
+    ['mcode', 'mcode', `mvs_${'c'.repeat(32)}`, mcodeBridgeId(`mvs_${'c'.repeat(32)}`), 'mcode-asb-bridge', 'mcode-asb-ac'],
   ];
   for (const [type, provider, externalId, key, entrypoint, name] of rows) await t.test(type, async () => {
     current = { id: `${type}:${externalId}`, externalId, provider, sourceId: provider, source: provider,
-      surface: ['claude-cli', 'agy'].includes(type) ? 'cli' : 'app', cliSessionId: uuid, priorCliSessionIds: [prior] };
+      surface: ['claude-cli', 'agy', 'mcode'].includes(type) ? 'cli' : 'app', cliSessionId: uuid, priorCliSessionIds: [prior] };
     await record(key, entrypoint, name);
     const found = await resolve();
     assert.equal(found.sendName, name, JSON.stringify(found));

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -6,6 +7,16 @@ import { recordsDir } from './platform-paths.mjs';
 
 // Kept here, not in mcode-data.mjs, so that mcode-data.mjs can import this module without an import cycle.
 export const MCODE_SESSION_ID = /^mvs_[0-9a-f]{32}$/;
+// The Bridge, the peer registry, and the relay take only UUIDs: an mcode receiver registers under UUID v5 of `mcode:<mvs_...>`,
+// in the namespace of opencodeBridgeId (bridge/src/opencode-host.ts); the prefix keeps the two apart.
+export function mcodeBridgeId(mcodeSessionId) {
+  const ns = Buffer.from('a5b8c9d0-1e2f-4a3b-8c7d-9e0f1a2b3c4d'.replace(/-/g, ''), 'hex');
+  const hash = createHash('sha1').update(ns).update(`mcode:${mcodeSessionId}`, 'utf8').digest();
+  hash[6] = (hash[6] & 0x0f) | 0x50;
+  hash[8] = (hash[8] & 0x3f) | 0x80;
+  const hex = hash.subarray(0, 16).toString('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
 // mcode strips XDG variables from hook environments, so Linux always uses the default state folder on both sides.
 export const mcodeRecordsDir = (env = process.env, homeDir = os.homedir(), platform = process.platform) => platform === 'win32'
   ? recordsDir('mcode', env, homeDir, platform) : path.join(homeDir, '.local', 'state', 'asb', 'mcode');

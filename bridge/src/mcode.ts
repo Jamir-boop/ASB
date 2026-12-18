@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
-import { MCODE_WT_SESSION, MCODE_WT_WINDOW, mcodeProcess, mcodeRecordsDir, mcodeWindowsProcess, mcodeWtFile, readMcodeRecords } from '../../src/mcode-live.mjs';
+import { MCODE_WT_SESSION, MCODE_WT_WINDOW, mcodeBridgeId, mcodeProcess, mcodeRecordsDir, mcodeWindowsProcess, mcodeWtFile, readMcodeRecords } from '../../src/mcode-live.mjs';
 import { agyProcessStart, windowsProcessStart, type AgyIdentity, type AgyRecord } from '../../src/antigravity-data.mjs';
 import { stateDir } from '../../src/platform-paths.mjs';
 import { mcodeMailboxDir } from '../../src/mcode-mailbox.mjs';
@@ -37,7 +37,8 @@ function socketDirectory(env: NodeJS.ProcessEnv) {
   return directory;
 }
 
-type Bound = { bridge: Bridge; host: ReturnType<typeof createAgyHost>; stateAtMs: number };
+// `id` is the mcode session ID (mvs_...); the Bridge thread ID is its UUID, mcodeBridgeId(id).
+type Bound = { id: string; bridge: Bridge; host: ReturnType<typeof createAgyHost>; stateAtMs: number };
 
 // The Windows Terminal window and tab of this mcode, from the env that mcode gives its MCP servers, for the engine's focus.
 async function writeWt(dir: string, id: string, identity: AgyIdentity, env: NodeJS.ProcessEnv) {
@@ -98,7 +99,7 @@ export function bindMcode({ identity, env, home, kittyDelivery, pid = process.pi
     const records = matching(await read(), identity);
     const bound = receiver;
     // An unlabelled child can look like a newer root. Do not replace a live binding on activity alone.
-    const record = bound ? records.find(row => row.conversationId === bound.bridge.threadId)
+    const record = bound ? records.find(row => row.conversationId === bound.id)
       ?? newest(records.filter(row => row.event === 'SessionStart' && row.stateAtMs > bound.stateAtMs)) : newest(records);
     if (!record) {
       if (!sawRecord && now() >= deadline) receiverError = NO_RECORD;
@@ -110,22 +111,22 @@ export function bindMcode({ identity, env, home, kittyDelivery, pid = process.pi
     const id = record.conversationId;
     // Written once per session, also when no receiver starts: the engine focus needs only this file.
     if (wtFor !== id) { wtFor = id; await writeWt(recordsDir, id, identity, env); }
-    if (receiver && receiver.bridge.threadId !== id) await release();
+    if (receiver && receiver.id !== id) await release();
     if (!receiver) {
       const host = createAgyHost({ id, pid, mailbox, read: () => readBound(id), provider: 'mcode', kittyDelivery, now, consoleInput });
       let bridge: Bridge | undefined;
       try {
-        bridge = new Bridge(id, config, state, '', host);
+        bridge = new Bridge(mcodeBridgeId(id), config, state, '', host);
         await bridge.start(windows ? '' : socketDirectory(env), record.workspace);
       } catch {
         await bridge?.close().catch(() => {});
         receiverError = host.receiverError;
         return true;
       }
-      receiver = { bridge, host, stateAtMs: record.stateAtMs };
+      receiver = { id, bridge, host, stateAtMs: record.stateAtMs };
       const otherReceivers = new Set(peers(config).filter(peer => peer.pid !== pid).map(peer => peer.sessionId));
       for (const own of records) {
-        if (!otherReceivers.has(own.conversationId)) await cleanAgyMailbox(mailbox, own.conversationId);
+        if (!otherReceivers.has(mcodeBridgeId(own.conversationId))) await cleanAgyMailbox(mailbox, own.conversationId);
       }
     }
     receiver.stateAtMs = Math.max(receiver.stateAtMs, record.stateAtMs);

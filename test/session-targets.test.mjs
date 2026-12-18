@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { formatCompactReference, formatReference, rowReference, shortReference } from '../src/session-references.mjs';
+import { mcodeBridgeId } from '../src/mcode-live.mjs';
+import { opencodeBridgeId } from '../src/opencode-data.mjs';
 import { CLI_SESSION_IDS, bindLocalTarget, bindMemberTarget, memberTarget, notSentMessage, referencesForList, resolveSessionReference } from '../src/session-targets.mjs';
 
 // Synthetic data only. Platform-neutral (test/windows-tests.json).
@@ -467,6 +469,37 @@ test('a Pi target binds by its pi-asb-bridge record and its reference resolves',
   const { io: homesIo, calls } = homeIo({ [HOME_1]: [piTarget] });
   assert.equal((await bindMemberTarget({ reference: piRow.reference, msgId: MSG, remainingMs: 10_000 }, piContext, homesIo)).binding?.runtimeSessionId, PI);
   assert.deepEqual(calls.slice(0, 2), [['targetHomes', 'pi', 'pi'], ['registry', HOME_1]]);
+});
+
+// An mcode row: provider `mcode`, externalId the mvs_ session ID; its `mcode-asb-bridge` record has the UUID mcodeBridgeId(externalId).
+const MCODE = `mvs_${'e'.repeat(32)}`;
+const SCOPE_MC = 'ae'.repeat(16);
+const mcodeSources = [...sources, { id: 'mcode', provider: 'mcode', label: 'MiniMax Code', enabled: true }];
+const mcodeRef = rowReference({ provider: 'mcode', externalId: MCODE, sourceId: 'mcode' }, { machineId: SELF, sourceId: 'mcode', scopeTag: SCOPE_MC });
+const mcodeRow = { ...local({ provider: 'mcode', sourceId: 'mcode', externalId: MCODE, providerLabel: 'MiniMax Code', surface: 'cli', sourceName: 'mcode' }),
+  ...mcodeRef, compactReference: formatCompactReference(mcodeRef.reference) };
+const mcodeContext = { ...boundContext, sources: mcodeSources, tags: new Map([...tags, ['mcode', SCOPE_MC]]), threads: [...boundContext.threads, mcodeRow] };
+
+test('mcodeBridgeId is a stable UUID v5 that differs from opencodeBridgeId of the same text', () => {
+  assert.match(mcodeBridgeId(MCODE), /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  assert.equal(mcodeBridgeId(MCODE), mcodeBridgeId(MCODE));
+  assert.notEqual(mcodeBridgeId(MCODE), mcodeBridgeId(`mvs_${'f'.repeat(32)}`));
+  assert.notEqual(mcodeBridgeId(MCODE), opencodeBridgeId(MCODE));
+});
+
+test('an mcode target binds by the mcodeBridgeId of its mvs_ ID, not by the raw mvs_ ID', async () => {
+  assert.equal(resolveSessionReference({ reference: mcodeRow.reference }, mcodeContext).identity?.type, 'mcode');
+  const target = record(60, mcodeBridgeId(MCODE), 'mcode-asb-bridge');
+  const bindMcode = (io) => bindLocalTarget({ reference: mcodeRow.reference, caller: { runtimeSessionId: CALLER, configDir: '/synthetic/claude' },
+    msgId: MSG, remainingMs: 10_000 }, mcodeContext, io);
+  assert.deepEqual(await bindMcode(records([callerRecord, target])), { apiVersion: 1, ok: true, pid: 999,
+    binding: { registryHome: ROOT, runtimeSessionId: mcodeBridgeId(MCODE), pid: 60, procStart: '600', messagingSocketPath: '/synthetic/s/60.sock',
+      msgId: MSG, expiresAtMs: 11_000 } });
+  failed(await bindMcode(records([callerRecord, { ...target, sessionId: MCODE }])), 'not-live');
+  failed(await bindMcode(records([callerRecord, { ...target, entrypoint: 'agy-asb-bridge' }])), 'not-mapped');
+  const { io: homesIo } = homeIo({ [HOME_1]: [target] });
+  assert.equal((await bindMemberTarget({ reference: mcodeRow.reference, msgId: MSG, remainingMs: 10_000 }, mcodeContext, homesIo)).binding?.runtimeSessionId,
+    mcodeBridgeId(MCODE));
 });
 
 test('bindMemberTarget binds in the homes of the target source only, with no caller registry', async () => {

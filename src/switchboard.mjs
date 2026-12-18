@@ -11,7 +11,7 @@ import { normalizeDashboardThreads } from './insights.mjs';
 import { AGY_QUIET_REASON, AGY_TRANSCRIPT_PATH, agyRecordsDir, answerAgyInKitty, approveAgyInKitty, focusAgyInKitty, loadAntigravityDashboard, watchAgyApproval } from './antigravity-data.mjs';
 import { focusPiInKitty, focusPiInWindowsTerminal, loadPiDashboard, PI_LIVE, PI_SESSION_FILE, piAgentDir, piRecordsDir, piSessionsDir } from './pi-data.mjs';
 import { focusMcodeInWindowsTerminal, loadMcodeDashboard, MCODE_HISTORY_FILE, mcodeDataDir, mcodeOpenCheck } from './mcode-data.mjs';
-import { mcodeRecordsDir, readMcodeRecords } from './mcode-live.mjs';
+import { mcodeBridgeId, mcodeRecordsDir, readMcodeRecords } from './mcode-live.mjs';
 import { answerMcodeInKitty, approveMcodeInKitty } from './mcode-kitty.mjs';
 import { answerMcodeInConsole, approveMcodeInConsole } from './mcode-console.mjs';
 import { loadOpenCodeDashboard, invalidateOpenCodeData, retainOpenCodeDataScopes, opencodeBridgeId, defaultOpenCodeStateDir, OPENCODE_APPROVAL_WAIT, OPENCODE_QUESTION_WAIT } from './opencode-data.mjs';
@@ -618,6 +618,7 @@ export function resolveSessionMessages(threads, rows, { sinceMs, untilMs }) {
     const externalId = String(thread.externalId || thread.id || '');
     add(externalId, rowId);
     if (thread.provider === 'opencode') add(opencodeBridgeId(externalId), rowId);
+    if (thread.provider === 'mcode') add(mcodeBridgeId(externalId), rowId);
     if (thread.provider !== 'claude-desktop-code') continue;
     if (thread.source === 'claude-remote-cache') { addBridge(externalId, rowId); continue; }
     add(String(thread.cliSessionId || ''), rowId);
@@ -1497,6 +1498,7 @@ export function createSwitchboardServer(options = {}) {
           && typeof record.sessionId === 'string') pi.add(record.sessionId);
       }
     }
+    // An mcode Bridge record keys by `mcodeBridgeId` of the row's externalId (the Bridge takes only UUIDs).
     if (threads.some((row) => !row.remote && row.provider === 'mcode')) {
       for (const record of await recordsOf(path.join(codexRegistryHome(), 'sessions'))) {
         if (typeof record.messagingSocketPath === 'string' && record.entrypoint === 'mcode-asb-bridge'
@@ -1594,7 +1596,7 @@ export function createSwitchboardServer(options = {}) {
     const mcodeRow = row.provider === 'mcode' && !row.archived && !row.remoteCache;
     const live = desktopRow ? inboxes.live.has(row.externalId) : openCodeRow ? inboxes.opencode.has(opencodeBridgeId(String(row.externalId)))
       : codexRow ? inboxes.codex.has(row.externalId) : agyRow ? inboxes.agy.has(row.externalId)
-        : piRow ? inboxes.pi.has(row.externalId) : mcodeRow ? inboxes.mcode.has(row.externalId) : false;
+        : piRow ? inboxes.pi.has(row.externalId) : mcodeRow ? inboxes.mcode.has(mcodeBridgeId(row.externalId)) : false;
     return { supported: desktopRow || openCodeRow || codexRow || agyRow || piRow || mcodeRow, live };
   };
   const resolveSession = async (request, dashboard, context) => {

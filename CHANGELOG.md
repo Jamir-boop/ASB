@@ -18,6 +18,7 @@ ASB has its own release series.
 - Added: MiniMax Code on Windows. `asb agent mcode-hook install` writes `commandWindows` for cmd.exe, and the hook finds the mcode process by its start time. `asb bridge install|uninstall|status --mcode` work on Windows (bun.exe, no mailbox). ASB opens an mcode session in a new tab of a named Windows Terminal window (`asb-mcode-<8 hex>`, PowerShell 7) and focuses only that window later. It finds an open session from the mcode command lines and the hook record.
 - Added: On Windows, ASB types a phone answer (single or multiple choice), an approval (`1` or Esc), and a one-line phone message into the console of the live mcode with the console helper `scripts/asb-console-input.ps1`. The helper types only when the visible window shows that request or the empty prompt, and stops when the window size changes. Other text answers and messages with a newline or emoji stay on the PC. An engine in session 0 answers `Answer on the PC`.
 - Fixed: `asb bridge install --mcode` can run again, and `asb bridge status` shows a registered mcode Bridge. Before, the reader of `<data>/mcp.json` wanted the `hooks` key of hooks.json.
+- Fixed: The mcode Bridge receiver starts. ASB Bridge takes only UUIDs, so the receiver registers under a UUID v5 of the mcode session ID (`mcode:<mvs_...>`). The engine uses the same UUID to find the live receiver of an mcode row.
 
 ## ASB 1.23.0 - 2026-12-17
 
