@@ -1,12 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { access, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import os from 'node:os';
 import path from 'node:path';
 import { mcodeHook, writeMcodeRecord } from '../scripts/asb-mcode-hook.mjs';
 import { changeMcodeHook, mcodeHookStatus } from '../src/mcode-hook.mjs';
-import { mcodeRecordsDir } from '../src/mcode-live.mjs';
+import { mcodeRecordsDir, readMcodeAskAtMs } from '../src/mcode-live.mjs';
 
 const ID = `mvs_${'a'.repeat(32)}`;
 const LAUNCHER = '/opt/made-up/bin/asb';
@@ -80,6 +80,29 @@ test('a resumed session replaces the dead mcode process of an earlier run', asyn
   const record = await writeMcodeRecord({ hook_event_name: 'SessionStart', session_id: ID, cwd: '/work/demo' },
     { env: {}, dir, read: mcodeTree(401, '5000000'), platform: 'linux', nowMs: 2000 });
   assert.deepEqual([record.agyPid, record.agyStartTicks, record.createdAtMs], [401, '5000000', 1]);
+});
+
+test('an ask_user PreToolUse saves its time next to the record before the question goes out; later events keep it', async (t) => {
+  const dir = await temp(t), read = mcodeTree(400, '4377321'), askFile = path.join(dir, `${ID}.ask.json`);
+  const seen = [];
+  const run = (event, fields, nowMs) => mcodeHook([event], { stdin: Readable.from([Buffer.from(JSON.stringify({ hook_event_name: event,
+    session_id: ID, cwd: '/work/demo', ...fields }))]), write: () => {}, env: {}, dir, read, platform: 'linux',
+  writeRecord: (hook, options) => writeMcodeRecord(hook, { ...options, nowMs }),
+  postWait: async () => { seen.push(JSON.parse(await readFile(askFile, 'utf8'))); } });
+  await run('UserPromptSubmit', { prompt: 'x' }, 1000);
+  await assert.rejects(readFile(askFile, 'utf8'));
+  await run('PreToolUse', { tool_name: 'ask_user', tool_input: { steps: [step()] } }, 2000);
+  assert.deepEqual(seen, [{ askAtMs: 2000 }]);
+  await run('PostToolUse', { tool_name: 'ask_user', tool_input: {}, tool_response: 'x' }, 3000);
+  await run('Stop', {}, 4000);
+  assert.deepEqual(JSON.parse(await readFile(askFile, 'utf8')), { askAtMs: 2000 });
+  assert.equal((await stat(askFile)).mode & 0o777, 0o600);
+  assert.equal(await readMcodeAskAtMs(dir, ID), 2000);
+  assert.equal(JSON.parse(await readFile(path.join(dir, `${ID}.json`), 'utf8')).stateAtMs, 4000);
+  // A logout deletes it with the record.
+  await mcodeHook(['SessionEnd'], { stdin: Readable.from([Buffer.from(JSON.stringify({ hook_event_name: 'SessionEnd', session_id: ID, cwd: '/work/demo',
+    reason: 'logout' }))]), write: () => {}, env: {}, dir });
+  assert.deepEqual(await readdir(dir), []);
 });
 
 test('mcode records use one folder with and without XDG_STATE_HOME', () => {

@@ -5,20 +5,20 @@ import { spawn as spawnChild } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readRecord, validAgyRecord } from './antigravity-data.mjs';
-import { MCODE_UNKNOWN, mcodeAnswerFits, mcodeToolLabel } from './mcode-kitty.mjs';
-import { MCODE_SESSION_ID } from './mcode-live.mjs';
+import { MCODE_CHOICE_PANEL_ROW, MCODE_CUT, MCODE_KEY_PANEL_ROW, MCODE_TEXT_END, MCODE_TEXT_PREFIX, MCODE_UNKNOWN, mcodeAnswerFits,
+  mcodeApprovalText, mcodeSpanned as spanned, mcodeToolLabel } from './mcode-kitty.mjs';
+import { MCODE_SESSION_ID, readMcodeAskAtMs } from './mcode-live.mjs';
 import { findExecutable as locate } from './platform-paths.mjs';
 
 export const MCODE_CONSOLE_HELPER = fileURLToPath(new URL('../scripts/asb-console-input.ps1', import.meta.url));
 // A message of 6000 typed characters, its checks, and the PowerShell start.
 const HELPER_TIMEOUT_MS = 60_000;
-const QUESTION_HEAD = 40;
 const TYPED_TAIL = 40;
 
 // The row patterns (one whole row each, as .NET and JavaScript read them) of the mcode frames, as in the kitty rules.
 export const PROMPT_BORDER_ROW = String.raw`(?=[^\n]*[─━═])[─━═╭╮╰╯│┃ ]{10,}`;
 // The mcode panels that take keys (the Ask panel and the approval dialog with their sub-steps): a message would answer them.
-export const MCODE_KEY_PANEL_ROW = String.raw`\s*╭─ (?:Ask|Cancel this question\?|◆ Approval required|◆ Save permission rule|× Deny action|◌ Applying permission…) .*`;
+export { MCODE_KEY_PANEL_ROW };
 const escape = (text) => text.replace(/[\\*+?|{}[\]()^$.]/g, '\\$&');
 const row = (content) => String.raw`\s*│ ` + content + String.raw`\s*│`;
 const FRAME_END = [null, String.raw`\s*├─+┤`];
@@ -28,23 +28,39 @@ const BOTTOM = String.raw`\s*╰─+╯`;
 export function mcodeAskExpect(questions, index, marks = new Set()) {
   const question = questions[index], total = questions.length, multi = question.multiSelect === true;
   const option = (item, at) => row((multi ? `(?:→| ) ${marks.has(at + 1) ? '●' : '○'} ` : '(?:›| ) ') + `${at + 1}  ${escape(item.label)}(?:  .*?)?`);
-  const head = [...question.question].slice(0, QUESTION_HEAD).join('');
   return { region: 'bottom', absent: [String.raw`.*(?:Auto-continue in |Time is up).*`], lines: [
-    String.raw`\s*╭─ Ask ─+ ` + (total === 1 ? '1 of 1' : String.raw`\d+/${total} answered`) + ' ─╮', null, row(`${escape(head)}.*?`), null,
+    String.raw`\s*╭─ Ask ─+ ` + (total === 1 ? '1 of 1' : String.raw`\d+/${total} answered`) + ' ─╮', null, String.raw`[^\n]*` + spanned(question.question) + String.raw`[^\n]*`, null,
     ...question.options.flatMap((item, at) => [...(at ? [null] : []), option(item, at)]), null,
     row(multi ? '(?:→| )   o  Other….*?' : `(?:›| ) ${question.options.length + 1}  Other….*?`),
     ...FRAME_END, row(multi ? '.*Space toggle.*?' : '.* select .*?'), BOTTOM] };
 }
 
-// The approval list of this tool: the allow-once row, an optional always-allow row, and the Deny row with the next number.
-export function mcodeApprovalExpect(tool) {
+// The Command or File text of an approval in its body: whole, or, when it is longer than MCODE_TEXT_PREFIX characters, that prefix
+// and a cut mark of mcode after it (as the kitty rule).
+function approvalTextRow(text) {
+  const whole = String.raw`[^\n]*` + spanned(text) + MCODE_TEXT_END + String.raw`[^\n]*`;
+  const want = [...text.replace(/\s+/g, '')];
+  if (want.length <= MCODE_TEXT_PREFIX) return whole;
+  return `(?:${whole}|` + String.raw`[^\n]*` + spanned(want.slice(0, MCODE_TEXT_PREFIX).join('')) + String.raw`[\s\S]*?(?:${MCODE_CUT})[^\n]*)`;
+}
+
+// The approval list of this tool with this Command or File text: the allow row `1`, the always-allow row `2`, and the Deny row
+// `3`. `always` false: the list without the always-allow row, where `2` is Deny (only for a deny).
+export function mcodeApprovalExpect(tool, text, { always = true } = {}) {
   const tail = String.raw`(?:\s{2,}\S.*?)?`;
   const allow = row(`(?:› |  )1 Allow(?: for this conversation| this conversation| conversation)?${tail}`);
-  const always = row(`(?:› |  )2 Always allow(?: matching actions| matching)?${tail}`);
+  const alwaysRow = row(`(?:› |  )2 Always allow(?: matching actions| matching)?${tail}`);
   const deny = (number) => row(`(?:› |  )${number} Deny(?: and guide MCode| and guide)?${tail}`);
-  return { region: 'bottom', lines: [String.raw`\s*╭─ ◆ Approval required ─+ ${escape(mcodeToolLabel(tool))} ─╮`, null,
-    `(?:${allow}\n${always}\n${deny(3)}|${allow}\n${deny(2)})`, ...FRAME_END, row('.*Esc deny.*?'), BOTTOM] };
+  return { region: 'bottom', lines: [String.raw`\s*╭─ ◆ Approval required ─+ ${escape(mcodeToolLabel(tool))} ─╮`, null, approvalTextRow(text), null,
+    always ? `${allow}\n${alwaysRow}\n${deny(3)}` : `(?:${allow}\n${alwaysRow}\n${deny(3)}|${allow}\n${deny(2)})`, ...FRAME_END, row('.*Esc deny.*?'), BOTTOM] };
 }
+
+// The confirm step of `2 Always allow` for this tool.
+export const mcodeSaveRuleExpect = (tool) => ({ region: 'bottom', lines: [String.raw`\s*╭─ ◆ Save permission rule ─+ ${escape(mcodeToolLabel(tool))} ─╮`,
+  null, row('Always allow matching actions\\?'), ...FRAME_END, row('.*Enter save.*?'), BOTTOM] });
+
+// No panel that takes a decision key on the visible window (`◌ Applying permission…` can show).
+const NO_CHOICE_PANEL = { lines: ['.*'], absent: [MCODE_CHOICE_PANEL_ROW] };
 
 // The empty mcode prompt (the placeholder between the two borders) at the bottom, with no panel that takes keys (advisor W3).
 export const mcodePromptExpect = () => ({ region: 'bottom', absent: [MCODE_KEY_PANEL_ROW],
@@ -88,9 +104,12 @@ export function mcodeAnswerInput(record, questions, items) {
   return { ...identity(record), expect: mcodeAskExpect(questions, 0), keys };
 }
 
-// Allow once is `1`, deny is Esc; never Always allow.
-export const mcodeApprovalInput = (record, tool, decision) => ({ ...identity(record), expect: mcodeApprovalExpect(tool),
-  keys: [decision === 'allow' ? { text: '1' } : { key: 'escape' }] });
+// Allow is `2` (`Always allow matching actions`), then Enter on its confirm step, or the run ends when mcode took it at once; deny is
+// Esc. mcode has no one-time allow, and `1` is never typed.
+export const mcodeApprovalInput = (record, tool, text, decision) => decision === 'allow'
+  ? { ...identity(record), expect: mcodeApprovalExpect(tool, text),
+    keys: [{ text: '2' }, { check: mcodeSaveRuleExpect(tool), done: NO_CHOICE_PANEL }, { key: 'enter' }] }
+  : { ...identity(record), expect: mcodeApprovalExpect(tool, text, { always: false }), keys: [{ key: 'escape' }] };
 
 const AFTER = new Set(['gone', 'same', 'changed']);
 // A helper that may have typed (a timeout, a crash, an output that does not parse) counts as typed and not complete.
@@ -134,20 +153,25 @@ async function liveRecord(recordsDir, id, homeDir) {
   return validAgyRecord(record, id, homeDir) && record.agyPid !== undefined ? record : null;
 }
 
-export async function answerMcodeInConsole({ recordsDir, id, questions, items, homeDir, run = runConsoleHelper }) {
+export async function answerMcodeInConsole({ recordsDir, id, questions, items, requestAtMs, homeDir, run = runConsoleHelper }) {
   const record = await liveRecord(recordsDir, id, homeDir);
-  const input = record && mcodeAnswerInput(record, questions, items);
+  if (!record) return false;
+  // The hook saves the time of each `ask_user` call before its POST: a newer call is another request (its POST can fail).
+  const askAtMs = await readMcodeAskAtMs(recordsDir, id);
+  if (askAtMs === null || !(askAtMs <= Number(requestAtMs))) return null;
+  const input = mcodeAnswerInput(record, questions, items);
   return input ? keyResult(await run(input)) : false;
 }
 
 export async function approveMcodeInConsole({ recordsDir, id, approval, decision, requestAtMs, homeDir, run = runConsoleHelper }) {
-  const tool = approval?.display?.find?.((item) => item.label === 'Tool')?.text;
-  if (!['allow', 'deny'].includes(decision) || typeof tool !== 'string') return false;
+  const tool = approval?.display?.find?.((item) => item.label === 'Tool')?.text, text = mcodeApprovalText(approval);
+  // No Command or File text to check on screen: the request is not bound to a dialog, so nothing is typed.
+  if (!['allow', 'deny'].includes(decision) || typeof tool !== 'string' || typeof text !== 'string' || !text.trim()) return false;
   const record = await liveRecord(recordsDir, id, homeDir);
   if (!record) return false;
   // The hook writes a `question` record at PermissionRequest; a later event of the session ends the approval.
   if (record.state !== 'question') return null;
   // A newer PermissionRequest wrote the record after this request opened (its wait POST can fail): the dialog is another request.
   if (!(Number(record.stateAtMs) <= Number(requestAtMs))) return null;
-  return keyResult(await run(mcodeApprovalInput(record, tool, decision)));
+  return keyResult(await run(mcodeApprovalInput(record, tool, text, decision)));
 }

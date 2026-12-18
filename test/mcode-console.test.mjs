@@ -7,10 +7,10 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
-import { answerMcodeInConsole, approveMcodeInConsole, mcodeAnswerInput, mcodeApprovalExpect, mcodeAskExpect, mcodeConsoleText,
-  mcodeMessageInput, mcodePromptExpect, mcodeTypedExpect, runConsoleHelper } from '../src/mcode-console.mjs';
+import { answerMcodeInConsole, approveMcodeInConsole, mcodeAnswerInput, mcodeApprovalExpect, mcodeApprovalInput, mcodeAskExpect, mcodeConsoleText,
+  mcodeMessageInput, mcodePromptExpect, mcodeSaveRuleExpect, mcodeTypedExpect, runConsoleHelper } from '../src/mcode-console.mjs';
 import { MCODE_UNKNOWN, mcodeApprovalView, mcodeAskView } from '../src/mcode-kitty.mjs';
-import { approvalPanel, askPanel, frame, fruit, PROMPT, screenOf, size, toppings } from './mcode-screens.mjs';
+import { approvalPanel, askPanel, frame, fruit, NO_ALWAYS_ROWS, PROMPT, saveRulePanel, screenOf, size, toppings } from './mcode-screens.mjs';
 
 const ID = `mvs_${'c'.repeat(32)}`;
 const RECORD = { conversationId: ID, workspace: path.resolve('/work/demo'), state: 'idle', stateAtMs: 5, createdAtMs: 1, event: 'Stop',
@@ -52,17 +52,55 @@ test('a narrow window that wraps an option label, or a panel above the window, g
   // The visible window starts below the panel title: the helper reads only those rows.
   const rows = screenOf(askPanel([fruit], 0)).split('\n');
   assert.equal(helperMatch(mcodeAskExpect([fruit], 0), rows.slice(rows.findIndex((line) => line.includes('╭─ Ask')) + 1).join('\n')), false);
-  assert.equal(helperMatch(mcodeApprovalExpect('bash'), screenOf(approvalPanel()).split('\n').slice(2).join('\n')), false);
+  assert.equal(helperMatch(mcodeApprovalExpect('bash', 'ls -la'), screenOf(approvalPanel()).split('\n').slice(2).join('\n')), false);
 });
 
-test('the approval rows match where the kitty rules see the list of that tool', () => {
-  const lists = [approvalPanel(), approvalPanel('Bash', ['› 1 Allow conversation', '  2 Deny and guide MCode']),
+const LONG = 'npm run build -- --filter @synthetic/package-with-a-long-name --verbose';
+test('the approval rows match where the kitty rules see the list of that tool and that command', () => {
+  const lists = [approvalPanel(), approvalPanel('Bash', ['› 1 Allow conversation', '  2 Deny and guide MCode']), approvalPanel('Bash', NO_ALWAYS_ROWS),
     approvalPanel('Bash', ['› 1 Always allow matching actions', '  2 Allow for this conversation', '  3 Deny and guide MCode']),
     approvalPanel('Bash', ['  2 Always allow matching actions', '› 1 Allow for this conversation', '  3 Deny and guide MCode']), approvalPanel('Write'),
-    frame('× Deny action', 'Bash', ['Deny this action?'], 'Enter deny · Esc go back · Ctrl+C stop'), approvalPanel('Mcp made up tool'), null];
-  for (const tool of ['bash', 'mcp__made_up_tool']) {
-    for (const panel of lists) assert.equal(helperMatch(mcodeApprovalExpect(tool), screenOf(panel)), mcodeApprovalView(screenOf(panel), tool), `${tool} ${panel}`);
+    frame('× Deny action', 'Bash', ['Deny this action?'], 'Enter deny · Esc go back · Ctrl+C stop'), approvalPanel('Mcp made up tool'), approvalPanel('Mcp x Bash'),
+    approvalPanel('Bash', undefined, { command: ['$ rm -rf build'] }), approvalPanel('Bash', undefined, { command: ['$ ls -lab'] }),
+    approvalPanel('Bash', undefined, { command: [] }), saveRulePanel(),
+    approvalPanel('Bash', undefined, { command: ['$ npm run build -- --filter @synthetic/package-with-a-', 'long-name --verbose'] }),
+    approvalPanel('Bash', undefined, { command: ['$ npm run build -- --filter @synthetic/', 'Details 6 of 9 lines · Ctrl+E review all'] }),
+    approvalPanel('Bash', undefined, { command: ['$ npm run build -- --fil', 'Details 6 of 9 lines · Ctrl+E review all'] }),
+    approvalPanel('Bash', undefined, { command: ['$ npm run build -- --filter @synthetic/'] }), null];
+  let allows = 0;
+  for (const [tool, text] of [['bash', 'ls -la'], ['mcp__made_up_tool', 'ls -la'], ['bash', LONG], ['bash', 'rm -rf build']]) {
+    for (const panel of lists) {
+      const view = mcodeApprovalView(screenOf(panel), tool, text);
+      assert.equal(helperMatch(mcodeApprovalExpect(tool, text), screenOf(panel)), Boolean(view?.always), `${tool} ${text} ${panel}`);
+      assert.equal(helperMatch(mcodeApprovalExpect(tool, text, { always: false }), screenOf(panel)), Boolean(view), `${tool} ${text} ${panel}`);
+      if (view?.always) allows += 1;
+    }
   }
+  assert.equal(allows, 5);
+  // A6: no Always allow row, or the row with another command: the allow expect does not match.
+  assert.equal(helperMatch(mcodeApprovalExpect('bash', 'ls -la'), screenOf(approvalPanel('Bash', NO_ALWAYS_ROWS))), false);
+  assert.equal(helperMatch(mcodeApprovalExpect('bash', 'ls -la'), screenOf(approvalPanel('Bash', undefined, { command: ['$ rm -rf build'] }))), false);
+  // The confirm step of that tool only.
+  assert.equal(helperMatch(mcodeSaveRuleExpect('bash'), screenOf(saveRulePanel())), true);
+  assert.equal(helperMatch(mcodeSaveRuleExpect('bash'), screenOf(saveRulePanel('Write'))), false);
+  assert.equal(helperMatch(mcodeSaveRuleExpect('bash'), screenOf(approvalPanel())), false);
+  // The end of the run without the confirm step: no panel that takes a decision key.
+  const { done } = mcodeApprovalInput(RECORD, 'bash', 'ls -la', 'allow').keys[1];
+  assert.equal(helperMatch(done, screenOf(null)), true);
+  assert.equal(helperMatch(done, screenOf(frame('◌ Applying permission…', 'Bash', ['Saving the permission rule and allowing this action…'], ''))), true);
+  for (const panel of [saveRulePanel(), approvalPanel(), askPanel([fruit], 0)]) assert.equal(helperMatch(done, screenOf(panel)), false);
+});
+
+test('the Ask expect has the whole question text, not its first 40 characters (R4)', () => {
+  const long = { ...fruit, question: `Synthetic: which fruit goes in the large bowl on the ${'left'} table?` };
+  const twin = { ...long, question: long.question.replace('left', 'right') };
+  assert.equal([...long.question].slice(0, 40).join(''), [...twin.question].slice(0, 40).join(''));
+  assert.equal(helperMatch(mcodeAskExpect([long], 0), screenOf(askPanel([long], 0))), true);
+  assert.equal(helperMatch(mcodeAskExpect([long], 0), screenOf(askPanel([twin], 0))), false);
+  // A question that wraps over two rows still matches.
+  const wrapped = screenOf(askPanel([long], 0)).replace(' on the left table?', '').replace(/(│ Synthetic: which fruit goes in the large bowl[^\n]*)/,
+    (line) => `${line}\n   │ ${'on the left table?'.padEnd(68)} │`);
+  assert.equal(helperMatch(mcodeAskExpect([long], 0), wrapped), true);
 });
 
 test('a message needs the empty prompt with no key panel on screen (advisor W3), and its text before Enter', () => {
@@ -99,10 +137,12 @@ test('answer keys: one digit per single step, the marks then a check then Enter,
   }
 });
 
-async function records(t, fields = {}) {
+// `askAtMs`: the time of the last ask_user call that the hook saved (`<id>.ask.json`), or null for none.
+async function records(t, { askAtMs = 1, ...fields } = {}) {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'asb-mcode-console-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   await writeFile(path.join(dir, `${ID}.json`), JSON.stringify({ ...RECORD, ...fields }), { mode: 0o600 });
+  if (askAtMs !== null) await writeFile(path.join(dir, `${ID}.ask.json`), JSON.stringify({ askAtMs }), { mode: 0o600 });
   return dir;
 }
 const outcome = (fields) => ({ ok: false, reason: '', typed: false, complete: false, after: null, ...fields });
@@ -111,7 +151,7 @@ test('a question answer maps the helper outcome to the kitty results, and a miss
   const recordsDir = await records(t);
   const inputs = [];
   const answer = (result, items = [{ selected: ['Kiwi'] }], dir = recordsDir) => answerMcodeInConsole({ recordsDir: dir, id: ID, questions: [fruit], items,
-    run: async (input) => { inputs.push(input); return outcome(result); } });
+    requestAtMs: 1000, run: async (input) => { inputs.push(input); return outcome(result); } });
   assert.equal(await answer({ ok: true, typed: true, complete: true, after: 'gone' }), true);
   assert.deepEqual(inputs[0], mcodeAnswerInput(RECORD, [fruit], [{ selected: ['Kiwi'] }]));
   // Still on screen after the key: unknown, never a second key. A partial run is unknown too.
@@ -128,28 +168,54 @@ test('a question answer maps the helper outcome to the kitty results, and a miss
   assert.equal(inputs.length, runs);
 });
 
-test('an approval allows with 1 or denies with Esc, never Always allow, and only while the record waits', async (t) => {
+const bashApproval = { kind: 'tool', title: 'Allow bash?', display: [{ label: 'Tool', text: 'bash', mono: true }, { label: 'Command', text: 'ls -la', mono: true }], note: false };
+
+test('an approval allows with 2 and Enter on its confirm step, or denies with Esc, never types 1, and only while the record waits', async (t) => {
   const recordsDir = await records(t, { state: 'question', event: 'PreToolUse' });
-  const approval = { kind: 'tool', title: 'Allow bash?', display: [{ label: 'Tool', text: 'bash', mono: true }], note: false };
+  const approval = bashApproval;
   const inputs = [];
   const approve = (decision, result = { ok: true, typed: true, complete: true, after: 'gone' }, dir = recordsDir) => approveMcodeInConsole({ recordsDir: dir, id: ID,
     approval, decision, requestAtMs: Number.MAX_SAFE_INTEGER, run: async (input) => { inputs.push(input); return outcome(result); } });
   assert.equal(await approve('allow'), true);
   assert.equal(await approve('deny'), true);
-  assert.deepEqual(inputs.map((input) => input.keys), [[{ text: '1' }], [{ key: 'escape' }]]);
-  assert.deepEqual(inputs[0].expect, mcodeApprovalExpect('bash'));
+  assert.deepEqual(inputs.map((input) => input.keys), [[{ text: '2' }, { check: mcodeSaveRuleExpect('bash'), done: inputs[0].keys[1].done }, { key: 'enter' }],
+    [{ key: 'escape' }]]);
+  assert.deepEqual(inputs[0].expect, mcodeApprovalExpect('bash', 'ls -la'));
+  assert.deepEqual(inputs[1].expect, mcodeApprovalExpect('bash', 'ls -la', { always: false }));
+  // The confirm step did not show after 2 and the dialog did not leave: a key went out, so unknown.
+  assert.equal(await approve('allow', { typed: true, reason: 'check' }), MCODE_UNKNOWN);
   assert.equal(await approve('allow', { typed: true, complete: true, after: 'same' }), MCODE_UNKNOWN);
   assert.equal(await approve('allow', { reason: 'no-match' }), false);
   assert.equal(await approve('always'), false);
   assert.equal(await approve('allow', undefined, await records(t, { state: 'working', event: 'PostToolUse' })), null);
-  assert.equal(inputs.length, 4);
-  assert.ok(inputs.every((input) => JSON.stringify(input.keys) === '[{"text":"1"}]' || JSON.stringify(input.keys) === '[{"key":"escape"}]'));
+  assert.equal(inputs.length, 5);
+  assert.ok(inputs.every((input) => !JSON.stringify(input.keys).includes('"text":"1"')));
+  // A card with no Command or File text runs no helper.
+  for (const decision of ['allow', 'deny']) {
+    assert.equal(await approveMcodeInConsole({ recordsDir, id: ID, approval: { ...approval, display: [approval.display[0]] }, decision,
+      requestAtMs: Number.MAX_SAFE_INTEGER, run: async (input) => { inputs.push(input); return outcome({}); } }), false);
+  }
+  assert.equal(inputs.length, 5);
+});
+
+test('a question answer refuses an ask_user call newer than its request, no saved call, or no request time (R4)', async (t) => {
+  // Request A opened at 1000; the ask_user hook of request B saved its time at 2000, but its POST failed.
+  const recordsDir = await records(t, { askAtMs: 2000 });
+  const inputs = [];
+  const run = async (input) => { inputs.push(input); return outcome({ ok: true, typed: true, complete: true, after: 'gone' }); };
+  const answer = (dir, requestAtMs) => answerMcodeInConsole({ recordsDir: dir, id: ID, questions: [fruit], items: [{ selected: ['Kiwi'] }], requestAtMs, run });
+  for (const requestAtMs of [1000, undefined]) assert.equal(await answer(recordsDir, requestAtMs), null);
+  assert.equal(await answer(await records(t, { askAtMs: null }), 1000), null);
+  assert.equal(inputs.length, 0);
+  assert.equal(await answer(recordsDir, 2000), true);
+  // The ask_user tool ends the turn: the Stop record after the request does not refuse the answer.
+  assert.equal(await answer(await records(t, { askAtMs: 900, state: 'done', stateAtMs: 1500 }), 1000), true);
 });
 
 test('second approval, same tool, wait POST lost: the Allow of the first card runs no helper', async (t) => {
   // Request A opened at 1000. Hook B wrote its record at 2000, but its wait POST failed, so the dialog on screen is B's.
   const recordsDir = await records(t, { state: 'question', event: 'PreToolUse', stateAtMs: 2000 });
-  const approval = { kind: 'tool', title: 'Allow bash?', display: [{ label: 'Tool', text: 'bash', mono: true }], note: false };
+  const approval = bashApproval;
   const inputs = [];
   const run = async (input) => { inputs.push(input); return outcome({ ok: true, typed: true, complete: true, after: 'gone' }); };
   assert.equal(await approveMcodeInConsole({ recordsDir, id: ID, approval, decision: 'allow', requestAtMs: 1000, run }), null);

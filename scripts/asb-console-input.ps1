@@ -5,10 +5,11 @@
 # Input: one UTF-8 JSON object on stdin (never in argv or in a file):
 #   { "pid": <agent PID>, "startTicks": "<CreationDate.ToFileTimeUtc() of that PID>",
 #     "expect": { "lines": [<regex of one whole row, or null for up to 12 other rows>, ...], "region": "bottom", "absent": [<regex>, ...] },
-#     "keys": [ { "text": "<one line>" } | { "key": "enter" | "escape" } | { "check": <expect> } ... ] }
+#     "keys": [ { "text": "<one line>" } | { "key": "enter" | "escape" } | { "check": <expect>, "done": <expect> (optional) } ... ] }
 # Rows are the visible window only (no scrollback), each with its trailing spaces removed. The `lines` match consecutive rows, and
 # with region "bottom" the last row of the block is the last visible row that matches the last pattern. No visible row may match an
-# `absent` pattern. A `check` item waits (up to 3 s) until its expect matches before the next keys.
+# `absent` pattern. A `check` item waits (up to 3 s) until its expect matches before the next keys. When its `done` expect matches
+# first, the run types no more keys and ends as complete with after "gone" (the agent took the keys before that step).
 # Output: one JSON line { "ok", "reason", "typed", "complete", "after" }. typed: a key went out. complete: all keys went out. after:
 # "gone" (the last matched expect no longer matches), "same" (it matches, and the screen did not change), or "changed".
 $ErrorActionPreference = 'Stop'
@@ -61,7 +62,7 @@ $keys = New-Object Collections.ArrayList
 try {
   $first = New-Expect $request.expect
   foreach ($item in @($request.keys)) {
-    if ($null -ne $item.check) { [void]$keys.Add(@{ check = (New-Expect $item.check) }) }
+    if ($null -ne $item.check) { [void]$keys.Add(@{ check = (New-Expect $item.check); done = $(if ($null -ne $item.done) { New-Expect $item.done } else { $null }) }) }
     elseif ($item.key -eq 'enter') { [void]$keys.Add(@{ text = "`r" }) }
     elseif ($item.key -eq 'escape') { [void]$keys.Add(@{ text = [string][char]27 }) }
     elseif ($item.text -is [string] -and $item.text.Length -gt 0 -and $item.text -notmatch '[\x00-\x1f\x7f]') { [void]$keys.Add(@{ text = $item.text }) }
@@ -188,6 +189,10 @@ try {
         if ([AsbConsoleInput]::Size() -ne $size) { Send-Result $false 'resized' }
         $screen = [AsbConsoleInput]::Screen()
         if ($null -ne $screen -and (Test-Expect $item.check $screen) -eq 'match') { $matched = $true }
+        elseif ($null -ne $screen -and $item.done -and (Test-Expect $item.done $screen) -eq 'match') {
+          $script:complete = $true
+          Send-Result $true '' 'gone'
+        }
       } until ($matched -or [DateTime]::UtcNow -gt $deadline)
       if (-not $matched) { Send-Result $false 'check' }
       $last = $item.check

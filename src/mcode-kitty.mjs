@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { agyFocusTarget, readRecord, validAgyRecord } from './antigravity-data.mjs';
 import { processStart } from './claude-registry.mjs';
-import { MCODE_SESSION_ID } from './mcode-live.mjs';
+import { MCODE_SESSION_ID, readMcodeAskAtMs } from './mcode-live.mjs';
 
 // The answer reached the keys, but the prompt did not change: the request is not retried.
 export const MCODE_UNKNOWN = 'unknown';
@@ -87,17 +87,57 @@ const TAIL = '(?:\\s{2,}\\S.*)?$';
 const ALLOW_ONCE = new RegExp(`${ROW}1 Allow(?: for this conversation| this conversation| conversation)?${TAIL}`);
 const ALWAYS = new RegExp(`${ROW}2 Always allow(?: matching actions| matching)?${TAIL}`);
 const DENY = new RegExp(`${ROW}([23]) Deny(?: and guide MCode| and guide)?${TAIL}`);
+// The panels that take a decision key (the Ask panel and the approval dialog with its sub-steps), and with them the panel that
+// applies a decision: a message typed under one of them would answer it.
+const CHOICE_PANELS = String.raw`Ask|Cancel this question\?|◆ Approval required|◆ Save permission rule|× Deny action`;
+export const MCODE_CHOICE_PANEL_ROW = String.raw`\s*╭─ (?:${CHOICE_PANELS}) .*`;
+export const MCODE_KEY_PANEL_ROW = String.raw`\s*╭─ (?:${CHOICE_PANELS}|◌ Applying permission…) .*`;
+const CHOICE_PANEL = new RegExp(`^${MCODE_CHOICE_PANEL_ROW}$`, 'm');
+// mcode cut the text: a `…` at a cut line end, or the Details line of a long evidence (`Ctrl+E`, or `PgUp/PgDn` when it scrolls).
+export const MCODE_CUT = String.raw`…|Ctrl\+E|PgUp/PgDn`;
+// The compacted characters of a cut Command or File text that must show (the whole text when it is shorter).
+export const MCODE_TEXT_PREFIX = 24;
+// A whole text must end where the shown text ends: `ls -la` is not `ls -lab` or `ls -la/x`.
+export const MCODE_TEXT_END = '(?![A-Za-z0-9_./-])';
+const escapeText = (text) => text.replace(/[\\^$.*+?()[\]{}|/-]/g, '\\$&');
+// The characters of a text without whitespace, each escaped, with any whitespace or frame border between them: the text can wrap.
+export const mcodeSpanned = (text) => [...text.replace(/\s+/g, '')].map(escapeText).join(String.raw`[\s│]*`);
 
-// True when the screen shows the approval list of this tool: the `◆ Approval required` title with the tool label, the last rows
-// `1 Allow…`, an optional `2 Always allow…`, and the Deny row with the next number, and `Esc deny` in the footer.
-export function mcodeApprovalView(screen, tool) {
+// The Command or File text of an mcode approval card, or undefined.
+export const mcodeApprovalText = (approval) => approval?.display?.find?.((item) => ['Command', 'File'].includes(item.label))?.text;
+
+// The frame title ends with exactly this tool label (` Bash ─╮` of `Mcp x Bash` is another tool).
+const titleOf = (frame, tool) => frame.title.trimEnd().endsWith(`─ ${mcodeToolLabel(tool)} ─╮`);
+
+// Whether these body rows show the text (whitespace and frame borders aside): whole, or when mcode cut it, its first
+// MCODE_TEXT_PREFIX characters with the cut after them.
+function textShown(rows, value) {
+  const want = [...compact(value ?? '')];
+  if (!want.length) return false;
+  const body = rows.join('\n');
+  return new RegExp(mcodeSpanned(want.join('')) + MCODE_TEXT_END).test(body) || (want.length > MCODE_TEXT_PREFIX
+    && new RegExp(`${mcodeSpanned(want.slice(0, MCODE_TEXT_PREFIX).join(''))}[\\s\\S]*?(?:${MCODE_CUT})`).test(body));
+}
+
+// The approval list of this tool and this Command or File text, or null: the `◆ Approval required` title with exactly the tool
+// label, the text in the body above the rows, the last rows `1 Allow…`, an optional `2 Always allow…`, and the Deny row with the
+// next number, and `Esc deny` in the footer. `always`: the list has the `2 Always allow…` row.
+export function mcodeApprovalView(screen, tool, text) {
   const frame = lastFrame(screen, '◆ Approval required');
-  if (!frame || typeof tool !== 'string' || !frame.title.includes(` ${mcodeToolLabel(tool)} ─╮`) || !frame.footer.includes('Esc deny')) return false;
+  if (!frame || typeof tool !== 'string' || !titleOf(frame, tool) || !frame.footer.includes('Esc deny')) return null;
   const deny = frame.body.findLastIndex((line) => DENY.test(line));
-  if (deny < 1) return false;
+  if (deny < 1) return null;
   const always = DENY.exec(frame.body[deny])[1] === '3';
   const allow = deny - (always ? 2 : 1);
-  return allow >= 0 && ALLOW_ONCE.test(frame.body[allow]) && (!always || ALWAYS.test(frame.body[deny - 1]));
+  if (allow < 0 || !ALLOW_ONCE.test(frame.body[allow]) || (always && !ALWAYS.test(frame.body[deny - 1]))) return null;
+  return textShown(frame.body.slice(0, allow), text) ? { always } : null;
+}
+
+// The confirm step of `2 Always allow` for this tool: `◆ Save permission rule`, `Always allow matching actions?`, `Enter save…`.
+export function mcodeSaveRuleView(screen, tool) {
+  const frame = lastFrame(screen, '◆ Save permission rule');
+  return Boolean(frame && typeof tool === 'string' && titleOf(frame, tool) && frame.body.some((line) => line.trim() === 'Always allow matching actions?')
+    && frame.footer.includes('Enter save'));
 }
 
 // The kitty window of a live mcode, or null: the hook record of the session, the mcode PID with its start ticks, and the kitty checks
@@ -122,8 +162,6 @@ const otherText = (value, question) => {
   return !parts.every(option);
 };
 
-// Types a phone answer into the mcode Ask panel. Returns true when the panel left each step after its key, null when no Ask panel
-// shows before the first key, MCODE_UNKNOWN when a step still shows after its key, or false (nothing more typed) on any mismatch.
 // Whether these answer items fit the steps: known option labels, and either marked options or one usable Other text per step.
 export function mcodeAnswerFits(questions, items) {
   if (!Array.isArray(questions) || !questions.length || !Array.isArray(items) || items.length !== questions.length) return false;
@@ -136,30 +174,40 @@ export function mcodeAnswerFits(questions, items) {
   });
 }
 
-export async function answerMcodeInKitty({ dataDir, id, questions, items, procDir = '/proc', startOf = processStart,
+// Types a phone answer into the mcode Ask panel. Returns true when the panel left each step after its key, null when no Ask panel
+// shows before the first key or the last `ask_user` call is newer than the request (`requestAtMs`) or unknown, false (nothing typed) on a mismatch
+// before the first key, and MCODE_UNKNOWN once a key went out without that proof.
+export async function answerMcodeInKitty({ dataDir, id, questions, items, requestAtMs, procDir = '/proc', startOf = processStart,
   homeDir = os.homedir(), exec = defaultKitty, wait = defaultWait }) {
   if (!mcodeAnswerFits(questions, items)) return false;
   const found = await mcodeTarget({ dataDir, id, procDir, startOf, homeDir });
   if (!found) return false;
+  // The hook saves the time of each `ask_user` call before its POST: a newer call is another request (its POST can fail).
+  const askAtMs = await readMcodeAskAtMs(dataDir, id);
+  if (askAtMs === null || !(askAtMs <= Number(requestAtMs))) return null;
   const cmd = command(exec, found.target);
+  let sent = false;
+  // A key counts as sent before kitty answers: a failed call can still have typed it.
+  const send = (...args) => { sent = true; return cmd(...args); };
+  const stop = () => (sent ? MCODE_UNKNOWN : false);
   const screen = () => cmd('get-text', ['--extent', 'screen']);
-  const key = (text) => cmd('send-text', ['--', text]);
+  const key = (text) => send('send-text', ['--', text]);
   try {
     let current = await screen();
     for (const [index, question] of questions.entries()) {
       const view = mcodeAskView(current, questions, index);
-      if (!view || view.textMode) return index === 0 && !lastFrame(current, 'Ask') ? null : false;
+      if (!view || view.textMode) return index === 0 && !lastFrame(current, 'Ask') ? null : stop();
       const item = items[index];
       const numberOf = (label) => question.options.findIndex((option) => option.label === label) + 1;
       if (item.other !== undefined) {
         await key('o');
         await wait(SETTLE_MS);
-        if (!mcodeAskView(await screen(), questions, index)?.textMode) return false;
-        await cmd('send-text', ['--bracketed-paste=enable', '--stdin'], item.other);
+        if (!mcodeAskView(await screen(), questions, index)?.textMode) return stop();
+        await send('send-text', ['--bracketed-paste=enable', '--stdin'], item.other);
         await wait(SETTLE_MS);
         const typed = mcodeAskView(await screen(), questions, index);
-        if (!typed?.textMode || !typed.typed.includes(compact(item.other))) return false;
-        await cmd('send-key', ['enter']);
+        if (!typed?.textMode || !typed.typed.includes(compact(item.other))) return stop();
+        await send('send-key', ['enter']);
       } else if (!question.multiSelect) {
         await key(String(numberOf(item.selected[0])));
       } else {
@@ -170,11 +218,11 @@ export async function answerMcodeInKitty({ dataDir, id, questions, items, procDi
           await key(String(number));
           await wait(SETTLE_MS);
           const after = mcodeAskView(await screen(), questions, index);
-          if (!after || after.textMode || after.marks.has(number) !== wanted.has(number)) return false;
+          if (!after || after.textMode || after.marks.has(number) !== wanted.has(number)) return stop();
           marks = after.marks;
         }
-        if (marks.size !== wanted.size || [...wanted].some((number) => !marks.has(number))) return false;
-        await cmd('send-key', ['enter']);
+        if (marks.size !== wanted.size || [...wanted].some((number) => !marks.has(number))) return stop();
+        await send('send-key', ['enter']);
       }
       await wait(SETTLE_MS);
       current = await screen();
@@ -182,14 +230,17 @@ export async function answerMcodeInKitty({ dataDir, id, questions, items, procDi
       if (index + 1 < questions.length && !mcodeAskView(current, questions, index + 1)) return MCODE_UNKNOWN;
     }
     return true;
-  } catch { return false; }
+  } catch { return stop(); }
 }
 
-// Allows once (key `1`) or denies (Esc) the mcode approval list of this tool. Never `Always allow`. Returns true when the list left
-// after the key, null when the session asks no approval now, MCODE_UNKNOWN when the list still shows, or false on any mismatch.
+// Allows (key `2`, `Always allow matching actions`, then Enter on its confirm step) or denies (Esc) the mcode approval list of
+// this tool and this Command or File text. mcode has no one-time allow: key `1` would save a conversation rule, so it is never
+// typed, and a list without the `2 Always allow…` row (where `2` denies) gets no key. Returns true when the list or its confirm
+// step left after the keys, null when the session asks no approval now or the hook record is newer than the request, false when
+// no key went out, or MCODE_UNKNOWN once a key went out without that proof.
 export async function approveMcodeInKitty({ dataDir, id, approval, decision, requestAtMs, procDir = '/proc', startOf = processStart,
   homeDir = os.homedir(), exec = defaultKitty, wait = defaultWait }) {
-  const tool = approval?.display?.find?.((item) => item.label === 'Tool')?.text;
+  const tool = approval?.display?.find?.((item) => item.label === 'Tool')?.text, text = mcodeApprovalText(approval);
   if (!['allow', 'deny'].includes(decision) || typeof tool !== 'string') return false;
   const found = await mcodeTarget({ dataDir, id, procDir, startOf, homeDir });
   if (!found) return false;
@@ -199,11 +250,26 @@ export async function approveMcodeInKitty({ dataDir, id, approval, decision, req
   if (!(Number(found.record.stateAtMs) <= Number(requestAtMs))) return null;
   const cmd = command(exec, found.target);
   const screen = () => cmd('get-text', ['--extent', 'screen']);
+  let sent = false;
+  const send = (...args) => { sent = true; return cmd(...args); };
   try {
     const before = await screen();
-    if (!mcodeApprovalView(before, tool)) return lastFrame(before, '◆ Approval required') ? false : null;
-    await (decision === 'allow' ? cmd('send-text', ['--', '1']) : cmd('send-key', ['escape']));
+    const view = mcodeApprovalView(before, tool, text);
+    if (!view) return lastFrame(before, '◆ Approval required') ? false : null;
+    if (decision === 'deny') {
+      await send('send-key', ['escape']);
+      await wait(SETTLE_MS);
+      return mcodeApprovalView(await screen(), tool, text) ? MCODE_UNKNOWN : true;
+    }
+    if (!view.always) return false;
+    await send('send-text', ['--', '2']);
     await wait(SETTLE_MS);
-    return mcodeApprovalView(await screen(), tool) ? MCODE_UNKNOWN : true;
-  } catch { return false; }
+    const after = await screen();
+    // No decision panel left: mcode took the rule at once (its `◌ Applying permission…` panel can show).
+    if (!CHOICE_PANEL.test(after)) return true;
+    if (!mcodeSaveRuleView(after, tool)) return MCODE_UNKNOWN;
+    await send('send-key', ['enter']);
+    await wait(SETTLE_MS);
+    return mcodeSaveRuleView(await screen(), tool) ? MCODE_UNKNOWN : true;
+  } catch { return sent ? MCODE_UNKNOWN : false; }
 }

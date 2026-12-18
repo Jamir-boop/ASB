@@ -69,6 +69,16 @@ export const MCODE_WT_WINDOW = /^asb-mcode-[0-9a-f]{8}$/;
 export const MCODE_WT_SESSION = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 export const mcodeWtFile = (dir, id) => path.join(dir, `${id}.wt.json`);
 
+// The time of the last `ask_user` call of a session: the hook saves `{ askAtMs }` next to its record before it sends the question.
+// The TUI `ask_user` ends the turn, so the Stop record replaces the time of the record itself. A separate file keeps the record keys
+// that older Bridge bundles accept.
+export const mcodeAskFile = (dir, id) => path.join(dir, `${id}.ask.json`);
+export async function readMcodeAskAtMs(dir, id, platform = process.platform) {
+  if (typeof id !== 'string' || !MCODE_SESSION_ID.test(id) || !dir) return null;
+  const value = await readRecord(mcodeAskFile(dir, id), platform);
+  return Number.isSafeInteger(value?.askAtMs) && value.askAtMs > 0 ? value.askAtMs : null;
+}
+
 // The `.wt.json` file of a session, or null: it must name the same mcode process (PID and start ticks) as `identity`.
 export async function readMcodeWt(dir, id, identity, platform = process.platform) {
   if (!MCODE_SESSION_ID.test(id) || !identity?.agyPid) return null;

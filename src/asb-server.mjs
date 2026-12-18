@@ -649,7 +649,7 @@ export function createAsbServer({
       let typed = false;
       try {
         typed = kind === 'question'
-          ? (answerKeys ? await answerKeys(thread, open.questions, body.answers) : false)
+          ? (answerKeys ? await answerKeys(thread, open.questions, body.answers, open.createdAtMs) : false)
           : (approveKeys ? await approveKeys(thread, open.approval, answer.decision, open.createdAtMs) : false);
       } finally { answeringRequests.delete(requestId); }
       // A key went out but the prompt stayed: the request closes, so no second answer types more keys.

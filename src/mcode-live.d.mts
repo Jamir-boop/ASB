@@ -6,6 +6,8 @@ export function mcodeWindowsProcess(pid: number, run?: unknown): Promise<AgyIden
 export const MCODE_WT_WINDOW: RegExp;
 export const MCODE_WT_SESSION: RegExp;
 export function mcodeWtFile(dir: string, id: string): string;
+export function mcodeAskFile(dir: string, id: string): string;
+export function readMcodeAskAtMs(dir: string, id: string, platform?: NodeJS.Platform): Promise<number | null>;
 export function readMcodeWt(dir: string, id: string, identity: AgyIdentity | null, platform?: NodeJS.Platform): Promise<{ wtWindow?: string; wtSession?: string } | null>;
 export function mcodeWindowsSessions(run?: unknown): Promise<Set<string>>;
 export function mcodeBridgeId(mcodeSessionId: string): string;

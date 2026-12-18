@@ -1711,9 +1711,9 @@ export function createSwitchboardServer(options = {}) {
       procDir: options.procDir, startOf: options.startOf,
     })),
     // Windows types into the console of the live mcode (Windows Terminal); Linux into its kitty window.
-    answerMcode: options.answerMcode || ((thread, questions, items) => platform === 'win32'
-      ? answerMcodeInConsole({ recordsDir: mcodeRecordsDir(), id: thread.externalId, questions, items })
-      : answerMcodeInKitty({ dataDir: mcodeRecordsDir(), id: thread.externalId, questions, items, procDir: options.procDir, startOf: options.startOf })),
+    answerMcode: options.answerMcode || ((thread, questions, items, requestAtMs) => platform === 'win32'
+      ? answerMcodeInConsole({ recordsDir: mcodeRecordsDir(), id: thread.externalId, questions, items, requestAtMs })
+      : answerMcodeInKitty({ dataDir: mcodeRecordsDir(), id: thread.externalId, questions, items, requestAtMs, procDir: options.procDir, startOf: options.startOf })),
     approveMcode: options.approveMcode || ((thread, approval, decision, requestAtMs) => platform === 'win32'
       ? approveMcodeInConsole({ recordsDir: mcodeRecordsDir(), id: thread.externalId, approval, decision, requestAtMs })
       : approveMcodeInKitty({ dataDir: mcodeRecordsDir(), id: thread.externalId, approval, decision, requestAtMs, procDir: options.procDir, startOf: options.startOf })),
@@ -1829,7 +1829,7 @@ export function createSwitchboardServer(options = {}) {
         Object.defineProperty(row, CLAUDE_QUESTION, { configurable: true, get: () => {
           const approval = open('approval'), question = open('question');
           return [...(approval ? [{ kind: 'approval', requestId: approval.requestId, approval: approval.approval, createdAtMs: approval.createdAtMs }] : []),
-            ...(question ? [{ kind: 'question', requestId: question.requestId, questions: question.questions }] : [])];
+            ...(question ? [{ kind: 'question', requestId: question.requestId, questions: question.questions, createdAtMs: question.createdAtMs }] : [])];
         } });
         // An open approval of a Waiting row that the reader does not show as one (a question wait hides the permission dialog) asks
         // for action too, after the same grace as a reader wait. Its time is the request's own, for the read mark and the mute.

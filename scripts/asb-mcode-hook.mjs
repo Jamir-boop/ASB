@@ -4,7 +4,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { readRecord } from '../src/antigravity-data.mjs';
 import { MCODE_SESSION_ID } from '../src/mcode-data.mjs';
-import { mcodeProcess, mcodeRecordsDir, mcodeWindowsProcess, mcodeWtFile } from '../src/mcode-live.mjs';
+import { mcodeAskFile, mcodeProcess, mcodeRecordsDir, mcodeWindowsProcess, mcodeWtFile } from '../src/mcode-live.mjs';
 import { mcodeMailboxDir, takeMcodeMailbox } from '../src/mcode-mailbox.mjs';
 import { checkedApproval, checkedQuestions } from '../src/claude-questions.mjs';
 import { readServiceRuntime, requestInstance } from './asb-instance.mjs';
@@ -52,12 +52,18 @@ export async function writeMcodeRecord(hook, { env = process.env, homeDir = os.h
     ...(kitty.kittyPid ? { kittyPid: kitty.kittyPid } : {}),
     ...(kitty.kittyListenOn ? { kittyListenOn: kitty.kittyListenOn } : {}) };
   await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+  await writePrivate(file, record);
+  // The time of this `ask_user` call, before the question goes to the engine: a phone answer of an older request types nothing.
+  if (hook.hook_event_name === 'PreToolUse' && hook.tool_name === 'ask_user') await writePrivate(mcodeAskFile(dir, id), { askAtMs: nowMs });
+  return record;
+}
+
+async function writePrivate(file, value) {
   const temporary = file + '.' + randomUUID() + '.tmp';
   try {
-    await fs.writeFile(temporary, JSON.stringify(record), { flag: 'wx', mode: 0o600 });
+    await fs.writeFile(temporary, JSON.stringify(value), { flag: 'wx', mode: 0o600 });
     await fs.rename(temporary, file);
   } finally { await fs.rm(temporary, { force: true }).catch(() => {}); }
-  return record;
 }
 
 const object = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -125,7 +131,9 @@ export async function mcodeHook(args, { stdin = process.stdin, write = (text) =>
       // mcode 0.8.9 D8a (chunk-NMEGD435 line 4580) sends idle_timeout (TUI still open) and archive as "other"; keep the record unless logout or archive.
       if (['archive', 'logout'].includes(hook.reason) && typeof hook.session_id === 'string' && MCODE_SESSION_ID.test(hook.session_id)) {
         const dir = options.dir || mcodeRecordsDir(env);
-        for (const file of [path.join(dir, hook.session_id + '.json'), mcodeWtFile(dir, hook.session_id)]) await fs.rm(file, { force: true });
+        for (const file of [path.join(dir, hook.session_id + '.json'), mcodeWtFile(dir, hook.session_id), mcodeAskFile(dir, hook.session_id)]) {
+          await fs.rm(file, { force: true });
+        }
       }
     } else if (!subagent) {
       await (options.writeRecord || writeMcodeRecord)(hook, { ...options, env });

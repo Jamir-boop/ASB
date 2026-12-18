@@ -28,6 +28,14 @@ export function askPanel(questions, index, { answered = index, marks = new Set()
     `  ${n + 1}  Other…      Type another answer`], `↑↓ move · 1-${n + 1} select · Enter ${enter} · Esc cancel`);
 }
 
+// The approval dialog (launcher `Lu`, `Xk`, `XK`): the command rows (`$` first, then the wrapped rest), then the decision rows.
 export const approvalPanel = (tool = 'Bash', rows = ['› 1 Allow for this conversation      Ask again in a new conversation',
-  '  2 Always allow matching actions     Stop asking for the scope below', '  3 Deny and guide MCode             Add guidance for MCode']) =>
-  frame('◆ Approval required', tool, ['Run this command?', '', '  ls -la', '', ...rows], '↑/↓ choose · Enter confirm · Esc deny · Ctrl+C stop');
+  '  2 Always allow matching actions     Stop asking for the scope below', '  3 Deny and guide MCode             Add guidance for MCode'],
+{ command = ['$ ls -la'], scope = [] } = {}) =>
+  frame('◆ Approval required', tool, ['Run this command?', '', ...command.map((line, at) => `  ${at ? '  ' : ''}${line}`), '', ...rows, ...scope],
+    '↑/↓ choose · Enter confirm · Esc deny · Ctrl+C stop');
+// The two-row list of a request with allowAlwaysSupported false: `2` is Deny there.
+export const NO_ALWAYS_ROWS = ['› 1 Allow for this conversation', '  2 Deny and guide MCode'];
+// The confirm step of `2 Always allow` (launcher `choose`, `confirmAlways`, `JK`, `zK`).
+export const saveRulePanel = (tool = 'Bash') => frame('◆ Save permission rule', tool, ['Always allow matching actions?', '', '  Scope        - ls:*', '',
+  'Future matching actions will continue without asking.'], 'Enter save and allow · Esc go back · Ctrl+C stop');

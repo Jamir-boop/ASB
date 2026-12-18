@@ -1361,6 +1361,7 @@ test('an mcode answer goes to the kitty keys: refused, gone, and unknown outcome
   const asked = await openWait(e, { provider: 'mcode', sessionKey: 'key-mcode', question: { questions } });
   const send = async (body) => { const reply = await e.post(answerRoute('row-mcode'), body); return [reply.status, await reply.json()]; };
   const pick = { requestId: asked.requestId, answers: [{ selected: ['B'] }] };
+  const askedAt = store.forSession('mcode', 'key-mcode', 'question')?.createdAtMs;
   outcomes.push(false);
   assert.deepEqual(await send(pick), [409, { error: 'Cannot answer in MiniMax Code now. Answer on the PC.' }]);
   outcomes.push(null);
@@ -1373,6 +1374,9 @@ test('an mcode answer goes to the kitty keys: refused, gone, and unknown outcome
   assert.deepEqual(await send(pick), [409, { error: 'This question is closed.' }]);
   assert.deepEqual(calls.map(([kind, row, value, items]) => [kind, row, value[0].question, items]),
     Array(3).fill(['question', 'row-mcode', 'Synthetic?', [{ selected: ['B'] }]]));
+  // A question answer gets its request's own open time too (R4).
+  assert.ok(Number.isFinite(askedAt) && askedAt > 0);
+  assert.deepEqual(calls.map((call) => call[4]), [askedAt, askedAt, askedAt]);
   const approved = await openWait(e, { provider: 'mcode', sessionKey: 'key-mcode', approval: approval() });
   const openedAt = store.forSession('mcode', 'key-mcode', 'approval')?.createdAtMs;
   outcomes.push(true);

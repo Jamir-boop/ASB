@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { answerMcodeInKitty, approveMcodeInKitty, MCODE_UNKNOWN, mcodeApprovalView, mcodeAskView } from '../src/mcode-kitty.mjs';
-import { approvalPanel, askPanel, frame, fruit, screenOf, size, toppings } from './mcode-screens.mjs';
+import { approvalPanel, askPanel, frame, fruit, NO_ALWAYS_ROWS, saveRulePanel, screenOf, size, toppings } from './mcode-screens.mjs';
 
 // Made-up sessions, processes, and screens only. The screens copy the mcode 0.8.9 frames (launcher `Ge`, `$n`, `Ee`, `renderSingleOptions`).
 const ID = `mvs_${'c'.repeat(32)}`;
@@ -27,7 +27,8 @@ function fakeAsk(questions, { stuck = false, panel = null } = {}) {
   } };
 }
 
-async function setup(t, fields = {}) {
+// `askAtMs`: the time of the last ask_user call that the hook saved (`<id>.ask.json`), or null for none.
+async function setup(t, { askAtMs = 1, ...fields } = {}) {
   const home = await mkdtemp(path.join(os.tmpdir(), 'asb-mcode-kitty-'));
   t.after(() => rm(home, { recursive: true, force: true }));
   const dataDir = path.join(home, 'records'), procDir = path.join(home, 'proc');
@@ -40,11 +41,12 @@ async function setup(t, fields = {}) {
     agyPid: 400, agyStartTicks: '4377321', kittyWindowId: '2', kittyPid: '300', kittyListenOn: 'unix:@kitty-300', ...fields };
   for (const key of Object.keys(record)) if (record[key] === undefined) delete record[key];
   await writeFile(path.join(dataDir, `${ID}.json`), JSON.stringify(record), { mode: 0o600 });
+  if (askAtMs !== null) await writeFile(path.join(dataDir, `${ID}.ask.json`), JSON.stringify({ askAtMs }), { mode: 0o600 });
   return { dataDir, procDir, homeDir: home };
 }
 
 // Runs one answer against a made-up TUI and keeps every kitty call (with its stdin text).
-async function answer(place, questions, items, tui = fakeAsk(questions)) {
+async function answer(place, questions, items, tui = fakeAsk(questions), requestAtMs = 1000) {
   const calls = [];
   const exec = async (args, input) => {
     calls.push(input === undefined ? args : [...args, `<stdin:${input}>`]);
@@ -52,7 +54,7 @@ async function answer(place, questions, items, tui = fakeAsk(questions)) {
     tui.key(args, input);
     return '';
   };
-  const result = await answerMcodeInKitty({ ...place, id: ID, questions, items, startOf, exec, wait: async () => {} });
+  const result = await answerMcodeInKitty({ ...place, id: ID, questions, items, requestAtMs, startOf, exec, wait: async () => {} });
   return { result, calls, keys: calls.filter((args) => args[3] !== 'get-text').map((args) => args.slice(3).filter((arg) => !arg.startsWith('--match') && !/^id:/.test(arg))) };
 }
 
@@ -79,13 +81,13 @@ test('a multiple choice toggles, checks the marks on screen, then sends Enter', 
   assert.equal(run.result, true);
   assert.deepEqual(run.keys, [['send-text', '--', '1'], ['send-text', '--', '3'], ['send-key', 'enter']]);
   assert.deepEqual(run.calls.map((args) => args[3]), ['get-text', 'send-text', 'get-text', 'send-text', 'get-text', 'send-key', 'get-text']);
-  // A toggle that does not show its mark stops before Enter.
+  // A toggle that does not show its mark stops before Enter; a key went out, so the outcome is unknown.
   let calls = 0;
   const lost = fakeAsk([toppings]);
   const key = lost.key;
   lost.key = (args, input) => { if (calls++ === 0) key(args, input); };
   const stopped = await answer(place, [toppings], [{ selected: ['Salt', 'Lime'] }], lost);
-  assert.equal(stopped.result, false);
+  assert.equal(stopped.result, MCODE_UNKNOWN);
   assert.deepEqual(stopped.keys, [['send-text', '--', '1'], ['send-text', '--', '3']]);
 });
 
@@ -106,7 +108,7 @@ test('Other types o, the text on stdin, checks it on screen, then Enter; a text 
   const key = tui.key;
   tui.key = (args, input) => key(args, args.includes('--stdin') ? 'other words' : input);
   const unseen = await answer(place, [fruit], [{ selected: [], other: 'Synthetic dragon fruit' }], tui);
-  assert.equal(unseen.result, false);
+  assert.equal(unseen.result, MCODE_UNKNOWN);
   assert.ok(!unseen.keys.some((args) => args.includes('enter')));
 });
 
@@ -130,6 +132,35 @@ test('another prompt, a gone prompt, a newer request, or a goal countdown on scr
   assert.deepEqual([extra.result, extra.keys], [false, []]);
 });
 
+test('once a key went out, a mismatch is unknown, never false (R6)', async (t) => {
+  const place = await setup(t);
+  // The field of Other does not open after `o`.
+  const closed = fakeAsk([fruit]);
+  closed.key = () => { closed.screen = () => screenOf(askPanel([fruit], 0)); };
+  const other = await answer(place, [fruit], [{ selected: [], other: 'Synthetic dragon fruit' }], closed);
+  assert.deepEqual([other.result, other.keys], [MCODE_UNKNOWN, [['send-text', '--', 'o']]]);
+  // A kitty call that fails after a key: unknown; before any key: false.
+  const failing = { screen: () => screenOf(askPanel([toppings], 0)), key: () => { throw new Error('made-up kitty error'); } };
+  assert.equal((await answer(place, [toppings], [{ selected: ['Salt'] }], failing)).result, MCODE_UNKNOWN);
+  const unread = { screen: () => { throw new Error('made-up kitty error'); }, key: () => {} };
+  assert.equal((await answer(place, [toppings], [{ selected: ['Salt'] }], unread)).result, false);
+});
+
+test('a question answer refuses an ask_user call newer than its request, no saved call, or no request time (R4)', async (t) => {
+  // Request A opened at 1000; the ask_user hook of request B saved its time at 2000, but its POST failed.
+  const place = await setup(t, { askAtMs: 2000 });
+  for (const requestAtMs of [1000, undefined]) {
+    const run = await answer(place, [fruit], [{ selected: ['Plum'] }], fakeAsk([fruit]), requestAtMs);
+    assert.deepEqual([run.result, run.calls], [null, []], String(requestAtMs));
+  }
+  assert.equal((await answer(place, [fruit], [{ selected: ['Plum'] }], fakeAsk([fruit]), 2000)).result, true);
+  const none = await answer(await setup(t, { askAtMs: null }), [fruit], [{ selected: ['Plum'] }], fakeAsk([fruit]), 1000);
+  assert.deepEqual([none.result, none.calls], [null, []]);
+  // The ask_user tool ends the turn: the Stop record after the request does not refuse the answer.
+  const stopped = await setup(t, { askAtMs: 900, state: 'done', event: 'Stop', stateAtMs: 1500 });
+  assert.equal((await answer(stopped, [fruit], [{ selected: ['Plum'] }], fakeAsk([fruit]), 1000)).result, true);
+});
+
 test('a prompt that stays after the key is an unknown outcome with no second key', async (t) => {
   const place = await setup(t);
   const run = await answer(place, [fruit], [{ selected: ['Kiwi'] }], fakeAsk([fruit], { stuck: true }));
@@ -150,43 +181,98 @@ test('no kitty remote control, a dead mcode, or other start ticks: no kitty call
 
 const bashApproval = { kind: 'tool', title: 'Allow bash?', display: [{ label: 'Tool', text: 'bash', mono: true }, { label: 'Command', text: 'ls -la', mono: true }], note: false };
 
-test('an approval allows with 1 or denies with Esc on the verified list only, and never types Always allow', async (t) => {
-  const place = await setup(t, { state: 'question', event: 'PreToolUse' });
-  const all = [];
-  const approve = async (decision, screens, approval = bashApproval) => {
+// Runs one approval against a list of screens (one per screen read, the last one repeats) and keeps every kitty call in `all`.
+function approver(place, all, requestAtMs = 1000) {
+  return async (decision, screens, approval = bashApproval) => {
     const calls = [];
     let shown = 0;
-    const result = await approveMcodeInKitty({ ...place, id: ID, approval, decision, requestAtMs: 1000, startOf, wait: async () => {},
+    const result = await approveMcodeInKitty({ ...place, id: ID, approval, decision, requestAtMs, startOf, wait: async () => {},
       exec: async (args) => { calls.push(args); all.push(args); return args[3] === 'get-text' ? screens[Math.min(shown++, screens.length - 1)] : ''; } });
     return { result, keys: calls.filter((args) => args[3] !== 'get-text').map((args) => [args[3], args.at(-1)]) };
   };
-  const dialog = screenOf(approvalPanel()), after = screenOf(null);
-  assert.deepEqual(await approve('allow', [dialog, after]), { result: true, keys: [['send-text', '1']] });
+}
+const typedKeys = (all) => all.filter((args) => args[3] !== 'get-text').map((args) => args.at(-1));
+
+test('an approval allows with 2 (Always allow matching actions) and Enter on its confirm step, or denies with Esc, and never types 1', async (t) => {
+  const place = await setup(t, { state: 'question', event: 'PreToolUse' });
+  const all = [];
+  const approve = approver(place, all);
+  const dialog = screenOf(approvalPanel()), confirm = screenOf(saveRulePanel()), after = screenOf(null);
+  // mcode asks to confirm the rule: 2, then Enter.
+  assert.deepEqual(await approve('allow', [dialog, confirm, after]), { result: true, keys: [['send-text', '2'], ['send-key', 'enter']] });
+  // mcode saved the rule at once (its inline scope showed): 2 only.
+  assert.deepEqual(await approve('allow', [dialog, after]), { result: true, keys: [['send-text', '2']] });
+  const applying = screenOf(frame('◌ Applying permission…', 'Bash', ['Saving the permission rule and allowing this action…'], ''));
+  assert.deepEqual(await approve('allow', [dialog, applying]), { result: true, keys: [['send-text', '2']] });
   assert.deepEqual(await approve('deny', [dialog, after]), { result: true, keys: [['send-key', 'escape']] });
-  // Without the Always row, Deny is row 2.
-  const short = screenOf(approvalPanel('Bash', ['› 1 Allow conversation', '  2 Deny and guide MCode']));
-  assert.deepEqual(await approve('allow', [short, after]), { result: true, keys: [['send-text', '1']] });
-  // The dialog stays: unknown, one key only.
-  assert.deepEqual(await approve('allow', [dialog, dialog]), { result: MCODE_UNKNOWN, keys: [['send-text', '1']] });
-  for (const [name, screen] of [
+  // The confirm step stays after Enter, or the list stays after 2: unknown, no more keys.
+  assert.deepEqual(await approve('allow', [dialog, confirm, confirm]), { result: MCODE_UNKNOWN, keys: [['send-text', '2'], ['send-key', 'enter']] });
+  assert.deepEqual(await approve('allow', [dialog, dialog]), { result: MCODE_UNKNOWN, keys: [['send-text', '2']] });
+  // The confirm step of another tool after 2: unknown, no Enter.
+  assert.deepEqual(await approve('allow', [dialog, screenOf(saveRulePanel('Write'))]), { result: MCODE_UNKNOWN, keys: [['send-text', '2']] });
+  assert.deepEqual(typedKeys(all).filter((key) => key === '1'), []);
+});
+
+test('an mcode list without the Always allow row (2 is Deny there) gets no allow key, and a deny still works', async (t) => {
+  const place = await setup(t, { state: 'question', event: 'PreToolUse' });
+  const all = [];
+  const approve = approver(place, all);
+  const short = screenOf(approvalPanel('Bash', NO_ALWAYS_ROWS));
+  assert.deepEqual(await approve('allow', [short, screenOf(null)]), { result: false, keys: [] });
+  assert.deepEqual(await approve('deny', [short, screenOf(null)]), { result: true, keys: [['send-key', 'escape']] });
+  assert.deepEqual(typedKeys(all), ['escape']);
+});
+
+test('the approval check needs that tool title exactly and the card command in the dialog body', async (t) => {
+  const place = await setup(t, { state: 'question', event: 'PreToolUse' });
+  const all = [];
+  const approve = approver(place, all);
+  const cases = [
     ['no allowOnce row in its place', screenOf(approvalPanel('Bash', ['› 1 Always allow matching actions', '  2 Allow for this conversation', '  3 Deny and guide MCode']))],
     ['rows out of order', screenOf(approvalPanel('Bash', ['  2 Always allow matching actions', '› 1 Allow for this conversation', '  3 Deny and guide MCode']))],
     ['another tool', screenOf(approvalPanel('Write'))],
+    ['a tool label that ends with the label', screenOf(approvalPanel('Mcp x Bash'))],
+    ['the same tool, another command', screenOf(approvalPanel('Bash', undefined, { command: ['$ rm -rf build'] }))],
+    ['the same tool, a longer command', screenOf(approvalPanel('Bash', undefined, { command: ['$ ls -lab'] }))],
+    ['no command on screen', screenOf(approvalPanel('Bash', undefined, { command: [] }))],
     ['the deny guidance step', screenOf(frame('× Deny action', 'Bash', ['Deny this action?'], 'Enter deny · Esc go back · Ctrl+C stop'))],
-    ['the save rule step', screenOf(frame('◆ Save permission rule', 'Bash', ['Always allow matching actions?'], 'Enter save and allow · Esc go back · Ctrl+C stop'))],
-  ]) {
+    ['the save rule step', screenOf(saveRulePanel())],
+  ];
+  for (const [name, screen] of cases) {
     for (const decision of ['allow', 'deny']) {
       const run = await approve(decision, [screen]);
       assert.deepEqual(run.keys, [], `${name} ${decision}`);
       assert.notEqual(run.result, true, name);
     }
   }
-  assert.deepEqual(await approve('allow', [after]), { result: null, keys: [] });
-  // Only `1` and Esc were ever typed.
-  assert.deepEqual([...new Set(all.filter((args) => args[3] !== 'get-text').map((args) => args.at(-1)))].sort(), ['1', 'escape']);
-  // A record that left PermissionRequest: the approval is closed, no kitty call.
+  // A card with no Command or File text cannot be bound to a dialog: no key.
+  const toolOnly = { ...bashApproval, display: [bashApproval.display[0]] };
+  for (const decision of ['allow', 'deny']) assert.deepEqual(await approve(decision, [screenOf(approvalPanel())], toolOnly), { result: false, keys: [] });
+  assert.deepEqual(await approve('allow', [screenOf(null)]), { result: null, keys: [] });
+  assert.deepEqual(all.filter((args) => args[3] !== 'get-text'), []);
+  // A long command that wraps, or that mcode cuts (Details line): the whole text, or its first 24 characters before the cut.
+  const long = 'npm run build -- --filter @synthetic/package-with-a-long-name --verbose';
+  const card = { ...bashApproval, display: [bashApproval.display[0], { label: 'Command', text: long, mono: true }] };
+  const wrapped = screenOf(approvalPanel('Bash', undefined, { command: ['$ npm run build -- --filter @synthetic/package-with-a-', 'long-name --verbose'] }));
+  assert.deepEqual(await approve('allow', [wrapped, screenOf(null)], card), { result: true, keys: [['send-text', '2']] });
+  const cut = screenOf(approvalPanel('Bash', undefined, { command: ['$ npm run build -- --filter @synthetic/', 'Details 6 of 9 lines · Ctrl+E review all'] }));
+  assert.deepEqual(await approve('allow', [cut, screenOf(null)], card), { result: true, keys: [['send-text', '2']] });
+  const short = screenOf(approvalPanel('Bash', undefined, { command: ['$ npm run build -- --filter @synthetic/'] }));
+  assert.deepEqual(await approve('allow', [short], card), { result: false, keys: [] });
+  const fewer = screenOf(approvalPanel('Bash', undefined, { command: ['$ npm run build -- --fil', 'Details 6 of 9 lines · Ctrl+E review all'] }));
+  assert.deepEqual(await approve('allow', [fewer], card), { result: false, keys: [] });
+  // A File card matches the path in the body.
+  const fileCard = { kind: 'tool', title: 'Allow write_file?', display: [{ label: 'Tool', text: 'write_file', mono: true }, { label: 'File', text: '/work/demo/a.txt', mono: true }], note: false };
+  const fileDialog = (path) => screenOf(frame('◆ Approval required', 'Write file', ['Write this file?', '', `  ┌ ${path} · 1 line · Proposed`, '',
+    '› 1 Allow for this conversation', '  2 Always allow matching actions', '  3 Deny and guide MCode'], '↑/↓ choose · Enter confirm · Esc deny · Ctrl+C stop'));
+  assert.deepEqual(await approve('allow', [fileDialog('/work/demo/a.txt'), screenOf(null)], fileCard), { result: true, keys: [['send-text', '2']] });
+  assert.deepEqual(await approve('allow', [fileDialog('/work/demo/b.txt')], fileCard), { result: false, keys: [] });
+  assert.deepEqual(typedKeys(all).filter((key) => key === '1'), []);
+});
+
+test('a record that left PermissionRequest closes the approval with no kitty call', async (t) => {
   const later = await setup(t, { state: 'working', event: 'PostToolUse' });
-  assert.equal(await approveMcodeInKitty({ ...later, id: ID, approval: bashApproval, decision: 'allow', startOf,
+  assert.equal(await approveMcodeInKitty({ ...later, id: ID, approval: bashApproval, decision: 'allow', requestAtMs: 1000, startOf,
     exec: async () => { throw new Error('no kitty call'); }, wait: async () => {} }), null);
 });
 
@@ -205,6 +291,8 @@ test('second approval, same tool, wait POST lost: the Allow of the first card ty
 test('the screen matchers read the frames of the panels', () => {
   assert.deepEqual(mcodeAskView(screenOf(askPanel([toppings], 0, { marks: new Set([2]) })), [toppings], 0), { textMode: false, marks: new Set([2]) });
   assert.equal(mcodeAskView(screenOf(askPanel([fruit], 0)), [fruit, size], 0), null);
-  assert.equal(mcodeApprovalView(screenOf(approvalPanel('Mcp made up tool')), 'mcp__made_up'), false);
-  assert.equal(mcodeApprovalView(screenOf(approvalPanel('Mcp made up tool')), 'mcp__made_up_tool'), true);
+  assert.equal(mcodeApprovalView(screenOf(approvalPanel('Mcp made up tool')), 'mcp__made_up', 'ls -la'), null);
+  assert.deepEqual(mcodeApprovalView(screenOf(approvalPanel('Mcp made up tool')), 'mcp__made_up_tool', 'ls -la'), { always: true });
+  assert.deepEqual(mcodeApprovalView(screenOf(approvalPanel('Bash', NO_ALWAYS_ROWS)), 'bash', 'ls -la'), { always: false });
+  assert.equal(mcodeApprovalView(screenOf(approvalPanel('Mcp x Bash')), 'bash', 'ls -la'), null);
 });
