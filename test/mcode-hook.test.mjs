@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import os from 'node:os';
 import path from 'node:path';
@@ -101,4 +101,69 @@ test('SessionEnd keeps the record of an idle or unknown end and deletes it only 
   };
   for (const reason of ['idle_timeout', 'other', 'clear', 'resume', 'made-up', undefined]) assert.equal(await end(reason), true, reason);
   for (const reason of ['logout', 'archive']) assert.equal(await end(reason), false, reason);
+});
+
+const runHook = async (event, payload, options = {}) => {
+  const output = [], posted = [], written = [];
+  const code = await mcodeHook([event], { stdin: Readable.from([Buffer.from(JSON.stringify({ hook_event_name: event, session_id: ID,
+    cwd: '/work/demo', ...payload }))]), write: (text) => output.push(text), env: {},
+  writeRecord: async (hook) => { written.push(hook.hook_event_name); }, postWait: async (body) => { posted.push(body); }, ...options });
+  return { code, output, posted, written };
+};
+const step = (fields = {}) => ({ header: 'Synthetic header', question: 'Synthetic: which color?', description: 'Made-up',
+  options: [{ id: 'a', label: 'Teal', description: 'Cool' }, { label: 'Amber', recommended: true }], ...fields });
+
+test('an ask_user PreToolUse sends the ASB question shape, and bad input sends nothing; the output is always {}', async () => {
+  const sent = await runHook('PreToolUse', { tool_name: 'ask_user', tool_use_id: 'u1', tool_input: { title: 'T',
+    steps: [step(), step({ question: '  Synthetic: which sizes?  ', header: 'h'.repeat(120), selectionMode: 'multiple', options: [{ label: 'S' }, { label: ' M ' }] })] } });
+  assert.deepEqual(sent.output, ['{}\n']);
+  assert.deepEqual(sent.written, ['PreToolUse']);
+  assert.deepEqual(sent.posted, [{ provider: 'mcode', sessionKey: ID, question: { questions: [
+    { question: 'Synthetic: which color?', header: 'Synthetic header', options: [{ label: 'Teal', description: 'Cool' }, { label: 'Amber' }], multiSelect: false },
+    { question: 'Synthetic: which sizes?', header: 'h'.repeat(100), options: [{ label: 'S' }, { label: 'M' }], multiSelect: true }] } }]);
+  for (const input of [{}, { steps: [] }, { steps: [step(), step(), step(), step(), step()] }, { steps: [step({ options: [{ label: 'One' }] })] },
+    { steps: [step({ options: Array.from({ length: 5 }, (_, index) => ({ label: `L${index}` })) })] }, { steps: [step({ question: '' })] },
+    { steps: [step({ question: 'Bell\x07' })] }, { steps: [step({ options: [{ label: 'Same' }, { label: 'Same' }] })] },
+    { mode: 'feature-enable', steps: [step()] }, { steps: [step({ options: [{ label: 3 }, { label: 'B' }] })] }, 'text']) {
+    const bad = await runHook('PreToolUse', { tool_name: 'ask_user', tool_input: input });
+    assert.deepEqual([bad.output, bad.posted], [['{}\n'], []], JSON.stringify(input));
+  }
+  const other = await runHook('PreToolUse', { tool_name: 'bash', tool_input: { command: 'ls' } });
+  assert.deepEqual([other.output, other.posted, other.written], [['{}\n'], [], ['PreToolUse']]);
+});
+
+test('a PermissionRequest sends an approval with the tool name and its command or file, never a decision', async () => {
+  const approval = (display, title = 'Allow bash?') => ({ kind: 'tool', title, display: [{ label: 'Tool', text: title.slice(6, -1), mono: true }, ...display], note: false });
+  const cases = [
+    ['bash', { command: 'ls -la' }, approval([{ label: 'Command', text: 'ls -la', mono: true }])],
+    ['write', { path: '/work/demo/a.txt', content: 'secret text' }, approval([{ label: 'File', text: '/work/demo/a.txt', mono: true }], 'Allow write?')],
+    ['edit', { file_path: '/work/demo/b.txt', old_string: 'x', new_string: 'y' }, approval([{ label: 'File', text: '/work/demo/b.txt', mono: true }], 'Allow edit?')],
+    ['mcp__made_up__tool', { query: 'private words' }, approval([], 'Allow mcp__made_up__tool?')],
+  ];
+  for (const [tool_name, tool_input, expected] of cases) {
+    const sent = await runHook('PermissionRequest', { tool_name, tool_input, agent_type: 'main' });
+    assert.deepEqual([sent.output, sent.written], [['{}\n'], ['PermissionRequest']], tool_name);
+    assert.deepEqual(sent.posted, [{ provider: 'mcode', sessionKey: ID, approval: expected }], tool_name);
+    assert.ok(!JSON.stringify(sent.posted).includes('secret text') && !JSON.stringify(sent.posted).includes('private words'));
+  }
+  for (const [tool_name, tool_input] of [['bash', { command: 'rm‮ x' }], ['bash', { command: '' }], ['bad name!', {}], ['write', { path: 'x'.repeat(4001) }]]) {
+    const bad = await runHook('PermissionRequest', { tool_name, tool_input });
+    assert.deepEqual([bad.output, bad.posted], [['{}\n'], []], tool_name);
+  }
+});
+
+test('a subagent tool event (agent_id set) writes no record and opens no request, so the root record stays the newest', async (t) => {
+  const dir = await temp(t), read = mcodeTree(400, '4377321'), child = `mvs_${'b'.repeat(32)}`;
+  const run = (event, fields, nowMs) => mcodeHook([event], { stdin: Readable.from([Buffer.from(JSON.stringify({ hook_event_name: event,
+    session_id: ID, cwd: '/work/demo', ...fields }))]), write: () => {}, env: {}, dir, read, platform: 'linux', nowMs,
+  writeRecord: (hook, options) => writeMcodeRecord(hook, { ...options, nowMs }), postWait: async (body) => posted.push(body) });
+  const posted = [];
+  await run('UserPromptSubmit', { prompt: 'x' }, 1000);
+  for (const [event, fields] of [['PreToolUse', { tool_name: 'ask_user', tool_input: { steps: [step()] } }],
+    ['PermissionRequest', { tool_name: 'bash', tool_input: { command: 'ls' } }], ['PostToolUse', { tool_name: 'bash', tool_input: {}, tool_response: 'x' }]]) {
+    await run(event, { ...fields, session_id: child, agent_id: 'agent-1', agent_type: 'explore' }, 2000);
+  }
+  assert.deepEqual(posted, []);
+  assert.deepEqual((await readdir(dir)).sort(), [`${ID}.json`]);
+  assert.equal(JSON.parse(await readFile(path.join(dir, `${ID}.json`), 'utf8')).stateAtMs, 1000);
 });

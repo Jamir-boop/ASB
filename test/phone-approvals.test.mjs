@@ -614,8 +614,10 @@ test('Codex alone sends one soft invalidation per open, answer, and close', asyn
 });
 
 test('the contract: a record of each provider and kind gives the same row field and takes the same answer body', async (t) => {
-  const others = { codex: 'codex', opencode: 'opencode', antigravity: 'antigravity' };
+  const others = { codex: 'codex', opencode: 'opencode', antigravity: 'antigravity', mcode: 'mcode' };
+  // The mcode hook writes its PermissionRequest record before it opens the approval.
   const e = await engine(t, { phoneSeenWithin: async () => true, answerAgy: async () => true, approveAgy: async () => true, watchAgy: () => () => {},
+    sessionResume: { hookRecords: () => [{ conversationId: 'key-mcode', state: 'question', stateAtMs: 0 }] },
     extraRows: Object.entries(others).map(([provider]) => ({ id: `row-${provider}`, provider, externalId: `key-${provider}` })) });
   // The made-up rows of other apps have no CLI session IDs: a record is for the row's own ID in that app.
   const rowOf = { claude: e.row, ...Object.fromEntries(Object.keys(others).map((provider) => [provider, `row-${provider}`])) };
@@ -1308,4 +1310,40 @@ gatewayTest('no approval text stays at rest or in a log after a phone deny with 
     for (const file of await filesUnder(directory)) assert.equal((await readFile(file, 'latin1')).includes(marker), false, file);
   }
   assert.equal(logged.some((line) => line.includes(marker)), false);
+});
+
+test('an mcode question closes when its session has no pending row, and an approval closes at the next hook event of its session', async (t) => {
+  let at = Date.now();
+  const store = createClaudeQuestions({ now: () => at });
+  let record = { conversationId: 'key-mcode', state: 'question', stateAtMs: at - 10 };
+  // `userQuestionBlocking` stands for the pending questionnaire row of an open session (src/mcode-data.mjs).
+  const mcodeRow = { id: 'row-mcode', provider: 'mcode', externalId: 'key-mcode', userQuestionBlocking: true };
+  const e = await engine(t, { store, sessionResume: { hookRecords: () => [record] }, extraRows: [mcodeRow] });
+  const questions = [{ question: 'Synthetic?', options: [{ label: 'A' }, { label: 'B' }], multiSelect: false }];
+  const asked = await openWait(e, { provider: 'mcode', sessionKey: 'key-mcode', question: { questions } });
+  const approved = await openWait(e, { provider: 'mcode', sessionKey: 'key-mcode', approval: approval() });
+  assert.deepEqual([asked.wait, approved.wait], [true, true]);
+  const open = (kind) => store.forSession('mcode', 'key-mcode', kind)?.requestId;
+  const scan = () => e.rows('?force=1');
+  await scan();
+  assert.deepEqual([open('question'), open('approval')], [asked.requestId, approved.requestId]);
+  // No sweep closes them: the hook never waits on a request.
+  at += 120_000;
+  store.sweep();
+  await scan();
+  assert.deepEqual([open('question'), open('approval')], [asked.requestId, approved.requestId]);
+  // A later hook event of the session (here PostToolUse) closes the approval.
+  record = { ...record, state: 'working', stateAtMs: at };
+  await scan();
+  assert.deepEqual([open('question'), open('approval')], [asked.requestId, undefined]);
+  // The questionnaire row left `pending` (answered on the PC): the question closes.
+  mcodeRow.userQuestionBlocking = false;
+  await scan();
+  assert.equal(open('question'), undefined);
+  // A new approval of a session whose record is not a PermissionRequest record closes at the next scan.
+  const late = await openWait(e, { provider: 'mcode', sessionKey: 'key-mcode', approval: approval() });
+  assert.match(late.requestId, /^[0-9a-f]{32}$/);
+  assert.equal(open('approval'), late.requestId);
+  await scan();
+  assert.equal(open('approval'), undefined);
 });

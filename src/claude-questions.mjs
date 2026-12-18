@@ -4,7 +4,9 @@ import { randomBytes as cryptoRandomBytes } from 'node:crypto';
 // One store for every app: an open record is for one `(provider, sessionKey, kind)`. Memory only.
 export const MAX_WAIT_MS = 25_000;
 export const CODEX_FIRST_MS = 28_000;
-export const PROVIDERS = ['claude', 'codex', 'opencode', 'antigravity'];
+export const PROVIDERS = ['claude', 'codex', 'opencode', 'antigravity', 'mcode'];
+// The hooks of these apps open a request and never wait on it: the app state closes it, not the wait gap.
+const NO_WAIT = ['antigravity', 'mcode'];
 // The 409 text of an answer to a request that a newer request of its session and kind replaced.
 export const REPLACED_ERROR = 'Replaced by a newer request.';
 const MAX_OPEN = 32;
@@ -180,7 +182,7 @@ export function createClaudeQuestions({ now = Date.now, randomBytes = cryptoRand
         };
         const aborted = () => {
           settle({ state: 'open' });
-          if (record.provider === 'antigravity' || record.state !== 'open' || waiters.has(requestId)) return;
+          if (NO_WAIT.includes(record.provider) || record.state !== 'open' || waiters.has(requestId)) return;
           // A next poll clears this timer.
           record.socketTimer = setTimeout(() => { if (record.state === 'open' && !waiters.has(requestId)) end(record, 'closed'); }, socketGraceMs);
           record.socketTimer.unref?.();
@@ -237,7 +239,7 @@ export function createClaudeQuestions({ now = Date.now, randomBytes = cryptoRand
       prune();
     },
     sweep() {
-      for (const record of openList()) if (record.provider !== 'antigravity' && now() - record.lastWaitAtMs > WAIT_GAP_MS) end(record, 'closed');
+      for (const record of openList()) if (!NO_WAIT.includes(record.provider) && now() - record.lastWaitAtMs > WAIT_GAP_MS) end(record, 'closed');
       prune();
     },
   };

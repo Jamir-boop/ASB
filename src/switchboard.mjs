@@ -11,6 +11,7 @@ import { normalizeDashboardThreads } from './insights.mjs';
 import { AGY_QUIET_REASON, AGY_TRANSCRIPT_PATH, agyRecordsDir, answerAgyInKitty, approveAgyInKitty, focusAgyInKitty, loadAntigravityDashboard, watchAgyApproval } from './antigravity-data.mjs';
 import { focusPiInKitty, focusPiInWindowsTerminal, loadPiDashboard, PI_LIVE, PI_SESSION_FILE, piAgentDir, piRecordsDir, piSessionsDir } from './pi-data.mjs';
 import { loadMcodeDashboard, MCODE_HISTORY_FILE, mcodeDataDir, mcodeOpenCheck } from './mcode-data.mjs';
+import { mcodeRecordsDir, readMcodeRecords } from './mcode-live.mjs';
 import { loadOpenCodeDashboard, invalidateOpenCodeData, retainOpenCodeDataScopes, opencodeBridgeId, defaultOpenCodeStateDir, OPENCODE_APPROVAL_WAIT, OPENCODE_QUESTION_WAIT } from './opencode-data.mjs';
 import { checkOpenTarget, createAsbServer } from './asb-server.mjs';
 import { claudeHookStatus, hookTargets, phoneHookLauncher } from './claude-hook.mjs';
@@ -1882,6 +1883,18 @@ export function createSwitchboardServer(options = {}) {
       claudeQuestions.reconcile('antigravity', 'question', new Set(
         dashboard.threads.filter((row) => !row.remote && row.provider === 'antigravity'
           && (row.userQuestionBlocking === true || (row.state === 'waiting' && row.questionPending === true))).map((row) => row.externalId)));
+      claudeQuestions.reconcile('mcode', 'question', new Set(dashboard.threads.filter((row) => !row.remote && row.provider === 'mcode'
+        && row.userQuestionBlocking === true).map((row) => row.externalId)));
+      // The hook writes the PermissionRequest record just before it opens the approval, so any later hook event of the session ends it.
+      const mcodeApprovals = claudeQuestions.openRecords().filter((record) => record.provider === 'mcode' && record.kind === 'approval');
+      if (mcodeApprovals.length) {
+        const records = new Map((await (resumeOptions.hookRecords || (() => readMcodeRecords(mcodeRecordsDir())))())
+          .map((record) => [record.conversationId, record]));
+        for (const { requestId, sessionKey, createdAtMs } of mcodeApprovals) {
+          const record = records.get(sessionKey);
+          if (record?.state !== 'question' || record.stateAtMs > createdAtMs) claudeQuestions.close(requestId);
+        }
+      }
       const codexRecords = openCodexApprovals();
       if (codexRecords.length) {
         const localCodex = new Set(dashboard.threads.filter((row) => !row.remote && row.provider === 'codex').map((row) => row.externalId));
