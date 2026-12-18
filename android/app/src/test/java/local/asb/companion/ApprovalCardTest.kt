@@ -114,6 +114,22 @@ class ApprovalCardTest {
         assertNull(ApprovalCard(tool).allowDescription(tool, closed = false))
     }
 
+    @Test fun anMcodeApprovalShowsItsOwnAllowLabelAndOthersKeepTheirs() {
+        val always = "Always allow matching actions"
+        val mcode = row("""{"id":"one","approval":${toolJson.dropLast(1)},"allowLabel":"$always"}}""").approval!!
+        assertEquals(tool.copy(allowLabel = always), mcode)
+        assertEquals(ApprovalLabels("Deny", always), approvalLabels(mcode))
+        assertEquals("$always, this request is closed", ApprovalCard(mcode).allowDescription(mcode, closed = true))
+        assertEquals("Note for the agent (sent with Deny)", noteLabel(mcode))
+        // No label keeps each kind's own words; a bad label drops the card, the row stays.
+        assertEquals(ApprovalLabels("Deny", "Allow once"), approvalLabels(row("""{"id":"one","approval":$toolJson}""").approval!!))
+        for (bad in listOf("\"\"", "\"   \"", "\"${"L".repeat(65)}\"", "7", "null", "true")) {
+            val kept = row("""{"id":"one","title":"Kept","approval":${toolJson.dropLast(1)},"allowLabel":$bad}}""")
+            assertNull(bad, kept.approval)
+            assertEquals("Kept", kept.title)
+        }
+    }
+
     @Test fun theNoteRules() {
         val typed = ApprovalCard(plan).type("Keep\u0007 step\u0000 2\n\tonly")
         assertEquals("Keep step 2\n\tonly", typed.noteFor(plan, Decision.Deny))

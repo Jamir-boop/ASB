@@ -227,7 +227,10 @@ export async function memberTarget({ reference, caller }, context, io) {
 }
 
 const LIST_MAX = 256;
-const LOCAL_TYPES = ['cli', 'codex-asb-bridge', 'agy-asb-bridge', 'pi-asb-bridge', 'mcode-asb-bridge'];
+const LOCAL_TYPES = ['cli', 'codex-asb-bridge', 'agy-asb-bridge', 'pi-asb-bridge', 'mcode-asb-bridge', 'opencode-asb-bridge'];
+// The session ID that a row's receiver registers under: OpenCode and mcode receivers use the bridge ID of the row's own ID.
+const receiverIdOf = (entrypoint, row) => entrypoint === 'mcode-asb-bridge' ? row.provider === 'mcode' && mcodeBridgeId(row.externalId)
+  : entrypoint === 'opencode-asb-bridge' ? row.provider === 'opencode' && opencodeBridgeId(row.externalId) : row.externalId;
 
 // The references that a send of this caller accepts now, for list_sessions (SYSTEM_OVERVIEW.md, "Session references").
 // The caller registry is read one time; each item is checked like a send, and only the reference or the reason code goes out.
@@ -261,7 +264,7 @@ export async function referencesForList({ caller, pipeProof, hostCheck, compact 
         : desktop ? await check(context.threads.filter((row) => !row.remote && row.externalId === one.hostSessionId),
           (reference) => bindLocalTarget({ reference, caller, msgId: null, remainingMs: 0, pipeProof, hostCheck }, context, once))
           : !LOCAL_TYPES.includes(same[0].entrypoint) ? { referenceUnavailable: 'unsupported-type' }
-            : await check(context.threads.filter((row) => !row.remote && row.externalId === sessionId),
+            : await check(context.threads.filter((row) => !row.remote && receiverIdOf(same[0].entrypoint, row) === sessionId),
               (reference) => bindLocalTarget({ reference, caller, msgId: null, remainingMs: 0, pipeProof, hostCheck }, context, once));
     local.push({ sessionId, ...item });
   }

@@ -22,6 +22,8 @@ ASB has its own release series.
 - Changed: mcode has no one-time allow, so a phone allow of an mcode approval is `2` Always allow matching actions (by the owner's choice), never `1`. mcode then saves a permanent permission rule (mcode writes it, not ASB). ASB allows only when the dialog has that row and shows the card's whole command or file (a start of it only when mcode cut the text), and the hook record is not newer than the request. A deny (Esc) makes mcode save a session deny rule.
 - Fixed: An mcode question answer is bound to its request time, as an approval. The hook saves the time of each `ask_user` call in `<id>.ask.json` next to its record. On Windows the check needs the whole question text, not its first 40 characters. On Linux, the approval title must be exactly the tool label, and once a key went out, a mismatch gives the unknown result.
 - Fixed: The mcode Bridge receiver starts. ASB Bridge takes only UUIDs, so the receiver registers under a UUID v5 of the mcode session ID (`mcode:<mvs_...>`). The engine uses the same UUID to find the live receiver of an mcode row.
+- Changed: The phone shows the true allow button of a MiniMax Code approval, "Always allow matching actions" (mcode saves a permanent permission rule). The engine sends this label with each mcode approval (`allowLabel`), and the Android app shows it on the button and in the TalkBack text. An older app still shows "Allow once". Claude Code, Codex, OpenCode, and agy approvals keep their labels.
+- Fixed: ASB Bridge `list_sessions` gives a reference for a live MiniMax Code or OpenCode session. Before, it showed `not-found` or `unsupported-type`, because their receivers register under a bridge UUID and not under the session ID.
 
 ## ASB 1.23.0 - 2026-12-17
 

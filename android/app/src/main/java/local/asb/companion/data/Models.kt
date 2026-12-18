@@ -287,7 +287,10 @@ object QuestionSerializer : KSerializer<PhoneQuestion?> {
 @Serializable
 data class ApprovalItem(val label: String, val text: String, val mono: Boolean = false)
 
-/** An open approval request; [kind] is `tool` or `plan`, and [note] means that a deny can carry a typed note. */
+/**
+ * An open approval request; [kind] is `tool` or `plan`, and [note] means that a deny can carry a typed note. [allowLabel] is the app's
+ * own name of what Allow does (mcode: `Always allow matching actions`), or null.
+ */
 @Serializable
 data class PhoneApproval(
     val requestId: String,
@@ -295,6 +298,7 @@ data class PhoneApproval(
     val title: String,
     val display: List<ApprovalItem> = emptyList(),
     val note: Boolean = false,
+    val allowLabel: String? = null,
 )
 
 private fun jsonBoolean(value: JsonElement): Boolean? = (value as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull
@@ -315,7 +319,9 @@ internal fun parseApproval(value: JsonElement): PhoneApproval? {
     } ?: emptyList()
     if (display.sumOf { it.text.length } > 32_000) return null
     val note = root["note"]?.let { jsonBoolean(it) ?: return null } ?: false
-    return PhoneApproval(requestId, kind, title, display, note)
+    // A bad label drops the card: the default label could name another action than the PC takes.
+    val allowLabel = root["allowLabel"]?.let { label -> jsonString(label)?.takeIf { it.length in 1..64 && it.isNotBlank() } ?: return null }
+    return PhoneApproval(requestId, kind, title, display, note, allowLabel)
 }
 
 /** A malformed approval is null, so it cannot fail its row. */

@@ -502,6 +502,20 @@ test('an mcode target binds by the mcodeBridgeId of its mvs_ ID, not by the raw 
     mcodeBridgeId(MCODE));
 });
 
+test('referencesForList lists mcode and OpenCode receivers by the bridge ID of their rows', async () => {
+  const SCOPE_OC = 'de'.repeat(16);
+  const openCodeRef = rowReference({ provider: 'opencode', surface: 'app', externalId: 'ses_abc123' }, { machineId: SELF, sourceId: 'opencode', scopeTag: SCOPE_OC });
+  const openCodeRow = { ...local({ provider: 'opencode', sourceId: 'opencode', externalId: 'ses_abc123', surface: 'app', sourceName: 'opencode' }), ...openCodeRef };
+  const context = { sources: [...mcodeSources, { id: 'opencode', provider: 'opencode', label: 'OpenCode', enabled: true }],
+    tags: new Map([...mcodeContext.tags, ['opencode', SCOPE_OC]]), threads: [...mcodeContext.threads, openCodeRow] };
+  const list = [callerRecord, record(60, mcodeBridgeId(MCODE), 'mcode-asb-bridge'), record(61, opencodeBridgeId('ses_abc123'), 'opencode-asb-bridge')];
+  assert.deepEqual((await listFor(list, context)).result.local, [{ sessionId: mcodeBridgeId(MCODE), reference: mcodeRow.reference },
+    { sessionId: opencodeBridgeId('ses_abc123'), reference: openCodeRow.reference }]);
+  // A raw mvs_ or ses_ record has no row under the bridge rule.
+  assert.deepEqual((await listFor([callerRecord, record(62, MCODE, 'mcode-asb-bridge')], context)).result.local,
+    [{ sessionId: MCODE, referenceUnavailable: 'not-found' }]);
+});
+
 test('bindMemberTarget binds in the homes of the target source only, with no caller registry', async () => {
   const { io, calls } = homeIo({ [HOME_1]: [cliTarget], [HOME_2]: [codexTarget] });
   assert.deepEqual(await bindMember(soloRow.reference, io), { apiVersion: 1, ok: true, pid: 999, binding: { registryHome: `${HOME_2}/sessions`,
