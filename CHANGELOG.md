@@ -4,13 +4,14 @@ ASB has its own release series.
 
 ## Unreleased
 
+- Changed: The MiniMax Code icon on the board, in the top bar, and in the phone app is the official MiniMax Code symbol, in the same gray as the other app marks.
 - Fixed: A Working CLI session no longer offers Resume on the board, the widget, or the phone: ASB refuses that resume as live, so the click failed with "Action failed".
 - Changed: AI accounts can always send messages to sessions. The "Send messages to sessions" switch of each account and `asb connector pair --message` are gone. "Send messages from phones" in Preferences > Phone still turns all messages off.
 - Fixed: mcode 0.8.9 runs no user hook unless `~/.minimax/hooks.json` has a top-level `"enabled": true`, so the ASB mcode hook never ran. `asb agent mcode-hook install` now sets it, and its status is `changed` without it. `asb setup` and updates install an existing ASB mcode hook again; they do not add the hook for a user who did not install it, and they leave a file with `"enabled": false` as it is. `asb agent mcode-hook remove` keeps `enabled` for the user's own hooks.
 - Fixed: On Linux, a click on a live MiniMax Code session in kitty with remote control focuses its kitty window. Before, the open failed with "This session is live in another window." On Windows, a live session in its ASB Windows Terminal window now also opens from the board by a focus.
 - Fixed: The connector `send_message` takes the `asb:` reference of a session (full or short). Before, it took only the board row ID, and ASB said that the session "cannot get messages from the phone". An unknown reference now gets `No session on the board has the reference ...`.
 - Fixed: With eight profiles, ASB dropped the newest app sources (for example MiniMax Code) with no warning. The limit of eight now counts only the profiles you add; OpenCode, Antigravity CLI, Pi, and MiniMax Code are always present.
-- Added: ASB lists MiniMax Code sessions read-only from its v2 SQLite store, with live turn state, pending questions, phone chat, usage, and an original icon. The search filter `mcode:` selects MiniMax Code.
+- Added: ASB lists MiniMax Code sessions read-only from its v2 SQLite store, with live turn state, pending questions, phone chat, usage, and the MiniMax Code icon. The search filter `mcode:` selects MiniMax Code.
 - Added: ASB opens MiniMax Code sessions in kitty on Linux.
 - Added: Explicit mcode hook and ASB Bridge 0.15.0 installation with backups. It is off by default and never changes the mcode session store. The Bridge types messages into an mcode in kitty, as for agy (at most 6000 characters and 60 lines). A phone message to an mcode session can have at most 4,000 code points and 60 lines, as for agy.
 - Added: A MiniMax Code row shows the background shells and background subagents of a live mcode as background counts, and its subagent sessions as subagents. ASB reads only the owner ID of a background task, never its description or command.
