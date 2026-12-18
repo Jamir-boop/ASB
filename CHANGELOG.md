@@ -12,6 +12,9 @@ ASB has its own release series.
 - Fixed: The mcode hook keeps its session record after 30 minutes of idle while mcode stays open. Only a logout deletes it.
 - Fixed: The board again marks OpenCode sessions that the official OpenCode desktop app shows.
 - Fixed: MiniMax Code sessions in the TUI show Waiting again while a question waits.
+- Added: With the opt-in mcode hook, the phone shows MiniMax Code questions (`ask_user`) and approvals. On Linux, ASB types the phone answer into a live mcode in kitty with remote control, only after the screen shows that question or approval: the option number, the toggles, `o` and the text for Other, `1` to allow once, or Esc to deny. It never types Always allow. Without a match or kitty remote control, the phone gets `Answer on the PC`.
+- Fixed: ASB Bridge does not type a message into an mcode while its question panel or approval dialog is on screen.
+- Fixed: The mcode hook writes no record for a subagent tool event, so the open check sees the session of the TUI.
 
 ## ASB 1.23.0 - 2026-12-17
 

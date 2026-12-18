@@ -260,6 +260,8 @@ On Linux, ASB opens a session in kitty with mcode --session <id>. A profile-styl
 
 ASB does not write the mcode store, rename or archive sessions, answer questions or approvals, or send messages without the separate opt-in hook and Bridge. The optional Linux Bridge installs only explicit ASB-owned hook and MCP entries, with backups. It is off by default.
 
+With the opt-in hook and the phone switches on, the phone shows an mcode question (`ask_user`) and an mcode approval. On Linux, ASB types the phone answer as keys into a live mcode in kitty with remote control. Before each key, ASB reads the kitty screen and continues only when the screen shows that question or that approval. It types the option number, the toggles and Enter for a multiple choice, `o` and the text for Other, `1` to allow once, and Esc to deny. It never types Always allow. When the screen does not match, or the session has no kitty remote control, ASB types nothing and the phone gets `Answer on the PC`. When the prompt stays after the key, ASB does not try again and closes the request. ASB does not type a phone or peer message while the question panel or the approval dialog is on screen. A subagent's approval stays on the PC.
+
 ## Support by app
 
 | App | Cards | Status | Questions | Approvals | Phone answers | Open | Messages | Background | Usage | Rename | Archive | Windows |
@@ -271,7 +273,7 @@ ASB does not write the mcode store, rename or archive sessions, answer questions
 | OpenCode 2 | ✓ | ✓ | ✓ with ASB Bridge | ✓ with ASB Bridge | ✓ with ASB Bridge | ✓ Linux, opens in kitty | ✓ no reference sends to it | ✓ | ✓ | ✗ ASB work | ✗ ASB work | ✓ |
 | Antigravity CLI | ✓ with the hook | ✓ with the hook | ✓ with the hook | ✓ Linux, with the hook and kitty remote control | ✓ Linux, with the hook and kitty remote control | ✓ live kitty sessions, with remote control | ✓ ASB Bridge; idle kitty with a file socket or at Stop | ✓ subagents only | ✓ | ✗ Not checked | ✗ Not checked | ✓ cards and status, with the hook |
 | Pi | ✓ | ✓ with the ASB Pi extension | ✗ Pi: no question tool | ✗ Pi: no approval gate | ✗ Pi: no question tool | ✓ Linux kitty, Windows Terminal | ✓ with the ASB Pi extension and Bun | ✗ Not checked | ✓ | ✗ Not planned | ✗ Not planned | ✓ no kitty focus |
-| MiniMax Code | ✓ | ✓ SQLite and turn leases | ✓ pending state only | ✗ Not supported | ✗ Not supported | ✓ Linux kitty | ✓ with the opt-in hook and ASB Bridge | ✓ live mcode only | ✓ | ✗ Not planned | ✗ Not planned | ✗ Not supported |
+| MiniMax Code | ✓ | ✓ SQLite and turn leases | ✓ with the hook | ✓ Linux, with the hook and kitty remote control | ✓ Linux, with the hook and kitty remote control | ✓ Linux kitty | ✓ with the opt-in hook and ASB Bridge | ✓ live mcode only | ✓ | ✗ Not planned | ✗ Not planned | ✗ Not supported |
 | Claude Code on the web | ✓ Claude app cache | ✓ fresh cache only | ✓ one signal | ✓ one signal | ✗ Not planned: login | ✓ | ✗ Anthropic: cloud only | ✗ Anthropic: cloud only | ✗ Anthropic: cloud only | ✗ Not planned: login | ✗ Not planned: login | ✗ ASB work: cache format |
 
 ✓ works. ✗ not yet: the note says what it waits on. "ASB work" means only ASB code is missing. Rename and Archive mean from the board.
