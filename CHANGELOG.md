@@ -7,6 +7,9 @@ ASB has its own release series.
 - Added: ASB lists MiniMax Code sessions read-only from its v2 SQLite store, with live turn state, pending questions, phone chat, usage, and an original icon. The search filter `mcode:` selects MiniMax Code.
 - Added: ASB opens MiniMax Code sessions in kitty on Linux.
 - Added: Explicit mcode hook and ASB Bridge 0.15.0 installation with backups. It is off by default and never changes the mcode session store. The Bridge types messages into an mcode in kitty, as for agy (at most 6000 characters and 60 lines). A phone message to an mcode session can have at most 4,000 code points and 60 lines, as for agy.
+- Added: A MiniMax Code row shows the background shells and background subagents of a live mcode as background counts, and its subagent sessions as subagents. ASB reads only the owner ID of a background task, never its description or command.
+- Fixed: ASB does not open a second window for a MiniMax Code session that is open in a live mcode (by `--session <id>` or by the hook record). After `/resume`, only the newest session of that mcode counts as open.
+- Fixed: The mcode hook keeps its session record after 30 minutes of idle while mcode stays open. Only a logout deletes it.
 - Fixed: The board again marks OpenCode sessions that the official OpenCode desktop app shows.
 - Fixed: MiniMax Code sessions in the TUI show Waiting again while a question waits.
 
