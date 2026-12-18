@@ -15,6 +15,9 @@ ASB has its own release series.
 - Added: With the opt-in mcode hook, the phone shows MiniMax Code questions (`ask_user`) and approvals. On Linux, ASB types the phone answer into a live mcode in kitty with remote control, only after the screen shows that question or approval: the option number, the toggles, `o` and the text for Other, `1` to allow once, or Esc to deny. It never types Always allow. Without a match or kitty remote control, the phone gets `Answer on the PC`.
 - Fixed: ASB Bridge does not type a message into an mcode while its question panel or approval dialog is on screen.
 - Fixed: The mcode hook writes no record for a subagent tool event, so the open check sees the session of the TUI.
+- Added: MiniMax Code on Windows. `asb agent mcode-hook install` writes `commandWindows` for cmd.exe, and the hook finds the mcode process by its start time. `asb bridge install|uninstall|status --mcode` work on Windows (bun.exe, no mailbox). ASB opens an mcode session in a new tab of a named Windows Terminal window (`asb-mcode-<8 hex>`, PowerShell 7) and focuses only that window later. It finds an open session from the mcode command lines and the hook record.
+- Added: On Windows, ASB types a phone answer (single or multiple choice), an approval (`1` or Esc), and a one-line phone message into the console of the live mcode with the console helper `scripts/asb-console-input.ps1`. The helper types only when the visible window shows that request or the empty prompt, and stops when the window size changes. Other text answers and messages with a newline or emoji stay on the PC. An engine in session 0 answers `Answer on the PC`.
+- Fixed: `asb bridge install --mcode` can run again, and `asb bridge status` shows a registered mcode Bridge. Before, the reader of `<data>/mcp.json` wanted the `hooks` key of hooks.json.
 
 ## ASB 1.23.0 - 2026-12-17
 
