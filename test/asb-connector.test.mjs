@@ -14,6 +14,7 @@ import { boardSummary, configLoader, connectorPath, createConnector, DEVICE_NAME
   usagePath } from '../scripts/asb-connector.mjs';
 import { RUNTIME_FILES } from '../scripts/asb-package.mjs';
 import { checkConnectorTitle } from '../src/connector-accounts.mjs';
+import { connectorEventsPath } from '../src/connector-events.mjs';
 import { createPhoneGateway, phoneSettingsPath, phoneTlsDir } from '../src/phone-gateway.mjs';
 import { close, fakeTimers, freePort, listen, tlsTest } from './helpers.mjs';
 
@@ -431,7 +432,17 @@ tlsTest('unpair removes one label by its device ID, and unpair --all removes the
   const { connectors } = await config();
   const { post, call } = await serve();
   for (const label of ['default', 'a', 'b']) assert.equal((await call('board', {}, label)).isError, false);
+  // Event subscriptions of a label go with it.
+  const eventsFile = connectorEventsPath(env, 'linux');
+  const subscription = (label) => ({ label, owner: 'f'.repeat(64), name: 'inbox.message', url: 'https://connectors.api.openai.com/x',
+    secret: `whsec_${'A'.repeat(32)}`, refreshBeforeMs: 1 });
+  await mkdir(path.dirname(eventsFile), { recursive: true });
+  await writeFile(eventsFile, JSON.stringify({ schema: 1, subscriptions: { [`sub_${'1'.repeat(32)}`]: subscription('a'),
+    [`sub_${'2'.repeat(32)}`]: subscription('b') }, notified: { a: 1, b: 2 } }));
+  const subscribed = async () => { const { subscriptions, notified } = JSON.parse(await readFile(eventsFile, 'utf8'));
+    return [Object.values(subscriptions).map((item) => item.label), Object.keys(notified)]; };
   const removed = await cli('unpair', '--name', 'a');
+  assert.deepEqual(await subscribed(), [['b'], ['b']]);
   assert.equal(removed.code, 0, removed.err);
   assert.equal(removed.out, 'Removed the connector "a". Its URL no longer works.');
   assert.deepEqual(Object.keys((await config()).connectors).sort(), ['b', 'default']);
@@ -446,6 +457,7 @@ tlsTest('unpair removes one label by its device ID, and unpair --all removes the
   assert.match((await cli('list')).out, /^b {2}Claude Duet · b {2}messages on {2}device [a-f0-9]{12} {2}\(removed in ASB\)$/m);
   const all = await cli('unpair', '--all');
   assert.equal(all.code, 0, all.err);
+  assert.deepEqual(await subscribed(), [[], []]);
   assert.equal((await gateway.status()).devices.length, 0);
   await assert.rejects(stat(connectorPath(env, 'linux')), { code: 'ENOENT' });
   assert.equal((await post({ jsonrpc: '2.0', id: 1, method: 'tools/list' })).status, 404);
@@ -608,6 +620,7 @@ tlsTest('rename keeps the pairing, without an engine request', async (t) => {
 tlsTest('send and inbox use only the paired label, and unpair removes only its queue', async (t) => {
   const { env, cli, serve } = await fixture(t);
   assert.ok(RUNTIME_FILES.includes('src/connector-inbox.mjs'));
+  assert.ok(RUNTIME_FILES.includes('src/connector-events.mjs'));
   for (const args of [['send'], ['send', 'one', 'two'], ['run', 'hello']]) assert.equal((await cli(...args)).code, 2);
   assert.equal((await cli('pair')).code, 0);
   assert.match((await cli('send', '--name', 'work', 'hello')).err, /No connector has the label "work"/);
@@ -999,10 +1012,9 @@ async function accountsFixture(t, { answer = async () => ({ status: 200, body: {
     gatewayPort: 1048, fingerprint: letter.repeat(64), token: letter.repeat(43), ...extra });
   const config = { schema: 2, port: 4631, connectors: { work: entry('c', { app: 'chatgpt', title: 'GPT work' }), default: entry('a'),
     home: entry('b', { app: 'other', title: 'Home bot' }) } };
-  const state = { time: 0, answer, asked: [], events: [] };
+  const state = { time: 0, answer, asked: [] };
   const server = createConnector(config, { now: () => state.time, inboxDir: path.join(dir, 'inbox'),
-    request: async (gateway, route) => { state.asked.push([gateway.token[0], route]); return state.answer(); },
-    onEventsCall: (record) => state.events.push(record) });
+    request: async (gateway, route) => { state.asked.push([gateway.token[0], route]); return state.answer(); } });
   const port = await listen(server);
   t.after(() => close(server));
   const post = async (body, { label = 'default', headers = {} } = {}) => {
@@ -1073,8 +1085,8 @@ test('message_account leaves a message in the inbox of another account, at most 
   assert.doesNotMatch((await call('inbox', {}, 'home')).text, /Late/);
 });
 
-test('the connector lists one MCP event, delivers none, and records events calls without a URL path or secret', async (t) => {
-  const { state, post } = await accountsFixture(t);
+test('the connector lists one MCP event, and without an events file it refuses a subscription', async (t) => {
+  const { post } = await accountsFixture(t);
   const hello = await post({ jsonrpc: '2.0', id: 0, method: 'initialize', params: { protocolVersion: '2025-06-18', clientInfo: { name: 'openai-mcp', version: '1' } } });
   assert.deepEqual(hello.json.result.capabilities, { tools: {}, events: {} });
   const listed = await post({ jsonrpc: '2.0', id: 1, method: 'events/list' });
@@ -1092,36 +1104,11 @@ test('the connector lists one MCP event, delivers none, and records events calls
     [200, 'complete', 3_600_000, 'public']);
   assert.deepEqual(modernList.json.result.events, listed.json.result.events);
 
-  const delivery = { mode: 'webhook', url: 'https://connectors.api.openai.com/webhook/mcp-events/abc', secret: 'whsec_madeup123' };
-  const subscribe = await post({ jsonrpc: '2.0', id: 3, method: 'events/subscribe', params: { name: 'inbox.message', arguments: { x: 'value' }, delivery } });
-  assert.equal(subscribe.status, 200);
-  assert.deepEqual(subscribe.json.error, { code: -32603, message: 'ASB does not deliver events yet.' });
+  const delivery = { mode: 'webhook', url: 'https://connectors.api.openai.com/webhook/mcp-events/abc', secret: `whsec_${'A'.repeat(32)}` };
+  const subscribe = await post({ jsonrpc: '2.0', id: 3, method: 'events/subscribe', params: { name: 'inbox.message', delivery } });
+  assert.deepEqual([subscribe.status, subscribe.json.error], [200, { code: -32603, message: 'This connector does not deliver events.' }]);
   const modernSubscribe = await modern('events/subscribe', { name: 'inbox.message', delivery });
   assert.deepEqual([modernSubscribe.status, modernSubscribe.json.error.code], [500, -32603]);
-  const unsubscribe = await post({ jsonrpc: '2.0', id: 4, method: 'events/unsubscribe', params: { delivery: { url: 'http://example.com/x' } } });
-  assert.equal(unsubscribe.json.error.code, -32603);
-
-  assert.deepEqual(state.events.map((record) => record.method), ['events/list', 'events/list', 'events/subscribe', 'events/subscribe', 'events/unsubscribe']);
-  assert.deepEqual(state.events[0], { label: 'default', method: 'events/list', client: 'openai-mcp' });
-  assert.deepEqual(state.events[2], { label: 'default', method: 'events/subscribe', client: 'openai-mcp', callbackHost: 'connectors.api.openai.com',
-    mode: 'webhook', paramKeys: ['arguments', 'delivery', 'name'], deliveryKeys: ['mode', 'secret', 'url'] });
-  assert.equal(state.events[4].callbackHost, null);
-  const many = Object.fromEntries([...Array.from({ length: 20 }, (_, index) => [`k${String(index).padStart(2, '0')}`, 1]), ['bad key/whsec_x', 1]]);
-  await post({ jsonrpc: '2.0', id: 5, method: 'events/subscribe', params: { ...many, delivery: { ...many, url: `https://${'a'.repeat(250)}.com/x` } } });
-  assert.deepEqual([state.events[5].paramKeys.length, state.events[5].paramKeys.at(-1), state.events[5].deliveryKeys.length, state.events[5].callbackHost],
-    [12, 'k10', 12, null]);
-  const records = JSON.stringify(state.events);
-  assert.doesNotMatch(records, /whsec_|\/webhook|value|example\.com|bad key/);
-});
-
-test('a throw in onEventsCall does not break the reply', async (t) => {
-  const entry = { deviceId: 'a'.repeat(12), secret: 'S'.repeat(43), message: true, addresses: ['127.0.0.1'], gatewayPort: 1048,
-    fingerprint: 'a'.repeat(64), token: 'T'.repeat(43) };
-  const server = createConnector({ schema: 2, port: 4631, connectors: { default: entry } }, { onEventsCall: () => { throw new Error('probe'); } });
-  const port = await listen(server);
-  t.after(() => close(server));
-  const reply = await fetch(`http://127.0.0.1:${port}/mcp/${entry.secret}`, { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'events/list' }) });
-  assert.equal((await reply.json()).result.events[0].name, 'inbox.message');
 });
 
 test('inbox asks the gateway first: a 2xx lets it through for 10 s, a 401 says not paired, anything else says ASB cannot check', async (t) => {

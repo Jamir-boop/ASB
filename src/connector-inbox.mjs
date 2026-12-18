@@ -108,10 +108,18 @@ export async function queueInboxMessage(dir, label, { from = 'PC session', text 
   }, lockWaitMs);
 }
 
+const waitingMessages = async (dir, label, nowMs) =>
+  (await load(inboxFile(dir, label), label)).messages.filter(({ atMs }) => nowMs - atMs <= INBOX_DROP_MS);
+
 export async function readInbox(dir, label, { nowMs = Date.now() } = {}) {
-  const inbox = await load(inboxFile(dir, label), label);
-  const waiting = inbox.messages.filter(({ atMs }) => nowMs - atMs <= INBOX_DROP_MS);
+  const waiting = await waitingMessages(dir, label, nowMs);
   return { messages: waiting.slice(0, INBOX_PAGE_SIZE), more: Math.max(0, waiting.length - INBOX_PAGE_SIZE) };
+}
+
+// For the events notifier: the newest waiting message and the number of waiting messages. It reads without the lock.
+export async function inboxTail(dir, label, { nowMs = Date.now() } = {}) {
+  const waiting = await waitingMessages(dir, label, nowMs);
+  return { newest: waiting.at(-1) ?? null, waiting: waiting.length };
 }
 
 export async function ackInbox(dir, label, through, { nowMs = Date.now() } = {}) {

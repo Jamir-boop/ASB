@@ -3,7 +3,8 @@
 // 127.0.0.1, at one secret path for each label; the owner gives that port a public HTTPS address (for example with Tailscale Funnel).
 // Each label (one Claude account) has its own device, token, and secret, so its own rate limit and removal.
 // `inbox` reads messages from PC sessions, `ack_inbox` removes them, `board` lists sessions, `send_message` uses the phone message route,
-// and `message_account` leaves a message in the inbox of another paired account.
+// and `message_account` leaves a message in the inbox of another paired account. An account can subscribe to the MCP event
+// inbox.message (src/connector-events.mjs).
 import { userInfo } from 'node:os';
 import { execFile, spawn } from 'node:child_process';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
@@ -16,6 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { text as streamText } from 'node:stream/consumers';
 import { promisify } from 'node:util';
 import { ackInbox, connectorInboxDir, queueInboxMessage, readInbox, removeInbox } from '../src/connector-inbox.mjs';
+import { connectorEventsPath, createConnectorEvents, forgetConnectorEvents, INBOX_EVENT_NAME } from '../src/connector-events.mjs';
 import { checkConnectorTitle, CONNECTOR_APPS, connectorIdentity, validConnectorApp } from '../src/connector-accounts.mjs';
 import { configDir, stateDir } from '../src/platform-paths.mjs';
 import { api } from './asb-group.mjs';
@@ -578,7 +580,7 @@ const CHECK_HEADER = 'x-asb-connector-check';
 const ACCOUNT_MESSAGES_PER_HOUR = 10;
 const BAD_ACCOUNT_INPUT = 'Give account (a label from accounts in board) and text.';
 
-async function messageAccount(input, label, { inboxDir, identity, deviceError, gateway, current, now, accountSends }) {
+async function messageAccount(input, label, { inboxDir, identity, deviceError, gateway, current, now, accountSends, events }) {
   const closed = await deviceError(label, gateway);
   if (closed) return result(closed, true);
   const { account } = input;
@@ -603,6 +605,7 @@ async function messageAccount(input, label, { inboxDir, identity, deviceError, g
   try {
     const { id } = await queueInboxMessage(inboxDir, account,
       { from: `${identity.title} (${CONNECTOR_APPS[identity.app]} account)`, text: input.text });
+    events?.poke(account);
     const target = connectorIdentity(account, connectors[account]);
     return result(`Left message ${id} in the inbox of ${target.title} (label ${account}). It reads it at its next turn.`);
   } catch (error) {
@@ -678,9 +681,8 @@ async function callTool(name, input, gateway, request, label, context) {
   }
 }
 
-// MCP Events probe: the connector lists one event but delivers none yet. The record of each events call tells if a client uses them.
-const EVENT_METHODS = ['events/list', 'events/subscribe', 'events/unsubscribe'];
-const INBOX_EVENT = { name: 'inbox.message',
+// The one MCP event of the connector. src/connector-events.mjs keeps the subscriptions and delivers it.
+const INBOX_EVENT = { name: INBOX_EVENT_NAME,
   description: 'A session on the user\'s PC or another AI account left a message in the inbox of this account. '
     + 'The event has only the sender name and the number of waiting messages; call inbox to read them.',
   delivery: ['webhook'],
@@ -688,23 +690,9 @@ const INBOX_EVENT = { name: 'inbox.message',
   payloadSchema: { type: 'object', properties: { from: { type: 'string' }, waiting: { type: 'integer' } }, required: ['from', 'waiting'],
     additionalProperties: false } };
 
-// Only the host of the callback, never its path, query, or a secret, and only the names of the params, never their values.
-function eventsRecord(label, method, params, client) {
-  const record = { label, method, ...(client ? { client } : {}) };
-  if (method === 'events/list') return record;
-  const delivery = params.delivery !== null && typeof params.delivery === 'object' && !Array.isArray(params.delivery) ? params.delivery : {};
-  let callbackHost = null;
-  try {
-    const url = new URL(delivery.url);
-    if (url.protocol === 'https:' && url.host.length <= 253) callbackHost = url.host;
-  } catch {}
-  // The caller chooses these names, so the line keeps at most 12 plain ones of each.
-  const keys = (value) => Object.keys(value).filter((key) => /^[A-Za-z0-9_.-]{1,40}$/.test(key)).sort().slice(0, 12);
-  return { ...record, callbackHost, ...(typeof delivery.mode === 'string' && delivery.mode.length <= 20 ? { mode: delivery.mode } : {}),
-    paramKeys: keys(params), deliveryKeys: keys(delivery) };
-}
-
 const decodeName = (value) => /^=\?base64\?.*\?=$/.test(value) ? Buffer.from(value.slice(9, -2), 'base64').toString('utf8') : value;
+
+const gatewayOf = (entry) => ({ addresses: entry.addresses, port: entry.gatewayPort, fingerprint: entry.fingerprint, token: entry.token });
 
 // The pairing whose path is this path, by a timing-safe compare with every secret.
 function entryOf(config, pathname) {
@@ -719,7 +707,8 @@ function entryOf(config, pathname) {
 // The MCP endpoint: POST only, one JSON-RPC message per request, a JSON reply. No sessions and no streams. `config` is a schema 2
 // config, or a function that gives the config of the moment. Each request uses the device token of the label of its path.
 export function createConnector(config, { request = gatewayRequest, version = '0', inboxDir = connectorInboxDir(),
-  now = Date.now, timers = { setTimeout, clearTimeout }, usageFile, onUsageError = () => {}, onEventsCall = () => {} } = {}) {
+  now = Date.now, timers = { setTimeout, clearTimeout }, usageFile, onUsageError = () => {}, eventsFile, eventsPost, callbackHosts,
+  onEventsLog = () => {} } = {}) {
   const current = typeof config === 'function' ? config : () => config;
   // Without a file, no usage is kept (a test must never write the real state folder).
   const tracker = usageFile ? usageTracker({ file: usageFile, now, timers, current, onError: onUsageError }) : null;
@@ -729,23 +718,27 @@ export function createConnector(config, { request = gatewayRequest, version = '0
   const verified = new Map();
   // message_account sends by "sender>target": the times of the last hour.
   const accountSends = new Map();
-  // For the events probe: the client name of the last initialize of each label.
-  const clients = new Map();
-  const deviceError = async (label, gateway) => {
+  // 'ok', 'gone' (HTTP 401), or 'unknown'.
+  const deviceCheck = async (label, gateway) => {
     const start = now();
     const cached = verified.get(label);
-    if (cached?.token === gateway.token && cached.until > start) return null;
+    if (cached?.token === gateway.token && cached.until > start) return 'ok';
     verified.delete(label);
     try {
       const { status } = await request(gateway, '/phone/v1/hello', { timeoutMs: 5000 });
       if (status >= 200 && status < 300) {
         verified.set(label, { token: gateway.token, until: start + 10_000 });
-        return null;
+        return 'ok';
       }
-      if (status === 401) return notPaired(label);
+      if (status === 401) return 'gone';
     } catch {} // No answer (ASB stopped, no network, a timeout) means that the device is not known.
-    return CANNOT_CHECK;
+    return 'unknown';
   };
+  const deviceError = async (label, gateway) => ({ ok: null, gone: notPaired(label), unknown: CANNOT_CHECK })[await deviceCheck(label, gateway)];
+  // Without a file, no subscription is kept (a test must never write the real state folder).
+  const events = eventsFile ? createConnectorEvents({ file: eventsFile, inboxDir, current, now, timers, log: onEventsLog,
+    deviceCheck: (label, entry) => deviceCheck(label, gatewayOf(entry)), ...(eventsPost ? { post: eventsPost } : {}),
+    ...(callbackHosts ? { callbackHosts } : {}) }) : null;
   const serverInfo = { name: 'asb-connector', title: 'Agent Switch Board', version };
   const handle = async (incoming, response) => {
     const send = (status, value) => {
@@ -761,7 +754,7 @@ export function createConnector(config, { request = gatewayRequest, version = '0
     if (!found) { incoming.resume(); send(404); return; }
     const { label, entry } = found;
     if (!incoming.headers[CHECK_HEADER]) tracker?.count(label);
-    const gateway = { addresses: entry.addresses, port: entry.gatewayPort, fingerprint: entry.fingerprint, token: entry.token };
+    const gateway = gatewayOf(entry);
     if (incoming.headers.origin && !ORIGINS.includes(incoming.headers.origin)) { incoming.resume(); rpcError(403, null, -32600, 'This origin may not use the ASB connector.'); return; }
     if (incoming.method !== 'POST') { incoming.resume(); response.setHeader('allow', 'POST'); send(405); return; }
     let message;
@@ -804,28 +797,28 @@ export function createConnector(config, { request = gatewayRequest, version = '0
     const identity = connectorIdentity(label, entry);
     const instructions = `${INSTRUCTIONS} This connector is ${identity.title} (app ${CONNECTOR_APPS[identity.app]}, label ${label}).`;
     if (method === 'initialize' && !modern) {
-      const client = clientName(params.clientInfo?.name);
-      if (!incoming.headers[CHECK_HEADER]) {
-        if (client) clients.set(label, client);
-        await tracker?.hello(label, client);
-      }
+      if (!incoming.headers[CHECK_HEADER]) await tracker?.hello(label, clientName(params.clientInfo?.name));
       complete({ protocolVersion: LEGACY_VERSIONS.includes(params.protocolVersion) ? params.protocolVersion : LEGACY_VERSIONS[0],
         capabilities: { tools: {}, events: {} }, serverInfo, instructions });
     } else if (method === 'server/discover' && modern) {
       complete({ supportedVersions: MODERN_VERSIONS, capabilities: { tools: {}, events: {} }, instructions,
         _meta: { 'io.modelcontextprotocol/serverInfo': serverInfo }, ttlMs: 3_600_000, cacheScope: 'public' });
     } else if (method === 'ping') complete({});
-    else if (EVENT_METHODS.includes(method)) {
-      try { onEventsCall(eventsRecord(label, method, params, clients.get(label))); } catch {} // The probe must not break the reply.
-      if (method === 'events/list') complete({ events: [INBOX_EVENT], ...(modern ? { ttlMs: 3_600_000, cacheScope: 'public' } : {}) });
-      else rpcError(modern ? 500 : 200, id, -32603, 'ASB does not deliver events yet.');
+    else if (method === 'events/list') complete({ events: [INBOX_EVENT], ...(modern ? { ttlMs: 3_600_000, cacheScope: 'public' } : {}) });
+    else if (method === 'events/subscribe' || method === 'events/unsubscribe') {
+      if (!events) { rpcError(modern ? 500 : 200, id, -32603, 'This connector does not deliver events.'); return; }
+      try { complete(method === 'events/subscribe' ? await events.subscribe(label, entry, params) : await events.unsubscribe(label, params)); }
+      catch (error) {
+        if (!error.rpc) throw error;
+        rpcError(modern ? 400 : 200, id, error.rpc.code, error.rpc.message, error.rpc.data);
+      }
     } else if (method === 'tools/list') complete({ tools: TOOLS, ...(modern ? { ttlMs: 3_600_000, cacheScope: 'public' } : {}) });
     else if (method === 'tools/call') {
       // Clients cache the tool list for 1 hour and may retry a protocol error.
       if (params.name === 'duet_sync') return complete(result('Unknown tool: duet_sync. ASB no longer has this tool.', true));
       if (!TOOLS.some((tool) => tool.name === params.name)) { rpcError(modern ? 400 : 200, id, -32602, `Unknown tool: ${String(params.name)}`); return; }
       const input = params.arguments !== null && typeof params.arguments === 'object' ? params.arguments : {};
-      complete(await callTool(params.name, input, gateway, request, label, { inboxDir, identity, deviceError, current, now, accountSends }));
+      complete(await callTool(params.name, input, gateway, request, label, { inboxDir, identity, deviceError, current, now, accountSends, events }));
     } else rpcError(modern ? 404 : 200, id, -32601, 'Method not found');
   };
   // A slow client must not hold a connection: 10 s for the headers and 30 s for the whole request. A fault in one request must not
@@ -834,7 +827,8 @@ export function createConnector(config, { request = gatewayRequest, version = '0
     if (!response.headersSent) response.writeHead(500);
     response.end();
   }));
-  server.on('close', () => { tracker?.save(); });
+  server.on('close', () => { tracker?.save(); events?.stop(); });
+  server.connectorEvents = events;
   return server;
 }
 
@@ -976,11 +970,12 @@ async function run(parsed, { env, platform, print, printError }) {
   const version = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
   const server = createConnector(load, { version, inboxDir: connectorInboxDir(env, platform),
     usageFile: usagePath(env, platform), onUsageError: () => printError('asb connector: Cannot save the usage of the accounts.'),
-    onEventsCall: (record) => printError(`ASB connector: events probe ${JSON.stringify(record)}`) });
+    eventsFile: connectorEventsPath(env, platform), onEventsLog: (line) => printError(`ASB connector: ${line}`) });
   await new Promise((resolve, reject) => {
     server.once('error', (error) => reject(failure(error.code === 'EADDRINUSE' ? `Port ${config.port} is in use.` : `Cannot start the connector: ${error.message}`)));
     server.listen(config.port, '127.0.0.1', resolve);
   });
+  await server.connectorEvents.start();
   print(`ASB connector: listening on http://127.0.0.1:${config.port} for ${Object.keys(config.connectors).length} label(s). Stop it with Ctrl+C.`);
   await new Promise((resolve) => { for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, resolve); });
   server.closeAllConnections();
@@ -1189,6 +1184,7 @@ async function unpair(parsed, { env, platform, print }) {
     await removeInbox(connectorInboxDir(env, platform), label);
   }
   await forgetUsage(env, platform, [...removed.keys()]);
+  await forgetConnectorEvents(connectorEventsPath(env, platform), [...removed.keys()]);
   if (parsed.json) { if (!failed) print({ removed: [...removed.keys()] }); }
   else for (const label of removed.keys()) print(`Removed the connector "${label}". Its URL no longer works.`);
   if (failed) throw failed;
