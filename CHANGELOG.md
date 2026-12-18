@@ -4,6 +4,7 @@ ASB has its own release series.
 
 ## Unreleased
 
+- Fixed: The connector `board` tool gives each session its `asb:` reference, and the connector instructions say that `send_message` takes it. Before, an AI account could not match the reference that the owner named and asked which session it was.
 - Changed: Usage prices a free model variant (`:free`, `-free`) at the API price of its paid model. A model that only resellers sell, at different prices, gets the lower median reseller price (before, it was Unpriced). A name with no price tries the name without `-latest` or `-thinking`, with `-preview`, and its newest dated name (for example `claude-sonnet-4-20250514`). A missing cache price or long-request price comes from other entries of the same model with the same input and output prices when they agree.
 - Changed: OpenCode, MiniMax Code, Antigravity, and Pi usage gets the long-request prices (above 200,000 and 272,000 prompt tokens) per model call, as Codex and Claude. Grok does not, because one Grok record holds a whole turn.
 - Fixed: Antigravity usage with a model ID that ASB does not know takes the model name of its generation, not `antigravity-model-<id>` (Unpriced).

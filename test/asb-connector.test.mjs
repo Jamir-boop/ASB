@@ -520,6 +520,14 @@ test('boardSummary caps the rows and survives a dashboard without rows', () => {
   assert.equal(summary.sessions[0].title, 'Untitled session');
 });
 
+test('boardSummary gives each row its short asb: reference, else the full one, so an AI account can match the name the owner uses', () => {
+  const rows = boardSummary({ threads: [
+    { id: 'a', state: 'idle', updatedAtMs: 3, reference: 'asb:1/full-a', compactReference: 'asb:1a2b/aaaa1111' },
+    { id: 'b', state: 'idle', updatedAtMs: 2, reference: 'asb:1/full-b' },
+    { id: 'c', state: 'idle', updatedAtMs: 1 }] }).sessions;
+  assert.deepEqual(rows.map((row) => row.reference), ['asb:1a2b/aaaa1111', 'asb:1/full-b', undefined]);
+});
+
 test('the package has the connector script', () => {
   assert.ok(RUNTIME_FILES.includes('scripts/asb-connector.mjs'));
 });

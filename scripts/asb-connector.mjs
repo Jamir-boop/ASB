@@ -34,6 +34,8 @@ const META_VERSION = 'io.modelcontextprotocol/protocolVersion';
 const ORIGINS = ['https://claude.ai', 'https://claude.com'];
 const INSTRUCTIONS = 'ASB (Agent Switch Board) lists the coding agent sessions on the user\'s PCs. Use board to see them and what '
   + 'needs the user. send_message gives a live session a message that its agent acts on, so send only what the user asked for. '
+  + 'The user may name a session by its asb: reference (for example asb:1a2b/k3m9p2qx): it is the reference of a board row, and '
+  + 'send_message takes it as session_id. '
   + 'Sessions on the PC can leave messages for this account; read them with inbox and remove them with ack_inbox.';
 const usage = 'Usage: asb connector pair [--name <label>] [--app <app>] [--title <title>] [--port <port>]'
   + ' | rename [--name <label>] [--app <app>] [--title <title>] | run | list | url [--name <label>] | rotate --name <label>'
@@ -500,7 +502,7 @@ export async function gatewayRequest(gateway, route, options) {
 const TOOLS = [
   { name: 'board', title: 'ASB board',
     description: 'List the sessions on the user\'s Agent Switch Board: coding agent sessions (Codex, Claude Code, OpenCode, Antigravity) '
-      + 'on this PC and the other machines of its group. Each row has its id, title, app, machine, state, what it needs from the user '
+      + 'on this PC and the other machines of its group. Each row has its id, title, app, its asb: reference, machine, state, what it needs from the user '
       + '(approval, question, failed, or done), and can_message. Sessions that need the user come first.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     annotations: { readOnlyHint: true, openWorldHint: false } },
@@ -539,6 +541,8 @@ export function boardSummary(dashboard, { limit = 200 } = {}) {
     // Show the app and its profile name, as on the board card.
     app: text(row.providerLabel) && text(row.sourceLabel) && row.sourceLabel !== row.providerLabel ? `${row.providerLabel} · ${row.sourceLabel}`
       : text(row.sourceLabel) ? row.sourceLabel : text(row.providerLabel) ? row.providerLabel : text(row.provider) ? row.provider : '',
+    // The owner names sessions by this reference; send_message takes it as session_id.
+    ...(text(row.compactReference) || text(row.reference) ? { reference: text(row.compactReference) ? row.compactReference : row.reference } : {}),
     ...(text(row.machineName) ? { machine: row.machineName } : {}), state: text(row.state) ? row.state : 'unknown', needs: needOf(row),
     ...(text(row.questionText) ? { question: row.questionText } : {}),
     updated_at: Number.isFinite(row.updatedAtMs) && row.updatedAtMs > 0 ? new Date(row.updatedAtMs).toISOString() : null,
