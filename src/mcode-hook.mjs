@@ -42,7 +42,8 @@ function withoutMine(document) {
 
 const nextDocument = (original, hooks) => ({ ...original, hooks });
 
-async function readJson(file) {
+// `hooksFile`: mcode's hooks.json must have a top-level `hooks` object; mcp.json needs only an object.
+async function readJson(file, hooksFile = true) {
   const entry = await fs.lstat(file).catch((error) => error);
   if (entry instanceof Error) {
     if (entry.code === 'ENOENT') return { file, info: null, value: null };
@@ -53,7 +54,7 @@ async function readJson(file) {
   if (!info.isFile() || info.size > MAX_SETTINGS_BYTES) throw new Error('Invalid mcode hooks file.');
   let value;
   try { value = JSON.parse(await fs.readFile(real, 'utf8')); } catch { throw new Error('Invalid mcode hooks file.'); }
-  if (!object(value) || !object(value.hooks)) throw new Error('Invalid mcode hooks file.');
+  if (!object(value) || (hooksFile && !object(value.hooks))) throw new Error('Invalid mcode hooks file.');
   return { file: real, info, value };
 }
 
@@ -120,7 +121,7 @@ const ownMcpServer = (server, bundle) => Array.isArray(server?.args) && server.a
 
 export async function mcodeMcpStatus(file, { bundle = '', command = '' } = {}) {
   try {
-    const target = await readJson(file), server = target.value?.mcpServers?.['asb-bridge'];
+    const target = await readJson(file, false), server = target.value?.mcpServers?.['asb-bridge'];
     if (!server) return { installed: false };
     return { installed: ownMcpServer(server, bundle) && (!command || server.command === command),
       foreign: !ownMcpServer(server, bundle) };
@@ -131,7 +132,7 @@ export async function changeMcodeMcp(action, dataDir, { bundle, command = '', fo
   const file = mcodeMcpFile(dataDir);
   if (action === 'install' && (!(await fs.stat(dataDir).catch(() => null))?.isDirectory() || !path.isAbsolute(bundle) || !path.isAbsolute(command))) return 'cannot write';
   let target;
-  try { target = await readJson(file); } catch { return 'invalid settings'; }
+  try { target = await readJson(file, false); } catch { return 'invalid settings'; }
   const current = target.value || {}, servers = current.mcpServers === undefined ? {} : current.mcpServers;
   if (!object(servers)) return 'invalid settings';
   const existing = servers['asb-bridge'];

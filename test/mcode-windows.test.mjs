@@ -2,12 +2,14 @@
 // on Linux. Made-up paths, PIDs, and start ticks only; temp folders only.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { writeMcodeRecord } from '../scripts/asb-mcode-hook.mjs';
+import { install, statusMcode, uninstall } from '../scripts/asb-bridge.mjs';
+import { mcodeHook, writeMcodeRecord } from '../scripts/asb-mcode-hook.mjs';
 import { changeMcodeHook, mcodeHookStatus } from '../src/mcode-hook.mjs';
-import { mcodeWindowsProcess } from '../src/mcode-live.mjs';
+import { mcodeWindowsProcess, readMcodeWt } from '../src/mcode-live.mjs';
+import { Readable } from 'node:stream';
 
 const ID = `mvs_${'c'.repeat(32)}`;
 const LAUNCHER = 'C:\\Users\\made-up\\AppData\\Roaming\\npm\\asb.cmd';
@@ -95,4 +97,43 @@ test('a Windows hook record has the mcode PID and FileTime ticks, no kitty field
   // No mcode found: the record has no process fields.
   const none = await writeMcodeRecord(hook('SessionStart'), { env, dir, platform: 'win32', run: fakeWalk('').run, nowMs: 4000 });
   assert.equal(none.agyPid, undefined);
+});
+
+test('asb bridge install, status, and uninstall --mcode work on Windows with bun.exe and the Windows hook', async (t) => {
+  const home = await temp(t), bin = path.join(home, 'bin'), local = path.join(home, 'AppData', 'Local'), dataDir = path.join(home, '.minimax');
+  for (const dir of [bin, local, dataDir]) await mkdir(dir, { recursive: true });
+  for (const name of ['bun.exe', 'bun.cmd', 'mcode.cmd']) await writeFile(path.join(bin, name), '');
+  const env = { Path: bin, PATHEXT: '.COM;.EXE;.BAT;.CMD', USERPROFILE: home, LOCALAPPDATA: local };
+  const options = { mcode: true, platform: 'win32', env };
+  await assert.rejects(install(options), /Install the ASB mcode hook first/);
+  assert.equal(await changeMcodeHook('install', path.join(dataDir, 'hooks.json'), { launcher: LAUNCHER, platform: 'win32' }), 'installed');
+  const directory = path.join(local, 'asb', 'asb-bridge', 'mcode'), bundle = path.join(directory, 'mcode.js');
+  assert.deepEqual((await install(options)).mcode, { directory, installed: true });
+  assert.deepEqual(JSON.parse(await readFile(path.join(dataDir, 'mcp.json'), 'utf8')),
+    { mcpServers: { 'asb-bridge': { command: path.join(bin, 'bun.exe'), args: [bundle], env: {} } } });
+  assert.deepEqual(await readFile(bundle), await readFile(new URL('../bridge/dist/mcode.js', import.meta.url)));
+  assert.deepEqual(await statusMcode(options), { detected: true, bun: true, hook: 'installed', files: 'ok', registered: true, foreign: false,
+    expectedVersion: (await statusMcode(options)).expectedVersion, versionMatches: true, liveReceivers: 0, liveReceiverSessions: [] });
+  // A second install (an update) reads the mcp.json that the first one wrote.
+  assert.deepEqual((await install(options)).mcode, { directory, installed: true });
+  assert.deepEqual((await uninstall(options)).mcode, { directory, removed: true });
+  assert.deepEqual(JSON.parse(await readFile(path.join(dataDir, 'mcp.json'), 'utf8')), { mcpServers: {} });
+  await assert.rejects(access(directory));
+  await assert.rejects(install({ ...options, platform: 'darwin' }), /needs Linux or Windows/);
+});
+
+test('the WT file names the same mcode process, and SessionEnd at archive removes it with the record', async (t) => {
+  const dir = await temp(t), identity = { agyPid: 4100, agyStartTicks: '134085888000000001' };
+  const file = path.join(dir, `${ID}.wt.json`), guid = '0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b';
+  await writeFile(file, JSON.stringify({ ...identity, wtWindow: 'asb-mcode-cccccccc', wtSession: guid }));
+  assert.deepEqual(await readMcodeWt(dir, ID, identity), { wtWindow: 'asb-mcode-cccccccc', wtSession: guid });
+  assert.equal(await readMcodeWt(dir, ID, { ...identity, agyStartTicks: '9' }), null);
+  assert.equal(await readMcodeWt(dir, ID, { ...identity, agyPid: 4101 }), null);
+  await writeFile(file, JSON.stringify({ ...identity, wtWindow: 'asb-pi-cccccccc', wtSession: 'made-up' }));
+  assert.equal(await readMcodeWt(dir, ID, identity), null);
+  await writeFile(path.join(dir, `${ID}.json`), '{}');
+  const payload = JSON.stringify({ hook_event_name: 'SessionEnd', session_id: ID, cwd: CWD, reason: 'archive' });
+  await mcodeHook(['SessionEnd'], { stdin: Readable.from([Buffer.from(payload)]), write: () => {}, env: {}, dir });
+  await assert.rejects(access(file));
+  await assert.rejects(access(path.join(dir, `${ID}.json`)));
 });

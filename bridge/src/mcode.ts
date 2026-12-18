@@ -1,15 +1,19 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { existsSync, mkdirSync } from 'node:fs';
+import { rename, rm, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { mcodeProcess, mcodeRecordsDir, readMcodeRecords } from '../../src/mcode-live.mjs';
-import { agyProcessStart, type AgyIdentity, type AgyRecord } from '../../src/antigravity-data.mjs';
+import { MCODE_WT_SESSION, MCODE_WT_WINDOW, mcodeProcess, mcodeRecordsDir, mcodeWindowsProcess, mcodeWtFile, readMcodeRecords } from '../../src/mcode-live.mjs';
+import { agyProcessStart, windowsProcessStart, type AgyIdentity, type AgyRecord } from '../../src/antigravity-data.mjs';
+import { stateDir } from '../../src/platform-paths.mjs';
 import { mcodeMailboxDir } from '../../src/mcode-mailbox.mjs';
 import { Bridge, policySchema } from './bridge';
 import { mcodeReceiverError, agyRuntime, cleanAgyMailbox, createAgyHost } from './agy-host';
 import { peers, privateDirectory } from './claude';
+import { isWindows } from './platform';
 import { brief, listSessions, listSessionsInput, sendMessage, sendMessageInput, statusBrief } from './tools';
 import { version } from './version';
 
@@ -34,18 +38,34 @@ function socketDirectory(env: NodeJS.ProcessEnv) {
 
 type Bound = { bridge: Bridge; host: ReturnType<typeof createAgyHost>; stateAtMs: number };
 
-export function bindMcode({ identity, env, home, kittyDelivery, pid = process.pid, now = Date.now,
-  read = () => readMcodeRecords(mcodeRecordsDir(env, home), home), startOf = agyProcessStart, installed = () => true }:
-  { identity: AgyIdentity | null; env: NodeJS.ProcessEnv; home: string; kittyDelivery: boolean; pid?: number;
-    now?: () => number; read?: () => Promise<AgyRecord[]>; startOf?: typeof agyProcessStart; installed?: () => boolean }) {
+// The Windows Terminal window and tab of this mcode, from the env that mcode gives its MCP servers, for the engine's focus.
+async function writeWt(dir: string, id: string, identity: AgyIdentity, env: NodeJS.ProcessEnv) {
+  const wtWindow = MCODE_WT_WINDOW.test(env.ASB_MCODE_WT_WINDOW ?? '') ? env.ASB_MCODE_WT_WINDOW : undefined;
+  const wtSession = MCODE_WT_SESSION.test(env.WT_SESSION ?? '') ? env.WT_SESSION : undefined;
+  if (!wtWindow && !wtSession) return;
+  const file = mcodeWtFile(dir, id), temp = `${file}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(temp, JSON.stringify({ agyPid: identity.agyPid, agyStartTicks: identity.agyStartTicks, wtWindow, wtSession }), { flag: 'wx', mode: 0o600 });
+    await rename(temp, file);
+  } catch { /* No focus for this session. */ } finally { await rm(temp, { force: true }).catch(() => {}); }
+}
+
+export function bindMcode({ identity, env, home, kittyDelivery, pid = process.pid, now = Date.now, windows = isWindows(),
+  recordsDir = mcodeRecordsDir(env, home), read = () => readMcodeRecords(recordsDir, home),
+  startOf = windows ? windowsProcessStart : agyProcessStart, installed = () => true }:
+  { identity: AgyIdentity | null; env: NodeJS.ProcessEnv; home: string; kittyDelivery: boolean; pid?: number; windows?: boolean; recordsDir?: string;
+    now?: () => number; read?: () => Promise<AgyRecord[]>; startOf?: (pid: number) => Promise<string | null>; installed?: () => boolean }) {
   const config = env.CLAUDE_CONFIG_DIR || join(home, '.claude');
-  const state = join(home, '.local', 'state', 'asb-bridge', 'mcode');
-  const mailbox = mcodeMailboxDir(env);
+  // Windows keeps the Bridge state in ASB's own state folder, as Pi does, so the user profile gets no `.local`.
+  const state = windows ? join(stateDir(env, 'win32', home), 'asb-bridge', 'mcode') : join(home, '.local', 'state', 'asb-bridge', 'mcode');
+  // Windows has no mailbox (no Stop-hook delivery): a message waits in the receiver until the session is idle.
+  const mailbox = windows ? null : mcodeMailboxDir(env);
   const deadline = now() + 30_000;
   let receiver: Bound | undefined;
   let polling: Promise<boolean> | undefined;
   let stopped = false;
   let sawRecord = false;
+  let wtFor = '';
   let receiverError = identity ? 'Waiting for the mcode SessionStart hook record.' : 'ASB could not find the mcode parent process.';
 
   const live = async () => identity && await startOf(identity.agyPid).catch(() => null) === identity.agyStartTicks;
@@ -83,13 +103,15 @@ export function bindMcode({ identity, env, home, kittyDelivery, pid = process.pi
     }
     sawRecord = true;
     const id = record.conversationId;
+    // Written once per session, also when no receiver starts: the engine focus needs only this file.
+    if (wtFor !== id) { wtFor = id; await writeWt(recordsDir, id, identity, env); }
     if (receiver && receiver.bridge.threadId !== id) await release();
     if (!receiver) {
       const host = createAgyHost({ id, pid, mailbox, read: () => readBound(id), provider: 'mcode', kittyDelivery, now });
       let bridge: Bridge | undefined;
       try {
         bridge = new Bridge(id, config, state, '', host);
-        await bridge.start(socketDirectory(env), record.workspace);
+        await bridge.start(windows ? '' : socketDirectory(env), record.workspace);
       } catch {
         await bridge?.close().catch(() => {});
         receiverError = host.receiverError;
@@ -126,7 +148,7 @@ export function bindMcode({ identity, env, home, kittyDelivery, pid = process.pi
 
 async function main() {
   const env = process.env, home = homedir();
-  const binding = bindMcode({ identity: await mcodeProcess(process.pid), env, home, kittyDelivery: true,
+  const binding = bindMcode({ identity: await (isWindows() ? mcodeWindowsProcess(process.pid) : mcodeProcess(process.pid)), env, home, kittyDelivery: true,
     installed: () => existsSync(import.meta.path) });
   const server = new McpServer({ name: 'asb-bridge', version }, { instructions: 'Message other agents.' });
   const result = (value: unknown) => ({ content: [{ type: 'text' as const, text: JSON.stringify(value) }] });

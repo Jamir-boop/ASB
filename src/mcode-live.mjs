@@ -44,6 +44,22 @@ export async function mcodeProcess(parentPid = process.ppid, read = readProc) {
 export const mcodeWindowsProcess = (pid, run) => windowsAncestor(pid,
   String.raw`$x.Name -ieq 'node.exe' -and $x.CommandLine -match '[\\/]@minimax-ai[\\/]code[\\/]'`, 5, run);
 
+// The Windows Terminal values that the mcode Bridge (an MCP child of mcode, which gets the full env) saves next to the hook record:
+// the window name of a session that ASB opened (src/session-resume.mjs), and the tab GUID. The hook env has neither.
+export const MCODE_WT_WINDOW = /^asb-mcode-[0-9a-f]{8}$/;
+export const MCODE_WT_SESSION = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+export const mcodeWtFile = (dir, id) => path.join(dir, `${id}.wt.json`);
+
+// The `.wt.json` file of a session, or null: it must name the same mcode process (PID and start ticks) as `identity`.
+export async function readMcodeWt(dir, id, identity, platform = process.platform) {
+  if (!MCODE_SESSION_ID.test(id) || !identity?.agyPid) return null;
+  const value = await readRecord(mcodeWtFile(dir, id), platform);
+  if (!value || typeof value !== 'object' || value.agyPid !== identity.agyPid || value.agyStartTicks !== identity.agyStartTicks) return null;
+  const wtWindow = typeof value.wtWindow === 'string' && MCODE_WT_WINDOW.test(value.wtWindow) ? value.wtWindow : undefined;
+  const wtSession = typeof value.wtSession === 'string' && MCODE_WT_SESSION.test(value.wtSession) ? value.wtSession : undefined;
+  return wtWindow || wtSession ? { wtWindow, wtSession } : null;
+}
+
 export async function readMcodeRecords(dataDir, homeDir = os.homedir()) {
   const records = [];
   for (const name of await fs.readdir(dataDir).catch(() => [])) {

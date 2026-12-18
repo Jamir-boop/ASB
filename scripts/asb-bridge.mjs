@@ -570,18 +570,22 @@ export async function statusAgy(options, root = ROOT, expectedVersion = null, ro
     version: versionMatches ? packageVersion : agyBundleVersion(installed),
     liveReceivers: live.length, liveReceiverSessions: sessionIds(live) };
 }
-// MiniMax Code: only <data>/mcp.json and the copied Bridge bundle.
+// MiniMax Code: only <data>/mcp.json and the copied Bridge bundle (on Windows in %LOCALAPPDATA%\asb, so the profile gets no `.local`).
 function mcodePaths(options) {
-  const env = options.env || process.env, home = absolute(options.home || os.homedir());
+  const env = options.env || process.env, platform = options.platform || process.platform;
+  const home = absolute(options.home || (platform === 'win32' && env.USERPROFILE) || os.homedir());
   const dataDir = mcodeDataDir({ env, homeDir: home });
-  const directory = path.join(home, '.local/share/asb-bridge/mcode');
-  return { env: { ...env, HOME: home }, home, dataDir, directory, bundle: path.join(directory, 'mcode.js') };
+  const local = path.isAbsolute(env.LOCALAPPDATA || '') ? env.LOCALAPPDATA : path.join(home, 'AppData', 'Local');
+  const directory = platform === 'win32' ? path.join(local, 'asb', 'asb-bridge', 'mcode') : path.join(home, '.local/share/asb-bridge/mcode');
+  return { env: { ...env, HOME: home }, platform, home, dataDir, directory, bundle: path.join(directory, 'mcode.js') };
 }
+// mcode starts an MCP server without a shell, so Windows needs bun.exe, not the npm shim bun.cmd.
+const mcodeBun = (paths) => paths.platform === 'win32' ? findBun(paths) : executable('bun', paths);
 async function checkMcodeTarget(options, install) {
-  if ((options.platform || process.platform) !== 'linux') throw new Error('ASB Bridge for mcode needs Linux.');
-  const paths = mcodePaths(options), bun = install ? await executable('bun', paths) : null;
+  if (!['linux', 'win32'].includes(options.platform || process.platform)) throw new Error('ASB Bridge for mcode needs Linux or Windows.');
+  const paths = mcodePaths(options), bun = install ? await mcodeBun(paths) : null;
   if (install && !bun) throw new Error('ASB Bridge needs bun on PATH.');
-  if (install && await mcodeHookStatus(mcodeHooksFile(paths.dataDir)) !== 'installed') throw new Error('Install the ASB mcode hook first: asb agent mcode-hook install.');
+  if (install && await mcodeHookStatus(mcodeHooksFile(paths.dataDir), { platform: paths.platform }) !== 'installed') throw new Error('Install the ASB mcode hook first: asb agent mcode-hook install.');
   await checkSkill(paths.directory, options.force);
   const current = await mcodeMcpStatus(path.join(paths.dataDir, 'mcp.json'), { bundle: paths.bundle });
   if (current.invalid) throw new Error('Invalid mcode MCP config.');
@@ -597,7 +601,7 @@ async function installMcode(target, root, force, beforeRename) {
   return { directory: target.directory, installed: true };
 }
 async function uninstallMcode(target, beforeRename) {
-  const mailbox = mcodeMailboxDir(target.env);
+  const mailbox = target.platform === 'win32' ? null : mcodeMailboxDir(target.env);
   if (mailbox && await info(mailbox) && !await privateAgyMailbox(mailbox)) throw new Error('ASB will not remove a non-private mcode mailbox.');
   const result = await changeMcodeMcp('remove', target.dataDir, { bundle: target.bundle, beforeRename });
   if (!['removed', 'not installed'].includes(result)) throw new Error(`mcode MCP removal failed: ${result}.`);
@@ -611,8 +615,8 @@ export async function statusMcode(options, root = ROOT, expectedVersion = null, 
   const installed = files === 'ok' ? await contents(paths.bundle).catch(() => null) : null;
   const current = await mcodeMcpStatus(path.join(paths.dataDir, 'mcp.json'), { bundle: paths.bundle });
   const live = rows.filter(row => row.entrypoint === 'mcode-asb-bridge');
-  return { detected: Boolean(await executable('mcode', paths)), bun: Boolean(await executable('bun', paths)),
-    hook: await mcodeHookStatus(mcodeHooksFile(paths.dataDir)), files, registered: current.installed === true,
+  return { detected: Boolean(await executable('mcode', paths)), bun: Boolean(await mcodeBun(paths)),
+    hook: await mcodeHookStatus(mcodeHooksFile(paths.dataDir), { platform: paths.platform }), files, registered: current.installed === true,
     foreign: current.foreign === true, expectedVersion: agyBundleVersion(shipped) ?? expectedVersion,
     versionMatches: Boolean(shipped && installed?.equals(shipped)),
     liveReceivers: live.length, liveReceiverSessions: sessionIds(live) };

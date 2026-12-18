@@ -4,7 +4,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { readRecord } from '../src/antigravity-data.mjs';
 import { MCODE_SESSION_ID } from '../src/mcode-data.mjs';
-import { mcodeProcess, mcodeRecordsDir, mcodeWindowsProcess } from '../src/mcode-live.mjs';
+import { mcodeProcess, mcodeRecordsDir, mcodeWindowsProcess, mcodeWtFile } from '../src/mcode-live.mjs';
 import { mcodeMailboxDir, takeMcodeMailbox } from '../src/mcode-mailbox.mjs';
 import { checkedApproval, checkedQuestions } from '../src/claude-questions.mjs';
 import { readServiceRuntime, requestInstance } from './asb-instance.mjs';
@@ -123,8 +123,10 @@ export async function mcodeHook(args, { stdin = process.stdin, write = (text) =>
     const subagent = hook.agent_id !== undefined && hook.agent_id !== null;
     if (event === 'SessionEnd') {
       // mcode 0.8.9 D8a (chunk-NMEGD435 line 4580) sends idle_timeout (TUI still open) and archive as "other"; keep the record unless logout or archive.
-      if (['archive', 'logout'].includes(hook.reason) && typeof hook.session_id === 'string' && MCODE_SESSION_ID.test(hook.session_id))
-        await fs.rm(path.join(options.dir || mcodeRecordsDir(env), hook.session_id + '.json'), { force: true });
+      if (['archive', 'logout'].includes(hook.reason) && typeof hook.session_id === 'string' && MCODE_SESSION_ID.test(hook.session_id)) {
+        const dir = options.dir || mcodeRecordsDir(env);
+        for (const file of [path.join(dir, hook.session_id + '.json'), mcodeWtFile(dir, hook.session_id)]) await fs.rm(file, { force: true });
+      }
     } else if (!subagent) {
       await (options.writeRecord || writeMcodeRecord)(hook, { ...options, env });
       const payload = event === 'PreToolUse' && hook.tool_name === 'ask_user' ? mcodeQuestionPayload(hook)
