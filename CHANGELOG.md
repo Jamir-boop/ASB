@@ -4,6 +4,8 @@ ASB has its own release series.
 
 ## Unreleased
 
+## ASB 1.24.0 - 2026-12-19
+
 - Added: The connector tool `message_account` leaves a message in the inbox of another paired AI account. That account reads it with `inbox`. One account can send at most 10 messages an hour to each other account. The `board` tool lists the other accounts (label, title, and app) in `accounts`.
 - Added: The connector delivers MCP Events. An AI account (for example ChatGPT) can subscribe to `inbox.message`. When a message comes into the inbox of that account, `asb connector run` sends one signed event to the callback of the account at `connectors.api.openai.com`. The event has only the sender name and the number of waiting messages, never the message text. ASB checks the callback before it saves a subscription, sends at most one event for each account in 60 s, and keeps the subscriptions in `connector-events.json` (owner-only). A `rotate` or `unpair` ends them. `asb connector run` writes one stderr line for each subscribe, unsubscribe, and delivery, without the callback URL or a secret.
 - Fixed: The connector `board` tool gives each session its `asb:` reference, and the connector instructions say that `send_message` takes it. Before, an AI account could not match the reference that the owner named and asked which session it was.
@@ -25,7 +27,7 @@ ASB has its own release series.
 - Fixed: With eight profiles, ASB dropped the newest app sources (for example MiniMax Code) with no warning. The limit of eight now counts only the profiles you add; OpenCode, Antigravity CLI, Pi, and MiniMax Code are always present.
 - Added: ASB lists MiniMax Code sessions read-only from its v2 SQLite store, with live turn state, pending questions, phone chat, usage, and the MiniMax Code icon. The search filter `mcode:` selects MiniMax Code.
 - Added: ASB opens MiniMax Code sessions in kitty on Linux.
-- Added: Explicit mcode hook and ASB Bridge 0.15.0 installation with backups. It is off by default and never changes the mcode session store. The Bridge types messages into an mcode in kitty, as for agy (at most 6000 characters and 60 lines). A phone message to an mcode session can have at most 4,000 code points and 60 lines, as for agy.
+- Added: ASB 1.24.0 ships ASB Bridge `0.15.0`. It adds the explicit mcode hook and Bridge installation with backups. It is off by default and never changes the mcode session store. The Bridge types messages into an mcode in kitty, as for agy (at most 6000 characters and 60 lines). A phone message to an mcode session can have at most 4,000 code points and 60 lines, as for agy.
 - Added: A MiniMax Code row shows the background shells and background subagents of a live mcode as background counts, and its subagent sessions as subagents. ASB reads only the owner ID of a background task, never its description or command.
 - Fixed: ASB does not open a second window for a MiniMax Code session that is open in a live mcode (by `--session <id>` or by the hook record). After `/resume`, only the newest session of that mcode counts as open.
 - Fixed: The mcode hook keeps its session record after 30 minutes of idle while mcode stays open. Only a logout deletes it.
@@ -43,6 +45,8 @@ ASB has its own release series.
 - Fixed: The mcode Bridge receiver starts. ASB Bridge takes only UUIDs, so the receiver registers under a UUID v5 of the mcode session ID (`mcode:<mvs_...>`). The engine uses the same UUID to find the live receiver of an mcode row.
 - Changed: The phone shows the true allow button of a MiniMax Code approval, "Always allow matching actions" (mcode saves a permanent permission rule). The engine sends this label with each mcode approval (`allowLabel`), and the Android app shows it on the button and in the TalkBack text. An older app still shows "Allow once". Claude Code, Codex, OpenCode, and agy approvals keep their labels.
 - Fixed: ASB Bridge `list_sessions` gives a reference for a live MiniMax Code or OpenCode session. Before, it showed `not-found` or `unsupported-type`, because their receivers register under a bridge UUID and not under the session ID.
+
+See [ASB 1.24.0 release notes](https://github.com/Jamir-boop/ASB/releases/tag/v1.24.0) for downloads, upgrades, and check limits.
 
 ## ASB 1.23.0 - 2026-12-17
 
