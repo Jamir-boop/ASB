@@ -20,7 +20,8 @@ const IGNORED = /[\s│┃>›❯]/g;
 // The reasons of a withdrawn (never read) input: the sender learns why, not a generic refusal.
 export type WithdrawnReason = 'agy-not-at-stop' | 'expired-in-mailbox' | 'paste-unverified' | 'receiver-closed';
 // A long paste can display several adjacent placeholders followed by a plain tail.
-const PASTED_CHUNK = /^\s*\[Pasted\s+text\s+#\d+\s+(?:(\d+)\s+chars?|\+(\d+)\s+lines?)\]/;
+// agy shows `[Pasted text #1 +12 lines]`; mcode shows `[paste #1 +24 lines]` and `[paste #1 2048 chars]`.
+const PASTED_CHUNK = /^\s*\[(?:Pasted\s+text|paste)\s+#\d+\s+(?:(\d+)\s+chars?|\+(\d+)\s+lines?)\]/;
 const PASTE_CHUNK_LIMIT = 2048;
 export const agyReceiverError = 'This agy conversation has no active ASB receiver or another receiver already registered it.';
 export const mcodeReceiverError = 'This MiniMax Code session has no active ASB receiver or another receiver already registered it.';

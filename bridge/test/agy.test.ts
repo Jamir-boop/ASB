@@ -412,6 +412,32 @@ linux('mcode types into an empty prompt and verifies a short text with a new hin
   }
 });
 
+// mcode 0.8.9 folds fast typed text into `[paste #N +M lines]` or `[paste #N C chars]` (seen live with a 4,182-character message).
+const mcodePaste = (zone: string) => ['case output', '   Long draft · Ctrl+G edit · Enter send', mcodeBorder, ` ›  ${zone}`, mcodeBorder].join('\n');
+
+linux('mcode verifies its folded paste markers and withdraws a wrong tail', async () => {
+  const lines = Array.from({ length: 25 }, (_, i) => i % 5 === 4 ? '' : `made-up line ${i} `.padEnd(160, 'w'));
+  lines[24] = 'the last made-up line';
+  const text = lines.join('\n');
+  for (const [body, typed, verified] of [
+    [text, mcodePaste('[paste #1 +24 lines]the last made-up line'), true],
+    [text, mcodePaste('[paste #1 +24 lines]the last made-up lint'), false],
+    [text, mcodePaste('[paste #1 +20 lines]the last made-up line'), false],
+    ['y'.repeat(70), mcodePaste('[paste #1 70 chars]'), true],
+  ] as const) {
+    const f = fixture(true, 'unix:/fake/kitty.sock', 'mcode');
+    try {
+      const id = randomUUID();
+      f.setScreen(mcodeEmpty);
+      f.afterPaste(() => f.setScreen(typed));
+      await f.host.deliver(id, body, true);
+      await f.poll();
+      expect(f.calls.filter(args => args[3] === 'send-key')).toHaveLength(verified ? 1 : 0);
+      expect((await f.host.inputs([id])).withdrawn).toEqual(verified ? [] : [{ id, clientId: id, reason: 'paste-unverified' }]);
+    } finally { await f.host.close(); f.close(); }
+  }
+});
+
 // Made-up mcode panels in their frames (launcher Ge/$n/Ee): the Ask panel, and the approval dialog of a bash call.
 const mcodeAsk = ['   ╭─ Ask ─────────────────────────────────────────────── 1 of 1 ─╮', '   │ Synthetic header                                              │',
   '   │ Synthetic: which color?                                       │', '   │                                                               │',

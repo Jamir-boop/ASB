@@ -4,6 +4,8 @@ ASB has its own release series.
 
 ## Unreleased
 
+- Fixed: ASB Bridge `0.15.1` sends a long message to MiniMax Code. mcode 0.8.9 folds fast typed text into `[paste #1 +24 lines]` (or `[paste #1 2048 chars]`), and the Bridge did not know this form, so it left a long multi-line message unsent in the prompt box (`paste-unverified`).
+
 ## ASB 1.24.0 - 2026-12-19
 
 - Added: The connector tool `message_account` leaves a message in the inbox of another paired AI account. That account reads it with `inbox`. One account can send at most 10 messages an hour to each other account. The `board` tool lists the other accounts (label, title, and app) in `accounts`.
