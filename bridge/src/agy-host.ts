@@ -10,19 +10,15 @@ import type { Inputs } from './desktop-input';
 import type { Runtime } from './desktop';
 import { DeliveryRefused } from './delivery';
 import { PROMPT_BORDER_ROW, MCODE_KEY_PANEL_ROW, mcodeConsoleText, type McodeConsoleOutcome } from '../../src/mcode-console.mjs';
+import { collapse, typedAsOne } from '../../src/kitty-paste.mjs';
 
 const PROOF_MS = 5_000;
 const CLAIM_MS = 10_000;
 // agy took 18.7 s to draw 5,560 typed characters in 60 lines.
 const TYPE_SETTLE_MS = 30_000;
 const CONSOLE_RETRY_MS = 10_000;
-const IGNORED = /[\s│┃>›❯]/g;
 // The reasons of a withdrawn (never read) input: the sender learns why, not a generic refusal.
 export type WithdrawnReason = 'agy-not-at-stop' | 'expired-in-mailbox' | 'paste-unverified' | 'receiver-closed';
-// A long paste can display several adjacent placeholders followed by a plain tail.
-// agy shows `[Pasted text #1 +12 lines]`; mcode shows `[paste #1 +24 lines]` and `[paste #1 2048 chars]`.
-const PASTED_CHUNK = /^\s*\[(?:Pasted\s+text|paste)\s+#\d+\s+(?:(\d+)\s+chars?|\+(\d+)\s+lines?)\]/;
-const PASTE_CHUNK_LIMIT = 2048;
 export const agyReceiverError = 'This agy conversation has no active ASB receiver or another receiver already registered it.';
 export const mcodeReceiverError = 'This MiniMax Code session has no active ASB receiver or another receiver already registered it.';
 
@@ -79,7 +75,6 @@ const remove = (file: string) => unlink(file).catch(() => {});
 // A record with a kitty file socket (unix:/...) can be typed; any other agy session gets the mailbox and its Stop hook.
 const kittySession = (record: AgyRecord | undefined) => Boolean(record && typeof record.kittyListenOn === 'string'
   && record.kittyListenOn.startsWith('unix:/') && AGY_LISTEN_ON.test(record.kittyListenOn));
-const collapse = (text: string) => text.replace(IGNORED, '');
 // The screen above the prompt shows no new turn: its last lines are the same. A growing prompt box scrolls a full
 // screen up, so the top lines can leave; only new text right above the prompt means that a turn started.
 const ABOVE_TAIL = 6;
@@ -205,55 +200,6 @@ export function createAgyHost({ id, pid, mailbox, read, kittyDelivery, focus = a
       } catch { return null; }
     };
     return { screen, unchanged, ready, layout };
-  }
-
-  function typedAsOne(text: string, zone: string[]) {
-    const flat = collapse(text);
-    const joined = collapse(zone.join(''));
-    if (!joined) return false;
-    if (flat === joined) return true;
-    if (/^↑\s*\d+\s+more\s+lines?$/.test(zone[0] ?? '')) {
-      const tail = collapse(zone.slice(1).join(''));
-      return Boolean(tail) && flat.endsWith(tail);
-    }
-
-    let rest = zone.join('\n');
-    let chunks = 0, chars = 0, lines = 0;
-    let token;
-    while ((token = PASTED_CHUNK.exec(rest))) {
-      const count = Number(token[1] ?? token[2]);
-      if (!Number.isSafeInteger(count) || count < 1) return false;
-      if (token[1]) chars += count;
-      else lines += count;
-      chunks++;
-      rest = rest.slice(token[0].length);
-    }
-    if (!chunks) return false;
-    const tail = collapse(rest);
-    const raw = rest.replaceAll('\n', ''); // Screen wraps do not add characters to the paste.
-    if (lines) {
-      const tailLines = tail ? rest.trim().split('\n').length : 0;
-      return raw.length <= PASTE_CHUNK_LIMIT && flat.endsWith(tail)
-        && Math.abs(lines + tailLines - text.split('\n').length) <= chunks;
-    }
-
-    // The counter can be UTF-16 code units, Go runes, or UTF-8 bytes. Slice at a boundary in the same unit.
-    const points = [...text];
-    const byteOffsets = new Map([[0, 0]]);
-    let bytes = 0, offset = 0;
-    for (const point of points) {
-      bytes += Buffer.byteLength(point);
-      offset += point.length;
-      byteOffsets.set(bytes, offset);
-    }
-    const tailPoints = [...raw].length, tailBytes = Buffer.byteLength(raw);
-    for (let n = Math.max(0, chars - chunks); n <= chars + chunks && n <= bytes; n++) {
-      const byteOffset = byteOffsets.get(n);
-      if ((n <= text.length && chars + raw.length + chunks >= text.length && collapse(text.slice(n)) === tail)
-        || (n <= points.length && chars + tailPoints + chunks >= points.length && collapse(points.slice(n).join('')) === tail)
-        || (byteOffset !== undefined && chars + tailBytes + chunks >= bytes && collapse(text.slice(byteOffset)) === tail)) return true;
-    }
-    return false;
   }
 
   async function typeText(gate: AgyRecord, text: string, p: ReturnType<typeof prompt>, before: () => Promise<boolean>,

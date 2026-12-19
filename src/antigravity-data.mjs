@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { processStart } from './claude-registry.mjs';
+import { typedAsOne } from './kitty-paste.mjs';
 import { readKittyWindowTitle } from './kitty-window.mjs';
 import { findExecutable, recordsDir } from './platform-paths.mjs';
 
@@ -280,7 +281,10 @@ export async function answerAgyInKitty({ dataDir, id, questions, items, procDir 
     if (!(await getScreen()).includes('Your answer:')) return false;
     await cmd('send-text', ['--bracketed-paste=enable', '--', text]);
     await wait(150);
-    if (!compact(await getScreen()).includes(compact(text))) return false;
+    const typed = await getScreen();
+    // agy can fold the paste into `[Pasted text #1 N chars]`: check the rows after the last `Your answer:` too.
+    const field = typed.slice(typed.lastIndexOf('Your answer:') + 'Your answer:'.length).split('\n').map((line) => line.replace(/^[ │┃>›❯]+/, '').trimEnd()).filter(Boolean);
+    if (!compact(typed).includes(compact(text)) && !typedAsOne(text, field)) return false;
     await cmd('send-key', ['enter']);
     return true;
   };

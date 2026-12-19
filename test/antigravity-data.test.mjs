@@ -505,6 +505,22 @@ test('answerAgyInKitty verifies screens and types single, multi-question, write-
     assert.deepEqual(calls[5].slice(-1), ['enter']);
   }
 
+  // 3b. A Write-in that agy folds into a paste marker: Enter only when the count fits the text.
+  {
+    const other = 'Teal with a synthetic comma, '.repeat(6).trim();
+    for (const [marker, sent] of [[`[Pasted text #1 ${other.length} chars]`, true], [`[Pasted text #1 ${other.length - 40} chars]`, false],
+      ['[Pasted text #1 +13 lines]', false]]) {
+      let screen = formSingle(1, 1, qFruit);
+      const { result, calls } = await runAnswer([qFruit], [{ selected: [], other }], (args) => {
+        if (args[3] === 'send-text' && args.at(-1) === '3') screen = 'Your answer:\n';
+        else if (args[3] === 'send-text' && args.includes('--bracketed-paste=enable')) screen = `Your answer:\n> ${marker}\n`;
+        return screen;
+      });
+      assert.equal(result, sent, marker);
+      assert.equal(calls.some((c) => c[3] === 'send-key'), sent, marker);
+    }
+  }
+
   // 4. Multi-select without Write-in
   {
     const checked = new Set();

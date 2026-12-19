@@ -112,6 +112,26 @@ test('Other types o, the text on stdin, checks it on screen, then Enter; a text 
   assert.ok(!unseen.keys.some((args) => args.includes('enter')));
 });
 
+test('Other accepts a folded paste marker only when its count and tail fit the text', async (t) => {
+  const place = await setup(t);
+  const other = 'Synthetic dragon fruit with lime. '.repeat(6).trim();
+  // The made-up TUI shows the marker in the field instead of the typed text.
+  const folded = (marker) => {
+    const tui = fakeAsk([fruit]);
+    const key = tui.key;
+    tui.key = (args, input) => key(args, args.includes('--stdin') ? marker : input);
+    return tui;
+  };
+  const sent = await answer(place, [fruit], [{ selected: [], other }], folded(`[paste #1 ${other.length} chars]`));
+  assert.equal(sent.result, true);
+  assert.deepEqual(sent.keys.at(-1), ['send-key', 'enter']);
+  for (const marker of [`[paste #1 ${other.length - 40} chars]`, '[paste #1 +13 lines]', `[paste #1 ${other.length - 9} chars]other words`]) {
+    const refused = await answer(place, [fruit], [{ selected: [], other }], folded(marker));
+    assert.equal(refused.result, MCODE_UNKNOWN, marker);
+    assert.ok(!refused.keys.some((args) => args.includes('enter')), marker);
+  }
+});
+
 test('another prompt, a gone prompt, a newer request, or a goal countdown on screen types nothing', async (t) => {
   const place = await setup(t);
   const twin = { ...fruit, question: 'Synthetic: which fruit for lunch?' };

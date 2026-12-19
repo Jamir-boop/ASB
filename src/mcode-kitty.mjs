@@ -7,6 +7,7 @@ import path from 'node:path';
 import { agyFocusTarget, readRecord, validAgyRecord } from './antigravity-data.mjs';
 import { processStart } from './claude-registry.mjs';
 import { MCODE_SESSION_ID, readMcodeAskAtMs } from './mcode-live.mjs';
+import { typedAsOne } from './kitty-paste.mjs';
 
 // The answer reached the keys, but the prompt did not change: the request is not retried.
 export const MCODE_UNKNOWN = 'unknown';
@@ -53,10 +54,13 @@ export function mcodeAskView(screen, questions, index) {
   const textMode = frame.footer.includes('Type your answer');
   const intro = frame.body.slice(0, first < 0 ? frame.body.length : first);
   if (!compact(intro.join('')).includes(compact(question.question))) return null;
-  // In the text field mode the body shows the typed text after the question.
+  // In the text field mode the body shows the typed text after the question. `lines`: the field rows without the `›` marker, so
+  // that a folded paste (`[paste #1 +24 lines]`) can be checked.
   if (textMode) {
     const text = compact(frame.body.join(''));
-    return { textMode, typed: text.slice(text.indexOf(compact(question.question)) + compact(question.question).length) };
+    const end = frame.body.findIndex((_, at) => compact(frame.body.slice(0, at + 1).join('')).includes(compact(question.question)));
+    return { textMode, typed: text.slice(text.indexOf(compact(question.question)) + compact(question.question).length),
+      lines: frame.body.slice(end + 1).map((line) => line.replace(/^[ │┃>›❯]+/, '')).filter(Boolean) };
   }
   if (first < 0) return null;
   const marks = new Set();
@@ -230,7 +234,7 @@ export async function answerMcodeInKitty({ dataDir, id, questions, items, reques
         await send('send-text', ['--bracketed-paste=enable', '--stdin'], item.other);
         await wait(SETTLE_MS);
         const typed = mcodeAskView(await screen(), questions, index);
-        if (!typed?.textMode || !typed.typed.includes(compact(item.other))) return stop();
+        if (!typed?.textMode || !(typed.typed.includes(compact(item.other)) || typedAsOne(item.other, typed.lines))) return stop();
         await send('send-key', ['enter']);
       } else if (!question.multiSelect) {
         await key(String(numberOf(item.selected[0])));
