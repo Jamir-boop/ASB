@@ -316,7 +316,7 @@ For phone answers or approvals, run `asb.cmd agent claude-hook install` or `asb.
 ## Optional parts
 
 - [Android app](android/README.md): your sessions, notifications, message counts, and usage on your phone. Phone access is off by default.
-- [ASB Bridge](bridge/README.md): messages between Codex, Claude Code, OpenCode, agy, Pi, and MiniMax Code sessions. The ASB `1.24.0` packages have ASB Bridge `0.15.0`, which adds the opt-in MiniMax Code Bridge (`asb bridge install --mcode`). See [setup and recovery](docs/INSTALL.md#asb-bridge-optional).
+- [ASB Bridge](bridge/README.md): messages between Codex, Claude Code, OpenCode, agy, Pi, and MiniMax Code sessions. The ASB `1.24.1` packages have ASB Bridge `0.15.1`, which adds the opt-in MiniMax Code Bridge (`asb bridge install --mcode`). See [setup and recovery](docs/INSTALL.md#asb-bridge-optional).
 - [Claude connector](#claude-connector-optional): Claude sees the board and messages your sessions through a custom connector. Off until you pair it.
 
 [User guide](ASB.md) · [Privacy](docs/PRIVACY.md) · [Source setup](ASB.md#start-and-stop) · [Contributing](CONTRIBUTING.md) · [Install guide](docs/INSTALL.md)

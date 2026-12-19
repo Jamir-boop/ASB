@@ -4,8 +4,12 @@ ASB has its own release series.
 
 ## Unreleased
 
+## ASB 1.24.1 - 2026-12-19
+
 - Fixed: ASB Bridge `0.15.1` sends a long message to MiniMax Code. mcode 0.8.9 folds fast typed text into `[paste #1 +24 lines]` (or `[paste #1 2048 chars]`), and the Bridge did not know this form, so it left a long multi-line message unsent in the prompt box (`paste-unverified`).
 - Fixed: A phone answer to an agy or MiniMax Code question in kitty is sent when the app folds the typed answer into a paste marker (`[Pasted text #1 N chars]`, `[paste #1 N chars]`). Before, the text check failed, and the answer stayed unsent in the answer field. The counts and the tail of the marker must fit the answer.
+
+See [ASB 1.24.1 release notes](https://github.com/Jamir-boop/ASB/releases/tag/v1.24.1) for downloads, upgrades, and check limits.
 
 ## ASB 1.24.0 - 2026-12-19
 
