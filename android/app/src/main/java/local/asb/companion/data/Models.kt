@@ -64,6 +64,21 @@ object CountSerializer : KSerializer<Int> {
 }
 
 @Serializable
+data class ConnectorInbox(val accounts: List<InboxAccount> = emptyList())
+
+@Serializable
+data class InboxAccount(
+    val label: String = "",
+    val app: String = "other",
+    val appName: String = "",
+    val title: String = label,
+    val waiting: Int = 0,
+    val oldestAtMs: Long? = null,
+    val newestAtMs: Long? = null,
+    val from: List<String> = emptyList(),
+)
+
+@Serializable
 data class Dashboard(
     @Serializable(with = MillisSerializer::class)
     val generatedAtMs: Long = 0,

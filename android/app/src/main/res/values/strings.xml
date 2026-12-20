@@ -1,4 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">ASB</string>
+    <string name="inbox_chip">%1$s, %2$s messages waiting</string>
+    <string name="inbox_heading">%1$s · %2$s</string>
+    <string name="inbox_waiting">%1$s waiting</string>
+    <string name="inbox_oldest">%1$s waiting · oldest %2$s</string>
+    <string name="inbox_from">From %1$s</string>
+    <string name="inbox_prompt" translatable="false">Check your ASB inbox.</string>
+    <string name="inbox_copy">Copy prompt</string>
+    <string name="inbox_copied">Copied</string>
+    <string name="inbox_open_claude">Open Claude</string>
+    <string name="inbox_open_chatgpt">Open ChatGPT</string>
+    <string name="inbox_open_failed">No app can open this link.</string>
 </resources>

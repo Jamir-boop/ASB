@@ -91,6 +91,14 @@ class SessionsViewModel(
     private var learnAddresses = false
     private val readTimers = mutableMapOf<String, Job>()
 
+    suspend fun waitingAccounts(engine: String) = try {
+        api.connectorInbox(engine)
+    } catch (cause: AsbError) {
+        // The optional inbox must not make the session list go offline.
+        if (cause === AsbError.NotPaired) showError(cause)
+        emptyList()
+    }
+
     fun setFilter(filter: Filter) { mutableState.update { it.copy(filter = filter) } }
     fun setPet(pet: String) { mutableState.update { it.copy(pet = pet) } }
     fun setView(view: String) { mutableState.update { it.copy(view = view) } }

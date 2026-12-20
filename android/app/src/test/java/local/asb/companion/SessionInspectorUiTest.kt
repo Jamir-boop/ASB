@@ -25,6 +25,7 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -78,6 +79,7 @@ class SessionInspectorUiTest {
     private val chat = Thread(id = "local_1", provider = "claude-desktop-code", providerLabel = "Claude", title = "Readable session",
         state = "idle", chat = true, canOpen = true, reference = "asb:1/claude-desktop-code/local_1")
     @Volatile private var row = chat
+    @Volatile private var inbox = "{}"
     @Volatile private var sendText = true
     private val hellos = AtomicInteger()
     private var rows = emptyList<Thread>()
@@ -103,6 +105,7 @@ class SessionInspectorUiTest {
                         return MockResponse().setBody("{}")
                     }
                     return MockResponse().setBody(when {
+                        path.endsWith("/connector/inbox") -> inbox
                         path.endsWith("/dashboard") -> AsbJson.encodeToString(Dashboard(1, threads = rows.ifEmpty { listOf(row) }))
                         path.endsWith("/hello") -> {
                             hellos.incrementAndGet()
@@ -155,6 +158,34 @@ class SessionInspectorUiTest {
 
     private fun waitForText(text: String) = waitFor {
         compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+    }
+
+    @Test fun inboxShowsShortAgeAndHandlesMissingDate() {
+        val context = RuntimeEnvironment.getApplication()
+        val account = local.asb.companion.data.InboxAccount(waiting = 2, oldestAtMs = 1000)
+        assertEquals("2 waiting · oldest 3h", local.asb.companion.ui.inboxMeta(context, account, 10_801_000))
+        assertEquals("2 waiting · oldest 12m", local.asb.companion.ui.inboxMeta(context, account, 721_000))
+        assertEquals("2 waiting", local.asb.companion.ui.inboxMeta(context, account.copy(oldestAtMs = null), 1000))
+    }
+
+    @Test fun inboxSheetClosesWhenAccountEmpties() {
+        inbox = """{"accounts":[{"label":"demo","app":"claude-duet","appName":"Claude Duet","title":"Demo",
+            "waiting":2,"from":["build","docs"]},{"label":"second","app":"chatgpt","waiting":1}]}"""
+        show()
+        val chip = compose.onNodeWithContentDescription("demo, 2 messages waiting")
+        waitFor { chip.isDisplayed() }
+        chip.performClick()
+        waitForText("Claude Duet · Demo")
+        compose.onNodeWithText("From build").assertExists()
+        compose.onNodeWithText("From docs").assertExists()
+        compose.onNodeWithText("Open Claude").assertExists()
+        compose.onNodeWithText("Copy prompt").performClick()
+        compose.onNodeWithText("Copied").assertExists()
+        inbox = """{"accounts":[{"label":"demo","waiting":0},{"label":"second","app":"chatgpt","waiting":1}]}"""
+        compose.runOnIdle { model.refresh() }
+        waitFor { !chip.isDisplayed() }
+        compose.onNodeWithText("Open Claude").assertDoesNotExist()
+        compose.onNodeWithContentDescription("second, 1 messages waiting").assertExists()
     }
 
     @Test fun questionStateIsHeavierThanWorking() {
