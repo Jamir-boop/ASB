@@ -236,6 +236,9 @@ export function createAgyHost({ id, pid, state, mailbox, read, kittyDelivery, fo
     // agy can take several seconds to draw the typed text.
     const deadline = now() + TYPE_SETTLE_MS;
     let equalReads = 0;
+    // The structural path still needs the end of the text on screen, so a paste that stopped early is never sent.
+    const end = collapse(typed).slice(-16);
+    let tailMissing = false;
     let previous: ReturnType<typeof promptLayout> | undefined;
     let closingFileList = false;
     let delay = 150;
@@ -245,7 +248,7 @@ export function createAgyHost({ id, pid, state, mailbox, read, kittyDelivery, fo
       delay = 150;
       const screen = await p.screen();
       const layout = p.layout(screen);
-      p.failure = !layout.zone ? 'no-prompt-box' : !layout.zone.some(Boolean) ? 'zone-empty' : 'never-stable';
+      p.failure = !layout.zone ? 'no-prompt-box' : !layout.zone.some(Boolean) ? 'zone-empty' : tailMissing ? 'tail-missing' : 'never-stable';
       if (now() > deadline || closingFileList && fileListOpen(screen)) break;
       equalReads = layout.zone?.join('\n') === previous?.zone?.join('\n') ? equalReads + 1 : 1;
       const sameAbove = previous?.above === layout.above;
@@ -254,6 +257,8 @@ export function createAgyHost({ id, pid, state, mailbox, read, kittyDelivery, fo
       const matches = (closingFileList || equalReads >= 2 && sameAbove)
         && sameAboveTail(above, layout.above) && typedAsOne(typed, layout.zone);
       if (!matches && equalReads < 3) continue;
+      tailMissing = !matches && !collapse(layout.zone.join('')).includes(end);
+      if (tailMissing) continue;
       p.failure = 'record-changed';
       if (!matches && !await p.unchanged()) break;
       if (fileListOpen(screen)) {

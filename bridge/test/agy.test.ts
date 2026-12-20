@@ -396,6 +396,12 @@ test('agy reads the mcode screens as before', () => {
   expect(promptLayout(mcodeLong('word word word'))).toEqual({ zone: null, above: mcodeLong('word word word') });
 });
 
+async function expectMissingTail(f: ReturnType<typeof fixture>, id: string) {
+  expect(f.calls.some(args => args[3] === 'send-key')).toBe(false);
+  expect((await f.host.inputs([id])).withdrawn).toEqual([{ id, clientId: id, reason: 'paste-unverified' }]);
+  expect(readFileSync(join(f.root, 'kitty-verify.log'), 'utf8')).toContain(' tail-missing ');
+}
+
 linux('mcode types into an empty prompt and verifies a short text with a new hint line and a long text by its tail', async () => {
   const long = 'word '.repeat(700).trimEnd();
   for (const [text, typed, matched] of [['hi', mcodeHi, true], [long, mcodeLong('word word word'), true],
@@ -408,7 +414,11 @@ linux('mcode types into an empty prompt and verifies a short text with a new hin
       await f.host.deliver(id, text, true);
       await f.poll();
       expect(f.pasted).toEqual([text]);
-      expect(f.calls.filter(args => args[3] === 'get-text')).toHaveLength(matched ? 4 : 5);
+      if (!matched) {
+        await expectMissingTail(f, id);
+        continue;
+      }
+      expect(f.calls.filter(args => args[3] === 'get-text')).toHaveLength(4);
       expect(f.calls.at(-1)?.at(-1)).toBe('enter');
       expect((await f.host.inputs([id])).withdrawn).toEqual([]);
     } finally { await f.host.close(); f.close(); }
@@ -418,13 +428,13 @@ linux('mcode types into an empty prompt and verifies a short text with a new hin
 // mcode 0.8.9 folds fast typed text into `[paste #N +M lines]` or `[paste #N C chars]` (seen live with a 4,182-character message).
 const mcodePaste = (zone: string) => ['case output', '   Long draft · Ctrl+G edit · Enter send', mcodeBorder, ` ›  ${zone}`, mcodeBorder].join('\n');
 
-linux('mcode verifies its folded paste markers and waits one more read for an unknown count or tail', async () => {
+linux('mcode verifies its folded paste markers and accepts unknown counts only with the correct tail', async () => {
   const lines = Array.from({ length: 25 }, (_, i) => i % 5 === 4 ? '' : `made-up line ${i} `.padEnd(160, 'w'));
   lines[24] = 'the last made-up line';
   const text = lines.join('\n');
   for (const [body, typed, matched] of [
     [text, mcodePaste('[paste #1 +24 lines]the last made-up line'), true],
-    [text, mcodePaste('[paste #1 +24 lines]the last made-up lint'), false],
+    [text, mcodePaste('[paste #1 +24 lines]the last made-up lint'), null],
     [text, mcodePaste('[paste #1 +20 lines]the last made-up line'), false],
     ['y'.repeat(70), mcodePaste('[paste #1 70 chars]'), true],
   ] as const) {
@@ -435,6 +445,10 @@ linux('mcode verifies its folded paste markers and waits one more read for an un
       f.afterPaste(() => f.setScreen(typed));
       await f.host.deliver(id, body, true);
       await f.poll();
+      if (matched === null) {
+        await expectMissingTail(f, id);
+        continue;
+      }
       expect(f.calls.filter(args => args[3] === 'get-text')).toHaveLength(matched ? 4 : 5);
       expect(f.calls.at(-1)?.at(-1)).toBe('enter');
       expect((await f.host.inputs([id])).withdrawn).toEqual([]);
@@ -520,12 +534,13 @@ linux('mcode accepts post-turn output above a stable field unless UserPromptSubm
 });
 
 linux('kitty diagnostics keep only the last 200 metadata lines with owner-only access', async () => {
-  for (const code of ['no-prompt-box', 'zone-empty', 'never-stable']) {
+  for (const code of ['no-prompt-box', 'zone-empty', 'never-stable', 'tail-missing']) {
     const f = fixture();
     try {
       const file = join(f.root, 'kitty-verify.log');
       writeFileSync(file, 'oldest\n' + 'older\n'.repeat(199));
-      f.afterPaste(() => f.setScreen(code === 'no-prompt-box' ? 'gone' : code === 'zone-empty' ? screen() : screen(`draw ${f.now()}`)));
+      f.afterPaste(() => f.setScreen(code === 'no-prompt-box' ? 'gone' : code === 'zone-empty' ? screen()
+        : code === 'tail-missing' ? screen('partial') : screen(`draw ${f.now()}`)));
       await f.host.deliver(randomUUID(), body, true);
       await f.poll();
       expect(statSync(file).mode & 0o777).toBe(0o600);
@@ -537,7 +552,13 @@ linux('kitty diagnostics keep only the last 200 metadata lines with owner-only a
 linux('agy and mcode wait for three equal reads of an unknown fold or partial text', async () => {
   const text = Array.from({ length: 22 }, (_, i) => `made-up line ${i}`).join('\n');
   for (const provider of ['agy', 'mcode'] as const) {
-    for (const final of ['[Pasted #1 22 lines]', 'made-up line 12']) {
+    for (const [input, final, send] of [
+      ['\n'.repeat(21) + 'made-up line 21', '[Pasted #1 21 lines]made-up line 21', true],
+      [text, '[Pasted #1 20 lines]made-up line 20\nmade-up line 21', true],
+      [text, '[Pasted #1 21 lines]made-up line 21', false],
+      [text, '[Pasted #1 22 lines]', false],
+      [text, 'made-up line 12', false],
+    ] as const) {
       const f = fixture(true, 'unix:/fake/kitty.sock', provider);
       try {
         const id = randomUUID();
@@ -545,8 +566,12 @@ linux('agy and mcode wait for three equal reads of an unknown fold or partial te
         const frames = ['made', 'made-up'];
         if (provider === 'mcode') f.setScreen(mcodeEmpty);
         f.afterPaste(() => f.setScreen(draw(frames.shift() ?? final)));
-        await f.host.deliver(id, text, true);
+        await f.host.deliver(id, input, true);
         await f.poll();
+        if (!send) {
+          await expectMissingTail(f, id);
+          continue;
+        }
         expect(f.calls.map(args => args[3])).toEqual(['get-text', 'get-text', 'send-text', ...Array(5).fill('get-text'), 'send-key']);
         expect(f.calls.at(-1)?.at(-1)).toBe('enter');
         expect((await f.host.inputs([id])).withdrawn).toEqual([]);
@@ -699,8 +724,8 @@ linux('waits for two matching full layouts when typing takes three reads to rend
 linux('checks typed text suffix and clipboard media above the prompt', async () => {
   for (const [label, view, reads] of [
     ['visible suffix', screen('↑ 38 more lines\nnext line\nlast line'), 4],
-    ['wrong suffix', screen('↑ 38 more lines\nnext line\nwrong line'), 5],
-    ['no suffix', screen('↑ 38 more lines'), 5],
+    ['wrong suffix', screen('↑ 38 more lines\nnext line\nwrong line'), 0],
+    ['no suffix', screen('↑ 38 more lines'), 0],
     ['clipboard media above the prompt', screen('next line\nlast line').replace('case output', 'case output\n▸ 📎 1 media attached (clipboard, image/png)'), 5],
   ] as const) {
     const f = fixture();
@@ -710,6 +735,10 @@ linux('checks typed text suffix and clipboard media above the prompt', async () 
       f.afterPaste(() => f.setScreen(view));
       await f.host.deliver(id, text, true);
       await f.poll();
+      if (!reads) {
+        await expectMissingTail(f, id);
+        continue;
+      }
       expect(f.calls.filter(args => args[3] === 'get-text')).toHaveLength(reads);
       expect(f.calls.at(-1)?.at(-1)).toBe('enter');
       expect((await f.host.inputs([id])).withdrawn).toEqual([]);
@@ -721,7 +750,7 @@ linux('after the file list closes, a changed fold needs three equal reads', asyn
   const f = fixture();
   try {
     const id = randomUUID();
-    f.afterPaste(() => f.setScreen(f.pasted.length === 1 ? screen('part', 'enter Select') : screen('partial')));
+    f.afterPaste(() => f.setScreen(f.pasted.length === 1 ? screen('[fold] tial mention @bill', 'enter Select') : screen('[new fold] tial mention @bill')));
     await f.host.deliver(id, 'partial mention @bill', true);
     await f.poll();
     expect(f.pasted).toEqual(['partial mention @bill', ' ']);
@@ -815,16 +844,16 @@ linux('enforces the 60-line and 6000-character kitty typing limits', async () =>
   }
 });
 
-linux('verifies single and chunked folded kitty pastes (including agy 1.5.23 wrap and Unicode) and waits one more read for incomplete folds', async () => {
+linux('verifies single and chunked folded kitty pastes (including agy 1.5.23 wrap and Unicode) and rejects incomplete folds without the tail', async () => {
   const chunkPrefix = '[Pasted text #1 2048 chars][Pasted text #2 2048 chars]';
   const liveTail = 'up words. Case P3 made-up words. '.padEnd(99, 'C') + ' TAIL-P3 OK';
   const livePaste = body.split('\n')[0]!.padEnd(4096, 'X') + liveTail;
   const longTail = 'The rest of the paste. '.padEnd(1894, 'X') + 'TAIL-P3 OK';
-  const lineTail = Array.from({ length: 20 }, (_, i) => `${i}`.padEnd(i === 19 ? 100 : 99, 'T')).join('\n');
+  const lineTail = Array.from({ length: 20 }, (_, i) => `${i}`.padEnd(99, 'T') + (i === 19 ? 'Z' : '')).join('\n');
   const linePaste = `${Array(40).fill('X'.repeat(99)).join('\n')}\n${lineTail}`;
   const unicodeChunk = 'é'.repeat(1022) + '😀'; // 2048 UTF-8 bytes, 1024 UTF-16 units, 1023 runes.
   const linesText = (lines: number) => [body.split('\n')[0], ...Array<string>(lines - 2).fill('y'.repeat(64)), ''].join('\n');
-  const cases: readonly (readonly [string, string, boolean])[] = [
+  const cases: readonly (readonly [string, string, boolean | null])[] = [
     [linesText(13), '[Pasted text #1 +12 lines]', true],
     [linesText(12), '[Pasted text #1 +11 lines]', true],
     ['y'.repeat(70), '[Pasted text #1 70 chars]', true],
@@ -832,10 +861,10 @@ linux('verifies single and chunked folded kitty pastes (including agy 1.5.23 wra
     [livePaste, `${chunkPrefix}${liveTail.replace(' TAIL-P3', '\nTAIL-P3')}`, true],
     ['X'.repeat(4096) + longTail, `${chunkPrefix}${longTail}`, true],
     [linePaste, `[Pasted text #1 +20 lines][Pasted text #2 +20 lines]${lineTail}`, true],
-    [linePaste, `[Pasted text #1 +20 lines][Pasted text #2 +20 lines]${lineTail.slice(0, -1)}`, false],
+    [linePaste, `[Pasted text #1 +20 lines][Pasted text #2 +20 lines]${lineTail.slice(0, -1)}`, null],
     ...[2048, 1024, 1023].map(count => [unicodeChunk + ' é😀 tail', `[Pasted text #1 ${count} chars] é😀 tail`, true] as const),
-    [livePaste, `${chunkPrefix}${liveTail.slice(0, -10)}`, false],
-    [livePaste, chunkPrefix, false],
+    [livePaste, `${chunkPrefix}${liveTail.slice(0, -10)}`, null],
+    [livePaste, chunkPrefix, null],
     [livePaste, `[Pasted text #1 2048 chars]${liveTail}`, false],
   ];
   for (const [text, view, matched] of cases) {
@@ -846,6 +875,10 @@ linux('verifies single and chunked folded kitty pastes (including agy 1.5.23 wra
       await f.host.deliver(id, text, true);
       await f.poll();
       expect(f.pasted).toEqual([text]);
+      if (matched === null) {
+        await expectMissingTail(f, id);
+        continue;
+      }
       expect(f.calls.filter(args => args[3] === 'get-text')).toHaveLength(matched ? 4 : 5);
       expect(f.calls.at(-1)?.at(-1)).toBe('enter');
       f.update({ event: 'PreInvocation', state: 'working', stateAtMs: f.advance(150) });
@@ -875,7 +908,7 @@ linux('unverified text waits at most 30 seconds and stays unsent', async () => {
   } finally { await f.host.close(); f.close(); }
 });
 
-linux('verifies wrapped kitty typing and waits one more read for partial drafts', async () => {
+linux('verifies wrapped kitty typing and rejects partial drafts without the tail', async () => {
   const wrappedStart = '[ASB Bridge peer message from Fixture, sessionId';
   const wrappedId = '11111111-2222-4333-8444-555555555555';
   const wrappedFrame = `${wrappedStart} ${wrappedId}. Reply with asb-bridge send_message.]`;
@@ -898,12 +931,14 @@ linux('verifies wrapped kitty typing and waits one more read for partial drafts'
       await f.host.deliver(id, `${wrappedFrame}\n${messageBody}`, true);
       await f.poll();
       const empty = !lines[0];
-      expect(f.calls.filter(args => args[3] === 'get-text')).toHaveLength(empty ? 202 : verified ? 4 : 5);
-      if (!empty) {
+      expect(f.calls.filter(args => args[3] === 'get-text')).toHaveLength(verified ? 4 : 202);
+      if (verified) {
         expect(f.calls.at(-1)?.slice(6)).toEqual(['enter']);
         f.update({ event: 'PreInvocation', state: 'working', stateAtMs: f.advance(150) });
         await f.poll();
         expect((await f.host.inputs([id])).consumed).toEqual([{ id, clientId: id }]);
+      } else if (!empty) {
+        await expectMissingTail(f, id);
       } else {
         expect((await f.host.inputs([id])).withdrawn).toEqual([{ id, clientId: id, reason: 'paste-unverified' }]);
       }
