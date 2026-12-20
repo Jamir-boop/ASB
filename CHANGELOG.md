@@ -4,6 +4,7 @@ ASB has its own release series.
 
 ## Unreleased
 
+- Fixed: The Bridge now sends long messages to agy and MiniMax Code in kitty even when the prompt shows only part of the text or a new paste marker.
 - Added: The board and Preferences > AI accounts show waiting inbox counts, the age of the oldest message, and **Copy prompt**. The board also shows sender names. Paired phones can read the same inbox summary, without message text.
 - Fixed: When ASB opens a MiniMax Code session, the Bridge can receive messages before the first turn. `asb agent open-session <ref> --wait 20` can now report the session as live when the receiver starts.
 

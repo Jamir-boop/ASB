@@ -135,7 +135,7 @@ export function bindMcode({ identity, env, home, kittyDelivery, pid = process.pi
     if (wtFor !== id) { wtFor = id; await writeWt(recordsDir, id, identity, env); }
     if (receiver && receiver.id !== id) await release();
     if (!receiver) {
-      const host = createAgyHost({ id, pid, mailbox, read: () => readBound(id), provider: 'mcode', kittyDelivery, now, consoleInput });
+      const host = createAgyHost({ id, pid, state, mailbox, read: () => readBound(id), provider: 'mcode', kittyDelivery, now, consoleInput });
       let bridge: Bridge | undefined;
       try {
         bridge = new Bridge(mcodeBridgeId(id), config, state, '', host);

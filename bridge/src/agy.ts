@@ -91,7 +91,7 @@ export function bindAgy({ identity, env, home, kittyDelivery, pid = process.pid,
     const id = record.conversationId;
     if (receiver && receiver.bridge.threadId !== id) await release();
     if (!receiver) {
-      const host = createAgyHost({ id, pid, mailbox, read: () => readBound(id), kittyDelivery, now });
+      const host = createAgyHost({ id, pid, state, mailbox, read: () => readBound(id), kittyDelivery, now });
       let bridge: Bridge | undefined;
       try {
         bridge = new Bridge(id, config, state, '', host);

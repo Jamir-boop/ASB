@@ -1,6 +1,6 @@
 import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { link, lstat, mkdir, readdir, rename, unlink, utimes, writeFile } from 'node:fs/promises';
+import { link, lstat, mkdir, readdir, readFile, rename, unlink, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { AGY_LISTEN_ON, agyFocusTarget, type AgyRecord } from '../../src/antigravity-data.mjs';
 import { AGY_MAILBOX_TTL_MS, privateAgyMailbox, readAgyMailboxFile, safeAgyText, typedAgyText } from '../../src/agy-mailbox.mjs';
@@ -115,6 +115,7 @@ export function kitty(args: string[], input?: string): Promise<string> {
 type AgyHostParts = {
   id: string;
   pid: number;
+  state?: string;
   mailbox: string | null;
   read(): Promise<AgyRecord | undefined>;
   kittyDelivery: boolean;
@@ -131,7 +132,7 @@ type Waiting = { id: string; text: string; message: boolean; expires: number; ch
 type Outcome = 'consumed' | 'lost' | 'withdrawn';
 type Settled = { id: string; clientId: string; reason?: WithdrawnReason };
 
-export function createAgyHost({ id, pid, mailbox, read, kittyDelivery, focus = agyFocusTarget, exec = kitty,
+export function createAgyHost({ id, pid, state, mailbox, read, kittyDelivery, focus = agyFocusTarget, exec = kitty,
   wait = Bun.sleep, now = Date.now, provider = 'agy', consoleInput }: AgyHostParts): Host & { poll(record: AgyRecord | undefined): Promise<void>; close(): Promise<void> } {
   const base = mailbox && join(mailbox, id);
   const waiting: Waiting[] = [];
@@ -183,6 +184,21 @@ export function createAgyHost({ id, pid, mailbox, read, kittyDelivery, focus = a
     return exec(['@', '--to', target.listenOn, action, '--match', `id:${target.windowId}`, ...args], input);
   }
 
+  async function logFailure(code: string, text: string) {
+    if (!state) return;
+    const file = join(state, 'kitty-verify.log');
+    const temp = `${file}.${randomUUID()}`;
+    const line = `${new Date(now()).toISOString()} ${provider} ${code} ${text.length} ${text.split('\n').length}\n`;
+    try {
+      const previous = await readFile(file, 'utf8').catch(error => {
+        if (error.code === 'ENOENT') return '';
+        throw error;
+      });
+      await writeFile(temp, previous.split('\n').slice(-200).join('\n') + line, { mode: 0o600, flag: 'wx' });
+      await rename(temp, file);
+    } catch { await remove(temp); } // A diagnostic must not change the delivery outcome.
+  }
+
   // The gate read of a kitty prompt: the screen, the unchanged check, and whether the prompt is empty and idle.
   function prompt(gate: AgyRecord) {
     const screen = () => command(gate, 'get-text', ['--extent', 'screen']);
@@ -195,51 +211,65 @@ export function createAgyHost({ id, pid, mailbox, read, kittyDelivery, focus = a
     // The prompt layout now when it is empty and idle and the session is unchanged, else null.
     const ready = async () => {
       try {
+        const first = layout(await screen());
+        if (!first.zone || first.zone.some(Boolean)) return null;
+        await wait(300);
         const current = layout(await screen());
-        return current.zone && !current.zone.some(Boolean) && await unchanged() ? current : null;
+        return current.above === first.above && current.zone?.length === first.zone.length
+          && !current.zone.some(Boolean) && await unchanged() ? current : null;
       } catch { return null; }
     };
-    return { screen, unchanged, ready, layout };
+    return { screen, unchanged, ready, layout, failure: 'record-changed' };
   }
 
+  // Accept a text match after two equal layouts. If the field looks different or output still changes above it,
+  // require three equal nonempty fields and check the idle record twice before Enter.
   async function typeText(gate: AgyRecord, text: string, p: ReturnType<typeof prompt>, before: () => Promise<boolean>,
     returned?: () => void, above = '') {
     const typed = text.replaceAll('\t', '    ');
     const args = ['--bracketed-paste=disable', '--stdin'];
     await command(gate, 'send-text', args, before, typed);
-    const verified = ({ zone, above: currentAbove }: ReturnType<typeof promptLayout>) =>
-      zone && sameAboveTail(above, currentAbove) && typedAsOne(typed, zone);
     const fileListOpen = (screen: string) => {
       const lines = screen.split('\n');
       return /enter Select/.test(lines.slice(lines.findLastIndex(isPromptBorder) + 1).join('\n'));
     };
-    // agy can take several seconds to draw the typed text. Verify only after the layout stops changing.
+    // agy can take several seconds to draw the typed text.
     const deadline = now() + TYPE_SETTLE_MS;
+    let equalReads = 0;
     let previous: ReturnType<typeof promptLayout> | undefined;
-    let stable: { screen: string; layout: ReturnType<typeof promptLayout> } | undefined;
-    for (let elapsed = 0; elapsed < TYPE_SETTLE_MS && now() + 150 <= deadline; elapsed += 150) {
-      await wait(150);
+    let closingFileList = false;
+    let delay = 150;
+    for (let elapsed = 0; elapsed < TYPE_SETTLE_MS && now() + delay <= deadline;) {
+      await wait(delay);
+      elapsed += delay;
+      delay = 150;
       const screen = await p.screen();
       const layout = p.layout(screen);
-      if (now() > deadline) break;
-      if (previous?.above === layout.above && previous.zone?.join('\n') === layout.zone?.join('\n') && verified(layout)) {
-        stable = { screen, layout };
-        break;
-      }
+      p.failure = !layout.zone ? 'no-prompt-box' : !layout.zone.some(Boolean) ? 'zone-empty' : 'never-stable';
+      if (now() > deadline || closingFileList && fileListOpen(screen)) break;
+      equalReads = layout.zone?.join('\n') === previous?.zone?.join('\n') ? equalReads + 1 : 1;
+      const sameAbove = previous?.above === layout.above;
       previous = layout;
+      if (!layout.zone?.some(Boolean)) continue;
+      const matches = (closingFileList || equalReads >= 2 && sameAbove)
+        && sameAboveTail(above, layout.above) && typedAsOne(typed, layout.zone);
+      if (!matches && equalReads < 3) continue;
+      p.failure = 'record-changed';
+      if (!matches && !await p.unchanged()) break;
+      if (fileListOpen(screen)) {
+        await command(gate, 'send-text', args, p.unchanged, ' ');
+        closingFileList = true;
+        delay = 300;
+        continue;
+      }
+      await command(gate, 'send-key', ['enter'], async () => {
+        if (!await p.unchanged()) return false;
+        returned?.();
+        return true;
+      });
+      return;
     }
-    if (!stable || !verified(stable.layout)) throw new Error('agy typed text could not be verified');
-    if (fileListOpen(stable.screen)) {
-      await command(gate, 'send-text', args, p.unchanged, ' ');
-      await wait(300);
-      const screen = await p.screen();
-      if (!verified(p.layout(screen)) || fileListOpen(screen)) throw new Error('agy typed text could not be verified');
-    }
-    await command(gate, 'send-key', ['enter'], async () => {
-      if (!await p.unchanged()) return false;
-      returned?.();
-      return true;
-    });
+    throw new Error('agy typed text could not be verified');
   }
 
   // Windows: the helper types only on a positive match of the empty prompt (advisor W3); no match leaves the message queued, and
@@ -260,8 +290,8 @@ export function createAgyHost({ id, pid, mailbox, read, kittyDelivery, focus = a
     return true;
   }
 
-  // A failure before typing leaves the message queued. If the text does not verify, it stays unsent in the prompt box,
-  // without a retry.
+  // Before typing, a failure leaves the message queued. In kitty, Enter needs a stable, nonempty prompt
+  // and the same idle session record. If this check fails, leave the draft without a retry.
   async function paste(item: Waiting, gate: AgyRecord): Promise<boolean> {
     if (consoleInput) return typeInConsole(item, gate);
     if (!kittyDelivery || !item.message || !oldEnough(gate, now())) return false;
@@ -284,6 +314,7 @@ export function createAgyHost({ id, pid, mailbox, read, kittyDelivery, focus = a
     } catch {
       if (!item.typingStarted) return false;
       if (closed || item.returnedAt !== undefined) return true; // Return may already have reached the prompt.
+      await logFailure(p.failure, item.text);
       settle(item, 'withdrawn', 'paste-unverified');
     }
     return true;
