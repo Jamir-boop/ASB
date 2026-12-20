@@ -870,6 +870,9 @@ fun SessionsScreen(
                 SessionChip("Clear filters", selected = false, description = "Clear filters", button = true,
                     onClick = { viewModel.setFilter(Filter(query = state.filter.query)) })
             }
+            if (!state.offline && state.dashboard != null) {
+                InboxStrip(viewModel, state.engine, state.lastUpdateMs, covered)
+            }
             HorizontalDivider(thickness = 1.dp, color = hexColor(palette.divider))
             OfflineBand(state.offline, animationsOff, offlineBandAge(state.lastUpdateMs, nowMs), !state.refreshing, viewModel::refresh)
         }

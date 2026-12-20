@@ -75,6 +75,25 @@ class AsbApiTest {
         throw AssertionError()
     }
 
+    @Test fun connectorInboxReadsOnlyWaitingAccounts() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"accounts":[{"label":"demo","app":"chatgpt","appName":"ChatGPT",
+            "title":"Demo","waiting":2,"oldestAtMs":1766000000000,"newestAtMs":1766000001000,"from":["build","docs"]},
+            {"label":"empty","waiting":0,"oldestAtMs":null},{"label":"missing"},{}]}"""))
+        val account = api().connectorInbox("").single()
+        assertEquals("/phone/v1/connector/inbox", server.takeRequest().path)
+        assertEquals(local.asb.companion.data.InboxAccount("demo", "chatgpt", "ChatGPT", "Demo", 2,
+            1766000000000, 1766000001000, listOf("build", "docs")), account)
+    }
+
+    @Test fun emptyOrUnavailableConnectorInboxIsHidden() = runBlocking {
+        for (response in listOf(MockResponse().setBody("""{"accounts":[]}"""), MockResponse().setBody("{}"),
+            MockResponse().setResponseCode(404), MockResponse().setResponseCode(403))) {
+            server.enqueue(response)
+            assertTrue(api().connectorInbox("").isEmpty())
+        }
+        assertEquals(4, server.requestCount)
+    }
+
     @Test fun matchingPinUsesTls13AndBearer() = runBlocking {
         server.enqueue(MockResponse().setBody(hello))
         assertEquals("Test PC", api().hello().serverName)

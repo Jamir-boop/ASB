@@ -27,6 +27,8 @@ import kotlinx.serialization.json.putJsonArray
 import local.asb.companion.data.ActivityUsage
 import local.asb.companion.data.AsbJson
 import local.asb.companion.data.ChatReply
+import local.asb.companion.data.ConnectorInbox
+import local.asb.companion.data.InboxAccount
 import local.asb.companion.data.Dashboard
 import local.asb.companion.data.Endpoint
 import local.asb.companion.data.Engine
@@ -254,6 +256,13 @@ class AsbApi(
         },
             // Only a full 200 reply gives a snapshot to keep.
             response.etag.takeIf { response.code == 200 }, response.engine)
+    }
+
+    suspend fun connectorInbox(engine: String): List<InboxAccount> = try {
+        val reply = request("connector", "inbox", only = engine)
+        decode<ConnectorInbox>(reply.body).accounts.filter { it.waiting > 0 && it.label.isNotBlank() }
+    } catch (cause: AsbError.Server) {
+        if (cause.code == 404 || cause.code == 403) emptyList() else throw cause
     }
 
     suspend fun action(id: String, action: String, body: String = "{}", engine: String = ""): JsonObject {

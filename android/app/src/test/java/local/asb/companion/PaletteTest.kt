@@ -27,6 +27,7 @@ import local.asb.companion.data.statusTextOn
 import local.asb.companion.data.usageTokenRamp
 import local.asb.companion.ui.activityColorsOf
 import local.asb.companion.ui.asbColorScheme
+import local.asb.companion.ui.onInboxAccent
 import local.asb.companion.ui.hex
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -169,6 +170,13 @@ class PaletteTest {
         for (palette in listOf(Palette(), Palette(background = "#888888", text = "#000000"))) {
             assertEquals(activityColorsOf(palette).error, asbColorScheme(palette).error)
         }
+    }
+
+    @Test fun inboxUsesThePcAccentAndContrastingInk() {
+        val palette = Palette("custom", "#222226", "#ffffff", "#8ff0a4")
+        assertEquals(Color(0xFF8FF0A4), asbColorScheme(palette).primary)
+        assertEquals(Color(0xFF222226), onInboxAccent(palette))
+        assertEquals(Color.White, onInboxAccent(palette.copy(accent = "#333333")))
     }
 
     @Test fun snackbarRolesFollowTheBackgroundAndText() {

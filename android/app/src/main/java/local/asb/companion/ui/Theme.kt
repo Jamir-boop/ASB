@@ -115,6 +115,9 @@ internal fun activityColorsOf(palette: Palette): ActivityColors {
     )
 }
 
+internal fun onInboxAccent(palette: Palette): Color =
+    hexColor(statusTextOn(palette.background, palette.accent, palette.text))
+
 // The desktop is dark only, so the app is too: one dark scheme from the PC palette, no dynamic color.
 internal fun asbColorScheme(palette: Palette): ColorScheme {
     val background = hexColor(palette.background)
