@@ -20,6 +20,7 @@ Keep the token in the client server process. Never put it in a browser page, a l
 Use GET without a token or an Origin header:
 
 - `/api/dashboard`
+- `/api/connector/inbox`
 - `/api/events` (server-sent events)
 - `/api/activity/usage?period=91d`
 - `/api/activity/messages?period=30d&text=0`
@@ -32,6 +33,9 @@ The client reads these row fields from `/api/dashboard`:
 `id`, `title`, `projectName`, `machineName`, `providerLabel`, `provider`, `surface`, `state`, `updatedAtMs`, `workingSinceMs`, `limitResetsAtMs`, `pinned`, `pinIndex`, `muted`, `mutedAtMs`, `mutedUntilMs`, `unread`, `pending`, `alert`, `archived`, `drawer`, `drawerUntilMs`, `remote`, `canOpen`, `canResume`, `openChoice`, `discardResult`, `lastOutcome`, `questionPending`, `questionAttention`, `actionRequired`, and `actionAttention`.
 
 `drawerUntilMs` is the end time in milliseconds. It is 0 for Always or a row outside the drawer.
+
+`GET /api/connector/inbox` gives `accounts[]` in label order. Each item has `label`, `app`, `appName`, `title`, `waiting`, `oldestAtMs`, `newestAtMs`, and `from`.
+`waiting` is the message count. Both times are null at zero. `from` gives up to five distinct sender names, newest first. The reply has no message text or secrets.
 
 The client tile is a manual copy of the board design at `831c7f7`. Board design changes do not update the tile.
 

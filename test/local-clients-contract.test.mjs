@@ -49,13 +49,14 @@ async function board(t) {
   return { dashboard, get, server };
 }
 
-test('local clients read the dashboard row fields, activity reports and panel without credentials', async (t) => {
+test('local clients read the dashboard row fields, activity reports, inbox summary and panel without credentials', async (t) => {
   const { dashboard, get } = await board(t);
   for (const [field, type] of ROW_FIELDS) {
     const rows = dashboard.threads.filter((row) => Object.hasOwn(row, field));
     assert.ok(rows.length, `Missing dashboard field: ${field}`);
     for (const row of rows) assert.equal(typeof row[field], type, `${row.id}.${field}`);
   }
+  assert.ok(Array.isArray((await (await get('/api/connector/inbox')).json()).accounts));
   for (const route of ['/api/activity/usage?period=91d', '/api/activity/messages?period=30d&text=0', '/api/panel']) {
     await (await get(route)).json();
   }

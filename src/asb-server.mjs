@@ -1770,11 +1770,16 @@ export function createAsbServer({
         watcher?.on('error', () => { watcher?.close(); watcher = null; });
       }
       reading = true;
-      const current = JSON.stringify(await connectorInboxSummary(env, platform, now()));
-      if (!stopped && current !== previous) snapshot.broadcastEvent('dashboard', { reason: 'connector-inbox' });
-      previous = current;
-      reading = false;
-      if (pending) { pending = false; scan(); }
+      try {
+        const current = JSON.stringify(await connectorInboxSummary(env, platform, now()));
+        if (!stopped && current !== previous) snapshot.broadcastEvent('dashboard', { reason: 'connector-inbox' });
+        previous = current;
+      } catch {
+        // Keep the last summary and retry on the next event or timer. Never log connector data.
+      } finally {
+        reading = false;
+        if (pending) { pending = false; scan(); }
+      }
     }
     const timer = setInterval(scan, 5000);
     stopInboxWatch = () => { stopped = true; clearInterval(timer); watcher?.close(); };
