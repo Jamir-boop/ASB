@@ -5156,6 +5156,7 @@ class ActivityFixture:
         WidgetCheck.setUpClass.__func__(cls)
 
     drain = WidgetCheck.drain
+    drain_until = WidgetCheck.drain_until
     held_popover_click = WidgetCheck.held_popover_click
     check_popover_lifetime = WidgetCheck.check_popover_lifetime
     capture = WidgetCheck.capture
@@ -5941,6 +5942,8 @@ class MessagesWindowCheck(ActivityFixture, unittest.TestCase):
         self.assertIn(f'<span foreground="{asb.status_text_on(window.palette, "not-sent", window.palette["win"])}">1 not sent</span>',
                       window.thread_counts.get_label())
         self.assertTrue(window.table.proxies[("pin", "parser-review")].has_focus())
+        # The other blocks go in at idle: wait for all of them, so the first block is the oldest message.
+        self.drain_until(lambda: not window.thread_steps_left())
         first = next(iter(window.thread_blocks))
         record = next(record for record in self.records() if record[0] == first)
         self.assertEqual(self.labels(window.thread_blocks[first])[0], ("To " + record[2]) if record[1] == "parser-review" else ("From " + record[1]))
