@@ -41,6 +41,7 @@ function fixture(kittyDelivery = true, listenOn = 'unix:/fake/kitty.sock', provi
   const setScreen = (text: string) => { view = text; };
   let afterRead: (() => Promise<unknown>) | undefined;
   let afterPaste: (() => void) | undefined;
+  let onProofWait: (() => void) | undefined;
   let validFocus = true;
   const runStop = () => takeAgyMailbox({ conversationId: id }, env);
   const makeHost = () => createAgyHost({ id, pid: process.pid, state: root, mailbox, now: () => time, read: async () => record,
@@ -51,6 +52,7 @@ function fixture(kittyDelivery = true, listenOn = 'unix:/fake/kitty.sock', provi
       if (args[3] === 'get-text') await afterRead?.();
       return view;
     }, wait: async ms => {
+      if (ms === 100) { time += ms; onProofWait?.(); return; }
       if (!pasted.length) { expect(ms).toBe(300); time += ms; return; }
       expect(ms).toBe(pasted.length > 1 && calls.at(-1)?.[3] === 'send-text' ? 300 : 150);
       time += ms;
@@ -61,6 +63,7 @@ function fixture(kittyDelivery = true, listenOn = 'unix:/fake/kitty.sock', provi
   return { root, mailbox, base, id, env, host, makeHost, update, calls, pasted, setScreen, runStop, close: () => rmSync(root, { recursive: true, force: true }),
     checks: () => checks, now: () => time, advance: (ms: number) => time += ms, poll: () => host.poll(record),
     beforeGetText: (fn: typeof afterRead) => { afterRead = fn; }, afterPaste: (fn: typeof afterPaste) => { afterPaste = fn; },
+    onProofWait: (fn: () => void) => { onProofWait = fn; },
     invalidateTarget: () => { validFocus = false; } };
 }
 
@@ -1171,4 +1174,41 @@ linux('Enter without turn proof logs only the text shape', async () => {
     await f.poll();
     expect(readFileSync(join(f.root, 'kitty-verify.log'), 'utf8')).toBe(`${new Date(f.now()).toISOString()} agy enter-no-turn ${body.length} 2\n`);
   } finally { await f.host.close(); f.close(); }
+});
+
+for (const scenario of ['Enter', 'taken mailbox', 'no proof']) linux(`mcode keeper close waits for turn proof: ${scenario}`, async () => {
+  const mailbox = scenario === 'taken mailbox', proven = scenario !== 'no proof';
+  const f = fixture(!mailbox, 'unix:/fake/kitty.sock', 'mcode');
+  const sender = await fixtureSender(f);
+  const state = join(f.root, 'state');
+  let host = f.host;
+  let bridge = new Bridge(f.id, f.env.CLAUDE_CONFIG_DIR, state, '', host);
+  try {
+    await bridge.start(f.root, f.root);
+    await bridge.setPolicy('hold');
+    const id = await sender.transmit(bridge, 'keeper input', 'held');
+    await bridge.setPolicy('accept');
+    f.setScreen(mcodeEmpty);
+    f.afterPaste(() => f.setScreen(mcodePaste(f.pasted.at(-1)!.replaceAll('\n', ' '))));
+    await f.poll();
+    if (mailbox) expect(await f.runStop()).toContain('keeper input');
+    const start = f.now();
+    f.onProofWait(() => {
+      if (proven && f.now() === start + 300) f.update({ event: 'PreInvocation', state: 'working', stateAtMs: f.now() });
+    });
+    await host.close();
+    await bridge.updateRuntime(agyRuntime(undefined));
+    expect(f.now() - start).toBe(proven ? 300 : 2000);
+    expect(bridge.status().messages.find(row => row.id === id)?.status).toBe(proven ? 'accepted' : 'unknown');
+    expect(bridge.status().unreadCount).toBe(0);
+    await bridge.close();
+    host = f.makeHost();
+    bridge = new Bridge(f.id, f.env.CLAUDE_CONFIG_DIR, state, '', host);
+    await bridge.start(f.root, f.root);
+    f.setScreen(mcodeEmpty);
+    await host.poll(f.update({ event: 'Stop', state: 'idle', stateAtMs: f.now() - 2000 }));
+    expect(f.calls.filter(args => args.at(-1) === 'enter')).toHaveLength(mailbox ? 0 : 1);
+    expect(existsSync(`${f.base}.msg`)).toBe(false);
+    expect(sender.receipts().filter(row => row.orig_msg_id === id).map(row => row.status)).toEqual(proven ? ['held', 'delivered'] : ['held']);
+  } finally { await host.close(); await bridge.close(); await sender.close(); f.close(); }
 });

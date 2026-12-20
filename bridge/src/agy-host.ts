@@ -165,11 +165,11 @@ export function createAgyHost({ id, pid, state, mailbox, read, kittyDelivery, fo
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') return; }
     if (!await privateAgyMailbox(mailbox)) return;
     const temp = `${base}.msg.${randomUUID()}.tmp`;
-    item.checkpoint?.(null);
     try {
       await writeFile(temp, JSON.stringify({ id: item.id, text: item.text }), { flag: 'wx', mode: 0o600 });
       const queued = new Date(item.expires - AGY_MAILBOX_TTL_MS);
       await utimes(temp, queued, queued);
+      item.checkpoint?.(null);
       await link(temp, `${base}.msg`);
       item.published = true;
     } catch { item.checkpoint?.(item.expires); } // The Stop hook could not claim an unpublished file.
@@ -423,10 +423,27 @@ export function createAgyHost({ id, pid, state, mailbox, read, kittyDelivery, fo
     },
     async close() {
       closed = true;
-      for (const item of [...waiting]) {
-        if (item.typingStarted || (item.published && !await withdraw())) settle(item, 'lost');
-        else if (item.published) item.checkpoint?.(item.expires);
+      // Enter can start the next MCP receiver before the hook records the turn. Only check proof here.
+      for (const item of waiting) {
+        if (item.published && item.takenAt === undefined && await withdraw()) {
+          item.published = undefined;
+          item.checkpoint?.(item.expires);
+        }
       }
+      const deadline = now() + 2000;
+      for (let attempt = 0; attempt <= 20; attempt++) {
+        const pending = waiting.filter(item => item.returnedAt !== undefined || item.published);
+        if (!pending.length || now() >= deadline) break;
+        if (attempt) await wait(Math.min(100, deadline - now()));
+        let timer: ReturnType<typeof setTimeout>;
+        const timeout = new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), Math.max(0, deadline - now())); });
+        const record = await Promise.race([read().catch(() => undefined), timeout]).finally(() => clearTimeout(timer));
+        for (const item of pending) {
+          if (item.published) await followMailbox(item, record);
+          else if (item.returnedAt !== undefined && proof(record, item.returnedAt)) settle(item, 'consumed');
+        }
+      }
+      for (const item of [...waiting]) if (item.typingStarted || item.published) settle(item, 'lost');
       waiting.length = 0;
       await cleanAgyMailbox(mailbox, id);
     },
