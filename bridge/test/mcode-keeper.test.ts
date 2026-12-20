@@ -1,9 +1,10 @@
 import { expect, test } from 'bun:test';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { Database } from 'bun:sqlite';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { agyProcessStart } from '../../src/antigravity-data.mjs';
-import { mcodeBridgeId } from '../../src/mcode-live.mjs';
+import { mcodeBridgeId, mcodeRecordsDir } from '../../src/mcode-live.mjs';
 import { peers } from '../src/claude';
 import { bindMcode } from '../src/mcode';
 import { keeperEnv, keeperFile, keeperParent, mcodeState } from '../src/mcode-keeper';
@@ -57,7 +58,8 @@ for await (const chunk of Bun.stdin.stream()) {
       child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {
         protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } } }) + '\\n');
       child.stdin.flush();
-      await child.stdout.getReader().read();
+      const reply = await child.stdout.getReader().read();
+      if (!JSON.parse(new TextDecoder().decode(reply.value)).result?.serverInfo) throw new Error('Initialize failed');
       await Bun.write('child', String(child.pid));
     } else if (command === '-') children.shift().stdin.end();
   }
@@ -109,7 +111,30 @@ for (const end of ['parent', 'bundle', 'before-parent', 'before-bundle']) linux(
       await expect(bridge.sendMessage(mcodeBridgeId(session), 'retry me')).rejects.toThrow('unavailable');
       expect(bridge.status().messages).toEqual([]);
     }
-    command('+');
+    if (end === 'parent') {
+      // The Stop hook takes the input, but mcode only starts its turn after initialize succeeds.
+      await sender.tick();
+      const bridge = sender.current(undefined);
+      const sent = await bridge.sendMessage(mcodeBridgeId(session), 'keeper delivery');
+      const mailbox = join(root, 'asb-mcode-mailbox', session);
+      await until(() => existsSync(`${mailbox}.msg`));
+      // Model an input released from hold, which requires a delivered receipt.
+      const db = new Database(join(state, `${mcodeBridgeId(session)}.sqlite`));
+      try { db.run('UPDATE messages SET released_from_hold=1 WHERE id=?', [sent.messageId]); }
+      finally { db.close(); }
+      const input = JSON.parse(readFileSync(`${mailbox}.msg`, 'utf8'));
+      expect(input.text).toContain('keeper delivery');
+      rmSync(`${mailbox}.msg`);
+      writeFileSync(`${mailbox}.taken`, input.id, { mode: 0o600 });
+      command('+');
+      await until(() => child() > 0 && child() !== second);
+      expect(receiver()?.pid).toBe(keeper);
+      const records = mcodeRecordsDir(env, root);
+      mkdirSync(records, { recursive: true, mode: 0o700 });
+      writeFileSync(join(records, `${session}.json`), JSON.stringify({ ...parentId, conversationId: session, workspace: root,
+        event: 'PreInvocation', state: 'working', stateAtMs: Date.now(), createdAtMs: Date.now() }), { mode: 0o600 });
+      await until(() => bridge.status().messages[0]?.status === 'delivered');
+    } else command('+');
     await until(() => !existsSync(path) && receiver()?.pid === child());
     if (end === 'bundle') {
       const bridge = sender.current(undefined);
@@ -119,6 +144,10 @@ for (const end of ['parent', 'bundle', 'before-parent', 'before-bundle']) linux(
     command('-');
     await until(() => existsSync(path) && !!receiver() && receiver()?.pid !== child());
     const last = receiver()!.pid;
+    if (end === 'parent') {
+      expect(sender.current(undefined).status().messages).toHaveLength(1);
+      expect(existsSync(join(root, 'asb-mcode-mailbox', `${session}.msg`))).toBe(false);
+    }
     if (end === 'parent') parent.kill(); else rmSync(bundle);
     await until(() => !existsSync(path) && !receiver());
     for (let i = 0; i < 100 && await agyProcessStart(last); i++) await Bun.sleep(20);
