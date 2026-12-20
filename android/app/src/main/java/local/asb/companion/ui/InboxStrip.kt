@@ -23,7 +23,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -36,8 +35,6 @@ import androidx.core.net.toUri
 import kotlinx.coroutines.delay
 import local.asb.companion.R
 import local.asb.companion.data.InboxAccount
-
-private val InboxGold = Color(0xffffbb00)
 
 @Composable
 internal fun InboxStrip(viewModel: SessionsViewModel, engine: String, updated: Long, covered: Boolean) {
@@ -59,12 +56,12 @@ internal fun InboxStrip(viewModel: SessionsViewModel, engine: String, updated: L
             Row(Modifier.clip(CircleShape).clickable(role = Role.Button) {
                 selected = if (active) null else account.label
             }.clearAndSetSemantics { contentDescription = description }.padding(vertical = 7.dp)
-                .border(1.dp, if (active) InboxGold else colors.outline, CircleShape)
+                .border(1.dp, if (active) colors.primary else colors.outline, CircleShape)
                 .heightIn(min = 34.dp).padding(horizontal = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
                 InboxMark(account.app)
                 Text(account.label, fontSize = 13.sp)
-                Text(account.waiting.toString(), color = InboxGold, fontSize = 13.sp)
+                Text(account.waiting.toString(), color = colors.primary, fontSize = 13.sp)
             }
         }
     }
@@ -122,7 +119,7 @@ private fun InboxSheet(account: InboxAccount, nowMs: Long, dismiss: () -> Unit) 
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilledTonalButton(colors = ButtonDefaults.filledTonalButtonColors(containerColor = colors.surface,
-                    contentColor = if (copiedAt == 0L) colors.onSurface else InboxGold), modifier = Modifier.weight(1f), onClick = {
+                    contentColor = if (copiedAt == 0L) colors.onSurface else colors.primary), modifier = Modifier.weight(1f), onClick = {
                     context.getSystemService(ClipboardManager::class.java)?.let {
                         it.setPrimaryClip(ClipData.newPlainText(clipLabel, prompt))
                         copiedAt = SystemClock.uptimeMillis()
@@ -142,7 +139,9 @@ private fun InboxSheet(account: InboxAccount, nowMs: Long, dismiss: () -> Unit) 
 @Composable
 private fun RowScope.OpenAppButton(label: Int, packageName: String, url: String) {
     val context = LocalContext.current
-    Button(colors = ButtonDefaults.buttonColors(containerColor = InboxGold, contentColor = Color.Black),
+    val palette = LocalPalette.current
+    Button(colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary,
+        contentColor = onInboxAccent(palette)),
         modifier = Modifier.weight(1f), onClick = {
         val intent = context.packageManager.getLaunchIntentForPackage(packageName) ?: Intent(Intent.ACTION_VIEW, url.toUri())
         try {
