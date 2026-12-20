@@ -42,7 +42,7 @@ const remoteRefusals: Record<'machine-offline' | 'too-large' | 'rate-limited' | 
   refused: machine => `${machine} refused the message. Nothing sent.`,
 };
 
-// A deadline marks input that the next agy receiver can deliver without a duplicate.
+// A deadline permits replay. NULL marks a possible handover to agy or mcode, so never replay it.
 export type AgyQueue = { expiresAt: number | null; checkpoint(expiresAt: number | null): void };
 
 // Policy, receipts, idle notices, limits, and hop chains stay in Bridge and do not depend on the host.
@@ -177,6 +177,10 @@ export class Bridge {
     };
   }
 
+  private get usesAgyQueue() {
+    return this.host.transport === 'agy' || this.host.transport === 'mcode';
+  }
+
   private exclusive<T>(operation: () => Promise<T>): Promise<T> {
     const result = this.serial.then(operation);
     this.serial = result.catch(() => {});
@@ -283,13 +287,14 @@ export class Bridge {
         extra: this.host.extraRow,
       });
       if (this.closing) throw new Error('Receiver is closing');
-      if (this.host.transport === 'agy' || this.host.transport === 'mcode') {
+      if (this.usesAgyQueue) {
         // Only rows with a checkpoint are safe to resume. Do not route them or admit them a second time.
         for (const message of this.db.query<Message & { desktop_input_id: string }, []>(`SELECT * FROM messages WHERE direction='in' AND status='accepted'
-          AND expires_at IS NOT NULL AND desktop_input_id IS NOT NULL ORDER BY expires_at,rowid`).all()) {
+          AND (awaiting_input=1 OR kind<>'message') AND expires_at IS NOT NULL AND desktop_input_id IS NOT NULL ORDER BY created_at,id`).all()) {
           if (this.closing) break;
           await this.deliverToHost(message, message.desktop_input_id);
         }
+        if (!this.closing) await this.syncInputs();
       }
       for (const message of this.db.query<Message, []>("SELECT * FROM messages WHERE direction='in' AND status='pending' ORDER BY created_at,rowid").all()) {
         if (this.closing) break;
@@ -313,7 +318,7 @@ export class Bridge {
     })();
     this.registration?.update(state.status, renamed);
     if (this.listener) return this.exclusive(async () => {
-      if (state.status === 'idle' || this.host.transport === 'agy') await this.syncInputs();
+      if (state.status === 'idle' || this.usesAgyQueue) await this.syncInputs();
       await this.flushIdle();
     }).catch(() => console.error('Inbound state update failed.'));
   }
@@ -343,7 +348,7 @@ export class Bridge {
     const delivered: Message[] = [];
     const withdrawn = this.db.transaction(() => {
       for (const input of inputs.consumed) {
-        if (this.host.transport === 'agy' || this.host.transport === 'mcode') {
+        if (this.usesAgyQueue) {
           const released = this.db.query<Message, [string | null]>(
             "SELECT * FROM messages WHERE direction='in' AND desktop_input_id=? AND status='accepted' AND released_from_hold=1 AND awaiting_input=1",
           ).get(input.clientId);
@@ -814,7 +819,7 @@ export class Bridge {
       const full = message.kind === 'message' && this.unreadCount() >= 50;
       const result = this.db.run("UPDATE messages SET status=?,awaiting_input=?,drop_reason=?,desktop_input_id=?,released_from_hold=? WHERE id=? AND status IN ('pending','held')",
         [full ? 'dropped' : 'submitting', !full && message.kind === 'message' ? 1 : 0, full ? 'queue-full' : null, full ? null : inputId,
-          this.host.transport === 'agy' && message.status === 'held' ? 1 : 0, message.id]);
+          this.usesAgyQueue && message.status === 'held' ? 1 : 0, message.id]);
       return result.changes ? full ? 'full' : 'claimed' : 'unchanged';
     }).immediate();
     if (claim === 'unchanged') return;
@@ -838,13 +843,13 @@ export class Bridge {
         const embedInput = this.host.transport === 'app-server' ? inputId : undefined;
         text = `${peerHeader(sessionId, name, embedInput)}\n${body}`;
       }
-      const agyQueue = this.host.transport === 'agy' ? {
+      const agyQueue = this.usesAgyQueue ? {
         expiresAt: message.expires_at,
         checkpoint: (expiresAt: number | null) => { this.db.run('UPDATE messages SET expires_at=? WHERE id=?', [expiresAt, message.id]); },
       } : undefined;
       const result = await this.host.deliver(inputId, text, message.kind === 'message', agyQueue, Boolean(message.phone_input));
       this.db.run('UPDATE messages SET status=?,turn_id=? WHERE id=?', [result.status, result.turnId, message.id]);
-      if (message.status === 'held' && this.host.transport !== 'agy') await this.receipt(message, 'delivered');
+      if (message.status === 'held' && !this.usesAgyQueue) await this.receipt(message, 'delivered');
     } catch (error) {
       if (error instanceof DeliveryRefused) {
         this.db.run("UPDATE messages SET status='dropped',drop_reason='delivery-refused',awaiting_input=0,expires_at=NULL WHERE id=?", [message.id]);

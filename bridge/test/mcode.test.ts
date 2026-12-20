@@ -185,3 +185,27 @@ test('Windows withdraws a message whose typed text did not verify, and types not
   await g.poll();
   expect(g.calls).toEqual([]);
 });
+
+test('Windows marks before the console helper, restores only on no keys, and never retries an uncertain helper', async () => {
+  let now = 10_000;
+  const record: AgyRecord = { ...identity, conversationId: id, workspace: '/work/demo', state: 'idle', event: 'Stop', stateAtMs: 1, createdAtMs: 1 };
+  const marks: (number | null)[] = [];
+  let attempts = 0;
+  const host = createAgyHost({ id, pid: process.pid, mailbox: null, read: async () => record, kittyDelivery: false,
+    provider: 'mcode', now: () => now, consoleInput: async () => {
+      attempts++;
+      if (attempts > 1) throw new Error('helper interrupted');
+      return { typed: false, complete: false, ok: false, reason: '', after: null };
+    } });
+  const input = randomUUID();
+  await host.deliver(input, 'test', true, { expiresAt: 100_000, checkpoint: deadline => marks.push(deadline) });
+  await host.poll(record);
+  expect(marks).toEqual([100_000, null, 100_000]);
+  now += 10_000;
+  await host.poll(record);
+  await host.poll(record);
+  expect(marks).toEqual([100_000, null, 100_000, null]);
+  expect(attempts).toBe(2);
+  expect((await host.inputs([input])).lost).toEqual([{ id: input, clientId: input }]);
+  await host.close();
+});

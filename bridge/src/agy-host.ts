@@ -165,16 +165,14 @@ export function createAgyHost({ id, pid, state, mailbox, read, kittyDelivery, fo
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') return; }
     if (!await privateAgyMailbox(mailbox)) return;
     const temp = `${base}.msg.${randomUUID()}.tmp`;
+    item.checkpoint?.(null);
     try {
       await writeFile(temp, JSON.stringify({ id: item.id, text: item.text }), { flag: 'wx', mode: 0o600 });
       const queued = new Date(item.expires - AGY_MAILBOX_TTL_MS);
       await utimes(temp, queued, queued);
-      // After publication the Stop hook can claim the file. Do not replay it without a successful withdrawal.
-      item.checkpoint?.(null);
-      try { await link(temp, `${base}.msg`); }
-      catch { item.checkpoint?.(item.expires); return; }
+      await link(temp, `${base}.msg`);
       item.published = true;
-    } catch { /* Another file or an unavailable mailbox: keep waiting. */ }
+    } catch { item.checkpoint?.(item.expires); } // The Stop hook could not claim an unpublished file.
     finally { await remove(temp); }
   }
 
@@ -283,12 +281,14 @@ export function createAgyHost({ id, pid, state, mailbox, read, kittyDelivery, fo
     if (!item.message || !oldEnough(gate, now()) || now() < (item.retryAt ?? 0) || gate.agyPid === undefined) return false;
     const current = await read();
     if (closed || !current || !sameEvent(gate, current) || !oldEnough(current, now())) return false;
-    const result = await consoleInput!(gate, item.text);
+    item.checkpoint?.(null);
+    const result = await consoleInput!(gate, item.text).catch(() => null);
+    if (!result) { settle(item, 'lost'); return true; }
     if (!result.typed) {
+      item.checkpoint?.(item.expires);
       item.retryAt = now() + CONSOLE_RETRY_MS;
       return false;
     }
-    item.checkpoint?.(null);
     item.typingStarted = true;
     if (result.complete) item.returnedAt = now(); // Enter went out: the PreInvocation proof decides.
     else settle(item, 'withdrawn', 'paste-unverified');
@@ -397,7 +397,10 @@ export function createAgyHost({ id, pid, state, mailbox, read, kittyDelivery, fo
       const pollItem = async (item: Waiting) => {
         if (item.returnedAt !== undefined) {
           if (proof(record, item.returnedAt)) settle(item, 'consumed');
-          else if (now() >= item.returnedAt + PROOF_MS) settle(item, 'lost');
+          else if (now() >= item.returnedAt + PROOF_MS) {
+            settle(item, 'lost');
+            await logFailure('enter-no-turn', item.text);
+          }
           return;
         }
         if (item.published && await followMailbox(item, record)) return;

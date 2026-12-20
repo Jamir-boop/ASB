@@ -5,6 +5,7 @@ ASB has its own release series.
 ## Unreleased
 
 - Fixed: ASB Bridge `0.15.4` keeps MiniMax Code sessions reachable after mcode closes the idle MCP server.
+- Fixed: Waiting agy and mcode messages survive a receiver restart.
 
 ## ASB 1.25.0 - 2026-12-20
 

@@ -1105,3 +1105,70 @@ test('typing that scrolls a full screen up keeps the last lines above the prompt
   expect(sameAboveTail('', '')).toBe(true);
   expect(sameAboveTail('one', '')).toBe(false);
 });
+
+for (const provider of ['agy', 'mcode'] as const) linux(`${provider} restores waiting messages in order and receipts only proven input`, async () => {
+  const f = fixture(true, 'unix:/fake/kitty.sock', provider);
+  const sender = await fixtureSender(f);
+  const state = join(f.root, 'state');
+  let host = f.host;
+  let bridge = new Bridge(f.id, f.env.CLAUDE_CONFIG_DIR, state, '', host);
+  const restart = async () => {
+    await bridge.close(); // No graceful host cleanup: only committed checkpoints survive.
+    host = f.makeHost();
+    bridge = new Bridge(f.id, f.env.CLAUDE_CONFIG_DIR, state, '', host);
+    await bridge.start(f.root, f.root);
+  };
+  const tick = async (record: AgyRecord) => {
+    await host.poll(record);
+    await bridge.updateRuntime(agyRuntime(record));
+  };
+  try {
+    await bridge.start(f.root, f.root);
+    await bridge.setPolicy('hold');
+    const expired = await sender.transmit(bridge, 'expired', 'held');
+    const second = await sender.transmit(bridge, 'second', 'held');
+    const first = await sender.transmit(bridge, 'first', 'held');
+    await bridge.setPolicy('accept');
+    const db = new Database(join(state, `${f.id}.sqlite`));
+    try {
+      db.run('UPDATE messages SET expires_at=1 WHERE id=?', [expired]);
+      db.run('UPDATE messages SET created_at=1 WHERE id=?', [first]);
+    } finally { db.close(); }
+    await restart();
+    expect(bridge.status().unreadCount).toBe(2);
+    expect(bridge.status().messages.find(row => row.id === expired)?.status).toBe('dropped');
+    const delivered = () => sender.receipts().filter(row => row.status === 'delivered').map(row => row.orig_msg_id);
+    expect(delivered()).toEqual([]);
+    const idle = async () => {
+      f.setScreen(provider === 'agy' ? screen() : mcodeEmpty);
+      if (provider === 'mcode') f.afterPaste(() => f.setScreen(mcodePaste(f.pasted.at(-1)!.replaceAll('\n', ' '))));
+      await tick(f.update({ event: 'Stop', state: 'idle', stateAtMs: f.now() - 2000 }));
+    };
+    await idle();
+    expect(f.pasted[0]).toContain('first');
+    expect(delivered()).toEqual([]);
+    await tick(f.update({ event: 'PreInvocation', state: 'working', stateAtMs: f.advance(100) }));
+    expect(delivered()).toEqual([first]);
+    f.pasted.length = 0;
+    f.advance(3000);
+    await idle();
+    expect(f.pasted[0]).toContain('second');
+    await restart();
+    await idle();
+    expect(bridge.status().messages.find(row => row.id === second)?.status).toBe('unknown');
+    expect(bridge.status().unreadCount).toBe(0);
+    expect(f.calls.filter(args => args[3] === 'send-key')).toHaveLength(2);
+    expect(delivered()).toEqual([first]);
+  } finally { await host.close(); await bridge.close(); await sender.close(); f.close(); }
+});
+
+linux('Enter without turn proof logs only the text shape', async () => {
+  const f = fixture();
+  try {
+    await f.host.deliver(randomUUID(), body, true);
+    await f.poll();
+    f.advance(5000);
+    await f.poll();
+    expect(readFileSync(join(f.root, 'kitty-verify.log'), 'utf8')).toBe(`${new Date(f.now()).toISOString()} agy enter-no-turn ${body.length} 2\n`);
+  } finally { await f.host.close(); f.close(); }
+});
