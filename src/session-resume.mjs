@@ -83,13 +83,16 @@ async function resumeOnWindows({ provider, externalId, cwd, title }, file, dataD
   if (!binary) return refused(`${name} is not installed.`);
   const quote = (value) => `'${value.replaceAll("'", "''")}'`;
   const profile = pi ? [] : mcodeProfile(dataDir, 'win32').map((value, index) => index ? quote(value) : value);
-  const command = Buffer.from([`& ${quote(binary)} --session ${quote(pi ? file : externalId)}`, ...profile].join(' '), 'utf16le').toString('base64');
+  // The mcode session ID is set only for this one mcode: the tab stays open (-NoExit), and a later mcode there must not take it.
+  const run = [`& ${quote(binary)} --session ${quote(pi ? file : externalId)}`, ...profile].join(' ');
+  const command = Buffer.from(pi ? run : `$env:ASB_MCODE_SESSION = ${quote(externalId)}; ${run}; Remove-Item Env:ASB_MCODE_SESSION -ErrorAction Ignore`,
+    'utf16le').toString('base64');
   const window = pi ? `asb-pi-${externalId.slice(0, 8)}` : `asb-mcode-${externalId.slice(4, 12)}`;
   // wt splits its command line at each `;`, so a folder or a session name must not start a second wt command.
   const wtText = (value) => value.replaceAll(';', '\\;');
   const tabTitle = wtText([...`${pi ? 'Pi' : 'MiniMax Code'}: ${title || ''}`].slice(0, 60).join(''));
   const child = spawn(wt, ['-w', window, 'new-tab', '-d', wtText(cwd), '--title', tabTitle, '--suppressApplicationTitle',
-    pwsh, '-NoExit', '-EncodedCommand', command], { env: { ...process.env, [pi ? 'ASB_PI_WT_WINDOW' : 'ASB_MCODE_WT_WINDOW']: window },
+    pwsh, '-NoExit', '-EncodedCommand', command], { env: { ...process.env, ...(pi ? { ASB_PI_WT_WINDOW: window } : { ASB_MCODE_WT_WINDOW: window }) },
     detached: true, stdio: 'ignore', windowsHide: false });
   await once(child, 'spawn');
   child.unref();
@@ -122,6 +125,7 @@ export async function resumeSession(row, dataDir, {
   const env = { ...process.env };
   if (name === 'claude') env.CLAUDE_CONFIG_DIR = dataDir;
   if (name === 'codex') env.CODEX_HOME = dataDir;
+  if (mcode) env.ASB_MCODE_SESSION = externalId;
   const action = name === 'claude' ? '--resume' : name === 'codex' ? 'resume' : pi || mcode ? '--session' : '--conversation';
   const child = spawn(kitty, ['--directory', cwd, binary, action, pi ? file : externalId,
     ...(mcode ? mcodeProfile(dataDir, platform) : [])], { env, detached: true, stdio: 'ignore' });
