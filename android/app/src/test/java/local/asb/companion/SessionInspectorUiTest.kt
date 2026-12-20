@@ -163,29 +163,43 @@ class SessionInspectorUiTest {
     @Test fun inboxShowsShortAgeAndHandlesMissingDate() {
         val context = RuntimeEnvironment.getApplication()
         val account = local.asb.companion.data.InboxAccount(waiting = 2, oldestAtMs = 1000)
-        assertEquals("2 waiting · oldest 3h", local.asb.companion.ui.inboxMeta(context, account, 10_801_000))
-        assertEquals("2 waiting · oldest 12m", local.asb.companion.ui.inboxMeta(context, account, 721_000))
+        assertEquals("2 · 3h", local.asb.companion.ui.inboxMeta(context, account, 10_801_000))
+        assertEquals("2 · 12m", local.asb.companion.ui.inboxMeta(context, account, 721_000))
         assertEquals("2 waiting", local.asb.companion.ui.inboxMeta(context, account.copy(oldestAtMs = null), 1000))
     }
 
-    @Test fun inboxSheetClosesWhenAccountEmpties() {
-        inbox = """{"accounts":[{"label":"demo","app":"claude-duet","appName":"Claude Duet","title":"Demo",
-            "waiting":2,"from":["build","docs"]},{"label":"second","app":"chatgpt","waiting":1}]}"""
+    @Test fun inboxButtonShowsTotalAndSheetTracksWaitingAccounts() {
+        inbox = """{"accounts":[{"label":"second","app":"chatgpt","appName":"ChatGPT","title":"Work","waiting":1},
+            {"label":"empty","title":"Empty","waiting":0},
+            {"label":"demo","app":"claude-duet","appName":"Claude Duet","title":"Demo",
+            "waiting":2,"from":["build","docs"]}]}"""
         show()
-        val chip = compose.onNodeWithContentDescription("demo, 2 messages waiting")
-        waitFor { chip.isDisplayed() }
-        chip.performClick()
-        waitForText("Claude Duet · Demo")
-        compose.onNodeWithText("From build").assertExists()
-        compose.onNodeWithText("From docs").assertExists()
+        val button = compose.onNodeWithContentDescription("3 messages wait for AI accounts")
+        waitFor { button.isDisplayed() }
+        button.assertHeightIsEqualTo(48.dp).assertWidthIsEqualTo(48.dp)
+        compose.onNodeWithText("3").assertExists()
+        button.performClick()
+        waitForText("Waiting for AI accounts")
+        compose.onNodeWithText("Claude Duet · Demo").assertExists()
+        compose.onNodeWithText("ChatGPT · Work").assertExists()
+        compose.onNodeWithText("Empty").assertDoesNotExist()
+        compose.onNodeWithText("from build, docs").assertExists()
         compose.onNodeWithText("Open Claude").assertExists()
-        compose.onNodeWithText("Copy prompt").performClick()
+        compose.onNodeWithText("Open ChatGPT").assertExists()
+        compose.onAllNodesWithText("Copy prompt")[0].performClick()
         compose.onNodeWithText("Copied").assertExists()
-        inbox = """{"accounts":[{"label":"demo","waiting":0},{"label":"second","app":"chatgpt","waiting":1}]}"""
+        compose.onNodeWithText("Copy prompt").assertExists()
+        inbox = """{"accounts":[{"label":"demo","waiting":0},{"label":"second","app":"chatgpt","waiting":100}]}"""
         compose.runOnIdle { model.refresh() }
-        waitFor { !chip.isDisplayed() }
+        waitForText("99+")
+        compose.onNodeWithContentDescription("100 messages wait for AI accounts").assertExists()
         compose.onNodeWithText("Open Claude").assertDoesNotExist()
-        compose.onNodeWithContentDescription("second, 1 messages waiting").assertExists()
+        compose.onNodeWithText("Open ChatGPT").assertExists()
+        inbox = """{"accounts":[{"label":"second","waiting":0}]}"""
+        compose.runOnIdle { model.refresh() }
+        waitFor { compose.onAllNodesWithText("Waiting for AI accounts").fetchSemanticsNodes().isEmpty() }
+        compose.onNode(hasContentDescription("messages wait for AI accounts", substring = true)).assertDoesNotExist()
+        compose.onNodeWithText("99+").assertDoesNotExist()
     }
 
     @Test fun questionStateIsHeavierThanWorking() {

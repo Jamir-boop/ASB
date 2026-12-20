@@ -797,6 +797,11 @@ fun SessionsScreen(
     fun topBar() {
         val palette = LocalPalette.current
         val connection = connectionText(serverName, state.offline, state.path?.let(::endpointLabel))
+        val inbox: @Composable () -> Unit = {
+            if (!state.offline && state.dashboard != null) {
+                InboxButton(viewModel, state.engine, state.lastUpdateMs, covered)
+            }
+        }
         val settings: @Composable () -> Unit = {
             var mainMenu by remember(covered) { mutableStateOf(false) }
             Box {
@@ -833,6 +838,7 @@ fun SessionsScreen(
                 connectionLabel(Modifier.widthIn(max = 160.dp))
                 searchField(Modifier.width(150.dp), 36.dp, "Search")
                 pills(Modifier.weight(1f))
+                inbox()
                 if (zoom != 100) zoomBadge()
                 settings()
             } else {
@@ -846,6 +852,9 @@ fun SessionsScreen(
                         disc(connection)
                         Spacer(Modifier.width(6.dp))
                         connectionLabel(Modifier.weight(1f))
+                    }
+                    inbox()
+                    if (!searching) {
                         IconButton(onClick = { searchOpened = true; focusSearch = true }) {
                             Icon(Icons.Default.Search, contentDescription = "Search")
                         }
@@ -869,9 +878,6 @@ fun SessionsScreen(
                 }
                 SessionChip("Clear filters", selected = false, description = "Clear filters", button = true,
                     onClick = { viewModel.setFilter(Filter(query = state.filter.query)) })
-            }
-            if (!state.offline && state.dashboard != null) {
-                InboxStrip(viewModel, state.engine, state.lastUpdateMs, covered)
             }
             HorizontalDivider(thickness = 1.dp, color = hexColor(palette.divider))
             OfflineBand(state.offline, animationsOff, offlineBandAge(state.lastUpdateMs, nowMs), !state.refreshing, viewModel::refresh)
