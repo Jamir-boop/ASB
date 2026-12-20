@@ -331,6 +331,11 @@ linux('two relays carry a message, the reply, a receipt, and an offline refusal 
     expect(claude.frames.some(frame => frame.type === 'control' && frame.action === 'peer_message_status' && frame.orig_msg_id === unknownId)).toBe(false);
     engineA.state.offline = false;
 
+    // Beta refreshes in sequence. Its first hidden refresh means no /peers call can race either shutdown of alpha.
+    engineB.state.hidden = true;
+    const reads = engineB.state.listReads;
+    await until(() => engineB.state.listReads > reads, 8000);
+
     // A killed relay leaves rows and sockets; its placeholders exit, and the next relay removes what is left.
     const oldRows = proxyRows(homeA);
     const oldSockets = readdirSync(join(root, 'a', 'relay'));

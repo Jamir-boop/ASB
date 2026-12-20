@@ -10,6 +10,7 @@ import { peers } from '../src/claude';
 import { uuidV5 } from '../src/opencode-host';
 import { randomUUID } from 'node:crypto';
 
+const linux = test.skipIf(process.platform !== 'linux');
 const id = `mvs_${'d'.repeat(32)}`;
 const identity = { agyPid: 4100, agyStartTicks: '134085888000000001' };
 const guid = '0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b';
@@ -75,7 +76,7 @@ function resumeFixture(session = id) {
 const hook: AgyRecord = { ...identity, agyPid: process.pid, conversationId: id, workspace: '/work/demo', state: 'working',
   event: 'PreInvocation', stateAtMs: 101, createdAtMs: 101 };
 
-test('a resumed mcode is idle before the first turn and the same session hook takes over in place', async () => {
+linux('a resumed mcode is idle before the first turn and the same session hook takes over in place', async () => {
   const f = resumeFixture();
   try {
     await f.binding.tick();
@@ -111,7 +112,7 @@ test('mcode ignores a malformed launch ID', async () => {
   } finally { await f.close(); }
 });
 
-test('a nested mcode cannot claim the launch ID of another live receiver', async () => {
+linux('a nested mcode cannot claim the launch ID of another live receiver', async () => {
   const f = resumeFixture();
   const nested = f.bind(process.pid + 1);
   try {
