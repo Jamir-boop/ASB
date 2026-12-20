@@ -1,12 +1,12 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { existsSync, mkdirSync } from 'node:fs';
-import { rename, rm, writeFile } from 'node:fs/promises';
+import { readlink, rename, rm, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
-import { MCODE_WT_SESSION, MCODE_WT_WINDOW, mcodeBridgeId, mcodeProcess, mcodeRecordsDir, mcodeWindowsProcess, mcodeWtFile, readMcodeRecords } from '../../src/mcode-live.mjs';
+import { MCODE_SESSION_ID, MCODE_WT_SESSION, MCODE_WT_WINDOW, mcodeBridgeId, mcodeProcess, mcodeRecordsDir, mcodeWindowsProcess, mcodeWtFile, readMcodeRecords } from '../../src/mcode-live.mjs';
 import { agyProcessStart, windowsProcessStart, type AgyIdentity, type AgyRecord } from '../../src/antigravity-data.mjs';
 import { stateDir } from '../../src/platform-paths.mjs';
 import { mcodeMailboxDir } from '../../src/mcode-mailbox.mjs';
@@ -66,7 +66,10 @@ export function bindMcode({ identity, env, home, kittyDelivery, pid = process.pi
   const state = windows ? join(stateDir(env, 'win32', home), 'asb-bridge', 'mcode') : join(home, '.local', 'state', 'asb-bridge', 'mcode');
   // Windows has no mailbox (no Stop-hook delivery): a message waits in the receiver until the session is idle.
   const mailbox = windows ? null : mcodeMailboxDir(env);
-  const deadline = now() + 30_000;
+  const startedAtMs = now();
+  const deadline = startedAtMs + 30_000;
+  let resumeId = env.ASB_MCODE_SESSION;
+  let resumeRecord: AgyRecord | undefined;
   let receiver: Bound | undefined;
   let polling: Promise<boolean> | undefined;
   let stopped = false;
@@ -75,8 +78,27 @@ export function bindMcode({ identity, env, home, kittyDelivery, pid = process.pi
   let receiverError = identity ? 'Waiting for the mcode SessionStart hook record.' : 'ASB could not find the mcode parent process.';
 
   const live = async () => identity && await startOf(identity.agyPid).catch(() => null) === identity.agyStartTicks;
+  // mcode delays SessionStart until the first turn. Never return to the launch ID after a hook.
+  async function processRecords(identity: AgyIdentity) {
+    const records = matching(await read(), identity);
+    if (records.length) resumeId = undefined;
+    if (!resumeId || !MCODE_SESSION_ID.test(resumeId)) return records;
+    const id = resumeId;
+    // A nested mcode inherits the outer session's environment.
+    if (peers(config).some(peer => peer.pid !== pid && peer.sessionId === mcodeBridgeId(id))) {
+      resumeId = undefined;
+      return records;
+    }
+    if (!resumeRecord) {
+      const workspace = windows ? process.cwd() : await readlink(`/proc/${identity.agyPid}/cwd`).catch(() => null);
+      if (!workspace) return records;
+      const stateAtMs = windows ? Math.floor(Number(identity.agyStartTicks) / 10000) - 11644473600000 : startedAtMs;
+      resumeRecord = { ...identity, conversationId: id, workspace, event: 'SessionStart', state: 'done', stateAtMs, createdAtMs: stateAtMs };
+    }
+    return [resumeRecord];
+  }
   const readBound = async (id: string) => identity && await live() && installed()
-    ? matching(await read(), identity).find(row => row.conversationId === id) : undefined;
+    ? (await processRecords(identity)).find(row => row.conversationId === id) : undefined;
 
   async function release() {
     const old = receiver;
@@ -96,7 +118,7 @@ export function bindMcode({ identity, env, home, kittyDelivery, pid = process.pi
       await release();
       return false;
     }
-    const records = matching(await read(), identity);
+    const records = await processRecords(identity);
     const bound = receiver;
     // An unlabelled child can look like a newer root. Do not replace a live binding on activity alone.
     const record = bound ? records.find(row => row.conversationId === bound.id)

@@ -89,7 +89,7 @@ async function resumeOnWindows({ provider, externalId, cwd, title }, file, dataD
   const wtText = (value) => value.replaceAll(';', '\\;');
   const tabTitle = wtText([...`${pi ? 'Pi' : 'MiniMax Code'}: ${title || ''}`].slice(0, 60).join(''));
   const child = spawn(wt, ['-w', window, 'new-tab', '-d', wtText(cwd), '--title', tabTitle, '--suppressApplicationTitle',
-    pwsh, '-NoExit', '-EncodedCommand', command], { env: { ...process.env, [pi ? 'ASB_PI_WT_WINDOW' : 'ASB_MCODE_WT_WINDOW']: window },
+    pwsh, '-NoExit', '-EncodedCommand', command], { env: { ...process.env, ...(pi ? { ASB_PI_WT_WINDOW: window } : { ASB_MCODE_WT_WINDOW: window, ASB_MCODE_SESSION: externalId }) },
     detached: true, stdio: 'ignore', windowsHide: false });
   await once(child, 'spawn');
   child.unref();
@@ -122,6 +122,7 @@ export async function resumeSession(row, dataDir, {
   const env = { ...process.env };
   if (name === 'claude') env.CLAUDE_CONFIG_DIR = dataDir;
   if (name === 'codex') env.CODEX_HOME = dataDir;
+  if (mcode) env.ASB_MCODE_SESSION = externalId;
   const action = name === 'claude' ? '--resume' : name === 'codex' ? 'resume' : pi || mcode ? '--session' : '--conversation';
   const child = spawn(kitty, ['--directory', cwd, binary, action, pi ? file : externalId,
     ...(mcode ? mcodeProfile(dataDir, platform) : [])], { env, detached: true, stdio: 'ignore' });

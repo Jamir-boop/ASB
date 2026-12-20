@@ -58,6 +58,70 @@ test('the mcode Bridge registers its receiver under the UUID of the mvs_ session
   }
 });
 
+function resumeFixture(session = id) {
+  const root = mkdtempSync(join(tmpdir(), 'asb-mcode-resume-'));
+  const records: AgyRecord[] = [];
+  const env = { HOME: root, XDG_RUNTIME_DIR: root, CLAUDE_CONFIG_DIR: join(root, 'claude'), ASB_MCODE_SESSION: session };
+  const bind = (pid = process.pid) => bindMcode({ identity: { ...identity, agyPid: process.pid }, env, home: root, pid,
+    kittyDelivery: false, windows: false, recordsDir: join(root, 'records'), now: () => 100,
+    read: async () => records, startOf: async () => identity.agyStartTicks });
+  const binding = bind();
+  return { binding, bind, records, async close() {
+    await binding.close();
+    rmSync(root, { recursive: true, force: true });
+  } };
+}
+
+const hook: AgyRecord = { ...identity, agyPid: process.pid, conversationId: id, workspace: '/work/demo', state: 'working',
+  event: 'PreInvocation', stateAtMs: 101, createdAtMs: 101 };
+
+test('a resumed mcode is idle before the first turn and the same session hook takes over in place', async () => {
+  const f = resumeFixture();
+  try {
+    await f.binding.tick();
+    const bridge = f.binding.current(undefined);
+    expect(bridge.threadId).toBe(mcodeBridgeId(id));
+    expect(bridge.status().runtime.status).toBe('idle');
+    f.records.push(hook);
+    await f.binding.tick();
+    expect(f.binding.current(undefined)).toBe(bridge);
+    expect(bridge.status().runtime.status).toBe('busy');
+    f.records.pop();
+    await f.binding.tick();
+    expect(bridge.status().runtime.status).toBe('unknown');
+  } finally { await f.close(); }
+});
+
+test('a newer SessionStart replaces the mcode launch ID', async () => {
+  const f = resumeFixture();
+  try {
+    await f.binding.tick();
+    const other = `mvs_${'e'.repeat(32)}`;
+    f.records.push({ ...hook, conversationId: other, event: 'SessionStart', state: 'idle' });
+    await f.binding.tick();
+    expect(f.binding.current(undefined).threadId).toBe(mcodeBridgeId(other));
+  } finally { await f.close(); }
+});
+
+test('mcode ignores a malformed launch ID', async () => {
+  const f = resumeFixture(id + '0');
+  try {
+    await f.binding.tick();
+    expect(() => f.binding.current(undefined)).toThrow('Waiting');
+  } finally { await f.close(); }
+});
+
+test('a nested mcode cannot claim the launch ID of another live receiver', async () => {
+  const f = resumeFixture();
+  const nested = f.bind(process.pid + 1);
+  try {
+    await f.binding.tick();
+    expect(f.binding.current(undefined).threadId).toBe(mcodeBridgeId(id));
+    await nested.tick();
+    expect(() => nested.current(undefined)).toThrow('Waiting');
+  } finally { await nested.close(); await f.close(); }
+});
+
 test('the mcode Bridge saves no WT file without valid Windows Terminal values', async () => {
   const { root, recordsDir } = await bindOnce({ ASB_MCODE_WT_WINDOW: 'asb-pi-dddddddd', WT_SESSION: 'made-up' });
   try { expect(existsSync(join(recordsDir, `${id}.wt.json`))).toBe(false); }

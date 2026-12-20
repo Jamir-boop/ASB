@@ -156,7 +156,7 @@ test('mcode: Linux opens the session ID and passes only a profile-style source f
   for (const [dataDir, suffix] of [['/home/test/.minimax', []], ['/home/test/.minimax-work', ['--profile', 'work']]]) {
     const spawn = fakeChild((...args) => {
       assert.deepEqual(args, ['/bin/kitty', ['--directory', mcodeRow.cwd, '/bin/mcode', '--session', mcodeRow.externalId, ...suffix],
-        { env: { ...process.env }, detached: true, stdio: 'ignore' }]);
+        { env: { ...process.env, ASB_MCODE_SESSION: mcodeRow.externalId }, detached: true, stdio: 'ignore' }]);
     });
     assert.equal((await resumeSession(mcodeRow, dataDir, { ...io, spawn })).result, 'opened');
   }
@@ -183,7 +183,7 @@ test('mcode: Windows opens a named Windows Terminal window with PowerShell 7, th
         '--suppressApplicationTitle', 'C:\\pwsh.exe', '-NoExit', '-EncodedCommand']);
       assert.equal(Buffer.from(args.at(-1), 'base64').toString('utf16le'),
         `& 'C:\\o''neil\\npm\\mcode.cmd' --session 'mvs_0123abcd000000000000000000000009'${profile}`);
-      assert.deepEqual(options, { env: { ...process.env, ASB_MCODE_WT_WINDOW: 'asb-mcode-0123abcd' }, detached: true, stdio: 'ignore', windowsHide: false });
+      assert.deepEqual(options, { env: { ...process.env, ASB_MCODE_WT_WINDOW: 'asb-mcode-0123abcd', ASB_MCODE_SESSION: row.externalId }, detached: true, stdio: 'ignore', windowsHide: false });
     });
     assert.equal((await resumeSession(row, dataDir, { ...io, platform: 'win32', findExecutable, spawn })).result, 'opened', dataDir);
     assert.ok(spawned);
