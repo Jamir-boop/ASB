@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { INBOX_DROP_MS, ackInbox, queueInboxMessage, readInbox, removeInbox } from '../src/connector-inbox.mjs';
+import { INBOX_DROP_MS, ackInbox, connectorInboxSummary, connectorPath, connectorInboxDir, queueInboxMessage, readInbox, removeInbox } from '../src/connector-inbox.mjs';
 
 async function fixture(t) {
   const home = await mkdtemp(path.join(os.tmpdir(), 'asb-inbox-'));
@@ -112,4 +112,27 @@ test('inbox files are owner-only', { skip: process.platform === 'win32' }, async
   await send('hello');
   assert.equal((await stat(dir)).mode & 0o777, 0o700);
   assert.equal((await stat(file)).mode & 0o777, 0o600);
+});
+
+test('summary lists only account identity and active queue metadata, even with a damaged file', async (t) => {
+  const { dir } = await fixture(t);
+  const env = { XDG_CONFIG_HOME: dir, XDG_STATE_HOME: dir, APPDATA: dir, LOCALAPPDATA: dir };
+  const summary = () => connectorInboxSummary(env, process.platform, INBOX_DROP_MS + 2);
+  assert.deepEqual(await summary(), { accounts: [] });
+  const file = connectorPath(env);
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(file, JSON.stringify({ schema: 2, connectors: {
+    work: { app: 'chatgpt', title: 'Work', secret: 'hidden', deviceId: 'private' }, bad: {},
+  } }));
+  const inbox = connectorInboxDir(env);
+  for (const [index, from] of ['expired', 'a', 'b', 'c', 'd', 'e', 'f', 'e'].entries()) {
+    await queueInboxMessage(inbox, 'work', { from, text: 'private message' }, index + 1);
+  }
+  await writeFile(path.join(inbox, 'bad.json'), 'not json');
+  assert.deepEqual(await summary(), { accounts: [
+    { label: 'bad', app: 'claude-duet', appName: 'Claude Duet', title: 'bad', waiting: 0, oldestAtMs: null, newestAtMs: null, from: [] },
+    { label: 'work', app: 'chatgpt', appName: 'ChatGPT', title: 'Work', waiting: 7, oldestAtMs: 2, newestAtMs: 8, from: ['e', 'f', 'd', 'c', 'b'] },
+  ] });
+  await writeFile(file, '{"secret":"hidden"');
+  assert.deepEqual(await summary(), { accounts: [] });
 });

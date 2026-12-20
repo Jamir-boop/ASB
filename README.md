@@ -139,7 +139,7 @@ With ASB Bridge `0.11.4` or later, the phone shows `Not delivered` above the mes
 - `inbox`: a PC session can leave a message with `asb connector send --name work "Tests passed"`. The account with that label gets the text when it calls `inbox`. Reading does not remove messages. ASB does not push messages.
 - `ack_inbox`: set `through` to the highest ID you read. This removes that message and all earlier messages.
 
-The board and the phone no longer show Claude Duet lists.
+When a message waits for an AI account, the board shows a gold inbox count. Select it to see the accounts, sender names, and age of the oldest message. Select **Copy prompt** and paste `Check your ASB inbox.` in the account's chat. The count drops when the account confirms receipt with `ack_inbox`. Preferences > AI accounts also shows the count and age for each account. Neither the board nor the phone shows inbox text or the old Claude Duet lists.
 
 The connector is a paired device of phone access with the name **Claude connector**. It cannot answer questions, approve requests, or read chats.
 

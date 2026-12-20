@@ -1877,3 +1877,16 @@ gatewayTest('phone dashboard posts Needs input again at drawer and mute expiry',
     assert.deepEqual(events.map(({ kind }) => kind), [BIT_INPUT]);
   }
 });
+
+gatewayTest('only phones can read the connector inbox summary', async (t) => {
+  const { pair, request, records } = await fixture(t);
+  const token = (await pair()).json.token;
+  const route = '/phone/v1/connector/inbox';
+  assert.equal((await request(route + '?text=1', { token })).status, 200);
+  assert.equal(records.at(-1).url, '/api/connector/inbox');
+  assert.equal((await request(route + '/other', { token })).status, 404);
+  assert.equal((await request(route, { token, method: 'POST' })).status, 405);
+  const connector = (await pair('Claude connector (work)')).json;
+  assert.equal((await request(route, { token: connector.token })).status, 403);
+  assert.equal(records.length, 1);
+});

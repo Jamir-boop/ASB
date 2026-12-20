@@ -2,7 +2,8 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { stateDir } from './platform-paths.mjs';
+import { accountOf } from './connector-accounts.mjs';
+import { configDir, stateDir } from './platform-paths.mjs';
 
 export const MAX_INBOX_TEXT = 8000;
 export const MAX_INBOX_FROM = 100;
@@ -11,6 +12,7 @@ export const INBOX_PAGE_SIZE = 20;
 export const INBOX_DROP_MS = 7 * 24 * 60 * 60 * 1000;
 const BAD_CHAR = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
 
+export const connectorPath = (env = process.env, platform = process.platform) => path.join(configDir(env, platform), 'connector.json');
 export const connectorInboxDir = (env = process.env, platform = process.platform) =>
   (platform === 'win32' ? path.win32 : path.posix).join(stateDir(env, platform), 'connector-inbox');
 
@@ -134,3 +136,28 @@ export async function ackInbox(dir, label, through, { nowMs = Date.now() } = {})
 }
 
 export const removeInbox = (dir, label) => withLock(dir, label, (file) => fs.rm(file, { force: true }));
+
+async function configuredAccounts(env, platform) {
+  try {
+    const config = JSON.parse(await fs.readFile(connectorPath(env, platform), 'utf8'));
+    if (config.schema === 1) return [accountOf('default', {})];
+    const entries = config.connectors;
+    if (config.schema !== 2 || !entries || typeof entries !== 'object' || Array.isArray(entries)) return [];
+    return Object.keys(entries).sort().filter((label) => /^[a-z0-9-]{1,32}$/.test(label) && entries[label])
+      .map((label) => accountOf(label, entries[label]));
+  } catch { return []; } // A JSON parse error can contain part of a secret.
+}
+
+export async function connectorInboxSummary(env = process.env, platform = process.platform, nowMs = Date.now()) {
+  const dir = connectorInboxDir(env, platform);
+  const accounts = await configuredAccounts(env, platform);
+  for (const account of accounts) {
+    const messages = await waitingMessages(dir, account.label, nowMs).catch(() => []);
+    messages.sort((a, b) => b.atMs - a.atMs || b.id - a.id);
+    account.waiting = messages.length;
+    account.oldestAtMs = messages.at(-1)?.atMs ?? null;
+    account.newestAtMs = messages[0]?.atMs ?? null;
+    account.from = [...new Set(messages.map(({ from }) => from))].slice(0, 5);
+  }
+  return { accounts };
+}

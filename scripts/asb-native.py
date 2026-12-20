@@ -4031,7 +4031,8 @@ def import_usage_file(base, path):
 
 class EventStream:
     def __init__(self, base, callback, dispatch, on_show_window=None, on_connected=None, ui_client=None, on_lost=None, on_found=None,
-                 on_sound=None):
+                 on_sound=None, on_inbox=None):
+        self.on_inbox = on_inbox
         self.address = urlsplit(base)
         self.callback, self.dispatch, self.on_show_window, self.on_connected = callback, dispatch, on_show_window, on_connected
         self.on_sound = on_sound
@@ -4086,11 +4087,16 @@ class EventStream:
                                 self.connected = True
                                 if self.on_connected:
                                     self.dispatch(self.on_connected)
+                                if self.on_inbox:
+                                    self.dispatch(self.on_inbox)
                                 if self.on_found:
                                     self.on_found()
                             elif event == "dashboard" and data:
                                 value = json.loads("\n".join(data))
-                                if isinstance(value, dict) and value.get("reason") != "connected":
+                                if isinstance(value, dict) and value.get("reason") == "connector-inbox":
+                                    if self.on_inbox:
+                                        self.dispatch(self.on_inbox)
+                                elif isinstance(value, dict) and value.get("reason") != "connected":
                                     self.dispatch(self.callback)
                             elif event == "show-window" and data and self.on_show_window:
                                 # The tray asks the Board that reported last to open a window; other data is ignored.
@@ -6287,6 +6293,40 @@ def tunnel_plan(data):
     return data["text"], "\n".join(" ".join(command) for command in data["commands"])
 
 
+def inbox_age(account):
+    return row_meta({"updatedAtMs": account["oldestAtMs"]}).split(" · ", 1)[1].removesuffix(" ago")
+
+
+def copy_prompt_button():
+    button = Gtk.Button(valign=Gtk.Align.CENTER)
+    content = Gtk.Box(spacing=6)
+    content.append(Gtk.Image(icon_name="edit-copy-symbolic", pixel_size=14))
+    caption = label("Copy prompt")
+    content.append(caption)
+    button.set_child(content)
+    button.add_css_class("asb-copy-prompt")
+    timer = None
+
+    def reset():
+        nonlocal timer
+        timer = None
+        caption.set_label("Copy prompt")
+        button.remove_css_class("asb-inbox-gold")
+        return False
+
+    def copy(_button):
+        nonlocal timer
+        button.get_clipboard().set("Check your ASB inbox.")
+        caption.set_label("Copied")
+        button.add_css_class("asb-inbox-gold")
+        if timer:
+            GLib.source_remove(timer)
+        timer = GLib.timeout_add(2000, reset)
+
+    button.connect("clicked", copy)
+    return button
+
+
 class ConnectorAccounts(Adw.PreferencesGroup):
     """The group of Preferences > AI accounts. It runs `asb connector ... --json` in a worker thread.
     A URL holds a secret: it goes only to the clipboard, and no widget, log, or error text shows it."""
@@ -6633,6 +6673,8 @@ class ConnectorAccounts(Adw.PreferencesGroup):
         label_name, title = account["label"], account["title"]
         name = account["appName"] + " · " + title
         row = Adw.ExpanderRow(title=name, use_markup=False)
+        row.prompt = copy_prompt_button()
+        row.add_suffix(row.prompt)
         self.step_rows[label_name] = []
         self.subtitle_labels[label_name] = self.find_subtitle(row)
         # One box keeps the order of the buttons: a libadwaita version can add a suffix of an expander row before the others.
@@ -6670,9 +6712,25 @@ class ConnectorAccounts(Adw.PreferencesGroup):
                 self.add(row)
             self.add(self.add_account_row)
         self.accounts = accounts
-        for account in accounts:
-            self.account_rows[account["label"]].set_subtitle(connector_subtitle(account))
+        self.update_inbox()
+
+    def update_inbox(self):
+        waiting = getattr(self.page.owner, "inbox_accounts", {})
+        for account in self.accounts:
+            row = self.account_rows[account["label"]]
+            inbox = waiting.get(account["label"])
+            row.prompt.set_visible(bool(inbox))
+            status = connector_subtitle(account)
+            line = f"{inbox['waiting']} waiting · oldest {inbox_age(inbox)}" if inbox else "No messages"
+            row.set_subtitle(status + "\n" + line)
             subtitle = self.subtitle_labels[account["label"]]
+            if isinstance(subtitle, Gtk.Label):
+                attributes = Pango.AttrList()
+                if inbox:
+                    gold = Pango.attr_foreground_new(65535, 48059, 0)
+                    gold.start_index = len(status.encode()) + 1
+                    attributes.insert(gold)
+                subtitle.set_attributes(attributes)
             warning = not account["deviceMissing"] and (not account["lastRequestAtMs"] or account["clientMismatch"])
             (subtitle.add_css_class if account["deviceMissing"] else subtitle.remove_css_class)("error")
             (subtitle.add_css_class if warning else subtitle.remove_css_class)("warning")
@@ -8708,6 +8766,37 @@ class SwitchboardWindow(Adw.ApplicationWindow):
         body.append(self.search_row)
         self.toolbar_strip = Gtk.Box(spacing=4)
         self.toolbar_center.append(self.toolbar_strip)
+        self.inbox_accounts, self.inbox_generation, self.inbox_labels = {}, 0, {}
+        self.inbox_button = Gtk.MenuButton(visible=False, tooltip_text="Waiting for AI accounts")
+        self.inbox_button.add_css_class("asb-toolbar-button")
+        inbox = Gtk.Box(spacing=6, margin_start=6, margin_end=6)
+        icon = Gtk.Image(pixel_size=14)
+        set_icon(icon, "asb-inbox-symbolic")
+        inbox.append(icon)
+        self.inbox_count = label("", "asb-inbox-gold")
+        inbox.append(self.inbox_count)
+        self.inbox_button.set_child(inbox)
+        panel = Gtk.Popover(has_arrow=False, position=Gtk.PositionType.BOTTOM)
+        panel.add_css_class("asb-inbox")
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, width_request=380)
+        content.append(label("Waiting for AI accounts", "dim-label"))
+        self.inbox_rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        content.append(Gtk.ScrolledWindow(child=self.inbox_rows, propagate_natural_height=True, max_content_height=320,
+                                          hscrollbar_policy=Gtk.PolicyType.NEVER))
+        content.append(Gtk.Separator())
+        hint = label("Paste the prompt in the account's chat. The count drops when the account reads its inbox.", "caption")
+        hint.add_css_class("dim-label")
+        hint.set_wrap(True)
+        hint.set_max_width_chars(56)
+        content.append(hint)
+        panel.set_child(content)
+        self.inbox_button.set_popover(panel)
+        non_autohide_popover(self, panel, self.inbox_button)
+        panel.connect("show", lambda *_: self.update_inbox_ages())
+        keys = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
+        keys.connect("key-pressed", self.inbox_key)
+        panel.add_controller(keys)
+        self.toolbar_center.append(self.inbox_button)
         self.chip_box = Gtk.Box(spacing=4)
         self.toolbar_scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.EXTERNAL,
                                                 vscrollbar_policy=Gtk.PolicyType.NEVER, child=self.chip_box)
@@ -8852,7 +8941,7 @@ class SwitchboardWindow(Adw.ApplicationWindow):
         self.engine_lost, self.engine_found = (launcher.lost, launcher.connected) if launcher else (None, None)
         self.events = EventStream(self.base, self.source_changed, GLib.idle_add, self.show_window_event,
                                   on_connected=self.stream_connected, ui_client=self.ui_client_id, on_lost=self.stream_lost,
-                                  on_found=self.engine_found, on_sound=self.sound_event)
+                                  on_found=self.engine_found, on_sound=self.sound_event, on_inbox=self.refresh_inbox)
         if initial_dashboard is not None:
             self.apply_dashboard(initial_dashboard, None)
         elif first_load:
@@ -8877,13 +8966,78 @@ class SwitchboardWindow(Adw.ApplicationWindow):
         self.events.close()
         self.events = EventStream(base, self.source_changed, GLib.idle_add, self.show_window_event,
                                   on_connected=self.stream_connected, ui_client=self.ui_client_id, on_lost=self.stream_lost,
-                                  on_found=self.engine_found, on_sound=self.sound_event)
+                                  on_found=self.engine_found, on_sound=self.sound_event, on_inbox=self.refresh_inbox)
         self.sync_tick()
         self.dashboard_etag = None
         self.ui_report_last = None
         self.ui_report_sending = False
         self.report_ui()
         self.refresh(queue=True)
+
+    def inbox_key(self, _controller, key, _code, _state):
+        if key != Gdk.KEY_Escape:
+            return False
+        self.inbox_button.popdown()
+        self.inbox_button.grab_focus()
+        return True
+
+    def refresh_inbox(self):
+        if self.closed:
+            return False
+        self.inbox_generation += 1
+        generation = self.inbox_generation
+        engine = self.engine_generation
+
+        def finished(result, error):
+            if not self.closed and not error and engine == self.engine_generation and generation == self.inbox_generation:
+                self.show_inbox(result["accounts"])
+            return False
+
+        request_async(self.base, "/api/connector/inbox", finished, GLib.idle_add)
+        return False
+
+    def show_inbox(self, accounts):
+        waiting = {item["label"]: item for item in accounts if item["waiting"]}
+        if waiting == self.inbox_accounts:
+            return
+        self.inbox_accounts = waiting
+        total = sum(item["waiting"] for item in waiting.values())
+        self.inbox_count.set_label(str(total))
+        self.inbox_button.update_property([Gtk.AccessibleProperty.LABEL], [f"{total} messages wait for AI accounts"])
+        if not total:
+            self.inbox_button.popdown()
+        self.inbox_button.set_visible(bool(total))
+        self.inbox_labels.clear()
+        remove_children(self.inbox_rows)
+        for item in waiting.values():
+            row = Gtk.Box(spacing=10, height_request=46)
+            mark = Gtk.Image(pixel_size=14)
+            set_icon(mark, {"claude-duet": provider_icon("claude"), "chatgpt": provider_icon("codex")}.get(item["app"], "asb-agent-symbolic"))
+            mark.add_css_class("dim-label")
+            row.append(mark)
+            who = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True, valign=Gtk.Align.CENTER)
+            title = label(item["appName"] + " · " + item["title"])
+            senders = label("from " + ", ".join(item["from"]), "caption")
+            senders.add_css_class("dim-label")
+            for line in (title, senders):
+                line.set_ellipsize(Pango.EllipsizeMode.END)
+                line.set_max_width_chars(24)
+                line.set_tooltip_text(line.get_text())
+                who.append(line)
+            row.append(who)
+            self.inbox_labels[item["label"]] = label("", "asb-inbox-gold")
+            row.append(self.inbox_labels[item["label"]])
+            row.append(copy_prompt_button())
+            self.inbox_rows.append(row)
+        self.update_inbox_ages()
+        if total and not self.clock_timer:
+            self.update_clock()
+        if self.preferences_window and self.preferences_window.ai_accounts_editor:
+            self.preferences_window.ai_accounts_editor.connectors.update_inbox()
+
+    def update_inbox_ages(self):
+        for item in self.inbox_accounts.values():
+            self.inbox_labels[item["label"]].set_label(f"{item['waiting']} · {inbox_age(item)}")
 
     def show_window_event(self, window, client_id):
         # Only the Board that reported last opens the window, so two Boards do not both open it.
@@ -8989,6 +9143,9 @@ class SwitchboardWindow(Adw.ApplicationWindow):
 {base} .asb-filter-head {{ font-size: {11 * scale:g}px; color: alpha(@window_fg_color, .72); }}
 {base} .asb-filter-head-top {{ margin-top: 8px; }}
 {base} .asb-filter-footer {{ min-height: 30px; border-radius: 0 0 5px 5px; font-size: {13 * scale:g}px; }}
+{base} .asb-inbox-gold {{ color: #ffbb00; }}
+{base} popover.asb-inbox > contents {{ border: 1px solid #ffbb00; border-radius: 10px; padding: 8px; }}
+{base} button.asb-copy-prompt {{ min-height: 26px; border-radius: 13px; padding: 0 10px; font-size: {11 * scale:g}px; }}
 {base} .asb-toolbar-button,
 {base} menubutton.asb-toolbar-button > button,
 {base} .asb-toolbar windowcontrols button {{ min-height: 24px; min-width: 22px; padding: 2px; }}
@@ -13235,9 +13392,10 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         for widget in self.focus_widgets.values():
             self.update_row_text(widget, now_ms)
         self.sync_row_panel()
+        self.update_inbox_ages()
         # All rows, not only the shown ones: a filter change can show a countdown before the next tick.
         threads = (self.dashboard or {}).get("threads", [])
-        if not threads:
+        if not threads and not self.inbox_accounts:
             if self.clock_timer:
                 GLib.source_remove(self.clock_timer)
             self.clock_timer = None

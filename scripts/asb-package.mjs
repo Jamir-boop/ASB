@@ -23,7 +23,7 @@ export const RUNTIME_FILES = [
   'scripts/asb', 'scripts/asb.mjs', 'scripts/asb-setup.mjs', 'scripts/asb-features.mjs', 'scripts/asb-package.mjs', 'scripts/asb-desktop.mjs', 'scripts/asb-service.mjs', 'scripts/asb-engine.mjs', 'scripts/asb-tray.py', 'scripts/asb-agent.mjs', 'scripts/asb-agy-hook.mjs', 'scripts/asb-mcode-hook.mjs', 'scripts/asb-group.mjs', 'scripts/asb-connector.mjs', 'scripts/asb-usage.mjs', 'scripts/asb-instance.mjs', 'scripts/asb-icon.mjs', 'scripts/asb-board.py', 'scripts/asb-native.py',
   'assets/icons/local.asb.AgentSwitchBoard.svg', 'assets/icons/asb-claude-symbolic.svg', 'assets/icons/asb-openai-symbolic.svg', 'assets/icons/asb-opencode-symbolic.svg', 'assets/icons/asb-antigravity-symbolic.svg', 'assets/icons/asb-pi-symbolic.svg', 'assets/icons/asb-mcode-symbolic.svg',
   'assets/icons/asb-machine-symbolic.svg', 'assets/icons/asb-terminal-symbolic.svg', 'assets/icons/asb-drawer-symbolic.svg', 'assets/icons/asb-drawer-filled-symbolic.svg',
-  'assets/icons/asb-filter-symbolic.svg', 'assets/icons/asb-chat-symbolic.svg', 'assets/icons/asb-messages-symbolic.svg', 'assets/icons/asb-usage-symbolic.svg',
+  'assets/icons/asb-filter-symbolic.svg', 'assets/icons/asb-inbox-symbolic.svg', 'assets/icons/asb-chat-symbolic.svg', 'assets/icons/asb-messages-symbolic.svg', 'assets/icons/asb-usage-symbolic.svg',
   'assets/icons/asb-muted-symbolic.svg', 'assets/icons/asb-link-symbolic.svg', 'assets/icons/asb-globe-symbolic.svg', 'assets/icons/asb-name-symbolic.svg',
   'assets/icons/asb-command-symbolic.svg', 'assets/icons/asb-agent-symbolic.svg',
   'assets/icons/asb-discard-symbolic.svg', 'assets/icons/asb-keep-symbolic.svg', 'assets/icons/asb-unpin-symbolic.svg',

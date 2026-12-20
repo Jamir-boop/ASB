@@ -13,3 +13,8 @@ export function connectorIdentity(label, { app, title }) {
   return { app: validConnectorApp(app) ? app : 'claude-duet',
     title: checkConnectorTitle(title) ?? label };
 }
+
+export function accountOf(label, entry) {
+  const { app, title } = connectorIdentity(label, entry);
+  return { label, app, appName: CONNECTOR_APPS[app], title };
+}

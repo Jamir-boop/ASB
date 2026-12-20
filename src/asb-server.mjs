@@ -1,5 +1,5 @@
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, watch } from 'node:fs';
 import { mkdir, rename, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
@@ -15,6 +15,7 @@ import { AGY_MAILBOX_TTL_MS, safeAgyText } from './agy-mailbox.mjs';
 import { AGY_TRANSCRIPT_PATH } from './antigravity-data.mjs';
 import { readAgyChat, readAgyChatReply } from './agy-chat.mjs';
 import { PI_SESSION_FILE } from './pi-data.mjs';
+import { connectorInboxDir, connectorInboxSummary } from './connector-inbox.mjs';
 import { CONNECTOR_DEVICE } from './phone-gateway.mjs';
 import { readPiChat } from './pi-chat.mjs';
 import { MCODE_HISTORY_FILE } from './mcode-data.mjs';
@@ -172,7 +173,7 @@ export function createAsbServer({
   // The binder and the machine ID of one next-step answer (contract, Answer); the switchboard gives its own, from the rows.
   bindMemberTarget = null, scannedMachineId = null, relayRunning = null,
   appVersion = '', rootDir = '', sourcesPath = '', maxUsageImportBytes = 64 * 1024 * 1024, readSourcesRevision = async () => null,
-  palettePath = '', now = Date.now, platform = process.platform,
+  palettePath = '', now = Date.now, env = process.env, platform = process.platform,
   // The open phone questions and approvals (src/claude-questions.mjs); the answer switch (questions), the approve switch (approvals),
   // and the paired phones decide if a client waits.
   claudeQuestions = null, answerEnabled = () => false, approveEnabled = () => false, phonePaired = async () => false,
@@ -799,6 +800,7 @@ export function createAsbServer({
     const backupReady = typeof activityUsage?.backup?.status === 'function';
     const usageBackupRoute = backupReady && url.pathname === '/api/usage/backup';
     const usageBackupAction = backupReady ? url.pathname.match(/^\/api\/usage\/backup\/(settings|now)$/)?.[1] : undefined;
+    const inboxRoute = url.pathname === '/api/connector/inbox';
     const eventRoute = url.pathname === '/api/events';
     const paletteRoute = url.pathname === '/api/palette';
     const engineStopRoute = Boolean(onStop) && url.pathname === '/api/engine/stop';
@@ -821,7 +823,7 @@ export function createAsbServer({
       || (sourcesRoute && request.method !== 'GET') || Boolean(removeSourceMatch) || phoneActionRoute || paletteRoute || agentUiRoute || engineStopRoute || showWindowRoute || openSessionRoute || resolveRoute || resolveBoundRoute || listReferencesRoute || sendMemberRoute
       || claudeWaitRoute || Boolean(claudePoll) || Boolean(answerMatch) || messageRoute || filesRoute
       || Boolean(groupRoute?.[1]) || Boolean(bridgeRoute?.[1]) || ['send', 'receipt'].includes(relayRoute) || usageImportRoute || Boolean(usageBackupAction);
-    const readApiRoute = url.pathname === '/api/dashboard' || Boolean(chatRoute) || panelRoute || eventRoute || (sourcesRoute && request.method === 'GET') || phoneReadRoute || agentStatusRoute
+    const readApiRoute = url.pathname === '/api/dashboard' || Boolean(chatRoute) || panelRoute || inboxRoute || eventRoute || (sourcesRoute && request.method === 'GET') || phoneReadRoute || agentStatusRoute
       || Boolean(groupRoute && !groupRoute[1]) || Boolean(bridgeRoute && !bridgeRoute[1]) || ['homes', 'remote-peers'].includes(relayRoute) || activityReady || usageExportRoute || usageBackupRoute;
     const readRoute = readApiRoute;
     if (usageBackupRoute || usageBackupAction) response.setHeader('Cache-Control', 'no-store');
@@ -1469,15 +1471,22 @@ export function createAsbServer({
       }
       return;
     }
+    if (inboxRoute) {
+      response.setHeader('Cache-Control', 'no-store');
+      sendJson(response, 200, await connectorInboxSummary(env, platform, now()));
+      return;
+    }
     if (url.pathname === '/api/events') {
       const uiClient = url.searchParams.get('ui');
       const holds = typeof uiClient === 'string' && UUID.test(uiClient);
       if (holds) {
+        if (!uiStreams.size) startInboxWatch();
         uiStreams.set(uiClient, (uiStreams.get(uiClient) || 0) + 1);
         request.on('close', () => {
           const left = uiStreams.get(uiClient) - 1;
           if (left > 0) { uiStreams.set(uiClient, left); return; }
           uiStreams.delete(uiClient);
+          if (!uiStreams.size) stopInboxWatch();
           // The 45 s rule applies from the end of the stream.
           const client = uiClients.get(uiClient);
           if (client) client.reportedAtMs = now();
@@ -1734,9 +1743,47 @@ export function createAsbServer({
       return;
     }
   });
+  // Watch only while a board is connected. The scan also covers expiry and a missing or replaced folder.
+  let stopInboxWatch;
+  function startInboxWatch() {
+    const dir = connectorInboxDir(env, platform);
+    let watcher, previous, reading = false, pending = false, stopped = false;
+    async function scan() {
+      if (stopped) return;
+      if (reading) { pending = true; return; }
+      if (!watcher) {
+        try {
+          watcher = watch(dir, (_event, file) => {
+            if (!file || file.endsWith('.json')) scan();
+          });
+        } catch {
+          // The first send creates the folder. Switch to it as soon as it exists.
+          try {
+            watcher = watch(path.dirname(dir), (_event, file) => {
+              if (file && file !== path.basename(dir)) return;
+              watcher.close();
+              watcher = null;
+              scan();
+            });
+          } catch { /* The timer retries if neither folder exists. */ }
+        }
+        watcher?.on('error', () => { watcher?.close(); watcher = null; });
+      }
+      reading = true;
+      const current = JSON.stringify(await connectorInboxSummary(env, platform, now()));
+      if (!stopped && current !== previous) snapshot.broadcastEvent('dashboard', { reason: 'connector-inbox' });
+      previous = current;
+      reading = false;
+      if (pending) { pending = false; scan(); }
+    }
+    const timer = setInterval(scan, 5000);
+    stopInboxWatch = () => { stopped = true; clearInterval(timer); watcher?.close(); };
+    scan();
+  }
   snapshot.attach(server);
   const stopCodexChanges = claudeQuestions?.onCodexChange(() => invalidateDashboard('asb-agent-wait', { hard: false }));
   server.once('close', () => {
+    stopInboxWatch?.();
     clearInterval(noteSweep);
     clearInterval(questionTimer);
     questionTimer = null;

@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { crc32, gunzipSync } from 'node:zlib';
+import { ackInbox, connectorInboxDir, connectorPath, queueInboxMessage } from '../src/connector-inbox.mjs';
 import { jsCrc32 } from '../src/local-http.mjs';
 import { createAsbServer, panelSummary } from '../src/asb-server.mjs';
 import { DashboardSnapshot } from '../src/dashboard-snapshot.mjs';
@@ -822,4 +823,36 @@ test('the chat route gives the contract body for a local Claude Desktop Code row
   await truncate(file, (await readFile(file)).lastIndexOf(10, -2) + 1);
   const stale = await get(id, `?before=${encodeURIComponent(older)}`);
   assert.deepEqual([stale.status, await stale.json()], [400, { error: 'Invalid chat cursor.' }]);
+});
+
+test('connector inbox is read-only and signals the board on queue and ack', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'asb-summary-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const env = { XDG_CONFIG_HOME: root, XDG_STATE_HOME: root, APPDATA: root, LOCALAPPDATA: root };
+  const dir = connectorInboxDir(env);
+  await mkdir(path.dirname(dir), { recursive: true });
+  await mkdir(path.dirname(connectorPath(env)), { recursive: true });
+  await writeFile(connectorPath(env), JSON.stringify({ schema: 2, connectors: { work: { secret: 'hidden' } } }));
+  const { base, post } = await serve(t, { env, now: () => 100 });
+  const stream = await fetch(base + '/api/events?ui=123e4567-e89b-12d3-a456-426614174000', { signal: AbortSignal.timeout(5000) });
+  const reader = stream.body.pipeThrough(new TextDecoderStream()).getReader();
+  t.after(() => reader.cancel());
+  async function changed() {
+    let text = '';
+    while (!text.includes('"reason":"connector-inbox"')) {
+      const { done, value } = await reader.read();
+      assert.equal(done, false);
+      text += value;
+    }
+  }
+  await changed();
+  await queueInboxMessage(dir, 'work', { from: 'PC', text: 'private' }, 90);
+  await changed();
+  const response = await fetch(base + '/api/connector/inbox');
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { accounts: [{ label: 'work', app: 'claude-duet', appName: 'Claude Duet',
+    title: 'work', waiting: 1, oldestAtMs: 90, newestAtMs: 90, from: ['PC'] }] });
+  await ackInbox(dir, 'work', 1, { nowMs: 100 });
+  await changed();
+  assert.equal((await post('/api/connector/inbox')).status, 405);
 });

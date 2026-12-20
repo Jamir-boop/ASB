@@ -4,6 +4,8 @@ ASB has its own release series.
 
 ## Unreleased
 
+- Added: The board and Preferences > AI accounts show waiting inbox counts, the age of the oldest message, and **Copy prompt**. The board also shows sender names. Paired phones can read the same inbox summary, without message text.
+
 ## ASB 1.24.1 - 2026-12-19
 
 - Fixed: ASB Bridge `0.15.1` sends a long message to MiniMax Code. mcode 0.8.9 folds fast typed text into `[paste #1 +24 lines]` (or `[paste #1 2048 chars]`), and the Bridge did not know this form, so it left a long multi-line message unsent in the prompt box (`paste-unverified`).

@@ -16,10 +16,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { text as streamText } from 'node:stream/consumers';
 import { promisify } from 'node:util';
-import { ackInbox, connectorInboxDir, queueInboxMessage, readInbox, removeInbox } from '../src/connector-inbox.mjs';
+import { ackInbox, connectorInboxDir, connectorPath, queueInboxMessage, readInbox, removeInbox } from '../src/connector-inbox.mjs';
 import { connectorEventsPath, createConnectorEvents, forgetConnectorEvents, INBOX_EVENT_NAME } from '../src/connector-events.mjs';
-import { checkConnectorTitle, CONNECTOR_APPS, connectorIdentity, validConnectorApp } from '../src/connector-accounts.mjs';
-import { configDir, stateDir } from '../src/platform-paths.mjs';
+import { accountOf, checkConnectorTitle, CONNECTOR_APPS, connectorIdentity, validConnectorApp } from '../src/connector-accounts.mjs';
+import { stateDir } from '../src/platform-paths.mjs';
 import { api } from './asb-group.mjs';
 import { readServiceRuntime } from './asb-instance.mjs';
 
@@ -49,7 +49,7 @@ const usage = 'Usage: asb connector pair [--name <label>] [--app <app>] [--title
 const failure = (message, code = 1) => Object.assign(new Error(message), { exitCode: code });
 const validPort = (port) => Number.isInteger(port) && port >= 1024 && port <= 65535;
 
-export const connectorPath = (env = process.env, platform = process.platform) => path.join(configDir(env, platform), 'connector.json');
+export { connectorPath };
 
 // An https origin without a path, query, fragment, or user information. The text is checked before new URL, which turns
 // "https://host/.." into "https://host/".
@@ -980,11 +980,6 @@ async function run(parsed, { env, platform, print, printError }) {
   await new Promise((resolve) => { for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, resolve); });
   server.closeAllConnections();
   await new Promise((resolve) => server.close(resolve));
-}
-
-function accountOf(label, entry) {
-  const { app, title } = connectorIdentity(label, entry);
-  return { label, app, appName: CONNECTOR_APPS[app], title };
 }
 
 const accountName = (label, entry) => {

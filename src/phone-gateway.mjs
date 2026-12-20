@@ -704,6 +704,7 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
     }
     const match = url.pathname.match(/^\/phone\/v1\/threads\/([^/]{1,512})\/(open|mark-read|mark-unread|pin|unpin|move-pin|discard-result|keep-result|drawer-in|drawer-out|mute|unmute|answer|message)$/);
     const hello = url.pathname === '/phone/v1/hello';
+    const inbox = url.pathname === '/phone/v1/connector/inbox';
     const dashboard = url.pathname === '/phone/v1/dashboard';
     const unread = url.pathname === '/phone/v1/settings/unread';
     // Contract 3: the two activity reads always, and the thread only when the PC owner turns on message text.
@@ -714,11 +715,11 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
     // Contract F: phone file uploads exist only while `messageReady()`, at the match and again after the token check.
     const filesRoute = url.pathname === '/phone/v1/files';
     // PC device settings, including /api/phone/devices/<id>/permissions, are not on this allowlist.
-    if (!pairRoute && !hello && !dashboard && !unread && !chat && !(filesRoute && filesReady())
+    if (!pairRoute && !hello && !inbox && !dashboard && !unread && !chat && !(filesRoute && filesReady())
       && !(match && (match[2] === 'answer' ? answerReady() : match[2] === 'message' ? messageReady() : true)) && !activity) {
       reject(404, 'Route is not available.'); return;
     }
-    const method = hello || dashboard || activity || chat ? 'GET' : 'POST';
+    const method = hello || inbox || dashboard || activity || chat ? 'GET' : 'POST';
     if (request.method !== method) { response.setHeader('allow', method); reject(405, 'Method not allowed.'); return; }
     try {
       let device;
@@ -742,6 +743,7 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
           return found;
         });
         if (!device) { reject(401, 'This phone is not paired with ASB.'); return; }
+        if (inbox && CONNECTOR_DEVICE.test(device.name)) { reject(403, 'This device cannot read AI account inbox counts.'); return; }
       }
       if (response.destroyed || group !== listeners) return;
       // A revoke removes the saved permissions. A request that already authenticated must not fall back to the default flags.
@@ -872,7 +874,7 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
         // Only with the text switch on does the dashboard carry the question text of a waiting Claude session.
         const query = [url.searchParams.get('force') === '1' ? 'force=1' : '',
           settings.sendText === true ? 'text=1' : '', url.searchParams.get('archived') === '1' ? 'archived=1' : ''].filter(Boolean).join('&');
-        const target = dashboard ? `/api/dashboard${query ? `?${query}` : ''}`
+        const target = inbox ? '/api/connector/inbox' : dashboard ? `/api/dashboard${query ? `?${query}` : ''}`
           : unread ? '/api/settings/unread' : `/api/threads/${match[1]}/${match[2]}`;
         // An open from the phone sends no activation token (brief WA item 5): the engine's spawn must not raise a window for a
         // phone request. A phone token is dropped here, not an error.

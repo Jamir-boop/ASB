@@ -574,6 +574,61 @@ class WidgetCheck(unittest.TestCase):
             row = row.get_next_sibling()
         return titles
 
+    def test_connector_inbox_button_rows_prompt_and_preferences(self):
+        window = self.board_window(1)
+        self.assertFalse(window.inbox_button.get_visible())
+        now = int(time.time() * 1000)
+        work = {**connector_account(waiting=2, oldestAtMs=now - 720000), "from": ["one", "two"]}
+        duet = dict(work, label="duet", app="claude-duet", appName="Claude Duet", title="Team", waiting=1,
+                    oldestAtMs=now - 10800000)
+        with patch.object(asb, "request_async") as request:
+            window.refresh_inbox()
+            self.assertEqual(request.call_args.args[1], "/api/connector/inbox")
+            request.call_args.args[2]({"accounts": [duet, work, connector_account(label="empty", waiting=0)]}, None)
+        self.assertTrue(window.inbox_button.get_visible())
+        self.assertEqual(window.inbox_count.get_text(), "3")
+        self.assert_accessible_label(window.inbox_button, "3 messages wait for AI accounts")
+        self.drain(.1)
+        real_input = shutil.which("xdotool") and os.environ.get("ASB_TEST_DISPOSABLE_DISPLAY") == "1"
+        if real_input:
+            subprocess.run(["xdotool", "windowfocus", str(window.get_surface().get_xid())], check=True)
+            self.held_popover_click(window, window.inbox_button)
+        else:
+            window.inbox_button.popup(); self.drain(.2)
+        panel = window.inbox_button.get_popover()
+        self.assertTrue(panel.get_mapped())
+        self.assertFalse(panel.get_autohide())
+        labels = [widget.get_text() for widget in descendants(window.inbox_rows) if isinstance(widget, asb.Gtk.Label)]
+        self.assertEqual(labels, ["Claude Duet · Team", "from one, two", "1 · 3h", "Copy prompt",
+                                  "ChatGPT · Work", "from one, two", "2 · 12m", "Copy prompt"])
+        prompt = window.inbox_rows.get_first_child().get_last_child()
+        caption = prompt.get_child().get_last_child()
+        prompt.emit("clicked")
+        self.assertEqual(self.clipboard_text(), "Check your ASB inbox.")
+        self.assertEqual(caption.get_label(), "Copied")
+        self.drain(2.1)
+        self.assertEqual(caption.get_label(), "Copy prompt")
+        if real_input:
+            subprocess.run(["xdotool", "key", "Escape"], check=True); self.drain(.2)
+        else:
+            self.assertTrue(window.inbox_key(None, asb.Gdk.KEY_Escape, 0, 0))
+        self.assertFalse(panel.get_visible())
+        window.inbox_button.popup(); self.drain(.1)
+        editor, group, _, _ = self.connector_editor([connector_account()])
+        editor.owner.inbox_accounts = window.inbox_accounts
+        group.refresh()
+        row = group.account_rows["work"]
+        self.assertTrue(row.get_subtitle().endswith("\n2 waiting · oldest 12m"))
+        self.assertTrue(row.prompt.get_visible())
+        window.show_inbox([])
+        self.assertFalse(window.inbox_button.get_visible())
+        self.assertFalse(panel.get_visible())
+        editor.owner.inbox_accounts = window.inbox_accounts
+        group.update_inbox()
+        self.assertTrue(row.get_subtitle().endswith("\nNo messages"))
+        self.assertFalse(row.prompt.get_visible())
+        self.assertEqual(GTK_WARNINGS, [])
+
     def test_ai_accounts_page_holds_the_group_with_no_title_and_lists_the_accounts(self):
         now = int(time.time() * 1000)
         used = connector_account(label="duet-1", app="claude-duet", appName="Claude Duet", title="Duet 1", deviceId="000000000002",
@@ -597,10 +652,10 @@ class WidgetCheck(unittest.TestCase):
         self.assertTrue(all(isinstance(row, asb.Adw.ExpanderRow) for row in rows))
         self.assertEqual([row.get_title() for row in rows], ["Claude Duet · Duet 1", "ChatGPT · Work", "Other · Old tool"])
         self.assertEqual([row.get_subtitle() for row in rows], [
-            "Label duet-1 · Last request 2m ago · 12 requests · claude-ai",
+            "Label duet-1 · Last request 2m ago · 12 requests · claude-ai\nNo messages",
             "Label work · Waiting for the first request from Work\nRequests come from claude-ai, which is not ChatGPT. "
-            "This account may use the URL of another account.",
-            "Label old · Its device was removed. Remove this account or pair it again."])
+            "This account may use the URL of another account.\nNo messages",
+            "Label old · Its device was removed. Remove this account or pair it again.\nNo messages"])
         styles = [[group.subtitle_labels[label].has_css_class(name) for name in ("warning", "error")] for label in ("duet-1", "work", "old")]
         self.assertEqual(styles, [[False, False], [True, False], [False, True]])
         order, row = [], group.public_address_row
@@ -910,7 +965,7 @@ class WidgetCheck(unittest.TestCase):
         state.data["accounts"][1].update(lastRequestAtMs=now - 60_000, requestCount=1, lastClient="chatgpt")
         group.refresh()
         self.assertTrue(all(group.account_rows[label] is row for label, row in rows.items()))
-        self.assertEqual(rows["work"].get_subtitle(), "Label work · Last request 1m ago · 1 requests · chatgpt")
+        self.assertEqual(rows["work"].get_subtitle(), "Label work · Last request 1m ago · 1 requests · chatgpt\nNo messages")
         self.assertFalse(group.subtitle_labels["work"].has_css_class("warning"))
         self.assertTrue(rows["work"].get_expanded())
         # A new title makes new rows.

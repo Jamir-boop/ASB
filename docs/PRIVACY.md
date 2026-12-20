@@ -212,6 +212,8 @@ The public address has no sign-in. Its only protection is the secret at the end 
 
 `asb connector send` puts a message in the local queue of one label. The message leaves the PC when that account calls `inbox`. The text, sender name, ID, and time go to that AI account. Reading does not remove messages. `ack_inbox` removes messages up to and including the ID in `through`. Anyone with the URL can use both tools. The phone message switch does not limit them.
 
+The engine reads the connector config and local queues for the inbox summary. The board uses `GET /api/connector/inbox`. A paired phone can read the same summary with `GET /phone/v1/connector/inbox`, even with **Send message text to phones** off. Connector devices cannot use this route. The summary gives account labels, apps, titles, waiting counts, the times of the oldest and newest messages (for ages), and up to five recent sender names per account. A sender name can be a session title. The summary never gives message text, message IDs, device IDs, tokens, or URL secrets.
+
 The board and the phone do not show Claude Duet lists. The connector rejects `duet_sync` as an unknown tool. `asb connector run` and `asb connector unpair` delete the old `~/.local/state/asb/duet` folder and all lists in it.
 
 `asb connector run` keeps the usage file above, so that you can see which account calls which URL. No request can mean the account has the wrong URL or has not used it. A client of the other app shows the same problem. The client name is text from the caller, so it can be wrong. The requests of `asb connector check` do not count. `asb connector check` sends a request with the URL path to the connector on this PC and at the public address. The result shows no URL, path, or secret.
