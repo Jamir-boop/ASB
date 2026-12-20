@@ -4,6 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { agyProcessStart } from '../../src/antigravity-data.mjs';
+import { takeMcodeMailbox } from '../../src/mcode-mailbox.mjs';
 import { mcodeBridgeId, mcodeRecordsDir } from '../../src/mcode-live.mjs';
 import { peers } from '../src/claude';
 import { bindMcode } from '../src/mcode';
@@ -122,10 +123,9 @@ for (const end of ['parent', 'bundle', 'before-parent', 'before-bundle']) linux(
       const db = new Database(join(state, `${mcodeBridgeId(session)}.sqlite`));
       try { db.run('UPDATE messages SET released_from_hold=1 WHERE id=?', [sent.messageId]); }
       finally { db.close(); }
-      const input = JSON.parse(readFileSync(`${mailbox}.msg`, 'utf8'));
-      expect(input.text).toContain('keeper delivery');
-      rmSync(`${mailbox}.msg`);
-      writeFileSync(`${mailbox}.taken`, input.id, { mode: 0o600 });
+      const input = JSON.parse(readFileSync(`${mailbox}.msg`, 'utf8')).id;
+      expect(await takeMcodeMailbox({ session_id: session }, env)).toContain('keeper delivery');
+      expect(readFileSync(`${mailbox}.taken`, 'utf8')).toBe(input);
       command('+');
       await until(() => child() > 0 && child() !== second);
       expect(receiver()?.pid).toBe(keeper);
