@@ -2,11 +2,13 @@
 
 ASB has its own release series.
 
-## Unreleased
+## ASB 1.25.0 - 2026-12-20
 
-- Fixed: The Bridge now sends long messages to agy and MiniMax Code in kitty when the prompt shows a new paste marker and the end of the text.
-- Added: The board and Preferences > AI accounts show waiting inbox counts, the age of the oldest message, and **Copy prompt**. The board also shows sender names. Paired phones can read the same inbox summary, without message text.
-- Fixed: When ASB opens a MiniMax Code session, the Bridge can receive messages before the first turn. `asb agent open-session <ref> --wait 20` can now report the session as live when the receiver starts.
+- Added: When a message waits for an AI account (Claude Duet, ChatGPT), the board shows an inbox button with the count in the accent color. Its panel shows each account, the sender names, the age of the oldest message, and **Copy prompt** (copies `Check your ASB inbox.`). Preferences > AI accounts shows the count and age for each account. The phone app shows an inbox icon with the count in its top bar, and a sheet with **Copy prompt** and **Open Claude** or **Open ChatGPT**. Only counts, ages, and sender names leave the connector files, never message text. New routes: `GET /api/connector/inbox` (loopback) and `GET /phone/v1/connector/inbox` (paired phones, not connector devices).
+- Fixed: ASB Bridge `0.15.3` sends long messages to agy and MiniMax Code in kitty when it cannot match the drawn text character by character (for example a partial paste marker in a wide window, or lines that mcode draws above the prompt right after a turn). It presses Enter only when the prompt shows the same text on three reads, the end of the message is visible, no dialog is open, and the session record is still idle. If it still cannot send, it writes the reason (no text) to `kitty-verify.log` in the Bridge state folder.
+- Fixed: When ASB opens a MiniMax Code session, the Bridge can receive messages before the first turn. `asb agent open-session <ref> --wait 20` can report the session as live. A session that you open yourself becomes reachable after its first turn (mcode gives no sign before that).
+
+See [ASB 1.25.0 release notes](https://github.com/Jamir-boop/ASB/releases/tag/v1.25.0) for downloads, upgrades, and check limits.
 
 ## ASB 1.24.1 - 2026-12-19
 
