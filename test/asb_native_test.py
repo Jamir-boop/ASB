@@ -589,6 +589,9 @@ class WidgetCheck(unittest.TestCase):
         self.assertEqual(window.inbox_count.get_text(), "3")
         self.assert_accessible_label(window.inbox_button, "3 messages wait for AI accounts")
         self.drain(.1)
+        found, accent = window.inbox_count.get_style_context().lookup_color("accent_color")
+        self.assertTrue(found)
+        self.assertEqual(window.inbox_count.get_color().to_string(), accent.to_string())
         real_input = shutil.which("xdotool") and os.environ.get("ASB_TEST_DISPOSABLE_DISPLAY") == "1"
         if real_input:
             subprocess.run(["xdotool", "windowfocus", str(window.get_surface().get_xid())], check=True)
@@ -620,6 +623,18 @@ class WidgetCheck(unittest.TestCase):
         row = group.account_rows["work"]
         self.assertTrue(row.get_subtitle().endswith("\n2 waiting · oldest 12m"))
         self.assertTrue(row.prompt.get_visible())
+        subtitle = group.subtitle_labels["work"]
+        found, accent = subtitle.get_style_context().lookup_color("accent_color")
+        self.assertTrue(found)
+        foreground = subtitle.get_attributes().get_attributes()[0]
+        color = foreground.as_color().color
+        for actual, expected in zip((color.red, color.green, color.blue), (accent.red, accent.green, accent.blue)):
+            self.assertAlmostEqual(actual / 65535, min(1, max(0, expected)), places=4)
+        window.show_inbox([dict(work, waiting=1, oldestAtMs=now)])
+        self.assertEqual(window.inbox_labels["work"].get_text(), "1 · now")
+        editor.owner.inbox_accounts = window.inbox_accounts
+        group.update_inbox()
+        self.assertTrue(row.get_subtitle().endswith("\n1 waiting · oldest now"))
         window.show_inbox([])
         self.assertFalse(window.inbox_button.get_visible())
         self.assertFalse(panel.get_visible())

@@ -1826,20 +1826,25 @@ def clock_wait(threads, now_ms=None):
     return wait
 
 
-def row_meta(row, now_ms=None):
+def short_age(updated, now_ms=None):
     now_ms = now_ms if now_ms is not None else time.time() * 1000
+    age = now_ms - updated
+    if age < 60_000:
+        return "now"
+    if age < 3_600_000:
+        return f"{int(age / 60_000)}m"
+    if age < 86_400_000:
+        return f"{int(age / 3_600_000)}h"
+    return f"{int(age / 86_400_000)}d"
+
+
+def row_meta(row, now_ms=None):
     updated = row.get("updatedAtMs", 0)
-    age = max(0, now_ms - updated)
     if not updated:
         date = "No date"
-    elif age < 60_000:
-        date = "Just now"
-    elif age < 3_600_000:
-        date = f"{int(age / 60_000)}m ago"
-    elif age < 86_400_000:
-        date = f"{int(age / 3_600_000)}h ago"
     else:
-        date = f"{int(age / 86_400_000)}d ago"
+        age = short_age(updated, now_ms)
+        date = "Just now" if age == "now" else age + " ago"
     parts = [str(row.get("state", "unknown")).capitalize(), date]
     if row.get("pinned"):
         parts.append("Pinned")
@@ -6293,10 +6298,6 @@ def tunnel_plan(data):
     return data["text"], "\n".join(" ".join(command) for command in data["commands"])
 
 
-def inbox_age(account):
-    return row_meta({"updatedAtMs": account["oldestAtMs"]}).split(" · ", 1)[1].removesuffix(" ago")
-
-
 def copy_prompt_button():
     button = Gtk.Button(valign=Gtk.Align.CENTER)
     content = Gtk.Box(spacing=6)
@@ -6721,15 +6722,18 @@ class ConnectorAccounts(Adw.PreferencesGroup):
             inbox = waiting.get(account["label"])
             row.prompt.set_visible(bool(inbox))
             status = connector_subtitle(account)
-            line = f"{inbox['waiting']} waiting · oldest {inbox_age(inbox)}" if inbox else "No messages"
+            line = f"{inbox['waiting']} waiting · oldest {short_age(inbox['oldestAtMs'])}" if inbox else "No messages"
             row.set_subtitle(status + "\n" + line)
             subtitle = self.subtitle_labels[account["label"]]
             if isinstance(subtitle, Gtk.Label):
                 attributes = Pango.AttrList()
-                if inbox:
-                    gold = Pango.attr_foreground_new(65535, 48059, 0)
-                    gold.start_index = len(status.encode()) + 1
-                    attributes.insert(gold)
+                found, accent = subtitle.get_style_context().lookup_color("accent_color")
+                if inbox and found:
+                    # GTK can give out-of-gamut channels. Pango accepts only unsigned 16-bit values.
+                    channels = (accent.red, accent.green, accent.blue)
+                    color = Pango.attr_foreground_new(*(round(max(0, min(1, channel)) * 65535) for channel in channels))
+                    color.start_index = len(status.encode()) + 1
+                    attributes.insert(color)
                 subtitle.set_attributes(attributes)
             warning = not account["deviceMissing"] and (not account["lastRequestAtMs"] or account["clientMismatch"])
             (subtitle.add_css_class if account["deviceMissing"] else subtitle.remove_css_class)("error")
@@ -9037,7 +9041,7 @@ class SwitchboardWindow(Adw.ApplicationWindow):
 
     def update_inbox_ages(self):
         for item in self.inbox_accounts.values():
-            self.inbox_labels[item["label"]].set_label(f"{item['waiting']} · {inbox_age(item)}")
+            self.inbox_labels[item["label"]].set_label(f"{item['waiting']} · {short_age(item['oldestAtMs'])}")
 
     def show_window_event(self, window, client_id):
         # Only the Board that reported last opens the window, so two Boards do not both open it.
@@ -9143,8 +9147,8 @@ class SwitchboardWindow(Adw.ApplicationWindow):
 {base} .asb-filter-head {{ font-size: {11 * scale:g}px; color: alpha(@window_fg_color, .72); }}
 {base} .asb-filter-head-top {{ margin-top: 8px; }}
 {base} .asb-filter-footer {{ min-height: 30px; border-radius: 0 0 5px 5px; font-size: {13 * scale:g}px; }}
-{base} .asb-inbox-gold {{ color: #ffbb00; }}
-{base} popover.asb-inbox > contents {{ border: 1px solid #ffbb00; border-radius: 10px; padding: 8px; }}
+{base} .asb-inbox-gold {{ color: @accent_color; }}
+{base} popover.asb-inbox > contents {{ border: 1px solid @accent_color; border-radius: 10px; padding: 8px; }}
 {base} button.asb-copy-prompt {{ min-height: 26px; border-radius: 13px; padding: 0 10px; font-size: {11 * scale:g}px; }}
 {base} .asb-toolbar-button,
 {base} menubutton.asb-toolbar-button > button,
