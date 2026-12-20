@@ -2,6 +2,10 @@
 
 ASB has its own release series.
 
+## Unreleased
+
+- Fixed: ASB Bridge `0.15.4` keeps MiniMax Code sessions reachable after mcode closes the idle MCP server.
+
 ## ASB 1.25.0 - 2026-12-20
 
 - Added: When a message waits for an AI account (Claude Duet, ChatGPT), the board shows an inbox button with the count in the accent color. Its panel shows each account, the sender names, the age of the oldest message, and **Copy prompt** (copies `Check your ASB inbox.`). Preferences > AI accounts shows the count and age for each account. The phone app shows an inbox icon with the count in its top bar, and a sheet with **Copy prompt** and **Open Claude** or **Open ChatGPT**. Only counts, ages, and sender names leave the connector files, never message text. New routes: `GET /api/connector/inbox` (loopback) and `GET /phone/v1/connector/inbox` (paired phones, not connector devices).

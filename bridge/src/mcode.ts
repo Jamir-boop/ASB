@@ -8,7 +8,7 @@ import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import { MCODE_SESSION_ID, MCODE_WT_SESSION, MCODE_WT_WINDOW, mcodeBridgeId, mcodeProcess, mcodeRecordsDir, mcodeWindowsProcess, mcodeWtFile, readMcodeRecords } from '../../src/mcode-live.mjs';
 import { agyProcessStart, windowsProcessStart, type AgyIdentity, type AgyRecord } from '../../src/antigravity-data.mjs';
-import { stateDir } from '../../src/platform-paths.mjs';
+import { keeperFile, keeperParent, mcodeState } from './mcode-keeper';
 import { mcodeMailboxDir } from '../../src/mcode-mailbox.mjs';
 import { mcodeMessageInput, runConsoleHelper, type McodeConsoleOutcome } from '../../src/mcode-console.mjs';
 import { Bridge, policySchema } from './bridge';
@@ -63,7 +63,7 @@ export function bindMcode({ identity, env, home, kittyDelivery, pid = process.pi
     consoleInput?: (record: AgyRecord, text: string) => Promise<McodeConsoleOutcome> }) {
   const config = env.CLAUDE_CONFIG_DIR || join(home, '.claude');
   // Windows keeps the Bridge state in ASB's own state folder, as Pi does, so the user profile gets no `.local`.
-  const state = windows ? join(stateDir(env, 'win32', home), 'asb-bridge', 'mcode') : join(home, '.local', 'state', 'asb-bridge', 'mcode');
+  const state = mcodeState(env, home, windows);
   // Windows has no mailbox (no Stop-hook delivery): a message waits in the receiver until the session is idle.
   const mailbox = windows ? null : mcodeMailboxDir(env);
   const startedAtMs = now();
@@ -135,6 +135,7 @@ export function bindMcode({ identity, env, home, kittyDelivery, pid = process.pi
     if (wtFor !== id) { wtFor = id; await writeWt(recordsDir, id, identity, env); }
     if (receiver && receiver.id !== id) await release();
     if (!receiver) {
+      if (peers(config).some(peer => peer.pid !== pid && peer.sessionId === mcodeBridgeId(id))) return true;
       const host = createAgyHost({ id, pid, state, mailbox, read: () => readBound(id), provider: 'mcode', kittyDelivery, now, consoleInput });
       let bridge: Bridge | undefined;
       try {
@@ -161,7 +162,7 @@ export function bindMcode({ identity, env, home, kittyDelivery, pid = process.pi
     return polling ??= poll().finally(() => { polling = undefined; });
   }
   return {
-    tick,
+    tick, live,
     current(meta: Record<string, unknown> | undefined) {
       if (!receiver || stopped) throw new Error(receiverError);
       return receiver.bridge;
@@ -174,10 +175,7 @@ export function bindMcode({ identity, env, home, kittyDelivery, pid = process.pi
   };
 }
 
-async function main() {
-  const env = process.env, home = homedir();
-  const binding = bindMcode({ identity: await (isWindows() ? mcodeWindowsProcess(process.pid) : mcodeProcess(process.pid)), env, home, kittyDelivery: true,
-    installed: () => existsSync(import.meta.path) });
+function mcpServer(binding: ReturnType<typeof bindMcode>) {
   const server = new McpServer({ name: 'asb-bridge', version }, { instructions: 'Message other agents.' });
   const result = (value: unknown) => ({ content: [{ type: 'text' as const, text: JSON.stringify(value) }] });
   const current = async (meta: Record<string, unknown> | undefined) => {
@@ -213,20 +211,49 @@ async function main() {
     return result({ action: answer.action, ...brief(active.status()) });
   });
 
+  return server;
+}
+
+async function main() {
+  const env = process.env, home = homedir(), keeping = process.argv[2] === '--keep';
+  const identity = keeping ? keeperParent.parse(JSON.parse(process.argv[3]!))
+    : await (isWindows() ? mcodeWindowsProcess(process.pid) : mcodeProcess(process.pid));
+  const installed = () => existsSync(import.meta.path);
+  const file = identity && keeperFile(mcodeState(env, home), identity);
+  const binding = bindMcode({ identity, env, home, kittyDelivery: true, installed });
+  const server = keeping ? null : mcpServer(binding);
+  const owner = keeping && file ? await file.published() : undefined;
+  if (keeping && (!owner || owner.pid !== process.pid || await (isWindows() ? windowsProcessStart : agyProcessStart)(process.pid) !== owner.startTicks)) return;
+  if (!keeping) await file?.handover();
   let timer: ReturnType<typeof setInterval>;
   let closing = false;
-  const shutdown = () => {
+  async function shutdown(disconnected = true) {
     if (closing) return;
     closing = true;
     clearInterval(timer);
-    void binding.close().catch(() => console.error('mcode Bridge cleanup failed.')).finally(() => server.close());
+    try {
+      await binding.close().catch(() => console.error('mcode Bridge cleanup failed.'));
+      if (owner) file?.remove(owner);
+      if (server && disconnected && file && await binding.live() && installed()) await file.start(import.meta.path, env);
+    } catch {
+      console.error('mcode keeper handover failed.');
+    } finally {
+      await server?.close();
+      process.exit(0);
+    }
+  }
+  const disconnect = () => { void shutdown(); };
+  const update = () => {
+    if (owner && !file?.matches(owner)) return disconnect();
+    void binding.tick().then(live => { if (!live) return shutdown(false); }).catch(() => console.error('mcode Bridge poll failed.'));
   };
-  const update = () => { void binding.tick().then(live => { if (!live) shutdown(); }).catch(() => console.error('mcode Bridge poll failed.')); };
-  server.server.onclose = shutdown;
-  process.stdin.once('end', shutdown);
-  process.once('SIGINT', shutdown);
-  process.once('SIGTERM', shutdown);
-  await server.connect(new StdioServerTransport());
+  process.on('SIGINT', disconnect);
+  process.on('SIGTERM', disconnect);
+  if (server) {
+    server.server.onclose = disconnect;
+    process.stdin.once('end', disconnect);
+    await server.connect(new StdioServerTransport());
+  }
   if (closing) return;
   timer = setInterval(update, 1000);
   update();
