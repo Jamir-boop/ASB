@@ -182,8 +182,8 @@ test('mcode: Windows opens a named Windows Terminal window with PowerShell 7, th
       assert.deepEqual(args.slice(0, -1), ['-w', 'asb-mcode-0123abcd', 'new-tab', '-d', 'C:\\work', '--title', `MiniMax Code: ${'y'.repeat(46)}`,
         '--suppressApplicationTitle', 'C:\\pwsh.exe', '-NoExit', '-EncodedCommand']);
       assert.equal(Buffer.from(args.at(-1), 'base64').toString('utf16le'),
-        `& 'C:\\o''neil\\npm\\mcode.cmd' --session 'mvs_0123abcd000000000000000000000009'${profile}`);
-      assert.deepEqual(options, { env: { ...process.env, ASB_MCODE_WT_WINDOW: 'asb-mcode-0123abcd', ASB_MCODE_SESSION: row.externalId }, detached: true, stdio: 'ignore', windowsHide: false });
+        `$env:ASB_MCODE_SESSION = 'mvs_0123abcd000000000000000000000009'; & 'C:\\o''neil\\npm\\mcode.cmd' --session 'mvs_0123abcd000000000000000000000009'${profile}; Remove-Item Env:ASB_MCODE_SESSION -ErrorAction Ignore`);
+      assert.deepEqual(options, { env: { ...process.env, ASB_MCODE_WT_WINDOW: 'asb-mcode-0123abcd' }, detached: true, stdio: 'ignore', windowsHide: false });
     });
     assert.equal((await resumeSession(row, dataDir, { ...io, platform: 'win32', findExecutable, spawn })).result, 'opened', dataDir);
     assert.ok(spawned);
