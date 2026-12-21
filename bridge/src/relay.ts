@@ -213,7 +213,7 @@ type Row = { key: string; home: string; peer: RemotePeer; path: string; keyPath?
   child: Bun.Subprocess<'pipe', 'ignore', 'ignore'>; record: { pid: number; procStart: string; name: string; status: string;
     sessionId: string; messagingSocketPath: string; statusUpdatedAt: number } & Record<string, unknown> };
 
-export async function main(refreshMs = 5000) {
+export async function main(refreshMs = 5000, platform = process.platform as string) {
   const engine = process.env.ASB_ENGINE_URL ?? '';
   const sourceToken = process.env.ASB_SOURCE_TOKEN ?? '';
   // No child of the relay gets the token. Bun.spawn without env uses the start environment, so a delete has no effect.
@@ -426,7 +426,8 @@ export async function main(refreshMs = 5000) {
         const native = await deliverClaudeNative(target.pid, phoneInput,
           () => !closing && Date.now() < binding.expiresAtMs && Boolean(boundPeer(home.path, binding)));
         if (native === 'sent') return { outcome: 'submitted' };
-        return notSent(native === 'target-changed' ? native : 'native-unavailable');
+        // Owner rule (2026-12-21): on Windows, a session without native input gets a labeled peer message; Linux and macOS refuse.
+        if (native === 'target-changed' || !isWindows(platform)) return notSent(native === 'target-changed' ? native : 'native-unavailable');
       }
     }
     let reverse: Row;
@@ -436,7 +437,7 @@ export async function main(refreshMs = 5000) {
       ?? `${peerHeader(sender.sessionId, reverse.record.name)}\n${message.text}`)) return notSent('too-large');
     const frame = phoneInput !== undefined && supportsPhoneInput(target)
       ? phoneInputFrame(reverse.record, target, message.msgId, phoneInput)
-      : userFrame(target, reverse.address, reverse.record.name, sender.sessionId, message.msgId, message.text, sender.mode, null, message.hopChain);
+      : userFrame(target, reverse.address, reverse.record.name, sender.sessionId, message.msgId, phoneInput ?? message.text, sender.mode, null, message.hopChain);
     try { serializeFrame(frame); } catch { return notSent('too-large'); }
     // Before the write: the target can send its receipt within the 150 ms flush of sendFrames. A not-sent write
     // gives the target no frame, so no receipt with this ID comes.

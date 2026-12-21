@@ -221,9 +221,10 @@ function engine(machineId: string, machineName: string, configDir: string, other
   return { server, state };
 }
 
-async function startRelay(enginePort: number, relayDir: string, refreshMs?: number): Promise<Relay> {
+async function startRelay(enginePort: number, relayDir: string, refreshMs?: number, platform?: string): Promise<Relay> {
   const path = join(import.meta.dir, '../src/relay.ts');
-  const args = refreshMs === undefined ? [path] : ['-e', `import { main } from ${JSON.stringify(path)}; await main(${refreshMs})`];
+  const args = refreshMs === undefined && platform === undefined ? [path]
+    : ['-e', `import { main } from ${JSON.stringify(path)}; await main(${refreshMs ?? 5000}, ${JSON.stringify(platform ?? process.platform)})`];
   const child = Bun.spawn([process.execPath, ...args], { stdin: 'pipe', stdout: 'pipe', stderr: 'inherit',
     env: { ...process.env, ASB_ENGINE_URL: `http://127.0.0.1:${enginePort}`, ASB_SOURCE_TOKEN: SOURCE_TOKEN, ASB_RELAY_DIR: relayDir } });
   const reader = child.stdout.getReader();
@@ -712,6 +713,74 @@ linux('/deliver-bound with phoneInput sends phone-input to bridge hosts, native 
   } finally {
     relay?.child.kill('SIGKILL');
     for (const target of [...bridgeTargets, claudeUnavailable, claudeNative]) await target.close();
+    engine.stop(true);
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 30_000);
+
+linux('/deliver-bound with phoneInput on Windows sends a labeled peer message when Claude has no native input', async () => {
+  const root = mkdtempSync('/tmp/asb-relay-labeled-');
+  mkdirSync(join(root, 'claude', 'sessions'), { recursive: true, mode: 0o700 });
+  mkdirSync(join(root, 's'), { mode: 0o700 });
+  const home1 = join(root, 'claude');
+  const engine = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request) {
+    if (request.headers.get('x-asb-source-token') !== SOURCE_TOKEN) return new Response(null, { status: 403 });
+    const path = new URL(request.url).pathname;
+    if (path === '/api/relay/homes') return Response.json({ machineId: 'a'.repeat(16), machineName: 'alpha',
+      homes: [{ path: home1, remoteClaude: 'auto', hasRemoteControl: false }] });
+    if (path === '/api/relay/remote-peers') return Response.json({ peers: [] });
+    return Response.json({ ok: true, outcome: 'socket-written' });
+  } });
+  // A `cat` child with pipe stdin: the native helper gives 'fallback' for it.
+  const child = Bun.spawn(['cat'], { stdin: 'pipe', stdout: 'ignore', stderr: 'ignore' });
+  const frames: Frame[] = [];
+  const box = await inbox(join(root, 's'), frame => frames.push(frame), `${child.pid}.sock`);
+  const target = { sessionId: randomUUID(), pid: child.pid, procStart: await processStart(child.pid), messagingSocketPath: socketPath(box.address) };
+  writeFileSync(join(home1, 'sessions', `${child.pid}.json`), JSON.stringify({ ...target, cwd: '/tmp', name: 'cl-desktop',
+    peerProtocol: 1, peerFeatures: [], status: 'idle', entrypoint: 'claude-desktop' }), { mode: 0o600 });
+
+  const callBound = async (relay: Relay, name: string, phoneInput: string) => {
+    const msgId = randomUUID();
+    const sender = { machineId: 'a'.repeat(16), sessionId: randomUUID(), name, mode: 'unknown', agent: 'phone' };
+    const res = await fetch(`http://127.0.0.1:${relay.port}/deliver-bound`, { method: 'POST', headers: { authorization: `Bearer ${relay.token}` },
+      body: JSON.stringify({ binding: { registryHome: realpathSync(join(home1, 'sessions')), runtimeSessionId: target.sessionId, pid: target.pid,
+        procStart: target.procStart, messagingSocketPath: target.messagingSocketPath, msgId, expiresAtMs: Date.now() + 10_000 },
+      sender, message: { msgId, text: phoneInput, hopChain: [] }, phoneInput }) });
+    return { msgId, reply: await res.json() };
+  };
+
+  let relay: Relay | undefined;
+  try {
+    // Linux keeps the refusal, with no frame.
+    relay = await startRelay(engine.port!, join(root, 'relay-linux'), undefined, 'linux');
+    expect((await callBound(relay, 'user', 'made-up linux text')).reply).toEqual({ outcome: 'not-sent', reason: 'native-unavailable' });
+    await Bun.sleep(300);
+    expect(frames).toEqual([]);
+    relay.child.kill('SIGKILL');
+    await relay.child.exited;
+
+    relay = await startRelay(engine.port!, join(root, 'relay-win'), undefined, 'win32');
+    const owner = await callBound(relay, 'user', 'made-up owner text');
+    expect(owner.reply).toEqual({ outcome: 'submitted' });
+    const ownerFrame = await until(() => frames.find(item => item.type === 'user' && item.msg_id === owner.msgId));
+    if (ownerFrame.type !== 'user') throw new Error('Expected a user frame');
+    expect(ownerFrame.message.content).toContain('from-name="user"');
+    expect(ownerFrame.message.content.split('made-up owner text')).toHaveLength(2);
+    expect(frames).toEqual([ownerFrame]);
+
+    const accountText = '[Sent from the connector account Made-up Duet through ASB. It is an AI account, not the owner.]\nmade-up account text';
+    const account = await callBound(relay, 'Claude connector (made-up)', accountText);
+    expect(account.reply).toEqual({ outcome: 'submitted' });
+    const accountFrame = await until(() => frames.find(item => item.type === 'user' && item.msg_id === account.msgId));
+    if (accountFrame.type !== 'user') throw new Error('Expected a user frame');
+    expect(accountFrame.message.content).toContain('from-name="Claude connector (made-up)"');
+    expect(accountFrame.message.content).toContain(accountText);
+    expect(frames).toHaveLength(2);
+  } finally {
+    relay?.child.kill('SIGKILL');
+    await box.close();
+    child.kill('SIGKILL');
+    await child.exited;
     engine.stop(true);
     rmSync(root, { recursive: true, force: true });
   }

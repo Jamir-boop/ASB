@@ -754,6 +754,22 @@ test('the answer route checks a decision against the open approval of its row', 
   await check({ requestId: asked, decision: 'allow' }, 409, { error: 'This question is closed.' });
 });
 
+test('on Windows a question answer and an approval go only to the hook wait, never to the relay as a labeled message', async (t) => {
+  const relaySends = [];
+  const e = await engine(t, { platform: 'win32',
+    machineRelay: { running: () => true, deliverBoundPhone: async (...args) => { relaySends.push(args); return { outcome: 'submitted' }; } } });
+  const open = async (body) => (await (await e.post('/api/agent/wait', { provider: 'claude', sessionKey: SESSION, ...body })).json()).requestId;
+  const post = async (body) => { const response = await e.post(answerRoute(e.row), body); return [response.status, await response.json()]; };
+  const asked = await open({ question: { questions: [{ question: 'Q?', options: [{ label: 'A' }] }] } });
+  assert.deepEqual(await post({ requestId: asked, answers: [{ selected: ['A'] }] }), [200, { answered: true }]);
+  const answered = await e.store.wait(asked, 0);
+  assert.deepEqual([answered.state, { ...answered.answers }], ['answered', { 'Q?': 'A' }]);
+  const allowed = await open({ approval: approval() });
+  assert.deepEqual(await post({ requestId: allowed, decision: 'allow' }), [200, { answered: true }]);
+  assert.deepEqual(await e.store.wait(allowed, 0), { state: 'answered', decision: 'allow' });
+  assert.deepEqual(relaySends, []);
+});
+
 test('only the text=1 list has the approval field', async (t) => {
   const e = await engine(t);
   const before = await (await fetch(`${e.base}/api/dashboard?text=1`)).text();

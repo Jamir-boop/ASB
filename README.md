@@ -122,7 +122,7 @@ A phone message arrives as input from you:
 - Pi gets a user message from the ASB Pi extension. During a turn, the message steers the turn, as typing in Pi does.
 - On Linux, Claude Desktop Code gets a user turn through its `stream-json` input with a human origin. This needs `kernel.yama.ptrace_scope` set to `0`. ASB types into Claude Code CLI in kitty or tmux. In another terminal, ASB types through the terminal's side of the session's pty. This also needs `kernel.yama.ptrace_scope` set to `0`, and it works only while the session is the foreground job of its terminal.
 
-If Claude cannot take native input, ASB refuses the phone message or next-step answer instead of sending a peer message. The phone shows `This session cannot take typing from the phone. Send it on the PC.` If the session runs on Linux, ASB adds `Run the session in kitty or tmux to send from the phone.`
+If Claude cannot take native input on Linux or macOS, ASB refuses the phone message or next-step answer instead of sending a peer message. The phone shows `This session cannot take typing from the phone. Send it on the PC.` If the session runs on Linux, ASB adds `Run the session in kitty or tmux to send from the phone.` On Windows, the session gets a labeled peer message from `user` (or from the AI account) instead.
 
 A message can have up to 12,000 code points (4,000 for agy). Each phone can send up to 20 messages and upload up to 80 files in any 60-second period. The message limit includes messages that the paired PC forwards to other machines. You can attach up to 4 files per message (10 MiB each).
 
@@ -318,7 +318,7 @@ For phone answers or approvals, run `asb.cmd agent claude-hook install` or `asb.
 ## Optional parts
 
 - [Android app](android/README.md): your sessions, notifications, message counts, and usage on your phone. Phone access is off by default.
-- [ASB Bridge](bridge/README.md): messages between Codex, Claude Code, OpenCode, agy, Pi, and MiniMax Code sessions. This checkout has ASB Bridge `0.15.5`. It includes the opt-in MiniMax Code Bridge (`asb bridge install --mcode`). See [setup and recovery](docs/INSTALL.md#asb-bridge-optional).
+- [ASB Bridge](bridge/README.md): messages between Codex, Claude Code, OpenCode, agy, Pi, and MiniMax Code sessions. This checkout has ASB Bridge `0.15.6`. It includes the opt-in MiniMax Code Bridge (`asb bridge install --mcode`). See [setup and recovery](docs/INSTALL.md#asb-bridge-optional).
 - [Claude connector](#claude-connector-optional): Claude sees the board and messages your sessions through a custom connector. Off until you pair it.
 
 [User guide](ASB.md) · [Privacy](docs/PRIVACY.md) · [Source setup](ASB.md#start-and-stop) · [Contributing](CONTRIBUTING.md) · [Install guide](docs/INSTALL.md)
