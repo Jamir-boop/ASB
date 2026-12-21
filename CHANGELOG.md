@@ -4,6 +4,7 @@ ASB has its own release series.
 
 ## Unreleased
 
+- Added: The connector tool `open_session` opens a session on the PC, as `Open on PC` on the phone does. It takes a board row ID or an `asb:` reference. The `board` tool gives `can_open` and `message_reason` for each row. When `send_message` gets the not-live refusal, its text tells the account to call `open_session`. `send_message` never opens a session by itself. `open_session` cannot wake a closed Claude Desktop session: Claude Desktop starts a session only when you select it on the PC.
 - Fixed: ASB Bridge `0.15.4` keeps MiniMax Code sessions reachable after mcode closes the idle MCP server.
 - Fixed: Waiting agy and mcode messages survive a receiver restart.
 

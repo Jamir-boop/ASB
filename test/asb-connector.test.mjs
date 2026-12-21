@@ -21,14 +21,14 @@ import { close, fakeTimers, freePort, listen, tlsTest } from './helpers.mjs';
 // Synthetic board rows: one of each need, one working, one archived.
 const dashboard = { threads: [
   { id: 'row-done', title: 'Fix the parser', projectName: 'alpha', sourceLabel: 'Codex', provider: 'codex', state: 'idle', pending: true,
-    updatedAtMs: 5_000, machineName: 'desk', canMessage: true },
-  { id: 'row-approval', title: 'Write the report', projectName: 'beta', sourceLabel: 'Claude Code', provider: 'claude-desktop-code', state: 'waiting',
-    pending: true, pendingSource: 'user-action', updatedAtMs: 9_000, machineName: 'desk', canMessage: true },
+    updatedAtMs: 5_000, machineName: 'desk', canMessage: true, canOpen: true, reference: 'asb:1/x/codex/y/codex:done', compactReference: 'asb:a211/done0000' },
+  { id: 'row-approval', title: 'Write the report', projectName: 'beta', sourceLabel: 'Claude Code', provider: 'claude-desktop-code', surface: 'app',
+    state: 'waiting', pending: true, pendingSource: 'user-action', updatedAtMs: 9_000, machineName: 'desk', canMessage: true, canOpen: true },
   { id: 'row-question', title: 'Pick a colour', sourceLabel: 'Claude Code', state: 'waiting', pending: true, pendingSource: 'user-question',
-    questionText: 'Blue or green?', updatedAtMs: 8_000, machineName: 'laptop', remote: true, canMessage: false },
+    questionText: 'Blue or green?', updatedAtMs: 8_000, machineName: 'laptop', remote: true, canMessage: false, canOpen: true, messageReason: 'relay' },
   { id: 'row-failed', title: 'Run the build', sourceLabel: 'OpenCode', state: 'idle', pending: true, alert: true, updatedAtMs: 7_000 },
   { id: 'row-working', title: 'Sort the files', sourceLabel: 'Codex', state: 'working', pending: false, updatedAtMs: 6_000, canMessage: true },
-  { id: 'row-quiet', title: 'Old notes', sourceLabel: 'Codex', state: 'idle', pending: false, updatedAtMs: 1_000 },
+  { id: 'row-quiet', title: 'Old notes', sourceLabel: 'Codex', state: 'idle', pending: false, updatedAtMs: 1_000, messageReason: 'not-live' },
   { id: 'row-archived', title: 'Archived', sourceLabel: 'Codex', state: 'idle', pending: true, archived: true, updatedAtMs: 9_999 },
 ] };
 
@@ -38,6 +38,7 @@ async function fixture(t, localCheckMs) {
   const env = { PATH: home, HOME: home, XDG_CONFIG_HOME: path.join(home, 'config'), XDG_STATE_HOME: path.join(home, 'state'),
     XDG_RUNTIME_DIR: path.join(home, 'runtime') };
   const messages = [];
+  const opens = [];
   const requests = [];
   let gateway;
   const engine = http.createServer(async (request, response) => {
@@ -49,6 +50,7 @@ async function fixture(t, localCheckMs) {
     const url = new URL(request.url, 'http://asb');
     const device = url.pathname.match(/^\/api\/phone\/devices\/([a-f0-9]{12})\/(permissions|revoke)$/);
     const message = url.pathname.match(/^\/api\/threads\/([^/]+)\/message$/);
+    const open = url.pathname.match(/^\/api\/threads\/([^/]+)\/open$/);
     try {
       if (request.method === 'GET' && url.pathname === '/api/dashboard') send(200, dashboard);
       else if (request.method === 'GET' && url.pathname === '/api/phone') send(200, await gateway.status());
@@ -58,6 +60,9 @@ async function fixture(t, localCheckMs) {
       else if (request.method === 'POST' && message) {
         messages.push({ id: decodeURIComponent(message[1]), body, device: request.headers['x-asb-phone-device-name'] });
         send(200, { sent: true });
+      } else if (request.method === 'POST' && open) {
+        opens.push({ id: decodeURIComponent(open[1]), body });
+        send(200, { opened: true, method: 'mock', threadId: decodeURIComponent(open[1]) });
       } else send(404, { error: 'Route is not available in ASB.' });
     } catch (error) { send(error.statusCode || 500, { error: error.message }); }
   });
@@ -111,7 +116,7 @@ async function fixture(t, localCheckMs) {
     };
     return { server, port, post, call, forget: () => { paths = {}; } };
   };
-  return { env, gateway, messages, requests, cli, config, secretOf, serve };
+  return { env, gateway, messages, opens, requests, cli, config, secretOf, serve };
 }
 
 tlsTest('asb connector pair makes a device that can read and send messages but not answer or approve, and the board tool lists the rows', async (t) => {
@@ -140,17 +145,23 @@ tlsTest('asb connector pair makes a device that can read and send messages but n
   assert.equal(hello.json.result.serverInfo.name, 'asb-connector');
   assert.equal((await post({ jsonrpc: '2.0', method: 'notifications/initialized' })).status, 202);
   const listed = await post({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, { headers: { 'mcp-protocol-version': '2025-06-18' } });
-  assert.deepEqual(listed.json.result.tools.map((tool) => tool.name), ['board', 'send_message', 'message_account', 'inbox', 'ack_inbox']);
+  assert.deepEqual(listed.json.result.tools.map((tool) => tool.name), ['board', 'send_message', 'open_session', 'message_account', 'inbox', 'ack_inbox']);
   // The owner asked that each inbox tool says when to call it.
   const described = Object.fromEntries(listed.json.result.tools.map((tool) => [tool.name, tool.description]));
   assert.match(described.inbox, /Call inbox at the start of each turn and after you act\./);
   assert.match(described.ack_inbox, /Call it after you read and handled the messages/);
   assert.doesNotMatch(hello.json.result.instructions, /duet_sync|threads and tasks/i);
+  assert.deepEqual(listed.json.result.tools[2].inputSchema, { type: 'object', properties: { session_id: { type: 'string',
+    description: 'The id of a board row, or the asb: reference of that session.' } }, required: ['session_id'], additionalProperties: false });
   assert.deepEqual(listed.json.result.tools[2].annotations,
-    { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false });
+    { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false });
+  assert.match(described.open_session, /cannot wake a closed Claude Desktop session/);
+  assert.match(hello.json.result.instructions, /open_session opens or wakes a session that is not live/);
   assert.deepEqual(listed.json.result.tools[3].annotations,
-    { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });
+    { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false });
   assert.deepEqual(listed.json.result.tools[4].annotations,
+    { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });
+  assert.deepEqual(listed.json.result.tools[5].annotations,
     { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false });
   assert.equal(listed.json.result.tools[0].annotations.readOnlyHint, true);
 
@@ -161,7 +172,12 @@ tlsTest('asb connector pair makes a device that can read and send messages but n
   assert.deepEqual(value.sessions.map((row) => [row.id, row.needs]), [['row-approval', 'approval'], ['row-question', 'question'],
     ['row-failed', 'failed'], ['row-done', 'done'], ['row-working', null], ['row-quiet', null]]);
   assert.deepEqual(value.sessions[1], { id: 'row-question', title: 'Pick a colour', app: 'Claude Code', machine: 'laptop', state: 'waiting',
-    needs: 'question', question: 'Blue or green?', updated_at: '1970-01-01T00:00:08.000Z', can_message: false });
+    needs: 'question', question: 'Blue or green?', updated_at: '1970-01-01T00:00:08.000Z', can_message: false, can_open: false, message_reason: 'relay' });
+  assert.deepEqual(value.sessions.map((row) => [row.id, row.can_open, row.message_reason]), [['row-approval', true, undefined],
+    ['row-question', false, 'relay'], ['row-failed', false, undefined], ['row-done', true, undefined], ['row-working', false, undefined],
+    ['row-quiet', false, 'not-live']]);
+  // A member row (m:) opens only on its own machine.
+  assert.equal(boardSummary({ threads: [{ id: 'm:abc:row', canOpen: true }] }).sessions[0].can_open, false);
   // A row with an app name and its own profile or account name shows both, as the board card does.
   const named = boardSummary({ threads: [{ id: 'profile', title: 'T', providerLabel: 'Codex', sourceLabel: 'Personal', state: 'idle' },
     { id: 'same', title: 'S', providerLabel: 'Codex', sourceLabel: 'Codex', state: 'idle' }] });
@@ -220,6 +236,65 @@ tlsTest('asb connector pair lets send_message reach a session through the phone 
   assert.equal((await cli('run')).err, 'asb connector: The connector is not paired. Run: asb connector pair');
 });
 
+tlsTest('open_session opens a board row on the PC through the phone open route, and refuses rows that it cannot open', async (t) => {
+  const { messages, opens, requests, cli, serve } = await fixture(t);
+  assert.equal((await cli('pair')).code, 0);
+  const { call } = await serve();
+  const opened = 'Opened on the PC. Call board until can_message is true, then send_message.';
+  // By row id and by asb: reference (full or short): the engine gets the open of that row with an empty body.
+  for (const session_id of ['row-done', 'asb:a211/done0000', 'asb:1/x/codex/y/codex:done']) {
+    assert.deepEqual(await call('open_session', { session_id }), { isError: false, text: opened });
+  }
+  assert.deepEqual(opens, Array.from({ length: 3 }, () => ({ id: 'row-done', body: undefined })));
+  // A Claude Desktop row: the app starts the session only when the owner selects it.
+  assert.deepEqual(await call('open_session', { session_id: 'row-approval' }), { isError: false, text: `${opened} Claude Desktop starts this `
+    + 'session only when the owner selects it on the PC, so it may not take messages until then.' });
+  assert.equal(opens.length, 4);
+  // A row of another machine, a row with no way to open, and an unknown id never reach the open route.
+  requests.length = 0;
+  assert.deepEqual(await call('open_session', { session_id: 'row-question' }),
+    { isError: true, text: 'This session cannot be opened from here. It is on another machine; open it there.' });
+  assert.deepEqual(await call('open_session', { session_id: 'row-quiet' }),
+    { isError: true, text: 'This session cannot be opened from here. ASB has no way to open it on this PC.' });
+  assert.deepEqual(await call('open_session', { session_id: 'row-nothing' }),
+    { isError: true, text: 'No session on the board has the id row-nothing. Call board.' });
+  assert.match((await call('open_session', { session_id: 'asb:a211/zzzzzzzz' })).text,
+    /^No session on the board has the reference asb:a211\/zzzzzzzz\. Call board and use the id of a row with can_open true\.$/);
+  assert.equal((await call('open_session', {})).isError, true);
+  assert.ok(requests.every((url) => !url.endsWith('/open')), requests.join(' '));
+  assert.equal(opens.length, 4);
+  assert.equal(messages.length, 0);
+});
+
+test('open_session reports the open replies of ASB', async (t) => {
+  const entry = { deviceId: 'a'.repeat(12), secret: 'S'.repeat(43), message: true, addresses: ['127.0.0.1'], gatewayPort: 1048,
+    fingerprint: 'a'.repeat(64), token: 'T'.repeat(43) };
+  let answer;
+  const routes = [];
+  const server = createConnector({ schema: 2, port: 4631, connectors: { default: entry } }, { request: async (gateway, route, options) => {
+    routes.push([route, options?.body]);
+    if (route === '/phone/v1/dashboard') return { status: 200, body: { threads: [{ id: 'row', canOpen: true }] } };
+    if (answer instanceof Error) throw answer;
+    return answer;
+  } });
+  const port = await listen(server);
+  t.after(() => close(server));
+  const call = async () => (await (await fetch(`http://127.0.0.1:${port}/mcp/${entry.secret}`, { method: 'POST',
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'open_session', arguments: { session_id: 'row' } } }) })).json()).result;
+  const replies = [[{ status: 200, body: { opened: false } }, 'ASB did not open the session.'],
+    [{ status: 500, body: { error: 'Failed to open thread', detail: 'busy' } }, 'busy'],
+    [{ status: 404, body: { error: 'Thread not found.' } }, 'Thread not found.'], [{ status: 502, body: null }, 'ASB returned HTTP 502.'],
+    [{ status: 401, body: { error: 'Unknown device.', detail: 'x' } }, /^This connector is not paired with ASB now\./],
+    [Object.assign(new Error('connect ECONNREFUSED'), { sent: false }), 'Cannot reach ASB on the PC: connect ECONNREFUSED']];
+  for (const [reply, expected] of replies) {
+    answer = reply;
+    const { isError, content: [{ text }] } = await call();
+    assert.equal(isError, true);
+    if (expected instanceof RegExp) assert.match(text, expected); else assert.equal(text, expected);
+  }
+  assert.deepEqual(routes.filter(([route]) => route !== '/phone/v1/dashboard'), replies.map(() => ['/phone/v1/threads/row/open', {}]));
+});
+
 tlsTest('the connector endpoint answers only its secret path, POST, and matching MCP headers', async (t) => {
   const { cli, serve } = await fixture(t);
   assert.equal((await cli('pair')).code, 0);
@@ -253,7 +328,7 @@ tlsTest('the connector endpoint answers only its secret path, POST, and matching
   assert.equal(discover.json.result._meta['io.modelcontextprotocol/serverInfo'].name, 'asb-connector');
   const tools = await modern('tools/list');
   assert.equal(tools.json.result.resultType, 'complete');
-  assert.equal(tools.json.result.tools.length, 5);
+  assert.equal(tools.json.result.tools.length, 6);
   const board = await modern('tools/call', { name: 'board', arguments: {} }, { 'mcp-name': 'board' });
   assert.equal(board.json.result.resultType, 'complete');
   assert.equal(JSON.parse(board.json.result.content[0].text).total, 6);
@@ -314,8 +389,10 @@ test('a send that ASB did not confirm is not reported as not sent', async (t) =>
   // The engine asks for a second try with the same message ID, which this tool cannot give.
   answer = { status: 503, body: { error: 'Not confirmed. Try again: the session gets it only once.' } };
   assert.match((await call('send_message', { session_id: 'row', text: 'Hello' })).content[0].text, /may have arrived/);
+  // send_message never opens the session; it names the tool that can.
   answer = { status: 409, body: { error: 'Open the session on the PC to send a message.' } };
-  assert.equal((await call('send_message', { session_id: 'row', text: 'Hello' })).content[0].text, 'Open the session on the PC to send a message.');
+  assert.equal((await call('send_message', { session_id: 'row', text: 'Hello' })).content[0].text,
+    'Open the session on the PC to send a message. Call open_session with this session_id, then call board until can_message is true.');
   answer = { status: 409, body: { error: 'This session cannot take typing from the phone. Send it on the PC. Run the session in kitty or tmux to send from the phone.' } };
   assert.equal((await call('send_message', { session_id: 'row', text: 'Hello' })).content[0].text, answer.body.error);
   answer = null;
@@ -1228,7 +1305,7 @@ tlsTest('check tests the service, the public address, the device, and the switch
   const step = (account, name) => account.steps.find((item) => item.step === name);
 
   assert.deepEqual(await check(), { label: 'default', ok: false, steps: [
-    { step: 'local', ok: true, detail: `The connector answers on 127.0.0.1:${port} with 5 tools.` },
+    { step: 'local', ok: true, detail: `The connector answers on 127.0.0.1:${port} with 6 tools.` },
     { step: 'public', ok: false, detail: 'No public address is set or detected.' },
     { step: 'device', ok: true, detail: `Paired device ${deviceId}. Last request: never.` },
     { step: 'messages', ok: true, detail: 'Messages to sessions are on.' }] });
@@ -1237,7 +1314,7 @@ tlsTest('check tests the service, the public address, the device, and the switch
   assert.equal(text.code, 0, text.err);
   assert.deepEqual(text.out.split('\n').map((line) => line.split('  ').slice(0, 3).join(' ')),
     ['default local ok', 'default public failed', 'default device ok', 'default messages ok']);
-  assert.match(text.out, /^default {2}local {2}ok {2}The connector answers on 127\.0\.0\.1:\d+ with 5 tools\.$/m);
+  assert.match(text.out, /^default {2}local {2}ok {2}The connector answers on 127\.0\.0\.1:\d+ with 6 tools\.$/m);
 
   // A public address with a certificate that nobody trusts, and then with the replies that it can give.
   const [key, cert] = await Promise.all(['key', 'cert'].map((name) => readFile(path.join(phoneTlsDir(env), `${name}.pem`))));

@@ -3,8 +3,8 @@
 // 127.0.0.1, at one secret path for each label; the owner gives that port a public HTTPS address (for example with Tailscale Funnel).
 // Each label (one Claude account) has its own device, token, and secret, so its own rate limit and removal.
 // `inbox` reads messages from PC sessions, `ack_inbox` removes them, `board` lists sessions, `send_message` uses the phone message route,
-// and `message_account` leaves a message in the inbox of another paired account. An account can subscribe to the MCP event
-// inbox.message (src/connector-events.mjs).
+// `open_session` uses the phone open route, and `message_account` leaves a message in the inbox of another paired account. An account
+// can subscribe to the MCP event inbox.message (src/connector-events.mjs).
 import { userInfo } from 'node:os';
 import { execFile, spawn } from 'node:child_process';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
@@ -39,6 +39,7 @@ const INSTRUCTIONS = 'ASB (Agent Switch Board) lists the coding agent sessions o
   + 'needs the user. send_message gives a live session a message that its agent acts on, so send only what the user asked for. '
   + 'The user may name a session by its asb: reference (for example asb:1a2b/k3m9p2qx): it is the reference of a board row, and '
   + 'send_message takes it as session_id. '
+  + 'open_session opens or wakes a session that is not live; then call board until can_message is true. '
   + 'Sessions on the PC can leave messages for this account; read them with inbox and remove them with ack_inbox. '
   + 'Other AI accounts of the user are in accounts of board; message_account leaves a message in the inbox of one.';
 const usage = 'Usage: asb connector pair [--name <label>] [--app <app>] [--title <title>] [--port <port>]'
@@ -508,7 +509,8 @@ const TOOLS = [
     description: 'List the sessions on the user\'s Agent Switch Board: coding agent sessions (Codex, Claude Code, OpenCode, Antigravity) '
       + 'on this PC and the other machines of its group, and the other AI accounts of the user (accounts) that message_account can reach. '
       + 'Each row has its id, title, app, its asb: reference, machine, state, what it needs from the user '
-      + '(approval, question, failed, or done), and can_message. Sessions that need the user come first.',
+      + '(approval, question, failed, or done), can_message, can_open (open_session can open it on the PC), and message_reason '
+      + '(why can_message is false: not-live, unsupported, or relay). Sessions that need the user come first.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     annotations: { readOnlyHint: true, openWorldHint: false } },
   { name: 'send_message', title: 'Message a session',
@@ -519,6 +521,13 @@ const TOOLS = [
       text: { type: 'string', description: 'The message text, at most 12,000 characters (4,000 for an Antigravity CLI session).' } }, required: ['session_id', 'text'],
     additionalProperties: false },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false } },
+  { name: 'open_session', title: 'Open a session on the PC',
+    description: 'Open one session of the board on the user\'s PC, like Open on PC on the phone. Use it for a row with can_open true. '
+      + 'After it, call board until can_message is true, then send_message. A Claude Desktop session starts only when the owner selects it '
+      + 'on the PC, so open_session cannot wake a closed Claude Desktop session.',
+    inputSchema: { type: 'object', properties: { session_id: { type: 'string', description: 'The id of a board row, or the asb: reference of that session.' } },
+      required: ['session_id'], additionalProperties: false },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false } },
   { name: 'message_account', title: 'Message an AI account',
     description: 'Leave a message in the inbox of another AI account that is paired with ASB on this PC (see accounts in board). '
       + 'That account reads it with its inbox tool, at its next turn. There is no receipt and no reply here. At most 10 messages an hour '
@@ -544,6 +553,8 @@ const TOOLS = [
 
 const text = (value) => typeof value === 'string' && value.length > 0;
 // What a row needs from the user, with the words of the top-bar panel (panelSummary in src/asb-server.mjs).
+// A row of another machine opens only on that machine.
+const remoteRow = (row) => row.remote === true || String(row.id).startsWith('m:');
 const needOf = (row) => row.pending !== true ? null : row.pendingSource === 'user-action' ? 'approval'
   : row.pendingSource === 'user-question' ? 'question' : row.alert === true ? 'failed' : 'done';
 
@@ -559,7 +570,8 @@ export function boardSummary(dashboard, { limit = 200 } = {}) {
     ...(text(row.machineName) ? { machine: row.machineName } : {}), state: text(row.state) ? row.state : 'unknown', needs: needOf(row),
     ...(text(row.questionText) ? { question: row.questionText } : {}),
     updated_at: Number.isFinite(row.updatedAtMs) && row.updatedAtMs > 0 ? new Date(row.updatedAtMs).toISOString() : null,
-    can_message: row.canMessage === true }));
+    can_message: row.canMessage === true, can_open: row.canOpen === true && !remoteRow(row),
+    ...(typeof row.messageReason === 'string' ? { message_reason: row.messageReason } : {}) }));
   const rank = (row) => row.needs ? 0 : row.state === 'working' ? 1 : 2;
   const time = (row) => row.updated_at ? Date.parse(row.updated_at) : 0;
   const shown = [...sessions].sort((a, b) => rank(a) - rank(b) || time(b) - time(a) || (a.id < b.id ? -1 : 1));
@@ -572,6 +584,7 @@ const result = (value, isError = false) => ({ content: [{ type: 'text', text: ty
 const NOT_CONFIRMED = 'ASB did not confirm this message. It may have arrived: look at the board before you send it again.';
 const notPaired = (label) => `This connector is not paired with ASB now. On the PC, run: asb connector unpair --name ${label}, `
   + `then asb connector pair --name ${label}.`;
+const MESSAGE_LIVE = 'Open the session on the PC to send a message.';
 const CANNOT_CHECK = 'ASB is not running or cannot check this connector now. Try again.';
 // `asb connector check` sends this header, so its own requests are not counted as use of the account.
 const CHECK_HEADER = 'x-asb-connector-check';
@@ -643,31 +656,65 @@ async function callTool(name, input, gateway, request, label, context) {
     } catch (error) { return result(error.message, true); }
   }
   const refused = (reply) => reply.status === 401 ? notPaired(label) : text(reply.body?.error) ? reply.body.error : `ASB returned HTTP ${reply.status}.`;
+  // The board row of an asb: reference (full or short) or of a row id: { row } or { error }. No message or open went out yet, so a
+  // failure here is never "may have arrived". `hint` names the rows that the tool takes.
+  const findRow = async (sessionId, hint) => {
+    const board = await request(gateway, '/phone/v1/dashboard').catch((error) => ({ error }));
+    if (board.error) return { error: `Cannot reach ASB on the PC: ${board.error.message}` };
+    if (board.status !== 200) return { error: refused(board) };
+    const threads = (Array.isArray(board.body?.threads) ? board.body.threads : []).filter(Boolean);
+    if (!sessionId.startsWith('asb:')) {
+      const row = threads.find((item) => String(item.id) === sessionId);
+      return row ? { row } : { error: `No session on the board has the id ${sessionId}. Call board.` };
+    }
+    const rows = threads.filter((item) => item.reference === sessionId || item.compactReference === sessionId);
+    if (!rows.length) return { error: `No session on the board has the reference ${sessionId}. Call board and use the id of a row with ${hint}.` };
+    if (rows.length > 1) return { error: `More than one session has the reference ${sessionId}. Use the full reference or the board row id.` };
+    return { row: rows[0] };
+  };
   try {
     if (name === 'board') {
       const reply = await request(gateway, '/phone/v1/dashboard');
       if (reply.status !== 200) return result(refused(reply), true);
       return result({ ...boardSummary(reply.body), accounts: otherAccounts((await current())?.connectors, label) });
     }
+    if (name === 'open_session') {
+      const sessionId = input.session_id;
+      if (typeof sessionId !== 'string' || !sessionId || encodeURIComponent(sessionId).length > 512) {
+        return result('Give session_id (a board row id or an asb: reference).', true);
+      }
+      const found = await findRow(sessionId, 'can_open true');
+      if (found.error) return result(found.error, true);
+      const { row } = found;
+      if (!(row.canOpen === true && !remoteRow(row))) {
+        return result(`This session cannot be opened from here. ${remoteRow(row) ? 'It is on another machine; open it there.' : 'ASB has no way to open it on this PC.'}`, true);
+      }
+      const reply = await request(gateway, `/phone/v1/threads/${encodeURIComponent(String(row.id))}/open`, { method: 'POST', body: {} });
+      if (reply.status === 200 && reply.body?.opened === true) {
+        return result('Opened on the PC. Call board until can_message is true, then send_message.'
+          + (row.provider === 'claude-desktop-code' && row.surface === 'app' ? ' Claude Desktop starts this session only when the owner selects it '
+            + 'on the PC, so it may not take messages until then.' : ''));
+      }
+      if (reply.status === 200) return result('ASB did not open the session.', true);
+      return result(reply.status !== 401 && text(reply.body?.detail) ? reply.body.detail : refused(reply), true);
+    }
     let id = typeof input.session_id === 'string' ? encodeURIComponent(input.session_id) : '';
     if (!id || id.length > 512 || typeof input.text !== 'string' || !input.text.trim()) return result('Give session_id (a board row id) and text.', true);
     // The owner names sessions by their asb: reference (full or short); the message route takes only the board row id.
     if (input.session_id.startsWith('asb:')) {
-      // No message went out yet, so a failure here is never "may have arrived".
-      const board = await request(gateway, '/phone/v1/dashboard').catch((error) => ({ error }));
-      if (board.error) return result(`Cannot reach ASB on the PC: ${board.error.message}`, true);
-      if (board.status !== 200) return result(refused(board), true);
-      const rows = (Array.isArray(board.body?.threads) ? board.body.threads : [])
-        .filter((row) => row && (row.reference === input.session_id || row.compactReference === input.session_id));
-      if (!rows.length) return result(`No session on the board has the reference ${input.session_id}. Call board and use the id of a row with can_message true.`, true);
-      if (rows.length > 1) return result(`More than one session has the reference ${input.session_id}. Use the full reference or the board row id.`, true);
-      id = encodeURIComponent(String(rows[0].id));
+      const found = await findRow(input.session_id, 'can_message true');
+      if (found.error) return result(found.error, true);
+      id = encodeURIComponent(String(found.row.id));
     }
     const reply = await request(gateway, `/phone/v1/threads/${id}/message`,
       // The session must know that a cloud AI account sent this, not the owner (the engine checks the line for connector devices).
       { method: 'POST', body: { messageId: randomBytes(16).toString('hex'),
         text: `[Sent from the connector account ${identity.title} (${CONNECTOR_APPS[identity.app]}) through ASB. It is an AI account, not the owner.]\n${input.text}` } });
     if (reply.status === 200) return result('Sent. The session gets it with a first line that names this account as an AI account.');
+    // send_message never opens a session by itself; it names the tool that can.
+    if (reply.status === 409 && reply.body?.error === MESSAGE_LIVE) {
+      return result(`${MESSAGE_LIVE} Call open_session with this session_id, then call board until can_message is true.`, true);
+    }
     // The two refusals that only the PC owner can change.
     if (reply.status === 403) return result(refused(reply), true);
     if (reply.status === 404) return result('Messages from phones are off in ASB on the PC. The PC owner turns on "Send messages from phones" in Preferences > Phone.', true);
