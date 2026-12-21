@@ -172,12 +172,16 @@ tlsTest('asb connector pair makes a device that can read and send messages but n
   assert.deepEqual(value.sessions.map((row) => [row.id, row.needs]), [['row-approval', 'approval'], ['row-question', 'question'],
     ['row-failed', 'failed'], ['row-done', 'done'], ['row-working', null], ['row-quiet', null]]);
   assert.deepEqual(value.sessions[1], { id: 'row-question', title: 'Pick a colour', app: 'Claude Code', machine: 'laptop', state: 'waiting',
-    needs: 'question', question: 'Blue or green?', updated_at: '1970-01-01T00:00:08.000Z', can_message: false, can_open: false, message_reason: 'relay' });
+    needs: 'question', question: 'Blue or green?', updated_at: '1970-01-01T00:00:08.000Z', can_message: false, can_open: false, can_resume: false,
+    message_reason: 'relay' });
   assert.deepEqual(value.sessions.map((row) => [row.id, row.can_open, row.message_reason]), [['row-approval', true, undefined],
     ['row-question', false, 'relay'], ['row-failed', false, undefined], ['row-done', true, undefined], ['row-working', false, undefined],
     ['row-quiet', false, 'not-live']]);
   // A member row (m:) opens only on its own machine.
   assert.equal(boardSummary({ threads: [{ id: 'm:abc:row', canOpen: true }] }).sessions[0].can_open, false);
+  assert.deepEqual(boardSummary({ threads: [{ id: 'closed', canResume: true }, { id: 'm:abc:closed', canResume: true },
+    { id: 'far', canResume: true, remote: true }] }).sessions.map((row) => [row.id, row.can_resume]),
+  [['closed', true], ['far', false], ['m:abc:closed', false]]);
   // A row with an app name and its own profile or account name shows both, as the board card does.
   const named = boardSummary({ threads: [{ id: 'profile', title: 'T', providerLabel: 'Codex', sourceLabel: 'Personal', state: 'idle' },
     { id: 'same', title: 'S', providerLabel: 'Codex', sourceLabel: 'Codex', state: 'idle' }] });
@@ -259,7 +263,7 @@ tlsTest('open_session opens a board row on the PC through the phone open route, 
   assert.deepEqual(await call('open_session', { session_id: 'row-nothing' }),
     { isError: true, text: 'No session on the board has the id row-nothing. Call board.' });
   assert.match((await call('open_session', { session_id: 'asb:a211/zzzzzzzz' })).text,
-    /^No session on the board has the reference asb:a211\/zzzzzzzz\. Call board and use the id of a row with can_open true\.$/);
+    /^No session on the board has the reference asb:a211\/zzzzzzzz\. Call board and use the id of a row with can_open or can_resume true\.$/);
   assert.equal((await call('open_session', {})).isError, true);
   assert.ok(requests.every((url) => !url.endsWith('/open')), requests.join(' '));
   assert.equal(opens.length, 4);
@@ -293,6 +297,50 @@ test('open_session reports the open replies of ASB', async (t) => {
     if (expected instanceof RegExp) assert.match(text, expected); else assert.equal(text, expected);
   }
   assert.deepEqual(routes.filter(([route]) => route !== '/phone/v1/dashboard'), replies.map(() => ['/phone/v1/threads/row/open', {}]));
+});
+
+test('open_session resumes a closed CLI row with via resume, at most 6 an hour for each account', async (t) => {
+  const entry = { deviceId: 'a'.repeat(12), secret: 'S'.repeat(43), message: true, addresses: ['127.0.0.1'], gatewayPort: 1048,
+    fingerprint: 'a'.repeat(64), token: 'T'.repeat(43) };
+  let clock = 10_000_000;
+  let answer = { status: 200, body: { opened: true, method: 'cli-resume' } };
+  const opens = [];
+  const threads = [{ id: 'closed', canOpen: false, canResume: true, reference: 'asb:1/x/y/z/w', compactReference: 'asb:a211/closed00' },
+    { id: 'app', canOpen: true, canResume: true }];
+  const server = createConnector({ schema: 2, port: 4631, connectors: { default: entry } }, { now: () => clock,
+    request: async (gateway, route, options) => {
+      if (route === '/phone/v1/dashboard') return { status: 200, body: { threads } };
+      opens.push([route, options?.body]);
+      if (answer instanceof Error) throw answer;
+      return answer;
+    } });
+  const port = await listen(server);
+  t.after(() => close(server));
+  const call = async (session_id) => (await (await fetch(`http://127.0.0.1:${port}/mcp/${entry.secret}`, { method: 'POST',
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'open_session', arguments: { session_id } } }) })).json()).result;
+  const started = 'Started the session in a new terminal window on the PC. Call board until can_message is true, then send_message.';
+  assert.deepEqual(await call('asb:a211/closed00'), { content: [{ type: 'text', text: started }], isError: false });
+  assert.deepEqual(opens, [['/phone/v1/threads/closed/open', { via: 'resume' }]]);
+  // A row that can open opens plainly and never counts as a resume.
+  assert.equal((await call('app')).isError, false);
+  assert.deepEqual(opens.at(-1), ['/phone/v1/threads/app/open', {}]);
+  // A failed resume gives its slot back.
+  for (const failed of [{ status: 500, body: { error: 'Failed to open thread', detail: 'busy' } }, { status: 200, body: { opened: false } },
+    Object.assign(new Error('connect ECONNREFUSED'), { sent: false })]) {
+    answer = failed;
+    assert.equal((await call('closed')).isError, true);
+  }
+  answer = { status: 200, body: { opened: true } };
+  for (let index = 0; index < 5; index += 1) assert.equal((await call('closed')).content[0].text, started);
+  opens.length = 0;
+  const refused = await call('closed');
+  assert.deepEqual([refused.isError, refused.content[0].text],
+    [true, 'This account started 6 sessions on the PC in the last hour. Wait before you start more.']);
+  assert.deepEqual(opens, []);
+  // Plain opens have no connector limit.
+  assert.equal((await call('app')).isError, false);
+  clock += 3_600_000;
+  assert.equal((await call('closed')).content[0].text, started);
 });
 
 tlsTest('the connector endpoint answers only its secret path, POST, and matching MCP headers', async (t) => {

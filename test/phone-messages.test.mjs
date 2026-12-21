@@ -736,7 +736,7 @@ test('a connector device never sends the owner phone line: its message always na
 test('phone dashboard trims only unused fields and separates archived, active and local lists', async (t) => {
   const omitted = ['sessionReference', 'appDeepLink', 'externalId', 'referenceScope', 'sourceId', 'sourceName',
     'retainedUnreadSource', 'questionPending', 'retainedUnread', 'readStatus', 'nativeUnread', 'remoteCache', 'subagentCount',
-    'sourceNumber', 'opensInRune', 'openChoice', 'canResume', 'opensInKitty'];
+    'sourceNumber', 'opensInRune', 'openChoice', 'opensInKitty'];
   const row = { ...Object.fromEntries(omitted.map((key) => [key, 'synthetic'])), id: 'local:1', title: 'Test', projectName: 'Project',
     sourceLabel: 'Local', providerLabel: 'Claude', provider: 'claude-desktop-code', machineName: 'PC', state: 'idle', pending: true,
     pendingSource: 'question', alert: 'input', [QUESTION_TEXT]: 'Ready?', updatedAtMs: 1000, canMessage: true };

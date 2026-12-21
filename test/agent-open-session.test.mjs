@@ -129,9 +129,11 @@ tlsTest('phone gateway rejects the agent route before forwarding', async (t) => 
   const code = new URL((await gateway.createPairing()).uri).searchParams.get('c');
   const { token } = await post('/phone/v1/pair', { code, deviceName: 'test' });
   assert.ok(token);
-  for (const url of ['/phone/v1/agent/open-session', route, '/api/threads/x/open', '/phone/v1/threads/x/open']) {
+  for (const url of ['/phone/v1/agent/open-session', route, '/api/threads/x/open']) {
     assert.equal((await post(url, { via: 'resume' }, token)).status, 404);
   }
+  // The phone open route forwards a resume to the engine, which checks the row (no engine runs here).
+  assert.equal((await post('/phone/v1/threads/x/open', { via: 'resume' }, token)).status, 502);
 });
 
 test('CLI last lines, exit codes, wait validation, and first Send name from a fake runtime', async (t) => {
@@ -199,7 +201,7 @@ test('board resume shares live checks, ownership rules and open limits with the 
   assert.equal(calls.length, 3);
 });
 
-test('only eligible local Linux rows have canResume, never phone or member rows', async (t) => {
+test('only eligible local Linux rows have canResume, also on the phone, never member rows', async (t) => {
   const rows = [row('codex'), row(claude), row('antigravity'), { ...row(claude), chat: false }, { ...row('codex'), archived: true },
     { ...row('antigravity'), isSubagent: true }, { ...row('antigravity'), canFocus: true }, { ...row('codex'), remoteCache: true }];
   const lookups = [];
@@ -209,7 +211,8 @@ test('only eligible local Linux rows have canResume, never phone or member rows'
   assert.deepEqual(local.threads.filter((item) => item.canResume).map((item) => item.id).sort(), rows.slice(0, 3).map((item) => item.id).sort());
   assert.ok(exportLocalSessions(local, {}).rows.every((item) => !('canResume' in item)));
   for (const query of ['', '?text=1']) {
-    assert.ok((await dashboard(query, { 'x-asb-phone-device-id': 'test' })).threads.every((item) => !('canResume' in item)));
+    const phone = (await dashboard(query, { 'x-asb-phone-device-id': 'test' })).threads;
+    assert.deepEqual(phone.filter((item) => item.canResume).map((item) => item.id).sort(), rows.slice(0, 3).map((item) => item.id).sort());
   }
   await dashboard('?force=1');
   assert.deepEqual(lookups.sort(), ['agy', 'claude', 'codex', 'kitty']);

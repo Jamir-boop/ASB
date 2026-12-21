@@ -509,7 +509,7 @@ const TOOLS = [
     description: 'List the sessions on the user\'s Agent Switch Board: coding agent sessions (Codex, Claude Code, OpenCode, Antigravity) '
       + 'on this PC and the other machines of its group, and the other AI accounts of the user (accounts) that message_account can reach. '
       + 'Each row has its id, title, app, its asb: reference, machine, state, what it needs from the user '
-      + '(approval, question, failed, or done), can_message, can_open (open_session can open it on the PC), and message_reason '
+      + '(approval, question, failed, or done), can_message, can_open and can_resume (open_session can open it on the PC), and message_reason '
       + '(why can_message is false: not-live, unsupported, or relay). Sessions that need the user come first.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     annotations: { readOnlyHint: true, openWorldHint: false } },
@@ -522,8 +522,8 @@ const TOOLS = [
     additionalProperties: false },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false } },
   { name: 'open_session', title: 'Open a session on the PC',
-    description: 'Open one session of the board on the user\'s PC, like Open on PC on the phone. Use it for a row with can_open true. '
-      + 'After it, call board until can_message is true, then send_message. A Claude Desktop session starts only when the owner selects it '
+    description: 'Open one session of the board on the user\'s PC, like Open on PC on the phone. Use it for a row with can_open or '
+      + 'can_resume true. For a closed CLI session (can_resume), it resumes the session in a new terminal window. At most 6 resumes an hour. After it, call board until can_message is true, then send_message. A Claude Desktop session starts only when the owner selects it '
       + 'on the PC, so open_session cannot wake a closed Claude Desktop session.',
     inputSchema: { type: 'object', properties: { session_id: { type: 'string', description: 'The id of a board row, or the asb: reference of that session.' } },
       required: ['session_id'], additionalProperties: false },
@@ -571,6 +571,7 @@ export function boardSummary(dashboard, { limit = 200 } = {}) {
     ...(text(row.questionText) ? { question: row.questionText } : {}),
     updated_at: Number.isFinite(row.updatedAtMs) && row.updatedAtMs > 0 ? new Date(row.updatedAtMs).toISOString() : null,
     can_message: row.canMessage === true, can_open: row.canOpen === true && !remoteRow(row),
+    can_resume: row.canResume === true && !remoteRow(row),
     ...(typeof row.messageReason === 'string' ? { message_reason: row.messageReason } : {}) }));
   const rank = (row) => row.needs ? 0 : row.state === 'working' ? 1 : 2;
   const time = (row) => row.updated_at ? Date.parse(row.updated_at) : 0;
@@ -591,6 +592,8 @@ const CHECK_HEADER = 'x-asb-connector-check';
 
 // message_account: at most 10 messages from one account to another in any 60 minutes, so two accounts cannot send back and forth with no end.
 const ACCOUNT_MESSAGES_PER_HOUR = 10;
+// open_session: at most 6 resumes of closed CLI sessions in any 60 minutes for each account. Each one starts a new terminal window.
+const RESUMES_PER_HOUR = 6;
 const BAD_ACCOUNT_INPUT = 'Give account (a label from accounts in board) and text.';
 
 async function messageAccount(input, label, { inboxDir, identity, deviceError, gateway, current, now, accountSends, events }) {
@@ -636,7 +639,7 @@ const otherAccounts = (connectors, label) => Object.entries(connectors ?? {}).fi
   });
 
 async function callTool(name, input, gateway, request, label, context) {
-  const { inboxDir, identity, deviceError, current } = context;
+  const { inboxDir, identity, deviceError, current, now, resumeTimes } = context;
   if (name === 'message_account') return messageAccount(input, label, { ...context, gateway });
   if (name === 'inbox' || name === 'ack_inbox') {
     const closed = await deviceError(label, gateway);
@@ -683,14 +686,30 @@ async function callTool(name, input, gateway, request, label, context) {
       if (typeof sessionId !== 'string' || !sessionId || encodeURIComponent(sessionId).length > 512) {
         return result('Give session_id (a board row id or an asb: reference).', true);
       }
-      const found = await findRow(sessionId, 'can_open true');
+      const found = await findRow(sessionId, 'can_open or can_resume true');
       if (found.error) return result(found.error, true);
       const { row } = found;
-      if (!(row.canOpen === true && !remoteRow(row))) {
+      const resume = row.canOpen !== true && row.canResume === true;
+      if (remoteRow(row) || !(row.canOpen === true || resume)) {
         return result(`This session cannot be opened from here. ${remoteRow(row) ? 'It is on another machine; open it there.' : 'ASB has no way to open it on this PC.'}`, true);
       }
-      const reply = await request(gateway, `/phone/v1/threads/${encodeURIComponent(String(row.id))}/open`, { method: 'POST', body: {} });
+      const start = now();
+      const resumes = (resumeTimes.get(label) ?? []).filter((atMs) => start - atMs < 3_600_000);
+      resumeTimes.set(label, resumes);
+      if (resume && resumes.length >= RESUMES_PER_HOUR) {
+        return result(`This account started ${RESUMES_PER_HOUR} sessions on the PC in the last hour. Wait before you start more.`, true);
+      }
+      // The slot is taken before the request, so two calls at the same time cannot pass the limit together. A failed resume gives it back.
+      if (resume) resumes.push(start);
+      let reply;
+      try {
+        reply = await request(gateway, `/phone/v1/threads/${encodeURIComponent(String(row.id))}/open`, { method: 'POST', body: resume ? { via: 'resume' } : {} });
+      } finally {
+        const saved = resumeTimes.get(label);
+        if (resume && !(reply?.status === 200 && reply.body?.opened === true) && saved.includes(start)) saved.splice(saved.indexOf(start), 1);
+      }
       if (reply.status === 200 && reply.body?.opened === true) {
+        if (resume) return result('Started the session in a new terminal window on the PC. Call board until can_message is true, then send_message.');
         return result('Opened on the PC. Call board until can_message is true, then send_message.'
           + (row.provider === 'claude-desktop-code' && row.surface === 'app' ? ' Claude Desktop starts this session only when the owner selects it '
             + 'on the PC, so it may not take messages until then.' : ''));
@@ -765,6 +784,8 @@ export function createConnector(config, { request = gatewayRequest, version = '0
   const verified = new Map();
   // message_account sends by "sender>target": the times of the last hour.
   const accountSends = new Map();
+  // open_session resumes by label: the times of the last hour.
+  const resumeTimes = new Map();
   // 'ok', 'gone' (HTTP 401), or 'unknown'.
   const deviceCheck = async (label, gateway) => {
     const start = now();
@@ -865,7 +886,7 @@ export function createConnector(config, { request = gatewayRequest, version = '0
       if (params.name === 'duet_sync') return complete(result('Unknown tool: duet_sync. ASB no longer has this tool.', true));
       if (!TOOLS.some((tool) => tool.name === params.name)) { rpcError(modern ? 400 : 200, id, -32602, `Unknown tool: ${String(params.name)}`); return; }
       const input = params.arguments !== null && typeof params.arguments === 'object' ? params.arguments : {};
-      complete(await callTool(params.name, input, gateway, request, label, { inboxDir, identity, deviceError, current, now, accountSends, events }));
+      complete(await callTool(params.name, input, gateway, request, label, { inboxDir, identity, deviceError, current, now, accountSends, resumeTimes, events }));
     } else rpcError(modern ? 404 : 200, id, -32601, 'Method not found');
   };
   // A slow client must not hold a connection: 10 s for the headers and 30 s for the whole request. A fault in one request must not

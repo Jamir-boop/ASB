@@ -483,6 +483,13 @@ gatewayTest('an open from the phone drops its activation token and forwards an e
   const plain = await request('/phone/v1/threads/x/open', { method: 'POST', token, body: {} });
   assert.equal(plain.status, 200);
   assert.deepEqual(records.map((record) => record.body), ['', '']);
+  // Only the exact body {"via":"resume"} goes on; every other body is dropped, as above.
+  records.length = 0;
+  for (const body of [{ via: 'resume' }, { via: 'cli' }, { via: 'resume', x: 1 }, { via: 'resume', activationToken: 'phone-token' }, 'not json']) {
+    assert.equal((await request('/phone/v1/threads/x/open', { method: 'POST', token, body })).status, 200);
+  }
+  assert.deepEqual(records.map((record) => [record.url, record.body]), [['/api/threads/x/open', '{"via":"resume"}'],
+    ...Array.from({ length: 4 }, () => ['/api/threads/x/open', ''])]);
 });
 
 gatewayTest('the activity routes proxy only a valid period, ask for messages with no text, gzip like the dashboard, and the thread is off by default', async (t) => {

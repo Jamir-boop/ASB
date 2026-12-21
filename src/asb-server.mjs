@@ -89,7 +89,7 @@ function questionTexts(dashboard, phoneRequests) {
 
 const PHONE_OMITTED_FIELDS = ['sessionReference', 'appDeepLink', 'externalId', 'referenceScope', 'sourceId', 'sourceName',
   'retainedUnreadSource', 'questionPending', 'retainedUnread', 'readStatus', 'nativeUnread', 'remoteCache', 'subagentCount',
-  'sourceNumber', 'opensInRune', 'openChoice', 'canResume', 'opensInKitty'];
+  'sourceNumber', 'opensInRune', 'openChoice', 'opensInKitty'];
 
 // The list text with `questionText` on each row that has a kept question text, and `question` and `approval` on each row with an
 // open phone request of that kind (a row can have both).

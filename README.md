@@ -135,7 +135,7 @@ With ASB Bridge `0.11.4` or later, the phone shows `Not delivered` above the mes
 
 - `board`: the sessions on the board with their app, machine, state, and what they need from you, and the other paired AI accounts (label, title, and app).
 - `send_message`: a message to one live session. It uses the route of [Send a message from the phone](#send-a-message-from-the-phone), so the session gets it the way it gets a phone message (as input from you where the app has native input), with the same limits and the same switch in Preferences > Phone.
-- `open_session`: opens one session on your PC, as `Open on PC` on the phone does. Then the account calls `board` until the session can get a message. It cannot wake a closed Claude Desktop session: Claude Desktop starts a session only when you select it on the PC.
+- `open_session`: opens one session on your PC, as `Open on PC` on the phone does. A closed CLI session starts in a new terminal window (at most 6 an hour for each account). Then the account calls `board` until the session can get a message. It cannot wake a closed Claude Desktop session: Claude Desktop starts a session only when you select it on the PC.
 - `message_account`: a message to the inbox of another paired AI account. That account reads it with `inbox` at its next turn. One account can send at most 10 messages an hour to each other account.
 - `inbox`: a PC session can leave a message with `asb connector send --name work "Tests passed"`. The account with that label gets the text when it calls `inbox`. Reading does not remove messages. ASB does not push messages.
 - `ack_inbox`: set `through` to the highest ID you read. This removes that message and all earlier messages.

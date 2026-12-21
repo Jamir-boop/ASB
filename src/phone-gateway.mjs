@@ -842,11 +842,6 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
         if (!(activity === 'usage' ? ACTIVITY_PERIODS : ACTIVITY_PERIODS.slice(0, 3)).includes(period)) { reject(400, 'Invalid period.'); return; }
         proxy(request, response, `/api/activity/${activity}?period=${period}${activity === 'messages' ? '&text=0' : ''}`, body, true);
       } else {
-        if (match?.[2] === 'open') {
-          let value;
-          try { value = JSON.parse(body.toString('utf8')); } catch {}
-          if (value?.via === 'resume') { reject(404, 'Route is not available.'); return; }
-        }
         if (match?.[2] === 'mute' || match?.[2] === 'unmute' || match?.[2] === 'drawer-in') {
           let value;
           try { value = JSON.parse(body.toString('utf8')); } catch {}
@@ -877,8 +872,16 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
         const target = inbox ? '/api/connector/inbox' : dashboard ? `/api/dashboard${query ? `?${query}` : ''}`
           : unread ? '/api/settings/unread' : `/api/threads/${match[1]}/${match[2]}`;
         // An open from the phone sends no activation token (brief WA item 5): the engine's spawn must not raise a window for a
-        // phone request. A phone token is dropped here, not an error.
-        const forwardBody = match?.[2] === 'open' ? null : body;
+        // phone request. A phone token is dropped here, not an error. Only the exact body {"via":"resume"} goes on: it starts a closed
+        // CLI session in a new terminal window, and the engine checks that the row can resume.
+        let resume = false;
+        if (match?.[2] === 'open') {
+          try {
+            const value = JSON.parse(body.toString('utf8'));
+            resume = fields(value, ['via']) && value.via === 'resume';
+          } catch {}
+        }
+        const forwardBody = match?.[2] === 'open' ? (resume ? Buffer.from('{"via":"resume"}') : null) : body;
         // Phone identity comes from the bearer token, never from a header supplied by the phone.
         const identity = dashboard || match?.[2] === 'answer' || match?.[2] === 'message'
           ? { 'x-asb-phone-device-id': device.id, 'x-asb-phone-device-name': encodeURIComponent(device.name) } : null;
