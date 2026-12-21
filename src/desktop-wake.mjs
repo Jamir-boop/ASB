@@ -14,6 +14,8 @@ import { programArgs, UUID } from './session-resume.mjs';
 export const WAKE_LAUNCH = Symbol('ASB Claude Desktop wake launch');
 
 export const WAKES_PER_HOUR = 6;
+// The cap over all sessions: each wake starts a model turn outside the app.
+export const WAKES_PER_HOUR_ALL = 20;
 const PERMISSION_MODES = ['default', 'manual', 'acceptEdits', 'auto', 'bypassPermissions', 'dontAsk', 'plan'];
 const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:[\]-]{0,127}$/;
 const LOOPBACK_HOSTS = ['127.0.0.1', '[::1]', 'localhost'];
@@ -114,10 +116,13 @@ export function createDesktopWake({ platform = process.platform, env = process.e
   uid = process.getuid?.(), spawn = spawnChild, procDir, now = Date.now, idleMs = 30_000, graceMs = 5_000, pollMs = 1_000,
   stallMs = 15 * 60_000, log = (line) => process.stderr.write(`ASB wake: ${line}\n`) } = {}) {
   const children = new Map();
+  // The hold of each running child: a bind to it restarts its grace and counts as activity for its idle end.
+  const holds = new Map();
   const pending = new Set();
   // Sessions whose hidden process has its stdin closed but still runs: a message sent to it now would be lost.
   const stopping = new Set();
   const starts = new Map();
+  let allStarts = [];
 
   // A live process of the session in the profile registry (app or hidden), or any claude process with one of its IDs in its argv.
   const sessionRecords = async (configDir, ids, hostSessionId) => (await readLiveClaudeRegistry([path.join(configDir, 'sessions')])
@@ -130,12 +135,15 @@ export function createDesktopWake({ platform = process.platform, env = process.e
   const watch = (child, key, { configDir, ids, hostSessionId }) => {
     const startedAtMs = now();
     let readyAtMs = 0, lastEventAtMs = startedAtMs, lastResultAtMs = 0, inTurn = false, sawTurn = false, closeAtTurnEnd = false, ended = false;
+    let heldAtMs = 0;
     let grace = null;
+    const stopGrace = () => { clearTimeout(grace); grace = null; };
+    const startGrace = () => { stopGrace(); grace = setTimeout(() => { grace = null; end('the turn ended'); }, graceMs); };
     const end = (reason) => {
       if (ended) return;
       ended = true;
       stopping.add(key);
-      clearTimeout(grace);
+      stopGrace();
       log(`session ${key.slice(0, 8)} ends: ${reason}.`);
       child.stdin.end();
       setTimeout(() => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM'); }, 60_000).unref();
@@ -156,11 +164,11 @@ export function createDesktopWake({ platform = process.platform, env = process.e
           inTurn = false;
           lastResultAtMs = now();
           if (closeAtTurnEnd) end('another process has the session');
-          else { clearTimeout(grace); grace = setTimeout(() => end('the turn ended'), graceMs); }
+          else startGrace();
         } else if (['assistant', 'user', 'stream_event'].includes(event?.type)) {
           inTurn = true;
           sawTurn = true;
-          clearTimeout(grace);
+          stopGrace();
         }
       }
     });
@@ -174,23 +182,36 @@ export function createDesktopWake({ platform = process.platform, env = process.e
       if (own?.status === 'busy' && own.statusUpdatedAt > lastResultAtMs) {
         if (!inTurn) lastEventAtMs = now();
         inTurn = sawTurn = true;
-        clearTimeout(grace);
+        stopGrace();
       }
       if (records.some((record) => record.pid !== child.pid)) {
         closeAtTurnEnd = true;
         if (!inTurn) end('another process has the session');
-      } else if (!sawTurn && now() - (readyAtMs || startedAtMs) >= idleMs) end(readyAtMs ? 'no message came' : 'it did not start');
+      } else if (!sawTurn && now() - Math.max(readyAtMs || startedAtMs, heldAtMs) >= idleMs) end(readyAtMs ? 'no message came' : 'it did not start');
       else if (inTurn && now() - lastEventAtMs >= stallMs) end('its turn showed no progress');
     }, pollMs);
+    const hold = () => {
+      if (ended) return;
+      heldAtMs = now();
+      if (grace) startGrace();
+    };
+    holds.set(key, hold);
     child.on('exit', () => {
       ended = true;
       clearInterval(poll);
-      clearTimeout(grace);
+      stopGrace();
+      if (holds.get(key) === hold) holds.delete(key);
       if (children.get(key) === child) {
         children.delete(key);
         stopping.delete(key);
       }
     });
+  };
+  // The running child that ASB started for this CLI session ID, while it still takes messages (not stopping, not exited).
+  const ownedProcess = (cliSessionId) => {
+    const key = String(cliSessionId).toLowerCase();
+    const child = children.get(key);
+    return child && !stopping.has(key) && child.exitCode === null && child.signalCode === null && child.pid ? { pid: child.pid } : null;
   };
 
   return {
@@ -203,10 +224,21 @@ export function createDesktopWake({ platform = process.platform, env = process.e
       if (path.resolve(configDir) !== config.configDir) return refused('The wake config is for another Claude profile.');
       const key = cliSessionId.toLowerCase();
       if (stopping.has(key)) return refused('It is stopping. Try again in a moment.', 'busy');
-      if (children.has(key)) return { result: 'live' };
+      if (children.has(key)) {
+        holds.get(key)?.();
+        return { result: 'live' };
+      }
       if (pending.has(key)) return refused('ASB is already starting this session.', 'busy');
       pending.add(key);
       try { return await start(row, key, ids, cliSessionId, { appDir, configDir, config }); } finally { pending.delete(key); }
+    },
+    ownedProcess,
+    // A bind to the owned child (and a live answer of an open): its grace starts again and its idle time counts from now, so it cannot
+    // end between the bind and the delivery. False when ASB owns no such child.
+    hold(cliSessionId) {
+      if (!ownedProcess(cliSessionId)) return false;
+      holds.get(String(cliSessionId).toLowerCase())?.();
+      return true;
     },
     // For tests and a stopping engine: closes the stdin of every hidden process.
     close() { for (const child of children.values()) child.stdin.end(); },
@@ -216,7 +248,11 @@ export function createDesktopWake({ platform = process.platform, env = process.e
     if (await anyProcess(configDir, ids, row.externalId)) return { result: 'live' };
     const recent = (starts.get(key) || []).filter((atMs) => now() - atMs < 3_600_000);
     starts.set(key, recent);
-    if (recent.length >= WAKES_PER_HOUR) return refused(`ASB woke this session ${WAKES_PER_HOUR} times in the last hour.`, 'busy');
+    if (recent.length >= WAKES_PER_HOUR) return refused(`ASB woke this session ${WAKES_PER_HOUR} times in the last hour.`, 'limit');
+    allStarts = allStarts.filter((atMs) => now() - atMs < 3_600_000);
+    if (allStarts.length >= WAKES_PER_HOUR_ALL) {
+      return refused(`ASB woke ${WAKES_PER_HOUR_ALL} sessions in the last hour. Open the session in the app, or try again later.`, 'limit');
+    }
     const mode = row.permissionMode || 'default';
     if (!PERMISSION_MODES.includes(mode)) return refused('ASB does not know the permission mode of this session.');
     if (typeof row.model !== 'string' || !MODEL.test(row.model)) return refused('ASB does not know the model of this session.');
@@ -237,6 +273,7 @@ export function createDesktopWake({ platform = process.platform, env = process.e
     }
     child.stdin.on('error', () => {});
     recent.push(now());
+    allStarts.push(now());
     watch(child, key, { configDir, ids, hostSessionId: row.externalId });
     log(`session ${key.slice(0, 8)} started, PID ${child.pid}.`);
     return { result: 'opened', notes: ['ASB started it with no window. It stops after its turn, or after 30 s with no message.'] };

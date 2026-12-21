@@ -587,6 +587,8 @@ export function createAsbServer({
     catch { bound = null; }
     if (bound?.ok !== true) {
       if (bound?.code === 'ambiguous-source') return fail({ status: 409, body: { error: MESSAGE_AMBIGUOUS } });
+      // The engine could not wake a closed Desktop session for this send: its own reason, for example a limit.
+      if (bound?.code === 'wake-refused' && typeof bound.message === 'string') return fail({ status: 409, body: { error: bound.message } });
       return fail(bound?.code === 'not-live' ? MESSAGE_LIVE : MESSAGE_NOT_ROW);
     }
     // 6. Relay: it can run now.

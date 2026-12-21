@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import http from 'node:http';
@@ -11,7 +11,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
-import { createDesktopWake, readWakeConfig, wakeBinary } from '../src/desktop-wake.mjs';
+import { WAKES_PER_HOUR_ALL, createDesktopWake, readWakeConfig, wakeBinary } from '../src/desktop-wake.mjs';
+import { boardSummary } from '../scripts/asb-connector.mjs';
 import { exportLocalSessions } from '../src/machine-peers.mjs';
 import { buildSwitchboardDashboard, createSwitchboardServer } from '../src/switchboard.mjs';
 import { loadSwitchboardClaudeThreads } from '../src/claude-remote-data.mjs';
@@ -305,7 +306,7 @@ test('the hidden process ends when the engine process ends', linux, async (t) =>
 });
 
 // The engine routes: the agent open, the board resume, canWake, the scope rules, and the key in no output of any of them.
-async function engine(t, fixture, { wake, threads, sourceOverrides = {} } = {}) {
+async function engine(t, fixture, { wake, threads, sourceOverrides = {}, serverOptions = {} } = {}) {
   const sources = [{ id: claude, provider: claude, enabled: true, label: 'Claude', builtin: true, dataDir: fixture.appDir,
     projectsDir: path.join(fixture.profile, 'projects'), ...sourceOverrides }];
   const opened = [];
@@ -314,7 +315,7 @@ async function engine(t, fixture, { wake, threads, sourceOverrides = {} } = {}) 
     sourceRegistry: { read: async () => sources }, desktopWake: wake,
     loadDashboard: async ({ machine, workingStarts, rowCache }) => buildSwitchboardDashboard(threads, [], Date.now(), machine, workingStarts, rowCache),
     openThread: async (target) => { opened.push(target.id); return { opened: true }; },
-    sessionResume: { platform: 'linux', procDir: fixture.procDir, findExecutable: (name) => `/fake/${name}` } });
+    sessionResume: { platform: 'linux', procDir: fixture.procDir, findExecutable: (name) => `/fake/${name}` }, ...serverOptions });
   const base = `http://127.0.0.1:${await listen(server)}`;
   t.after(() => close(server));
   const texts = [];
@@ -436,4 +437,251 @@ test('a woken Desktop session stays one Working row: its hidden process adds no 
   assert.deepEqual(threads.map((item) => item.externalId), [localId]);
   const board = buildSwitchboardDashboard(threads, [], nowMs);
   assert.deepEqual(board.threads.map((row) => [row.surface, row.state]), [['app', 'working']]);
+});
+
+test('ownedProcess names only a running child that ASB started: not a stopping, an exited, or an unknown one', linux, async (t) => {
+  const fixture = await setup(t);
+  await writeFile(path.join(fixture.home, 'mode.json'), JSON.stringify({ exitDelayMs: 1000 }));
+  const logs = [];
+  const wake = wakeFor(fixture, logs, { idleMs: 20_000 });
+  t.after(() => wake.close());
+  const config = await readWakeConfig({ dir: fixture.asbDir });
+  const row = desktopRow(fixture);
+  const [id] = row.cliSessionIds;
+  assert.equal(wake.ownedProcess(randomUUID()), null, 'unknown ID');
+  assert.equal(wake.hold(randomUUID()), false);
+  assert.equal((await wake.wake(row, { appDir: fixture.appDir, configDir: fixture.profile, config })).result, 'opened');
+  assert.ok(await until(async () => (await fixture.runs()).length === 1));
+  const [{ pid }] = await fixture.runs();
+  assert.deepEqual(wake.ownedProcess(id), { pid });
+  assert.deepEqual(wake.ownedProcess(id.toUpperCase()), { pid });
+  assert.ok(await until(async () => (await registryRecord(fixture.profile, pid).catch(() => null))?.messagingSocketPath));
+  await sendTo(await registryRecord(fixture.profile, pid));
+  assert.ok(await until(() => logs.some((line) => /ends: the turn ended/.test(line)), 5000));
+  // Stopping: it still runs with its registry record, but it is not owned now.
+  assert.ok(alive(pid));
+  assert.ok(await registryRecord(fixture.profile, pid));
+  assert.equal(wake.ownedProcess(id), null, 'stopping child');
+  assert.equal(wake.hold(id), false);
+  assert.ok(await until(() => !alive(pid), 5000));
+  assert.equal(wake.ownedProcess(id), null, 'exited child');
+});
+
+test('the 21st wake in an hour over different sessions is refused', linux, async (t) => {
+  const fixture = await setup(t);
+  let offset = 0;
+  // A small stand-in process for each start: it ends when its stdin closes. No claude binary runs.
+  const wake = wakeFor(fixture, [], { idleMs: 100, now: () => Date.now() + offset,
+    spawn: (_file, _args, options) => spawn('cat', [], { ...options, stdio: ['pipe', 'pipe', 'ignore'] }) });
+  t.after(() => wake.close());
+  const config = await readWakeConfig({ dir: fixture.asbDir });
+  const args = { appDir: fixture.appDir, configDir: fixture.profile, config };
+  for (let index = 0; index < WAKES_PER_HOUR_ALL; index++) assert.equal((await wake.wake(desktopRow(fixture), args)).result, 'opened', `wake ${index + 1}`);
+  const refused = await wake.wake(desktopRow(fixture), args);
+  assert.deepEqual(refused, { result: 'refused', code: 'limit',
+    message: 'ASB woke 20 sessions in the last hour. Open the session in the app, or try again later.' });
+  offset += 3_600_000;
+  assert.equal((await wake.wake(desktopRow(fixture), args)).result, 'opened');
+});
+
+// A board with phone messages on and a stand-in relay: each bound write goes to the bound socket, as the relay writes to the session.
+async function messaging(t, fixture, { wake, threads, wakeWaitMs } = {}) {
+  const writes = [];
+  const machineRelay = { running: () => true, deliverBoundPhone: async (binding, _sender, message) => {
+    writes.push(binding);
+    await new Promise((resolve, reject) => {
+      const connection = net.connect(binding.messagingSocketPath, () => connection.end(message.text));
+      connection.on('error', reject);
+      connection.on('close', resolve);
+    });
+    return { outcome: 'submitted' };
+  } };
+  const board = await engine(t, fixture, { wake, threads, serverOptions: { messageReady: () => true, machineRelay, ...(wakeWaitMs ? { wakeWaitMs } : {}) } });
+  const send = async (target, text) => {
+    const startedAtMs = Date.now();
+    const reply = await board.post(`/api/threads/${encodeURIComponent(target.id)}/message`, { messageId: randomBytes(16).toString('hex'), text });
+    return { ...reply, elapsedMs: Date.now() - startedAtMs };
+  };
+  return { ...board, send, writes };
+}
+const messages = async (fixture) => (await readFile(path.join(fixture.home, 'messages.jsonl'), 'utf8').catch(() => ''))
+  .trim().split('\n').filter(Boolean).map(JSON.parse);
+
+test('a board send to a closed Desktop row wakes it once and sends, and a bind in the grace holds the process', linux, async (t) => {
+  const fixture = await setup(t);
+  const logs = [];
+  const wake = wakeFor(fixture, logs, { graceMs: 1500, idleMs: 20_000 });
+  t.after(() => wake.close());
+  const target = thread(fixture);
+  const board = await messaging(t, fixture, { wake, threads: [target] });
+  const [row] = (await board.dashboard()).threads;
+  assert.deepEqual([row.canWake, row.canMessage, row.messageReason, row.canAttach], [true, true, undefined, true]);
+  // The connector summary: no app-not-started for a row that ASB can wake.
+  const [summary] = boardSummary(await board.dashboard()).sessions;
+  assert.deepEqual([summary.can_message, summary.message_reason], [true, undefined]);
+  const reply = await board.send(target, 'Made-up relay fourteen');
+  assert.deepEqual([reply.status, reply.body], [200, { sent: true }]);
+  t.diagnostic(`board send to sent with the fake binary: ${reply.elapsedMs} ms`);
+  const runs = await fixture.runs();
+  assert.equal(runs.length, 1);
+  const sent = await messages(fixture);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].pid, runs[0].pid);
+  assert.match(sent[0].text, /Made-up relay fourteen/);
+  // The binding names the hidden process and has no host ID: the relay checks that key against the record.
+  assert.equal(board.writes[0].pid, runs[0].pid);
+  assert.equal(Object.hasOwn(board.writes[0], 'hostSessionId'), false);
+  // C1: a bind in the grace after the turn holds the process past that grace, so a later delivery starts a turn.
+  // The turn result comes about 50 ms after the message; the grace runs from then.
+  await delay(700);
+  const bound = await board.server.bindMemberTarget({ reference: row.reference, msgId: randomUUID(), remainingMs: 10_000 });
+  assert.equal(bound.ok, true, JSON.stringify(bound));
+  await delay(1300);
+  assert.deepEqual(wake.ownedProcess(target.cliSessionId), { pid: runs[0].pid }, 'still owned after the first grace');
+  await sendTo(bound.binding);
+  assert.ok(await until(async () => (await messages(fixture)).length === 2));
+  assert.equal((await registryRecord(fixture.profile, runs[0].pid)).status, 'busy');
+  assert.ok(await until(() => logs.some((line) => /ends: the turn ended/.test(line)), 5000));
+  assert.equal((await fixture.runs()).length, 1);
+  assert.doesNotMatch(JSON.stringify([board.texts, logs]), new RegExp(fixture.marker));
+});
+
+test('a Bridge resolve-bound for a closed Desktop row wakes it and binds the hidden process', linux, async (t) => {
+  const fixture = await setup(t);
+  const wake = wakeFor(fixture, [], { idleMs: 20_000 });
+  t.after(() => wake.close());
+  const target = thread(fixture);
+  const board = await engine(t, fixture, { wake, threads: [target] });
+  const [row] = (await board.dashboard()).threads;
+  // The sending Codex task: one live Bridge receiver record in the same Claude profile.
+  const holder = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+  t.after(() => holder.kill());
+  await once(holder, 'spawn');
+  const caller = randomUUID();
+  await writeFile(path.join(fixture.profile, 'sessions', `${holder.pid}.json`), JSON.stringify({ pid: holder.pid, procStart: await processStart(holder.pid),
+    sessionId: caller, name: 'made-up-codex', entrypoint: 'codex-asb-bridge', messagingSocketPath: path.join(fixture.profile, 'sessions', 'codex.sock') }));
+  const msgId = randomUUID();
+  const reply = await board.post('/api/agent/resolve-bound', { caller: { runtimeSessionId: caller, configDir: fixture.profile }, msgId,
+    reference: row.reference, remainingMs: 10_000, hostCheck: true });
+  assert.equal(reply.body.ok, true, JSON.stringify(reply.body));
+  const runs = await fixture.runs();
+  assert.equal(runs.length, 1);
+  const record = await registryRecord(fixture.profile, runs[0].pid);
+  assert.deepEqual([reply.body.binding.pid, reply.body.binding.messagingSocketPath, reply.body.binding.runtimeSessionId, reply.body.binding.msgId],
+    [runs[0].pid, record.messagingSocketPath, target.cliSessionId, msgId]);
+  assert.equal(Object.hasOwn(reply.body.binding, 'hostSessionId'), false);
+});
+
+test('a member send (/peer/v1/message) to a closed Desktop row wakes it and sends', linux, async (t) => {
+  const fixture = await setup(t);
+  const wake = wakeFor(fixture, [], { idleMs: 20_000 });
+  t.after(() => wake.close());
+  const target = thread(fixture);
+  const board = await messaging(t, fixture, { wake, threads: [target] });
+  await board.dashboard();
+  const reply = await board.server.messageMember(target.id, { messageId: randomBytes(16).toString('hex'), text: 'Made-up member text' },
+    { id: 'phone-1', name: 'Pixel 9' }, null, true);
+  assert.deepEqual(reply, { status: 200, body: { sent: true } });
+  assert.equal((await fixture.runs()).length, 1);
+  assert.deepEqual((await messages(fixture)).map((item) => /Made-up member text/.test(item.text)), [true]);
+});
+
+test('a second send during the wake starts no second process', linux, async (t) => {
+  const fixture = await setup(t);
+  await writeFile(path.join(fixture.home, 'mode.json'), JSON.stringify({ listenDelayMs: 400 }));
+  const wake = wakeFor(fixture, [], { idleMs: 20_000 });
+  t.after(() => wake.close());
+  const target = thread(fixture);
+  const board = await messaging(t, fixture, { wake, threads: [target] });
+  await board.dashboard();
+  const replies = await Promise.all([board.send(target, 'Made-up first'), board.send(target, 'Made-up second')]);
+  assert.deepEqual(replies.map((reply) => [reply.status, reply.body]), [[200, { sent: true }], [200, { sent: true }]]);
+  const runs = await fixture.runs();
+  assert.equal(runs.length, 1);
+  assert.deepEqual((await messages(fixture)).map((item) => item.pid), [runs[0].pid, runs[0].pid]);
+});
+
+test('a send waits while the hidden process stops, then wakes it again inside the budget', linux, async (t) => {
+  const fixture = await setup(t);
+  await writeFile(path.join(fixture.home, 'mode.json'), JSON.stringify({ exitDelayMs: 1500 }));
+  const logs = [];
+  const wake = wakeFor(fixture, logs, { graceMs: 200, idleMs: 20_000 });
+  t.after(() => wake.close());
+  const target = thread(fixture);
+  const board = await messaging(t, fixture, { wake, threads: [target] });
+  await board.dashboard();
+  assert.equal((await board.send(target, 'Made-up first')).status, 200);
+  assert.ok(await until(() => logs.some((line) => /ends: the turn ended/.test(line)), 5000));
+  const [first] = await fixture.runs();
+  assert.ok(alive(first.pid), 'stopping, not ended');
+  const reply = await board.send(target, 'Made-up second');
+  assert.deepEqual([reply.status, reply.body], [200, { sent: true }]);
+  assert.ok(reply.elapsedMs >= 500, `${reply.elapsedMs} ms: it waited for the exit`);
+  const runs = await fixture.runs();
+  assert.equal(runs.length, 2);
+  assert.deepEqual((await messages(fixture)).map((item) => item.pid), [first.pid, runs[1].pid]);
+});
+
+test('a send refuses with one clear text when the budget ends, and when the process stops before it takes the message', linux, async (t) => {
+  const fixture = await setup(t);
+  await writeFile(path.join(fixture.home, 'mode.json'), JSON.stringify({ listenDelayMs: 4000 }));
+  const wake = wakeFor(fixture, [], { idleMs: 20_000 });
+  t.after(() => wake.close());
+  const target = thread(fixture);
+  const board = await messaging(t, fixture, { wake, threads: [target], wakeWaitMs: 1500 });
+  await board.dashboard();
+  const late = await board.send(target, 'Made-up late');
+  assert.deepEqual([late.status, late.body], [409, { error: 'ASB could not start this session in time. Try again in a moment.' }]);
+  assert.ok(late.elapsedMs >= 1250 && late.elapsedMs < 4000, `${late.elapsedMs} ms`);
+  assert.equal((await fixture.runs()).length, 1);
+  assert.deepEqual(await messages(fixture), []);
+  // A process that ends before its socket comes (here a crash after 300 ms) is not started again by the same send.
+  const quick = await setup(t);
+  await writeFile(path.join(quick.home, 'mode.json'), JSON.stringify({ listenDelayMs: 4000, crashMs: 300 }));
+  const quickWake = wakeFor(quick, [], { idleMs: 20_000 });
+  t.after(() => quickWake.close());
+  const quickTarget = thread(quick);
+  const quickBoard = await messaging(t, quick, { wake: quickWake, threads: [quickTarget] });
+  await quickBoard.dashboard();
+  const stopped = await quickBoard.send(quickTarget, 'Made-up stopped');
+  assert.deepEqual([stopped.status, stopped.body], [409, { error: 'The session stopped before it took the message. Try again in a moment.' }]);
+  assert.equal((await quick.runs()).length, 1);
+});
+
+test('at the wake limit a send gets the limit text at once and starts nothing', linux, async (t) => {
+  const fixture = await setup(t);
+  const wake = wakeFor(fixture, [], { idleMs: 100 });
+  t.after(() => wake.close());
+  const target = thread(fixture);
+  const board = await messaging(t, fixture, { wake, threads: [target] });
+  await board.dashboard();
+  const config = await readWakeConfig({ dir: fixture.asbDir });
+  const sameRow = { externalId: target.externalId, cwd: target.cwd, cliSessionIds: [target.cliSessionId], permissionMode: 'plan', model: MODEL };
+  for (let index = 0; index < 6; index++) {
+    assert.equal((await wake.wake(sameRow, { appDir: fixture.appDir, configDir: fixture.profile, config })).result, 'opened');
+    assert.ok(await until(async () => await fixture.ended() === index + 1, 5000));
+    const { pid } = (await fixture.runs()).at(-1);
+    assert.ok(await until(() => !alive(pid)));
+    await delay(50);
+  }
+  const capped = await board.send(target, 'Made-up capped');
+  assert.deepEqual([capped.status, capped.body], [409, { error: 'ASB woke this session 6 times in the last hour.' }]);
+  assert.ok(capped.elapsedMs < 1000, `${capped.elapsedMs} ms`);
+  assert.equal((await fixture.runs()).length, 6);
+  assert.deepEqual(await messages(fixture), []);
+});
+
+test('without the wake config a Desktop row keeps the not-live reason, text, and connector reason', linux, async (t) => {
+  const fixture = await setup(t);
+  await rm(path.join(fixture.asbDir, 'wake.json'));
+  const wake = wakeFor(fixture, []);
+  const target = thread(fixture);
+  const board = await messaging(t, fixture, { wake, threads: [target] });
+  const [row] = (await board.dashboard()).threads;
+  assert.deepEqual([row.canWake, row.canMessage, row.messageReason, row.canAttach], [undefined, false, 'not-live', undefined]);
+  const [summary] = boardSummary(await board.dashboard()).sessions;
+  assert.deepEqual([summary.can_message, summary.message_reason], [false, 'app-not-started']);
+  const reply = await board.send(target, 'Made-up text');
+  assert.deepEqual([reply.status, reply.body], [409, { error: 'Open the session on the PC to send a message.' }]);
+  assert.equal((await fixture.runs()).length, 0);
 });

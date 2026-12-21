@@ -40,7 +40,8 @@ const INSTRUCTIONS = 'ASB (Agent Switch Board) lists the coding agent sessions o
   + 'The user may name a session by its asb: reference (for example asb:1a2b/k3m9p2qx): it is the reference of a board row, and '
   + 'send_message takes it as session_id. '
   + 'open_session opens or wakes a session that is not live; then call board until can_message is true. '
-  + 'A Claude Desktop session that is not live starts only when the owner sends a message in it in the app. '
+  + 'When ASB can wake a closed Claude Desktop session, its row has can_message true, and send_message wakes it. '
+  + 'A Claude Desktop session with message_reason app-not-started starts only when the owner sends a message in it in the app. '
   + 'Sessions on the PC can leave messages for this account; read them with inbox and remove them with ack_inbox. '
   + 'Other AI accounts of the user are in accounts of board; message_account leaves a message in the inbox of one.';
 const usage = 'Usage: asb connector pair [--name <label>] [--app <app>] [--title <title>] [--port <port>]'
@@ -511,7 +512,7 @@ const TOOLS = [
       + 'on this PC and the other machines of its group, and the other AI accounts of the user (accounts) that message_account can reach. '
       + 'Each row has its id, title, app, its asb: reference, machine, state, what it needs from the user '
       + '(approval, question, failed, or done), can_message, can_open and can_resume (open_session can open it on the PC), and message_reason '
-      + '(why can_message is false: not-live, app-not-started (a Claude Desktop session that its app starts only when the owner sends a message in it), '
+      + '(why can_message is false: not-live, app-not-started (a Claude Desktop session that ASB cannot wake, so its app starts it only when the owner sends a message in it), '
       + 'unsupported, or relay). Sessions that need the user come first.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     annotations: { readOnlyHint: true, openWorldHint: false } },
@@ -526,7 +527,8 @@ const TOOLS = [
   { name: 'open_session', title: 'Open a session on the PC',
     description: 'Open one session of the board on the user\'s PC, like Open on PC on the phone. Use it for a row with can_open or '
       + 'can_resume true. For a closed CLI session (can_resume), it resumes the session in a new terminal window. At most 6 resumes an hour. After it, call board until can_message is true, then send_message. '
-      + 'A Claude Desktop session that is not live starts only when the owner sends a message in it in the app, so open_session cannot make it take messages.',
+      + 'A Claude Desktop session with can_message true does not need it: send_message wakes it when it is closed. '
+      + 'A Claude Desktop session with message_reason app-not-started starts only when the owner sends a message in it in the app, so open_session cannot make it take messages.',
     inputSchema: { type: 'object', properties: { session_id: { type: 'string', description: 'The id of a board row, or the asb: reference of that session.' } },
       required: ['session_id'], additionalProperties: false },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false } },
@@ -718,8 +720,8 @@ async function callTool(name, input, gateway, request, label, context) {
       if (reply.status === 200 && reply.body?.opened === true) {
         if (resume) return result(RESUME_STARTED);
         if (desktopAppRow(row)) {
-          if (row.canMessage === true) return result('Opened on the PC. The session is live; send_message can reach it.');
-          return result('Opened in the app on the PC. The app shows this Claude Desktop session but starts it only when the owner sends a message in it there, '
+          if (row.canMessage === true) return result('Opened on the PC. send_message can reach this session.');
+          return result('Opened in the app on the PC. ASB cannot wake this Claude Desktop session, and the app starts it only when the owner sends a message in it there, '
             + 'so send_message cannot reach it until then. Do not poll board for it; ask the owner to send a message in the app.');
         }
         return result('Opened on the PC. Call board until can_message is true, then send_message.');
@@ -745,7 +747,7 @@ async function callTool(name, input, gateway, request, label, context) {
     // send_message never opens a session by itself.
     if (reply.status === 409 && reply.body?.error === MESSAGE_LIVE) {
       row ??= (await findRow(input.session_id, 'can_message true')).row;
-      if (desktopAppRow(row)) return result('This Claude Desktop session is not started. The app starts it only when the owner sends a message in it on the PC. '
+      if (desktopAppRow(row)) return result('This Claude Desktop session is not started, and ASB cannot wake it. The app starts it only when the owner sends a message in it on the PC. '
         + 'open_session cannot start it.', true);
       return result(`${MESSAGE_LIVE} Call open_session with this session_id, then call board until can_message is true.`, true);
     }

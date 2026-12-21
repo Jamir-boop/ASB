@@ -167,8 +167,17 @@ async function bindIn(identity, reference, context, io, registries, msgId, remai
   // An OpenCode or mcode receiver registers under the bridge ID of its session (opencodeBridgeId, mcodeBridgeId).
   const targetSessionId = identity.type === 'opencode' ? opencodeBridgeId(identity.appId)
     : identity.type === 'mcode' ? mcodeBridgeId(identity.appId) : identity.appId;
-  const candidates = registries.flatMap((registry) => sessionCandidates(registry.records, targetSessionId, identity.type === 'claude-local')
+  let candidates = registries.flatMap((registry) => sessionCandidates(registry.records, targetSessionId, identity.type === 'claude-local')
     .map((record) => ({ registry, record })));
+  const row = identity.type === 'claude-local' ? context.threads.find((item) => !item.remote && item.reference === reference) : null;
+  const ids = new Set(row?.[CLI_SESSION_IDS] ?? []);
+  if (!candidates.length && identity.type === 'claude-local') {
+    // With no app record: the hidden process that ASB started for this row (src/desktop-wake.mjs). It has no hostSessionId, so only
+    // its pid proves it; an sdk-cli record of another process is never a candidate.
+    candidates = registries.flatMap((registry) => registry.records.filter((record) => record.entrypoint === 'sdk-cli'
+      && ids.has(record.sessionId) && typeof record.messagingSocketPath === 'string' && io.ownedWake?.(record.sessionId)?.pid === record.pid)
+      .map((record) => ({ registry, record })));
+  }
   if (!candidates.length) return refuse('not-live');
   if (candidates.length > 1) return fail('ambiguous-identity');
   const [{ registry, record: target }] = candidates;
@@ -176,15 +185,16 @@ async function bindIn(identity, reference, context, io, registries, msgId, remai
     const claim = target.entrypoint === 'codex-asb-bridge' ? await io.receiverClaim(source, identity.appId) : null;
     if (claim?.pid !== target.pid || String(claim.proc_start) !== target.procStart) return refuse('not-mapped');
   } else if (identity.type === 'claude-local') {
-    const row = context.threads.find((item) => !item.remote && item.reference === reference);
-    const ids = new Set(row?.[CLI_SESSION_IDS] ?? []);
-    if (!['claude-desktop', 'claude-desktop-3p'].includes(target.entrypoint) || !ids.has(target.sessionId)) return refuse('not-mapped');
+    if (!['claude-desktop', 'claude-desktop-3p', 'sdk-cli'].includes(target.entrypoint) || !ids.has(target.sessionId)) return refuse('not-mapped');
+    // A bind with time to send holds the hidden process until the delivery; a check (remainingMs 0) does not.
+    if (target.entrypoint === 'sdk-cli' && remainingMs > 0) io.holdWake?.(target.sessionId);
   } else if (identity.type === 'mcode' ? target.entrypoint !== 'mcode-asb-bridge'
     : identity.type === 'agy' ? target.entrypoint !== 'agy-asb-bridge' : identity.type === 'pi' ? target.entrypoint !== 'pi-asb-bridge'
       : identity.type === 'opencode' ? target.entrypoint !== 'opencode-asb-bridge' : target.entrypoint !== 'cli') return refuse('not-mapped');
   return { apiVersion: 1, ok: true, pid: io.pid, binding: { registryHome: registry.root, runtimeSessionId: target.sessionId,
     pid: target.pid, procStart: target.procStart, messagingSocketPath: target.messagingSocketPath, msgId,
-    ...(identity.type === 'claude-local' ? { hostSessionId: identity.appId } : {}),
+    // The relay checks hostSessionId against the record, and a hidden process record has none.
+    ...(identity.type === 'claude-local' && target.entrypoint !== 'sdk-cli' ? { hostSessionId: identity.appId } : {}),
     expiresAtMs: io.now() + Math.min(remainingMs, BINDING_LIFE_MS) } };
 }
 

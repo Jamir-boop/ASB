@@ -251,7 +251,7 @@ tlsTest('open_session opens a board row on the PC through the phone open route, 
   }
   assert.deepEqual(opens, Array.from({ length: 3 }, () => ({ id: 'row-done', body: undefined })));
   assert.deepEqual(await call('open_session', { session_id: 'row-approval' }),
-    { isError: false, text: 'Opened on the PC. The session is live; send_message can reach it.' });
+    { isError: false, text: 'Opened on the PC. send_message can reach this session.' });
   assert.equal(opens.length, 4);
   // A row of another machine, a row with no way to open, and an unknown id never reach the open route.
   requests.length = 0;
@@ -287,7 +287,7 @@ test('open_session reports the open replies of ASB', async (t) => {
   answer = { status: 200, body: { opened: true } };
   const opened = await call();
   assert.equal(opened.isError, false);
-  assert.equal(opened.content[0].text, 'Opened in the app on the PC. The app shows this Claude Desktop session but starts it only when the owner sends a message in it there, '
+  assert.equal(opened.content[0].text, 'Opened in the app on the PC. ASB cannot wake this Claude Desktop session, and the app starts it only when the owner sends a message in it there, '
     + 'so send_message cannot reach it until then. Do not poll board for it; ask the owner to send a message in the app.');
   routes.length = 0;
   const replies = [[{ status: 200, body: { opened: false } }, 'ASB did not open the session.'],
@@ -460,7 +460,7 @@ test('a send that ASB did not confirm is not reported as not sent', async (t) =>
   assert.ok(!routes.includes(board));
   answer = { status: 409, body: { error: 'Open the session on the PC to send a message.' } };
   const hint = 'Open the session on the PC to send a message. Call open_session with this session_id, then call board until can_message is true.';
-  const notStarted = 'This Claude Desktop session is not started. The app starts it only when the owner sends a message in it on the PC. open_session cannot start it.';
+  const notStarted = 'This Claude Desktop session is not started, and ASB cannot wake it. The app starts it only when the owner sends a message in it on the PC. open_session cannot start it.';
   const appMessage = '/phone/v1/threads/app/message';
   for (const [session_id, expected, requests] of [['row', hint, ['/phone/v1/threads/row/message', board]],
     ['app', notStarted, [appMessage, board]], ['asb:a211/app00000', notStarted, [board, appMessage]]]) {

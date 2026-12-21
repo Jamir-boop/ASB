@@ -635,6 +635,43 @@ test('a claude-local target needs the entrypoint and a CLI ID of the row, and ne
   }
 });
 
+// The hidden process of a woken Desktop session (src/desktop-wake.mjs): an sdk-cli record with the CLI session ID and no hostSessionId.
+const hiddenRecord = (pid, sessionId = CLI_NOW, extra = {}) => record(pid, sessionId, 'sdk-cli', { kind: 'interactive', ...extra });
+const ownedIo = (list, owned = { [CLI_NOW]: 50 }) => {
+  const held = [];
+  const io = { ...records(list), ownedWake: (id) => owned[id] ? { pid: owned[id] } : null, holdWake: (id) => { held.push(id); return true; } };
+  return { io, held };
+};
+
+test('a claude-local target binds the hidden process that ASB owns, without hostSessionId, and holds it only for a send', async () => {
+  const { io, held } = ownedIo([callerRecord, hiddenRecord(50)]);
+  assert.deepEqual(await desktopBind({ io, hostCheck: true }), { apiVersion: 1, ok: true, pid: 999, binding: { registryHome: ROOT, runtimeSessionId: CLI_NOW,
+    pid: 50, procStart: '500', messagingSocketPath: '/synthetic/s/50.sock', msgId: MSG, expiresAtMs: 11_000 } });
+  assert.deepEqual(held, [CLI_NOW]);
+  // A check with no time to send holds nothing.
+  assert.equal((await desktopBind({ io, hostCheck: true, remainingMs: 0 })).ok, true);
+  assert.deepEqual(held, [CLI_NOW]);
+  // The same session ID in another process, a record of an ID that is not the row's, no socket, and no owner: never a candidate.
+  failed(await desktopBind({ io: ownedIo([callerRecord, hiddenRecord(51)]).io, hostCheck: true }), 'not-live');
+  failed(await desktopBind({ io: ownedIo([callerRecord, hiddenRecord(50, CLI_OTHER)], { [CLI_OTHER]: 50 }).io, hostCheck: true }), 'not-live');
+  failed(await desktopBind({ io: ownedIo([callerRecord, hiddenRecord(50, CLI_NOW, { messagingSocketPath: undefined })]).io, hostCheck: true }), 'not-live');
+  failed(await desktopBind({ io: records([callerRecord, hiddenRecord(50)]), hostCheck: true }), 'not-live');
+  // Two owned records (a prior CLI ID too) are never a choice.
+  failed(await desktopBind({ io: ownedIo([callerRecord, hiddenRecord(50), hiddenRecord(52, CLI_PRIOR)], { [CLI_NOW]: 50, [CLI_PRIOR]: 52 }).io, hostCheck: true }),
+    'ambiguous-identity');
+  // The member binder takes the same record.
+  const member = homeIo({ '/synthetic/claude': [hiddenRecord(50)] });
+  const bound = await bindMember(desktopRow.reference, { ...member.io, ownedWake: (id) => id === CLI_NOW ? { pid: 50 } : null }, { threads: desktopContext.threads });
+  assert.deepEqual([bound.ok, bound.binding.pid, Object.hasOwn(bound.binding, 'hostSessionId')], [true, 50, false]);
+});
+
+test('an app record of the session wins over the hidden process', async () => {
+  const { io, held } = ownedIo([callerRecord, hiddenRecord(50), desktopRecord(CLI_NOW)]);
+  const bound = await desktopBind({ io, hostCheck: true });
+  assert.deepEqual([bound.binding.pid, bound.binding.hostSessionId], [40, DESKTOP_APP]);
+  assert.deepEqual(held, []);
+});
+
 test('a claude-local row with only enumerable CLI IDs is not mapped', async () => {
   const plain = { ...desktopRow, cliSessionId: CLI_NOW, priorCliSessionIds: [CLI_PRIOR] };
   assert.equal(Object.hasOwn(plain, CLI_SESSION_IDS), false);

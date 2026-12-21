@@ -1,7 +1,7 @@
 // A made-up stand-in for the app's pinned `claude` binary (test/desktop-wake.test.mjs copies this file as fake.mjs): it registers a session record with a
 // messaging socket, answers each socket message with one stream-json turn on stdout, and ends when its stdin closes.
 // Its first argument is the test folder: `mode.json` there sets the turn delay, and `runs.jsonl` gets one line per start (argv, cwd,
-// env names, the hash of the key).
+// env names, the hash of the key), and `messages.jsonl` one line per socket message (pid and text).
 import { createHash } from 'node:crypto';
 import { appendFileSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
@@ -19,10 +19,11 @@ const socket = path.join(configDir, 'sessions', `${process.pid}.sock`);
 const event = (value) => process.stdout.write(`${JSON.stringify(value)}\n`);
 let procStart;
 const register = (status) => writeFileSync(record, JSON.stringify({ pid: process.pid, procStart, sessionId, name: 'wake-fake', cwd: process.cwd(),
-  entrypoint: 'sdk-cli', kind: 'print', startedAt: Date.now(), status, statusUpdatedAt: Date.now(), peerProtocol: 1, messagingSocketPath: socket }),
+  entrypoint: 'sdk-cli', kind: 'interactive', startedAt: Date.now(), status, statusUpdatedAt: Date.now(), peerProtocol: 1, messagingSocketPath: socket }),
 { mode: 0o600 });
 const server = net.createServer((connection) => {
-  connection.on('data', () => {
+  connection.on('data', (chunk) => {
+    appendFileSync(path.join(own, 'messages.jsonl'), `${JSON.stringify({ pid: process.pid, text: chunk.toString('utf8') })}\n`);
     // `quietMs`: the turn shows only in the registry status for that long before its first stdout event.
     register('busy');
     setTimeout(() => {
@@ -33,10 +34,13 @@ const server = net.createServer((connection) => {
     connection.end();
   });
 });
-server.listen(socket, () => {
+// `crashMs`: the process exits that long after its start, with no clean end.
+if (mode.crashMs) setTimeout(() => process.exit(1), mode.crashMs);
+// `listenDelayMs`: the process registers its socket only that long after its start.
+setTimeout(() => server.listen(socket, () => {
   procStart = readFileSync(`/proc/${process.pid}/stat`, 'utf8').split(') ').pop().split(' ')[19];
   register('idle');
-});
+}), mode.listenDelayMs ?? 0);
 process.stdin.on('data', () => {});
 // `exitDelayMs`: the process keeps running, with its registry record, that long after its stdin closes.
 process.stdin.on('end', () => setTimeout(() => {

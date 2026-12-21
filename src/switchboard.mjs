@@ -3,6 +3,7 @@ import os from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
 import { promises as fs, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { setTimeout as delay } from 'node:timers/promises';
 import { loadCodexDashboard, applyBridgeWaits, invalidateCodexData, discoverCodexStateDatabase, querySqliteJson, retainCodexDataScopes, SESSION_MESSAGE_WINDOW_MS } from './codex-data.mjs';
 import { CLAUDE_APPROVAL_GRACE_MS, DEFAULT_CLAUDE_PROJECTS_DIR, defaultClaudeAppDir, invalidateClaudeData, isClaudeQuestionTool, nextStepQuestion, openClaudeThread, PERMISSION_WAIT, retainClaudeDataSources } from './claude-data.mjs';
 import { loadSwitchboardClaudeThreads, claudeRemoteDeepLink, claudeRemoteStatus,
@@ -41,6 +42,9 @@ import { WAKE_LAUNCH, createDesktopWake } from './desktop-wake.mjs';
 import { BOARD_SYNC_FILE, createBoardSync } from './board-sync.mjs';
 
 const OPENCODE_ID = /^ses_[A-Za-z0-9]{1,64}$/;
+// A send to a closed Desktop session waits this long at most for the hidden process that it wakes, and reads the registry this often.
+const WAKE_WAIT_MS = 20_000;
+const WAKE_POLL_MS = 250;
 // One PATH lookup of kitty and opencode per engine: their paths when both exist on Linux, else null. Tests inject `findPrograms`.
 let openCodePrograms = null;
 async function openCodeProgramsFor({ platform = process.platform, env = process.env, findPrograms } = {}) {
@@ -1394,11 +1398,15 @@ export function createSwitchboardServer(options = {}) {
   const claudeRoot = (source) => fs.realpath(path.join(path.dirname(source.projectsDir || DEFAULT_CLAUDE_PROJECTS_DIR), 'sessions')).catch(() => null);
   const receiverClaim = async (source, appId) => (await querySqliteJson(path.join(source.dataDir, 'plugin-state', 'asb-bridge', `${appId}.sqlite`),
     'select pid, proc_start from receiver where singleton = 1;').catch(() => []))[0] ?? null;
-  const boundIo = { platform, now: Date.now, pid: process.pid, registry: privateRegistry, claudeRoot, receiverClaim };
-  // The binder of one next-step answer: the engine's own from the cached rows, or the server option (a test's). The caller can
-  // give the reference context of its rows; without one the cached dashboard gives it.
-  const defaultBinder = async (request, context) => bindMemberTarget(request,
-    context || await referenceContext(await server.dashboardForRequest()), { ...boundIo, targetHomes });
+  // ownedWake and holdWake: the hidden process of a woken Desktop session (src/desktop-wake.mjs), the one sdk-cli record the binder takes.
+  const boundIo = { platform, now: Date.now, pid: process.pid, registry: privateRegistry, claudeRoot, receiverClaim,
+    ownedWake: (cliSessionId) => desktopWake.ownedProcess?.(cliSessionId) ?? null, holdWake: (cliSessionId) => desktopWake.hold?.(cliSessionId) };
+  // The binder of one next-step answer and of the board, phone, and member messages: the engine's own from the cached rows, or the
+  // server option (a test's). The caller can give the reference context of its rows; without one the cached dashboard gives it.
+  const defaultBinder = async (request, context) => {
+    const rows = context || await referenceContext(await server.dashboardForRequest());
+    return bindOrWake(request, rows, () => bindMemberTarget(request, rows, { ...boundIo, targetHomes }));
+  };
   // Contract H2: the OpenCode Bridge plugin record exists, so ASB Bridge covers OpenCode.
   const openCodeBridgeInstalled = async () => {
     const folder = path.join(env.XDG_CONFIG_HOME || path.join(homeDir, '.config'), 'opencode', 'plugins', 'asb-bridge');
@@ -1481,11 +1489,20 @@ export function createSwitchboardServer(options = {}) {
       const folder = path.join(path.dirname(source.projectsDir || DEFAULT_CLAUDE_PROJECTS_DIR), 'sessions');
       const records = await recordsOf(folder);
       claudeRecords.set(source.id, records);
+      const owned = new Set();
       for (const record of records) {
         if (record.entrypoint === 'cli') cli.add(record.sessionId);
         if (typeof record.messagingSocketPath !== 'string') continue;
         if (['claude-desktop', 'claude-desktop-3p'].includes(record.entrypoint) && typeof record.hostSessionId === 'string') {
           desktop.add(record.hostSessionId);
+        }
+        if (record.entrypoint === 'sdk-cli' && boundIo.ownedWake(record.sessionId)?.pid === record.pid) owned.add(record.sessionId);
+      }
+      // The hidden process that ASB started for a Desktop app row of this source: the binder takes its record.
+      if (owned.size) {
+        for (const row of threads) {
+          if (!row.remote && row.sourceId === source.id && row.provider === 'claude-desktop-code' && row.surface === 'app'
+            && row[CLI_SESSION_IDS]?.some((id) => owned.has(id))) desktop.add(row.externalId);
         }
       }
     }
@@ -1668,8 +1685,11 @@ export function createSwitchboardServer(options = {}) {
     return source && source.provider === row.provider && (!row[SOURCE_DIR] || source.dataDir === row[SOURCE_DIR])
       && profileDir(source) === config.configDir ? source : null;
   };
-  // A closed local Desktop app row starts with no window when the wake config exists; null keeps today's open in the app.
-  const wakeDesktop = async (row, context) => {
+  // A live answer for a woken row holds its hidden process: the caller sends to it next.
+  const holdWoken = (row) => { for (const id of row[CLI_SESSION_IDS] ?? []) desktopWake.hold?.(id); };
+  // A closed local Desktop app row starts with no window when the wake config exists; null keeps today's open in the app. A send
+  // (`sending`) does not trust the cached Working state: the wake itself checks for a live process of the session.
+  const wakeDesktop = async (row, context, sending = false) => {
     let config;
     try { config = await desktopWake.config(); } catch (error) {
       return { result: 'refused', message: error.code === 'wake-config' ? error.message : 'ASB cannot read its wake config.' };
@@ -1677,9 +1697,41 @@ export function createSwitchboardServer(options = {}) {
     const source = wakeSource(row, context.sources, config);
     if (!source) return null;
     const inboxes = await liveDesktopInboxes(context.sources, context.machine, [row]);
-    if (inboxStatus(row, inboxes).live || row.state === 'working') return { result: 'live' };
+    if (inboxStatus(row, inboxes).live || (!sending && row.state === 'working')) {
+      holdWoken(row);
+      return { result: 'live' };
+    }
     return limitedOpen(row.reference || row.id, () => desktopWake.wake({ externalId: row.externalId, cwd: row.cwd,
       cliSessionIds: row[CLI_SESSION_IDS], ...row[WAKE_LAUNCH] }, { appDir: source.dataDir, configDir: profileDir(source), config }));
+  };
+  // Wake on send: when the bind of a send finds no live receiver for a closed Desktop app row that ASB can wake, ASB wakes it (the
+  // same limits as an open), waits for its hidden process, and binds once more. Busy and stopping are a wait inside the budget.
+  // A check with no time to send (remainingMs 0, for example the next-step card of each scan) never starts a process.
+  const bindOrWake = async (request, context, bind) => {
+    const first = await bind();
+    if (first?.ok === true || first?.code !== 'not-live' || !(request.remainingMs > 0)) return first;
+    const row = context.threads.find((item) => !item.remote && item.reference === request.reference);
+    if (!row || row.provider !== 'claude-desktop-code' || row.surface !== 'app') return first;
+    const refusedWake = (message) => ({ apiVersion: 1, ok: false, code: 'wake-refused', message });
+    const owned = () => (row[CLI_SESSION_IDS] ?? []).some((id) => desktopWake.ownedProcess?.(id));
+    const endAtMs = Date.now() + (options.wakeWaitMs ?? WAKE_WAIT_MS);
+    let started = false;
+    for (;;) {
+      // One start for each send: a process that ends before it takes the message is not started again.
+      if (started && !owned()) return refusedWake('The session stopped before it took the message. Try again in a moment.');
+      const woken = await wakeDesktop(row, context, true);
+      if (!woken) return first;
+      if (woken.result === 'refused' && woken.code !== 'busy') return refusedWake(woken.message);
+      if (woken.result === 'opened') started = true;
+      if (woken.result !== 'refused') {
+        const bound = await bind();
+        if (bound?.ok === true || bound?.code !== 'not-live') return bound;
+        // Another process of the session, not one that ASB started: no wake can make it take the message.
+        if (woken.result === 'live' && !owned()) return bound;
+      }
+      if (Date.now() + WAKE_POLL_MS >= endAtMs) return refusedWake('ASB could not start this session in time. Try again in a moment.');
+      await delay(WAKE_POLL_MS);
+    }
   };
   const resumeRow = async (row, context) => {
     const source = context.sources.find((item) => item.id === row.sourceId && item.enabled);
@@ -1744,7 +1796,10 @@ export function createSwitchboardServer(options = {}) {
     const inboxes = await liveDesktopInboxes(context.sources, context.machine, [row]);
     const { supported, live } = inboxStatus(row, inboxes);
     if (!supported || row.provider === 'antigravity') return refuse();
-    if (live) return { ...reply, result: 'live', ...sendName };
+    if (live) {
+      if (claude && row.surface === 'app') holdWoken(row);
+      return { ...reply, result: 'live', ...sendName };
+    }
     const woken = claude && row.surface === 'app' ? await wakeDesktop(row, context) : null;
     if (woken) return { ...reply, ...woken, ...(woken.result === 'live' ? sendName : {}) };
     return { ...reply, ...await limitedOpen(reference, async () => {
@@ -1922,7 +1977,8 @@ export function createSwitchboardServer(options = {}) {
         const { supported, live } = inboxStatus(row, inboxes);
         const ambiguous = live && row.provider === 'claude-desktop-code' && row.surface === 'cli'
           && ambiguousClaudeSource(loaded.threads, row.externalId, row.reference);
-        const reason = !supported || ambiguous ? 'unsupported' : !live ? 'not-live' : !relayReady ? 'relay' : '';
+        // A closed Desktop row that ASB can wake takes a message: the send wakes it.
+        const reason = !supported || ambiguous ? 'unsupported' : !live && !row.canWake ? 'not-live' : !relayReady ? 'relay' : '';
         // Keep board-only capabilities available to the group export but out of local dashboard JSON.
         Object.defineProperty(row, 'canMessage', { value: !reason, enumerable: messageRows, configurable: true });
         if (messageRows && row.canMessage) row.canAttach = true;
@@ -1997,7 +2053,10 @@ export function createSwitchboardServer(options = {}) {
       return dashboard;
     },
     resolveSession,
-    resolveBound: async (request, dashboard) => bindLocalTarget(request, await referenceContext(dashboard), boundIo),
+    resolveBound: async (request, dashboard) => {
+      const context = await referenceContext(dashboard);
+      return bindOrWake(request, context, () => bindLocalTarget(request, context, boundIo));
+    },
     listReferences: async (request, dashboard) => referencesForList(request, await referenceContext(dashboard), boundIo,
       options.machineRelay?.remotePeers?.().peers ?? []),
     sendMember: async ({ reference, caller, mode, message, remainingMs }, dashboard) => {
