@@ -81,7 +81,7 @@ async function fixture(t, options = {}) {
     bindMemberTarget: async (request) => {
       bindings.push(request);
       if (options.beforeBind) await options.beforeBind();
-      if (!state.bind) return { ok: false, code: 'not-live' };
+      if (!state.bind) return { ok: false, code: options.bindCode ?? 'not-live' };
       return { apiVersion: 1, ok: true, pid: process.pid, binding: { registryHome: '/synthetic/sessions',
         runtimeSessionId: '22222222-2222-4222-8222-222222222222', pid: 4242, procStart: '100', messagingSocketPath: '/tmp/synthetic.sock',
         msgId: request?.msgId ?? MSG, hostSessionId: LOCAL, expiresAtMs: Date.now() + 10_000 } };
@@ -407,6 +407,10 @@ test('the 409 replies for no live inbox and no relay, and the not-sent mappings'
   const offline = await fixture(t, { bind: false });
   assert.deepEqual([(await offline.send(message)).status, offline.frames.length], [409, 0]);
   assert.deepEqual(await (await offline.send(message)).json(), { error: 'Open the session on the PC to send a message.' });
+  const ambiguous = await fixture(t, { bind: false, bindCode: 'ambiguous-source' });
+  const refused = await ambiguous.send(message);
+  assert.deepEqual([refused.status, await refused.json(), ambiguous.frames.length], [409,
+    { error: 'Two session lists on this PC name this session. ASB cannot tell which one gets the message.' }, 0]);
   const relayOff = await fixture(t, { relay: false });
   assert.deepEqual(await (await relayOff.send(message)).json(), { error: 'Cannot send now: the ASB message relay is not running on the PC.' });
   for (const [reason, status, error] of [['target-unavailable', 409, 'Open the session on the PC to send a message.'],
@@ -639,6 +643,11 @@ test('contract H1: a Claude Code CLI row takes a phone message through the same 
   assert.equal(f.frames.length, 1);
   assert.equal(f.frames[0].message.text, 'Hello from the phone.');
   assert.equal(f.frames[0].phoneInput, 'Hello from the phone.');
+  const inbox = { entrypoint: 'cli', sessionId: CLI, messagingSocketPath: '/synthetic/cli.sock' };
+  const ambiguous = await fixture(t, { rows: [cliRow, { ...cliRow, id: 'other', sourceId: 'other' }], inboxRecords: [inbox] });
+  assert.equal((await ambiguous.row()).canMessage, false);
+  const duplicate = await fixture(t, { rows: [cliRow], inboxRecords: [inbox, { ...inbox, messagingSocketPath: '/synthetic/other.sock' }] });
+  assert.equal((await duplicate.row()).canMessage, false);
   // The other CLI row kind: a Desktop-source row with `surface 'cli'` (`source 'claude-desktop-code'`) sends through the same
   // route and frame.
   const desktopCli = { ...cliRow, id: `desktop-cli:${CLI}`, source: 'claude-desktop-code', sourceName: 'claude-desktop-code' };

@@ -31,7 +31,7 @@ import { AppSourceRegistry, appSourcesRevision, numberAppSources, sourceName, va
 import { cacheDir, findExecutable, stateDir } from './platform-paths.mjs';
 import { formatCompactReference, rowReference, shortReference } from './session-references.mjs';
 import { MEMBER_MESSAGE_KEYS, rowKeyLookup } from './machine-peers.mjs';
-import { CLI_SESSION_IDS, bindLocalTarget, bindMemberTarget, memberTarget, notSentMessage, referencesForList, resolveSessionReference } from './session-targets.mjs';
+import { CLI_SESSION_IDS, ambiguousClaudeSource, sessionCandidates, bindLocalTarget, bindMemberTarget, memberTarget, notSentMessage, referencesForList, resolveSessionReference } from './session-targets.mjs';
 import { readLiveClaudeRegistry, liveClaudeProcessesChanged, readLiveClaudeRegistryFolder } from './claude-registry.mjs';
 import { spawn } from 'node:child_process';
 import { findOpenCodeKittyWindow, focusOpenCodeKittyWindow, openCodeTerminalSessions, openCodeWindowTitle } from './opencode-kitty.mjs';
@@ -1447,13 +1447,13 @@ export function createSwitchboardServer(options = {}) {
       ?? ((root) => readLiveClaudeRegistryFolder(root, { windows: platform === 'win32' }));
     const desktop = new Set();
     const cli = new Set();
-    const live = new Set();
+    const claudeRecords = new Map();
     const opencode = new Set();
     const codex = new Set();
     const agy = new Set();
     const pi = new Set();
     const mcode = new Set();
-    if (!machine.machineId) return { live, desktop, cli, opencode, codex, agy, pi, mcode };
+    if (!machine.machineId) return { claudeRecords, desktop, cli, opencode, codex, agy, pi, mcode };
     // Each folder once per scan, keyed by its real path (the folder path when it does not resolve), so a home that a Desktop
     // source and a non-Desktop Bridge share is not read twice; every record still feeds its own set.
     const reads = new Map();
@@ -1467,13 +1467,14 @@ export function createSwitchboardServer(options = {}) {
     for (const source of sources) {
       if (!source.enabled || source.provider !== 'claude-desktop-code') continue;
       const folder = path.join(path.dirname(source.projectsDir || DEFAULT_CLAUDE_PROJECTS_DIR), 'sessions');
-      for (const record of await recordsOf(folder)) {
+      const records = await recordsOf(folder);
+      claudeRecords.set(source.id, records);
+      for (const record of records) {
         if (record.entrypoint === 'cli') cli.add(record.sessionId);
         if (typeof record.messagingSocketPath !== 'string') continue;
         if (['claude-desktop', 'claude-desktop-3p'].includes(record.entrypoint) && typeof record.hostSessionId === 'string') {
           desktop.add(record.hostSessionId);
-          live.add(record.hostSessionId);
-        } else if (record.entrypoint === 'cli' && typeof record.sessionId === 'string') live.add(record.sessionId);
+        }
       }
     }
     // The OpenCode Bridge registers in its Claude config home; only when a local OpenCode row can take a message.
@@ -1515,7 +1516,7 @@ export function createSwitchboardServer(options = {}) {
           && typeof record.sessionId === 'string') mcode.add(record.sessionId);
       }
     }
-    return { live, desktop, cli, opencode, codex, agy, pi, mcode };
+    return { claudeRecords, desktop, cli, opencode, codex, agy, pi, mcode };
   };
   const nextStepBinder = typeof options.bindMemberTarget === 'function' ? options.bindMemberTarget : defaultBinder;
   // The homes where the receiving engine looks for the target of an exact member send: a CLI or Desktop Code session
@@ -1604,7 +1605,11 @@ export function createSwitchboardServer(options = {}) {
     // A Pi row takes a message only while the sidecar of its ASB Pi extension has a live receiver.
     const piRow = row.provider === 'pi' && !row.archived && !row.remoteCache;
     const mcodeRow = row.provider === 'mcode' && !row.archived && !row.remoteCache;
-    const live = desktopRow ? inboxes.live.has(row.externalId) : openCodeRow ? inboxes.opencode.has(opencodeBridgeId(String(row.externalId)))
+    if (desktopRow && row.surface === 'cli') {
+      const candidates = sessionCandidates(inboxes.claudeRecords.get(row.sourceId) ?? [], row.externalId);
+      return { supported: true, live: candidates.length === 1 && candidates[0].entrypoint === 'cli' };
+    }
+    const live = desktopRow ? inboxes.desktop.has(row.externalId) : openCodeRow ? inboxes.opencode.has(opencodeBridgeId(String(row.externalId)))
       : codexRow ? inboxes.codex.has(row.externalId) : agyRow ? inboxes.agy.has(row.externalId)
         : piRow ? inboxes.pi.has(row.externalId) : mcodeRow ? inboxes.mcode.has(mcodeBridgeId(row.externalId)) : false;
     return { supported: desktopRow || openCodeRow || codexRow || agyRow || piRow || mcodeRow, live };
@@ -1866,7 +1871,9 @@ export function createSwitchboardServer(options = {}) {
         delete row.messageReason;
         if (!messageRows || row.remote) continue;
         const { supported, live } = inboxStatus(row, inboxes);
-        const reason = !supported ? 'unsupported' : !live ? 'not-live' : !relayReady ? 'relay' : '';
+        const ambiguous = live && row.provider === 'claude-desktop-code' && row.surface === 'cli'
+          && ambiguousClaudeSource(loaded.threads, row.externalId, row.reference);
+        const reason = !supported || ambiguous ? 'unsupported' : !live ? 'not-live' : !relayReady ? 'relay' : '';
         row.canMessage = !reason;
         if (row.canMessage) row.canAttach = true;
         if (reason) row.messageReason = reason;

@@ -1,4 +1,7 @@
 import test from 'node:test';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import assert from 'node:assert/strict';
 import { formatCompactReference, formatReference, rowReference, shortReference } from '../src/session-references.mjs';
 import { mcodeBridgeId } from '../src/mcode-live.mjs';
@@ -198,7 +201,7 @@ test('an exact codex or claude-cli target binds to its live registry record with
   const { io, calls } = fakeIo();
   assert.deepEqual(await bind(cliRow.reference, { io }), { apiVersion: 1, ok: true, pid: 999, binding: { registryHome: ROOT, runtimeSessionId: UUID_4,
     pid: 20, procStart: '200', messagingSocketPath: '/synthetic/s/20.sock', msgId: MSG, expiresAtMs: 11_000 } });
-  assert.deepEqual(calls, [['registry', '/synthetic/claude'], ['claudeRoot', 'claude-desktop-code'], ['claudeRoot', 'claude-2']]);
+  assert.deepEqual(calls, [['registry', '/synthetic/claude'], ['claudeRoot', 'claude-desktop-code']]);
   assert.deepEqual((await bind(soloRow.reference)).binding, { registryHome: ROOT, runtimeSessionId: UUID_3, pid: 30, procStart: '300',
     messagingSocketPath: '/synthetic/s/30.sock', msgId: MSG, expiresAtMs: 11_000 });
   assert.equal((await bind(soloRow.reference, { remainingMs: 2_500 })).binding.expiresAtMs, 3_500);
@@ -233,7 +236,7 @@ test('exact binding failures come in check order, and steps 1 to 6 use no io', a
   failed(await bind(cliRow.reference, { io: fakeIo({ registry: async () => null }).io }), 'caller-unregistered');
   failed(await bind(codexRow.reference), 'ambiguous-source');
   failed(await bind(cliRow.reference, { io: fakeIo({ claudeRoot: async () => '/synthetic/other/sessions' }).io }), 'native-scope-unavailable');
-  failed(await bind(cliRow.reference, { io: fakeIo({ claudeRoot: async () => ROOT }).io }), 'ambiguous-source');
+  assert.equal((await bind(cliRow.reference, { io: fakeIo({ claudeRoot: async () => ROOT }).io })).ok, true);
   for (const list of [[callerRecord], [callerRecord, { ...cliTarget, messagingSocketPath: undefined }], [callerRecord, { ...cliTarget, entrypoint: 'asb-relay' }]]) {
     failed(await bind(cliRow.reference, { io: records(list) }), 'not-live');
   }
@@ -410,6 +413,39 @@ const homeIo = (homes, overrides = {}) => {
   return { io, calls };
 };
 const bindMember = (reference, io, overrides = {}) => bindMemberTarget({ reference, msgId: MSG, remainingMs: 10_000 }, { ...boundContext, ...overrides }, io);
+
+test('claude-cli counts one shared registry once and refuses two local references for the same session', async (t) => {
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'asb-shared-root-'));
+  t.after(() => fs.rm(temp, { recursive: true, force: true }));
+  const homes = ['claude-desktop-code', 'claude-2', 'claude-3'].map((id) => path.join(temp, id));
+  const shared = path.join(homes[0], 'sessions');
+  await fs.mkdir(shared, { recursive: true });
+  for (const home of homes.slice(1)) {
+    await fs.mkdir(home);
+    await fs.symlink(shared, path.join(home, 'sessions'), 'junction');
+  }
+  const sources = homes.map((home) => ({ ...boundSources[1], id: path.basename(home), projectsDir: path.join(home, 'projects') }));
+  const root = (home) => fs.realpath(path.join(home, 'sessions'));
+  const live = [cliTarget];
+  const { io } = fakeIo({ targetHomes: async () => homes,
+    registry: async (home) => ({ root: await root(home), records: live }),
+    claudeRoot: (source) => root(path.dirname(source.projectsDir)) });
+  const result = await bindMember(cliRow.reference, io, { sources, threads: [cliRow] });
+  assert.deepEqual(result.binding, { registryHome: await fs.realpath(shared), runtimeSessionId: UUID_4,
+    pid: 20, procStart: '200', messagingSocketPath: cliTarget.messagingSocketPath, msgId: MSG, expiresAtMs: 11_000 });
+  const twin = { ...cliRow, id: 'twin', sourceId: 'claude-2', reference: full(SELF, 'claude-2', SCOPE_M, 'claude-cli', UUID_4) };
+  failed(await bindMember(cliRow.reference, io, { sources, threads: [cliRow, twin] }), 'ambiguous-source');
+  const second = { ...twin, externalId: UUID_2, reference: full(SELF, 'claude-2', SCOPE_M, 'claude-cli', UUID_2) };
+  const secondTarget = record(21, UUID_2, 'cli');
+  live.push(secondTarget);
+  const sharedContext = { sources, threads: [cliRow, second] };
+  for (const [row, target] of [[cliRow, cliTarget], [second, secondTarget]]) {
+    const { binding } = await bindMember(row.reference, io, sharedContext);
+    assert.deepEqual([binding.pid, binding.messagingSocketPath], [target.pid, target.messagingSocketPath]);
+  }
+  live.push(record(22, UUID_4, 'cli'));
+  failed(await bindMember(cliRow.reference, io, sharedContext), 'ambiguous-identity');
+});
 
 // An agy row: provider `antigravity`, externalId the conversation ID of its `agy-asb-bridge` record.
 const AGY = '77777777-7777-4777-8777-777777777777';
@@ -607,7 +643,6 @@ test('a claude-local row with only enumerable CLI IDs is not mapped', async () =
 });
 
 test('claude-local binds across one shared registry root and refuses a second row for the same app ID', async () => {
-  // Two Claude sources with one root: the claude-cli rule would refuse, the claude-local rule does not.
   const shared = { ...boundContext, threads: desktopContext.threads,
     sources: [...boundSources, { id: 'claude-3', provider: 'claude-desktop-code', label: 'Claude 3', enabled: true, projectsDir: '/synthetic/third/projects' }] };
   const calls = [];

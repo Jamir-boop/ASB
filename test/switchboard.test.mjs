@@ -2698,11 +2698,11 @@ test('a scan with kept rows gives the JSON and the hidden fields of a full build
 test('contract H1: a local row with a chat reader carries chat true, and its CLI row can message from a live cli record', async (t) => {
   const cliId = '11111111-1111-4111-8111-111111111111';
   const desktopId = 'local_22222222-2222-4222-8222-222222222222';
-  const cli = (extra = {}) => ({ id: `cli:${cliId}`, externalId: cliId, provider: 'claude-desktop-code', providerLabel: 'Claude Code CLI',
+  const cli = (extra = {}) => ({ id: `cli:${cliId}`, externalId: cliId, provider: 'claude-desktop-code', sourceId: 'claude-desktop-code', providerLabel: 'Claude Code CLI',
     source: 'claude-cli', surface: 'cli', title: 'CLI', updatedAtMs: now - 1000, cliSessionId: cliId, ...extra });
   // The other CLI row kind (v2.1 item 1): a Desktop-source row with `surface 'cli'` and the same provider as a Desktop row.
   const desktopCliId = '44444444-4444-4444-8444-444444444444';
-  const desktopCli = { id: `desktop-cli:${desktopCliId}`, externalId: desktopCliId, provider: 'claude-desktop-code',
+  const desktopCli = { id: `desktop-cli:${desktopCliId}`, externalId: desktopCliId, provider: 'claude-desktop-code', sourceId: 'claude-desktop-code',
     providerLabel: 'Claude Code CLI', source: 'claude-desktop-code', surface: 'cli', title: 'Desktop CLI', updatedAtMs: now - 1500,
     cliSessionId: desktopCliId };
   const desktop = { id: `claude-desktop-code:${desktopId}`, externalId: desktopId, provider: 'claude-desktop-code', surface: 'app',
