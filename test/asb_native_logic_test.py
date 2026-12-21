@@ -727,6 +727,62 @@ class ProfileSyncChecks(unittest.TestCase):
         self.assertEqual(asb.draft_notes(4000, 4000), ("4,000 / 4,000 · Limit reached", ""))
         self.assertEqual(asb.draft_notes(4001, 4000), ("4,001 / 4,000", "Shorten to 4,000 characters to send."))
 
+    def test_chat_markdown_blocks(self):
+        android = (SOURCE.parents[1] / "android/app/src/main/java/local/asb/companion/ui/ChatMarkdown.kt").read_text()
+        for name in ("CODE_FOLD_THRESHOLD", "CODE_FOLD_PREVIEW"):
+            self.assertEqual(getattr(asb, name), int(re.search(rf"const val {name} = (\d+)", android)[1]), name)
+        self.assertEqual(list(asb.MD_HEADING_PX), [int(n) for n in re.search(r"listOf\(([\d, ]+)\)\[level", android)[1].split(",")])
+        text = "\n".join([
+            "## Plan ##", "#Not a heading", "First line", "second line", "",
+            "```py", "x < 1", "```", "~~~", "open fence",
+            ])
+        self.assertEqual(asb.md_blocks(text), [("heading", 2, "Plan"), ("paragraph", "#Not a heading\nFirst line\nsecond line"),
+                                               ("code", "py", "x < 1"), ("code", "", "open fence")])
+        text = "\n".join(["- one", "  * [x] done", "      + [ ] deep", "        - deeper", "12) twelve", "-nope", "",
+                          "> quote", ">> inner", "***", "| a | b | c |", "|:--|--:|:-:|", "| 1 | 2 \\| x |", "| only |", "- list"])
+        self.assertEqual(asb.md_blocks(text), [
+            ("items", [(0, "-", None, "one"), (1, "*", True, "done"), (3, "+", False, "deep"), (3, "-", None, "deeper"),
+                       (0, "12)", None, "twelve")]),
+            ("paragraph", "-nope"),
+            ("quote", [("paragraph", "quote"), ("quote", [("paragraph", "inner")])]),
+            ("rule",),
+            ("table", ["a", "b", "c"], ["start", "end", "center"], [["1", "2 | x", ""], ["only", "", ""]]),
+            ("items", [(0, "-", None, "list")])])
+        self.assertEqual(asb.md_blocks("| a | b |\n|---|\nrow"), [("paragraph", "| a | b |\n|---|\nrow")])
+        nested = asb.md_blocks(">" * 20 + " deep")
+        for _level in range(asb.MD_MAX_QUOTE_DEPTH + 1):
+            self.assertEqual(nested[0][0], "quote")
+            nested = nested[0][1]
+        self.assertEqual(nested, [("paragraph", ">" * 11 + " deep")])
+        self.assertEqual(asb.md_blocks(""), [])
+
+    def test_chat_markdown_inline(self):
+        def kinds(text):
+            plain, spans = asb.md_inline(text)
+            return plain, [(plain[start:end], sorted(names), href) for start, end, names, href in spans]
+        self.assertEqual(kinds("**bold** *it* _it_ ~~gone~~ ***both*** __strong__"), (
+            "bold it it gone both strong", [("bold", ["bold"], None), ("it", ["italic"], None), ("it", ["italic"], None),
+                                            ("gone", ["strike"], None), ("both", ["bold", "italic"], None), ("strong", ["bold"], None)]))
+        self.assertEqual(kinds("snake_case_name a__b__c `` x"), ("snake_case_name a__b__c `` x", []))
+        self.assertEqual(kinds("` a ` `**no**` \\*lit\\*"), ("a **no** *lit*", [("a", ["code"], None), ("**no**", ["code"], None)]))
+        self.assertEqual(kinds("**a *b* c**"), ("a b c", [("b", ["italic"], None), ("a b c", ["bold"], None)]))
+        self.assertEqual(kinds("[site](https://example.test/a b) ![logo](x.png) <https://example.test> <b>&<span>"), (
+            "site [logo] https://example.test <b>&<span>",
+            [("site", ["link"], "https://example.test/a"), ("https://example.test", ["link"], "https://example.test")]))
+        self.assertEqual(kinds("[a](javascript:x) <mailto:a@example.test>")[1],
+                         [("a", ["link"], "javascript:x"), ("mailto:a@example.test", ["link"], "mailto:a@example.test")])
+        for href, target in (("https://example.test", "https://example.test"), ("HTTP://example.test", "HTTP://example.test"),
+                             ("javascript:x", None), ("mailto:a@example.test", None), ("file:///etc", None), ("", None), (None, None)):
+            self.assertEqual(asb.md_link_target(href), target, href)
+        self.assertEqual(asb.md_inline("*" * 5000)[0], "*" * 5000)
+        self.assertEqual(asb.md_inline("<" * 3000 + ">")[0], "<" * 3000 + ">")
+        code = "\n".join(f"line {n}" for n in range(30))
+        self.assertEqual((asb.code_line_count(code), asb.code_line_count("")), (30, 0))
+        self.assertEqual(asb.folded_code_text(code, False), "\n".join(f"line {n}" for n in range(10)))
+        self.assertEqual(asb.folded_code_text(code, True), code)
+        self.assertEqual(asb.folded_code_text("a\n" * 23 + "a", False), "a\n" * 23 + "a")
+        self.assertEqual((asb.code_fold_button_text(30, False), asb.code_fold_button_text(30, True)), ("Show all 30 lines", "Show fewer lines"))
+
     def test_remote_chat_history_and_runs(self):
         turns = [{"role": "assistant", "text": str(i)} for i in range(301)]
         tools = [{"role": "tool", "state": "failed"}, {"role": "tool", "state": "stopped"}, {"role": "tool", "more": 3}]

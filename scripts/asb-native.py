@@ -2700,6 +2700,359 @@ def chat_body(turn):
     return text.partition("\n")[2] if turn.get("fromPhone") else text
 
 
+# A Markdown subset for chat turns, as Android ChatMarkdown.kt. A block is a tuple: ("heading", level, text), ("paragraph", text),
+# ("code", info, code), ("items", [(depth, marker, task, text)]), ("quote", blocks), ("rule",), or
+# ("table", headers, alignments, rows). Nothing throws and nothing is dropped.
+MD_HEADING_PX = (17, 15, 14, 13, 13, 13)
+# Quote nesting is capped so a line of many `>` cannot overflow the stack; deeper text stays a paragraph.
+MD_MAX_QUOTE_DEPTH = 8
+CODE_FOLD_THRESHOLD = 24
+CODE_FOLD_PREVIEW = 10
+
+
+def md_blocks(text, quote_depth=0):
+    """The blocks of a turn; a block that breaks no rule is plain text. The parser is linear time."""
+    lines = [line.rstrip("\r") for line in text.split("\n")]
+    out, para = [], []
+
+    def flush():
+        if para:
+            out.append(("paragraph", "\n".join(para)))
+            para.clear()
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        trimmed = line.strip()
+        fence = md_fence(line.lstrip())
+        if fence:
+            flush()
+            code = []
+            i += 1
+            while i < len(lines) and not md_fence_close(lines[i].lstrip(), fence):
+                code.append(lines[i])
+                i += 1
+            # An unclosed fence runs to the end of the turn, as a turn cut by the PC does.
+            if i < len(lines):
+                i += 1
+            out.append(("code", fence[2], "\n".join(code)))
+            continue
+        if not trimmed:
+            flush()
+            i += 1
+            continue
+        heading = md_atx_heading(line.lstrip())
+        table = md_table_header(line, lines[i + 1]) if i + 1 < len(lines) and (
+            md_has_unescaped_pipe(line) or md_has_unescaped_pipe(lines[i + 1])) else None
+        if heading:
+            flush()
+            out.append(("heading", *heading))
+            i += 1
+        elif md_thematic_break(trimmed):
+            flush()
+            out.append(("rule",))
+            i += 1
+        elif trimmed.startswith(">"):
+            flush()
+            inner = []
+            while i < len(lines) and lines[i].lstrip().startswith(">"):
+                rest = lines[i].lstrip()[1:]
+                inner.append(rest[1:] if rest.startswith(" ") else rest)
+                i += 1
+            joined = "\n".join(inner)
+            out.append(("quote", [("paragraph", joined)] if quote_depth >= MD_MAX_QUOTE_DEPTH else md_blocks(joined, quote_depth + 1)))
+        elif md_list_entry(line):
+            flush()
+            entries = []
+            while i < len(lines) and (entry := md_list_entry(lines[i])):
+                entries.append(entry)
+                i += 1
+            out.append(("items", entries))
+        elif table:
+            flush()
+            i += 2
+            rows = []
+            while i < len(lines) and md_table_body_line(lines[i]):
+                cells = md_table_cells(lines[i])
+                i += 1
+                rows.append([cells[n] if n < len(cells) else "" for n in range(len(table[0]))])
+            out.append(("table", table[0], table[1], rows))
+        else:
+            para.append(line)
+            i += 1
+    flush()
+    return out
+
+
+def md_fence(line):
+    """(char, length, info) of an opening code fence, or None."""
+    char = line[:1]
+    if not char or char not in "`~":
+        return None
+    count = len(line) - len(line.lstrip(char))
+    return (char, count, line[count:].strip()) if count >= 3 else None
+
+
+def md_fence_close(line, fence):
+    count = len(line) - len(line.lstrip(fence[0]))
+    return count >= fence[1] and not line[count:].strip()
+
+
+def md_atx_heading(line):
+    count = len(line) - len(line.lstrip("#"))
+    if not 1 <= count <= 6 or (count < len(line) and line[count] not in " \t"):
+        return None
+    text = line[count:].strip()
+    # A closing run of # is no content when a space comes before it.
+    end = len(text.rstrip("#"))
+    if end < len(text) and (end == 0 or text[end - 1] == " "):
+        text = text[:end].rstrip()
+    return count, text
+
+
+def md_thematic_break(line):
+    compact = line.replace(" ", "").replace("\t", "")
+    return len(compact) >= 3 and compact[0] in "-*_" and compact == compact[0] * len(compact)
+
+
+def md_has_unescaped_pipe(line):
+    i = 0
+    while i < len(line):
+        if line[i] == "\\" and i + 1 < len(line) and line[i + 1] in "|\\":
+            i += 2
+        elif line[i] == "|":
+            return True
+        else:
+            i += 1
+    return False
+
+
+def md_table_cells(line):
+    text = line.strip().removeprefix("|")
+    if not text:
+        return []
+    cells, cell, i = [], [], 0
+    while i < len(text):
+        char = text[i]
+        i += 1
+        if char == "\\" and text[i:i + 1] == "|":
+            cell.append("|")
+            i += 1
+        elif char == "\\" and text[i:i + 1] == "\\":
+            cell.append("\\\\")
+            i += 1
+        elif char == "|":
+            cells.append("".join(cell).strip())
+            if i == len(text):
+                return cells
+            cell = []
+        else:
+            cell.append(char)
+    cells.append("".join(cell).strip())
+    return cells
+
+
+def md_table_header(line, separator):
+    """(headers, alignments) when separator is a table delimiter row with as many cells as line, or None."""
+    cells = md_table_cells(separator)
+    if not cells:
+        return None
+    alignments = []
+    for cell in cells:
+        dashes = cell.removeprefix(":").removesuffix(":")
+        if not dashes or dashes.strip("-"):
+            return None
+        alignments.append("center" if cell.startswith(":") and cell.endswith(":") else "end" if cell.endswith(":") else "start")
+    headers = md_table_cells(line)
+    return (headers, alignments) if headers and len(headers) == len(alignments) else None
+
+
+def md_table_body_line(line):
+    text = line.strip()
+    return bool(text) and not text.startswith(">") and not md_atx_heading(text) and not md_fence(text) and \
+        not md_thematic_break(text) and not md_list_entry(line)
+
+
+def md_list_entry(line):
+    """(depth, marker, task, text) of a list line, or None; 2 or more spaces of indent is one level, at most 4 levels (0 to 3)."""
+    text = line.lstrip()
+    indent = len(line) - len(text)
+    if not text:
+        return None
+    first = text[0]
+    if first in "-*+":
+        if len(text) > 1 and text[1] not in " \t":
+            return None
+        marker, rest = first, text[1:].lstrip()
+    elif first.isdecimal():
+        digits = 1
+        while digits < len(text) and text[digits].isdecimal():
+            digits += 1
+        if digits > 9 or digits >= len(text) or text[digits] not in ".)":
+            return None
+        if digits + 1 < len(text) and text[digits + 1] not in " \t":
+            return None
+        marker, rest = text[:digits + 1], text[digits + 1:].lstrip()
+    else:
+        return None
+    task = None
+    if len(rest) >= 3 and rest[0] == "[" and rest[2] == "]" and rest[1] in " xX":
+        if len(rest) == 3:
+            task, rest = rest[1] != " ", ""
+        elif rest[3] in " \t":
+            task, rest = rest[1] != " ", rest[4:].lstrip()
+    return min(indent // 2, 3), marker, task, rest
+
+
+def md_word(char):
+    return bool(char) and (char.isalnum() or char == "_")
+
+
+def md_autolink(body):
+    """`<scheme:...>` with a letter first in the scheme and no space or bracket in the body."""
+    colon = body.find(":")
+    if colon < 1 or colon == len(body) - 1:
+        return False
+    scheme = body[:colon]
+    return scheme[0].isalpha() and all(c.isalnum() or c in "+.-" for c in scheme) and not any(c in " <>" for c in body)
+
+
+def md_inline(text, depth=0):
+    """(plain text, spans) of one inline run: a span is (start, end, kinds, link destination or None); spans nest.
+    depth caps the nesting of styles (at most 6 levels)."""
+    out, spans, missing, last = [], [], set(), {}
+    length = [0]  # the length of out
+    no_autolink_before = 0
+
+    # The next index of closer at or after start. A miss is final and a found position stays the first one for a later
+    # start up to it, so a long line of openers scans once: linear time.
+    def find(start, closer):
+        if closer in missing:
+            return -1
+        cached = last.get(closer)
+        if cached is not None and cached >= start:
+            return cached
+        at = text.find(closer, start)
+        if at < 0:
+            missing.add(closer)
+        else:
+            last[closer] = at
+        return at
+
+    def append(value):
+        out.append(value)
+        length[0] += len(value)
+
+    def inner(start, end):
+        if start >= end:
+            return
+        if depth >= 6:
+            append(text[start:end])
+            return
+        child, child_spans = md_inline(text[start:end], depth + 1)
+        offset = length[0]
+        append(child)
+        spans.extend((a + offset, b + offset, kinds, href) for a, b, kinds, href in child_spans)
+
+    def styled(start, end, kinds, href=None):
+        offset = length[0]
+        inner(start, end)
+        spans.append((offset, length[0], kinds, href))
+
+    i = 0
+    while i < len(text):
+        char = text[i]
+        if char == "\\" and i + 1 < len(text) and text[i + 1] in MD_ASCII_PUNCTUATION:
+            append(text[i + 1])
+            i += 2
+        elif char == "`":
+            close = find(i + 1, "`")
+            if close <= i + 1:
+                append("`")
+                i += 1
+            else:
+                code = text[i + 1:close]
+                if len(code) >= 2 and code[0] == " " and code[-1] == " " and code.strip(" "):
+                    code = code[1:-1]
+                offset = length[0]
+                append(code)
+                spans.append((offset, length[0], {"code"}, None))
+                i = close + 1
+        elif char == "!" and text.startswith("![", i) and ")" not in missing:
+            # An image shows as its alt text in brackets and is never loaded.
+            close = find(i + 2, "](")
+            end = -1 if close < 0 else find(close + 2, ")")
+            if close < 0 or end < 0:
+                append("!")
+                i += 1
+            else:
+                append("[")
+                inner(i + 2, close)
+                append("]")
+                i = end + 1
+        elif char == "[" and ")" not in missing:
+            close = find(i + 1, "](")
+            end = -1 if close < 0 else find(close + 2, ")")
+            if close < 0 or end < 0:
+                append("[")
+                i += 1
+            else:
+                styled(i + 1, close, {"link"}, (text[close + 2:end].split() or [""])[0])
+                i = end + 1
+        elif char == "<" and i >= no_autolink_before:
+            # shortcut: an autolink longer than 2048 characters shows as plain text; raise when a session needs it.
+            # A far `>` is the first one, so no `<` up to that distance can open an autolink: skip the search there.
+            close = find(i + 1, ">")
+            if close < 0 or close - i > 2048 or not md_autolink(text[i + 1:close]):
+                if close >= 0 and close - i > 2048:
+                    no_autolink_before = close - 2048
+                append("<")
+                i += 1
+            else:
+                offset = length[0]
+                append(text[i + 1:close])
+                spans.append((offset, length[0], {"link"}, text[i + 1:close]))
+                i = close + 1
+        else:
+            for marker, kinds in (("***", {"bold", "italic"}), ("**", {"bold"}), ("__", {"bold"}), ("~~", {"strike"}),
+                                  ("*", {"italic"}), ("_", {"italic"})):
+                if text.startswith(marker, i):
+                    size = len(marker)
+                    close = find(i + size, marker)
+                    # An underscore is no style marker inside a word.
+                    if close <= i + size or (marker[0] == "_" and (md_word(text[i - 1:i]) or md_word(text[close + size:close + size + 1]))):
+                        append(marker)
+                    else:
+                        styled(i + size, close, kinds)
+                        i = close
+                    i += size
+                    break
+            else:
+                append(char)
+                i += 1
+    return "".join(out), spans
+
+
+MD_ASCII_PUNCTUATION = frozenset("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~")
+
+
+def md_link_target(href):
+    """The destination of a link that the board opens on a click: only http and https."""
+    return href if re.match(r"(?i)https?://", href or "") else None
+
+
+def code_line_count(code):
+    return code.count("\n") + 1 if code else 0
+
+
+def folded_code_text(code, expanded):
+    """The first CODE_FOLD_PREVIEW lines of a code block taller than CODE_FOLD_THRESHOLD while folded, or all of code."""
+    return code if expanded or code_line_count(code) <= CODE_FOLD_THRESHOLD else "\n".join(code.split("\n")[:CODE_FOLD_PREVIEW])
+
+
+def code_fold_button_text(line_count, expanded):
+    return "Show fewer lines" if expanded else f"Show all {line_count} lines"
+
+
 def chat_mine(turn):
     return not isinstance(turn, list) and (turn.get("fromPhone") or turn["role"] == "user")
 
@@ -4350,6 +4703,44 @@ def label(text, css=None):
     if css:
         widget.add_css_class(css)
     return widget
+
+
+def md_markup(text, code_background):
+    """Pango markup of one inline Markdown run: all turn text is escaped, and only http(s) links get a link tag."""
+    # GLib.markup_escape_text ends at a NUL, which would drop the rest of the run.
+    plain, spans = md_inline(text.replace("\0", "\ufffd"))
+    tags = []
+    for start, end, kinds, href in spans:
+        if start == end:
+            continue
+        target = md_link_target(href) if "link" in kinds else None
+        names = [(name, attributes) for kind, name, attributes in (
+            ("bold", "b", ""), ("italic", "i", ""), ("strike", "s", ""),
+            ("code", "span", f' font_family="monospace" background="{code_background}"'),
+            ("link", "a", f' href="{GLib.markup_escape_text(target or "")}"')) if kind in kinds and (kind != "link" or target)]
+        if names:
+            tags.append((start, end, "".join(f"<{name}{attributes}>" for name, attributes in names),
+                         "".join(f"</{name}>" for name, _attributes in reversed(names))))
+    # Spans nest, so a stack closes them in order: the wider of two spans at one start opens first.
+    tags.sort(key=lambda tag: (tag[0], -tag[1]))
+    out, stack, at = [], [], 0
+    for start, end, opening, closing in tags + [(len(plain), len(plain), "", "")]:
+        while stack and stack[-1][0] <= start:
+            close_at, close_tag = stack.pop()
+            out.append(GLib.markup_escape_text(plain[at:close_at]) + close_tag)
+            at = close_at
+        out.append(GLib.markup_escape_text(plain[at:start]) + opening)
+        at = start
+        if opening:
+            stack.append((end, closing))
+    return "".join(out)
+
+
+def open_uri(parent, url):
+    if hasattr(Gtk, "UriLauncher"):
+        Gtk.UriLauncher.new(url).launch(parent, None, None)
+    else:
+        Gtk.show_uri(parent, url, Gdk.CURRENT_TIME)
 
 
 # A sentence ends with ".", "?", or "!" and a space follows; a sentence break replaces that space.
@@ -6558,10 +6949,7 @@ class ConnectorAccounts(Adw.PreferencesGroup):
         self.action(["tunnel", "plan"], planned)
 
     def open_uri(self, url):
-        if hasattr(Gtk, "UriLauncher"):
-            Gtk.UriLauncher.new(url).launch(self.page.preferences, None, None)
-        else:
-            Gtk.show_uri(self.page.preferences, url, Gdk.CURRENT_TIME)
+        open_uri(self.page.preferences, url)
 
     def run_step(self):
         def completed(data):
@@ -9541,6 +9929,11 @@ tooltip.background {{ background-color: {tip_surface}; color: {colors['text']};
         highlight = highlight_color(palette) if colors else mix_color(palette["background"], palette["text"], .07)
         self.profile_surfaces = (palette["background"], highlight)
         chat_palette = activity_palette(palette)
+        if chat_palette["track"] != getattr(self, "chat_code_background", None):
+            self.chat_code_background = chat_palette["track"]
+            if getattr(self, "chat", None):
+                self.chat.restyle()
+        headings = "\n".join(f"{base} .asb-chat .chat-h{level} {{ font-size: {px * scale:g}px; }}" for level, px in enumerate(MD_HEADING_PX, 1))
         css += f"""
 {base} .asb-chat {{ background: {palette['background']}; color: {palette['text']}; border-left: 1px solid {chat_palette['divider']}; }}
 {base} .asb-chat separator {{ background: {chat_palette['divider']}; min-height: 1px; }}
@@ -9548,6 +9941,17 @@ tooltip.background {{ background-color: {tip_surface}; color: {colors['text']};
 {base} .asb-chat .chat-note {{ font-size: {12 * scale:g}px; line-height: {18 * scale:g}px; color: {palette['muted']}; }}
 {base} .asb-chat .chat-body {{ font-family: monospace; font-size: {14 * scale:g}px; line-height: {22 * scale:g}px; }}
 {base} .asb-chat .chat-more {{ font-size: {11 * scale:g}px; }}
+{headings}
+{base} .asb-chat .chat-h1, {base} .asb-chat .chat-h2, {base} .asb-chat .chat-h3, {base} .asb-chat .chat-h4, {base} .asb-chat .chat-h5,
+{base} .asb-chat .chat-h6 {{ font-family: monospace; font-weight: bold; }}
+{base} .asb-chat .chat-marker {{ color: {palette['muted']}; }}
+{base} .asb-chat .chat-code {{ background: {chat_palette['track']}; border-radius: 4px; }}
+{base} .asb-chat .chat-code-text {{ font-family: monospace; font-size: {12 * scale:g}px; line-height: {18 * scale:g}px; }}
+{base} .asb-chat .chat-code-toggle {{ color: {contrast_floor(palette['accent'], palette['text'], chat_palette['track'])}; font-size: {12 * scale:g}px; }}
+{base} .asb-chat .chat-quote-bar {{ background: {chat_palette['popup']}; min-width: 2px; }}
+{base} .asb-chat .chat-table-cell {{ font-family: monospace; font-size: {13 * scale:g}px; }}
+{base} .asb-chat .chat-table-head {{ font-weight: 600; }}
+{base} .asb-chat separator.chat-table-faint {{ background: alpha({chat_palette['divider']}, .45); }}
 {base} .asb-chat .chat-peer {{ font-weight: 600; }}
 {base} .asb-chat .chat-yours {{ border-left: 2px solid {palette['accent']}; padding-left: 4px; }}
 {base} .asb-chat .chat-note.chat-you, {base} .asb-chat .chat-older label {{ color: {palette['accent']}; }}
@@ -17522,6 +17926,8 @@ class RemoteChat(Gtk.Box, ThreadBlocks):
         self.cursor, self.more = None, False
         self.thread_entries, self.thread_lo, self.thread_hi = [], 0, -1
         self.open_runs = set()
+        # The keys of the code blocks that the user opened (Android expandedCodeBlocks); they stay across redraws.
+        self.open_code = set()
         self.stale = False
         head = Gtk.Box(spacing=8, height_request=64, margin_start=12, margin_end=4)
         self.dot = board.chip_dot()
@@ -18041,10 +18447,7 @@ class RemoteChat(Gtk.Box, ThreadBlocks):
             elif entry["role"] == "peer":
                 heading.add_css_class("chat-peer")
             turn.append(heading)
-            body = Gtk.Label(label=chat_body(entry), xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR,
-                             width_chars=1, selectable=True)
-            body.add_css_class("chat-body")
-            turn.append(body)
+            turn.append(self.markdown(chat_body(entry), hash((entry.get("atMs"), entry["role"], entry.get("text")))))
             if entry.get("cut"):
                 cut = self.note(turn)
                 cut.set_margin_top(4)
@@ -18058,6 +18461,135 @@ class RemoteChat(Gtk.Box, ThreadBlocks):
             return 0
         minimum = block.measure(Gtk.Orientation.HORIZONTAL, -1)[0]
         return block.measure(Gtk.Orientation.VERTICAL, max(width, minimum))[1]
+
+    def restyle(self):
+        """Build the turns again: the inline code background of their markup is a palette color."""
+        self.thread_entries, self.render_state = [], None
+        self.render()
+
+    def markdown(self, text, turn_key, path=""):
+        """One turn's text as Markdown blocks, as Android ChatMarkdown."""
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        for index, block in enumerate(md_blocks(text)):
+            box.append(self.md_block(block, turn_key, f"{path}/{index}"))
+        return box
+
+    def md_label(self, text, css="chat-body", **properties):
+        widget = Gtk.Label(**{"xalign": 0, "wrap": True, "wrap_mode": Pango.WrapMode.WORD_CHAR, "width_chars": 1, "selectable": True,
+                              **properties})
+        widget.set_markup(md_markup(text, self.board.chat_code_background))
+        widget.add_css_class(css)
+        widget.connect("activate-link", self.open_link)
+        return widget
+
+    def open_link(self, _label, uri):
+        if md_link_target(uri):
+            open_uri(self.get_root(), uri)
+        return True
+
+    def md_block(self, block, turn_key, path):
+        kind = block[0]
+        if kind == "heading":
+            widget = self.md_label(block[2], f"chat-h{block[1]}", accessible_role=Gtk.AccessibleRole.HEADING)
+            widget.update_property([Gtk.AccessibleProperty.LEVEL], [block[1]])
+            return widget
+        if kind == "paragraph":
+            return self.md_label(block[1])
+        if kind == "code":
+            return self.md_code(block[2], (turn_key, path))
+        if kind == "items":
+            items = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            for depth, marker, task, text in block[1]:
+                item = Gtk.Box(margin_start=depth * 16)
+                mark = label(marker if task is None else "☑" if task else "☐", "chat-body")
+                mark.add_css_class("chat-marker")
+                mark.set_valign(Gtk.Align.START)
+                mark.set_margin_end(6)
+                item.append(mark)
+                text_label = self.md_label(text)
+                text_label.set_hexpand(True)
+                item.append(text_label)
+                items.append(item)
+            return items
+        if kind == "quote":
+            quote_box = Gtk.Box()
+            bar = Gtk.Box()
+            bar.add_css_class("chat-quote-bar")
+            quote_box.append(bar)
+            inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin_start=8, hexpand=True)
+            for index, child in enumerate(block[1]):
+                inner.append(self.md_block(child, turn_key, f"{path}/q{index}"))
+            quote_box.append(inner)
+            return quote_box
+        if kind == "rule":
+            return Gtk.Separator()
+        return self.md_table(*block[1:])
+
+    @staticmethod
+    def md_scroller(child):
+        """A horizontal scroller that gives child its natural width, as Android horizontalScroll."""
+        viewport = Gtk.Viewport(hscroll_policy=Gtk.ScrollablePolicy.NATURAL, child=child)
+        scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.AUTOMATIC, vscrollbar_policy=Gtk.PolicyType.NEVER,
+                                      propagate_natural_height=True, child=viewport)
+        # The scroller takes only horizontal scrolls, so a vertical wheel over a code block or a table scrolls the chat.
+        controllers = scroller.observe_controllers()
+        for index in range(controllers.get_n_items()):
+            controller = controllers.get_item(index)
+            if isinstance(controller, Gtk.EventControllerScroll):
+                controller.set_flags(Gtk.EventControllerScrollFlags.HORIZONTAL | Gtk.EventControllerScrollFlags.KINETIC)
+        return scroller
+
+    def md_code(self, code, key):
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        box.add_css_class("chat-code")
+        lines = code_line_count(code)
+        text = Gtk.Label(label=folded_code_text(code, key in self.open_code), xalign=0, yalign=0, selectable=True,
+                         margin_start=8, margin_end=8, margin_top=8, margin_bottom=8)
+        text.add_css_class("chat-code-text")
+        scroller = self.md_scroller(text)
+        scroller.set_size_request(-1, 48)
+        box.append(scroller)
+        if lines > CODE_FOLD_THRESHOLD:
+            toggle = Gtk.Button(label=code_fold_button_text(lines, key in self.open_code), halign=Gtk.Align.START,
+                                margin_start=8, margin_bottom=8, height_request=48)
+            toggle.add_css_class("flat")
+            toggle.add_css_class("chat-code-toggle")
+
+            def fold(button):
+                opened = key not in self.open_code
+                if opened:
+                    self.open_code.add(key)
+                else:
+                    self.open_code.discard(key)
+                text.set_label(folded_code_text(code, opened))
+                button.set_label(code_fold_button_text(lines, opened))
+            toggle.connect("clicked", fold)
+            box.append(toggle)
+        return box
+
+    def md_table(self, headers, alignments, rows):
+        grid = Gtk.Grid()
+        rows = [headers] + rows
+        rules = max(1, len(rows) - 1)
+        line = 0
+        for index, cells in enumerate(rows):
+            for column, cell in enumerate(cells):
+                xalign, justify = {"center": (.5, Gtk.Justification.CENTER), "end": (1, Gtk.Justification.RIGHT)}.get(
+                    alignments[column], (0, Gtk.Justification.LEFT))
+                # shortcut: 29 monospace characters is about the Android 240 dp column cap at 13 px; measure when a font differs.
+                widget = self.md_label(cell, "chat-table-cell", xalign=xalign, justify=justify, max_width_chars=29,
+                                       margin_start=6, margin_end=6, margin_top=4, margin_bottom=4)
+                if index == 0:
+                    widget.add_css_class("chat-table-head")
+                grid.attach(widget, column, line, 1, 1)
+            line += 1
+            if index < rules:
+                rule = Gtk.Separator()
+                if index:
+                    rule.add_css_class("chat-table-faint")
+                grid.attach(rule, 0, line, len(headers), 1)
+                line += 1
+        return self.md_scroller(grid)
 
     @staticmethod
     def fold_tool_text(row, detail):

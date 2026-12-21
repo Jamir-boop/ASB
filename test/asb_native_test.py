@@ -4426,6 +4426,73 @@ class WidgetCheck(unittest.TestCase):
             self.assertGreater(adj.get_value(), 0)
             self.assertAlmostEqual(adj.get_value(), adj.get_upper() - height, delta=1)
 
+    CHAT_MARKDOWN = "\n".join([
+        "# Release notes", "### Smaller heading", "Plain <b>tag</b> & <span>x</span> with **bold**, *italic*, ~~strike~~, `code`,",
+        "[a site](https://example.test/a?b=1&c=2) and [a script](javascript:alert) <mailto:someone@example.test>.", "",
+        "```python", *[f"print({n})  # a long line that needs the horizontal scroll to read in a narrow chat" for n in range(30)], "```",
+        "- first item", "  - [x] a done task", "  - [ ] an open task", "1. numbered item", "",
+        "> A quote with *style*", "> > and a nested quote", "", "---", "",
+        "| Name | Count | State |", "|:--|--:|:-:|", "| alpha | 12 | ok |", "| beta | 3 | **slow** |"])
+
+    def test_chat_markdown(self):
+        row = self.card_row("a", remote=True, machineName="Studio", canOpen=False, chat=True, canMessage=True)
+        window = self.card_board([row])
+        calls, opened = [], []
+        with patch.object(asb, "request_async", lambda *args: calls.append(args)), \
+                patch.object(asb, "open_uri", lambda parent, url: opened.append(url)):
+            window.open_row(None, window.focus_widgets["a"])
+            chat = window.chat
+            turns = [{"role": "assistant", "text": self.CHAT_MARKDOWN, "atMs": NOW},
+                     {"role": "peer", "name": "user", "fromPhone": True, "text": "header line\n**hi**", "atMs": NOW + 1}]
+            calls.pop()[2]({"turns": turns}, None)
+            self.drain(.3)
+            turn = chat.blocks.get_first_child().get_last_child()
+            self.assert_accessible_label(turn, chat.sender(turns[0]))
+            blocks = board_children(turn.get_last_child())
+            self.assertEqual(len(blocks), 8)
+            heading, small, paragraph, code, items, quote, rule, table = blocks
+            self.assertEqual((heading.get_text(), heading.get_accessible_role()), ("Release notes", asb.Gtk.AccessibleRole.HEADING))
+            self.assertTrue(heading.has_css_class("chat-h1") and small.has_css_class("chat-h3"))
+            # Turn text is escaped: tags and entities show as text, and only an http(s) link has a link tag.
+            self.assertTrue(paragraph.get_text().startswith("Plain <b>tag</b> & <span>x</span> with bold, italic, strike, code,"))
+            self.assertIn("&lt;b&gt;tag&lt;/b&gt; &amp; &lt;span&gt;", paragraph.get_label())
+            self.assertEqual(re.findall(r'<a href="([^"]*)"', paragraph.get_label()), ["https://example.test/a?b=1&amp;c=2"])
+            self.assertTrue(paragraph.get_selectable())
+            self.assertEqual(asb.md_markup("a\0b <x>", "#000000"), "a\ufffdb &lt;x&gt;")
+            self.assertTrue(paragraph.emit("activate-link", "https://example.test/a?b=1&c=2"))
+            self.assertTrue(paragraph.emit("activate-link", "javascript:alert"))
+            self.assertEqual(opened, ["https://example.test/a?b=1&c=2"])
+            self.assertEqual([item.get_first_child().get_text() for item in board_children(items)], ["-", "☑", "☐", "1."])
+            self.assertEqual([item.get_margin_start() for item in board_children(items)], [0, 16, 16, 0])
+            self.assertEqual(items.get_last_child().get_last_child().get_text(), "numbered item")
+            self.assertTrue(quote.get_first_child().has_css_class("chat-quote-bar"))
+            self.assertIsInstance(rule, asb.Gtk.Separator)
+            grid = table.get_child().get_child()
+            self.assertEqual([grid.get_child_at(column, 0).get_text() for column in range(3)], ["Name", "Count", "State"])
+            self.assertEqual([grid.get_child_at(column, 4).get_text() for column in range(3)], ["beta", "3", "slow"])
+            self.assertEqual(grid.get_child_at(1, 2).get_xalign(), 1)
+            self.assertTrue(grid.get_child_at(0, 3).has_css_class("chat-table-faint"))
+            # The phone turn drops its first line.
+            mine = chat.blocks.get_last_child().get_last_child()
+            self.assertEqual(mine.get_last_child().get_first_child().get_text(), "hi")
+            # A tall code block folds to 10 lines; its fold state stays when the turn is built again.
+            code_text, toggle = code.get_first_child().get_child().get_child(), code.get_last_child()
+            self.assertEqual((code_text.get_text().count("\n"), toggle.get_label()), (9, "Show all 30 lines"))
+            self.assertEqual(code_text.get_selectable(), True)
+            toggle.emit("clicked")
+            self.assertEqual((code_text.get_text().count("\n"), toggle.get_label()), (29, "Show fewer lines"))
+            # A poll with no change does no widget work.
+            chat.fetch()
+            with patch.object(chat, "markdown", side_effect=AssertionError):
+                calls.pop()[2]({"turns": turns}, None)
+            chat.restyle()
+            self.drain(.3)
+            code = (board_children(chat.blocks.get_first_child().get_last_child().get_last_child()))[3]
+            self.assertEqual((code.get_first_child().get_child().get_child().get_text().count("\n"), code.get_last_child().get_label()),
+                             (29, "Show fewer lines"))
+            window.set_default_size(900, 700); self.settle(window); window.check_geometry(); self.drain(.2)
+        self.assertEqual(GTK_WARNINGS, [])
+
     def test_remote_chat(self):
         rows = [self.card_row(key, remote=True, machineName="Studio", canOpen=False, chat=True, canMessage=key == "a")
                 for key in ("a", "b")]
@@ -4453,7 +4520,7 @@ class WidgetCheck(unittest.TestCase):
             # The phone turn: "You" without the header line, full width with the accent rule, no bubble.
             self.assertEqual(mine.get_first_child().get_text(), "You")
             self.assertTrue(mine.get_first_child().has_css_class("chat-you"))
-            self.assertEqual(mine.get_last_child().get_text(), "hello")
+            self.assertEqual(mine.get_last_child().get_first_child().get_text(), "hello")
             self.assertEqual((mine.get_halign(), mine.get_margin_start(), mine.get_margin_end()), (asb.Gtk.Align.FILL, 6, 12))
             self.assertTrue(mine.has_css_class("chat-yours"))
             self.assertFalse(mine.has_css_class("chat-bubble"))
