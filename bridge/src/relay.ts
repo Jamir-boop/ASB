@@ -435,9 +435,13 @@ export async function main(refreshMs = 5000, platform = process.platform as stri
     const agyPhone = target.entrypoint === 'agy-asb-bridge' && sender.agent === 'phone';
     if (agyPhone && !safeAgyText(phoneInput
       ?? `${peerHeader(sender.sessionId, reverse.record.name)}\n${message.text}`)) return notSent('too-large');
+    // Only the Windows Claude fallback reaches userFrame with phoneInput. The owner line lets the chat readers show it as the
+    // owner's turn (src/claude-data.mjs isPhonePeer); an AI account keeps its own account line.
+    const labeled = phoneInput !== undefined && ownerName.test(sender.name)
+      ? `[Sent from the owner's phone (${sender.name}) through ASB.]\n${phoneInput}` : phoneInput ?? message.text;
     const frame = phoneInput !== undefined && supportsPhoneInput(target)
       ? phoneInputFrame(reverse.record, target, message.msgId, phoneInput)
-      : userFrame(target, reverse.address, reverse.record.name, sender.sessionId, message.msgId, phoneInput ?? message.text, sender.mode, null, message.hopChain);
+      : userFrame(target, reverse.address, reverse.record.name, sender.sessionId, message.msgId, labeled, sender.mode, null, message.hopChain);
     try { serializeFrame(frame); } catch { return notSent('too-large'); }
     // Before the write: the target can send its receipt within the 150 ms flush of sendFrames. A not-sent write
     // gives the target no frame, so no receipt with this ID comes.

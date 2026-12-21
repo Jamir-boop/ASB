@@ -766,6 +766,8 @@ linux('/deliver-bound with phoneInput on Windows sends a labeled peer message wh
     if (ownerFrame.type !== 'user') throw new Error('Expected a user frame');
     expect(ownerFrame.message.content).toContain('from-name="user"');
     expect(ownerFrame.message.content.split('made-up owner text')).toHaveLength(2);
+    // The owner line makes the chat readers show it as the owner's turn.
+    expect(ownerFrame.message.content).toContain("[Sent from the owner's phone (user) through ASB.]\nmade-up owner text");
     expect(frames).toEqual([ownerFrame]);
 
     const accountText = '[Sent from the connector account Made-up Duet through ASB. It is an AI account, not the owner.]\nmade-up account text';
@@ -775,6 +777,7 @@ linux('/deliver-bound with phoneInput on Windows sends a labeled peer message wh
     if (accountFrame.type !== 'user') throw new Error('Expected a user frame');
     expect(accountFrame.message.content).toContain('from-name="Claude connector (made-up)"');
     expect(accountFrame.message.content).toContain(accountText);
+    expect(accountFrame.message.content).not.toContain("[Sent from the owner's phone");
     expect(frames).toHaveLength(2);
   } finally {
     relay?.child.kill('SIGKILL');
