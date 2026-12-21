@@ -26,6 +26,25 @@ for (const [provider, name, action, extra] of [
   assert.ok(unref);
 });
 
+test('claude: the default ~/.claude source resumes without CLAUDE_CONFIG_DIR, so Claude reads ~/.claude.json', async () => {
+  const homeDir = '/home/someone';
+  const envs = [];
+  const spawn = (_binary, _args, { env }) => {
+    envs.push(env);
+    const child = new EventEmitter();
+    child.unref = () => {};
+    queueMicrotask(() => child.emit('spawn'));
+    return child;
+  };
+  const claudeRow = { ...row, provider: 'claude-desktop-code' };
+  for (const dataDir of ['/home/someone/.claude', '/home/someone/.claude/']) {
+    assert.equal((await resumeSession(claudeRow, dataDir, { ...io, homeDir, spawn })).result, 'opened');
+  }
+  assert.equal((await resumeSession(claudeRow, '/home/someone/.claude-proxy', { ...io, homeDir, spawn })).result, 'opened');
+  assert.deepEqual(envs.map((env) => Object.hasOwn(env, 'CLAUDE_CONFIG_DIR') ? env.CLAUDE_CONFIG_DIR : null),
+    [null, null, '/home/someone/.claude-proxy']);
+});
+
 test('resume refuses invalid IDs, folders, platforms, and missing programs', async () => {
   for (const [patch, options, message] of [
     [{ externalId: '--yolo' }, {}, 'ASB cannot open this session.'],

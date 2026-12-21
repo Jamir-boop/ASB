@@ -1,5 +1,6 @@
 import { spawn as spawnChild } from 'node:child_process';
 import { once } from 'node:events';
+import os from 'node:os';
 import { readdir, readFile, stat as fileStat } from 'node:fs/promises';
 import path from 'node:path';
 import { findExecutable as locate } from './platform-paths.mjs';
@@ -100,7 +101,7 @@ async function resumeOnWindows({ provider, externalId, cwd, title }, file, dataD
 }
 
 export async function resumeSession(row, dataDir, {
-  platform = process.platform, spawn = spawnChild, findExecutable = locate, stat = fileStat, procDir, uid,
+  platform = process.platform, spawn = spawnChild, findExecutable = locate, stat = fileStat, procDir, uid, homeDir = os.homedir(),
 } = {}) {
   const { provider, externalId, cwd } = row;
   const pi = provider === 'pi';
@@ -123,7 +124,9 @@ export async function resumeSession(row, dataDir, {
   const binary = await findExecutable(name);
   if (!binary) return refused(`${name} is not installed.`);
   const env = { ...process.env };
-  if (name === 'claude') env.CLAUDE_CONFIG_DIR = dataDir;
+  // Claude reads ~/.claude.json only without CLAUDE_CONFIG_DIR. Set to ~/.claude, it reads ~/.claude/.claude.json and starts a first run.
+  if (name === 'claude' && path.resolve(dataDir) === path.join(homeDir, '.claude')) delete env.CLAUDE_CONFIG_DIR;
+  else if (name === 'claude') env.CLAUDE_CONFIG_DIR = dataDir;
   if (name === 'codex') env.CODEX_HOME = dataDir;
   if (mcode) env.ASB_MCODE_SESSION = externalId;
   const action = name === 'claude' ? '--resume' : name === 'codex' ? 'resume' : pi || mcode ? '--session' : '--conversation';
