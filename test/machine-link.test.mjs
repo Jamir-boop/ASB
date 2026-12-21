@@ -37,7 +37,7 @@ function linkTimers() {
   };
 }
 
-async function engine(t, name, address, clock, peer = {}) {
+async function engine(t, name, address, clock, peer = {}, serverOptions = {}) {
   const home = await mkdtemp(path.join(os.tmpdir(), `asb-link-${name}-`));
   t.after(() => rm(home, { recursive: true, force: true }));
   const env = { HOME: home, XDG_CONFIG_HOME: path.join(home, 'config') };
@@ -58,7 +58,7 @@ async function engine(t, name, address, clock, peer = {}) {
   server = createSwitchboardServer({ sourceToken: token, phoneGateway: gateway, machineGroup: group, serviceMode: true,
     playSound: (kind) => sounds.push(kind), pendingStatePath: path.join(home, 'pending.json'), palettePath: false,
     machineIdentity: () => ({ machineId, machineName: group.selfName() }),
-    loadDashboard: async ({ machine }) => buildSwitchboardDashboard(fixture.threads, [], clock.now, machine) });
+    loadDashboard: async ({ machine }) => buildSwitchboardDashboard(fixture.threads, [], clock.now, machine), ...serverOptions });
   await new Promise((resolve) => server.listen(port, '127.0.0.1', resolve));
   await gateway.start();
   const gatewayPort = await freePort();
@@ -431,5 +431,52 @@ tlsTest('board sync: pins, mutes, and the drawer go to the other machine; sync o
   assert.equal((await peerRequest({ member: bMember, path: '/peer/v2/board?since=x', tls: await a.gateway.credentials() })).status, 400);
   assert.equal((await peerRequest({ member: bMember, path: '/peer/v2/board', method: 'POST', body: { api: 1, entries: {}, extra: 1 },
     tls: await a.gateway.credentials() })).status, 400);
+  assert.deepEqual([...a.logs, ...b.logs], []);
+});
+
+// With Persistent unread off, an open reads the row, and the group gets that read; with Persistent unread on, an open records nothing.
+tlsTest('board sync: an open that reads the row with Persistent unread off makes the row read on the other machine', async (t) => {
+  const clock = { now: Date.now() };
+  const opened = { openThread: async () => ({ opened: true }) };
+  const a = await engine(t, 'engine-a', '127.0.0.16', clock, {}, opened);
+  const b = await engine(t, 'engine-b', '127.0.0.17', clock);
+  a.fixture.threads = [working(1, clock.now), working(2, clock.now)];
+  const row = (n) => `claude-desktop-code:${local(n)}`;
+  const remote = (n) => `m:${a.machineId}:${row(n)}`;
+  const card = async (engine, id) => (await engine.api('/api/dashboard?force=1')).body.threads.find((item) => item.id === id);
+  const open = (n) => a.api(`/api/threads/${encodeURIComponent(row(n))}/open`, { method: 'POST', body: {} });
+  await card(a, row(1));
+  const invite = await a.api('/api/group/invite', { method: 'POST', body: {} });
+  assert.equal((await b.api('/api/group/join', { method: 'POST', body: { link: invite.body.link, name: 'engine-b' } })).status, 200);
+  await waitFor(() => {
+    for (const engine of [a, b]) {
+      for (const handle of engine.timers.pending.filter((item) => [2000, 5000, 10_000].includes(item.ms))) {
+        engine.timers.pending.splice(engine.timers.pending.indexOf(handle), 1);
+        handle.run();
+      }
+    }
+    return [a, b].every((engine) => engine.group.peerStates().length === 1 && engine.group.peerStates()[0].online);
+  }, 'both machines online');
+  assert.equal((await card(b, remote(1))).state, 'working');
+  // Both tasks end: Done on both machines.
+  a.fixture.threads = [done(1, clock.now), done(2, clock.now)];
+  a.server.invalidateDashboard('test');
+  assert.equal((await card(a, row(1))).completionAttention, true);
+  await b.timers.fireSessions();
+  assert.deepEqual([(await card(b, remote(1))).completionAttention, (await card(b, remote(2))).completionAttention], [true, true]);
+
+  // Persistent unread on (the default): the open keeps the row unread and records nothing.
+  assert.equal((await open(2)).status, 200);
+  assert.equal((await card(a, row(2))).completionAttention, true);
+  const saved = async () => JSON.parse(await readFile(path.join(a.home, 'board-sync.json'), 'utf8')).entries;
+  assert.equal((await saved())[`${a.machineId}:${row(2)}`]?.read, undefined);
+
+  // Persistent unread off: the open reads the row on A, and B gets the read.
+  assert.equal((await a.api('/api/settings/unread', { method: 'POST', body: { persistentUnread: false } })).status, 200);
+  assert.equal((await open(1)).status, 200);
+  assert.equal((await card(a, row(1))).completionAttention, false);
+  assert.equal((await saved())[`${a.machineId}:${row(1)}`].read.value, 'read');
+  await waitFor(async () => (await card(b, remote(1)))?.completionAttention === false, 'the read of the open on B');
+  assert.equal((await card(b, remote(2))).completionAttention, true);
   assert.deepEqual([...a.logs, ...b.logs], []);
 });

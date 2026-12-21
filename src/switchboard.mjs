@@ -1677,9 +1677,11 @@ export function createSwitchboardServer(options = {}) {
     }
     const result = await open(thread, { ...(via ? { via } : {}), ...(source ? { launcher: source.launcher } : {}), ...(activationToken ? { activationToken } : {}) });
     // The engine sends the event from its own open route (brief OR item 1): every origin gets it, and a member row gets none.
+    // With Persistent unread off, an open reads the row: the group gets this read as a mark-read.
     if (result.opened && !tracker.persistentUnread) {
       await tracker.acknowledge(thread.id);
       tracker.apply(thread);
+      await boardSync?.record(thread.id, { read: { value: 'read' } });
     }
     return result;
   };
