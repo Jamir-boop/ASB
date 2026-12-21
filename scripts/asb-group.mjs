@@ -8,7 +8,7 @@ import { phoneTlsDir, tlsFiles } from '../src/phone-gateway.mjs';
 import { bunNotFound } from '../src/platform-paths.mjs';
 import { findRunningService, readServiceRuntime, requestInstance } from './asb-instance.mjs';
 
-const usage = `Usage: asb group status [--json] | invite | join [<link>] [--name <name>] [--yes] | remove <name> | leave | reset-identity
+const usage = `Usage: asb group status [--json] | invite | join [<link>] [--name <name>] [--yes] | remove <name> | leave | sync on|off | reset-identity
        asb network status [--json] | enable <address>... | disable
        asb phone status [--json] | pair | remove <name> | remove --id <id>`;
 const failure = (message, code = 1) => Object.assign(new Error(message), { exitCode: code });
@@ -21,6 +21,7 @@ function parseArgs(args) {
     if (command === 'status' && (plain(0) || rest.join() === '--json')) return { area, command, json: rest.length === 1 };
     if (['invite', 'leave', 'reset-identity'].includes(command) && plain(0)) return { area, command };
     if (command === 'remove' && plain(1) && !rest[0].startsWith('--')) return { area, command, name: rest[0] };
+    if (command === 'sync' && plain(1) && ['on', 'off'].includes(rest[0])) return { area, command, on: rest[0] === 'on' };
     if (command === 'join') {
       // With no link, join asks for it (cmd.exe splits a typed link at each &).
       const hasLink = Boolean(rest[0]) && !rest[0].startsWith('--');
@@ -66,16 +67,18 @@ function relayText({ state, bunFolders = [] }) {
   return `Message relay: not running.${state === 'no-bun' ? ` ${bunNotFound(bunFolders)}` : ''}`;
 }
 
+const boardSyncText = (value) => `Board sync: ${value.boardSync === false ? 'off' : 'on'}.`;
+
 function groupText(value) {
   if (!value.groupId) {
     return [`This machine is not in a group. Its suggested name is ${value.self.name}.`,
-      `Network access: ${value.networkEnabled ? 'on' : 'off'}.`].join('\n');
+      `Network access: ${value.networkEnabled ? 'on' : 'off'}.`, boardSyncText(value)].join('\n');
   }
   const members = value.members.map((member) => `  ${member.name} (${member.machineId.slice(0, 8)}): ${member.isSelf ? 'this machine'
     : member.online ? 'online' : `offline${member.lastOkAtMs ? `, last seen ${new Date(member.lastOkAtMs).toLocaleString()}` : ''}`}`
     + ` ${member.addresses.map((item) => `${item.kind}:${item.address}`).join(', ')}`);
   return [`Group ${value.groupId}. This machine: ${value.self.name} (${value.self.machineId.slice(0, 8)}).`,
-    `Network access: ${value.networkEnabled ? 'on' : 'off'}.`, 'Machines:', ...members,
+    `Network access: ${value.networkEnabled ? 'on' : 'off'}.`, boardSyncText(value), 'Machines:', ...members,
     `Phones: ${value.phones.length ? value.phones.map((phone) => phone.name).join(', ') : 'none'}.`,
     ...(value.relay ? [relayText(value.relay)] : [])].join('\n');
 }
@@ -155,6 +158,8 @@ async function run(parsed, { env, input, output, print, platform }) {
   if (parsed.command === 'status') {
     const value = await api(runtime, '/api/group');
     print(parsed.json ? JSON.stringify(value) : groupText(value));
+  } else if (parsed.command === 'sync') {
+    print(boardSyncText(await api(runtime, '/api/group/settings', { method: 'POST', body: { boardSync: parsed.on } })));
   } else if (parsed.command === 'invite') {
     const value = await api(runtime, '/api/group/invite', { method: 'POST', body: {} });
     print([`Join link: ${value.link}`, `Fingerprint: ${grouped(value.fingerprint)}`,

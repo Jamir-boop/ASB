@@ -13,6 +13,7 @@ import { configDir, stateDir } from './platform-paths.mjs';
 import { createPhoneFiles, FILE_IN_FLIGHT, FILES_PROXY_TIMEOUT_MS, INVALID_FILE } from './phone-files.mjs';
 import { scopeInput } from './session-references.mjs';
 import { DRAWER_DURATIONS_MS, MUTE_DURATIONS_MS } from './switchboard.mjs';
+import { BOARD_SYNC_MAX_BYTES } from './board-sync.mjs';
 import { validChatCursor } from './claude-chat.mjs';
 import { USAGE_PERIODS } from './usage-aggregation.mjs';
 
@@ -564,8 +565,10 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
 
   // The member routes of the machine group; only `join` takes a certificate that is not a member's.
   async function handlePeer(request, response, group, route, reject) {
-    const method = ['join', 'leave', 'deliver', 'answer', 'message', 'files', 'v2/resolve-session', 'v2/deliver'].includes(route) ? 'POST' : 'GET';
-    if (request.method !== method) { response.setHeader('allow', method); reject(405, 'Method not allowed.'); return; }
+    // The board route takes a pull (GET) and a push (POST).
+    const method = route === 'v2/board' && request.method === 'GET' ? 'GET'
+      : ['join', 'leave', 'deliver', 'answer', 'message', 'files', 'v2/resolve-session', 'v2/deliver', 'v2/board'].includes(route) ? 'POST' : 'GET';
+    if (request.method !== method) { response.setHeader('allow', route === 'v2/board' ? 'GET, POST' : method); reject(405, 'Method not allowed.'); return; }
     const raw = request.socket.getPeerCertificate(true)?.raw;
     const caller = raw ? hash(raw) : '';
     // A removed machine learns it from a member; this reply does not count toward the throttle.
@@ -592,7 +595,8 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
     }
     try {
       // A relayed message can be 1 MiB of text (plan 9.7).
-      const body = method === 'POST' ? await readBody(request, ['deliver', 'v2/deliver'].includes(route) ? 2 * 1024 * 1024 : 64 * 1024, jsonBodyMs) : null;
+      const body = method === 'POST' ? await readBody(request, ['deliver', 'v2/deliver'].includes(route) ? 2 * 1024 * 1024
+        : route === 'v2/board' ? BOARD_SYNC_MAX_BYTES : 64 * 1024, jsonBodyMs) : null;
       if (response.destroyed || group !== listeners) return;
       let value;
       try { value = body && JSON.parse(body.toString('utf8')); } catch {}
@@ -624,6 +628,15 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
         result = await peer.message(value, caller);
       } else if (route === 'v2/resolve-session') result = await peer.resolveExact(value, caller);
       else if (route === 'v2/deliver') result = await peer.deliverExact(value, caller);
+      else if (route === 'v2/board' && method === 'POST') result = await peer.board(value, caller);
+      else if (route === 'v2/board') {
+        const params = new URL(request.url, 'https://asb').searchParams;
+        const since = params.get('since');
+        if ([...params.keys()].join() !== 'since' || !/^(0|[1-9][0-9]{0,15})$/.test(since) || !Number.isSafeInteger(Number(since))) {
+          reject(400, 'Invalid query.'); return;
+        }
+        result = await peer.boardPull(Number(since), caller);
+      }
       else if (route === 'sessions' || route === 'activity') {
         let answer;
         if (route === 'activity') {
@@ -696,9 +709,9 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
       await handlePeer(request, response, group, 'answer', reject);
       return;
     }
-    // The exact member routes (v2) exist only when the engine gives their function; every other /peer/v2 path is 404.
-    const exactRoute = peer && url.pathname.match(/^\/peer\/v2\/(resolve-session|deliver)$/)?.[1];
-    if (exactRoute && typeof peer[exactRoute === 'deliver' ? 'deliverExact' : 'resolveExact'] === 'function') {
+    // The exact member routes (v2) and the board route exist only when the engine gives their function; every other /peer/v2 path is 404.
+    const exactRoute = peer && url.pathname.match(/^\/peer\/v2\/(resolve-session|deliver|board)$/)?.[1];
+    if (exactRoute && typeof peer[{ deliver: 'deliverExact', 'resolve-session': 'resolveExact', board: 'board' }[exactRoute]] === 'function') {
       await handlePeer(request, response, group, `v2/${exactRoute}`, reject);
       return;
     }

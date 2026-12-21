@@ -2,6 +2,10 @@
 
 ASB has its own release series.
 
+## Unreleased
+
+- Added: **Sync pins and marks** makes pins, read and unread marks, mutes, and the drawer the same on all machines of a machine group. It is on by default, also after an update. Pin, read, mute, and drawer state now goes to the other machines of the group: session IDs, machine IDs, and the mark values, never message text. At the first sync, each machine keeps its pins and gets the pins of the others. To keep the board of a machine local, turn it off in Preferences > Machines > Sync pins and marks, or run `asb group sync off`. New member route `/peer/v2/board`, new loopback route `POST /api/group/settings`, and new files `board-sync.json` and `group-settings.json`.
+
 ## ASB 1.26.0 - 2026-12-20
 
 - Fixed: A message to an agy or MiniMax Code session that works for more than an hour now waits for the end of the turn, for at most 24 hours. Before, it was dropped after 60 minutes.

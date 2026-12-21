@@ -103,7 +103,8 @@ export function createSoundWatcher(play, canPlay = () => true) {
   let baseline = null;
   // A member's rows can first arrive after the first update; they are its baseline, not new events.
   const machines = new Set();
-  return (dashboard) => {
+  // `quiet`: the baseline takes the rows with no sound (a board sync change is not a new event).
+  return (dashboard, { quiet = false } = {}) => {
     const rows = dashboard.threads || [];
     const known = rows.filter((row) => !row.remote || machines.has(row.machineId));
     const events = soundEvents(baseline, known);
@@ -122,7 +123,7 @@ export function createSoundWatcher(play, canPlay = () => true) {
     }
     baseline = soundBaseline(baseline, rows);
     for (const row of rows) if (row.remote) machines.add(row.machineId);
-    if (kind && canPlay()) play(kind, inputChange);
+    if (kind && !quiet && canPlay()) play(kind, inputChange);
   };
 }
 

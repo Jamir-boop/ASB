@@ -19,7 +19,7 @@ const launcher = fileURLToPath(new URL('../scripts/asb', import.meta.url));
 const token = 'c'.repeat(64);
 const link = buildJoinLink({ groupId: '0123456789abcdef', addresses: [{ kind: 'lan', address: '192.168.1.10' }], port: 4630,
   fingerprint: '0123456789abcdef'.repeat(4), code: 'A'.repeat(27), name: 'debian' });
-const groupStatus = { groupId: '0123456789abcdef', self: { machineId: 'a'.repeat(16), name: 'debian' }, networkEnabled: true,
+const groupStatus = { groupId: '0123456789abcdef', self: { machineId: 'a'.repeat(16), name: 'debian' }, networkEnabled: true, boardSync: true,
   members: [{ machineId: 'a'.repeat(16), name: 'debian', online: true, lastOkAtMs: 1, addresses: [{ kind: 'lan', address: '192.168.1.10' }], isSelf: true },
     { machineId: 'b'.repeat(16), name: 'homeLP', online: false, lastOkAtMs: 0, addresses: [{ kind: 'zerotier', address: '10.147.0.2' }], isSelf: false }],
   phones: [{ deviceId: '0123456789ab', name: 'Pixel' }] };
@@ -36,7 +36,7 @@ async function fixture(t, { service = false } = {}) {
   const replies = new Map([
     ['GET /api/group', [200, groupStatus]], ['POST /api/group/invite', [200, { link, fingerprint: '0123456789abcdef'.repeat(4), expiresAtMs: Date.now() + 600_000 }]],
     ['POST /api/group/join', [200, { joined: true, groupId: '0123456789abcdef' }]], ['POST /api/group/remove', [200, groupStatus]],
-    ['POST /api/group/leave', [200, { left: true }]], ['GET /api/phone', [200, phone]], ['POST /api/phone/settings', [200, phone]],
+    ['POST /api/group/leave', [200, { left: true }]], ['POST /api/group/settings', [200, groupStatus]], ['GET /api/phone', [200, phone]], ['POST /api/phone/settings', [200, phone]],
     ['GET /api/service', [service ? 200 : 404, { service: true, pid: process.pid }]],
   ]);
   const server = http.createServer(async (request, response) => {
@@ -67,7 +67,7 @@ async function fixture(t, { service = false } = {}) {
 test('the group and network commands check their arguments', async (t) => {
   const { run, records } = await fixture(t);
   for (const args of [[], ['group'], ['group', 'join', '--force'], ['group', 'join', '--name'], ['group', 'join', link, '--name'], ['group', 'join', link, '--force'],
-    ['group', 'status', '--yaml'], ['group', 'remove'], ['group', 'invite', 'x'], ['network', 'enable'], ['network', 'disable', 'x'], ['agent', 'status']]) {
+    ['group', 'status', '--yaml'], ['group', 'sync'], ['group', 'sync', 'yes'], ['group', 'sync', 'on', 'x'], ['group', 'remove'], ['group', 'invite', 'x'], ['network', 'enable'], ['network', 'disable', 'x'], ['agent', 'status']]) {
     const result = await run(args);
     assert.equal(result.code, 2, args.join(' '));
     assert.match(result.err, /^Usage: asb group status/);
@@ -79,7 +79,7 @@ test('group status, invite, remove, and leave use the loopback group routes with
   const { run, records, posts } = await fixture(t);
   const status = await run(['group', 'status']);
   assert.equal(status.code, 0);
-  assert.match(status.out, /^Group 0123456789abcdef\. This machine: debian \(aaaaaaaa\)\.\nNetwork access: on\.\nMachines:\n  debian \(aaaaaaaa\): this machine lan:192\.168\.1\.10\n  homeLP \(bbbbbbbb\): offline zerotier:10\.147\.0\.2\nPhones: Pixel\.$/);
+  assert.match(status.out, /^Group 0123456789abcdef\. This machine: debian \(aaaaaaaa\)\.\nNetwork access: on\.\nBoard sync: on\.\nMachines:\n  debian \(aaaaaaaa\): this machine lan:192\.168\.1\.10\n  homeLP \(bbbbbbbb\): offline zerotier:10\.147\.0\.2\nPhones: Pixel\.$/);
   assert.deepEqual(JSON.parse((await run(['group', 'status', '--json'])).out), groupStatus);
   assert.ok(records.every((item) => item.token === token));
   const invite = await run(['group', 'invite']);
@@ -93,6 +93,21 @@ test('group status, invite, remove, and leave use the loopback group routes with
   assert.equal((await run(['group', 'leave'])).out, 'This machine left the group.');
   assert.deepEqual(posts().map((item) => [item.route, item.body]), [['POST /api/group/invite', {}],
     ['POST /api/group/remove', { machineId: 'b'.repeat(16) }], ['POST /api/group/leave', {}]]);
+});
+
+test('group sync on|off posts the board sync setting and prints the line that group status prints', async (t) => {
+  const { run, replies, posts } = await fixture(t);
+  replies.set('POST /api/group/settings', [200, { ...groupStatus, boardSync: false }]);
+  assert.deepEqual(await run(['group', 'sync', 'off']), { code: 0, out: 'Board sync: off.', err: '' });
+  replies.set('GET /api/group', [200, { ...groupStatus, boardSync: false }]);
+  assert.match((await run(['group', 'status'])).out, /\nBoard sync: off\.\n/);
+  replies.set('POST /api/group/settings', [200, groupStatus]);
+  assert.deepEqual(await run(['group', 'sync', 'on']), { code: 0, out: 'Board sync: on.', err: '' });
+  assert.deepEqual(posts().map((item) => [item.route, item.body]), [['POST /api/group/settings', { boardSync: false }],
+    ['POST /api/group/settings', { boardSync: true }]]);
+  // Not in a group: the line still shows the setting of this machine.
+  replies.set('GET /api/group', [200, { groupId: '', self: { machineId: 'a'.repeat(16), name: 'debian' }, networkEnabled: true, boardSync: true, members: [], phones: [] }]);
+  assert.equal((await run(['group', 'status'])).out, 'This machine is not in a group. Its suggested name is debian.\nNetwork access: on.\nBoard sync: on.');
 });
 
 test('group status prints one message relay line when the engine sends the relay state, and --json keeps the field', async (t) => {

@@ -423,9 +423,10 @@ export async function peerRequest({ member, path, method = 'GET', body, headers,
 
 const validVersion = (v) => typeof v === 'string' && v.length <= 40 && /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/.test(v);
 // One poller per member: sessions, group, and hello, each on its own timer.
-// helloQuery gives the query of the hello request: the current network of this machine, or ''.
+// helloQuery gives the query of the hello request: the current network of this machine, or ''. onCatchUp runs after each hello that
+// the member answers and when the member comes online (the board sync pull).
 export function createPeerPoller({ member, tls, validAddresses, request = peerRequest, onGroup = () => {}, onChange = () => {},
-  onRemoved = () => {}, helloQuery = async () => '', now = Date.now, timers = { setTimeout, clearTimeout } }) {
+  onRemoved = () => {}, onCatchUp = () => {}, helloQuery = async () => '', now = Date.now, timers = { setTimeout, clearTimeout } }) {
   // lastAddress is the address that the last read-only poll proved; the relay sends its delivery there first.
   const state = { member: { ...member }, online: false, lastOkAtMs: 0, sessions: null, error: '', lastAddress: '' };
   let etag = '';
@@ -464,7 +465,7 @@ export function createPeerPoller({ member, tls, validAddresses, request = peerRe
       failures = 0;
       state.lastOkAtMs = now();
       state.error = '';
-      if (!state.online) { state.online = true; changed = true; }
+      if (!state.online) { state.online = true; changed = true; Promise.resolve(onCatchUp()).catch(() => {}); }
     } catch (error) {
       failures += 1;
       state.error = error.code || error.message;
@@ -497,6 +498,7 @@ export function createPeerPoller({ member, tls, validAddresses, request = peerRe
         state.member.addresses = value.addresses;
         state.member.port = value.port;
       }
+      if (reply.status === 200 && value?.machineId === state.member.machineId && !stopped) await onCatchUp();
     } catch {}
     later(60_000, pollHello);
   };

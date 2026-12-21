@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,7 +9,7 @@ import { createMachineGroup, groupPath } from '../src/machine-group.mjs';
 import { peerRequest } from '../src/machine-peers.mjs';
 import { createRelaySupervisor } from '../src/machine-relay.mjs';
 import { createPhoneGateway, phoneSettingsPath, phoneTlsDir } from '../src/phone-gateway.mjs';
-import { buildSwitchboardDashboard, createSwitchboardServer } from '../src/switchboard.mjs';
+import { buildSwitchboardDashboard, createSwitchboardServer, DRAWER_DURATIONS_MS, MUTE_DURATIONS_MS } from '../src/switchboard.mjs';
 import { freePort, fakeTimers, tlsTest } from './helpers.mjs';
 
 const uuid = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -99,7 +99,7 @@ tlsTest('two engines join one group and show each other\'s sessions as remote ca
 
   // Not in a group yet; invite and join through the loopback API.
   const empty = await a.api('/api/group');
-  assert.deepEqual(empty.body, { groupId: '', self: { machineId: a.machineId, name: 'engine-a', asbVersion: 'test', asbBuild: '', asbBuildAtMs: 0 }, networkEnabled: true, members: [], phones: [] });
+  assert.deepEqual(empty.body, { groupId: '', self: { machineId: a.machineId, name: 'engine-a', asbVersion: 'test', asbBuild: '', asbBuildAtMs: 0 }, networkEnabled: true, boardSync: true, members: [], phones: [] });
   assert.equal((await a.api('/api/group/invite', { method: 'POST', body: { extra: 1 } })).status, 400);
   const invite = await a.api('/api/group/invite', { method: 'POST', body: {} });
   assert.equal(invite.status, 200);
@@ -328,4 +328,108 @@ tlsTest('a receipt control from the target member reaches the outbox of the send
   assert.deepEqual([reply.status, reply.body], [200, { api: 2, msgId: uuid(9), outcome: 'submitted' }]);
   assert.deepEqual(writes, [[returnTo.messagingSocketPath, { exactReceipt: { runtimeSessionId: uuid(8), pid: 4242, procStart: '4242000', reference,
     msgIds: [uuid(9)], status: 'delivered' } }, 2_000, returnTo.configDir]]);
+});
+
+// Board sync over real mutual TLS: the pins and marks of one machine show on the other, sync off keeps them local, and a synced
+// change plays no sound.
+tlsTest('board sync: pins, mutes, and the drawer go to the other machine; sync off keeps the board local; the phone sees the same', async (t) => {
+  const clock = { now: Date.now() };
+  const a = await engine(t, 'engine-a', '127.0.0.13', clock);
+  const b = await engine(t, 'engine-b', '127.0.0.14', clock);
+  const outsider = await engine(t, 'engine-c', '127.0.0.15', clock);
+  a.fixture.threads = [done(1, clock.now), done(2, clock.now)];
+  b.fixture.threads = [working(5, clock.now)];
+  const row = (n) => `claude-desktop-code:${local(n)}`;
+  const on = (engine, n) => `m:${engine.machineId}:${row(n)}`;
+  const action = (engine, id, name, body = {}) => engine.api(`/api/threads/${encodeURIComponent(id)}/${name}`, { method: 'POST', body });
+  const dashboard = async (engine) => (await engine.api('/api/dashboard?force=1')).body;
+  const card = async (engine, id) => (await dashboard(engine)).threads.find((item) => item.id === id);
+
+  // A pins its own card before it is in a group: this stays local until the first sync.
+  await dashboard(a);
+  assert.equal((await action(a, row(1), 'pin')).status, 200);
+  const invite = await a.api('/api/group/invite', { method: 'POST', body: {} });
+  assert.equal((await b.api('/api/group/join', { method: 'POST', body: { link: invite.body.link, name: 'engine-b' } })).status, 200);
+  await waitFor(() => {
+    for (const engine of [a, b]) {
+      for (const handle of engine.timers.pending.filter((item) => [2000, 5000, 10_000].includes(item.ms))) {
+        engine.timers.pending.splice(engine.timers.pending.indexOf(handle), 1);
+        handle.run();
+      }
+    }
+    return [a, b].every((engine) => engine.group.peerStates().length === 1 && engine.group.peerStates()[0].online);
+  }, 'both machines online');
+  assert.equal((await b.api('/api/group')).body.boardSync, true);
+  // The board is open on A, so A plays sounds; this dashboard is its sound baseline.
+  assert.equal((await a.api('/api/agent/ui', { method: 'POST', body: { clientId: '11111111-1111-4111-8111-111111111111', dirty: false,
+    profilesRevision: null, profilesVisible: false, sourcesRevision: null } })).status, 200);
+  await dashboard(a);
+
+  // First sync: B gets the pin of A from the pull when A comes online.
+  await waitFor(async () => (await card(b, on(a, 1)))?.pinned === true, 'the first-sync pin of A on B');
+  // A pin on A (pushed) and a pin on B of its own card (pushed back).
+  assert.equal((await action(a, row(2), 'pin')).status, 200);
+  await waitFor(async () => (await card(b, on(a, 2)))?.pinned === true, 'the pin of A on B');
+  assert.deepEqual((await dashboard(b)).pinnedOrder, [on(a, 1), on(a, 2)]);
+  assert.equal((await action(b, row(5), 'pin')).status, 200);
+  await waitFor(async () => (await card(a, on(b, 5)))?.pinned === true, 'the pin of B on A');
+  assert.deepEqual((await dashboard(a)).pinnedOrder, [row(1), row(2), on(b, 5)]);
+
+  // A mute of a card of A, made on B, is the same on A: end and start.
+  assert.equal((await action(b, on(a, 1), 'mute', { durationMs: MUTE_DURATIONS_MS[0] })).status, 200);
+  const mutedOnB = await card(b, on(a, 1));
+  await waitFor(async () => (await card(a, row(1)))?.muted === true, 'the mute of B on A');
+  const mutedOnA = await card(a, row(1));
+  assert.deepEqual([mutedOnA.mutedUntilMs, mutedOnA.mutedAtMs], [mutedOnB.mutedUntilMs, mutedOnB.mutedAtMs]);
+
+  // B's task ends: A plays Done once. B puts the Done card in the timed drawer and takes it out: A follows, and the result that
+  // comes back plays no sound on A.
+  b.fixture.threads = [done(5, clock.now)];
+  b.server.invalidateDashboard('test');
+  assert.equal((await card(b, row(5))).completionAttention, true);
+  await a.timers.fireSessions();
+  assert.equal((await card(a, on(b, 5))).completionAttention, true);
+  assert.deepEqual(a.sounds, [1]);
+  assert.equal((await action(b, row(5), 'drawer-in', { durationMs: DRAWER_DURATIONS_MS[0] })).status, 200);
+  await waitFor(async () => (await card(a, on(b, 5)))?.drawer === true, 'the drawer of B on A');
+  assert.equal((await action(b, row(5), 'drawer-out')).status, 200);
+  await waitFor(async () => (await card(a, on(b, 5)))?.drawer === false, 'the drawer out of B on A');
+  assert.equal((await card(a, on(b, 5))).completionAttention, true);
+  assert.deepEqual(a.sounds, [1]);
+
+  // Sync off on B: A's push gets 409, B keeps its board; on again, B pulls at once.
+  const off = await b.api('/api/group/settings', { method: 'POST', body: { boardSync: false } });
+  assert.deepEqual([off.status, off.body.boardSync], [200, false]);
+  assert.equal(JSON.parse(await readFile(path.join(b.home, 'config', 'asb', 'group-settings.json'), 'utf8')).boardSync, false);
+  assert.equal((await action(a, row(2), 'unpin')).status, 200);
+  const bMember = { machineId: b.machineId, certFingerprint: (await b.gateway.credentials()).fingerprint,
+    addresses: [{ kind: 'lan', address: '127.0.0.14' }], port: b.gatewayPort };
+  const pull = await peerRequest({ member: bMember, path: '/peer/v2/board?since=0', tls: await a.gateway.credentials() });
+  assert.deepEqual([pull.status, pull.body], [409, { error: 'board-sync-off' }]);
+  assert.equal((await card(b, on(a, 2))).pinned, true);
+  assert.equal((await b.api('/api/group/settings', { method: 'POST', body: { boardSync: true } })).body.boardSync, true);
+  await waitFor(async () => (await card(b, on(a, 2)))?.pinned === false, 'the unpin of A on B after sync on');
+
+  // The phone of the group reads B's dashboard through B's gateway: the same pins and mute.
+  const phoneToken = 'f'.repeat(43);
+  await b.group.onPhonePaired({ id: 'a'.repeat(12), name: 'Phone', tokenSha256: createHash('sha256').update(phoneToken).digest('hex') });
+  const phone = await peerRequest({ member: bMember, path: '/phone/v1/dashboard', headers: { authorization: `Bearer ${phoneToken}` },
+    tls: await a.gateway.credentials() });
+  const loopback = await dashboard(b);
+  assert.equal(phone.status, 200);
+  assert.deepEqual(phone.body.pinnedOrder, loopback.pinnedOrder);
+  assert.deepEqual(phone.body.threads.filter((item) => item.pinned || item.muted).map((item) => [item.id, item.pinned, item.muted]),
+    loopback.threads.filter((item) => item.pinned || item.muted).map((item) => [item.id, item.pinned, item.muted]));
+
+  // The gateway serves no group settings route; the board route needs a member certificate and a valid query.
+  for (const method of ['GET', 'POST']) {
+    const reply = await peerRequest({ member: bMember, path: '/api/group/settings', method, ...(method === 'POST' ? { body: { boardSync: false } } : {}),
+      tls: await a.gateway.credentials() });
+    assert.equal(reply.status, 404, method);
+  }
+  assert.equal((await peerRequest({ member: bMember, path: '/peer/v2/board?since=0', tls: await outsider.gateway.credentials() })).status, 401);
+  assert.equal((await peerRequest({ member: bMember, path: '/peer/v2/board?since=x', tls: await a.gateway.credentials() })).status, 400);
+  assert.equal((await peerRequest({ member: bMember, path: '/peer/v2/board', method: 'POST', body: { api: 1, entries: {}, extra: 1 },
+    tls: await a.gateway.credentials() })).status, 400);
+  assert.deepEqual([...a.logs, ...b.logs], []);
 });

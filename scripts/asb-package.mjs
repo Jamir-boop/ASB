@@ -40,7 +40,7 @@ export const RUNTIME_FILES = [
   'src/session-targets.mjs', 'src/session-resume.mjs', 'src/app-raise.mjs', 'src/kitty-window.mjs',
   'src/reader-positions.mjs',
   'src/memory-trim.mjs',
-  'src/bridge-coverage.mjs', 'src/build.txt',
+  'src/bridge-coverage.mjs', 'src/build.txt', 'src/board-sync.mjs',
   'src/activity-messages.mjs', 'src/claude-messages.mjs', 'src/claude-questions.mjs', 'src/claude-hook.mjs', 'src/codex-hook.mjs',
   'src/claude-chat.mjs', 'src/opencode-chat.mjs', 'src/codex-chat.mjs', 'src/agy-chat.mjs', 'src/pi-chat.mjs', 'src/mcode-chat.mjs',
   'src/activity-usage.mjs', 'src/usage-aggregation.mjs', 'src/usage-claude.mjs', 'src/usage-codex.mjs', 'src/usage-opencode.mjs', 'src/usage-mcode.mjs',

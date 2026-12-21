@@ -7292,6 +7292,13 @@ class MachinesEditor(Gtk.Box):
         self.alone = self.text(MACHINE_ALONE)
         for widget in (self.others_heading, self.others, self.empty, self.phones, self.alone):
             self.body.append(widget)
+        self.board_sync = Adw.SwitchRow(title="Sync pins and marks",
+                                        subtitle="Pins, read marks, mutes, and the drawer are the same on all machines of the group.")
+        self.board_sync.set_subtitle_lines(0)
+        self.syncing_board_sync = False
+        self.board_sync.connect("notify::active", self.board_sync_changed)
+        self.board_sync_box = self.boxed(self.board_sync)
+        self.body.append(self.board_sync_box)
         self.actions = Gtk.Box(spacing=8)
         self.add_button = self.button("Add a machine", self.invite)
         self.leave_button = self.button("Leave the group", self.confirm_leave, "destructive-action")
@@ -7438,6 +7445,7 @@ class MachinesEditor(Gtk.Box):
         self.add_button.set_sensitive(ready and self.view["add"])
         self.join_open.set_sensitive(ready and self.view["join"])
         self.leave_button.set_sensitive(ready)
+        self.board_sync.set_sensitive(ready)
         for widget in self.remove_buttons + [self.invite_cancel, self.join_cancel]:
             widget.set_sensitive(ready)
         name = self.join_name.get_text().strip()
@@ -7484,7 +7492,11 @@ class MachinesEditor(Gtk.Box):
             self.render_others(others, rows)
         phones = machine_phones_text(group.get("phones", []))
         self.phones.set_label(phones)
-        for widget, visible in ((self.others_heading, grouped), (self.others, grouped and bool(others)),
+        # Board sync is on unless the engine says false (an older engine sends no field).
+        self.syncing_board_sync = True
+        self.board_sync.set_active(group.get("boardSync") is not False)
+        self.syncing_board_sync = False
+        for widget, visible in ((self.others_heading, grouped), (self.others, grouped and bool(others)), (self.board_sync_box, grouped),
                                 (self.empty, grouped and not others), (self.phones, grouped and bool(phones)),
                                 (self.alone, not grouped), (self.leave_button, self.view["leave_visible"]),
                                 (self.join_open, self.view["join_visible"])):
@@ -7567,6 +7579,13 @@ class MachinesEditor(Gtk.Box):
             self.update_controls()
             return False
         request_async(self.base, route, finished, GLib.idle_add, method, body)
+
+    def board_sync_changed(self, *_args):
+        if self.syncing_board_sync or not self.loaded or self.loading or not self.active:
+            return
+        enabled = self.board_sync.get_active()
+        self.request_group("/api/group/settings", "POST", {"boardSync": enabled}, done=lambda _result: self.request_group(
+            feedback="Pins and marks are the same on all machines." if enabled else "Pins and marks stay on this machine."))
 
     def poll(self):
         if not self.active or self.closed or self.owner.closed:

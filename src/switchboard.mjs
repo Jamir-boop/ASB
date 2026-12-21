@@ -37,6 +37,7 @@ import { spawn } from 'node:child_process';
 import { findOpenCodeKittyWindow, focusOpenCodeKittyWindow, openCodeTerminalSessions, openCodeWindowTitle } from './opencode-kitty.mjs';
 import { findDesktopAppId } from './app-raise.mjs';
 import { UUID, createOpenLimit, resumeProgram, resumeSession } from './session-resume.mjs';
+import { BOARD_SYNC_FILE, createBoardSync } from './board-sync.mjs';
 
 const OPENCODE_ID = /^ses_[A-Za-z0-9]{1,64}$/;
 // One PATH lookup of kitty and opencode per engine: their paths when both exist on Linux, else null. Tests inject `findPrograms`.
@@ -1552,6 +1553,10 @@ export function createSwitchboardServer(options = {}) {
     return { machineId: identity?.machineId || '', name: identity?.machineName || localMachineName() };
   };
   const group = options.machineGroup || null;
+  // Board sync (src/board-sync.mjs): its file is next to pending.json.
+  const boardSync = group ? createBoardSync({ tracker, group,
+    file: options.boardSyncStatePath ?? (tracker.statePath ? path.join(path.dirname(tracker.statePath), BOARD_SYNC_FILE) : ''),
+    onChange: () => server.invalidateDashboard('board-sync', { hard: false }) }) : null;
   let localChanges = 0;
   let localRows = new Map();
   const busy = () => [...rowCache.values()].some(({ row }) => !row.archived && row.state === 'working');
@@ -1935,6 +1940,13 @@ export function createSwitchboardServer(options = {}) {
       }
       // The sound baseline keeps the bits of an offline member's rows, so its return plays only what is new.
       sound?.({ ...dashboard, threads: dashboard.threads.filter((row) => !row[OFFLINE_MEMBER]) });
+      // Board sync entries apply after the sound check: what they change plays no sound and starts none (advisor A3).
+      if (await boardSync?.scan(dashboard)) {
+        const nowMs = Number(dashboard.generatedAtMs || Date.now());
+        for (const row of dashboard.threads) tracker.apply(row, nowMs);
+        dashboard.pinnedOrder = [...tracker.pinnedOrder];
+        sound?.({ ...dashboard, threads: dashboard.threads.filter((row) => !row[OFFLINE_MEMBER]) }, { quiet: true });
+      }
       if (registeredLoad && registry.warning) dashboard.providers.push({ id: 'asb-sources', label: 'ASB', status: 'warning', message: registry.warning });
       dashboard.refreshIntervalMs = switchboardRefreshInterval(dashboard);
       Object.defineProperty(dashboard, 'localRefreshIntervalMs', { value: localRefreshIntervalMs });
@@ -1959,25 +1971,35 @@ export function createSwitchboardServer(options = {}) {
     listSources: (dashboard) => registry.report(dashboard),
     updateSource: async (source, revision) => { const saved = await registry.update(source, revision); retainSourceCaches(await registry.read()); invalidateCodexData(); invalidateClaudeData(); invalidateClaudeRemoteData(); invalidateOpenCodeData(); invalidateOpenCodeRune(); return saved; },
     removeSource: async (id, revision) => { const saved = await registry.remove(id, revision); retainSourceCaches(await registry.read()); invalidateCodexData(); invalidateClaudeData(); invalidateClaudeRemoteData(); invalidateOpenCodeData(); invalidateOpenCodeRune(); return saved; },
+    // Each user action also goes to the board sync, which pushes it to the group. A synced change uses the tracker directly.
     markUnreadThread: async (thread) => {
       await tracker.markUnread(thread.id);
       tracker.apply(thread);
+      await boardSync?.record(thread.id, { read: { value: 'unread' } });
     },
     markReadThread: async (thread) => {
       await tracker.acknowledge(thread.id);
       tracker.apply(thread);
+      await boardSync?.record(thread.id, { read: { value: 'read' } });
     },
     discardThread: (thread, enabled, next) => {
       if (thread.remote) throw Object.assign(new Error('Mark read when done does not work on a session on another machine.'), { statusCode: 400, expose: true });
       return tracker.setDiscard(thread, enabled, next);
     },
-    drawerThread: (thread, enabled, untilMs, atMs) => tracker.setDrawer(thread, enabled, untilMs, atMs),
-    muteThread: (thread, enabled, untilMs, atMs) => tracker.setMuted(thread, enabled, untilMs, atMs),
+    drawerThread: async (thread, enabled, untilMs, atMs) => {
+      await tracker.setDrawer(thread, enabled, untilMs, atMs);
+      await boardSync?.record(thread.id, { drawer: { value: enabled, untilMs } });
+    },
+    muteThread: async (thread, enabled, untilMs, atMs) => {
+      await tracker.setMuted(thread, enabled, untilMs, atMs);
+      await boardSync?.record(thread.id, { mute: { value: enabled, untilMs, mutedAtMs: enabled ? atMs : 0 } });
+    },
     setUnreadSettings: (enabled, dashboard) => tracker.setPersistentUnread(enabled, dashboard),
     pinThread: async (thread, action, body) => {
       const order = action === 'move-pin' ? await tracker.movePin(thread.id, body)
         : await tracker.setPinned(thread.id, action === 'pin');
       tracker.apply(thread);
+      await boardSync?.record(thread.id, action === 'move-pin' ? {} : { pin: { value: action === 'pin' } }, true);
       return order;
     },
     openThread,
@@ -1987,6 +2009,8 @@ export function createSwitchboardServer(options = {}) {
     activityUsage,
   });
   boardOpen = () => server.boardOpen();
+  // The machine group reads it lazily: the pull of each member and the /peer/v2/board routes.
+  server.boardSync = boardSync;
   playBoardSound = (file) => server.playBoardSound(file);
   // The member route GET /peer/v1/bridge (src/phone-gateway.mjs).
   server.bridgeReport = () => bridgeCoverage ? bridgeCoverage.report() : Promise.resolve({ status: 404, body: { error: 'Route is not available.' } });

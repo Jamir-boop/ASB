@@ -2319,12 +2319,27 @@ class WidgetCheck(unittest.TestCase):
         editor.request_group()
         reply({**grouped, "members": grouped["members"][:1]})
         self.assertEqual((editor.empty.get_visible(), editor.others.get_visible()), (True, False))
+        # Sync pins and marks: on when the engine sends no field, shown only in a group; a change posts the setting and reads the group.
+        self.assertTrue(editor.board_sync_box.get_visible() and editor.board_sync.get_active())
+        self.assertEqual((editor.board_sync.get_title(), editor.board_sync.get_subtitle()), (
+            "Sync pins and marks", "Pins, read marks, mutes, and the drawer are the same on all machines of the group."))
+        editor.board_sync.set_active(False)
+        reply({**grouped, "boardSync": False}, "/api/group/settings", "POST", {"boardSync": False})
+        reply({**grouped, "boardSync": False})
+        self.assertFalse(editor.board_sync.get_active())
+        self.assertEqual(editor.message.get_label(), "Pins and marks stay on this machine.")
+        count = len(requests)
+        editor.poll()
+        reply({**grouped, "boardSync": True})
+        self.assertTrue(editor.board_sync.get_active())
+        self.assertEqual(len(requests), count + 1)
 
         # Network off: the actions are off and the button opens Phone.
         preferences.stack.set_visible_child_name("sessions"); self.drain(.05)
         preferences.stack.set_visible_child_name("machines"); self.drain(.05)
         reply({**alone, "networkEnabled": False})
         self.assertTrue(editor.off.get_visible())
+        self.assertFalse(editor.board_sync_box.get_visible())
         self.assertEqual((editor.add_button.get_sensitive(), editor.join_open.get_sensitive()), (False, False))
         count = len(requests)
         editor.add_button.emit("clicked")

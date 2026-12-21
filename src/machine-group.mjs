@@ -33,6 +33,13 @@ const validDevice = (value) => fields(value, ['id', 'name']) && typeof value.id 
 const unique = (list, key) => new Set(list.map(key)).size === list.length;
 
 export const groupPath = (env = process.env) => path.join(path.dirname(phoneSettingsPath(env)), 'group.json');
+// The settings of this machine in the group, which do not go to the members: `{ schema: 1, boardSync }`, next to group.json.
+export const groupSettingsPath = (file) => path.join(path.dirname(file), 'group-settings.json');
+
+// Board sync is on unless the settings file says `boardSync: false` (a new install and an older group.json have no file).
+export async function loadBoardSync(file) {
+  try { return JSON.parse(await fs.readFile(groupSettingsPath(file), 'utf8'))?.boardSync !== false; } catch { return true; }
+}
 
 // A peer address: a private IPv4 address, or a Tailscale address for the `tailscale` kind (the gateway rules).
 export const validPeerAddress = ({ kind, address }) => kind === 'tailscale' ? tailscaleIPv4(address) : privateIPv4(address);
@@ -197,6 +204,7 @@ export function createMachineGroup({ file = groupPath(), gateway, server = () =>
   let exported = null;
   let credentials = null;
   let started = false;
+  let boardSync = true;
   const pollers = new Map();
   let work = Promise.resolve();
   const serialize = (action) => {
@@ -259,6 +267,7 @@ export function createMachineGroup({ file = groupPath(), gateway, server = () =>
     for (const [machineId, member] of wanted) {
       if (pollers.has(machineId)) continue;
       const poller = createPeerPoller({ member, tls, request, now, onChange, validAddresses: (value) => validAddresses(value, addressOk), helloQuery,
+        onCatchUp: () => server()?.boardSync?.pull(machineId),
         onGroup: (value) => serialize(() => applyGroup(value)), onRemoved: () => serialize(removed), ...(timers ? { timers } : {}) });
       poller.saved = savedNetwork(member);
       pollers.set(machineId, poller);
@@ -319,8 +328,8 @@ export function createMachineGroup({ file = groupPath(), gateway, server = () =>
   }
 
   function status(networkEnabled, identity) {
-    if (!group) return { groupId: '', self: { machineId: identity, name: suggestName(hostName, []), asbVersion, asbBuild, asbBuildAtMs }, networkEnabled, members: [], phones: [] };
-    return { groupId: group.groupId, self: { ...group.self, asbVersion, asbBuild, asbBuildAtMs }, networkEnabled,
+    if (!group) return { groupId: '', self: { machineId: identity, name: suggestName(hostName, []), asbVersion, asbBuild, asbBuildAtMs }, networkEnabled, boardSync, members: [], phones: [] };
+    return { groupId: group.groupId, self: { ...group.self, asbVersion, asbBuild, asbBuildAtMs }, networkEnabled, boardSync,
       members: activeMembers(group).map((member) => {
         const state = pollers.get(member.machineId)?.state;
         const isSelf = member.machineId === group.self.machineId;
@@ -342,6 +351,7 @@ export function createMachineGroup({ file = groupPath(), gateway, server = () =>
       const loaded = await loadGroup(file, { addressOk });
       if (loaded.warning) log(`ASB: ${loaded.warning}`);
       group = loaded.group;
+      boardSync = await loadBoardSync(file);
       started = true;
       if (group) {
         const { fingerprint } = await tls();
@@ -356,6 +366,19 @@ export function createMachineGroup({ file = groupPath(), gateway, server = () =>
     // Decision E: the name of local rows.
     selfName: () => group?.self.name || hostName,
     self: () => group ? { ...group.self } : null,
+    boardSyncOn: () => boardSync,
+    // Preferences > Machines > Sync pins and marks, and `asb group sync on|off`. Turning it on pulls from the online members at once.
+    setBoardSync: (enabled) => serialize(async () => {
+      const settings = groupSettingsPath(file);
+      const temporary = `${settings}.tmp`;
+      await fs.mkdir(path.dirname(settings), { recursive: true, mode: 0o700 });
+      await fs.writeFile(temporary, JSON.stringify({ schema: 1, boardSync: enabled }) + '\n', { mode: 0o600 });
+      await fs.rename(temporary, settings);
+      const resume = enabled && !boardSync;
+      boardSync = enabled;
+      if (resume) server()?.boardSync?.resume().catch(() => {});
+      return currentStatus();
+    }),
     // For the tracker: the machine IDs of the active members. It is null before the group is loaded, so no record goes then,
     // and an empty list when this machine is in no group, so the records and pins of the old members go.
     memberIds: () => started ? (group ? activeMembers(group).map((member) => member.machineId) : []) : null,
@@ -435,12 +458,12 @@ export function createMachineGroup({ file = groupPath(), gateway, server = () =>
     // The member TLS of this machine, for the message relay (plan 16.6).
     tls,
     status: () => serialize(currentStatus),
-    // One read-only request to an online member, with the request function and address of its poller; the poller state stays.
-    fetchMember: async (machineId, path, { timeoutMs = 4000, maxBytes } = {}) => {
+    // One request to an online member, with the request function and address of its poller; the poller state stays.
+    fetchMember: async (machineId, path, { timeoutMs = 4000, maxBytes, method, body } = {}) => {
       const state = pollers.get(machineId)?.state;
       if (!state?.online) throw new Error('offline');
       return request({ member: state.member, path, tls: await tls(), lastAddress: state.lastAddress, timeoutMs,
-        ...(maxBytes ? { maxBytes } : {}) });
+        ...(maxBytes ? { maxBytes } : {}), ...(method ? { method, body } : {}) });
     },
     // Chat capabilities come from the member's last export. An older member can omit them.
     chatOlder: (machineId) => pollers.get(machineId)?.state?.sessions?.chatOlder === true,
@@ -665,6 +688,10 @@ export function createMachineGroup({ file = groupPath(), gateway, server = () =>
         if (!hasFiles) return server().messageMember(value.threadId, body, device);
         return server().messageMember(value.threadId, { ...body, files: value.files }, device, `${caller}:${device.id}`);
       },
+      // POST and GET /peer/v2/board: the board sync of the switchboard server (src/board-sync.mjs).
+      board: async (value, fingerprint) => await server()?.boardSync?.peerPush(value, fingerprint.slice(0, 16))
+        ?? reply(404, { error: 'Route is not available.' }),
+      boardPull: async (sinceMs) => await server()?.boardSync?.peerPull(sinceMs) ?? reply(404, { error: 'Route is not available.' }),
       // GET /peer/v1/activity (contract 4): this machine's local records only, never text.
       activity: async (period) => {
         const value = await server()?.activityMember?.(period);
