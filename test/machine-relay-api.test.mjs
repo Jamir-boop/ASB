@@ -1082,3 +1082,113 @@ test('the list poll skips an offline member, so its timeouts cannot delay the li
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(requests.map((item) => [item.path, item.member.machineId]), [['/peer/v1/peers', B]]);
 });
+
+// On-demand proxy rows (asb agent open-session of a member session): one row for each opened session, its messages on the exact path.
+const desktopTarget = (cliId) => ({ sourceId: 'claude-desktop-code', scopeTag: SCOPE_TAG, type: 'claude-local', appId: `local_${cliId}` });
+const desktopIdentity = (appId) => ({ reference: formatReference({ machineId: B, ...desktopTarget(appId) }), machineId: B, ...desktopTarget(appId) });
+async function onDemandFixture(t) {
+  const relay = await fakeRelay(t, { 'POST /deliver': [200, { ok: true, outcome: 'socket-written' }] });
+  const clock = { now: 1_000_000 };
+  const requests = [];
+  const state = { peers: [], resolve: async () => ({ status: 200, body: { api: 2, outcome: 'ready' }, address: '10.0.0.9' }),
+    deliver: async (options) => ({ status: 200, body: { api: 2, msgId: options.body.message.msgId, outcome: 'submitted' } }) };
+  const f = await supervisorFixture(t, { child: () => fakeChild({ line: relay.line }), supervisor: { now: () => clock.now,
+    request: async (options) => {
+      requests.push(options);
+      if (options.path === '/peer/v1/peers') return { status: 200, body: { peers: state.peers } };
+      if (options.path === '/peer/v2/resolve-session') return state.resolve(options);
+      if (options.path === '/peer/v2/deliver') return state.deliver(options);
+      return { status: 200, body: { ok: true, outcome: 'socket-written' } };
+    } } });
+  await f.supervisor.start();
+  await until(() => requests.some((item) => item.path === '/peer/v1/peers'));
+  const open = (appId, sessionIds = [appId], name = 'Made-up task') => f.supervisor.openOnDemand({ identity: desktopIdentity(appId), sessionIds, name });
+  const opened = () => f.supervisor.remotePeers().peers.filter((peer) => peer.status === 'idle' && peer.remoteControl === false && peer.agent === 'claude');
+  const send = (sessionId, text = 'Made-up text') => f.supervisor.send({ machineId: B, targetSessionId: sessionId,
+    sender: { machineId: A, sessionId: ID2, name: 'made-up-sender', mode: 'prompting', agent: 'claude' }, message: { msgId: randomUUID(), text, hopChain: [] } });
+  return { ...f, relay, clock, requests, state, open, opened, send };
+}
+
+test('an on-demand row needs a ready resolve: an old or a closed member session, an offline member, or no UUID key gives none', async (t) => {
+  const f = await onDemandFixture(t);
+  const appId = randomUUID();
+  for (const reply of [{ status: 404, body: { error: 'Not found.' } }, { status: 200, body: { api: 2, outcome: 'unavailable', reason: 'not-live' } },
+    { status: 200, body: { api: 2, outcome: 'ready', extra: 1 } }, { status: 500, body: null }]) {
+    f.state.resolve = async () => reply;
+    assert.equal(await f.open(appId), false, JSON.stringify(reply));
+  }
+  f.state.resolve = async () => { throw new Error('offline'); };
+  assert.equal(await f.open(appId), false);
+  f.state.resolve = async () => ({ status: 200, body: { api: 2, outcome: 'ready' } });
+  f.requests.length = 0;
+  assert.equal(await f.open(appId, [`local_${appId}`, 'bridge:session_x']), false);
+  f.group.states[0].online = false;
+  assert.equal(await f.open(appId), false);
+  assert.deepEqual(f.requests.filter((item) => item.path !== '/peer/v1/peers'), []);
+  assert.deepEqual(f.opened(), []);
+  f.group.states[0].online = true;
+  // Ready: the resolve body is the v2 target, the row takes the first UUID key, and its name has no controls.
+  assert.equal(await f.open(appId, [`local_${appId}`, 'ffffffff-ffff-4fff-8fff-ffffffffffff', appId], 'Made-up\ntask'), true);
+  assert.deepEqual(f.requests.at(-1).body, { api: 2, target: desktopTarget(appId) });
+  assert.deepEqual(f.supervisor.remotePeers().peers, [{ machineId: B, machineName: 'beta', online: true, sessionId: appId, name: 'Made-up task',
+    agent: 'claude', status: 'idle', remoteControl: false }]);
+});
+
+test('a message to an on-demand row goes on the exact path; a session that its member lists keeps the v1 path', async (t) => {
+  const f = await onDemandFixture(t);
+  const appId = randomUUID();
+  assert.equal(await f.open(appId), true);
+  f.requests.length = 0;
+  assert.deepEqual(await f.send(appId), { status: 200, body: { ok: true, outcome: 'socket-written' } });
+  const delivered = f.requests.filter((item) => item.path === '/peer/v2/deliver');
+  assert.deepEqual(f.requests.filter((item) => item.path !== '/peer/v1/peers').map((item) => item.path), ['/peer/v2/resolve-session', '/peer/v2/deliver']);
+  assert.deepEqual([delivered[0].body.target, delivered[0].body.message.text, delivered[0].body.sender.machineId, delivered[0].body.remainingMs],
+    [desktopTarget(appId), 'Made-up text', A, 9_000]);
+  // The outcomes: a v1 reason, `unknown`, or `refused` for another proved not-sent reason.
+  for (const [reply, reason] of [[{ outcome: 'not-sent', reason: 'rate-limited' }, 'rate-limited'], [{ outcome: 'not-sent', reason: 'too-large' }, 'too-large'],
+    [{ outcome: 'not-sent', reason: 'not-live' }, 'refused'], [{ outcome: 'not-sent', reason: 'binding-expired' }, 'refused'], [{ outcome: 'unknown' }, 'unknown']]) {
+    f.state.deliver = async (options) => ({ status: 200, body: { api: 2, msgId: options.body.message.msgId, ...reply } });
+    assert.deepEqual(await f.send(appId), { status: 200, body: { ok: false, reason } });
+  }
+  // A receipt from the member goes to the native sender through the local relay, from the proxy row.
+  let msgId;
+  f.state.deliver = async (options) => ({ status: 200, body: { api: 2, msgId: msgId = options.body.message.msgId, outcome: 'submitted' } });
+  await f.send(appId);
+  assert.deepEqual((await f.supervisor.peerDeliverExact(receiptControl(msgId), B + 'f'.repeat(48))).body, { api: 2, msgId, outcome: 'submitted' });
+  assert.deepEqual(f.relay.calls.at(-1).body, { targetSessionId: ID2, sender: { machineId: B, sessionId: appId, name: 'Made-up task', mode: 'unknown', agent: 'claude' },
+    control: { action: 'peer_message_status', orig_msg_id: msgId, status: 'delivered' } });
+  // Live on its member: the on-demand row stays out and a message takes the v1 path.
+  f.state.peers = [{ sessionId: appId, name: 'live-task', agent: 'claude', status: 'busy', remoteControl: false }];
+  // The next list poll (every 5 s).
+  await until(() => f.supervisor.remotePeers().peers.some((peer) => peer.name === 'live-task'), 7_000);
+  assert.deepEqual(f.supervisor.remotePeers().peers.map((peer) => peer.name), ['live-task']);
+  f.requests.length = 0;
+  assert.deepEqual(await f.send(appId), { status: 200, body: { ok: true, outcome: 'socket-written' } });
+  assert.deepEqual(f.requests.filter((item) => item.path !== '/peer/v1/peers').map((item) => item.path), ['/peer/v1/deliver']);
+});
+
+test('an on-demand row ends 10 min after its last use, and an 11th row of one member ends the least recently used', async (t) => {
+  const f = await onDemandFixture(t);
+  const first = randomUUID();
+  assert.equal(await f.open(first), true);
+  // A message is a use: the 10 min start again.
+  f.clock.now += 9 * 60_000;
+  await f.send(first);
+  f.clock.now += 9 * 60_000;
+  assert.deepEqual(f.opened().map((peer) => peer.sessionId), [first]);
+  f.clock.now += 60_000;
+  assert.deepEqual(f.opened(), []);
+  // Gone: a message takes the v1 path (here the member list is old on the fake clock, so machine-offline), never the exact path.
+  f.requests.length = 0;
+  assert.deepEqual(await f.send(first), { status: 200, body: { ok: false, reason: 'machine-offline' } });
+  assert.deepEqual(f.requests.filter((item) => item.path.startsWith('/peer/v2/')), []);
+
+  const ids = Array.from({ length: 10 }, () => randomUUID());
+  for (const id of ids) assert.equal(await f.open(id), true);
+  // Open again is a use too: the second row is now the least recently used.
+  assert.equal(await f.open(ids[0]), true);
+  const eleventh = randomUUID();
+  assert.equal(await f.open(eleventh), true);
+  assert.deepEqual(new Set(f.opened().map((peer) => peer.sessionId)), new Set([...ids.filter((id) => id !== ids[1]), eleventh]));
+  assert.equal(f.opened().length, 10);
+});

@@ -15,7 +15,7 @@ import { WAKES_PER_HOUR_ALL, createDesktopWake, readWakeConfig, wakeBinary } fro
 import { boardSummary } from '../scripts/asb-connector.mjs';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
-import { exportLocalSessions } from '../src/machine-peers.mjs';
+import { exportLocalSessions, mergePeerRows } from '../src/machine-peers.mjs';
 import { createRelaySupervisor } from '../src/machine-relay.mjs';
 import { parseReference } from '../src/session-references.mjs';
 import { buildSwitchboardDashboard, createSwitchboardServer } from '../src/switchboard.mjs';
@@ -354,33 +354,8 @@ test('asb agent open-session wakes a closed local Desktop row, waits for its inb
   const rows = (await dashboard()).threads;
   assert.deepEqual([rows[0].canWake, rows[0].canResume, rows[0].canOpen], [true, undefined, true]);
   assert.ok(!('canWake' in exportLocalSessions({ threads: rows }, {}).rows[0]));
-  // The CLI talks to a stand-in instance that passes the agent routes on to this engine.
-  const home = await folder(t);
-  const proxy = http.createServer(async (request, response) => {
-    response.setHeader('content-type', 'application/json');
-    if (request.url === '/api/agent/status') return response.end(JSON.stringify({ apiVersion: 1, ok: true, pid: process.pid, mode: 'service', appVersion: '1',
-      rootDir: home, sourcesPath: home, sourcesRevision: 'a'.repeat(64), backendRevision: null, ui: { clients: [] } }));
-    let text = '';
-    for await (const chunk of request) text += chunk;
-    const reply = await fetch(base + request.url, { method: 'POST', headers: { origin: base, 'x-asb-source-token': 'token' }, body: text });
-    const body = await reply.text();
-    texts.push(body);
-    response.end(body);
-  });
-  const port = await listen(proxy);
-  t.after(() => close(proxy));
-  await mkdir(path.join(home, 'asb'), { mode: 0o700 });
-  await writeFile(path.join(home, 'asb/service.json'), JSON.stringify({ schema: 1, pid: process.pid, port, sourceToken: 'a'.repeat(64) }), { mode: 0o600 });
-  const cli = async (...args) => {
-    const child = spawn(process.execPath, ['scripts/asb-agent.mjs', 'open-session', `${claude}/${target.externalId}`, ...args],
-      { env: { HOME: home, XDG_RUNTIME_DIR: home, CLAUDE_CONFIG_DIR: fixture.profile } });
-    let output = '';
-    child.stdout.on('data', (chunk) => { output += chunk; });
-    child.stderr.on('data', (chunk) => { output += chunk; });
-    const [code] = await once(child, 'close');
-    texts.push(output);
-    return { code, output: output.trim() };
-  };
+  const openCli = await agentCli(t, base, fixture.profile, texts);
+  const cli = (...args) => openCli(`${claude}/${target.externalId}`, ...args);
   assert.deepEqual(await cli('--wait', '10'), { code: 0, output: 'live: wake-fake' });
   assert.deepEqual(opened, [], 'the app was not opened');
   const runs = await fixture.runs();
@@ -489,6 +464,36 @@ test('the 21st wake in an hour over different sessions is refused', linux, async
 });
 
 // A board with phone messages on and a stand-in relay: each bound write goes to the bound socket, as the relay writes to the session.
+// `asb agent open-session` against a stand-in instance that passes the agent routes on to the engine at `base`.
+async function agentCli(t, base, configDir, texts) {
+  const home = await folder(t);
+  const proxy = http.createServer(async (request, response) => {
+    response.setHeader('content-type', 'application/json');
+    if (request.url === '/api/agent/status') return response.end(JSON.stringify({ apiVersion: 1, ok: true, pid: process.pid, mode: 'service', appVersion: '1',
+      rootDir: home, sourcesPath: home, sourcesRevision: 'a'.repeat(64), backendRevision: null, ui: { clients: [] } }));
+    let text = '';
+    for await (const chunk of request) text += chunk;
+    const reply = await fetch(base + request.url, { method: 'POST', headers: { origin: base, 'x-asb-source-token': 'token' }, body: text });
+    const body = await reply.text();
+    texts.push(body);
+    response.end(body);
+  });
+  const port = await listen(proxy);
+  t.after(() => close(proxy));
+  await mkdir(path.join(home, 'asb'), { mode: 0o700 });
+  await writeFile(path.join(home, 'asb/service.json'), JSON.stringify({ schema: 1, pid: process.pid, port, sourceToken: 'a'.repeat(64) }), { mode: 0o600 });
+  return async (reference, ...args) => {
+    const child = spawn(process.execPath, ['scripts/asb-agent.mjs', 'open-session', reference, ...args],
+      { env: { HOME: home, XDG_RUNTIME_DIR: home, CLAUDE_CONFIG_DIR: configDir } });
+    let output = '';
+    child.stdout.on('data', (chunk) => { output += chunk; });
+    child.stderr.on('data', (chunk) => { output += chunk; });
+    const [code] = await once(child, 'close');
+    texts.push(output);
+    return { code, output: output.trim() };
+  };
+}
+
 async function messaging(t, fixture, { wake, threads, wakeWaitMs } = {}) {
   const writes = [];
   const machineRelay = { running: () => true, deliverBoundPhone: async (binding, _sender, message) => {
@@ -693,7 +698,8 @@ test('without the wake config a Desktop row keeps the not-live reason, text, and
 // The member side of an exact send from another machine (src/machine-relay.mjs, /peer/v2/resolve-session and /peer/v2/deliver), with
 // the engine's own binder and a stand-in relay process: its bound write goes to the bound socket, as relay.js writes to the session.
 const OTHER_MACHINE = 'fedcba9876543210';
-async function memberRelay(t, board) {
+// A relay supervisor of machine `self` in a group with `other`, with a stand-in relay process: its bound write goes to the bound socket.
+async function standInRelay(t, { self, other, request = async () => { throw new Error('offline'); }, bindTarget }) {
   const dir = await folder(t);
   await mkdir(path.join(dir, 'bridge', 'dist'), { recursive: true });
   await mkdir(path.join(dir, 'bin'));
@@ -716,12 +722,11 @@ async function memberRelay(t, board) {
   });
   const port = await listen(relayServer);
   t.after(() => close(relayServer));
-  const states = [{ online: true, member: { machineId: OTHER_MACHINE, name: 'other', certFingerprint: OTHER_MACHINE + 'f'.repeat(48),
+  const states = [{ online: true, member: { ...other, certFingerprint: other.machineId + 'f'.repeat(48),
     addresses: [{ kind: 'lan', address: '10.0.0.2' }], port: 4630 } }];
-  const group = { states, self: () => ({ machineId: '1234567890abcdef', name: 'test' }), selfName: () => 'test', peerStates: () => states, tls: async () => ({}) };
+  const group = { states, self: () => self, selfName: () => self.name, peerStates: () => states, tls: async () => ({}) };
   const relay = createRelaySupervisor({ group, port: 4659, sourceToken: 'token', root: dir, platform: 'linux', log: () => {}, firstLineMs: 2000, stopMs: 50,
-    env: { PATH: path.join(dir, 'bin'), XDG_RUNTIME_DIR: path.join(dir, 'run') }, request: async () => { throw new Error('offline'); },
-    bindTarget: (request) => board.server.bindMemberTarget(request),
+    env: { PATH: path.join(dir, 'bin'), XDG_RUNTIME_DIR: path.join(dir, 'run') }, request, ...(bindTarget ? { bindTarget } : {}),
     spawn: () => {
       const child = new EventEmitter();
       Object.assign(child, { stdin: new PassThrough(), stdout: new PassThrough(), exitCode: null, signalCode: null });
@@ -732,6 +737,12 @@ async function memberRelay(t, board) {
   t.after(() => relay.stop());
   await relay.start();
   assert.equal(relay.running(), true);
+  return { relay, writes };
+}
+
+async function memberRelay(t, board) {
+  const { relay, writes } = await standInRelay(t, { self: { machineId: '1234567890abcdef', name: 'test' }, other: { machineId: OTHER_MACHINE, name: 'other' },
+    bindTarget: (request) => board.server.bindMemberTarget(request) });
   const caller = OTHER_MACHINE + 'f'.repeat(48);
   const targetOf = (row) => { const { sourceId, scopeTag, type, appId } = parseReference(row.reference); return { sourceId, scopeTag, type, appId }; };
   const resolve = (row) => relay.peerResolveExact({ api: 2, target: targetOf(row) }, caller);
@@ -742,7 +753,7 @@ async function memberRelay(t, board) {
       sender: { machineId: OTHER_MACHINE, sessionId: randomUUID(), name: 'made-up-codex', mode: 'prompting', agent: 'codex' } }, caller);
     return { ...reply, msgId, elapsedMs: Date.now() - startedAtMs };
   };
-  return { resolve, deliver, writes };
+  return { resolve, deliver, writes, relay };
 }
 
 test('another machine resolves a closed Desktop row that ASB can wake as ready, and its deliver wakes it once', linux, async (t) => {
@@ -808,5 +819,101 @@ test('without the wake config another machine gets not-live from the resolve and
   assert.deepEqual(await peer.resolve(row), { status: 200, body: { api: 2, outcome: 'unavailable', reason: 'not-live' } });
   const reply = await peer.deliver(row, 'Made-up text');
   assert.deepEqual(reply.body, { api: 2, msgId: reply.msgId, outcome: 'not-sent', reason: 'not-live' });
+  assert.deepEqual(await fixture.runs(), []);
+});
+
+// The sending machine (OTHER_MACHINE) of `asb agent open-session` for a session of this test's engine (machine `test`): its engine
+// merges the rows of `board` as a member row, and its relay supervisor calls the member routes of `targetRelay` directly. With
+// `old`, the target has no v2 routes (an older ASB answers 404).
+const TARGET_MACHINE = '1234567890abcdef';
+async function senderEngine(t, board, targetRelay, { old = false } = {}) {
+  const caller = OTHER_MACHINE + 'f'.repeat(48);
+  const requests = [];
+  const { relay } = await standInRelay(t, { self: { machineId: OTHER_MACHINE, name: 'other' }, other: { machineId: TARGET_MACHINE, name: 'test' },
+    request: async (options) => {
+      requests.push(options.path);
+      if (options.path === '/peer/v1/peers') return { status: 200, body: { peers: [] } };
+      const route = old ? undefined : { '/peer/v2/resolve-session': 'peerResolveExact', '/peer/v2/deliver': 'peerDeliverExact' }[options.path];
+      return route ? targetRelay[route](options.body, caller) : { status: 404, body: { error: 'Not found.' } };
+    } });
+  const member = { machineId: TARGET_MACHINE, name: 'test' };
+  const exported = exportLocalSessions(await board.server.dashboardForRequest({ force: true }), member);
+  // The group reply adds the scope tag of each row (src/machine-group.mjs); this test engine tags every source with 'ab' * 16.
+  const sessions = { ...exported, rows: exported.rows.map((row) => ({ ...row, referenceScope: 'ab'.repeat(16) })) };
+  const server = createSwitchboardServer({ sourceToken: 'token', pendingStatePath: false, palettePath: false, dashboardWatchPaths: [],
+    machineIdentity: () => ({ machineId: OTHER_MACHINE, machineName: 'other' }), referenceScopes: () => () => 'cd'.repeat(16),
+    sourceRegistry: { read: async () => [] }, machineRelay: relay, readClaudeRegistryFolder: async () => [],
+    machineGroup: { status: async () => ({ members: [{ ...member, online: true }] }), memberIds: () => [TARGET_MACHINE],
+      merge: (dashboard) => mergePeerRows(dashboard, [{ member, sessions, online: true, lastOkAtMs: Date.now() }], { machineId: OTHER_MACHINE, name: 'other' }) },
+    loadDashboard: async () => ({ providers: [], threads: [] }) });
+  const base = `http://127.0.0.1:${await listen(server)}`;
+  t.after(() => close(server));
+  // The sending task's Claude profile, where bridge/dist/relay.js writes the proxy rows.
+  const configDir = await folder(t);
+  await mkdir(path.join(configDir, 'sessions'), { mode: 0o700 });
+  const texts = [];
+  const cli = await agentCli(t, base, configDir, texts);
+  const [row] = (await server.dashboardForRequest({ force: true })).threads;
+  // What relay.js does for each row of GET /api/relay/remote-peers: a registry record of a live process, with the proxyName name.
+  const writeProxy = async (sessionId, name) => writeFile(path.join(configDir, 'sessions', `${process.pid}.json`),
+    JSON.stringify({ pid: process.pid, procStart: await processStart(process.pid), sessionId, entrypoint: 'asb-relay', name }));
+  return { relay, row, cli, writeProxy, requests, texts };
+}
+
+test('open-session on another machine gives a wake-ready Desktop row one proxy row with no start, and a send to it wakes it once', linux, async (t) => {
+  const fixture = await setup(t);
+  const wake = wakeFor(fixture, [], { idleMs: 20_000 });
+  t.after(() => wake.close());
+  const target = thread(fixture);
+  const board = await messaging(t, fixture, { wake, threads: [target] });
+  const member = await memberRelay(t, board);
+  const sender = await senderEngine(t, board, member.relay);
+  assert.equal(sender.row.remote, true);
+  assert.deepEqual(sender.relay.remotePeers().peers, []);
+  const opening = sender.cli(sender.row.reference, '--wait', '10');
+  // relay.js reads the new row at its next tick and writes the proxy record.
+  assert.ok(await until(() => sender.relay.remotePeers().peers.length === 1));
+  const [proxy] = sender.relay.remotePeers().peers;
+  assert.deepEqual(proxy, { machineId: TARGET_MACHINE, machineName: 'test', online: true, sessionId: target.cliSessionId, name: 'Made-up wake task',
+    agent: 'claude', status: 'idle', remoteControl: false });
+  await sender.writeProxy(proxy.sessionId, 'test-made-up-wake-task');
+  const { code, output } = await opening;
+  assert.deepEqual([code, output.split('\n')], [0, ['live: test-made-up-wake-task',
+    'If the session is closed on test, ASB there starts it with no window for one turn when it gets a message.']]);
+  // Only the read-only resolve went to the member: nothing started there.
+  assert.deepEqual(sender.requests.filter((item) => item !== '/peer/v1/peers'), ['/peer/v2/resolve-session']);
+  await delay(300);
+  assert.deepEqual(await fixture.runs(), []);
+  assert.equal(wake.ownedProcess(target.cliSessionId), null);
+
+  // A native send to the proxy row: relay.js posts it to /api/relay/send; it goes on the exact path and the member's deliver wakes it.
+  const reply = await sender.relay.send({ machineId: TARGET_MACHINE, targetSessionId: proxy.sessionId,
+    sender: { machineId: OTHER_MACHINE, sessionId: randomUUID(), name: 'made-up-claude', mode: 'prompting', agent: 'claude' },
+    message: { msgId: randomUUID(), text: 'Made-up on-demand text', hopChain: [] } });
+  assert.deepEqual(reply, { status: 200, body: { ok: true, outcome: 'socket-written' } });
+  const runs = await fixture.runs();
+  assert.equal(runs.length, 1);
+  assert.deepEqual((await messages(fixture)).map((item) => [item.pid, /Made-up on-demand text/.test(item.text)]), [[runs[0].pid, true]]);
+  assert.equal(member.writes.length, 1);
+  assert.doesNotMatch(sender.texts.join('\n'), new RegExp(fixture.marker));
+});
+
+test('open-session on another machine keeps "Open it on" for a row that cannot wake and for an older member', linux, async (t) => {
+  const fixture = await setup(t);
+  const wake = wakeFor(fixture, [], { idleMs: 20_000 });
+  t.after(() => wake.close());
+  const target = thread(fixture);
+  const board = await messaging(t, fixture, { wake, threads: [target] });
+  const member = await memberRelay(t, board);
+  // An older member: no ready answer.
+  const old = await senderEngine(t, board, member.relay, { old: true });
+  assert.deepEqual(await old.cli(old.row.reference, '--wait', '2'), { code: 4, output: 'refused: Open it on test.' });
+  assert.deepEqual(old.relay.remotePeers().peers, []);
+  // No wake config: the member answers not-live.
+  await rm(path.join(fixture.asbDir, 'wake.json'));
+  const closed = await senderEngine(t, board, member.relay);
+  assert.deepEqual(await closed.cli(closed.row.reference, '--wait', '2'), { code: 4, output: 'refused: Open it on test.' });
+  assert.deepEqual(closed.requests.filter((item) => item !== '/peer/v1/peers'), ['/peer/v2/resolve-session']);
+  assert.deepEqual(closed.relay.remotePeers().peers, []);
   assert.deepEqual(await fixture.runs(), []);
 });

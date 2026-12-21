@@ -1792,7 +1792,18 @@ export function createSwitchboardServer(options = {}) {
     const reply = { apiVersion: 1, ok: true, command: 'open-session', compactReference: reference ? formatCompactReference(reference) : null };
     const refuse = (message = 'ASB cannot open this session.', code) => ({ ...reply, result: 'refused', message, ...(code ? { code } : {}) });
     if (!resolved.ok) return refuse(resolved.message, resolved.code);
-    if (resolved.location === 'member') return refuse(`Open it on ${resolved.display.machineName}.`);
+    if (resolved.location === 'member') {
+      // A member session that its member can send to now (a live one, or a closed Desktop session that it can wake) gets one
+      // on-demand proxy row here. Nothing starts on the member before a message. An older member never answers ready.
+      const machineName = resolved.display.machineName;
+      const rows = resolved.availability === 'found' && reference ? context.threads.filter((row) => row.remote && row.reference === reference) : [];
+      const opened = rows.length === 1 && await options.machineRelay?.openOnDemand?.({ identity: resolved.identity,
+        sessionIds: dashboard[MEMBER_MESSAGE_KEYS]?.get(rows[0].id) ?? [], name: rows[0].title });
+      // A proxy row that already has a Send name stays live; else only a ready member gives an on-demand row.
+      if (!opened && !resolved.sendName) return refuse(`Open it on ${machineName}.`);
+      const member = { location: 'member', notes: [`If the session is closed on ${machineName}, ASB there starts it with no window for one turn when it gets a message.`] };
+      return { ...reply, ...member, ...(resolved.sendName ? { result: 'live', sendName: resolved.sendName } : { result: 'opened' }) };
+    }
     if (resolved.availability !== 'found') return refuse(notSentMessage(resolved.availability), resolved.availability);
     if (!reference || resolved.location !== 'local') return refuse();
     const rows = context.threads.filter((row) => row.reference === reference);

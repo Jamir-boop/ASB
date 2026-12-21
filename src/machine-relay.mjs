@@ -33,6 +33,12 @@ const ATTEMPT_MS = 30 * 60_000;
 const ATTEMPTS = 1024;
 const CONTROLS_PER_ATTEMPT = 4;
 const RECEIPT_POST_MS = 4_000;
+// The on-demand proxy rows of `asb agent open-session` for a member session that can wake: each ends 10 min after its last use,
+// and one member has at most 10 (a new one ends the least recently used).
+const ON_DEMAND_MS = 10 * 60_000;
+const ON_DEMAND_PER_MEMBER = 10;
+// The v1 reasons that a relay send of an on-demand row keeps; another proved not-sent reason is `refused`.
+const ON_DEMAND_REASONS = ['too-large', 'rate-limited', 'machine-offline'];
 const OUTBOX_MS = 2_000;
 const LIST_STALE_MS = 15_000;
 const CHECK_MS = 30_000;
@@ -250,6 +256,19 @@ export function createRelaySupervisor({ group, port, sourceToken, root = ROOT, e
   const attempts = new Map();
   const pruneAttempts = () => { for (const [id, attempt] of attempts) if (attempt.expiresAtMs <= now()) attempts.delete(id); };
   const sameReturn = (one, other) => ['runtimeSessionId', 'pid', 'procStart', 'messagingSocketPath'].every((key) => one?.[key] === other?.[key]);
+  // The on-demand proxy rows, by reference, least recently used first. No text.
+  const onDemand = new Map();
+  const pruneOnDemand = () => { for (const [key, entry] of onDemand) if (now() - entry.usedAtMs >= ON_DEMAND_MS) onDemand.delete(key); };
+  const useOnDemand = (key, entry) => { onDemand.delete(key); onDemand.set(key, { ...entry, usedAtMs: now() }); };
+  // A session in the current list of its member is live and keeps today's path, so its on-demand row stays out (the row itself
+  // needs only an online member, not a current list). The listed key becomes the row's session ID, so the row keeps its key and name.
+  const listedLive = (entry, state) => {
+    const live = online(state) ? lists.get(entry.machineId).peers.find((peer) => entry.sessionIds.includes(peer.sessionId)) : undefined;
+    if (live) entry.sessionId = live.sessionId;
+    return Boolean(live);
+  };
+  const resolveAt = (state, target, tls) => request({ member: state.member, path: '/peer/v2/resolve-session', method: 'POST', body: { api: 2, target }, tls,
+    timeoutMs: 4_000, lastAddress: state.lastAddress });
 
   const selfId = () => group.self()?.machineId || '';
   const others = () => group.peerStates().filter((state) => state.member.machineId !== selfId());
@@ -367,11 +386,22 @@ export function createRelaySupervisor({ group, port, sourceToken, root = ROOT, e
     const msgIds = [msgId];
     for (const id of control.status === 'dropped' ? control.dropped_msg_ids ?? [] : []) {
       const other = attempts.get(id);
-      if (!msgIds.includes(id) && live(other) && other.reference === attempt.reference && sameReturn(other.returnTo, attempt.returnTo)) msgIds.push(id);
+      if (!msgIds.includes(id) && live(other) && other.reference === attempt.reference && sameReturn(other.returnTo, attempt.returnTo)
+        && other.relayReturn?.senderSessionId === attempt.relayReturn?.senderSessionId) msgIds.push(id);
     }
     const { runtimeSessionId, pid, procStart, messagingSocketPath } = attempt.returnTo ?? {};
     const { status, status_detail, reason, drop_reason } = control;
     const fields = Object.fromEntries(Object.entries({ status_detail, reason, drop_reason }).filter(([, item]) => item !== undefined));
+    // A native Claude sender of an on-demand row: the local relay writes the receipt from that proxy row, as for a v1 receipt.
+    if (attempt.relayReturn) {
+      const { machineId, sessionId, name, senderSessionId } = attempt.relayReturn;
+      try {
+        const answer = await relayRequest('/deliver', { method: 'POST', body: { targetSessionId: senderSessionId,
+          sender: { machineId, sessionId, name, mode: 'unknown', agent: 'claude' },
+          control: { action: control.action, orig_msg_id: msgId, status, ...fields, ...(status === 'dropped' ? { dropped_msg_ids: msgIds } : {}) } } });
+        return answer?.ok === true ? reply('submitted') : reply('not-sent', 'target-unavailable');
+      } catch (error) { return error?.status || !relay ? reply('not-sent', 'target-unavailable') : reply('unknown'); }
+    }
     try {
       await writeReceipt(messagingSocketPath, { exactReceipt: { runtimeSessionId, pid, procStart, reference: attempt.reference, msgIds, status, ...fields } },
         OUTBOX_MS, attempt.returnTo?.configDir);
@@ -413,7 +443,7 @@ export function createRelaySupervisor({ group, port, sourceToken, root = ROOT, e
     });
   }
 
-  return {
+  const api = {
     start() {
       stopped = false;
       checkTimer = setInterval(check, CHECK_MS);
@@ -503,9 +533,34 @@ export function createRelaySupervisor({ group, port, sourceToken, root = ROOT, e
       return { machineId: selfId(), machineName: group.selfName(), homes: await relayHomes(sources, { env }) };
     },
     // GET /api/relay/remote-peers: the members that answer now.
+    // The on-demand rows come after the listed sessions of each member.
     remotePeers() {
-      return { peers: others().filter(online).flatMap((state) => lists.get(state.member.machineId).peers.map((peer) => ({
-        machineId: state.member.machineId, machineName: state.member.name, online: true, ...peer }))) };
+      pruneOnDemand();
+      const listed = others().filter(online).flatMap((state) => lists.get(state.member.machineId).peers.map((peer) => ({
+        machineId: state.member.machineId, machineName: state.member.name, online: true, ...peer })));
+      const opened = [...onDemand.values()].flatMap((entry) => {
+        const state = others().find((item) => item.member.machineId === entry.machineId);
+        return state?.online && !listedLive(entry, state) ? [{ machineId: entry.machineId, machineName: state.member.name, online: true,
+          sessionId: entry.sessionId, name: entry.name, agent: 'claude', status: 'idle', remoteControl: false }] : [];
+      });
+      return { peers: [...listed, ...opened] };
+    },
+    // `asb agent open-session` of a member session: when the member's read-only resolve answers ready, this one session gets a proxy
+    // row. Nothing starts on the member. `sessionIds` are the native keys of the member row; the row takes the first UUID.
+    async openOnDemand({ identity, sessionIds, name }) {
+      pruneOnDemand();
+      const ids = (sessionIds ?? []).filter(uuid).sort();
+      const state = others().find((item) => item.member.machineId === identity?.machineId);
+      if (!ids.length || !relay || !state?.online) return false;
+      const { sourceId, scopeTag, type, appId } = identity;
+      let resolved;
+      try { resolved = await resolveAt(state, { sourceId, scopeTag, type, appId }, await group.tls()); } catch { return false; }
+      if (resolved.status !== 200 || !validResolveReply(resolved.body) || resolved.body.outcome !== 'ready') return false;
+      const shown = String(name ?? '').replace(/[\x00-\x1f\x7f-\x9f]/g, ' ').trim().slice(0, 128).trim() || 'claude';
+      useOnDemand(identity.reference, { identity, machineId: identity.machineId, sessionId: ids[0], sessionIds: ids, name: shown });
+      const mine = [...onDemand].filter(([, entry]) => entry.machineId === identity.machineId);
+      if (mine.length > ON_DEMAND_PER_MEMBER) onDemand.delete(mine[0][0]);
+      return true;
     },
     // POST /api/relay/receipt: a local Phone drop stays here; an exact member receipt goes to that member in one control POST.
     // No v1 request. `sent` says that the request went out.
@@ -529,6 +584,18 @@ export function createRelaySupervisor({ group, port, sourceToken, root = ROOT, e
       const { machineId, ...forward } = body;
       const state = others().find((item) => item.member.machineId === machineId);
       if (!state) return { status: 200, body: { ok: false, reason: 'refused' } };
+      // A message to an on-demand row takes the exact path, whose deliver can wake the member session.
+      pruneOnDemand();
+      const opened = forward.message && [...onDemand].find(([, entry]) => entry.machineId === machineId && entry.sessionId === forward.targetSessionId);
+      if (opened && state.online && !listedLive(opened[1], state)) {
+        const [key, entry] = opened;
+        useOnDemand(key, entry);
+        const { machineId: _self, ...sender } = forward.sender;
+        const result = await api.sendExact({ identity: entry.identity, sender, message: forward.message, remainingMs: MEMBER_POST_MS,
+          relayReturn: { machineId, sessionId: entry.sessionId, name: entry.name, senderSessionId: sender.sessionId } });
+        if (result.outcome === 'submitted') return { status: 200, body: { ok: true, outcome: 'socket-written' } };
+        return { status: 200, body: { ok: false, reason: result.outcome === 'unknown' ? 'unknown' : ON_DEMAND_REASONS.includes(result.reason) ? result.reason : 'refused' } };
+      }
       if (!online(state)) return { status: 200, body: { ok: false, reason: 'machine-offline' } };
       let reply;
       try { reply = await request({ member: state.member, path: '/peer/v1/deliver', method: 'POST', body: forward, tls: await group.tls(), timeoutMs: MEMBER_POST_MS,
@@ -539,7 +606,7 @@ export function createRelaySupervisor({ group, port, sourceToken, root = ROOT, e
     // The sending side of one exact member send: resolve, then at most one deliver, to the reference's machine only.
     // Never a v1 request, a second deliver, or another member. The reply is { outcome, reason? }.
     // `returnTo` is the registry record of the sending task's receiver: the receipts of the member go to its outbox.
-    async sendExact({ identity, sender, message, remainingMs, returnTo, receiptReference }) {
+    async sendExact({ identity, sender, message, remainingMs, returnTo, receiptReference, relayReturn }) {
       const notSent = (reason) => ({ outcome: 'not-sent', reason });
       pruneAttempts();
       if (attempts.has(message?.msgId)) return notSent('invalid-request');
@@ -552,8 +619,7 @@ export function createRelaySupervisor({ group, port, sourceToken, root = ROOT, e
       let resolved;
       try {
         tls = await group.tls();
-        resolved = await request({ member: state.member, path: '/peer/v2/resolve-session', method: 'POST', body: { api: 2, target }, tls,
-          timeoutMs: 4_000, lastAddress: state.lastAddress });
+        resolved = await resolveAt(state, target, tls);
       } catch (error) { return notSent(error?.handedOff ? 'capability-unknown' : 'machine-offline'); }
       if (resolved.status === 404) return notSent('peer-upgrade-required');
       if ([400, 401, 403, 410, 429].includes(resolved.status)) return notSent('refused');
@@ -565,7 +631,7 @@ export function createRelaySupervisor({ group, port, sourceToken, root = ROOT, e
       if (!validDeliverRequest(body, identity.machineId)) return notSent('invalid-request');
       // Saved before the deliver: the receipt can come before its reply. A not-sent result gives no receipt.
       attempts.set(message.msgId, { certFingerprint: state.member.certFingerprint, reference: receiptReference || identity.reference, returnTo,
-        expiresAtMs: now() + ATTEMPT_MS, controls: 0 });
+        ...(relayReturn ? { relayReturn } : {}), expiresAtMs: now() + ATTEMPT_MS, controls: 0 });
       while (attempts.size > ATTEMPTS) attempts.delete(attempts.keys().next().value);
       const result = await (async () => {
         let reply;
@@ -585,4 +651,5 @@ export function createRelaySupervisor({ group, port, sourceToken, root = ROOT, e
       return result;
     },
   };
+  return api;
 }

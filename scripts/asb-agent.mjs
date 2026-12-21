@@ -322,7 +322,9 @@ function human(result) {
   if (result.command === 'sources.list') return result.sources.map((source) => `${source.id}\t${source.name ?? ''}\t${source.provider}\t${source.enabled ? 'enabled' : 'disabled'}\t${source.label}\t${source.dataDir}`).join('\n') || 'No app sources.';
   if (result.command === 'sources.get') return JSON.stringify(result.source, null, 2);
   if (result.command === 'open-session') {
-    if (result.result === 'live') return `live: ${result.sendName ?? 'no Send name (its name is not unique)'}`;
+    // A member session keeps its note: how a closed one runs.
+    if (result.result === 'live') return [`live: ${result.sendName ?? 'no Send name (its name is not unique)'}`,
+      ...(result.location === 'member' && Array.isArray(result.notes) ? result.notes.map(printable) : [])].join('\n');
     if (result.result === 'refused') return `refused: ${printable(result.message)}`;
     return `opened, not live: ${printable(result.notes?.join(' ') || 'it is not live yet')}`;
   }
