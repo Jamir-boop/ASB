@@ -13,6 +13,8 @@ const A = 'a'.repeat(16);
 const B = 'b'.repeat(16);
 const C = 'c'.repeat(16);
 const T0 = Date.parse('2026-12-20T10:00:00Z');
+// Windows has no mode bits.
+const posix = process.platform !== 'win32';
 const copy = (value) => JSON.parse(JSON.stringify(value));
 
 async function temp(t) {
@@ -283,7 +285,7 @@ test('the peer body is schema checked: size, keys, fields, and origins of curren
   // An origin that is not a member (a machine that left) refuses the body.
   assert.deepEqual(await b.sync.peerPush({ api: 1, entries: { [`${B}:x`]: pin('d'.repeat(16)) } }, A), invalid);
   assert.deepEqual(await b.sync.peerPush({ api: 1, entries: { [`${B}:x`]: pin(C) } }, A), { status: 200, body: { api: 1 } });
-  assert.equal(((await stat(file)).mode & 0o777), 0o600);
+  if (posix) assert.equal(((await stat(file)).mode & 0o777), 0o600);
   assert.deepEqual(Object.keys((await b.sync.peerPull(0)).body.entries), [`${B}:x`]);
   // C leaves: the pull reply and the saved file drop its entries.
   b.group.members = [A, B];
