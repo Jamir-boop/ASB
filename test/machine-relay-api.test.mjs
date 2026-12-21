@@ -1192,3 +1192,43 @@ test('an on-demand row ends 10 min after its last use, and an 11th row of one me
   assert.deepEqual(new Set(f.opened().map((peer) => peer.sessionId)), new Set([...ids.filter((id) => id !== ids[1]), eleventh]));
   assert.equal(f.opened().length, 10);
 });
+
+test('a send to an on-demand row tries once more after 1 s on binding-expired only, and only inside its time budget', async (t) => {
+  const f = await onDemandFixture(t);
+  const appId = randomUUID();
+  assert.equal(await f.open(appId), true);
+  const delivers = () => f.requests.filter((item) => item.path === '/peer/v2/deliver');
+  const answers = (...list) => { let index = 0; f.state.deliver = async (options) => {
+    const answer = list[Math.min(index++, list.length - 1)];
+    if (typeof answer === 'function') return answer(options);
+    return { status: 200, body: { api: 2, msgId: options.body.message.msgId, ...answer } };
+  }; };
+  // binding-expired, then submitted: one more resolve and deliver of the same message after about 1 s.
+  answers({ outcome: 'not-sent', reason: 'binding-expired' }, { outcome: 'submitted' });
+  f.requests.length = 0;
+  const startedAtMs = Date.now();
+  assert.deepEqual(await f.send(appId, 'Made-up retry text'), { status: 200, body: { ok: true, outcome: 'socket-written' } });
+  assert.ok(Date.now() - startedAtMs >= 1_000);
+  assert.deepEqual(f.requests.filter((item) => item.path !== '/peer/v1/peers').map((item) => item.path),
+    ['/peer/v2/resolve-session', '/peer/v2/deliver', '/peer/v2/resolve-session', '/peer/v2/deliver']);
+  const [first, second] = delivers();
+  assert.deepEqual([second.body.message, second.body.remainingMs], [first.body.message, 9_000]);
+  // A second binding-expired is the refusal, with no third try.
+  answers({ outcome: 'not-sent', reason: 'binding-expired' });
+  f.requests.length = 0;
+  assert.deepEqual(await f.send(appId), { status: 200, body: { ok: false, reason: 'refused' } });
+  assert.equal(delivers().length, 2);
+  // Another not-sent reason, or unknown: no retry.
+  for (const [answer, reason] of [[{ outcome: 'not-sent', reason: 'not-live' }, 'refused'], [{ outcome: 'unknown' }, 'unknown']]) {
+    answers(answer, { outcome: 'submitted' });
+    f.requests.length = 0;
+    assert.deepEqual(await f.send(appId), { status: 200, body: { ok: false, reason } });
+    assert.equal(delivers().length, 1);
+  }
+  // A first try that used most of the 28 s: no time for the resolve and a deliver that leaves the member its write, so no retry.
+  answers((options) => { f.clock.now += 16_000; return { status: 200, body: { api: 2, msgId: options.body.message.msgId, outcome: 'not-sent', reason: 'binding-expired' } }; },
+    { outcome: 'submitted' });
+  f.requests.length = 0;
+  assert.deepEqual(await f.send(appId), { status: 200, body: { ok: false, reason: 'refused' } });
+  assert.equal(delivers().length, 1);
+});

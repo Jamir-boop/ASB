@@ -7,6 +7,7 @@ import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { PHONE_NAME, readLiveClaudeRegistry } from './claude-registry.mjs';
 import { exactKeys as keys } from './local-http.mjs';
@@ -39,6 +40,13 @@ const ON_DEMAND_MS = 10 * 60_000;
 const ON_DEMAND_PER_MEMBER = 10;
 // The v1 reasons that a relay send of an on-demand row keeps; another proved not-sent reason is `refused`.
 const ON_DEMAND_REASONS = ['too-large', 'rate-limited', 'machine-offline'];
+// A send to an on-demand row ends inside the 30 s engine call of relay.js. A binding-expired answer (the member woke the session too
+// late for the write) gets one more try after 1 s, when the resolve (4 s) and a deliver that leaves the member its relay write still fit.
+const ON_DEMAND_SEND_MS = 28_000;
+const ON_DEMAND_RETRY_WAIT_MS = 1_000;
+const RESOLVE_MS = 4_000;
+// The member gets remainingMs - 1000 and keeps 500 ms of it, so a deliver of 7 s or less leaves it no time for the 5.5 s write.
+const SHORTEST_WRITE_DELIVER_MS = RELAY_WRITE_MS + 1_500;
 const OUTBOX_MS = 2_000;
 const LIST_STALE_MS = 15_000;
 const CHECK_MS = 30_000;
@@ -591,8 +599,17 @@ export function createRelaySupervisor({ group, port, sourceToken, root = ROOT, e
         const [key, entry] = opened;
         useOnDemand(key, entry);
         const { machineId: _self, ...sender } = forward.sender;
-        const result = await api.sendExact({ identity: entry.identity, sender, message: forward.message, remainingMs: MEMBER_POST_MS,
+        const endAtMs = now() + ON_DEMAND_SEND_MS;
+        const attempt = (remainingMs) => api.sendExact({ identity: entry.identity, sender, message: forward.message, remainingMs,
           relayReturn: { machineId, sessionId: entry.sessionId, name: entry.name, senderSessionId: sender.sessionId } });
+        let result = await attempt(MEMBER_POST_MS);
+        // A not-sent answer is proven and deletes the attempt, so the same msgId can go once more: no double delivery.
+        const deliverLeftMs = () => endAtMs - now() - RESOLVE_MS;
+        if (result.outcome === 'not-sent' && result.reason === 'binding-expired'
+          && Math.min(MEMBER_POST_MS, deliverLeftMs() - ON_DEMAND_RETRY_WAIT_MS) > SHORTEST_WRITE_DELIVER_MS) {
+          await delay(ON_DEMAND_RETRY_WAIT_MS);
+          result = await attempt(Math.min(MEMBER_POST_MS, deliverLeftMs()));
+        }
         if (result.outcome === 'submitted') return { status: 200, body: { ok: true, outcome: 'socket-written' } };
         return { status: 200, body: { ok: false, reason: result.outcome === 'unknown' ? 'unknown' : ON_DEMAND_REASONS.includes(result.reason) ? result.reason : 'refused' } };
       }

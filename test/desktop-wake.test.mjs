@@ -917,3 +917,29 @@ test('open-session on another machine keeps "Open it on" for a row that cannot w
   assert.deepEqual(closed.relay.remotePeers().peers, []);
   assert.deepEqual(await fixture.runs(), []);
 });
+
+test('a send to an on-demand row whose wake is too slow for the first write tries once more and the text arrives once', linux, async (t) => {
+  const fixture = await setup(t);
+  // The process listens 3 s after its start: later than the 2.5 s wake time of the first deliver.
+  await writeFile(path.join(fixture.home, 'mode.json'), JSON.stringify({ listenDelayMs: 3000 }));
+  const wake = wakeFor(fixture, [], { idleMs: 20_000 });
+  t.after(() => wake.close());
+  const target = thread(fixture);
+  const board = await messaging(t, fixture, { wake, threads: [target] });
+  const member = await memberRelay(t, board);
+  const sender = await senderEngine(t, board, member.relay);
+  // What `asb agent open-session` of the member reference asks the relay (the first test runs it through the CLI).
+  assert.equal(await sender.relay.openOnDemand({ identity: { ...parseReference(sender.row.reference), reference: sender.row.reference },
+    sessionIds: [target.cliSessionId], name: sender.row.title }), true);
+  const reply = await sender.relay.send({ machineId: TARGET_MACHINE, targetSessionId: target.cliSessionId,
+    sender: { machineId: OTHER_MACHINE, sessionId: randomUUID(), name: 'made-up-claude', mode: 'prompting', agent: 'claude' },
+    message: { msgId: randomUUID(), text: 'Made-up slow wake text', hopChain: [] } });
+  assert.deepEqual(reply, { status: 200, body: { ok: true, outcome: 'socket-written' } });
+  // The open's resolve, then the first try (binding-expired) and the one retry.
+  assert.deepEqual(sender.requests.filter((item) => item !== '/peer/v1/peers'),
+    ['/peer/v2/resolve-session', '/peer/v2/resolve-session', '/peer/v2/deliver', '/peer/v2/resolve-session', '/peer/v2/deliver']);
+  const runs = await fixture.runs();
+  assert.equal(runs.length, 1);
+  assert.deepEqual((await messages(fixture)).map((item) => [item.pid, /Made-up slow wake text/.test(item.text)]), [[runs[0].pid, true]]);
+  assert.equal(member.writes.length, 1);
+});
