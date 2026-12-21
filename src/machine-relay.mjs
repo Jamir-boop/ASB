@@ -26,6 +26,8 @@ const LIST_MS = 5_000;
 const RELAY_DELIVER_MS = 8_000;
 const RELAY_LIST_MS = 3_000;
 const MEMBER_POST_MS = 10_000;
+// The relay write to the target (5 s) and its 150 ms flush must end this long before the member deadline.
+const RELAY_WRITE_MS = 5_500;
 // Exact member receipts: the life of a send attempt, the attempts kept, the controls of one attempt, and the time limits.
 const ATTEMPT_MS = 30 * 60_000;
 const ATTEMPTS = 1024;
@@ -451,7 +453,8 @@ export function createRelaySupervisor({ group, port, sourceToken, root = ROOT, e
       if (!validResolveRequest(value, selfId())) return INVALID;
       const unavailable = (reason) => ({ status: 200, body: { api: 2, outcome: 'unavailable', reason } });
       let bound;
-      try { bound = await bindTarget({ reference: formatReference({ machineId: selfId(), ...value.target }), msgId: randomUUID(), remainingMs: 0 }); }
+      // `wakeReady`: a closed local Claude Desktop session that the engine can wake for the deliver is ready too. Nothing starts here.
+      try { bound = await bindTarget({ reference: formatReference({ machineId: selfId(), ...value.target }), msgId: randomUUID(), remainingMs: 0, wakeReady: true }); }
       catch { return unavailable('target-unavailable'); }
       if (bound?.ok !== true) return unavailable(EXACT_REASONS.includes(bound?.code) ? bound.code : 'target-unavailable');
       if (!relay) return unavailable('relay-unavailable');
@@ -467,11 +470,14 @@ export function createRelaySupervisor({ group, port, sourceToken, root = ROOT, e
       const reply = (outcome, reason) => ({ status: 200, body: { api: 2, msgId, outcome, ...(reason ? { reason } : {}) } });
       const deadline = now() + Math.min(value.remainingMs - 500, RELAY_DELIVER_MS);
       let bound;
-      try { bound = await bindTarget({ reference: formatReference({ machineId: selfId(), ...value.target }), msgId, remainingMs: Math.max(0, deadline - now()) }); }
+      // `wakeWithinMs`: the engine can wake a closed Desktop session only in the time before the relay write.
+      const bindAtMs = now();
+      try { bound = await bindTarget({ reference: formatReference({ machineId: selfId(), ...value.target }), msgId, remainingMs: Math.max(0, deadline - bindAtMs),
+        wakeWithinMs: Math.max(0, deadline - RELAY_WRITE_MS - bindAtMs) }); }
       catch { return reply('not-sent', 'target-unavailable'); }
       if (bound?.ok !== true) return reply('not-sent', EXACT_REASONS.includes(bound?.code) ? bound.code : 'target-unavailable');
       // The relay write (5 s and the 150 ms flush) must end before the member deadline.
-      const expiresAtMs = Math.min(bound.binding.expiresAtMs, deadline - 5_500);
+      const expiresAtMs = Math.min(bound.binding.expiresAtMs, deadline - RELAY_WRITE_MS);
       if (expiresAtMs <= now()) return reply('not-sent', 'binding-expired');
       if (!relay) return reply('not-sent', 'relay-unavailable');
       try {

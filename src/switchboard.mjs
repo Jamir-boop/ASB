@@ -1707,14 +1707,25 @@ export function createSwitchboardServer(options = {}) {
   // Wake on send: when the bind of a send finds no live receiver for a closed Desktop app row that ASB can wake, ASB wakes it (the
   // same limits as an open), waits for its hidden process, and binds once more. Busy and stopping are a wait inside the budget.
   // A check with no time to send (remainingMs 0, for example the next-step card of each scan) never starts a process.
+  // The member relay asks with `wakeReady` (its read-only resolve: such a row is ready, and nothing starts) and `wakeWithinMs` (its
+  // deliver: the time before its relay write; when that ends, the answer is binding-expired, a reason that every sender knows).
   const bindOrWake = async (request, context, bind) => {
     const first = await bind();
-    if (first?.ok === true || first?.code !== 'not-live' || !(request.remainingMs > 0)) return first;
+    if (first?.ok === true || first?.code !== 'not-live') return first;
     const row = context.threads.find((item) => !item.remote && item.reference === request.reference);
     if (!row || row.provider !== 'claude-desktop-code' || row.surface !== 'app') return first;
+    // The same rule as the row's canMessage: canWake from the scan, and the wake config now.
+    const wakeReady = async () => row.canWake === true && Boolean(wakeSource(row, context.sources, await desktopWake.config().catch(() => null)));
+    if (!(request.remainingMs > 0)) return request.wakeReady === true && await wakeReady() ? { apiVersion: 1, ok: true, wakeReady: true } : first;
     const refusedWake = (message) => ({ apiVersion: 1, ok: false, code: 'wake-refused', message });
+    const outOfTime = Number.isFinite(request.wakeWithinMs)
+      ? () => ({ apiVersion: 1, ok: false, code: 'binding-expired', message: notSentMessage('binding-expired') })
+      : () => refusedWake('ASB could not start this session in time. Try again in a moment.');
+    const budgetMs = Math.min(options.wakeWaitMs ?? WAKE_WAIT_MS, request.wakeWithinMs ?? Infinity);
+    // Too little time to wake and bind: no process starts.
+    if (budgetMs <= WAKE_POLL_MS) return await wakeReady() ? outOfTime() : first;
     const owned = () => (row[CLI_SESSION_IDS] ?? []).some((id) => desktopWake.ownedProcess?.(id));
-    const endAtMs = Date.now() + (options.wakeWaitMs ?? WAKE_WAIT_MS);
+    const endAtMs = Date.now() + budgetMs;
     let started = false;
     for (;;) {
       // One start for each send: a process that ends before it takes the message is not started again.
@@ -1729,7 +1740,7 @@ export function createSwitchboardServer(options = {}) {
         // Another process of the session, not one that ASB started: no wake can make it take the message.
         if (woken.result === 'live' && !owned()) return bound;
       }
-      if (Date.now() + WAKE_POLL_MS >= endAtMs) return refusedWake('ASB could not start this session in time. Try again in a moment.');
+      if (Date.now() + WAKE_POLL_MS >= endAtMs) return outOfTime();
       await delay(WAKE_POLL_MS);
     }
   };
@@ -2130,8 +2141,9 @@ export function createSwitchboardServer(options = {}) {
     stop: async () => { await backup?.stop(); await (usage?.stop() ?? Promise.resolve()); },
     // For tests: the running usage scan, with its saves.
     idle: () => usage?.idle() ?? Promise.resolve() };
-  // The receiving side of an exact member send (src/machine-relay.mjs): this engine's own binding, from the cached rows.
-  server.bindMemberTarget = async (request) => bindMemberTarget(request, await referenceContext(await server.dashboardForRequest()), { ...boundIo, targetHomes });
+  // The receiving side of an exact member send (src/machine-relay.mjs): this engine's own binding, from the cached rows, with the
+  // wake on send of a closed Desktop session (bindOrWake).
+  server.bindMemberTarget = (request) => defaultBinder(request);
   const close = server.close.bind(server);
   server.close = (...args) => {
     const result = close(...args);

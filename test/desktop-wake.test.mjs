@@ -13,7 +13,11 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { WAKES_PER_HOUR_ALL, createDesktopWake, readWakeConfig, wakeBinary } from '../src/desktop-wake.mjs';
 import { boardSummary } from '../scripts/asb-connector.mjs';
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
 import { exportLocalSessions } from '../src/machine-peers.mjs';
+import { createRelaySupervisor } from '../src/machine-relay.mjs';
+import { parseReference } from '../src/session-references.mjs';
 import { buildSwitchboardDashboard, createSwitchboardServer } from '../src/switchboard.mjs';
 import { loadSwitchboardClaudeThreads } from '../src/claude-remote-data.mjs';
 import { processStart } from '../src/claude-registry.mjs';
@@ -684,4 +688,125 @@ test('without the wake config a Desktop row keeps the not-live reason, text, and
   const reply = await board.send(target, 'Made-up text');
   assert.deepEqual([reply.status, reply.body], [409, { error: 'Open the session on the PC to send a message.' }]);
   assert.equal((await fixture.runs()).length, 0);
+});
+
+// The member side of an exact send from another machine (src/machine-relay.mjs, /peer/v2/resolve-session and /peer/v2/deliver), with
+// the engine's own binder and a stand-in relay process: its bound write goes to the bound socket, as relay.js writes to the session.
+const OTHER_MACHINE = 'fedcba9876543210';
+async function memberRelay(t, board) {
+  const dir = await folder(t);
+  await mkdir(path.join(dir, 'bridge', 'dist'), { recursive: true });
+  await mkdir(path.join(dir, 'bin'));
+  await writeFile(path.join(dir, 'bridge', 'dist', 'relay.js'), '');
+  for (const name of ['bun', 'cat']) await writeFile(path.join(dir, 'bin', name), '#!/bin/sh\n', { mode: 0o755 });
+  const writes = [];
+  const relayServer = http.createServer(async (request, response) => {
+    let text = '';
+    for await (const chunk of request) text += chunk;
+    response.setHeader('content-type', 'application/json');
+    if (request.method !== 'POST' || request.url !== '/deliver-bound') return response.end(JSON.stringify({ peers: [] }));
+    const { binding, message } = JSON.parse(text);
+    writes.push(binding);
+    await new Promise((resolve, reject) => {
+      const connection = net.connect(binding.messagingSocketPath, () => connection.end(message.text));
+      connection.on('error', reject);
+      connection.on('close', resolve);
+    });
+    response.end(JSON.stringify({ outcome: 'submitted' }));
+  });
+  const port = await listen(relayServer);
+  t.after(() => close(relayServer));
+  const states = [{ online: true, member: { machineId: OTHER_MACHINE, name: 'other', certFingerprint: OTHER_MACHINE + 'f'.repeat(48),
+    addresses: [{ kind: 'lan', address: '10.0.0.2' }], port: 4630 } }];
+  const group = { states, self: () => ({ machineId: '1234567890abcdef', name: 'test' }), selfName: () => 'test', peerStates: () => states, tls: async () => ({}) };
+  const relay = createRelaySupervisor({ group, port: 4659, sourceToken: 'token', root: dir, platform: 'linux', log: () => {}, firstLineMs: 2000, stopMs: 50,
+    env: { PATH: path.join(dir, 'bin'), XDG_RUNTIME_DIR: path.join(dir, 'run') }, request: async () => { throw new Error('offline'); },
+    bindTarget: (request) => board.server.bindMemberTarget(request),
+    spawn: () => {
+      const child = new EventEmitter();
+      Object.assign(child, { stdin: new PassThrough(), stdout: new PassThrough(), exitCode: null, signalCode: null });
+      child.kill = () => { setImmediate(() => { child.exitCode = 0; child.stdout.end(); child.emit('exit', 0, null); }); return true; };
+      setImmediate(() => child.stdout.write(`${JSON.stringify({ port, token: 'e'.repeat(64) })}\n`));
+      return child;
+    } });
+  t.after(() => relay.stop());
+  await relay.start();
+  assert.equal(relay.running(), true);
+  const caller = OTHER_MACHINE + 'f'.repeat(48);
+  const targetOf = (row) => { const { sourceId, scopeTag, type, appId } = parseReference(row.reference); return { sourceId, scopeTag, type, appId }; };
+  const resolve = (row) => relay.peerResolveExact({ api: 2, target: targetOf(row) }, caller);
+  const deliver = async (row, text, remainingMs = 9_000) => {
+    const msgId = randomUUID();
+    const startedAtMs = Date.now();
+    const reply = await relay.peerDeliverExact({ api: 2, target: targetOf(row), message: { msgId, text, hopChain: [] }, remainingMs,
+      sender: { machineId: OTHER_MACHINE, sessionId: randomUUID(), name: 'made-up-codex', mode: 'prompting', agent: 'codex' } }, caller);
+    return { ...reply, msgId, elapsedMs: Date.now() - startedAtMs };
+  };
+  return { resolve, deliver, writes };
+}
+
+test('another machine resolves a closed Desktop row that ASB can wake as ready, and its deliver wakes it once', linux, async (t) => {
+  const fixture = await setup(t);
+  const wake = wakeFor(fixture, [], { idleMs: 20_000 });
+  t.after(() => wake.close());
+  const target = thread(fixture);
+  const board = await messaging(t, fixture, { wake, threads: [target] });
+  const dashboard = await board.dashboard();
+  const [row] = dashboard.threads;
+  // The group export (src/machine-group.mjs) copies these two row fields for other machines: the row can take a message.
+  assert.deepEqual([row.canMessage, row.messageReason], [true, undefined]);
+  assert.equal('canWake' in exportLocalSessions(dashboard, {}).rows[0], false);
+  const peer = await memberRelay(t, board);
+  // The read-only resolve: ready, and no process starts.
+  assert.deepEqual(await peer.resolve(row), { status: 200, body: { api: 2, outcome: 'ready' } });
+  await delay(300);
+  assert.deepEqual(await fixture.runs(), []);
+  assert.equal(wake.ownedProcess(target.cliSessionId), null);
+  const reply = await peer.deliver(row, 'Made-up member relay');
+  assert.deepEqual(reply.body, { api: 2, msgId: reply.msgId, outcome: 'submitted' });
+  t.diagnostic(`member deliver to submitted with the fake binary: ${reply.elapsedMs} ms`);
+  const runs = await fixture.runs();
+  assert.equal(runs.length, 1);
+  assert.deepEqual((await messages(fixture)).map((item) => [item.pid, /Made-up member relay/.test(item.text)]), [[runs[0].pid, true]]);
+  assert.equal(Object.hasOwn(peer.writes[0], 'hostSessionId'), false);
+  // While it runs, the resolve is ready through its live record.
+  assert.deepEqual(await peer.resolve(row), { status: 200, body: { api: 2, outcome: 'ready' } });
+});
+
+test('a member deliver with too little time for the wake is not-sent binding-expired, never unknown', linux, async (t) => {
+  const fixture = await setup(t);
+  await writeFile(path.join(fixture.home, 'mode.json'), JSON.stringify({ listenDelayMs: 3000 }));
+  const wake = wakeFor(fixture, [], { idleMs: 20_000 });
+  t.after(() => wake.close());
+  const target = thread(fixture);
+  const board = await messaging(t, fixture, { wake, threads: [target] });
+  const [row] = (await board.dashboard()).threads;
+  const peer = await memberRelay(t, board);
+  // 6.1 s: 100 ms before the 5.5 s relay write margin. No process starts.
+  const short = await peer.deliver(row, 'Made-up short', 6_100);
+  assert.deepEqual(short.body, { api: 2, msgId: short.msgId, outcome: 'not-sent', reason: 'binding-expired' });
+  assert.deepEqual(await fixture.runs(), []);
+  // 7 s: about 1 s to wake, and this process takes 3 s to listen. One process starts; nothing is sent.
+  const late = await peer.deliver(row, 'Made-up late', 7_000);
+  assert.deepEqual(late.body, { api: 2, msgId: late.msgId, outcome: 'not-sent', reason: 'binding-expired' });
+  assert.ok(late.elapsedMs < 2_000, `${late.elapsedMs} ms`);
+  assert.equal((await fixture.runs()).length, 1);
+  assert.deepEqual(await messages(fixture), []);
+  assert.deepEqual(peer.writes, []);
+});
+
+test('without the wake config another machine gets not-live from the resolve and the deliver', linux, async (t) => {
+  const fixture = await setup(t);
+  await rm(path.join(fixture.asbDir, 'wake.json'));
+  const wake = wakeFor(fixture, []);
+  const target = thread(fixture);
+  const board = await messaging(t, fixture, { wake, threads: [target] });
+  const dashboard = await board.dashboard();
+  const [row] = dashboard.threads;
+  assert.deepEqual([row.canMessage, row.messageReason], [false, 'not-live']);
+  const peer = await memberRelay(t, board);
+  assert.deepEqual(await peer.resolve(row), { status: 200, body: { api: 2, outcome: 'unavailable', reason: 'not-live' } });
+  const reply = await peer.deliver(row, 'Made-up text');
+  assert.deepEqual(reply.body, { api: 2, msgId: reply.msgId, outcome: 'not-sent', reason: 'not-live' });
+  assert.deepEqual(await fixture.runs(), []);
 });

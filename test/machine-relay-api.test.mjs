@@ -680,6 +680,7 @@ test('the member routes of an exact send bind first, clamp the deadline, and nev
   assert.equal(binds[0].reference, reference);
   assert.match(binds[0].msgId, /^[0-9a-f-]{36}$/);
   assert.equal(binds[0].remainingMs, 0);
+  assert.equal(binds[0].wakeReady, true);
   binder = async () => ({ apiVersion: 1, ok: false, code: 'not-live', message: 'x' });
   await check(f.supervisor.peerResolveExact({ api: 2, target: target() }, caller), unavailable('not-live'));
   binder = async () => ({ apiVersion: 1, ok: false, code: 'caller-unregistered', message: 'x' });
@@ -706,7 +707,7 @@ test('the member routes of an exact send bind first, clamp the deadline, and nev
     procStart: '50', messagingSocketPath: '/synthetic/5.sock', msgId: request.msgId, expiresAtMs: clock + 10_000 } });
   await check(f.supervisor.peerDeliverExact(deliverBody(), caller), ok('not-sent', 'relay-unavailable'));
   // The member deadline is min(remainingMs - 500, 8 s); the binding must end 5.5 s before it.
-  assert.deepEqual(binds.at(-1), { reference, msgId: ID, remainingMs: 8_000 });
+  assert.deepEqual(binds.at(-1), { reference, msgId: ID, remainingMs: 8_000, wakeWithinMs: 2_500 });
   binds.length = 0;
   for (const remainingMs of [6_000, 500, 0]) await check(f.supervisor.peerDeliverExact({ ...deliverBody(), remainingMs }, caller), ok('not-sent', 'binding-expired'));
 
