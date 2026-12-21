@@ -2626,6 +2626,8 @@ CHAT_REFRESH_FAILED = "Showing the last loaded messages. Retrying."
 CHAT_EMPTY = "No messages yet."
 CHAT_OLDER = "Older turns are not shown."
 CHAT_TURN_CUT = "The rest of this reply is on the PC."
+JUMP_TO_LATEST = "Jump to latest"
+JUMP_TO_LATEST_NEW_REPLY = "New reply · Jump to latest"
 SEND_ONLY_NOTE = "Chat history is not read for Antigravity CLI sessions. Messages are typed into the session on the PC."
 CHAT_POLL_MS = 5_000
 CHAT_POLL_FAST_MS = 2_000
@@ -2698,35 +2700,19 @@ def chat_body(turn):
     return text.partition("\n")[2] if turn.get("fromPhone") else text
 
 
-def chat_day(day, today):
-    days = (today - day).days
-    if days == 0:
-        return "Today"
-    if days == 1:
-        return "Yesterday"
-    return day.strftime("%A") if 1 < days < 7 else f"{day.day} {day:%b}"
-
-
-def chat_time(stamp, today):
-    days = (today - stamp.date()).days
-    prefix = "" if days == 0 else stamp.strftime("%a ") if 0 < days < 7 else f"{stamp.day} {stamp:%b} "
-    return prefix + stamp.strftime("%H:%M")
-
-
 def chat_mine(turn):
     return not isinstance(turn, list) and (turn.get("fromPhone") or turn["role"] == "user")
 
 
-def chat_new_count(previous, turns):
-    count = 0
+def chat_new_reply(previous, turns):
+    """Android hasNewChatReply: a poll that only drops old turns, adds owner turns, or changes tools is not a new reply."""
     old = list(previous)
     for turn in turns:
         if turn["role"] in ("peer", "assistant") and not turn.get("fromPhone"):
             if turn not in old:
-                count += 1
-            else:
-                old.remove(turn)
-    return count
+                return True
+            old.remove(turn)
+    return False
 
 
 ACTIVITY_NO_ENGINE = "The ASB engine does not answer.\nStart it in a terminal:"
@@ -9563,19 +9549,20 @@ tooltip.background {{ background-color: {tip_surface}; color: {colors['text']};
 {base} .asb-chat .chat-body {{ font-family: monospace; font-size: {14 * scale:g}px; line-height: {22 * scale:g}px; }}
 {base} .asb-chat .chat-more {{ font-size: {11 * scale:g}px; }}
 {base} .asb-chat .chat-peer {{ font-weight: 600; }}
-{base} .asb-chat .chat-day {{ font-size: {11 * scale:g}px; color: {palette['muted']}; }}
-{base} .asb-chat .chat-bubble {{ background: {chat_palette['track']}; padding: 4px 8px; border-radius: 6px 6px 6px 1px; }}
-{base} .asb-chat .chat-mine {{ background: {palette['accent']}; border-radius: 6px 6px 1px 6px; }}
-{base} .asb-chat .chat-mine label {{ color: {palette['background']}; }}
-{base} .asb-chat .chat-mine button label {{ color: {palette['text']}; }}
-{base} .asb-chat .chat-mine button {{ background: {palette['background']}; padding: 3px 6px; }}
-{base} .asb-chat .chat-field {{ background: {chat_palette['track']}; border-radius: 24px; border: 1px solid {chat_palette['divider']}; }}
+{base} .asb-chat .chat-yours {{ border-left: 2px solid {palette['accent']}; padding-left: 4px; }}
+{base} .asb-chat .chat-note.chat-you, {base} .asb-chat .chat-older label {{ color: {palette['accent']}; }}
+{base} .asb-chat .chat-older label {{ font-size: {12 * scale:g}px; line-height: {18 * scale:g}px; }}
+{base} .asb-chat .chat-jump {{ background: {palette['background']}; color: {palette['accent']}; border: 1px solid {chat_palette['popup']};
+    border-radius: 99px; min-width: 48px; min-height: 48px; padding: 0; }}
+{base} .asb-chat .chat-jump-dot {{ background: {palette['accent']}; border: 2px solid {palette['background']}; border-radius: 99px; }}
+{base} .asb-chat .chat-field {{ background: {chat_palette['track']}; border-radius: 24px; border: 1px solid {chat_palette['popup']}; }}
+{base} .asb-chat .chat-field:focus-within {{ border-color: {palette['muted']}; }}
 {base} .asb-chat textview, {base} .asb-chat textview text, {base} .asb-chat .chat-placeholder {{ background: transparent; color: {palette['text']}; font-size: {14 * scale:g}px; line-height: {20 * scale:g}px; }}
 {base} .asb-chat .chat-placeholder {{ color: {palette['muted']}; }}
-{base} .asb-chat .chat-error, {base} .asb-chat .chat-error .chat-note {{ color: {contrast_floor('#d34b41', palette['text'], palette['background'])}; }}
+{base} .asb-chat .chat-error, {base} .asb-chat .chat-error .chat-note, {base} .asb-chat .chat-older.chat-error label {{ color: {contrast_floor('#d34b41', palette['text'], palette['background'])}; }}
 {base} .asb-chat .chat-status.chat-error {{ font-size: {13 * scale:g}px; line-height: {20 * scale:g}px; }}
-{base} .asb-chat .chat-new {{ background: {palette['background']}; border: 1px solid {palette['accent']}; border-radius: 99px; }}
 {base} .asb-chat .suggested-action:not(:disabled) {{ background: {palette['accent']}; color: {palette['background']}; }}
+{base} .asb-chat .chat-send:disabled {{ background: {chat_palette['track']}; color: {contrast_floor(palette['muted'], palette['text'], chat_palette['track'], 4.5)}; }}
 """
         self.badge_colors.clear()
         self.badge_css.load_from_string("")
@@ -17526,9 +17513,8 @@ class RemoteChat(Gtk.Box, ThreadBlocks):
         self.loading = self.queued = self.preedit = False
         self.latest, self.prefix = None, []
         self.pending = board.chat_outboxes.setdefault(row["id"], [])
-        self.pinned, self.last_value, self.new_count = True, 0, 0
-        self.inset = 42
-        self.render_state = self.newest = None
+        self.pinned, self.last_value, self.new_reply = True, 0, False
+        self.render_state = None
         self.anchor = self.surface_handler = None
         self.active = False
         self.connect("map", self.mapped)
@@ -17537,7 +17523,6 @@ class RemoteChat(Gtk.Box, ThreadBlocks):
         self.thread_entries, self.thread_lo, self.thread_hi = [], 0, -1
         self.open_runs = set()
         self.stale = False
-        self.today = datetime.now().date()
         head = Gtk.Box(spacing=8, height_request=64, margin_start=12, margin_end=4)
         self.dot = board.chip_dot()
         head.append(self.dot)
@@ -17562,8 +17547,10 @@ class RemoteChat(Gtk.Box, ThreadBlocks):
         self.error.set_margin_top(16)
         self.older = Gtk.Button(label="Show older turns", visible=False)
         self.older.add_css_class("flat")
+        self.older.add_css_class("chat-older")
         self.older.connect("clicked", lambda *_: self.fetch(self.cursor))
-        self.blocks = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        # Android ChatScreen: one full-width row per turn, 10 px apart, a divider above each turn but the first.
+        self.blocks = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         feed = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin_top=16, margin_bottom=16)
         feed.append(self.older)
         self.history_note = self.note(feed)
@@ -17571,15 +17558,21 @@ class RemoteChat(Gtk.Box, ThreadBlocks):
         feed.append(self.blocks)
         self.scroll = Gtk.ScrolledWindow(child=feed, vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
         viewport = Gtk.Overlay(child=self.scroll, vexpand=True)
-        self.jump = Gtk.Button(visible=False, valign=Gtk.Align.END, halign=Gtk.Align.CENTER, margin_bottom=10)
-        self.jump.add_css_class("chat-new")
-        self.jump.connect("clicked", self.to_bottom)
+        # Android JumpToLatestArrow: a round arrow at the bottom end while the list is not at its end, with a dot for a new reply.
+        self.jump_button = Gtk.Button(child=Gtk.Image(icon_name="go-down-symbolic", pixel_size=24), tooltip_text=JUMP_TO_LATEST)
+        self.jump_button.add_css_class("chat-jump")
+        self.jump_button.connect("clicked", self.to_bottom)
+        self.jump_dot = Gtk.Box(width_request=10, height_request=10, halign=Gtk.Align.END, valign=Gtk.Align.START,
+                                visible=False, can_target=False)
+        self.jump_dot.add_css_class("chat-jump-dot")
+        self.jump = Gtk.Overlay(child=self.jump_button, visible=False, valign=Gtk.Align.END, halign=Gtk.Align.END,
+                                margin_end=12, margin_bottom=4)
+        self.jump.add_overlay(self.jump_dot)
         viewport.add_overlay(self.jump)
         self.append(viewport)
         self.adjustment = self.scroll.get_vadjustment()
         self.adjustment.connect("value-changed", self.scrolled)
         self.adjustment.connect("changed", self.resized)
-        self.scroll.get_hadjustment().connect("changed", self.resize_bubbles)
         footer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin_start=16, margin_end=16,
                          margin_top=8, margin_bottom=8)
         self.append(footer)
@@ -17587,9 +17580,11 @@ class RemoteChat(Gtk.Box, ThreadBlocks):
         self.counter = self.note(footer)
         self.counter.set_xalign(1)
         self.limit_note = self.note(footer)
-        self.delivery = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, halign=Gtk.Align.END)
+        # The send state line sits above the field, as in Android Composer.kt.
+        self.delivery = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        footer.append(self.delivery)
         self.status = self.note(self.delivery)
-        self.status.set_xalign(1)
+        self.status.add_css_class("chat-status")
         self.actions = Gtk.Box(spacing=4)
         self.delivery.append(self.actions)
         self.retry_button = Gtk.Button()
@@ -17601,7 +17596,7 @@ class RemoteChat(Gtk.Box, ThreadBlocks):
         for button in (self.retry_button, self.edit_button, self.dismiss_button):
             self.actions.append(button)
         self.footer_note = self.note(footer)
-        composer = Gtk.Box(spacing=8)
+        self.composer = composer = Gtk.Box(spacing=8)
         self.entry = Gtk.TextView(wrap_mode=Gtk.WrapMode.WORD_CHAR, top_margin=12, bottom_margin=12, left_margin=16, right_margin=16)
         keys = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
         keys.connect("key-pressed", self.entry_key)
@@ -17622,6 +17617,7 @@ class RemoteChat(Gtk.Box, ThreadBlocks):
         self.send_button.update_property([Gtk.AccessibleProperty.LABEL], ["Send"])
         self.send_button.add_css_class("circular")
         self.send_button.add_css_class("suggested-action")
+        self.send_button.add_css_class("chat-send")
         self.send_button.connect("clicked", lambda *_: self.send())
         composer.append(self.send_button)
         footer.append(composer)
@@ -17713,23 +17709,23 @@ class RemoteChat(Gtk.Box, ThreadBlocks):
     def sync_entry(self):
         enabled = self.row.get("canMessage") is True and (self.row.get("chat") is True or self.send_only)
         machine = self.row.get("machineName") or "another machine"
-        hint = "Write a message" if enabled else "This session cannot get messages."
-        reason = self.row.get("messageReason")
         note = SEND_ONLY_NOTE if self.send_only else ""
-        if not enabled and reason == "not-live":
-            note = f"Open this session on {machine} to reply."
-        elif not enabled and reason == "relay":
-            note = "The ASB message relay is not running on the PC."
+        if not enabled:
+            # Android shows no composer then, only the reason line.
+            note = {"not-live": f"Open this session on {machine} to reply.",
+                    "relay": "The ASB message relay is not running on the PC."}.get(self.row.get("messageReason"),
+                                                                                    "This session cannot get messages.")
         self.show_note(self.footer_note, note)
+        self.composer.set_visible(enabled)
         count = self.buffer.get_char_count()
         counter, warning = draft_notes(count, self.limit)
         self.show_note(self.counter, counter, count >= self.limit)
         count_label = f"{self.limit:,} character limit reached" if count == self.limit else counter
         self.counter.update_property([Gtk.AccessibleProperty.LABEL], [count_label])
         self.show_note(self.limit_note, warning, True)
-        self.placeholder.set_text(hint)
+        self.placeholder.set_text("Write a message")
         self.placeholder.set_visible(not count and not self.preedit)
-        self.entry.update_property([Gtk.AccessibleProperty.LABEL], [f"Message to {machine}" if enabled else hint])
+        self.entry.update_property([Gtk.AccessibleProperty.LABEL], [f"Message to {machine}"])
         self.entry.set_sensitive(enabled)
         busy = self.pending and self.pending[-1]["delivery"] != "sent"
         self.send_button.set_tooltip_text("Send" if self.buffer.props.text.strip() else "Write a message first")
@@ -17829,6 +17825,7 @@ class RemoteChat(Gtk.Box, ThreadBlocks):
         if before:
             self.older.set_sensitive(False)
             self.older.set_label("Loading...")
+            self.older.remove_css_class("chat-error")
         route = self.path + "/chat?tools=1" + ("&before=" + quote(before, safe="") if before else "")
 
         def finished(result, error):
@@ -17840,6 +17837,8 @@ class RemoteChat(Gtk.Box, ThreadBlocks):
             if before:
                 self.older.set_sensitive(True)
                 self.older.set_label("Cannot load older turns. Tap to retry." if error else "Show older turns")
+                if error:
+                    self.older.add_css_class("chat-error")
             if not error:
                 if self.error.get_visible():
                     self.show_note(self.error, "")
@@ -17870,11 +17869,8 @@ class RemoteChat(Gtk.Box, ThreadBlocks):
             self.prefix = turns + self.prefix
         else:
             if self.latest is not None and self.latest != turns:
-                if not self.pinned:
-                    self.new_count += chat_new_count(self.latest, turns)
-                    if self.new_count:
-                        self.jump.set_label("1 new message" if self.new_count == 1 else f"{self.new_count} new messages")
-                        self.jump.set_visible(True)
+                if not self.pinned and chat_new_reply(self.latest, turns):
+                    self.new_reply = True
                 if self.prefix:
                     self.prefix.extend(chat_moved(self.latest, turns))
             self.latest = turns
@@ -17894,6 +17890,7 @@ class RemoteChat(Gtk.Box, ThreadBlocks):
             self.cursor, self.more = result.get("older"), result.get("more", False)
         self.prefix, self.cursor, self.more = fit_chat_history(self.prefix, self.latest, self.cursor, self.more)
         self.render(before=before)
+        self.sync_jump()
 
     def at_end(self):
         adj = self.adjustment
@@ -17902,38 +17899,40 @@ class RemoteChat(Gtk.Box, ThreadBlocks):
     def to_bottom(self, *_args):
         self.pinned = True
         self.adjustment.set_value(self.adjustment.get_upper())
-        self.new_count = 0
-        self.jump.set_visible(False)
+        self.sync_jump()
+
+    def sync_jump(self):
+        shown = bool(self.thread_entries) and not self.at_end()
+        self.new_reply = self.new_reply and shown
+        self.jump.set_visible(shown)
+        self.jump_dot.set_visible(self.new_reply)
+        self.jump_button.update_property([Gtk.AccessibleProperty.LABEL],
+                                         [JUMP_TO_LATEST_NEW_REPLY if self.new_reply else JUMP_TO_LATEST])
 
     def scrolled(self, adj):
         value = adj.get_value()
         if self.anchor is None:
             if self.at_end():
                 self.pinned = True
-                self.new_count = 0
-                self.jump.set_visible(False)
             elif value < self.last_value:
                 self.pinned = False
         self.last_value = value
+        self.sync_jump()
 
     def resized(self, adj):
+        value = adj.get_value()
         if self.anchor is not None:
             adj.set_value(adj.get_upper() - self.anchor)
         elif self.pinned:
             adj.set_value(adj.get_upper())
+        if adj.get_value() != value:
+            # GTK emits "changed" inside the scroll's allocation, where the viewport misses the new value: allocate it again.
+            GLib.idle_add(self.reallocate)
+        self.sync_jump()
 
-    def resize_bubbles(self, adj):
-        # The near edge has a 12 px inset. Reserve the rest of 15% on the far edge.
-        inset = max(12, math.ceil(adj.get_page_size() * .15) - 12)
-        if inset == self.inset:
-            return
-        self.inset = inset
-        for block in self.blocks:
-            bubble = block.get_last_child()
-            if bubble.has_css_class("chat-mine"):
-                bubble.set_margin_start(inset)
-            elif bubble.has_css_class("chat-bubble"):
-                bubble.set_margin_end(inset)
+    def reallocate(self):
+        self.scroll.get_child().queue_allocate()
+        return False
 
     def sync_delivery(self):
         item = self.pending[-1] if self.pending else {}
@@ -17941,16 +17940,16 @@ class RemoteChat(Gtk.Box, ThreadBlocks):
         failed = state in ("unknown", "failed")
         self.actions.set_visible(failed)
         self.retry_button.set_label("Send again" if state == "unknown" else "Retry")
+        # Android Composer.note: a failure shows the engine's text, else MESSAGE_FAILED.
         if state == "sending":
-            text = MESSAGE_SENDING + "…"
+            text = MESSAGE_SENDING
         elif failed:
-            text = "May have been sent." if state == "unknown" else "Not sent."
+            text = item.get("reason") or MESSAGE_FAILED
         elif state == "sent":
             text = MESSAGE_SENT_AT_PROMPT if self.send_only else MESSAGE_SENT_WORKING if self.row.get("state") == "working" else MESSAGE_SENT
         else:
-            text = "Sent"
-        self.show_note(self.status, text)
-        self.status.set_tooltip_text(item.get("reason") if state == "failed" else None)
+            text = ""
+        self.show_note(self.status, text, failed)
 
     def render(self, before=None):
         turns = self.prefix + (self.latest or []) + self.pending
@@ -17959,10 +17958,9 @@ class RemoteChat(Gtk.Box, ThreadBlocks):
             turns = turns[positions[-CHAT_HISTORY_LIMIT]:]
         entries = chat_entries(turns)
         stale = self.error.get_visible()
-        today = datetime.now().date()
         note = CHAT_EMPTY if self.latest is not None and not entries else CHAT_OLDER if self.more and not self.cursor else ""
         state = (bool(self.cursor), note, self.pending[-1]["delivery"] if self.pending else None, self.send_only, self.row.get("state"))
-        if entries == self.thread_entries and self.stale == stale and today == self.today and state == self.render_state:
+        if entries == self.thread_entries and self.stale == stale and state == self.render_state:
             return
         self.render_state = state
         adj = self.adjustment
@@ -17970,27 +17968,24 @@ class RemoteChat(Gtk.Box, ThreadBlocks):
             self.anchor = adj.get_upper() - adj.get_value()
             self.pinned = False
         self.older.set_visible(bool(self.cursor))
+        # Android: CHAT_OLDER centered at the transcript inset, CHAT_EMPTY at the start with 16 px.
+        self.history_note.set_xalign(.5 if note == CHAT_OLDER else 0)
+        self.history_note.set_margin_start(12 if note == CHAT_OLDER else 16)
+        self.history_note.set_margin_end(12 if note == CHAT_OLDER else 16)
         self.show_note(self.history_note, note)
         self.sync_delivery()
         if self.fill_idle:
             GLib.source_remove(self.fill_idle)
         keep = 0
-        if not self.thread_lo and today == self.today:
+        if not self.thread_lo:
             for old, new in zip(self.thread_entries[:self.thread_hi + 1], entries):
                 if old != new or (stale != self.stale and isinstance(old, list)):
                     break
                 keep += 1
-        self.today = today
-        newest = next((i for i in reversed(range(len(entries))) if chat_mine(entries[i])), None)
-        if self.delivery.get_parent() and (newest is None or newest != self.newest or newest >= keep):
-            self.delivery.get_parent().remove(self.delivery)
-        self.newest = newest
         while self.thread_hi >= max(keep, self.thread_lo):
             self.blocks.remove(self.blocks.get_last_child())
             self.thread_hi -= 1
         self.thread_entries, self.stale = entries, stale
-        if newest is not None and newest < keep and not self.delivery.get_parent():
-            self.blocks.observe_children().get_item(newest).get_last_child().append(self.delivery)
         self.thread_hi = (keep or len(entries)) - 1
         self.thread_lo = 0 if keep else len(entries)
         self.fill_thread(1 if keep else -1, self.scroll.get_height(), self.scroll.get_width() or 360)
@@ -18021,56 +18016,39 @@ class RemoteChat(Gtk.Box, ThreadBlocks):
             return CHAT_APPS.get(self.row.get("provider"), "Assistant")
         return f"Peer · {entry['name']}" if entry.get("name") else "Peer"
 
-    @staticmethod
-    def stamp(entry):
-        if isinstance(entry, list):
-            entry = entry[0]
-        try:
-            return datetime.fromtimestamp(entry["atMs"] / 1000)
-        except (KeyError, TypeError, OverflowError, ValueError, OSError):
-            return None
-
     def add_thread_block(self, index, front, width):
         entry = self.thread_entries[index]
         previous = self.thread_entries[index - 1] if index else None
-        block = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, margin_top=6 if index else 0)
-        stamp = self.stamp(entry)
-        last = self.stamp(previous) if previous else None
-        same_day = (stamp and stamp.date()) == (last and last.date())
-        if stamp and not same_day:
-            day = Gtk.Box(spacing=8, margin_start=12, margin_end=12, margin_bottom=6)
-            day.append(Gtk.Separator(hexpand=True, valign=Gtk.Align.CENTER))
-            day.append(label(chat_day(stamp.date(), self.today), "chat-day"))
-            day.append(Gtk.Separator(hexpand=True, valign=Gtk.Align.CENTER))
-            block.append(day)
-        if isinstance(entry, list):
-            block.append(self.tool_run(entry, 20 if previous and previous["role"] == "assistant" else 12))
+        tools = isinstance(entry, list)
+        after_assistant = tools and previous is not None and previous["role"] == "assistant"
+        block = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        # Android entryShowsLeadingDivider, turnDividerTop, and turnDividerBottom.
+        if index and not after_assistant:
+            block.append(Gtk.Separator(margin_start=12, margin_end=12, margin_top=0 if tools else 6, margin_bottom=10))
+        if tools:
+            block.append(self.tool_run(entry, 20 if after_assistant else 12))
         else:
             mine = chat_mine(entry)
             who = self.sender(entry)
-            turn = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, halign=Gtk.Align.END if mine else Gtk.Align.START,
-                           margin_start=self.inset if mine else 12, margin_end=12 if mine else self.inset,
-                           focusable=True, tooltip_text=chat_time(stamp, self.today) if stamp else None)
-            turn.add_css_class("chat-bubble")
+            # Android ChatTurnRow: yours has a 2 px accent rule at 6 px and its text at 12 px (the CSS border and padding).
+            turn = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, margin_start=6 if mine else 12, margin_end=12, focusable=True)
             turn.update_property([Gtk.AccessibleProperty.LABEL], [who])
+            heading = label(who, "chat-note")
+            heading.set_ellipsize(Pango.EllipsizeMode.END)
             if mine:
-                turn.add_css_class("chat-mine")
-            if same_day and previous and not isinstance(previous, list) and self.sender(previous) == who:
-                block.set_margin_top(2)
-            else:
-                heading = label(who, "chat-note")
-                heading.set_ellipsize(Pango.EllipsizeMode.END)
-                if entry["role"] == "peer" and not mine:
-                    heading.add_css_class("chat-peer")
-                turn.append(heading)
+                turn.add_css_class("chat-yours")
+                heading.add_css_class("chat-you")
+            elif entry["role"] == "peer":
+                heading.add_css_class("chat-peer")
+            turn.append(heading)
             body = Gtk.Label(label=chat_body(entry), xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR,
-                             width_chars=1, max_width_chars=66, selectable=True)
+                             width_chars=1, selectable=True)
             body.add_css_class("chat-body")
             turn.append(body)
             if entry.get("cut"):
-                self.show_note(self.note(turn), CHAT_TURN_CUT)
-            if index == self.newest:
-                turn.append(self.delivery)
+                cut = self.note(turn)
+                cut.set_margin_top(4)
+                self.show_note(cut, CHAT_TURN_CUT)
             block.append(turn)
         if front:
             self.blocks.prepend(block)
