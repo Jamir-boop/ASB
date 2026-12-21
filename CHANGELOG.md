@@ -6,6 +6,8 @@ ASB has its own release series.
 
 - Fixed: ASB Bridge `0.15.4` keeps MiniMax Code sessions reachable after mcode closes the idle MCP server.
 - Fixed: Waiting agy and mcode messages survive a receiver restart.
+- Fixed: A message that a keeper types into an idle mcode session now ends delivered, not unknown, so senders do not send it again.
+- Fixed: The mcode Stop hook no longer deletes a waiting ASB Bridge message (mcode sessions without kitty remote control on Linux).
 
 ## ASB 1.25.0 - 2026-12-20
 
