@@ -4,7 +4,7 @@ import https from 'node:https';
 import { createSecureContext } from 'node:tls';
 import { promisify } from 'node:util';
 import { gunzip } from 'node:zlib';
-import { ACTION_AT, CLAUDE_QUESTION, MEMBER_FILES, OFFLINE_MEMBER, QUESTION_AT, byRowTime, rowEffortValue, rowModelValue, sessionKeyLookup, sessionMessageKeys, sortSessionMessages, switchboardRefreshInterval } from './switchboard.mjs';
+import { ACTION_AT, CLAUDE_QUESTION, MEMBER_BOARD_CHAT, MEMBER_FILES, MEMBER_PHONE_CHAT, MEMBER_PHONE_MESSAGE, OFFLINE_MEMBER, QUESTION_AT, byRowTime, rowEffortValue, rowModelValue, sessionKeyLookup, sessionMessageKeys, sortSessionMessages, switchboardRefreshInterval } from './switchboard.mjs';
 import { checkedApproval, checkedQuestions } from './claude-questions.mjs';
 import { SESSION_MESSAGE_WINDOW_MS } from './codex-data.mjs';
 import { formatCompactReference, rowReference, shortReference, validScopeTag } from './session-references.mjs';
@@ -165,7 +165,7 @@ export function validExport(value, member) {
   return { refreshIntervalMs: value.refreshIntervalMs === 2_000 ? 2_000 : 5_000, rows, keys, incoming,
     ...(phoneAnswers ? { phoneAnswers } : {}), ...(phoneMessages ? { phoneMessages } : {}), ...(phoneTools ? { phoneTools } : {}),
     ...(value.phoneFiles === true ? { phoneFiles: true } : {}),
-    ...(value.chatOlder === true ? { chatOlder: true } : {}) };
+    ...(value.boardChat === true ? { boardChat: true } : {}), ...(value.chatOlder === true ? { chatOlder: true } : {}) };
 }
 
 // Plan 13.4.3: add the rows of each member to this engine's dashboard, in place.
@@ -190,22 +190,23 @@ export function mergePeerRows(dashboard, peerStates, self, nowMs = Date.now()) {
       // A member row has no sourceName, so the host is the provider fallback.
       const sessionReference = shortReference(row);
       // The question and permission times are not row fields: the tracker reads them from QUESTION_AT and ACTION_AT, as for a local row.
-      // Contract P2b: the member's own canMessage/messageReason only while its message flag is on and it is online; its chat flag
-      // marks a Desktop row that the phone can show.
-      const memberMessage = flags?.message === true && typeof canMessage === 'boolean';
+      const boardChat = !offline && sessions.boardChat === true;
+      const memberMessage = (boardChat || flags?.message === true) && typeof canMessage === 'boolean';
       // Contract H1: a Desktop app row, or a Claude Code CLI row whose member set `chat`. Contract H2: an OpenCode row whose
       // member set `chat`. Contract H3: a Codex row whose member set `chat` (a resolvable rollout). An agy or Pi row whose member set `chat`.
-      const memberChat = flags?.chat === true && (row.provider === 'claude-desktop-code'
+      const reader = (row.provider === 'claude-desktop-code'
         ? (row.surface === 'app' || (row.surface === 'cli' && chat === true))
         : ['opencode', 'codex', 'antigravity', 'pi', 'mcode'].includes(row.provider) && chat === true);
       peerRows.push(Object.defineProperties({ ...row, ...reference, ...(compactReference ? { compactReference } : {}), ...(sessionReference ? { sessionReference } : {}), id: rowId(row.id),
         machineId: member.machineId, machineName: member.name, remote: true, globalId: `${member.machineId}:${row.id}`,
         remoteCache: false, canOpen: false, appDeepLink: '',
         ...(memberMessage ? { canMessage, ...(typeof messageReason === 'string' ? { messageReason } : {}) } : {}),
-        ...(memberMessage && canMessage === true && sessions.phoneFiles === true ? { [MEMBER_FILES]: true } : {}),
-        ...(memberChat ? { chat: true } : {}),
+        ...(flags?.message === true && canMessage === true && sessions.phoneFiles === true ? { [MEMBER_FILES]: true } : {}),
+        ...(reader && (boardChat ? chat === true : flags?.chat === true) ? { chat: true } : {}),
         ...(offline ? { state: 'unknown', reason: `${member.name} is not reachable.`, workingSinceMs: 0, [OFFLINE_MEMBER]: true } : {}) },
-      { [QUESTION_AT]: { value: questionAtMs || 0 }, [ACTION_AT]: { value: actionAtMs || 0 },
+      { [MEMBER_BOARD_CHAT]: { value: boardChat }, [MEMBER_PHONE_CHAT]: { value: flags?.chat === true && reader },
+        [MEMBER_PHONE_MESSAGE]: { value: flags?.message === true },
+        [QUESTION_AT]: { value: questionAtMs || 0 }, [ACTION_AT]: { value: actionAtMs || 0 },
         [CLAUDE_QUESTION]: { value: offline ? [] : [phoneRequest, phoneQuestion].filter(Boolean) } }));
     }
     for (const [id, keys] of Object.entries(sessions.keys)) peerKeys.push([rowId(id), keys]);

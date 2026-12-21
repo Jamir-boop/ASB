@@ -83,8 +83,8 @@ function groupText(value) {
     ...(value.relay ? [relayText(value.relay)] : [])].join('\n');
 }
 
-export const networkText = (value) => !value.enabled ? 'Network access is off.'
-  : `Network access is on, port ${value.port}: ${value.listening.length ? value.listening.map((item) => `${item.address} (${item.kind})`).join(', ')
+export const networkText = (value) => !value.enabled && !value.listening?.length ? 'Network access is off.'
+  : `Network access is on${value.enabled ? '' : ' for group machines only'}, port ${value.port}: ${value.listening.length ? value.listening.map((item) => `${item.address} (${item.kind})`).join(', ')
     : 'not listening now'}.${value.error ? ` ${value.error}` : ''}`;
 
 function phoneText(value) {

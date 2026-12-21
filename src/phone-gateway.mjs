@@ -372,7 +372,7 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
     return { enabled: settings.enabled, bindAddresses: [...settings.bindAddresses], port: settings.port, sendText: settings.sendText === true,
       answer: settings.answer === true, approve: settings.approve === true, message: messageOn,
       addresses: listAddresses().map(({ address, interface: name, kind }) => ({ address, interface: name, kind })),
-      listening: listening(), running: listening().length > 0, error, warning, fingerprint,
+      listening: listening(), running: settings.enabled && listening().length > 0, error, warning, fingerprint,
       devices: settings.devices.map(({ id, name, createdAtMs, lastSeenAtMs }) => ({ id, name, createdAtMs, lastSeenAtMs, ...devicePermissions(id) })),
       pairing: { expiresAtMs: activePairing()?.expiresAtMs || 0 } };
   }
@@ -440,11 +440,13 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
     return { key, cert };
   }
 
+  const needsListener = () => settings.enabled || peer?.engines?.().length > 0;
+
   async function restart() {
     await closeListener();
     error = '';
     bound = '';
-    if (!settings.enabled) return;
+    if (!needsListener()) return;
     const listed = listAddresses();
     // A failed bind keeps this value, so the address check does not retry a busy port or a missing openssl.
     bound = available(listed);
@@ -621,9 +623,11 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
         const params = new URL(request.url, 'https://asb').searchParams;
         const ids = params.getAll('threadId');
         params.delete('threadId');
+        const board = params.getAll('board').length === 1 && params.get('board') === '1';
+        if (board) params.delete('board');
         if (ids.length !== 1 || chatQuery(params) === null) { reject(400, 'Invalid query.'); return; }
         result = await peer.chat(ids[0], params.get('tools') === '1', params.get('before') ?? undefined,
-          params.has('limit') ? Number(params.get('limit')) : undefined);
+          params.has('limit') ? Number(params.get('limit')) : undefined, board);
       } else if (route === 'message') {
         // Contract P2b §3: the exact body is the server's check (a body that is not JSON is a non-object value).
         result = await peer.message(value, caller);
@@ -716,6 +720,7 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
       await handlePeer(request, response, group, `v2/${exactRoute}`, reject);
       return;
     }
+    if (!settings.enabled) { reject(404, 'Route is not available.'); return; }
     const match = url.pathname.match(/^\/phone\/v1\/threads\/([^/]{1,512})\/(open|mark-read|mark-unread|pin|unpin|move-pin|discard-result|keep-result|drawer-in|drawer-out|mute|unmute|answer|message)$/);
     const hello = url.pathname === '/phone/v1/hello';
     const inbox = url.pathname === '/phone/v1/connector/inbox';
@@ -905,7 +910,7 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
 
   // An address can come or go after the start (ZeroTier often starts after ASB), so the listeners follow it.
   const checkAddresses = () => serialize(async () => {
-    if (timer && settings.enabled && available() !== bound) await restart();
+    if (timer && needsListener() && available() !== bound) await restart();
   }).catch(() => {});
 
   return {
@@ -916,6 +921,10 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
       timer ??= setInterval(checkAddresses, 30_000);
       timer.unref();
       return status();
+    }),
+    // The group loads after gateway.start(). Keep only peer routes when phone access is off.
+    refreshPeerListener: () => serialize(async () => {
+      if (timer && !settings.enabled) await restart();
     }),
     stop: () => serialize(async () => {
       clearInterval(timer);
@@ -990,7 +999,7 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
     }),
     createPairing: () => serialize(async () => {
       const addresses = listening();
-      if (!addresses.length) throw invalid('Turn on phone access first.');
+      if (!settings.enabled || !addresses.length) throw invalid('Turn on phone access first.');
       pairing = { code: randomBytes(20).toString('base64url'), expiresAtMs: now() + 600_000, failures: 0 };
       const values = { v: 2, a: addresses.map(({ kind, address }) => `${kind}:${address}`).join(','), p: settings.port,
         f: fingerprint, c: pairing.code, n: hostName };

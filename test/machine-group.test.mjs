@@ -270,7 +270,7 @@ test('a hello query saves the new network of the calling member in its own entry
   await machine.onPhonePaired({ id: '0123456789ab', name: 'Phone', tokenSha256: 'f'.repeat(64) });
   assert.equal((await loadGroup(file)).group.phones.length, 1);
   assert.deepEqual([poller().member.addresses, poller().member.port], [learned.addresses, 4800]);
-  // No query when the network is off or the group cannot hold it.
+  // A peer-only listener still advertises its addresses. No query with no listener or an invalid network.
   const nextHello = async () => {
     const handle = pending.findLast((item) => item.ms === 60_000);
     pending.splice(pending.indexOf(handle), 1);
@@ -279,6 +279,8 @@ test('a hello query saves the new network of the calling member in its own entry
     return hellos.at(-1);
   };
   network.running = false;
+  assert.equal(await nextHello(), hellos[0]);
+  network.listening = [];
   assert.equal(await nextHello(), '/peer/v1/hello');
   Object.assign(network, { running: true, listening: Array.from({ length: 9 }, (_, index) => ({ kind: 'lan', address: `10.0.0.${index + 1}` })) });
   assert.equal(await nextHello(), '/peer/v1/hello');

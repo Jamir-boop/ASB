@@ -1398,13 +1398,13 @@ gatewayTest('the member chat route takes threadId and checked chat query keys', 
   assert.equal((await peer('/peer/v1/join', { method: 'POST', as: joiner, body: joinBody(await code()) })).status, 200);
   const ok = await peer('/peer/v1/chat?threadId=claude-desktop-code%3Alocal_x', { as: joiner });
   assert.deepEqual([ok.status, ok.json.turns[0].name], [200, 'Bash']);
-  assert.deepEqual(calls.at(-1), ['claude-desktop-code:local_x', false, undefined, undefined]);
+  assert.deepEqual(calls.at(-1), ['claude-desktop-code:local_x', false, undefined, undefined, false]);
   assert.equal((await peer('/peer/v1/chat?threadId=claude-desktop-code%3Alocal_x&tools=1', { as: joiner })).status, 200);
-  assert.deepEqual(calls.at(-1), ['claude-desktop-code:local_x', true, undefined, undefined]);
+  assert.deepEqual(calls.at(-1), ['claude-desktop-code:local_x', true, undefined, undefined, false]);
   assert.equal((await peer('/peer/v1/chat?threadId=x&tools=1&limit=5&before=abc%2B', { as: joiner })).status, 200);
-  assert.deepEqual(calls.at(-1), ['x', true, 'abc+', 5]);
+  assert.deepEqual(calls.at(-1), ['x', true, 'abc+', 5, false]);
   const count = calls.length;
-  for (const query of ['?tools=1', '?threadId=x&tools=0', '?threadId=x&tools=', '?threadId=x&tools=1&tools=1',
+  for (const query of ['?board=1&threadId=x&board=1', '?threadId=x&board=0', '?tools=1', '?threadId=x&tools=0', '?threadId=x&tools=', '?threadId=x&tools=1&tools=1',
     '?threadId=x&tools=true', '?threadId=x&extra=1', '?threadId=x&before=%0A', '?threadId=x&threadId=y']) {
     assert.deepEqual([(await peer(`/peer/v1/chat${query}`, { as: joiner })).status, (await peer(`/peer/v1/chat${query}`, { as: joiner })).json],
       [400, { error: 'Invalid query.' }], query);

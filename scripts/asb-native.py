@@ -2269,8 +2269,8 @@ def qr_matrix(uri):
 
 
 MACHINE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,31}")
-MACHINE_INTRO = ("Machines in a group show each other's sessions as view-only cards. "
-                 "They connect over the addresses that you select in Phone.")
+MACHINE_INTRO = ("All boards in the group can read and send chat, even with phone access off. "
+                 "To stop sharing, leave the group. Machines use the addresses that you select in Phone.")
 MACHINE_ALONE = "This machine is not in a group. Add a machine to make a group, or join the group of another machine."
 MACHINE_OFF = "Network access is off. Machines connect over the same private addresses as phones."
 

@@ -136,6 +136,9 @@ const SHARED_CLI = Symbol('ASB shared CLI session');
 const DISCARD_TASK = Symbol('ASB discard task signals');
 // A member row that shows as Unknown only because the member is offline: its state is not new, so the tracker and the sounds keep their last values.
 export const OFFLINE_MEMBER = Symbol('ASB offline member row');
+export const MEMBER_BOARD_CHAT = Symbol('ASB member board chat');
+export const MEMBER_PHONE_CHAT = Symbol('ASB member phone chat');
+export const MEMBER_PHONE_MESSAGE = Symbol('ASB member phone message');
 export const MEMBER_FILES = Symbol('ASB member file capability');
 const READ_FIELDS = ['questionSeen', 'questionAck', 'actionSeen', 'actionAck', 'nativeAt', 'nativeAck', 'nativeSeen',
   'discard', 'discardedAt', 'discardStart', 'discardEnd', 'discardNative', 'drawerSeen', 'drawerAsk'];
@@ -1871,29 +1874,29 @@ export function createSwitchboardServer(options = {}) {
       if (approvalDueAtMs < Infinity) {
         Object.defineProperty(loaded, 'nextStatusCheckAtMs', { value: Math.min(loaded.nextStatusCheckAtMs || Infinity, approvalDueAtMs), configurable: true });
       }
-      // The phone message field of P2 (contract, Row field): every row, only while the message switch is ready (an old app shows no
-      // composer). Both keys are removed at each scan first: a row can be reused between scans, so an old value must not stay.
+      // The group export needs inbox status even without phone access. Clear the fields first on reused rows.
       // `not-live` comes from ONE read of the private registries per scan, not from a binder call per row. The local rows go before
       // the merge, so the group export (taken inside it) carries their fields (contract P2b §3).
       const messageRows = options.messageReady?.() === true;
-      const inboxes = messageRows ? await liveDesktopInboxes(sources || [], machine, loaded.threads) : null;
-      const relayReady = messageRows && options.machineRelay?.running?.() === true;
+      const checkInboxes = messageRows || options.machineGroup?.memberIds?.()?.length > 0;
+      const inboxes = checkInboxes ? await liveDesktopInboxes(sources || [], machine, loaded.threads) : null;
+      const relayReady = checkInboxes && options.machineRelay?.running?.() === true;
       for (const row of loaded.threads) {
         delete row.canMessage;
         delete row.canAttach;
         delete row.messageReason;
-        if (!messageRows || row.remote) continue;
+        if (!checkInboxes || row.remote) continue;
         const { supported, live } = inboxStatus(row, inboxes);
         const ambiguous = live && row.provider === 'claude-desktop-code' && row.surface === 'cli'
           && ambiguousClaudeSource(loaded.threads, row.externalId, row.reference);
         const reason = !supported || ambiguous ? 'unsupported' : !live ? 'not-live' : !relayReady ? 'relay' : '';
-        row.canMessage = !reason;
-        if (row.canMessage) row.canAttach = true;
-        if (reason) row.messageReason = reason;
+        // Keep board-only capabilities available to the group export but out of local dashboard JSON.
+        Object.defineProperty(row, 'canMessage', { value: !reason, enumerable: messageRows, configurable: true });
+        if (messageRows && row.canMessage) row.canAttach = true;
+        if (reason) Object.defineProperty(row, 'messageReason', { value: reason, enumerable: messageRows, configurable: true });
       }
       options.machineGroup?.merge(loaded);
-      // A member row keeps only what its own export gave (contract P2b §3): its switch off or an offline member is unsupported here,
-      // and a member's own `false` with its reason never becomes a composer.
+      // A member's own `false` with its reason never becomes a composer.
       for (const row of loaded.threads) {
         if (!row.remote) continue;
         const memberValue = typeof row.canMessage === 'boolean' ? row.canMessage : null;
@@ -1901,7 +1904,7 @@ export function createSwitchboardServer(options = {}) {
         delete row.canMessage;
         delete row.canAttach;
         delete row.messageReason;
-        if (!messageRows && row.chat !== true) continue;
+        if (!messageRows && !row[MEMBER_BOARD_CHAT] && row.chat !== true) continue;
         // Contract H1: a member's Desktop app row and its Claude Code CLI row keep the member's own fields. The member sends
         // `chat` only for a row with a reader; a boolean canMessage from it is the other evidence for a CLI row. Contract H2:
         // a member's local OpenCode row keeps its own fields when it has a reader (`chat`). Contract H3: so does a member's local

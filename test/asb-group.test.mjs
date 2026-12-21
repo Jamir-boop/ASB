@@ -164,7 +164,7 @@ test('join with no link asks for it, because cmd.exe splits a typed link at each
 });
 
 test('network enable and disable send the phone settings with the current port', async (t) => {
-  const { run, posts } = await fixture(t);
+  const { run, posts, replies } = await fixture(t);
   assert.equal((await run(['network', 'status'])).out, 'Network access is on, port 4630: 192.168.1.10 (lan).');
   assert.deepEqual(JSON.parse((await run(['network', 'status', '--json'])).out), phone);
   const wrong = await run(['network', 'enable', '192.168.1.99']);
@@ -173,6 +173,8 @@ test('network enable and disable send the phone settings with the current port',
   assert.equal((await run(['network', 'disable'])).code, 0);
   assert.deepEqual(posts().map((item) => item.body), [{ enabled: true, bindAddresses: ['192.168.1.10', '10.147.0.1'], port: 4630 },
     { enabled: false, bindAddresses: ['192.168.1.10'], port: 4630 }]);
+  replies.set('GET /api/phone', [200, { ...phone, enabled: false }]);
+  assert.match((await run(['network', 'status'])).out, /on for group machines only/);
 });
 
 test('reset-identity refuses while the engine runs or while in a group, then deletes only the certificate files', async (t) => {

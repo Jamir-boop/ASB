@@ -16,7 +16,7 @@ import { createMachineGroup, groupPath, saveGroup } from '../src/machine-group.m
 import { EXPORT_FIELDS, exportBody, exportLocalSessions, mergePeerRows, peerRequest, validExport } from '../src/machine-peers.mjs';
 import { MAX_FILE_BYTES } from '../src/phone-files.mjs';
 import { createPhoneGateway, phoneSettingsPath, phoneTlsDir } from '../src/phone-gateway.mjs';
-import { buildSwitchboardDashboard, createSwitchboardServer, NEXT_STEP } from '../src/switchboard.mjs';
+import { buildSwitchboardDashboard, createSwitchboardServer, MEMBER_PHONE_CHAT, MEMBER_PHONE_MESSAGE, NEXT_STEP } from '../src/switchboard.mjs';
 import { freePort, phoneSessionId, fakeTimers, tlsTest } from './helpers.mjs';
 
 
@@ -437,7 +437,7 @@ test('the gateway chat route forwards a member row only with the home sendText a
   const { createAsbServer } = await import('../src/asb-server.mjs');
   const forwarded = [];
   const row = (chat) => ({ id: 'm:0123456789abcdef:claude-desktop-code:local_x', machineId: '0123456789abcdef', provider: 'claude-desktop-code',
-    surface: 'app', remote: true, title: 'Member', updatedAtMs: 1, ...(chat ? { chat: true } : {}) });
+    surface: 'app', remote: true, [MEMBER_PHONE_CHAT]: chat, title: 'Member', updatedAtMs: 1, ...(chat ? { chat: true } : {}) });
   const serve = async (sendText, chat) => {
     const server = createAsbServer({ sourceToken: TOKEN, dashboardWatchPaths: [], loadDashboard: async () => ({ threads: [row(chat)], providers: [] }),
       sendTextReady: () => sendText,
@@ -497,7 +497,7 @@ test('the message peer body takes the same device rules: a non-string or bad nam
 test('the member message route takes a LOCAL row only: its own member row gives the P2 409 with no forward', async (t) => {
   // The member's own member row, with canMessage true and a group forwarder: the member path must not reach the third machine.
   const memberRow = { id: `m:${MEMBER}:claude-desktop-code:${LOCAL}`, machineId: MEMBER, provider: 'claude-desktop-code', surface: 'app',
-    remote: true, canMessage: true, title: 'Member', updatedAtMs: 1 };
+    remote: true, [MEMBER_PHONE_MESSAGE]: true, canMessage: true, title: 'Member', updatedAtMs: 1 };
   const forwarded = [];
   const server = (await import('../src/asb-server.mjs')).createAsbServer({ sourceToken: TOKEN, dashboardWatchPaths: [], messageReady: () => true,
     loadDashboard: async () => ({ providers: [], threads: [memberRow] }),
@@ -559,7 +559,7 @@ test('the home maps a member message reply: exact 200, in-flight 409 -> 503, kno
   let slowMs = 0;
   const server = createAsbServer({ sourceToken: TOKEN, dashboardWatchPaths: [],
     loadDashboard: async () => ({ providers: [], threads: [{ id: 'm:0123456789abcdef:claude-desktop-code:local_x', machineId: '0123456789abcdef',
-      provider: 'claude-desktop-code', surface: 'app', remote: true, canMessage: true, title: 'Member', updatedAtMs: 1 }] }),
+      provider: 'claude-desktop-code', surface: 'app', remote: true, [MEMBER_PHONE_MESSAGE]: true, canMessage: true, title: 'Member', updatedAtMs: 1 }] }),
     messageReady: () => true,
     machineGroup: { sendPhoneMessage: async (thread, body, device) => {
       calls.push({ threadId: thread.id, body, device });
@@ -627,7 +627,7 @@ test('the home maps a member message reply: exact 200, in-flight 409 -> 503, kno
 test('forwarded messages with files share the device window with local messages', { timeout: 10_000 }, async (t) => {
   const { createAsbServer } = await import('../src/asb-server.mjs');
   const local = desktopRow();
-  const remote = desktopRow({ id: memberRow(MEMBER), machineId: MEMBER, remote: true, canMessage: true, canAttach: true });
+  const remote = desktopRow({ id: memberRow(MEMBER), machineId: MEMBER, remote: true, [MEMBER_PHONE_MESSAGE]: true, canMessage: true, canAttach: true });
   const claimStarted = Promise.withResolvers();
   const finishClaim = Promise.withResolvers();
   const slowFile = 'b'.repeat(32);
@@ -1075,7 +1075,7 @@ tlsTest('two engines: a member answer with the device, the member chat, one mess
   assert.equal(memberCall[0].maxBytes, 1024);
   assert.deepEqual(await message('Hello from the phone.'), { status: 200, body: { sent: true } });
   assert.equal(b.frames.length, 2, 'the member once list gives the stored 200');
-  // With no home listener, a board still uses the member switches and the same retry check.
+  // With no home listener, a board still uses the same retry check.
   await a.gateway.updateSettings({ enabled: false, bindAddresses: [], port: a.member.port, sendText: false, message: false });
   assert.equal(a.gateway.messageReady(), false);
   assert.equal(a.gateway.sendTextReady(), false);
@@ -1087,11 +1087,48 @@ tlsTest('two engines: a member answer with the device, the member chat, one mess
   assert.equal((await boardSend()).status, 200);
   assert.equal(b.frames.length, 3);
   assert.equal(b.frames[2].sender.name, 'user');
-  await b.gateway.updateSettings({ enabled: true, bindAddresses: ['127.0.0.22'], port: b.member.port, sendText: false, message: false });
+  await b.gateway.updateSettings({ enabled: false, bindAddresses: ['127.0.0.22'], port: b.member.port, sendText: false, message: false });
   const refused = { status: 404, body: { error: 'Route is not available.' } };
-  assert.deepEqual(await a.api(memberChat), refused);
-  assert.deepEqual(await boardSend(), refused);
-  assert.equal(b.frames.length, 3);
+  assert.equal((await b.gateway.status()).running, false);
+  await b.api('/api/dashboard?force=1');
+  await pollUntil(a, () => a.group.peerStates()[0].sessions?.phoneMessages?.chat === false, 'peer-only listener');
+  assert.equal((await memberDashboardRow(a, b)).canMessage, true);
+  assert.equal((await a.api(memberChat)).status, 200);
+  assert.equal((await boardSend()).status, 200);
+  const threadId = `claude-desktop-code:${LOCAL}`;
+  const body = { messageId: 'c'.repeat(32), text: 'Board only.' };
+  assert.equal((await a.api(`/api/threads/${encodeURIComponent(memberRow(b.machineId))}/message`, { method: 'POST', body })).status, 200);
+  assert.equal(b.frames.length, 4);
+  const peer = { member: b.member, tls: await a.group.tls() };
+  assert.equal((await peerRequest({ ...peer, path: `/peer/v1/chat?threadId=${threadId}` })).status, 404);
+  assert.equal((await peerRequest({ ...peer, path: '/peer/v1/message', method: 'POST', body: { threadId, device, ...body } })).status, 404);
+  assert.equal((await phonePost(b, `/phone/v1/threads/${threadId}/message`, { ...body, board: true })).status, 404);
+  assert.deepEqual(await b.api(`/api/threads/${threadId}/message`, { method: 'POST', body: { ...body, board: true } }), refused);
+  assert.notEqual((await b.api(`/api/threads/${threadId}/chat?board=1`)).status, 200);
+});
+
+tlsTest('two engines without a paired phone: boards still share chat and the peer listener stops on leave', async (t) => {
+  const a = await engineFixture(t, 'board1', '127.0.0.41');
+  const b = await engineFixture(t, 'board2', '127.0.0.42');
+  await joinBoth(t, a, b);
+  for (const engine of [a, b]) {
+    await engine.gateway.updateSettings({ enabled: false, bindAddresses: [engine.member.addresses[0].address],
+      port: engine.member.port, sendText: false, message: false });
+    assert.equal((await engine.group.status()).networkEnabled, true);
+    await assert.rejects(engine.gateway.createPairing(), /Turn on phone access first/);
+    await engine.api('/api/dashboard?force=1');
+  }
+  const exported = JSON.parse((await b.group.peer.sessions('')).body);
+  assert.equal(exported.boardChat, true);
+  assert.equal(exported.phoneMessages, undefined);
+  const row = exported.rows.find(item => item.id === `claude-desktop-code:${LOCAL}`);
+  assert.deepEqual([row.chat, row.canMessage], [true, true]);
+  const route = `/api/threads/${encodeURIComponent(memberRow(b.machineId))}`;
+  assert.equal((await a.api(`${route}/chat`)).status, 200);
+  assert.equal((await a.api(`${route}/message`, { method: 'POST', body: { messageId: 'e'.repeat(32), text: 'Board.' } })).status, 200);
+  assert.equal(b.frames.length, 1);
+  assert.equal((await b.api('/api/group/leave', { method: 'POST', body: {} })).status, 200);
+  assert.deepEqual((await b.gateway.status()).listening, []);
 });
 
 tlsTest('two engines: a not-live or relay member row keeps its reason at home, and the home refuses its send', async (t) => {
@@ -1127,7 +1164,7 @@ tlsTest('two engines: a not-live or relay member row keeps its reason at home, a
   assert.equal(a.sent.some((item) => item.path === '/peer/v1/message'), false);
 });
 
-tlsTest('two engines: the member switch off is unsupported and 404, the member offline is 503, an old member has no flag', async (t) => {
+tlsTest('two engines: the member switches gate phones but not boards, the member offline is 503, an old member has no flag', async (t) => {
   t.after(() => useClaudeQuestionText(false));
   useClaudeQuestionText(true);
   const a = await engineFixture(t, 'home2', '127.0.0.23');
@@ -1135,8 +1172,22 @@ tlsTest('two engines: the member switch off is unsupported and 404, the member o
   await pairPhone(a);
   await joinBoth(t, a, b);
   assert.equal((await a.api('/api/dashboard?force=1')).body.threads.find((row) => row.id === memberRow(b.machineId)).canMessage, true);
-  // The member turns its own switches off: its flag says chat false and message false at the next poll, so the home row has no
-  // canMessage true and no chat (the member keeps its paired phone).
+  const route = `/phone/v1/threads/${encodeURIComponent(memberRow(b.machineId))}`;
+  const tokens = [pairedToken, 'g'.repeat(43)];
+  await a.group.onPhonePaired({ id: 'b'.repeat(12), name: 'Claude connector', tokenSha256: createHash('sha256').update(tokens[1]).digest('hex') });
+  const read = (path, token) => peerRequest({ member: a.member, path, tls: { fingerprint: 'phone' },
+    headers: { authorization: `Bearer ${token}`, 'x-asb-board': '1' } });
+  for (const [index, token] of tokens.entries()) {
+    assert.equal((await read(`${route}/chat?board=1`, token)).status, 400);
+    assert.equal((await read(`${route}/chat`, token)).status, 200);
+    assert.ok(!a.sent.findLast(item => item.path.startsWith('/peer/v1/chat')).path.includes('board='));
+    const headers = { authorization: `Bearer ${token}`, 'x-asb-board': '1' };
+    const body = { messageId: String(index).repeat(32), text: 'From gateway.' };
+    assert.equal((await phonePost(a, `${route}/message`, { ...body, board: true }, headers)).status, 400);
+    assert.equal((await phonePost(a, `${route}/message?board=1`, body, headers)).status, 200);
+    assert.equal(a.sent.findLast(item => item.path === '/peer/v1/message').body.board, undefined);
+  }
+  assert.equal((await read('/phone/v1/dashboard', pairedToken)).body.threads.find(item => item.id === memberRow(b.machineId)).chat, true);
   const memberPort = (await b.gateway.status()).port;
   await b.gateway.updateSettings({ enabled: true, bindAddresses: ['127.0.0.24'], port: memberPort, sendText: false, message: false });
   await pollUntil(a, () => a.group.peerStates()[0].sessions?.phoneMessages?.chat === false, 'the member flag with chat off');
@@ -1145,7 +1196,14 @@ tlsTest('two engines: the member switch off is unsupported and 404, the member o
   assert.equal(state.sessions.phoneMessages.message, false);
   assert.equal(state.sessions.phoneFiles, undefined);
   let row = (await a.api('/api/dashboard?force=1')).body.threads.find((item) => item.id === memberRow(b.machineId));
-  assert.deepEqual([row.canMessage, row.messageReason, 'chat' in row, 'canAttach' in row], [false, 'unsupported', false, false]);
+  assert.deepEqual([row.canMessage, row.chat, row.canAttach], [true, true, undefined]);
+  for (const token of tokens) {
+    const phone = (await read('/phone/v1/dashboard', token)).body.threads.find(item => item.id === memberRow(b.machineId));
+    assert.deepEqual([phone.canMessage, phone.messageReason, 'chat' in phone, 'canAttach' in phone], [false, 'unsupported', false, false]);
+    assert.equal((await read(`${route}/chat`, token)).status, 404);
+    assert.equal((await phonePost(a, `${route}/message`, { messageId: 'd'.repeat(32), text: 'No.' },
+      { authorization: `Bearer ${token}`, 'x-asb-board': '1' })).status, 409);
+  }
   // The member's own switches off close the answer route on its side too (the card needs its answer switch): 409, nothing sent.
   const answers = a.sent.filter((item) => item.path === '/peer/v1/answer').length;
   const answered = await a.api(`/api/threads/${encodeURIComponent(memberRow(b.machineId))}/answer`, { method: 'POST',
@@ -1154,7 +1212,7 @@ tlsTest('two engines: the member switch off is unsupported and 404, the member o
   assert.equal(answered.status, 409);
   assert.equal(a.sent.filter((item) => item.path === '/peer/v1/answer').length, answers);
   // The chat of a row without the flag: 404 (nothing forwarded).
-  const chat = await a.api(`/api/threads/${encodeURIComponent(memberRow(b.machineId))}/chat`);
+  const chat = await read(`${route}/chat`, pairedToken);
   assert.deepEqual([chat.status, chat.body], [404, { error: 'No chat for this session.' }]);
   // The member's message switch off on its side: 404; the home maps it as the 404 text (a row with no canMessage is unsupported first).
   assert.equal((await a.api(`/api/threads/${encodeURIComponent(memberRow(b.machineId))}/message`, { method: 'POST',

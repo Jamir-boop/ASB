@@ -281,6 +281,7 @@ export function createMachineGroup({ file = groupPath(), gateway, server = () =>
     invite = null;
     exported = null;
     syncPollers();
+    await gateway().refreshPeerListener?.();
     onChange();
   }
 
@@ -313,7 +314,7 @@ export function createMachineGroup({ file = groupPath(), gateway, server = () =>
 
   async function network() {
     const status = await gateway().status();
-    if (!status.running) throw refuse(409, NETWORK_OFF);
+    if (!status.running && !status.listening?.length) throw refuse(409, NETWORK_OFF);
     return { addresses: status.listening, port: status.port };
   }
 
@@ -342,8 +343,8 @@ export function createMachineGroup({ file = groupPath(), gateway, server = () =>
       phones: activePhones(group).map(({ deviceId, name }) => ({ deviceId, name })) };
   }
   const currentStatus = async () => {
-    const running = (await gateway().status()).running;
-    return status(running, group ? group.self.machineId : await gateway().identity().catch(() => ''));
+    const { running, listening } = await gateway().status();
+    return status(running || Boolean(listening?.length), group ? group.self.machineId : await gateway().identity().catch(() => ''));
   };
 
   return {
@@ -358,6 +359,7 @@ export function createMachineGroup({ file = groupPath(), gateway, server = () =>
         if (group.removed.some((item) => item.machineId === group.self.machineId && item.certFingerprint === fingerprint)) await removed();
       }
       syncPollers();
+      if (group) await gateway().refreshPeerListener?.();
     }),
     stop: () => serialize(async () => {
       started = false;
@@ -415,8 +417,8 @@ export function createMachineGroup({ file = groupPath(), gateway, server = () =>
       } catch {}
       return reply(503, { error: 'Cannot save the answer on the session machine.' });
     },
-    // Contract P2b §3: one phone message to a member's own /peer/v1/message; the member runs every P2 check on its side.
-    sendPhoneMessage: async (thread, body, device, files = []) => {
+    // Contract P2b §3: Only a board text request to a new member has a marker.
+    sendPhoneMessage: async (thread, body, device, files = [], board = false) => {
       const state = pollers.get(thread.machineId)?.state;
       if (!state?.online) return reply(503, { error: 'Not confirmed. Try again: the session gets it only once.' });
       const threadId = thread.id.slice(`m:${state.member.machineId}:`.length);
@@ -440,7 +442,7 @@ export function createMachineGroup({ file = groupPath(), gateway, server = () =>
         }
         return await request({ ...options, path: '/peer/v1/message',
           body: { threadId, messageId: body.messageId, text: body.text, device: { id: device.id, name: device.name },
-            ...(uploaded.length ? { files: uploaded } : {}) },
+            ...(uploaded.length ? { files: uploaded } : board ? { board: true } : {}) },
           timeoutMs: uploaded.length ? deadline - performance.now() : 25_000 });
       } catch { return reply(503, { error: 'Not confirmed. Try again: the session gets it only once.' }); }
     },
@@ -622,34 +624,30 @@ export function createMachineGroup({ file = groupPath(), gateway, server = () =>
         // session asks a real AskUserQuestion stays out, as on the local list.
         const cards = answer && phones.length
           ? new Map(localRows.filter((row) => row[NEXT_STEP] && !row[REAL_QUESTION]).map((row) => [row.id, row[NEXT_STEP]])) : new Map();
-        // Contract P2b §3 and H1: the message row fields from the member's own rows while its message flag is on; the chat flag
-        // while its sendText flag is on. A Desktop app row, a Claude Code CLI row that has a reader (`chat`), or, contract H2, a
-        // local OpenCode row that has a reader (`chat`). Contract H3: a local Codex row that has a reader (`chat`). A local
-        // Antigravity CLI (agy) or Pi row that has a reader (`chat`).
+        // Boards use the local reader and inbox state. Phone rights travel separately in phoneMessages.
         const phoneRow = (row) => !row.remote && ((row.provider === 'claude-desktop-code'
           && (row.surface === 'app' || (row.surface === 'cli' && row.chat === true)))
           || (['opencode', 'codex', 'antigravity', 'pi', 'mcode'].includes(row.provider) && row.chat === true));
-        const messageRows = message ? new Map(localRows.filter((row) => phoneRow(row)
-          && (typeof row.canMessage === 'boolean' || row.chat === true)).map((row) => [row.id, row])) : new Map();
-        const chatRows = chat ? new Set(localRows.filter((row) => phoneRow(row) && row.chat === true).map((row) => row.id)) : new Set();
+        const messageRows = new Map(localRows.filter((row) => phoneRow(row)
+          && (typeof row.canMessage === 'boolean' || row.chat === true)).map((row) => [row.id, row]));
         // Contract T: this member's chat route takes `tools=1`. Not a phone switch and not a key of phoneMessages.
         const phoneFiles = message && phones.length > 0 && gateway().filesReady?.() === true;
         const payload = { ...data, ...(phoneAnswers ? { phoneAnswers } : {}), ...(phoneMessages ? { phoneMessages } : {}),
-          phoneTools: true, ...(phoneFiles ? { phoneFiles } : {}), chatOlder: true };
+          boardChat: true, phoneTools: true, ...(phoneFiles ? { phoneFiles } : {}), chatOlder: true };
         // The flag is part of the tag base, so a switch change gives a new etag (contract P2b §0).
         const flags = JSON.stringify([phoneAnswers, phoneMessages, phoneFiles]);
         if (exported.flags !== flags) {
           exported.cached = exportBody(payload);
           exported.flags = flags;
         }
-        const rows = requests.size || cards.size || messageRows.size || chatRows.size
+        const rows = requests.size || cards.size || messageRows.size
           ? data.rows.map((row) => ({ ...row,
             // The first request (the approval when there are two, which an older phone PC shows), and the question as `phoneQuestion`.
             ...(requests.has(row.id) ? { phoneRequest: requests.get(row.id)[0], ...(requests.get(row.id)[1] ? { phoneQuestion: requests.get(row.id)[1] } : {}) }
               : cards.has(row.id) ? { phoneRequest: cards.get(row.id) } : {}),
             ...(messageRows.has(row.id) ? { ...(typeof messageRows.get(row.id).canMessage === 'boolean' ? { canMessage: messageRows.get(row.id).canMessage } : {}),
               ...(typeof messageRows.get(row.id).messageReason === 'string' ? { messageReason: messageRows.get(row.id).messageReason } : {}) } : {}),
-            ...(chatRows.has(row.id) ? { chat: true } : {}) }))
+            ...(messageRows.get(row.id)?.chat === true ? { chat: true } : {}) }))
           : data.rows;
         const current = rows === data.rows ? exported.cached : exportBody({ ...payload, rows });
         return ifNoneMatch === current.etag ? { status: 304, etag: current.etag, body: '' } : { status: 200, ...current };
@@ -662,11 +660,10 @@ export function createMachineGroup({ file = groupPath(), gateway, server = () =>
         if (!valid || (value.device !== undefined && !device)) return reply(400, { error: 'Invalid answer.' });
         return server()?.answerLocalThread?.(value.threadId, value.answer, device) ?? reply(409, { error: 'This question is closed.' });
       },
-      // Contract P2b §2: the chat of one local Desktop row, only while this member's sendText is on. Contract T: `tools`
-      // adds the tool items.
-      chat: async (threadId, tools = false, before, limit) => {
+      // Only the authenticated peer routes can mark a request as board traffic.
+      chat: async (threadId, tools = false, before, limit, board = false) => {
         if (typeof threadId !== 'string' || !threadId || threadId.length > 512) return reply(404, { error: 'Thread not found' });
-        if (gateway().sendTextReady?.() !== true || typeof server()?.chatMember !== 'function') return reply(404, { error: 'Route is not available.' });
+        if ((!board && gateway().sendTextReady?.() !== true) || typeof server()?.chatMember !== 'function') return reply(404, { error: 'Route is not available.' });
         const result = await server().chatMember(threadId, { tools: tools === true, before, limit });
         // Homes that know paging send a limit. A 1.20.0 home rejects an extra field in the reply.
         if (limit === undefined && before === undefined && result.body?.older) {
@@ -675,16 +672,18 @@ export function createMachineGroup({ file = groupPath(), gateway, server = () =>
         }
         return result;
       },
-      // Contract P2b §3: one phone message for a local row; the server runs every P2 check with the device of the body.
+      // Contract P2b §3: A board message cannot have files.
       message: async (value, caller) => {
         const hasFiles = Object.hasOwn(Object(value), 'files');
-        const keys = ['threadId', 'messageId', 'text', 'device', ...(hasFiles ? ['files'] : [])];
+        const board = !hasFiles && value?.board === true;
+        const keys = ['threadId', 'messageId', 'text', 'device', ...(hasFiles ? ['files'] : board ? ['board'] : [])];
         const valid = fields(value, keys) && typeof value.threadId === 'string' && value.threadId
           && value.threadId.length <= 512;
         const device = valid ? validDevice(value.device) : null;
         if (!valid || !device || (hasFiles && !caller)) return reply(400, { error: 'Invalid message.' });
-        if (gateway().messageReady?.() !== true || typeof server()?.messageMember !== 'function') return reply(404, { error: 'Route is not available.' });
+        if ((!board && gateway().messageReady?.() !== true) || typeof server()?.messageMember !== 'function') return reply(404, { error: 'Route is not available.' });
         const body = { messageId: value.messageId, text: value.text };
+        if (board) return server().messageMember(value.threadId, body, device, null, true);
         if (!hasFiles) return server().messageMember(value.threadId, body, device);
         return server().messageMember(value.threadId, { ...body, files: value.files }, device, `${caller}:${device.id}`);
       },

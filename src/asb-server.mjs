@@ -10,7 +10,7 @@ import { DashboardSnapshot } from './dashboard-snapshot.mjs';
 import { acceptsGzip, exactKeys, gzipHead, gzipWithTail, parseBooleanSearchParam, readJsonBody, sendJson,
   threadNotFound } from './local-http.mjs';
 import { USAGE_PERIODS } from './usage-aggregation.mjs';
-import { CLAUDE_QUESTION, DRAWER_DURATIONS_MS, MUTE_DURATIONS_MS, NEXT_STEP, OFFLINE_MEMBER, QUESTION_TEXT, REAL_QUESTION, SOURCE_DIR } from './switchboard.mjs';
+import { CLAUDE_QUESTION, DRAWER_DURATIONS_MS, MUTE_DURATIONS_MS, MEMBER_BOARD_CHAT, MEMBER_PHONE_CHAT, MEMBER_PHONE_MESSAGE, NEXT_STEP, OFFLINE_MEMBER, QUESTION_TEXT, REAL_QUESTION, SOURCE_DIR } from './switchboard.mjs';
 import { AGY_MAILBOX_TTL_MS, safeAgyText } from './agy-mailbox.mjs';
 import { AGY_NO_FORM, AGY_QUESTION_OPEN, AGY_TRANSCRIPT_PATH } from './antigravity-data.mjs';
 import { readAgyChat, readAgyChatReply } from './agy-chat.mjs';
@@ -110,11 +110,19 @@ function questionListText(dashboard, phoneRequests, hideMessage, drops, phoneVar
         : { question: { requestId: question.requestId, questions: question.questions,
           ...(row.provider === 'antigravity' && !row.remote && row.questionUnavailable ? { live: false, unavailable: row.questionUnavailable } : {}) } }),
       ...(approval ? { approval: { requestId: approval.requestId, ...approval.approval } } : {}),
-      ...(hideMessage && row.canMessage === true ? { canMessage: false } : {}),
     };
     const questionText = includeQuestionText ? row[QUESTION_TEXT] : null;
     if (!phoneVariant && !questionText && !Object.keys(field).length) return row;
     const result = { ...row, ...(questionText ? { questionText } : {}), ...field };
+    if (hideMessage && result.canMessage === true) result.canMessage = false;
+    if (phoneVariant && row.remote) {
+      if (!row[MEMBER_PHONE_CHAT]) delete result.chat;
+      if (!row[MEMBER_PHONE_MESSAGE]) {
+        delete result.canAttach;
+        result.canMessage = false;
+        result.messageReason = 'unsupported';
+      }
+    }
     if (phoneVariant) for (const key of PHONE_OMITTED_FIELDS) delete result[key];
     return result;
   }), summary: { ...(rest.summary || {}) } });
@@ -204,6 +212,7 @@ export function createAsbServer({
   };
   let savedList = null;
   const savedTextLists = new Map();
+  let phoneRows;
   let savedQuestions = '';
   const uiClients = new Map();
   const closedUiClients = new Map();
@@ -452,12 +461,11 @@ export function createAsbServer({
   const forbiddenPhoneAction = (error) => ({ status: 403, body: { error } });
 
   async function messageThread(threadId, body, { headers = {}, device = answerDevice(headers), localOnly = false,
-    fileDeviceId = null } = {}) {
-    // Only a board request for a member row can use the member's switch alone.
+    fileDeviceId = null, peerBoard = false } = {}) {
     const board = !localOnly && !Object.hasOwn(headers, 'x-asb-phone-device-id');
     let thread = board && threadId !== null ? await findThreadForAction(threadId) : null;
     const remoteBoard = thread?.remote === true;
-    if (!remoteBoard && !messageReady()) return { status: 404, body: { error: 'Route is not available.' } };
+    if (!remoteBoard && !peerBoard && !messageReady()) return { status: 404, body: { error: 'Route is not available.' } };
     const denied = !remoteBoard && !localOnly && phoneDenial(headers, 'message');
     if (denied) return forbiddenPhoneAction(denied);
     // The body takes 32 lowercase hex digits and optional file IDs. Only newlines and tabs are allowed control characters.
@@ -500,7 +508,8 @@ export function createAsbServer({
         if (known?.deviceId === device.id && known.reply) return known.reply;
         if (thread[OFFLINE_MEMBER]) return MESSAGE_NOT_CONFIRMED;
       }
-      if (thread.canMessage !== true || !machineGroup?.sendPhoneMessage || (hasFiles && thread.canAttach !== true)) return MESSAGE_NOT_ROW;
+      if ((!remoteBoard && !thread[MEMBER_PHONE_MESSAGE]) || thread.canMessage !== true
+        || !machineGroup?.sendPhoneMessage || (hasFiles && thread.canAttach !== true)) return MESSAGE_NOT_ROW;
       if (rateWindow(device.id).length >= PHONE_MESSAGE_LIMIT) return MESSAGE_RATE;
       if (memberInFlight.has(key)) return { status: 409, body: { error: 'This message is being sent.' } };
       memberInFlight.add(key);
@@ -513,7 +522,8 @@ export function createAsbServer({
         // Other sends can enter the device window during the file claim.
         const attempt = countPhoneMessage(device.id);
         if (!attempt) return MESSAGE_RATE;
-        const answer = await machineGroup.sendPhoneMessage(thread, { messageId: body.messageId, text }, device, claimed?.files);
+        const answer = await machineGroup.sendPhoneMessage(thread, { messageId: body.messageId, text }, device,
+          claimed?.files, remoteBoard && thread[MEMBER_BOARD_CHAT] === true);
         if (answer.status === 200) {
           if (!exactKeys(answer.body, ['sent']) || answer.body.sent !== true) return MESSAGE_NOT_CONFIRMED;
           const reply = { status: 200, body: { sent: true } };
@@ -1516,7 +1526,7 @@ export function createAsbServer({
 
     if (url.pathname === '/api/dashboard') {
       try {
-        const phoneVariant = request.headers['x-asb-phone-device-id'] ? (url.searchParams.get('archived') === '1' ? 'all' : 'active') : '';
+        const phoneVariant = Object.hasOwn(request.headers, 'x-asb-phone-device-id') ? (url.searchParams.get('archived') === '1' ? 'all' : 'active') : '';
         // Only `stale=1` takes the saved last list while the first scan has not ended. The phone gateway never asks with it.
         if (!phoneVariant && url.searchParams.get('stale') === '1') {
           const stale = await snapshot.staleList();
@@ -1544,6 +1554,11 @@ export function createAsbServer({
           savedTextLists.clear();
         }
         let entry = savedList;
+        // A peer switch can change without a change to the public board JSON.
+        if (phoneVariant && phoneRows?.deref() !== dashboard.threads) {
+          phoneRows = new WeakRef(dashboard.threads);
+          savedTextLists.clear();
+        }
         const hideMessage = Boolean(phoneVariant && (!messageReady() || phoneDenial(request.headers, 'message')));
         if (url.searchParams.get('text') === '1') {
           // The phone UI takes request cards and canMessage from these rows, not from hello. Cache by rights, never by device.
@@ -1618,16 +1633,17 @@ export function createAsbServer({
       const invalidCursor = () => sendJson(response, badChatCursor.status, badChatCursor.body);
       try {
         const thread = await findThreadForAction(threadId);
-        // Only the gateway needs the home text switch. The member checks its own switch.
+        // Gateway callers need both text switches.
         if (thread?.remote) {
           const gateway = Object.hasOwn(request.headers, 'x-asb-phone-device-id');
-          if ((gateway && !sendTextReady()) || thread.chat !== true || !machineGroup?.fetchMember) { noChat(); return; }
+          if ((gateway && (!sendTextReady() || !thread[MEMBER_PHONE_CHAT])) || thread.chat !== true || !machineGroup?.fetchMember) { noChat(); return; }
           // Contract T: the member gets `tools=1` only when the phone asked and the member exports `phoneTools`.
           const memberTools = tools && machineGroup.phoneTools?.(thread.machineId) === true;
           const memberOlder = machineGroup.chatOlder?.(thread.machineId) === true;
           if (before !== undefined && !memberOlder) { invalidCursor(); return; }
           const memberThreadId = thread.id.slice(`m:${thread.machineId}:`.length);
           const query = new URLSearchParams({ threadId: memberThreadId });
+          if (!gateway && thread[MEMBER_BOARD_CHAT]) query.set('board', '1');
           if (memberTools) query.set('tools', '1');
           if (memberOlder) query.set('limit', limit[0] ?? '30');
           if (before !== undefined) query.set('before', before);
@@ -1831,7 +1847,7 @@ export function createAsbServer({
   // The machine group reads the dashboard for its export and refreshes it after a member's new rows.
   server.dashboardForRequest = dashboardForRequest;
   if (claudeQuestions) server.answerLocalThread = (threadId, body, device) => answerThread(threadId, body, true, {}, device);
-  // Contract P2b: the member routes of /peer/v1/chat and /peer/v1/message. The member's own switches gate them.
+  // Contract P2b: the member routes of /peer/v1/chat and /peer/v1/message. The member checks phone rights before it calls these methods.
   // Contract T: `tools` adds the tool items (`/peer/v1/chat?...&tools=1`).
   server.chatMember = async (threadId, { tools = false, limit = 0, before } = {}) => {
     const thread = await findThreadForAction(threadId);
@@ -1847,8 +1863,8 @@ export function createAsbServer({
     }
     return threadChat(thread, limit, tools === true, before);
   };
-  server.messageMember = (threadId, body, device, fileDeviceId) => messageThread(threadId, body,
-    { device, localOnly: true, fileDeviceId });
+  server.messageMember = (threadId, body, device, fileDeviceId, peerBoard) => messageThread(threadId, body,
+    { device, localOnly: true, fileDeviceId, peerBoard });
   server.hasOpenPhoneRequests = () => Boolean(claudeQuestions?.openRecords().length);
   server.phoneApprovalRecentlySeen = phoneApprovalRecentlySeen;
   // The phone text switch change (`phone-text`, from the engine) drops the saved question text list, so no question text stays after it.
