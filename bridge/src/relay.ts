@@ -5,7 +5,7 @@ import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { mkdirSync, readdirSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { z } from 'zod';
-import { hopChain, inbox, maxLineLength, ownedJson, peerAddress, peers, phoneInputFrame, privateDirectory, processStart, removePeerKey, senderMode, sendFrames,
+import { connectorName, hopChain, inbox, maxLineLength, ownedJson, ownerName, peerAddress, peers, phoneInputFrame, privateDirectory, processStart, removePeerKey, senderMode, sendFrames,
   SendRefused, serializeFrame, socketPath, supportsPhoneInput, userFrame, uuid, writePeerKey, type Frame, type Peer } from './claude';
 import { isWindows, keyName, pidDomain } from './platform';
 import { AGY_MAILBOX_TTL_MS, safeAgyText } from '../../src/agy-mailbox.mjs';
@@ -165,7 +165,8 @@ export function proxyPlan(homes: Home[], remote: RemotePeer[], reverse: ReverseN
 // The machine name keeps a proxy row apart from the local sessions in Claude's ListAgents.
 export function proxyName(machineName: string, name: string, taken: Iterable<string>) {
   const clean = (text: string) => text.replace(/-+/g, '-').replace(/^-+|-+$/g, '');
-  const base = clean(`${machineName}-${name}`.toLowerCase().replace(/[^a-z0-9_-]/g, '-'));
+  let base = clean(`${machineName}-${name}`.toLowerCase().replace(/[^a-z0-9_-]/g, '-'));
+  if (ownerName.test(base)) base = `peer-${base}`;
   const used = new Set(taken);
   for (let number = 1; ; number++) {
     const suffix = number === 1 ? '' : `-${number}`;
@@ -175,10 +176,10 @@ export function proxyName(machineName: string, name: string, taken: Iterable<str
 }
 
 // A phone sender's reverse row keeps the case and has no machine prefix (contract P2a).
-export function phoneName(taken: Iterable<string>) {
+export function phoneName(taken: Iterable<string>, name = 'user') {
   const used = new Set(taken);
   for (let number = 1; ; number++) {
-    const candidate = number === 1 ? 'Phone' : `Phone-${number}`;
+    const candidate = number === 1 ? name : `${name}-${number}`;
     if (!used.has(candidate)) return candidate;
   }
 }
@@ -271,7 +272,10 @@ export async function main(refreshMs = 5000) {
       if (token) keyPath = writePeerKey(real, child.pid, messagingSocketPath, token, procStart);
       const now = Date.now();
       const domain = pidDomain();
-      const record = { pid: child.pid, sessionId: peer.sessionId, cwd: '', name: peer.agent === 'phone' ? phoneName(livePeers(home).map(item => item.name)) : proxyName(peer.machineName, peer.name, livePeers(home).map(item => item.name)),
+      const taken = livePeers(home).map(item => item.name);
+      const name = peer.agent === 'phone' ? phoneName(taken, connectorName.test(peer.name) ? peer.name : 'user')
+        : proxyName(peer.machineName, peer.name, taken);
+      const record = { pid: child.pid, sessionId: peer.sessionId, cwd: '', name,
         startedAt: now, procStart, peerProtocol: 1, ...(domain ? { pidDomain: domain } : {}), kind: 'interactive', entrypoint: 'asb-relay', messagingSocketPath,
         status: peer.status, statusUpdatedAt: now, peerFeatures: [] };
       const path = join(real, `${child.pid}.json`);
@@ -392,11 +396,12 @@ export async function main(refreshMs = 5000) {
       const machineName = remote.find(peer => peer.machineId === sender.machineId)?.machineName ?? sender.machineId.slice(0, 8);
       const peer = listed
         // Also when a listing names this session: the Phone row rules come from the sender, not from the listing.
-        ? (sender.agent === 'phone' ? { ...listed, agent: 'phone' as const } : listed)
+        ? (sender.agent === 'phone' ? { ...listed, name: sender.name, agent: 'phone' as const } : listed)
         : { machineId: sender.machineId, machineName, online: true, sessionId: sender.sessionId,
           name: sender.name, agent: sender.agent, status: 'idle', remoteControl: false };
       needs.set(key, { home, machineId: sender.machineId, sessionId: sender.sessionId, atMs: Date.now(), peer });
       const existing = rows.get(key);
+      if (existing && (existing.peer.agent === 'phone') !== (sender.agent === 'phone')) throw new Error('Sender type changed.');
       if (existing) return existing;
       if (closing) throw new Error('The relay is stopping.');
       return addRow(home, peer);
@@ -408,6 +413,7 @@ export async function main(refreshMs = 5000) {
     const parsed = deliverBoundSchema.safeParse(value);
     if (!parsed.success) return undefined;
     const { binding, sender, message, phoneInput } = parsed.data;
+    if (sender.agent === 'phone' && !ownerName.test(sender.name) && !connectorName.test(sender.name)) return undefined;
     const notSent = (reason: string): BoundReply => ({ outcome: 'not-sent', reason });
     // The native realpath, as boundPeer: the engine's registryHome comes from Node fs.promises.realpath, and the JS-style realpathSync keeps Windows 8.3 short names.
     const home = self.homes.find(item => { try { return realpathSync.native(join(item.path, 'sessions')) === binding.registryHome; } catch { return false; } });
@@ -469,6 +475,7 @@ export async function main(refreshMs = 5000) {
     const parsed = deliverSchema.safeParse(value);
     if (!parsed.success) return undefined;
     const { targetSessionId, sender, message, control } = parsed.data;
+    if (sender.agent === 'phone') return undefined;
     const found = new Map<number, { home: string; target: Peer }>();
     for (const home of self.homes) for (const peer of livePeers(home.path)) {
       if (peer.sessionId === targetSessionId && peer.entrypoint !== 'asb-relay' && !found.has(peer.pid)) found.set(peer.pid, { home: home.path, target: peer });
@@ -526,7 +533,7 @@ export async function main(refreshMs = 5000) {
     try {
       const [homes, listed] = await Promise.all([call('/api/relay/homes'), call('/api/relay/remote-peers')]);
       self = homesSchema.parse(homes);
-      remote = z.object({ peers: z.array(remoteSchema) }).parse(listed).peers;
+      remote = z.object({ peers: z.array(remoteSchema) }).parse(listed).peers.filter(peer => peer.agent !== 'phone');
       lastOkAtMs = Date.now();
     } catch {
       // Plan 16.2: the rows stay for 30 s while the engine does not answer.

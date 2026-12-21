@@ -394,8 +394,8 @@ class ChatScreenTest {
         // The PC can be far behind the phone's time. The water mark is only the PC's newest turn, even out of order.
         val pending = pendingPhoneTurn(" Phone hello ", emptyList(), listOf(phone("Before", 20), phone("Older", 10)))
         assertEquals(20L, pending.atMs)
-        assertTrue(pending.fromPhone)
-        assertEquals("Phone hello", phoneTurnText(pending.text))
+        assertEquals("user", pending.role)
+        assertEquals("Phone hello", pending.text)
         assertTrue(chatShowsPending(pending, phone("Phone hello", 21)))
         assertTrue(chatShowsPending(pending, phone("Attached file: a.txt (500 B)\nPhone hello", 22)))
         // Older, equal, another text, or the same text from the assistant cannot match.

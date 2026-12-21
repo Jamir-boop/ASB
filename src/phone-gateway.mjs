@@ -505,9 +505,10 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
   }
 
   // maxBytes: the reply is read whole, and a longer reply is refused with 502. `extra` overrides the default headers of a POST.
-  function proxy(request, response, target, body, dashboard, maxBytes = 0, extra = null, timeoutMs = 30_000) {
+  function proxy(request, response, device, target, body, dashboard, maxBytes = 0, extra = null, timeoutMs = 30_000) {
     const headers = { host: `127.0.0.1:${localPort}`,
-      ...(request.method === 'POST' ? { origin: `http://127.0.0.1:${localPort}`, 'content-type': 'application/json' } : {}), ...extra };
+      ...(request.method === 'POST' ? { origin: `http://127.0.0.1:${localPort}`, 'content-type': 'application/json' } : {}), ...extra,
+      'x-asb-phone-device-id': device.id, 'x-asb-phone-device-name': encodeURIComponent(device.name) };
     const gzipAccepted = dashboard && acceptsGzip(request.headers['accept-encoding']);
     if (gzipAccepted) headers['accept-encoding'] = 'gzip';
     if (request.headers['if-none-match']) headers['if-none-match'] = request.headers['if-none-match'];
@@ -780,10 +781,9 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
           if (pairingRemoved()) { reject(401, 'This phone is not paired with ASB.'); return; }
           // Forward only X-ASB-File-Name (plus internal device headers); Content-Type from the phone is never trusted.
           const done = responseDone(response);
-          proxy(request, response, '/api/files', body.data, false, 0, {
+          proxy(request, response, device, '/api/files', body.data, false, 0, {
             'content-type': 'application/octet-stream', 'content-length': String(body.data.length),
             'x-asb-file-name': body.rawHeader,
-            'x-asb-phone-device-id': device.id, 'x-asb-phone-device-name': encodeURIComponent(device.name),
           }, FILES_PROXY_TIMEOUT_MS);
           await done;
           return;
@@ -842,18 +842,18 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
           if (recent.length >= 20) { reject(429, 'Too many chat requests. Try again in a minute.'); return; }
           olderChatReads.set(device.id, [...recent, time]);
         }
-        proxy(request, response, `/api/threads/${chat}/chat${query}`, body, false, 2 * 1024 * 1024);
+        proxy(request, response, device, `/api/threads/${chat}/chat${query}`, body, false, 2 * 1024 * 1024);
       } else if (activity === 'thread') {
         // The switch can go off while the phone waits for its token check.
         if (settings.sendText !== true) { reject(404, 'Route is not available.'); return; }
         const query = threadQuery(url.searchParams);
         if (!query) { reject(400, 'Invalid query.'); return; }
-        proxy(request, response, `/api/activity/thread?${query}`, body, false, 2 * 1024 * 1024);
+        proxy(request, response, device, `/api/activity/thread?${query}`, body, false, 2 * 1024 * 1024);
       } else if (activity) {
         // Only a valid period goes on; every other query value stays here.
         const period = url.searchParams.get('period') ?? (activity === 'usage' ? '30d' : '7d');
         if (!(activity === 'usage' ? ACTIVITY_PERIODS : ACTIVITY_PERIODS.slice(0, 3)).includes(period)) { reject(400, 'Invalid period.'); return; }
-        proxy(request, response, `/api/activity/${activity}?period=${period}${activity === 'messages' ? '&text=0' : ''}`, body, true);
+        proxy(request, response, device, `/api/activity/${activity}?period=${period}${activity === 'messages' ? '&text=0' : ''}`, body, true);
       } else {
         if (match?.[2] === 'mute' || match?.[2] === 'unmute' || match?.[2] === 'drawer-in') {
           let value;
@@ -895,10 +895,7 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
           } catch {}
         }
         const forwardBody = match?.[2] === 'open' ? (resume ? Buffer.from('{"via":"resume"}') : null) : body;
-        // Phone identity comes from the bearer token, never from a header supplied by the phone.
-        const identity = dashboard || match?.[2] === 'answer' || match?.[2] === 'message'
-          ? { 'x-asb-phone-device-id': device.id, 'x-asb-phone-device-name': encodeURIComponent(device.name) } : null;
-        proxy(request, response, target, forwardBody, dashboard, 0, identity);
+        proxy(request, response, device, target, forwardBody, dashboard);
       }
     } catch (cause) {
       const code = cause.statusCode === 408 || cause.statusCode === 413 ? cause.statusCode : 500;

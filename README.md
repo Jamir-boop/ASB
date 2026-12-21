@@ -10,6 +10,7 @@
 
 - **One board:** all your sessions in one window, with Pending attention, unread marks, pins, a drawer, and Done, Needs input, and Failed sounds.
 - **All your machines:** an optional machine group adds the sessions of your other computers. Pins, read marks, mutes, and the drawer are the same on all of them (Preferences > Machines > **Sync pins and marks**, on by default; `asb group sync off` keeps the board of one machine local). Away from home, the machines use ZeroTier or Tailscale when the home network does not answer. On Linux, turn on Linger (`loginctl enable-linger <user>`) so that ASB keeps running after your desktop session ends; after a restart, ASB starts only after a login.
+- **Chat on another machine:** Click a card with chat to open the side pane. Press Enter to send, Shift+Enter for a new line, or Esc to close. The board can read and send chat text for sessions on other machines in the group. The phone gateway and phone switches can be off on this PC. The other machine must allow chat text and, for a reply, messages. Its phone switches still apply.
 - **Your phone:** an optional Android app shows your sessions and notifications.
 - **Messages:** the Messages window shows the messages that your agents send each other on all machines, with their text. The optional ASB Bridge lets Codex, Claude Code, OpenCode, Antigravity CLI, and Pi sessions send messages to each other.
 - **Usage:** the Usage window shows the tokens and the API price of your Codex, Claude Code, OpenCode, Antigravity, Grok, and Pi agents on all machines, and the sessions that cost the most. ASB keeps this history with daily backups, also after the apps delete old transcripts. For the prices, the window downloads the LiteLLM price list (prices only) while you use it. A free variant of a model (`:free` or `-free`) has the API price of the paid model, and a model that only resellers sell, at different prices, has the median reseller price.
@@ -317,7 +318,7 @@ For phone answers or approvals, run `asb.cmd agent claude-hook install` or `asb.
 ## Optional parts
 
 - [Android app](android/README.md): your sessions, notifications, message counts, and usage on your phone. Phone access is off by default.
-- [ASB Bridge](bridge/README.md): messages between Codex, Claude Code, OpenCode, agy, Pi, and MiniMax Code sessions. The ASB `1.26.0` packages have ASB Bridge `0.15.4`, which adds the opt-in MiniMax Code Bridge (`asb bridge install --mcode`). See [setup and recovery](docs/INSTALL.md#asb-bridge-optional).
+- [ASB Bridge](bridge/README.md): messages between Codex, Claude Code, OpenCode, agy, Pi, and MiniMax Code sessions. This checkout has ASB Bridge `0.15.5`. It includes the opt-in MiniMax Code Bridge (`asb bridge install --mcode`). See [setup and recovery](docs/INSTALL.md#asb-bridge-optional).
 - [Claude connector](#claude-connector-optional): Claude sees the board and messages your sessions through a custom connector. Off until you pair it.
 
 [User guide](ASB.md) · [Privacy](docs/PRIVACY.md) · [Source setup](ASB.md#start-and-stop) · [Contributing](CONTRIBUTING.md) · [Install guide](docs/INSTALL.md)

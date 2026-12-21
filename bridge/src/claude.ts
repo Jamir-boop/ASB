@@ -45,8 +45,11 @@ export function phoneInputFrame(sender: Pick<Peer, 'messagingSocketPath'>, targe
   return { msgV: 1, type: 'phone-input', msg_id: id, from: peerAddress(sender.messagingSocketPath), session_id: target.sessionId, text };
 }
 
+export const ownerName = /^(?:Phone|user)(-[0-9]+)?$/;
+export const connectorName = /^Claude connector( \([a-z0-9-]{1,32}\))?(-[0-9]+)?$/;
+
 export function verifyPhoneInput(frame: PhoneInputFrame, sender: Peer, targetSessionId: string) {
-  return sender.entrypoint === 'asb-relay'
+  return sender.entrypoint === 'asb-relay' && (ownerName.test(sender.name) || connectorName.test(sender.name))
     && frame.from === peerAddress(sender.messagingSocketPath)
     && frame.session_id === targetSessionId;
 }
@@ -91,6 +94,7 @@ export function peers(configDir: string): Peer[] {
       if (file !== `${peer.pid}.json`) continue;
       process.kill(peer.pid, 0);
       checkPeerSocket(peer.messagingSocketPath);
+      if (peer.entrypoint !== 'asb-relay' && ownerName.test(peer.name.trim())) peer.name = `peer-${peer.name}`;
       result.push(peer);
     } catch { /* Ignore stale or incompatible session records. */ }
   }
@@ -160,6 +164,7 @@ function nameBase(cwd: string, sessionId: string) {
 
 export function uniqueName(configDir: string, base: string, sessionId: string) {
   const taken = new Set(peers(configDir).filter(peer => peer.sessionId !== sessionId).map(peer => peer.name));
+  if (ownerName.test(base)) base = `peer-${base}`;
   const candidates = [2, 4, 8].map(length => `${base}-${sessionId.slice(-length)}`);
   return candidates.find(name => !taken.has(name)) ?? `${base}-${sessionId}`;
 }

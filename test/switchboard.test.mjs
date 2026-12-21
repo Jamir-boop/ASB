@@ -2494,6 +2494,7 @@ test('sendName T2 engine selects one live unique local or member registry name',
   });
   await t.test('no name for unsafe or ambiguous registry matches', async () => {
     for (const [key, entrypoint, name, duplicate] of [
+      [uuid, 'cli', 'user'], [uuid, 'cli', 'user-2'], [uuid, 'cli', 'Phone'],
       [uuid, 'asb-relay', 'sample'], [prior, 'cli', 'sample'], [uuid, 'cli', ''],
       [uuid, 'cli', 'sample', { sessionId: uuid, entrypoint: 'cli', name: 'second' }],
       [uuid, 'cli', 'sample', { sessionId: prior, entrypoint: 'asb-relay', name: 'sample' }],

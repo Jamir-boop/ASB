@@ -58,14 +58,15 @@ test('proxy names carry the machine, use safe characters, stay at 64 characters,
   expect(long).toHaveLength(64);
 });
 
-test('a phone reverse row is named Phone, then Phone-2, with no machine prefix', () => {
-  expect(phoneName([])).toBe('Phone');
-  expect(phoneName(['Phone'])).toBe('Phone-2');
-  expect(phoneName(['Phone', 'Phone-2'])).toBe('Phone-3');
+test('a phone reverse row is named user, then user-2, with no machine prefix', () => {
+  expect(proxyName('user', '2', [])).toBe('peer-user-2');
+  expect(phoneName([])).toBe('user');
+  expect(phoneName(['user'])).toBe('user-2');
+  expect(phoneName(['user', 'user-2'])).toBe('user-3');
   // The case stays; the other names do not hide it.
-  expect(phoneName(['phone', 'beta-codex-task'])).toBe('Phone');
+  expect(phoneName(['phone', 'beta-codex-task'])).toBe('user');
   // A listing that names the same session does not take the phone rules away from its reverse row.
-  const phone = { ...remotePeer('claude', false), machineId: 'a'.repeat(16), agent: 'phone' as const, name: 'Phone' };
+  const phone = { ...remotePeer('claude', false), machineId: 'a'.repeat(16), agent: 'phone' as const, name: 'user' };
   const plan = proxyPlan([home('/native', 'native', true)], [{ ...phone, agent: 'claude' as const }],
     [{ home: '/native', machineId: phone.machineId, sessionId: phone.sessionId, atMs: Date.now(), peer: phone }]);
   expect(plan.get('/native')).toEqual([phone]);
@@ -166,7 +167,7 @@ test('only the matched agy Phone drop and its reverse row survive through the ma
   expect(agyPhoneDrop(frame, rowKey, { ...writer, sessionId: randomUUID() }, exact, now)).toBeUndefined();
   expect(agyPhoneDrop(frame, rowKey, { ...writer, entrypoint: 'cli' }, exact, now)).toBeUndefined();
   expect(agyPhoneDrop(frame, rowKey, writer, exact, now + 120_000)).toBeUndefined();
-  const peer = { ...remotePeer('claude', false), machineId, agent: 'phone' as const, name: 'Phone' };
+  const peer = { ...remotePeer('claude', false), machineId, agent: 'phone' as const, name: 'user' };
   const need = { home: '/test', machineId, sessionId: peer.sessionId, atMs, peer };
   const homes = [home('/test', 'auto', false)];
   expect(proxyPlan(homes, [], [need], now).get('/test')).toEqual([]);
@@ -513,7 +514,7 @@ linux.each(['cli', 'agy-asb-bridge'])('/deliver-bound from Phone is write-only e
   let relay: Relay | undefined;
   try {
     relay = await startRelay(engine.port!, join(root, 'relay'));
-    const phone = (sessionId = randomUUID()) => ({ machineId: 'a'.repeat(16), sessionId, name: 'Phone', mode: 'unknown', agent: 'phone' });
+    const phone = (sessionId = randomUUID()) => ({ machineId: 'a'.repeat(16), sessionId, name: 'user', mode: 'unknown', agent: 'phone' });
     const binding = (id: string) => ({ registryHome: realpathSync(join(home1, 'sessions')), runtimeSessionId: target.sessionId,
       pid: row.pid, procStart: row.procStart, messagingSocketPath: row.messagingSocketPath, msgId: id, expiresAtMs: Date.now() + 10_000 });
     const deliverBound = (body: unknown) => fetch(`http://127.0.0.1:${relay!.port}/deliver-bound`, { method: 'POST',
@@ -526,8 +527,8 @@ linux.each(['cli', 'agy-asb-bridge'])('/deliver-bound from Phone is write-only e
     const frame = await until(() => target.frames.find(item => item.type === 'user' && item.msg_id === firstId));
     const firstRow = await until(() => proxyRows(home1).find(item => item.sessionId === first.sessionId));
     if (frame.type !== 'user') throw new Error('Expected a user frame');
-    expect(firstRow.name).toBe('Phone');
-    expect(frame.message.content).toContain('from-name="Phone"');
+    expect(firstRow.name).toBe('user');
+    expect(frame.message.content).toContain('from-name="user"');
     expect(frame.message.content).not.toContain('from-mode=');
     expect(frame.message.content).toContain('\nyes\n');
 
@@ -537,10 +538,17 @@ linux.each(['cli', 'agy-asb-bridge'])('/deliver-bound from Phone is write-only e
     expect(await (await deliverBound({ binding: binding(secondId), sender: second, message: { msgId: secondId, text: 'no', hopChain: [] } })).json())
       .toEqual({ outcome: 'submitted' });
     const secondRow = await until(() => proxyRows(home1).find(item => item.sessionId === second.sessionId));
-    expect(secondRow.name).toBe('Phone-2');
+    expect(secondRow.name).toBe('user-2');
     const secondFrame = await until(() => target.frames.find(item => item.type === 'user' && item.msg_id === secondId));
-    expect(secondFrame.type === 'user' && secondFrame.message.content).toContain('from-name="Phone-2"');
+    expect(secondFrame.type === 'user' && secondFrame.message.content).toContain('from-name="user-2"');
     const sentBefore = sends.length;
+
+    const connectorId = randomUUID();
+    const connector = { ...phone(), name: 'Claude connector (user)' };
+    expect(await (await deliverBound({ binding: binding(connectorId), sender: connector,
+      message: { msgId: connectorId, text: 'account message', hopChain: [] } })).json()).toEqual({ outcome: 'submitted' });
+    const connectorRow = await until(() => proxyRows(home1).find(item => item.sessionId === connector.sessionId));
+    expect(connectorRow.name).toBe(connector.name);
 
     // Phone rows never forward user frames, delivery confirmations or unrelated drops.
     await sendFrames(home1, firstRow, [userFrame(firstRow, target.address, 'cli-one', target.sessionId, randomUUID(), 'answer', 'prompting', null, [])]);
@@ -654,7 +662,7 @@ linux('/deliver-bound with phoneInput sends phone-input to bridge hosts, native 
   let relay: Relay | undefined;
   try {
     relay = await startRelay(engine.port!, join(root, 'relay'));
-    const sender = { machineId: 'a'.repeat(16), sessionId: randomUUID(), name: 'Phone', mode: 'unknown', agent: 'phone' };
+    const sender = { machineId: 'a'.repeat(16), sessionId: randomUUID(), name: 'user', mode: 'unknown', agent: 'phone' };
     const callBound = async (target: Awaited<ReturnType<typeof makeTarget>>, text: string, phoneInput: string) => {
       const msgId = randomUUID();
       const res = await fetch(`http://127.0.0.1:${relay!.port}/deliver-bound`, {

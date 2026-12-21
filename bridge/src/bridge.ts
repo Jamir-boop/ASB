@@ -2,7 +2,7 @@ import { Database } from 'bun:sqlite';
 import { mkdirSync, chmodSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
-import { accountReceipt, findPeer, findPeerProcess, hopChain, inbox, peerAddress, peers, privateDirectory, processStart, register, SendRefused, sendFrames, senderMode, serializeFrame, socketPath, userFrame, uuid, verifyPhoneInput, type Frame, type Peer } from './claude';
+import { accountReceipt, connectorName, findPeer, findPeerProcess, hopChain, inbox, ownerName, peerAddress, peers, privateDirectory, processStart, register, SendRefused, sendFrames, senderMode, serializeFrame, socketPath, userFrame, uuid, verifyPhoneInput, type Frame, type Peer } from './claude';
 import type { Runtime } from './desktop';
 import type { Inputs } from './desktop-input';
 import { deliverToCodex, readCodexInputs, readCodexRuntime, targetSchema, type Target } from './codex';
@@ -65,7 +65,7 @@ const messageBody = (message: Message) => message.phone_input ? message.text
 
 // The phone reverse row of this home, by its session ID: it is write-only, so a send to it records and delivers nothing.
 const phoneRow = (configDir: string, sessionId: string) => peers(configDir).some(peer => peer.sessionId === sessionId
-  && peer.entrypoint === 'asb-relay' && /^Phone(-[0-9]+)?$/.test(peer.name));
+  && peer.entrypoint === 'asb-relay' && (ownerName.test(peer.name) || connectorName.test(peer.name)));
 
 export class Bridge {
   private db: Database;

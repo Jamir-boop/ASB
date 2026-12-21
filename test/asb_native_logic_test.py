@@ -712,6 +712,43 @@ class ProfileSyncChecks(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "^Cannot load or change ASB\\. Check that ASB is running, then try again\\.$"):
                 asb.request_json("http://127.0.0.1:1", "/api/engine/stop", "POST", {})
 
+    def test_remote_chat_android_constants(self):
+        folder = SOURCE.parents[1] / "android/app/src/main/java/local/asb/companion/ui"
+        android = "\n".join((folder / file).read_text() for file in ("ChatScreen.kt", "Composer.kt"))
+        names = """CHAT_NONE CHAT_FAILED CHAT_REFRESH_FAILED CHAT_EMPTY CHAT_OLDER CHAT_TURN_CUT JUMP_TO_LATEST
+            JUMP_TO_LATEST_NEW_REPLY SEND_ONLY_NOTE CHAT_POLL_MS CHAT_POLL_FAST_MS CHAT_HISTORY_LIMIT MESSAGE_LIMIT
+            AGY_MESSAGE_LIMIT DRAFT_LIMIT DRAFT_CUT_NOTICE MESSAGE_SENT MESSAGE_SENT_WORKING MESSAGE_SENT_AT_PROMPT
+            MESSAGE_FAILED MESSAGE_REFUSED_NOT_LIVE MESSAGE_SENDING"""
+        for name in names.split():
+            literal = re.search(rf"const val {name} = (.+)", android)[1].removesuffix("L")
+            self.assertEqual(getattr(asb, name), ast.literal_eval(literal), name)
+        self.assertEqual(asb.draft_notes(3599, 4000), ("", ""))
+        self.assertEqual(asb.draft_notes(3600, 4000), ("3,600 / 4,000", ""))
+        self.assertEqual(asb.draft_notes(4000, 4000), ("4,000 / 4,000 · Limit reached", ""))
+        self.assertEqual(asb.draft_notes(4001, 4000), ("4,001 / 4,000", "Shorten to 4,000 characters to send."))
+
+    def test_remote_chat_history_and_runs(self):
+        turns = [{"role": "assistant", "text": str(i)} for i in range(301)]
+        tools = [{"role": "tool", "state": "failed"}, {"role": "tool", "state": "stopped"}, {"role": "tool", "more": 3}]
+        self.assertEqual(asb.chat_run_label(tools), "5 tool calls, 1 failed, 1 stopped")
+        self.assertEqual(asb.chat_entries(turns[:1] + tools + turns[1:2]), [turns[0], tools, turns[1]])
+        self.assertEqual(asb.chat_moved(turns[:30], turns[2:32]), turns[:2])
+        self.assertEqual(asb.fit_chat_history(turns[:271], turns[271:], "cursor", False), (turns[1:271], None, True))
+        self.assertFalse(asb.chat_has_reply(turns, turns[-1:] + tools + [{"role": "peer", "fromPhone": True}]))
+        self.assertTrue(asb.chat_has_reply(turns, turns[-1:] + [{"role": "peer"}]))
+
+    def test_remote_chat_responses(self):
+        base, path = "http://127.0.0.1:1", "/api/threads/member/"
+        with patch.dict(SCOPE, {"LOCAL_HTTP": Mock(open=Mock(return_value=Reply(b'{"sent":true}')))}):
+            self.assertTrue(asb.request_json(base, path + "message", "POST", {})["sent"])
+        retry = asb.MESSAGE_FAILED
+        for action, status, expected in [("message", 503, "Member error"), ("message", None, retry), ("message", 409, "Member error"),
+                                         ("chat", 404, asb.CHAT_NONE), ("chat", 503, "Cannot load the chat. Retrying.")]:
+            failure = SCOPE["HTTPError"](base + path, status, "Error", {}, io.BytesIO(b'{"error":"Member error"}')) if status else OSError()
+            with patch.dict(SCOPE, {"LOCAL_HTTP": Mock(open=Mock(side_effect=failure))}), self.assertRaises(RuntimeError) as caught:
+                asb.request_json(base, path + action, "POST" if action == "message" else "GET")
+            self.assertEqual(str(caught.exception), expected)
+
     def test_session_routes_show_the_reason_of_the_engine(self):
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 

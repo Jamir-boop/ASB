@@ -428,7 +428,7 @@ test('a Bridge peer synthetic gives a `peer` turn with only its name and body, a
   const phoneBody = "[Sent from the owner's phone (phone) through ASB.]\nHello from the phone.";
   addMessage(db, 'u1', DB, 'user', later(1000), { time: later(1000), text: 'Owner prompt.' });
   addMessage(db, 's1', DB, 'synthetic', later(1500), { time: later(1500), text: peerFrame('in_01', 'laptop', 'ses_peer1', 'A peer message.') });
-  addMessage(db, 's2', DB, 'synthetic', later(2500), { time: later(2500), text: peerFrame('in_02', 'Phone', 'ses_peer2', phoneBody) });
+  addMessage(db, 's2', DB, 'synthetic', later(2500), { time: later(2500), text: peerFrame('in_02', 'user', 'ses_peer2', phoneBody) });
   // The header with no name: `from sessionId <sid>.`
   addMessage(db, 's3', DB, 'synthetic', later(3500), { time: later(3500), text: '[ASB Bridge peer message in_03 from sessionId ses_peer3. Reply with send_message.]\nNameless body.' });
   db.close();
@@ -436,7 +436,7 @@ test('a Bridge peer synthetic gives a `peer` turn with only its name and body, a
   assert.deepEqual(reply.turns.map((turn) => [turn.role, turn.name, turn.text, turn.fromPhone]), [
     ['user', undefined, 'Owner prompt.', undefined],
     ['peer', 'laptop', 'A peer message.', undefined],
-    ['peer', 'Phone', phoneBody, true],
+    ['peer', 'user', phoneBody, true],
     ['peer', 'Peer', 'Nameless body.', undefined]]);
   assert.notEqual(validChatReply({ api: 1, threadId: 'x', ...reply }), null);
 });

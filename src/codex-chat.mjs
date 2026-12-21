@@ -6,6 +6,7 @@ import zlib from 'node:zlib';
 import { cutText } from './activity-messages.mjs';
 import { chatBefore, chatFileEnd, chatFileIdentity, chatFileSnapshot, chatPage, chatSnapshotTag,
   CHAT_HISTORY_LIMIT, CHAT_POSITION, filePosition, INVALID_CHAT_CURSOR, readChatTail, recordAtMs } from './claude-chat.mjs';
+import { PHONE_NAME } from './claude-registry.mjs';
 import { isPhonePeer } from './claude-data.mjs';
 import { applyPhoneAttachments } from './phone-files.mjs';
 
@@ -21,8 +22,6 @@ const MAX_STREAM_LINE_BYTES = 4 * 1024 * 1024;
 const STREAM_YIELD_LINES = 2_000;
 const PHONE_TOOLS_TURN = Symbol('phone tools turn');
 const PEER_PREFIX = /^(?:Peer message |\[ASB Bridge peer message)/;
-// The name of a phone row (contract P2a: Phone, Phone-2, ...).
-const PHONE_NAME = /^Phone(-[0-9]+)?$/;
 // The first line from `peerHeader` in bridge/src/delivery.ts, including the legacy format in older rollouts.
 const PEER_HEADER = /^Peer message(?: \S+)? from (?:([^,\[\]\r\n]+), )?sessionId (\S+)$/;
 const LEGACY_PEER_HEADER = /^\[ASB Bridge peer message(?: \S+)? from (?:([^,\[\]\r\n]+), )?sessionId (\S+?)\. [^\]]+\]$/;

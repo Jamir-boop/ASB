@@ -80,12 +80,12 @@ test('peer headers with name, inputId, sessionId only, fake header, and 200-code
   assert.equal([...reply.turns[3].name].length, 128);
 });
 
-test('fromPhone is true only for Phone and Phone-N with the phone line', async (t) => {
+test('fromPhone is true only for an owner name with the phone line', async (t) => {
   const { file } = await fixture(t);
   const phoneBody = "[Sent from the owner's phone (Pixel).]\nPlease check tests.";
   await writeFile(file, jsonl([
     event(at(1), { type: 'user_message', message: `[ASB Bridge peer message from Phone, sessionId p-1. Reply with send_message.]\n${phoneBody}` }),
-    event(at(2), { type: 'user_message', message: `[ASB Bridge peer message from Phone-2, sessionId p-2. Reply with send_message.]\n${phoneBody}` }),
+    event(at(2), { type: 'user_message', message: `[ASB Bridge peer message from user-2, sessionId p-2. Reply with send_message.]\n${phoneBody}` }),
     event(at(3), { type: 'user_message', message: '[ASB Bridge peer message from Phone, sessionId p-3. Reply with send_message.]\nPlain body without phone line.' }),
     event(at(4), { type: 'user_message', message: `[ASB Bridge peer message from Phonex, sessionId p-4. Reply with send_message.]\n${phoneBody}` }),
   ]));

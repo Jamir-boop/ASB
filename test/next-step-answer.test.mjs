@@ -246,7 +246,7 @@ test('the answer route runs the contract replies and sends one frame with the ex
   assert.deepEqual([sent.status, await sent.json()], [200, { answered: true }]);
   assert.equal(f.frames.length, 1);
   const [frame] = f.frames;
-  assert.deepEqual(frame.sender, { machineId: MACHINE, sessionId: phoneSessionId('loopback'), name: 'Phone', mode: 'unknown', agent: 'phone' });
+  assert.deepEqual(frame.sender, { machineId: MACHINE, sessionId: phoneSessionId('loopback'), name: 'user', mode: 'unknown', agent: 'phone' });
   assert.deepEqual(frame.message.hopChain, []);
   assert.equal(frame.message.text, 'Go on');
   // Native input gets the plain reply, with no phone label.
@@ -597,7 +597,7 @@ test('the relay sends one bound phone message through /deliver-bound on its own 
   t.after(() => supervisor.stop());
   const binding = { registryHome: '/synthetic/claude/sessions', runtimeSessionId: '22222222-2222-4222-8222-222222222222', pid: 4242, procStart: '100',
     messagingSocketPath: '/tmp/synthetic.sock', msgId: '33333333-3333-4333-8333-333333333333', hostSessionId: LOCAL, expiresAtMs: Date.now() + 10_000 };
-  const sender = { machineId: MACHINE, sessionId: phoneSessionId('a'.repeat(12)), name: 'Phone', mode: 'unknown', agent: 'phone' };
+  const sender = { machineId: MACHINE, sessionId: phoneSessionId('a'.repeat(12)), name: 'user', mode: 'unknown', agent: 'phone' };
   // The message carries the binding's ID: relay.js `boundFrames` refuses a mismatch.
   const message = { msgId: binding.msgId, text: '[Sent from the owner\'s phone (Phone) through ASB.]\nGo on', hopChain: [] };
   assert.deepEqual(await supervisor.deliverBoundPhone(binding, sender, message), { outcome: 'submitted' });

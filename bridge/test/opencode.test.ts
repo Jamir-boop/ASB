@@ -124,6 +124,8 @@ posix('name rule is opencode-<title slug>-<suffix> and falls back to the folder'
     mkdirSync(folder, { recursive: true, mode: 0o700 });
     chmodSync(folder, 0o700);
     // No other live peer holds the name, so the shortest suffix wins.
+    expect(uniqueName(root, 'user', '12')).toBe('peer-user-12');
+    expect(namedSession(root, 'opencode', 'user', '/tmp/proj', id)).toBe(`opencode-user-${id.slice(-2)}`);
     expect(uniqueName(root, 'opencode-fix-login', id)).toBe(`opencode-fix-login-${id.slice(-2)}`);
   } finally { rmSync(root, { recursive: true }); }
 });

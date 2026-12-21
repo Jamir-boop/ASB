@@ -32,7 +32,7 @@ import { cacheDir, findExecutable, stateDir } from './platform-paths.mjs';
 import { formatCompactReference, rowReference, shortReference } from './session-references.mjs';
 import { MEMBER_MESSAGE_KEYS, rowKeyLookup } from './machine-peers.mjs';
 import { CLI_SESSION_IDS, ambiguousClaudeSource, sessionCandidates, bindLocalTarget, bindMemberTarget, memberTarget, notSentMessage, referencesForList, resolveSessionReference } from './session-targets.mjs';
-import { readLiveClaudeRegistry, liveClaudeProcessesChanged, readLiveClaudeRegistryFolder } from './claude-registry.mjs';
+import { PHONE_NAME, readLiveClaudeRegistry, liveClaudeProcessesChanged, readLiveClaudeRegistryFolder } from './claude-registry.mjs';
 import { spawn } from 'node:child_process';
 import { findOpenCodeKittyWindow, focusOpenCodeKittyWindow, openCodeTerminalSessions, openCodeWindowTitle } from './opencode-kitty.mjs';
 import { findDesktopAppId } from './app-raise.mjs';
@@ -1638,7 +1638,8 @@ export function createSwitchboardServer(options = {}) {
       && keys.includes(record.sessionId));
     if (candidates.length !== 1) return result;
     const { name } = candidates[0];
-    if (typeof name === 'string' && name.length && registry.records.filter((record) => record.name === name).length === 1) result.sendName = name;
+    if (typeof name === 'string' && name.length && !PHONE_NAME.test(name.trim())
+      && registry.records.filter((record) => record.name === name).length === 1) result.sendName = name;
     return result;
   };
   const programs = new Map();
@@ -1900,7 +1901,7 @@ export function createSwitchboardServer(options = {}) {
         delete row.canMessage;
         delete row.canAttach;
         delete row.messageReason;
-        if (!messageRows) continue;
+        if (!messageRows && row.chat !== true) continue;
         // Contract H1: a member's Desktop app row and its Claude Code CLI row keep the member's own fields. The member sends
         // `chat` only for a row with a reader; a boolean canMessage from it is the other evidence for a CLI row. Contract H2:
         // a member's local OpenCode row keeps its own fields when it has a reader (`chat`). Contract H3: so does a member's local
@@ -1910,7 +1911,7 @@ export function createSwitchboardServer(options = {}) {
           || ((row.provider === 'opencode' || row.provider === 'codex' || row.provider === 'pi' || row.provider === 'mcode') && row.chat === true)
           || row.provider === 'antigravity');
         row.canMessage = supported && memberValue === true;
-        if (row.canMessage && row[MEMBER_FILES]) row.canAttach = true;
+        if (messageRows && row.canMessage && row[MEMBER_FILES]) row.canAttach = true;
         if (!supported) row.messageReason = 'unsupported';
         else if (!row.canMessage && memberReason) row.messageReason = memberReason;
       }

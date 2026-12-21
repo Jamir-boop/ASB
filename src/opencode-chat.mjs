@@ -5,6 +5,7 @@ import { promises as fs } from 'node:fs';
 import { loadNativeSqlite } from './codex-data.mjs';
 import { cutText } from './activity-messages.mjs';
 import { chatBefore, chatFileIdentity, chatPage, CHAT_POSITION, INVALID_CHAT_CURSOR } from './claude-chat.mjs';
+import { PHONE_NAME } from './claude-registry.mjs';
 import { isPhonePeer } from './claude-data.mjs';
 import { applyPhoneAttachments } from './phone-files.mjs';
 
@@ -24,8 +25,6 @@ const SYSTEM_REMINDER = /<system-reminder>[\s\S]*?<\/system-reminder>/g;
 // The first line from `peerHeader` in bridge/src/delivery.ts, including the legacy format in older messages.
 const PEER_HEADER = /^Peer message(?: \S+)? from (?:([^,\[\]\r\n]+), )?sessionId (\S+)\r?\n/;
 const LEGACY_PEER_HEADER = /^\[ASB Bridge peer message(?: \S+)? from (?:(.+?), )?sessionId ([^\n]+?)\. [^\n]*\]\n/;
-// The name of a phone row (contract P2a).
-const PHONE_NAME = /^Phone(-[0-9]+)?$/;
 // The stores of Rune and the official app (`rune-opencode`, `rune-opencode.stable`, `.beta`, backups) hold internal sessions; ASB never opens them.
 const RUNE_DIR = /(?:^|[\\/])rune-opencode[^\\/]*(?:[\\/]|$)/i;
 

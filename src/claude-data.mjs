@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { finiteNumber, rememberBounded, sameFileSignature, SourceCache, statSignature } from './data-cache.mjs';
-import { readClaudeAppApprovals, readLiveClaudeRegistryFolder } from './claude-registry.mjs';
+import { PHONE_NAME, readClaudeAppApprovals, readLiveClaudeRegistryFolder } from './claude-registry.mjs';
 import { openCommandForUrl, runOpener } from './session-opener.mjs';
 
 export const DEFAULT_CLAUDE_PROJECTS_DIR = path.join(os.homedir(), '.claude', 'projects');
@@ -230,9 +230,8 @@ const MONITOR_MAX_MS = 60 * 60 * 1000;
 const flatId = (id) => Buffer.from(id).toString();
 // The chat reader's record rule: a record whose text starts with one of these makes no user turn.
 const NOT_A_PROMPT = /^\s*<(?:task-notification|bash-input|bash-stdout|bash-stderr|scheduled-task|side-sessions-event|command-name|command-message|command-args|local-command-)/;
-// A phone message of ASB (contract P2): a Phone or Phone-N sender whose text starts with the fixed phone line. The one test of
+// A phone message of ASB (contract P2): a user or legacy Phone sender whose text starts with the fixed phone line. The one test of
 // the chat reader (`src/claude-chat.mjs`) and of the wrap-up ask: a phone answer is a human answer.
-const PHONE_NAME = /^Phone(-[0-9]+)?$/;
 const PHONE_LINE = "[Sent from the owner's phone (";
 export const isPhonePeer = (name, text) => PHONE_NAME.test(String(name)) && String(text).startsWith(PHONE_LINE);
 // A legacy next-step answer from the phone: its first line says which question it answers. A free phone

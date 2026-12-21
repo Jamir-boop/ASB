@@ -360,8 +360,8 @@ private fun sameSpaces(text: String): String = text.trim().replace(Regex("\\s+")
  * showed at the send: the PC's own clock, so a wrong phone clock cannot break [chatShowsPending].
  */
 internal fun pendingPhoneTurn(draft: String, files: List<ChatAttachment>, turns: List<ChatTurn>?): ChatTurn =
-    ChatTurn("peer", "Phone", "\n" + draft.trim(), turns?.maxOfOrNull { it.atMs } ?: Long.MIN_VALUE, false,
-        fromPhone = true, attachments = files)
+    ChatTurn("user", "", draft.trim(), turns?.maxOfOrNull { it.atMs } ?: Long.MIN_VALUE, false,
+        attachments = files)
 
 /**
  * True when [turn] is the real turn of [pending]: a phone or native user turn ([sentTurnText]) newer than the turns that the chat

@@ -2619,6 +2619,97 @@ def activity_palette(colors):
             "text": text, "dim": colors["muted"], "accent": accent, "light": mix_color(accent, "#ffffff", .35), "warn": "#e0b45a", "bad": "#f5a090"}
 
 
+# Keep these in sync with Android ChatScreen.kt, ChatTools.kt and Composer.kt.
+CHAT_NONE = "This session has no chat to show."
+CHAT_FAILED = "Cannot load the chat. Retrying."
+CHAT_REFRESH_FAILED = "Showing the last loaded messages. Retrying."
+CHAT_EMPTY = "No messages yet."
+CHAT_OLDER = "Older turns are not shown."
+CHAT_TURN_CUT = "The rest of this reply is on the PC."
+JUMP_TO_LATEST = "Jump to latest"
+JUMP_TO_LATEST_NEW_REPLY = "New reply · Jump to latest"
+SEND_ONLY_NOTE = "Chat history is not read for Antigravity CLI sessions. Messages are typed into the session on the PC."
+CHAT_POLL_MS = 5_000
+CHAT_POLL_FAST_MS = 2_000
+CHAT_HISTORY_LIMIT = 300
+MESSAGE_LIMIT = 12_000
+AGY_MESSAGE_LIMIT = 4_000
+DRAFT_LIMIT = 20_000
+DRAFT_CUT_NOTICE = "Text was cut to 20,000 characters."
+MESSAGE_SENT = "Sent."
+MESSAGE_SENT_WORKING = "Sent. The session reads it while it works."
+MESSAGE_SENT_AT_PROMPT = "Sent. The session gets it when it is at its prompt."
+MESSAGE_FAILED = "Delivery not confirmed. Retry will not send a duplicate."
+MESSAGE_REFUSED_NOT_LIVE = "Not sent. Open the session on the PC, then tap Send again."
+MESSAGE_SENDING = "Sending"
+CHAT_APPS = {"codex": "Codex", "opencode": "OpenCode", "antigravity": "Antigravity", "pi": "Pi", "mcode": "MiniMax Code",
+             "claude-desktop-code": "Claude", "claude-code": "Claude", "claude": "Claude"}
+
+
+def draft_notes(count, limit):
+    counter = f"{count:,} / {limit:,}" if count >= limit * 9 // 10 else ""
+    if count == limit:
+        counter += " · Limit reached"
+    return counter, f"Shorten to {limit:,} characters to send." if count > limit else ""
+
+
+def chat_moved(previous, turns):
+    """Keep turns that rolled out of the polling window after the user requested older pages."""
+    positions = [i for i, turn in enumerate(previous) if turn["role"] != "tool"]
+    new = [turn for turn in turns if turn["role"] != "tool"]
+    for size in range(min(len(positions), len(new)), 0, -1):
+        if [previous[i] for i in positions[-size:]] == new[:size]:
+            return previous[:positions[-size]]
+    return []
+
+
+def fit_chat_history(prefix, latest, cursor, more):
+    positions = [i for i, turn in enumerate(prefix) if turn["role"] != "tool"]
+    drop = len(positions) + sum(turn["role"] != "tool" for turn in latest) - CHAT_HISTORY_LIMIT
+    if drop < 0:
+        return prefix, cursor, more
+    if drop == 0:
+        return prefix, None, more or bool(cursor)
+    return prefix[positions[drop]:] if drop < len(positions) else [], None, True
+
+
+def chat_entries(turns):
+    entries = []
+    for turn in turns:
+        if turn["role"] == "tool":
+            if not entries or not isinstance(entries[-1], list):
+                entries.append([])
+            entries[-1].append(turn)
+        else:
+            entries.append(turn)
+    return entries
+
+
+def chat_run_label(run):
+    count = sum(item.get("more") or 1 for item in run)
+    text = "1 tool call" if count == 1 else f"{count} tool calls"
+    for state in ("failed", "stopped"):
+        number = sum(item.get("state") == state for item in run)
+        if number:
+            text += f", {number} {state}"
+    return text
+
+
+def chat_body(turn):
+    text = turn.get("text", "")
+    return text.partition("\n")[2] if turn.get("fromPhone") else text
+
+
+def chat_has_reply(previous, turns):
+    old = list(previous)
+    for turn in turns:
+        if turn["role"] in ("peer", "assistant") and not turn.get("fromPhone"):
+            if turn not in old:
+                return True
+            old.remove(turn)
+    return False
+
+
 ACTIVITY_NO_ENGINE = "The ASB engine does not answer.\nStart it in a terminal:"
 ACTIVITY_ENGINE_COMMAND = "asb engine start"
 
@@ -2679,7 +2770,7 @@ def request_json(base, route, method="GET", body=None, etag=None, headers=None):
             result = json.loads(data)
         if not isinstance(result, dict):
             raise ValueError("The ASB response is not an object.")
-        success = "opened" if route.endswith("/open") else "marked" if route.endswith("/mark-unread") else "changed"
+        success = "sent" if path.endswith("/message") else "opened" if route.endswith("/open") else "marked" if route.endswith("/mark-unread") else "changed"
         if method == "POST" and not (bridge_route or phone_route or group_route or service_route or palette_route or agent_route or engine_route
                                      or usage_route) and not result.get(success):
             raise ValueError("The session action did not succeed.")
@@ -2690,7 +2781,8 @@ def request_json(base, route, method="GET", body=None, etag=None, headers=None):
         if isinstance(error, HTTPError) and error.code == 304 and "If-None-Match" in headers:
             error.close()
             return None
-        if bridge_route or source_route or phone_route or group_route or service_route or palette_route or agent_route or engine_route \
+        chat_route = path.startswith("/api/threads/") and path.endswith(("/chat", "/message"))
+        if chat_route or bridge_route or source_route or phone_route or group_route or service_route or palette_route or agent_route or engine_route \
                 or activity_route or usage_route:
             detail = ""
             if isinstance(error, HTTPError):
@@ -2703,6 +2795,12 @@ def request_json(base, route, method="GET", body=None, etag=None, headers=None):
                             detail += f" Try the name {suggestion}."
                 except (HTTPException, OSError, ValueError):
                     pass
+            if chat_route:
+                if path.endswith("/chat"):
+                    if isinstance(error, HTTPError) and error.code == 404:
+                        raise RuntimeError(detail if detail == "Route is not available." else CHAT_NONE) from error
+                    raise RuntimeError(CHAT_FAILED) from error
+                raise RuntimeError(detail or MESSAGE_FAILED) from error
             if activity_route:
                 # An engine from before the activity routes answers 404.
                 if isinstance(error, HTTPError) and error.code == 404:
@@ -8434,7 +8532,7 @@ class SwitchboardWindow(Adw.ApplicationWindow):
     sounds = True
     text_scale, card_heights, text_scale_signal = 1.0, (ROW_HEIGHT, COMFORTABLE_ROW_HEIGHT), None
     pocket_bottom, board_zoom, zoom_frame = POCKET_BOTTOM, 100, None
-    zoom_badge_timer = no_open_toast = None
+    zoom_badge_timer = no_open_toast = chat = None
     zoom_reset_ms = 1500
     copy_feedback_ms = 1600
     caption_probe = caption_probe_css = caption_probe_rule = caption_size = context_menu = None
@@ -8931,7 +9029,8 @@ class SwitchboardWindow(Adw.ApplicationWindow):
         self.scroll.set_visible(False)
         content.append(self.scroll)
         self.toast_overlay = Adw.ToastOverlay(child=content)
-        body.append(self.toast_overlay)
+        self.chat_overlay = Gtk.Overlay(child=self.toast_overlay, vexpand=True)
+        body.append(self.chat_overlay)
         wheel = Gtk.EventControllerScroll(flags=Gtk.EventControllerScrollFlags.BOTH_AXES,
                                           propagation_phase=Gtk.PropagationPhase.CAPTURE)
         wheel.connect("scroll", self.scroll_horizontal)
@@ -9433,6 +9532,25 @@ tooltip.background {{ background-color: {tip_surface}; color: {colors['text']};
         palette = colors or self.native_colors()
         highlight = highlight_color(palette) if colors else mix_color(palette["background"], palette["text"], .07)
         self.profile_surfaces = (palette["background"], highlight)
+        chat_palette = activity_palette(palette)
+        css += f"""
+{base} .asb-chat {{ background: {palette['background']}; color: {palette['text']}; border-left: 1px solid {chat_palette['divider']}; }}
+{base} .asb-chat separator {{ background: {chat_palette['divider']}; min-height: 1px; }}
+{base} .asb-chat .chat-title {{ font-size: {18 * scale:g}px; line-height: {22 * scale:g}px; }}
+{base} .asb-chat .chat-note {{ font-size: {12 * scale:g}px; line-height: {18 * scale:g}px; color: {palette['muted']}; }}
+{base} .asb-chat .chat-body {{ font-family: monospace; font-size: {14 * scale:g}px; line-height: {22 * scale:g}px; }}
+{base} .asb-chat .chat-more {{ font-size: {11 * scale:g}px; }}
+{base} .asb-chat .chat-peer {{ font-weight: 600; }}
+{base} .asb-chat .chat-mine {{ border-left: 2px solid {palette['accent']}; padding-left: 4px; }}
+{base} .asb-chat .chat-mine .chat-note {{ color: {palette['accent']}; }}
+{base} .asb-chat .chat-field {{ background: {chat_palette['track']}; border-radius: 24px; border: 1px solid {chat_palette['divider']}; }}
+{base} .asb-chat textview, {base} .asb-chat textview text, {base} .asb-chat .chat-placeholder {{ background: transparent; color: {palette['text']}; font-size: {14 * scale:g}px; line-height: {20 * scale:g}px; }}
+{base} .asb-chat .chat-placeholder {{ color: {palette['muted']}; }}
+{base} .asb-chat .chat-error, {base} .asb-chat .chat-error .chat-note {{ color: {contrast_floor('#d34b41', palette['text'], palette['background'])}; }}
+{base} .asb-chat .chat-status.chat-error {{ font-size: {13 * scale:g}px; line-height: {20 * scale:g}px; }}
+{base} .asb-chat .chat-new {{ background-image: radial-gradient(circle at 85% 15%, {palette['accent']} 5px, transparent 6px); }}
+{base} .asb-chat .suggested-action:not(:disabled) {{ background: {palette['accent']}; color: {palette['background']}; }}
+"""
         self.badge_colors.clear()
         self.badge_css.load_from_string("")
         (quiet_title, title_fraction), (quiet_caption, caption_fraction) = quiet_tones(palette, highlight, bool(colors))
@@ -9879,6 +9997,9 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         previous_stale = self.saved_dashboard()
         if dashboard is not None:
             self.dashboard, self.dashboard_etag = dashboard, etag and etag[0]
+            if self.chat:
+                row = next((item for item in dashboard["threads"] if item["id"] == self.chat.row["id"] and item.get("remote")), None)
+                self.chat.update_row(row or {**self.chat.row, "chat": False, "canMessage": False})
             if not self.saved_dashboard():
                 self.sources_revision = source_revision(dashboard.get("sourcesRevision"))
             model = filter_profiles(dashboard)
@@ -10095,6 +10216,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         self.geometry_idle = None
         if self.closed or self.zoom_frame:
             return False
+        self.size_chat()
         wide, tiny = self.get_width() >= 680, self.get_width() < 320
         if (wide, tiny) != (self.wide_controls, self.tiny_controls):
             self.wide_controls, self.tiny_controls = wide, tiny
@@ -10977,6 +11099,9 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
             widget.reset_property(Gtk.AccessibleProperty.KEY_SHORTCUTS)
 
     def window_key(self, _controller, key, _code, modifiers):
+        if self.chat and key == Gdk.KEY_Escape:
+            self.close_chat()
+            return True
         self.order_key_at = time.monotonic()
         self.release_order_hold()
         # Capture before GTK mnemonics or accelerators; only a card or its panel supplies an identity.
@@ -14650,6 +14775,22 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         self.card_pointer = None
         return False
 
+    def size_chat(self):
+        if self.chat:
+            width = self.chat_overlay.get_width()
+            wide = self.get_width() >= 640
+            self.chat.set_margin_start(max(0, width - 360) if wide else 0)
+            self.toast_overlay.set_margin_end(360 if wide else 0)
+            self.toast_overlay.set_sensitive(wide)
+
+    def close_chat(self):
+        if self.chat:
+            self.chat.stop()
+            self.chat_overlay.remove_overlay(self.chat)
+            self.chat = None
+            self.toast_overlay.set_margin_end(0)
+            self.toast_overlay.set_sensitive(True)
+
     def open_row(self, _listing, widget, via=None):
         row = widget.asb_thread
         if row.get("id") == MORE_ID:
@@ -14673,6 +14814,16 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         # A real click on a card button does not reach the row (the button has no action name to lose, so GTK keeps its claim).
         # A click on the card body while a card action is in flight does, so the busy guard stays.
         if row["id"] in self.opening or row["id"] in self.session_actions:
+            return
+        if row.get("remote") and row.get("chat") is True:
+            self.dismiss_no_open_toast()
+            if not self.chat or self.chat.row["id"] != row["id"]:
+                self.close_chat()
+                self.chat = RemoteChat(self, row)
+                self.chat_overlay.add_overlay(self.chat)
+                self.size_chat()
+                self.chat.fetch()
+            self.chat.entry.grab_focus()
             return
         if row.get("canResume"):
             via = "resume"
@@ -14729,6 +14880,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         if self.closed:
             return False
         self.closed = True
+        self.close_chat()
         self.report_ui_closed()
         self.pending_messages = []
         if getattr(self, "preferences_window", None):
@@ -17322,7 +17474,519 @@ def set_route(route, broken):
     route.update_property([Gtk.AccessibleProperty.LABEL], [route.asb_route[0]])
 
 
-class MessagesWindow(ActivityWindow):
+class ThreadBlocks:
+    def fill_thread(self, direction, need, width):
+        """Build blocks above (-1) or below (1) the built ones until they fill the height, plus one block."""
+        filled = False
+        while not filled:
+            index = self.thread_lo - 1 if direction < 0 else self.thread_hi + 1
+            if not 0 <= index < len(self.thread_entries):
+                return
+            if direction < 0:
+                self.thread_lo = index
+            else:
+                self.thread_hi = index
+            # The block built when the height is already filled is the one block more.
+            filled = need <= 0
+            need -= self.add_thread_block(index, direction < 0, width)
+
+
+class RemoteChat(Gtk.Box, ThreadBlocks):
+    def __init__(self, board, row):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL)
+        self.add_css_class("asb-chat")
+        self.board, self.row = board, row
+        self.path = "/api/threads/" + quote(row["id"], safe="")
+        self.poll = self.fill_idle = self.after_send = None
+        self.loading = self.queued = self.sending = self.retry = self.sent = False
+        self.latest, self.prefix, self.pending = None, [], []
+        self.cursor, self.more = None, False
+        self.thread_entries, self.thread_lo, self.thread_hi = [], 0, -1
+        self.open_runs = set()
+        self.message_id = None
+        self.new_reply = self.stale = False
+        head = Gtk.Box(spacing=8, height_request=64, margin_start=12, margin_end=4)
+        self.dot = board.chip_dot()
+        head.append(self.dot)
+        titles = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True, valign=Gtk.Align.CENTER)
+        self.title = label("", "chat-title")
+        self.title.set_wrap(True)
+        self.title.set_lines(2)
+        self.subtitle = label("", "chat-note")
+        for item in (self.title, self.subtitle):
+            item.set_ellipsize(Pango.EllipsizeMode.END)
+            titles.append(item)
+        head.append(titles)
+        close = Gtk.Button(icon_name="window-close-symbolic", tooltip_text="Close (Esc)", valign=Gtk.Align.CENTER)
+        close.add_css_class("flat")
+        close.connect("clicked", lambda *_: board.close_chat())
+        head.append(close)
+        self.append(head)
+        self.append(Gtk.Separator())
+        self.error = self.note(self)
+        self.error.set_margin_start(16)
+        self.error.set_margin_end(16)
+        self.error.set_margin_top(16)
+        self.older = Gtk.Button(label="Show older turns", visible=False)
+        self.older.add_css_class("flat")
+        self.older.connect("clicked", lambda *_: self.fetch(self.cursor))
+        self.blocks = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        feed = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin_top=16, margin_bottom=16)
+        feed.append(self.older)
+        self.history_note = self.note(feed)
+        self.history_note.set_xalign(.5)
+        feed.append(self.blocks)
+        self.scroll = Gtk.ScrolledWindow(child=feed, vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
+        viewport = Gtk.Overlay(child=self.scroll, vexpand=True)
+        self.jump = Gtk.Button(icon_name="go-down-symbolic", visible=False, valign=Gtk.Align.END, halign=Gtk.Align.END,
+                               margin_end=12, margin_bottom=4, width_request=48, height_request=48)
+        self.jump.add_css_class("circular")
+        self.jump.connect("clicked", lambda *_: self.adjustment.set_value(self.adjustment.get_upper()))
+        viewport.add_overlay(self.jump)
+        self.append(viewport)
+        self.adjustment = self.scroll.get_vadjustment()
+        self.adjustment.connect("value-changed", self.sync_jump)
+        self.adjustment.connect("changed", self.sync_jump)
+        footer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin_start=16, margin_end=16,
+                         margin_top=8, margin_bottom=8)
+        self.append(footer)
+        self.cut_note = self.note(footer)
+        self.counter = self.note(footer)
+        self.counter.set_xalign(1)
+        self.limit_note = self.note(footer)
+        self.status = self.note(footer)
+        self.status.add_css_class("chat-status")
+        self.footer_note = self.note(footer)
+        composer = Gtk.Box(spacing=8)
+        self.entry = Gtk.TextView(wrap_mode=Gtk.WrapMode.WORD_CHAR, top_margin=12, bottom_margin=12, left_margin=16, right_margin=16)
+        keys = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
+        keys.connect("key-pressed", self.entry_key)
+        self.entry.add_controller(keys)
+        self.buffer = self.entry.get_buffer()
+        editor = Gtk.ScrolledWindow(child=self.entry, hexpand=True, min_content_height=48, max_content_height=144,
+                                    propagate_natural_height=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
+        editor.add_css_class("chat-field")
+        overlay = Gtk.Overlay(child=editor)
+        self.placeholder = Gtk.Label(xalign=0, valign=Gtk.Align.START, margin_top=12, margin_start=16, margin_end=12,
+                                     can_target=False, wrap=True, ellipsize=Pango.EllipsizeMode.END, lines=2)
+        self.placeholder.add_css_class("chat-placeholder")
+        overlay.add_overlay(self.placeholder)
+        composer.append(overlay)
+        self.send_button = Gtk.Button(valign=Gtk.Align.END, width_request=48, height_request=48)
+        self.send_button.add_css_class("circular")
+        self.send_button.add_css_class("suggested-action")
+        self.send_button.connect("clicked", lambda *_: self.send())
+        composer.append(self.send_button)
+        footer.append(composer)
+        self.buffer.connect("insert-text", self.limit_insert)
+        self.buffer.connect("changed", self.edited)
+        self.update_row(row)
+
+    @staticmethod
+    def note(parent):
+        item = Gtk.Label(xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR, visible=False, selectable=True)
+        item.add_css_class("chat-note")
+        parent.append(item)
+        return item
+
+    @staticmethod
+    def show_note(item, text, error=False):
+        item.set_text(text)
+        item.set_visible(bool(text))
+        if error:
+            item.add_css_class("chat-error")
+        else:
+            item.remove_css_class("chat-error")
+
+    def update_row(self, row):
+        previous, self.row = self.row, row
+        machine = row.get("machineName") or "another machine"
+        self.board.paint_dot(self.dot, row.get("sourceColor") or machine_hue(0))
+        self.title.set_text(card_title(row.get("title") or "Chat"))
+        self.subtitle.set_text(f"on {machine} · {state_word(row)}")
+        was_send_only = getattr(self, "send_only", False)
+        self.send_only = row.get("provider") == "antigravity" and row.get("chat") is not True and row.get("canMessage") is True
+        self.limit = AGY_MESSAGE_LIMIT if row.get("provider") in ("antigravity", "mcode") else MESSAGE_LIMIT
+        self.sync_entry()
+        if self.send_only:
+            self.cancel_poll()
+            self.prefix, self.latest, self.pending = [], None, []
+            self.cursor, self.more = None, False
+            self.render()
+        elif row.get("updatedAtMs") != previous.get("updatedAtMs"):
+            self.fetch()
+        elif previous.get("state") != row.get("state") or was_send_only != self.send_only:
+            self.schedule()
+
+    def limit_insert(self, buffer, position, text, _length):
+        room = DRAFT_LIMIT - buffer.get_char_count()
+        if len(text) > room:
+            buffer.stop_emission_by_name("insert-text")
+            if room:
+                buffer.insert(position, text[:room])
+            self.show_note(self.cut_note, DRAFT_CUT_NOTICE, True)
+
+    def edited(self, *_args):
+        self.show_note(self.cut_note, "")
+        self.retry = self.sent = False
+        self.message_id = None
+        self.show_note(self.status, "")
+        self.sync_entry()
+
+    def sync_entry(self):
+        enabled = self.row.get("canMessage") is True and (self.row.get("chat") is True or self.send_only)
+        machine = self.row.get("machineName") or "another machine"
+        hint = "Write a message" if enabled else "This session cannot get messages."
+        reason = self.row.get("messageReason")
+        note = SEND_ONLY_NOTE if self.send_only else ""
+        if not enabled and reason == "not-live":
+            note = f"Open this session on {machine} to reply."
+        elif not enabled and reason == "relay":
+            note = "The ASB message relay is not running on the PC."
+        self.show_note(self.footer_note, note)
+        if self.sent:
+            self.show_note(self.status, MESSAGE_SENT_AT_PROMPT if self.send_only else
+                           MESSAGE_SENT_WORKING if self.row.get("state") == "working" else MESSAGE_SENT)
+        count = self.buffer.get_char_count()
+        counter, warning = draft_notes(count, self.limit)
+        self.show_note(self.counter, counter, count >= self.limit)
+        count_label = f"{self.limit:,} character limit reached" if count == self.limit else counter
+        self.counter.update_property([Gtk.AccessibleProperty.LABEL], [count_label])
+        self.show_note(self.limit_note, warning, True)
+        self.placeholder.set_text(hint)
+        self.placeholder.set_visible(not count)
+        self.entry.update_property([Gtk.AccessibleProperty.LABEL], [f"Message to {machine}" if enabled else hint])
+        self.entry.set_sensitive(enabled)
+        self.entry.set_editable(not self.sending)
+        self.send_button.set_icon_name("view-refresh-symbolic" if self.retry else "mail-send-symbolic")
+        send_label = "Retry" if self.retry else "Send"
+        self.send_button.set_tooltip_text(send_label)
+        self.send_button.update_property([Gtk.AccessibleProperty.LABEL], [send_label])
+        self.send_button.set_sensitive(enabled and not self.sending and not warning and bool(self.buffer.props.text.strip()))
+
+    def entry_key(self, _controller, key, _code, modifiers):
+        if key not in (Gdk.KEY_Return, Gdk.KEY_KP_Enter) or modifiers & Gdk.ModifierType.SHIFT_MASK:
+            return False
+        self.send()
+        return True
+
+    def confirm_send(self):
+        self.buffer.set_text("")
+        self.sent = True
+        self.sync_entry()
+
+    def send(self):
+        if not self.send_button.get_sensitive():
+            return
+        text = self.buffer.props.text
+        self.message_id = self.message_id or uuid.uuid4().hex
+        body = {"messageId": self.message_id, "text": text}
+        self.retry, self.sending = False, True
+        self.show_note(self.status, MESSAGE_SENDING)
+        self.sync_entry()
+        self.attempt_at = int(time.time() * 1000)
+        pending = {"role": "user", "text": text.strip(), "atMs": max((t.get("atMs", 0) for t in self.latest or []), default=-1)}
+        if not self.send_only:
+            self.pending.append(pending)
+            self.render(follow=True)
+            self.schedule()
+
+        def finished(_result, error):
+            if self.board.chat is not self:
+                return
+            self.sending = False
+            if error:
+                self.pending = [item for item in self.pending if item is not pending]
+                self.render()
+                self.retry = error in (MESSAGE_FAILED, "Not confirmed. Try again: the session gets it only once.")
+                if error == "Open the session on the PC to send a message.":
+                    error = MESSAGE_REFUSED_NOT_LIVE
+                self.show_note(self.status, error, True)
+                self.sync_entry()
+            else:
+                self.confirm_send()
+            if not self.send_only and (not error or self.retry):
+                if self.after_send:
+                    GLib.source_remove(self.after_send)
+                self.after_send = GLib.timeout_add(CHAT_POLL_FAST_MS, self.refresh_sent)
+                self.fetch()
+        request_async(self.board.base, self.path + "/message", finished, GLib.idle_add, "POST", body)
+
+    def stop(self):
+        for source in (self.poll, self.fill_idle, self.after_send):
+            if source:
+                GLib.source_remove(source)
+        self.poll = self.fill_idle = self.after_send = None
+
+    def schedule(self):
+        self.cancel_poll()
+        if not self.send_only and not self.after_send:
+            period = CHAT_POLL_FAST_MS if self.pending or self.row.get("state") == "working" else CHAT_POLL_MS
+            self.poll = GLib.timeout_add(period, self.tick)
+
+    def refresh_sent(self):
+        self.after_send = None
+        self.fetch()
+        return False
+
+    def tick(self):
+        self.poll = None
+        self.fetch()
+        return False
+
+    def fetch(self, before=None):
+        if self.board.chat is not self or self.send_only:
+            return
+        if self.loading:
+            self.queued = True
+            return
+        self.loading = True
+        self.cancel_poll()
+        self.older.set_sensitive(False)
+        if before:
+            self.older.set_label("Loading...")
+        route = self.path + "/chat?tools=1" + ("&before=" + quote(before, safe="") if before else "")
+
+        def finished(result, error):
+            if self.board.chat is not self:
+                return
+            self.loading = False
+            if self.send_only:
+                return
+            self.older.set_sensitive(True)
+            if before:
+                self.older.set_label("Cannot load older turns. Tap to retry." if error else "Show older turns")
+            if not error:
+                self.show_note(self.error, "")
+                self.apply_turns(result, before)
+            elif not before:
+                if error in (CHAT_NONE, "Route is not available."):
+                    self.prefix, self.latest, self.pending = [], None, []
+                    self.cursor, self.more = None, False
+                elif self.latest is not None:
+                    error = CHAT_REFRESH_FAILED
+                self.show_note(self.error, error, error != CHAT_NONE)
+                self.render()
+            if self.queued:
+                self.queued = False
+                self.fetch()
+            else:
+                self.schedule()
+        request_async(self.board.base, route, finished, GLib.idle_add)
+
+    def cancel_poll(self):
+        if self.poll:
+            GLib.source_remove(self.poll)
+            self.poll = None
+
+    def apply_turns(self, result, before):
+        turns = result["turns"]
+        if before:
+            self.prefix = turns + self.prefix
+        else:
+            if self.latest is not None and self.latest != turns:
+                if not self.at_end() and chat_has_reply(self.latest, turns):
+                    self.new_reply = True
+                if self.prefix:
+                    self.prefix.extend(chat_moved(self.latest, turns))
+            self.latest = turns
+            owner = [(t.get("atMs", 0), " ".join(chat_body(t).split())) for t in turns if t.get("fromPhone") or t["role"] == "user"]
+            self.pending = [p for p in self.pending if not any(at > p["atMs"] and " ".join(p["text"].split())[:200] in text
+                                                              for at, text in owner)]
+            if self.retry and any(at >= self.attempt_at and text == " ".join(self.buffer.props.text.split()) for at, text in owner):
+                self.confirm_send()
+        if before or not self.prefix:
+            self.cursor, self.more = result.get("older"), result.get("more", False)
+        self.prefix, self.cursor, self.more = fit_chat_history(self.prefix, self.latest, self.cursor, self.more)
+        self.render(before=before)
+
+    def at_end(self):
+        adj = self.adjustment
+        return adj.get_value() + adj.get_page_size() >= adj.get_upper() - 2
+
+    def sync_jump(self, *_args):
+        visible = bool(self.thread_entries) and not self.at_end()
+        if not visible:
+            self.new_reply = False
+        self.jump.set_visible(visible)
+        text = JUMP_TO_LATEST_NEW_REPLY if self.new_reply else JUMP_TO_LATEST
+        self.jump.set_tooltip_text(text)
+        self.jump.update_property([Gtk.AccessibleProperty.LABEL], [text])
+        if self.new_reply:
+            self.jump.add_css_class("chat-new")
+        else:
+            self.jump.remove_css_class("chat-new")
+
+    def render(self, before=None, follow=False):
+        entries = chat_entries(self.prefix + (self.latest or []) + self.pending)
+        self.older.set_visible(bool(self.cursor))
+        self.show_note(self.history_note, CHAT_EMPTY if self.latest is not None and not entries else
+                       CHAT_OLDER if self.more and not self.cursor else "")
+        stale = self.error.get_visible()
+        if entries == self.thread_entries and self.stale == stale:
+            return
+        adj = self.adjustment
+        old_height, old_value = adj.get_upper(), adj.get_value()
+        bottom = follow or self.at_end()
+        if self.fill_idle:
+            GLib.source_remove(self.fill_idle)
+        keep = 0
+        if not self.thread_lo:
+            for old, new in zip(self.thread_entries[:self.thread_hi + 1], entries):
+                if old != new or (stale != self.stale and isinstance(old, list)):
+                    break
+                keep += 1
+        while self.thread_hi >= max(keep, self.thread_lo):
+            self.blocks.remove(self.blocks.get_last_child())
+            self.thread_hi -= 1
+        self.thread_entries, self.stale = entries, stale
+        self.thread_hi = (keep or len(entries)) - 1
+        self.thread_lo = 0 if keep else len(entries)
+        self.fill_thread(1 if keep else -1, self.scroll.get_height(), self.scroll.get_width() or 360)
+
+        def fill():
+            if self.thread_lo or self.thread_hi + 1 < len(entries):
+                self.fill_thread(-1 if self.thread_lo else 1, 0, 0)
+                return True
+            self.fill_idle = None
+            if before or bottom:
+                # The final height is available after the next layout.
+                def position():
+                    if self.board.chat is self and self.thread_entries is entries:
+                        adj.set_value(adj.get_upper() - old_height + old_value if before else adj.get_upper())
+                    return False
+                def laid_out(*_args):
+                    GLib.idle_add(position)
+                    return False
+                self.scroll.add_tick_callback(laid_out)
+            self.sync_jump()
+            return False
+        self.fill_idle = GLib.idle_add(fill)
+
+    def add_thread_block(self, index, front, width):
+        entry = self.thread_entries[index]
+        block = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        tools = isinstance(entry, list)
+        after_assistant = tools and index and self.thread_entries[index - 1]["role"] == "assistant"
+        if index and not after_assistant:
+            block.append(Gtk.Separator(margin_start=12, margin_end=12, margin_top=0 if tools else 6, margin_bottom=10))
+        if tools:
+            block.append(self.tool_run(entry, 20 if after_assistant else 12))
+        else:
+            role, name = entry["role"], entry.get("name", "")
+            mine = entry.get("fromPhone") or role == "user"
+            if mine:
+                who = "You"
+            elif role == "assistant":
+                who = CHAT_APPS.get(self.row.get("provider"), "Assistant")
+            else:
+                who = f"Peer · {name}" if name else "Peer"
+            turn = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, margin_start=6 if mine else 12, margin_end=12)
+            if mine:
+                turn.add_css_class("chat-mine")
+            heading = label(who, "chat-note")
+            heading.set_ellipsize(Pango.EllipsizeMode.END)
+            if role == "peer" and not mine:
+                heading.add_css_class("chat-peer")
+            turn.append(heading)
+            body = Gtk.Label(label=chat_body(entry), xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR,
+                             width_chars=1, selectable=True)
+            body.add_css_class("chat-body")
+            turn.append(body)
+            if entry.get("cut"):
+                self.show_note(self.note(turn), CHAT_TURN_CUT)
+            block.append(turn)
+        if front:
+            self.blocks.prepend(block)
+        else:
+            self.blocks.append(block)
+        if not width:
+            return 0
+        minimum = block.measure(Gtk.Orientation.HORIZONTAL, -1)[0]
+        return block.measure(Gtk.Orientation.VERTICAL, max(width, minimum))[1]
+
+    @staticmethod
+    def fold_tool_text(row, detail):
+        detail.set_lines(2)
+        detail.set_ellipsize(Pango.EllipsizeMode.END)
+        arrow = Gtk.ToggleButton(icon_name="pan-down-symbolic", valign=Gtk.Align.START, visible=False,
+                                 tooltip_text="Tool description, collapsed")
+        arrow.add_css_class("flat")
+        row.append(arrow)
+
+        def toggle(button):
+            expanded = button.get_active()
+            detail.set_lines(-1 if expanded else 2)
+            detail.set_ellipsize(Pango.EllipsizeMode.NONE if expanded else Pango.EllipsizeMode.END)
+            button.set_icon_name("pan-up-symbolic" if expanded else "pan-down-symbolic")
+            button.set_tooltip_text("Tool description, expanded" if expanded else "Tool description, collapsed")
+
+        def measured(*_args):
+            if not arrow.get_active():
+                arrow.set_visible(detail.get_layout().is_ellipsized())
+            return False
+        arrow.connect("toggled", toggle)
+        detail.connect("map", lambda *_: GLib.idle_add(measured))
+
+    def tool_run(self, run, inset):
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, margin_start=inset, margin_end=12)
+        key = run[0].get("atMs")
+        single = len(run) == 1 and not run[0].get("more")
+        rows = []
+        if not single:
+            toggle = Gtk.ToggleButton(active=key in self.open_runs, height_request=48)
+            toggle.add_css_class("flat")
+            head = Gtk.Box(spacing=4)
+            text = label(chat_run_label(run), "chat-note")
+            text.set_hexpand(True)
+            text.set_wrap(True)
+            head.append(text)
+            arrow = Gtk.Image()
+            head.append(arrow)
+            toggle.set_child(head)
+            box.append(toggle)
+
+            def show(button):
+                opened = button.get_active()
+                if opened:
+                    self.open_runs.add(key)
+                else:
+                    self.open_runs.discard(key)
+                arrow.set_from_icon_name("pan-up-symbolic" if opened else "pan-down-symbolic")
+                for row, failed in rows:
+                    row.set_visible(opened or failed)
+            toggle.connect("toggled", show)
+        for item in run:
+            state = item.get("state")
+            failed = state == "failed"
+            if item.get("more"):
+                row = label(f"and {item['more']} more", "chat-note")
+                row.add_css_class("chat-more")
+                row.set_margin_start(20)
+            else:
+                row = Gtk.Box(spacing=6)
+                icon = {"failed": "dialog-warning-symbolic", "stopped": "window-close-symbolic",
+                        "running": "content-loading-symbolic"}.get(state, "object-select-symbolic")
+                row.append(Gtk.Image(icon_name=icon, pixel_size=14, valign=Gtk.Align.START))
+                word = state.capitalize() if state in ("running", "failed", "stopped") else ""
+                if state == "running" and self.stale:
+                    word = "Last seen running"
+                text = " ".join(filter(None, (word, item.get("text", ""))))
+                detail = Gtk.Label(wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR, selectable=True, xalign=0, hexpand=True)
+                detail.add_css_class("chat-note")
+                detail.set_markup(f"<tt>{GLib.markup_escape_text(item.get('name', ''))}</tt> {GLib.markup_escape_text(text)}")
+                row.append(detail)
+                self.fold_tool_text(row, detail)
+            if failed:
+                row.add_css_class("chat-error")
+            rows.append((row, failed))
+            box.append(row)
+        if not single:
+            show(toggle)
+        return box
+
+
+class MessagesWindow(ActivityWindow, ThreadBlocks):
     """The Messages window: the Roundtable of the machine group, and the ledger or a thread."""
     KIND = "messages"
     TITLE = "Messages"
@@ -18859,21 +19523,6 @@ class MessagesWindow(ActivityWindow):
         if not width:
             return 0
         return sum(widget.measure(Gtk.Orientation.VERTICAL, int(width * 43 / 50) if widget is block else width)[0] for widget in widgets)
-
-    def fill_thread(self, direction, need, width):
-        """Build blocks above (-1) or below (1) the built ones until they fill the height, plus one block."""
-        filled = False
-        while not filled:
-            index = self.thread_lo - 1 if direction < 0 else self.thread_hi + 1
-            if not 0 <= index < len(self.thread_entries):
-                return
-            if direction < 0:
-                self.thread_lo = index
-            else:
-                self.thread_hi = index
-            # The block built when the height is already filled is the one block more.
-            filled = need <= 0
-            need -= self.add_thread_block(index, direction < 0, width)
 
     def order_thread_blocks(self):
         self.thread_blocks = {record["id"]: self.thread_blocks[record["id"]] for record, _day, _row in self.thread_entries

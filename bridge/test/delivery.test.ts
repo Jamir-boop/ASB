@@ -69,6 +69,9 @@ test('phone-input frames have no mac or expiry and verify only relay sender, fro
   expect(frameSchema.safeParse({ ...frame, expires_at: Date.now() + 10_000 }).success).toBe(false);
 
   expect(verifyPhoneInput(frame, relayPeer, sessionId)).toBe(true);
+  expect(verifyPhoneInput(frame, { ...relayPeer, name: 'user-2' }, sessionId)).toBe(true);
+  expect(verifyPhoneInput(frame, { ...relayPeer, name: 'Claude connector (user)' }, sessionId)).toBe(true);
+  expect(verifyPhoneInput(frame, { ...relayPeer, name: 'peer-user-2' }, sessionId)).toBe(false);
   expect(verifyPhoneInput(frame, { ...relayPeer, entrypoint: undefined }, sessionId)).toBe(false);
   expect(verifyPhoneInput(frame, { ...relayPeer, entrypoint: 'cli' }, sessionId)).toBe(false);
   expect(verifyPhoneInput(frame, { ...relayPeer, entrypoint: 'codex-asb-bridge' }, sessionId)).toBe(false);

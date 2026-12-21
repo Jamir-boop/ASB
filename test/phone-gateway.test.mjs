@@ -1897,3 +1897,23 @@ gatewayTest('only phones can read the connector inbox summary', async (t) => {
   assert.equal((await request(route, { token: connector.token })).status, 403);
   assert.equal(records.length, 1);
 });
+
+gatewayTest('every loopback forward carries the authenticated device, never the supplied header', async (t) => {
+  const files = { start() {}, stop() {}, readBody: async () => ({ data: Buffer.from('file'), rawHeader: 'file.txt' }) };
+  const { gateway, request, pair, port, records } = await fixture(t, { gateway: { files } });
+  await gateway.updateSettings({ enabled: true, bindAddresses: ['127.0.0.1'], port, sendText: true, answer: true, message: true });
+  const { token, deviceId } = (await pair()).json;
+  const check = async (route, body) => {
+    const count = records.length;
+    await request(`/phone/v1/${route}`, { token, method: body ? 'POST' : 'GET', body, headers: { 'x-asb-phone-device-id': 'fake' } });
+    assert.equal(records.length, count + 1, route);
+    assert.equal(records.at(-1).headers['x-asb-phone-device-id'], deviceId, route);
+  };
+  for (const route of ['dashboard', 'connector/inbox', 'threads/x/chat', 'activity/messages', 'activity/usage', 'activity/thread?period=7d&seat=x']) await check(route);
+  for (const action of ['open', 'mark-read', 'mark-unread', 'pin', 'unpin', 'move-pin', 'discard-result', 'keep-result', 'drawer-in', 'drawer-out', 'mute', 'unmute', 'message']) {
+    await check(`threads/x/${action}`, {});
+  }
+  await check('threads/x/answer', { requestId: 'a'.repeat(32), answers: [{ selected: ['yes'] }] });
+  await check('settings/unread', { persistentUnread: true });
+  await check('files', 'file');
+});

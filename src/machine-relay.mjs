@@ -8,7 +8,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readLiveClaudeRegistry } from './claude-registry.mjs';
+import { PHONE_NAME, readLiveClaudeRegistry } from './claude-registry.mjs';
 import { exactKeys as keys } from './local-http.mjs';
 import { peerRequest } from './machine-peers.mjs';
 import { bunFolders, bunNotFound, findBun, findExecutable, runtimeDir } from './platform-paths.mjs';
@@ -47,7 +47,7 @@ const optionalText = (value, max) => value === undefined || text(value, 0, max);
 
 const validSender = (sender) => keys(sender, ['machineId', 'sessionId', 'name', 'mode', 'agent']) && hex16(sender.machineId) && uuid(sender.sessionId)
   && text(sender.name, 1, 128) && !CONTROLS.test(sender.name) && ['prompting', 'bypass', 'unknown'].includes(sender.mode)
-  && ['claude', 'codex', 'phone'].includes(sender.agent);
+  && ['claude', 'codex'].includes(sender.agent) && !PHONE_NAME.test(sender.name.trim());
 const validMessage = (message) => keys(message, ['msgId', 'text', 'hopChain']) && uuid(message.msgId) && text(message.text, 1, 1_048_576)
   && Array.isArray(message.hopChain) && message.hopChain.length <= 32
   && message.hopChain.every((token) => typeof token === 'string' && /^[a-f0-9]{24}$/.test(token));

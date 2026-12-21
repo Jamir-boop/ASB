@@ -4,6 +4,8 @@ ASB has its own release series.
 
 ## Unreleased
 
+- Added: Click a session with chat on another machine to read and reply in the board. The other machine controls access. This PC needs no phone switches.
+- Changed: ASB Bridge `0.15.5` uses `user` for messages from the board and phone. Chat shows these as your turns. AI accounts keep their labels.
 - Added: In the board Filters popover, each profile row has an **Only** button that shows only that profile. With 2 or more machines, you can fold the profiles of a machine. The board keeps the folded machines in `layout.json` (`foldedMachines`).
 - Added: **Sync pins and marks** makes pins, read and unread marks, mutes, and the drawer the same on all machines of a machine group. It is on by default, also after an update. Pin, read, mute, and drawer state now goes to the other machines of the group: session IDs, machine IDs, and the mark values, never message text. At the first sync, each machine keeps its pins and gets the pins of the others. To keep the board of a machine local, turn it off in Preferences > Machines > Sync pins and marks, or run `asb group sync off`. New member route `/peer/v2/board`, new loopback route `POST /api/group/settings`, and new files `board-sync.json` and `group-settings.json`.
 

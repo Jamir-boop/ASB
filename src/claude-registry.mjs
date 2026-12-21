@@ -3,6 +3,8 @@
 import { constants, promises as fs } from 'node:fs';
 import path from 'node:path';
 
+// ASB reserves the owner names for phone and board messages, including old transcripts.
+export const PHONE_NAME = /^(?:Phone|user)(-[0-9]+)?$/;
 const MAX_RECORD_BYTES = 256 * 1024;
 const BRIDGE_SESSION = /^(?:cse|session)_[A-Za-z0-9_-]{1,128}$/;
 const text = (value) => typeof value === 'string' ? value : null;

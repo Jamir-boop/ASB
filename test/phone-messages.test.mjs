@@ -282,7 +282,7 @@ test('the message route runs the contract replies in order and sends one frame w
   assert.deepEqual([sent.status, await sent.json()], [200, { sent: true }]);
   assert.equal(f.frames.length, 1);
   const [frame] = f.frames;
-  assert.deepEqual(frame.sender, { machineId: MACHINE, sessionId: phoneSessionId('loopback'), name: 'Phone', mode: 'unknown', agent: 'phone' });
+  assert.deepEqual(frame.sender, { machineId: MACHINE, sessionId: phoneSessionId('loopback'), name: 'user', mode: 'unknown', agent: 'phone' });
   assert.deepEqual(frame.message.hopChain, []);
   assert.equal(frame.message.text, 'Hello from the phone.');
   assert.equal(frame.phoneInput, 'Hello from the phone.');
@@ -575,10 +575,12 @@ test('the chat marks a phone message turn with fromPhone, and no other peer turn
     + JSON.stringify(peer(3, 'Phone', 'A peer without the first line.')) + '\n'
     + JSON.stringify(peer(4, 'Desk', line)) + '\n'
     + JSON.stringify(peer(5, 'Phone-x', line)) + '\n'
-    + JSON.stringify(peer(6, 'Phone-2',
+    + JSON.stringify(peer(6, 'peer-user-12', line)) + '\n'
+    + JSON.stringify(peer(7, 'user', line)) + '\n'
+    + JSON.stringify(peer(8, 'user-2',
       "[Sent from the owner's phone (Pixel) through ASB. It answers your question: \"Go on?\"]\nGo on")) + '\n');
   assert.deepEqual(turns.map((turn) => [turn.name, turn.fromPhone]), [
-    ['Phone', true], ['Phone-2', true], ['Phone', undefined], ['Desk', undefined], ['Phone-x', undefined], ['Phone-2', true]]);
+    ['Phone', true], ['Phone-2', true], ['Phone', undefined], ['Desk', undefined], ['Phone-x', undefined], ['peer-user-12', undefined], ['user', true], ['user-2', true]]);
 });
 
 test('the settings route takes the message switch without message text but refuses question answers', async (t) => {
@@ -693,6 +695,7 @@ test('a Pi row takes a phone message while its Bridge receiver is live: the phon
   // A connector: the phone input keeps the AI-account first line, so the Bridge delivers it as kind connector (Pi followUp).
   const as = { 'x-asb-phone-device-id': 'connector-1', 'x-asb-phone-device-name': encodeURIComponent('Claude connector (duet-2)') };
   assert.equal((await f.send(newMessage({ messageId: 'b'.repeat(32), text: 'Run the tests.' }), as)).status, 200);
+  assert.deepEqual(f.frames.map(frame => frame.sender.name), ['user', 'Claude connector (duet-2)']);
   assert.deepEqual(f.frames.map(({ message, phoneInput }) => [message.text, phoneInput]), [
     ['Hello from the phone.', 'Hello from the phone.'],
     ['[Sent from the connector account Claude connector (duet-2) through ASB. It is an AI account, not the owner.]\nRun the tests.',

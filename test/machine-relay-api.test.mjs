@@ -41,6 +41,11 @@ async function temporary(t) {
 
 test('the relay body has exactly the plan 9.7 keys and types', () => {
   assert.equal(validRelayBody(message()), true);
+  for (const name of ['Phone', 'Phone-2', 'user', 'user-12']) {
+    const value = message();
+    value.sender.name = name;
+    assert.equal(validRelayBody(value), false);
+  }
   assert.equal(validRelayBody(control()), true);
   assert.equal(validRelayBody({ ...message(), machineId: B }, { withMachine: true }), true);
   assert.equal(validRelayBody({ ...message(), machineId: B }), false);

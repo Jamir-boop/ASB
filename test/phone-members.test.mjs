@@ -433,7 +433,7 @@ test('the member chat route takes tools and gives the tool items; the text turns
   assert.deepEqual(await f.server.chatMember('unknown-id', { tools: true }), { status: 404, body: { error: 'Thread not found' } });
 });
 
-test('the home loopback chat route forwards a member row only with the home sendText and the member chat flag', async (t) => {
+test('the gateway chat route forwards a member row only with the home sendText and the member chat flag', async (t) => {
   const { createAsbServer } = await import('../src/asb-server.mjs');
   const forwarded = [];
   const row = (chat) => ({ id: 'm:0123456789abcdef:claude-desktop-code:local_x', machineId: '0123456789abcdef', provider: 'claude-desktop-code',
@@ -448,7 +448,7 @@ test('the home loopback chat route forwards a member row only with the home send
       } } });
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     t.after(() => { server.closeAllConnections(); return new Promise((resolve) => server.close(resolve)); });
-    return fetch(`http://127.0.0.1:${server.address().port}/api/threads/${encodeURIComponent(row(chat).id)}/chat`);
+    return fetch(`http://127.0.0.1:${server.address().port}/api/threads/${encodeURIComponent(row(chat).id)}/chat`, { headers: { 'x-asb-phone-device-id': 'phone' } });
   };
   // Both on: the home forwards to the member's thread and returns its reply.
   const ok = await serve(true, true);
@@ -523,7 +523,7 @@ test('the member composer runs the P2 checks with its own switch, inbox, relay, 
   assert.deepEqual(await send(), { status: 200, body: { sent: true } });
   assert.equal(f.frames.length, 1);
   assert.equal(f.frames[0].message.text, 'Hello from the phone.');
-  assert.deepEqual(f.frames[0].sender, { machineId: MACHINE, sessionId: phoneSessionId(device.id), name: 'Phone', mode: 'unknown', agent: 'phone' });
+  assert.deepEqual(f.frames[0].sender, { machineId: MACHINE, sessionId: phoneSessionId(device.id), name: 'user', mode: 'unknown', agent: 'phone' });
   // The same messageId gives the stored 200 with no second frame.
   assert.deepEqual(await send(), { status: 200, body: { sent: true } });
   assert.equal(f.frames.length, 1);
@@ -1075,6 +1075,23 @@ tlsTest('two engines: a member answer with the device, the member chat, one mess
   assert.equal(memberCall[0].maxBytes, 1024);
   assert.deepEqual(await message('Hello from the phone.'), { status: 200, body: { sent: true } });
   assert.equal(b.frames.length, 2, 'the member once list gives the stored 200');
+  // With no home listener, a board still uses the member switches and the same retry check.
+  await a.gateway.updateSettings({ enabled: false, bindAddresses: [], port: a.member.port, sendText: false, message: false });
+  assert.equal(a.gateway.messageReady(), false);
+  assert.equal(a.gateway.sendTextReady(), false);
+  assert.equal((await a.api('/api/dashboard?force=1')).body.threads.find(row => row.id === memberRow(b.machineId)).canMessage, true);
+  assert.equal((await a.api(memberChat)).status, 200);
+  const boardSend = () => a.api(`/api/threads/${encodeURIComponent(memberRow(b.machineId))}/message`, {
+    method: 'POST', body: { messageId: 'b'.repeat(32), text: 'Hello from the board.' } });
+  assert.equal((await boardSend()).status, 200);
+  assert.equal((await boardSend()).status, 200);
+  assert.equal(b.frames.length, 3);
+  assert.equal(b.frames[2].sender.name, 'user');
+  await b.gateway.updateSettings({ enabled: true, bindAddresses: ['127.0.0.22'], port: b.member.port, sendText: false, message: false });
+  const refused = { status: 404, body: { error: 'Route is not available.' } };
+  assert.deepEqual(await a.api(memberChat), refused);
+  assert.deepEqual(await boardSend(), refused);
+  assert.equal(b.frames.length, 3);
 });
 
 tlsTest('two engines: a not-live or relay member row keeps its reason at home, and the home refuses its send', async (t) => {
@@ -1300,4 +1317,36 @@ test('the home exposes and forwards chat cursors only with member paging support
   assert.equal((await read('?limit=5&before=cursor'))[0], 200);
   assert.equal(forwarded.at(-1), '/peer/v1/chat?threadId=claude-desktop-code%3Alocal_x&limit=5&before=cursor');
   assert.deepEqual(await read('?before=stale'), [400, { error: 'Invalid chat cursor.' }]);
+});
+
+test('only the board can read and send member chat with home phone switches off', async (t) => {
+  const { createSwitchboardServer: createBoard } = await import('../src/switchboard.mjs');
+  const { get } = await import('node:http');
+  const local = { id: 'claude-desktop-code:x', provider: 'claude-desktop-code', surface: 'app', title: 'Local', updatedAtMs: 1 };
+  const remote = { ...local, id: `m:${MEMBER}:${local.id}`, remote: true, machineId: MEMBER, chat: true, canMessage: true };
+  const calls = [];
+  const server = createBoard({ sourceToken: TOKEN, pendingStatePath: false, palettePath: false, dashboardWatchPaths: [],
+    readSources: async () => [], loadDashboard: async () => ({ providers: [], threads: [local] }),
+    machineGroup: { merge: dashboard => dashboard.threads.push({ ...remote }), memberIds: () => [MEMBER],
+      fetchMember: async () => ({ status: 200, body: { api: 1, threadId: local.id, more: false, turns: [] } }),
+      sendPhoneMessage: async (thread, body, device) => { calls.push(device.id); return { status: 200, body: { sent: true } }; } } });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const url = row => `${base}/api/threads/${encodeURIComponent(row.id)}`;
+  const send = (row, headers = {}) => fetch(`${url(row)}/message`, { method: 'POST', headers: { origin: base, ...headers },
+    body: JSON.stringify({ messageId: 'b'.repeat(32), text: 'Hello' }) });
+  const phone = { 'x-asb-phone-device-id': 'phone' };
+  const foreign = { origin: 'https://foreign.invalid' };
+  assert.equal((await fetch(`${url(remote)}/chat`, { headers: foreign })).status, 403);
+  assert.equal(await new Promise((resolve, reject) => get(`${url(remote)}/chat`, { headers: { host: 'foreign.invalid' } },
+    res => { res.resume(); resolve(res.statusCode); }).on('error', reject)), 403);
+  assert.equal((await send(remote, foreign)).status, 403);
+  assert.equal((await send(local)).status, 404);
+  assert.equal((await fetch(`${url(local)}/chat`)).status, 404);
+  assert.equal((await send(remote, phone)).status, 404);
+  assert.equal((await fetch(`${url(remote)}/chat`, { headers: phone })).status, 404);
+  assert.equal((await fetch(`${url(remote)}/chat`)).status, 200);
+  assert.equal((await send(remote)).status, 200);
+  assert.deepEqual(calls, ['loopback']);
 });

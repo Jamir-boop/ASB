@@ -314,6 +314,8 @@ export function createAsbServer({
     }
     return { id, name };
   };
+  const phoneSender = device => ({ machineId: machineIdForAnswer(), sessionId: phoneSessionId(device.id),
+    name: CONNECTOR_DEVICE.test(device.name) ? device.name : 'user', mode: 'unknown', agent: 'phone' });
   // The checks of one next-step answer (contract, Answer), in order: once, live, relay, then one write through /deliver-bound. The
   // in-flight mark is kept for 10 minutes (at most 256), and goes away only when nothing was sent.
   const answeringNextStep = new Map();
@@ -345,7 +347,7 @@ export function createAsbServer({
     // 5. Relay: it can run now.
     if (!(relayRunning || (() => machineRelay?.running?.() === true))()) { answeringNextStep.delete(requestId); return nextStepNoRelay; }
     // 6. Deliver: one `/deliver-bound`, and the mark stays for an unknown outcome (the text can have gone out).
-    const sender = { machineId: machineIdForAnswer(), sessionId: phoneSessionId(device.id), name: 'Phone', mode: 'unknown', agent: 'phone' };
+    const sender = phoneSender(device);
     const message = { msgId, text: reply, hopChain: [] };
     let outcome;
     try { outcome = await machineRelay.deliverBoundPhone(bound.binding, sender, message, reply); }
@@ -451,9 +453,12 @@ export function createAsbServer({
 
   async function messageThread(threadId, body, { headers = {}, device = answerDevice(headers), localOnly = false,
     fileDeviceId = null } = {}) {
-    // 1. Switch: the loopback route checks it too (the gateway already does).
-    if (!messageReady()) return { status: 404, body: { error: 'Route is not available.' } };
-    const denied = !localOnly && phoneDenial(headers, 'message');
+    // Only a board request for a member row can use the member's switch alone.
+    const board = !localOnly && !Object.hasOwn(headers, 'x-asb-phone-device-id');
+    let thread = board && threadId !== null ? await findThreadForAction(threadId) : null;
+    const remoteBoard = thread?.remote === true;
+    if (!remoteBoard && !messageReady()) return { status: 404, body: { error: 'Route is not available.' } };
+    const denied = !remoteBoard && !localOnly && phoneDenial(headers, 'message');
     if (denied) return forbiddenPhoneAction(denied);
     // The body takes 32 lowercase hex digits and optional file IDs. Only newlines and tabs are allowed control characters.
     if (!exactKeys(body, ['messageId', 'text'], ['files']) || typeof body.messageId !== 'string' || !/^[0-9a-f]{32}$/.test(body.messageId)
@@ -471,7 +476,7 @@ export function createAsbServer({
     if (points < 1 && !hasFiles) return invalidMessage;
     // 2. Row: a local `claude-desktop-code` app row, a Claude Code CLI row whose reader marks it `chat`, or a local OpenCode row
     // with the Bridge, takes a phone message; a member row (`m:`) forwards it (contract P2b §3, contracts H1 and H2).
-    const thread = threadId === null ? null : await findThreadForAction(threadId);
+    if (!board && threadId !== null) thread = await findThreadForAction(threadId);
     // Contract P2b §3: the member route takes a LOCAL row only; its own member row must not forward to a third machine.
     if (localOnly && thread?.remote) return MESSAGE_NOT_ROW;
     const key = `${threadId}\0${body.messageId}`;
@@ -557,7 +562,7 @@ export function createAsbServer({
     // 4. Rate: check the device window now and count the message at the relay call.
     if (rateWindow(device.id).length >= PHONE_MESSAGE_LIMIT) return fail(MESSAGE_RATE);
     const msgId = randomUUID();
-    const sender = { machineId: machineIdForAnswer(), sessionId: phoneSessionId(device.id), name: 'Phone', mode: 'unknown', agent: 'phone' };
+    const sender = phoneSender(device);
     const prompt = phoneMessagePrompt(text, claimed?.files || []);
     // A connector device (`asb connector`) is a cloud AI account, not the owner: its message never says that it came from the owner's
     // phone, and it always starts with a line that names it as an AI account (the connector writes the line with the account title).
@@ -1539,7 +1544,7 @@ export function createAsbServer({
           savedTextLists.clear();
         }
         let entry = savedList;
-        const hideMessage = Boolean(phoneDenial(request.headers, 'message'));
+        const hideMessage = Boolean(phoneVariant && (!messageReady() || phoneDenial(request.headers, 'message')));
         if (url.searchParams.get('text') === '1') {
           // The phone UI takes request cards and canMessage from these rows, not from hello. Cache by rights, never by device.
           const hideAnswer = Boolean(phoneDenial(request.headers, 'answer'));
@@ -1613,9 +1618,10 @@ export function createAsbServer({
       const invalidCursor = () => sendJson(response, badChatCursor.status, badChatCursor.body);
       try {
         const thread = await findThreadForAction(threadId);
-        // Contract P2b §2: a member row at home only with the home sendText and the member's chat flag, forwarded and checked.
+        // Only the gateway needs the home text switch. The member checks its own switch.
         if (thread?.remote) {
-          if (!sendTextReady() || thread.chat !== true || !machineGroup?.fetchMember) { noChat(); return; }
+          const gateway = Object.hasOwn(request.headers, 'x-asb-phone-device-id');
+          if ((gateway && !sendTextReady()) || thread.chat !== true || !machineGroup?.fetchMember) { noChat(); return; }
           // Contract T: the member gets `tools=1` only when the phone asked and the member exports `phoneTools`.
           const memberTools = tools && machineGroup.phoneTools?.(thread.machineId) === true;
           const memberOlder = machineGroup.chatOlder?.(thread.machineId) === true;
@@ -1628,6 +1634,11 @@ export function createAsbServer({
           let reply;
           try { reply = await machineGroup.fetchMember(thread.machineId, `/peer/v1/chat?${query}`,
             { timeoutMs: 10_000, maxBytes: CHAT_MAX_REPLY_BYTES }); } catch { reply = null; }
+          if (!gateway && reply?.status === 404) {
+            if (reply.body?.error === 'Route is not available.') sendJson(response, 404, { error: reply.body.error });
+            else noChat();
+            return;
+          }
           if (before !== undefined && reply?.status === 400) { invalidCursor(); return; }
           const value = reply?.status === 200 ? validChatReply(reply.body) : null;
           if (!value) { sendJson(response, 503, { error: 'Cannot load the chat. Retrying.' }); return; }

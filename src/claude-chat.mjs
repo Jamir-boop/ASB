@@ -102,7 +102,7 @@ const MAX_TOOL_LABEL = 120;
 const MAX_ATTACHMENTS = 4;
 const MAX_ATTACHMENT_NAME = 255;
 export const MAX_REPLY_BYTES = 256 * 1024;
-const PHONE_TARGET = /^Phone(-[0-9a-z]+)?( \[[0-9a-f]+\])?$/;
+const PHONE_TARGET = /^(?:Phone(-[0-9a-z]+)?|user(-[0-9]+)?)( \[[0-9a-f]+\])?$/;
 const SYSTEM_REMINDER = /<system-reminder>[\s\S]*?<\/system-reminder>/g;
 // Contract T: the label cleaning of every tool item. Control characters go after the first line is taken.
 const CONTROL = /[\x00-\x1f\x7f-\x9f]/g;
@@ -116,7 +116,7 @@ export const recordAtMs = (record) => {
 };
 const partsOf = (content) => typeof content === 'string' ? [content] : Array.isArray(content)
   ? content.filter((item) => item?.type === 'text' && typeof item.text === 'string').map((item) => item.text) : [];
-// A phone message of ASB (contract P2): a Phone or Phone-N sender whose text starts with the fixed phone line. The one test of
+// A phone message of ASB (contract P2): a user or legacy Phone sender whose text starts with the fixed phone line. The one test of
 // `src/claude-data.mjs`.
 const peerTurn = (origin, record) => {
   const name = [...String(origin?.name ?? '').trim()].slice(0, MAX_NAME).join('');
