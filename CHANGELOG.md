@@ -4,6 +4,7 @@ ASB has its own release series.
 
 ## Unreleased
 
+- Fixed: A message to an agy or MiniMax Code session that works for more than an hour now waits for the end of the turn, for at most 24 hours. Before, it was dropped after 60 minutes.
 - Fixed: The connector replies for `open_session` and `send_message` now say that only a message in the app starts a closed Claude Desktop session. `board` shows `app-not-started` for that session.
 - Fixed: Since October 2026, no message from a phone, AI account, or machine group member reached a Claude Code CLI session when linked Claude profiles shared one sessions folder. These messages now reach the session.
 - Fixed: A resume of a Claude Code CLI session from the default `~/.claude` home no longer starts Claude as a first run. ASB starts it without `CLAUDE_CONFIG_DIR`, so Claude reads `~/.claude.json`.

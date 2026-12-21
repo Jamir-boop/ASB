@@ -198,7 +198,7 @@ test('Windows marks before the console helper, restores only on no keys, and nev
       return { typed: false, complete: false, ok: false, reason: '', after: null };
     } });
   const input = randomUUID();
-  await host.deliver(input, 'test', true, { expiresAt: 100_000, checkpoint: deadline => marks.push(deadline) });
+  await host.deliver(input, 'test', true, { createdAt: 0, expiresAt: 100_000, checkpoint: deadline => marks.push(deadline) });
   await host.poll(record);
   expect(marks).toEqual([100_000, null, 100_000]);
   now += 10_000;

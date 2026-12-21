@@ -405,6 +405,95 @@ async function expectMissingTail(f: ReturnType<typeof fixture>, id: string) {
   expect(readFileSync(join(f.root, 'kitty-verify.log'), 'utf8')).toContain(' tail-missing ');
 }
 
+for (const provider of ['mcode', 'agy'] as const) linux(`${provider} waits for Stop after two hours of work`, async () => {
+  const f = fixture(true, undefined, provider);
+  const id = randomUUID();
+  const marks: (number | null)[] = [];
+  try {
+    if (provider === 'mcode') {
+      f.setScreen(mcodeEmpty);
+      f.afterPaste(() => f.setScreen(mcodeHi));
+    }
+    f.update({ state: 'working', event: 'PreInvocation' });
+    const createdAt = f.now();
+    await f.host.deliver(id, 'hi', true, { createdAt, expiresAt: null, checkpoint: deadline => marks.push(deadline) });
+    for (let i = 0; i < 10; i++) {
+      f.advance(1000);
+      await f.poll();
+    }
+    expect(marks).toEqual([createdAt + AGY_MAILBOX_TTL_MS]);
+    f.advance(AGY_MAILBOX_TTL_MS - 10_000);
+    await f.poll();
+    expect((await f.host.inputs([id])).withdrawn).toEqual([]);
+    f.advance(30 * 60_000);
+    await f.poll();
+    expect(f.pasted).toEqual([]);
+    f.advance(30 * 60_000);
+    await f.host.poll(f.update({ state: 'done', event: 'Stop', stateAtMs: f.now() - 2000 }));
+    expect(f.pasted).toEqual(['hi']);
+    await f.host.poll(f.update({ state: 'working', event: 'PreInvocation', stateAtMs: f.advance(150) }));
+    expect((await f.host.inputs([id])).consumed).toEqual([{ id, clientId: id }]);
+    expect(marks.at(-1)).toBeNull();
+  } finally { await f.host.close(); f.close(); }
+});
+
+linux('a restored working session cannot extend a message past 24 hours from creation', async () => {
+  const f = fixture(true, undefined, 'mcode');
+  const id = randomUUID();
+  try {
+    const createdAt = f.now();
+    f.advance(23 * AGY_MAILBOX_TTL_MS);
+    await f.host.deliver(id, 'hi', true, { createdAt, expiresAt: f.now() + 60_000, checkpoint() {} });
+    f.update({ state: 'working' });
+    await f.poll();
+    f.advance(AGY_MAILBOX_TTL_MS - 1);
+    await f.poll();
+    expect((await f.host.inputs([id])).withdrawn).toEqual([]);
+    f.advance(1);
+    await f.poll();
+    expect((await f.host.inputs([id])).withdrawn).toEqual([{ id, clientId: id, reason: 'agy-not-at-stop' }]);
+    f.advance(AGY_MAILBOX_TTL_MS);
+    await f.poll();
+    expect(f.pasted).toEqual([]);
+  } finally { await f.host.close(); f.close(); }
+});
+
+linux('a missing record or a question does not extend the hour', async () => {
+  for (const state of [undefined, 'question'] as const) {
+    const f = fixture();
+    const id = randomUUID();
+    try {
+      await f.host.deliver(id, 'hi', true);
+      f.advance(AGY_MAILBOX_TTL_MS);
+      await f.host.poll(state && f.update({ state }));
+      expect((await f.host.inputs([id])).withdrawn).toEqual([{ id, clientId: id, reason: state ? 'agy-not-at-stop' : 'expired-in-mailbox' }]);
+    } finally { await f.host.close(); f.close(); }
+  }
+});
+
+linux('work extends the published mailbox file and the next input without making the file replayable', async () => {
+  const f = fixture(false);
+  const marks: (number | null)[] = [];
+  const id = randomUUID(), next = randomUUID();
+  try {
+    const createdAt = f.now();
+    await f.host.deliver(id, body, true, { createdAt, expiresAt: null, checkpoint: deadline => marks.push(deadline) });
+    await f.host.deliver(next, body, true);
+    f.update({ state: 'working' });
+    await f.poll();
+    const file = `${f.base}.msg`;
+    const initial = statSync(file).mtimeMs;
+    f.advance(59_000);
+    await f.poll();
+    expect(statSync(file).mtimeMs).toBe(initial);
+    f.advance(AGY_MAILBOX_TTL_MS - 59_000);
+    await f.poll();
+    expect(Math.round(statSync(file).mtimeMs)).toBe(f.now());
+    expect(marks).toEqual([createdAt + AGY_MAILBOX_TTL_MS, null]);
+    expect((await f.host.inputs([id, next])).withdrawn).toEqual([]);
+  } finally { await f.host.close(); f.close(); }
+});
+
 linux('mcode types into an empty prompt and verifies a short text with a new hint line and a long text by its tail', async () => {
   const long = 'word '.repeat(700).trimEnd();
   for (const [text, typed, matched] of [['hi', mcodeHi, true], [long, mcodeLong('word word word'), true],
@@ -1109,7 +1198,7 @@ test('typing that scrolls a full screen up keeps the last lines above the prompt
   expect(sameAboveTail('one', '')).toBe(false);
 });
 
-for (const provider of ['agy', 'mcode'] as const) linux(`${provider} restores waiting messages in order and receipts only proven input`, async () => {
+for (const provider of ['agy', 'mcode'] as const) linux(`${provider} restores waiting messages during a two-hour turn in order and receipts only proven input`, async () => {
   const f = fixture(true, 'unix:/fake/kitty.sock', provider);
   const sender = await fixtureSender(f);
   const state = join(f.root, 'state');
@@ -1132,13 +1221,19 @@ for (const provider of ['agy', 'mcode'] as const) linux(`${provider} restores wa
     const second = await sender.transmit(bridge, 'second', 'held');
     const first = await sender.transmit(bridge, 'first', 'held');
     await bridge.setPolicy('accept');
+    const working = f.update({ event: 'PreInvocation', state: 'working' });
+    f.advance(50 * 60_000);
+    await tick(working);
     const db = new Database(join(state, `${f.id}.sqlite`));
     try {
       db.run('UPDATE messages SET expires_at=1 WHERE id=?', [expired]);
-      db.run('UPDATE messages SET created_at=1 WHERE id=?', [first]);
+      db.run('UPDATE messages SET created_at=created_at-60 WHERE id=?', [first]);
     } finally { db.close(); }
+    f.advance(20 * 60_000);
     await restart();
     expect(bridge.status().unreadCount).toBe(2);
+    await tick(working);
+    f.advance(50 * 60_000);
     expect(bridge.status().messages.find(row => row.id === expired)?.status).toBe('dropped');
     const delivered = () => sender.receipts().filter(row => row.status === 'delivered').map(row => row.orig_msg_id);
     expect(delivered()).toEqual([]);

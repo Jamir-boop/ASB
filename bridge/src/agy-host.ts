@@ -12,6 +12,7 @@ import { DeliveryRefused } from './delivery';
 import { PROMPT_BORDER_ROW, MCODE_KEY_PANEL_ROW, mcodeConsoleText, type McodeConsoleOutcome } from '../../src/mcode-console.mjs';
 import { collapse, typedAsOne } from '../../src/kitty-paste.mjs';
 
+const AGY_QUEUE_MAX_MS = 24 * 60 * 60_000;
 const PROOF_MS = 5_000;
 const CLAIM_MS = 10_000;
 // agy took 18.7 s to draw 5,560 typed characters in 60 lines.
@@ -127,7 +128,8 @@ type AgyHostParts = {
   // Windows: one console helper run types a message into the live mcode (no kitty there).
   consoleInput?: (record: AgyRecord, text: string) => Promise<McodeConsoleOutcome>;
 };
-type Waiting = { id: string; text: string; message: boolean; expires: number; checkpoint?: AgyQueue['checkpoint'];
+type Waiting = { id: string; text: string; message: boolean; created: number; expires: number;
+  writtenExpires: number; checkpoint?: AgyQueue['checkpoint'];
   published?: true; typingStarted?: true; goneAt?: number; takenAt?: number; returnedAt?: number; retryAt?: number };
 type Outcome = 'consumed' | 'lost' | 'withdrawn';
 type Settled = { id: string; clientId: string; reason?: WithdrawnReason };
@@ -362,12 +364,17 @@ export function createAgyHost({ id, pid, state, mailbox, read, kittyDelivery, fo
         clean = line;
       }
       known.add(inputId);
-      if (queue?.expiresAt != null && now() >= queue.expiresAt) {
+      const created = queue?.createdAt ?? now();
+      const expires = Math.min(queue?.expiresAt ?? now() + AGY_MAILBOX_TTL_MS, created + AGY_QUEUE_MAX_MS);
+      if (queue?.expiresAt != null && now() >= expires) {
         results.withdrawn.push({ id: inputId, clientId: inputId, reason: 'receiver-closed' });
       } else {
-        const expires = queue?.expiresAt ?? now() + AGY_MAILBOX_TTL_MS;
         queue?.checkpoint(expires);
-        waiting.push({ id: inputId, text: clean, message, expires, checkpoint: queue?.checkpoint });
+        waiting.push({ id: inputId, text: clean, message, created, expires, writtenExpires: expires,
+          checkpoint(deadline) {
+            queue?.checkpoint(deadline);
+            this.writtenExpires = this.expires;
+          } });
       }
       return { status: 'accepted', turnId: null };
     },
@@ -391,6 +398,20 @@ export function createAgyHost({ id, pid, state, mailbox, read, kittyDelivery, fo
       const expiryReason = (item: Waiting): WithdrawnReason => usesKitty(item) ? 'agy-not-at-stop' : 'expired-in-mailbox';
       const head = waiting[0];
       if (!head) return;
+      if (record?.state === 'working') {
+        const deadline = now() + AGY_MAILBOX_TTL_MS;
+        for (const item of waiting) {
+          if (item.returnedAt !== undefined || item.typingStarted) continue;
+          item.expires = Math.min(deadline, item.created + AGY_QUEUE_MAX_MS);
+          if (item.expires - item.writtenExpires < 60_000) continue;
+          if (item.published) {
+            // Keep the checkpoint null: the Stop hook can already claim this file.
+            const time = new Date(item.expires - AGY_MAILBOX_TTL_MS);
+            await utimes(`${base}.msg`, time, time).catch(() => {});
+            item.writtenExpires = item.expires;
+          } else item.checkpoint?.(item.expires);
+        }
+      }
       for (const queued of waiting.slice(1)) {
         if (queued.returnedAt === undefined && now() >= queued.expires) settle(queued, 'withdrawn', expiryReason(queued));
       }

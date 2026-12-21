@@ -13,7 +13,7 @@ import { PeerGuard } from './guard';
 import { DeliveryRefused, namedPeer, PASTE_UNVERIFIED, peerHeader } from './delivery';
 import { engineRequest, engineRuntime, remotePeers, type EngineRuntime, type RemotePeer } from './engine';
 
-type Message = { id: string; peer_id: string; direction: string; text: string; status: string; turn_id: string | null;
+type Message = { id: string; created_at: number; peer_id: string; direction: string; text: string; status: string; turn_id: string | null;
   peer_address: string | null; peer_start: string | null; from_mode: string | null; expires_at: number | null; kind: string;
   drop_reason: string | null; status_reason: string | null; desktop_input_id: string | null; phone_input: number };
 type Subscription = { id: string; peer_id: string; peer_address: string; peer_start: string | null; direction: string };
@@ -43,7 +43,7 @@ const remoteRefusals: Record<'machine-offline' | 'too-large' | 'rate-limited' | 
 };
 
 // A deadline permits replay. NULL marks a possible handover to agy or mcode, so never replay it.
-export type AgyQueue = { expiresAt: number | null; checkpoint(expiresAt: number | null): void };
+export type AgyQueue = { createdAt: number; expiresAt: number | null; checkpoint(expiresAt: number | null): void };
 
 // Policy, receipts, idle notices, limits, and hop chains stay in Bridge and do not depend on the host.
 export type Host = {
@@ -844,6 +844,7 @@ export class Bridge {
         text = `${peerHeader(sessionId, name, embedInput)}\n${body}`;
       }
       const agyQueue = this.usesAgyQueue ? {
+        createdAt: message.created_at * 1000,
         expiresAt: message.expires_at,
         checkpoint: (expiresAt: number | null) => { this.db.run('UPDATE messages SET expires_at=? WHERE id=?', [expiresAt, message.id]); },
       } : undefined;
