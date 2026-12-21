@@ -1598,7 +1598,7 @@ def zoom_css(css, zoom):
         # One extra class per selector preserves specificity and source order at every zoom.
         for selector in parts:
             if ZOOM_SCOPE.search(selector) and "asb-preferences" not in selector and not re.search(
-                    r"\.asb-(?:toolbar(?:-button)?|filter-(?:pill|row|head|footer)|chip-(?:dot|scroll)|drawer-(?:dot|glyph|handle))(?![\w-])", selector):
+                    r"\.asb-(?:toolbar(?:-button)?|filter-(?:pill|row|head|footer|only)|chip-(?:dot|scroll)|drawer-(?:dot|glyph|handle))(?![\w-])", selector):
                 rules.append(selector.replace(".asb-column-flow", ".asb-column-flow:not(.asb-preferences)", 1) + " {" + scaled + "}")
                 rules.append(selector.replace(".asb-column-flow", ".asb-column-flow.asb-preferences", 1) + " {" + body + "}")
             else:
@@ -1614,13 +1614,18 @@ def validate_card_limit(value):
     return value
 
 
+def valid_folded_machines(value):
+    """The machine IDs of the folded Filters popover sections ("" is this machine): at most 64 strings of at most 64 characters."""
+    return isinstance(value, list) and len(value) <= 64 and all(isinstance(item, str) and len(item) <= 64 for item in value)
+
+
 def read_layout(path):
     if not path or not Path(path).exists():
         return {"columnWidth": DEFAULT_COLUMN_WIDTH, "view": "compact", "cardLimit": DEFAULT_CARD_LIMIT, "copyKind": "absolute", "pet": "off", "muteFor": "30m", "drawerFor": "always",
-                "zoom": 100, "backgroundCounts": False, "sounds": True}
+                "zoom": 100, "backgroundCounts": False, "sounds": True, "foldedMachines": []}
     value = json.loads(Path(path).read_text())
     if not isinstance(value, dict) or not {"version", "columnWidth"}.issubset(value) \
-            or set(value) - {"version", "columnWidth", "view", "showAppPills", "cardLimit", "copyKind", "pet", "muteFor", "drawerFor", "zoom", "backgroundCounts", "sounds"} or value["version"] != 1:
+            or set(value) - {"version", "columnWidth", "view", "showAppPills", "cardLimit", "copyKind", "pet", "muteFor", "drawerFor", "zoom", "backgroundCounts", "sounds", "foldedMachines"} or value["version"] != 1:
         raise ValueError("The saved layout is not valid. Reset the width.")
     view = value.get("view", "compact")
     if view not in ("compact", "comfortable"):
@@ -1633,14 +1638,17 @@ def read_layout(path):
             # Off unless saved as true; an invalid value reads as off.
             "backgroundCounts": value.get("backgroundCounts") is True,
             # On unless saved as false.
-            "sounds": value.get("sounds") is not False}
+            "sounds": value.get("sounds") is not False,
+            # Nothing folded unless saved; an invalid value reads as nothing folded.
+            "foldedMachines": list(dict.fromkeys(value["foldedMachines"])) if valid_folded_machines(value.get("foldedMachines")) else []}
 
 
 def write_layout(path, width=None, view=None, card_limit=None, copy_kind=None, pet=None, mute_for=None, zoom=None,
-                 background_counts=None, sounds=None, drawer_for=None):
+                 background_counts=None, sounds=None, drawer_for=None, folded_machines=None):
     if view is None or card_limit is None or copy_kind is None or pet is None or mute_for is None or zoom is None \
-            or background_counts is None or sounds is None or drawer_for is None:
+            or background_counts is None or sounds is None or drawer_for is None or folded_machines is None:
         saved = read_layout(path)
+        folded_machines = saved["foldedMachines"] if folded_machines is None else folded_machines
         background_counts = saved["backgroundCounts"] if background_counts is None else background_counts
         sounds = saved["sounds"] if sounds is None else sounds
         zoom = saved["zoom"] if zoom is None else zoom
@@ -1662,8 +1670,11 @@ def write_layout(path, width=None, view=None, card_limit=None, copy_kind=None, p
         raise ValueError("Background counts must be on or off.")
     if type(sounds) is not bool:
         raise ValueError("Sounds must be on or off.")
+    folded_machines = sorted(set(folded_machines)) if isinstance(folded_machines, (list, tuple, set, frozenset)) else folded_machines
+    if not valid_folded_machines(folded_machines):
+        raise ValueError("Cannot save the folded machines.")
     if width is None and view == "compact" and card_limit == DEFAULT_CARD_LIMIT and copy_kind == "absolute" and pet == "off" \
-            and drawer_for == "always" and mute_for == "30m" and zoom == 100 and not background_counts and sounds:
+            and drawer_for == "always" and mute_for == "30m" and zoom == 100 and not background_counts and sounds and not folded_machines:
         write_config(path, None)
         return
     value = {"version": 1, "columnWidth": validate_column_width(DEFAULT_COLUMN_WIDTH if width is None else width)}
@@ -1684,6 +1695,8 @@ def write_layout(path, width=None, view=None, card_limit=None, copy_kind=None, p
         value["backgroundCounts"] = True
     if not sounds:
         value["sounds"] = False
+    if folded_machines:
+        value["foldedMachines"] = folded_machines
     write_config(path, value)
 
 
@@ -8434,6 +8447,8 @@ class SwitchboardWindow(Adw.ApplicationWindow):
     states, profiles = set(), set()
     filter_model = ()
     filter_popover_signature = None
+    # The machine IDs of the folded Filters popover sections, and the machine headers of the open popover.
+    folded_machines, filter_machine_heads = frozenset(), ()
     message_seen = None
     dashboard = loading_line = None
     pending_messages = ()
@@ -8480,6 +8495,7 @@ class SwitchboardWindow(Adw.ApplicationWindow):
             self.board_zoom = layout["zoom"]
             self.background_counts = layout["backgroundCounts"]
             self.sounds = layout["sounds"]
+            self.folded_machines = set(layout["foldedMachines"])
         except (OSError, ValueError) as error:
             self.column_width, self.view, self.copy_kind, layout_error = DEFAULT_COLUMN_WIDTH, "compact", "absolute", str(error)
             self.pet = "off"
@@ -9166,6 +9182,8 @@ class SwitchboardWindow(Adw.ApplicationWindow):
 {base} .asb-filter-head {{ font-size: {11 * scale:g}px; color: alpha(@window_fg_color, .72); }}
 {base} .asb-filter-head-top {{ margin-top: 8px; }}
 {base} .asb-filter-footer {{ min-height: 30px; border-radius: 0 0 5px 5px; font-size: {13 * scale:g}px; }}
+{base} .asb-filter-only {{ min-height: 22px; padding: 0 7px; border-radius: 4px; font-size: {11 * scale:g}px; opacity: 0; }}
+{base} box:hover > .asb-filter-only, {base} box:focus-within > .asb-filter-only {{ opacity: 1; }}
 {base} .asb-inbox-gold {{ color: @accent_color; }}
 {base} popover.asb-inbox > contents {{ border: 1px solid @accent_color; border-radius: 10px; padding: 8px; }}
 {base} button.asb-copy-prompt {{ min-height: 26px; border-radius: 13px; padding: 0 10px; font-size: {11 * scale:g}px; }}
@@ -10138,7 +10156,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         if selected == self.card_limit:
             return
         try:
-            write_layout(self.layout_path, self.column_width, self.view, card_limit=selected, copy_kind=self.copy_kind, pet=self.pet, mute_for=self.mute_for, drawer_for=self.drawer_for, zoom=getattr(self, "board_zoom", 100), background_counts=self.background_counts, sounds=self.sounds)
+            write_layout(self.layout_path, self.column_width, self.view, card_limit=selected, copy_kind=self.copy_kind, pet=self.pet, mute_for=self.mute_for, drawer_for=self.drawer_for, zoom=getattr(self, "board_zoom", 100), background_counts=self.background_counts, sounds=self.sounds, folded_machines=self.folded_machines)
         except (OSError, ValueError) as error:
             self.card_limit_setting.set_selected(limits.index(self.card_limit))
             self.card_limit_error.set_label(str(error))
@@ -10152,7 +10170,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         if pet == self.pet:
             return True
         try:
-            write_layout(self.layout_path, self.column_width, self.view, self.card_limit, self.copy_kind, pet=pet, mute_for=self.mute_for, drawer_for=self.drawer_for, zoom=getattr(self, "board_zoom", 100), background_counts=self.background_counts, sounds=self.sounds)
+            write_layout(self.layout_path, self.column_width, self.view, self.card_limit, self.copy_kind, pet=pet, mute_for=self.mute_for, drawer_for=self.drawer_for, zoom=getattr(self, "board_zoom", 100), background_counts=self.background_counts, sounds=self.sounds, folded_machines=self.folded_machines)
         except (OSError, ValueError) as error:
             self.layout_error.set_label(str(error))
             return False
@@ -10178,7 +10196,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
             return
         try:
             write_layout(self.layout_path, self.column_width, self.view,
-                         self.card_limit, copy_kind=kind, pet=self.pet, mute_for=self.mute_for, drawer_for=self.drawer_for, zoom=getattr(self, "board_zoom", 100), background_counts=self.background_counts, sounds=self.sounds)
+                         self.card_limit, copy_kind=kind, pet=self.pet, mute_for=self.mute_for, drawer_for=self.drawer_for, zoom=getattr(self, "board_zoom", 100), background_counts=self.background_counts, sounds=self.sounds, folded_machines=self.folded_machines)
         except (OSError, ValueError) as error:
             self.layout_error.set_label(str(error))
             self.set_notice(str(error), temporary=True)
@@ -10196,7 +10214,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         try:
             write_layout(self.layout_path, self.column_width, self.view, self.card_limit,
                          copy_kind=self.copy_kind, pet=self.pet, mute_for=self.mute_for if drawer else choice,
-                         drawer_for=choice if drawer else self.drawer_for, zoom=getattr(self, "board_zoom", 100), background_counts=self.background_counts, sounds=self.sounds)
+                         drawer_for=choice if drawer else self.drawer_for, zoom=getattr(self, "board_zoom", 100), background_counts=self.background_counts, sounds=self.sounds, folded_machines=self.folded_machines)
         except (OSError, ValueError) as error:
             self.layout_error.set_label(str(error))
             self.set_notice(str(error), temporary=True)
@@ -10307,7 +10325,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
     def save_width(self):
         try:
             write_layout(self.layout_path, self.column_width, self.view, card_limit=self.card_limit, copy_kind=self.copy_kind, pet=self.pet,
-                         mute_for=self.mute_for, drawer_for=self.drawer_for, zoom=getattr(self, "board_zoom", 100), background_counts=self.background_counts, sounds=self.sounds)
+                         mute_for=self.mute_for, drawer_for=self.drawer_for, zoom=getattr(self, "board_zoom", 100), background_counts=self.background_counts, sounds=self.sounds, folded_machines=self.folded_machines)
             self.layout_error.set_label("")
         except (OSError, ValueError) as error:
             self.layout_error.set_label(str(error))
@@ -10317,7 +10335,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         self.width_control.set_value(DEFAULT_COLUMN_WIDTH)
         self.dragging = False
         try:
-            write_layout(self.layout_path, view=self.view, card_limit=self.card_limit, copy_kind=self.copy_kind, pet=self.pet, mute_for=self.mute_for, drawer_for=self.drawer_for, zoom=getattr(self, "board_zoom", 100), background_counts=self.background_counts, sounds=self.sounds)
+            write_layout(self.layout_path, view=self.view, card_limit=self.card_limit, copy_kind=self.copy_kind, pet=self.pet, mute_for=self.mute_for, drawer_for=self.drawer_for, zoom=getattr(self, "board_zoom", 100), background_counts=self.background_counts, sounds=self.sounds, folded_machines=self.folded_machines)
             self.layout_error.set_label("")
         except (OSError, ValueError):
             self.layout_error.set_label("Cannot reset the width. Check the ASB config folder.")
@@ -11381,29 +11399,67 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         for state in STATES:
             body.append(add_check(f"state:{state}", state.capitalize(), state in self.states))
         body.append(Gtk.Separator(margin_top=4, margin_bottom=4))
+        def add_profile(profile, **options):
+            # The Only button is a sibling of the check, so a click on it does not toggle the check.
+            line = Gtk.Box(spacing=4)
+            check = add_check(f"profile:{profile['key']}", profile["label"], profile["key"] in self.profiles,
+                              color=profile["color"], **options)
+            check.set_hexpand(True)
+            line.append(check)
+            only = Gtk.Button(label="Only", valign=Gtk.Align.CENTER, margin_end=4)
+            only.add_css_class("flat")
+            only.add_css_class("asb-filter-only")
+            only.update_property([Gtk.AccessibleProperty.LABEL], [f"Show only {profile['label']}"])
+            only.connect("clicked", self.filter_only_clicked, profile["key"])
+            line.asb_only = only
+            line.append(only)
+            return line
+
+        def add_machine_header(machine, rows):
+            content = Gtk.Box(spacing=6)
+            chevron = Gtk.Image(pixel_size=12, accessible_role=Gtk.AccessibleRole.PRESENTATION)
+            content.append(chevron)
+            name = machine["machineName"] or "This machine"
+            name_label = label(name, "caption")
+            name_label.set_hexpand(True)
+            count = label("", "caption")
+            for part in (name_label, count):
+                part.add_css_class("asb-filter-head")
+                content.append(part)
+            head = Gtk.Button(child=content, margin_top=4)
+            head.add_css_class("flat")
+            head.update_property([Gtk.AccessibleProperty.LABEL], [name])
+            head.asb_machine, head.asb_rows, head.asb_chevron, head.asb_count = machine["machine"], rows, chevron, count
+            head.asb_keys = [profile["key"] for app in machine["apps"] for profile in app["profiles"]]
+            head.connect("clicked", self.filter_machine_clicked)
+            self.filter_machine_heads.append(head)
+            self.show_filter_machine(head)
+            return head
+
         body.append(add_header("Profiles", top=True))
         machine_count = len(model)
+        self.filter_machine_heads = []
         for machine in model:
-            if machine_count > 1:
-                body.append(add_header(machine["machineName"] or "This machine"))
+            rows = []
             for app in machine["apps"]:
                 profiles = app["profiles"]
                 if not profiles:
                     continue
                 glyph = provider_icon(app["provider"])
                 if len(profiles) == 1:
-                    profile = profiles[0]
-                    body.append(add_check(f"profile:{profile['key']}", profile["label"],
-                                          profile["key"] in self.profiles, glyph=glyph, color=profile["color"]))
+                    rows.append(add_profile(profiles[0], glyph=glyph))
                     continue
                 keys = [profile["key"] for profile in profiles]
                 on = sum(key in self.profiles for key in keys)
-                body.append(add_check(f"app:{machine['machine']}:{app['provider']}",
+                rows.append(add_check(f"app:{machine['machine']}:{app['provider']}",
                                       APP_NAMES.get(app["provider"], app["provider"]),
                                       checked=on == len(keys), mixed=0 < on < len(keys), glyph=glyph))
                 for profile in profiles:
-                    body.append(add_check(f"profile:{profile['key']}", profile["label"],
-                                          profile["key"] in self.profiles, indent=True, color=profile["color"]))
+                    rows.append(add_profile(profile, indent=True))
+            if machine_count > 1:
+                body.append(add_machine_header(machine, rows))
+            for row in rows:
+                body.append(row)
         body.append(Gtk.Separator(margin_top=4, margin_bottom=4))
         body.append(add_check("archive", "Include archived", self.archived, switch=True))
         footer = Gtk.Button(label="Clear filters", hexpand=True)
@@ -11413,6 +11469,39 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         self.filter_popover_rows["clear"] = footer
         root.append(footer)
         self.filter_popover.set_child(root)
+
+    def filter_only_clicked(self, _button, key):
+        """Only: show the sessions of this one profile; the other filters stay."""
+        if key in {profile["key"] for machine in self.filter_model for app in machine["apps"] for profile in app["profiles"]}:
+            self.profiles.clear()
+            self.profiles.add(key)
+            self.filter_changed()
+        self.sync_filters_popover_checks()
+
+    def filter_machine_clicked(self, head):
+        """Fold or unfold a machine section of the Filters popover, and save the folded machines of this board."""
+        known = {entry["machine"] for entry in self.filter_model}
+        # Machines that left the group are dropped here.
+        folded = (self.folded_machines & known) ^ {head.asb_machine}
+        try:
+            write_layout(self.layout_path, self.column_width, self.view, self.card_limit, self.copy_kind, pet=self.pet,
+                         mute_for=self.mute_for, drawer_for=self.drawer_for, zoom=getattr(self, "board_zoom", 100),
+                         background_counts=self.background_counts, sounds=self.sounds, folded_machines=folded)
+        except (OSError, ValueError) as error:
+            # The section folds also when the save fails; the next start shows it open.
+            self.set_notice(str(error), temporary=True)
+        self.folded_machines = folded
+        self.show_filter_machine(head)
+
+    def show_filter_machine(self, head):
+        folded = head.asb_machine in self.folded_machines
+        set_icon(head.asb_chevron, "pan-end-symbolic" if folded else "pan-down-symbolic")
+        # EXPANDED takes an int (true, false, or undefined); a Python bool logs a GLib warning.
+        head.update_state([Gtk.AccessibleState.EXPANDED], [int(not folded)])
+        for row in head.asb_rows:
+            row.set_visible(not folded)
+        on = sum(key in self.profiles for key in head.asb_keys)
+        head.asb_count.set_label(f"{on} of {len(head.asb_keys)}" if on else str(len(head.asb_keys)))
 
     def filter_row_clicked(self, _button, action):
         if action == "clear":
@@ -11495,6 +11584,8 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
                 keys = self.app_profile_keys(action)
                 on = sum(key in self.profiles for key in keys)
                 self.set_row_check(row, on == len(keys), mixed=0 < on < len(keys))
+        for head in self.filter_machine_heads:
+            self.show_filter_machine(head)
         self.update_filters_pill()
 
     @staticmethod
@@ -11821,7 +11912,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
             return
         try:
             write_layout(self.layout_path, self.column_width, self.view, self.card_limit, self.copy_kind, pet=self.pet,
-                         mute_for=self.mute_for, drawer_for=self.drawer_for, zoom=getattr(self, "board_zoom", 100), background_counts=self.background_counts, sounds=on)
+                         mute_for=self.mute_for, drawer_for=self.drawer_for, zoom=getattr(self, "board_zoom", 100), background_counts=self.background_counts, sounds=on, folded_machines=self.folded_machines)
         except (OSError, ValueError) as error:
             self.layout_error.set_label(str(error))
             row.set_active(self.sounds)
@@ -11836,7 +11927,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
             return
         try:
             write_layout(self.layout_path, self.column_width, self.view, self.card_limit, self.copy_kind, pet=self.pet,
-                         mute_for=self.mute_for, drawer_for=self.drawer_for, zoom=getattr(self, "board_zoom", 100), background_counts=shown, sounds=self.sounds)
+                         mute_for=self.mute_for, drawer_for=self.drawer_for, zoom=getattr(self, "board_zoom", 100), background_counts=shown, sounds=self.sounds, folded_machines=self.folded_machines)
         except (OSError, ValueError) as error:
             self.layout_error.set_label(str(error))
             row.set_active(self.background_counts)

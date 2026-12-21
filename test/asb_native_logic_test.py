@@ -2129,7 +2129,7 @@ class DataChecks(unittest.TestCase):
     def test_layout_width_validation_persistence_and_reset(self):
         with TemporaryDirectory(prefix="asb-layout-test-") as directory:
             path = Path(directory) / "layout.json"
-            self.assertEqual(asb.read_layout(path), {"columnWidth": 240, "view": "compact", "cardLimit": 100, "copyKind": "absolute", "pet": "off", "muteFor": "30m", "drawerFor": "always", "zoom": 100, "backgroundCounts": False, "sounds": True})
+            self.assertEqual(asb.read_layout(path), {"columnWidth": 240, "view": "compact", "cardLimit": 100, "copyKind": "absolute", "pet": "off", "muteFor": "30m", "drawerFor": "always", "zoom": 100, "backgroundCounts": False, "sounds": True, "foldedMachines": []})
             asb.write_layout(path, 160)
             self.assertEqual(asb.read_layout(path)["columnWidth"], 160)
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)
@@ -2140,20 +2140,44 @@ class DataChecks(unittest.TestCase):
                 self.assertEqual(path.read_bytes(), previous)
             asb.write_layout(path)
             self.assertFalse(path.exists())
-            self.assertEqual(asb.read_layout(path), {"columnWidth": 240, "view": "compact", "cardLimit": 100, "copyKind": "absolute", "pet": "off", "muteFor": "30m", "drawerFor": "always", "zoom": 100, "backgroundCounts": False, "sounds": True})
+            self.assertEqual(asb.read_layout(path), {"columnWidth": 240, "view": "compact", "cardLimit": 100, "copyKind": "absolute", "pet": "off", "muteFor": "30m", "drawerFor": "always", "zoom": 100, "backgroundCounts": False, "sounds": True, "foldedMachines": []})
+
+    def test_layout_folded_machines_round_trip_and_invalid_values(self):
+        with TemporaryDirectory(prefix="asb-fold-layout-") as directory:
+            path = Path(directory) / "layout.json"
+            asb.write_layout(path, folded_machines=["laptop", "", "laptop"])
+            self.assertEqual(json.loads(path.read_text())["foldedMachines"], ["", "laptop"])
+            self.assertEqual(asb.read_layout(path)["foldedMachines"], ["", "laptop"])
+            # Other saves keep the folded machines.
+            asb.write_layout(path, 180)
+            self.assertEqual(asb.read_layout(path)["foldedMachines"], ["", "laptop"])
+            # Nothing folded and all else default: the file goes.
+            asb.write_layout(path, folded_machines=[])
+            self.assertFalse(path.exists())
+            for invalid in ("laptop", [1], ["x" * 65], [str(index) for index in range(65)], {"laptop": True}, None):
+                with self.subTest(invalid=invalid):
+                    path.write_text(json.dumps({"version": 1, "columnWidth": 240, "foldedMachines": invalid}))
+                    self.assertEqual(asb.read_layout(path)["foldedMachines"], [])
+            path.write_text(json.dumps({"version": 1, "columnWidth": 240, "foldedMachines": ["x" * 64] + [str(index) for index in range(63)]}))
+            self.assertEqual(len(asb.read_layout(path)["foldedMachines"]), 64)
+            before = path.read_bytes()
+            for invalid in ([1], ["x" * 65], [str(index) for index in range(65)]):
+                with self.subTest(write=invalid), self.assertRaises(ValueError):
+                    asb.write_layout(path, 240, folded_machines=invalid)
+                self.assertEqual(path.read_bytes(), before)
 
     def test_view_setting_legacy_width_save_and_reset(self):
         with TemporaryDirectory(prefix="asb-view-test-") as directory:
             path = Path(directory) / "layout.json"
             path.write_text(json.dumps({"version": 1, "columnWidth": 180}))
-            self.assertEqual(asb.read_layout(path), {"columnWidth": 180, "view": "compact", "cardLimit": 100, "copyKind": "absolute", "pet": "off", "muteFor": "30m", "drawerFor": "always", "zoom": 100, "backgroundCounts": False, "sounds": True})
+            self.assertEqual(asb.read_layout(path), {"columnWidth": 180, "view": "compact", "cardLimit": 100, "copyKind": "absolute", "pet": "off", "muteFor": "30m", "drawerFor": "always", "zoom": 100, "backgroundCounts": False, "sounds": True, "foldedMachines": []})
             asb.write_layout(path, 180, "comfortable")
-            self.assertEqual(asb.read_layout(path), {"columnWidth": 180, "view": "comfortable", "cardLimit": 100, "copyKind": "absolute", "pet": "off", "muteFor": "30m", "drawerFor": "always", "zoom": 100, "backgroundCounts": False, "sounds": True})
+            self.assertEqual(asb.read_layout(path), {"columnWidth": 180, "view": "comfortable", "cardLimit": 100, "copyKind": "absolute", "pet": "off", "muteFor": "30m", "drawerFor": "always", "zoom": 100, "backgroundCounts": False, "sounds": True, "foldedMachines": []})
             asb.write_layout(path, 320)
-            self.assertEqual(asb.read_layout(path), {"columnWidth": 320, "view": "comfortable", "cardLimit": 100, "copyKind": "absolute", "pet": "off", "muteFor": "30m", "drawerFor": "always", "zoom": 100, "backgroundCounts": False, "sounds": True})
+            self.assertEqual(asb.read_layout(path), {"columnWidth": 320, "view": "comfortable", "cardLimit": 100, "copyKind": "absolute", "pet": "off", "muteFor": "30m", "drawerFor": "always", "zoom": 100, "backgroundCounts": False, "sounds": True, "foldedMachines": []})
             asb.write_layout(path)
             self.assertTrue(path.exists())
-            self.assertEqual(asb.read_layout(path), {"columnWidth": 240, "view": "comfortable", "cardLimit": 100, "copyKind": "absolute", "pet": "off", "muteFor": "30m", "drawerFor": "always", "zoom": 100, "backgroundCounts": False, "sounds": True})
+            self.assertEqual(asb.read_layout(path), {"columnWidth": 240, "view": "comfortable", "cardLimit": 100, "copyKind": "absolute", "pet": "off", "muteFor": "30m", "drawerFor": "always", "zoom": 100, "backgroundCounts": False, "sounds": True, "foldedMachines": []})
             before = path.read_bytes()
             with self.assertRaises(ValueError):
                 asb.write_layout(path, 240, "unknown")
@@ -2169,14 +2193,14 @@ class DataChecks(unittest.TestCase):
             # ASB does not use the old value, so any value loads.
             for value in (0, 1, "true", None, [], {}):
                 path.write_text(json.dumps({"version": 1, "columnWidth": 240, "showAppPills": value}))
-                self.assertEqual(asb.read_layout(path), {"columnWidth": 240, "view": "compact", "cardLimit": 100, "copyKind": "absolute", "pet": "off", "muteFor": "30m", "drawerFor": "always", "zoom": 100, "backgroundCounts": False, "sounds": True})
+                self.assertEqual(asb.read_layout(path), {"columnWidth": 240, "view": "compact", "cardLimit": 100, "copyKind": "absolute", "pet": "off", "muteFor": "30m", "drawerFor": "always", "zoom": 100, "backgroundCounts": False, "sounds": True, "foldedMachines": []})
             path.write_text(json.dumps({"version": 1, "columnWidth": 240, "showAppPills": True}))
             self.assertNotIn("showAppPills", asb.read_layout(path))
             asb.write_layout(path, 180, "compact")
-            self.assertEqual(asb.read_layout(path), {"columnWidth": 180, "view": "compact", "cardLimit": 100, "copyKind": "absolute", "pet": "off", "muteFor": "30m", "drawerFor": "always", "zoom": 100, "backgroundCounts": False, "sounds": True})
+            self.assertEqual(asb.read_layout(path), {"columnWidth": 180, "view": "compact", "cardLimit": 100, "copyKind": "absolute", "pet": "off", "muteFor": "30m", "drawerFor": "always", "zoom": 100, "backgroundCounts": False, "sounds": True, "foldedMachines": []})
             self.assertNotIn("showAppPills", json.loads(path.read_text()))
             asb.write_layout(path, 320, "comfortable")
-            self.assertEqual(asb.read_layout(path), {"columnWidth": 320, "view": "comfortable", "cardLimit": 100, "copyKind": "absolute", "pet": "off", "muteFor": "30m", "drawerFor": "always", "zoom": 100, "backgroundCounts": False, "sounds": True})
+            self.assertEqual(asb.read_layout(path), {"columnWidth": 320, "view": "comfortable", "cardLimit": 100, "copyKind": "absolute", "pet": "off", "muteFor": "30m", "drawerFor": "always", "zoom": 100, "backgroundCounts": False, "sounds": True, "foldedMachines": []})
             self.assertNotIn("showAppPills", json.loads(path.read_text()))
             asb.write_layout(path)
             self.assertTrue(path.exists())
@@ -2191,7 +2215,7 @@ class DataChecks(unittest.TestCase):
             window.card_limit, window.layout_error, window.dragging = 100, Mock(), False
             window.width_control = Mock(set_value=Mock(side_effect=lambda width: setattr(window, "column_width", width)))
             window.reset_width()
-            self.assertEqual(asb.read_layout(path), {"columnWidth": 240, "view": "comfortable", "cardLimit": 100, "copyKind": "absolute", "pet": "off", "muteFor": "30m", "drawerFor": "always", "zoom": 100, "backgroundCounts": False, "sounds": True})
+            self.assertEqual(asb.read_layout(path), {"columnWidth": 240, "view": "comfortable", "cardLimit": 100, "copyKind": "absolute", "pet": "off", "muteFor": "30m", "drawerFor": "always", "zoom": 100, "backgroundCounts": False, "sounds": True, "foldedMachines": []})
             window.save_width()
             self.assertNotIn("showAppPills", json.loads(path.read_text()))
 
@@ -2218,13 +2242,13 @@ class DataChecks(unittest.TestCase):
             asb.write_layout(path, 320)
             asb.write_layout(path, 320, "comfortable")
             asb.write_layout(path, 320, "comfortable")
-            self.assertEqual(asb.read_layout(path), {"columnWidth": 320, "view": "comfortable", "cardLimit": 200, "copyKind": "absolute", "pet": "off", "muteFor": "30m", "drawerFor": "always", "zoom": 100, "backgroundCounts": False, "sounds": True})
+            self.assertEqual(asb.read_layout(path), {"columnWidth": 320, "view": "comfortable", "cardLimit": 200, "copyKind": "absolute", "pet": "off", "muteFor": "30m", "drawerFor": "always", "zoom": 100, "backgroundCounts": False, "sounds": True, "foldedMachines": []})
             window = object.__new__(Window)
             window.column_width, window.view, window.layout_path, window.copy_kind = 320, "comfortable", path, "absolute"
             window.card_limit, window.layout_error, window.dragging = 200, Mock(), False
             window.width_control = Mock(set_value=Mock(side_effect=lambda width: setattr(window, "column_width", width)))
             window.reset_width()
-            self.assertEqual(asb.read_layout(path), {"columnWidth": 240, "view": "comfortable", "cardLimit": 200, "copyKind": "absolute", "pet": "off", "muteFor": "30m", "drawerFor": "always", "zoom": 100, "backgroundCounts": False, "sounds": True})
+            self.assertEqual(asb.read_layout(path), {"columnWidth": 240, "view": "comfortable", "cardLimit": 200, "copyKind": "absolute", "pet": "off", "muteFor": "30m", "drawerFor": "always", "zoom": 100, "backgroundCounts": False, "sounds": True, "foldedMachines": []})
             window.save_width()
             self.assertEqual(asb.read_layout(path)["cardLimit"], 200)
             # The delete branch keeps a file that holds a limit other than the default.
@@ -2289,7 +2313,7 @@ class DataChecks(unittest.TestCase):
             asb.write_layout(path, 320, "comfortable")
             asb.write_layout(path, 320, "comfortable", card_limit=200)
             self.assertEqual(asb.read_layout(path), {"columnWidth": 320, "view": "comfortable",
-                                                     "cardLimit": 200, "copyKind": "absolute", "pet": "off", "muteFor": "30m", "drawerFor": "always", "zoom": 100, "backgroundCounts": False, "sounds": True})
+                                                     "cardLimit": 200, "copyKind": "absolute", "pet": "off", "muteFor": "30m", "drawerFor": "always", "zoom": 100, "backgroundCounts": False, "sounds": True, "foldedMachines": []})
             # A default layout is deleted; the Name kind keeps the file.
             asb.write_layout(path, copy_kind="name")
             self.assertTrue(path.exists())
@@ -2329,7 +2353,7 @@ class DataChecks(unittest.TestCase):
             self.assertEqual(json.loads(path.read_text()), {"version": 1, "columnWidth": 240, "view": "comfortable", "cardLimit": 200,
                                                             "copyKind": "absolute", "pet": "crab"})
             self.assertEqual(asb.read_layout(path), {"columnWidth": 240, "view": "comfortable", "cardLimit": 200,
-                                                     "copyKind": "absolute", "pet": "crab", "muteFor": "30m", "drawerFor": "always", "zoom": 100, "backgroundCounts": False, "sounds": True})
+                                                     "copyKind": "absolute", "pet": "crab", "muteFor": "30m", "drawerFor": "always", "zoom": 100, "backgroundCounts": False, "sounds": True, "foldedMachines": []})
             # The other saves keep the pet.
             window = object.__new__(Window)
             window.column_width, window.view, window.layout_path, window.copy_kind, window.pet = 320, "comfortable", path, "absolute", "crab"

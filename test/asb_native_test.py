@@ -6291,6 +6291,141 @@ class BoardWindowsCheck(ActivityFixture, unittest.TestCase):
         self.assertFalse(window.filters_active() or window.show_all_cards or window.drawer_view or window.drawer_only.get_active())
         self.assertIs(window.get_focus(), window.search_button)
 
+    @staticmethod
+    def group_dashboard():
+        """Made-up rows: this machine, Laptop with five profiles (two Claude Desktop Code profiles), and Studio with one."""
+        dashboard = mock_dashboard()
+        dashboard["providers"] = [{"provider": "codex", "id": "codex", "label": "Codex", "color": "#8296b4"},
+                                  {"provider": "claude-desktop-code", "id": "claude-desktop-code", "label": "Claude Desktop Code"}]
+        remote = (("laptop", "Laptop", "codex", "codex", "Codex"), ("laptop", "Laptop", "claude-desktop-code", "work", "Work"),
+                  ("laptop", "Laptop", "claude-desktop-code", "home", "Home"), ("laptop", "Laptop", "opencode", "opencode", "OpenCode"),
+                  ("laptop", "Laptop", "pi", "pi", "Pi"), ("studio", "Studio", "codex", "codex", "Codex"))
+        for index, (machine, name, provider, source, source_label) in enumerate(remote):
+            dashboard["threads"].append({"id": f"remote-{index}", "provider": provider, "title": f"Remote task {index}", "cwd": "/example/remote",
+                                         "projectName": "remote", "state": "idle", "canOpen": False, "updatedAtMs": NOW - index * 1000,
+                                         "remote": True, "machineId": machine, "machineName": name, "sourceId": source, "sourceLabel": source_label})
+        return dashboard
+
+    def test_filter_only_button_shows_one_profile_and_keeps_the_popover_open(self):
+        window = self.board(self.group_dashboard())
+        window.states, window.archived = {"idle"}, True
+        window.profiles.update({"|codex", "studio|codex"})
+        window.filter_changed()
+        window.open_filters_popover(); self.drain(.2)
+        check = window.filter_popover_rows["profile:laptop|work"]
+        line = check.get_parent()
+        only = line.asb_only
+        # The Only button is a sibling of the check, never inside it; it takes its width also while it is not shown.
+        self.assertIs(only.get_parent(), line)
+        self.assertIsNone(only.get_ancestor(asb.Gtk.CheckButton))
+        self.assertTrue(check.get_hexpand() and only.has_css_class("asb-filter-only") and only.has_css_class("flat"))
+        self.assertGreater(only.get_width(), 0)
+        self.assert_accessible_label(only, "Show only Work")
+        # The app group row has no Only button; each profile row has one.
+        self.assertNotIsInstance(window.filter_popover_rows["app:laptop:claude-desktop-code"].get_parent().get_last_child(), asb.Gtk.Button)
+        self.assertTrue(all(getattr(row.get_parent(), "asb_only", None) for action, row in window.filter_popover_rows.items()
+                            if action.startswith("profile:")))
+        def only_ink():
+            # The highest alpha in the Only button's place of the rendered row: 0 while the button is not shown.
+            data, stride = self.pixels(line)
+            found, bounds = only.compute_bounds(line)
+            self.assertTrue(found)
+            left, right = round(bounds.origin.x), round(bounds.origin.x + bounds.size.width)
+            top, bottom = round(bounds.origin.y), round(bounds.origin.y + bounds.size.height)
+            return max(data[y * stride + x * 4 + 3] for y in range(top, bottom) for x in range(left, right))
+        if shutil.which("xdotool"):
+            # The pointer must not hover the row.
+            subprocess.run(["xdotool", "mousemove", "9999", "9999"], check=True)
+        window.filter_popover_rows["profile:|codex"].grab_focus(); self.drain(.1)
+        hidden_ink = only_ink()
+        # By keyboard: the Only button shows while its row has the focus, and is the next focus stop after its check.
+        self.assertTrue(check.grab_focus()); self.drain(.1)
+        self.assertGreater(only_ink(), hidden_ink)
+        self.assertEqual(hidden_ink, 0)
+        self.assertTrue(window.filter_popover_key(None, asb.Gdk.KEY_Down, 0, 0))
+        self.assertIs(window.get_focus(), only)
+        with patch.object(window, "sync_filter_chips", wraps=window.sync_filter_chips) as chips, \
+                patch.object(window, "render", wraps=window.render) as rendered:
+            only.emit("clicked"); self.drain(.2)
+            chips.assert_called_once_with()
+            rendered.assert_called_once_with()
+        self.assertEqual(window.profiles, {"laptop|work"})
+        self.assertEqual((window.states, window.archived), ({"idle"}, True))
+        self.assertTrue(window.filter_popover.get_visible())
+        self.assertTrue(check.get_active())
+        self.assertFalse(window.filter_popover_rows["profile:|codex"].get_active() or window.filter_popover_rows["profile:studio|codex"].get_active())
+        self.assertTrue(window.filter_popover_rows["app:laptop:claude-desktop-code"].get_inconsistent())
+        self.assertEqual(window.row_order, ["remote-1"])
+
+    def test_filter_machine_sections_fold_and_the_board_keeps_the_fold(self):
+        layout = self.directory / "layout.json"
+        # A machine that left the group is dropped at the next save.
+        layout.write_text(json.dumps({"version": 1, "columnWidth": 240, "foldedMachines": ["gone"]}))
+
+        def make_board():
+            window = asb.SwitchboardWindow(self.application, "http://127.0.0.1:1", self.group_dashboard(), theme_path=False, layout_path=layout)
+            self.addCleanup(window.close)
+            window.present(); window.set_focus(None); self.drain(.3)
+            window.open_filters_popover(); self.drain(.2)
+            return window
+
+        def expanded(widget, value):
+            error = self.gtk_state(self.capsule_pointer(widget.__gpointer__, None), int(asb.Gtk.AccessibleState.EXPANDED), ctypes.c_int(value))
+            if error:
+                message = ctypes.string_at(error).decode()
+                self.g_free(error)
+                self.fail(message)
+
+        for target, name, value in ((asb.SwitchboardWindow, "refresh", lambda *_args, **_kwargs: None),
+                                    (asb, "EventStream", lambda *_args, **_kwargs: SimpleNamespace(close=lambda: None, connected=False))):
+            patcher = patch.object(target, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        window = make_board()
+        heads = {head.asb_machine: head for head in window.filter_machine_heads}
+        self.assertEqual(list(heads), ["", "laptop", "studio"])
+        laptop = heads["laptop"]
+        self.assert_accessible_label(laptop, "Laptop")
+        self.assertEqual([laptop.asb_count.get_label(), heads["studio"].asb_count.get_label()], ["5", "1"])
+        self.assertEqual(laptop.asb_chevron.get_icon_name(), "pan-down-symbolic")
+        expanded(laptop, 1)
+        self.assertTrue(all(row.get_visible() for row in laptop.asb_rows))
+        window.filter_popover_rows["profile:laptop|pi"].set_active(True); self.drain(.1)
+        self.assertEqual(laptop.asb_count.get_label(), "1 of 5")
+        self.assertTrue(laptop.get_focusable())
+        laptop.emit("clicked"); self.drain(.2)
+        # Five profile rows and the Claude Desktop Code app row.
+        self.assertEqual(len(laptop.asb_rows), 6)
+        self.assertFalse(any(row.get_visible() for row in laptop.asb_rows))
+        self.assertTrue(all(row.get_visible() for row in heads["studio"].asb_rows))
+        self.assertEqual(laptop.asb_chevron.get_icon_name(), "pan-end-symbolic")
+        expanded(laptop, 0)
+        self.assertEqual(json.loads(layout.read_text())["foldedMachines"], ["laptop"])
+        self.assertEqual(window.profiles, {"laptop|pi"})
+        self.assertTrue(window.filter_popover.get_visible())
+        window.close(); self.drain(.2)
+        # A new board with the same layout file starts with Laptop folded.
+        window = make_board()
+        self.assertEqual(window.folded_machines, {"laptop"})
+        laptop = next(head for head in window.filter_machine_heads if head.asb_machine == "laptop")
+        self.assertFalse(any(row.get_visible() for row in laptop.asb_rows))
+        expanded(laptop, 0)
+        laptop.emit("clicked"); self.drain(.2)
+        self.assertTrue(all(row.get_visible() for row in laptop.asb_rows))
+        expanded(laptop, 1)
+        self.assertNotIn("foldedMachines", json.loads(layout.read_text()))
+
+    def test_filter_popover_with_one_machine_has_no_fold_header(self):
+        dashboard = self.group_dashboard()
+        dashboard["threads"] = [row for row in dashboard["threads"] if not row.get("remote")]
+        window = self.board(dashboard)
+        window.open_filters_popover(); self.drain(.2)
+        self.assertEqual(window.filter_machine_heads, [])
+        self.assertTrue(window.filter_popover_rows["profile:|codex"].get_parent().asb_only.get_visible())
+        self.assertFalse([widget for widget in descendants(window.filter_popover.get_child())
+                          if isinstance(widget, asb.Gtk.Button) and not widget.has_css_class("asb-filter-only")
+                          and widget is not window.filter_popover_rows["clear"]])
+
     @unittest.skipUnless(REAL_KEYS, "Real keys need xdotool and DISPLAY=:9 or :10")
     def test_escape_resets_filters_but_editing_and_popover_escape_do_not(self):
         window = self.board()
