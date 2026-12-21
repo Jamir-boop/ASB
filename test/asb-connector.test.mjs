@@ -352,6 +352,33 @@ test('open_session resumes a closed CLI row with via resume, at most 6 an hour f
   assert.equal((await call('closed')).content[0].text, started);
 });
 
+test('open_session wakes a closed Claude Desktop row with the wake config as a resume, inside the same hourly limit', async (t) => {
+  const entry = { deviceId: 'a'.repeat(12), secret: 'S'.repeat(43), message: true, addresses: ['127.0.0.1'], gatewayPort: 1048,
+    fingerprint: 'a'.repeat(64), token: 'T'.repeat(43) };
+  const opens = [];
+  const desktop = { provider: 'claude-desktop-code', surface: 'app', canOpen: true };
+  const threads = [{ id: 'wake', ...desktop, canWake: true }, { id: 'plain', ...desktop }, { id: 'live', ...desktop, canWake: true, canMessage: true }];
+  assert.deepEqual(boardSummary({ threads }).sessions.map((row) => [row.id, row.can_resume]).sort(), [['live', false], ['plain', false], ['wake', true]]);
+  const server = createConnector({ schema: 2, port: 4631, connectors: { default: entry } }, {
+    request: async (gateway, route, options) => {
+      if (route === '/phone/v1/dashboard') return { status: 200, body: { threads } };
+      opens.push([route, options?.body]);
+      return { status: 200, body: { opened: true, method: 'wake' } };
+    } });
+  const port = await listen(server);
+  t.after(() => close(server));
+  const call = async (session_id) => (await (await fetch(`http://127.0.0.1:${port}/mcp/${entry.secret}`, { method: 'POST',
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'open_session', arguments: { session_id } } }) })).json()).result;
+  const woken = await call('wake');
+  assert.equal(woken.isError, false);
+  assert.match(woken.content[0].text, /^Started the Claude Desktop session with no window on the PC\./);
+  assert.deepEqual(opens, [['/phone/v1/threads/wake/open', { via: 'resume' }]]);
+  assert.match((await call('plain')).content[0].text, /starts it only when the owner sends a message in it there/);
+  assert.deepEqual(opens.at(-1), ['/phone/v1/threads/plain/open', {}]);
+  for (let index = 0; index < 5; index += 1) assert.equal((await call('wake')).isError, false);
+  assert.equal((await call('wake')).content[0].text, 'This account started 6 sessions on the PC in the last hour. Wait before you start more.');
+});
+
 tlsTest('the connector endpoint answers only its secret path, POST, and matching MCP headers', async (t) => {
   const { cli, serve } = await fixture(t);
   assert.equal((await cli('pair')).code, 0);

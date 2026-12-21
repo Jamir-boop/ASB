@@ -168,7 +168,7 @@ export function panelSummary(dashboard, machines) {
 
 export function checkOpenTarget(thread, via) {
   if (via === undefined) return;
-  if (via === 'resume' && thread.canResume && !thread.remote && !thread.canFocus) return;
+  if (via === 'resume' && (thread.canResume || thread.canWake) && !thread.remote && !thread.canFocus) return;
   if (thread.provider === 'opencode' && !thread.remote) {
     if (via === 'cli' && (thread.openChoice === true || thread.opensInKitty === true)) return;
     if (via === 'rune' && thread.opensInRune === true) return;

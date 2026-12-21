@@ -1,0 +1,412 @@
+// The wake of a closed Claude Desktop Code session (src/desktop-wake.mjs) with a made-up `claude` binary under a temp home.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import http from 'node:http';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { setTimeout as delay } from 'node:timers/promises';
+import { createDesktopWake, readWakeConfig, wakeBinary } from '../src/desktop-wake.mjs';
+import { exportLocalSessions } from '../src/machine-peers.mjs';
+import { buildSwitchboardDashboard, createSwitchboardServer } from '../src/switchboard.mjs';
+import { loadSwitchboardClaudeThreads } from '../src/claude-remote-data.mjs';
+import { processStart } from '../src/claude-registry.mjs';
+import { listen, close } from './helpers.mjs';
+
+const linux = { skip: process.platform !== 'linux' && 'The wake runs only on Linux.' };
+// A .txt file, so node --test does not run it as a test file; setup copies it as fake.mjs.
+const FAKE = fileURLToPath(new URL('./fixtures/fake-wake-claude.mjs.txt', import.meta.url));
+const claude = 'claude-desktop-code';
+const MODEL = 'claude-made-up-5';
+
+async function folder(t) {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'asb-wake-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  return home;
+}
+
+// A temp home with ASB's wake files, a Claude profile, the app folder with a made-up pinned binary, and the session folder.
+async function setup(t, { baseUrl = 'http://127.0.0.1:9', configDir } = {}) {
+  const home = await folder(t);
+  const marker = `asb-wake-marker-${randomUUID()}`;
+  const asbDir = path.join(home, 'config', 'asb');
+  const profile = path.join(home, 'profile');
+  const appDir = path.join(home, 'app');
+  const cwd = path.join(home, 'work');
+  await mkdir(asbDir, { recursive: true });
+  await mkdir(path.join(profile, 'sessions'), { recursive: true, mode: 0o700 });
+  await chmod(path.join(profile, 'sessions'), 0o700);
+  await mkdir(path.join(profile, 'projects'), { recursive: true });
+  await mkdir(cwd);
+  await writeFile(path.join(asbDir, 'wake.json'), JSON.stringify({ baseUrl, configDir: configDir ?? profile }), { mode: 0o600 });
+  await writeFile(path.join(asbDir, 'wake-key'), `${marker}\n`, { mode: 0o600 });
+  const binaryDir = path.join(appDir, 'claude-code', '2.1.10', 'abc123');
+  await mkdir(binaryDir, { recursive: true });
+  await writeFile(path.join(home, 'fake.mjs'), await readFile(FAKE));
+  await writeFile(path.join(binaryDir, 'claude'), `#!/bin/sh\nexec "${process.execPath}" "${path.join(home, 'fake.mjs')}" "${home}" "$@"\n`, { mode: 0o755 });
+  const procDir = path.join(home, 'proc');
+  await mkdir(procDir);
+  const runs = async () => (await readFile(path.join(home, 'runs.jsonl'), 'utf8').catch(() => '')).trim().split('\n').filter(Boolean).map(JSON.parse);
+  const ended = async () => (await readFile(path.join(home, 'ends.jsonl'), 'utf8').catch(() => '')).trim().split('\n').filter(Boolean).length;
+  return { home, marker, asbDir, profile, appDir, cwd, procDir, runs, ended };
+}
+
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+async function until(check, ms = 10_000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (await check()) return true;
+    await delay(25);
+  }
+  return false;
+}
+const sendTo = (record) => new Promise((resolve, reject) => {
+  const connection = net.connect(record.messagingSocketPath, () => connection.end('made-up message'));
+  connection.on('error', reject);
+  connection.on('close', resolve);
+});
+const registryRecord = async (profile, pid) => JSON.parse(await readFile(path.join(profile, 'sessions', `${pid}.json`), 'utf8'));
+
+function wakeFor(fixture, logs, options = {}) {
+  const env = { PATH: process.env.PATH, HOME: fixture.home, XDG_CONFIG_HOME: path.join(fixture.home, 'config'), LANG: 'C.UTF-8',
+    // The engine can run inside a Claude session: none of these go to the child.
+    CLAUDE_CODE_ENTRYPOINT: 'claude-desktop-3p', CLAUDE_CODE_HOST_PORT: '1', ANTHROPIC_API_KEY: 'made-up', NODE_OPTIONS: '' };
+  return createDesktopWake({ platform: 'linux', env, homeDir: fixture.home, dir: fixture.asbDir, procDir: fixture.procDir,
+    pollMs: 25, graceMs: 300, idleMs: 1500, log: (line) => logs.push(line), ...options });
+}
+
+const desktopRow = (fixture, overrides = {}) => ({ externalId: `local_${randomUUID()}`, cwd: fixture.cwd, cliSessionIds: [randomUUID()],
+  permissionMode: 'acceptEdits', model: MODEL, ...overrides });
+
+test('the wake config is a private file of this user with a safe base URL and one Claude profile', linux, async (t) => {
+  const dir = await folder(t);
+  const file = path.join(dir, 'wake.json');
+  assert.equal(await readWakeConfig({ dir }), null);
+  const write = (value, mode = 0o600) => writeFile(file, typeof value === 'string' ? value : JSON.stringify(value), { mode }).then(() => chmod(file, mode));
+  for (const baseUrl of ['http://127.0.0.1:8317', 'http://localhost:1', 'http://[::1]:2', 'https://proxy.example']) {
+    await write({ baseUrl, configDir: '/made/up/../profile' });
+    assert.deepEqual(await readWakeConfig({ dir }), { baseUrl, configDir: '/made/profile' });
+  }
+  await write({ baseUrl: 'http://127.0.0.1:1', configDir: '/p' }, 0o644);
+  assert.ok(await readWakeConfig({ dir }));
+  for (const [value, mode] of [[{ baseUrl: 'http://127.0.0.1:1', configDir: '/p' }, 0o620], [{ baseUrl: 'http://127.0.0.1:1', configDir: '/p' }, 0o602],
+    [{ baseUrl: 'http://192.168.1.2:1', configDir: '/p' }], [{ baseUrl: 'http://proxy.example', configDir: '/p' }],
+    [{ baseUrl: 'ftp://127.0.0.1', configDir: '/p' }], [{ baseUrl: 'https://user:pass@proxy.example', configDir: '/p' }],
+    [{ baseUrl: 'http://127.0.0.1:1' }], [{ baseUrl: 'http://127.0.0.1:1', configDir: 'relative' }],
+    [{ baseUrl: 'http://127.0.0.1:1', configDir: '/p', token: 'x' }], ['not json'], [[]]]) {
+    await write(value, mode);
+    await assert.rejects(readWakeConfig({ dir }), (error) => error.code === 'wake-config', JSON.stringify(value));
+  }
+  await rm(file);
+  await writeFile(path.join(dir, 'real.json'), JSON.stringify({ baseUrl: 'http://127.0.0.1:1', configDir: '/p' }), { mode: 0o600 });
+  await symlink(path.join(dir, 'real.json'), file);
+  await assert.rejects(readWakeConfig({ dir }), /not a symlink/);
+});
+
+test('the binary is the newest pinned app binary inside its folder, never another one', linux, async (t) => {
+  const appDir = await folder(t);
+  assert.equal(await wakeBinary(appDir), null);
+  const put = async (version, hash, mode = 0o755) => {
+    await mkdir(path.join(appDir, 'claude-code', version, hash), { recursive: true });
+    const file = path.join(appDir, 'claude-code', version, hash, 'claude');
+    await writeFile(file, '#!/bin/sh\n', { mode });
+    return file;
+  };
+  const older = await put('2.1.9', 'aa');
+  assert.equal(await wakeBinary(appDir), older);
+  const newer = await put('2.1.10', 'bb');
+  await put('2.1.11', 'cc', 0o644);
+  await put('not-a-version', 'dd');
+  assert.equal(await wakeBinary(appDir), newer);
+  // A link out of the folder is not used.
+  const outside = path.join(await folder(t), 'claude');
+  await writeFile(outside, '#!/bin/sh\n', { mode: 0o755 });
+  await mkdir(path.join(appDir, 'claude-code', '2.1.12', 'ee'), { recursive: true });
+  await symlink(outside, path.join(appDir, 'claude-code', '2.1.12', 'ee', 'claude'));
+  assert.equal(await wakeBinary(appDir), newer);
+});
+
+test('a wake starts the pinned binary with a clean env and the row flags, and ends after its turn', linux, async (t) => {
+  const fixture = await setup(t);
+  const logs = [];
+  const wake = wakeFor(fixture, logs);
+  t.after(() => wake.close());
+  const config = await readWakeConfig({ dir: fixture.asbDir });
+  const row = desktopRow(fixture);
+  const reply = await wake.wake(row, { appDir: fixture.appDir, configDir: fixture.profile, config });
+  assert.equal(reply.result, 'opened', JSON.stringify(reply));
+  assert.ok(await until(async () => (await fixture.runs()).length === 1));
+  const [run] = await fixture.runs();
+  assert.deepEqual(run.args, ['--resume', row.cliSessionIds[0], '-p', '--input-format', 'stream-json', '--output-format', 'stream-json',
+    '--verbose', '--permission-prompts', 'none', '--permission-mode', 'acceptEdits', '--model', MODEL]);
+  assert.equal(run.cwd, fixture.cwd);
+  assert.equal(run.configDir, fixture.profile);
+  assert.equal(run.baseUrl, 'http://127.0.0.1:9');
+  assert.equal(run.keyHash, (await import('node:crypto')).createHash('sha256').update(fixture.marker).digest('hex'));
+  assert.deepEqual(run.envNames.filter((name) => /^(CLAUDE|ANTHROPIC|NODE)/.test(name)), ['ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'CLAUDE_CONFIG_DIR']);
+  // The key is in no argv.
+  assert.doesNotMatch((await readFile(`/proc/${run.pid}/cmdline`, 'utf8')), new RegExp(fixture.marker));
+  assert.ok(await until(async () => (await registryRecord(fixture.profile, run.pid).catch(() => null))?.messagingSocketPath));
+  // A second open while it runs starts nothing: the session is live.
+  assert.equal((await wake.wake(row, { appDir: fixture.appDir, configDir: fixture.profile, config })).result, 'live');
+  assert.equal((await fixture.runs()).length, 1);
+  await sendTo(await registryRecord(fixture.profile, run.pid));
+  assert.ok(await until(() => !alive(run.pid), 5000), 'the process ends after the turn and the grace');
+  assert.equal(await fixture.ended(), 1);
+  // Its registry record is gone, so a new wake starts again.
+  assert.equal((await wake.wake(row, { appDir: fixture.appDir, configDir: fixture.profile, config })).result, 'opened');
+  assert.ok(await until(async () => (await fixture.runs()).length === 2));
+  assert.ok(await until(async () => await fixture.ended() === 2, 5000), 'no message: it ends after idleMs');
+  assert.ok(logs.some((line) => /no message came/.test(line)), logs.join('\n'));
+  assert.doesNotMatch(JSON.stringify([reply, logs, await fixture.runs()]), new RegExp(fixture.marker));
+});
+
+test('a wake refuses another profile, a live process, a gone folder, an unknown mode, and the seventh wake in an hour', linux, async (t) => {
+  const fixture = await setup(t);
+  const logs = [];
+  let offset = 0;
+  const wake = wakeFor(fixture, logs, { idleMs: 100, now: () => Date.now() + offset });
+  t.after(() => wake.close());
+  const config = await readWakeConfig({ dir: fixture.asbDir });
+  const args = { appDir: fixture.appDir, configDir: fixture.profile, config };
+  const message = async (row, options = args) => { const reply = await wake.wake(row, options); return reply.result === 'refused' ? reply.message : reply.result; };
+  assert.equal(await message(desktopRow(fixture), { ...args, configDir: path.join(fixture.home, 'other') }), 'The wake config is for another Claude profile.');
+  assert.equal(await message(desktopRow(fixture, { cwd: path.join(fixture.home, 'gone') })), 'The session folder is gone.');
+  assert.equal(await message(desktopRow(fixture, { permissionMode: 'yolo' })), 'ASB does not know the permission mode of this session.');
+  assert.equal(await message(desktopRow(fixture, { model: '' })), 'ASB does not know the model of this session.');
+  assert.equal(await message(desktopRow(fixture, { cliSessionIds: [] })), 'ASB cannot wake this session.');
+  assert.equal(await message(desktopRow(fixture), { ...args, appDir: path.join(fixture.home, 'no-app') }),
+    'The Claude app has no Claude Code binary to wake this session.');
+  // Any live process of the session: the app's (by its host ID), or a claude argv with one of its IDs.
+  const holder = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+  t.after(() => holder.kill());
+  await once(holder, 'spawn');
+  const appRow = desktopRow(fixture);
+  await writeFile(path.join(fixture.profile, 'sessions', `${holder.pid}.json`), JSON.stringify({ pid: holder.pid, procStart: await processStart(holder.pid),
+    sessionId: randomUUID(), hostSessionId: appRow.externalId, name: 'app', entrypoint: 'claude-desktop-3p' }));
+  assert.equal(await message(appRow), 'live');
+  const argvRow = desktopRow(fixture);
+  await mkdir(path.join(fixture.procDir, '42'));
+  await writeFile(path.join(fixture.procDir, '42', 'cmdline'), ['/opt/claude', '--resume', argvRow.cliSessionIds[0].toUpperCase()].join('\0'));
+  assert.equal(await message(argvRow), 'live');
+  assert.equal((await fixture.runs()).length, 0);
+  // A bad key file is refused and its text is never shown.
+  await chmod(path.join(fixture.asbDir, 'wake-key'), 0o644);
+  assert.equal(await message(desktopRow(fixture)), 'wake-key must have mode 0600.');
+  await chmod(path.join(fixture.asbDir, 'wake-key'), 0o600);
+  const row = desktopRow(fixture);
+  for (let index = 0; index < 6; index++) {
+    assert.equal(await message(row), 'opened');
+    assert.ok(await until(async () => await fixture.ended() === index + 1, 5000));
+    const { pid } = (await fixture.runs()).at(-1);
+    assert.ok(await until(() => !alive(pid)));
+    await delay(50);
+  }
+  assert.equal(await message(row), 'ASB woke this session 6 times in the last hour.');
+  offset += 3_600_000;
+  assert.equal(await message(row), 'opened');
+  assert.doesNotMatch(JSON.stringify(logs), new RegExp(fixture.marker));
+});
+
+test('another process of the session ends the hidden one as soon as its turn ends', linux, async (t) => {
+  const fixture = await setup(t);
+  await writeFile(path.join(fixture.home, 'mode.json'), JSON.stringify({ turnMs: 800 }));
+  const wake = wakeFor(fixture, [], { graceMs: 4000, idleMs: 60_000 });
+  t.after(() => wake.close());
+  const config = await readWakeConfig({ dir: fixture.asbDir });
+  const row = desktopRow(fixture);
+  assert.equal((await wake.wake(row, { appDir: fixture.appDir, configDir: fixture.profile, config })).result, 'opened');
+  assert.ok(await until(async () => (await fixture.runs()).length === 1));
+  const [{ pid }] = await fixture.runs();
+  assert.ok(await until(async () => (await registryRecord(fixture.profile, pid).catch(() => null))?.messagingSocketPath));
+  await sendTo(await registryRecord(fixture.profile, pid));
+  // The app starts a second process on the same session during the turn.
+  const holder = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+  t.after(() => holder.kill());
+  await once(holder, 'spawn');
+  await writeFile(path.join(fixture.profile, 'sessions', `${holder.pid}.json`), JSON.stringify({ pid: holder.pid, procStart: await processStart(holder.pid),
+    sessionId: row.cliSessionIds[0], hostSessionId: row.externalId, name: 'app', entrypoint: 'claude-desktop-3p' }));
+  const start = Date.now();
+  assert.ok(await until(() => !alive(pid), 3000), 'ends at the turn result, not after the 4 s grace');
+  assert.ok(Date.now() - start < 3000);
+});
+
+test('a message that shows only in the registry status at first keeps the process past the idle time', linux, async (t) => {
+  const fixture = await setup(t);
+  await writeFile(path.join(fixture.home, 'mode.json'), JSON.stringify({ quietMs: 3000 }));
+  const logs = [];
+  const wake = wakeFor(fixture, logs, { idleMs: 1500 });
+  t.after(() => wake.close());
+  const config = await readWakeConfig({ dir: fixture.asbDir });
+  assert.equal((await wake.wake(desktopRow(fixture), { appDir: fixture.appDir, configDir: fixture.profile, config })).result, 'opened');
+  assert.ok(await until(async () => (await fixture.runs()).length === 1));
+  const [{ pid }] = await fixture.runs();
+  assert.ok(await until(async () => (await registryRecord(fixture.profile, pid).catch(() => null))?.messagingSocketPath));
+  await sendTo(await registryRecord(fixture.profile, pid));
+  assert.ok(await until(() => !alive(pid), 8000));
+  assert.deepEqual(logs.map((line) => line.replace(/^session \S+ /, '')).slice(1), ['ends: the turn ended.']);
+});
+
+test('the hidden process ends when the engine process ends', linux, async (t) => {
+  const fixture = await setup(t);
+  const script = `
+    import { createDesktopWake, readWakeConfig } from ${JSON.stringify(new URL('../src/desktop-wake.mjs', import.meta.url).href)};
+    const wake = createDesktopWake({ platform: 'linux', env: { PATH: process.env.PATH, HOME: ${JSON.stringify(fixture.home)} },
+      homeDir: ${JSON.stringify(fixture.home)}, dir: ${JSON.stringify(fixture.asbDir)}, procDir: ${JSON.stringify(fixture.procDir)}, idleMs: 600_000, log: () => {} });
+    const config = await readWakeConfig({ dir: ${JSON.stringify(fixture.asbDir)} });
+    const reply = await wake.wake({ externalId: 'local_${randomUUID()}', cwd: ${JSON.stringify(fixture.cwd)}, cliSessionIds: ['${randomUUID()}'],
+      permissionMode: 'default', model: '${MODEL}' }, { appDir: ${JSON.stringify(fixture.appDir)}, configDir: ${JSON.stringify(fixture.profile)}, config });
+    process.stdout.write(reply.result + '\\n');
+    setInterval(() => {}, 1000);`;
+  const engine = spawn(process.execPath, ['--input-type=module', '-e', script], { stdio: ['ignore', 'pipe', 'pipe'] });
+  t.after(() => engine.kill('SIGKILL'));
+  let output = '';
+  engine.stdout.on('data', (chunk) => { output += chunk; });
+  engine.stderr.on('data', (chunk) => { output += chunk; });
+  assert.ok(await until(() => output.includes('opened')), output);
+  assert.ok(await until(async () => (await fixture.runs()).length === 1));
+  const [{ pid }] = await fixture.runs();
+  assert.ok(alive(pid));
+  engine.kill('SIGKILL');
+  assert.ok(await until(() => !alive(pid), 5000), 'the stdin pipe closes with the engine');
+  assert.doesNotMatch(output, new RegExp(fixture.marker));
+});
+
+// The engine routes: the agent open, the board resume, canWake, the scope rules, and the key in no output of any of them.
+async function engine(t, fixture, { wake, threads, sourceOverrides = {} } = {}) {
+  const sources = [{ id: claude, provider: claude, enabled: true, label: 'Claude', builtin: true, dataDir: fixture.appDir,
+    projectsDir: path.join(fixture.profile, 'projects'), ...sourceOverrides }];
+  const opened = [];
+  const server = createSwitchboardServer({ sourceToken: 'token', pendingStatePath: false, palettePath: false,
+    machineIdentity: () => ({ machineId: '1234567890abcdef', machineName: 'test' }), referenceScopes: () => () => 'ab'.repeat(16),
+    sourceRegistry: { read: async () => sources }, desktopWake: wake,
+    loadDashboard: async ({ machine, workingStarts, rowCache }) => buildSwitchboardDashboard(threads, [], Date.now(), machine, workingStarts, rowCache),
+    openThread: async (target) => { opened.push(target.id); return { opened: true }; },
+    sessionResume: { platform: 'linux', procDir: fixture.procDir, findExecutable: (name) => `/fake/${name}` } });
+  const base = `http://127.0.0.1:${await listen(server)}`;
+  t.after(() => close(server));
+  const texts = [];
+  const post = async (route, body, headers = {}) => {
+    const response = await fetch(base + route, { method: 'POST', headers: { origin: base, 'x-asb-source-token': 'token', ...headers }, body: JSON.stringify(body) });
+    const text = await response.text();
+    texts.push(text);
+    return { status: response.status, body: JSON.parse(text) };
+  };
+  const dashboard = async () => {
+    const text = await (await fetch(`${base}/api/dashboard?force=1`)).text();
+    texts.push(text);
+    return JSON.parse(text);
+  };
+  return { base, post, dashboard, opened, texts, server };
+}
+
+const thread = (fixture, overrides = {}) => {
+  const externalId = `local_${randomUUID()}`;
+  return { id: `${claude}:${externalId}`, externalId, provider: claude, source: claude, sourceId: claude, title: 'Made-up wake task',
+    cwd: fixture.cwd, cliSessionId: randomUUID(), priorCliSessionIds: [], permissionMode: 'plan', model: MODEL,
+    updatedAtMs: Date.now() - 60_000, ...overrides };
+};
+
+test('asb agent open-session wakes a closed local Desktop row, waits for its inbox, and prints its live send name', linux, async (t) => {
+  const fixture = await setup(t);
+  const logs = [];
+  const wake = wakeFor(fixture, logs, { idleMs: 20_000 });
+  t.after(() => wake.close());
+  const target = thread(fixture);
+  const { post, dashboard, opened, texts, base } = await engine(t, fixture, { wake, threads: [target] });
+  const rows = (await dashboard()).threads;
+  assert.deepEqual([rows[0].canWake, rows[0].canResume, rows[0].canOpen], [true, undefined, true]);
+  assert.ok(!('canWake' in exportLocalSessions({ threads: rows }, {}).rows[0]));
+  // The CLI talks to a stand-in instance that passes the agent routes on to this engine.
+  const home = await folder(t);
+  const proxy = http.createServer(async (request, response) => {
+    response.setHeader('content-type', 'application/json');
+    if (request.url === '/api/agent/status') return response.end(JSON.stringify({ apiVersion: 1, ok: true, pid: process.pid, mode: 'service', appVersion: '1',
+      rootDir: home, sourcesPath: home, sourcesRevision: 'a'.repeat(64), backendRevision: null, ui: { clients: [] } }));
+    let text = '';
+    for await (const chunk of request) text += chunk;
+    const reply = await fetch(base + request.url, { method: 'POST', headers: { origin: base, 'x-asb-source-token': 'token' }, body: text });
+    const body = await reply.text();
+    texts.push(body);
+    response.end(body);
+  });
+  const port = await listen(proxy);
+  t.after(() => close(proxy));
+  await mkdir(path.join(home, 'asb'), { mode: 0o700 });
+  await writeFile(path.join(home, 'asb/service.json'), JSON.stringify({ schema: 1, pid: process.pid, port, sourceToken: 'a'.repeat(64) }), { mode: 0o600 });
+  const cli = async (...args) => {
+    const child = spawn(process.execPath, ['scripts/asb-agent.mjs', 'open-session', `${claude}/${target.externalId}`, ...args],
+      { env: { HOME: home, XDG_RUNTIME_DIR: home, CLAUDE_CONFIG_DIR: fixture.profile } });
+    let output = '';
+    child.stdout.on('data', (chunk) => { output += chunk; });
+    child.stderr.on('data', (chunk) => { output += chunk; });
+    const [code] = await once(child, 'close');
+    texts.push(output);
+    return { code, output: output.trim() };
+  };
+  assert.deepEqual(await cli('--wait', '10'), { code: 0, output: 'live: wake-fake' });
+  assert.deepEqual(opened, [], 'the app was not opened');
+  const runs = await fixture.runs();
+  assert.equal(runs.length, 1);
+  assert.deepEqual(runs[0].args.slice(-4), ['--permission-mode', 'plan', '--model', MODEL]);
+  // While it lives, an open answers live with the same name and starts nothing.
+  assert.deepEqual(await cli(), { code: 0, output: 'live: wake-fake' });
+  const again = await post('/api/agent/open-session', { reference: `${claude}/${target.externalId}` });
+  assert.equal(again.body.result, 'live');
+  assert.equal((await fixture.runs()).length, 1);
+  // The board's own Open keeps opening the app; only a resume open wakes.
+  await sendTo(await registryRecord(fixture.profile, runs[0].pid));
+  assert.ok(await until(() => !alive(runs[0].pid), 5000));
+  const board = await post(`/api/threads/${encodeURIComponent(target.id)}/open`, { via: 'resume' });
+  assert.deepEqual([board.status, board.body.method], [200, 'wake']);
+  assert.ok(await until(async () => (await fixture.runs()).length === 2));
+  await post(`/api/threads/${encodeURIComponent(target.id)}/open`, {});
+  assert.deepEqual(opened, [target.id]);
+  wake.close();
+  const group = JSON.stringify(exportLocalSessions(await dashboard(), {}));
+  assert.doesNotMatch(JSON.stringify([texts, logs, group]), new RegExp(fixture.marker));
+});
+
+test('without the wake config, for another profile, or off Linux, a Desktop row opens in the app as before', linux, async (t) => {
+  for (const variant of ['no-config', 'other-profile', 'win32']) {
+    const fixture = await setup(t, variant === 'other-profile' ? { configDir: path.join(os.tmpdir(), 'asb-other-profile') } : {});
+    if (variant === 'no-config') await rm(path.join(fixture.asbDir, 'wake.json'));
+    const wake = wakeFor(fixture, [], variant === 'win32' ? { platform: 'win32' } : {});
+    const target = thread(fixture);
+    const { post, dashboard, opened } = await engine(t, fixture, { wake, threads: [target] });
+    assert.equal((await dashboard()).threads[0].canWake, undefined, variant);
+    const reply = await post('/api/agent/open-session', { reference: `${claude}/${target.externalId}` });
+    assert.equal(reply.body.result, 'opened', variant);
+    assert.deepEqual(opened, [target.id], variant);
+    assert.equal((await post(`/api/threads/${encodeURIComponent(target.id)}/open`, { via: 'resume' })).status, 500, variant);
+    assert.equal((await fixture.runs()).length, 0, variant);
+  }
+});
+
+test('a woken Desktop session stays one Working row: its hidden process adds no CLI row', linux, async (t) => {
+  const fixture = await setup(t);
+  const nowMs = Date.now();
+  const localId = `local_${randomUUID()}`;
+  const cliSessionId = randomUUID();
+  await mkdir(path.join(fixture.appDir, 'claude-code-sessions'), { recursive: true });
+  await writeFile(path.join(fixture.appDir, 'claude-code-sessions', `${localId}.json`), JSON.stringify({ sessionId: localId, cliSessionId,
+    title: 'Made-up desktop task', cwd: fixture.cwd, model: MODEL, permissionMode: 'acceptEdits', createdAt: nowMs - 120_000, lastActivityAt: nowMs - 2000 }));
+  await mkdir(path.join(fixture.profile, 'projects', 'work'), { recursive: true });
+  await writeFile(path.join(fixture.profile, 'projects', 'work', `${cliSessionId}.jsonl`), `${JSON.stringify({ type: 'user', timestamp: new Date(nowMs - 2000).toISOString(),
+    sessionId: cliSessionId, cwd: fixture.cwd, entrypoint: 'claude-desktop', message: { role: 'user', content: 'Made-up prompt' } })}\n`);
+  const holder = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+  t.after(() => holder.kill());
+  await once(holder, 'spawn');
+  await writeFile(path.join(fixture.profile, 'sessions', `${holder.pid}.json`), JSON.stringify({ pid: holder.pid, procStart: await processStart(holder.pid),
+    sessionId: cliSessionId, name: 'wake-fake', cwd: fixture.cwd, entrypoint: 'sdk-cli', kind: 'print', startedAt: nowMs - 3000, status: 'busy',
+    peerProtocol: 1, messagingSocketPath: path.join(fixture.profile, 'sessions', 'x.sock') }));
+  const { threads } = await loadSwitchboardClaudeThreads({ appDir: fixture.appDir, projectsDir: path.join(fixture.profile, 'projects'), nowMs, platform: 'linux' });
+  assert.deepEqual(threads.map((item) => item.externalId), [localId]);
+  const board = buildSwitchboardDashboard(threads, [], nowMs);
+  assert.deepEqual(board.threads.map((row) => [row.surface, row.state]), [['app', 'working']]);
+});

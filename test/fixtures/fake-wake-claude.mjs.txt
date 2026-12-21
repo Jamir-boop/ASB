@@ -1,0 +1,46 @@
+// A made-up stand-in for the app's pinned `claude` binary (test/desktop-wake.test.mjs copies this file as fake.mjs): it registers a session record with a
+// messaging socket, answers each socket message with one stream-json turn on stdout, and ends when its stdin closes.
+// Its first argument is the test folder: `mode.json` there sets the turn delay, and `runs.jsonl` gets one line per start (argv, cwd,
+// env names, the hash of the key).
+import { createHash } from 'node:crypto';
+import { appendFileSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import net from 'node:net';
+import path from 'node:path';
+
+const own = process.argv[2];
+const mode = (() => { try { return JSON.parse(readFileSync(path.join(own, 'mode.json'), 'utf8')); } catch { return {}; } })();
+const args = process.argv.slice(3);
+const sessionId = args[args.indexOf('--resume') + 1];
+const configDir = process.env.CLAUDE_CONFIG_DIR;
+appendFileSync(path.join(own, 'runs.jsonl'), `${JSON.stringify({ pid: process.pid, args, cwd: process.cwd(), envNames: Object.keys(process.env).sort(),
+  baseUrl: process.env.ANTHROPIC_BASE_URL, configDir, keyHash: createHash('sha256').update(process.env.ANTHROPIC_AUTH_TOKEN || '').digest('hex') })}\n`);
+const record = path.join(configDir, 'sessions', `${process.pid}.json`);
+const socket = path.join(configDir, 'sessions', `${process.pid}.sock`);
+const event = (value) => process.stdout.write(`${JSON.stringify(value)}\n`);
+let procStart;
+const register = (status) => writeFileSync(record, JSON.stringify({ pid: process.pid, procStart, sessionId, name: 'wake-fake', cwd: process.cwd(),
+  entrypoint: 'sdk-cli', kind: 'print', startedAt: Date.now(), status, statusUpdatedAt: Date.now(), peerProtocol: 1, messagingSocketPath: socket }),
+{ mode: 0o600 });
+const server = net.createServer((connection) => {
+  connection.on('data', () => {
+    // `quietMs`: the turn shows only in the registry status for that long before its first stdout event.
+    register('busy');
+    setTimeout(() => {
+      event({ type: 'system', subtype: 'init', session_id: sessionId });
+      event({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'Made-up reply.' }] } });
+      setTimeout(() => event({ type: 'result', subtype: 'success', session_id: sessionId }), mode.turnMs ?? 50);
+    }, mode.quietMs ?? 0);
+    connection.end();
+  });
+});
+server.listen(socket, () => {
+  procStart = readFileSync(`/proc/${process.pid}/stat`, 'utf8').split(') ').pop().split(' ')[19];
+  register('idle');
+});
+process.stdin.on('data', () => {});
+process.stdin.on('end', () => {
+  rmSync(record, { force: true });
+  server.close();
+  appendFileSync(path.join(own, 'ends.jsonl'), `${JSON.stringify({ pid: process.pid })}\n`);
+  process.exit(0);
+});

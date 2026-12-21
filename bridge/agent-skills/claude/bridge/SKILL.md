@@ -7,7 +7,7 @@ description: Use for asb: session references, messages to Codex tasks or other m
 
 1. Run `ListAgents`. A Codex task shows as `codex-<title>-<suffix>`. A session on another machine shows as `<machine>-<name>`.
 2. Send with `SendMessage` to that name. A `uds:` socket path is not a target: it changes when Codex restarts.
-3. A Codex task that is not in the list is not open, or is new and had no turn yet. With its reference, run `asb agent open-session <reference> --wait 20` and send to the name of its `live:` line. Else ask the user to open it or to send it one message. Never say that it ended. Do not run `codex exec resume` for an open thread.
+3. A Codex task or a Claude Desktop session that is not in the list is not open, or is new and had no turn yet. With its reference, run `asb agent open-session <reference> --wait 20` and send to the name of its `live:` line (a closed Desktop session then runs one turn with no window). Else ask the user to open it or to send it one message. Never say that it ended. Do not run `codex exec resume` for an open thread.
 4. Send all in one message. Put more than about 2,000 characters in a file, and send the path.
 5. Success means only that the text reached the socket. A `Phone` row takes no frame: its reply is `recorded`. A missing receipt or answer is not a failure. Do not send again, not by another name or route: it can arrive twice.
 6. Never send a secret, a credential, or an `.env` value to another agent.

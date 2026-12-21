@@ -1041,7 +1041,7 @@ for (const [name, source, expected] of [
 test('sendName T5 Claude rules 4 and 7 are exact and other rules stay unchanged', async () => {
   const skill = await readFile(path.join(ROOT, 'bridge/agent-skills/claude/bridge/SKILL.md'), 'utf8');
   const unchanged = skill.slice(0, skill.indexOf('7. ')).split('\n').filter((line) => !line.startsWith('4. ')).join('\n');
-  assert.equal(digest(unchanged), 'a07ebdeb04c94e03f058345982e984b3f5d0dcc15e3f93c8394e8a58fa7905e2');
+  assert.equal(digest(unchanged), 'bc78b68eb280db6a9aa70a980475a3f64158ba8fc2e4b4df6d9c40ddbae2e387');
   assert.equal(skill.split('\n').find((line) => line.startsWith('4. ')), "4. Send all in one message. Put more than about 2,000 characters in a file, and send the path.");
   assert.equal(skill.slice(skill.indexOf('7. '), skill.indexOf('\n8. ')).trimEnd(), "7. An `asb:<m>/<h>` or `asb:1/...` session reference is not a `SendMessage` target. Never take an ID out of it. Send to the `Send name` of `asb agent resolve-session <reference>`, else to the `live:` name of `asb agent open-session <reference> --wait 20`. Else tell the user.");
 });

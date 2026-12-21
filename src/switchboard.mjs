@@ -37,6 +37,7 @@ import { spawn } from 'node:child_process';
 import { findOpenCodeKittyWindow, focusOpenCodeKittyWindow, openCodeTerminalSessions, openCodeWindowTitle } from './opencode-kitty.mjs';
 import { findDesktopAppId } from './app-raise.mjs';
 import { UUID, createOpenLimit, resumeProgram, resumeSession } from './session-resume.mjs';
+import { WAKE_LAUNCH, createDesktopWake } from './desktop-wake.mjs';
 import { BOARD_SYNC_FILE, createBoardSync } from './board-sync.mjs';
 
 const OPENCODE_ID = /^ses_[A-Za-z0-9]{1,64}$/;
@@ -521,6 +522,8 @@ export function buildSwitchboardDashboard(threads, providers = [], nowMs = Date.
       // Only this engine's reference binder reads these IDs; row JSON (dashboard API, phone, members) never has them.
       if (thread.provider === 'claude-desktop-code' && thread.source !== 'claude-remote-cache') Object.defineProperty(row, CLI_SESSION_IDS,
         { value: [thread.cliSessionId, ...(thread.priorCliSessionIds || [])].filter((id) => typeof id === 'string' && id) });
+      if (thread.source === 'claude-desktop-code') Object.defineProperty(row, WAKE_LAUNCH,
+        { value: { permissionMode: String(thread.permissionMode || ''), model: String(thread.model || '') } });
       // Contract H1: a reader exists for a Desktop app row and a Claude Code CLI row; the phone shows Chat for those (v2.1 item 5).
       // A shared-source CLI row keeps `unsupported` for send below, but its transcript is one file: chat still reads it.
       // Contract H2: a local OpenCode row has a reader too (its own database); a member row is set by the merge. Contract H3:
@@ -1654,9 +1657,34 @@ export function createSwitchboardServer(options = {}) {
     && (row.provider === 'codex' || (row.provider === 'antigravity' && !row.isSubagent) || (row.provider === 'pi' && Boolean(row[PI_SESSION_FILE]))
       || row.provider === 'mcode' || (row.provider === 'claude-desktop-code' && row.chat === true && !row[SHARED_CLI]));
   const limitedOpen = createOpenLimit(options.sessionResume?.now);
+  const desktopWake = options.desktopWake ?? createDesktopWake({ platform, env, homeDir, procDir: options.procDir ?? options.sessionResume?.procDir });
+  const profileDir = (source) => path.resolve(path.dirname(source.projectsDir || DEFAULT_CLAUDE_PROJECTS_DIR));
+  // The source of a local Desktop app row that the wake config covers. Another profile keeps today's open: its history never goes to
+  // the wake proxy.
+  const wakeSource = (row, sources, config) => {
+    if (!config || row.provider !== 'claude-desktop-code' || row.surface !== 'app' || row.remote || row.remoteCache || row.archived
+      || !row[WAKE_LAUNCH]) return null;
+    const source = sources.find((item) => item.id === row.sourceId && item.enabled);
+    return source && source.provider === row.provider && (!row[SOURCE_DIR] || source.dataDir === row[SOURCE_DIR])
+      && profileDir(source) === config.configDir ? source : null;
+  };
+  // A closed local Desktop app row starts with no window when the wake config exists; null keeps today's open in the app.
+  const wakeDesktop = async (row, context) => {
+    let config;
+    try { config = await desktopWake.config(); } catch (error) {
+      return { result: 'refused', message: error.code === 'wake-config' ? error.message : 'ASB cannot read its wake config.' };
+    }
+    const source = wakeSource(row, context.sources, config);
+    if (!source) return null;
+    const inboxes = await liveDesktopInboxes(context.sources, context.machine, [row]);
+    if (inboxStatus(row, inboxes).live || row.state === 'working') return { result: 'live' };
+    return limitedOpen(row.reference || row.id, () => desktopWake.wake({ externalId: row.externalId, cwd: row.cwd,
+      cliSessionIds: row[CLI_SESSION_IDS], ...row[WAKE_LAUNCH] }, { appDir: source.dataDir, configDir: profileDir(source), config }));
+  };
   const resumeRow = async (row, context) => {
     const source = context.sources.find((item) => item.id === row.sourceId && item.enabled);
     const refused = { result: 'refused', message: 'ASB cannot open this session.' };
+    if (row.provider === 'claude-desktop-code' && row.surface === 'app') return await wakeDesktop(row, context) ?? refused;
     if (!resumeKind(row) || !source || source.provider !== row.provider || (row[SOURCE_DIR] && source.dataDir !== row[SOURCE_DIR])) return refused;
     const claude = row.provider === 'claude-desktop-code';
     const inboxes = await liveDesktopInboxes(context.sources, context.machine, [row]);
@@ -1676,7 +1704,7 @@ export function createSwitchboardServer(options = {}) {
       const result = await resumeRow(thread, context);
       if (result.result === 'live') throw new Error('This session is live in another window.');
       if (result.result === 'refused') throw new Error(result.message);
-      return { opened: true, method: 'cli-resume' };
+      return { opened: true, method: thread.surface === 'app' ? 'wake' : 'cli-resume' };
     }
     const source = registeredLoad ? (await registry.read()).find((item) => item.id === thread.sourceId && item.enabled) : null;
     if (registeredLoad && !source) throw new Error('This session source is no longer enabled.');
@@ -1717,6 +1745,8 @@ export function createSwitchboardServer(options = {}) {
     const { supported, live } = inboxStatus(row, inboxes);
     if (!supported || row.provider === 'antigravity') return refuse();
     if (live) return { ...reply, result: 'live', ...sendName };
+    const woken = claude && row.surface === 'app' ? await wakeDesktop(row, context) : null;
+    if (woken) return { ...reply, ...woken, ...(woken.result === 'live' ? sendName : {}) };
     return { ...reply, ...await limitedOpen(reference, async () => {
       if (row.provider !== 'opencode' && row.surface !== 'app') return refuse();
       if (!(await openThread(row)).opened) return refuse();
@@ -1813,9 +1843,12 @@ export function createSwitchboardServer(options = {}) {
       const tagger = machine.machineId ? options.referenceScopes?.() || null : null;
       const tags = sourceScopes(sources, tagger);
       const mcodeOpen = mcodeOpenCheck(resumeOptions);
+      const wakeConfig = sources ? await desktopWake.config().catch(() => null) : null;
       for (const row of loaded.threads || []) {
         if (row.remote) continue;
         delete row.canResume;
+        delete row.canWake;
+        if (row.state !== 'working' && wakeSource(row, sources || [], wakeConfig)) row.canWake = true;
         // Pi and mcode also open in Windows Terminal with PowerShell 7 on Windows.
         const resumePrograms = resumeOptions.platform === 'linux' ? ['kitty', resumeProgram(row.provider)]
           : resumeOptions.platform === 'win32' && ['pi', 'mcode'].includes(row.provider) ? ['wt', 'pwsh', resumeProgram(row.provider)] : null;

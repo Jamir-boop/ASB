@@ -377,7 +377,9 @@ The board copies Absolute or Name. To get the app session ID of an Absolute refe
 
 ### Open a session by reference
 
-`asb agent open-session <reference> [--wait <seconds>] [--json]` starts nothing if the session is live. It opens a local Claude Desktop or Codex app chat in its app. It opens OpenCode in the OpenCode app or in kitty. On Linux, it resumes Claude Code CLI, Codex CLI, or agy in a new kitty window. It never adds a permission flag or resumes a Claude Desktop session in the CLI.
+`asb agent open-session <reference> [--wait <seconds>] [--json]` starts nothing if the session is live. It opens a local Claude Desktop or Codex app chat in its app. It opens OpenCode in the OpenCode app or in kitty. On Linux, it resumes Claude Code CLI, Codex CLI, or agy in a new kitty window. It never adds a permission flag or resumes a Claude Desktop session in a terminal.
+
+Desktop wake (Linux, opt-in): put `wake.json` with `{ "baseUrl": "http://127.0.0.1:<port>", "configDir": "<Claude profile config folder>" }` (no group or other write) and `wake-key` (the token, mode `0600`) in the ASB config folder (`~/.config/asb`). Then `asb agent open-session <reference> --wait 20` starts a closed local Claude Desktop session of that profile with no window: the app's own pinned Claude Code, `--permission-prompts none`, and the session's permission mode, model, and folder. It prints `live: <send name>`; send to that name. The process stops 5 s after its turn, after 30 s with no message, or when the app starts the session too. At most 6 wakes an hour per session. `baseUrl` must use `https`, or `http` only to a loopback address. ASB gives the key only to that process, by env. The board's Open button still opens the app.
 
 Claude Desktop starts a session only when you select it. At 10 live sessions, ASB warns that the open can close an idle session. ASB permits three opens per minute and one open at a time per reference. The board shares these limits for CLI resumes.
 
