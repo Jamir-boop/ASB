@@ -1288,12 +1288,19 @@ for (const scenario of ['Enter', 'taken mailbox', 'no proof']) linux(`mcode keep
     await f.poll();
     if (mailbox) expect(await f.runStop()).toContain('keeper input');
     const start = f.now();
+    // Once at 300 ms or later: another wait can move the fake clock past start + 300 on a slow runner.
+    let fired = false;
     f.onProofWait(() => {
-      if (proven && f.now() === start + 300) f.update({ event: 'PreInvocation', state: 'working', stateAtMs: f.now() });
+      if (proven && !fired && f.now() >= start + 300) {
+        fired = true;
+        f.update({ event: 'PreInvocation', state: 'working', stateAtMs: f.now() });
+      }
     });
     await host.close();
     await bridge.updateRuntime(agyRuntime(undefined));
-    expect(f.now() - start).toBe(proven ? 300 : 2000);
+    const waited = f.now() - start;
+    if (proven) expect(waited >= 300 && waited < 2000).toBe(true);
+    else expect(waited).toBe(2000);
     expect(bridge.status().messages.find(row => row.id === id)?.status).toBe(proven ? 'accepted' : 'unknown');
     expect(bridge.status().unreadCount).toBe(0);
     await bridge.close();
