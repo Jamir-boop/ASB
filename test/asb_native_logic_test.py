@@ -890,6 +890,60 @@ class ProfileSyncChecks(unittest.TestCase):
             asb.request_json(base, "/api/dashboard?broken=1")
         self.assertEqual(asked, ["gzip", "gzip", "gzip"])
 
+    def test_answer_route_gives_the_code_and_engine_text(self):
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        replies = [(200, {"answered": True}), (409, {"error": "Replaced by a newer request."}), (404, {"error": "Route is not available."}),
+                   (200, {"answered": False})]
+        bodies = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *_args):
+                pass
+
+            def do_POST(self):
+                bodies.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+                status, reply = replies.pop(0)
+                data = json.dumps(reply).encode()
+                self.send_response(status)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        worker = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": .01}, daemon=True)
+        worker.start()
+        self.addCleanup(worker.join, 1)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        base = f"http://127.0.0.1:{server.server_port}"
+        body = {"requestId": "a" * 32, "decision": "allow"}
+        self.assertEqual(asb.request_json(base, "/api/threads/m%3Ax/answer", "POST", body), {"answered": True})
+        self.assertEqual(bodies, [body])
+        for expected in ("409:Replaced by a newer request.", "404:Route is not available.", "0:"):
+            with self.assertRaises(RuntimeError) as caught:
+                asb.request_json(base, "/api/threads/m%3Ax/answer", "POST", body)
+            self.assertEqual(str(caught.exception), expected)
+        self.assertEqual(asb.answer_outcome("0:"), ("error", asb.ANSWER_NOT_TAKEN))
+
+    def test_question_answers_follow_the_android_rules(self):
+        items = [{"question": "Q1", "multiSelect": True, "options": [{"label": "A"}, {"label": "B"}]},
+                 {"question": "Q2", "options": [{"label": "C"}]},
+                 {"question": "Q3", "allowOther": False, "options": [{"label": "D"}]}]
+        question = {"requestId": "a" * 32, "questions": items}
+        answer = asb.question_answers
+        self.assertEqual(answer(question, [["A", "B"], ["C"], ["D"]], ["", "", ""]),
+                         [{"selected": ["A", "B"]}, {"selected": ["C"]}, {"selected": ["D"]}])
+        # Multi select: Other alone answers; single select: one of a choice or the text; no Other where it is off.
+        self.assertEqual(answer(question, [[], [], ["D"]], ["x\x07y", "own", "ignored"]),
+                         [{"selected": [], "other": "xy"}, {"selected": [], "other": "own"}, {"selected": ["D"]}])
+        self.assertIsNone(answer(question, [["A"], ["C"], ["D"]], ["", "also", ""]))
+        self.assertIsNone(answer(question, [["A"], [], ["D"]], ["", "   ", ""]))
+        self.assertIsNone(answer(question, [["A"], ["C"], []], ["", "", "text"]))
+        self.assertEqual(asb.approval_labels({"kind": "tool", "allowLabel": "Always allow matching actions"}),
+                         ("Deny", "Always allow matching actions"))
+        color = asb.selected_option_color("#000000", "#ffffff")
+        self.assertGreaterEqual(asb.contrast(color, "#000000"), 1.7)
+        self.assertLess(asb.contrast(color, "#000000"), 1.8)
+
     def test_quit_engine_posts_the_stop_and_closes_only_on_success(self):
         window = object.__new__(Window)
         window.base, window.closed = "http://127.0.0.1:1", False

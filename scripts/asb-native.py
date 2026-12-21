@@ -2644,6 +2644,71 @@ MESSAGE_REFUSED_NOT_LIVE = "Not sent. Open the session on the PC, then tap Send 
 MESSAGE_SENDING = "Sending"
 CHAT_APPS = {"codex": "Codex", "opencode": "OpenCode", "antigravity": "Antigravity", "pi": "Pi", "mcode": "MiniMax Code",
              "claude-desktop-code": "Claude", "claude-code": "Claude", "claude": "Claude"}
+# Keep these in sync with Android QuestionCard.kt, ApprovalCard.kt, and AsbApi.kt.
+OTHER_LIMIT = 2_000
+NEXT_STEP_OTHER_LIMIT = 4_000
+NOTE_LIMIT = 500
+SEND_NOT_READY = "Send, answer each question first"
+QUESTION_CLOSED = "This question is closed."
+NEXT_STEP_HELP = "The agent gets this as a message from your phone. For risky steps it can still ask on the PC."
+NEXT_STEP_UNAVAILABLE = "Open the session on the PC to answer."
+REPLACED_REQUEST = "Replaced by a newer request."
+HOOK_CLOSED_TEXTS = ("This question is closed.", "This request is closed.")
+ANSWER_NOT_TAKEN = "The PC did not take this answer."
+ANSWERED_ON_PC = "Answered on the PC"
+# The card states in which the choices cannot change.
+ANSWER_LOCKED = ("sending", "sent", "closed", "replaced")
+
+
+def clean_other(text):
+    """The engine refuses control characters except a newline and a tab."""
+    return "".join(char for char in text if (char >= " " or char in "\n\t") and char != "\x7f")
+
+
+def question_answers(question, selected, other):
+    """Android QuestionCard.answers: the answer items for the body, or None while a question has no valid answer."""
+    answers = []
+    for item, labels, text in zip(question["questions"], selected, other):
+        text = clean_other(text) if item.get("allowOther", True) else ""
+        text = text if text.strip() else None
+        count = len(labels) + (text is not None)
+        if (count < 1) if item.get("multiSelect") else (count != 1):
+            return None
+        answers.append({"selected": list(labels), **({"other": text} if text is not None else {})})
+    return answers
+
+
+def answer_outcome(error, next_step=False):
+    """Android postAnswer: the card state of an answer reply and the PC's words. `error` is None or "<HTTP code>:<engine text>"
+    (code 0: no reply). "text" is a refusal in the PC's words, "error" a failure that Android throws."""
+    if error is None:
+        return "sent", ""
+    code, _, detail = error.partition(":")
+    if code == "409":
+        if detail == REPLACED_REQUEST:
+            return "replaced", ""
+        return ("text", detail) if next_step or (detail and detail not in HOOK_CLOSED_TEXTS) else ("closed", "")
+    if code == "400":
+        return "refused", ""
+    if code == "404":
+        return ("off" if detail == "Route is not available." else "closed"), ""
+    if code == "429" and next_step:
+        return "text", detail
+    return "error", detail or ANSWER_NOT_TAKEN
+
+
+def approval_labels(approval):
+    """The outlined (deny) and the filled (allow) button labels of an approval kind."""
+    return ("Keep planning", "Approve plan") if approval.get("kind") == "plan" else ("Deny", approval.get("allowLabel") or "Allow once")
+
+
+def selected_option_color(background, accent, minimum_contrast=1.7):
+    """Android selectedOptionColor: the first mix of the accent into the background with this contrast."""
+    for percent in range(101):
+        value = mix_color(background, accent, percent / 100)
+        if contrast(value, background) >= minimum_contrast:
+            return value
+    return accent
 
 
 def draft_notes(count, limit):
@@ -3128,7 +3193,8 @@ def request_json(base, route, method="GET", body=None, etag=None, headers=None):
             result = json.loads(data)
         if not isinstance(result, dict):
             raise ValueError("The ASB response is not an object.")
-        success = "sent" if path.endswith("/message") else "opened" if route.endswith("/open") else "marked" if route.endswith("/mark-unread") else "changed"
+        success = "sent" if path.endswith("/message") else "answered" if path.endswith("/answer") else "opened" if route.endswith("/open") \
+            else "marked" if route.endswith("/mark-unread") else "changed"
         if method == "POST" and not (bridge_route or phone_route or group_route or service_route or palette_route or agent_route or engine_route
                                      or usage_route) and not result.get(success):
             raise ValueError("The session action did not succeed.")
@@ -3139,6 +3205,16 @@ def request_json(base, route, method="GET", body=None, etag=None, headers=None):
         if isinstance(error, HTTPError) and error.code == 304 and "If-None-Match" in headers:
             error.close()
             return None
+        if path.startswith("/api/threads/") and path.endswith("/answer"):
+            # The card maps the code and the engine text as Android does (answer_outcome).
+            detail = ""
+            if isinstance(error, HTTPError):
+                try:
+                    payload = json.loads(error.read(8192))
+                    detail = payload["error"] if isinstance(payload, dict) and isinstance(payload.get("error"), str) else ""
+                except (HTTPException, OSError, ValueError):
+                    pass
+            raise RuntimeError(f"{error.code if isinstance(error, HTTPError) else 0}:{detail}") from error
         chat_route = path.startswith("/api/threads/") and path.endswith(("/chat", "/message"))
         if chat_route or bridge_route or source_route or phone_route or group_route or service_route or palette_route or agent_route or engine_route \
                 or activity_route or usage_route:
@@ -9967,6 +10043,22 @@ tooltip.background {{ background-color: {tip_surface}; color: {colors['text']};
 {base} .asb-chat .chat-status.chat-error {{ font-size: {13 * scale:g}px; line-height: {20 * scale:g}px; }}
 {base} .asb-chat .suggested-action:not(:disabled) {{ background: {palette['accent']}; color: {palette['background']}; }}
 {base} .asb-chat .chat-send:disabled {{ background: {chat_palette['track']}; color: {contrast_floor(palette['muted'], palette['text'], chat_palette['track'], 4.5)}; }}
+{base} .asb-chat .chat-request {{ background: {chat_palette['track']}; border-radius: 10px; padding: 10px 12px; }}
+{base} .asb-chat .chat-request-title {{ font-size: {13 * scale:g}px; line-height: {16 * scale:g}px; font-weight: bold; }}
+{base} .asb-chat .chat-request-caption {{ font-size: {11 * scale:g}px; line-height: {14 * scale:g}px; color: {palette['muted']}; }}
+{base} .asb-chat .chat-request-item {{ font-size: {12 * scale:g}px; line-height: {16 * scale:g}px; }}
+{base} .asb-chat .chat-request-mono {{ font-family: monospace; }}
+{base} .asb-chat .chat-option {{ background: {palette['background']}; border-radius: 4px; min-height: 48px; padding: 4px 12px; }}
+{base} .asb-chat .chat-option.chat-option-first {{ border-top-left-radius: 12px; border-top-right-radius: 12px; }}
+{base} .asb-chat .chat-option.chat-option-last {{ border-bottom-left-radius: 12px; border-bottom-right-radius: 12px; }}
+{base} .asb-chat .chat-option.chat-option-selected {{ background: {selected_option_color(palette['background'], palette['accent'])}; }}
+{base} .asb-chat .chat-option.chat-option-selected:disabled {{ background: {selected_option_color(palette['background'], palette['accent'], 1.3)}; }}
+{base} .asb-chat .chat-option:disabled {{ opacity: .72; }}
+{base} .asb-chat .chat-option-label {{ font-size: {13 * scale:g}px; line-height: {16 * scale:g}px; }}
+{base} .asb-chat .chat-other {{ min-height: 56px; background: {palette['background']}; color: {palette['text']}; }}
+{base} .asb-chat .chat-request-send {{ min-height: 48px; border-radius: 8px; font-size: {13 * scale:g}px; font-weight: bold; }}
+{base} .asb-chat .chat-request-send:disabled {{ background: {chat_palette['popup']}; color: {contrast_floor(palette['muted'], palette['text'], chat_palette['popup'], 4.5)}; }}
+{base} .asb-chat button.chat-request-outline, {base} .asb-chat button.chat-request-outline:disabled {{ background: none; background-color: transparent; box-shadow: none; border: 1px solid {chat_palette['popup']}; color: {contrast_floor(palette['accent'], palette['text'], chat_palette['track'])}; }}
 """
         self.badge_colors.clear()
         self.badge_css.load_from_string("")
@@ -10383,7 +10475,8 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         base, generation = self.base, self.engine_generation
         # Until the first fresh list arrives, every read also asks for the engine's saved list; an older engine ignores the query.
         stale = self.dashboard is None or self.saved_dashboard()
-        params = [item for item in ("force=1" if force else "", "stale=1" if stale else "") if item]
+        # The open chat pane shows the request cards of its row, which only the text reply has.
+        params = [item for item in ("force=1" if force else "", "stale=1" if stale else "", "text=1" if self.chat else "") if item]
         route = "/api/dashboard" + ("?" + "&".join(params) if params else "")
         def finished(dashboard, error):
             if generation != self.engine_generation:
@@ -10416,7 +10509,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
             self.dashboard, self.dashboard_etag = dashboard, etag and etag[0]
             if self.chat:
                 row = next((item for item in dashboard["threads"] if item["id"] == self.chat.row["id"] and item.get("remote")), None)
-                self.chat.update_row(row or {**self.chat.row, "chat": False, "canMessage": False})
+                self.chat.update_row(row or {**self.chat.row, "chat": False, "canMessage": False, "question": None, "approval": None})
             if not self.saved_dashboard():
                 self.sources_revision = source_revision(dashboard.get("sourcesRevision"))
             model = filter_profiles(dashboard)
@@ -15239,6 +15332,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
                 self.chat = RemoteChat(self, row)
                 self.chat_overlay.add_overlay(self.chat)
                 self.size_chat()
+                self.refresh(queue=True)
             self.chat.entry.grab_focus()
             return
         if row.get("canResume"):
@@ -17907,6 +18001,274 @@ class ThreadBlocks:
             need -= self.add_thread_block(index, direction < 0, width)
 
 
+def request_label(text, css):
+    widget = Gtk.Label(label=text, xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR, width_chars=1)
+    widget.add_css_class(css)
+    return widget
+
+
+class ChatQuestionCard(Gtk.Box):
+    """Android QuestionCardPanel in the chat: the choices of each question, the Other text, and Send. The choices live in this card only."""
+
+    def __init__(self, chat, question):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin_bottom=12)
+        self.add_css_class("chat-request")
+        self.chat, self.value = chat, question
+        self.next_step = question.get("kind") == "next-step"
+        items = question["questions"]
+        self.selected, self.other = [[] for _ in items], ["" for _ in items]
+        self.status, self.server_text = "ready", ""
+        self.buttons, self.entries, self.syncing = [], [], False
+        self.note = self.send_button = None
+        # A question that the PC cannot take now shows only its words and why: no control that can only fail.
+        blocked = question.get("live") is False
+        limit = NEXT_STEP_OTHER_LIMIT if self.next_step else OTHER_LIMIT
+        for index, item in enumerate(items):
+            head = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            if item.get("header"):
+                head.append(request_label(item["header"], "chat-request-caption"))
+            head.append(request_label(item["question"], "chat-request-title"))
+            self.append(head)
+            if blocked:
+                continue
+            options = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            row, group = [], None
+            count = len(item.get("options") or [])
+            for number, option in enumerate(item.get("options") or []):
+                button = Gtk.CheckButton()
+                if not item.get("multiSelect"):
+                    if group is None:
+                        group = button
+                    else:
+                        button.set_group(group)
+                text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER, margin_start=8, hexpand=True)
+                text.append(request_label(option["label"], "chat-option-label"))
+                if option.get("description"):
+                    text.append(request_label(option["description"], "chat-request-caption"))
+                button.set_child(text)
+                button.add_css_class("chat-option")
+                if number == 0:
+                    button.add_css_class("chat-option-first")
+                if number == count - 1:
+                    button.add_css_class("chat-option-last")
+                button.asb_label = option["label"]
+                button.connect("toggled", self.toggled, index, option["label"])
+                options.append(button)
+                row.append(button)
+            self.buttons.append(row)
+            if row:
+                self.append(options)
+            entry = None
+            if item.get("allowOther", True):
+                entry = Gtk.Entry(placeholder_text="Other", max_length=limit)
+                entry.add_css_class("chat-other")
+                entry.update_property([Gtk.AccessibleProperty.LABEL], ["Other"])
+                entry.connect("changed", self.typed, index)
+                entry.connect("activate", lambda *_: self.send())
+                self.append(entry)
+            self.entries.append(entry)
+        if blocked:
+            self.append(request_label(question.get("unavailable") or NEXT_STEP_UNAVAILABLE, "chat-request-caption"))
+            return
+        # The steps that the agent can do itself on the PC, as plain lines: they are not choices.
+        if self.next_step:
+            for action in question.get("appActions") or []:
+                self.append(request_label(f"On the PC: {action}", "chat-request-caption"))
+            self.append(request_label(NEXT_STEP_HELP, "chat-request-caption"))
+        self.note = request_label("", "chat-request-caption")
+        self.note.update_property([Gtk.AccessibleProperty.LABEL], [""])
+        self.append(self.note)
+        self.send_button = Gtk.Button(label="Send")
+        self.send_button.add_css_class("suggested-action")
+        self.send_button.add_css_class("chat-request-send")
+        self.send_button.connect("clicked", lambda *_: self.send())
+        self.append(self.send_button)
+        self.sync()
+
+    def choose(self, index, label):
+        item = self.value["questions"][index]
+        now = self.selected[index]
+        if item.get("multiSelect"):
+            # The options order, so the body does not depend on the click order.
+            self.selected[index] = [option["label"] for option in item["options"]
+                                    if (option["label"] not in now if option["label"] == label else option["label"] in now)]
+        else:
+            self.selected[index] = [label]
+            self.other[index] = ""
+
+    def toggled(self, button, index, label):
+        if self.syncing:
+            return
+        if self.status != "ready":
+            self.sync()
+            return
+        multi = self.value["questions"][index].get("multiSelect")
+        if not multi and not button.get_active():
+            return
+        self.choose(index, label)
+        self.sync()
+
+    def typed(self, entry, index):
+        if self.syncing:
+            return
+        if self.status != "ready":
+            self.sync()
+            return
+        self.other[index] = entry.get_text()
+        if self.other[index] and not self.value["questions"][index].get("multiSelect"):
+            self.selected[index] = []
+        self.sync()
+
+    def answers(self):
+        return question_answers(self.value, self.selected, self.other)
+
+    def note_text(self):
+        return {"sending": "Sending", "sent": "Sent", "closed": QUESTION_CLOSED, "replaced": REPLACED_REQUEST,
+                "off": "Answers are off on the PC.", "refused": ANSWER_NOT_TAKEN, "text": self.server_text}.get(self.status, "")
+
+    def sync(self):
+        """Show the choices, the state line, and the Send state. In the chat a card takes input only while it is ready."""
+        self.syncing = True
+        enabled = self.status == "ready"
+        for index, row in enumerate(self.buttons):
+            for button in row:
+                checked = button.asb_label in self.selected[index]
+                button.set_active(checked)
+                (button.add_css_class if checked else button.remove_css_class)("chat-option-selected")
+                button.set_sensitive(enabled)
+            entry = self.entries[index]
+            if entry is not None:
+                if entry.get_text() != self.other[index]:
+                    entry.set_text(self.other[index])
+                entry.set_sensitive(enabled)
+        self.syncing = False
+        if self.send_button is None:
+            return
+        note = self.note_text()
+        self.note.set_text(note)
+        self.note.set_visible(bool(note))
+        self.note.update_property([Gtk.AccessibleProperty.LABEL], [note])
+        ready = self.answers() is not None
+        self.send_button.set_sensitive(enabled and ready)
+        description = SEND_NOT_READY if self.status not in ANSWER_LOCKED and not ready else ""
+        self.send_button.update_property([Gtk.AccessibleProperty.DESCRIPTION], [description])
+
+    def send(self):
+        answers = self.answers()
+        if self.status != "ready" or answers is None:
+            return
+        self.status = "sending"
+        self.sync()
+
+        def finished(kind, text):
+            self.status, self.server_text = ("text", text) if kind in ("text", "error") else (kind, "")
+            self.sync()
+        self.chat.answer({"requestId": self.value["requestId"], "answers": answers}, self.next_step, finished)
+
+
+class ChatApprovalCard(Gtk.Box):
+    """Android ApprovalCardPanel in the chat: the request, its details, an optional deny note, and Deny and Allow."""
+
+    def __init__(self, chat, approval):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin_bottom=12)
+        self.add_css_class("chat-request")
+        self.chat, self.value = chat, approval
+        self.status, self.server_text = "ready", ""
+        self.armed, self.arm_timer = False, None
+        deny, allow = approval_labels(approval)
+        title = request_label(approval.get("title") or "", "chat-request-title")
+        title.update_property([Gtk.AccessibleProperty.LABEL], [f"Approval request: {approval.get('title') or ''}"])
+        self.append(title)
+        for item in approval.get("display") or []:
+            block = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            block.append(request_label(item.get("label") or "", "chat-request-caption"))
+            text = request_label(item.get("text") or "", "chat-request-item")
+            if item.get("mono"):
+                text.add_css_class("chat-request-mono")
+            block.append(text)
+            self.append(block)
+        self.entry = None
+        if approval.get("note") is True:
+            self.entry = Gtk.Entry(placeholder_text=f"Note for the agent (sent with {deny})", max_length=NOTE_LIMIT)
+            self.entry.add_css_class("chat-other")
+            self.entry.update_property([Gtk.AccessibleProperty.LABEL], [f"Note for the agent (sent with {deny})"])
+            self.append(self.entry)
+        self.line = request_label("", "chat-request-caption")
+        self.append(self.line)
+        buttons = Gtk.Box(spacing=8, homogeneous=True)
+        self.deny_button = Gtk.Button(label=deny)
+        self.deny_button.add_css_class("chat-request-outline")
+        self.allow_button = Gtk.Button(label=allow)
+        self.allow_button.add_css_class("suggested-action")
+        for button, decision in ((self.deny_button, "deny"), (self.allow_button, "allow")):
+            button.add_css_class("chat-request-send")
+            button.connect("clicked", lambda _button, value=decision: self.decide(value))
+            buttons.append(button)
+        self.append(buttons)
+        self.arm()
+
+    def arm(self):
+        """Do not enable a button at a new place under the pointer: the buttons work 1 s after the card shows or moves."""
+        self.armed = False
+        if self.arm_timer:
+            GLib.source_remove(self.arm_timer)
+
+        def armed():
+            self.arm_timer, self.armed = None, True
+            self.sync()
+            return False
+        self.arm_timer = GLib.timeout_add(1000, armed)
+        self.sync()
+
+    def stop(self):
+        if self.arm_timer:
+            GLib.source_remove(self.arm_timer)
+            self.arm_timer = None
+
+    def line_text(self):
+        return {"sending": "Sending", "sent": "Sent", "closed": ANSWERED_ON_PC, "replaced": REPLACED_REQUEST,
+                "off": "Approvals are off on the PC.", "refused": ANSWER_NOT_TAKEN, "text": self.server_text}.get(self.status, "")
+
+    def sync(self):
+        editable = self.status == "ready"
+        if self.entry is not None:
+            self.entry.set_sensitive(editable)
+        for button in (self.deny_button, self.allow_button):
+            button.set_sensitive(editable and self.armed)
+        text = self.line_text()
+        self.line.set_text(text)
+        self.line.set_visible(bool(text))
+
+    def decide(self, decision):
+        if self.status != "ready" or not self.armed:
+            return
+        note = clean_other(self.entry.get_text()) if self.entry is not None and decision == "deny" else ""
+        body = {"requestId": self.value["requestId"], "decision": decision, **({"note": note} if note.strip() else {})}
+        self.status = "sending"
+        self.sync()
+
+        def finished(kind, text):
+            # An approval does not show the PC's refusal words: only a failure shows its text.
+            self.status, self.server_text = ("refused", "") if kind == "text" else ("text", text) if kind == "error" else (kind, "")
+            if kind in ("sent", "closed", "replaced") and self.entry is not None:
+                self.entry.set_text("")
+            self.sync()
+        self.chat.answer(body, False, finished)
+
+
+def valid_request(kind, value):
+    """A request field of a dashboard row that the card can show."""
+    if not isinstance(value, dict) or not isinstance(value.get("requestId"), str):
+        return False
+    if kind == "approval":
+        return isinstance(value.get("title"), str)
+    items = value.get("questions")
+    return isinstance(items, list) and 1 <= len(items) <= 4 and all(
+        isinstance(item, dict) and isinstance(item.get("question"), str) and isinstance(item.get("options", []), list)
+        and all(isinstance(option, dict) and isinstance(option.get("label"), str) for option in item.get("options", []))
+        for item in items)
+
+
 class RemoteChat(Gtk.Box, ThreadBlocks):
     def __init__(self, board, row):
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
@@ -17962,6 +18324,10 @@ class RemoteChat(Gtk.Box, ThreadBlocks):
         self.history_note = self.note(feed)
         self.history_note.set_xalign(.5)
         feed.append(self.blocks)
+        # Android ChatScreen: the open approval, then the open question, below the turns at the transcript inset.
+        self.requests = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, margin_start=12, margin_end=12, visible=False)
+        self.request_cards, self.jump_request = {}, None
+        feed.append(self.requests)
         self.scroll = Gtk.ScrolledWindow(child=feed, vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
         viewport = Gtk.Overlay(child=self.scroll, vexpand=True)
         # Android JumpToLatestArrow: a round arrow at the bottom end while the list is not at its end, with a dot for a new reply.
@@ -18086,6 +18452,7 @@ class RemoteChat(Gtk.Box, ThreadBlocks):
         self.send_only = row.get("provider") == "antigravity" and row.get("chat") is not True and row.get("canMessage") is True
         self.limit = AGY_MESSAGE_LIMIT if row.get("provider") in ("antigravity", "mcode") else MESSAGE_LIMIT
         self.sync_entry()
+        self.sync_requests()
         if self.send_only:
             self.cancel_poll()
             self.prefix, self.latest = [], None
@@ -18095,6 +18462,80 @@ class RemoteChat(Gtk.Box, ThreadBlocks):
             self.fetch()
         elif previous.get("state") != row.get("state") or was_send_only != self.send_only:
             self.schedule()
+
+    def sync_requests(self):
+        """Show the row's open approval and question as cards; a card goes when the row no longer has its request."""
+        wanted = {f"{kind}:{self.row[kind]['requestId']}": (kind, self.row[kind]) for kind in ("approval", "question")
+                  if valid_request(kind, self.row.get(kind))}
+        cards = {}
+        for key, (kind, value) in wanted.items():
+            card = self.request_cards.get(key)
+            # A changed request of the same ID (for example the PC can take it now) builds again while nothing was sent.
+            if card is not None and card.value != value and card.status == "ready":
+                self.drop_card(card)
+                card = None
+            cards[key] = card or (ChatApprovalCard if kind == "approval" else ChatQuestionCard)(self, value)
+        for key, card in self.request_cards.items():
+            if cards.get(key) is not card and card.get_parent() is not None:
+                self.drop_card(card)
+        previous = None
+        for card in cards.values():
+            if card.get_parent() is None:
+                self.requests.insert_child_after(card, previous)
+            previous = card
+        arrived = [key for key in cards if key not in self.request_cards]
+        self.request_cards = cards
+        self.requests.set_visible(bool(cards))
+        if self.jump_request not in cards:
+            self.jump_request = None
+        if arrived:
+            # Android: a reader at the end goes to the new request; a reader higher up gets the dot and the jump goes there.
+            if self.pinned:
+                self.after_layout(lambda: self.show_request(arrived[0]))
+            else:
+                self.jump_request, self.new_reply = arrived[0], True
+        self.render()
+        self.sync_jump()
+
+    def drop_card(self, card):
+        if isinstance(card, ChatApprovalCard):
+            card.stop()
+        self.requests.remove(card)
+
+    def after_layout(self, action):
+        def position():
+            action()
+            return False
+
+        def laid_out(*_args):
+            GLib.idle_add(position)
+            return False
+        self.scroll.add_tick_callback(laid_out)
+
+    def show_request(self, key=None):
+        """Scroll the top of an open request card into view (Android scrollToLatest with a request key)."""
+        card = self.request_cards.get(key) or next(iter(self.request_cards.values()), None)
+        if card is None or card.get_parent() is None:
+            return
+        found, point = card.compute_point(self.requests.get_parent(), Graphene.Point().init(0, 0))
+        if not found:
+            return
+        adj = self.adjustment
+        adj.set_value(min(point.y, adj.get_upper() - adj.get_page_size()))
+        self.pinned = self.at_end()
+        self.new_reply = False
+        for item in self.request_cards.values():
+            if isinstance(item, ChatApprovalCard):
+                item.arm()
+        self.sync_jump()
+
+    def answer(self, body, next_step, done):
+        """Send one card answer with the body that the phone sends; the card shows the result (answer_outcome)."""
+        def finished(_result, error):
+            done(*answer_outcome(error, next_step))
+            if self.board.chat is self:
+                self.board.refresh(queue=True)
+        request_async(self.board.base, self.path + "/answer", finished, GLib.idle_add, "POST", body)
 
     def limit_insert(self, buffer, position, text, _length):
         room = DRAFT_LIMIT - buffer.get_char_count()
@@ -18202,6 +18643,9 @@ class RemoteChat(Gtk.Box, ThreadBlocks):
         if self.fill_idle:
             GLib.source_remove(self.fill_idle)
             self.fill_idle = None
+        for card in self.request_cards.values():
+            if isinstance(card, ChatApprovalCard):
+                card.stop()
 
     def schedule(self):
         self.cancel_poll()
@@ -18303,12 +18747,17 @@ class RemoteChat(Gtk.Box, ThreadBlocks):
         return adj.get_value() + adj.get_page_size() >= adj.get_upper() - 24
 
     def to_bottom(self, *_args):
+        # Android JumpToLatestArrow: an open request first.
+        if self.request_cards:
+            self.show_request(self.jump_request)
+            self.jump_request = None
+            return
         self.pinned = True
         self.adjustment.set_value(self.adjustment.get_upper())
         self.sync_jump()
 
     def sync_jump(self):
-        shown = bool(self.thread_entries) and not self.at_end()
+        shown = bool(self.thread_entries or self.request_cards) and not self.at_end()
         self.new_reply = self.new_reply and shown
         self.jump.set_visible(shown)
         self.jump_dot.set_visible(self.new_reply)
@@ -18364,7 +18813,7 @@ class RemoteChat(Gtk.Box, ThreadBlocks):
             turns = turns[positions[-CHAT_HISTORY_LIMIT]:]
         entries = chat_entries(turns)
         stale = self.error.get_visible()
-        note = CHAT_EMPTY if self.latest is not None and not entries else CHAT_OLDER if self.more and not self.cursor else ""
+        note = CHAT_EMPTY if self.latest is not None and not entries and not self.request_cards else CHAT_OLDER if self.more and not self.cursor else ""
         state = (bool(self.cursor), note, self.pending[-1]["delivery"] if self.pending else None, self.send_only, self.row.get("state"))
         if entries == self.thread_entries and self.stale == stale and state == self.render_state:
             return

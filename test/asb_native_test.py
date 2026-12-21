@@ -4317,6 +4317,116 @@ class WidgetCheck(unittest.TestCase):
             self.assertEqual(chat.error.get_text(), asb.CHAT_REFRESH_FAILED)
             self.assertEqual(len(chat.thread_entries), 33)
 
+    def test_remote_chat_requests(self):
+        # Made-up requests of a remote row: a multi-select question with an Other field and a single-select one, and an approval.
+        question = {"requestId": "a" * 32, "questions": [
+            {"header": "Checks", "question": "Which made-up checks should run?", "multiSelect": True, "allowOther": True,
+             "options": [{"label": "Lint", "description": "Check the style of the sample files."},
+                         {"label": "Unit tests", "description": "Run the fast sample tests."},
+                         {"label": "Docs", "description": ""}]},
+            {"header": "", "question": "Which sample branch?", "multiSelect": False, "allowOther": True,
+             "options": [{"label": "main", "description": ""}, {"label": "next", "description": ""}]}]}
+        approval = {"requestId": "b" * 32, "kind": "tool", "title": "Run a made-up command?",
+                    "display": [{"label": "Command", "text": "npm run sample-check", "mono": True}], "note": True}
+        row = self.card_row("a", remote=True, machineName="Studio", canOpen=False, chat=True, canMessage=True,
+                            provider="claude-desktop-code", question=question, approval=approval)
+        window = self.card_board([row])
+        window.set_default_size(900, 820); self.settle(window); window.check_geometry(); self.drain(.1)
+        calls = []
+        refreshed = []
+        with patch.object(asb, "request_async", lambda *args: calls.append(args)), \
+                patch.object(window, "refresh", lambda *args, **kwargs: refreshed.append(kwargs)):
+            window.row_no_open_click(SimpleNamespace(get_widget=lambda: window.focus_widgets["a"]), 1, 0, 0, "a")
+            chat = window.chat
+            self.assertEqual(refreshed, [{"queue": True}])
+            calls.pop()[2]({"turns": [{"role": "assistant", "text": f"Made-up turn {i}.", "atMs": i} for i in range(15)]}, None)
+            self.drain(.3)
+            # Android order: the approval card, then the question card, below the turns.
+            self.assertEqual(list(chat.request_cards), ["approval:" + "b" * 32, "question:" + "a" * 32])
+            approval_card, question_card = chat.request_cards.values()
+            self.assertIs(chat.requests.get_first_child(), approval_card)
+            self.assertIs(chat.requests.get_parent(), chat.blocks.get_parent())
+            self.assertEqual((approval_card.deny_button.get_label(), approval_card.allow_button.get_label()), ("Deny", "Allow once"))
+            self.assertEqual(approval_card.entry.get_placeholder_text(), "Note for the agent (sent with Deny)")
+            # The buttons work 1 s after the card shows.
+            self.assertFalse(approval_card.allow_button.get_sensitive())
+            self.drain(1.1)
+            self.assertTrue(approval_card.allow_button.get_sensitive())
+            # Send needs a valid answer to each question.
+            self.assertFalse(question_card.send_button.get_sensitive())
+            first, second = question_card.buttons
+            first[0].set_active(True); first[2].set_active(True)
+            self.assertEqual(question_card.selected[0], ["Lint", "Docs"])
+            self.assertFalse(question_card.send_button.get_sensitive())
+            second[1].set_active(True)
+            self.assertEqual(question_card.selected[1], ["next"])
+            # Single select: the Other text clears the choice, and a choice clears the text.
+            question_card.entries[1].set_text("feature")
+            self.assertEqual((question_card.selected[1], second[1].get_active()), ([], False))
+            second[0].set_active(True)
+            self.assertEqual((question_card.selected[1], question_card.entries[1].get_text()), (["main"], ""))
+            question_card.entries[0].set_text("Spell check")
+            self.assertTrue(question_card.send_button.get_sensitive())
+            self.settle(window)
+            if os.environ.get("ASB_REQUESTS_PNG"):
+                chat.adjustment.set_value(0); self.drain(.2)
+                found, origin = chat.requests.compute_point(chat.requests.get_parent(), asb.Graphene.Point().init(0, 0))
+                chat.adjustment.set_value(origin.y - 40); self.drain(.3)
+                self.capture(window, os.environ["ASB_REQUESTS_PNG"])
+            question_card.send_button.emit("clicked")
+            route, body = calls[-1][1], calls[-1][5]
+            self.assertEqual((route, calls[-1][4]), ("/api/threads/a/answer", "POST"))
+            self.assertEqual(body, {"requestId": "a" * 32, "answers": [{"selected": ["Lint", "Docs"], "other": "Spell check"},
+                                                                       {"selected": ["main"]}]})
+            self.assertEqual((question_card.note.get_text(), question_card.send_button.get_sensitive()), ("Sending", False))
+            self.assertFalse(first[0].get_sensitive())
+            calls.pop()[2]({"answered": True}, None)
+            self.assertEqual(question_card.note.get_text(), "Sent")
+            self.assertEqual(refreshed[-1], {"queue": True})
+            # The deny note goes only with a deny; a replaced request shows the Android text.
+            approval_card.entry.set_text("Use the sample script.")
+            approval_card.deny_button.emit("clicked")
+            self.assertEqual(calls[-1][5], {"requestId": "b" * 32, "decision": "deny", "note": "Use the sample script."})
+            calls.pop()[2](None, "409:Replaced by a newer request.")
+            self.assertEqual(approval_card.line.get_text(), "Replaced by a newer request.")
+            self.assertEqual(approval_card.entry.get_text(), "")
+            self.assertFalse(approval_card.allow_button.get_sensitive())
+            # A card goes when the row no longer has its request; the other card stays as it is.
+            window.apply_dashboard({**window.dashboard, "threads": [{**row, "approval": None}]}, None)
+            self.drain(.1)
+            self.assertEqual(list(chat.request_cards), ["question:" + "a" * 32])
+            self.assertIs(chat.request_cards["question:" + "a" * 32], question_card)
+            self.assertIsNone(approval_card.get_parent())
+            # A new approval arrives while the reader is higher up: the dot shows, and the jump goes to the request first.
+            chat.adjustment.set_value(0); self.drain(.1)
+            self.assertFalse(chat.pinned)
+            plan = {"requestId": "c" * 32, "kind": "plan", "title": "Approve the made-up plan?", "display": [], "note": False}
+            window.apply_dashboard({**window.dashboard, "threads": [{**row, "approval": plan}]}, None)
+            self.drain(.2)
+            card = chat.request_cards["approval:" + "c" * 32]
+            self.assertEqual((card.deny_button.get_label(), card.allow_button.get_label()), ("Keep planning", "Approve plan"))
+            self.assertEqual(chat.jump_request, "approval:" + "c" * 32)
+            self.assertTrue(chat.jump_dot.get_visible())
+            self.drain(1.1)
+            self.assertTrue(card.allow_button.get_sensitive())
+            chat.jump_button.emit("clicked"); self.drain(.1)
+            found, point = card.compute_point(chat.requests.get_parent(), asb.Graphene.Point().init(0, 0))
+            adj = chat.adjustment
+            self.assertEqual(adj.get_value(), min(point.y, adj.get_upper() - adj.get_page_size()))
+            self.assertFalse(chat.jump_dot.get_visible())
+            # The jump moved the card under the pointer: its buttons wait 1 s again.
+            self.assertFalse(card.allow_button.get_sensitive())
+            # Other replies, as Android maps them.
+            for error, kind in ((None, "sent"), ("409:This request is closed.", "closed"), ("409:agy shows no answer form.", "text"),
+                                ("400:Invalid answer.", "refused"), ("404:Route is not available.", "off"), ("404:Thread not found", "closed"),
+                                ("0:", "error"), ("500:Cannot save the answer.", "error")):
+                self.assertEqual(asb.answer_outcome(error)[0], kind, error)
+            self.assertEqual(asb.answer_outcome("409:Already answered.", True), ("text", "Already answered."))
+            # Closing the pane stops the dashboard text requests.
+            window.close_chat()
+            self.assertIsNone(window.chat)
+        self.assertEqual(GTK_WARNINGS, [])
+
     def test_chat_opens_only_for_remote_cards(self):
         rows = [self.card_row("local", chat=True, canMessage=True, provider="claude-desktop-code", providerLabel="Claude"),
                 self.card_row("remote", remote=True, machineName="Studio", canOpen=False, chat=True, canMessage=True)]
