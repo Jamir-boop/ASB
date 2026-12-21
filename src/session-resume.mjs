@@ -125,7 +125,7 @@ export async function resumeSession(row, dataDir, {
   if (!binary) return refused(`${name} is not installed.`);
   const env = { ...process.env };
   // Claude reads ~/.claude.json only without CLAUDE_CONFIG_DIR. Set to ~/.claude, it reads ~/.claude/.claude.json and starts a first run.
-  if (name === 'claude' && path.resolve(dataDir) === path.join(homeDir, '.claude')) delete env.CLAUDE_CONFIG_DIR;
+  if (name === 'claude' && path.resolve(dataDir) === path.resolve(homeDir, '.claude')) delete env.CLAUDE_CONFIG_DIR;
   else if (name === 'claude') env.CLAUDE_CONFIG_DIR = dataDir;
   if (name === 'codex') env.CODEX_HOME = dataDir;
   if (mcode) env.ASB_MCODE_SESSION = externalId;

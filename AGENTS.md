@@ -34,7 +34,7 @@ The release target is a GitHub-friendly open-source version. Be conservative abo
 - The npm package (`npm install -g github:Jamir-boop/ASB`) ships only the `files` list in `package.json`. Keep it honest: add each new runtime file, and keep tests, docs, `android/`, and `demo/` out. Check with `npm pack --dry-run`.
 - Run `npm test` after behavior changes.
 - `npm test` runs `test/run.mjs`: all tests run under one temp home (HOME, XDG_*, CLAUDE_CONFIG_DIR; on Windows also USERPROFILE, APPDATA, LOCALAPPDATA). Run single files with `node test/run.mjs <file>`, not with `node --test`.
-- `bridge/` is a Bun and TypeScript package with its own tests: after bridge changes, run `cd bridge && bun run check && bun test && bun run build`, and commit `bridge/dist/`.
+- `bridge/` is a Bun and TypeScript package with its own tests: after bridge changes, run `cd bridge && bun run check && bun test && bun run build`, and commit `bridge/dist/`. A change to a `src/*.mjs` file that `bridge/src` imports also needs this rebuild (`grep -rho "'\.\./\.\./src/[^']*'" bridge/src | sort -u` lists the direct imports; the files that they import count too).
 - `android/` is a Kotlin and Gradle project with its own tests: after Android changes, run `cd android && ./gradlew --no-daemon testDebugUnitTest lint assembleDebug assembleRelease`. See `android/README.md` for the toolchain.
 - If a local engine is needed, default to `asb engine run` (or `npm run desktop`) on `http://127.0.0.1:4629`.
 - After completing user-visible features, behavior changes, data source/API changes, notification semantics, or release work, check whether `SYSTEM_OVERVIEW.md`, `README.md`, and `CHANGELOG.md` need to be updated so future threads inherit the current project memory.
