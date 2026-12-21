@@ -388,6 +388,7 @@ export function createAsbServer({
   const noteSweep = setInterval(pruneAgyNotes, 60_000).unref();
   const messageRate = new Map();
   const MESSAGE_LIVE = { status: 409, body: { error: 'Open the session on the PC to send a message.' } };
+  const MESSAGE_AMBIGUOUS = 'Two session lists on this PC name this session. ASB cannot tell which one gets the message.';
   const MESSAGE_RATE = { status: 429, body: { error: 'Too many messages. Try again in a minute.' } };
   const MESSAGE_NOT_ROW = { status: 409, body: { error: 'This session cannot get messages from the phone.' } };
   const MESSAGE_NO_RELAY = { status: 409, body: { error: 'Cannot send now: the ASB message relay is not running on the PC.' } };
@@ -440,7 +441,7 @@ export function createAsbServer({
   // The message and file error texts that the home keeps from a member's reply, by status.
   const MEMBER_MESSAGE_TEXTS = new Map([[400, new Set(['Invalid message.', INVALID_FILE, FILE_MISSING])], [404, new Set(['Route is not available.'])],
     [408, new Set([UPLOAD_SLOW])], [507, new Set([FOLDER_FULL])],
-    [409, new Set([NATIVE_UNAVAILABLE, NATIVE_UNAVAILABLE_LINUX, 'Open the session on the PC to send a message.', 'This session cannot get messages from the phone.',
+    [409, new Set([MESSAGE_AMBIGUOUS, NATIVE_UNAVAILABLE, NATIVE_UNAVAILABLE_LINUX, 'Open the session on the PC to send a message.', 'This session cannot get messages from the phone.',
       'Cannot send now: the ASB message relay is not running on the PC.', 'Cannot send now. Try again on the PC.', FILE_IN_FLIGHT,
       AGY_NO_FORM, AGY_QUESTION_OPEN])],
     [413, new Set(['The message is too long.', 'Request body too large.', FILE_TOO_LARGE])],
@@ -569,7 +570,10 @@ export function createAsbServer({
     let bound = null;
     try { bound = await bindTarget({ reference: thread.reference, msgId, remainingMs: 10_000 }); }
     catch { bound = null; }
-    if (bound?.ok !== true) return fail(MESSAGE_LIVE);
+    if (bound?.ok !== true) {
+      if (bound?.code === 'ambiguous-source') return fail({ status: 409, body: { error: MESSAGE_AMBIGUOUS } });
+      return fail(bound?.code === 'not-live' ? MESSAGE_LIVE : MESSAGE_NOT_ROW);
+    }
     // 6. Relay: it can run now.
     if (!(relayRunning || (() => machineRelay?.running?.() === true))()) return fail(MESSAGE_NO_RELAY);
     // Other sends can enter the device window during the bind.

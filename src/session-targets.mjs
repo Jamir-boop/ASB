@@ -135,6 +135,12 @@ async function callerRecord(caller, io) {
   return own.length === 1 && ['codex-asb-bridge', 'opencode-asb-bridge', 'agy-asb-bridge', 'pi-asb-bridge', 'mcode-asb-bridge'].includes(own[0].entrypoint) ? { registry, record: own[0] } : null;
 }
 
+export const ambiguousClaudeSource = (threads, sessionId, reference) => threads.some((row) => !row.remote
+  && row.provider === 'claude-desktop-code' && row.externalId === sessionId && row.reference !== reference);
+
+export const sessionCandidates = (records, sessionId, desktop = false) => records.filter((record) => record.entrypoint !== 'asb-relay'
+  && (desktop ? record.hostSessionId : record.sessionId) === sessionId && typeof record.messagingSocketPath === 'string');
+
 // The live receiver of the identity in the given registries. It never selects one of more candidates.
 async function bindIn(identity, reference, context, io, registries, msgId, remainingMs) {
   const source = context.sources.find((item) => item.id === identity.sourceId);
@@ -149,24 +155,20 @@ async function bindIn(identity, reference, context, io, registries, msgId, remai
   } else if (identity.type === 'opencode') {
     if (context.threads.some((row) => !row.remote && row.provider === 'opencode' && row.externalId === identity.appId
       && row.reference !== reference)) return refuse('ambiguous-source');
-  } else if (identity.type === 'claude-local') {
-    if (context.threads.some((row) => !row.remote && row.provider === 'claude-desktop-code' && row.externalId === identity.appId
-      && row.reference !== reference)) return refuse('ambiguous-source');
-    const root = await io.claudeRoot(source);
-    if (!registries.some((registry) => registry.root === root)) return refuse('native-scope-unavailable');
   } else {
+    if (ambiguousClaudeSource(context.threads, identity.appId, reference)) return refuse('ambiguous-source');
     const root = await io.claudeRoot(source);
     if (!registries.some((registry) => registry.root === root)) return refuse('native-scope-unavailable');
-    for (const other of context.sources) {
-      if (other.id !== source.id && other.provider === 'claude-desktop-code' && await io.claudeRoot(other) === root) return refuse('ambiguous-source');
+    if (identity.type === 'claude-cli' && registries.length > 1) {
+      // Linked Claude homes can return the same registry more than once.
+      registries = [...new Map(registries.map((registry) => [registry.root, registry])).values()];
     }
   }
   // An OpenCode or mcode receiver registers under the bridge ID of its session (opencodeBridgeId, mcodeBridgeId).
   const targetSessionId = identity.type === 'opencode' ? opencodeBridgeId(identity.appId)
     : identity.type === 'mcode' ? mcodeBridgeId(identity.appId) : identity.appId;
-  const candidates = registries.flatMap((registry) => registry.records.filter((record) => record.entrypoint !== 'asb-relay'
-    && (identity.type === 'claude-local' ? record.hostSessionId === identity.appId : record.sessionId === targetSessionId)
-    && typeof record.messagingSocketPath === 'string').map((record) => ({ registry, record })));
+  const candidates = registries.flatMap((registry) => sessionCandidates(registry.records, targetSessionId, identity.type === 'claude-local')
+    .map((record) => ({ registry, record })));
   if (!candidates.length) return refuse('not-live');
   if (candidates.length > 1) return fail('ambiguous-identity');
   const [{ registry, record: target }] = candidates;

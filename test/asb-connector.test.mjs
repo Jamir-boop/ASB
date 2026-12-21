@@ -445,6 +445,8 @@ test('a send that ASB did not confirm is not reported as not sent', async (t) =>
   answer = { status: 409, body: { error: 'Open the session on the PC to send a message.' } };
   assert.equal((await call('send_message', { session_id: 'row', text: 'Hello' })).content[0].text,
     'Open the session on the PC to send a message. Call open_session with this session_id, then call board until can_message is true.');
+  answer = { status: 409, body: { error: 'Two session lists on this PC name this session. ASB cannot tell which one gets the message.' } };
+  assert.equal((await call('send_message', { session_id: 'row', text: 'Hello' })).content[0].text, answer.body.error);
   answer = { status: 409, body: { error: 'This session cannot take typing from the phone. Send it on the PC. Run the session in kitty or tmux to send from the phone.' } };
   assert.equal((await call('send_message', { session_id: 'row', text: 'Hello' })).content[0].text, answer.body.error);
   answer = null;
