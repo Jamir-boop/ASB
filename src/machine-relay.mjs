@@ -541,7 +541,8 @@ export function createRelaySupervisor({ group, port, sourceToken, root = ROOT, e
       return { machineId: selfId(), machineName: group.selfName(), homes: await relayHomes(sources, { env }) };
     },
     // GET /api/relay/remote-peers: the members that answer now.
-    // The on-demand rows come after the listed sessions of each member.
+    // The on-demand rows come first: the relay keeps at most 32 proxy rows for each Claude home, in this order, and an agent asked
+    // for exactly these sessions.
     remotePeers() {
       pruneOnDemand();
       const listed = others().filter(online).flatMap((state) => lists.get(state.member.machineId).peers.map((peer) => ({
@@ -551,7 +552,7 @@ export function createRelaySupervisor({ group, port, sourceToken, root = ROOT, e
         return state?.online && !listedLive(entry, state) ? [{ machineId: entry.machineId, machineName: state.member.name, online: true,
           sessionId: entry.sessionId, name: entry.name, agent: 'claude', status: 'idle', remoteControl: false }] : [];
       });
-      return { peers: [...listed, ...opened] };
+      return { peers: [...opened, ...listed] };
     },
     // `asb agent open-session` of a member session: when the member's read-only resolve answers ready, this one session gets a proxy
     // row. Nothing starts on the member. `sessionIds` are the native keys of the member row; the row takes the first UUID.

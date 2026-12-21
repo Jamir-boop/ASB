@@ -1157,6 +1157,11 @@ test('a message to an on-demand row goes on the exact path; a session that its m
   assert.deepEqual((await f.supervisor.peerDeliverExact(receiptControl(msgId), B + 'f'.repeat(48))).body, { api: 2, msgId, outcome: 'submitted' });
   assert.deepEqual(f.relay.calls.at(-1).body, { targetSessionId: ID2, sender: { machineId: B, sessionId: appId, name: 'Made-up task', mode: 'unknown', agent: 'claude' },
     control: { action: 'peer_message_status', orig_msg_id: msgId, status: 'delivered' } });
+  // With many listed sessions, the on-demand row comes first, so the relay's 32-row limit for each home never cuts it.
+  f.state.peers = Array.from({ length: 40 }, (_, index) => ({ sessionId: randomUUID(), name: `listed-${index}`, agent: 'claude', status: 'idle',
+    remoteControl: false }));
+  await until(() => f.supervisor.remotePeers().peers.length === 41, 7_000);
+  assert.equal(f.supervisor.remotePeers().peers[0].sessionId, appId);
   // Live on its member: the on-demand row stays out and a message takes the v1 path.
   f.state.peers = [{ sessionId: appId, name: 'live-task', agent: 'claude', status: 'busy', remoteControl: false }];
   // The next list poll (every 5 s).
