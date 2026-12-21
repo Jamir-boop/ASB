@@ -233,7 +233,7 @@ Each label from `asb connector pair --name <label>` is its own device (**Claude 
 
 ## Optional machine group
 
-The boards of all group machines can read and send chat text for supported sessions on each member. No phone switch is necessary. Phones and AI accounts still need the applicable phone switches on both machines. To stop sharing your chat with these boards, you must leave the group. With phone access off, ASB still listens for group requests on the selected private addresses. The board asks for text only while the pane is open. It does not save chat text on disk.
+The boards of all group machines can read and send chat text for supported sessions on each member. No phone switch is necessary. Phones and AI accounts still need the applicable phone switches on both machines. To stop sharing your chat with these boards, you must leave the group. With phone access off, ASB still listens for group requests on the selected private addresses. The board also shows the open questions and approvals of these sessions and can answer them, with no phone switch on this PC. The member's own switches still apply. The board asks for text only while the pane is open. It does not save chat text on disk.
 
 The machine group is off until you make one (`asb group invite`) or join one (`asb group join`). To create or join a group, turn on network access (`asb network enable <address>`), on the same private LAN, ZeroTier, or Tailscale addresses as phone access. Members talk directly to each other with mutual TLS 1.3. Each side pins the certificate of the other. ASB uses no cloud service and no network relay server.
 

@@ -274,7 +274,7 @@ async function engine(t, { store = createClaudeQuestions(), extraRows = [], code
   const post = (route, body, { headers = {}, raw } = {}) => fetch(base + route, { method: 'POST',
     headers: { origin: base, 'X-ASB-Source-Token': TOKEN, 'content-type': 'application/json', ...headers },
     body: raw ?? (body === undefined ? undefined : JSON.stringify(body)) });
-  const rows = async (query = '?text=1') => JSON.parse(await (await fetch(`${base}/api/dashboard${query}`)).text()).threads;
+  const rows = async (query = '?text=1', headers = {}) => JSON.parse(await (await fetch(`${base}/api/dashboard${query}`, { headers })).text()).threads;
   t.after(async () => { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); });
   return { home, server, port, base, post, rows, store, writeRegistry, row: `cli:${SESSION}` };
 }
@@ -363,7 +363,9 @@ test('the phone answers questions and approvals on a group member with no local 
   assert.equal((await row(hostRow, '')).question, undefined);
   assert.equal((await row(hostRow, '')).phoneRequest, undefined);
   phoneAnswer = false;
-  assert.equal((await row(hostRow)).question, undefined);
+  // The home answer switch gates a phone (the gateway sets the device header); a board caller still gets the member's request.
+  assert.equal((await viewer.rows('?text=1', { 'x-asb-phone-device-id': 'test' })).find((item) => item.id === hostRow).question, undefined);
+  assert.equal((await row(hostRow)).question.requestId, asked.requestId);
   phoneAnswer = true;
   const invalid = answer(asked.requestId, 'not an option');
   assert.equal((await viewer.post(answerRoute(hostRow), invalid)).status, 400);

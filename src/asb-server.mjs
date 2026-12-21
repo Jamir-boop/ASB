@@ -265,10 +265,11 @@ export function createAsbServer({
   // A next-step question uses the answer switch, like a question.
   const answerSwitch = (kind) => kind === 'approval' ? approveEnabled() : answerEnabled();
   // The open phone requests of a row: its hook records (an approval first, then a question), else the row's next-step card while the
-  // answer switch is on and the session asks no real AskUserQuestion (the card would answer the wrong question).
-  const phoneRequests = (row) => {
+  // answer switch is on and the session asks no real AskUserQuestion (the card would answer the wrong question). A board caller
+  // (`board`: no phone device header) gets a member row's records with no home switch; the member applies its own switches.
+  const phoneRequests = (row, board = false) => {
     const records = row[CLAUDE_QUESTION] || [];
-    if (records.length) return records.filter((record) => !row.remote || answerSwitch(record.kind));
+    if (records.length) return records.filter((record) => !row.remote || board || answerSwitch(record.kind));
     // A next-step card of a local row, from the build; a member row's card is its own record above.
     return row[NEXT_STEP]?.kind === 'next-step' && !row[REAL_QUESTION] && answerEnabled() ? [row[NEXT_STEP]] : [];
   };
@@ -642,11 +643,14 @@ export function createAsbServer({
     const thread = await findThreadForAction(threadId, kind === 'approval' && !memberRow);
     if (!thread) return localOnly || memberRow ? closedAnswer : { status: 404, body: { error: 'Thread not found' } };
     if (localOnly && thread.remote) return closedAnswer;
+    // A board caller answers a member row with no home switch: the member route applies the member's own switches and checks.
+    const remoteBoard = thread.remote === true && !localOnly && !Object.hasOwn(headers, 'x-asb-phone-device-id');
+    const switchOn = remoteBoard || answerSwitch(kind);
     // A next-step card while the session asks a real AskUserQuestion: the reply would go into that question.
     if (kind === 'question' && thread[REAL_QUESTION] && thread[NEXT_STEP]?.requestId === body.requestId) return nextStepHeld;
     // A next-step question: the answer is the reply text, and its checks run in the contract order. A member's card goes to the
     // member's own route, which runs the same checks with its own switch, liveness, relay, and in-flight list.
-    const nextStep = kind === 'question' && answerEnabled() ? nextStepCard(thread) : null;
+    const nextStep = kind === 'question' && switchOn ? nextStepCard(thread) : null;
     if (nextStep && nextStep.requestId === body.requestId) {
       const reply = nextStepReply(nextStep.questions, body.answers);
       if (!reply) return invalidAnswer;
@@ -655,7 +659,7 @@ export function createAsbServer({
       return answerNextStep(thread, reply, body.requestId, givenDevice ?? answerDevice(headers));
     }
     // A row can have an open question and an open approval: the request ID and its kind pick one.
-    const requests = answerSwitch(kind) ? thread[CLAUDE_QUESTION] || [] : [];
+    const requests = switchOn ? thread[CLAUDE_QUESTION] || [] : [];
     const open = requests.find((record) => record.kind === kind && record.requestId === body.requestId);
     if (!open) {
       // A member keeps its own records: with another open request of this kind there, the member says if this one was replaced.
@@ -1566,11 +1570,12 @@ export function createAsbServer({
           // The phone UI takes request cards and canMessage from these rows, not from hello. Cache by rights, never by device.
           const hideAnswer = Boolean(phoneDenial(request.headers, 'answer'));
           const hideApprove = Boolean(phoneDenial(request.headers, 'approve'));
-          const requests = (row) => phoneRequests(row).filter(({ kind }) => kind === 'approval' ? !hideApprove : !hideAnswer);
+          const requests = (row) => phoneRequests(row, !phoneVariant).filter(({ kind }) => kind === 'approval' ? !hideApprove : !hideAnswer);
           pruneAgyNotes();
           const drops = sendTextReady() && undelivered.size ? undelivered : null;
           const key = `${+hideAnswer}${+hideApprove}${+hideMessage}${+Boolean(drops)}${phoneVariant}`;
-          const questions = questionTexts(dashboard, phoneRequests);
+          // The board's records are a superset of a phone's, so a change of either moves the hash.
+          const questions = questionTexts(dashboard, (row) => phoneRequests(row, true));
           if (savedQuestions !== questions) {
             savedQuestions = questions;
             savedTextLists.clear();

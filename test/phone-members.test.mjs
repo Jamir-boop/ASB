@@ -16,7 +16,7 @@ import { createMachineGroup, groupPath, saveGroup } from '../src/machine-group.m
 import { EXPORT_FIELDS, exportBody, exportLocalSessions, mergePeerRows, peerRequest, validExport } from '../src/machine-peers.mjs';
 import { MAX_FILE_BYTES } from '../src/phone-files.mjs';
 import { createPhoneGateway, phoneSettingsPath, phoneTlsDir } from '../src/phone-gateway.mjs';
-import { buildSwitchboardDashboard, createSwitchboardServer, MEMBER_PHONE_CHAT, MEMBER_PHONE_MESSAGE, NEXT_STEP } from '../src/switchboard.mjs';
+import { buildSwitchboardDashboard, CLAUDE_QUESTION, createSwitchboardServer, MEMBER_PHONE_CHAT, MEMBER_PHONE_MESSAGE, NEXT_STEP } from '../src/switchboard.mjs';
 import { freePort, phoneSessionId, fakeTimers, tlsTest } from './helpers.mjs';
 
 
@@ -462,6 +462,67 @@ test('the gateway chat route forwards a member row only with the home sendText a
     assert.deepEqual([refused.status, await refused.json()], [404, { error: 'No chat for this session.' }], `${sendText} ${chat}`);
     assert.equal(forwarded.length, count);
   }
+});
+
+test('a board caller sees and answers member requests with the home switches off; a phone and a local row keep the switches', async (t) => {
+  const { createAsbServer } = await import('../src/asb-server.mjs');
+  const memberQuestions = createClaudeQuestions();
+  const localQuestions = createClaudeQuestions();
+  const questions = [{ header: 'Steps', question: 'Which made-up steps?', multiSelect: true, allowOther: true,
+    options: ['Lint', 'Test'].map((label) => ({ label, description: `Run ${label}.` })) }];
+  const approvalBody = { kind: 'tool', title: 'Run a made-up command?', display: [{ label: 'Command', text: 'echo synthetic', mono: true }], note: false };
+  const slot = { provider: 'claude', sessionKey: 'synthetic' };
+  const question = memberQuestions.open({ ...slot, questions });
+  const approval = memberQuestions.open({ ...slot, approval: approvalBody });
+  const localQuestion = localQuestions.open({ ...slot, questions });
+  const remoteId = memberRow(MEMBER);
+  const remote = { id: remoteId, machineId: MEMBER, provider: 'claude-desktop-code', surface: 'app', remote: true, title: 'Member',
+    updatedAtMs: 1, [CLAUDE_QUESTION]: memberQuestions.openRecords() };
+  const local = { ...desktopRow(), [CLAUDE_QUESTION]: localQuestions.openRecords() };
+  const forwarded = [];
+  // The home answer and approve switches are off (the defaults).
+  const server = createAsbServer({ sourceToken: TOKEN, dashboardWatchPaths: [], claudeQuestions: localQuestions,
+    loadDashboard: async () => ({ threads: [remote, local], providers: [] }),
+    machineGroup: { answerMember: async (thread, body) => { forwarded.push([thread.id, body]); return { status: 200, body: { answered: true } }; } } });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); return new Promise((resolve) => server.close(resolve)); });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const phone = { 'x-asb-phone-device-id': 'phone-1' };
+  const rows = async (headers = {}) => Object.fromEntries((await (await fetch(`${base}/api/dashboard?text=1`, { headers })).json()).threads
+    .map((row) => [row.id, row]));
+  const answer = async (id, body, headers = {}) => {
+    const reply = await fetch(`${base}/api/threads/${encodeURIComponent(id)}/answer`, { method: 'POST',
+      headers: { 'content-type': 'application/json', origin: base, ...headers }, body: JSON.stringify(body) });
+    return [reply.status, await reply.json()];
+  };
+  const questionAnswer = { requestId: question.requestId, answers: [{ selected: ['Lint', 'Test'] }] };
+  const allow = { requestId: approval.requestId, decision: 'allow' };
+  // 1. The board gets the member row's question and approval with the phone fields.
+  const board = await rows();
+  const records = memberQuestions.openRecords();
+  const record = (kind) => records.find((item) => item.kind === kind);
+  assert.deepEqual(board[remoteId].question, { requestId: question.requestId, questions: record('question').questions });
+  assert.deepEqual(board[remoteId].approval, { requestId: approval.requestId, ...record('approval').approval });
+  assert.deepEqual(board[remoteId].question.questions.map((item) => item.options.map((option) => option.label)), [['Lint', 'Test']]);
+  // 2. A phone caller with the home switches off gets neither, and its answers go nowhere.
+  const phoneRows = await rows(phone);
+  assert.deepEqual(['question' in phoneRows[remoteId], 'approval' in phoneRows[remoteId]], [false, false]);
+  assert.deepEqual(await answer(remoteId, questionAnswer, phone), [409, { error: 'This question is closed.' }]);
+  assert.deepEqual(await answer(remoteId, allow, phone), [409, { error: 'This question is closed.' }]);
+  assert.equal(forwarded.length, 0);
+  // 1. The board answers both; the member gets the exact bodies.
+  assert.deepEqual(await answer(remoteId, questionAnswer), [200, { answered: true }]);
+  assert.deepEqual(await answer(remoteId, allow), [200, { answered: true }]);
+  assert.deepEqual(forwarded, [[remoteId, questionAnswer], [remoteId, allow]]);
+  // The home still checks the body before it forwards.
+  assert.deepEqual(await answer(remoteId, { requestId: question.requestId, answers: [{ selected: ['Deploy'] }] }), [400, { error: 'Invalid answer.' }]);
+  assert.equal(forwarded.length, 2);
+  // 3. A local row keeps today's rules for both callers: the record is listed, and the answer switch off closes the answer.
+  assert.equal(board[local.id].question.requestId, localQuestion.requestId);
+  assert.equal(phoneRows[local.id].question.requestId, localQuestion.requestId);
+  const localAnswer = { requestId: localQuestion.requestId, answers: [{ selected: ['Lint'] }] };
+  for (const headers of [{}, phone]) assert.deepEqual(await answer(local.id, localAnswer, headers), [409, { error: 'This question is closed.' }]);
+  assert.equal(localQuestions.openRecords().length, 1);
 });
 
 test('the message peer body takes the same device rules: a non-string or bad name is 400 Invalid message', async (t) => {
