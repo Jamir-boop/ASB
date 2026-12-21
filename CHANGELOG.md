@@ -4,6 +4,7 @@ ASB has its own release series.
 
 ## Unreleased
 
+- Changed: Board chat groups messages by sender and day, counts new messages while you read, keeps drafts per session, and lets you retry, edit, or dismiss a failed send.
 - Added: Click a session with chat on another machine to read and reply in the board. The boards of all group machines can read and send chat text for supported sessions on each member. No phone switch is necessary. Phones and AI accounts still need the applicable phone switches on both machines.
 - Changed: ASB Bridge `0.15.5` uses `user` for messages from the board and phone. Chat shows these as your turns. AI accounts keep their labels.
 - Added: In the board Filters popover, each profile row has an **Only** button that shows only that profile. With 2 or more machines, you can fold the profiles of a machine. The board keeps the folded machines in `layout.json` (`foldedMachines`).

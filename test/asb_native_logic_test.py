@@ -715,8 +715,8 @@ class ProfileSyncChecks(unittest.TestCase):
     def test_remote_chat_android_constants(self):
         folder = SOURCE.parents[1] / "android/app/src/main/java/local/asb/companion/ui"
         android = "\n".join((folder / file).read_text() for file in ("ChatScreen.kt", "Composer.kt"))
-        names = """CHAT_NONE CHAT_FAILED CHAT_REFRESH_FAILED CHAT_EMPTY CHAT_OLDER CHAT_TURN_CUT JUMP_TO_LATEST
-            JUMP_TO_LATEST_NEW_REPLY SEND_ONLY_NOTE CHAT_POLL_MS CHAT_POLL_FAST_MS CHAT_HISTORY_LIMIT MESSAGE_LIMIT
+        names = """CHAT_NONE CHAT_FAILED CHAT_REFRESH_FAILED CHAT_EMPTY CHAT_OLDER CHAT_TURN_CUT
+            SEND_ONLY_NOTE CHAT_POLL_MS CHAT_POLL_FAST_MS CHAT_HISTORY_LIMIT MESSAGE_LIMIT
             AGY_MESSAGE_LIMIT DRAFT_LIMIT DRAFT_CUT_NOTICE MESSAGE_SENT MESSAGE_SENT_WORKING MESSAGE_SENT_AT_PROMPT
             MESSAGE_FAILED MESSAGE_REFUSED_NOT_LIVE MESSAGE_SENDING"""
         for name in names.split():
@@ -727,6 +727,14 @@ class ProfileSyncChecks(unittest.TestCase):
         self.assertEqual(asb.draft_notes(4000, 4000), ("4,000 / 4,000 · Limit reached", ""))
         self.assertEqual(asb.draft_notes(4001, 4000), ("4,001 / 4,000", "Shorten to 4,000 characters to send."))
 
+    def test_chat_dates(self):
+        today = datetime(2026, 11, 18).date()
+        for day, heading, tooltip in [(18, "Today", "09:25"), (17, "Yesterday", "Tue 09:25"),
+                                      (16, "Monday", "Mon 09:25"), (10, "10 Nov", "10 Nov 09:25")]:
+            stamp = datetime(2026, 11, day, 9, 25)
+            self.assertEqual(asb.chat_day(stamp.date(), today), heading)
+            self.assertEqual(asb.chat_time(stamp, today), tooltip)
+
     def test_remote_chat_history_and_runs(self):
         turns = [{"role": "assistant", "text": str(i)} for i in range(301)]
         tools = [{"role": "tool", "state": "failed"}, {"role": "tool", "state": "stopped"}, {"role": "tool", "more": 3}]
@@ -734,15 +742,15 @@ class ProfileSyncChecks(unittest.TestCase):
         self.assertEqual(asb.chat_entries(turns[:1] + tools + turns[1:2]), [turns[0], tools, turns[1]])
         self.assertEqual(asb.chat_moved(turns[:30], turns[2:32]), turns[:2])
         self.assertEqual(asb.fit_chat_history(turns[:271], turns[271:], "cursor", False), (turns[1:271], None, True))
-        self.assertFalse(asb.chat_has_reply(turns, turns[-1:] + tools + [{"role": "peer", "fromPhone": True}]))
-        self.assertTrue(asb.chat_has_reply(turns, turns[-1:] + [{"role": "peer"}]))
+        self.assertFalse(asb.chat_new_count(turns, turns[-1:] + tools + [{"role": "peer", "fromPhone": True}]))
+        self.assertTrue(asb.chat_new_count(turns, turns[-1:] + [{"role": "peer"}]))
 
     def test_remote_chat_responses(self):
         base, path = "http://127.0.0.1:1", "/api/threads/member/"
         with patch.dict(SCOPE, {"LOCAL_HTTP": Mock(open=Mock(return_value=Reply(b'{"sent":true}')))}):
             self.assertTrue(asb.request_json(base, path + "message", "POST", {})["sent"])
         retry = asb.MESSAGE_FAILED
-        for action, status, expected in [("message", 503, "Member error"), ("message", None, retry), ("message", 409, "Member error"),
+        for action, status, expected in [("message", 503, retry), ("message", None, retry), ("message", 409, "Member error"),
                                          ("chat", 404, asb.CHAT_NONE), ("chat", 503, "Cannot load the chat. Retrying.")]:
             failure = SCOPE["HTTPError"](base + path, status, "Error", {}, io.BytesIO(b'{"error":"Member error"}')) if status else OSError()
             with patch.dict(SCOPE, {"LOCAL_HTTP": Mock(open=Mock(side_effect=failure))}), self.assertRaises(RuntimeError) as caught:
