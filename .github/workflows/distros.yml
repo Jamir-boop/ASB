@@ -79,7 +79,9 @@ jobs:
             arch) refresh='pacman -Syu --noconfirm' ;;
             alpine) refresh='apk update' ;;
             void) refresh='xbps-install -Syu xbps' ;;
-            fedora|opensuse) refresh=':' ;;
+            fedora) refresh=':' ;;
+            # The repo-oss metadata fetch of this job hung 4 times until the 15-minute job timeout: bounded tries, then fail.
+            opensuse) refresh='ok=0; for try in 1 2 3; do if timeout 120 zypper --non-interactive refresh; then ok=1; break; fi; sleep 10; done; [ "$ok" = 1 ]' ;;
             *) echo "No index update for $FAMILY." >&2; exit 1 ;;
           esac
           case "$NODE_ROUTE" in
