@@ -4,10 +4,11 @@ ASB has its own release series.
 
 ## Unreleased
 
+- Fixed: The connector replies for `open_session` and `send_message` now say that only a message in the app starts a closed Claude Desktop session. `board` shows `app-not-started` for that session.
 - Fixed: Since October 2026, no message from a phone, AI account, or machine group member reached a Claude Code CLI session when linked Claude profiles shared one sessions folder. These messages now reach the session.
 - Fixed: A resume of a Claude Code CLI session from the default `~/.claude` home no longer starts Claude as a first run. ASB starts it without `CLAUDE_CONFIG_DIR`, so Claude reads `~/.claude.json`.
 - Added: A paired phone or AI account can start a closed CLI session (Claude Code CLI, Codex CLI, agy, mcode, or Pi) in a new terminal window on the PC. The phone gateway forwards the body `{"via":"resume"}` of `POST /phone/v1/threads/<id>/open` to the engine (before, it refused it). Phone dashboard rows have `canResume`. The connector `board` tool gives `can_resume`, and `open_session` resumes such a row (at most 6 an hour for each account).
-- Added: The connector tool `open_session` opens a session on the PC, as `Open on PC` on the phone does. It takes a board row ID or an `asb:` reference. The `board` tool gives `can_open` and `message_reason` for each row. When `send_message` gets the not-live refusal, its text tells the account to call `open_session`. `send_message` never opens a session by itself. `open_session` cannot wake a closed Claude Desktop session: Claude Desktop starts a session only when you select it on the PC.
+- Added: The connector tool `open_session` opens a session on the PC, as `Open on PC` on the phone does. It takes a board row ID or an `asb:` reference. The `board` tool gives `can_open` and `message_reason` for each row. When `send_message` gets the not-live refusal, its text tells the account to call `open_session`. `send_message` never opens a session by itself. `open_session` cannot wake a closed Claude Desktop session: Claude Desktop starts a session only when you send a message in it in the app.
 - Fixed: ASB Bridge `0.15.4` keeps MiniMax Code sessions reachable after mcode closes the idle MCP server.
 - Fixed: Waiting agy and mcode messages survive a receiver restart.
 - Fixed: A message that a keeper types into an idle mcode session now ends delivered, not unknown, so senders do not send it again.

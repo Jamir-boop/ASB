@@ -155,7 +155,7 @@ tlsTest('asb connector pair makes a device that can read and send messages but n
     description: 'The id of a board row, or the asb: reference of that session.' } }, required: ['session_id'], additionalProperties: false });
   assert.deepEqual(listed.json.result.tools[2].annotations,
     { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false });
-  assert.match(described.open_session, /cannot wake a closed Claude Desktop session/);
+  assert.match(described.open_session, /open_session cannot make it take messages/);
   assert.match(hello.json.result.instructions, /open_session opens or wakes a session that is not live/);
   assert.deepEqual(listed.json.result.tools[3].annotations,
     { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false });
@@ -250,9 +250,8 @@ tlsTest('open_session opens a board row on the PC through the phone open route, 
     assert.deepEqual(await call('open_session', { session_id }), { isError: false, text: opened });
   }
   assert.deepEqual(opens, Array.from({ length: 3 }, () => ({ id: 'row-done', body: undefined })));
-  // A Claude Desktop row: the app starts the session only when the owner selects it.
-  assert.deepEqual(await call('open_session', { session_id: 'row-approval' }), { isError: false, text: `${opened} Claude Desktop starts this `
-    + 'session only when the owner selects it on the PC, so it may not take messages until then.' });
+  assert.deepEqual(await call('open_session', { session_id: 'row-approval' }),
+    { isError: false, text: 'Opened on the PC. The session is live; send_message can reach it.' });
   assert.equal(opens.length, 4);
   // A row of another machine, a row with no way to open, and an unknown id never reach the open route.
   requests.length = 0;
@@ -277,7 +276,7 @@ test('open_session reports the open replies of ASB', async (t) => {
   const routes = [];
   const server = createConnector({ schema: 2, port: 4631, connectors: { default: entry } }, { request: async (gateway, route, options) => {
     routes.push([route, options?.body]);
-    if (route === '/phone/v1/dashboard') return { status: 200, body: { threads: [{ id: 'row', canOpen: true }] } };
+    if (route === '/phone/v1/dashboard') return { status: 200, body: { threads: [{ id: 'row', canOpen: true, provider: 'claude-desktop-code', surface: 'app' }] } };
     if (answer instanceof Error) throw answer;
     return answer;
   } });
@@ -285,6 +284,12 @@ test('open_session reports the open replies of ASB', async (t) => {
   t.after(() => close(server));
   const call = async () => (await (await fetch(`http://127.0.0.1:${port}/mcp/${entry.secret}`, { method: 'POST',
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'open_session', arguments: { session_id: 'row' } } }) })).json()).result;
+  answer = { status: 200, body: { opened: true } };
+  const opened = await call();
+  assert.equal(opened.isError, false);
+  assert.equal(opened.content[0].text, 'Opened in the app on the PC. The app shows this Claude Desktop session but starts it only when the owner sends a message in it there, '
+    + 'so send_message cannot reach it until then. Do not poll board for it; ask the owner to send a message in the app.');
+  routes.length = 0;
   const replies = [[{ status: 200, body: { opened: false } }, 'ASB did not open the session.'],
     [{ status: 500, body: { error: 'Failed to open thread', detail: 'busy' } }, 'busy'],
     [{ status: 404, body: { error: 'Thread not found.' } }, 'Thread not found.'], [{ status: 502, body: null }, 'ASB returned HTTP 502.'],
@@ -430,7 +435,17 @@ test('a send that ASB did not confirm is not reported as not sent', async (t) =>
   const config = { schema: 2, port: 4631, connectors: { default: entry } };
   let fail = Object.assign(new Error('ASB did not answer in time.'), { sent: true });
   let answer = null;
-  const server = createConnector(config, { request: async () => { if (answer) return answer; throw fail; } });
+  const routes = [];
+  let threads = [{ id: 'row', provider: 'codex' }, { id: 'app', provider: 'claude-desktop-code', surface: 'app', compactReference: 'asb:a211/app00000' }];
+  const server = createConnector(config, { request: async (gateway, route) => {
+    routes.push(route);
+    if (route === '/phone/v1/dashboard') {
+      if (!threads) throw fail;
+      return { status: 200, body: { threads } };
+    }
+    if (answer) return answer;
+    throw fail;
+  } });
   const port = await listen(server);
   t.after(() => close(server));
   const call = async (name, args) => (await (await fetch(`http://127.0.0.1:${port}/mcp/${entry.secret}`, { method: 'POST',
@@ -441,10 +456,22 @@ test('a send that ASB did not confirm is not reported as not sent', async (t) =>
   // The engine asks for a second try with the same message ID, which this tool cannot give.
   answer = { status: 503, body: { error: 'Not confirmed. Try again: the session gets it only once.' } };
   assert.match((await call('send_message', { session_id: 'row', text: 'Hello' })).content[0].text, /may have arrived/);
-  // send_message never opens the session; it names the tool that can.
+  const board = '/phone/v1/dashboard';
+  assert.ok(!routes.includes(board));
   answer = { status: 409, body: { error: 'Open the session on the PC to send a message.' } };
-  assert.equal((await call('send_message', { session_id: 'row', text: 'Hello' })).content[0].text,
-    'Open the session on the PC to send a message. Call open_session with this session_id, then call board until can_message is true.');
+  const hint = 'Open the session on the PC to send a message. Call open_session with this session_id, then call board until can_message is true.';
+  const notStarted = 'This Claude Desktop session is not started. The app starts it only when the owner sends a message in it on the PC. open_session cannot start it.';
+  const appMessage = '/phone/v1/threads/app/message';
+  for (const [session_id, expected, requests] of [['row', hint, ['/phone/v1/threads/row/message', board]],
+    ['app', notStarted, [appMessage, board]], ['asb:a211/app00000', notStarted, [board, appMessage]]]) {
+    routes.length = 0;
+    const reply = await call('send_message', { session_id, text: 'Hello' });
+    assert.equal(reply.isError, true);
+    assert.equal(reply.content[0].text, expected);
+    assert.deepEqual(routes, requests);
+  }
+  threads = null;
+  assert.equal((await call('send_message', { session_id: 'app', text: 'Hello' })).content[0].text, hint);
   answer = { status: 409, body: { error: 'Two session lists on this PC name this session. ASB cannot tell which one gets the message.' } };
   assert.equal((await call('send_message', { session_id: 'row', text: 'Hello' })).content[0].text, answer.body.error);
   answer = { status: 409, body: { error: 'This session cannot take typing from the phone. Send it on the PC. Run the session in kitty or tmux to send from the phone.' } };
@@ -653,6 +680,13 @@ test('a connector file that is not valid stops pair and keeps its secrets', asyn
   assert.equal(await main(['pair'], { env, platform: 'linux', print: () => {}, printError: (line) => err.push(line) }), 1);
   assert.match(err.join('\n'), /is not a valid connector file/);
   assert.equal(await readFile(connectorPath(env, 'linux'), 'utf8'), '{"schema":2,"port":4631,"connectors":{"Bad Label":{}}}');
+});
+
+test('boardSummary gives only a closed Claude Desktop app row the app-not-started reason', () => {
+  const app = { id: 'app', provider: 'claude-desktop-code', surface: 'app', messageReason: 'not-live' };
+  const { sessions } = boardSummary({ threads: [app, { ...app, id: 'cli', provider: 'claude-code-cli', surface: 'cli' },
+    { ...app, id: 'desktop-cli', surface: 'cli' }, { ...app, id: 'live', canMessage: true }, { ...app, id: 'relay', messageReason: 'relay' }] });
+  assert.deepEqual(sessions.map((row) => row.message_reason), ['app-not-started', 'not-live', 'not-live', 'not-live', 'relay']);
 });
 
 test('boardSummary caps the rows and survives a dashboard without rows', () => {

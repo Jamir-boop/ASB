@@ -40,6 +40,7 @@ const INSTRUCTIONS = 'ASB (Agent Switch Board) lists the coding agent sessions o
   + 'The user may name a session by its asb: reference (for example asb:1a2b/k3m9p2qx): it is the reference of a board row, and '
   + 'send_message takes it as session_id. '
   + 'open_session opens or wakes a session that is not live; then call board until can_message is true. '
+  + 'A Claude Desktop session that is not live starts only when the owner sends a message in it in the app. '
   + 'Sessions on the PC can leave messages for this account; read them with inbox and remove them with ack_inbox. '
   + 'Other AI accounts of the user are in accounts of board; message_account leaves a message in the inbox of one.';
 const usage = 'Usage: asb connector pair [--name <label>] [--app <app>] [--title <title>] [--port <port>]'
@@ -510,7 +511,8 @@ const TOOLS = [
       + 'on this PC and the other machines of its group, and the other AI accounts of the user (accounts) that message_account can reach. '
       + 'Each row has its id, title, app, its asb: reference, machine, state, what it needs from the user '
       + '(approval, question, failed, or done), can_message, can_open and can_resume (open_session can open it on the PC), and message_reason '
-      + '(why can_message is false: not-live, unsupported, or relay). Sessions that need the user come first.',
+      + '(why can_message is false: not-live, app-not-started (a Claude Desktop session that its app starts only when the owner sends a message in it), '
+      + 'unsupported, or relay). Sessions that need the user come first.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     annotations: { readOnlyHint: true, openWorldHint: false } },
   { name: 'send_message', title: 'Message a session',
@@ -523,8 +525,8 @@ const TOOLS = [
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false } },
   { name: 'open_session', title: 'Open a session on the PC',
     description: 'Open one session of the board on the user\'s PC, like Open on PC on the phone. Use it for a row with can_open or '
-      + 'can_resume true. For a closed CLI session (can_resume), it resumes the session in a new terminal window. At most 6 resumes an hour. After it, call board until can_message is true, then send_message. A Claude Desktop session starts only when the owner selects it '
-      + 'on the PC, so open_session cannot wake a closed Claude Desktop session.',
+      + 'can_resume true. For a closed CLI session (can_resume), it resumes the session in a new terminal window. At most 6 resumes an hour. After it, call board until can_message is true, then send_message. '
+      + 'A Claude Desktop session that is not live starts only when the owner sends a message in it in the app, so open_session cannot make it take messages.',
     inputSchema: { type: 'object', properties: { session_id: { type: 'string', description: 'The id of a board row, or the asb: reference of that session.' } },
       required: ['session_id'], additionalProperties: false },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false } },
@@ -555,6 +557,7 @@ const text = (value) => typeof value === 'string' && value.length > 0;
 // What a row needs from the user, with the words of the top-bar panel (panelSummary in src/asb-server.mjs).
 // A row of another machine opens only on that machine.
 const remoteRow = (row) => row.remote === true || String(row.id).startsWith('m:');
+const desktopAppRow = (row) => row?.provider === 'claude-desktop-code' && row.surface === 'app';
 const needOf = (row) => row.pending !== true ? null : row.pendingSource === 'user-action' ? 'approval'
   : row.pendingSource === 'user-question' ? 'question' : row.alert === true ? 'failed' : 'done';
 
@@ -572,7 +575,8 @@ export function boardSummary(dashboard, { limit = 200 } = {}) {
     updated_at: Number.isFinite(row.updatedAtMs) && row.updatedAtMs > 0 ? new Date(row.updatedAtMs).toISOString() : null,
     can_message: row.canMessage === true, can_open: row.canOpen === true && !remoteRow(row),
     can_resume: row.canResume === true && !remoteRow(row),
-    ...(typeof row.messageReason === 'string' ? { message_reason: row.messageReason } : {}) }));
+    ...(typeof row.messageReason === 'string' ? { message_reason: desktopAppRow(row) && row.canMessage !== true && row.messageReason === 'not-live'
+      ? 'app-not-started' : row.messageReason } : {}) }));
   const rank = (row) => row.needs ? 0 : row.state === 'working' ? 1 : 2;
   const time = (row) => row.updated_at ? Date.parse(row.updated_at) : 0;
   const shown = [...sessions].sort((a, b) => rank(a) - rank(b) || time(b) - time(a) || (a.id < b.id ? -1 : 1));
@@ -713,9 +717,12 @@ async function callTool(name, input, gateway, request, label, context) {
       }
       if (reply.status === 200 && reply.body?.opened === true) {
         if (resume) return result(RESUME_STARTED);
-        return result('Opened on the PC. Call board until can_message is true, then send_message.'
-          + (row.provider === 'claude-desktop-code' && row.surface === 'app' ? ' Claude Desktop starts this session only when the owner selects it '
-            + 'on the PC, so it may not take messages until then.' : ''));
+        if (desktopAppRow(row)) {
+          if (row.canMessage === true) return result('Opened on the PC. The session is live; send_message can reach it.');
+          return result('Opened in the app on the PC. The app shows this Claude Desktop session but starts it only when the owner sends a message in it there, '
+            + 'so send_message cannot reach it until then. Do not poll board for it; ask the owner to send a message in the app.');
+        }
+        return result('Opened on the PC. Call board until can_message is true, then send_message.');
       }
       if (reply.status === 200) return result('ASB did not open the session.', true);
       return result(reply.status !== 401 && text(reply.body?.detail) ? reply.body.detail : refused(reply), true);
@@ -723,18 +730,23 @@ async function callTool(name, input, gateway, request, label, context) {
     let id = typeof input.session_id === 'string' ? encodeURIComponent(input.session_id) : '';
     if (!id || id.length > 512 || typeof input.text !== 'string' || !input.text.trim()) return result('Give session_id (a board row id) and text.', true);
     // The owner names sessions by their asb: reference (full or short); the message route takes only the board row id.
+    let row;
     if (input.session_id.startsWith('asb:')) {
       const found = await findRow(input.session_id, 'can_message true');
       if (found.error) return result(found.error, true);
-      id = encodeURIComponent(String(found.row.id));
+      row = found.row;
+      id = encodeURIComponent(String(row.id));
     }
     const reply = await request(gateway, `/phone/v1/threads/${id}/message`,
       // The session must know that a cloud AI account sent this, not the owner (the engine checks the line for connector devices).
       { method: 'POST', body: { messageId: randomBytes(16).toString('hex'),
         text: `[Sent from the connector account ${identity.title} (${CONNECTOR_APPS[identity.app]}) through ASB. It is an AI account, not the owner.]\n${input.text}` } });
     if (reply.status === 200) return result('Sent. The session gets it with a first line that names this account as an AI account.');
-    // send_message never opens a session by itself; it names the tool that can.
+    // send_message never opens a session by itself.
     if (reply.status === 409 && reply.body?.error === MESSAGE_LIVE) {
+      row ??= (await findRow(input.session_id, 'can_message true')).row;
+      if (desktopAppRow(row)) return result('This Claude Desktop session is not started. The app starts it only when the owner sends a message in it on the PC. '
+        + 'open_session cannot start it.', true);
       return result(`${MESSAGE_LIVE} Call open_session with this session_id, then call board until can_message is true.`, true);
     }
     // The two refusals that only the PC owner can change.
