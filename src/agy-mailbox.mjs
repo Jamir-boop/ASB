@@ -45,6 +45,7 @@ export async function readAgyMailboxFile(file) {
 
 export const takeAgyMailbox = (hook, env = process.env) => takeMailbox(hook, { dir: agyMailboxDir(env), idPattern: AGY_UUID });
 
+// `idPattern` is the session ID format; the message ID is always a Bridge input UUID.
 // The rename is the claim. If the host withdrew first, the hook cannot read or continue the message.
 export async function takeMailbox(hook, { dir, idPattern }) {
   const id = hook.conversationId;
@@ -63,7 +64,7 @@ export async function takeMailbox(hook, { dir, idPattern }) {
     const file = await readAgyMailboxFile(claim);
     if (!file || Date.now() - file.at >= AGY_MAILBOX_TTL_MS) return null;
     value = JSON.parse(file.text);
-    if (typeof value?.id !== 'string' || !idPattern.test(value.id) || !safeAgyText(value.text)) return null;
+    if (typeof value?.id !== 'string' || !AGY_UUID.test(value.id) || !safeAgyText(value.text)) return null;
   } finally { await fs.unlink(claim); }
   await fs.writeFile(guard, '', { flag: 'wx', mode: 0o600 });
   const temporary = `${base}.msg.${randomUUID()}.tmp`;

@@ -223,3 +223,23 @@ test('the live mcode renames its process to minimax-code, and the hook still fin
     { env: {}, dir, read: mcodeTree(402, '6000000', 'minimax-code\0'), platform: 'linux', nowMs: 3000 });
   assert.deepEqual([record.agyPid, record.agyStartTicks, record.kittyWindowId], [402, '6000000', KITTY.kittyWindowId]);
 });
+
+test('the mcode Stop hook takes a Bridge message with a UUID ID once, names it in .taken, and refuses other IDs', async (t) => {
+  const runtime = await temp(t);
+  const dir = path.join(runtime, 'asb-mcode-mailbox');
+  await mkdir(dir, { mode: 0o700 });
+  const base = path.join(dir, ID), input = '16a48bd1-8ff3-41c6-8c77-fd1124d4aa7a', text = '[ASB Bridge peer message from fixture.]\nMade-up';
+  const put = (id) => writeFile(`${base}.msg`, JSON.stringify({ id, text }), { mode: 0o600 });
+  const stop = async () => (await runHook('Stop', {}, { env: { XDG_RUNTIME_DIR: runtime } })).output.join('');
+  await put(input);
+  assert.equal(await stop(), `${JSON.stringify({ decision: 'block', reason: text })}\n`);
+  assert.equal(await readFile(`${base}.taken`, 'utf8'), input);
+  assert.equal(await stop(), '{}\n'); // The continued guard of the first Stop.
+  assert.equal(await stop(), '{}\n');
+  for (const id of [ID, 'not-a-uuid']) {
+    await rm(`${base}.taken`, { force: true });
+    await put(id);
+    assert.equal(await stop(), '{}\n');
+    await assert.rejects(access(`${base}.taken`), { code: 'ENOENT' });
+  }
+});

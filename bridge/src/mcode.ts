@@ -224,7 +224,6 @@ async function main() {
   const server = keeping ? null : mcpServer(binding);
   const owner = keeping && file ? await file.published() : undefined;
   if (keeping && (!owner || owner.pid !== process.pid || await (isWindows() ? windowsProcessStart : agyProcessStart)(process.pid) !== owner.startTicks)) return;
-  if (!keeping) await file?.handover();
   let timer: ReturnType<typeof setInterval>;
   let closing = false;
   async function shutdown(disconnected = true) {
@@ -253,6 +252,8 @@ async function main() {
     server.server.onclose = disconnect;
     process.stdin.once('end', disconnect);
     await server.connect(new StdioServerTransport());
+    // mcode starts the turn that proves a keeper delivery only after this connect.
+    if (!closing) await file?.handover();
   }
   if (closing) return;
   timer = setInterval(update, 1000);
