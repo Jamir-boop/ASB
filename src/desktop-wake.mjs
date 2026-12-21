@@ -115,6 +115,8 @@ export function createDesktopWake({ platform = process.platform, env = process.e
   stallMs = 15 * 60_000, log = (line) => process.stderr.write(`ASB wake: ${line}\n`) } = {}) {
   const children = new Map();
   const pending = new Set();
+  // Sessions whose hidden process has its stdin closed but still runs: a message sent to it now would be lost.
+  const stopping = new Set();
   const starts = new Map();
 
   // A live process of the session in the profile registry (app or hidden), or any claude process with one of its IDs in its argv.
@@ -132,6 +134,7 @@ export function createDesktopWake({ platform = process.platform, env = process.e
     const end = (reason) => {
       if (ended) return;
       ended = true;
+      stopping.add(key);
       clearTimeout(grace);
       log(`session ${key.slice(0, 8)} ends: ${reason}.`);
       child.stdin.end();
@@ -183,7 +186,10 @@ export function createDesktopWake({ platform = process.platform, env = process.e
       ended = true;
       clearInterval(poll);
       clearTimeout(grace);
-      if (children.get(key) === child) children.delete(key);
+      if (children.get(key) === child) {
+        children.delete(key);
+        stopping.delete(key);
+      }
     });
   };
 
@@ -196,6 +202,7 @@ export function createDesktopWake({ platform = process.platform, env = process.e
       if (platform !== 'linux' || typeof cliSessionId !== 'string' || !UUID.test(cliSessionId)) return refused('ASB cannot wake this session.');
       if (path.resolve(configDir) !== config.configDir) return refused('The wake config is for another Claude profile.');
       const key = cliSessionId.toLowerCase();
+      if (stopping.has(key)) return refused('It is stopping. Try again in a moment.', 'busy');
       if (children.has(key)) return { result: 'live' };
       if (pending.has(key)) return refused('ASB is already starting this session.', 'busy');
       pending.add(key);

@@ -252,6 +252,33 @@ test('a message that shows only in the registry status at first keeps the proces
   assert.deepEqual(logs.map((line) => line.replace(/^session \S+ /, '')).slice(1), ['ends: the turn ended.']);
 });
 
+test('a stopping hidden process is never live: a wake waits for its exit, then starts a new one', linux, async (t) => {
+  const fixture = await setup(t);
+  await writeFile(path.join(fixture.home, 'mode.json'), JSON.stringify({ exitDelayMs: 1000 }));
+  const logs = [];
+  const wake = wakeFor(fixture, logs, { idleMs: 20_000 });
+  t.after(() => wake.close());
+  const config = await readWakeConfig({ dir: fixture.asbDir });
+  const args = { appDir: fixture.appDir, configDir: fixture.profile, config };
+  const row = desktopRow(fixture);
+  assert.equal((await wake.wake(row, args)).result, 'opened');
+  assert.ok(await until(async () => (await fixture.runs()).length === 1));
+  const [{ pid }] = await fixture.runs();
+  assert.ok(await until(async () => (await registryRecord(fixture.profile, pid).catch(() => null))?.messagingSocketPath));
+  // In the grace after the turn it still takes messages.
+  await sendTo(await registryRecord(fixture.profile, pid));
+  assert.equal((await wake.wake(row, args)).result, 'live');
+  assert.ok(await until(() => logs.some((line) => /ends: the turn ended/.test(line)), 5000));
+  // Its stdin is closed, but it runs and keeps its registry record: no live answer, no second process.
+  assert.ok(alive(pid));
+  assert.ok(await registryRecord(fixture.profile, pid));
+  assert.deepEqual(await wake.wake(row, args), { result: 'refused', message: 'It is stopping. Try again in a moment.', code: 'busy' });
+  assert.ok(await until(() => !alive(pid), 5000));
+  assert.ok(await until(async () => (await wake.wake(row, args)).result === 'opened', 3000));
+  assert.ok(await until(async () => (await fixture.runs()).length === 2));
+  assert.equal((await fixture.runs()).length, 2);
+});
+
 test('the hidden process ends when the engine process ends', linux, async (t) => {
   const fixture = await setup(t);
   const script = `

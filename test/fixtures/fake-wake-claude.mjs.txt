@@ -38,9 +38,10 @@ server.listen(socket, () => {
   register('idle');
 });
 process.stdin.on('data', () => {});
-process.stdin.on('end', () => {
+// `exitDelayMs`: the process keeps running, with its registry record, that long after its stdin closes.
+process.stdin.on('end', () => setTimeout(() => {
   rmSync(record, { force: true });
   server.close();
   appendFileSync(path.join(own, 'ends.jsonl'), `${JSON.stringify({ pid: process.pid })}\n`);
   process.exit(0);
-});
+}, mode.exitDelayMs ?? 0));

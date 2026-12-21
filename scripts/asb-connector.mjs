@@ -526,9 +526,7 @@ const TOOLS = [
   { name: 'open_session', title: 'Open a session on the PC',
     description: 'Open one session of the board on the user\'s PC, like Open on PC on the phone. Use it for a row with can_open or '
       + 'can_resume true. For a closed CLI session (can_resume), it resumes the session in a new terminal window. At most 6 resumes an hour. After it, call board until can_message is true, then send_message. '
-      + 'A Claude Desktop session that is not live starts only when the owner sends a message in it in the app, so open_session cannot make it take messages. '
-      + 'Only when its row has can_resume true, the PC owner turned on the ASB wake: open_session then starts it with no window for one turn, '
-      + 'and a session on the PC (not send_message) can message it.',
+      + 'A Claude Desktop session that is not live starts only when the owner sends a message in it in the app, so open_session cannot make it take messages.',
     inputSchema: { type: 'object', properties: { session_id: { type: 'string', description: 'The id of a board row, or the asb: reference of that session.' } },
       required: ['session_id'], additionalProperties: false },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false } },
@@ -576,7 +574,7 @@ export function boardSummary(dashboard, { limit = 200 } = {}) {
     ...(text(row.questionText) ? { question: row.questionText } : {}),
     updated_at: Number.isFinite(row.updatedAtMs) && row.updatedAtMs > 0 ? new Date(row.updatedAtMs).toISOString() : null,
     can_message: row.canMessage === true, can_open: row.canOpen === true && !remoteRow(row),
-    can_resume: (row.canResume === true || wakeRow(row)) && !remoteRow(row),
+    can_resume: row.canResume === true && !remoteRow(row),
     ...(typeof row.messageReason === 'string' ? { message_reason: desktopAppRow(row) && row.canMessage !== true && row.messageReason === 'not-live'
       ? 'app-not-started' : row.messageReason } : {}) }));
   const rank = (row) => row.needs ? 0 : row.state === 'working' ? 1 : 2;
@@ -603,10 +601,6 @@ const RESUMES_PER_HOUR = 6;
 // The engine refuses a second resume once the CLI process runs; kitty takes a moment to start it.
 const RESUME_STARTED = 'Started the session in a new terminal window on the PC. Do not call open_session for it again for 30 s. '
   + 'Call board until can_message is true, then send_message.';
-// A closed Claude Desktop row with the owner's wake config: ASB starts it with no window (src/desktop-wake.mjs).
-const WAKE_STARTED = 'Started the Claude Desktop session with no window on the PC. It stops after one turn, or after 30 s with no message. '
-  + 'send_message cannot reach it; a session on the PC can message it by its send name.';
-const wakeRow = (row) => desktopAppRow(row) && row.canWake === true && row.canMessage !== true;
 const BAD_ACCOUNT_INPUT = 'Give account (a label from accounts in board) and text.';
 
 async function messageAccount(input, label, { inboxDir, identity, deviceError, gateway, current, now, accountSends, events }) {
@@ -702,8 +696,7 @@ async function callTool(name, input, gateway, request, label, context) {
       const found = await findRow(sessionId, 'can_open or can_resume true');
       if (found.error) return result(found.error, true);
       const { row } = found;
-      const wake = wakeRow(row);
-      const resume = wake || (row.canOpen !== true && row.canResume === true);
+      const resume = row.canOpen !== true && row.canResume === true;
       if (remoteRow(row) || !(row.canOpen === true || resume)) {
         return result(`This session cannot be opened from here. ${remoteRow(row) ? 'It is on another machine; open it there.' : 'ASB has no way to open it on this PC.'}`, true);
       }
@@ -723,7 +716,7 @@ async function callTool(name, input, gateway, request, label, context) {
         if (resume && !(reply?.status === 200 && reply.body?.opened === true) && saved.includes(start)) saved.splice(saved.indexOf(start), 1);
       }
       if (reply.status === 200 && reply.body?.opened === true) {
-        if (resume) return result(wake ? WAKE_STARTED : RESUME_STARTED);
+        if (resume) return result(RESUME_STARTED);
         if (desktopAppRow(row)) {
           if (row.canMessage === true) return result('Opened on the PC. The session is live; send_message can reach it.');
           return result('Opened in the app on the PC. The app shows this Claude Desktop session but starts it only when the owner sends a message in it there, '
