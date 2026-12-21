@@ -318,7 +318,8 @@ test('open_session resumes a closed CLI row with via resume, at most 6 an hour f
   t.after(() => close(server));
   const call = async (session_id) => (await (await fetch(`http://127.0.0.1:${port}/mcp/${entry.secret}`, { method: 'POST',
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'open_session', arguments: { session_id } } }) })).json()).result;
-  const started = 'Started the session in a new terminal window on the PC. Call board until can_message is true, then send_message.';
+  const started = 'Started the session in a new terminal window on the PC. Do not call open_session for it again for 30 s. '
+    + 'Call board until can_message is true, then send_message.';
   assert.deepEqual(await call('asb:a211/closed00'), { content: [{ type: 'text', text: started }], isError: false });
   assert.deepEqual(opens, [['/phone/v1/threads/closed/open', { via: 'resume' }]]);
   // A row that can open opens plainly and never counts as a resume.
@@ -328,7 +329,10 @@ test('open_session resumes a closed CLI row with via resume, at most 6 an hour f
   for (const failed of [{ status: 500, body: { error: 'Failed to open thread', detail: 'busy' } }, { status: 200, body: { opened: false } },
     Object.assign(new Error('connect ECONNREFUSED'), { sent: false })]) {
     answer = failed;
-    assert.equal((await call('closed')).isError, true);
+    const reply = await call('closed');
+    assert.equal(reply.isError, true);
+    // A network error is a tool result, not an RPC error.
+    if (failed instanceof Error) assert.equal(reply.content[0].text, 'Cannot reach ASB on the PC: connect ECONNREFUSED');
   }
   answer = { status: 200, body: { opened: true } };
   for (let index = 0; index < 5; index += 1) assert.equal((await call('closed')).content[0].text, started);

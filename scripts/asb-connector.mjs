@@ -594,6 +594,9 @@ const CHECK_HEADER = 'x-asb-connector-check';
 const ACCOUNT_MESSAGES_PER_HOUR = 10;
 // open_session: at most 6 resumes of closed CLI sessions in any 60 minutes for each account. Each one starts a new terminal window.
 const RESUMES_PER_HOUR = 6;
+// The engine refuses a second resume once the CLI process runs; kitty takes a moment to start it.
+const RESUME_STARTED = 'Started the session in a new terminal window on the PC. Do not call open_session for it again for 30 s. '
+  + 'Call board until can_message is true, then send_message.';
 const BAD_ACCOUNT_INPUT = 'Give account (a label from accounts in board) and text.';
 
 async function messageAccount(input, label, { inboxDir, identity, deviceError, gateway, current, now, accountSends, events }) {
@@ -709,7 +712,7 @@ async function callTool(name, input, gateway, request, label, context) {
         if (resume && !(reply?.status === 200 && reply.body?.opened === true) && saved.includes(start)) saved.splice(saved.indexOf(start), 1);
       }
       if (reply.status === 200 && reply.body?.opened === true) {
-        if (resume) return result('Started the session in a new terminal window on the PC. Call board until can_message is true, then send_message.');
+        if (resume) return result(RESUME_STARTED);
         return result('Opened on the PC. Call board until can_message is true, then send_message.'
           + (row.provider === 'claude-desktop-code' && row.surface === 'app' ? ' Claude Desktop starts this session only when the owner selects it '
             + 'on the PC, so it may not take messages until then.' : ''));
