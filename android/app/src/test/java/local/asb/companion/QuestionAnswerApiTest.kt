@@ -50,6 +50,12 @@ class QuestionAnswerApiTest {
         val one = listOf(PhoneAnswer(listOf("Yes")))
         server.enqueue(reply(409, "This question is closed."))
         assertEquals(AnswerReply.Closed, api().answer("one", requestId, one, ""))
+        server.enqueue(reply(409, "This request is closed."))
+        assertEquals(AnswerReply.Closed, api().answer("one", requestId, one, ""))
+        // Any other 409 text of a hook question stays on the card in the PC's words.
+        val noForm = "agy shows no answer form. Answer or press Esc in the agy window on the PC."
+        server.enqueue(reply(409, noForm))
+        assertEquals(AnswerReply.Text(noForm), api().answer("one", requestId, one, ""))
         server.enqueue(reply(400, "Invalid answer."))
         assertEquals(AnswerReply.Refused, api().answer("one", requestId, one, ""))
         server.enqueue(reply(404, ROUTE_NOT_AVAILABLE))

@@ -7,6 +7,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from '
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { AGY_NO_FORM } from '../src/antigravity-data.mjs';
 import { AppSourceRegistry } from '../src/app-sources.mjs';
 import { checkedApproval, checkedQuestions, createClaudeQuestions } from '../src/claude-questions.mjs';
 import { useClaudeQuestionText } from '../src/claude-data.mjs';
@@ -304,6 +305,9 @@ test('the group answer body has the device only with the member flag; else exact
   assert.deepEqual(await group.answerMember(thread, { requestId: REQUEST_ID, answers: [] }, device), { status: 200, body: { answered: true } });
   assert.deepEqual(Object.keys(sent.at(-1).body).sort(), ['answer', 'threadId']);
   answerReply = { status: 409, body: { error: 'This session cannot take typing from the phone. Send it on the PC.' } };
+  assert.deepEqual(await group.answerMember(thread, { requestId: REQUEST_ID, answers: [] }, device), answerReply);
+  // A member agy question with no answer form keeps its reason, not the closed text.
+  answerReply = { status: 409, body: { error: AGY_NO_FORM } };
   assert.deepEqual(await group.answerMember(thread, { requestId: REQUEST_ID, answers: [] }, device), answerReply);
   // The peer route takes `{ threadId, answer }` and `{ threadId, answer, device }`; a bad device is 400.
   const peer = async (value) => group.peer.answer(value);

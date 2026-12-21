@@ -11,6 +11,7 @@ ASB has its own release series.
 - Fixed: Waiting agy and mcode messages survive a receiver restart.
 - Fixed: A message that a keeper types into an idle mcode session now ends delivered, not unknown, so senders do not send it again.
 - Fixed: The mcode Stop hook no longer deletes a waiting ASB Bridge message (mcode sessions without kitty remote control on Linux).
+- Fixed: When agy shows a question with no answer form (for example after a kitty restart), the board and the phone card say `agy shows no answer form. Answer or press Esc in the agy window on the PC.` A phone answer gets this text, and the question stays open. An Esc on the question now shows Idle and closes the phone question. A phone message to an agy session with an open question gets a clear refusal, because agy only queues it. Limit: this is tested with made-up screens only, not with a real agy.
 
 ## ASB 1.25.0 - 2026-12-20
 

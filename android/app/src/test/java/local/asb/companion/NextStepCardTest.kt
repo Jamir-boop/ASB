@@ -140,6 +140,14 @@ class NextStepCardTest {
             nextStepUnavailable(blocked.copy(unavailable = "Answer on the PC: the ASB message relay is not running.")))
     }
 
+    @Test fun aNotLiveHookQuestionIsBlockedToo() {
+        val noForm = "agy shows no answer form. Answer or press Esc in the agy window on the PC."
+        val blocked = hook.copy(live = false, unavailable = noForm)
+        assertTrue(nextStepBlocked(blocked))
+        assertEquals(noForm, nextStepUnavailable(blocked))
+        assertEquals(NEXT_STEP_UNAVAILABLE, nextStepUnavailable(hook.copy(live = false)))
+    }
+
     @Test fun aServerTextStaysOnTheCardAsItIs() {
         val sending = QuestionCard(next).choose(next, 0, "Commit").sending()
         val already = sending.replied(AnswerReply.Text("Already answered."))

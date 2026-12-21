@@ -13,6 +13,7 @@ import { mcodeBridgeId } from '../src/mcode-live.mjs';
 import { AppSourceRegistry } from '../src/app-sources.mjs';
 import { createPhoneGateway } from '../src/phone-gateway.mjs';
 import { createSwitchboardServer, loadSwitchboardDashboard, QUESTION_TEXT } from '../src/switchboard.mjs';
+import { AGY_NO_FORM, AGY_QUESTION_OPEN } from '../src/antigravity-data.mjs';
 import { createRelaySupervisor } from '../src/machine-relay.mjs';
 import { parseClaudeChat } from '../src/claude-chat.mjs';
 import { freePort, phoneSessionId } from './helpers.mjs';
@@ -167,6 +168,32 @@ test('an agy row can message while its Bridge receiver is live, and the route ch
     const tooLong = await withInbox.send(newMessage({ messageId: 'c'.repeat(32), text }));
     assert.deepEqual([tooLong.status, await tooLong.json()], [413, { error: 'The message is too long.' }]);
   }
+});
+
+test('a local agy row with an open question refuses a phone message before any mark, rate count, bind, or relay call', async (t) => {
+  const agyId = '44444444-4444-4444-8444-444444444444';
+  const base = { id: `agy:${agyId}`, externalId: agyId, provider: 'antigravity', providerLabel: 'Antigravity CLI', surface: 'cli',
+    state: 'waiting', title: 'Made-up agy session', updatedAtMs: 1_200 };
+  const rows = [{ ...base, questionPending: true }, { ...base, id: `agy:${agyId}b`, questionPending: true, questionUnavailable: AGY_NO_FORM },
+    { ...base, id: `agy:${agyId}c`, state: 'idle' }];
+  const f = await fixture(t, { rows, inboxIds: [agyId],
+    inboxRecords: [{ entrypoint: 'agy-asb-bridge', sessionId: agyId, messagingSocketPath: '/synthetic/agy.sock' }] });
+  // 21 refusals: more than the 20-a-minute device limit, so a counted refusal would block the send after them.
+  for (let n = 0; n < 21; n += 1) {
+    const messageId = n.toString(16).padStart(32, '0');
+    const open = await f.send(newMessage({ messageId }), {}, 0);
+    assert.deepEqual([open.status, await open.json()], [409, { error: AGY_QUESTION_OPEN }]);
+    const noForm = await f.send(newMessage({ messageId }), {}, 1);
+    assert.deepEqual([noForm.status, await noForm.json()], [409, { error: AGY_NO_FORM }]);
+  }
+  assert.deepEqual([f.bindings.length, f.frames.length], [0, 0]);
+  // A repeated message ID on the same row gets the same refusal, not a stored or in-flight reply.
+  const again = await f.send(newMessage({ messageId: '0'.repeat(32) }), {}, 0);
+  assert.deepEqual([again.status, await again.json()], [409, { error: AGY_QUESTION_OPEN }]);
+  // No in-flight or sent mark: the same message ID goes to a row without a question, which sends as before.
+  const sent = await f.send(newMessage({ messageId: '0'.repeat(32) }), {}, 2);
+  assert.deepEqual([sent.status, await sent.json()], [200, { sent: true }]);
+  assert.deepEqual([f.bindings.length, f.frames.length], [1, 1]);
 });
 
 test('local agy drops use exact Phone message IDs, change the text dashboard ETag, and expire', async (t) => {

@@ -4459,6 +4459,17 @@ class WidgetCheck(unittest.TestCase):
                 window.context_menu.popdown(); self.drain(.1)
         self.assertEqual(asb.tooltip_model({**rows[0]}, NOW, "/home/test")["flags"], "Opens in the OpenCode app.")
 
+    def test_agy_question_caption_shows_why_it_cannot_answer(self):
+        agy = {"provider": "antigravity", "providerLabel": "Antigravity CLI", "surface": "cli", "canFocus": True,
+               "questionPending": True, "state": "waiting"}
+        no_form = "agy shows no answer form. Answer or press Esc in the agy window on the PC."
+        window = self.card_board([self.card_row("question", **agy), self.card_row("no-form", questionUnavailable=no_form, **agy)])
+        for identity, caption in (("question", "Waits for your answer."), ("no-form", no_form)):
+            with self.subTest(row=identity):
+                window.show_context(window.card_for(identity)); self.drain(.2)
+                self.assertEqual(window.context_menu.asb_open.asb_caption.get_label(), caption)
+                window.context_menu.popdown(); self.drain(.1)
+
     def test_cli_panel_open_resumes_in_kitty(self):
         window = self.card_board([self.card_row("cli", surface="cli", canOpen=False, canResume=True)])
         card = window.card_for("cli")

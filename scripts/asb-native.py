@@ -13919,7 +13919,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         drawer_action = controls.get("drawer", (None,))[0]
         drawer_caption = drawer_caption_text(row, now_ms) if drawer_action == "drawer-out" else ""
         # An Unknown row says why; a process end that is not read yet says so with its "!" words.
-        open_caption = "Waits for your permission." if row.get("actionRequired") else "Waits for your answer." if row.get("questionPending") \
+        open_caption = "Waits for your permission." if row.get("actionRequired") else (row.get("questionUnavailable") or "Waits for your answer.") if row.get("questionPending") \
             else model["note"] if row.get("processEnded") and attention_indicator(row, True) == "alert" \
             else row.get("reason", "") if row.get("state") == "unknown" else ""
         if row.get("canResume") and not open_caption:

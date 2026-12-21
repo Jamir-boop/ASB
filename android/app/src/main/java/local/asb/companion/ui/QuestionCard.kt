@@ -25,10 +25,10 @@ const val NEXT_STEP_UNAVAILABLE = "Open the session on the PC to answer."
 fun otherLimit(question: PhoneQuestion): Int =
     if (question.kind == "next-step") NEXT_STEP_OTHER_LIMIT else OTHER_LIMIT
 
-/** True when the next-step card shows only its words and the reason: no options, no Other, no Send. */
-fun nextStepBlocked(question: PhoneQuestion): Boolean = question.kind == "next-step" && !question.live
+/** True when the card (any kind) shows only its words and the reason: no options, no Other, no Send. */
+fun nextStepBlocked(question: PhoneQuestion): Boolean = !question.live
 
-/** The reason line of a blocked next-step card, in the engine's words or the default. */
+/** The reason line of a blocked card, in the engine's words or the default. */
 fun nextStepUnavailable(question: PhoneQuestion): String = question.unavailable.ifEmpty { NEXT_STEP_UNAVAILABLE }
 
 /** The app actions of a next-step card, as plain lines: the agent can do these itself on the PC. */

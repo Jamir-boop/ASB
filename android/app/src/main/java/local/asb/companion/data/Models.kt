@@ -223,7 +223,8 @@ data class QuestionItem(
 
 /**
  * An open question of a row. [kind] is `next-step` for a Claude Desktop Code turn that ended with a question; other kinds
- * have no kind. [live] is false while the PC cannot take the answer now: the card then shows only [unavailable].
+ * have no kind. For any kind, [live] is false while the PC cannot take the answer now (for example an agy question with no
+ * answer form on the PC screen): the card then shows only [unavailable].
  * [appActions] are the steps that the PC offers to do itself, shown as plain lines.
  */
 @Serializable

@@ -12,7 +12,7 @@ import { acceptsGzip, exactKeys, gzipHead, gzipWithTail, parseBooleanSearchParam
 import { USAGE_PERIODS } from './usage-aggregation.mjs';
 import { CLAUDE_QUESTION, DRAWER_DURATIONS_MS, MUTE_DURATIONS_MS, NEXT_STEP, OFFLINE_MEMBER, QUESTION_TEXT, REAL_QUESTION, SOURCE_DIR } from './switchboard.mjs';
 import { AGY_MAILBOX_TTL_MS, safeAgyText } from './agy-mailbox.mjs';
-import { AGY_TRANSCRIPT_PATH } from './antigravity-data.mjs';
+import { AGY_NO_FORM, AGY_QUESTION_OPEN, AGY_TRANSCRIPT_PATH } from './antigravity-data.mjs';
 import { readAgyChat, readAgyChatReply } from './agy-chat.mjs';
 import { PI_SESSION_FILE } from './pi-data.mjs';
 import { connectorInboxDir, connectorInboxSummary } from './connector-inbox.mjs';
@@ -106,7 +106,9 @@ function questionListText(dashboard, phoneRequests, hideMessage, drops, phoneVar
       ...(!question ? {} : question.kind === 'next-step'
         ? { question: { requestId: question.requestId, kind: 'next-step', live: question.live, questions: question.questions, appActions: question.appActions,
           ...(question.live ? {} : { unavailable: question.unavailable }) } }
-        : { question: { requestId: question.requestId, questions: question.questions } }),
+        // A local agy question with no answer form on screen: the card shows the reason and no controls.
+        : { question: { requestId: question.requestId, questions: question.questions,
+          ...(row.provider === 'antigravity' && !row.remote && row.questionUnavailable ? { live: false, unavailable: row.questionUnavailable } : {}) } }),
       ...(approval ? { approval: { requestId: approval.requestId, ...approval.approval } } : {}),
       ...(hideMessage && row.canMessage === true ? { canMessage: false } : {}),
     };
@@ -439,7 +441,8 @@ export function createAsbServer({
   const MEMBER_MESSAGE_TEXTS = new Map([[400, new Set(['Invalid message.', INVALID_FILE, FILE_MISSING])], [404, new Set(['Route is not available.'])],
     [408, new Set([UPLOAD_SLOW])], [507, new Set([FOLDER_FULL])],
     [409, new Set([NATIVE_UNAVAILABLE, NATIVE_UNAVAILABLE_LINUX, 'Open the session on the PC to send a message.', 'This session cannot get messages from the phone.',
-      'Cannot send now: the ASB message relay is not running on the PC.', 'Cannot send now. Try again on the PC.', FILE_IN_FLIGHT])],
+      'Cannot send now: the ASB message relay is not running on the PC.', 'Cannot send now. Try again on the PC.', FILE_IN_FLIGHT,
+      AGY_NO_FORM, AGY_QUESTION_OPEN])],
     [413, new Set(['The message is too long.', 'Request body too large.', FILE_TOO_LARGE])],
     [429, new Set(['Too many messages. Try again in a minute.', TOO_MANY_FILES])]]);
   const phoneDenial = (headers, right) => phoneGateway?.deviceDenial?.(answerDevice(headers).id, right);
@@ -521,6 +524,8 @@ export function createAsbServer({
         return { status: 409, body: { error: 'Cannot send now. Try again on the PC.' } };
       } catch { return MESSAGE_NOT_CONFIRMED; } finally { claimed?.release?.(); memberInFlight.delete(key); }
     }
+    // agy only queues a message while it asks a question, so a local agy row with an open question refuses it before any mark.
+    if (agyRow && thread.questionPending === true) return { status: 409, body: { error: thread.questionUnavailable ? AGY_NO_FORM : AGY_QUESTION_OPEN } };
     // 3. Once, keyed by (thread ID, messageId). The mark is set before the next await, so two concurrent POSTs give one relay call;
     // it goes on a check failure or not-sent. The same ID on another row is a new pair.
     const known = messageRecord(sentMessages, key);
@@ -655,6 +660,8 @@ export function createAsbServer({
       } finally { answeringRequests.delete(requestId); }
       // A key went out but the prompt stayed: the request closes, so no second answer types more keys.
       if (mcode && typed === MCODE_UNKNOWN) { claudeQuestions.close(requestId); return mcodeUnknown; }
+      // No answer form on the agy screen: the question stays open for an answer on the PC.
+      if (!mcode && typed === 'no-form') return { status: 409, body: { error: AGY_NO_FORM } };
       if (typed !== true) {
         return typed === null
           ? (kind === 'approval' ? { status: 409, body: { error: 'This request is closed.' } } : closedAnswer)

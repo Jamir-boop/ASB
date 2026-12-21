@@ -105,7 +105,8 @@ internal fun QuestionCardPanel(
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        // A next-step question that the PC cannot take now shows only its words and why: no control that can only fail.
+        // A question that the PC cannot take now (next-step, or an agy question with no answer form) shows only its words and
+        // why: no control that can only fail.
         if (nextStepBlocked(question) && (!inChat || card.status == CardStatus.Ready)) {
             question.questions.forEachIndexed { index, item ->
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {

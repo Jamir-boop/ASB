@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { chmod, mkdir, mkdtemp, readdir, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { agyRecordsDir, agyScreenInterrupted, agyThread, agyWindowsProcess, agyWorkingChildCounts, answerAgyInKitty, approveAgyInKitty, loadAntigravityDashboard, matchAgyApprovalScreen, watchAgyApproval, windowsProcessStart } from '../src/antigravity-data.mjs';
+import { AGY_NO_FORM, agyRecordsDir, agyScreenInterrupted, agyThread, agyWindowsProcess, agyWorkingChildCounts, answerAgyInKitty, approveAgyInKitty, loadAntigravityDashboard, matchAgyApprovalScreen, watchAgyApproval, windowsProcessStart } from '../src/antigravity-data.mjs';
 import { AppSourceRegistry, defaultAppSources } from '../src/app-sources.mjs';
 import { buildSwitchboardDashboard, isSwitchboardRoot, loadSwitchboardDashboard, PendingTracker, switchboardWatchPaths } from '../src/switchboard.mjs';
 
@@ -268,6 +268,7 @@ test('an agy turn with no newer signal becomes Unknown after ten minutes', async
 const interruptedLine = '  ⎿  Interrupted · What should Antigravity CLI do instead?';
 const prompt = '\n\n──────────────────────────────\n> \n──────────────────────────────\n  ? for shortcuts';
 const workingLine = '  ⎿  Running command...';
+const questionForm = 'Question 1/2: Pick a made-up fruit\n\n> 1. Kiwi\n  2. Plum\n  3. Write-in...\n\n  ↑/↓ Navigate · enter Select · esc Skip';
 
 test('the kitty screen proves an interrupt only above its current empty prompt', () => {
   const cases = [
@@ -307,6 +308,7 @@ test('a quiet foreground agy row reads its verified kitty screen at most once pe
     const window = args[5];
     assert.deepEqual(args, ['@', '--to', 'unix:@kitty-300', 'get-text', '--match', window, '--extent', 'screen']);
     if (window === 'id:6') throw new Error('kitty is unavailable');
+    if (window === 'id:7') return `● Synthetic private text\n${questionForm}`;
     return `● Synthetic private text\n${window === 'id:1' ? interruptedLine : workingLine}${prompt}`;
   };
   const scan = async (nowMs) => new Map((await rows({ procDir, exec, nowMs })).map((row) => [row.externalId, row]));
@@ -316,7 +318,7 @@ test('a quiet foreground agy row reads its verified kitty screen at most once pe
   assert.equal(before.get(id(1)).state, 'working');
   await tracker.observe({ generatedAtMs: now - 1, threads: [...before.values()], providers: [] });
   const [first, concurrent] = await Promise.all([scan(now), scan(now + 1)]);
-  assert.deepEqual(calls.map((args) => args[5]).sort(), ['id:1', 'id:2', 'id:6']);
+  assert.deepEqual(calls.map((args) => args[5]).sort(), ['id:1', 'id:2', 'id:6', 'id:7']);
   for (const data of [first, concurrent]) {
     assert.deepEqual([1, 2, 3, 4, 5, 6, 7, 8].map((n) => data.get(id(n)).state),
       ['idle', 'working', 'unknown', 'working', 'working', 'working', 'waiting', 'working']);
@@ -327,15 +329,83 @@ test('a quiet foreground agy row reads its verified kitty screen at most once pe
   assert.deepEqual([stopped.reason, stopped.lastOutcome, stopped.completionAtMs, stopped.failedAtMs, stopped.pending],
     ['The agy turn was interrupted.', 'stopped', 0, 0, false]);
   assert.equal((await scan(now + 29_999)).get(id(1)).state, 'idle');
-  assert.equal(calls.length, 3);
+  assert.equal(calls.length, 4);
   // New activity invalidates the cached interruption but does not bypass the screen rate limit.
   await putKitty(1, { stateAtMs: now + 1 });
   assert.equal((await scan(now + 29_999)).get(id(1)).state, 'working');
-  assert.equal(calls.length, 3);
+  assert.equal(calls.length, 4);
   const long = await scan(now + 3 * minute);
   assert.equal(long.get(id(2)).state, 'working');
-  assert.deepEqual(calls.slice(3).map((args) => args[5]).sort(), ['id:1', 'id:2', 'id:6']);
+  assert.deepEqual(calls.slice(4).map((args) => args[5]).sort(), ['id:1', 'id:2', 'id:6', 'id:7']);
   assert.equal((await scan(now + 10 * minute)).get(id(5)).state, 'unknown');
+});
+
+test('a foreground agy question reads its screen for the answer form and says no form only after two reads', async (t) => {
+  const { homeDir, put, load } = await fixture(t);
+  const procDir = path.join(homeDir, 'proc');
+  for (const [pid, comm, ppid] of [[400, 'agy', 300], [300, 'kitty', 1]]) {
+    const dir = path.join(procDir, String(pid));
+    await mkdir(dir, { recursive: true });
+    await writeFile(path.join(dir, 'stat'), `${pid} (${comm}) S ${ppid}\n`);
+  }
+  const form = `● Synthetic private text\n${questionForm}`;
+  const plain = `● Synthetic private text\n${workingLine}${prompt}`;
+  const stopped = `● Synthetic private text\n${interruptedLine}${prompt}`;
+  const failed = new Error('kitty is unavailable');
+  // 1 form, 2 no form twice, 3 form on the second read, 4 interrupt, 5 read error, 6 second read error, 7 interrupt on the second read.
+  const screens = { 1: [form], 2: [plain, plain], 3: [plain, form], 4: [stopped], 5: [failed], 6: [plain, failed], 7: [plain, stopped] };
+  for (const n of Object.keys(screens)) await put(Number(n), { state: 'question', stateAtMs: now - 30_000, kittyWindowId: n, kittyPid: '300',
+    kittyListenOn: 'unix:@kitty-300' });
+  const calls = [];
+  const waits = [];
+  const exec = async (args) => {
+    const window = args[5].slice(3);
+    calls.push(window);
+    const next = screens[window].shift();
+    if (next instanceof Error) throw next;
+    return next;
+  };
+  const scan = async (nowMs) => {
+    const threads = (await load({ procDir, exec, wait: async (ms) => { waits.push(ms); }, nowMs })).threads;
+    const rows = buildSwitchboardDashboard(threads, [], nowMs).threads;
+    return Object.fromEntries([1, 2, 3, 4, 5, 6, 7].map((n) => [n, { thread: threads.find((item) => item.externalId === id(n)),
+      row: rows.find((item) => item.externalId === id(n)) }]));
+  };
+  const check = (data) => {
+    const asking = (n) => {
+      const { thread, row } = data[n];
+      assert.deepEqual([row.state, row.questionPending, thread.userQuestionBlocking, thread.awaitingUserInput], ['waiting', true, true, true], `row ${n}`);
+    };
+    // T1, T3, T5, and a failed second read: Waiting, with the usual reason and no questionUnavailable.
+    for (const n of [1, 3, 5, 6]) {
+      asking(n);
+      assert.equal(data[n].thread.questionUnavailable, undefined, `row ${n}`);
+      assert.equal(data[n].row.questionUnavailable, undefined, `row ${n}`);
+      assert.deepEqual(data[n].thread.agyStatus, { state: 'waiting', reason: 'The current tool is waiting for an answer.' }, `row ${n}`);
+    }
+    // T2: no form on both reads keeps the question and says why the phone cannot answer.
+    asking(2);
+    assert.equal(data[2].thread.questionUnavailable, AGY_NO_FORM);
+    assert.deepEqual(data[2].thread.agyStatus, { state: 'waiting', reason: AGY_NO_FORM });
+    assert.deepEqual([data[2].row.questionUnavailable, data[2].row.reason], [AGY_NO_FORM, AGY_NO_FORM]);
+    // T4: an interrupt (on the first or the second read) ends the question: idle, turn_aborted, and no question flags.
+    for (const n of [4, 7]) {
+      const { thread, row } = data[n];
+      assert.deepEqual([row.state, row.lastOutcome, row.questionPending, thread.latestLifecycleKind, thread.lifecycleRunning],
+        ['idle', 'stopped', false, 'turn_aborted', false], `row ${n}`);
+      assert.deepEqual(thread.agyStatus, { state: 'idle', reason: 'The agy turn was interrupted.' });
+      for (const key of ['userQuestionBlocking', 'latestBlockingQuestionAtMs', 'awaitingUserInput', 'latestUserQuestionAtMs', 'questionUnavailable']) {
+        assert.equal(Object.hasOwn(thread, key), false, `row ${n} ${key}`);
+      }
+    }
+    assert.equal(JSON.stringify(data).includes('Synthetic private text'), false);
+  };
+  check(await scan(now));
+  assert.deepEqual(calls.sort(), ['1', '2', '2', '3', '3', '4', '5', '6', '6', '7', '7']);
+  assert.deepEqual(waits, [1000, 1000, 1000, 1000]);
+  // The cache keeps the result (booleans only) until the next check time: no new read.
+  check(await scan(now + 29_999));
+  assert.equal(calls.length, 11);
 });
 
 test('bad files are skipped, at most 500 files are read, and old records that are not live are removed', async (t) => {
@@ -560,10 +630,10 @@ test('answerAgyInKitty verifies screens and types single, multi-question, write-
     assert.deepEqual(calls.map((c) => c[3]), ['get-text']);
   }
 
-  // 7. Gone form (no Question header on screen, or record state changed)
+  // 7. No form (no first Question header on screen) gives 'no-form'; a record that is no longer a question gives null
   {
     const { result, calls } = await runAnswer([qFruit], [{ selected: ['Kiwi'] }], () => 'normal prompt\n> ');
-    assert.equal(result, null);
+    assert.equal(result, 'no-form');
     assert.deepEqual(calls.map((c) => c[3]), ['get-text']);
     await put(1, { state: 'working', kittyPid: '300', kittyWindowId: '2', kittyListenOn: 'unix:@kitty-300' });
     const after = await runAnswer([qFruit], [{ selected: ['Kiwi'] }], () => formSingle(1, 1, qFruit));

@@ -120,6 +120,9 @@ const val ROUTE_NOT_AVAILABLE = "Route is not available."
 /** The PC's 409 text for an answer to a request that a newer request of the same kind and session replaced. */
 const val REPLACED_REQUEST = "Replaced by a newer request."
 
+/** The 409 texts of a hook question or approval that the PC closed. */
+private val HOOK_CLOSED_TEXTS = setOf("This question is closed.", "This request is closed.")
+
 // The gateway text of a row that has no chat to show (a member row, another provider, an unknown ID).
 const val NO_CHAT = "No chat for this session."
 
@@ -307,9 +310,12 @@ class AsbApi(
         } catch (cause: AsbError.Server) {
             when (cause.code) {
                 // A next-step answer has more 409 causes than a closed one (already answered, no live session), and its
-                // 429 has its own words: the PC's text fits them all. The hook kinds keep their mapping.
+                // 429 has its own words: the PC's text fits them all. A hook kind is Closed only for the two closed texts;
+                // any other 409 text (for example agy shows no answer form) stays on the card in the PC's words.
                 409 -> if (cause.message == REPLACED_REQUEST) AnswerReply.Replaced
-                    else if (nextStep) AnswerReply.Text(cause.message ?: "") else AnswerReply.Closed
+                    else if (nextStep) AnswerReply.Text(cause.message ?: "")
+                    else cause.message?.takeIf { it.isNotEmpty() && it !in HOOK_CLOSED_TEXTS }?.let { AnswerReply.Text(it) }
+                        ?: AnswerReply.Closed
                 429 -> if (nextStep) AnswerReply.Text(cause.message ?: "") else throw cause
                 400 -> AnswerReply.Refused
                 404 -> if (cause.message == ROUTE_NOT_AVAILABLE) AnswerReply.Off else AnswerReply.Closed

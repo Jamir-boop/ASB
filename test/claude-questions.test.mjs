@@ -13,7 +13,7 @@ import { answersFor, createClaudeQuestions } from '../src/claude-questions.mjs';
 import { createPhoneGateway } from '../src/phone-gateway.mjs';
 import { exportLocalSessions } from '../src/machine-peers.mjs';
 import { AppSourceRegistry } from '../src/app-sources.mjs';
-import { agyThread } from '../src/antigravity-data.mjs';
+import { AGY_NO_FORM, agyThread } from '../src/antigravity-data.mjs';
 import { OPENCODE_QUESTION_WAIT } from '../src/opencode-data.mjs';
 import { buildSwitchboardDashboard, createSwitchboardServer, loadSwitchboardDashboard, QUESTION_SESSIONS } from '../src/switchboard.mjs';
 
@@ -620,12 +620,13 @@ test('antigravity question records survive sweep(), close by reconcile(), and an
   // Real switchboard server with agyThread -> buildSwitchboardDashboard, real CLAUDE_QUESTION getter (no provider field), and real reconcile
   let agyState = 'question';
   let agyResult = false;
+  let agyScreen = {};
   let blockResolve = null;
   let answerCalls = 0;
   const agyBoard = () => buildSwitchboardDashboard([agyThread({
     conversationId: id, workspace: '/tmp/ws', state: agyState, stateAtMs: Date.now(), createdAtMs: Date.now() - 1000,
     agyPid: 400, agyStartTicks: '4377321',
-  }, { live: true })], [], Date.now());
+  }, { live: true, ...agyScreen })], [], Date.now());
   const server = createSwitchboardServer({
     pendingStatePath: false,
     dashboardWatchPaths: [],
@@ -685,6 +686,30 @@ test('antigravity question records survive sweep(), close by reconcile(), and an
   assert.deepEqual(await first, { status: 200, json: { answered: true } });
   assert.equal(answerCalls, 3);
   assert.equal(store.forSession('antigravity', id), null);
+
+  // T7: agy shows no answer form -> 409 with its reason, and the request stays open (a second answer is not "closed").
+  const noForm = store.open({ provider: 'antigravity', sessionKey: id, questions });
+  await fetch(`${base}/api/dashboard?force=1`);
+  agyResult = 'no-form';
+  for (let n = 0; n < 2; n += 1) {
+    assert.deepEqual(await sendAnswer(noForm.requestId), { status: 409, json: { error: AGY_NO_FORM } });
+    assert.equal(store.forSession('antigravity', id)?.requestId, noForm.requestId);
+  }
+  assert.equal(answerCalls, 5);
+
+  // T8: the phone list shows a question of a row with no answer form as not live, with the reason; with the form, as before.
+  const listedQuestion = async () => JSON.parse(await (await fetch(`${base}/api/dashboard?text=1&force=1`)).text())
+    .threads.find((row) => row.id === `agy:${id}`).question;
+  assert.deepEqual(await listedQuestion(), { requestId: noForm.requestId, questions });
+  agyScreen = { formShown: false };
+  assert.deepEqual(await listedQuestion(), { requestId: noForm.requestId, questions, live: false, unavailable: AGY_NO_FORM });
+
+  // T4: an interrupt on the kitty screen ends the question: the scan closes the open request, and a later answer gets "closed".
+  agyScreen = { interrupted: true };
+  await fetch(`${base}/api/dashboard?force=1`);
+  assert.equal(store.forSession('antigravity', id), null);
+  assert.deepEqual(await sendAnswer(noForm.requestId), { status: 409, json: { error: 'This question is closed.' } });
+  assert.equal(answerCalls, 5);
 });
 
 test('opencode question records stay open while OPENCODE_QUESTION_WAIT is set and close when reconcile sees it clear', async (t) => {

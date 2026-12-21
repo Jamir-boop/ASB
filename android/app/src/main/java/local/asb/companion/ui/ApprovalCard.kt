@@ -80,7 +80,7 @@ data class ApprovalCard(val requestId: String, val note: String = "", val status
         AnswerReply.Replaced -> copy(status = CardStatus.Replaced, note = "")
         AnswerReply.Off -> copy(status = CardStatus.Off)
         AnswerReply.Refused -> copy(status = CardStatus.Refused)
-        // Only a next-step question reply carries the PC's text, never an approval.
+        // An approval does not show the PC's text: the buttons work again.
         is AnswerReply.Text -> copy(status = CardStatus.Refused)
     }
 

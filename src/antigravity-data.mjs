@@ -30,6 +30,8 @@ const LIVE_CHECK_MS = 30_000;
 const KITTY_LEVELS = 8;
 export const AGY_FOCUS_ERROR = 'ASB could not focus this agy session in kitty.';
 export const AGY_QUIET_REASON = 'No news from the agy session for 10 minutes.';
+export const AGY_NO_FORM = 'agy shows no answer form. Answer or press Esc in the agy window on the PC.';
+export const AGY_QUESTION_OPEN = 'agy waits for an answer to its question. Answer it first.';
 
 export const agyAbsolutePath = (value) => typeof value === 'string' && PATH_TEXT.test(value) && path.isAbsolute(value) ? path.resolve(value) : '';
 export const agyRecordsDir = (env = process.env, homeDir = os.homedir(), platform = process.platform) =>
@@ -257,7 +259,8 @@ const cleanFormLine = (line) => line.replace(/^\s*(?:[>›❯]\s*)?/, '').trim()
 const MAX_AGY_OTHER_CHARS = 500;
 
 // Verifies the agy question form on the kitty screen and types the phone answer.
-// Returns true only when all steps were verified, null when the form is gone, or false on any mismatch or error.
+// Returns true only when all steps were verified, null when the record is no longer a question, 'no-form' when the screen
+// shows no first form header (`Question 1/N:`), or false on any mismatch or error.
 export async function answerAgyInKitty({ dataDir, id, questions, items, procDir = '/proc', startOf = processStart,
   homeDir = os.homedir(), exec = defaultKitty, wait = defaultWait }) {
   if (typeof id !== 'string' || !AGY_UUID.test(id) || !dataDir || !Array.isArray(questions) || !questions.length
@@ -298,7 +301,7 @@ export async function answerAgyInKitty({ dataDir, id, questions, items, procDir 
       const item = items[i];
       const header = `Question ${k}/${total}:`;
       const pos = screen.lastIndexOf(header);
-      if (pos < 0) return k === 1 ? null : false;
+      if (pos < 0) return k === 1 ? 'no-form' : false;
       const form = screen.slice(pos);
       const qStart = compact(q.question).slice(0, 60);
       if (!qStart || !compact(form).startsWith(compact(header) + qStart)) return false;
@@ -576,23 +579,37 @@ export function agyScreenInterrupted(screen) {
   return before >= 0 && AGY_INTERRUPT.test(lines[before]);
 }
 
-// Keep only the check result (not the screen). Reserve the interval before the read starts, also for overlapping scans.
+// The header regex can also match agy chat text that quotes it; that gives `formShown: true`, the old behavior, which is safe.
+const AGY_FORM_HEADER = /Question \d+\/\d+:/;
+const AGY_FORM_RECHECK_MS = 1000;
+
+// Keep only the check result (booleans, not the screen). Reserve the interval before the read starts, also for overlapping scans.
+// A question row also gets `formShown`: false only when two reads about 1 s apart show no form and no interrupt, null on a read error.
 let interruptChecks;
-async function checkAgyInterrupt(file, record, target, newsAtMs, nowMs, exec) {
-  if (!target || record.state !== 'working' || record.background || record.parentConversationId) return {};
+async function checkAgyInterrupt(file, record, target, newsAtMs, nowMs, exec, wait) {
+  const question = record.state === 'question';
+  if (!target || (record.state !== 'working' && !question) || record.background || record.parentConversationId) return {};
   const last = interruptChecks.get(file);
   const screenCheckAtMs = Math.max(newsAtMs + LIVE_CHECK_MS, last?.nextAtMs || 0);
   const turn = JSON.stringify([record.agyPid, record.agyStartTicks, record.stateAtMs, newsAtMs, target.listenOn, target.windowId]);
-  if (nowMs < screenCheckAtMs) return { screenCheckAtMs, interrupted: last?.turn === turn && await last.result };
-  const result = Promise.resolve().then(() => exec(['@', '--to', target.listenOn, 'get-text', '--match', `id:${target.windowId}`, '--extent', 'screen']))
-    .then(agyScreenInterrupted).catch(() => false);
+  if (nowMs < screenCheckAtMs) return { screenCheckAtMs, ...(last?.turn === turn ? await last.result : { interrupted: false }) };
+  const readScreen = async () => {
+    const screen = await exec(['@', '--to', target.listenOn, 'get-text', '--match', `id:${target.windowId}`, '--extent', 'screen']);
+    return { interrupted: agyScreenInterrupted(screen), ...(question ? { formShown: AGY_FORM_HEADER.test(screen) } : {}) };
+  };
+  const failed = { interrupted: false, ...(question ? { formShown: null } : {}) };
+  const result = readScreen().then(async (first) => {
+    if (first.interrupted || first.formShown !== false) return first;
+    await wait(AGY_FORM_RECHECK_MS);
+    return readScreen().catch(() => failed);
+  }).catch(() => failed);
   const nextAtMs = nowMs + LIVE_CHECK_MS;
   interruptChecks.set(file, { turn, nextAtMs, result });
-  return { screenCheckAtMs: nextAtMs, interrupted: await result };
+  return { screenCheckAtMs: nextAtMs, ...(await result) };
 }
 
 export function agyThread(record, { live, transcriptAtMs = 0, nowMs = Date.now(), canFocus = false, title = '',
-  interrupted = false, screenCheckAtMs = Infinity, homeDir = os.homedir() }) {
+  interrupted = false, formShown, screenCheckAtMs = Infinity, homeDir = os.homedir() }) {
   const { conversationId: id, workspace, state, stateAtMs } = record;
   const thread = {
     id: `agy:${id}`, externalId: id, provider: 'antigravity', providerLabel: 'Antigravity CLI', source: 'agy-cli', surface: 'cli',
@@ -607,7 +624,8 @@ export function agyThread(record, { live, transcriptAtMs = 0, nowMs = Date.now()
   if (live && canFocus) thread.canFocus = true;
   if (state === 'working' || state === 'question') {
     Object.assign(thread, { lifecycleRunning: true, agentActivityAtMs: Math.max(stateAtMs, transcriptAtMs), latestLifecycleAtMs: stateAtMs });
-    if (state === 'question') Object.assign(thread, { userQuestionBlocking: true, latestBlockingQuestionAtMs: stateAtMs,
+    // An interrupted question (the screen shows the interrupt line, and no hook fires) asks nothing now.
+    if (state === 'question' && !interrupted) Object.assign(thread, { userQuestionBlocking: true, latestBlockingQuestionAtMs: stateAtMs,
       awaitingUserInput: true, latestUserQuestionAtMs: stateAtMs });
   }
   if (state === 'done' || state === 'failed') Object.assign(thread, { lifecycleRunning: false, latestLifecycleKind: state === 'done' ? 'task_complete' : 'failed',
@@ -618,6 +636,11 @@ export function agyThread(record, { live, transcriptAtMs = 0, nowMs = Date.now()
     return thread;
   }
   if (state === 'question') thread.agyStatus = { state: 'waiting', reason: 'The current tool is waiting for an answer.' };
+  // agy can resume a pending question without its form (for example after a kitty restart): the phone cannot answer it.
+  if (state === 'question' && !interrupted && formShown === false) {
+    thread.questionUnavailable = AGY_NO_FORM;
+    thread.agyStatus = { state: 'waiting', reason: AGY_NO_FORM };
+  }
   const newsAtMs = Math.max(stateAtMs, transcriptAtMs);
   const quiet = state === 'working' && !record.background;
   if (interrupted) Object.assign(thread, { lifecycleRunning: false, latestLifecycleKind: 'turn_aborted',
@@ -640,7 +663,7 @@ export function agyWorkingChildCounts(threads) {
 
 // Reads the hook records (at most 500 files of 16 KiB each); a bad file is skipped. Removes its own records that are not live and older than 7 days.
 export async function loadAntigravityDashboard({ dataDir, nowMs = Date.now(), homeDir = os.homedir(), platform = process.platform,
-  startOf = platform === 'win32' ? windowsProcessStart : processStart, procDir = '/proc', exec = defaultKitty } = {}) {
+  startOf = platform === 'win32' ? windowsProcessStart : processStart, procDir = '/proc', exec = defaultKitty, wait = defaultWait } = {}) {
   interruptChecks ??= new Map();
   for (const [file, check] of interruptChecks) if (check.nextAtMs <= nowMs) interruptChecks.delete(file);
   if (platform === 'win32') for (const [pid, check] of windowsStarts) {
@@ -670,7 +693,7 @@ export async function loadAntigravityDashboard({ dataDir, nowMs = Date.now(), ho
     // kitty focus is Linux only.
     const [transcriptAtMs, target, title] = await Promise.all([live && hasProcess ? transcriptMtime(record.transcriptMtimePath) : 0,
       live && platform !== 'win32' ? agyFocusTarget(record, { procDir }) : null, readAgyTitle(titleFile, platform)]);
-    const check = await checkAgyInterrupt(file, record, target, Math.max(record.stateAtMs, transcriptAtMs), nowMs, exec);
+    const check = await checkAgyInterrupt(file, record, target, Math.max(record.stateAtMs, transcriptAtMs), nowMs, exec, wait);
     return agyThread(record, { live, nowMs, transcriptAtMs, canFocus: Boolean(target), title, homeDir, ...check });
   }))).filter(Boolean);
   // A root counts its direct subagent records that work now.

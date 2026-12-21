@@ -480,6 +480,9 @@ export function buildSwitchboardDashboard(threads, providers = [], nowMs = Date.
         // A local OpenCode row on Linux with kitty and opencode on PATH opens in a new kitty window.
         canOpen: focusable || opensInKitty || opensInRune || !viewOnly && Boolean(appDeepLink) && thread.sourceCanOpen !== false,
         ...(focusable ? { canFocus: true } : {}),
+        // A local agy question with no answer form on its kitty screen: the phone and the board show why it cannot answer.
+        ...(thread.provider === 'antigravity' && thread.remote !== true && typeof thread.questionUnavailable === 'string'
+          ? { questionUnavailable: thread.questionUnavailable } : {}),
         ...(opensInKitty ? { opensInKitty: true } : {}),
         ...(opensInRune ? { opensInRune: true } : {}),
         ...(thread.inTerminal === true ? { inTerminal: true } : {}),

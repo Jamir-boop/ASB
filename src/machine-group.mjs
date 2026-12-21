@@ -7,6 +7,7 @@ import { FILE_ID_RE, FILE_MISSING, readClaimedFile } from './phone-files.mjs';
 import { phoneSettingsPath, privateIPv4, tailscaleIPv4, validPort } from './phone-gateway.mjs';
 import { NATIVE_UNAVAILABLE, NATIVE_UNAVAILABLE_LINUX } from './session-targets.mjs';
 import { REPLACED_ERROR } from './claude-questions.mjs';
+import { AGY_NO_FORM } from './antigravity-data.mjs';
 import { CLAUDE_QUESTION, localMachineName, NEXT_STEP, REAL_QUESTION } from './switchboard.mjs';
 import { USAGE_PERIODS } from './usage-aggregation.mjs';
 
@@ -386,7 +387,7 @@ export function createMachineGroup({ file = groupPath(), gateway, server = () =>
         if (result.status === 200 && result.body?.answered === true) return reply(200, { answered: true });
         if (result.status === 400) return reply(400, { error: 'Invalid answer.' });
         if ([404, 409, 410].includes(result.status)) return result.status === 409
-          && ['Cannot answer in agy now. Answer on the PC.', REPLACED_ERROR, NATIVE_UNAVAILABLE, NATIVE_UNAVAILABLE_LINUX].includes(result.body?.error)
+          && ['Cannot answer in agy now. Answer on the PC.', AGY_NO_FORM, REPLACED_ERROR, NATIVE_UNAVAILABLE, NATIVE_UNAVAILABLE_LINUX].includes(result.body?.error)
           ? reply(409, { error: result.body.error }) : closed();
       } catch {}
       return reply(503, { error: 'Cannot save the answer on the session machine.' });
