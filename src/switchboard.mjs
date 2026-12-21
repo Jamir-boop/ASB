@@ -946,6 +946,7 @@ export class PendingTracker {
     this.pinnedOrder = [];
     this.persistentUnread = true;
     this.loaded = false;
+    this.loading = null;
     // True while the records, the pin order, or Persistent unread differ from the saved file. Each code path that changes one of them sets it
     // (`set()` for a record field), so save() compares nothing. A scan that changes nothing writes nothing.
     this.dirty = false;
@@ -959,8 +960,12 @@ export class PendingTracker {
 
   get warning() { return this.saveWarning || this.readWarning; }
 
-  async load() {
-    if (this.loaded) return;
+  // One read for all callers: a caller during the read waits for it (board sync imports the records right after load()).
+  load() {
+    return this.loading ??= this.read();
+  }
+
+  async read() {
     this.loaded = true;
     if (!this.statePath) return;
     try {

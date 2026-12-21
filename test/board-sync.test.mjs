@@ -341,3 +341,19 @@ test('a quiet sound update moves the baseline and plays nothing', () => {
   watch({ threads: [row({ completionAttention: true })] });
   assert.deepEqual(played, []);
 });
+
+test('a second load() during the first read waits for the records, so the first sync imports the saved pins', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'asb-load-race-'));
+  try {
+    const file = path.join(dir, 'pending.json');
+    const record = { seen: 1, working: 0, pending: 0, ack: 0 };
+    await writeFile(file, JSON.stringify({ version: 1, records: { a: record }, pinnedOrder: ['a'], persistentUnread: true }));
+    const tracker = new PendingTracker(file);
+    const first = tracker.load();
+    await tracker.load();
+    assert.deepEqual(tracker.pinnedOrder, ['a']);
+    await first;
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
