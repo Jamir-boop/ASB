@@ -14,6 +14,8 @@ ASB has its own release series.
 - Added: **Always allow** as a separate approval choice on the board and Android chat/inspector where the agent supports it. OpenCode uses its `allow_always` permission reply. agy types an always-allow digit only when the shell-command screen offers one; file approvals keep only **Allow once**. mcode keeps its existing single always-allow button.
 - Fixed: A next-step card can be answered when the binder reports `wakeReady`, not only when a live receiver is already open. The answer then uses the existing wake-on-send path, subject to its configuration, switches, relay, and limits.
 
+- Fixed: The board and the Android chat show the whole text of a message that you sent from the board or a phone. They removed its first line, so a message of one line was empty.
+
 - Changed: ASB Bridge `0.15.7` sends OpenCode's `always` reply, sends the Windows Claude message with no owner line, and reads the AI-account line at the end of a message in Pi.
 
 - Changed: Connector messages keep AI-account attribution at the end, with an instruction to leave a response in that account's ASB inbox. An old attribution prefix moves to the end instead of staying before the user's message.

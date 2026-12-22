@@ -793,6 +793,13 @@ class ProfileSyncChecks(unittest.TestCase):
         self.assertFalse(asb.chat_new_reply(turns, turns[-1:] + tools + [{"role": "peer", "fromPhone": True}]))
         self.assertTrue(asb.chat_new_reply(turns, turns[-1:] + [{"role": "peer"}]))
 
+    def test_remote_chat_body_cuts_only_the_owner_line(self):
+        body = lambda text, **turn: asb.chat_body({"role": "peer", "text": text, **turn})
+        self.assertEqual(body("One line", fromPhone=True), "One line")
+        self.assertEqual(body("First\nSecond", fromPhone=True), "First\nSecond")
+        self.assertEqual(body("[Sent from the owner's phone (Pixel) through ASB.]\nHello", fromPhone=True), "Hello")
+        self.assertEqual(body("[Sent from the owner's phone (Pixel) through ASB.]\nHello"), "[Sent from the owner's phone (Pixel) through ASB.]\nHello")
+
     def test_remote_chat_responses(self):
         base, path = "http://127.0.0.1:1", "/api/threads/member/"
         with patch.dict(SCOPE, {"LOCAL_HTTP": Mock(open=Mock(return_value=Reply(b'{"sent":true}')))}):

@@ -344,7 +344,7 @@ internal fun chatShowsAttempt(composer: Composer, startMs: Long, turns: List<Cha
 
 /**
  * The text of a turn that a phone send can make, with runs of white space as one space, or null for other turns. The engine gives
- * a phone message either as a peer turn (`fromPhone`, a header line first) or, when it delivers it as native input, as a plain
+ * a phone message either as a peer turn (`fromPhone`, in older records with a header line first) or, when it delivers it as native input, as a plain
  * `user` turn whose `Attached file:` lines come first.
  */
 internal fun sentTurnText(turn: ChatTurn): String? = when {
@@ -929,8 +929,9 @@ private suspend fun scrollToEnd(list: LazyListState, lastItem: Int) {
     if (list.canScrollForward) list.scrollBy(1_000_000f)
 }
 
-/** The text of a turn that the owner sent from the phone: without its first line, the `[Sent from the owner's phone ...]` line. */
-internal fun phoneTurnText(text: String): String = text.substringAfter("\n", "")
+/** The text of a turn that the owner sent: without the `[Sent from the owner's phone ...]` first line that older records have. */
+internal fun phoneTurnText(text: String): String =
+    if (text.startsWith("[Sent from the owner's phone")) text.substringAfter("\n", "") else text
 
 /** The label above a turn: `You` for the owner (also for a phone send), `Peer · <name>`, or the session's app. */
 internal fun chatTurnLabel(turn: ChatTurn, provider: String = ""): String = when {

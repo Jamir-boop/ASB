@@ -4741,7 +4741,7 @@ class WidgetCheck(unittest.TestCase):
             window.open_row(None, window.focus_widgets["a"])
             chat = window.chat
             turns = [{"role": "assistant", "text": self.CHAT_MARKDOWN, "atMs": NOW},
-                     {"role": "peer", "name": "user", "fromPhone": True, "text": "header line\n**hi**", "atMs": NOW + 1}]
+                     {"role": "peer", "name": "user", "fromPhone": True, "text": "[Sent from the owner's phone (Pixel) through ASB.]\n**hi**", "atMs": NOW + 1}]
             calls.pop()[2]({"turns": turns}, None)
             self.drain(.3)
             turn = chat.blocks.get_first_child().get_last_child()
@@ -4807,7 +4807,7 @@ class WidgetCheck(unittest.TestCase):
             window.row_no_open_click(SimpleNamespace(get_widget=lambda: window.focus_widgets["a"]), 1, 0, 0, "a")
             chat = window.chat
             self.assertEqual(calls[0][1], "/api/threads/a/chat?tools=1")
-            turns = [{"role": "user", "text": "hello"}, {"role": "peer", "name": "user", "fromPhone": True, "text": "header\nhello"},
+            turns = [{"role": "user", "text": "hello"}, {"role": "peer", "name": "user", "fromPhone": True, "text": "[Sent from the owner's phone (Pixel) through ASB.]\nhello"},
                      {"role": "tool", "state": "failed"}, {"role": "tool", "state": "done"}, {"role": "peer", "name": "test", "text": "reply"}]
             reply({"turns": turns, "older": "abc+"})
             self.assertFalse(window.toast_overlay.get_sensitive())

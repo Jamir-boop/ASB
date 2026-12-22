@@ -2774,8 +2774,9 @@ def chat_run_label(run):
 
 
 def chat_body(turn):
+    # Only older records and answers to a next-step question start with the owner line.
     text = turn.get("text", "")
-    return text.partition("\n")[2] if turn.get("fromPhone") else text
+    return text.partition("\n")[2] if turn.get("fromPhone") and text.startswith("[Sent from the owner's phone") else text
 
 
 # A Markdown subset for chat turns, as Android ChatMarkdown.kt. A block is a tuple: ("heading", level, text), ("paragraph", text),

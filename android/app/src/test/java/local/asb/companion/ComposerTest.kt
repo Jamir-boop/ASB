@@ -38,6 +38,7 @@ import local.asb.companion.ui.newMessageId
 import local.asb.companion.ui.phoneMessageLimit
 import local.asb.companion.ui.chatTurnLabel
 import local.asb.companion.ui.phoneTurnText
+import local.asb.companion.ui.sentTurnText
 import local.asb.companion.ui.refreshAfterSend
 import local.asb.companion.ui.takeCodePoints
 import okhttp3.mockwebserver.MockResponse
@@ -285,9 +286,11 @@ class ComposerTest {
         assertTrue(turn.fromPhone)
         assertEquals("Look at the build", phoneTurnText(turn.text))
         assertEquals("You", chatTurnLabel(turn))
-        // A peer turn without the field is a plain peer turn; a text with no line keeps nothing after the cut.
+        // A peer turn without the field is a plain peer turn; a text without the owner line keeps all its lines.
         assertEquals(false, ChatTurn("peer", "Phone", "x", 1, false).fromPhone)
-        assertEquals("", phoneTurnText("No first line"))
+        assertEquals("One line", phoneTurnText("One line"))
+        assertEquals("First\nSecond", phoneTurnText("First\nSecond"))
+        assertEquals("One line", sentTurnText(turn.copy(text = "One line")))
         // A phone turn shows as the owner's own turn: the peer name is not shown for it.
         assertNotEquals(turn.name, chatTurnLabel(turn))
     }
