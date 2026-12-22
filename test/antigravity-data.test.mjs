@@ -650,7 +650,7 @@ test('answerAgyInKitty verifies screens and types single, multi-question, write-
   }
 });
 
-test('matchAgyApprovalScreen matches command, new file, edit, and rewritten commands, and refuses mismatches', () => {
+test('matchAgyApprovalScreen matches command, new file, edit, and rewritten commands, with always-allow only on the command screen', () => {
   const cmdApproval = (text) => ({ kind: 'tool', title: 'Allow a shell command?', display: [{ label: 'Command', text, mono: true }], note: false });
   const writeApproval = (file) => ({ kind: 'tool', title: 'Allow a new file?', display: [{ label: 'File', text: file, mono: true }, { label: 'Size', text: '2 characters', mono: false }], note: false });
   const editApproval = (file) => ({ kind: 'tool', title: 'Allow a file edit?', display: [{ label: 'File', text: file, mono: true }], note: false });
@@ -659,12 +659,15 @@ test('matchAgyApprovalScreen matches command, new file, edit, and rewritten comm
   const editScreen = `/home/.../ws/probe2.txt  +1 -1\n  1  -  hi\n  1  +  hello\n  shift+tab to auto-approve file edits\nAccept this file edit?\n> 1. Yes, accept this change\n  2. No, reject this change\n  ↑/↓ Navigate · f full diff`;
 
   assert.equal(matchAgyApprovalScreen(cmdScreen('touch asb-probe-ok.txt'), cmdApproval('touch asb-probe-ok.txt')), '4');
+  assert.equal(matchAgyApprovalScreen(cmdScreen('touch asb-probe-ok.txt'), cmdApproval('touch asb-probe-ok.txt'), true), '2');
   assert.equal(matchAgyApprovalScreen(cmdScreen('rtk ls -l'), cmdApproval('ls -l')), '4');
   assert.equal(matchAgyApprovalScreen(cmdScreen('rm -rf /tmp/x'), cmdApproval('touch asb-probe-ok.txt')), null);
   assert.equal(matchAgyApprovalScreen(cmdScreen('touch asb-probe-ok.txt').replace('  4. No, cancel\n', ''), cmdApproval('touch asb-probe-ok.txt')), null);
   assert.equal(matchAgyApprovalScreen(writeScreen, writeApproval('/home/user/ws/probe2.txt')), '2');
   assert.equal(matchAgyApprovalScreen(writeScreen, writeApproval('/home/user/ws/other.txt')), null);
+  assert.equal(matchAgyApprovalScreen(writeScreen, writeApproval('/home/user/ws/probe2.txt'), true), null);
   assert.equal(matchAgyApprovalScreen(editScreen, editApproval('/home/user/ws/probe2.txt')), '2');
+  assert.equal(matchAgyApprovalScreen(editScreen, editApproval('/home/user/ws/probe2.txt'), true), null);
   assert.equal(matchAgyApprovalScreen(editScreen.replace('  2. No, reject this change\n', ''), editApproval('/home/user/ws/probe2.txt')), null);
 });
 
@@ -713,7 +716,7 @@ test('watchAgyApproval and approveAgyInKitty watch, type 1 or deny digit, and ha
     for (let i = 0; i < 40 && gone === 0; i += 1) await new Promise((r) => setTimeout(r, 10));
     assert.deepEqual([matched, gone], [0, 1]);
   }
-  // approveAgyInKitty: allow -> '1', deny command -> '4', deny file -> '2', gone -> null, stuck -> false
+  // approveAgyInKitty: allow-once -> '1', allow-always -> '2', deny command -> '4', deny file -> '2', gone -> null, stuck -> false
   const runApprove = async (approval, decision, handler) => {
     const calls = [];
     const result = await approveAgyInKitty({
@@ -728,6 +731,12 @@ test('watchAgyApproval and approveAgyInKitty watch, type 1 or deny digit, and ha
     const { result, calls } = await runApprove(cmdApproval, 'allow', (args) => { if (args[3] === 'send-text') open = false; return open ? cmdScreen : 'done'; });
     assert.equal(result, true);
     assert.equal(calls.find((c) => c[3] === 'send-text').at(-1), '1');
+  }
+  {
+    let open = true;
+    const { result, calls } = await runApprove(cmdApproval, 'allow_always', (args) => { if (args[3] === 'send-text') open = false; return open ? cmdScreen : 'done'; });
+    assert.equal(result, true);
+    assert.equal(calls.find((c) => c[3] === 'send-text').at(-1), '2');
   }
   {
     let open = true;

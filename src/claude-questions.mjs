@@ -46,11 +46,17 @@ export function checkedQuestions(questions) {
   return copy;
 }
 
-// A copy of an approval (`{ kind, title, display, note, allowLabel? }`, exact keys), or null when a value is outside the limits.
-// `allowLabel` names the app's own allow button when it is not "Allow once" (mcode only).
+// A copy of an approval (`{ kind, title, display, note, allowLabel?, allowAlwaysLabel? }`, exact keys), or null outside the limits.
+// `allowLabel` names the app's own allow button when it is not "Allow once" (mcode only). `allowAlwaysLabel` enables a second
+// always-allow choice for a supporting agent (OpenCode, or an agy shell command).
 export function checkedApproval(approval) {
   const keys = ['display', 'kind', 'note', 'title'];
-  if (!(exact(approval, keys) || (exact(approval, ['allowLabel', ...keys]) && text(approval.allowLabel, 1, 64) && approval.allowLabel.trim() === approval.allowLabel))
+  if (!(exact(approval, keys)
+    || (exact(approval, ['allowLabel', ...keys]) && text(approval.allowLabel, 1, 64) && approval.allowLabel.trim() === approval.allowLabel)
+    || (exact(approval, ['allowAlwaysLabel', ...keys]) && text(approval.allowAlwaysLabel, 1, 64) && approval.allowAlwaysLabel.trim() === approval.allowAlwaysLabel)
+    || (exact(approval, ['allowAlwaysLabel', 'allowLabel', ...keys])
+      && text(approval.allowLabel, 1, 64) && approval.allowLabel.trim() === approval.allowLabel
+      && text(approval.allowAlwaysLabel, 1, 64) && approval.allowAlwaysLabel.trim() === approval.allowAlwaysLabel))
     || !['tool', 'plan'].includes(approval.kind) || typeof approval.note !== 'boolean'
     || !text(approval.title, 1, 300) || !Array.isArray(approval.display) || approval.display.length > 8) return null;
   const plan = approval.kind === 'plan';
@@ -64,12 +70,15 @@ export function checkedApproval(approval) {
   }
   if (display.reduce((sum, item) => sum + item.text.length, 0) > (plan ? 16_500 : 8_000)) return null;
   return { kind: approval.kind, title: approval.title, display, note: approval.note,
-    ...(approval.allowLabel !== undefined ? { allowLabel: approval.allowLabel } : {}) };
+    ...(approval.allowLabel !== undefined ? { allowLabel: approval.allowLabel } : {}),
+    ...(approval.allowAlwaysLabel !== undefined ? { allowAlwaysLabel: approval.allowAlwaysLabel } : {}) };
 }
 
 // A phone decision on an approval (`{ decision, note? }`, exact keys), or null. A note goes only with a deny of an approval that takes one.
 export function checkedDecision(approval, value) {
-  if (!(exact(value, ['decision']) || exact(value, ['decision', 'note'])) || !['allow', 'deny'].includes(value.decision)) return null;
+  if (!(exact(value, ['decision']) || exact(value, ['decision', 'note']))) return null;
+  if (value.decision === 'allow_always') return approval.allowAlwaysLabel === undefined ? null : { decision: value.decision };
+  if (!['allow', 'deny'].includes(value.decision)) return null;
   if (value.note === undefined) return { decision: value.decision };
   return value.decision === 'deny' && approval.note === true && text(value.note, 1, 500, true) ? { decision: 'deny', note: value.note } : null;
 }
@@ -146,7 +155,10 @@ export function createClaudeQuestions({ now = Date.now, randomBytes = cryptoRand
       if (!PROVIDERS.includes(provider) || typeof sessionKey !== 'string' || !sessionKey) throw fail(400, 'Invalid request.');
       const kind = approval === undefined ? 'question' : 'approval';
       const payload = kind === 'question' ? checkedQuestions(questions) : questions === undefined ? checkedApproval(approval) : null;
-      if (!payload || (payload.allowLabel !== undefined && provider !== 'mcode')) throw fail(400, kind === 'question' ? 'Invalid question.' : 'Invalid approval.');
+      if (!payload || (payload.allowLabel !== undefined && provider !== 'mcode')
+        || (payload.allowAlwaysLabel !== undefined && !['antigravity', 'opencode'].includes(provider))) {
+        throw fail(400, kind === 'question' ? 'Invalid question.' : 'Invalid approval.');
+      }
       const open = openList();
       if (!hasRoom(open, provider, sessionKey, kind)) throw fail(503, 'Too many open questions.');
       for (const record of open) if (sameSlot(record, provider, sessionKey, kind)) { record.replaced = true; end(record, 'closed'); }

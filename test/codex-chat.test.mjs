@@ -80,7 +80,7 @@ test('peer headers with name, inputId, sessionId only, fake header, and 200-code
   assert.equal([...reply.turns[3].name].length, 128);
 });
 
-test('fromPhone is true only for an owner name with the phone line', async (t) => {
+test('fromPhone follows the owner proxy identity without requiring a text prefix', async (t) => {
   const { file } = await fixture(t);
   const phoneBody = "[Sent from the owner's phone (Pixel).]\nPlease check tests.";
   await writeFile(file, jsonl([
@@ -93,7 +93,7 @@ test('fromPhone is true only for an owner name with the phone line', async (t) =
   assertValid(reply);
   assert.equal(reply.turns[0].fromPhone, true);
   assert.equal(reply.turns[1].fromPhone, true);
-  assert.equal('fromPhone' in reply.turns[2], false);
+  assert.equal(reply.turns[2].fromPhone, true);
   assert.equal('fromPhone' in reply.turns[3], false);
 });
 

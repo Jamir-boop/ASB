@@ -18204,6 +18204,12 @@ class ChatApprovalCard(Gtk.Box):
             button.add_css_class("chat-request-send")
             button.connect("clicked", lambda _button, value=decision: self.decide(value))
             buttons.append(button)
+        if isinstance(approval.get("allowAlwaysLabel"), str):
+            always_button = Gtk.Button(label=approval["allowAlwaysLabel"])
+            always_button.add_css_class("suggested-action")
+            always_button.add_css_class("chat-request-send")
+            always_button.connect("clicked", lambda _button: self.decide("allow_always"))
+            buttons.append(always_button)
         self.append(buttons)
         self.arm()
 

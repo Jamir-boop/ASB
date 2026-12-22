@@ -1954,9 +1954,10 @@ export function createSwitchboardServer(options = {}) {
           if (!card) continue;
           // The same live inbox check as the binder: one binding with no message.
           const bound = typeof row.reference === 'string' && row.reference ? await boundTo(row) : null;
-          const inbox = bound?.ok === true;
-          card.live = inbox && relayReady;
-          card.unavailable = inbox ? 'Answer on the PC: the ASB message relay is not running.' : 'Open the session on the PC to answer.';
+          const inbox = bound?.ok === true && bound.wakeReady !== true;
+          const wake = bound?.ok === true && bound.wakeReady === true;
+          card.live = (inbox || wake) && relayReady;
+          card.unavailable = inbox || wake ? 'Answer on the PC: the ASB message relay is not running.' : 'Open the session on the PC to answer.';
         }
       }
       // Before the merge, the rows are local only: they set the scan interval of this engine.

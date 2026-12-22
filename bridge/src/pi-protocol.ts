@@ -3,7 +3,7 @@
 import { createInterface } from 'node:readline';
 import type { Readable } from 'node:stream';
 
-// phone: the owner's plain text. peer: the text keeps its sender frame. connector: the text keeps its AI account first line.
+// phone: the owner's plain text. peer: the text keeps its sender frame. connector: the text keeps its AI-account attribution.
 export type PiKind = 'phone' | 'peer' | 'connector';
 export type PiState = 'idle' | 'working';
 export type ToHost = { t: 'hello'; sessionId: string; sessionFile?: string; cwd: string; title?: string; pid: number }

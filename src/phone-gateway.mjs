@@ -29,7 +29,8 @@ const invalid = (message) => Object.assign(new Error(message), { statusCode: 400
 const controls = /[\x00-\x1f\x7f-\x9f]/;
 const fields = (value, names) => value !== null && typeof value === 'object' && !Array.isArray(value)
   && Object.keys(value).sort().join(',') === [...names].sort().join(',');
-const defaults = () => ({ schema: 2, enabled: false, bindAddresses: [], port: DEFAULT_PHONE_PORT, devices: [] });
+// New installs allow answers and approvals after message text is enabled. Existing files with these fields absent keep them off.
+const defaults = () => ({ schema: 2, enabled: false, bindAddresses: [], port: DEFAULT_PHONE_PORT, answer: true, approve: true, devices: [] });
 const KINDS = ['lan', 'zerotier', 'tailscale'];
 // The periods of the activity routes; the message routes take the first three.
 const ACTIVITY_PERIODS = Object.keys(USAGE_PERIODS).filter((period) => period !== '91d');
@@ -190,7 +191,7 @@ const validAnswer = (value) => typeof value?.requestId === 'string' && /^[0-9a-f
   && value.answers.every((item) => (fields(item, ['selected']) || fields(item, ['selected', 'other']) && typeof item.other === 'string')
     && Array.isArray(item.selected) && item.selected.length <= 8
     && item.selected.every((label) => typeof label === 'string' && label.length >= 1 && label.length <= 200))
-  || fields(value, ['requestId', 'decision']) && ['allow', 'deny'].includes(value.decision)
+  || fields(value, ['requestId', 'decision']) && ['allow', 'allow_always', 'deny'].includes(value.decision)
   || fields(value, ['requestId', 'decision', 'note']) && value.decision === 'deny' && typeof value.note === 'string'
     && value.note.length >= 1 && value.note.length <= 500 && !/[\x00-\x08\x0b-\x1f\x7f]/.test(value.note));
 

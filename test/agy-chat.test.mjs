@@ -78,7 +78,7 @@ test('b) peer headers, phone sender turns, and phone attachment lines match the 
     ['peer', '𝄞'.repeat(128), false],
     ['user', null, false],
     ['peer', 'Phone', true],
-    ['peer', 'Phone-2', false],
+    ['peer', 'Phone-2', true],
   ]);
   assert.equal(plain.turns[5].text.includes('/tmp/made-up/'), false);
   assert.equal(plain.turns[5].text.includes('Attached file: report.png (2 KB)'), true);

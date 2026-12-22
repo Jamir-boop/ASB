@@ -17,6 +17,7 @@ const posix = test.skipIf(process.platform === 'win32');
 const linux = test.skipIf(process.platform !== 'linux');
 const ID = '019b2c3d-4e5f-7a6b-8c7d-0e1f2a3b4c5d';
 const CONNECTOR = '[Sent from the connector account Duet 2 (Claude Duet) through ASB. It is an AI account, not the owner.]';
+const CONNECTOR_SUFFIX = '[Sent from the connector account Duet 2 (Claude Duet) through ASB. It is an AI account, not the owner. When you reply, also leave a response for this account in its ASB inbox.]';
 
 function tempRoot() {
   const root = mkdtempSync(join(tmpdir(), 'asb-pi-'));
@@ -254,21 +255,22 @@ test('a throwing Pi API never throws from the extension factory', () => {
   expect(() => createPiExtension({ recordsDir: '/nonexistent' })(pi)).not.toThrow();
 });
 
-test('host delivery kinds: phone text is plain, a peer keeps its sender frame, a connector keeps its first line', async () => {
+test('host delivery kinds: phone text is plain, a peer keeps its sender frame, a connector keeps its attribution line', async () => {
   const sent: ToExtension[] = [];
   const piHost = createPiHost({ sessionId: ID, pid: process.pid, wait: 200, send: (message) => {
     sent.push(message);
     if (message.t === 'deliver') queueMicrotask(() => piHost.answer({ t: 'delivered', id: message.id }));
   } });
-  expect([piKind('hi', true), piKind(`${CONNECTOR}\nhi`, true), piKind(`${CONNECTOR}\nhi`, false), piKind('hi', false)])
-    .toEqual(['phone', 'connector', 'peer', 'peer']);
+  expect([piKind('hi', true), piKind(`${CONNECTOR}\nhi`, true), piKind(`hi\n${CONNECTOR_SUFFIX}`, true),
+    piKind(`${CONNECTOR}\nhi`, false), piKind('hi', false)])
+    .toEqual(['phone', 'connector', 'connector', 'peer', 'peer']);
   expect((await piHost.host.deliver('i1', 'Hello from the phone.', true, undefined, true)).status).toBe('started');
   expect((await piHost.host.deliver('i2', 'Peer message from codex-peer\nhello', true, undefined, false)).status).toBe('started');
   piHost.setState('working');
-  expect((await piHost.host.deliver('i3', `${CONNECTOR}\nRun the tests.`, true, undefined, true)).status).toBe('steered');
+  expect((await piHost.host.deliver('i3', `Run the tests.\n${CONNECTOR_SUFFIX}`, true, undefined, true)).status).toBe('steered');
   expect(sent.slice(0, 3)).toEqual([{ t: 'deliver', id: 'i1', kind: 'phone', text: 'Hello from the phone.' },
     { t: 'deliver', id: 'i2', kind: 'peer', text: 'Peer message from codex-peer\nhello' },
-    { t: 'deliver', id: 'i3', kind: 'connector', text: `${CONNECTOR}\nRun the tests.` }]);
+    { t: 'deliver', id: 'i3', kind: 'connector', text: `Run the tests.\n${CONNECTOR_SUFFIX}` }]);
   // The follow-up started the run: it is the run's origin. The runtime follows the state.
   expect((await piHost.host.inputs([])).latest).toEqual({ id: 'i2', clientId: 'i2' });
   // A phone steer joins the current run; the queued connector message is the origin of the next run.

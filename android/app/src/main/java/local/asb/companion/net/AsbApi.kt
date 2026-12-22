@@ -76,8 +76,8 @@ sealed class AnswerReply {
     data class Text(val message: String) : AnswerReply()
 }
 
-/** The phone's answer to an approval request: allow once or deny. */
-enum class Decision { Allow, Deny }
+/** The phone's answer to an approval request: allow once, allow always where offered, or deny. */
+enum class Decision { Allow, AllowAlways, Deny }
 
 /** What the PC did with a message from the phone. Sent is the relay's `submitted` or `unknown`; the turn is the proof. */
 sealed interface MessageReply {
@@ -296,7 +296,11 @@ class AsbApi(
     suspend fun decide(id: String, requestId: String, decision: Decision, note: String?, engine: String): AnswerReply {
         val body = buildJsonObject {
             put("requestId", requestId)
-            put("decision", if (decision == Decision.Allow) "allow" else "deny")
+            put("decision", when (decision) {
+                Decision.Allow -> "allow"
+                Decision.AllowAlways -> "allow_always"
+                Decision.Deny -> "deny"
+            })
             note?.takeIf { decision == Decision.Deny && it.isNotBlank() }?.let { put("note", it) }
         }
         return postAnswer(id, body, engine)

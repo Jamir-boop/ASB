@@ -130,6 +130,11 @@ class ApprovalCardTest {
         }
     }
 
+    @Test fun anAlwaysAllowLabelDecodesOnSupportingCards() {
+        val always = row("""{"id":"one","approval":${toolJson.dropLast(1)},"allowAlwaysLabel":"Always allow"}}""").approval!!
+        assertEquals(tool.copy(allowAlwaysLabel = "Always allow"), always)
+    }
+
     @Test fun theNoteRules() {
         val typed = ApprovalCard(plan).type("Keep\u0007 step\u0000 2\n\tonly")
         assertEquals("Keep step 2\n\tonly", typed.noteFor(plan, Decision.Deny))

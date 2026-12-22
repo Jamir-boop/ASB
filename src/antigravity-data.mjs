@@ -380,8 +380,9 @@ function fileLineMatches(line, filePath) {
 }
 
 // Pure matcher for the three agy 1.5.15 permission dialogs (command, new file, file edit).
-// Returns the deny option digit (for example '4' or '2') when the last screen lines match in order, else null.
-export function matchAgyApprovalScreen(screen, approval) {
+// Returns a matching deny digit by default, or an always-allow digit with `always`: only the command screen has numbered
+// always-allow choices. A file dialog supports no always-allow answer from this path.
+export function matchAgyApprovalScreen(screen, approval, always = false) {
   if (typeof screen !== 'string' || !approval || typeof approval !== 'object' || !Array.isArray(approval.display)) return null;
   const lines = screen.split('\n');
   const title = approval.title;
@@ -430,15 +431,18 @@ export function matchAgyApprovalScreen(screen, approval) {
     if (yesPattern.test(lines[i])) { yesIdx = i; break; }
   }
   if (yesIdx < 0) return null;
-  let denyIdx = -1;
-  let denyDigit = null;
+  const optionPattern = always
+    ? title === 'Allow a shell command?' ? /^\s*(?:[>›❯]\s*)?([2-9])\.\s*Yes,\s*and always allow\b/ : null : denyPattern;
+  if (!optionPattern) return null;
+  let optionIdx = -1;
+  let optionDigit = null;
   for (let i = yesIdx + 1; i < Math.min(lines.length, yesIdx + 10); i += 1) {
-    const match = denyPattern.exec(lines[i].trimEnd());
-    if (match) { denyIdx = i; denyDigit = match[1]; break; }
+    const match = optionPattern.exec(lines[i].trimEnd());
+    if (match) { optionIdx = i; optionDigit = match[1]; break; }
   }
-  if (!denyDigit) return null;
-  const trailing = lines.slice(denyIdx + 1).filter((line) => line.trim().length > 0);
-  return trailing.length <= 5 ? denyDigit : null;
+  if (!optionDigit) return null;
+  const trailing = lines.slice(optionIdx + 1).filter((line) => line.trim().length > 0);
+  return trailing.length <= 5 ? optionDigit : null;
 }
 
 // Polls the agy kitty screen every intervalMs (default 1000 ms) while an agy approval record is open.
@@ -487,11 +491,11 @@ export function watchAgyApproval({ dataDir, id, approval, onMatch, onGone, isOpe
   return stop;
 }
 
-// Verifies the agy permission dialog on the kitty screen, types '1' (allow) or the deny digit (deny), and waits up to 2000 ms for it to close.
-// Returns true when gone after typing, null when the dialog was already gone before typing, or false on mismatch/error/timeout.
+// Verifies the agy permission dialog, types '1' (allow once), an always-allow digit, or the deny digit, then waits up to
+// 2000 ms for it to close. Returns true when gone, null when already gone, or false on mismatch/error/timeout.
 export async function approveAgyInKitty({ dataDir, id, approval, decision, procDir = '/proc', startOf = processStart,
   homeDir = os.homedir(), exec = defaultKitty, wait = defaultWait, pollMs = 200, timeoutMs = 2000 }) {
-  if (typeof id !== 'string' || !AGY_UUID.test(id) || !dataDir || !['allow', 'deny'].includes(decision)) return false;
+  if (typeof id !== 'string' || !AGY_UUID.test(id) || !dataDir || !['allow', 'allow_always', 'deny'].includes(decision)) return false;
   const record = await readRecord(path.join(dataDir, `${id}.json`));
   if (!validAgyRecord(record, id, homeDir) || record.agyPid === undefined || await startOf(record.agyPid) !== record.agyStartTicks) return false;
   const target = await agyFocusTarget(record, { procDir });
@@ -500,9 +504,9 @@ export async function approveAgyInKitty({ dataDir, id, approval, decision, procD
   const getScreen = () => cmd('get-text', ['--extent', 'screen']);
   try {
     const screen = await getScreen();
-    const denyDigit = matchAgyApprovalScreen(screen, approval);
-    if (!denyDigit) return hasAnyAgyDialog(screen) ? false : null;
-    await cmd('send-text', ['--', decision === 'allow' ? '1' : denyDigit]);
+    const optionDigit = matchAgyApprovalScreen(screen, approval, decision === 'allow_always');
+    if (!optionDigit) return hasAnyAgyDialog(screen) ? false : null;
+    await cmd('send-text', ['--', decision === 'allow' ? '1' : optionDigit]);
     for (let elapsed = 0; elapsed < timeoutMs; elapsed += pollMs) {
       await wait(pollMs);
       if (!matchAgyApprovalScreen(await getScreen(), approval)) return true;

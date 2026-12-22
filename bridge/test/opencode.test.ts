@@ -1130,7 +1130,7 @@ const FOLDER = '/work/project';
 
 test('the shell card shows the tool input command and its folder, only when each resource is in the command', () => {
   expect(opencodeApproval(askData(), shellPart({ command: 'touch a.txt' }), FOLDER, false)).toEqual({ kind: 'tool', title: 'Allow a shell command?',
-    display: [{ label: 'Command', text: 'touch a.txt', mono: true }, { label: 'Folder', text: FOLDER, mono: true }], note: true });
+    display: [{ label: 'Command', text: 'touch a.txt', mono: true }, { label: 'Folder', text: FOLDER, mono: true }], note: true, allowAlwaysLabel: 'Always allow' });
   // A compound command: the resources are its parts, the card has the full line.
   expect(opencodeApproval(askData({ resources: ['echo one', 'echo two'] }), shellPart({ command: 'echo one && echo two' }), FOLDER, false)?.display[0])
     .toEqual({ label: 'Command', text: 'echo one && echo two', mono: true });
@@ -1171,7 +1171,7 @@ test('the file card shows the matching absolute path and sizes only', () => {
   const file = join(directory, 'b.txt');
   const relative = opencodeApproval(edit('b.txt'), { name: 'write', input: { path: 'b.txt', content: 'test\n' } }, directory, false);
   expect(relative).toEqual({ kind: 'tool', title: 'Allow a file change?', display: [{ label: 'File', text: file, mono: true },
-    { label: 'Size', text: '5 characters', mono: false }], note: true });
+    { label: 'Size', text: '5 characters', mono: false }], note: true, allowAlwaysLabel: 'Always allow' });
   expect(opencodeApproval(edit('b.txt'), { name: 'write', input: { path: file, content: 'test\n' } }, directory, false)).toEqual(relative);
   const outside = resolve(directory, '../b.txt');
   expect(opencodeApproval(edit(outside), { name: 'write', input: { path: '../b.txt', content: '' } }, directory, false)?.display[0]?.text).toBe(outside);
@@ -1179,7 +1179,7 @@ test('the file card shows the matching absolute path and sizes only', () => {
   expect(JSON.stringify(relative)).not.toContain('secret');
   const absolute = opencodeApproval(edit('/work/b.txt'), { name: 'edit', input: { path: '/work/b.txt', oldString: 'old', newString: 'newer' } }, FOLDER, true);
   expect(absolute).toEqual({ kind: 'tool', title: 'Allow a file change for a subagent?', display: [{ label: 'File', text: resolve('/work/b.txt'), mono: true },
-    { label: 'Size', text: '3 to 5 characters', mono: false }], note: true });
+    { label: 'Size', text: '3 to 5 characters', mono: false }], note: true, allowAlwaysLabel: 'Always allow' });
   expect(JSON.stringify(absolute)).not.toContain('newer');
   for (const folder of [undefined, '', 'relative', '/work/\u202e']) {
     expect(opencodeApproval(edit(file), { name: 'write', input: { path: file, content: '' } }, folder, false)).toBeNull();
@@ -1204,8 +1204,9 @@ test('the file card normalizes an absolute path with a parent segment', () => {
   expect(approval?.display[0]).toEqual({ label: 'File', text: join(directory, 'b.txt'), mono: true });
 });
 
-test('the reply is once for allow and reject with a message for deny, never always', () => {
+test('the reply is once or always for the matching allow decision, and reject with a message for deny', () => {
   expect(permissionReply('ses_a', 'per_1', { decision: 'allow' })).toEqual({ sessionID: 'ses_a', requestID: 'per_1', decision: 'once' });
+  expect(permissionReply('ses_a', 'per_1', { decision: 'allow_always' })).toEqual({ sessionID: 'ses_a', requestID: 'per_1', decision: 'always' });
   expect(permissionReply('ses_a', 'per_1', { decision: 'deny' })).toEqual({ sessionID: 'ses_a', requestID: 'per_1', decision: 'reject', message: 'Denied from the phone.' });
   expect(permissionReply('ses_a', 'per_1', { decision: 'deny', note: 'Use b.txt.' }))
     .toEqual({ sessionID: 'ses_a', requestID: 'per_1', decision: 'reject', message: 'Denied from the phone: Use b.txt.' });
@@ -1255,7 +1256,7 @@ linux('a phone allow replies once and a deny rejects with the note; the registra
       await until(() => run.replies.length === 1, 'reply');
       expect(run.replies).toEqual([expected]);
       expect(openCalls(run.engine)[0]!.body).toEqual({ provider: 'opencode', sessionKey: 'ses_root', approval: { kind: 'tool', title: 'Allow a shell command?',
-        display: [{ label: 'Command', text: 'touch ses_root.txt', mono: true }, { label: 'Folder', text: '/tmp/opencode-project', mono: true }], note: true } });
+        display: [{ label: 'Command', text: 'touch ses_root.txt', mono: true }, { label: 'Folder', text: '/tmp/opencode-project', mono: true }], note: true, allowAlwaysLabel: 'Always allow' } });
     } finally { await run.done(); }
   }
 });

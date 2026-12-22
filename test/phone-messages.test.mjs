@@ -580,7 +580,7 @@ test('the chat marks a phone message turn with fromPhone, and no other peer turn
     + JSON.stringify(peer(8, 'user-2',
       "[Sent from the owner's phone (Pixel) through ASB. It answers your question: \"Go on?\"]\nGo on")) + '\n');
   assert.deepEqual(turns.map((turn) => [turn.name, turn.fromPhone]), [
-    ['Phone', true], ['Phone-2', true], ['Phone', undefined], ['Desk', undefined], ['Phone-x', undefined], ['peer-user-12', undefined], ['user', true], ['user-2', true]]);
+    ['Phone', true], ['Phone-2', true], ['Phone', true], ['Desk', undefined], ['Phone-x', undefined], ['peer-user-12', undefined], ['user', true], ['user-2', true]]);
 });
 
 test('the settings route takes the message switch without message text but refuses question answers', async (t) => {
@@ -673,7 +673,7 @@ test('contract H1: a Claude Code CLI row takes a phone message through the same 
   assert.equal(target.frames.length, 0);
 });
 
-test('a Pi row takes a phone message while its Bridge receiver is live: the phone text stays plain, a connector keeps its first line', async (t) => {
+test('a Pi row takes a phone message while its Bridge receiver is live: the phone text stays plain, connector attribution moves to the end', async (t) => {
   const piId = '019b2c3d-4e5f-7a6b-8c7d-0e1f2a3b4c5d';
   const piRow = { id: `pi:${piId}`, externalId: piId, provider: 'pi', providerLabel: 'Pi', source: 'pi', surface: 'cli',
     state: 'idle', title: 'Made-up Pi session', updatedAtMs: 1_200 };
@@ -692,14 +692,15 @@ test('a Pi row takes a phone message while its Bridge receiver is live: the phon
   assert.deepEqual(await archived.row().then((value) => [value.canMessage, value.messageReason]), [false, 'unsupported']);
   // The phone: one frame with the plain prompt as the phone input, so the Bridge delivers it as kind phone (Pi steer).
   assert.deepEqual(await f.send(newMessage()).then(async (reply) => [reply.status, await reply.json()]), [200, { sent: true }]);
-  // A connector: the phone input keeps the AI-account first line, so the Bridge delivers it as kind connector (Pi followUp).
+  // A connector: the phone input has the AI-account attribution and its inbox-reply route at the end, so the Bridge delivers it
+  // as kind connector (Pi followUp).
   const as = { 'x-asb-phone-device-id': 'connector-1', 'x-asb-phone-device-name': encodeURIComponent('Claude connector (duet-2)') };
   assert.equal((await f.send(newMessage({ messageId: 'b'.repeat(32), text: 'Run the tests.' }), as)).status, 200);
   assert.deepEqual(f.frames.map(frame => frame.sender.name), ['user', 'Claude connector (duet-2)']);
   assert.deepEqual(f.frames.map(({ message, phoneInput }) => [message.text, phoneInput]), [
     ['Hello from the phone.', 'Hello from the phone.'],
-    ['[Sent from the connector account Claude connector (duet-2) through ASB. It is an AI account, not the owner.]\nRun the tests.',
-      '[Sent from the connector account Claude connector (duet-2) through ASB. It is an AI account, not the owner.]\nRun the tests.']]);
+    ['Run the tests.\n[Sent from the connector account Claude connector (duet-2) through ASB. It is an AI account, not the owner. When you reply, also leave a response for this account in its ASB inbox.',
+      'Run the tests.\n[Sent from the connector account Claude connector (duet-2) through ASB. It is an AI account, not the owner. When you reply, also leave a response for this account in its ASB inbox.']]);
   // A peer message never takes this route: the Bridge frames it with its sender (bridge/test/pi.test.ts).
 });
 
@@ -748,25 +749,26 @@ test('a Pi row takes phone files as the other CLI rows do: the saved file paths 
   assert.deepEqual(used, [fileId]);
 });
 
-test('a connector device never sends the owner phone line: its message always names an AI account', async (t) => {
+test('a connector device moves AI-account attribution to the end and never sends the owner phone line', async (t) => {
   const f = await fixture(t);
   const as = (name) => ({ 'x-asb-phone-device-id': 'connector-1', 'x-asb-phone-device-name': encodeURIComponent(name) });
   const line = '[Sent from the connector account Duet 2 (Claude Duet) through ASB. It is an AI account, not the owner.]';
-  // The connector writes the line with the account title: it stays as it is, in the native input and in the frame.
+  // The old connector prefix keeps its account title but moves to the end with its inbox-reply route, in input and frame.
   assert.equal((await f.send(newMessage({ text: `${line}\nRun the tests.` }), as('Claude connector (duet-2)'))).status, 200);
-  // Without the line (another client of the device token), the engine adds one with the device name.
+  // Without the line (another client of the device token), the engine adds the device attribution at the end.
   assert.equal((await f.send(newMessage({ messageId: 'b'.repeat(32), text: 'Run the tests.' }), as('Claude connector'))).status, 200);
   // Every label gets this device name, whatever its app (ChatGPT, Other) or title: `deviceName` in scripts/asb-connector.mjs.
   const { deviceName } = await import('../scripts/asb-connector.mjs');
   assert.equal((await f.send(newMessage({ messageId: 'd'.repeat(32), text: 'From ChatGPT.' }), as(deviceName('gpt-personal-2')))).status, 200);
-  assert.match(f.frames.at(-1).phoneInput, /^\[Sent from the connector account Claude connector \(gpt-personal-2\) through ASB\. It is an AI account, not the owner\.\]\n/);
+  assert.match(f.frames.at(-1).phoneInput, /\n\[Sent from the connector account Claude connector \(gpt-personal-2\) through ASB\. It is an AI account, not the owner\. When you reply, also leave a response for this account in its ASB inbox\.$/);
   f.frames.pop();
   // A phone sends only the plain prompt.
   assert.equal((await f.send(newMessage({ messageId: 'c'.repeat(32) }), as('Pixel'))).status, 200);
   assert.deepEqual(f.frames.map(({ message, phoneInput }) => [message.text, phoneInput]), [
-    [`${line}\nRun the tests.`, `${line}\nRun the tests.`],
-    ['[Sent from the connector account Claude connector through ASB. It is an AI account, not the owner.]\nRun the tests.',
-      '[Sent from the connector account Claude connector through ASB. It is an AI account, not the owner.]\nRun the tests.'],
+    [`Run the tests.\n${line} When you reply, also leave a response for this account in its ASB inbox.`,
+      `Run the tests.\n${line} When you reply, also leave a response for this account in its ASB inbox.`],
+    ['Run the tests.\n[Sent from the connector account Claude connector through ASB. It is an AI account, not the owner. When you reply, also leave a response for this account in its ASB inbox.',
+      'Run the tests.\n[Sent from the connector account Claude connector through ASB. It is an AI account, not the owner. When you reply, also leave a response for this account in its ASB inbox.'],
     ['Hello from the phone.', 'Hello from the phone.']]);
   assert.equal(f.frames.some(({ message }) => message.text.startsWith('[Sent from the connector') && /owner's phone/.test(message.text)), false);
 });

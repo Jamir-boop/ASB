@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { liveClaudeProcessesChanged, processStart, readClaudeAppApprovals, readLiveClaudeRegistry } from '../src/claude-registry.mjs';
+import { liveClaudeProcessesChanged, processStart, readClaudeAppApprovals, readLiveClaudeRegistry, readLiveClaudeRegistryFolder } from '../src/claude-registry.mjs';
 
 // The Windows registry rules, asked for with the windows option: synthetic records and an injected isAlive, on any OS
 // (test/windows-tests.json).
@@ -343,6 +343,23 @@ test('an unrelated unfinished line is discarded through its newline', async (t) 
   assert.equal((await read()).size, 0);
   appendFileSync(file, approvalLine());
   assert.equal((await read()).size, 1);
+});
+
+test('the live registry cache holds 256 folders and evicts only an older one at the 257th', async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'asb-registry-folders-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const paths = Array.from({ length: 257 }, (_, index) => path.join(root, String(index)));
+  for (const folder of paths) mkdirSync(folder);
+  const realpath = fs.realpath;
+  t.mock.method(fs, 'realpath', realpath);
+  await readLiveClaudeRegistryFolder(paths[0], { fileScan: { unchanged: () => false } });
+  for (let index = 1; index < 256; index++) await readLiveClaudeRegistryFolder(paths[index]);
+  assert.equal(fs.realpath.mock.calls.length, 512);
+  // All first 256 paths are still cached. Reuse does not call realpath or parse a record again.
+  await readLiveClaudeRegistryFolder(paths[0], { fileScan: { unchanged: () => true } });
+  assert.equal(fs.realpath.mock.calls.length, 512);
+  await readLiveClaudeRegistryFolder(paths[256]);
+  assert.equal(fs.realpath.mock.calls.length, 514);
 });
 
 test('a reset window without a newline still drops its partial first line on the next read', async (t) => {

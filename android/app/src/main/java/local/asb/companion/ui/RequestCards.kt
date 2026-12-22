@@ -315,6 +315,14 @@ internal fun ApprovalCardPanel(
             ) {
                 Text(labels.allow, fontSize = 13.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
             }
+            if (approval.allowAlwaysLabel != null) Button(
+                onClick = { decide(Decision.AllowAlways) },
+                enabled = enabled,
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+            ) {
+                Text(approval.allowAlwaysLabel, fontSize = 13.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+            }
         }
     }
 }

@@ -116,7 +116,7 @@ export const recordAtMs = (record) => {
 };
 const partsOf = (content) => typeof content === 'string' ? [content] : Array.isArray(content)
   ? content.filter((item) => item?.type === 'text' && typeof item.text === 'string').map((item) => item.text) : [];
-// A phone message of ASB (contract P2): a user or legacy Phone sender whose text starts with the fixed phone line. The one test of
+// A phone turn of ASB (contract P2): the sender identity of the ASB proxy row, with no text prefix. The one test of
 // `src/claude-data.mjs`.
 const peerTurn = (origin, record) => {
   const name = [...String(origin?.name ?? '').trim()].slice(0, MAX_NAME).join('');

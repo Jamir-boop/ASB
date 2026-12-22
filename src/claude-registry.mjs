@@ -65,7 +65,8 @@ export async function readLiveClaudeRegistryFolder(root, { windows = false, regi
       key = JSON.stringify([real, windows]);
       if (registryReads && !registryReads.has(key)) registryReads.set(key, readLiveClaudeRegistry([real], { windows }));
       records = await (registryReads ? registryReads.get(key) : readLiveClaudeRegistry([real], { windows }));
-      if (liveFolders.size >= 32) liveFolders.delete(liveFolders.keys().next().value);
+      // Keep enough current live rows for the board and its supported message routes. Older entries fall out at the next distinct root.
+      if (liveFolders.size >= 256) liveFolders.delete(liveFolders.keys().next().value);
       liveFolders.set(cachedKey, { key, records });
     } catch (error) { liveFolders.delete(cachedKey); throw error; }
   }

@@ -305,7 +305,8 @@ data class ApprovalItem(val label: String, val text: String, val mono: Boolean =
 
 /**
  * An open approval request; [kind] is `tool` or `plan`, and [note] means that a deny can carry a typed note. [allowLabel] is the app's
- * own name of what Allow does (mcode: `Always allow matching actions`), or null.
+ * own name of what Allow does (mcode: `Always allow matching actions`), or null. [allowAlwaysLabel] enables the separate
+ * always-allow choice on agents whose protocol supports it.
  */
 @Serializable
 data class PhoneApproval(
@@ -315,6 +316,7 @@ data class PhoneApproval(
     val display: List<ApprovalItem> = emptyList(),
     val note: Boolean = false,
     val allowLabel: String? = null,
+    val allowAlwaysLabel: String? = null,
 )
 
 private fun jsonBoolean(value: JsonElement): Boolean? = (value as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull
@@ -337,7 +339,10 @@ internal fun parseApproval(value: JsonElement): PhoneApproval? {
     val note = root["note"]?.let { jsonBoolean(it) ?: return null } ?: false
     // A bad label drops the card: the default label could name another action than the PC takes.
     val allowLabel = root["allowLabel"]?.let { label -> jsonString(label)?.takeIf { it.length in 1..64 && it.isNotBlank() } ?: return null }
-    return PhoneApproval(requestId, kind, title, display, note, allowLabel)
+    val allowAlwaysLabel = root["allowAlwaysLabel"]?.let { label ->
+        jsonString(label)?.takeIf { it.length in 1..64 && it.isNotBlank() } ?: return null
+    }
+    return PhoneApproval(requestId, kind, title, display, note, allowLabel, allowAlwaysLabel)
 }
 
 /** A malformed approval is null, so it cannot fail its row. */

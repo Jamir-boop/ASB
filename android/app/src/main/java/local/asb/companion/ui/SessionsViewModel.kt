@@ -356,7 +356,7 @@ fun answerBanner(reply: AnswerReply): String? = when (reply) {
 /** The banner after a decision that ends the approval card, in the words of its kind. */
 fun approvalBanner(reply: AnswerReply, decision: Decision, plan: Boolean): String? = when (reply) {
     AnswerReply.Sent -> when (decision) {
-        Decision.Allow -> if (plan) "Plan approved" else "Allowed"
+        Decision.Allow, Decision.AllowAlways -> if (plan) "Plan approved" else "Allowed"
         Decision.Deny -> if (plan) "Kept planning" else "Denied"
     }
     else -> answerBanner(reply)

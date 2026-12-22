@@ -12,8 +12,8 @@ export const shown = (value: unknown, max = 4_000) => cut(String(value).replace(
 export const whole = (value: unknown, max = 4_000): value is string => typeof value === 'string' && value.length <= max && !HIDDEN.test(value);
 
 export type ApprovalItem = { label: string; text: string; mono: boolean };
-export type Approval = { kind: 'tool'; title: string; display: ApprovalItem[]; note: true };
-export type Decision = { decision: 'allow' } | { decision: 'deny'; note?: string };
+export type Approval = { kind: 'tool'; title: string; display: ApprovalItem[]; note: true; allowLabel?: string; allowAlwaysLabel?: string };
+export type Decision = { decision: 'allow' } | { decision: 'allow_always' } | { decision: 'deny'; note?: string };
 export type QuestionOption = { label: string; description?: string };
 export type PhoneQuestionItem = { question: string; header?: string; options: QuestionOption[]; multiSelect: boolean };
 export type QuestionAnswers = Record<string, string>;
@@ -64,7 +64,7 @@ async function waitForAnswer(runtime: EngineRuntime | null, provider: string, se
 
 export async function waitForDecision(runtime: EngineRuntime | null, provider: string, sessionKey: string, approval: Approval, signal: AbortSignal, retryDelayMs?: number): Promise<Decision | null> {
   const reply = await waitForAnswer(runtime, provider, sessionKey, { approval }, signal, retryDelayMs);
-  if (reply?.decision === 'allow') return { decision: 'allow' };
+  if (reply?.decision === 'allow' || reply?.decision === 'allow_always') return { decision: reply.decision };
   if (reply?.decision === 'deny' && (reply.note === undefined || typeof reply.note === 'string')) {
     return reply.note === undefined ? { decision: 'deny' } : { decision: 'deny', note: reply.note };
   }

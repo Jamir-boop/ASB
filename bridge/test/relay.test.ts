@@ -718,7 +718,7 @@ linux('/deliver-bound with phoneInput sends phone-input to bridge hosts, native 
   }
 }, 30_000);
 
-linux('/deliver-bound with phoneInput on Windows sends a labeled peer message when Claude has no native input', async () => {
+linux('/deliver-bound with phoneInput on Windows sends an unlabeled peer message when Claude has no native input', async () => {
   const root = mkdtempSync('/tmp/asb-relay-labeled-');
   mkdirSync(join(root, 'claude', 'sessions'), { recursive: true, mode: 0o700 });
   mkdirSync(join(root, 's'), { mode: 0o700 });
@@ -766,11 +766,12 @@ linux('/deliver-bound with phoneInput on Windows sends a labeled peer message wh
     if (ownerFrame.type !== 'user') throw new Error('Expected a user frame');
     expect(ownerFrame.message.content).toContain('from-name="user"');
     expect(ownerFrame.message.content.split('made-up owner text')).toHaveLength(2);
-    // The owner line makes the chat readers show it as the owner's turn.
-    expect(ownerFrame.message.content).toContain("[Sent from the owner's phone (user) through ASB.]\nmade-up owner text");
+    // The proxy sender identity is enough for the chat readers; the body has no owner prefix.
+    expect(ownerFrame.message.content).toContain('\nmade-up owner text\n');
+    expect(ownerFrame.message.content).not.toContain("[Sent from the owner's phone");
     expect(frames).toEqual([ownerFrame]);
 
-    const accountText = '[Sent from the connector account Made-up Duet through ASB. It is an AI account, not the owner.]\nmade-up account text';
+    const accountText = 'made-up account text\n[Sent from the connector account Made-up Duet through ASB. It is an AI account, not the owner. When you reply, also leave a response for this account in its ASB inbox.]';
     const account = await callBound(relay, 'Claude connector (made-up)', accountText);
     expect(account.reply).toEqual({ outcome: 'submitted' });
     const accountFrame = await until(() => frames.find(item => item.type === 'user' && item.msg_id === account.msgId));

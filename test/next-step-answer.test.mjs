@@ -93,7 +93,7 @@ async function rowFixture(t, options = {}) {
   const source = await claudeSource(t, nowMs, { ask: options.ask, actions: options.actions, withResult: options.withResult, later: options.later,
     realAsk: options.realAsk, name: options.name });
   const registry = new AppSourceRegistry({ homeDir: source.homeDir, env: {}, platform: 'linux', discoverPersonal: false });
-  const state = { relay: options.relay !== false, bind: options.bind !== false, outcome: 'submitted', reason: undefined };
+  const state = { relay: options.relay !== false, bind: options.bind !== false, wakeReady: options.wakeReady === true, outcome: 'submitted', reason: undefined };
   const frames = [];
   const bindings = [];
   const machineRelay = {
@@ -117,7 +117,7 @@ async function rowFixture(t, options = {}) {
     machineRelay,
     bindMemberTarget: async (request) => {
       bindings.push(request);
-      if (!state.bind) return { ok: false, code: 'not-live' };
+      if (!state.bind) return state.wakeReady ? { apiVersion: 1, ok: true, wakeReady: true } : { ok: false, code: 'not-live' };
       return { apiVersion: 1, ok: true, pid: process.pid, binding: { registryHome: path.join(source.homeDir, '.claude', 'sessions'),
         runtimeSessionId: '22222222-2222-4222-8222-222222222222', pid: 4242, procStart: '100', messagingSocketPath: '/tmp/synthetic.sock',
         msgId: request?.msgId ?? '33333333-3333-4333-8333-333333333333', hostSessionId: LOCAL, expiresAtMs: Date.now() + 10_000 } };
@@ -185,6 +185,8 @@ test('the row shows the next-step card with the contract shape, only for a local
       multiSelect: false, allowOther: true }], appActions: ['Commit'] });
   // No live inbox: `live` false and the liveness line.
   assert.deepEqual(await (await rowFixture(t, { bind: false })).card(), { ...card, live: false, unavailable: 'Open the session on the PC to answer.' });
+  // A wake-ready row can take the answer: the answer path starts the hidden receiver.
+  assert.deepEqual(await (await rowFixture(t, { bind: false, wakeReady: true })).card(), card);
   // No relay: `live` false and the relay line.
   assert.deepEqual(await (await rowFixture(t, { relay: false })).card(), { ...card, live: false, unavailable: 'Answer on the PC: the ASB message relay is not running.' });
   // The switch off: no card, and no ask text in the list.

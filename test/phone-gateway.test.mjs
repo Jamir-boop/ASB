@@ -94,14 +94,14 @@ async function fixture(t, options = {}) {
     setNow: (value) => { clock = value; }, advance: (amount) => { clock += amount; } };
 }
 
-test('phone defaults keep the listener off and paths use HOME when XDG_CONFIG_HOME is empty', async (t) => {
+test('phone defaults keep the listener off but allow answers and approvals, and paths use HOME when XDG_CONFIG_HOME is empty', async (t) => {
   const store = await storage(t);
   const gateway = createPhoneGateway({ localPort: 12345, asbVersion: '1.8.1', ...store, listAddresses: () => [] });
   t.after(() => gateway.stop());
   assert.equal(phoneSettingsPath({ HOME: store.home, XDG_CONFIG_HOME: '' }), path.join(store.home, '.config/asb/phone.json'));
   assert.equal(phoneTlsDir({ HOME: store.home }), path.join(store.home, '.config/asb/phone-tls'));
   assert.equal(PHONE_API_VERSION, 1);
-  assert.deepEqual(await gateway.start(), { enabled: false, bindAddresses: [], port: 4630, sendText: false, answer: false, approve: false, message: false, addresses: [], listening: [], running: false,
+  assert.deepEqual(await gateway.start(), { enabled: false, bindAddresses: [], port: 4630, sendText: false, answer: true, approve: true, message: false, addresses: [], listening: [], running: false,
     error: '', warning: '', fingerprint: '', devices: [], pairing: { expiresAtMs: 0 } });
   await assert.rejects(gateway.createPairing(), { statusCode: 400, message: 'Turn on phone access first.' });
   await assert.rejects(stat(store.settingsPath), { code: 'ENOENT' });

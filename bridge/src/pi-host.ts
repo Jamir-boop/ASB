@@ -14,14 +14,15 @@ import { listSessionsInput } from './tool-inputs';
 import { listSessions, sendMessage, statusBrief } from './tools';
 
 export const piReceiverError = 'This Pi session has no active ASB receiver. The ASB Pi extension starts it when the session starts. No tool restarts it.';
-// The first line of a connector message (src/asb-server.mjs CONNECTOR_LINE).
+// A connector attribution line (src/asb-server.mjs CONNECTOR_LINE), accepted in the old prefix or new suffix position.
 const CONNECTOR_LINE = '[Sent from the connector account ';
 const ANSWER_MS = 10_000;
 // Not a DeliveryRefused: the deliver line is already in the pipe, so Bridge records the outcome as unknown and sends nothing again.
 export const piAnswerTimeout = 'The Pi extension did not answer; delivery may be unknown';
 const LATE_KEPT = 500;
 
-export const piKind = (text: string, phone: boolean): PiKind => !phone ? 'peer' : text.startsWith(CONNECTOR_LINE) ? 'connector' : 'phone';
+export const piKind = (text: string, phone: boolean): PiKind => !phone ? 'peer'
+  : text.startsWith(CONNECTOR_LINE) || text.slice(text.lastIndexOf('\n') + 1).includes(CONNECTOR_LINE) ? 'connector' : 'phone';
 
 type Waiting = { resolve(): void; reject(error: Error): void; timer: ReturnType<typeof setTimeout> };
 

@@ -230,10 +230,9 @@ const MONITOR_MAX_MS = 60 * 60 * 1000;
 const flatId = (id) => Buffer.from(id).toString();
 // The chat reader's record rule: a record whose text starts with one of these makes no user turn.
 const NOT_A_PROMPT = /^\s*<(?:task-notification|bash-input|bash-stdout|bash-stderr|scheduled-task|side-sessions-event|command-name|command-message|command-args|local-command-)/;
-// A phone message of ASB (contract P2): a user or legacy Phone sender whose text starts with the fixed phone line. The one test of
-// the chat reader (`src/claude-chat.mjs`) and of the wrap-up ask: a phone answer is a human answer.
-const PHONE_LINE = "[Sent from the owner's phone (";
-export const isPhonePeer = (name, text) => PHONE_NAME.test(String(name)) && String(text).startsWith(PHONE_LINE);
+// Phone input comes through the ASB proxy row for `user` (or the legacy `Phone` name). The sender identity is enough;
+// message text needs no attribution prefix. A phone answer still needs its own answer prefix below.
+export const isPhonePeer = (name) => PHONE_NAME.test(String(name));
 // A legacy next-step answer from the phone: its first line says which question it answers. A free phone
 // message has no such line, so it answers nothing and the app keeps its box.
 const PHONE_ANSWER_LINE = /^\[Sent from the owner's phone \([^\n]*\) through ASB\. It answers your question: "/;

@@ -566,7 +566,7 @@ test('PreToolUse run_command, write_file, and edit_file post approval cards with
   await callHook({ id: 't4', name: 'read_file', args: { Path: '/tmp/ws/c.txt' } });
   await callHook({ id: 't5', name: 'run_command', args: { CommandLine: 'echo \u202ebad' } });
   assert.deepEqual(posted, [
-    { provider: 'antigravity', sessionKey: ID, approval: { kind: 'tool', title: 'Allow a shell command?', display: [{ label: 'Command', text: 'touch asb-probe.txt', mono: true }], note: false } },
+    { provider: 'antigravity', sessionKey: ID, approval: { kind: 'tool', title: 'Allow a shell command?', display: [{ label: 'Command', text: 'touch asb-probe.txt', mono: true }], note: false, allowAlwaysLabel: 'Always allow' } },
     { provider: 'antigravity', sessionKey: ID, approval: { kind: 'tool', title: 'Allow a new file?', display: [{ label: 'File', text: '/tmp/ws/a.txt', mono: true }, { label: 'Size', text: '18 characters', mono: false }], note: false } },
     { provider: 'antigravity', sessionKey: ID, approval: { kind: 'tool', title: 'Allow a file edit?', display: [{ label: 'File', text: '/tmp/ws/b.txt', mono: true }], note: false } },
   ]);

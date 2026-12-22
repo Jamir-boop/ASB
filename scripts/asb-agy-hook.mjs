@@ -145,7 +145,8 @@ async function agyApprovalPayload(hook) {
   let approval = null;
   if (tool === 'run_command') {
     if (!whole(args.CommandLine) || !args.CommandLine) return null;
-    approval = { kind: 'tool', title: 'Allow a shell command?', display: [{ label: 'Command', text: args.CommandLine, mono: true }], note: false };
+    approval = { kind: 'tool', title: 'Allow a shell command?', display: [{ label: 'Command', text: args.CommandLine, mono: true }], note: false,
+      allowAlwaysLabel: 'Always allow' };
   } else if (tool === 'write_file') {
     if (!whole(args.Path) || !args.Path) return null;
     const size = typeof args.Content === 'string' ? args.Content.length : 0;

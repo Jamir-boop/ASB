@@ -41,7 +41,7 @@ test('the reader builds the contract turns from one transcript and drops every o
     { role: 'user', text: 'One made-up prompt.', atMs: atMs(1), cut: false },
     { role: 'assistant', text: 'First part.\n\nSecond part.', atMs: atMs(3), cut: false },
     { role: 'user', text: 'Two  prompt.', atMs: atMs(6), cut: false },
-    { role: 'peer', name: 'Phone', text: 'Busy peer body.', atMs: atMs(11), cut: false },
+    { role: 'peer', name: 'Phone', text: 'Busy peer body.', atMs: atMs(11), cut: false, fromPhone: true },
     { role: 'peer', name: 'Desk', text: 'Idle peer body.', atMs: atMs(12), cut: false },
     { role: 'assistant', text: 'Sending now.', atMs: atMs(13), cut: false },
     { role: 'assistant', text: 'Phone send body.', atMs: atMs(13), cut: false },

@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
-import { answersFor, createClaudeQuestions } from '../src/claude-questions.mjs';
+import { answersFor, checkedDecision, createClaudeQuestions } from '../src/claude-questions.mjs';
 import { createPhoneGateway } from '../src/phone-gateway.mjs';
 import { exportLocalSessions } from '../src/machine-peers.mjs';
 import { AppSourceRegistry } from '../src/app-sources.mjs';
@@ -809,4 +809,23 @@ test('antigravity approval records stay hidden until onScreen, show waiting on t
   assert.deepEqual(await sendDecision(requestId, 'allow'), { status: 200, json: { answered: true } });
   assert.equal(store.forSession('antigravity', id), null);
   assert.deepEqual(decisions, ['allow', 'deny', 'allow']);
+});
+
+test('always-allow is restricted to agents and requests that offer it', () => {
+  const store = createClaudeQuestions();
+  const approval = (label = true) => ({ kind: 'tool', title: 'Allow a shell command?',
+    display: [{ label: 'Command', text: 'touch a.txt', mono: true }], note: false,
+    ...(label ? { allowAlwaysLabel: 'Always allow' } : {}) });
+  assert.throws(() => store.open({ provider: 'claude', sessionKey: 'claude-always', approval: approval() }),
+    (error) => error.statusCode === 400 && error.message === 'Invalid approval.');
+  assert.throws(() => store.open({ provider: 'mcode', sessionKey: 'mcode-always', approval: approval() }),
+    (error) => error.statusCode === 400 && error.message === 'Invalid approval.');
+
+  const openCode = store.open({ provider: 'opencode', sessionKey: 'oc-always', approval: approval() });
+  const agy = store.open({ provider: 'antigravity', sessionKey: 'agy-always', approval: approval() });
+  const allowOnly = approval(false);
+  store.open({ provider: 'antigravity', sessionKey: 'agy-once', approval: allowOnly });
+  assert.equal(store.answer(openCode.requestId, { decision: 'allow_always' }), true);
+  assert.equal(store.answer(agy.requestId, { decision: 'allow_always' }), true);
+  assert.equal(checkedDecision(allowOnly, { decision: 'allow_always' }), null);
 });

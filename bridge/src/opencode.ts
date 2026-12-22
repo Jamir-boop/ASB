@@ -287,7 +287,8 @@ function opencodeApproval(data: Record<string, unknown>, part: ToolPart | null, 
     const command = input.command;
     const folder = typeof input.workdir === 'string' ? input.workdir : directory;
     if (!whole(command) || !command || !resources.every(text => command.includes(text)) || !whole(folder) || !folder) return null;
-    return { kind: 'tool', title: `Allow a shell command${end}`, display: [item('Command', command), item('Folder', folder)], note: true };
+    return { kind: 'tool', title: `Allow a shell command${end}`, display: [item('Command', command), item('Folder', folder)], note: true,
+      allowAlwaysLabel: 'Always allow' };
   }
   if (data.action === 'edit' && (part.name === 'write' || part.name === 'edit')) {
     const path = input.path;
@@ -298,14 +299,16 @@ function opencodeApproval(data: Record<string, unknown>, part: ToolPart | null, 
     if (!whole(file) || file !== absolute(resources[0])) return null;
     const length = (value: unknown) => typeof value === 'string' ? value.length : 0;
     const size = part.name === 'write' ? `${length(input.content)} characters` : `${length(input.oldString)} to ${length(input.newString)} characters`;
-    return { kind: 'tool', title: `Allow a file change${end}`, display: [item('File', file), item('Size', size, false)], note: true };
+    return { kind: 'tool', title: `Allow a file change${end}`, display: [item('File', file), item('Size', size, false)], note: true,
+      allowAlwaysLabel: 'Always allow' };
   }
   return null;
 }
 
-// Allow is one run only, never `always`; a deny always has a message, as a reject without one stops the turn (D0).
+// Allow is one run or the matching `always` reply when the request offers it; a deny always has a message (D0).
 function permissionReply(sessionID: string, requestID: string, decided: Decision) {
   if (decided.decision === 'allow') return { sessionID, requestID, decision: 'once' as const };
+  if (decided.decision === 'allow_always') return { sessionID, requestID, decision: 'always' as const };
   return { sessionID, requestID, decision: 'reject' as const, message: decided.note === undefined ? 'Denied from the phone.' : `Denied from the phone: ${decided.note}` };
 }
 
