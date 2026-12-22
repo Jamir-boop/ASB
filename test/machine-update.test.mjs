@@ -411,13 +411,15 @@ async function updaterRun(t, { kind, node }, { platform, boards = [], fail = () 
   return { calls, kill, spawned, state, error, installed: await build(), root };
 }
 const LINUX = { kind: 'user', node: '/node/bin/node' };
+// The Linux updater works with POSIX paths, and the temporary folder of a Windows runner has none.
+const LINUX_PATHS = { skip: process.platform === 'win32' };
 const SHOW = 'systemctl --user show -p MainPID --value asb.service';
 const DATA = 'data <home>/share';
 const INSTALL = [`node <update>/${NEW}/package/scripts/asb-package.mjs install`, DATA];
 const INSTALL_OLD = [`node <update>/${NEW}/previous/scripts/asb-package.mjs install`, DATA];
 const linuxBoard = [[9, '/usr/bin/python3\0<root>/scripts/asb-board.py\0-\0'], [10, '/usr/bin/python3\0<root>/scripts/asb-tray.py\0']];
 
-test('the Linux updater installs, restarts the user service, and opens only the board of this install again', async (t) => {
+test('the Linux updater installs, restarts the user service, and opens only the board of this install again', LINUX_PATHS, async (t) => {
   const result = await updaterRun(t, LINUX, { platform: 'linux', boards: linuxBoard });
   assert.deepEqual(result.calls, [SHOW, ...INSTALL, 'systemctl --user restart asb.service']);
   assert.deepEqual(result.kill, [[9, 'SIGTERM']]);
@@ -425,19 +427,19 @@ test('the Linux updater installs, restarts the user service, and opens only the 
   assert.deepEqual([result.state, result.error, result.installed], ['done', '', NEW]);
 });
 
-test('the Linux updater without the user service stops and starts the engine, and opens no board that was closed', async (t) => {
+test('the Linux updater without the user service stops and starts the engine, and opens no board that was closed', LINUX_PATHS, async (t) => {
   const result = await updaterRun(t, LINUX, { platform: 'linux', mainPid: 0 });
   assert.deepEqual(result.calls, [SHOW, ...INSTALL, 'asb engine stop', 'asb engine start']);
   assert.deepEqual([result.kill, result.spawned, result.state], [[], [], 'done']);
 });
 
-test('an install that fails before it replaces a file keeps the engine running and the board open', async (t) => {
+test('an install that fails before it replaces a file keeps the engine running and the board open', LINUX_PATHS, async (t) => {
   const failed = await updaterRun(t, LINUX, { platform: 'linux', boards: linuxBoard, fail: (line) => line.includes('asb-package.mjs') });
   assert.deepEqual(failed.calls, [SHOW, ...INSTALL, 'asb engine start']);
   assert.deepEqual([failed.kill, failed.spawned, failed.state, failed.error], [[], [], 'failed', 'The installation failed.']);
 });
 
-test('the Linux updater installs the old ASB again when the new engine does not start or the install fails late', async (t) => {
+test('the Linux updater installs the old ASB again when the new engine does not start or the install fails late', LINUX_PATHS, async (t) => {
   const service = await updaterRun(t, LINUX, { platform: 'linux', starts: (build) => build === OLD,
     boards: [[31, 'node\0<home>/share/asb/releases/1.27.0/scripts/asb.mjs\0service\0run\0'], [32, 'node\0/other/scripts/asb.mjs\0service\0run\0'],
       [33, 'node\0<root>/scripts/asb.mjs\0connector\0run\0']] });
