@@ -2,13 +2,14 @@
 // No test starts a real launcher, systemctl, npm, PowerShell, or engine: execFile, spawn, kill, and find are fakes.
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { rmSync } from 'node:fs';
+import { copyFile, cp, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { RUNTIME_FILES } from '../scripts/asb-package.mjs';
-import { PROCESS_SCRIPT, runUpdate } from '../scripts/asb-update.mjs';
+import { install, RUNTIME_FILES } from '../scripts/asb-package.mjs';
+import { NOT_BACK, PROCESS_SCRIPT, runUpdate, WENT_BACK } from '../scripts/asb-update.mjs';
 import { trayCommand } from '../scripts/asb-engine.mjs';
 import { createMachineGroup, groupSettingsPath, memberVersionsPath, saveGroup } from '../src/machine-group.mjs';
 import { createMachineUpdate, installKind, newerAsb, readPackage, writePackage, writeUpdateState } from '../src/machine-update.mjs';
@@ -177,7 +178,7 @@ async function group(t, { hellos = {}, settings, file, fake = {} } = {}) {
   await saveGroup(file, { schema: 1, groupId: '0123456789abcdef', self: { machineId: id('a'), name: 'debian' },
     members: [member('a', 'debian'), member('b', 'homeLP'), member('c', 'workLP')], removed: [], phones: [], removedPhones: [] });
   if (settings) await writeFile(groupSettingsPath(file), JSON.stringify(settings));
-  const world = { file, hellos, requests: [], pulled: [], tried: [], open: false, clock: 1_000_000, timers: [], logs: [], answers: {} };
+  const world = { file, hellos, requests: [], pulled: [], tried: [], open: false, wake: false, clock: 1_000_000, timers: [], logs: [], answers: {} };
   const update = { refusal: '', state: async () => ({ state: 'idle', error: '' }), package: async () => ({ status: 200, body: {} }),
     tried: async (build) => world.tried.includes(build), markTried: async (build) => { world.tried.push(build); },
     start: async (fetchPackage) => { world.pulled.push(await fetchPackage()); }, ...fake };
@@ -192,7 +193,7 @@ async function group(t, { hellos = {}, settings, file, fake = {} } = {}) {
     return { status: 503, body: null };
   };
   const machine = createMachineGroup({ file, ...own, updater: update, request, hostName: 'pc', log: (line) => world.logs.push(line), now: () => world.clock,
-    server: () => ({ hasOpenPhoneRequests: () => world.open }),
+    server: () => ({ hasOpenPhoneRequests: () => world.open, hasRunningWake: () => world.wake }),
     timers: { setTimeout: (run, ms) => { const item = { run, ms }; world.timers.push(item); return item; },
       clearTimeout: (item) => { const at = world.timers.indexOf(item); if (at >= 0) world.timers.splice(at, 1); } },
     gateway: () => ({ credentials: async () => ({ key: '', cert: '', fingerprint: 'a'.repeat(64) }), identity: async () => id('a'), devices: async () => [],
@@ -211,7 +212,7 @@ async function group(t, { hellos = {}, settings, file, fake = {} } = {}) {
     } };
 }
 
-test('the automatic update takes the newest online member, tries each build one time, and waits for open requests', async (t) => {
+test('the automatic update takes the newest online member, tries each build one time, and waits for open requests and a hidden wake process', async (t) => {
   const { machine, world, state, hello } = await group(t, { settings: { schema: 1, autoUpdate: true },
     hellos: { b: { ...newer, canUpdate: true }, c: { ...newer, asbBuild: THIRD, asbBuildAtMs: 3000 } } });
   await hello();
@@ -223,6 +224,10 @@ test('the automatic update takes the newest online member, tries each build one 
   await hello();
   assert.deepEqual([world.requests, world.tried], [[], []]);
   world.open = false;
+  world.wake = true;
+  await hello();
+  assert.deepEqual([world.requests, world.tried], [[], []]);
+  world.wake = false;
   await hello();
   assert.deepEqual([world.requests, world.tried], [[['c', '/peer/v1/package', 60_000]], [THIRD]]);
   await hello();
@@ -336,106 +341,210 @@ test('the own update refuses without a newer member, and hello carries canUpdate
   await assert.rejects(source.machine.update(id('a')), { message: 'This ASB runs from a source folder.' });
 });
 
-// Runs the updater with fake programs. `fail` names the commands that fail, and `engineBuild` is the build that the engine answers.
-async function updaterRun(t, plan, { platform, boards = [], fail = () => false, engineBuild = NEW, mainPid = 77, processes, npm = true } = {}) {
-  const directory = path.join(await temp(t), 'update');
+const stamp = (build) => `${build} 2\n`;
+
+// Runs the updater with fake programs on real folders: an install writes the build stamp of its source to the install folder, and the
+// engine answers with that build unless `starts` refuses it. `fail` names the commands that fail before their work, and `failAfter` after it.
+// `<root>` is the install folder and `<home>` its parent folder of this test.
+async function updaterRun(t, { kind, node }, { platform, boards = [], fail = () => false, failAfter = () => false, starts = () => true, mainPid = 77,
+  processes, npm = true } = {}) {
+  const home = await temp(t);
+  const root = path.join(home, ...(kind === 'user' ? ['share', 'asb', 'releases', '1.26.0'] : ['npm', 'node_modules', 'agent-switch-board']));
+  const launcher = kind === 'user' ? path.join(home, 'bin', 'asb') : '';
+  const directory = path.join(home, 'update');
   const folder = path.join(directory, NEW);
   const source = path.join(folder, 'package');
-  await mkdir(source, { recursive: true });
-  const procRoot = path.join(directory, 'proc');
-  await mkdir(procRoot);
+  const procRoot = path.join(home, 'proc');
+  const installed = path.join(root, 'src', 'build.txt');
+  for (const item of [source, procRoot, path.dirname(installed), path.join(home, 'bin')]) await mkdir(item, { recursive: true });
+  await writeFile(installed, stamp(OLD));
+  if (launcher) await writeFile(launcher, 'launcher');
+  const real = (value) => value.replaceAll('<root>', root).replaceAll('<home>', home);
+  const plain = (value) => [[root, '<root>'], [directory, '<update>'], [home, '<home>']]
+    .reduce((result, [from, to]) => result.replaceAll(from.replaceAll('\\', '/'), to), value.replaceAll('\\', '/'));
   for (const [pid, command] of [[5, 'python3\0/other/scripts/asb-board.py\0-\0'], ...boards]) {
     await mkdir(path.join(procRoot, String(pid)));
-    await writeFile(path.join(procRoot, String(pid), 'cmdline'), command);
+    await writeFile(path.join(procRoot, String(pid), 'cmdline'), real(command));
   }
+  const settings = { ...own, root, directory, platform, env: { ASB_INSTALLED_LAUNCHER: launcher }, now: () => 0 };
+  await createMachineUpdate(settings).markTried(NEW);
   const calls = [];
   const kill = [];
   const spawned = [];
   let clock = 0;
-  const done = await runUpdate({ directory, build: NEW, from: OLD, pid: 77, ...plan }, { platform, env: { PATH: '' }, node: plan.node, source, procRoot, log: () => {},
+  const build = async () => (await readFile(installed, 'utf8')).split(' ')[0];
+  const done = await runUpdate({ kind, root, launcher, directory, build: NEW, from: OLD, pid: 77 }, { platform, env: { PATH: '' }, node, source, procRoot, log: () => {},
     exists: async (file) => npm && file === 'C:\\node\\node_modules\\npm\\bin\\npm-cli.js',
     now: () => clock, sleep: async (ms) => { clock += ms; },
-    kill: (pid, signal) => { kill.push([pid, signal]); return rm(path.join(procRoot, String(pid)), { recursive: true }); },
+    kill: (pid, signal) => { kill.push([pid, signal]); rmSync(path.join(procRoot, String(pid)), { recursive: true }); },
     execFile: async (file, args, options) => {
-      if (args.includes(PROCESS_SCRIPT)) { assert.equal(options.env.ASB_UPDATE_ROOT, plan.root); return { stdout: processes(calls), stderr: '' }; }
-      const line = [path.basename(path.win32.basename(file)), ...args.map((arg) => arg.replaceAll(directory, '<update>').replaceAll('\\', '/'))].join(' ');
+      if (args.includes(PROCESS_SCRIPT)) { assert.equal(options.env.ASB_UPDATE_ROOT, root); return { stdout: processes(calls), stderr: '' }; }
+      const line = plain([path.basename(path.win32.basename(file)), ...args].join(' '));
       calls.push(line);
       assert.equal(options.windowsHide, true);
-      if (options.env.XDG_DATA_HOME) calls.push(`data ${options.env.XDG_DATA_HOME}`);
+      if (options.env.XDG_DATA_HOME) calls.push(plain(`data ${options.env.XDG_DATA_HOME}`));
       if (fail(line)) throw new Error('/raw/path failed');
-      if (line.includes(' pack ')) await writeFile(path.join(folder, 'agent-switch-board-1.26.0.tgz'), '');
+      if (line.includes(' pack ')) {
+        // The copy of the old ASB is there before the install.
+        if (args[2] !== source) assert.equal(await readFile(path.join(args[2], 'src', 'build.txt'), 'utf8'), stamp(OLD));
+        await writeFile(path.join(args.at(-1), 'agent-switch-board-1.26.0.tgz'), '');
+      }
+      if (line.includes('asb-package.mjs install') || line.includes(' install -g ')) await writeFile(installed, stamp(/\/(old|previous)\//.test(line) ? OLD : NEW));
+      if (failAfter(line)) throw new Error('/raw/path failed');
       return { stdout: line.includes('MainPID') ? `${mainPid}\n` : '', stderr: '' };
     },
     spawn: (file, args, options) => {
-      spawned.push([file, args, options]);
+      spawned.push([plain(file), args, options]);
       const child = Object.assign(new EventEmitter(), { unref() {} });
       setImmediate(() => { child.emit('spawn'); child.emit('exit', 0); });
       return child;
     },
-    find: async (_env, system) => { assert.equal(system, platform); return { pid: 88, port: 1 }; },
-    request: async (_runtime, route) => { assert.equal(route, '/api/group'); return { body: { self: { asbBuild: engineBuild } } }; } });
-  // The package folder is gone after the update.
+    find: async (_env, system) => { assert.equal(system, platform); return starts(await build()) ? { pid: 88, port: 1 } : null; },
+    request: async (_runtime, route) => { assert.equal(route, '/api/group'); return { body: { self: { asbBuild: await build() } } }; } });
+  // The new package and the copy of the old ASB are gone after the update.
   await assert.rejects(stat(folder), { code: 'ENOENT' });
-  const { state, build, from, error } = await read(path.join(directory, 'state.json'));
-  assert.deepEqual([done, build, from], [state === 'done', NEW, OLD]);
-  return { calls, kill, spawned, state, error };
+  const { state, build: to, from, error } = await read(path.join(directory, 'state.json'));
+  assert.deepEqual([done, to, from], [state === 'done', NEW, OLD]);
+  // The old engine shows the failure, and its automatic update does not take this build again.
+  assert.deepEqual(await createMachineUpdate(settings).state(), done ? { state: 'idle', error: '' } : { state: 'failed', error });
+  assert.equal(await createMachineUpdate(settings).tried(NEW), true);
+  return { calls, kill, spawned, state, error, installed: await build(), root };
 }
-const LINUX = { kind: 'user', root: '/home/a/.local/share/asb/releases/1.26.0', launcher: '/home/a/.local/bin/asb', node: '/node/bin/node' };
-const INSTALL = ['node <update>/' + NEW + '/package/scripts/asb-package.mjs install', 'data /home/a/.local/share'];
-const linuxBoard = [[9, `/usr/bin/python3\0${LINUX.root}/scripts/asb-board.py\0-\0`], [10, `/usr/bin/python3\0${LINUX.root}/scripts/asb-tray.py\0`]];
+const LINUX = { kind: 'user', node: '/node/bin/node' };
+const SHOW = 'systemctl --user show -p MainPID --value asb.service';
+const DATA = 'data <home>/share';
+const INSTALL = [`node <update>/${NEW}/package/scripts/asb-package.mjs install`, DATA];
+const INSTALL_OLD = [`node <update>/${NEW}/previous/scripts/asb-package.mjs install`, DATA];
+const linuxBoard = [[9, '/usr/bin/python3\0<root>/scripts/asb-board.py\0-\0'], [10, '/usr/bin/python3\0<root>/scripts/asb-tray.py\0']];
 
 test('the Linux updater installs, restarts the user service, and opens only the board of this install again', async (t) => {
   const result = await updaterRun(t, LINUX, { platform: 'linux', boards: linuxBoard });
-  assert.deepEqual(result.calls, [...INSTALL, 'systemctl --user show -p MainPID --value asb.service', 'systemctl --user restart asb.service']);
+  assert.deepEqual(result.calls, [SHOW, ...INSTALL, 'systemctl --user restart asb.service']);
   assert.deepEqual(result.kill, [[9, 'SIGTERM']]);
-  assert.deepEqual(result.spawned.map(([file, args, options]) => [file, args, options.detached, options.stdio]), [[LINUX.launcher, [], true, 'ignore']]);
-  assert.deepEqual([result.state, result.error], ['done', '']);
+  assert.deepEqual(result.spawned.map(([file, args, options]) => [file, args, options.detached, options.stdio]), [['<home>/bin/asb', [], true, 'ignore']]);
+  assert.deepEqual([result.state, result.error, result.installed], ['done', '', NEW]);
 });
 
 test('the Linux updater without the user service stops and starts the engine, and opens no board that was closed', async (t) => {
   const result = await updaterRun(t, LINUX, { platform: 'linux', mainPid: 0 });
-  assert.deepEqual(result.calls, [...INSTALL, 'systemctl --user show -p MainPID --value asb.service', 'asb engine stop', 'asb engine start']);
+  assert.deepEqual(result.calls, [SHOW, ...INSTALL, 'asb engine stop', 'asb engine start']);
   assert.deepEqual([result.kill, result.spawned, result.state], [[], [], 'done']);
 });
 
-test('a failed Linux install keeps the engine running and the board open', async (t) => {
+test('an install that fails before it replaces a file keeps the engine running and the board open', async (t) => {
   const failed = await updaterRun(t, LINUX, { platform: 'linux', boards: linuxBoard, fail: (line) => line.includes('asb-package.mjs') });
-  assert.deepEqual(failed.calls, [...INSTALL, 'asb engine start']);
+  assert.deepEqual(failed.calls, [SHOW, ...INSTALL, 'asb engine start']);
   assert.deepEqual([failed.kill, failed.spawned, failed.state, failed.error], [[], [], 'failed', 'The installation failed.']);
-  const old = await updaterRun(t, LINUX, { platform: 'linux', engineBuild: OLD });
-  assert.deepEqual([old.calls.at(-1), old.state, old.error], ['asb engine start', 'failed', 'The new ASB engine did not start.']);
 });
 
-const WINDOWS = { kind: 'npm', root: 'C:\\Users\\a\\AppData\\Roaming\\npm\\node_modules\\agent-switch-board', launcher: '', node: 'C:\\node\\node.exe' };
-const engineLines = `11 powershell.exe -File "${WINDOWS.root}\\scripts\\asb-tray.ps1" "C:\\node\\node.exe"\r\n12 node.exe "${WINDOWS.root}\\scripts\\asb.mjs" engine run\r\n`
-  + `13 bun.exe ${WINDOWS.root}\\bridge\\dist\\relay.js\r\n`;
-const openLine = `14 powershell.exe -File "${WINDOWS.root}\\scripts\\asb-tray.ps1" "C:\\node\\node.exe" -Open\r\n`;
-const boardLine = `21 python.exe ${WINDOWS.root}\\scripts\\asb-board.py -\r\n`;
-const asb = 'node.exe C:/Users/a/AppData/Roaming/npm/node_modules/agent-switch-board/scripts/asb.mjs engine';
+test('the Linux updater installs the old ASB again when the new engine does not start or the install fails late', async (t) => {
+  const service = await updaterRun(t, LINUX, { platform: 'linux', starts: (build) => build === OLD,
+    boards: [[31, 'node\0<home>/share/asb/releases/1.27.0/scripts/asb.mjs\0service\0run\0'], [32, 'node\0/other/scripts/asb.mjs\0service\0run\0'],
+      [33, 'node\0<root>/scripts/asb.mjs\0connector\0run\0']] });
+  // The crash loop of the new engine used up the start limit of the unit.
+  assert.deepEqual(service.calls, [SHOW, ...INSTALL, 'systemctl --user restart asb.service', 'systemctl --user stop asb.service',
+    'systemctl --user reset-failed asb.service', ...INSTALL_OLD, 'systemctl --user restart asb.service', 'asb engine start']);
+  // Only the new engine that hangs in the folder of its own version.
+  assert.deepEqual(service.kill, [[31, 'SIGKILL']]);
+  assert.deepEqual([service.state, service.error, service.installed], ['failed', WENT_BACK, OLD]);
+  const detached = await updaterRun(t, LINUX, { platform: 'linux', mainPid: 0, starts: (build) => build === OLD,
+    fail: (line) => line === 'asb engine stop' });
+  // The broken `asb engine stop` does not block the way back.
+  assert.deepEqual(detached.calls, [SHOW, ...INSTALL, 'asb engine stop', 'asb engine stop', ...INSTALL_OLD, 'asb engine stop', 'asb engine start']);
+  assert.deepEqual([detached.error, detached.installed], [WENT_BACK, OLD]);
+  const late = await updaterRun(t, LINUX, { platform: 'linux', failAfter: (line) => line.includes('/package/scripts/asb-package.mjs') });
+  assert.deepEqual([late.error, late.installed], [WENT_BACK, OLD]);
+});
 
-const NPM = 'C:/node/node_modules/npm/bin/npm-cli.js';
+test('an update that cannot go back says so', async (t) => {
+  const install = await updaterRun(t, LINUX, { platform: 'linux', starts: () => false, fail: (line) => line.includes('/previous/scripts/') });
+  assert.deepEqual([install.state, install.error, install.calls.at(-1)], ['failed', NOT_BACK, 'asb engine start']);
+  const start = await updaterRun(t, LINUX, { platform: 'linux', starts: () => false });
+  assert.deepEqual([start.error, start.installed], [NOT_BACK, OLD]);
+});
 
-test('the Windows updater packs, stops the engine, waits for its processes, installs, and opens the board again', async (t) => {
+test('the real installer installs the old copy over the same version and over a higher version', { skip: process.platform !== 'linux' }, async (t) => {
+  const home = await temp(t);
+  const options = { dataDir: path.join(home, 'share'), binDir: path.join(home, 'bin'), env: { ...process.env, PATH: '/nonexistent' },
+    check: async () => ({ boardOk: true, gnomeShell: 48 }) };
+  const version = (await read(path.join(ROOT, 'package.json'))).version;
+  const release = async (name, number, build) => {
+    const folder = path.join(home, name);
+    for (const file of RUNTIME_FILES) {
+      await mkdir(path.dirname(path.join(folder, file)), { recursive: true });
+      await copyFile(path.join(ROOT, file), path.join(folder, file));
+    }
+    await writeFile(path.join(folder, 'package.json'), JSON.stringify({ ...await read(path.join(ROOT, 'package.json')), version: number }));
+    await writeFile(path.join(folder, 'src/build.txt'), stamp(build));
+    // The installer also writes these two outside the release folder.
+    for (const file of ['assets/icons/local.asb.AgentSwitchBoard.svg', 'gnome-shell/extension.js']) await writeFile(path.join(folder, file), build);
+    return folder;
+  };
+  const root = path.join(options.dataDir, 'asb', 'releases', version);
+  const launcher = path.join(options.binDir, 'asb');
+  const extension = path.join(options.dataDir, 'gnome-shell/extensions/asb@jamir-boop.github.io/extension.js');
+  await install({ ...options, sourceRoot: await release('old', version, OLD) });
+  const before = await readFile(launcher, 'utf8');
+  const previous = path.join(home, 'previous');
+  await cp(root, previous, { recursive: true });
+  for (const [name, number, build] of [['same', version, NEW], ['higher', '99.0.0', THIRD]]) {
+    await install({ ...options, sourceRoot: await release(name, number, build) });
+    assert.equal(await readFile(extension, 'utf8'), build);
+    assert.equal(await readFile(launcher, 'utf8') === before, name === 'same');
+    await install({ ...options, sourceRoot: previous });
+    assert.deepEqual([await readFile(launcher, 'utf8'), await readFile(extension, 'utf8')], [before, OLD]);
+    for (const file of RUNTIME_FILES) assert.ok((await readFile(path.join(root, file))).equals(await readFile(path.join(previous, file))), file);
+  }
+  // An edited release folder stops the install before it replaces a file.
+  await writeFile(path.join(root, 'README.md'), 'edited');
+  await assert.rejects(install({ ...options, sourceRoot: path.join(home, 'same') }), /edited release file: README\.md/);
+  assert.equal(await readFile(path.join(root, 'src/build.txt'), 'utf8'), stamp(OLD));
+});
+
+const WINDOWS = { kind: 'npm', node: 'C:\\node\\node.exe' };
+const TRAY = 'powershell.exe -File "<root>\\scripts\\asb-tray.ps1" "C:\\node\\node.exe"';
+const engineLines = `11 ${TRAY}\r\n12 node.exe "<root>\\scripts\\asb.mjs" engine run\r\n13 bun.exe <root>\\bridge\\dist\\relay.js\r\n`;
+const helperLines = `14 ${TRAY} -Open\r\n15 node.exe "<root>\\scripts\\asb.mjs"\r\n`;
+const boardLine = '21 python.exe <root>\\scripts\\asb-board.py -\r\n';
+const asb = 'node.exe <root>/scripts/asb.mjs engine';
+const NPM = 'node.exe C:/node/node_modules/npm/bin/npm-cli.js';
+const pack = (from, to) => `${NPM} pack <update>/${NEW}/${from} --pack-destination <update>/${NEW}/${to}`;
+const npmInstall = (from) => `${NPM} install -g --prefix <home>/npm --offline --no-audit --no-fund <update>/${NEW}/${from}/agent-switch-board-1.26.0.tgz`;
+// The processes until a command ends them.
+const until = (calls, lines, ...ends) => ends.some((line) => calls.includes(line)) ? '' : lines;
+
+test('the Windows updater stops the engine, closes the board before the install, and opens it again', async (t) => {
   let waits = 0;
-  const result = await updaterRun(t, WINDOWS, { platform: 'win32', processes: (calls) => {
-    const stopped = calls.includes(`${asb} stop`);
-    const running = !stopped || (!calls.some((line) => line.includes(' install -g ')) && waits++ < 2);
-    return (running ? engineLines : '') + openLine + (calls.includes('taskkill /F /PID 21') ? '' : boardLine);
-  } });
-  assert.deepEqual(result.calls, [`node.exe ${NPM} pack <update>/${NEW}/package --pack-destination <update>/${NEW}`, `${asb} stop`,
-    `node.exe ${NPM} install -g --prefix C:/Users/a/AppData/Roaming/npm --offline --no-audit --no-fund <update>/${NEW}/agent-switch-board-1.26.0.tgz`,
-    `${asb} install`, 'taskkill /PID 21', 'taskkill /F /PID 21']);
-  assert.equal(waits, 3);
+  const result = await updaterRun(t, WINDOWS, { platform: 'win32', processes: (calls) => (calls.includes(`${asb} stop`) && waits++ >= 2 ? '' : engineLines)
+    + until(calls, helperLines, 'taskkill /F /PID 15') + until(calls, boardLine, 'taskkill /F /PID 21') });
+  assert.deepEqual(result.calls, [pack('package', 'new'), `${asb} stop`, 'taskkill /PID 21', 'taskkill /F /PID 21', 'taskkill /F /PID 14', 'taskkill /F /PID 15',
+    npmInstall('new'), `${asb} install`]);
   assert.equal(result.spawned.length, 1);
   assert.equal(result.spawned[0][0], 'powershell.exe');
-  assert.equal(`powershell.exe ${result.spawned[0][2].env.ASB_TRAY_ARGS}`, `${trayCommand(WINDOWS.root, WINDOWS.node)} -Open`);
+  assert.equal(`powershell.exe ${result.spawned[0][2].env.ASB_TRAY_ARGS}`, `${trayCommand(result.root, WINDOWS.node)} -Open`);
   assert.deepEqual([result.kill, result.state], [[], 'done']);
 });
 
-test('a failed Windows update starts the old engine again, and does not install while an old process runs', async (t) => {
-  const failed = await updaterRun(t, WINDOWS, { platform: 'win32', processes: (calls) => calls.includes(`${asb} stop`) ? '' : engineLines + boardLine,
-    fail: (line) => line.includes(' install -g ') });
-  assert.equal(failed.calls.at(-1), `${asb} start`);
+test('the Windows updater installs the old ASB again when the new engine does not start, and opens the board', async (t) => {
+  // The new engine hangs: its stop command ends nothing, and the tray starts it again.
+  const result = await updaterRun(t, WINDOWS, { platform: 'win32', starts: (build) => build === OLD,
+    processes: (calls) => (calls.includes(npmInstall('new')) ? until(calls, engineLines, 'taskkill /F /PID 13') : until(calls, engineLines, `${asb} stop`))
+      + until(calls, boardLine, 'taskkill /PID 21'), fail: (line) => line === `${asb} install` });
+  assert.deepEqual(result.calls, [pack('package', 'new'), `${asb} stop`, 'taskkill /PID 21', npmInstall('new'), `${asb} install`,
+    pack('previous', 'old'), `${asb} stop`, 'taskkill /F /PID 11', 'taskkill /F /PID 12', 'taskkill /F /PID 13', npmInstall('old'), `${asb} install`, `${asb} start`]);
+  assert.deepEqual([result.state, result.error, result.installed, result.spawned.length], ['failed', WENT_BACK, OLD, 1]);
+  const stays = await updaterRun(t, WINDOWS, { platform: 'win32', starts: () => false, processes: (calls) => until(calls, engineLines, `${asb} stop`),
+    fail: (line) => line === npmInstall('old') });
+  assert.deepEqual([stays.state, stays.error, stays.calls.at(-1)], ['failed', NOT_BACK, `${asb} start`]);
+  // npm fails when a part of the folder is new already.
+  const late = await updaterRun(t, WINDOWS, { platform: 'win32', processes: (calls) => until(calls, engineLines, `${asb} stop`), failAfter: (line) => line === npmInstall('new') });
+  assert.deepEqual([late.error, late.installed], [WENT_BACK, OLD]);
+});
+
+test('a Windows update that replaces nothing starts the old engine again and opens the board', async (t) => {
+  const failed = await updaterRun(t, WINDOWS, { platform: 'win32', processes: (calls) => until(calls, engineLines, `${asb} stop`) + until(calls, boardLine, 'taskkill /PID 21'),
+    fail: (line) => line === npmInstall('new') });
+  assert.deepEqual(failed.calls.slice(-3), ['taskkill /PID 21', npmInstall('new'), `${asb} start`]);
   assert.deepEqual([failed.state, failed.error, failed.spawned.length], ['failed', 'The installation failed.', 1]);
   const stuck = await updaterRun(t, WINDOWS, { platform: 'win32', processes: () => engineLines });
   assert.deepEqual(stuck.calls.slice(1), [`${asb} stop`, `${asb} start`]);

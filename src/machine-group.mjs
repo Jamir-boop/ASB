@@ -305,15 +305,15 @@ export function createMachineGroup({ file = groupPath(), gateway, server = () =>
     return answer.body;
   });
 
-  // Runs after each member hello. It installs each build one time, and waits while a phone question or approval is open. A failed
-  // download does not count: the next hello tries it again.
+  // Runs after each member hello. It installs each build one time, and waits while a phone question or approval is open or
+  // a hidden wake process runs. A failed download does not count: the next hello tries it again.
   async function autoUpdate() {
     if (!settings.autoUpdate || autoRuns || !updater || updater.refusal) return;
     autoRuns = true;
     try {
       const state = newestOnline();
       const build = state?.member.asbBuild;
-      if (!build || server()?.hasOpenPhoneRequests?.() || (await updater.state()).state === 'running' || await updater.tried(build)) return;
+      if (!build || server()?.hasOpenPhoneRequests?.() || server()?.hasRunningWake?.() || (await updater.state()).state === 'running' || await updater.tried(build)) return;
       log(`ASB gets a newer version from ${state.member.name}.`);
       await pull(state, () => updater.markTried(build));
     } catch (error) { log(`ASB cannot update itself: ${error.message}`); } finally { autoRuns = false; }

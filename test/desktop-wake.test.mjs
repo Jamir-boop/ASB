@@ -143,8 +143,11 @@ test('a wake starts the pinned binary with a clean env and the row flags, and en
   t.after(() => wake.close());
   const config = await readWakeConfig({ dir: fixture.asbDir });
   const row = desktopRow(fixture);
+  // The automatic machine update waits while this is true.
+  assert.equal(wake.running(), false);
   const reply = await wake.wake(row, { appDir: fixture.appDir, configDir: fixture.profile, config });
   assert.equal(reply.result, 'opened', JSON.stringify(reply));
+  assert.equal(wake.running(), true);
   assert.ok(await until(async () => (await fixture.runs()).length === 1));
   const [run] = await fixture.runs();
   assert.deepEqual(run.args, ['--resume', row.cliSessionIds[0], '-p', '--input-format', 'stream-json', '--output-format', 'stream-json',
@@ -163,6 +166,7 @@ test('a wake starts the pinned binary with a clean env and the row flags, and en
   await sendTo(await registryRecord(fixture.profile, run.pid));
   assert.ok(await until(() => !alive(run.pid), 5000), 'the process ends after the turn and the grace');
   assert.equal(await fixture.ended(), 1);
+  assert.ok(await until(() => !wake.running()));
   // Its registry record is gone, so a new wake starts again.
   assert.equal((await wake.wake(row, { appDir: fixture.appDir, configDir: fixture.profile, config })).result, 'opened');
   assert.ok(await until(async () => (await fixture.runs()).length === 2));
@@ -350,13 +354,15 @@ test('asb agent open-session wakes a closed local Desktop row, waits for its inb
   const wake = wakeFor(fixture, logs, { idleMs: 20_000 });
   t.after(() => wake.close());
   const target = thread(fixture);
-  const { post, dashboard, opened, texts, base } = await engine(t, fixture, { wake, threads: [target] });
+  const { post, dashboard, opened, texts, base, server } = await engine(t, fixture, { wake, threads: [target] });
   const rows = (await dashboard()).threads;
   assert.deepEqual([rows[0].canWake, rows[0].canResume, rows[0].canOpen], [true, undefined, true]);
+  assert.equal(server.hasRunningWake(), false);
   assert.ok(!('canWake' in exportLocalSessions({ threads: rows }, {}).rows[0]));
   const openCli = await agentCli(t, base, fixture.profile, texts);
   const cli = (...args) => openCli(`${claude}/${target.externalId}`, ...args);
   assert.deepEqual(await cli('--wait', '10'), { code: 0, output: 'live: wake-fake' });
+  assert.equal(server.hasRunningWake(), true);
   assert.deepEqual(opened, [], 'the app was not opened');
   const runs = await fixture.runs();
   assert.equal(runs.length, 1);

@@ -233,6 +233,8 @@ export function createDesktopWake({ platform = process.platform, env = process.e
       try { return await start(row, key, ids, cliSessionId, { appDir, configDir, config }); } finally { pending.delete(key); }
     },
     ownedProcess,
+    // A hidden process runs or starts now: a stop of this engine would close its pipes in the middle of a turn.
+    running: () => children.size > 0 || pending.size > 0,
     // A bind to the owned child (and a live answer of an open): its grace starts again and its idle time counts from now, so it cannot
     // end between the bind and the delivery. False when ASB owns no such child.
     hold(cliSessionId) {

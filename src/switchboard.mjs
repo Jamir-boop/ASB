@@ -2140,6 +2140,8 @@ export function createSwitchboardServer(options = {}) {
   playBoardSound = (file) => server.playBoardSound(file);
   // The member route GET /peer/v1/bridge (src/phone-gateway.mjs).
   server.bridgeReport = () => bridgeCoverage ? bridgeCoverage.report() : Promise.resolve({ status: 404, body: { error: 'Route is not available.' } });
+  // The automatic machine update waits for it.
+  server.hasRunningWake = () => desktopWake.running?.() === true;
   // The first engine after a machine update calls it (scripts/asb-engine.mjs).
   server.updateOldBridges = () => bridgeCoverage?.updateOld();
   // The member route GET /peer/v1/activity (src/phone-gateway.mjs): local records only, no text.
