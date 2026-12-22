@@ -1,11 +1,15 @@
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { EventEmitter } from 'node:events';
+import { cp, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { RUNTIME_FILES } from '../scripts/asb-package.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { requestInstance } from '../scripts/asb-instance.mjs';
 import { createMachineGroup, groupPath } from '../src/machine-group.mjs';
+import { createMachineUpdate } from '../src/machine-update.mjs';
 import { peerRequest } from '../src/machine-peers.mjs';
 import { createRelaySupervisor } from '../src/machine-relay.mjs';
 import { createPhoneGateway, phoneSettingsPath, phoneTlsDir } from '../src/phone-gateway.mjs';
@@ -37,7 +41,7 @@ function linkTimers() {
   };
 }
 
-async function engine(t, name, address, clock, peer = {}, serverOptions = {}) {
+async function engine(t, name, address, clock, peer = {}, serverOptions = {}, groupOptions = {}) {
   const home = await mkdtemp(path.join(os.tmpdir(), `asb-link-${name}-`));
   t.after(() => rm(home, { recursive: true, force: true }));
   const env = { HOME: home, XDG_CONFIG_HOME: path.join(home, 'config') };
@@ -51,7 +55,7 @@ async function engine(t, name, address, clock, peer = {}, serverOptions = {}) {
   let machineId = '';
   const group = createMachineGroup({ file: groupPath(env), gateway: () => gateway, server: () => server, asbVersion: 'test', now: () => clock.now,
     addressOk: () => true, hostName: name, timers, log: (line) => logs.push(line),
-    onChange: () => server.invalidateDashboard('peer-sessions', { hard: false }) });
+    onChange: () => server.invalidateDashboard('peer-sessions', { hard: false }), ...groupOptions });
   const gateway = createPhoneGateway({ localPort: port, asbVersion: 'test', settingsPath: phoneSettingsPath(env), tlsDir: phoneTlsDir(env),
     listAddresses: () => [{ address, interface: 'lo', kind: 'lan' }], peer: { ...group.peer, ...peer },
     onPhonePaired: group.onPhonePaired, onPhoneRevoked: group.onPhoneRevoked });
@@ -99,7 +103,8 @@ tlsTest('two engines join one group and show each other\'s sessions as remote ca
 
   // Not in a group yet; invite and join through the loopback API.
   const empty = await a.api('/api/group');
-  assert.deepEqual(empty.body, { groupId: '', self: { machineId: a.machineId, name: 'engine-a', asbVersion: 'test', asbBuild: '', asbBuildAtMs: 0 }, networkEnabled: true, boardSync: true, members: [], phones: [] });
+  assert.deepEqual(empty.body, { groupId: '', self: { machineId: a.machineId, name: 'engine-a', asbVersion: 'test', asbBuild: '', asbBuildAtMs: 0,
+    canUpdate: false, update: { state: 'idle', error: '' } }, networkEnabled: true, boardSync: true, autoUpdate: false, members: [], phones: [] });
   assert.equal((await a.api('/api/group/invite', { method: 'POST', body: { extra: 1 } })).status, 400);
   const invite = await a.api('/api/group/invite', { method: 'POST', body: {} });
   assert.equal(invite.status, 200);
@@ -478,5 +483,66 @@ tlsTest('board sync: an open that reads the row with Persistent unread off makes
   assert.equal((await saved())[`${a.machineId}:${row(1)}`].read.value, 'read');
   await waitFor(async () => (await card(b, remote(1)))?.completionAttention === false, 'the read of the open on B');
   assert.equal((await card(b, remote(2))).completionAttention, true);
+  assert.deepEqual([...a.logs, ...b.logs], []);
+});
+
+tlsTest('machine update: a member installs the ASB of another member over the member connection', async (t) => {
+  const clock = { now: Date.now() };
+  const temporary = await mkdtemp(path.join(os.tmpdir(), 'asb-link-update-'));
+  t.after(() => rm(temporary, { recursive: true, force: true }));
+  // A has a stamped copy of the runtime files; B has an older build and a fake spawn, so no updater runs.
+  const builds = { a: { asbVersion: '1.26.0', asbBuild: 'a'.repeat(40), asbBuildAtMs: 2000 }, b: { asbVersion: '1.26.0', asbBuild: 'b'.repeat(40), asbBuildAtMs: 1000 } };
+  const root = path.join(temporary, 'asb', 'releases', '1.26.0');
+  for (const file of RUNTIME_FILES) await cp(fileURLToPath(new URL(`../${file}`, import.meta.url)), path.join(root, file));
+  await writeFile(path.join(root, 'src/build.txt'), `${builds.a.asbBuild} 2\n`);
+  const spawned = [];
+  const updater = (name) => createMachineUpdate({ ...builds[name], root, directory: path.join(temporary, name), platform: 'linux', now: () => clock.now,
+    env: { ASB_INSTALLED_LAUNCHER: '/nonexistent/asb' }, log: () => {}, spawn: (...args) => {
+      spawned.push([name, args]);
+      const child = Object.assign(new EventEmitter(), { unref() {} });
+      setImmediate(() => child.emit('spawn'));
+      return child;
+    } });
+  const a = await engine(t, 'engine-a', '127.0.0.18', clock, {}, {}, { ...builds.a, updater: updater('a') });
+  const b = await engine(t, 'engine-b', '127.0.0.19', clock, {}, {}, { ...builds.b, updater: updater('b') });
+  const outsider = await engine(t, 'outsider', '127.0.0.20', clock);
+  const invite = await a.api('/api/group/invite', { method: 'POST', body: {} });
+  assert.equal((await b.api('/api/group/join', { method: 'POST', body: { link: invite.body.link, name: 'engine-b' } })).status, 200);
+  await waitFor(() => {
+    for (const handle of a.timers.pending.filter((item) => item.ms !== 30_000)) {
+      a.timers.pending.splice(a.timers.pending.indexOf(handle), 1);
+      handle.run();
+    }
+    const [state] = a.group.peerStates();
+    return state?.online && state.member.asbBuild;
+  }, 'the hello of B on A');
+
+  // The two routes need the certificate of an active member, the right method, and an empty body.
+  const at = async (name, address, port) => ({ machineId: name.machineId, certFingerprint: (await name.gateway.credentials()).fingerprint, addresses: [{ kind: 'lan', address }], port });
+  const memberA = await at(a, '127.0.0.18', a.gatewayPort);
+  const call = async (caller, route, options = {}) => peerRequest({ member: memberA, path: route, tls: await caller.gateway.credentials(), maxBytes: 32 * 1024 * 1024, ...options });
+  assert.equal((await call(outsider, '/peer/v1/package')).status, 401);
+  assert.equal((await call(outsider, '/peer/v1/update', { method: 'POST', body: {} })).status, 401);
+  assert.equal((await call(b, '/peer/v1/package', { method: 'POST', body: {} })).status, 405);
+  assert.equal((await call(b, '/peer/v1/update')).status, 405);
+  assert.equal((await call(b, '/peer/v1/update', { method: 'POST', body: { extra: 1 } })).status, 400);
+  for (const route of ['/phone/v1/package', '/phone/v1/update', '/api/group/update']) assert.equal((await call(b, route, { method: 'POST', body: {} })).status, 404, route);
+  assert.deepEqual((await call(b, '/peer/v1/package')).body.files.map((file) => file.path), RUNTIME_FILES);
+  // A is newer than B, so A does not take the ASB of B.
+  assert.equal((await call(b, '/peer/v1/update', { method: 'POST', body: {} })).status, 409);
+  assert.deepEqual(spawned, []);
+
+  for (const body of [{}, { machineId: 1 }, { machineId: b.machineId, extra: 1 }]) assert.equal((await a.api('/api/group/update', { method: 'POST', body })).status, 400);
+  for (const body of [{}, { autoUpdate: 'on' }, { autoUpdate: true, extra: 1 }]) assert.equal((await a.api('/api/group/settings', { method: 'POST', body })).status, 400);
+  assert.deepEqual(await a.api('/api/group/update', { method: 'POST', body: { machineId: a.machineId } }), { status: 409, body: { error: 'This machine has the newest version.' } });
+  const started = await a.api('/api/group/update', { method: 'POST', body: { machineId: b.machineId } });
+  assert.equal(started.status, 200);
+  assert.deepEqual(started.body.members.map(({ canUpdate, update }) => [canUpdate, update.state]), [[true, 'idle'], [true, 'running']]);
+  const folder = path.join(temporary, 'b', builds.a.asbBuild, 'package');
+  assert.deepEqual(spawned.map(([name, [, [script]]]) => [name, script]), [['b', path.join(folder, 'scripts', 'asb-update.mjs')]]);
+  const written = (await readdir(folder, { recursive: true, withFileTypes: true })).filter((entry) => entry.isFile());
+  assert.equal(written.length, RUNTIME_FILES.length);
+  for (const file of RUNTIME_FILES) assert.ok((await readFile(path.join(folder, file))).equals(await readFile(path.join(root, file))), file);
+  assert.deepEqual([(await b.api('/api/group')).body.self.update.state, (await b.group.peer.hello()).update.state], ['running', 'running']);
   assert.deepEqual([...a.logs, ...b.logs], []);
 });

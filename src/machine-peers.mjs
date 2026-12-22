@@ -422,12 +422,20 @@ export async function peerRequest({ member, path, method = 'GET', body, headers,
   throw failure;
 }
 
+// The ASB version of a hello or of the saved versions; a bad value gives an empty one.
 const validVersion = (v) => typeof v === 'string' && v.length <= 40 && /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/.test(v);
+export const asbVersionOf = (value) => ({ asbVersion: validVersion(value?.asbVersion) ? value.asbVersion : '',
+  asbBuild: typeof value?.asbBuild === 'string' && value.asbBuild.length === 40 && /^[0-9a-f]{40}$/.test(value.asbBuild) ? value.asbBuild : '',
+  asbBuildAtMs: Number.isSafeInteger(value?.asbBuildAtMs) && value.asbBuildAtMs > 0 ? value.asbBuildAtMs : 0 });
+// The update state of a hello: `{ state: 'idle' | 'running' | 'failed', error }`. An older ASB sends none.
+const updateOf = (value) => ['running', 'failed'].includes(value?.state)
+  ? { state: value.state, error: typeof value.error === 'string' && value.error.length <= 200 && !/\p{Cc}/u.test(value.error) ? value.error.toWellFormed() : '' }
+  : { state: 'idle', error: '' };
 // One poller per member: sessions, group, and hello, each on its own timer.
 // helloQuery gives the query of the hello request: the current network of this machine, or ''. onCatchUp runs after each hello that
-// the member answers and when the member comes online (the board sync pull).
+// the member answers and when the member comes online (the board sync pull). helloMs gives the time to the next hello.
 export function createPeerPoller({ member, tls, validAddresses, request = peerRequest, onGroup = () => {}, onChange = () => {},
-  onRemoved = () => {}, onCatchUp = () => {}, helloQuery = async () => '', now = Date.now, timers = { setTimeout, clearTimeout } }) {
+  onRemoved = () => {}, onCatchUp = () => {}, helloQuery = async () => '', helloMs = () => 60_000, now = Date.now, timers = { setTimeout, clearTimeout } }) {
   // lastAddress is the address that the last read-only poll proved; the relay sends its delivery there first.
   const state = { member: { ...member }, online: false, lastOkAtMs: 0, sessions: null, error: '', lastAddress: '' };
   let etag = '';
@@ -435,10 +443,11 @@ export function createPeerPoller({ member, tls, validAddresses, request = peerRe
   let stopped = false;
   const handles = new Set();
   const later = (delayMs, run) => {
-    if (stopped) return;
+    if (stopped) return null;
     const handle = timers.setTimeout(() => { handles.delete(handle); if (!stopped) run(); }, delayMs);
     handle?.unref?.();
     handles.add(handle);
+    return handle;
   };
   // A stopped poller means that the member left the group, changed its pin, or the engine stopped: its kept connections close too.
   const stop = () => { stopped = true; for (const handle of handles) timers.clearTimeout(handle); handles.clear(); closePeerAgents(state.member.certFingerprint); };
@@ -483,15 +492,14 @@ export function createPeerPoller({ member, tls, validAddresses, request = peerRe
     } catch {}
     later(30_000, pollGroup);
   };
+  let helloHandle = null;
   const pollHello = async () => {
+    helloHandle = null;
     try {
       const reply = await call(`/peer/v1/hello${await helloQuery()}`);
       const value = reply.body;
-      // The ASB version stays in memory only, like the addresses.
       if (reply.status === 200 && value?.machineId === state.member.machineId) {
-        state.member.asbVersion = validVersion(value.asbVersion) ? value.asbVersion : '';
-        state.member.asbBuild = typeof value.asbBuild === 'string' && value.asbBuild.length === 40 && /^[0-9a-f]{40}$/.test(value.asbBuild) ? value.asbBuild : '';
-        state.member.asbBuildAtMs = Number.isSafeInteger(value.asbBuildAtMs) && value.asbBuildAtMs > 0 ? value.asbBuildAtMs : 0;
+        Object.assign(state.member, asbVersionOf(value), { canUpdate: value.canUpdate === true, update: updateOf(value.update) });
       }
       // The addresses stay in memory only, until the saved entry of the member changes.
       if (reply.status === 200 && value?.machineId === state.member.machineId && validAddresses(value.addresses) && Number.isInteger(value.port)
@@ -501,10 +509,17 @@ export function createPeerPoller({ member, tls, validAddresses, request = peerRe
       }
       if (reply.status === 200 && value?.machineId === state.member.machineId && !stopped) await onCatchUp();
     } catch {}
-    later(60_000, pollHello);
+    helloHandle = later(helloMs(), pollHello);
   };
   return {
     state,
+    // The next hello comes after helloMs from now. A hello that runs now sets its own next time.
+    rescheduleHello: () => {
+      if (!helloHandle) return;
+      timers.clearTimeout(helloHandle);
+      handles.delete(helloHandle);
+      helloHandle = later(helloMs(), pollHello);
+    },
     start: () => { pollHello(); pollSessions(); later(30_000, pollGroup); },
     stop,
   };

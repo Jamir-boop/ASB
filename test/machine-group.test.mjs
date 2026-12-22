@@ -441,7 +441,7 @@ test('an ungrouped machine reports its own build without adding members', async 
     gateway: () => ({ identity: async () => id('a'), status: async () => ({ running: false }) }) });
   t.after(() => machine.stop());
   const status = await machine.status();
-  assert.deepEqual(status.self, { machineId: id('a'), name: 'studio', ...build });
+  assert.deepEqual(status.self, { machineId: id('a'), name: 'studio', ...build, canUpdate: false, update: { state: 'idle', error: '' } });
   assert.deepEqual(status.members, []);
 });
 

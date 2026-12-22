@@ -514,3 +514,17 @@ test('each bridge machine has its own expectedVersion, cleared when offline, old
     assert.equal((await machineOf(s, 'studio', { force: true })).expectedVersion, '');
   }
 });
+
+test('the refresh after a machine update installs only the apps with an old ASB Bridge', async (t) => {
+  // Codex is old, the first Claude home is current, the second Claude home has no Bridge, and the OpenCode plugin has local changes.
+  const status = report({ codex: [codexItem({ plugin: { installed: true, enabled: true, version: '1.1.0', versionMatches: false } })],
+    claudeHomes: [{ home: CLAUDE, skill: 'ok', skillCurrent: true }, { home: EXTRA, skill: 'missing', skillCurrent: false }],
+    opencode: { ...report().opencode, plugin: 'modified', versionMatches: false } });
+  const old = service(t, { status });
+  assert.deepEqual((await old.coverage.local()).apps.map((app) => app.state), ['update', 'ready', 'missing', 'conflict']);
+  await old.coverage.updateOld();
+  assert.deepEqual(old.calls.map((call) => call.args).filter(([command]) => command === 'install'), [['install', '--codex-home', CODEX]]);
+  const current = service(t);
+  await current.coverage.updateOld();
+  assert.deepEqual(current.calls.map((call) => call.args[0]), ['status']);
+});

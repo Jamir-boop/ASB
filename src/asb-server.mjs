@@ -822,7 +822,7 @@ export function createAsbServer({
     const phonePermissions = phoneGateway && url.pathname.match(/^\/api\/phone\/devices\/([a-f0-9]{12})\/permissions$/);
     const phoneActionRoute = phoneGateway && (['/api/phone/settings', '/api/phone/pairing'].includes(url.pathname)
       || (Boolean(phoneGateway.files) && url.pathname === '/api/phone/files/delete') || Boolean(phoneRevoke || phonePermissions));
-    const groupRoute = machineGroup && url.pathname.match(/^\/api\/group(?:\/(invite|join|remove|leave|settings))?$/);
+    const groupRoute = machineGroup && url.pathname.match(/^\/api\/group(?:\/(invite|join|remove|leave|settings|update))?$/);
     const bridgeRoute = bridgeCoverage && url.pathname.match(/^\/api\/bridge(?:\/(install))?$/);
     // The receipt route exists only when the relay can send exact receipts.
     const relayRoute = machineRelay && url.pathname.match(machineRelay.sendReceipt ? /^\/api\/relay\/(homes|remote-peers|send|receipt)$/
@@ -1343,15 +1343,17 @@ export function createAsbServer({
           const body = await readBody(request);
           const fields = body && typeof body === 'object' && !Array.isArray(body) ? Object.keys(body).sort().join(',') : 'invalid';
           const valid = action === 'join' ? fields === 'link,name' && typeof body.link === 'string' && typeof body.name === 'string'
-            : action === 'remove' ? fields === 'machineId' && typeof body.machineId === 'string'
-              : action === 'settings' ? fields === 'boardSync' && typeof body.boardSync === 'boolean' : fields === '';
+            : action === 'remove' || action === 'update' ? fields === 'machineId' && typeof body.machineId === 'string'
+              : action === 'settings' ? ['boardSync', 'autoUpdate', 'autoUpdate,boardSync'].includes(fields)
+                && Object.values(body).every((value) => typeof value === 'boolean') : fields === '';
           if (!valid) {
             sendJson(response, 400, { error: 'Invalid machine group action.' });
             return;
           }
           result = action === 'invite' ? await machineGroup.invite() : action === 'join' ? await machineGroup.join(body)
             : action === 'remove' ? await machineGroup.remove(body.machineId)
-              : action === 'settings' ? await machineGroup.setBoardSync(body.boardSync) : await machineGroup.leave();
+              : action === 'settings' ? await machineGroup.setSettings(body) : action === 'update' ? await machineGroup.update(body.machineId)
+                : await machineGroup.leave();
           invalidateDashboard('asb-group', { hard: false });
         }
         sendJson(response, 200, result);

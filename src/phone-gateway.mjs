@@ -571,7 +571,7 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
   async function handlePeer(request, response, group, route, reject) {
     // The board route takes a pull (GET) and a push (POST).
     const method = route === 'v2/board' && request.method === 'GET' ? 'GET'
-      : ['join', 'leave', 'deliver', 'answer', 'message', 'files', 'v2/resolve-session', 'v2/deliver', 'v2/board'].includes(route) ? 'POST' : 'GET';
+      : ['join', 'leave', 'deliver', 'answer', 'message', 'files', 'update', 'v2/resolve-session', 'v2/deliver', 'v2/board'].includes(route) ? 'POST' : 'GET';
     if (request.method !== method) { response.setHeader('allow', route === 'v2/board' ? 'GET, POST' : method); reject(405, 'Method not allowed.'); return; }
     const raw = request.socket.getPeerCertificate(true)?.raw;
     const caller = raw ? hash(raw) : '';
@@ -613,6 +613,9 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
       } else if (route === 'leave') {
         if (!fields(value, [])) { reject(400, 'Invalid leave request.'); return; }
         result = await peer.leave(caller);
+      } else if (route === 'update') {
+        if (!fields(value, [])) { reject(400, 'Invalid update request.'); return; }
+        result = await peer.update(caller);
       } else if (route === 'peers') result = await peer.peers();
       else if (route === 'bridge') result = await peer.bridge();
       else if (route === 'deliver') result = await peer.deliver(value, caller);
@@ -643,12 +646,15 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
         }
         result = await peer.boardPull(Number(since), caller);
       }
-      else if (route === 'sessions' || route === 'activity') {
+      else if (route === 'sessions' || route === 'activity' || route === 'package') {
         let answer;
         if (route === 'activity') {
           const period = new URL(request.url, 'https://asb').searchParams.get('period') ?? '7d';
           if (!ACTIVITY_PERIODS.includes(period)) { reject(400, 'Invalid period.'); return; }
           const { status, body } = await peer.activity(period);
+          answer = { status, etag: '', body: JSON.stringify(body) };
+        } else if (route === 'package') {
+          const { status, body } = await peer.package();
           answer = { status, etag: '', body: JSON.stringify(body) };
         } else answer = await peer.sessions(request.headers['if-none-match']);
         if (response.destroyed) return;
@@ -713,6 +719,12 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
     }
     if (url.pathname === '/peer/v1/answer' && typeof peer?.answer === 'function') {
       await handlePeer(request, response, group, 'answer', reject);
+      return;
+    }
+    // The machine update (src/machine-update.mjs).
+    const updateRoute = peer && url.pathname.match(/^\/peer\/v1\/(package|update)$/)?.[1];
+    if (updateRoute && typeof peer[updateRoute] === 'function') {
+      await handlePeer(request, response, group, updateRoute, reject);
       return;
     }
     // The exact member routes (v2) and the board route exist only when the engine gives their function; every other /peer/v2 path is 404.

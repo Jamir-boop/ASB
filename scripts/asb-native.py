@@ -2273,6 +2273,7 @@ MACHINE_INTRO = ("All boards in the group can read and send chat, even with phon
                  "To stop sharing, leave the group. Machines use the addresses that you select in Phone.")
 MACHINE_ALONE = "This machine is not in a group. Add a machine to make a group, or join the group of another machine."
 MACHINE_OFF = "Network access is off. Machines connect over the same private addresses as phones."
+MACHINE_GROUP_LOST = "Cannot load or change the machine group. Check that ASB is running, then try again."
 
 
 def machine_status_text(member, now_ms=None):
@@ -2312,15 +2313,21 @@ def machine_asb_relation(member, own):
     return ("older" if at < own_at else "newer" if at > own_at else "other") + " build than this machine"
 
 
+def machine_updating(member):
+    return (member.get("update") or {}).get("state") == "running"
+
+
 def machine_asb_line(member, own):
-    version = member.get("asbVersion", "")
-    if not version:
-        return "ASB: not known while offline" if member.get("online") is False else "ASB: not known yet"
-    line = "ASB " + version
-    if member.get("asbBuild"):
-        line += " · " + member["asbBuild"][:7]
-    relation = "" if member.get("isSelf") else machine_asb_relation(member, own)
-    return line + (" · " + relation if relation else "")
+    version, offline = member.get("asbVersion", ""), member.get("online") is False
+    if version:
+        relation = "" if member.get("isSelf") else machine_asb_relation(member, own)
+        line = " · ".join(filter(None, ("ASB " + version, (member.get("asbBuild") or "")[:7], relation, "when last online" if offline else "")))
+    else:
+        line = "ASB: not known while offline" if offline else "ASB: not known yet"
+    if machine_updating(member):
+        return line + " · updating…"
+    update = member.get("update") or {}
+    return line + ("\nUpdate failed: " + update.get("error", "") if update.get("state") == "failed" else "")
 
 
 def machine_outdated(member, own, members, bridge):
@@ -2330,6 +2337,12 @@ def machine_outdated(member, own, members, bridge):
         return any(other.get("online") and not other.get("isSelf") and machine_asb_relation(other, own)
                    in ("newer than this machine", "newer build than this machine") for other in members)
     return machine_asb_relation(member, own) in ("older than this machine", "older build than this machine")
+
+
+def machine_can_update(member, own, members):
+    """Show the Update button: only an older ASB counts here, not an older ASB Bridge."""
+    return bool(member.get("online") and member.get("canUpdate") and not machine_updating(member)
+                and machine_outdated(member, own, members, None))
 
 
 def machine_phones_text(phones):
@@ -3178,9 +3191,10 @@ def request_json(base, route, method="GET", body=None, etag=None, headers=None):
         data = body if isinstance(body, bytes) else json.dumps(body or {}).encode()
     request = Request(base + route, data=data, headers=headers, method=method)
     try:
-        # Join and leave wait for the other machines.
+        # Join and leave wait for the other machines. An update replies after the machine has the package (at most 60 s).
         # Usage exports, imports, and backups read or write all the usage records.
         timeout = 420 if method == "POST" and path == "/api/bridge/install" else 30 if method == "POST" and path in ("/api/group/join", "/api/group/leave") \
+            else 90 if method == "POST" and path == "/api/group/update" \
             else 120 if (method, path) in (("GET", "/api/usage/export"), ("POST", "/api/usage/backup/now"), ("POST", "/api/usage/import")) else 15
         with LOCAL_HTTP.open(request, timeout=timeout) as response:
             data = response.read()
@@ -7853,7 +7867,9 @@ class MachinesEditor(Gtk.Box):
         self.bridge, self.bridge_loading = None, False
         self.group, self.view, self.summary = {}, machines_view({}), None
         self.invite_link, self.invite_expires, self.invite_ids, self.matrix = "", 0, set(), None
-        self.remove_buttons, self.rows_shown = [], None
+        self.remove_buttons, self.update_buttons, self.rows_shown = [], [], None
+        # The machine ID and the page message of the last update; own_update_ends is the time when a lost connection is an error again.
+        self.own, self.updating, self.own_update_ends = {}, ("", ""), 0
         self.body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, visible=False)
         self.off = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         self.off.append(self.text(MACHINE_OFF, "warning"))
@@ -7867,6 +7883,8 @@ class MachinesEditor(Gtk.Box):
         self.self_row.set_subtitle_lines(0)
         self.self_outdated = self.outdated_label()
         self.self_row.add_suffix(self.self_outdated)
+        self.self_update = self.button("Update", lambda *_args: self.update_machine(self.own))
+        self.self_row.add_suffix(self.self_update)
         self.body.append(self.boxed(self.self_row))
         self.others_heading = label("Other machines", "heading")
         self.others = self.boxed()
@@ -7878,9 +7896,15 @@ class MachinesEditor(Gtk.Box):
         self.board_sync = Adw.SwitchRow(title="Sync pins and marks",
                                         subtitle="Pins, read marks, mutes, and the drawer are the same on all machines of the group.")
         self.board_sync.set_subtitle_lines(0)
-        self.syncing_board_sync = False
-        self.board_sync.connect("notify::active", self.board_sync_changed)
-        self.board_sync_box = self.boxed(self.board_sync)
+        self.auto_update = Adw.SwitchRow(title="Update ASB automatically",
+                                         subtitle="This machine installs a newer ASB from another machine in the group.")
+        self.auto_update.set_subtitle_lines(0)
+        self.syncing_settings = False
+        self.board_sync.connect("notify::active", self.setting_changed, "boardSync",
+                                "Pins and marks are the same on all machines.", "Pins and marks stay on this machine.")
+        self.auto_update.connect("notify::active", self.setting_changed, "autoUpdate",
+                                 "This machine updates ASB automatically.", "Automatic updates are off on this machine.")
+        self.board_sync_box = self.boxed(self.board_sync, self.auto_update)
         self.body.append(self.board_sync_box)
         self.actions = Gtk.Box(spacing=8)
         self.add_button = self.button("Add a machine", self.invite)
@@ -8028,8 +8052,8 @@ class MachinesEditor(Gtk.Box):
         self.add_button.set_sensitive(ready and self.view["add"])
         self.join_open.set_sensitive(ready and self.view["join"])
         self.leave_button.set_sensitive(ready)
-        self.board_sync.set_sensitive(ready)
-        for widget in self.remove_buttons + [self.invite_cancel, self.join_cancel]:
+        for widget in self.remove_buttons + self.update_buttons + [self.self_update, self.board_sync, self.auto_update,
+                                                                   self.invite_cancel, self.join_cancel]:
             widget.set_sensitive(ready)
         name = self.join_name.get_text().strip()
         self.join_button.set_sensitive(ready and self.summary is not None and self.same.get_active()
@@ -8042,14 +8066,19 @@ class MachinesEditor(Gtk.Box):
         while child:
             self.others.remove(child)
             child = self.others.get_first_child()
-        self.remove_buttons = []
-        for member, (_identity, name, subtitle, _online, outdated) in zip(others, rows):
+        self.remove_buttons, self.update_buttons = [], []
+        for member, (_identity, name, subtitle, _online, outdated, can_update) in zip(others, rows):
             row = Adw.ActionRow(title=name, subtitle=subtitle, use_markup=False)
             row.set_subtitle_lines(0)
             if not member.get("online"):
                 row.add_css_class("dim-label")
             if outdated:
                 row.add_suffix(self.outdated_label())
+            if can_update:
+                update = self.button("Update", lambda _button, item=member: self.update_machine(item))
+                update.update_property([Gtk.AccessibleProperty.LABEL], ["Update " + name])
+                row.add_suffix(update)
+                self.update_buttons.append(update)
             remove = Gtk.Button(label="Remove", halign=Gtk.Align.START, valign=Gtk.Align.CENTER)
             remove.update_property([Gtk.AccessibleProperty.LABEL], ["Remove " + member["name"]])
             remove.connect("clicked", lambda _button, item=member: self.confirm_remove(item))
@@ -8061,14 +8090,18 @@ class MachinesEditor(Gtk.Box):
         self.group, self.view, self.loaded = group, machines_view(group), True
         members = group.get("members", [])
         own = next((member for member in members if member.get("isSelf")), {**group["self"], "isSelf": True})
+        self.own = own
         self.self_row.set_title(own["name"])
         self.self_row.set_subtitle("ID " + own["machineId"][:8] + "\n" + machine_asb_line(own, own) + self.bridge_suffix(is_self=True))
         self.self_outdated.set_visible(machine_outdated(own, own, members, self.bridge_machine(is_self=True)))
+        self.self_update.set_visible(machine_can_update(own, own, members))
+        self.self_update.update_property([Gtk.AccessibleProperty.LABEL], ["Update " + own["name"]])
         self.off.set_visible(self.view["off"])
         grouped, others = self.view["grouped"], self.view["others"]
         now_ms = time.time() * 1000
         rows = [(member["machineId"], member["name"], machine_member_subtitle(member, now_ms) + "\n" + machine_asb_line(member, own) + self.bridge_suffix(member["machineId"]),
-                 bool(member.get("online")), machine_outdated(member, own, members, self.bridge_machine(member["machineId"])))
+                 bool(member.get("online")), machine_outdated(member, own, members, self.bridge_machine(member["machineId"])),
+                 machine_can_update(member, own, members))
                 for member in others]
         # A poll every 5 s must not make the same rows again: that drops the keyboard focus of a Remove button.
         if rows != self.rows_shown:
@@ -8076,9 +8109,11 @@ class MachinesEditor(Gtk.Box):
         phones = machine_phones_text(group.get("phones", []))
         self.phones.set_label(phones)
         # Board sync is on unless the engine says false (an older engine sends no field).
-        self.syncing_board_sync = True
+        self.syncing_settings = True
         self.board_sync.set_active(group.get("boardSync") is not False)
-        self.syncing_board_sync = False
+        self.auto_update.set_active(group.get("autoUpdate") is True)
+        self.syncing_settings = False
+        self.auto_update.set_visible("autoUpdate" in group)
         for widget, visible in ((self.others_heading, grouped), (self.others, grouped and bool(others)), (self.board_sync_box, grouped),
                                 (self.empty, grouped and not others), (self.phones, grouped and bool(phones)),
                                 (self.alone, not grouped), (self.leave_button, self.view["leave_visible"]),
@@ -8145,30 +8180,50 @@ class MachinesEditor(Gtk.Box):
                          or not isinstance(result.get("fingerprint"), str) or type(result.get("expiresAtMs")) is not int))
                     or (method == "GET" and (not isinstance(result.get("self"), dict) or not isinstance(result.get("members"), list)))):
                 error = "The machine group response is not valid. Try again."
-            if error:
+            if error and time.monotonic() < self.own_update_ends and (method == "GET" or error == MACHINE_GROUP_LOST):
+                # The engine of this machine restarts during its update. A poll reads the result.
+                self.show_updating(self.own)
+            elif error:
                 self.show_message(error)
                 self.retry.set_visible(not self.loaded)
             elif method == "GET":
                 first = not self.loaded
                 self.render(result)
+                updating = [member["machineId"] for member in (self.own, *self.view["others"]) if machine_updating(member)]
+                self.own_update_ends = (self.own_update_ends or time.monotonic() + 600) if self.own["machineId"] in updating else 0
                 new = [member for member in self.view["others"] if member["machineId"] not in self.invite_ids]
                 if self.invite_link and new:
                     self.close_invite()
                     self.show_message("Joined: " + new[-1]["name"])
                 elif not poll or first:
                     self.show_message(feedback)
+                elif self.message.get_label() == self.updating[1] and self.updating[0] not in updating:
+                    self.show_message("")
             else:
                 done(result)
             self.update_controls()
             return False
         request_async(self.base, route, finished, GLib.idle_add, method, body)
 
-    def board_sync_changed(self, *_args):
-        if self.syncing_board_sync or not self.loaded or self.loading or not self.active:
+    def setting_changed(self, switch, _property, key, on, off):
+        if self.syncing_settings or not self.loaded or self.loading or not self.active:
             return
-        enabled = self.board_sync.get_active()
-        self.request_group("/api/group/settings", "POST", {"boardSync": enabled}, done=lambda _result: self.request_group(
-            feedback="Pins and marks are the same on all machines." if enabled else "Pins and marks stay on this machine."))
+        enabled = switch.get_active()
+        self.request_group("/api/group/settings", "POST", {key: enabled},
+                           done=lambda _result: self.request_group(feedback=on if enabled else off))
+
+    def show_updating(self, member):
+        self.updating = (member["machineId"], f"Updating {member['name']}…")
+        self.show_message(self.updating[1])
+
+    def update_machine(self, member):
+        if not self.loaded or self.loading or not self.active:
+            return
+        if member["machineId"] == self.own["machineId"]:
+            self.own_update_ends = time.monotonic() + 600
+        self.show_updating(member)
+        self.request_group("/api/group/update", "POST", {"machineId": member["machineId"]},
+                           done=lambda _result: self.request_group(feedback=self.updating[1]))
 
     def poll(self):
         if not self.active or self.closed or self.owner.closed:

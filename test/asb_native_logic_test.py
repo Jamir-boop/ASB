@@ -1810,7 +1810,7 @@ class PhoneChecks(unittest.TestCase):
         import io
         token = "ef" * 32
         for route, method, timeout in (("/api/group", "GET", 15), ("/api/group/invite", "POST", 15), ("/api/group/remove", "POST", 15),
-                                       ("/api/group/join", "POST", 30), ("/api/group/leave", "POST", 30)):
+                                       ("/api/group/join", "POST", 30), ("/api/group/leave", "POST", 30), ("/api/group/update", "POST", 90)):
             with self.subTest(route=route):
                 transport = Mock(open=Mock(side_effect=lambda *_args, **_kwargs: Reply(b'{"groupId": ""}')))
                 with patch.dict(SCOPE, {"LOCAL_HTTP": transport, "SOURCE_TOKEN": token}):
@@ -1834,8 +1834,11 @@ class PhoneChecks(unittest.TestCase):
                     asb.request_json("http://127.0.0.1:1", "/api/group/join", "POST", {"link": "", "name": ""})
             self.assertEqual(str(raised.exception), message)
         with patch.dict(SCOPE, {"LOCAL_HTTP": Mock(open=Mock(side_effect=OSError()))}):
-            with self.assertRaisesRegex(RuntimeError, "^Cannot load or change the machine group. Check that ASB is running, then try again.$"):
+            with self.assertRaises(RuntimeError) as raised:
                 asb.request_json("http://127.0.0.1:1", "/api/group")
+        # The Machines page compares this text while this machine updates.
+        self.assertEqual(str(raised.exception), asb.MACHINE_GROUP_LOST)
+        self.assertEqual(asb.MACHINE_GROUP_LOST, "Cannot load or change the machine group. Check that ASB is running, then try again.")
 
     def test_phone_form_values_keep_unsaved_edits_and_else_follow_the_server(self):
         status = self.status(port=4631, bindAddresses=["192.168.50.4", "10.147.17.4"])
@@ -3332,6 +3335,47 @@ class BridgeHelperChecks(unittest.TestCase):
         for state in (*asb.MACHINE_BRIDGE_PHRASES, "unknown"):
             for machine in (own, {**own, "isSelf": False}):
                 self.assertEqual(asb.machine_outdated(machine, own, [], {"apps": [{"state": state}]}), state == "update")
+
+    def test_machine_asb_line_shows_versions_offline_and_the_update_state(self):
+        own = {"isSelf": True, "asbVersion": "1.26.0", "asbBuild": "a" * 40, "asbBuildAtMs": 2000}
+        member = {"isSelf": False, "online": True, "asbVersion": "1.26.0", "asbBuild": "dd6bd05" + "0" * 33, "asbBuildAtMs": 1000}
+        known = "ASB 1.26.0 · dd6bd05 · older build than this machine"
+        running, failed = {"state": "running", "error": ""}, {"state": "failed", "error": "The update did not finish."}
+        for change, line in (({}, known), ({"update": {"state": "idle", "error": ""}}, known),
+                ({"online": False}, known + " · when last online"),
+                ({"online": False, "asbBuild": "", "asbVersion": "1.25.0"}, "ASB 1.25.0 · older than this machine · when last online"),
+                ({"update": running}, known + " · updating…"),
+                ({"online": False, "update": running}, known + " · when last online · updating…"),
+                ({"update": failed}, known + "\nUpdate failed: The update did not finish."),
+                ({"online": False, "update": failed}, known + " · when last online\nUpdate failed: The update did not finish."),
+                ({"asbVersion": ""}, "ASB: not known yet"), ({"asbVersion": "", "online": False}, "ASB: not known while offline"),
+                ({"asbVersion": "", "online": False, "update": running}, "ASB: not known while offline · updating…")):
+            with self.subTest(change=change):
+                self.assertEqual(asb.machine_asb_line({**member, **change}, own), line)
+        self.assertEqual(asb.machine_asb_line(own, own), "ASB 1.26.0 · aaaaaaa")
+        self.assertEqual(asb.machine_asb_line({**own, "update": running}, own), "ASB 1.26.0 · aaaaaaa · updating…")
+        self.assertEqual(asb.machine_asb_line({**own, "update": failed}, own),
+                         "ASB 1.26.0 · aaaaaaa\nUpdate failed: The update did not finish.")
+
+    def test_machine_update_button_needs_an_online_older_machine_that_can_update(self):
+        idle, running = {"state": "idle", "error": ""}, {"state": "running", "error": ""}
+        own = {"isSelf": True, "online": True, "canUpdate": True, "update": idle, "asbVersion": "1.26.0", "asbBuild": "a" * 40, "asbBuildAtMs": 2000}
+        older = {**own, "isSelf": False, "asbVersion": "1.25.0"}
+        for change, shown in (({}, True), ({"update": {"state": "failed", "error": "Text."}}, True),
+                ({"asbVersion": "1.26.0", "asbBuild": "b" * 40, "asbBuildAtMs": 1000}, True),
+                ({"online": False}, False), ({"canUpdate": False}, False), ({"update": running}, False),
+                ({"asbVersion": "1.26.0"}, False), ({"asbVersion": "1.27.0"}, False), ({"asbVersion": ""}, False)):
+            with self.subTest(change=change):
+                self.assertIs(asb.machine_can_update({**older, **change}, own, [own, {**older, **change}]), shown)
+        # This machine: another online machine must have a newer ASB.
+        newer = {**older, "asbVersion": "1.27.0"}
+        for change, other, shown in (({}, newer, True), ({}, {**newer, "canUpdate": False}, True), ({}, {**newer, "online": False}, False),
+                                     ({}, older, False), ({"canUpdate": False}, newer, False), ({"update": running}, newer, False)):
+            with self.subTest(change=change, other=other):
+                self.assertIs(asb.machine_can_update({**own, **change}, {**own, **change}, [{**own, **change}, other]), shown)
+        # An older engine sends none of the new keys.
+        old = {key: value for key, value in older.items() if key not in ("canUpdate", "update")}
+        self.assertFalse(asb.machine_can_update(old, own, [own, old]))
 
     def test_bridge_http_token_timeout_success_and_error_texts(self):
         for route, method, timeout, token in (("/api/bridge", "GET", 15, None),

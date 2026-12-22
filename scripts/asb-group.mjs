@@ -8,7 +8,8 @@ import { phoneTlsDir, tlsFiles } from '../src/phone-gateway.mjs';
 import { bunNotFound } from '../src/platform-paths.mjs';
 import { findRunningService, readServiceRuntime, requestInstance } from './asb-instance.mjs';
 
-const usage = `Usage: asb group status [--json] | invite | join [<link>] [--name <name>] [--yes] | remove <name> | leave | sync on|off | reset-identity
+const usage = `Usage: asb group status [--json] | invite | join [<link>] [--name <name>] [--yes] | remove <name> | leave | sync on|off | auto-update on|off
+                        | update [<name>] | reset-identity
        asb network status [--json] | enable <address>... | disable
        asb phone status [--json] | pair | remove <name> | remove --id <id>`;
 const failure = (message, code = 1) => Object.assign(new Error(message), { exitCode: code });
@@ -21,7 +22,8 @@ function parseArgs(args) {
     if (command === 'status' && (plain(0) || rest.join() === '--json')) return { area, command, json: rest.length === 1 };
     if (['invite', 'leave', 'reset-identity'].includes(command) && plain(0)) return { area, command };
     if (command === 'remove' && plain(1) && !rest[0].startsWith('--')) return { area, command, name: rest[0] };
-    if (command === 'sync' && plain(1) && ['on', 'off'].includes(rest[0])) return { area, command, on: rest[0] === 'on' };
+    if (command === 'update' && (plain(0) || (plain(1) && !rest[0].startsWith('--')))) return { area, command, name: rest[0] || '' };
+    if (['sync', 'auto-update'].includes(command) && plain(1) && ['on', 'off'].includes(rest[0])) return { area, command, on: rest[0] === 'on' };
     if (command === 'join') {
       // With no link, join asks for it (cmd.exe splits a typed link at each &).
       const hasLink = Boolean(rest[0]) && !rest[0].startsWith('--');
@@ -68,17 +70,21 @@ function relayText({ state, bunFolders = [] }) {
 }
 
 const boardSyncText = (value) => `Board sync: ${value.boardSync === false ? 'off' : 'on'}.`;
+const autoUpdateText = (value) => `Automatic updates: ${value.autoUpdate === true ? 'on' : 'off'}.`;
+const settingsText = (value) => [boardSyncText(value), autoUpdateText(value)];
+const versionText = (machine) => !machine.asbVersion ? '' : ` ASB ${machine.asbVersion}${machine.asbBuild ? ` (${machine.asbBuild.slice(0, 7)})` : ''}`
+  + (machine.update?.state === 'running' ? ', updating' : machine.update?.state === 'failed' ? `, update failed: ${machine.update.error}` : '');
 
 function groupText(value) {
   if (!value.groupId) {
     return [`This machine is not in a group. Its suggested name is ${value.self.name}.`,
-      `Network access: ${value.networkEnabled ? 'on' : 'off'}.`, boardSyncText(value)].join('\n');
+      `Network access: ${value.networkEnabled ? 'on' : 'off'}.`, ...settingsText(value)].join('\n');
   }
   const members = value.members.map((member) => `  ${member.name} (${member.machineId.slice(0, 8)}): ${member.isSelf ? 'this machine'
     : member.online ? 'online' : `offline${member.lastOkAtMs ? `, last seen ${new Date(member.lastOkAtMs).toLocaleString()}` : ''}`}`
-    + ` ${member.addresses.map((item) => `${item.kind}:${item.address}`).join(', ')}`);
+    + ` ${member.addresses.map((item) => `${item.kind}:${item.address}`).join(', ')}${versionText(member)}`);
   return [`Group ${value.groupId}. This machine: ${value.self.name} (${value.self.machineId.slice(0, 8)}).`,
-    `Network access: ${value.networkEnabled ? 'on' : 'off'}.`, boardSyncText(value), 'Machines:', ...members,
+    `Network access: ${value.networkEnabled ? 'on' : 'off'}.`, ...settingsText(value), 'Machines:', ...members,
     `Phones: ${value.phones.length ? value.phones.map((phone) => phone.name).join(', ') : 'none'}.`,
     ...(value.relay ? [relayText(value.relay)] : [])].join('\n');
 }
@@ -128,6 +134,12 @@ function questions(input, output) {
   };
 }
 
+function memberNamed(value, name) {
+  const member = value.members.find((item) => item.name.toLowerCase() === name.toLowerCase());
+  if (!member) throw failure(`No machine named ${name} is in the group.`);
+  return member;
+}
+
 async function run(parsed, { env, input, output, print, platform }) {
   if (parsed.command === 'reset-identity') {
     if (await findRunningService(env, platform)) throw failure('Stop ASB first: asb engine stop.');
@@ -160,6 +172,14 @@ async function run(parsed, { env, input, output, print, platform }) {
     print(parsed.json ? JSON.stringify(value) : groupText(value));
   } else if (parsed.command === 'sync') {
     print(boardSyncText(await api(runtime, '/api/group/settings', { method: 'POST', body: { boardSync: parsed.on } })));
+  } else if (parsed.command === 'auto-update') {
+    print(autoUpdateText(await api(runtime, '/api/group/settings', { method: 'POST', body: { autoUpdate: parsed.on } })));
+  } else if (parsed.command === 'update') {
+    const value = await api(runtime, '/api/group');
+    const machine = parsed.name ? memberNamed(value, parsed.name) : value.self;
+    // The reply comes after the download of the new version.
+    await api(runtime, '/api/group/update', { method: 'POST', body: { machineId: machine.machineId }, timeoutMs: 120_000 });
+    print(`${machine.name} installs the new version now. To see the result, run: asb group status`);
   } else if (parsed.command === 'invite') {
     const value = await api(runtime, '/api/group/invite', { method: 'POST', body: {} });
     print([`Join link: ${value.link}`, `Fingerprint: ${grouped(value.fingerprint)}`,
@@ -186,8 +206,7 @@ async function run(parsed, { env, input, output, print, platform }) {
     print(`This machine joined the group of ${link.name}.`);
   } else if (parsed.command === 'remove') {
     const value = await api(runtime, '/api/group');
-    const member = value.members.find((item) => item.name.toLowerCase() === parsed.name.toLowerCase());
-    if (!member) throw failure(`No machine named ${parsed.name} is in the group.`);
+    const member = memberNamed(value, parsed.name);
     await api(runtime, '/api/group/remove', { method: 'POST', body: { machineId: member.machineId } });
     print(`${member.name} was removed from the group.`);
   } else {

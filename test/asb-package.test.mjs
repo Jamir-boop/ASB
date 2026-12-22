@@ -79,7 +79,7 @@ async function isolatedEngine(t, directory) {
 }
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const bridgeRuntimeFiles = [
-  '.agents/plugins/marketplace.json', 'bridge/.codex-plugin/plugin.json', 'bridge/.mcp.json',
+  '.agents/plugins/marketplace.json', 'bridge/.codex-plugin/plugin.json', 'bridge/.mcp.json', 'bridge/package.json', 'bridge/README.md',
   'bridge/hooks/hooks.json', 'bridge/dist/server.js', 'bridge/dist/hook.js', 'bridge/dist/relay.js',
   'bridge/dist/opencode.js', 'bridge/dist/agy.js', 'bridge/dist/mcode.js', 'bridge/dist/pi.js', 'bridge/dist/pi-host.js', 'bridge/LICENSE',
   'bridge/agent-skills/claude/bridge/SKILL.md', 'bridge/agent-skills/codex/bridge/SKILL.md',
@@ -166,7 +166,7 @@ test('release payloads are reproducible and the user installer preserves other f
     for (const file of bridgeRuntimeFiles) {
       assert.deepEqual(await readFile(path.join(payload, file)), await readFile(path.join(sourceRoot, file)));
     }
-    for (const file of ['src', 'test', 'node_modules', 'scripts', 'package.json', 'bun.lock', 'README.md', 'STARTUP.md', 'PROTOCOL-COVERAGE.md', 'COMPARISON.md']) {
+    for (const file of ['src', 'test', 'node_modules', 'scripts', 'bun.lock', 'STARTUP.md', 'PROTOCOL-COVERAGE.md', 'COMPARISON.md']) {
       await assert.rejects(lstat(path.join(payload, 'bridge', file)), { code: 'ENOENT' });
     }
     execFileSync(process.execPath, ['--input-type=module', '-e', 'await import("./src/switchboard.mjs"); await import("./scripts/asb-package.mjs");'], { cwd: payload, stdio: 'pipe' });
@@ -532,7 +532,8 @@ test('the npm package has the runtime files, the asb command, and no tests, docu
     encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }))[0];
   const files = pkg.files.map((item) => item.path);
   for (const file of RUNTIME_FILES) assert.ok(files.includes(file), file);
-  for (const file of ['scripts/asb.mjs', 'scripts/asb-tray.ps1', 'scripts/asb-console-input.ps1', 'assets/icons/asb-tray-32.png', 'assets/icons/asb.ico']) assert.ok(files.includes(file), file);
+  // A machine of a group sends RUNTIME_FILES to a machine with the other system, so the list has all files of the npm package.
+  assert.deepEqual(files.filter((file) => !RUNTIME_FILES.includes(file) && !/^src\/[^/]+\.d\.mts$/.test(file)), []);
   assert.deepEqual(files.filter((file) => /^(android|demo|docs|test|nix|dist|\.impeccable|bridge\/src|bridge\/test)\/|^flake\./.test(file)), []);
   // npm links bin files; the POSIX launcher needs the execute bit too.
   assert.ok(pkg.files.find((item) => item.path === 'scripts/asb.mjs').mode & 0o111);

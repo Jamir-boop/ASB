@@ -2307,6 +2307,8 @@ class WidgetCheck(unittest.TestCase):
         self.assertEqual(editor.phones.get_label(),
                          "Phones in the group: Pixel 8. A phone paired on one machine works with all of them.")
         self.assert_accessible_label(editor.remove_buttons[1], "Remove studio")
+        # An older engine sends no update fields: no Update button and no automatic update switch.
+        self.assertEqual((editor.update_buttons, editor.self_update.get_visible(), editor.auto_update.get_visible()), ([], False, False))
         self.assertTrue(editor.leave_button.has_css_class("destructive-action"))
         # A poll with the same rows keeps them, so a focused Remove button keeps the focus.
         focused = editor.remove_buttons[1]
@@ -2483,6 +2485,170 @@ class WidgetCheck(unittest.TestCase):
         self.assertIsNone(editor.poll_timer)
         window.close(); self.drain(.1)
         self.assertTrue(editor.closed)
+
+    def test_preferences_machines_page_updates_machines_and_sets_automatic_updates(self):
+        requests, bridge = [], []
+        def request(_base, route, callback, _dispatch, method="GET", body=None, etag=None, headers=None):
+            if route == "/api/bridge":
+                bridge.append(callback)
+            elif route != "/api/palette":
+                requests.append((route, callback, method, body))
+        for target, name, value in ((asb.SwitchboardWindow, "refresh", lambda *_args, **_kwargs: None),
+                                   (asb, "EventStream", lambda *_args, **_kwargs: SimpleNamespace(close=lambda: None, connected=False)),
+                                   (asb, "request_async", request)):
+            patcher = patch.object(target, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        idle, running = {"state": "idle", "error": ""}, {"state": "running", "error": ""}
+        own = {"machineId": "3f9a2c71e0b4d58a", "name": "atlas", "canUpdate": True, "update": idle,
+               "asbVersion": "1.26.0", "asbBuild": "a" * 40, "asbBuildAtMs": 2000}
+        atlas = {**own, "isSelf": True, "online": True, "lastOkAtMs": NOW, "addresses": []}
+        laptop = {**atlas, "machineId": "8c41e9d27b3a05f6", "name": "laptop", "isSelf": False, "asbBuild": "b" * 40, "asbBuildAtMs": 1000}
+        studio = {**laptop, "machineId": "51b7f0aa3c8e2d9b", "name": "studio", "online": False, "canUpdate": False, "lastOkAtMs": 0}
+        def group(own_change=None, laptop_change=None, **change):
+            return {"groupId": "7d2e91c4b06fa358", "self": own, "networkEnabled": True, "phones": [], "boardSync": True, "autoUpdate": False,
+                    "members": [{**atlas, **(own_change or {})}, {**laptop, **(laptop_change or {})}, studio], **change}
+        lost = asb.MACHINE_GROUP_LOST
+        def answer(value, error=None, route="/api/group", method="GET", body=None):
+            self.assertEqual(requests[-1][0::2] + (requests[-1][3],), (route, method, body))
+            requests[-1][1](copy.deepcopy(value), error)
+            self.drain(.05)
+        def message():
+            return editor.message.get_label() if editor.message.get_visible() else ""
+        def suffixes(row):
+            widgets, found = [row], []
+            while widgets:
+                widget = widgets.pop(0)
+                if isinstance(widget, asb.Gtk.Button) or widget.has_css_class("caption-heading"):
+                    found.append(widget.get_label())
+                    continue
+                child = widget.get_first_child()
+                while child:
+                    if child.get_visible():
+                        widgets.append(child)
+                    child = child.get_next_sibling()
+            return found
+        window = asb.SwitchboardWindow(self.application, "http://127.0.0.1:1", copy.deepcopy(FIXTURE),
+                                      theme_path=False, layout_path=False)
+        self.addCleanup(window.close)
+        window.present(); self.drain(.2)
+        window.open_preferences(); self.drain(.2)
+        preferences = window.preferences_window
+        preferences.stack.set_visible_child_name("machines"); self.drain(.1)
+        editor = preferences.machines_editor
+        answer(group())
+        rows = [editor.others.get_row_at_index(index) for index in range(2)]
+        # Update comes before Remove, only on the machine that is online, older, and can update.
+        self.assertEqual([suffixes(row) for row in (editor.self_row, *rows)], [[], ["Outdated", "Update", "Remove"], ["Outdated", "Remove"]])
+        self.assertEqual(rows[1].get_subtitle().split("\n")[1], "ASB 1.26.0 · bbbbbbb · older build than this machine · when last online")
+        update = editor.update_buttons[0]
+        self.assert_accessible_label(update, "Update laptop")
+        # A poll with the same rows keeps the button and its keyboard focus.
+        self.assertTrue(update.grab_focus())
+        editor.poll()
+        answer(group())
+        self.assertIs(editor.update_buttons[0], update)
+        self.assertIs(preferences.get_focus(), update)
+
+        # Update another machine: one request, no dialog, and the page message goes when the update ends.
+        count = len(requests)
+        update.emit("clicked")
+        self.assertIsNone(editor.dialog)
+        self.assertFalse(update.get_sensitive())
+        update.emit("clicked")
+        self.assertEqual(len(requests), count + 1)
+        update_request = {"route": "/api/group/update", "method": "POST", "body": {"machineId": laptop["machineId"]}}
+        answer(group(laptop_change={"update": running}), **update_request)
+        answer(group(laptop_change={"update": running}))
+        self.assertEqual(message(), "Updating laptop…")
+        self.assertEqual(suffixes(editor.others.get_row_at_index(0)), ["Outdated", "Remove"])
+        self.assertTrue(editor.others.get_row_at_index(0).get_subtitle().endswith(" · updating…"))
+        editor.poll()
+        answer(group(laptop_change={"update": running, "online": False}))
+        self.assertEqual(message(), "Updating laptop…")
+        editor.poll()
+        answer(group(laptop_change={"asbBuild": own["asbBuild"], "asbBuildAtMs": 2000}))
+        self.assertEqual(message(), "")
+        self.assertEqual(suffixes(editor.others.get_row_at_index(0)), ["Remove"])
+        # The update of another machine does not hide a lost connection, and an engine error is the page message.
+        editor.poll()
+        answer(None, lost)
+        self.assertEqual(message(), lost)
+        editor.request_group()
+        answer(group())
+        editor.update_buttons[0].emit("clicked")
+        answer(None, "laptop is offline.", **update_request)
+        self.assertEqual(message(), "laptop is offline.")
+        self.assertTrue(editor.update_buttons[0].get_sensitive())
+        editor.poll()
+        answer(group(laptop_change={"update": {"state": "failed", "error": "The update did not finish."}}))
+        self.assertTrue(editor.others.get_row_at_index(0).get_subtitle().endswith("\nUpdate failed: The update did not finish."))
+        self.assertEqual(suffixes(editor.others.get_row_at_index(0)), ["Outdated", "Update", "Remove"])
+
+        # Update this machine from a newer one: the engine restarts, so a lost connection is not an error.
+        newer = {"asbVersion": "1.27.0"}
+        editor.request_group()
+        answer(group(laptop_change=newer))
+        self.assertEqual([suffixes(row) for row in (editor.self_row, editor.others.get_row_at_index(0))], [["Outdated", "Update"], ["Remove"]])
+        self.assert_accessible_label(editor.self_update, "Update atlas")
+        own_request = {"route": "/api/group/update", "method": "POST", "body": {"machineId": own["machineId"]}}
+        editor.self_update.emit("clicked")
+        # A Bridge reply draws the old group again while the request runs.
+        editor.request_bridge()
+        bridge[-1]({"api": 1, "machines": []}, None)
+        answer(None, lost, **own_request)
+        self.assertEqual(message(), "Updating atlas…")
+        editor.poll()
+        answer(group(own_change={"update": running}, laptop_change=newer))
+        self.assertEqual(suffixes(editor.self_row), ["Outdated"])
+        self.assertTrue(editor.self_row.get_subtitle().endswith("ASB 1.26.0 · aaaaaaa · updating…"))
+        for error in (lost, "Open ASB again."):
+            editor.poll()
+            answer(None, error)
+            self.assertEqual(message(), "Updating atlas…")
+        self.assertFalse(editor.retry.get_visible())
+        editor.auto_update.set_active(True)
+        answer(None, lost, "/api/group/settings", "POST", {"autoUpdate": True})
+        self.assertEqual(message(), "Updating atlas…")
+        # An engine that does not come back is an error after 10 minutes.
+        editor.poll()
+        # drain() waits on the same clock, so the callback runs without it.
+        with patch.object(asb.time, "monotonic", return_value=time.monotonic() + 601):
+            requests[-1][1](None, lost)
+        self.assertEqual(message(), lost)
+        editor.poll()
+        answer(None, lost)
+        self.assertEqual(message(), "Updating atlas…")
+        editor.poll()
+        answer(group(own_change=newer, laptop_change=newer))
+        self.assertEqual(message(), "")
+        self.assertEqual(suffixes(editor.self_row), [])
+        editor.poll()
+        answer(None, lost)
+        self.assertEqual(message(), lost)
+
+        # The switch follows the engine, and a change posts only its own key.
+        self.assertTrue(editor.auto_update.get_visible())
+        self.assertFalse(editor.auto_update.get_active())
+        self.assertEqual((editor.auto_update.get_title(), editor.auto_update.get_subtitle()), (
+            "Update ASB automatically", "This machine installs a newer ASB from another machine in the group."))
+        for enabled, text in ((True, "This machine updates ASB automatically."), (False, "Automatic updates are off on this machine.")):
+            editor.auto_update.set_active(enabled)
+            answer(group(autoUpdate=enabled), None, "/api/group/settings", "POST", {"autoUpdate": enabled})
+            answer(group(autoUpdate=enabled))
+            self.assertEqual((editor.auto_update.get_active(), message()), (enabled, text))
+        count = len(requests)
+        editor.poll()
+        answer(group(autoUpdate=True))
+        self.assertTrue(editor.auto_update.get_active() and editor.board_sync.get_active())
+        self.assertEqual(len(requests), count + 1)
+        # The buttons fit the narrow window.
+        editor.request_group()
+        answer(group())
+        preferences.set_default_size(420, 560); self.drain(.3)
+        preferences.show_section("machines"); self.drain(.1)
+        answer(group())
+        self.assertLessEqual(preferences.get_width(), 420)
 
     def test_preferences_usage_page_loads_applies_backs_up_and_runs_file_jobs(self):
         requests = []

@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { BOARD_SYNC_MAX_ENTRIES, boardKey, boardRowId, createBoardSync, validBoardBody, wins } from '../src/board-sync.mjs';
-import { groupSettingsPath, loadBoardSync } from '../src/machine-group.mjs';
+import { groupSettingsPath, loadGroupSettings } from '../src/machine-group.mjs';
 import { EXPORT_FIELDS } from '../src/machine-peers.mjs';
 import { createSoundWatcher } from '../src/asb-sounds.mjs';
 import { PendingTracker } from '../src/switchboard.mjs';
@@ -319,11 +319,11 @@ test('board sync is on by default: no settings file, or a file without the key',
   const dir = await temp(t);
   const group = path.join(dir, 'group.json');
   assert.equal(groupSettingsPath(group), path.join(dir, 'group-settings.json'));
-  assert.equal(await loadBoardSync(group), true);
+  assert.equal((await loadGroupSettings(group)).boardSync, true);
   await writeFile(groupSettingsPath(group), JSON.stringify({ schema: 1 }));
-  assert.equal(await loadBoardSync(group), true);
+  assert.equal((await loadGroupSettings(group)).boardSync, true);
   await writeFile(groupSettingsPath(group), JSON.stringify({ schema: 1, boardSync: false }));
-  assert.equal(await loadBoardSync(group), false);
+  assert.equal((await loadGroupSettings(group)).boardSync, false);
 });
 
 test('the member session export carries no pin, read, mute, or drawer field', () => {

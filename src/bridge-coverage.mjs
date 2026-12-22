@@ -167,7 +167,7 @@ export function createBridgeCoverage({ runCli, readSources, readThreads, machine
   const machineObject = (member, value, checking) => ({ machineId: member.machineId, name: member.name, isSelf: false, online: member.online,
     lastOkAtMs: member.lastOkAtMs, asbVersion: member.asbVersion, expectedVersion: value.expectedVersion || '', state: value.state, checking, checkedAtMs: value.checkedAtMs, apps: value.apps,
     live: value.live, ...(value.error ? { error: value.error } : {}) });
-  return {
+  const coverage = {
     local,
     async status({ force = false } = {}) {
       let members = [];
@@ -223,5 +223,11 @@ export function createBridgeCoverage({ runCli, readSources, readThreads, machine
         return { status: 200, body: { ok: runs.every((run) => run.code === 0), output } };
       } finally { installing = false; }
     },
+    // After a machine update: the same install as the Update button of the board, only for the apps that have an old ASB Bridge.
+    async updateOld() {
+      const { apps = [] } = await local({ force: true });
+      for (const app of apps) if (app.state === 'update' && app.canInstall) await coverage.install({ sourceId: app.sourceId });
+    },
   };
+  return coverage;
 }

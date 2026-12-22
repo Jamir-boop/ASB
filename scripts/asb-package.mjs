@@ -17,11 +17,12 @@ export const DEBIAN_RECOMMENDS = 'python3-gi, python3-gi-cairo, gir1.2-gtk-4.0 (
 // The .deb and the RPM install this command. The tray, the user service, and the autostart entry start it again.
 const SYSTEM_WRAPPER = '#!/bin/sh\nexport ASB_SYSTEM_INSTALL=1\nexport ASB_INSTALLED_LAUNCHER=/usr/bin/asb\nexec /usr/lib/asb/scripts/asb "$@"\n';
 const DESKTOP_ENTRY = `[Desktop Entry]\nType=Application\nName=ASB\nGenericName=Agent Switch Board\nExec=/usr/bin/asb\nIcon=/usr/share/icons/hicolor/scalable/apps/${ASB_APP_ID}.svg\nTerminal=false\nStartupWMClass=${ASB_APP_ID}\nCategories=Development;\n`;
-// Keep this list explicit. A source checkout can contain private local files.
+// Keep this list explicit. A source checkout can contain private local files. It has the Windows files too: a machine of a group sends
+// these files to a member with the other system (src/machine-update.mjs).
 export const RUNTIME_FILES = [
-  'LICENSE', 'package.json', 'install.sh', 'uninstall.sh',
-  'scripts/asb', 'scripts/asb.mjs', 'scripts/asb-setup.mjs', 'scripts/asb-features.mjs', 'scripts/asb-package.mjs', 'scripts/asb-desktop.mjs', 'scripts/asb-service.mjs', 'scripts/asb-engine.mjs', 'scripts/asb-tray.py', 'scripts/asb-agent.mjs', 'scripts/asb-agy-hook.mjs', 'scripts/asb-mcode-hook.mjs', 'scripts/asb-group.mjs', 'scripts/asb-connector.mjs', 'scripts/asb-usage.mjs', 'scripts/asb-instance.mjs', 'scripts/asb-icon.mjs', 'scripts/asb-board.py', 'scripts/asb-native.py',
-  'assets/icons/local.asb.AgentSwitchBoard.svg', 'assets/icons/asb-claude-symbolic.svg', 'assets/icons/asb-openai-symbolic.svg', 'assets/icons/asb-opencode-symbolic.svg', 'assets/icons/asb-antigravity-symbolic.svg', 'assets/icons/asb-pi-symbolic.svg', 'assets/icons/asb-mcode-symbolic.svg',
+  'LICENSE', 'README.md', 'package.json', 'install.sh', 'uninstall.sh',
+  'scripts/asb', 'scripts/asb.mjs', 'scripts/asb-setup.mjs', 'scripts/asb-features.mjs', 'scripts/asb-package.mjs', 'scripts/asb-update.mjs', 'scripts/asb-desktop.mjs', 'scripts/asb-service.mjs', 'scripts/asb-engine.mjs', 'scripts/asb-tray.py', 'scripts/asb-tray.ps1', 'scripts/asb-console-input.ps1', 'scripts/asb-agent.mjs', 'scripts/asb-agy-hook.mjs', 'scripts/asb-mcode-hook.mjs', 'scripts/asb-group.mjs', 'scripts/asb-connector.mjs', 'scripts/asb-usage.mjs', 'scripts/asb-instance.mjs', 'scripts/asb-icon.mjs', 'scripts/asb-board.py', 'scripts/asb-native.py',
+  'assets/icons/local.asb.AgentSwitchBoard.svg', 'assets/icons/asb.ico', 'assets/icons/asb-tray-32.png', 'assets/icons/asb-claude-symbolic.svg', 'assets/icons/asb-openai-symbolic.svg', 'assets/icons/asb-opencode-symbolic.svg', 'assets/icons/asb-antigravity-symbolic.svg', 'assets/icons/asb-pi-symbolic.svg', 'assets/icons/asb-mcode-symbolic.svg',
   'assets/icons/asb-machine-symbolic.svg', 'assets/icons/asb-terminal-symbolic.svg', 'assets/icons/asb-drawer-symbolic.svg', 'assets/icons/asb-drawer-filled-symbolic.svg',
   'assets/icons/asb-filter-symbolic.svg', 'assets/icons/asb-inbox-symbolic.svg', 'assets/icons/asb-chat-symbolic.svg', 'assets/icons/asb-messages-symbolic.svg', 'assets/icons/asb-usage-symbolic.svg',
   'assets/icons/asb-muted-symbolic.svg', 'assets/icons/asb-link-symbolic.svg', 'assets/icons/asb-globe-symbolic.svg', 'assets/icons/asb-name-symbolic.svg',
@@ -35,7 +36,7 @@ export const RUNTIME_FILES = [
   'assets/sounds/opencode-LICENSE.txt',
   'src/switchboard.mjs', 'src/app-sources.mjs', 'src/asb-server.mjs', 'src/dashboard-snapshot.mjs', 'src/local-http.mjs', 'src/session-opener.mjs',
   'src/codex-data.mjs', 'src/claude-data.mjs', 'src/claude-registry.mjs', 'src/claude-cli-data.mjs', 'src/claude-remote-data.mjs', 'src/insights.mjs', 'src/data-cache.mjs',
-  'src/thread-classification.mjs', 'src/phone-gateway.mjs', 'src/phone-files.mjs', 'src/machine-group.mjs', 'src/machine-peers.mjs', 'src/machine-relay.mjs', 'src/connector-accounts.mjs', 'src/connector-inbox.mjs', 'src/connector-events.mjs', 'src/asb-sounds.mjs', 'src/opencode-data.mjs', 'src/opencode-kitty.mjs', 'src/opencode-rune.mjs', 'src/antigravity-data.mjs', 'src/pi-data.mjs', 'src/mcode-data.mjs', 'src/agy-mailbox.mjs', 'src/agy-hook.mjs', 'src/platform-paths.mjs',
+  'src/thread-classification.mjs', 'src/phone-gateway.mjs', 'src/phone-files.mjs', 'src/machine-group.mjs', 'src/machine-update.mjs', 'src/machine-peers.mjs', 'src/machine-relay.mjs', 'src/connector-accounts.mjs', 'src/connector-inbox.mjs', 'src/connector-events.mjs', 'src/asb-sounds.mjs', 'src/opencode-data.mjs', 'src/opencode-kitty.mjs', 'src/opencode-rune.mjs', 'src/antigravity-data.mjs', 'src/pi-data.mjs', 'src/mcode-data.mjs', 'src/agy-mailbox.mjs', 'src/agy-hook.mjs', 'src/platform-paths.mjs',
   'src/session-references.mjs', 'src/mcode-hook.mjs', 'src/mcode-live.mjs', 'src/mcode-mailbox.mjs', 'src/mcode-kitty.mjs', 'src/mcode-console.mjs', 'src/kitty-paste.mjs', 'src/linux-system.mjs', 'src/linux-distros.mjs', 'scripts/asb-doctor.mjs',
   'src/session-targets.mjs', 'src/session-resume.mjs', 'src/desktop-wake.mjs', 'src/app-raise.mjs', 'src/kitty-window.mjs',
   'src/reader-positions.mjs',
@@ -47,7 +48,7 @@ export const RUNTIME_FILES = [
   'src/usage-antigravity.mjs', 'src/usage-grok.mjs', 'src/usage-pi.mjs',
   'src/usage-pricing.mjs', 'src/usage-rates.mjs', 'src/usage-scan-cache.mjs', 'src/usage-ledger.mjs', 'src/usage-backup.mjs', 'THIRD_PARTY_NOTICES.md',
   '.agents/plugins/marketplace.json',
-  'bridge/.codex-plugin/plugin.json', 'bridge/.mcp.json', 'bridge/hooks/hooks.json',
+  'bridge/.codex-plugin/plugin.json', 'bridge/.mcp.json', 'bridge/package.json', 'bridge/README.md', 'bridge/hooks/hooks.json',
   'bridge/dist/server.js', 'bridge/dist/hook.js', 'bridge/dist/relay.js', 'bridge/dist/opencode.js', 'bridge/dist/agy.js', 'bridge/dist/mcode.js', 'bridge/dist/pi.js', 'bridge/dist/pi-host.js', 'bridge/LICENSE',
   'bridge/agent-skills/claude/bridge/SKILL.md', 'bridge/agent-skills/codex/bridge/SKILL.md',
   'bridge/agent-skills/opencode/bridge/SKILL.md',
@@ -56,9 +57,9 @@ export const RUNTIME_FILES = [
 const PANEL_FILES = RUNTIME_FILES.filter((file) => file.startsWith('gnome-shell/')).map((file) => file.slice('gnome-shell/'.length));
 const command = (file, args, options) => ({ stdout: execFileSync(file, args, options) });
 const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
-const executable = (file) => file.endsWith('.sh') || file === 'scripts/asb' || file === 'scripts/asb.mjs';
+export const executable = (file) => file.endsWith('.sh') || file === 'scripts/asb' || file === 'scripts/asb.mjs';
 const quote = (value) => `'${value.replace(/'/g, "'\\''")}'`;
-const safeRelativeFile = (name) => name.split('/').every((part) => /^[A-Za-z0-9._-]+$/.test(part) && part !== '.' && part !== '..');
+export const safeRelativeFile = (name) => name.split('/').every((part) => /^[A-Za-z0-9._-]+$/.test(part) && part !== '.' && part !== '..');
 
 function absolute(value) {
   if (!path.isAbsolute(value) || /[\x00-\x1f\x7f]/.test(value)) throw new Error('Install paths must be absolute and have no control characters.');

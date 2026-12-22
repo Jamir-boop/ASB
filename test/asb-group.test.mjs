@@ -67,7 +67,7 @@ async function fixture(t, { service = false } = {}) {
 test('the group and network commands check their arguments', async (t) => {
   const { run, records } = await fixture(t);
   for (const args of [[], ['group'], ['group', 'join', '--force'], ['group', 'join', '--name'], ['group', 'join', link, '--name'], ['group', 'join', link, '--force'],
-    ['group', 'status', '--yaml'], ['group', 'sync'], ['group', 'sync', 'yes'], ['group', 'sync', 'on', 'x'], ['group', 'remove'], ['group', 'invite', 'x'], ['network', 'enable'], ['network', 'disable', 'x'], ['agent', 'status']]) {
+    ['group', 'status', '--yaml'], ['group', 'sync'], ['group', 'sync', 'yes'], ['group', 'sync', 'on', 'x'], ['group', 'auto-update'], ['group', 'auto-update', 'yes'], ['group', 'update', '--all'], ['group', 'update', 'a', 'b'], ['group', 'remove'], ['group', 'invite', 'x'], ['network', 'enable'], ['network', 'disable', 'x'], ['agent', 'status']]) {
     const result = await run(args);
     assert.equal(result.code, 2, args.join(' '));
     assert.match(result.err, /^Usage: asb group status/);
@@ -79,7 +79,7 @@ test('group status, invite, remove, and leave use the loopback group routes with
   const { run, records, posts } = await fixture(t);
   const status = await run(['group', 'status']);
   assert.equal(status.code, 0);
-  assert.match(status.out, /^Group 0123456789abcdef\. This machine: debian \(aaaaaaaa\)\.\nNetwork access: on\.\nBoard sync: on\.\nMachines:\n  debian \(aaaaaaaa\): this machine lan:192\.168\.1\.10\n  homeLP \(bbbbbbbb\): offline zerotier:10\.147\.0\.2\nPhones: Pixel\.$/);
+  assert.match(status.out, /^Group 0123456789abcdef\. This machine: debian \(aaaaaaaa\)\.\nNetwork access: on\.\nBoard sync: on\.\nAutomatic updates: off\.\nMachines:\n  debian \(aaaaaaaa\): this machine lan:192\.168\.1\.10\n  homeLP \(bbbbbbbb\): offline zerotier:10\.147\.0\.2\nPhones: Pixel\.$/);
   assert.deepEqual(JSON.parse((await run(['group', 'status', '--json'])).out), groupStatus);
   assert.ok(records.every((item) => item.token === token));
   const invite = await run(['group', 'invite']);
@@ -107,7 +107,29 @@ test('group sync on|off posts the board sync setting and prints the line that gr
     ['POST /api/group/settings', { boardSync: true }]]);
   // Not in a group: the line still shows the setting of this machine.
   replies.set('GET /api/group', [200, { groupId: '', self: { machineId: 'a'.repeat(16), name: 'debian' }, networkEnabled: true, boardSync: true, members: [], phones: [] }]);
-  assert.equal((await run(['group', 'status'])).out, 'This machine is not in a group. Its suggested name is debian.\nNetwork access: on.\nBoard sync: on.');
+  assert.equal((await run(['group', 'status'])).out, 'This machine is not in a group. Its suggested name is debian.\nNetwork access: on.\nBoard sync: on.\nAutomatic updates: off.');
+});
+
+test('group auto-update and update post to the group routes, and status shows the version of each machine', async (t) => {
+  const { run, replies, posts } = await fixture(t);
+  replies.set('POST /api/group/settings', [200, { ...groupStatus, autoUpdate: true }]);
+  assert.deepEqual(await run(['group', 'auto-update', 'on']), { code: 0, out: 'Automatic updates: on.', err: '' });
+  replies.set('POST /api/group/update', [200, groupStatus]);
+  const hint = 'installs the new version now. To see the result, run: asb group status';
+  assert.deepEqual(await run(['group', 'update']), { code: 0, out: `debian ${hint}`, err: '' });
+  assert.deepEqual(await run(['group', 'update', 'homelp']), { code: 0, out: `homeLP ${hint}`, err: '' });
+  replies.set('POST /api/group/update', [409, { error: 'homeLP is offline.' }]);
+  assert.deepEqual(await run(['group', 'update', 'homeLP']), { code: 1, out: '', err: 'asb group: homeLP is offline.' });
+  assert.equal((await run(['group', 'update', 'workLP'])).err, 'asb group: No machine named workLP is in the group.');
+  assert.deepEqual(posts().map((item) => [item.route, item.body]), [['POST /api/group/settings', { autoUpdate: true }],
+    ['POST /api/group/update', { machineId: 'a'.repeat(16) }], ...Array(2).fill(['POST /api/group/update', { machineId: 'b'.repeat(16) }])]);
+  const [self, other] = groupStatus.members;
+  const build = { asbVersion: '1.26.0', asbBuild: '0123456'.padEnd(40, '0') };
+  replies.set('GET /api/group', [200, { ...groupStatus, members: [{ ...self, ...build, update: { state: 'running', error: '' } },
+    { ...other, asbVersion: '1.25.0', asbBuild: '', update: { state: 'failed', error: 'The update did not finish.' } }] }]);
+  const { out } = await run(['group', 'status']);
+  assert.match(out, /this machine lan:192\.168\.1\.10 ASB 1\.26\.0 \(0123456\), updating\n/);
+  assert.match(out, /zerotier:10\.147\.0\.2 ASB 1\.25\.0, update failed: The update did not finish\.\n/);
 });
 
 test('group status prints one message relay line when the engine sends the relay state, and --json keeps the field', async (t) => {

@@ -8,6 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { createSwitchboardServer, switchboardPort } from '../src/switchboard.mjs';
 import { createMachineGroup } from '../src/machine-group.mjs';
+import { createMachineUpdate } from '../src/machine-update.mjs';
 import { createRelaySupervisor } from '../src/machine-relay.mjs';
 import { useClaudeQuestionText } from '../src/claude-data.mjs';
 import { createClaudeQuestions } from '../src/claude-questions.mjs';
@@ -146,8 +147,10 @@ export async function runEngine({ env = process.env, platform = process.platform
   let quitRequested = false;
   const asbVersion = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
   const claudeQuestions = createClaudeQuestions();
+  const asb = { asbVersion, ...readAsbBuild() };
+  const update = createMachineUpdate({ ...asb, env, platform, root: ROOT });
   // Decision B: the group reads the gateway and the server lazily, so it is made first.
-  const group = createMachineGroup({ gateway: () => gateway, server: () => server, asbVersion, ...readAsbBuild(),
+  const group = createMachineGroup({ gateway: () => gateway, server: () => server, ...asb, updater: update,
     onChange: () => { server.invalidateDashboard('peer-sessions', { hard: false }); relay.check(); } });
   // The answer path of the phone (contract, Delivery): with no other member, the relay runs while the answer switch and one Desktop
   // source are on. The group change and the first start check the switch; the phone switch change calls relay.check().
@@ -290,6 +293,7 @@ export async function runEngine({ env = process.env, platform = process.platform
       });
     }
     if (!stopping) console.log(`ASB service: http://127.0.0.1:${port}`);
+    update.refreshBridge(() => server.updateOldBridges()).catch((error) => console.error(`ASB cannot update ASB Bridge: ${error.message}`));
   })();
   try { await startup; }
   catch (error) { await stop(); throw error; }

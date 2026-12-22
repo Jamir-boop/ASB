@@ -2,7 +2,8 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { createPeerPoller, exportBody, exportLocalSessions, MAX_ACTIVITY_BYTES, mergePeerRows, peerRequest, validActivity } from './machine-peers.mjs';
+import { asbVersionOf, createPeerPoller, exportBody, exportLocalSessions, MAX_ACTIVITY_BYTES, mergePeerRows, peerRequest, validActivity } from './machine-peers.mjs';
+import { MAX_PACKAGE_BYTES, NEWEST, newerAsb, UPDATE_IDLE, UPDATE_MS, UPDATE_NOT_FINISHED, UPDATE_RUNNING, UPDATE_RUNS } from './machine-update.mjs';
 import { FILE_ID_RE, FILE_MISSING, readClaimedFile } from './phone-files.mjs';
 import { phoneSettingsPath, privateIPv4, tailscaleIPv4, validPort } from './phone-gateway.mjs';
 import { NATIVE_UNAVAILABLE, NATIVE_UNAVAILABLE_LINUX } from './session-targets.mjs';
@@ -33,12 +34,23 @@ const validDevice = (value) => fields(value, ['id', 'name']) && typeof value.id 
 const unique = (list, key) => new Set(list.map(key)).size === list.length;
 
 export const groupPath = (env = process.env) => path.join(path.dirname(phoneSettingsPath(env)), 'group.json');
-// The settings of this machine in the group, which do not go to the members: `{ schema: 1, boardSync }`, next to group.json.
+// The settings of this machine in the group, which do not go to the members: `{ schema: 1, boardSync, autoUpdate }`, next to group.json.
 export const groupSettingsPath = (file) => path.join(path.dirname(file), 'group-settings.json');
 
 // Board sync is on unless the settings file says `boardSync: false` (a new install and an older group.json have no file).
-export async function loadBoardSync(file) {
-  try { return JSON.parse(await fs.readFile(groupSettingsPath(file), 'utf8'))?.boardSync !== false; } catch { return true; }
+// The automatic update is off unless the file says `autoUpdate: true`.
+export async function loadGroupSettings(file) {
+  let value = null;
+  try { value = JSON.parse(await fs.readFile(groupSettingsPath(file), 'utf8')); } catch {}
+  return { boardSync: value?.boardSync !== false, autoUpdate: value?.autoUpdate === true };
+}
+
+// The last known ASB version of each other member, so that an offline machine has a version after an engine restart.
+export const memberVersionsPath = (file) => path.join(path.dirname(file), 'member-versions.json');
+async function loadMemberVersions(file) {
+  let value = null;
+  try { value = JSON.parse(await fs.readFile(memberVersionsPath(file), 'utf8')); } catch {}
+  return Object.fromEntries(Object.entries(value?.members ?? {}).filter(([id]) => HEX16.test(id)).map(([id, item]) => [id, asbVersionOf(item)]));
 }
 
 // A peer address: a private IPv4 address, or a Tailscale address for the `tailscale` kind (the gateway rules).
@@ -198,13 +210,18 @@ const reply = (status, body) => ({ status, body });
 // The gateway and the server are read lazily (decision B).
 export function createMachineGroup({ file = groupPath(), gateway, server = () => null, asbVersion = '', asbBuild = '', asbBuildAtMs = 0, now = Date.now,
   log = (line) => console.error(line), addressOk = validPeerAddress, onChange = () => {}, request = peerRequest,
-  hostName = localMachineName(), timers } = {}) {
+  hostName = localMachineName(), updater = null, timers } = {}) {
   let group = null;
   let invite = null;
   let exported = null;
   let credentials = null;
   let started = false;
-  let boardSync = true;
+  let settings = { boardSync: true, autoUpdate: false };
+  let versions = {};
+  let autoRuns = false;
+  // The updates of other members that run: `{ build, atMs, accepted }` with the build before the update.
+  const memberUpdates = new Map();
+  const own = { asbVersion, asbBuild, asbBuildAtMs };
   const pollers = new Map();
   let work = Promise.resolve();
   const serialize = (action) => {
@@ -249,6 +266,59 @@ export function createMachineGroup({ file = groupPath(), gateway, server = () =>
     } catch { return ''; }
   };
 
+  // The update of a member runs until its hello shows another build or a failed update, or 10 min pass. In the middle it goes offline.
+  function memberUpdate({ member }) {
+    const hello = member.update || UPDATE_IDLE;
+    const running = memberUpdates.get(member.machineId);
+    if (!running) {
+      if (hello.state === 'running') memberUpdates.set(member.machineId, { build: member.asbBuild, atMs: now(), accepted: true });
+      return hello;
+    }
+    if (member.asbBuild !== running.build || (running.accepted && hello.state === 'failed')) {
+      memberUpdates.delete(member.machineId);
+      return hello;
+    }
+    return now() - running.atMs < UPDATE_MS ? UPDATE_RUNNING : UPDATE_NOT_FINISHED;
+  }
+
+  const rememberVersions = () => serialize(async () => {
+    if (!started) return;
+    const next = Object.fromEntries([...pollers].map(([machineId, { state }]) => [machineId, asbVersionOf(state.member)]).filter(([, item]) => item.asbVersion));
+    if (JSON.stringify(next) === JSON.stringify(versions)) return;
+    await saveGroup(memberVersionsPath(file), { schema: 1, members: next });
+    versions = next;
+  }).catch(() => log('ASB cannot save the versions of the other machines.'));
+
+  const newestOnline = () => [...pollers.values()].map((poller) => poller.state).filter((state) => state.online && newerAsb(state.member, own))
+    .reduce((best, state) => !best || newerAsb(state.member, best.member) ? state : best, null);
+
+  // Installs the ASB of this member here (src/machine-update.mjs).
+  const pull = (state, onPackage = async () => {}) => updater.start(async () => {
+    const failed = `ASB cannot get the new version from ${state.member.name}.`;
+    let answer;
+    try {
+      answer = await request({ member: state.member, path: '/peer/v1/package', tls: await tls(), lastAddress: state.lastAddress,
+        timeoutMs: 60_000, maxBytes: MAX_PACKAGE_BYTES });
+    } catch { throw refuse(409, failed); }
+    if (answer.status !== 200) throw refuse(409, answer.status === 409 && typeof answer.body?.error === 'string' ? answer.body.error.slice(0, 200) : failed);
+    await onPackage();
+    return answer.body;
+  });
+
+  // Runs after each member hello. It installs each build one time, and waits while a phone question or approval is open. A failed
+  // download does not count: the next hello tries it again.
+  async function autoUpdate() {
+    if (!settings.autoUpdate || autoRuns || !updater || updater.refusal) return;
+    autoRuns = true;
+    try {
+      const state = newestOnline();
+      const build = state?.member.asbBuild;
+      if (!build || server()?.hasOpenPhoneRequests?.() || (await updater.state()).state === 'running' || await updater.tried(build)) return;
+      log(`ASB gets a newer version from ${state.member.name}.`);
+      await pull(state, () => updater.markTried(build));
+    } catch (error) { log(`ASB cannot update itself: ${error.message}`); } finally { autoRuns = false; }
+  }
+
   function syncPollers() {
     const wanted = new Map((group && started ? activeMembers(group) : [])
       .filter((member) => member.machineId !== group.self.machineId).map((member) => [member.machineId, member]));
@@ -266,13 +336,20 @@ export function createMachineGroup({ file = groupPath(), gateway, server = () =>
     }
     for (const [machineId, member] of wanted) {
       if (pollers.has(machineId)) continue;
-      const poller = createPeerPoller({ member, tls, request, now, onChange, validAddresses: (value) => validAddresses(value, addressOk), helloQuery,
-        onCatchUp: () => server()?.boardSync?.pull(machineId),
+      const poller = createPeerPoller({ member: { ...member, ...versions[machineId] }, tls, request, now, onChange, validAddresses: (value) => validAddresses(value, addressOk), helloQuery,
+        helloMs: () => memberUpdate(poller.state).state === 'running' ? 5_000 : 60_000,
+        onCatchUp: () => {
+          rememberVersions();
+          autoUpdate();
+          return server()?.boardSync?.pull(machineId);
+        },
         onGroup: (value) => serialize(() => applyGroup(value)), onRemoved: () => serialize(removed), ...(timers ? { timers } : {}) });
       poller.saved = savedNetwork(member);
       pollers.set(machineId, poller);
       poller.start();
     }
+    for (const machineId of memberUpdates.keys()) if (!pollers.has(machineId)) memberUpdates.delete(machineId);
+    rememberVersions();
   }
 
   async function forget() {
@@ -328,23 +405,23 @@ export function createMachineGroup({ file = groupPath(), gateway, server = () =>
     onChange();
   }
 
-  function status(networkEnabled, identity) {
-    if (!group) return { groupId: '', self: { machineId: identity, name: suggestName(hostName, []), asbVersion, asbBuild, asbBuildAtMs }, networkEnabled, boardSync, members: [], phones: [] };
-    return { groupId: group.groupId, self: { ...group.self, asbVersion, asbBuild, asbBuildAtMs }, networkEnabled, boardSync,
+  const ownUpdate = async () => ({ canUpdate: Boolean(updater) && !updater.refusal, update: { ...updater ? await updater.state() : UPDATE_IDLE } });
+  function status(networkEnabled, identity, self) {
+    if (!group) return { groupId: '', self: { machineId: identity, name: suggestName(hostName, []), ...self }, networkEnabled, ...settings, members: [], phones: [] };
+    return { groupId: group.groupId, self: { ...group.self, ...self }, networkEnabled, ...settings,
       members: activeMembers(group).map((member) => {
         const state = pollers.get(member.machineId)?.state;
         const isSelf = member.machineId === group.self.machineId;
         return { machineId: member.machineId, name: member.name, online: isSelf || Boolean(state?.online),
           lastOkAtMs: isSelf ? now() : state?.lastOkAtMs || 0, addresses: (state?.member.addresses || member.addresses).map((item) => ({ ...item })), isSelf,
-          asbVersion: isSelf ? asbVersion : state?.member.asbVersion || '',
-          asbBuild: isSelf ? asbBuild : state?.member.asbBuild || '',
-          asbBuildAtMs: isSelf ? asbBuildAtMs : state?.member.asbBuildAtMs || 0 };
+          ...(isSelf ? self : { ...asbVersionOf(state?.member), canUpdate: Boolean(state?.online) && state.member.canUpdate === true,
+            update: { ...state ? memberUpdate(state) : UPDATE_IDLE } }) };
       }),
       phones: activePhones(group).map(({ deviceId, name }) => ({ deviceId, name })) };
   }
   const currentStatus = async () => {
     const { running, listening } = await gateway().status();
-    return status(running || Boolean(listening?.length), group ? group.self.machineId : await gateway().identity().catch(() => ''));
+    return status(running || Boolean(listening?.length), group ? group.self.machineId : await gateway().identity().catch(() => ''), { ...own, ...await ownUpdate() });
   };
 
   return {
@@ -352,7 +429,8 @@ export function createMachineGroup({ file = groupPath(), gateway, server = () =>
       const loaded = await loadGroup(file, { addressOk });
       if (loaded.warning) log(`ASB: ${loaded.warning}`);
       group = loaded.group;
-      boardSync = await loadBoardSync(file);
+      settings = await loadGroupSettings(file);
+      versions = await loadMemberVersions(file);
       started = true;
       if (group) {
         const { fingerprint } = await tls();
@@ -368,19 +446,50 @@ export function createMachineGroup({ file = groupPath(), gateway, server = () =>
     // Decision E: the name of local rows.
     selfName: () => group?.self.name || hostName,
     self: () => group ? { ...group.self } : null,
-    boardSyncOn: () => boardSync,
-    // Preferences > Machines > Sync pins and marks, and `asb group sync on|off`. Turning it on pulls from the online members at once.
-    setBoardSync: (enabled) => serialize(async () => {
-      const settings = groupSettingsPath(file);
-      const temporary = `${settings}.tmp`;
-      await fs.mkdir(path.dirname(settings), { recursive: true, mode: 0o700 });
-      await fs.writeFile(temporary, JSON.stringify({ schema: 1, boardSync: enabled }) + '\n', { mode: 0o600 });
-      await fs.rename(temporary, settings);
-      const resume = enabled && !boardSync;
-      boardSync = enabled;
+    boardSyncOn: () => settings.boardSync,
+    // Preferences > Machines > Sync pins and marks and Update ASB automatically, and `asb group sync|auto-update on|off`: `change` has one
+    // or both keys. Turning the sync on pulls from the online members at once.
+    setSettings: (change) => serialize(async () => {
+      const next = { ...await loadGroupSettings(file), ...change };
+      await saveGroup(groupSettingsPath(file), { schema: 1, ...next });
+      const resume = next.boardSync && !settings.boardSync;
+      settings = next;
       if (resume) server()?.boardSync?.resume().catch(() => {});
       return currentStatus();
     }),
+    // The Update button and `asb group update`: this machine gets the newest version from a member now, or another member gets the
+    // version of this machine. It does not use the queue: a download can take a minute, and the status must still answer.
+    update: async (machineId) => {
+      if (!group || !updater) throw refuse(409, 'This machine is not in a group.');
+      if (machineId === group.self.machineId) {
+        if (updater.refusal) throw refuse(409, updater.refusal);
+        if ((await updater.state()).state === 'running') throw refuse(409, UPDATE_RUNS);
+        const newest = newestOnline();
+        if (!newest) throw refuse(409, NEWEST);
+        await pull(newest);
+        return serialize(currentStatus);
+      }
+      const poller = pollers.get(machineId);
+      if (!poller) throw refuse(409, 'No machine with this ID is in the group.');
+      const { member, online, lastAddress } = poller.state;
+      if (!online) throw refuse(409, `${member.name} is offline.`);
+      if (memberUpdate(poller.state).state === 'running') throw refuse(409, UPDATE_RUNS);
+      if (!member.canUpdate) throw refuse(409, `${member.name} cannot install an update from here.`);
+      if (!newerAsb(own, member)) throw refuse(409, `${member.name} has this version or a newer one.`);
+      const running = { build: member.asbBuild, atMs: now(), accepted: false };
+      memberUpdates.set(machineId, running);
+      let answer = null;
+      // The member answers after its download of the package from here.
+      try { answer = await request({ member, path: '/peer/v1/update', method: 'POST', body: {}, tls: await tls(), lastAddress, timeoutMs: 75_000 }); } catch {}
+      if (answer?.status !== 200 || answer.body?.started !== true) {
+        memberUpdates.delete(machineId);
+        throw refuse(409, answer?.status === 409 && typeof answer.body?.error === 'string' ? answer.body.error.slice(0, 200) : `${member.name} did not start the update.`);
+      }
+      member.update = UPDATE_RUNNING;
+      running.accepted = true;
+      poller.rescheduleHello();
+      return serialize(currentStatus);
+    },
     // For the tracker: the machine IDs of the active members. It is null before the group is loaded, so no record goes then,
     // and an empty list when this machine is in no group, so the records and pins of the old members go.
     memberIds: () => started ? (group ? activeMembers(group).map((member) => member.machineId) : []) : null,
@@ -577,7 +686,7 @@ export function createMachineGroup({ file = groupPath(), gateway, server = () =>
         addresses: (pollers.get(member.machineId)?.state?.member.addresses || member.addresses).map((item) => ({ ...item })) })) : [],
       hello: async () => {
         const status = await gateway().status();
-        return { api: 1, machineId: group.self.machineId, name: group.self.name, groupId: group.groupId, asbVersion, asbBuild, asbBuildAtMs,
+        return { api: 1, machineId: group.self.machineId, name: group.self.name, groupId: group.groupId, ...own, ...await ownUpdate(),
           addresses: status.listening, port: status.port };
       },
       // The hello query of a member: its current addresses and port, saved in its own active entry only.
@@ -691,6 +800,15 @@ export function createMachineGroup({ file = groupPath(), gateway, server = () =>
       board: async (value, fingerprint) => await server()?.boardSync?.peerPush(value, fingerprint.slice(0, 16))
         ?? reply(404, { error: 'Route is not available.' }),
       boardPull: async (sinceMs) => await server()?.boardSync?.peerPull(sinceMs) ?? reply(404, { error: 'Route is not available.' }),
+      // GET /peer/v1/package and POST /peer/v1/update: a member gets the ASB of this machine, or tells this machine to get the ASB of
+      // the member.
+      package: async () => updater ? updater.package() : reply(404, { error: 'Route is not available.' }),
+      update: async (fingerprint) => {
+        const state = pollers.get(fingerprint.slice(0, 16))?.state;
+        if (!updater || !state) return reply(404, { error: 'Route is not available.' });
+        try { await pull(state); return reply(200, { started: true }); }
+        catch (error) { return reply(409, { error: error.statusCode ? error.message : 'ASB cannot start the update.' }); }
+      },
       // GET /peer/v1/activity (contract 4): this machine's local records only, never text.
       activity: async (period) => {
         const value = await server()?.activityMember?.(period);
