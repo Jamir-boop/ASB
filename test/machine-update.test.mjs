@@ -2,7 +2,7 @@
 // No test starts a real launcher, systemctl, npm, PowerShell, or engine: execFile, spawn, kill, and find are fakes.
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { rmSync } from 'node:fs';
+import { readFileSync, rmSync } from 'node:fs';
 import { copyFile, cp, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -12,7 +12,7 @@ import { install, RUNTIME_FILES } from '../scripts/asb-package.mjs';
 import { NOT_BACK, PROCESS_SCRIPT, runUpdate, WENT_BACK } from '../scripts/asb-update.mjs';
 import { trayCommand } from '../scripts/asb-engine.mjs';
 import { createMachineGroup, groupSettingsPath, memberVersionsPath, saveGroup } from '../src/machine-group.mjs';
-import { createMachineUpdate, installKind, newerAsb, readPackage, writePackage, writeUpdateState } from '../src/machine-update.mjs';
+import { createMachineUpdate, installKind, newerAsb, PACKAGE_PATH, readPackage, writePackage, writeUpdateState } from '../src/machine-update.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const OLD = 'a'.repeat(40);
@@ -31,6 +31,13 @@ const text = (value) => Buffer.from(value).toString('base64');
 const packageOf = (build = NEW, extra = {}) => ({ api: 1, version: '1.26.0', build, builtAtMs: 2000, files: [
   { path: 'package.json', data: text('{}') }, { path: 'src/build.txt', data: text(`${build} 2\n`) },
   { path: 'scripts/asb-package.mjs', data: text('') }, { path: 'scripts/asb', data: text('#!/bin/sh\n') }], ...extra });
+
+test('the package request names the system of this machine', () => {
+  assert.match(PACKAGE_PATH, /^\/peer\/v1\/package\?system=(linux-[a-z0-9]+(-musl)?|win32-[a-z0-9]+|darwin-[a-z0-9]+)$/);
+  assert.ok(PACKAGE_PATH.includes(`=${process.platform}-${process.arch}`));
+  // The C library of the running Node.js, from another source than the code.
+  if (process.platform === 'linux') assert.equal(PACKAGE_PATH.endsWith('-musl'), !readFileSync(process.execPath, 'latin1').includes('GLIBC_2.'));
+});
 
 test('newer is a higher version, or the same version with a later other build', () => {
   const at = (asbVersion, asbBuild = OLD, asbBuildAtMs = 1000) => ({ asbVersion, asbBuild, asbBuildAtMs });
@@ -184,9 +191,9 @@ async function group(t, { hellos = {}, settings, file, fake = {} } = {}) {
     start: async (fetchPackage) => { world.pulled.push(await fetchPackage()); }, ...fake };
   const request = async ({ member: { machineId }, path: route, ...options }) => {
     if (route.startsWith('/peer/v1/hello') && hellos[machineId[0]]) return { status: 200, body: { machineId, ...hellos[machineId[0]] } };
-    if (['/peer/v1/package', '/peer/v1/update'].includes(route)) {
+    if ([PACKAGE_PATH, '/peer/v1/update'].includes(route)) {
       world.requests.push([machineId[0], route, options.timeoutMs]);
-      return world.answers[route] ?? { status: 200, body: { started: true, from: machineId[0] } };
+      return world.answers[machineId[0]] ?? world.answers[route] ?? { status: 200, body: { started: true, from: machineId[0] } };
     }
     // The tests set `online` themselves, so the sessions poll never ends.
     if (route === '/peer/v1/sessions') return new Promise(() => {});
@@ -212,6 +219,28 @@ async function group(t, { hellos = {}, settings, file, fake = {} } = {}) {
     } };
 }
 
+test('a member that refuses the package passes the request to another online member with the same build', async (t) => {
+  const { machine, world, state } = await group(t, { hellos: { b: newer, c: newer } });
+  for (const letter of ['b', 'c']) state(letter).online = true;
+  world.answers.b = { status: 409, body: { error: 'No files for this system.' } };
+  await machine.update(id('a'));
+  assert.deepEqual(world.requests.map(([letter]) => letter), ['b', 'c']);
+  assert.equal(world.pulled.at(-1).from, 'c');
+  // All refuse: the text of the last one. Another failure does not go on.
+  world.answers.c = { status: 409, body: { error: 'None here.' } };
+  await assert.rejects(machine.update(id('a')), /None here\./);
+  world.answers.b = { status: 500, body: null };
+  world.requests.length = 0;
+  await assert.rejects(machine.update(id('a')), /cannot get the new version from/);
+  assert.equal(world.requests.length, 1);
+  // A member with another build is not asked.
+  world.answers.b = { status: 409, body: { error: 'No files for this system.' } };
+  Object.assign(state('c').member, { asbBuild: THIRD, asbBuildAtMs: 1500 });
+  world.requests.length = 0;
+  await assert.rejects(machine.update(id('a')), /No files for this system\./);
+  assert.equal(world.requests.length, 1);
+});
+
 test('the automatic update takes the newest online member, tries each build one time, and waits for open requests and a hidden wake process', async (t) => {
   const { machine, world, state, hello } = await group(t, { settings: { schema: 1, autoUpdate: true },
     hellos: { b: { ...newer, canUpdate: true }, c: { ...newer, asbBuild: THIRD, asbBuildAtMs: 3000 } } });
@@ -229,7 +258,7 @@ test('the automatic update takes the newest online member, tries each build one 
   assert.deepEqual([world.requests, world.tried], [[], []]);
   world.wake = false;
   await hello();
-  assert.deepEqual([world.requests, world.tried], [[['c', '/peer/v1/package', 60_000]], [THIRD]]);
+  assert.deepEqual([world.requests, world.tried], [[['c', PACKAGE_PATH, 60_000]], [THIRD]]);
   await hello();
   assert.equal(world.requests.length, 1);
   // Older and equal builds never start an update.
@@ -246,10 +275,10 @@ test('the automatic update takes the newest online member, tries each build one 
   assert.equal(world.requests.length, 1);
   world.tried.push(NEW);
   await machine.update(id('a'));
-  assert.deepEqual(world.requests.at(-1), ['b', '/peer/v1/package', 60_000]);
+  assert.deepEqual(world.requests.at(-1), ['b', PACKAGE_PATH, 60_000]);
   // A failed download is not a try: the next hello asks again.
   world.tried.length = 0;
-  world.answers['/peer/v1/package'] = { status: 500, body: null };
+  world.answers[PACKAGE_PATH] = { status: 500, body: null };
   await machine.setSettings({ autoUpdate: true });
   const before = world.requests.length;
   await hello();
@@ -333,8 +362,8 @@ test('the own update refuses without a newer member, and hello carries canUpdate
   const hello = await machine.peer.hello();
   assert.deepEqual([hello.canUpdate, hello.update], [true, { state: 'idle', error: '' }]);
   assert.deepEqual(await machine.peer.update('b'.repeat(64)), { status: 200, body: { started: true } });
-  assert.deepEqual(world.requests, [['b', '/peer/v1/package', 60_000]]);
-  world.answers['/peer/v1/package'] = { status: 500, body: null };
+  assert.deepEqual(world.requests, [['b', PACKAGE_PATH, 60_000]]);
+  world.answers[PACKAGE_PATH] = { status: 500, body: null };
   assert.deepEqual(await machine.peer.update('b'.repeat(64)), { status: 409, body: { error: 'ASB cannot get the new version from homeLP.' } });
   const source = await group(t, { fake: { refusal: 'This ASB runs from a source folder.' } });
   assert.equal((await source.machine.status()).self.canUpdate, false);

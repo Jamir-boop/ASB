@@ -9,7 +9,7 @@ import { RUNTIME_FILES } from '../scripts/asb-package.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { requestInstance } from '../scripts/asb-instance.mjs';
 import { createMachineGroup, groupPath } from '../src/machine-group.mjs';
-import { createMachineUpdate } from '../src/machine-update.mjs';
+import { createMachineUpdate, PACKAGE_PATH } from '../src/machine-update.mjs';
 import { peerRequest } from '../src/machine-peers.mjs';
 import { createRelaySupervisor } from '../src/machine-relay.mjs';
 import { createPhoneGateway, phoneSettingsPath, phoneTlsDir } from '../src/phone-gateway.mjs';
@@ -527,7 +527,8 @@ tlsTest('machine update: a member installs the ASB of another member over the me
   assert.equal((await call(b, '/peer/v1/update')).status, 405);
   assert.equal((await call(b, '/peer/v1/update', { method: 'POST', body: { extra: 1 } })).status, 400);
   for (const route of ['/phone/v1/package', '/phone/v1/update', '/api/group/update']) assert.equal((await call(b, route, { method: 'POST', body: {} })).status, 404, route);
-  assert.deepEqual((await call(b, '/peer/v1/package')).body.files.map((file) => file.path), RUNTIME_FILES);
+  // This version sends the same files to each system.
+  for (const route of ['/peer/v1/package', PACKAGE_PATH]) assert.deepEqual((await call(b, route)).body.files.map((file) => file.path), RUNTIME_FILES);
   // A is newer than B, so A does not take the ASB of B.
   assert.equal((await call(b, '/peer/v1/update', { method: 'POST', body: {} })).status, 409);
   assert.deepEqual(spawned, []);

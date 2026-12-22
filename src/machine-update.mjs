@@ -18,6 +18,10 @@ export const UPDATE_RUNS = 'An update runs already.';
 export const NEWEST = 'This machine has the newest version.';
 const BUILD = /^[0-9a-f]{40}$/;
 const REQUIRED_FILES = ['package.json', 'src/build.txt', 'scripts/asb-package.mjs'];
+// The system of this machine in the package request, for example `linux-x64`, `linux-arm64-musl`, or `win32-x64`. ASB 1.x sends the same files to
+// each system and does not read it; ASB 2 has programs for each system.
+const libc = process.platform === 'linux' && !process.report?.getReport().header.glibcVersionRuntime ? '-musl' : '';
+export const PACKAGE_PATH = `/peer/v1/package?system=${process.platform}-${process.arch}${libc}`;
 const refuse = (message) => Object.assign(new Error(message), { statusCode: 409 });
 
 // [major, minor, patch, 1 for a release or 0 for a prerelease], as in machine_asb_relation (scripts/asb-native.py).

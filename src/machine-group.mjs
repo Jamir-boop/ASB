@@ -3,7 +3,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { asbVersionOf, createPeerPoller, exportBody, exportLocalSessions, MAX_ACTIVITY_BYTES, mergePeerRows, peerRequest, validActivity } from './machine-peers.mjs';
-import { MAX_PACKAGE_BYTES, NEWEST, newerAsb, UPDATE_IDLE, UPDATE_MS, UPDATE_NOT_FINISHED, UPDATE_RUNNING, UPDATE_RUNS } from './machine-update.mjs';
+import { MAX_PACKAGE_BYTES, NEWEST, newerAsb, PACKAGE_PATH, UPDATE_IDLE, UPDATE_MS, UPDATE_NOT_FINISHED, UPDATE_RUNNING, UPDATE_RUNS } from './machine-update.mjs';
 import { FILE_ID_RE, FILE_MISSING, readClaimedFile } from './phone-files.mjs';
 import { phoneSettingsPath, privateIPv4, tailscaleIPv4, validPort } from './phone-gateway.mjs';
 import { NATIVE_UNAVAILABLE, NATIVE_UNAVAILABLE_LINUX } from './session-targets.mjs';
@@ -292,14 +292,21 @@ export function createMachineGroup({ file = groupPath(), gateway, server = () =>
   const newestOnline = () => [...pollers.values()].map((poller) => poller.state).filter((state) => state.online && newerAsb(state.member, own))
     .reduce((best, state) => !best || newerAsb(state.member, best.member) ? state : best, null);
 
-  // Installs the ASB of this member here (src/machine-update.mjs).
+  // Installs the ASB of this member here (src/machine-update.mjs). A member can refuse because it has no files for this system: then
+  // another online member with the same build can have them.
   const pull = (state, onPackage = async () => {}) => updater.start(async () => {
-    const failed = `ASB cannot get the new version from ${state.member.name}.`;
+    const { asbVersion: version, asbBuild: build } = state.member;
+    const others = [...pollers.values()].map((poller) => poller.state)
+      .filter((other) => other !== state && other.online && other.member.asbVersion === version && other.member.asbBuild === build);
+    let failed = '';
     let answer;
-    try {
-      answer = await request({ member: state.member, path: '/peer/v1/package', tls: await tls(), lastAddress: state.lastAddress,
-        timeoutMs: 60_000, maxBytes: MAX_PACKAGE_BYTES });
-    } catch { throw refuse(409, failed); }
+    for (const { member, lastAddress } of [state, ...others]) {
+      failed = `ASB cannot get the new version from ${member.name}.`;
+      try {
+        answer = await request({ member, path: PACKAGE_PATH, tls: await tls(), lastAddress, timeoutMs: 60_000, maxBytes: MAX_PACKAGE_BYTES });
+      } catch { throw refuse(409, failed); }
+      if (answer.status !== 409) break;
+    }
     if (answer.status !== 200) throw refuse(409, answer.status === 409 && typeof answer.body?.error === 'string' ? answer.body.error.slice(0, 200) : failed);
     await onPackage();
     return answer.body;
