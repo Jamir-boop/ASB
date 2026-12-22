@@ -1131,6 +1131,8 @@ const FOLDER = '/work/project';
 test('the shell card shows the tool input command and its folder, only when each resource is in the command', () => {
   expect(opencodeApproval(askData(), shellPart({ command: 'touch a.txt' }), FOLDER, false)).toEqual({ kind: 'tool', title: 'Allow a shell command?',
     display: [{ label: 'Command', text: 'touch a.txt', mono: true }, { label: 'Folder', text: FOLDER, mono: true }], note: true, allowAlwaysLabel: 'Always allow' });
+  // With no pattern to save, OpenCode has nothing to allow always.
+  for (const save of [[], undefined]) expect(opencodeApproval(askData({ save }), shellPart({ command: 'touch a.txt' }), FOLDER, false)).not.toHaveProperty('allowAlwaysLabel');
   // A compound command: the resources are its parts, the card has the full line.
   expect(opencodeApproval(askData({ resources: ['echo one', 'echo two'] }), shellPart({ command: 'echo one && echo two' }), FOLDER, false)?.display[0])
     .toEqual({ label: 'Command', text: 'echo one && echo two', mono: true });
@@ -1239,7 +1241,7 @@ async function phoneSetup(answer: (poll: number) => unknown, reply?: (input: unk
   let n = 0;
   const ask = (sessionID = 'ses_root', requestID = 'per_1', directory: string | null = '/tmp/opencode-project') => handleEvent(co, {
     id: `ev_ask_${++n}`, type: 'permission.asked', ...(directory === null ? {} : { location: { directory } }),
-    data: { id: requestID, sessionID, action: 'shell', resources: [`touch ${sessionID}.txt`], save: [], source: { type: 'tool', messageID: 'msg_1', id: 'call_1' } } });
+    data: { id: requestID, sessionID, action: 'shell', resources: [`touch ${sessionID}.txt`], save: ['touch *'], source: { type: 'tool', messageID: 'msg_1', id: 'call_1' } } });
   return { co, fake, replies, engine, ask, instance,
     async done() { engine.close(); await resetCoordinator(co); rmSync(home.root, { recursive: true }); } };
 }

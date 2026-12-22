@@ -117,7 +117,7 @@ async function rowFixture(t, options = {}) {
     machineRelay,
     bindMemberTarget: async (request) => {
       bindings.push(request);
-      if (!state.bind) return state.wakeReady ? { apiVersion: 1, ok: true, wakeReady: true } : { ok: false, code: 'not-live' };
+      if (!state.bind) return state.wakeReady && request.wakeReady === true ? { apiVersion: 1, ok: true, wakeReady: true } : { ok: false, code: 'not-live' };
       return { apiVersion: 1, ok: true, pid: process.pid, binding: { registryHome: path.join(source.homeDir, '.claude', 'sessions'),
         runtimeSessionId: '22222222-2222-4222-8222-222222222222', pid: 4242, procStart: '100', messagingSocketPath: '/tmp/synthetic.sock',
         msgId: request?.msgId ?? '33333333-3333-4333-8333-333333333333', hostSessionId: LOCAL, expiresAtMs: Date.now() + 10_000 } };

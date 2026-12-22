@@ -98,7 +98,7 @@ Use ASB Bridge `0.11.0` or later with OpenCode 2 on Linux or Windows. Under an O
 
 - A shell permission request can show `Command` and `Folder`. A `write` or `edit` permission request for one file can show `File` (the resolved path) and `Size` (the content length or the old and new text lengths). A subagent request shows `for a subagent` in the title on the root session's card.
 - Other types of permission request get no approval card. OpenCode question forms use the question card (see Answer questions from the phone). A permission request stays on the PC if the plugin cannot match it to its tool input, or if a command, folder, or path is over 4,000 characters or has control or hidden characters (tabs and newlines are allowed).
-- `Allow once` lets OpenCode run the tool once. Where the permission protocol offers it, **Always allow** uses OpenCode's `always` reply for the matching command or file. `Deny` rejects the request and sends `Denied from the phone.` or `Denied from the phone: <note>` to OpenCode.
+- `Allow once` lets OpenCode run the tool once. Where the permission protocol offers it, **Always allow** uses OpenCode's `always` reply. OpenCode then saves its own pattern for the project, for example `git status *`, which can match more than this one command. The button shows only when the request has such a pattern. `Deny` rejects the request and sends `Denied from the phone.` or `Denied from the phone: <note>` to OpenCode.
 - The plugin checks the local ASB engine before it reads the OpenCode session context. With no paired phone, a switch off, or the engine down, the plugin does not read the context. Use the PC dialog. If you answer there first, the plugin stops its phone wait. Only one card can be open on the phone for each session. A newer request replaces the older card.
 - A card comes only when OpenCode itself asks for permission. A rule that allows the tool (for example a global `allow` for all) gives no dialog and no card.
 - For group sessions, use the same switches on both PCs. Not tested end to end on Windows or on a phone with a real OpenCode session.
@@ -318,7 +318,7 @@ For phone answers or approvals, run `asb.cmd agent claude-hook install` or `asb.
 ## Optional parts
 
 - [Android app](android/README.md): your sessions, notifications, message counts, and usage on your phone. Phone access is off by default.
-- [ASB Bridge](bridge/README.md): messages between Codex, Claude Code, OpenCode, agy, Pi, and MiniMax Code sessions. This checkout has ASB Bridge `0.15.6`. It includes the opt-in MiniMax Code Bridge (`asb bridge install --mcode`). See [setup and recovery](docs/INSTALL.md#asb-bridge-optional).
+- [ASB Bridge](bridge/README.md): messages between Codex, Claude Code, OpenCode, agy, Pi, and MiniMax Code sessions. This checkout has ASB Bridge `0.15.7`. It includes the opt-in MiniMax Code Bridge (`asb bridge install --mcode`). See [setup and recovery](docs/INSTALL.md#asb-bridge-optional).
 - [Claude connector](#claude-connector-optional): Claude sees the board and messages your sessions through a custom connector. Off until you pair it.
 
 [User guide](ASB.md) · [Privacy](docs/PRIVACY.md) · [Source setup](ASB.md#start-and-stop) · [Contributing](CONTRIBUTING.md) · [Install guide](docs/INSTALL.md)

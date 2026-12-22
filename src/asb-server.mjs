@@ -131,7 +131,7 @@ function questionListText(dashboard, phoneRequests, hideMessage, drops, phoneVar
 // The attribution of a connector device (CONNECTOR_DEVICE in src/phone-gateway.mjs), moved to the end with its reply route.
 const CONNECTOR_LINE = '[Sent from the connector account ';
 const CONNECTOR_PREFIX = /^\[Sent from the connector account [^\n]+ through ASB\. It is an AI account, not the owner\.]\n?/;
-const CONNECTOR_REPLY = ' When you reply, also leave a response for this account in its ASB inbox.';
+const CONNECTOR_REPLY = ' When you reply, also leave a response for this account in its ASB inbox.]';
 
 export function panelSummary(dashboard, machines) {
   const rows = (Array.isArray(dashboard.threads) ? dashboard.threads : []).filter((row) => row.archived !== true);
@@ -581,7 +581,7 @@ export function createAsbServer({
     // route at the end. Move the old prefix too, so a client using the previous format does not leave it before the message.
     const connector = CONNECTOR_DEVICE.test(String(device.name));
     const oldConnectorLine = prompt.match(CONNECTOR_PREFIX);
-    const connectorLine = oldConnectorLine?.[0].trimEnd()
+    const connectorLine = oldConnectorLine?.[0].trimEnd().slice(0, -1)
       ?? `${CONNECTOR_LINE}${phoneDeviceName(device.name)} through ASB. It is an AI account, not the owner.`;
     const phoneInput = !connector ? prompt
       : `${oldConnectorLine ? prompt.slice(oldConnectorLine[0].length) : prompt}\n${connectorLine}${CONNECTOR_REPLY}`;

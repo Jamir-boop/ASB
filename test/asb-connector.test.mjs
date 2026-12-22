@@ -205,7 +205,7 @@ tlsTest('asb connector pair lets send_message reach a session through the phone 
   assert.deepEqual([device.answer, device.approve, device.message], [false, false, true]);
   const { post, call } = await serve();
   const sent = await call('send_message', { session_id: 'row working/1', text: 'Run the tests again.' });
-  assert.deepEqual(sent, { isError: false, text: 'Sent. The session gets it with a first line that names this account as an AI account.' });
+  assert.deepEqual(sent, { isError: false, text: 'Sent. The session gets it with a last line that names this account as an AI account.' });
   assert.equal(messages.length, 1);
   assert.equal(messages[0].id, 'row working/1');
   assert.equal(messages[0].device, encodeURIComponent(DEVICE_NAME));

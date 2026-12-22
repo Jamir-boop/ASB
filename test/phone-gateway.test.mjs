@@ -53,6 +53,11 @@ async function fixture(t, options = {}) {
   let clock = 1_000_000;
   const args = { localPort, asbVersion: '1.8.1', ...store, hostName: 'Test PC & lab', now: () => clock,
     listAddresses: loopback, ...options.gateway };
+  // An install that saved its switches as off: its file has none of them.
+  if (options.savedOff) {
+    await mkdir(path.dirname(store.settingsPath), { recursive: true, mode: 0o700 });
+    await writeFile(store.settingsPath, JSON.stringify({ schema: 2, enabled: false, bindAddresses: [], port: 4630, devices: [] }), { mode: 0o600 });
+  }
   gateway = createPhoneGateway(args);
   await gateway.start();
   let port = await freePort();
@@ -93,6 +98,22 @@ async function fixture(t, options = {}) {
   return { ...store, gateway, args, request, pair, records, local, localPort, port,
     setNow: (value) => { clock = value; }, advance: (amount) => { clock += amount; } };
 }
+
+test('a new install keeps answers and approvals on until message text is on, and turning message text off turns them off', async (t) => {
+  const base = { enabled: false, bindAddresses: [], port: 4630 };
+  const switches = ({ sendText, answer, approve }) => [sendText, answer, approve];
+  // The setup command sends no switch; the Preferences window sends the dependent switches as off while message text is off.
+  for (const first of [base, { ...base, sendText: false, answer: false, approve: false }]) {
+    const store = await storage(t);
+    const gateway = createPhoneGateway({ localPort: 12345, asbVersion: '1.8.1', ...store, listAddresses: () => [] });
+    t.after(() => gateway.stop());
+    await gateway.start();
+    assert.deepEqual(switches(await gateway.updateSettings(first)), [false, true, true]);
+    assert.deepEqual(switches(await gateway.updateSettings({ ...base, sendText: true })), [true, true, true]);
+    assert.deepEqual(switches(await gateway.updateSettings({ ...base, sendText: false })), [false, false, false]);
+    assert.deepEqual(switches(await gateway.updateSettings({ ...base, sendText: true })), [true, false, false]);
+  }
+});
 
 test('phone defaults keep the listener off but allow answers and approvals, and paths use HOME when XDG_CONFIG_HOME is empty', async (t) => {
   const store = await storage(t);
@@ -566,7 +587,7 @@ gatewayTest('mute and unmute go to the PC route only with the allowed bodies', a
 
 gatewayTest('the answer switch saves only while true, needs message text, and gates its route', async (t) => {
   const changes = [];
-  const { gateway, request, pair, records, port, settingsPath } = await fixture(t, { gateway: { onAnswer: (on) => changes.push(on) } });
+  const { gateway, request, pair, records, port, settingsPath } = await fixture(t, { savedOff: true, gateway: { onAnswer: (on) => changes.push(on) } });
   const token = (await pair()).json.token;
   const base = { enabled: true, bindAddresses: ['127.0.0.1'], port };
   const requestId = 'a'.repeat(32);
@@ -637,7 +658,7 @@ gatewayTest('the answer switch saves only while true, needs message text, and ga
 
 gatewayTest('the approve switch needs the answer switch, saves only while true, and gates the decision body', async (t) => {
   const answers = [], approves = [];
-  const { gateway, request, pair, records, port, settingsPath } = await fixture(t, { gateway: { onAnswer: (on) => answers.push(on), onApprove: (on) => approves.push(on) } });
+  const { gateway, request, pair, records, port, settingsPath } = await fixture(t, { savedOff: true, gateway: { onAnswer: (on) => answers.push(on), onApprove: (on) => approves.push(on) } });
   const token = (await pair()).json.token;
   const base = { enabled: true, bindAddresses: ['127.0.0.1'], port };
   const requestId = 'a'.repeat(32);
@@ -1734,7 +1755,7 @@ const messagePath = (store) => path.join(path.dirname(store.settingsPath), 'phon
 
 gatewayTest('the message switch keeps phone.json byte-identical and its own file, and an older ASB still reads the pairing', async (t) => {
   const changes = [];
-  const { gateway, request, pair, settingsPath, port } = await fixture(t, { gateway: { onMessage: (on) => changes.push(on) } });
+  const { gateway, request, pair, settingsPath, port } = await fixture(t, { savedOff: true, gateway: { onMessage: (on) => changes.push(on) } });
   const token = (await pair()).json.token;
   const base = { enabled: true, bindAddresses: ['127.0.0.1'], port };
   const file = path.join(path.dirname(settingsPath), 'phone-message.json');

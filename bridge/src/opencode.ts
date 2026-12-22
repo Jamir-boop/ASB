@@ -283,12 +283,13 @@ function opencodeApproval(data: Record<string, unknown>, part: ToolPart | null, 
   const { input } = part;
   const end = subagent ? ' for a subagent?' : '?';
   const item = (label: string, text: string, mono = true) => ({ label, text, mono });
+  // OpenCode saves the patterns in `save`; with none, its `always` reply saves nothing, so the card has no such button.
+  const always = Array.isArray(data.save) && data.save.length ? { allowAlwaysLabel: 'Always allow' } : {};
   if (data.action === 'shell') {
     const command = input.command;
     const folder = typeof input.workdir === 'string' ? input.workdir : directory;
     if (!whole(command) || !command || !resources.every(text => command.includes(text)) || !whole(folder) || !folder) return null;
-    return { kind: 'tool', title: `Allow a shell command${end}`, display: [item('Command', command), item('Folder', folder)], note: true,
-      allowAlwaysLabel: 'Always allow' };
+    return { kind: 'tool', title: `Allow a shell command${end}`, display: [item('Command', command), item('Folder', folder)], note: true, ...always };
   }
   if (data.action === 'edit' && (part.name === 'write' || part.name === 'edit')) {
     const path = input.path;
@@ -299,8 +300,7 @@ function opencodeApproval(data: Record<string, unknown>, part: ToolPart | null, 
     if (!whole(file) || file !== absolute(resources[0])) return null;
     const length = (value: unknown) => typeof value === 'string' ? value.length : 0;
     const size = part.name === 'write' ? `${length(input.content)} characters` : `${length(input.oldString)} to ${length(input.newString)} characters`;
-    return { kind: 'tool', title: `Allow a file change${end}`, display: [item('File', file), item('Size', size, false)], note: true,
-      allowAlwaysLabel: 'Always allow' };
+    return { kind: 'tool', title: `Allow a file change${end}`, display: [item('File', file), item('Size', size, false)], note: true, ...always };
   }
   return null;
 }

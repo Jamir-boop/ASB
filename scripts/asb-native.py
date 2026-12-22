@@ -7522,14 +7522,12 @@ class PhoneEditor(Gtk.Box):
 
     def send_text_changed(self, *_args):
         # The answer switch needs the message text switch.
-        if not self.send_text.get_active():
-            self.answer.set_active(False)
+        self.answer.set_active(self.send_text.get_active() and self.status.get("answer", False))
         self.answer.set_sensitive(self.send_text.get_active())
 
     def answer_changed(self, *_args):
         # The approve switch works only with the answer switch on.
-        if not self.answer.get_active():
-            self.approve.set_active(False)
+        self.approve.set_active(self.answer.get_active() and self.status.get("approve", False))
         self.approve.set_sensitive(self.answer.get_active())
 
     def update_controls(self):
@@ -7621,8 +7619,11 @@ class PhoneEditor(Gtk.Box):
                     [address for address, check in self.address_checks.items() if check.get_active()], self.send_text.get_active(),
                     self.answer.get_active(), self.approve.get_active(), self.message_row.get_active())
             enabled, port, selected, send_text, answer, approve, message = phone_form_values(self.form_loaded, form, status)
+            # The form shows a dependent switch as off while its parent is off, so the loaded values do the same.
+            texts = status.get("sendText", False)
+            answers = texts and status.get("answer", False)
             self.form_loaded = (status.get("enabled", False), status.get("port", 4630), list(status.get("bindAddresses", [])),
-                                status.get("sendText", False), status.get("answer", False), status.get("approve", False),
+                                texts, answers, answers and status.get("approve", False),
                                 status.get("message", False))
             self.enabled.set_active(enabled)
             self.send_text.set_active(send_text)
@@ -18200,6 +18201,7 @@ class ChatApprovalCard(Gtk.Box):
         self.deny_button.add_css_class("chat-request-outline")
         self.allow_button = Gtk.Button(label=allow)
         self.allow_button.add_css_class("suggested-action")
+        self.buttons = [self.deny_button, self.allow_button]
         for button, decision in ((self.deny_button, "deny"), (self.allow_button, "allow")):
             button.add_css_class("chat-request-send")
             button.connect("clicked", lambda _button, value=decision: self.decide(value))
@@ -18210,6 +18212,7 @@ class ChatApprovalCard(Gtk.Box):
             always_button.add_css_class("chat-request-send")
             always_button.connect("clicked", lambda _button: self.decide("allow_always"))
             buttons.append(always_button)
+            self.buttons.append(always_button)
         self.append(buttons)
         self.arm()
 
@@ -18239,7 +18242,7 @@ class ChatApprovalCard(Gtk.Box):
         editable = self.status == "ready"
         if self.entry is not None:
             self.entry.set_sensitive(editable)
-        for button in (self.deny_button, self.allow_button):
+        for button in self.buttons:
             button.set_sensitive(editable and self.armed)
         text = self.line_text()
         self.line.set_text(text)

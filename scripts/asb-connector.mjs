@@ -743,7 +743,7 @@ async function callTool(name, input, gateway, request, label, context) {
       // The session must know that a cloud AI account sent this, not the owner (the engine checks the line for connector devices).
       { method: 'POST', body: { messageId: randomBytes(16).toString('hex'),
         text: `[Sent from the connector account ${identity.title} (${CONNECTOR_APPS[identity.app]}) through ASB. It is an AI account, not the owner.]\n${input.text}` } });
-    if (reply.status === 200) return result('Sent. The session gets it with a first line that names this account as an AI account.');
+    if (reply.status === 200) return result('Sent. The session gets it with a last line that names this account as an AI account.');
     // send_message never opens a session by itself.
     if (reply.status === 409 && reply.body?.error === MESSAGE_LIVE) {
       row ??= (await findRow(input.session_id, 'can_message true')).row;

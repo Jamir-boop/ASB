@@ -699,8 +699,8 @@ test('a Pi row takes a phone message while its Bridge receiver is live: the phon
   assert.deepEqual(f.frames.map(frame => frame.sender.name), ['user', 'Claude connector (duet-2)']);
   assert.deepEqual(f.frames.map(({ message, phoneInput }) => [message.text, phoneInput]), [
     ['Hello from the phone.', 'Hello from the phone.'],
-    ['Run the tests.\n[Sent from the connector account Claude connector (duet-2) through ASB. It is an AI account, not the owner. When you reply, also leave a response for this account in its ASB inbox.',
-      'Run the tests.\n[Sent from the connector account Claude connector (duet-2) through ASB. It is an AI account, not the owner. When you reply, also leave a response for this account in its ASB inbox.']]);
+    ['Run the tests.\n[Sent from the connector account Claude connector (duet-2) through ASB. It is an AI account, not the owner. When you reply, also leave a response for this account in its ASB inbox.]',
+      'Run the tests.\n[Sent from the connector account Claude connector (duet-2) through ASB. It is an AI account, not the owner. When you reply, also leave a response for this account in its ASB inbox.]']]);
   // A peer message never takes this route: the Bridge frames it with its sender (bridge/test/pi.test.ts).
 });
 
@@ -760,15 +760,15 @@ test('a connector device moves AI-account attribution to the end and never sends
   // Every label gets this device name, whatever its app (ChatGPT, Other) or title: `deviceName` in scripts/asb-connector.mjs.
   const { deviceName } = await import('../scripts/asb-connector.mjs');
   assert.equal((await f.send(newMessage({ messageId: 'd'.repeat(32), text: 'From ChatGPT.' }), as(deviceName('gpt-personal-2')))).status, 200);
-  assert.match(f.frames.at(-1).phoneInput, /\n\[Sent from the connector account Claude connector \(gpt-personal-2\) through ASB\. It is an AI account, not the owner\. When you reply, also leave a response for this account in its ASB inbox\.$/);
+  assert.match(f.frames.at(-1).phoneInput, /\n\[Sent from the connector account Claude connector \(gpt-personal-2\) through ASB\. It is an AI account, not the owner\. When you reply, also leave a response for this account in its ASB inbox\.\]$/);
   f.frames.pop();
   // A phone sends only the plain prompt.
   assert.equal((await f.send(newMessage({ messageId: 'c'.repeat(32) }), as('Pixel'))).status, 200);
   assert.deepEqual(f.frames.map(({ message, phoneInput }) => [message.text, phoneInput]), [
-    [`Run the tests.\n${line} When you reply, also leave a response for this account in its ASB inbox.`,
-      `Run the tests.\n${line} When you reply, also leave a response for this account in its ASB inbox.`],
-    ['Run the tests.\n[Sent from the connector account Claude connector through ASB. It is an AI account, not the owner. When you reply, also leave a response for this account in its ASB inbox.',
-      'Run the tests.\n[Sent from the connector account Claude connector through ASB. It is an AI account, not the owner. When you reply, also leave a response for this account in its ASB inbox.'],
+    [`Run the tests.\n${line.slice(0, -1)} When you reply, also leave a response for this account in its ASB inbox.]`,
+      `Run the tests.\n${line.slice(0, -1)} When you reply, also leave a response for this account in its ASB inbox.]`],
+    ['Run the tests.\n[Sent from the connector account Claude connector through ASB. It is an AI account, not the owner. When you reply, also leave a response for this account in its ASB inbox.]',
+      'Run the tests.\n[Sent from the connector account Claude connector through ASB. It is an AI account, not the owner. When you reply, also leave a response for this account in its ASB inbox.]'],
     ['Hello from the phone.', 'Hello from the phone.']]);
   assert.equal(f.frames.some(({ message }) => message.text.startsWith('[Sent from the connector') && /owner's phone/.test(message.text)), false);
 });

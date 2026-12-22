@@ -1351,6 +1351,15 @@ class WidgetCheck(unittest.TestCase):
         self.assertFalse(editor.answer.get_active())
         self.assertFalse(editor.approve.get_active())
         self.assertFalse(editor.approve.get_sensitive())
+        # A new install: the two switches show as off until message text is on, then follow the saved values, and nothing counts as an edit.
+        fresh = {**status, "sendText": False, "answer": True, "approve": True}
+        editor.form_loaded = None
+        editor.render_status(fresh, True)
+        self.assertEqual((editor.answer.get_active(), editor.approve.get_active()), (False, False))
+        editor.render_status({**fresh, "port": 4700}, True)
+        self.assertEqual(int(editor.port.get_value()), 4700)
+        editor.send_text.set_active(True)
+        self.assertEqual((editor.answer.get_active(), editor.approve.get_active()), (True, True))
         # The server values load with an unedited form; a saved approve without answer stays off.
         editor.form_loaded = None
         editor.render_status({**status, "sendText": True, "answer": False, "approve": True}, True)
@@ -4414,6 +4423,19 @@ class WidgetCheck(unittest.TestCase):
             adj = chat.adjustment
             self.assertEqual(adj.get_value(), min(point.y, adj.get_upper() - adj.get_page_size()))
             self.assertFalse(chat.jump_dot.get_visible())
+            # Always allow shows only with its label, and it follows the card state as the other two buttons do.
+            self.assertEqual(len(card.buttons), 2)
+            always = {**approval, "requestId": "d" * 32, "allowAlwaysLabel": "Always allow"}
+            window.apply_dashboard({**window.dashboard, "threads": [{**row, "approval": always}]}, None)
+            self.drain(.1)
+            card = chat.request_cards["approval:" + "d" * 32]
+            self.assertEqual([button.get_label() for button in card.buttons], ["Deny", "Allow once", "Always allow"])
+            self.assertEqual([button.get_sensitive() for button in card.buttons], [False] * 3)
+            self.drain(1.1)
+            self.assertEqual([button.get_sensitive() for button in card.buttons], [True] * 3)
+            card.buttons[2].emit("clicked")
+            self.assertEqual(calls[-1][5], {"requestId": "d" * 32, "decision": "allow_always"})
+            self.assertEqual([button.get_sensitive() for button in card.buttons], [False] * 3)
             # The jump moved the card under the pointer: its buttons wait 1 s again.
             self.assertFalse(card.allow_button.get_sensitive())
             # Other replies, as Android maps them.

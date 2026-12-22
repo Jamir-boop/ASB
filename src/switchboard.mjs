@@ -1948,7 +1948,7 @@ export function createSwitchboardServer(options = {}) {
       if (loaded.threads.some((row) => row[NEXT_STEP])) {
         const context = await referenceContext(loaded);
         const relayReady = options.machineRelay?.running?.() === true;
-        const boundTo = (row) => nextStepBinder({ reference: row.reference, msgId: randomUUID(), remainingMs: 0 }, context).catch(() => null);
+        const boundTo = (row) => nextStepBinder({ reference: row.reference, msgId: randomUUID(), remainingMs: 0, wakeReady: true }, context).catch(() => null);
         for (const row of loaded.threads) {
           const card = row[NEXT_STEP];
           if (!card) continue;

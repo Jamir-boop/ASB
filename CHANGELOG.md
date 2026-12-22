@@ -11,6 +11,8 @@ ASB has its own release series.
 - Added: **Always allow** as a separate approval choice on the board and Android chat/inspector where the agent supports it. OpenCode uses its `allow_always` permission reply. agy types an always-allow digit only when the shell-command screen offers one; file approvals keep only **Allow once**. mcode keeps its existing single always-allow button.
 - Fixed: A next-step card can be answered when the binder reports `wakeReady`, not only when a live receiver is already open. The answer then uses the existing wake-on-send path, subject to its configuration, switches, relay, and limits.
 
+- Changed: ASB Bridge `0.15.7` sends OpenCode's `always` reply, sends the Windows Claude message with no owner line, and reads the AI-account line at the end of a message in Pi.
+
 - Changed: Connector messages keep AI-account attribution at the end, with an instruction to leave a response in that account's ASB inbox. An old attribution prefix moves to the end instead of staying before the user's message.
 
 - Added: `asb agent open-session <reference>` of a closed Claude Desktop session on another machine of the group. When that machine can wake the session, the sending machine gets one relay proxy row for it, and `--wait` prints `live: <machine>-<name>` with a note that the session runs one turn with no window. Nothing starts before a message. A native SendMessage to that name wakes the session there. When the wake is too slow for the first write, ASB tries once more after 1 s. The row ends 10 min after its last use, and each other machine has at most 10 such rows (a new one ends the least recently used). An older machine, or a session that it cannot wake, keeps `Open it on <machine>.`

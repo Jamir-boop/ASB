@@ -973,6 +973,9 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
       const sendText = value.sendText ?? settings.sendText === true;
       if (value.answer === true && !sendText) throw invalid('Turn on message text first.');
       const answer = sendText && (value.answer ?? settings.answer === true);
+      // Message text was off and stays off: the two switches keep their saved values, so the defaults of a new install last until it is on.
+      const switches = sendText ? { answer, approve: answer && (value.approve ?? settings.approve === true) }
+        : settings.sendText === true ? { answer: false, approve: false } : { answer: settings.answer, approve: settings.approve };
       if (value.approve === true && !answer) throw invalid('Turn on question answers first.');
       // The message switch lives in its own file, never in phone.json.
       const message = value.message ?? messageOn;
@@ -986,7 +989,7 @@ export function createPhoneGateway({ localPort, asbVersion, settingsPath = phone
       const before = settings;
       const messageBefore = messageOn;
       const { message: _message, ...valueRest } = value;
-      await save({ ...settings, ...valueRest, bindAddresses: [...value.bindAddresses], ...(sendText ? {} : { answer: false }), ...(answer ? {} : { approve: false }) });
+      await save({ ...settings, ...valueRest, bindAddresses: [...value.bindAddresses], ...switches });
       if (message !== messageOn) {
         await saveMessage(message);
         messageOn = message;
