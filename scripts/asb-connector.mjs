@@ -787,6 +787,31 @@ function entryOf(config, pathname) {
   return found;
 }
 
+const MAX_WRONG_SECRETS = 20;
+const COOLDOWN_MS = 60_000;
+// The cooldown for wrong secrets: 20 different wrong /mcp/ paths in one minute from one address stop all requests of that address for
+// one minute. An app that repeats one old URL is one wrong path, so it does not stop the other accounts behind the same address.
+// The tunnel sets X-Forwarded-For, and its last entry is the caller. A request without it comes from this PC and has no limit.
+function wrongSecrets(now) {
+  const callers = new Map();
+  const callerOf = (incoming) => String(incoming.headers['x-forwarded-for'] ?? '').split(',').at(-1).trim().slice(0, 64);
+  return {
+    blocked: (incoming) => callers.get(callerOf(incoming))?.until > now(),
+    add(incoming, pathname) {
+      const caller = callerOf(incoming);
+      if (!caller || !pathname.toString().startsWith('/mcp/')) return;
+      const time = now();
+      const record = callers.get(caller) ?? { paths: new Map(), until: 0 };
+      callers.delete(caller);
+      if (callers.size >= 256) callers.delete(callers.keys().next().value);
+      callers.set(caller, record);
+      for (const [key, at] of record.paths) if (at <= time - COOLDOWN_MS) record.paths.delete(key);
+      record.paths.set(createHash('sha256').update(pathname).digest('hex'), time);
+      if (record.paths.size >= MAX_WRONG_SECRETS) Object.assign(record, { paths: new Map(), until: time + COOLDOWN_MS });
+    },
+  };
+}
+
 // The MCP endpoint: POST only, one JSON-RPC message per request, a JSON reply. No sessions and no streams. `config` is a schema 2
 // config, or a function that gives the config of the moment. Each request uses the device token of the label of its path.
 export function createConnector(config, { request = gatewayRequest, version = '0', inboxDir = connectorInboxDir(),
@@ -824,6 +849,7 @@ export function createConnector(config, { request = gatewayRequest, version = '0
   const events = eventsFile ? createConnectorEvents({ file: eventsFile, inboxDir, current, now, timers, log: onEventsLog,
     deviceCheck: (label, entry) => deviceCheck(label, gatewayOf(entry)), ...(eventsPost ? { post: eventsPost } : {}),
     ...(callbackHosts ? { callbackHosts } : {}) }) : null;
+  const wrong = wrongSecrets(now);
   const serverInfo = { name: 'asb-connector', title: 'Agent Switch Board', version };
   const handle = async (incoming, response) => {
     const send = (status, value) => {
@@ -832,11 +858,12 @@ export function createConnector(config, { request = gatewayRequest, version = '0
       response.end(bytes);
     };
     const rpcError = (status, id, code, message, data) => send(status, { jsonrpc: '2.0', id, error: { code, message, ...(data ? { data } : {}) } });
+    if (wrong.blocked(incoming)) { incoming.resume(); response.setHeader('retry-after', String(COOLDOWN_MS / 1000)); send(429); return; }
     let pathname = Buffer.alloc(0);
     try { pathname = Buffer.from(new URL(incoming.url, 'http://asb').pathname); } catch {}
     const found = entryOf(await current(), pathname);
     // Every other path looks like no server at all.
-    if (!found) { incoming.resume(); send(404); return; }
+    if (!found) { wrong.add(incoming, pathname); incoming.resume(); send(404); return; }
     const { label, entry } = found;
     if (!incoming.headers[CHECK_HEADER]) tracker?.count(label);
     const gateway = gatewayOf(entry);

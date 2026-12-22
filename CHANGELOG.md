@@ -4,6 +4,7 @@ ASB has its own release series.
 
 ## Unreleased
 
+- Added: A cooldown for wrong secret URLs of AI accounts. After 20 different wrong URLs in one minute from one address, `asb connector` refuses that address for one minute. Other addresses, a repeated old URL, and calls from this PC are not affected.
 - Added: ASB updates over the machine group. Preferences > Machines shows the ASB version of each machine, also when it is offline. A machine with an older ASB can install the version of another machine in the group (the **Update** button, or `asb group update [<name>]`). **Update ASB automatically** (`asb group auto-update on`) does this without a click; it is off by default and applies to one machine. The files come from the other machine over the group connection, not from GitHub or npm. Every active group member can install its newer ASB version on the other machines. ASB installs the package, starts its engine again, and opens the board again if it was open. When the new engine does not start, ASB installs the old version again and shows the failure. The automatic update waits while a phone question or approval is open or a hidden Claude Desktop wake process runs. It then updates an old ASB Bridge in the apps that have it. ASB from a distribution package (`.deb`, RPM, Arch, or Nix) and ASB from a source folder do not update this way.
 - Changed: The portable archive, the `.deb`, and the RPM now also have the Windows files, `README.md`, and two ASB Bridge files, so that a Linux machine can update a Windows machine.
 

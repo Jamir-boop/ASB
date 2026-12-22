@@ -584,6 +584,32 @@ tlsTest('two labels share one port, each with its own device and token', async (
   assert.equal((await post(list, { route: `/mcp/${connectors.default.token}` })).status, 404);
 });
 
+tlsTest('20 different wrong secrets in one minute stop the requests of that address for one minute', async (t) => {
+  const { cli, serve } = await fixture(t);
+  assert.equal((await cli('pair')).code, 0);
+  let clock = 1_000_000;
+  const { post } = await serve(undefined, { now: () => clock });
+  const list = { jsonrpc: '2.0', id: 1, method: 'tools/list' };
+  const status = async (caller, route) => (await post(list, { route, headers: caller ? { 'x-forwarded-for': caller } : {} })).status;
+  const guess = (number) => `/mcp/${String(number).padStart(43, 'A')}`;
+  // One old URL again and again, other paths (the OAuth discovery of an AI app), and calls from this PC do not count.
+  for (let number = 0; number < 25; number += 1) {
+    assert.equal(await status('203.0.113.1', guess(0)), 404);
+    assert.equal(await status('203.0.113.1', `/.well-known/${number}`), 404);
+    assert.equal(await status('', guess(number)), 404);
+  }
+  assert.equal(await status('203.0.113.1'), 200);
+  // The last entry is the address that the tunnel saw. The caller can invent the entries before it.
+  for (let number = 0; number < 20; number += 1) assert.equal(await status(`198.51.100.${number}, 203.0.113.2`, guess(number)), 404);
+  const stopped = await post(list, { headers: { 'x-forwarded-for': '203.0.113.2' } });
+  assert.deepEqual([stopped.status, stopped.json, stopped.headers.get('retry-after')], [429, null, '60']);
+  assert.deepEqual([await status('203.0.113.1'), await status('')], [200, 200]);
+  clock += 60_001;
+  assert.equal(await status('203.0.113.2'), 200);
+  // Slow wrong tries do not add up.
+  for (let number = 0; number < 30; number += 1, clock += 4_000) assert.equal(await status('203.0.113.3', guess(number)), 404);
+});
+
 tlsTest('unpair removes one label by its device ID, and unpair --all removes the rest', async (t) => {
   const { env, gateway, cli, config, serve } = await fixture(t);
   for (const label of ['default', 'a', 'b']) assert.equal((await cli('pair', '--name', label)).code, 0);
