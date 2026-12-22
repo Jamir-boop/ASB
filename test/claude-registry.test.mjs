@@ -353,13 +353,16 @@ test('the live registry cache holds 256 folders and evicts only an older one at 
   const realpath = fs.realpath;
   t.mock.method(fs, 'realpath', realpath);
   await readLiveClaudeRegistryFolder(paths[0], { fileScan: { unchanged: () => false } });
+  // Linux makes two realpath calls for each new folder, and Windows makes one.
+  const each = fs.realpath.mock.calls.length;
+  assert.ok(each > 0);
   for (let index = 1; index < 256; index++) await readLiveClaudeRegistryFolder(paths[index]);
-  assert.equal(fs.realpath.mock.calls.length, 512);
+  assert.equal(fs.realpath.mock.calls.length, 256 * each);
   // All first 256 paths are still cached. Reuse does not call realpath or parse a record again.
   await readLiveClaudeRegistryFolder(paths[0], { fileScan: { unchanged: () => true } });
-  assert.equal(fs.realpath.mock.calls.length, 512);
+  assert.equal(fs.realpath.mock.calls.length, 256 * each);
   await readLiveClaudeRegistryFolder(paths[256]);
-  assert.equal(fs.realpath.mock.calls.length, 514);
+  assert.equal(fs.realpath.mock.calls.length, 257 * each);
 });
 
 test('a reset window without a newline still drops its partial first line on the next read', async (t) => {
