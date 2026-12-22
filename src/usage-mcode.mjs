@@ -1,12 +1,12 @@
 import { promises as fs } from 'node:fs';
-import path from 'node:path';
 import { querySqliteJson } from './codex-data.mjs';
+import { mcodeStoreFile } from './mcode-live.mjs';
 import { tierModel } from './usage-pricing.mjs';
 
 const number = (value) => Number.isFinite(Number(value)) && Number(value) > 0 ? Math.trunc(Number(value)) : 0;
 
 export async function mcodeDatabases(dataDir) {
-  const file = path.join(dataDir, 'v2', 'sqlite', 'runtime-state.sqlite');
+  const file = mcodeStoreFile(dataDir);
   return (await fs.lstat(file).catch(() => null))?.isFile() ? [file] : [];
 }
 

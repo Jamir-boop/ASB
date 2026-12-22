@@ -15,6 +15,7 @@ export const keeperParent = z.strictObject({ agyPid: pid, agyStartTicks: ticks, 
 const keeper = z.strictObject({ pid, startTicks: ticks });
 const allowed = new Set(['HOME', 'USER', 'LOGNAME', 'PATH', 'XDG_RUNTIME_DIR', 'XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME',
   'CLAUDE_CONFIG_DIR', 'KITTY_WINDOW_ID', 'KITTY_PID', 'KITTY_LISTEN_ON', 'ASB_MCODE_SESSION', 'ASB_MCODE_WT_WINDOW', 'WT_SESSION',
+  'MINIMAX_DATA_DIR', 'MAVIS_DATA_DIR', 'MINIMAX_PROFILE',
   ...isWindows() ? ['SYSTEMROOT', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'TEMP', 'TMP', 'COMSPEC', 'PATHEXT'] : []]);
 export const keeperEnv = (env: NodeJS.ProcessEnv) => Object.fromEntries(Object.entries(env)
   .filter(([name]) => allowed.has(isWindows() ? name.toUpperCase() : name)));

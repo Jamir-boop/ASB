@@ -3,7 +3,7 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { validAgyRecord, readRecord, AGY_LISTEN_ON, powershell, windowsAncestor } from './antigravity-data.mjs';
-import { recordsDir } from './platform-paths.mjs';
+import { expandHome, recordsDir } from './platform-paths.mjs';
 
 // Kept here, not in mcode-data.mjs, so that mcode-data.mjs can import this module without an import cycle.
 export const MCODE_SESSION_ID = /^mvs_[0-9a-f]{32}$/;
@@ -20,6 +20,14 @@ export function mcodeBridgeId(mcodeSessionId) {
 // mcode strips XDG variables from hook environments, so Linux always uses the default state folder on both sides.
 export const mcodeRecordsDir = (env = process.env, homeDir = os.homedir(), platform = process.platform) => platform === 'win32'
   ? recordsDir('mcode', env, homeDir, platform) : path.join(homeDir, '.local', 'state', 'asb', 'mcode');
+export function mcodeDataDir({ env = process.env, homeDir = os.homedir() } = {}) {
+  const override = env.MINIMAX_DATA_DIR?.trim() || env.MAVIS_DATA_DIR?.trim();
+  const profile = env.MINIMAX_PROFILE?.trim();
+  return path.resolve(expandHome(override || path.join(homeDir, profile && profile !== 'default' ? `.minimax-${profile}` : '.minimax'), homeDir));
+}
+export const mcodeStoreFile = (dataDir) => path.join(dataDir, 'v2', 'sqlite', 'runtime-state.sqlite');
+// The `status` values of a session in that store after its turn ended.
+export const MCODE_ENDED = ['idle', 'error', 'aborted', 'interrupted'];
 const statFields = (text) => text.slice(text.lastIndexOf(') ') + 2).split(' ');
 const readProc = (pid, name) => fs.readFile('/proc/' + pid + '/' + name, 'utf8');
 const digits = (value, max) => typeof value === 'string' && new RegExp('^[0-9]{1,' + max + '}$').test(value);

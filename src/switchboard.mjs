@@ -2047,13 +2047,16 @@ export function createSwitchboardServer(options = {}) {
       claudeQuestions.reconcile('mcode', 'question', new Set(dashboard.threads.filter((row) => !row.remote && row.provider === 'mcode'
         && row.userQuestionBlocking === true).map((row) => row.externalId)));
       // The hook writes the PermissionRequest record just before it opens the approval, so any later hook event of the session ends it.
+      // An interrupted turn has no hook event: then the idle local row, from the mcode store, ends it.
       const mcodeApprovals = claudeQuestions.openRecords().filter((record) => record.provider === 'mcode' && record.kind === 'approval');
       if (mcodeApprovals.length) {
         const records = new Map((await (resumeOptions.hookRecords || (() => readMcodeRecords(mcodeRecordsDir())))())
           .map((record) => [record.conversationId, record]));
+        const localRows = new Map(dashboard.threads.filter((row) => !row.remote && row.provider === 'mcode').map((row) => [row.externalId, row]));
         for (const { requestId, sessionKey, createdAtMs } of mcodeApprovals) {
-          const record = records.get(sessionKey);
-          if (record?.state !== 'question' || record.stateAtMs > createdAtMs) claudeQuestions.close(requestId);
+          const record = records.get(sessionKey), row = localRows.get(sessionKey);
+          if (record?.state !== 'question' || record.stateAtMs > createdAtMs
+            || (row?.state === 'idle' && row.updatedAtMs > createdAtMs)) claudeQuestions.close(requestId);
         }
       }
       const codexRecords = openCodexApprovals();

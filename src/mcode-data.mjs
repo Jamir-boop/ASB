@@ -3,27 +3,20 @@ import os from 'node:os';
 import path from 'node:path';
 import { claudeTitle, projectNameFromCwd } from './claude-data.mjs';
 import { querySqliteJson } from './codex-data.mjs';
-import { expandHome } from './usage-antigravity.mjs';
 import { spawn as spawnChild } from 'node:child_process';
 import { once } from 'node:events';
 import { agyFocusTarget, agyProcessStart, focusKittyTarget, windowsProcessStart } from './antigravity-data.mjs';
 import { defaultKitty } from './kitty-window.mjs';
 import { mcodeTarget } from './mcode-kitty.mjs';
 import { programArgs } from './session-resume.mjs';
-import { MCODE_SESSION_ID, mcodeRecordsDir, mcodeWindowsSessions, readMcodeRecords, readMcodeWt } from './mcode-live.mjs';
+import { MCODE_ENDED, MCODE_SESSION_ID, mcodeDataDir, mcodeRecordsDir, mcodeStoreFile, mcodeWindowsSessions, readMcodeRecords, readMcodeWt } from './mcode-live.mjs';
 import { findExecutable as locate } from './platform-paths.mjs';
 
-export { MCODE_SESSION_ID };
+export { MCODE_SESSION_ID, mcodeDataDir };
 export const MCODE_HISTORY_FILE = Symbol('mcodeHistoryFile');
 const RECENT_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_THREADS = 500;
 const LIVE_CHECK_MS = 30_000;
-
-export function mcodeDataDir({ env = process.env, homeDir = os.homedir() } = {}) {
-  const override = env.MINIMAX_DATA_DIR?.trim() || env.MAVIS_DATA_DIR?.trim();
-  const profile = env.MINIMAX_PROFILE?.trim();
-  return path.resolve(expandHome(override || path.join(homeDir, profile && profile !== 'default' ? `.minimax-${profile}` : '.minimax'), homeDir));
-}
 
 const processIsAlive = (pid) => {
   try { process.kill(pid, 0); return true; } catch { return false; }
@@ -138,7 +131,7 @@ function applyStatus(thread, row, liveLock, questionAtMs, sessionOpen, nowMs) {
     thread.mcodeStatus = { state: 'unknown', reason: 'The last turn did not end, and no live MiniMax Code process holds it.' };
     return;
   }
-  if (!['idle', 'error', 'aborted', 'interrupted'].includes(row.status)) {
+  if (!MCODE_ENDED.includes(row.status)) {
     thread.mcodeStatus = { state: 'unknown', reason: 'The MiniMax Code session state is not known.' };
     return;
   }
@@ -155,7 +148,7 @@ export async function loadMcodeDashboard({ dataDir, nowMs = Date.now(), maxCount
   query = querySqliteJson, isAlive = processIsAlive, platform = process.platform, run, recordsDir = mcodeRecordsDir(),
   hookRecords = () => readMcodeRecords(recordsDir), processStart = platform === 'win32' ? windowsProcessStart : agyProcessStart,
   liveSessions, findExecutable = (name) => locate(name, { platform }), procDir = '/proc' } = {}) {
-  const databasePath = path.join(dataDir, 'v2', 'sqlite', 'runtime-state.sqlite');
+  const databasePath = mcodeStoreFile(dataDir);
   const main = await fs.stat(databasePath).catch((error) => {
     if (error.code === 'ENOENT') return null;
     throw error;

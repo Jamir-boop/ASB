@@ -2,16 +2,12 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { loadNativeSqlite } from './codex-data.mjs';
+import { expandHome } from './platform-paths.mjs';
 import { tierModel } from './usage-pricing.mjs';
 import { createYielder } from './usage-scan-cache.mjs';
 
 // One frozen empty result without node:sqlite: the same array at each scan lets the usage engine keep its summed parts.
 const NO_USAGE = Object.freeze([]);
-
-export function expandHome(value, homeDir) {
-  if (value === '~') return homeDir;
-  return /^~[/\\]/.test(value) ? path.join(homeDir, value.slice(2)) : value;
-}
 
 export async function antigravityRoots(env, homeDir) {
   const configured = env.ANTIGRAVITY_DATA_DIR?.split(',').map((value) => value.trim()).filter(Boolean);

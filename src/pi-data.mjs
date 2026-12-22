@@ -7,8 +7,7 @@ import { claudeTitle, mapWithConcurrency, projectNameFromCwd } from './claude-da
 import { processStart } from './claude-registry.mjs';
 import { AGY_LISTEN_ON, agyFocusTarget, focusKittyTarget, kittyAncestor, readRecord, windowsProcessStart } from './antigravity-data.mjs';
 import { defaultKitty } from './kitty-window.mjs';
-import { findExecutable as locate, recordsDir } from './platform-paths.mjs';
-import { expandHome } from './usage-antigravity.mjs';
+import { expandHome, findExecutable as locate, recordsDir } from './platform-paths.mjs';
 
 export const PI_SESSION_FILE = Symbol('piSessionFile');
 // The Pi session IDs that ASB uses as a record file name: Pi's UUIDs and the custom IDs of `--session-id` with no path text.

@@ -1,10 +1,12 @@
 import { expect, test } from 'bun:test';
+import { Database } from 'bun:sqlite';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { AgyRecord } from '../../src/antigravity-data.mjs';
-import { mcodeBridgeId, readMcodeWt } from '../../src/mcode-live.mjs';
+import { mcodeBridgeId, mcodeDataDir, mcodeStoreFile, readMcodeWt } from '../../src/mcode-live.mjs';
 import { bindMcode } from '../src/mcode';
+import { keeperEnv } from '../src/mcode-keeper';
 import { createAgyHost } from '../src/agy-host';
 import { peers } from '../src/claude';
 import { uuidV5 } from '../src/opencode-host';
@@ -208,4 +210,104 @@ test('Windows marks before the console helper, restores only on no keys, and nev
   expect(attempts).toBe(2);
   expect((await host.inputs([input])).lost).toEqual([{ id: input, clientId: input }]);
   await host.close();
+});
+
+// mcode sends no hook event for an interrupted turn: a made-up mcode store in a temp home has its end.
+function storeFixture(extra: NodeJS.ProcessEnv = {}) {
+  const root = mkdtempSync(join(tmpdir(), 'asb-mcode-store-'));
+  const env = { HOME: root, XDG_RUNTIME_DIR: root, CLAUDE_CONFIG_DIR: join(root, 'claude'), ...extra };
+  const file = mcodeStoreFile(mcodeDataDir({ env, homeDir: root }));
+  const at = 1_000_000;
+  let time = at + 50_000;
+  let record: AgyRecord = { ...identity, conversationId: id, workspace: root, state: 'working', event: 'PostToolUse', stateAtMs: at, createdAtMs: 1 };
+  const typed: string[] = [];
+  const binding = bindMcode({ identity, env, home: root, kittyDelivery: false, windows: false, recordsDir: join(root, 'records'), now: () => time,
+    read: async () => [record], startOf: async () => identity.agyStartTicks,
+    consoleInput: async (_record, text) => { typed.push(text); return { ok: true, typed: true, complete: true, reason: '', after: 'gone' }; } });
+  const sql = (run: (db: Database) => void) => {
+    mkdirSync(dirname(file), { recursive: true });
+    const db = new Database(file, { create: true });
+    try { run(db); } finally { db.close(); }
+  };
+  return { at, binding, typed, sql, now: () => time, advance: (ms: number) => { time += ms; },
+    set: (fields: Partial<AgyRecord>) => { record = { ...record, ...fields }; },
+    row: (status: string, updatedAtMs: number) => sql(db => {
+      db.run('create table if not exists local_runtime_sessions (session_id text primary key, status text, updated_at_ms integer)');
+      db.run('insert or replace into local_runtime_sessions values (?, ?, ?)', [id, status, updatedAtMs]);
+    }),
+    // The runtime that the poll saves, and the runtime that the host reads itself, must agree.
+    async status() {
+      await binding.tick();
+      const bridge = binding.current(undefined), saved = bridge.status().runtime.status;
+      expect((await bridge['host'].runtime()).status).toBe(saved);
+      return saved;
+    },
+    async close() { await binding.close(); rmSync(root, { recursive: true, force: true }); } };
+}
+
+test('an mcode turn that ended only in the store makes the session idle, until the next hook event', async () => {
+  for (const [state, status] of [['working', 'aborted'], ['question', 'aborted'], ['working', 'error']] as const) {
+    const f = storeFixture();
+    try {
+      f.set({ state });
+      f.row(status, f.at + 1);
+      expect(await f.status()).toBe('idle');
+      f.set({ state: 'working', event: 'PreInvocation', stateAtMs: f.at + 2 });
+      expect(await f.status()).toBe('busy');
+    } finally { await f.close(); }
+  }
+});
+
+test('an mcode session stays busy without a later ended row that is one second old', async () => {
+  const f = storeFixture();
+  try {
+    expect(await f.status()).toBe('busy'); // No store file.
+    f.sql(db => db.run('create table other (id text)'));
+    expect(await f.status()).toBe('busy'); // No such table.
+    f.row('started', f.at + 1);
+    expect(await f.status()).toBe('busy');
+    f.row('aborted', f.at - 1);
+    expect(await f.status()).toBe('busy');
+    f.row('aborted', f.now() - 999);
+    expect(await f.status()).toBe('busy');
+    f.advance(1);
+    expect(await f.status()).toBe('idle');
+  } finally { await f.close(); }
+});
+
+test('a hook record just after the end of its mcode turn keeps the session busy for one minute at most', async () => {
+  const f = storeFixture();
+  try {
+    f.row('aborted', f.at - 1);
+    f.advance(9_999);
+    expect(await f.status()).toBe('busy');
+    f.advance(1);
+    expect(await f.status()).toBe('idle');
+  } finally { await f.close(); }
+});
+
+test('a message that waits behind an interrupted mcode turn goes out after the store has its end', async () => {
+  const f = storeFixture();
+  try {
+    f.row('started', f.at + 1);
+    await f.binding.tick();
+    await f.binding.current(undefined)['host'].deliver(randomUUID(), 'hello', true, undefined, true);
+    await f.binding.tick();
+    expect(f.typed).toEqual([]);
+    f.row('aborted', f.at + 2);
+    await f.binding.tick();
+    expect(f.typed).toEqual(['hello']);
+  } finally { await f.close(); }
+});
+
+test('the mcode Bridge and its keeper read the store of the selected data folder', async () => {
+  const folder = mkdtempSync(join(tmpdir(), 'asb-mcode-data-'));
+  const env = { MINIMAX_DATA_DIR: folder, MAVIS_DATA_DIR: folder, MINIMAX_PROFILE: 'work' };
+  expect(keeperEnv(env)).toEqual(env);
+  const f = storeFixture(env);
+  try {
+    f.row('aborted', f.at + 1);
+    expect(existsSync(mcodeStoreFile(folder))).toBe(true);
+    expect(await f.status()).toBe('idle');
+  } finally { await f.close(); rmSync(folder, { recursive: true, force: true }); }
 });

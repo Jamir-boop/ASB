@@ -41,6 +41,11 @@ export function cacheDir(env = process.env, platform = process.platform, home = 
   return path.posix.join(absolute(env.XDG_CACHE_HOME) ? env.XDG_CACHE_HOME : path.posix.join(home, '.cache'), 'asb');
 }
 
+export function expandHome(value, homeDir) {
+  if (value === '~') return homeDir;
+  return /^~[/\\]/.test(value) ? path.join(homeDir, value.slice(2)) : value;
+}
+
 // A regular file; other systems than Windows also need the execute bit.
 async function executableFile(file, platform, appAlias = false) {
   try {

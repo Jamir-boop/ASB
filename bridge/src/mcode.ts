@@ -1,12 +1,13 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { Database } from 'bun:sqlite';
 import { existsSync, mkdirSync } from 'node:fs';
 import { readlink, rename, rm, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
-import { MCODE_SESSION_ID, MCODE_WT_SESSION, MCODE_WT_WINDOW, mcodeBridgeId, mcodeProcess, mcodeRecordsDir, mcodeWindowsProcess, mcodeWtFile, readMcodeRecords } from '../../src/mcode-live.mjs';
+import { MCODE_ENDED, MCODE_SESSION_ID, MCODE_WT_SESSION, MCODE_WT_WINDOW, mcodeBridgeId, mcodeDataDir, mcodeProcess, mcodeRecordsDir, mcodeStoreFile, mcodeWindowsProcess, mcodeWtFile, readMcodeRecords } from '../../src/mcode-live.mjs';
 import { agyProcessStart, windowsProcessStart, type AgyIdentity, type AgyRecord } from '../../src/antigravity-data.mjs';
 import { keeperFile, keeperParent, mcodeState } from './mcode-keeper';
 import { mcodeMailboxDir } from '../../src/mcode-mailbox.mjs';
@@ -28,6 +29,21 @@ function matching(records: AgyRecord[], identity: AgyIdentity) {
 
 function newest(records: AgyRecord[]) {
   return records.sort((a, b) => b.stateAtMs - a.stateAtMs || b.createdAtMs - a.createdAtMs)[0];
+}
+
+// mcode sends no hook event when the user interrupts a turn, so its record stays working. The mcode store has the end of that turn.
+function endedInStore(file: string, record: AgyRecord, now: number) {
+  let store: Database | undefined;
+  try {
+    store = new Database(file, { readonly: true });
+    const row = store.query('select status, updated_at_ms as at from local_runtime_sessions where session_id = ?')
+      .get(record.conversationId) as { status: string; at: number } | null;
+    // A new turn can write the row just before its new status, so wait one second. A hook of the ended turn can write its record
+    // just after the row: without news for one minute, the store counts.
+    return Boolean(row && MCODE_ENDED.includes(row.status) && now - row.at >= 1000
+      && (row.at > record.stateAtMs || now - record.stateAtMs >= 60_000));
+  } catch { return false; } // Without a readable store, only the hook events count.
+  finally { store?.close(); }
 }
 
 function socketDirectory(env: NodeJS.ProcessEnv) {
@@ -66,6 +82,7 @@ export function bindMcode({ identity, env, home, kittyDelivery, pid = process.pi
   const state = mcodeState(env, home, windows);
   // Windows has no mailbox (no Stop-hook delivery): a message waits in the receiver until the session is idle.
   const mailbox = windows ? null : mcodeMailboxDir(env);
+  const storeFile = mcodeStoreFile(mcodeDataDir({ env, homeDir: home }));
   const startedAtMs = now();
   const deadline = startedAtMs + 30_000;
   let resumeId = env.ASB_MCODE_SESSION;
@@ -97,8 +114,14 @@ export function bindMcode({ identity, env, home, kittyDelivery, pid = process.pi
     }
     return [resumeRecord];
   }
-  const readBound = async (id: string) => identity && await live() && installed()
-    ? (await processRecords(identity)).find(row => row.conversationId === id) : undefined;
+  // Keep stateAtMs of the hook: the host compares two reads, and mcode can change the store time of an idle session between them.
+  const settled = (record: AgyRecord): AgyRecord => (record.state === 'working' || record.state === 'question')
+    && endedInStore(storeFile, record, now()) ? { ...record, state: 'done', event: 'Stop' } : record;
+  const readBound = async (id: string) => {
+    if (!identity || !await live() || !installed()) return;
+    const record = (await processRecords(identity)).find(row => row.conversationId === id);
+    return record && settled(record);
+  };
 
   async function release() {
     const old = receiver;
@@ -153,8 +176,9 @@ export function bindMcode({ identity, env, home, kittyDelivery, pid = process.pi
       }
     }
     receiver.stateAtMs = Math.max(receiver.stateAtMs, record.stateAtMs);
-    await receiver.host.poll(record);
-    await receiver.bridge.updateRuntime(agyRuntime(record));
+    const current = settled(record);
+    await receiver.host.poll(current);
+    await receiver.bridge.updateRuntime(agyRuntime(current));
     return true;
   }
 

@@ -1374,6 +1374,25 @@ test('an mcode question closes when its session has no pending row, and an appro
   assert.equal(open('approval'), undefined);
 });
 
+test('an mcode approval of an interrupted turn closes when its row is idle later than the request', async (t) => {
+  const store = createClaudeQuestions();
+  // mcode sends no hook event for the interrupt, so the record stays `question`.
+  const record = { conversationId: 'key-mcode', state: 'question', stateAtMs: Date.now() - 10 };
+  const row = { id: 'row-mcode', provider: 'mcode', externalId: 'key-mcode' };
+  const e = await engine(t, { store, sessionResume: { hookRecords: () => [record] }, extraRows: [row] });
+  const { requestId } = await openWait(e, { provider: 'mcode', sessionKey: 'key-mcode', approval: approval() });
+  const { createdAtMs } = store.openRecords().find((item) => item.requestId === requestId);
+  const scan = async (state, updatedAtMs) => {
+    Object.assign(row, { state, updatedAtMs });
+    const shown = (await e.rows('?force=1')).find((item) => item.id === row.id);
+    assert.deepEqual([shown.state, shown.updatedAtMs], [state, updatedAtMs]);
+    return store.forSession('mcode', 'key-mcode', 'approval')?.requestId;
+  };
+  assert.equal(await scan('working', createdAtMs + 1), requestId);
+  assert.equal(await scan('idle', createdAtMs - 1), requestId);
+  assert.equal(await scan('idle', createdAtMs + 1), undefined);
+});
+
 test('an mcode approval keeps its allow label on the text=1 row; other approvals have none', async (t) => {
   const store = createClaudeQuestions();
   const record = { conversationId: 'key-mcode', state: 'question', stateAtMs: Date.now() - 10 };

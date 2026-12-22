@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { antigravityRoots, expandHome, readAntigravityUsage } from '../src/usage-antigravity.mjs';
+import { expandHome } from '../src/platform-paths.mjs';
+import { antigravityRoots, readAntigravityUsage } from '../src/usage-antigravity.mjs';
 
 const sqlite = await import('node:sqlite').catch(() => null);
 const AT = 1_790_000_000_000;
