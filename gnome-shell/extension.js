@@ -358,7 +358,7 @@ class AsbButton extends PanelMenu.Button {
         this._sep1 = new St.Widget({style_class: 'asb-sep', y_expand: true});
         this._capsule.add_child(this._sep1);
         this._working = this._segment('asb-seg-working', new AsbMark('circle', 11));
-        this._total = this._segment('asb-seg-total asb-seg-first asb-seg-last asb-off', this._icon('asb-chat-symbolic.svg', 13));
+        this._total = this._segment('asb-seg-total asb-seg-first asb-seg-last', this._icon('asb-chat-symbolic.svg', 13));
         this.menu.actor.add_style_class_name('asb-menu');
         this._lightPanel = false;
         this._lightMenu = false;

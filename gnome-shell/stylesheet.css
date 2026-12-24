@@ -39,10 +39,7 @@
 .asb-panel:focus .asb-seg-working.asb-on,
 .asb-panel:active .asb-seg-working.asb-on { color: #ffffff; }
 .asb-panel:active .asb-seg-working { background-color: rgba(255, 255, 255, 0.12); }
-.asb-seg-total.asb-off,
-.asb-panel:hover .asb-seg-total.asb-off,
-.asb-panel:focus .asb-seg-total.asb-off,
-.asb-panel:active .asb-seg-total.asb-off { color: rgba(255, 255, 255, 0.46); background-color: transparent; }
+.asb-seg-total { color: rgba(255, 255, 255, 0.46); }
 
 .asb-num { font-weight: bold; }
 .asb-menu .popup-menu-content {
@@ -91,10 +88,7 @@
 .asb-panel.asb-light:focus .asb-seg-working.asb-on,
 .asb-panel.asb-light:active .asb-seg-working.asb-on { color: #000000; }
 .asb-panel.asb-light:active .asb-seg-working { background-color: rgba(0, 0, 0, 0.12); }
-.asb-panel.asb-light .asb-seg-total.asb-off,
-.asb-panel.asb-light:hover .asb-seg-total.asb-off,
-.asb-panel.asb-light:focus .asb-seg-total.asb-off,
-.asb-panel.asb-light:active .asb-seg-total.asb-off { color: rgba(0, 0, 0, 0.56); background-color: transparent; }
+.asb-panel.asb-light .asb-seg-total { color: rgba(0, 0, 0, 0.56); }
 
 .asb-menu.asb-light .popup-menu-content { color: rgba(0, 0, 0, 0.77); }
 .asb-menu.asb-light .asb-heading-name { color: rgba(0, 0, 0, 0.9); }
