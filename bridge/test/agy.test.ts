@@ -548,6 +548,33 @@ linux('mcode verifies its folded paste markers and accepts unknown counts only w
   }
 });
 
+// Seen live on 2026-12-24: the end of a turn changed the screen above the prompt, and the marker hides the end of the text.
+linux('agy and mcode send a completely folded text also when the screen above the prompt changed', async () => {
+  const text = 'made-up words '.repeat(71).trim() + '\nthe last made-up line';
+  for (const provider of ['mcode', 'agy'] as const) {
+    const box = (zone: string) => provider === 'mcode' ? mcodePaste(zone) : screen(zone);
+    const word = provider === 'mcode' ? 'paste' : 'Pasted text';
+    for (const [marker, sent] of [[`[${word} #1 ${text.length} chars]`, true], [`[${word} #1 +1 lines]`, true],
+      [`[${word} #1 ${text.length - 40} chars]`, false]] as const) {
+      const f = fixture(true, 'unix:/fake/kitty.sock', provider);
+      try {
+        const id = randomUUID();
+        if (provider === 'mcode') f.setScreen(mcodeEmpty);
+        f.afterPaste(() => f.setScreen(box(marker).replace(/^.*\n/, 'another line\nthe turn ended\n')));
+        await f.host.deliver(id, text, true);
+        await f.poll();
+        if (!sent) {
+          await expectMissingTail(f, id);
+          continue;
+        }
+        expect(f.calls.map(args => args[3])).toEqual(['get-text', 'get-text', 'send-text', 'get-text', 'get-text', 'get-text', 'send-key']);
+        expect(f.pasted).toEqual([text]);
+        expect((await f.host.inputs([id])).withdrawn).toEqual([]);
+      } finally { await f.host.close(); f.close(); }
+    }
+  }
+});
+
 // Made-up mcode panels in their frames (launcher Ge/$n/Ee): the Ask panel, and the approval dialog of a bash call.
 const mcodeAsk = ['   ╭─ Ask ─────────────────────────────────────────────── 1 of 1 ─╮', '   │ Synthetic header                                              │',
   '   │ Synthetic: which color?                                       │', '   │                                                               │',

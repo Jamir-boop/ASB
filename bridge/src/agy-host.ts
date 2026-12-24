@@ -257,7 +257,8 @@ export function createAgyHost({ id, pid, state, mailbox, read, kittyDelivery, fo
       const matches = (closingFileList || equalReads >= 2 && sameAbove)
         && sameAboveTail(above, layout.above) && typedAsOne(typed, layout.zone);
       if (!matches && equalReads < 3) continue;
-      tailMissing = !matches && !collapse(layout.zone.join('')).includes(end);
+      // A fold hides the end of the text, but its counts prove the whole text.
+      tailMissing = !matches && !typedAsOne(typed, layout.zone) && !collapse(layout.zone.join('')).includes(end);
       if (tailMissing) continue;
       p.failure = 'record-changed';
       if (!matches && !await p.unchanged()) break;
