@@ -154,7 +154,13 @@ impl Case {
             None if self.is_talk => step["body"].as_str().map(|body| self.fill(body)),
             None => step["body"].as_str().map(|body| body.replace("\"<port>\"", &port)),
         };
-        self.engine.send(str(&step["method"]), &place(&step["path"]), &headers, body.as_deref()).await
+        let path = place(&step["path"]);
+        let mut answer = self.engine.send(str(&step["method"]), &path, &headers, body.as_deref()).await;
+        // 1.26.0 gave only the chats of agy and Codex a tag, which is weak.
+        if path.contains("/chat") && answer.header("etag").is_some_and(|etag| !etag.starts_with("W/")) {
+            answer.headers.remove("etag");
+        }
+        answer
     }
 
     async fn request(&mut self, step: &Value) -> Value {

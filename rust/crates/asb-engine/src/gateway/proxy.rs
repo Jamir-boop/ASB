@@ -40,6 +40,17 @@ pub(super) enum ReplyForm {
     Gzip,
     /// Read whole: a longer reply is refused with a 502.
     AtMost(usize),
+    /// `AtMost`, and then a 200 goes with gzip when the phone takes it. The limit counts the text before gzip.
+    GzipAtMost(usize),
+}
+
+/// The package of an update has some megabytes, so this does not run on the thread of the server.
+async fn gzip(data: Vec<u8>) -> Vec<u8> {
+    let work = move || {
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+        encoder.write_all(&data).and_then(|()| encoder.finish()).expect("a write to the memory")
+    };
+    crate::tasks::blocking(work).await
 }
 
 /// A request to the loopback server.
@@ -136,14 +147,8 @@ impl Exchange {
             return;
         }
         headers.push(("content-encoding", "gzip".into()));
-        // The package of an update has some megabytes.
-        let compressed = crate::tasks::blocking(move || {
-            let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
-            encoder.write_all(body.as_bytes()).and_then(|()| encoder.finish())
-        });
-        if let Ok(bytes) = compressed.await {
-            self.response.send(Self::reply(status, headers).chunked(bytes));
-        }
+        let bytes = gzip(body.into_bytes()).await;
+        self.response.send(Self::reply(status, headers).chunked(bytes));
     }
 
     /// `proxy`: sends the request to the loopback server, and its reply to the phone. It waits until the reply is done.
@@ -198,13 +203,20 @@ impl Exchange {
         if form == ReplyForm::Gzip {
             headers.push(("vary", "Accept-Encoding".into()));
         }
-        if let ReplyForm::AtMost(max_bytes) = form {
+        if let ReplyForm::AtMost(max_bytes) | ReplyForm::GzipAtMost(max_bytes) = form {
             let body = tokio::select! {
                 () = self.response.closed() => return,
                 body = reply.bytes(max_bytes) => body,
             };
             match body {
-                Ok(body) => self.response.send(Self::reply(status, headers).sized(body)).done().await,
+                Ok(mut body) => {
+                    let is_gzip = matches!(form, ReplyForm::GzipAtMost(_)) && status == 200 && self.accepts_gzip();
+                    if is_gzip && !body.is_empty() {
+                        headers.extend([("content-encoding", "gzip".into()), ("vary", "Accept-Encoding".into())]);
+                        body = gzip(body).await;
+                    }
+                    self.response.send(Self::reply(status, headers).sized(body)).done().await;
+                }
                 Err(error) if error.code == "too-large" => {
                     drop(reply);
                     headers.retain(|(name, _)| *name != "etag");

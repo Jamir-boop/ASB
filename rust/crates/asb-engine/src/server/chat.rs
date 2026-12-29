@@ -30,6 +30,7 @@ use crate::http::RequestUrl;
 
 use super::list::is_on;
 use super::message::SWITCH_OFF;
+use super::panel::hash_of;
 use super::routes::{Answer, Exchange};
 use super::{Inner, blocking, refusal};
 
@@ -88,6 +89,23 @@ impl ChatQuery {
     }
 }
 
+fn not_modified(etag: String) -> Answer {
+    Answer { status: 304, headers: vec![("etag", etag)], body: Vec::new() }
+}
+
+/// A good newest page gets a tag: the one of its reader, else the hash of its body. An older page has none.
+fn tagged(exchange: &Exchange, query: &ChatQuery, etag: Option<String>, mut answer: Answer) -> Answer {
+    if answer.status != 200 || query.before.is_some() {
+        return answer;
+    }
+    let etag = etag.unwrap_or_else(|| format!("\"{}\"", hash_of(&String::from_utf8_lossy(&answer.body))));
+    if exchange.request.header("if-none-match").as_deref() == Some(&etag) {
+        return not_modified(etag);
+    }
+    answer.headers.insert(0, ("etag", etag));
+    answer
+}
+
 /// A chat of this machine for one read on a blocking thread.
 struct LocalChat {
     row: Row,
@@ -109,7 +127,7 @@ fn codex_rollout_path(row: &Row) -> Option<String> {
 }
 
 impl LocalChat {
-    /// `None`: the row has no chat file. Only agy and Codex have a tag, and only for a reader with `if_none_match`.
+    /// `None`: the row has no chat file. Only agy and Codex have a tag of their file, and only for a reader with `if_none_match`.
     fn read(&self, query: &ChatQuery, if_none_match: Option<&str>) -> Result<Option<ChatReply>, ChatError> {
         let (row, options) = (&self.row, &query.options());
         let file = |file: &Option<String>| file.clone().filter(|file| !file.is_empty());
@@ -238,21 +256,18 @@ impl Inner {
         };
         if is_on(&row, key::REMOTE) {
             let is_phone = exchange.request.header("x-asb-phone-device-id").is_some();
-            return self.remote_chat(&row, &query, is_phone).await.into();
+            let reply = self.remote_chat(&row, &query, is_phone).await;
+            return tagged(exchange, &query, None, reply.into());
         }
-        // A phone that polls an unchanged chat gets a 304, and the engine reads nothing.
+        // A phone that polls an unchanged chat gets a 304. For these two apps the engine then reads nothing.
         let has_tag = matches!(row.text(key::PROVIDER), "antigravity" | "codex")
             && !is_on(&row, key::REMOTE_CACHE)
             && is_on(&row, key::CHAT);
         let tag = has_tag.then(|| exchange.request.header("if-none-match").unwrap_or_default());
         match self.local_chat(&row, &query, tag).await {
-            Ok(Some(ChatReply::NotModified { etag })) => {
-                Answer { status: 304, headers: vec![("etag", etag)], body: Vec::new() }
-            }
+            Ok(Some(ChatReply::NotModified { etag })) => not_modified(etag),
             Ok(Some(ChatReply::Page { etag, page })) => {
-                let mut answer = Answer::json(200, &page.reply(row.text(key::ID)));
-                answer.headers.splice(0..0, etag.map(|etag| ("etag", etag)));
-                answer
+                tagged(exchange, &query, etag, Answer::json(200, &page.reply(row.text(key::ID))))
             }
             Err(error) if query.is_cursor_error(&error) => invalid_cursor().into(),
             Err(_) if has_tag => no_chat().into(),

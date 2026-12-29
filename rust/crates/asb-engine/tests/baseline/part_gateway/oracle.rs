@@ -407,9 +407,15 @@ async fn run_world(world: &'static Value) -> Vec<(String, Value, Value)> {
         *state.borrow_mut() = State { case: case.clone(), ..State::default() };
         clock.fetch_add(case["after"].as_i64().unwrap_or(61_000), Ordering::Relaxed);
         let reply = tokio::time::timeout(LIMIT * 2, exchange(port, case)).await.expect("a reply");
-        let reply = reply.map(|(reply, is_open)| {
+        let reply = reply.map(|(mut reply, is_open)| {
             let is_gzip = header(&reply.headers, "content-encoding") == Some("gzip");
             let body = if is_gzip { gunzip(&reply.body, 1 << 24).unwrap() } else { reply.body };
+            // 1.26.0 sent a chat without gzip.
+            if is_gzip && str(&case["head"]).starts_with("GET /phone/v1/threads/x/chat ") {
+                reply.headers.retain(|(name, _)| !["vary", "content-encoding"].contains(&&**name));
+                let length = reply.headers.iter_mut().find(|(name, _)| name == "content-length");
+                length.unwrap().1 = body.len().to_string();
+            }
             let body = short(plain(&String::from_utf8_lossy(&body)).as_bytes());
             json!({ "status": reply.status, "headers": reply.headers, "body": body, "open": is_open })
         });

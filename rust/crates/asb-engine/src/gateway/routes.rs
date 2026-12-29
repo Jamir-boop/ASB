@@ -594,7 +594,8 @@ impl Gateway {
                 if get(query, "before").is_some() && !self.count_older_read(&caller.id) {
                     return Err((429, "Too many chat requests. Try again in a minute."));
                 }
-                Step::Forward(format!("/api/threads/{thread}/chat{own}"), None, ReplyForm::AtMost(TEXT_REPLY_LIMIT))
+                let form = ReplyForm::GzipAtMost(TEXT_REPLY_LIMIT);
+                Step::Forward(format!("/api/threads/{thread}/chat{own}"), None, form)
             }
             PhoneRoute::Thread => {
                 if !send_text {
