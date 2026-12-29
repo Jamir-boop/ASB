@@ -391,7 +391,8 @@ and the Read slot left of it, so they keep their places. The marks are `?` for a
 question or an approval, `!` for a failure, and a clock in the same disc for a
 usage limit stop; TalkBack reads their meaning (`Needs your answer`, `Waiting for
 approval`, `Failed`, `Usage limit`, `Done, unread`). Tap a corner control to use
-it. Pin, Put in drawer, and **Mark read when done** are in the session
+it. The Read target shows a check mark at the tap; if the PC refuses, the old mark
+comes back. The other controls are dim while an action of the row runs. Pin, Put in drawer, and **Mark read when done** are in the session
 inspector.
 
 A Working row has a small dot before `Working` that pulses (1.6 s) in the

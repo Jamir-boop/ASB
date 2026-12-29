@@ -9,12 +9,14 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.*
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInWindow
@@ -260,6 +262,32 @@ class MotionUiTest {
         compose.onNode(hasStateDescription("Sent a message to Print. Got a message from Print")).assertExists()
         compose.onNode(hasStateDescription("Sent a message to Sketch. Got a message from Sketch")).assertExists()
         compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion), true).assertCountEquals(0)
+    }
+
+    @Test fun cornerCircleShowsThePressAndIsDimWhileTheRowIsBusy() {
+        var busy by mutableStateOf(false)
+        var tapped = ""
+        show {
+            Box(Modifier.background(MaterialTheme.colorScheme.background)) {
+                SessionCard(Thread(id = "a", title = "Sketch", pinned = true), true, true, false, busy, false, false, 100,
+                    false, {}, true, {}, {}, { tapped = it }, {}, { 1f })
+            }
+        }
+        val circle = compose.onNodeWithTag("corner-circle", useUnmergedTree = true)
+        // A place in the circle beside the glyph.
+        fun shade() = circle.captureToImage().toPixelMap().let { it[it.width / 2, 2].luminance() }
+        val rest = shade()
+        val corner = compose.onNodeWithContentDescription("Unpin in ASB", substring = true, useUnmergedTree = true)
+        corner.performTouchInput { down(center) }
+        frame(120)
+        assertTrue("$rest ${shade()}", shade() > rest)
+        corner.performTouchInput { up() }
+        frame(120)
+        assertEquals("unpin", tapped)
+        assertEquals(rest, shade(), .001f)
+        busy = true
+        frame()
+        assertTrue("$rest ${shade()}", shade() < rest)
     }
 
     @Test fun liveReductionStopsPulseAndLightsBothEnds() {

@@ -188,6 +188,7 @@ class SessionsViewModel(
         }
         mutableState.update { it.copy(busyIds = it.busyIds + id,
             openingIds = if (action == "open") it.openingIds + id else it.openingIds) }
+        if (action == "mark-read") showRead(id)
         viewModelScope.launch {
             try {
                 notificationMutex.withLock {
@@ -221,6 +222,7 @@ class SessionsViewModel(
                 }
             } catch (cause: AsbError) {
                 currentCoroutineContext().ensureActive()
+                if (action == "mark-read") hideRead(id)
                 showError(cause)
                 cause.message?.let { message -> mutableState.update { it.copy(actionErrors = it.actionErrors + (id to message)) } }
             } finally {
@@ -291,14 +293,22 @@ class SessionsViewModel(
         }
     }
 
-    // The card corner shows a check for 1.6 s after a successful Read, as on the desktop.
-    private fun confirmRead(id: String) {
-        mutableState.update { it.copy(readConfirmedIds = it.readConfirmedIds + id) }
+    // The card corner shows a check from the tap on Read until 1.6 s after its success. A refusal puts the old mark back.
+    private fun showRead(id: String) {
         readTimers.remove(id)?.cancel()
+        mutableState.update { it.copy(readConfirmedIds = it.readConfirmedIds + id) }
+    }
+
+    private fun hideRead(id: String) {
+        readTimers.remove(id)?.cancel()
+        mutableState.update { it.copy(readConfirmedIds = it.readConfirmedIds - id) }
+    }
+
+    private fun confirmRead(id: String) {
+        showRead(id)
         readTimers[id] = viewModelScope.launch {
             delay(1600)
-            readTimers.remove(id)
-            mutableState.update { it.copy(readConfirmedIds = it.readConfirmedIds - id) }
+            hideRead(id)
         }
     }
 

@@ -1765,11 +1765,12 @@ private fun CornerButton(
 ) {
     // The circle and its top inset scale with the card; the touch area is the whole slot. The glyph has no
     // semantics of its own, so TalkBack reads the meaning once and not the "?" or "!" after it.
+    val interaction = remember { MutableInteractionSource() }
     Box(
         Modifier.fillMaxSize()
             .then(if (control.action == null) Modifier.semantics { contentDescription = description }
             else Modifier.clickable(
-                interactionSource = null,
+                interactionSource = interaction,
                 indication = null,
                 enabled = !busy,
                 role = Role.Button,
@@ -1780,7 +1781,10 @@ private fun CornerButton(
             }),
         contentAlignment = Alignment.TopCenter,
     ) {
-        CornerGlyph(control, limit, palette, Modifier.padding(top = cardDp(2f)).testTag("corner-circle").clearAndSetSemantics { })
+        // The circle has the press highlight of the card, and it is dim while an action of the row runs.
+        CornerGlyph(control, limit, palette, Modifier.padding(top = cardDp(2f)).testTag("corner-circle").clearAndSetSemantics { }
+            .alpha(if (busy && control.action != null) .5f else 1f).clip(CircleShape)
+            .indication(interaction, remember(palette.highlight) { HighlightIndication(hexColor(palette.highlight)) }))
     }
 }
 

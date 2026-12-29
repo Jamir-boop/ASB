@@ -704,6 +704,25 @@ class SessionsViewModelTest {
         assertEquals("custom", palettes.single().mode)
     }
 
+    @Test fun readShowsTheCheckAtTheTapAndARefusalPutsTheOldMarkBack() = runBlocking {
+        val model = model()
+        load(model, Dashboard(1, threads = listOf(Thread(id = "one", state = "idle", unread = true, pinned = true))))
+        server.enqueue(MockResponse().setResponseCode(500).setBody("{\"error\":\"Cannot change row\"}"))
+        model.action("one", "mark-read")
+        // No request ran yet.
+        assertEquals(1, server.requestCount)
+        assertEquals(setOf("one"), model.state.value.readConfirmedIds)
+        await { model.state.value.busyIds.isEmpty() }
+        assertTrue(model.state.value.readConfirmedIds.isEmpty())
+        assertEquals("Cannot change row", model.state.value.lastError)
+        // Another action shows no check.
+        server.enqueue(MockResponse().setBody("{}"))
+        server.enqueue(response(Dashboard(2)))
+        model.action("one", "unpin")
+        assertTrue(model.state.value.readConfirmedIds.isEmpty())
+        await { model.state.value.busyIds.isEmpty() }
+    }
+
     @Test fun successfulReadShowsTheConfirmationFor1600Ms() = runBlocking {
         val model = model()
         load(model, Dashboard(1, threads = listOf(Thread(id = "one", state = "idle", unread = true))))
