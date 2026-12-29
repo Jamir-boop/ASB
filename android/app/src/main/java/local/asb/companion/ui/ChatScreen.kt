@@ -33,7 +33,6 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
@@ -71,6 +70,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -181,7 +182,7 @@ else row.undelivered.asReversed().map { note ->
 
 /**
  * What the screen shows: the last good [reply] (turns and more) and the ETag of its 200 reply, the switch off, no chat, or a
- * failed read. The tag lives only in this screen state: it is gone when the screen closes.
+ * failed read. The tag stays with its turns, in memory only ([ChatMemory]).
  */
 internal data class ChatState(val reply: ChatReply? = null, val off: Boolean = false, val none: Boolean = false,
     val failed: Boolean = false, val etag: String? = null)
@@ -202,6 +203,11 @@ private const val CHAT_HISTORY_LIMIT = 300
 
 // A chat opens at its end: the lazy list clamps a first index past the last item to the last item.
 private const val PAST_THE_LAST_ITEM = 10_000
+
+/** A rotation keeps the place of a reader who scrolled up. A reader at the end gets a new state, which opens at the end. */
+private val AwayFromTheEnd = listSaver<LazyListState, Int>(
+    save = { if (it.canScrollForward) listOf(it.firstVisibleItemIndex, it.firstVisibleItemScrollOffset) else emptyList() },
+    restore = { (index, offset) -> LazyListState(index, offset) })
 
 internal data class ChatHistory(val prefix: List<ChatTurn> = emptyList(), val older: String? = null,
     val more: Boolean = false) {
@@ -397,17 +403,18 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
     // The paired PC's name, as the list banner names it; a member engine's own name comes first.
     val serverName = remember(context) { Store(context).serverName }
     var machineName by remember(engine, serverName) { mutableStateOf(serverName) }
-    var state by remember(id, engine) { mutableStateOf(ChatState()) }
-    var history by remember(id, engine) { mutableStateOf(ChatHistory()) }
+    val scope = rememberCoroutineScope()
+    // The message, its files, and its send stay over Back and a rotation, and so do the last turns.
+    val chats = requestModel?.chats ?: remember { ChatMemory(CoroutineScope(scope.coroutineContext + SupervisorJob())) }
+    val lastRead = remember(id, engine) { chats.lastRead(engine, id) }
+    var state by remember(id, engine) { mutableStateOf(lastRead?.state ?: ChatState()) }
+    var history by remember(id, engine) { mutableStateOf(lastRead?.history ?: ChatHistory()) }
     var loadingOlder by remember(id, engine) { mutableStateOf(false) }
     var failedOlder by remember(id, engine) { mutableStateOf(false) }
     var chatTools by remember(id, engine) { mutableStateOf(false) }
     // The Open on PC button: its run, the line under it, and the `Opened on` name after a run succeeds.
     var opening by remember(id) { mutableStateOf(false) }
     var openNote by remember(id) { mutableStateOf("") }
-    val scope = rememberCoroutineScope()
-    // The message, its files, and its send stay over Back and a rotation.
-    val chats = requestModel?.chats ?: remember { ChatMemory(CoroutineScope(scope.coroutineContext + SupervisorJob())) }
     val draft = remember(id, engine) { chats.draft(engine, id) }
     DisposableEffect(draft) { onDispose { chats.left(engine, id) } }
     var composer by draft::composer
@@ -421,7 +428,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
     var helloRead by remember(id, engine) { mutableStateOf(false) }
     val dismissMention = { mention = Mention(pickedToken = mention.pickedToken) }
     val pending = draft.pending
-    val list = rememberLazyListState(initialFirstVisibleItemIndex = PAST_THE_LAST_ITEM)
+    val list = rememberSaveable(id, engine, saver = AwayFromTheEnd) { LazyListState(PAST_THE_LAST_ITEM) }
     var fingerDown by remember(list) { mutableStateOf(false) }
     var armEpoch by remember(list) { mutableIntStateOf(0) }
     val kept = remember(id, engine) { ChatRequests() }
@@ -529,8 +536,16 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
         }
     }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    // The first reply opens at its newest turn; later polls follow only while the reader is at the end.
-    var opened by remember(id) { mutableStateOf(false) }
+    // The first reply opens at its newest turn; later polls follow only while the reader is at the end. Turns from the memory open
+    // the chat without a reply, so the first reply does not pull a reader who scrolled up.
+    val fromMemory = !lastRead?.state?.reply?.turns.isNullOrEmpty()
+    var opened by remember(list) { mutableStateOf(fromMemory && list.firstVisibleItemIndex != PAST_THE_LAST_ITEM) }
+    LaunchedEffect(list) {
+        if (!fromMemory || opened) return@LaunchedEffect
+        repeat(2) { withFrameNanos {} }
+        if (!opened && !fingerDown && !list.isScrollInProgress) scrollToLatest()
+        opened = true
+    }
     val latest = rememberUpdatedState(state)
     val working = row?.state == "working"
     val workingNow = rememberUpdatedState(working)
@@ -564,6 +579,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                 else if (changed) history = history.refresh(previousReply, next.reply)
                 previousReply = next.reply
                 state = next
+                chats.keep(engine, id, next, history)
                 val turns = next.reply?.turns
                 turns?.let(draft::showsTurns)
                 if (turns != null && turns.isNotEmpty()) {
@@ -598,6 +614,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                         val old = history.shown(newest)
                         val anchor = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index >= old.headerCount() }
                         history = history.prepend(result.reply, requested).refresh(requested, newest)
+                        chats.keep(engine, id, state, history)
                         val shown = history.shown(newest)
                         if (anchor != null) {
                             val beforeEntries = chatEntries(old.turns)

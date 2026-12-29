@@ -78,7 +78,7 @@ class SessionsViewModel(
     var seenMessages: Set<Message>? = null
     /** The first visible session ("" at the top of the list), so a rotation or a return from Settings can show it again. */
     var anchorId: String? = null
-    /** The drafts and their sends, which live longer than the chat screen. */
+    /** The drafts, their sends, and the last turns, which live longer than the chat screen. */
     internal val chats = ChatMemory()
     private val pollMutex = Mutex()
     private var etag: String? = null

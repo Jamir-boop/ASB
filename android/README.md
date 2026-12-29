@@ -225,9 +225,13 @@ loads `/phone/v1/threads/<id>/chat` (30 turns, with `tools=1` when `hello` sets
 has not yet appeared in the chat from the PC. Otherwise it reads every 5 seconds.
 It stops when you leave the screen.
 At the top of the list, `Show older turns` loads one page when the PC offers it.
-The visible turn stays in place. The app keeps at most 300 text turns while the
-chat is open, in memory only. If the page fails, tap `Cannot load older turns.
-Tap to retry.` to try again. The
+The visible turn stays in place. The app keeps at most 300 text turns of a chat.
+If the page fails, tap `Cannot load older turns. Tap to retry.` to try again.
+The app keeps the turns of the last 5 chats in memory only, so a chat that you open
+again shows at once and then reads the changes. It opens at the end. The turns go
+away when the app stops, when the PC turns off message text or has no chat for the
+session, and when the pairing is gone. After a rotation, the chat stays at the place
+that you read. The
 top bar shows the row title on up to 2 lines (`Chat` when it has none), the PC
 name (with `CLI` when in a terminal or CLI) or member machine name and model label
 when present, and a 1 dp divider at the bottom. For local rows the PC can open,
@@ -277,7 +281,7 @@ show.`; another error on first load shows `Cannot load the chat. Retrying.`, and
 from the first refresh failure after turns load it keeps the last turns and shows
 `Showing the last loaded messages. Retrying. Check that ASB runs on the PC and
 that the phone can reach it.` The composer shows `Cannot reach the PC. Sending may fail.`
-You can still edit the draft. The turns stay in screen memory only.
+You can still edit the draft.
 A question with `kind: "next-step"` (a Claude Desktop Code next-step question) uses
 the question card with its reply labels and Other (up to 4,000 characters), each
 app action as a line `On the PC: <label>`, and the line

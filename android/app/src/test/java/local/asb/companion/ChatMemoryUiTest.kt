@@ -3,6 +3,7 @@ package local.asb.companion
 import android.app.Application
 import android.os.Looper
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.StateRestorationTester
@@ -124,10 +125,67 @@ class ChatMemoryUiTest {
         assertEquals(messages[0]["messageId"]!!.jsonPrimitive.content, messages[1]["messageId"]!!.jsonPrimitive.content)
     }
 
-    @Test fun aRemovedPairingLeavesNoText() {
+    private fun turns(range: IntRange) = range.joinToString(",", """{"turns":[""", """],"more":false}""") {
+        """{"role":"assistant","text":"Made-up reply $it","atMs":$it,"cut":false}"""
+    }
+    private val list get() = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex))
+
+    @Test fun aChatOpensAgainWithItsLastTurnsAndTheFirstReplyDoesNotPullAReaderToTheEnd() {
+        val tags = Collections.synchronizedList(mutableListOf<String?>())
+        var gate = CountDownLatch(0)
+        chatReply = { request ->
+            tags += request.getHeader("If-None-Match")
+            gate.await(20, TimeUnit.SECONDS)
+            if (request.getHeader("If-None-Match") == "\"made-up\"") MockResponse().setResponseCode(304)
+            else MockResponse().setBody(turns(1..30)).setHeader("ETag", "\"made-up\"")
+        }
+        val rotation = StateRestorationTester(compose)
+        rotation.setContent { OpenChat() }
+        waitFor { shown("Made-up reply 30") }
+        reopen(null)
+        gate = CountDownLatch(1)
+        reopen("local_1")
+        // The PC has not answered yet.
+        waitFor { shown("Made-up reply 30") }
+        list.performScrollToIndex(0)
+        waitFor { shown("Made-up reply 1") }
+        gate.countDown()
+        val reads = tags.size
+        waitFor { tags.size >= reads + 2 }
+        assertEquals(listOf(null, "\"made-up\""), tags.take(2))
+        assertTrue(shown("Made-up reply 1"))
+        rotation.emulateSavedInstanceStateRestore()
+        waitFor { shown("Made-up reply 1") }
+        assertFalse(shown("Made-up reply 30"))
+        list.performScrollToIndex(29)
+        waitFor { shown("Made-up reply 30") }
+        rotation.emulateSavedInstanceStateRestore()
+        waitFor { shown("Made-up reply 30") }
+    }
+
+    @Test fun theMemoryKeepsFiveGoodReadsAndForgetsThemWhenThePcSaysSo() {
         val chats = model.chats
+        fun read(id: String, engine: String = "") = chats.keep(engine, id,
+            ChatState(ChatReply(listOf(ChatTurn("user", "", "Words of $id", 1, false)), false), etag = id), ChatHistory())
+        for (id in 1..5) read("$id")
+        read("1")
+        read("6")
+        assertNull(chats.lastRead("", "2"))
+        assertEquals("1", chats.lastRead("", "1")!!.state.etag)
+        chats.keep("", "1", chatStateAfter(chats.lastRead("", "1")!!.state, AsbApi.ChatResult.Failed), ChatHistory())
+        assertEquals("1", chats.lastRead("", "1")!!.state.etag)
+        chats.keep("", "1", ChatState(none = true), ChatHistory())
+        assertNull(chats.lastRead("", "1"))
+        read("1", "other")
+        chats.keep("", "3", ChatState(off = true), ChatHistory())
+        assertNull(chats.lastRead("", "6"))
+        assertNotNull(chats.lastRead("other", "1"))
         chats.draft("", "local_1").composer = Composer("Private words")
         chats.clear()
+        assertNull(chats.lastRead("other", "1"))
         assertEquals("", chats.draft("", "local_1").composer.draft)
+        // A read that ends late.
+        read("1")
+        assertNull(chats.lastRead("", "1"))
     }
 }

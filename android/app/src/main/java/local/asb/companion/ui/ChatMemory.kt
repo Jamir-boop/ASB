@@ -9,6 +9,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import local.asb.companion.data.ChatAttachment
 import local.asb.companion.data.ChatTurn
@@ -22,6 +23,27 @@ import local.asb.companion.net.UploadReply
  */
 internal class ChatMemory(val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)) {
     private val drafts = mutableMapOf<Pair<String, String>, ChatDraft>()
+    /** The chats that were read last, the newest at the end. */
+    private val lastRead = LinkedHashMap<Pair<String, String>, LastRead>()
+
+    fun lastRead(engine: String, id: String): LastRead? = lastRead[engine to id]
+
+    /** Keeps what the chat shows after a read. A failed read keeps the last good one, and its ETag. */
+    fun keep(engine: String, id: String, state: ChatState, history: ChatHistory) {
+        // A read that ends after the pairing is gone keeps nothing.
+        if (!scope.isActive) return
+        val key = engine to id
+        when {
+            // The switch is for the whole PC, so no other chat of it stays either.
+            state.off -> lastRead.keys.removeAll { it.first == engine }
+            state.none -> lastRead -= key
+            state.reply != null && !state.failed -> {
+                lastRead -= key
+                lastRead[key] = LastRead(state, history)
+                if (lastRead.size > LAST_READ_LIMIT) lastRead -= lastRead.keys.first()
+            }
+        }
+    }
 
     fun draft(engine: String, id: String): ChatDraft = drafts.getOrPut(engine to id) { ChatDraft(scope, engine, id) }
 
@@ -36,8 +58,14 @@ internal class ChatMemory(val scope: CoroutineScope = CoroutineScope(SupervisorJ
     fun clear() {
         scope.cancel()
         drafts.clear()
+        lastRead.clear()
     }
 }
+
+private const val LAST_READ_LIMIT = 5
+
+/** The turns of a chat with their ETag, and the older pages before them. */
+internal data class LastRead(val state: ChatState, val history: ChatHistory)
 
 /** The unsent message of one chat, and its send. */
 internal class ChatDraft(private val scope: CoroutineScope, private val engine: String, private val id: String) {
