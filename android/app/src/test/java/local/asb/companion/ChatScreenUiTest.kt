@@ -314,6 +314,15 @@ class ChatScreenUiTest {
         assertFalse(descriptionShown("Attach file"))
     }
 
+    @Test fun attachButtonShowsWhenTheSwitchCameOnAfterTheHelloOfTheList() {
+        runBlocking { api.hello("") }
+        files = true
+        chatBody = textChat
+        show(shown = row.copy(canAttach = true))
+        compose.waitUntil(20_000) { descriptionShown("Attach file") && textShown("Answer one") }
+        assertEquals(2, helloCalls.get())
+    }
+
     @Test fun failedUploadKeepsDraftAndChipsAndRetryReusesUploadedId() {
         files = true
         failUploadOnCall = 2

@@ -552,8 +552,11 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             if (!helloRead) {
                 // One hello for both flags; an older PC or failed hello keeps both false. The first read of the screen can use the
-                // hello that the list read last, so the first paint needs one round trip.
-                val hello = api.knownHello(engine) ?: try { api.hello(engine) } catch (_: AsbError) { null }
+                // hello that the list read last, so the first paint needs one round trip. That hello can be older than the row: a
+                // row that takes files needs a new one if it has no `files`.
+                val known = api.knownHello(engine)
+                val hello = known?.takeIf { it.files || row?.canMessage != true || !row.canAttach }
+                    ?: try { api.hello(engine) } catch (_: AsbError) { known }
                 filesAvailable = hello?.files ?: false
                 chatTools = hello?.chatTools ?: false
                 helloRead = hello != null
