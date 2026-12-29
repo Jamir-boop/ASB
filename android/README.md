@@ -251,6 +251,8 @@ has not yet appeared in the chat from the PC. Otherwise it reads every 5 seconds
 It stops when you leave the screen.
 At the top of the list, `Show older turns` loads one page when the PC offers it.
 The visible turn stays in place. The app keeps at most 300 text turns of a chat.
+If a read has no turn in common with the read before it, turns between them can be
+missing. The app then drops the older turns, and `Show older turns` loads them again.
 If the page fails, tap `Cannot load older turns. Tap to retry.` to try again.
 The app keeps the turns of the last 5 chats in memory only, so a chat that you open
 again shows at once and then reads the changes. It opens at the end, or at its open

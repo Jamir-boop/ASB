@@ -221,12 +221,13 @@ internal data class ChatHistory(val prefix: List<ChatTurn> = emptyList(), val ol
         if (prefix.isEmpty() || previous == null) return this
         val old = previous.turns.filter { it.role != "tool" }
         val new = newest.turns.filter { it.role != "tool" }
+        // One common turn gives the place of the new page in the old one. The others can differ: a turn can still be written.
+        val common = new.firstOrNull { it in old }
+        var texts = if (common == null) -1 else old.indexOf(common) - new.indexOf(common)
+        // Turns can be missing between the pages, so the new page starts the history again, with its own older pages.
+        if (texts < 0) return ChatHistory()
         // Keep the turns that just fell off the polling window, but let the new reply replace overlapping turns and tools.
-        val overlap = (minOf(old.size, new.size) downTo 1).firstOrNull { old.takeLast(it) == new.take(it) }
-        val moved = if (overlap != null) {
-            var texts = old.size - overlap
-            previous.turns.takeWhile { it.role == "tool" || texts-- > 0 }
-        } else emptyList()
+        val moved = previous.turns.takeWhile { it.role == "tool" || texts-- > 0 }
         return copy(prefix = prefix + moved).fit(newest)
     }
 

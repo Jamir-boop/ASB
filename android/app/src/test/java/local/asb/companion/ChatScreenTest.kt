@@ -82,6 +82,26 @@ class ChatScreenTest {
         assertEquals((32..331).toList(), history.refresh(newest, refreshed).shown(refreshed).turns.map { it.atMs.toInt() })
     }
 
+    @Test fun aNewPageWithNoCommonTurnDropsTheOlderPagesAndAChangedTurnDoesNot() {
+        fun reply(turns: IntRange, older: String = "cursor", last: String = "") = local.asb.companion.data.ChatReply(turns.map {
+            ChatTurn("assistant", "", "Turn $it" + if (it == turns.last) last else "", it.toLong(), false)
+        }, more = true, older = older)
+        val newest = reply(31..60)
+        val history = local.asb.companion.ui.ChatHistory().prepend(reply(1..30), newest)
+        assertEquals((1..60).toList(), history.shown(newest).turns.map { it.atMs.toInt() })
+        val later = reply(91..120, older = "later")
+        assertEquals(later, history.refresh(newest, later).shown(later))
+        // The page before the old one.
+        val earlier = reply(1..29, older = "earlier")
+        assertEquals(earlier, history.refresh(newest, earlier).shown(earlier))
+        // The last turn is still written, so its text changes: the pages have the other turns in common.
+        for (end in 60..61) {
+            val written = reply(end - 29..end, last = " and more")
+            val before = reply(31..60, last = " and")
+            assertEquals((1..end).toList(), history.refresh(before, written).shown(written).turns.map { it.atMs.toInt() })
+        }
+    }
+
     @Test fun undeliveredNotesDecodeFromTheDashboardRowAndShowOldestFirst() {
         val old = AsbJson.decodeFromString<Thread>("""{"id":"agy:1","provider":"antigravity"}""")
         assertTrue(undeliveredNotes(old).isEmpty())

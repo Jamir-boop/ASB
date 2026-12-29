@@ -184,7 +184,7 @@ class ChatMemoryUiTest {
         compose.onNodeWithContentDescription("Retry the earlier message").assertDoesNotExist()
     }
 
-    private fun turns(range: IntRange) = range.joinToString(",", """{"turns":[""", """],"more":false}""") {
+    private fun turns(range: IntRange, end: String = """"more":false""") = range.joinToString(",", """{"turns":[""", "],$end}") {
         """{"role":"assistant","text":"Made-up reply $it","atMs":$it,"cut":false}"""
     }
     private val list get() = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex))
@@ -237,6 +237,27 @@ class ChatMemoryUiTest {
         waitFor { shown("Made-up reply 30") && shown("Proceed?") }
         gate.countDown()
         waitFor { shown("Made-up reply 50") && compose.onNodeWithText("Proceed?").isDisplayed() }
+    }
+
+    @Test fun aChatFromTheMemoryDropsItsOlderPageWhenTurnsAreMissingAfterIt() {
+        val more = """"more":true,"older":"made-up""""
+        chatReply = { MockResponse().setBody(if (it.requestUrl!!.queryParameter("before") == null) turns(31..60, more) else turns(1..30)) }
+        compose.setContent { OpenChat() }
+        waitFor { shown("Made-up reply 60") }
+        // The scroll to the end at the opening can come after the text.
+        fun scrollUpTo(text: String) = waitFor {
+            list.performScrollToIndex(0)
+            shown(text)
+        }
+        scrollUpTo("Show older turns")
+        compose.onNodeWithText("Show older turns").performClick()
+        waitFor { model.chats.lastRead("", "local_1")!!.history.prefix.size == 30 }
+        reopen(null)
+        chatReply = { MockResponse().setBody(turns(91..120, more)) }
+        reopen("local_1")
+        waitFor { shown("Made-up reply 120") }
+        scrollUpTo("Show older turns")
+        assertTrue(shown("Made-up reply 91"))
     }
 
     @Test fun aRetryThatThePcCanNoLongerRecognizeSaysSoBeforeItGoesOut() {
