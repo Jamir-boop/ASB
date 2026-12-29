@@ -576,10 +576,13 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
             }
         }
     }
-    // The first transcript fades in, once. Text from the memory, a sent turn, and a request card are there at once.
+    // The transcript of the first reply fades in, once. Text from the memory, a sent turn, and a request card are there at once.
     val transcriptAlpha = remember(list) { Animatable(if (fromMemory) 1f else 0f) }
-    val hasTranscript = !state.reply?.turns.isNullOrEmpty()
-    LaunchedEffect(transcriptAlpha, hasTranscript) { if (hasTranscript) transcriptAlpha.animateTo(1f, EnterFade) }
+    LaunchedEffect(transcriptAlpha, state.reply != null, pending.isNotEmpty()) {
+        // The real turn takes the place of a sent turn that shows already, so it must not fade in again.
+        if (pending.isNotEmpty()) transcriptAlpha.snapTo(1f)
+        else if (state.reply != null) transcriptAlpha.animateTo(1f, EnterFade)
+    }
     val transcriptFades by remember(transcriptAlpha) { derivedStateOf { transcriptAlpha.value < 1f } }
     val fadeIn = if (transcriptFades && !reducedMotion) Modifier.graphicsLayer { alpha = transcriptAlpha.value } else Modifier
     val lifecycle = LocalLifecycleOwner.current.lifecycle

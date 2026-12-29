@@ -338,6 +338,32 @@ class ChatMemoryUiTest {
         assertTrue("$early ${light("Made-up reply 2")}", early < light("Made-up reply 2") - .1f)
     }
 
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test fun aSentTurnThatShowsAlreadyDoesNotFadeInAgain() {
+        compose.setContent { AsbTheme(Palette()) { OpenChat() } }
+        waitFor { shown(CHAT_EMPTY) }
+        field.performTextInput("First words")
+        send()
+        waitFor { shown(MESSAGE_SENT) }
+        compose.waitForIdle()
+        val draft = model.chats.draft("", "local_1")
+        assertEquals(1, draft.pending.size)
+        fun light() = compose.onNodeWithText("First words").captureToImage().toPixelMap().let { map ->
+            (0 until map.width).maxOf { x -> (0 until map.height).maxOf { y -> map[x, y].green } }
+        }
+        val full = light()
+        chatReply = { MockResponse().setBody("""{"turns":[{"role":"user","text":"First words","atMs":5,"cut":false}],"more":false}""") }
+        compose.mainClock.autoAdvance = false
+        waitFor {
+            compose.mainClock.advanceTimeByFrame()
+            draft.pending.isEmpty()
+        }
+        repeat(3) {
+            compose.mainClock.advanceTimeByFrame()
+            assertEquals(full, light(), .01f)
+        }
+    }
+
     @Test fun theMemoryKeepsFiveGoodReadsAndForgetsThemWhenThePcSaysSo() {
         val chats = model.chats
         fun read(id: String, engine: String = "") = chats.keep(engine, id,
