@@ -3,10 +3,14 @@ package local.asb.companion
 import android.app.Application
 import android.os.Looper
 import android.view.View
+import androidx.compose.runtime.Composer
+import androidx.compose.runtime.CompositionTracer
+import androidx.compose.runtime.InternalComposeTracingApi
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
@@ -16,6 +20,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertWidthIsEqualTo
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performSemanticsAction
@@ -41,6 +46,7 @@ import java.util.Collections
 import kotlinx.serialization.encodeToString
 import local.asb.companion.data.AsbJson
 import local.asb.companion.data.Dashboard
+import local.asb.companion.data.Message
 import local.asb.companion.data.Palette
 import local.asb.companion.data.PhoneQuestion
 import local.asb.companion.data.QuestionItem
@@ -73,6 +79,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @OptIn(ExperimentalTestApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -90,6 +97,7 @@ class SessionInspectorUiTest {
     @Volatile private var sendText = true
     private val hellos = AtomicInteger()
     private var rows = emptyList<Thread>()
+    @Volatile private var messages = emptyList<Message>()
     private var tapsHandled = 0
     private val question = PhoneQuestion("a".repeat(32), listOf(QuestionItem("Test question?", "", listOf(QuestionOption("Yes")))))
     private val actions = Collections.synchronizedList(mutableListOf<Pair<String, String>>())
@@ -113,7 +121,7 @@ class SessionInspectorUiTest {
                     }
                     return MockResponse().setBody(when {
                         path.endsWith("/connector/inbox") -> inbox
-                        path.endsWith("/dashboard") -> AsbJson.encodeToString(Dashboard(1, threads = rows.ifEmpty { listOf(row) }))
+                        path.endsWith("/dashboard") -> AsbJson.encodeToString(Dashboard(1, threads = rows.ifEmpty { listOf(row) }, messages = messages))
                         path.endsWith("/hello") -> {
                             hellos.incrementAndGet()
                             """{"api":1,"deviceId":"0123456789ab","sendText":$sendText}"""
@@ -286,6 +294,58 @@ class SessionInspectorUiTest {
         compose.onNodeWithContentDescription("Back").performClick()
         compose.waitForIdle()
         assertNotEquals(first, model.anchorId)
+    }
+
+    @OptIn(InternalComposeTracingApi::class)
+    @Test fun cardsThatScrollInDoNotRunTheScreenAgain() {
+        // A Working row sorts first, so it leaves the view at the first scroll.
+        rows = List(40) { chat.copy(id = "row_$it", title = "Session number $it.", state = if (it == 0) "working" else "idle") }
+        show()
+        compose.waitForIdle()
+        val runs = AtomicInteger()
+        Composer.setTracer(object : CompositionTracer {
+            override fun isTraceInProgress() = true
+            override fun traceEventStart(key: Int, dirty1: Int, dirty2: Int, info: String) {
+                if (info.startsWith("local.asb.companion.ui.SessionsScreen.<anonymous> (")) runs.incrementAndGet()
+            }
+            override fun traceEventEnd() {}
+        })
+        try {
+            fun runsAt(row: Int): Int {
+                runs.set(0)
+                compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex)).performScrollToIndex(row)
+                compose.waitForIdle()
+                return runs.get()
+            }
+            assertTrue("The Working sign and the clock stop", runsAt(3) > 0)
+            assertEquals(listOf(0, 0, 0), listOf(12, 24, 5).map(::runsAt))
+        } finally {
+            Composer.setTracer(null)
+        }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun messageLightStartsAtTheMarkAlsoAfterAScroll() {
+        rows = List(40) { chat.copy(id = "row_$it", title = "Session number $it.", updatedAtMs = 100L - it) }
+        show()
+        compose.waitForIdle()
+        val list = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex))
+        list.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 37f) }
+        compose.waitForIdle()
+        val before = list.captureToImage().asAndroidBitmap()
+        val card = compose.onNode(hasContentDescription("Session number 3.", substring = true) and hasClickAction()).fetchSemanticsNode().boundsInRoot
+        val top = list.fetchSemanticsNode().boundsInRoot.top
+        // The test clock starts at 0 and a flight at the system time, so the light stays at its start.
+        compose.mainClock.autoAdvance = false
+        messages = listOf(Message("row_3", "row_5", System.currentTimeMillis()))
+        compose.runOnUiThread { model.refresh() }
+        waitFor { model.state.value.dashboard?.messages?.isNotEmpty() == true }
+        repeat(4) { compose.mainClock.advanceTimeByFrame() }
+        val after = list.captureToImage().asAndroidBitmap()
+        val changed = (0 until before.height).filter { y -> (0 until 60).any { before.getPixel(it, y) != after.getPixel(it, y) } }
+        assertTrue("No light", changed.isNotEmpty())
+        assertTrue("$changed outside $card", changed.first() + top >= card.top && changed.last() + top <= card.bottom)
     }
 
     @Test fun listHelloStopsUnderChatAndResumesOnBack() {

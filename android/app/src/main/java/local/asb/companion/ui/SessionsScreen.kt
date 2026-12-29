@@ -297,9 +297,9 @@ fun SessionsScreen(
     }
     var initialError by rememberSaveable { mutableStateOf<String?>(null) }
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    val providerCenters = remember { mutableStateMapOf<String, Offset>() }
-    // Each card's bounds in the root: a pet stands on the bottom, and the pet tint fills the card (see the flight canvas).
-    val cardBounds = remember { mutableStateMapOf<String, androidx.compose.ui.geometry.Rect>() }
+    // The placed marks and cards. Only a message in flight reads their places, so a scroll writes nothing here.
+    val placedMarks = remember { mutableMapOf<String, LayoutCoordinates>() }
+    val placedCards = remember { mutableMapOf<String, LayoutCoordinates>() }
     val pets by rememberPets()
     val delivery = remember { DeliveryMotion() }
     var petFlights by delivery.pets
@@ -322,8 +322,8 @@ fun SessionsScreen(
     val currentRowIndexes by rememberUpdatedState(rowIndexes)
     val currentDensity by rememberUpdatedState(density)
     val providers = state.dashboard?.providers.orEmpty()
-    val warnings = providers.filter {
-        it.status == "warning" && it.message.isNotBlank() && dismissedWarnings[it.id] != it.message
+    val warnings = remember(providers, dismissedWarnings) {
+        providers.filter { it.status == "warning" && it.message.isNotBlank() && dismissedWarnings[it.id] != it.message }
     }
     // Only the column flow reads the list size here: the one-column list does not run this body again when its size changes.
     val flowSize = if (flow) listSize else IntSize.Zero
@@ -359,7 +359,8 @@ fun SessionsScreen(
             else listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key in currentRowIndexes }?.key as? String
         }.collect { id -> if (id != null) viewModel.anchorId = id }
     }
-    val visibleRows by remember(rowsById, listState, flow, packing) {
+    // Not read in this body: each card that scrolls in or out changes it. The body reads only the two answers below.
+    val visibleRows = remember(rowsById, listState, flow, packing) {
         derivedStateOf {
             if (flow) listState.layoutInfo.visibleItemsInfo.flatMap { packing.parts.getOrNull(it.index).orEmpty() }
             else listState.layoutInfo.visibleItemsInfo.mapNotNull { rowsById[it.key] }
@@ -367,27 +368,36 @@ fun SessionsScreen(
     }
     val inspectorRow = inspector?.let { (id, _) -> rowsById[id] }
     // The inspector shows its row's timer even when the row is off screen.
-    val clockRows = visibleRows + listOfNotNull(inspectorRow)
-    val clockIntervalMs = if (clockRows.isEmpty()) 0L else clockInterval(clockRows, nowMs) * 1000
+    val clockRows = remember(visibleRows, inspectorRow) { { visibleRows.value + listOfNotNull(inspectorRow) } }
+    val clockIntervalMs by remember(clockRows) {
+        derivedStateOf { clockRows().let { if (it.isEmpty()) 0L else clockInterval(it, nowMs) * 1000 } }
+    }
+    val anyWorking by remember(visibleRows) { derivedStateOf { visibleRows.value.any { it.state == "working" } } }
     val workingOnly = state.filter.states == setOf("working")
     // The counts read only Include archived, so a search or another filter does not count again.
     val counts = remember(threads, state.filter.archived) { pillCounts(threads, state.filter) }
+    // The place in the list box now; ask only for a row on screen, as the list uses the nodes of a scrolled-out card again.
+    fun place(placed: LayoutCoordinates?) = placed?.takeIf { it.isAttached }
+        ?.let { androidx.compose.ui.geometry.Rect(it.positionInRoot() - listOrigin, it.size.toSize()) }
+
+    fun markCenter(id: String) = place(placedMarks[id])?.center
+
     fun endpoint(id: String) = if (flow) flowEndpoint(
-        id, providerCenters, listOrigin, listSize, listState.layoutInfo, currentRowIndexes, currentPacking.capacity,
+        id, ::markCenter, listSize, listState.layoutInfo, currentRowIndexes, currentPacking.capacity,
         rowHeight * currentDensity, currentPacking.gap * currentDensity, currentDensity,
     ) else messageEndpoint(
-        id, providerCenters, listOrigin, listSize, listState.layoutInfo, currentRowIndexes, currentDensity,
+        id, ::markCenter, listSize, listState.layoutInfo, currentRowIndexes, currentDensity,
     )
 
     fun petPoint(id: String): PetPoint? {
-        val center = providerCenters[id]?.minus(listOrigin) ?: return null
-        val floor = cardBounds[id]?.bottom?.minus(listOrigin.y) ?: return null
+        val center = markCenter(id) ?: return null
+        val floor = place(placedCards[id])?.bottom ?: return null
         return PetPoint((center.x / density).toDouble(), (center.y / density).toDouble(), (floor / density).toDouble())
     }
 
     val animationsOff = rememberReducedMotion()
     val reducedMotion by rememberUpdatedState(animationsOff)
-    val workingAlpha = rememberWorkingAlpha(animationsOff, !covered && !state.offline && visibleRows.any { it.state == "working" })
+    val workingAlpha = rememberWorkingAlpha(animationsOff, !covered && !state.offline && anyWorking)
     // While Offline, a Working time stays at the last good dashboard and does not count up.
     val workingNowMs = workingClockMs(nowMs, state.offline, state.lastUpdateMs)
     LaunchedEffect(viewModel, lifecycleOwner, state.revoked, covered) {
@@ -403,14 +413,14 @@ fun SessionsScreen(
             }
         }
     }
-    // Read at each tick, not a key: a row that scrolls in would restart the effect and set nowMs again, and all cards would recompose.
+    // Read at each tick, not a key: a row that scrolls in must not restart the clock.
     val currentClockRows by rememberUpdatedState(clockRows)
     LaunchedEffect(lifecycleOwner, clockIntervalMs, state.revoked, covered) {
         if (!covered && !state.revoked && clockIntervalMs > 0) {
             lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 while (isActive) {
                     nowMs = System.currentTimeMillis()
-                    val resetDelay = currentClockRows.map { it.limitResetsAtMs }.filter { it > nowMs }.minOrNull()?.minus(nowMs)
+                    val resetDelay = currentClockRows().map { it.limitResetsAtMs }.filter { it > nowMs }.minOrNull()?.minus(nowMs)
                     delay(minOf(clockIntervalMs, resetDelay ?: clockIntervalMs))
                 }
             }
@@ -428,8 +438,8 @@ fun SessionsScreen(
         flights = flights.filter { it.message.from in rowsById && it.message.to in rowsById }
         petFlights = petFlights.filter { it.message.from in rowsById && it.message.to in rowsById }
         highlights = highlights.filterKeys { it in rowsById }
-        cardBounds.keys.filter { it !in rowsById }.forEach { cardBounds.remove(it) }
-        providerCenters.keys.filter { it !in rowsById }.forEach { providerCenters.remove(it) }
+        placedCards.keys.retainAll(rowsById.keys)
+        placedMarks.keys.retainAll(rowsById.keys)
     }
     LaunchedEffect(viewModel, state.dashboard?.messages, rowsById, state.revoked, covered) {
         if (state.revoked) return@LaunchedEffect
@@ -495,7 +505,7 @@ fun SessionsScreen(
         }
         while (flights.isNotEmpty() || petFlights.isNotEmpty()) {
             withFrameNanos { frameNanos = it }
-            val visible = visibleRows.map { it.id }.toSet()
+            val visible = visibleRows.value.map { it.id }.toSet()
             petFlights = petFlights.mapNotNull { flight ->
                 if (flight.message.from !in visible || flight.message.to !in visible) null
                 else {
@@ -582,8 +592,8 @@ fun SessionsScreen(
             offline = state.offline,
             messageLit = row.id in highlights,
             roles = delivery.roles(row.id),
-            onProviderCenter = { center -> providerCenters[row.id] = center },
-            onCardBounds = { bounds -> cardBounds[row.id] = bounds },
+            onMarkPlaced = { placedMarks[row.id] = it },
+            onCardPlaced = { placedCards[row.id] = it },
             workingAlpha = workingAlpha,
             sendText = state.sendText,
             onChat = { keyboard?.hide(); onChat(row.id) },
@@ -966,17 +976,18 @@ fun SessionsScreen(
                             val end = endpoint(flight.message.to) ?: continue
                             if (!start.outside || !end.outside) drawMessage(flight, frameNanos, start, end, messageColor, flow)
                         }
-                        for ((id, bounds) in cardBounds) {
+                        val visible = visibleRows.value.map { it.id }.toSet()
+                        for (id in petFlights.flatMap { listOf(it.message.from, it.message.to) }.toSet()) {
+                            val bounds = place(placedCards[id].takeIf { id in visible }) ?: continue
                             val alpha = petFlights.maxOfOrNull { flight ->
                                 val index = when (id) { flight.message.from -> 0; flight.message.to -> 1; else -> -1 }
                                 petTints(flight.plan, flight.elapsedMs(frameNanos))[index] ?: 0.0
                             }?.toFloat() ?: 0f
                             if (alpha > 0) drawRoundRect(messageColor.copy(alpha = .15f * alpha),
-                                topLeft = bounds.topLeft - listOrigin, size = bounds.size,
+                                topLeft = bounds.topLeft, size = bounds.size,
                                 cornerRadius = CornerRadius(3.dp.toPx()))
                         }
                         pets?.let { sprites ->
-                            val visible = visibleRows.map { it.id }.toSet()
                             for (flight in petFlights) {
                                 if (flight.message.from !in visible || flight.message.to !in visible) continue
                                 val sender = petPoint(flight.message.from) ?: continue
@@ -1334,8 +1345,8 @@ internal fun cardDp(value: Float): Dp = (value * LocalDensity.current.fontScale)
 @Composable
 internal fun SessionCard(
     row: Thread, comfortable: Boolean, showBackground: Boolean, drawerView: Boolean, busy: Boolean, opening: Boolean, confirmed: Boolean,
-    nowMs: Long, messageLit: Boolean, onProviderCenter: (Offset) -> Unit, sendText: Boolean?, onChat: () -> Unit, onActions: (Offset) -> Unit,
-    onCorner: (String) -> Unit, onCardBounds: (androidx.compose.ui.geometry.Rect) -> Unit, workingAlpha: () -> Float,
+    nowMs: Long, messageLit: Boolean, onMarkPlaced: (LayoutCoordinates) -> Unit, sendText: Boolean?, onChat: () -> Unit,
+    onActions: (Offset) -> Unit, onCorner: (String) -> Unit, onCardPlaced: (LayoutCoordinates) -> Unit, workingAlpha: () -> Float,
     modifier: Modifier = Modifier,
     /** The time a Working duration counts to (see [workingClockMs]); [nowMs] while Live. */
     workingNowMs: Long = nowMs,
@@ -1402,8 +1413,7 @@ internal fun SessionCard(
     val muteText = muteFlagText(row, nowMs)
     val density = LocalDensity.current
     val fontScale = density.fontScale
-    val card = modifier.fillMaxWidth().onPlaced { coordinates.value = it }
-        .onGloballyPositioned { onCardBounds(androidx.compose.ui.geometry.Rect(it.positionInRoot(), it.size.toSize())) }
+    val card = modifier.fillMaxWidth().onPlaced { coordinates.value = it; onCardPlaced(it) }
         .heightIn(min = (if (comfortable) comfortableCardHeight(fontScale) else compactRowHeight(fontScale)).dp)
         .then(if (roles == null) Modifier else Modifier.semantics { stateDescription = roles.description })
         .combinedClickable(
@@ -1424,9 +1434,8 @@ internal fun SessionCard(
             },
         )
     val mark: @Composable () -> Unit = {
-        ProviderMark(row, limited, messageLit, palette, Modifier.onGloballyPositioned {
-            onProviderCenter(it.positionInRoot() + Offset(it.size.width / 2f, it.size.height / 2f))
-        }, quiet = tones.caption == palette.quietCaption, roles = roles)
+        ProviderMark(row, limited, messageLit, palette, Modifier.onPlaced(onMarkPlaced),
+            quiet = tones.caption == palette.quietCaption, roles = roles)
     }
     if (!comfortable) Row(
         modifier = card.semantics(mergeDescendants = true) { contentDescription = description }.padding(horizontal = 5.dp),
@@ -2258,8 +2267,7 @@ internal data class MessageEndpoint(val point: Offset, val outside: Boolean)
 
 private fun messageEndpoint(
     id: String,
-    centers: Map<String, Offset>,
-    origin: Offset,
+    center: (String) -> Offset?,
     viewport: IntSize,
     layout: LazyListLayoutInfo,
     indexes: Map<String, Int>,
@@ -2270,20 +2278,19 @@ private fun messageEndpoint(
     val top = 2 * density
     val bottom = viewport.height - 2 * density
     if (visible.any { it.key == id }) {
-        val center = centers[id]?.minus(origin) ?: return null
-        val y = center.y.coerceIn(top, bottom)
-        return MessageEndpoint(Offset(center.x, y), y != center.y)
+        val point = center(id) ?: return null
+        val y = point.y.coerceIn(top, bottom)
+        return MessageEndpoint(Offset(point.x, y), y != point.y)
     }
     val index = indexes[id] ?: return null
     val first = visible.firstNotNullOfOrNull { indexes[it.key] } ?: return null
-    val x = visible.firstNotNullOfOrNull { centers[it.key]?.x?.minus(origin.x) } ?: return null
+    val x = visible.firstNotNullOfOrNull { center(it.key as String)?.x } ?: return null
     return MessageEndpoint(Offset(x, if (index < first) top else bottom), true)
 }
 
 private fun flowEndpoint(
     id: String,
-    centers: Map<String, Offset>,
-    origin: Offset,
+    center: (String) -> Offset?,
     viewport: IntSize,
     layout: LazyListLayoutInfo,
     indexes: Map<String, Int>,
@@ -2299,9 +2306,9 @@ private fun flowEndpoint(
     val left = 2 * density
     val right = viewport.width - 2 * density
     if (column in visible) {
-        val center = centers[id]?.minus(origin) ?: return null
-        val x = center.x.coerceIn(left, right)
-        return MessageEndpoint(Offset(x, center.y), x != center.x)
+        val point = center(id) ?: return null
+        val x = point.x.coerceIn(left, right)
+        return MessageEndpoint(Offset(x, point.y), x != point.x)
     }
     val first = visible.minOrNull() ?: return null
     // An off-screen card has no measured place; use its row slot in the column.
