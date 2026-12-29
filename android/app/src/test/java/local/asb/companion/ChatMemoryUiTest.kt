@@ -11,6 +11,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -205,6 +206,54 @@ class ChatMemoryUiTest {
         waitFor { shown("Made-up reply 1") && !shown("Proceed?") }
         tapMs.value = 1
         waitFor { shown("Proceed?") }
+    }
+
+    @Test fun aRequestThatArrivesDuringTheScrollIsFollowedAndAFingerDoesNotEndThePoll() {
+        var last = 30
+        val reads = AtomicInteger()
+        chatReply = {
+            reads.incrementAndGet()
+            MockResponse().setBody(turns(1..last))
+        }
+        val question = PhoneQuestion("a".repeat(32), listOf(QuestionItem("Proceed?", "", listOf(QuestionOption("Yes")))))
+        val row = mutableStateOf(Thread(id = "local_1", provider = "claude-desktop-code"))
+        compose.setContent { ChatScreen(api, "", "local_1", row.value, listOf(row.value), onBack = {}, requestModel = model) }
+        waitFor { shown("Made-up reply 30") }
+        fun atEnd() = list.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].let { it.value() >= it.maxValue() }
+        fun waitForGlide(text: String) {
+            compose.mainClock.autoAdvance = false
+            val before = reads.get()
+            waitFor {
+                // The next read is up to 5 s away; after it, each frame counts.
+                if (reads.get() == before) compose.mainClock.advanceTimeBy(500) else compose.mainClock.advanceTimeByFrame()
+                shown(text) && !atEnd()
+            }
+            // Past the two frames of the layout.
+            repeat(4) { compose.mainClock.advanceTimeByFrame() }
+            assertFalse(atEnd())
+        }
+        last = 31
+        waitForGlide("Made-up reply 31")
+        list.performTouchInput { down(center); moveBy(androidx.compose.ui.geometry.Offset(0f, 200f)); up() }
+        compose.mainClock.autoAdvance = true
+        waitFor { compose.onAllNodesWithContentDescription("Jump to latest").fetchSemanticsNodes().isNotEmpty() }
+        last = 32
+        // The poll still runs: the dot of a new reply shows.
+        waitFor { compose.onAllNodesWithContentDescription(JUMP_TO_LATEST_NEW_REPLY).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription(JUMP_TO_LATEST_NEW_REPLY).performClick()
+        waitFor { shown("Made-up reply 32") && atEnd() }
+        last = 33
+        waitForGlide("Made-up reply 33")
+        row.value = row.value.copy(question = question)
+        // The card is there at once: the scroll of the text does not go on under it.
+        repeat(5) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            compose.mainClock.advanceTimeByFrame()
+        }
+        assertTrue(shown("Proceed?") && atEnd())
+        compose.mainClock.autoAdvance = true
+        waitFor { shown("Proceed?") }
+        compose.onNodeWithText("Proceed?").assertIsDisplayed()
     }
 
     @Test fun theMemoryKeepsFiveGoodReadsAndForgetsThemWhenThePcSaysSo() {

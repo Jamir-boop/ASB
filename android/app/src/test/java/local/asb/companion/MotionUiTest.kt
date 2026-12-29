@@ -199,6 +199,40 @@ class MotionUiTest {
         assertEquals(Color.White, pixel(120, 75))
     }
 
+    @Test fun newTextGlidesAtMostOneScreenAndEndsAtTheEnd() {
+        val list = LazyListState()
+        var count by mutableIntStateOf(8)
+        var glide by mutableIntStateOf(0)
+        show {
+            LazyColumn(Modifier.fillMaxWidth().height(400.dp), state = list) {
+                items(count) { Box(Modifier.fillMaxWidth().height(100.dp)) }
+            }
+            LaunchedEffect(glide) { if (glide > 0) glideToEnd(list) }
+        }
+        fun place() = list.firstVisibleItemIndex * 100 + list.firstVisibleItemScrollOffset
+        glide++
+        frame(300)
+        frame()
+        assertEquals(400, place())
+        count = 10
+        frame()
+        glide++
+        frame()
+        assertEquals(400, place())
+        frame(96)
+        assertTrue("${place()}", place() in 401..599)
+        frame(200)
+        assertEquals(600, place())
+        count = 50
+        frame()
+        glide++
+        frame(96)
+        frame()
+        assertTrue("${place()}", place() in 4200..4599)
+        frame(200)
+        assertEquals(4600, place())
+    }
+
     private val peers = listOf(Thread(id = "a", title = "Sketch"), Thread(id = "b", title = "Print")).associateBy { it.id }
 
     private fun textBounds() = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Text),

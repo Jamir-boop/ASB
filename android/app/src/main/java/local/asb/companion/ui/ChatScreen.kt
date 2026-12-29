@@ -14,6 +14,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -454,8 +455,11 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
         onDispose { active.value = false }
     }
     val newRequests = liveRequestKeys.filterNot { it in kept.liveKeys }
+    // The scrolls to new text that move, or that wait for its layout. The reader counts as at the end meanwhile.
+    var glides by remember(list) { mutableIntStateOf(0) }
+    val reducedMotion by rememberUpdatedState(rememberReducedMotion())
     // Read the previous list layout before the new items make it scrollable.
-    val followArrival = !list.canScrollForward && !fingerDown && !list.isScrollInProgress
+    val followArrival = !fingerDown && (glides > 0 || (!list.canScrollForward && !list.isScrollInProgress))
     SideEffect {
         if (phoneAnswerShown) nextStepDelivered = true
         kept.liveKeys = liveRequestKeys
@@ -471,7 +475,8 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
             } finally { fingerDown = false }
         }
     }
-    suspend fun scrollToLatest(requestKey: String? = latestRequestKeys.firstOrNull()) {
+    // Text glides in. A request card is there at once, because its buttons must not move under a finger.
+    suspend fun scrollToLatest(requestKey: String? = latestRequestKeys.firstOrNull(), glide: Boolean = true) {
         val keys = latestRequestKeys
         val count = list.layoutInfo.totalItemsCount
         if (count == 0) return
@@ -479,7 +484,21 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
         if (requestIndex >= 0 && count >= keys.size) {
             armEpoch++
             list.scrollToItem(count - keys.size + requestIndex)
-        } else scrollToEnd(list, count - 1)
+        } else if (glide && !reducedMotion) {
+            glides++
+            try { glideToEnd(list) } finally { glides-- }
+        } else scrollToEnd(list)
+    }
+    // Follows new text after its layout. False when a finger or a fling holds the list. A finger can also end the glide, which cancels
+    // the caller: run it in a coroutine of its own.
+    suspend fun followText(): Boolean {
+        glides++
+        try {
+            repeat(2) { withFrameNanos {} }
+            if (fingerDown || (list.isScrollInProgress && glides == 1)) return false
+            scrollToLatest()
+            return true
+        } finally { glides-- }
     }
     var composerHeight by remember(list, row?.canMessage) { mutableIntStateOf(0) }
     // Measure against the inset applied in composition, not the next animation frame from onSizeChanged.
@@ -506,7 +525,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
         if (newRequests.isEmpty()) return@LaunchedEffect
         val target = newRequests.first()
         repeat(2) { withFrameNanos {} }
-        if (followArrival && !fingerDown && !list.isScrollInProgress) scrollToLatest(target)
+        if (followArrival && !fingerDown && (glides > 0 || !list.isScrollInProgress)) scrollToLatest(target)
         else if (list.canScrollForward) {
             jumpRequest = target
             hasNewReply = true
@@ -519,9 +538,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
     }
     // A reader at the end sees the sent text at once; a reader higher up stays where they are (the jump after Sent is below).
     LaunchedEffect(pending.lastOrNull()) {
-        if (pending.isEmpty() || !followArrival) return@LaunchedEffect
-        repeat(2) { withFrameNanos {} }
-        if (!fingerDown && !list.isScrollInProgress) scrollToLatest()
+        if (pending.isNotEmpty() && followArrival) scope.launch { followText() }
     }
     val runOpenOnPc: () -> Unit = {
         if (!opening) {
@@ -549,7 +566,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
     LaunchedEffect(list) {
         if (!fromMemory || opened) return@LaunchedEffect
         repeat(2) { withFrameNanos {} }
-        if (!opened && !fingerDown && !list.isScrollInProgress) scrollToLatest()
+        if (!opened && !fingerDown && !list.isScrollInProgress) scrollToLatest(glide = false)
         opened = true
     }
     val latest = rememberUpdatedState(state)
@@ -579,7 +596,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
             var previousTurns = latest.value.reply?.turns
             val period = { chatPollPeriodMs(workingNow.value, draft.pending.isNotEmpty()) }
             chatPolls(latest.value, period) { etag -> api.chat(id, engine, tools = tools, etag = etag) }.collect { next ->
-                val wasAtEnd = !list.canScrollForward
+                val wasAtEnd = !list.canScrollForward || glides > 0
                 val changed = next.reply != previousReply
                 if (next.reply == null) history = ChatHistory()
                 else if (changed) history = history.refresh(previousReply, next.reply)
@@ -589,18 +606,25 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                 val turns = next.reply?.turns
                 turns?.let(draft::showsTurns)
                 if (turns != null && turns.isNotEmpty()) {
+                    val isNew = changed && hasNewChatReply(previousTurns, turns)
                     val sendToFollow = draft.followSendId
-                    if (!opened || sendToFollow != null || (wasAtEnd && changed && latestRequestKeys.isEmpty())) {
+                    if (!opened) {
                         repeat(2) { withFrameNanos {} }
                         if (!fingerDown && !list.isScrollInProgress) {
-                            scrollToLatest()
+                            scrollToLatest(glide = false)
                             // A poll restart can cancel the scroll. Keep the request until the scroll finishes.
                             opened = true
                             if (draft.followSendId == sendToFollow) draft.followSendId = null
-                        } else if (changed && hasNewChatReply(previousTurns, turns)) hasNewReply = true
-                    } else if (!wasAtEnd && changed && hasNewChatReply(previousTurns, turns)) {
-                        hasNewReply = true
-                    }
+                        } else if (isNew) hasNewReply = true
+                    } else if (sendToFollow != null || (wasAtEnd && changed && latestRequestKeys.isEmpty())) {
+                        draft.followSendId = null
+                        // Not in the poll: a finger that ends the glide must not end the poll.
+                        scope.launch {
+                            if (followText()) return@launch
+                            if (draft.followSendId == null) draft.followSendId = sendToFollow
+                            if (isNew) hasNewReply = true
+                        }
+                    } else if (!wasAtEnd && isNew) hasNewReply = true
                 }
                 if (next.reply != null) previousTurns = turns
             }
@@ -796,7 +820,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                     }
                     // An overlay on the list: only the arrow covers the transcript, not a full-width band.
                     JumpToLatestArrow(
-                        visible = jumpToLatestVisible(!reply?.turns.isNullOrEmpty() || shownPending.isNotEmpty() || requestKeys.isNotEmpty(), showJumpToLatest,
+                        visible = jumpToLatestVisible(!reply?.turns.isNullOrEmpty() || shownPending.isNotEmpty() || requestKeys.isNotEmpty(), showJumpToLatest && glides == 0,
                             mention.shown),
                         hasNewReply = hasNewReply, colors = colors,
                         onClick = {
@@ -880,9 +904,21 @@ private fun ChatTurn.isNextStepAnswer(question: PhoneQuestion, after: Long): Boo
     return text.substringBefore('\n').endsWith(" through ASB. It answers your question: \"$head\"]")
 }
 
-private suspend fun scrollToEnd(list: LazyListState, lastItem: Int) {
-    list.scrollToItem(lastItem)
+private suspend fun scrollToEnd(list: LazyListState) {
+    list.scrollToItem(list.layoutInfo.totalItemsCount - 1)
     if (list.canScrollForward) list.scrollBy(1_000_000f)
+}
+
+/** Moves to the end in 200 ms. Only the last screen of the way moves; a longer way first jumps to there. */
+internal suspend fun glideToEnd(list: LazyListState) {
+    val screen = list.layoutInfo.viewportSize.height.toFloat()
+    // The list knows no size of an item that it has not laid out yet, so measure the way: go there and back in the same frame.
+    val rest = list.scrollBy(screen)
+    if (list.canScrollForward) scrollToEnd(list)
+    list.scrollBy(-rest)
+    list.animateScrollBy(rest, tween(200))
+    // The text or the composer can grow during the glide.
+    if (list.canScrollForward) scrollToEnd(list)
 }
 
 /** The text of a turn that the owner sent: without the `[Sent from the owner's phone ...]` first line that older records have. */

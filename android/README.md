@@ -272,7 +272,8 @@ An empty chat shows `No messages yet.` With `more: true` the top shows `Older
 turns are not shown.` While you read older turns, a round down-arrow button
 shows above the composer. TalkBack says `Jump to latest`. A new or changed
 assistant or peer turn adds a small accent dot. TalkBack then says
-`New reply · Jump to latest`. If you are at the end, the list stays there when the keyboard
+`New reply · Jump to latest`. If you are at the end, new text scrolls into view in 200 ms.
+A finger on the list stops this scroll. The list also stays at the end when the keyboard
 opens or the composer grows. After `Sent.`, the list goes to the end so that the new
 phone turn shows; a failed or refused send does not move it. A 404 `Route is not available.`
 clears the turns and shows `Turn on Send message text to phones on the PC to see
