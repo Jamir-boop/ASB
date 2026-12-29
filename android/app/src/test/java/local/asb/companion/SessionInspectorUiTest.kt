@@ -580,8 +580,8 @@ class SessionInspectorUiTest {
                         onSettings = {}, onUsage = {}, onPairAgain = {}, onChat = { selected = it; screen = Screen.CHAT },
                         questionTap = tap.takeIf { screen == Screen.SESSIONS }, onQuestionTapDone = { tap = null })
                 }) {
-                    ChatLayers("", selected) { engine, id ->
-                        ChatScreen(api, engine, id, state.dashboard?.threads?.firstOrNull { it.id == id }, rows, onBack = {},
+                    ChatLayers(selected) { id ->
+                        ChatScreen(api, "", id, state.dashboard?.threads?.firstOrNull { it.id == id }, rows, onBack = {},
                             requestModel = model)
                     }
                 }
@@ -595,7 +595,7 @@ class SessionInspectorUiTest {
         waitForText("Test question?")
         assertEquals("local_2", selected)
         assertNull(tap)
-        assertEquals("Half a message", model.chats.draft("", "local_1").composer.draft)
+        assertEquals("Half a message", model.chats.draft("local_1").composer.draft)
         tap = QuestionTap(notificationTag(noChat.key, BIT_INPUT), System.currentTimeMillis())
         waitForText("Copy reference")
         assertEquals(Screen.SESSIONS, screen)

@@ -430,12 +430,12 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
     // The Open on PC button: its run, the line under it, and the `Opened on` name after a run succeeds.
     var opening by remember(id) { mutableStateOf(false) }
     var openNote by remember(id) { mutableStateOf("") }
-    val draft = remember(id, engine) { chats.draft(engine, id) }
+    val draft = remember(id) { chats.draft(id) }
     DisposableEffect(draft) {
         draft.screens++
         onDispose {
             draft.screens--
-            chats.tidy(engine, id)
+            chats.tidy(id)
         }
     }
     var composer by draft::composer
@@ -722,7 +722,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
         if (uris.isNotEmpty()) chats.scope.launch {
             val picked = resolvePickedUris(context.applicationContext, uris)
             // Asked for again: a chat that closed meanwhile dropped its empty draft.
-            chats.draft(engine, id).attach(api, picked, clock)
+            chats.draft(id).attach(api, engine, picked, clock)
         }
     }
     // System photo picker (images) and document picker (other types): no storage permission, no camera in v1.
@@ -733,7 +733,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
         if (composer.attachments.size >= MAX_ATTACHMENT_COUNT) {
             composer = composer.copy(attachNote = ATTACH_LIMIT_LINE)
         } else if (pickAttachments != null) {
-            pickAttachments(kind) { picked -> draft.attach(api, picked, clock) }
+            pickAttachments(kind) { picked -> draft.attach(api, engine, picked, clock) }
         } else {
             when (kind) {
                 AttachmentKind.Photo -> photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
@@ -908,10 +908,10 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                 }, onSend = {
                     if (composer.canSend(messageLimit)) {
                         openNote = ""
-                        draft.send(api, composer, showsTurns, state.reply?.turns, clock)
+                        draft.send(api, engine, composer, showsTurns, state.reply?.turns, clock)
                     }
                 }, sending = draft.sends, unsent = draft.unsent, onRemoveUnsent = draft::removeUnsent,
-                    onRetryUnsent = { draft.send(api, it, showsTurns, state.reply?.turns, clock) })
+                    onRetryUnsent = { draft.send(api, engine, it, showsTurns, state.reply?.turns, clock) })
             }
             // An older PC sends no canMessage field: no composer and no line.
             if (canMessage == false) {

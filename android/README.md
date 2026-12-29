@@ -330,7 +330,9 @@ chat for the session, or message text is off, the text stays in the field until 
 replaces the temporary turn when it arrives. If the send fails or the PC refuses
 it, the temporary turn goes away and the text comes back to the field. If the
 field already has a new text, both stay: the earlier message shows above the
-field with its error, `Retry`, and a remove button. The send limit is
+field with its error, `Retry`, and a remove button. If the app changes to another
+engine of the group while a chat is open, the text and the keyboard stay. `Send` and
+`Retry` then go to the new engine, and the files upload there again. The send limit is
 12,000 code points (4,000 for Antigravity CLI). At 90% of the limit, the field
 shows a count, for example `10,800 / 12,000`. At the limit, the count adds
 `· Limit reached` in the error color and TalkBack says `12,000 character limit reached`

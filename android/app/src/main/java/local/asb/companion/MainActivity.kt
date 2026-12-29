@@ -302,10 +302,10 @@ private fun PairedApp(
                 onQuestionTapDone = onQuestionTapDone)
         }) { target ->
             when (target) {
-                Screen.CHAT -> ChatLayers(engine, chatRow!!) { chatEngine, id ->
+                Screen.CHAT -> ChatLayers(chatRow!!) { id ->
                     // The dashboard row gives the composer its canMessage and its state; a row that leaves the board drops the composer.
                     val chatThread = sessionState.dashboard?.threads?.firstOrNull { it.id == id }
-                    ChatScreen(api, chatEngine, id, chatThread, sessionState.dashboard?.threads.orEmpty(),
+                    ChatScreen(api, engine, id, chatThread, sessionState.dashboard?.threads.orEmpty(),
                         onBack = { screen = Screen.SESSIONS }, requestModel = sessionsModel, offline = sessionState.offline,
                         requestTapMs = requestTapMs)
                 }
@@ -351,12 +351,11 @@ internal fun QuestionTapOverDetail(tap: QuestionTap?, state: UiState, onDone: ()
     }
 }
 
-/** One chat; another row (a notification tap) or engine fades to a chat of its own, with its own scroll place. */
+/** One chat; another row (a notification tap) fades to a chat of its own. Another engine keeps the screen, its text, and the keyboard. */
 @Composable
-internal fun ChatLayers(engine: String, id: String, chat: @Composable (String, String) -> Unit) {
-    val shown = engine to id
-    AnimatedContent(shown, transitionSpec = { fadeIn(EnterFade) togetherWith fadeOut(ExitFade) using null }, label = "chat") { target ->
-        Box(if (target != shown) Modifier.clearAndSetSemantics {} else Modifier) { chat(target.first, target.second) }
+internal fun ChatLayers(id: String, chat: @Composable (String) -> Unit) {
+    AnimatedContent(id, transitionSpec = { fadeIn(EnterFade) togetherWith fadeOut(ExitFade) using null }, label = "chat") { target ->
+        Box(if (target != id) Modifier.clearAndSetSemantics {} else Modifier) { chat(target) }
     }
 }
 

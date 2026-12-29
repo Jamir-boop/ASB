@@ -198,9 +198,9 @@ data class Composer(
             if (it.key == key && it.uploadedId == null) it.copy(progress = progress) else it
         })
 
-    fun attachmentUploaded(key: String, fileId: String, uploadedAtMs: Long): Composer =
+    fun attachmentUploaded(key: String, fileId: String, uploadedAtMs: Long, engine: String = ""): Composer =
         copy(attachments = attachments.map {
-            if (it.key == key) it.copy(uploadedId = fileId, uploadedAtMs = uploadedAtMs, progress = null) else it
+            if (it.key == key) it.copy(uploadedId = fileId, uploadedAtMs = uploadedAtMs, uploadedEngine = engine, progress = null) else it
         })
 
     /** Keeps the draft, chips, and any already-uploaded IDs after an upload failure so the user can retry Send. */

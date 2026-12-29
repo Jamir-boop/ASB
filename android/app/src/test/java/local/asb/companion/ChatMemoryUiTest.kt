@@ -14,11 +14,14 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import local.asb.companion.data.*
 import local.asb.companion.data.Thread
 import local.asb.companion.net.AsbApi
+import local.asb.companion.net.MemoryEngines
+import local.asb.companion.net.MemoryPaths
 import local.asb.companion.ui.*
 import okhttp3.mockwebserver.*
 import org.junit.*
@@ -46,28 +49,62 @@ class ChatMemoryUiTest {
 
     private var question: PhoneQuestion? = null
 
-    @Before fun start() {
-        tls = TlsTestServer.start("ASB chat memory test") {
-            dispatcher = object : Dispatcher() {
-                override fun dispatch(request: RecordedRequest): MockResponse {
-                    val path = request.requestUrl!!.encodedPath
-                    return when {
-                        path.endsWith("/hello") -> MockResponse().setBody("""{"api":1,"deviceId":"0123456789ab","sendText":true}""")
-                        path.endsWith("/chat") -> chatReply(request)
-                        path.endsWith("/message") -> {
-                            messages += AsbJson.parseToJsonElement(request.body.readUtf8()) as JsonObject
-                            messageReply()
-                        }
-                        else -> MockResponse().setResponseCode(404)
+    // The requests for the chat with the name of the server that got them.
+    private val requests = Collections.synchronizedList(mutableListOf<String>())
+    @Volatile private var uploadGate = CountDownLatch(0)
+    private var other: TlsTestServer? = null
+
+    private fun server(name: String) = TlsTestServer.start("ASB chat memory test") {
+        dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.requestUrl!!.encodedPath
+                requests += "$name ${path.substringAfterLast('/')}"
+                return when {
+                    path.endsWith("/hello") -> MockResponse().setBody("""{"api":1,"deviceId":"0123456789ab","sendText":true}""")
+                    path.endsWith("/chat") -> chatReply(request)
+                    path.endsWith("/files") -> {
+                        if (name == "paired") uploadGate.await(20, TimeUnit.SECONDS)
+                        MockResponse().setBody("""{"fileId":"${(if (name == "paired") "a" else "b").repeat(32)}","name":"photo.png","size":10}""")
                     }
+                    path.endsWith("/message") -> {
+                        messages += AsbJson.parseToJsonElement(request.body.readUtf8()) as JsonObject
+                        messageReply()
+                    }
+                    else -> MockResponse().setResponseCode(404)
                 }
             }
         }
+    }
+
+    @Before fun start() {
+        tls = server("paired")
         api = tls.api()
         model = SessionsViewModel(api, "Test PC")
     }
 
-    @After fun stop() = tls.shutdown()
+    @After fun stop() {
+        tls.shutdown()
+        other?.shutdown()
+    }
+
+    /** The open chat of a third machine, first on the paired PC. The result changes its engine to another one of the group. */
+    private fun showOnTwoEngines(): () -> Unit {
+        val peer = server("other").also { other = it }
+        val local = listOf(Endpoint("lan", "127.0.0.1"))
+        val second = Engine(peer.fingerprint.take(16), "Other PC", peer.port, peer.fingerprint, local)
+        api = AsbApi(MemoryPaths(local), tls.port, tls.fingerprint, "t".repeat(43), MemoryEngines(listOf(second)))
+        val row = Thread(id = "m:third:one", provider = "claude-desktop-code", canMessage = true, remote = true)
+        val engine = mutableStateOf("")
+        compose.setContent {
+            ChatLayers(row.id) { ChatScreen(api, engine.value, it, row, listOf(row), onBack = {}, requestModel = model) }
+        }
+        return {
+            engine.value = second.machineId
+            waitFor { "other chat" in requests }
+        }
+    }
+    private val photo = PickedAttachment("k1", "photo.png", 10L, readBytes = { ByteArray(10) })
+    private fun sent(name: String) = messages.map { it[name]!!.jsonPrimitive.content }
 
     @androidx.compose.runtime.Composable private fun OpenChat() {
         open.value?.let { id ->
@@ -108,6 +145,65 @@ class ChatMemoryUiTest {
         assertFalse(shown(MESSAGE_SENT))
     }
 
+    @Test fun aTextStaysInTheFieldWithTheKeyboardWhenTheEngineChanges() {
+        chatReply = { MockResponse().setBody(turns(1..30)) }
+        val changeEngine = showOnTwoEngines()
+        waitFor { shown("Made-up reply 30") }
+        field.performTextInput("Half a message")
+        field.assertIsFocused()
+        changeEngine()
+        waitFor { shown("Made-up reply 30") }
+        waitForField("Half a message")
+        field.assertIsFocused()
+        // The composer still has its place below the last turn.
+        val end = compose.onNodeWithText("Made-up reply 30").fetchSemanticsNode().boundsInRoot.bottom
+        assertTrue(end <= field.fetchSemanticsNode().boundsInRoot.top)
+    }
+
+    @Test fun aSendThatFailsAfterAnEngineChangeShowsRetryWhichGoesToTheNewEngineWithTheSameId() {
+        val gate = CountDownLatch(1)
+        messageReply = {
+            gate.await(20, TimeUnit.SECONDS)
+            MockResponse().setResponseCode(500).setBody("{}")
+        }
+        val changeEngine = showOnTwoEngines()
+        waitFor { "paired chat" in requests }
+        field.performTextInput("Send me once")
+        model.chats.draft("m:third:one").attach(api, "", listOf(photo), System::currentTimeMillis)
+        waitFor { model.chats.draft("m:third:one").composer.attachments.single().uploadedId != null }
+        send()
+        waitFor { messages.size == 1 }
+        changeEngine()
+        assertTrue(shown("Send me once"))
+        gate.countDown()
+        waitFor { shown(MESSAGE_FAILED) }
+        waitForField("Send me once")
+        messageReply = { MockResponse().setBody("""{"sent":true}""") }
+        send("Retry")
+        waitFor { shown(MESSAGE_SENT) }
+        assertEquals(listOf("paired files", "paired message", "other files", "other message"),
+            requests.filter { it.endsWith("files") || it.endsWith("message") })
+        assertEquals(1, sent("messageId").distinct().size)
+        // Each engine knows only the file that it took.
+        assertEquals(listOf("a", "b").map { it.repeat(32) }, messages.map { (it["files"] as JsonArray).single().jsonPrimitive.content })
+    }
+
+    @Test fun aSendDoesNotWaitForAnUploadToTheEngineBefore() {
+        uploadGate = CountDownLatch(1)
+        val changeEngine = showOnTwoEngines()
+        model.chats.draft("m:third:one").attach(api, "", listOf(photo), System::currentTimeMillis)
+        waitFor { "paired files" in requests }
+        changeEngine()
+        try {
+            send()
+            waitFor { messages.size == 1 }
+        } finally {
+            uploadGate.countDown()
+        }
+        assertEquals("other message", requests.last { it.endsWith("message") })
+        assertEquals("b".repeat(32), (messages.single()["files"] as JsonArray).single().jsonPrimitive.content)
+    }
+
     @Test fun aSendThatFailsWhileTheChatIsClosedComesBackWithRetryAndTheSameId() {
         val gate = CountDownLatch(1)
         messageReply = {
@@ -120,7 +216,7 @@ class ChatMemoryUiTest {
         waitFor { messages.size == 1 }
         reopen(null)
         gate.countDown()
-        waitFor { model.chats.draft("", "local_1").composer.status == ComposerStatus.Failed }
+        waitFor { model.chats.draft("local_1").composer.status == ComposerStatus.Failed }
         messageReply = { MockResponse().setBody("""{"sent":true}""") }
         reopen("local_1")
         waitForField("Send me once")
@@ -140,13 +236,13 @@ class ChatMemoryUiTest {
         field.performTextInput("Sent long ago")
         send()
         waitFor { messages.size == 1 }
-        val draft = model.chats.draft("", "local_1")
+        val draft = model.chats.draft("local_1")
         reopen(null)
         assertEquals(1, draft.pending.size)
         gate.countDown()
         waitFor { !draft.sends }
         assertTrue(draft.pending.isEmpty())
-        assertNotSame(draft, model.chats.draft("", "local_1"))
+        assertNotSame(draft, model.chats.draft("local_1"))
         // The newest turns no longer have the message.
         chatReply = { MockResponse().setBody(turns(1..30)) }
         reopen("local_1")
@@ -422,7 +518,7 @@ class ChatMemoryUiTest {
         send()
         waitFor { shown(MESSAGE_SENT) }
         compose.waitForIdle()
-        val draft = model.chats.draft("", "local_1")
+        val draft = model.chats.draft("local_1")
         assertEquals(1, draft.pending.size)
         fun light() = compose.onNodeWithText("First words").captureToImage().toPixelMap().let { map ->
             (0 until map.width).maxOf { x -> (0 until map.height).maxOf { y -> map[x, y].green } }
@@ -457,10 +553,10 @@ class ChatMemoryUiTest {
         chats.keep("", "3", ChatState(off = true), ChatHistory())
         assertNull(chats.lastRead("", "6"))
         assertNotNull(chats.lastRead("other", "1"))
-        chats.draft("", "local_1").composer = Composer("Private words")
+        chats.draft("local_1").composer = Composer("Private words")
         chats.clear()
         assertNull(chats.lastRead("other", "1"))
-        assertEquals("", chats.draft("", "local_1").composer.draft)
+        assertEquals("", chats.draft("local_1").composer.draft)
         // A read that ends late.
         read("1")
         assertNull(chats.lastRead("", "1"))

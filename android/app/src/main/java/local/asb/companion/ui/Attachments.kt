@@ -49,6 +49,7 @@ enum class AttachmentKind { Photo, File }
 /**
  * One file chosen by the user for the current draft. It uploads at the pick. The bytes are read on demand from the picker URI during
  * upload and never saved in app storage. [uploadedId] is kept for [ATTACHMENT_TTL_MS] (10 minutes), after which Send uploads again.
+ * Only [uploadedEngine] ("" is the paired PC) knows this ID, so Send to another engine uploads again too.
  */
 data class PickedAttachment(
     val key: String,
@@ -57,10 +58,11 @@ data class PickedAttachment(
     val readBytes: suspend () -> ByteArray?,
     val uploadedId: String? = null,
     val uploadedAtMs: Long = 0L,
+    val uploadedEngine: String = "",
     val progress: Float? = null,
 ) {
-    fun hasFreshUpload(nowMs: Long): Boolean =
-        uploadedId != null && nowMs >= uploadedAtMs && nowMs - uploadedAtMs < ATTACHMENT_TTL_MS
+    fun hasFreshUpload(nowMs: Long, engine: String = ""): Boolean =
+        uploadedId != null && uploadedEngine == engine && nowMs >= uploadedAtMs && nowMs - uploadedAtMs < ATTACHMENT_TTL_MS
 }
 
 /** Lowercase extension of [name] (without leading dot), or empty when none. */
