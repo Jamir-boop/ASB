@@ -7,11 +7,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import local.asb.companion.data.ChatAttachment
 import local.asb.companion.data.ChatTurn
 import local.asb.companion.net.AsbApi
@@ -23,6 +28,8 @@ import local.asb.companion.net.UploadReply
  */
 internal class ChatMemory(val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)) {
     private val drafts = mutableMapOf<Pair<String, String>, ChatDraft>()
+    /** Held by the one upload of the phone that runs. */
+    val uploading = Mutex()
     /** The chats that were read last, the newest at the end. */
     private val lastRead = LinkedHashMap<Pair<String, String>, LastRead>()
 
@@ -45,7 +52,7 @@ internal class ChatMemory(val scope: CoroutineScope = CoroutineScope(SupervisorJ
         }
     }
 
-    fun draft(engine: String, id: String): ChatDraft = drafts.getOrPut(engine to id) { ChatDraft(scope, engine, id) }
+    fun draft(engine: String, id: String): ChatDraft = drafts.getOrPut(engine to id) { ChatDraft(this, engine, id) }
 
     /** The screen of the chat closed: only an unsent text and a running send stay. */
     fun left(engine: String, id: String) {
@@ -68,7 +75,7 @@ private const val LAST_READ_LIMIT = 5
 internal data class LastRead(val state: ChatState, val history: ChatHistory)
 
 /** The unsent message of one chat, and its send. One send of a chat runs at a time. */
-internal class ChatDraft(private val scope: CoroutineScope, private val engine: String, private val id: String) {
+internal class ChatDraft(private val memory: ChatMemory, private val engine: String, private val id: String) {
     var composer by mutableStateOf(Composer())
     var field by mutableStateOf(TextFieldValue())
     var mention by mutableStateOf(Mention())
@@ -86,6 +93,8 @@ internal class ChatDraft(private val scope: CoroutineScope, private val engine: 
         private set
     /** After a Sent reply the next read goes to the end too, so the new phone turn shows (not after Failed or Refused). */
     var followSendId: String? = null
+    /** The uploads that run or wait, by file key. */
+    private val uploads = mutableMapOf<String, Deferred<String?>>()
 
     val sends: Boolean get() = outgoing != null || composer.locked
     val isEmpty: Boolean get() = !sends && unsent.isEmpty() && composer.draft.isEmpty() && composer.attachments.isEmpty()
@@ -107,13 +116,13 @@ internal class ChatDraft(private val scope: CoroutineScope, private val engine: 
         // This is display only: the message ID and Retry do not change.
         val shown = if (readable) pendingPhoneTurn(attempt.draft,
             attempt.attachments.map { ChatAttachment(it.name, it.size.coerceAtLeast(0)) }, turns) else null
-        val again = attempt in unsent
-        if (again) unsent -= attempt else if (readable) clearField()
+        val again = unsent.any { it.messageId == attempt.messageId }
+        if (again) removeUnsent(attempt) else if (readable) clearField()
         val freesField = readable || again
         if (freesField) outgoing = started else composer = started
         shown?.let { pending += it }
         mention = Mention()
-        scope.launch {
+        memory.scope.launch {
             val ended = deliver(api, clock)
             outgoing = null
             if (ended.status == ComposerStatus.Sent) {
@@ -129,7 +138,7 @@ internal class ChatDraft(private val scope: CoroutineScope, private val engine: 
         }
     }
 
-    fun removeUnsent(attempt: Composer) { unsent -= attempt }
+    fun removeUnsent(attempt: Composer) { unsent = unsent.filterNot { it.messageId == attempt.messageId } }
 
     /** The chat shows [turns]: the real turn replaces a pending one, and a not-confirmed message in it is Sent, with no new request. */
     fun showsTurns(turns: List<ChatTurn>) {
@@ -142,36 +151,74 @@ internal class ChatDraft(private val scope: CoroutineScope, private val engine: 
         }
     }
 
-    private suspend fun deliver(api: AsbApi, clock: () -> Long): Composer {
-        val fileIds = mutableListOf<String>()
-        for (item in sending().attachments) {
-            if (item.hasFreshUpload(clock())) {
-                fileIds += item.uploadedId!!
-                continue
-            }
-            changeSending { it.attachmentProgress(item.key, 0f) }
-            val bytes = item.readBytes()
-            if (bytes == null || bytes.isEmpty() || bytes.size > MAX_ATTACHMENT_BYTES) return sending().uploadFailed(
-                if (bytes != null && bytes.size > MAX_ATTACHMENT_BYTES) ATTACH_TOO_LARGE_LINE else ATTACH_UPLOAD_FAILED)
-            val uploaded = api.uploadFile(engine, item.name, bytes) { ratio ->
-                scope.launch { changeSending { it.attachmentProgress(item.key, ratio) } }
-            }
-            when (uploaded) {
-                is UploadReply.Uploaded -> {
-                    changeSending { it.attachmentUploaded(item.key, uploaded.fileId, clock()) }
-                    fileIds += uploaded.fileId
-                }
-                is UploadReply.Failed -> return sending().uploadFailed(uploaded.message)
+    /** Adds picked files. Each one uploads at once, so Send waits only for what is not complete. */
+    fun attach(api: AsbApi, items: List<PickedAttachment>, clock: () -> Long) {
+        val before = composer.attachments
+        composer = composer.addAttachments(items)
+        for (item in composer.attachments - before.toSet()) {
+            val upload = upload(api, item, clock)
+            memory.scope.launch {
+                val error = upload.await() ?: return@launch
+                // After Send the error is the one of the send.
+                if (!composer.locked && composer.attachments.any { it.key == item.key }) composer = composer.uploadFailed(error)
             }
         }
-        val attempt = sending()
-        return attempt.replied(api.sendMessage(id, attempt.messageId, attempt.draft, engine, fileIds))
     }
 
-    private fun sending(): Composer = outgoing ?: composer
+    /** Removes a file from the draft and stops its upload. */
+    fun removeAttachment(key: String) {
+        if (composer.locked) return
+        uploads.remove(key)?.cancel()
+        composer = composer.removeAttachment(key)
+    }
 
-    private fun changeSending(change: (Composer) -> Composer) {
-        outgoing?.let { outgoing = change(it) } ?: run { composer = change(composer) }
+    private suspend fun deliver(api: AsbApi, clock: () -> Long): Composer {
+        fun attempt() = outgoing ?: composer
+        val files = attempt().attachments.indices
+        for (index in files) {
+            val item = attempt().attachments[index]
+            if (item.hasFreshUpload(clock())) continue
+            (uploads[item.key] ?: upload(api, item, clock)).await()?.let { return attempt().uploadFailed(it) }
+        }
+        val ready = attempt()
+        return ready.replied(api.sendMessage(id, ready.messageId, ready.draft, engine, ready.attachments.mapNotNull { it.uploadedId }))
+    }
+
+    /** Uploads [item] when no other upload of the phone runs: the PC takes one at a time. Gives the error text, or null. */
+    private fun upload(api: AsbApi, item: PickedAttachment, clock: () -> Long): Deferred<String?> {
+        // Lazy, so that it is in the map before it runs and its end removes it.
+        val upload = memory.scope.async(start = CoroutineStart.LAZY) {
+            try {
+                memory.uploading.withLock {
+                    change { it.attachmentProgress(item.key, 0f) }
+                    val bytes = item.readBytes()
+                    if (bytes != null && bytes.size > MAX_ATTACHMENT_BYTES) return@async ATTACH_TOO_LARGE_LINE
+                    if (bytes == null || bytes.isEmpty()) return@async ATTACH_UPLOAD_FAILED
+                    val reply = api.uploadFile(engine, item.name, bytes) { ratio ->
+                        memory.scope.launch { change { it.attachmentProgress(item.key, ratio) } }
+                    }
+                    when (reply) {
+                        is UploadReply.Uploaded -> {
+                            change { it.attachmentUploaded(item.key, reply.fileId, clock()) }
+                            null
+                        }
+                        is UploadReply.Failed -> reply.message.ifBlank { ATTACH_UPLOAD_FAILED }
+                    }
+                }
+            } finally {
+                uploads -= item.key
+            }
+        }
+        uploads[item.key] = upload
+        upload.start()
+        return upload
+    }
+
+    /** A file can go from the field to a send while it uploads, so each text gets the change; the file key selects its file. */
+    private fun change(edit: (Composer) -> Composer) {
+        composer = edit(composer)
+        outgoing = outgoing?.let(edit)
+        unsent = unsent.map(edit)
     }
 
     /** The text of a failed [attempt] goes back into an empty field. With a new text in the field, both texts stay. */

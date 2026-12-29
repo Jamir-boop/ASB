@@ -237,6 +237,8 @@ class ChatScreenUiTest {
         compose.onNodeWithContentDescription("Send").performClick()
         try {
             compose.waitUntil(20_000) { uploads.isNotEmpty() }
+            // The turn shows before the upload ends.
+            assertTrue(textShown(ATTACHMENTS_ON_PC))
             visible.value = false
             compose.onNode(hasSetTextAction()).assertDoesNotExist()
         } finally {
@@ -306,6 +308,38 @@ class ChatScreenUiTest {
         assertTrue(textShown("photo.png, 12 B"))
     }
 
+    @Test fun aPickedFileUploadsBeforeSendOneAtATimeAndRemoveStopsIt() {
+        files = true
+        chatBody = textChat
+        val gate = CountDownLatch(1)
+        uploadGate = gate
+        show(shown = row.copy(canAttach = true), pickAttachments = { _, deliver ->
+            deliver(listOf(
+                PickedAttachment("k1", "one.png", 10L, readBytes = { ByteArray(10) { 1 } }),
+                PickedAttachment("k2", "two.txt", 12L, readBytes = { ByteArray(12) { 2 } }),
+            ))
+        })
+        compose.waitUntil(20_000) { descriptionShown("Attach file") }
+        compose.onNodeWithContentDescription("Attach file").performClick()
+        compose.onNodeWithText("File").performClick()
+        try {
+            compose.waitUntil(20_000) { uploads.size == 1 && textShown("one.png, 10 B · 100%") }
+            assertTrue(textShown("two.txt, 12 B"))
+            compose.onNodeWithContentDescription("Remove one.png").performClick()
+            // The PC still holds the first file, so the second one can start only after the first one stopped.
+            compose.waitUntil(20_000) { uploads.size == 2 }
+        } finally {
+            gate.countDown()
+        }
+        compose.waitUntil(20_000) { textShown("two.txt, 12 B") }
+        assertEquals(listOf("one.png", "two.txt"), uploads.map { it.getHeader("X-ASB-File-Name") })
+        assertEquals(0, messages.size)
+        compose.onNodeWithContentDescription("Send").performClick()
+        compose.waitUntil(20_000) { messages.isNotEmpty() }
+        assertEquals(2, uploads.size)
+        assertEquals(1, (requestBodyJson(messages.single())["files"] as JsonArray).size)
+    }
+
     @Test fun attachButtonStaysHiddenWhenHelloFilesIsFalse() {
         files = false
         chatBody = textChat
@@ -332,9 +366,9 @@ class ChatScreenUiTest {
         compose.onNode(hasSetTextAction()).performTextInput("Check both")
         compose.onNodeWithContentDescription("Attach file").performClick()
         compose.onNodeWithText("File").performClick()
-        compose.waitUntil(20_000) { textShown("one.png, 10 B") && textShown("two.txt, 12 B") }
-        compose.onNodeWithContentDescription("Send").performClick()
+        // The files upload at the pick, so the refusal shows before Send.
         compose.waitUntil(20_000) { textShown("Too many files. Try again in a minute.") }
+        assertTrue(textShown("one.png, 10 B") && textShown("two.txt, 12 B"))
         assertEquals(2, uploads.size)
         assertEquals(0, messages.size)
         compose.onNode(hasSetTextAction()).assertTextContains("Check both", substring = true)

@@ -644,7 +644,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
         // The files stay longer than this screen, so they hold the application and not the activity.
         if (uris.isNotEmpty()) chats.scope.launch {
             val picked = resolvePickedUris(context.applicationContext, uris)
-            draft.composer = draft.composer.addAttachments(picked)
+            draft.attach(api, picked, clock)
         }
     }
     // System photo picker (images) and document picker (other types): no storage permission, no camera in v1.
@@ -655,7 +655,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
         if (composer.attachments.size >= MAX_ATTACHMENT_COUNT) {
             composer = composer.copy(attachNote = ATTACH_LIMIT_LINE)
         } else if (pickAttachments != null) {
-            pickAttachments(kind) { picked -> composer = composer.addAttachments(picked) }
+            pickAttachments(kind) { picked -> draft.attach(api, picked, clock) }
         } else {
             when (kind) {
                 AttachmentKind.Photo -> photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
@@ -810,7 +810,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                     messageLabel = if (row.question != null && questionKey != null) "Message (not the answer)" else "Message",
                     cannotReachPc = failureNotice != null && reply != null, onDismissMention = dismissMention,
                     attach = filesAvailable && row.canAttach, onAttach = onAttach,
-                    onRemoveAttachment = { key -> composer = composer.removeAttachment(key) },
+                    onRemoveAttachment = draft::removeAttachment,
                     showRefusalOpen = canOpenLocalChatOnPc(row), openingOnPc = opening, openOnPcNote = openNote, onOpenOnPc = runOpenOnPc,
                     onField = {
                     val edit = chatEdit(composer, mention, it, sessions)

@@ -186,7 +186,7 @@ data class Composer(
     }
 
     fun attachmentProgress(key: String, progress: Float?): Composer =
-        if (!locked) this else copy(attachments = attachments.map {
+        copy(attachments = attachments.map {
             if (it.key == key && it.uploadedId == null) it.copy(progress = progress) else it
         })
 

@@ -336,6 +336,9 @@ message ID. The send waits up to 35 s for the reply, above the PC's 25 s call to
 another machine of the group. When the PC sets `files` in `hello` and the row has
 `canAttach: true`, the `+` button inside the field on the left opens the `Attach`
 menu. It shows `Up to 4 files, 10 MiB each` and the `Photo` and `File` pickers.
+A picked file uploads at once, one file at a time, and its chip shows the progress.
+`Send` waits only for the files that are not complete. Remove a chip to stop its
+upload. The PC keeps an unsent file for 10 minutes. After that, `Send` uploads it again.
 
 The field no longer shows a mention hint. Type `@` to open a list above the field
 with a `Tap a session to insert · N matches` header and a
