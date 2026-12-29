@@ -512,17 +512,72 @@ class SessionsViewModelTest {
         model.action("one", "open")
         model.action("two", "mark-read")
         assertEquals(setOf("one", "two"), model.state.value.busyIds)
-        await { server.requestCount == 2 }
-        assertEquals("/phone/v1/threads/one/open", server.takeRequest().path)
-        assertEquals(2, server.requestCount)
+        // The other row does not wait for the slow action of the first one.
+        await { model.state.value.busyIds == setOf("one") }
+        assertEquals(4, server.requestCount)
         release.countDown()
-        await { model.state.value.dashboard?.generatedAtMs == 3L }
-        assertTrue(model.state.value.busyIds.isEmpty())
+        await { model.state.value.busyIds.isEmpty() }
+        assertEquals(3L, model.state.value.dashboard?.generatedAtMs)
         assertEquals("Opened on Test PC", model.state.value.banner)
-        assertEquals("/phone/v1/dashboard", server.takeRequest().path)
-        assertEquals("/phone/v1/threads/two/mark-read", server.takeRequest().path)
-        assertEquals("/phone/v1/dashboard", server.takeRequest().path)
+        assertEquals(mapOf("/phone/v1/threads/one/open" to 1, "/phone/v1/threads/two/mark-read" to 1, "/phone/v1/dashboard" to 2),
+            List(4) { server.takeRequest().path }.groupingBy { it }.eachCount())
         assertEquals(5, server.requestCount)
+    }
+
+    @Test fun actionsAndAnswersGoOutAtOnceWhileAListReadRuns() = runBlocking {
+        val question = PhoneQuestion("a".repeat(32), listOf(QuestionItem("Pick one?", "", listOf(QuestionOption("A")))))
+        val dashboard = Dashboard(1, threads = listOf(
+            Thread(id = "first", title = "visible first", state = "idle", pinned = true, pinIndex = 0),
+            Thread(id = "last", title = "visible last", state = "idle", pinned = true, pinIndex = 1),
+            Thread(id = "asks", question = question),
+        ))
+        val mutex = Mutex()
+        val model = model(mutex)
+        load(model, dashboard)
+        // A running list read holds the lock.
+        assertTrue(mutex.tryLock())
+        server.enqueue(MockResponse().setBody("{}"))
+        model.action("last", "pin-up")
+        // The order of the tap counts, not the filter that comes before the request.
+        model.setFilter(Filter(query = "last"))
+        await { server.requestCount == 2 }
+        val move = server.takeRequest()
+        assertEquals("/phone/v1/threads/last/move-pin", move.path)
+        assertEquals("{\"targetId\":\"first\",\"placement\":\"before\"}", move.body.readUtf8())
+        var reply: AnswerReply? = null
+        server.enqueue(MockResponse().setBody("""{"answered":true}"""))
+        model.answer("asks", question.requestId, listOf(PhoneAnswer(listOf("A")))) { reply = it }
+        await { reply != null }
+        assertEquals(AnswerReply.Sent, reply)
+        assertEquals("/phone/v1/threads/asks/answer", server.takeRequest().path)
+        // Each row stays busy until the list read after its request.
+        assertEquals(setOf("last", "asks"), model.state.value.busyIds)
+        repeat(2) { server.enqueue(response(dashboard.copy(generatedAtMs = 2))) }
+        mutex.unlock()
+        await { model.state.value.busyIds.isEmpty() }
+        assertEquals(2L, model.state.value.dashboard?.generatedAtMs)
+        repeat(2) { assertEquals("/phone/v1/dashboard", server.takeRequest().path) }
+    }
+
+    @Test fun anActionAfterANetworkChangeLetsTheRunningReadFindTheAddress() = runBlocking {
+        val dashboard = Dashboard(1, threads = listOf(Thread(id = "one")))
+        val mutex = Mutex()
+        val paths = MemoryPaths(listOf(Endpoint("lan", "127.0.0.2"), Endpoint("zerotier", "127.0.0.1")))
+        val model = model(mutex, paths = paths)
+        load(model, dashboard)
+        paths.current = null
+        assertTrue(mutex.tryLock())
+        model.action("one", "mark-unread")
+        scheduler.runCurrent()
+        assertEquals(1, server.requestCount)
+        // The running read finds the address; the action goes there and not to the dead home address.
+        paths.current = Endpoint("zerotier", "127.0.0.1")
+        server.enqueue(MockResponse().setBody("{}"))
+        server.enqueue(response(dashboard))
+        mutex.unlock()
+        await { model.state.value.busyIds.isEmpty() }
+        assertEquals("/phone/v1/threads/one/mark-unread", server.takeRequest().path)
+        assertEquals(emptyMap<String, String>(), model.state.value.actionErrors)
     }
 
     @Test fun aRowStaysBusyUntilTheBoardRefreshAfterItsAction() = runBlocking {

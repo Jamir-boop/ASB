@@ -14,6 +14,8 @@ import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonObject
@@ -178,6 +180,12 @@ class AsbApi(
 
     /** The endpoint that answered last on the current engine, or null before the first answer on this network. */
     val endpoint: Endpoint? get() = if (engines.current.isEmpty()) paths.current else engines.endpoint
+
+    /**
+     * A POST tries one address only. After a network change no address has answered yet, so it lets the list read that holds
+     * [listLock] find one; with a known address it does not wait.
+     */
+    suspend fun awaitAddress(listLock: Mutex) { if (endpoint == null) listLock.withLock {} }
 
     /** The engine that answered last; "" is the paired engine. */
     val engine: String get() = engines.current

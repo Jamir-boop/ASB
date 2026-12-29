@@ -104,6 +104,11 @@ pairing starts; an old response cannot save credentials into that new flow.
 Each pairing gets its own session ViewModel and API. The session screen owns
 the lifecycle polling loop. Foreground dashboard reads share a mutex with
 baseline updates; only the current, resumed pairing can save that baseline.
+An action or an answer does not wait for that mutex, also from a notification.
+It uses the engine and the row order at the time of the tap. Its row stays busy
+until the list read after it ends. Two answers of one row go out one after the
+other. After a network change, an action waits until the running read finds an
+address, because an action tries only one address.
 
 ## Live notification
 

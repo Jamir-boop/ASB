@@ -171,39 +171,37 @@ class SessionsViewModel(
             mutableState.update { it.copy(banner = banner) }
             return
         }
+        // The tap decides the engine and, for a pin move, the order that the user saw.
+        val engine = state.value.engine
+        var apiAction = action
+        var payload = body
+        if (action == "pin-up" || action == "pin-down") {
+            val direction = if (action == "pin-up") "up" else "down"
+            val visible = filteredRows(state.value.dashboard?.threads.orEmpty(), state.value.filter)
+            payload = pinMoveBody(visible, id, direction) ?: run {
+                mutableState.update { it.copy(banner = if (direction == "up") "Already first" else "Already last") }
+                return
+            }
+            apiAction = "move-pin"
+        }
         mutableState.update { it.copy(busyIds = it.busyIds + id,
             openingIds = if (action == "open") it.openingIds + id else it.openingIds) }
         viewModelScope.launch {
             try {
-                notificationMutex.withLock {
-                    if (state.value.revoked) return@withLock
-                    var apiAction = action
-                    var payload = body
-                    if (action == "pin-up" || action == "pin-down") {
-                        val direction = if (action == "pin-up") "up" else "down"
-                        val visible = filteredRows(state.value.dashboard?.threads.orEmpty(), state.value.filter)
-                        payload = pinMoveBody(visible, id, direction) ?: run {
-                            mutableState.update { it.copy(banner = if (direction == "up") "Already first" else "Already last") }
-                            return@withLock
-                        }
-                        apiAction = "move-pin"
+                api.awaitAddress(notificationMutex)
+                val reply = api.action(id, apiAction, payload, engine)
+                currentCoroutineContext().ensureActive()
+                if (action == "open") {
+                    if (reply["opened"] != JsonPrimitive(true)) {
+                        throw AsbError.Server("ASB did not open this session. Try again.")
                     }
-                    val reply = api.action(id, apiAction, payload, state.value.engine)
-                    currentCoroutineContext().ensureActive()
-                    if (action == "open") {
-                        if (reply["opened"] != JsonPrimitive(true)) {
-                            throw AsbError.Server("ASB did not open this session. Try again.")
-                        }
-                        mutableState.update { it.copy(banner = "Opened on ${api.engineName(state.value.engine) ?: serverName}") }
-                    }
-                    // The row stays busy until the board refresh below, so its controls never act on the old row.
-                    // The snackbar of the old failure closes with the row's error.
-                    mutableState.update { it.copy(openingIds = it.openingIds - id, actionErrors = it.actionErrors - id,
-                        lastError = it.lastError.takeIf { e -> e != it.actionErrors[id] }) }
-                    if (action == "mark-read") confirmRead(id)
-                    etag = null
-                    fetchDashboard()
+                    mutableState.update { it.copy(banner = "Opened on ${api.engineName(engine) ?: serverName}") }
                 }
+                // The snackbar of the old failure closes with the row's error.
+                mutableState.update { it.copy(openingIds = it.openingIds - id, actionErrors = it.actionErrors - id,
+                    lastError = it.lastError.takeIf { e -> e != it.actionErrors[id] }) }
+                if (action == "mark-read") confirmRead(id)
+                readAfterPost()
             } catch (cause: AsbError) {
                 currentCoroutineContext().ensureActive()
                 showError(cause)
@@ -212,6 +210,15 @@ class SessionsViewModel(
                 mutableState.update { it.copy(busyIds = it.busyIds - id, openingIds = it.openingIds - id) }
             }
         }
+    }
+
+    /**
+     * The list read after a POST. The POST itself does not wait for the lock. The row stays busy until this read ends, so its
+     * controls never act on the old row, also when an older read was in flight.
+     */
+    private suspend fun readAfterPost() = notificationMutex.withLock {
+        etag = null
+        fetchDashboard()
     }
 
     /**
@@ -229,6 +236,8 @@ class SessionsViewModel(
 
     // The answers in flight, request ID -> row ID: a row with two cards sends both answers, each once.
     private val answering = mutableMapOf<String, String>()
+    // Row ID -> the lock that sends the answers of one row one after the other.
+    private val answerTurns = mutableMapOf<String, Mutex>()
 
     private fun sendAnswer(id: String, requestId: String, resultOnCard: (() -> Boolean)?, onError: (String) -> Unit,
                            done: (AnswerReply?) -> Unit, banner: (AnswerReply) -> String?,
@@ -237,12 +246,15 @@ class SessionsViewModel(
         if (state.value.revoked || requestId in answering || (id in state.value.busyIds && id !in answering.values)) { done(null); return }
         answering[requestId] = id
         mutableState.update { it.copy(busyIds = it.busyIds + id) }
+        val engine = state.value.engine
+        val turn = answerTurns.getOrPut(id) { Mutex() }
         viewModelScope.launch {
             var replied = false
             try {
-                notificationMutex.withLock {
-                    if (state.value.revoked) return@withLock
-                    val reply = call(state.value.engine)
+                turn.withLock {
+                    if (state.value.revoked) return@launch
+                    api.awaitAddress(notificationMutex)
+                    val reply = call(engine)
                     currentCoroutineContext().ensureActive()
                     // The inspector can close after a reply. In chat the result stays on the card instead.
                     if (resultOnCard?.invoke() != true) {
@@ -257,9 +269,8 @@ class SessionsViewModel(
                         lastError = it.lastError.takeIf { e -> e != it.actionErrors[id] }) }
                     replied = true
                     done(reply)
-                    etag = null
-                    fetchDashboard()
                 }
+                readAfterPost()
             } catch (cause: AsbError) {
                 currentCoroutineContext().ensureActive()
                 if (resultOnCard?.invoke() == true && cause !== AsbError.NotPaired) {
@@ -271,7 +282,10 @@ class SessionsViewModel(
             } finally {
                 if (!replied) done(null)
                 answering.remove(requestId)
-                if (id !in answering.values) mutableState.update { it.copy(busyIds = it.busyIds - id) }
+                if (id !in answering.values) {
+                    answerTurns.remove(id)
+                    mutableState.update { it.copy(busyIds = it.busyIds - id) }
+                }
             }
         }
     }

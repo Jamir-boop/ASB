@@ -54,4 +54,35 @@ class NotificationTokenTest {
             tls.shutdown()
         }
     }
+
+    @Test fun notificationReadGoesOutWhileAListReadHoldsTheLock() {
+        val app = ApplicationProvider.getApplicationContext<NotificationTokenApp>()
+        val tls = TlsTestServer.start()
+        try {
+            val deviceId = "012345abcdef"
+            app.preferences.values.putAll(mapOf("token" to "t".repeat(43), "endpoints" to """[{"kind":"lan","address":"127.0.0.1"}]""",
+                "currentEndpoint" to """{"kind":"lan","address":"127.0.0.1"}""", "port" to tls.port, "fingerprint" to tls.fingerprint,
+                "deviceId" to deviceId))
+            app.store.saveBaselineIfPaired("t".repeat(43), """{"one":{"bits":$BIT_DONE}}""", "")
+            tls.server.enqueue(MockResponse().setBody("""{"thread":{"id":"one"}}"""))
+            assertTrue(app.notificationMutex.tryLock())
+            app.sendBroadcast(Intent(app, ActionReceiver::class.java).setAction(ACTION_NOTIFICATION)
+                .putExtra("id", "one").putExtra("action", "mark-read").putExtra("kind", BIT_DONE)
+                .putExtra("notificationId", notificationId("one", BIT_DONE)).putExtra("deviceId", deviceId))
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals("/phone/v1/threads/one/mark-read", tls.server.takeRequest(5, TimeUnit.SECONDS)?.path)
+            fun bits() = app.store.loadBaselineIfPaired("t".repeat(43), "")!!.getValue("one").bits
+            // The marks wait for the running read, which still has the old row.
+            assertEquals(BIT_DONE, bits())
+            app.notificationMutex.unlock()
+            val endMs = System.currentTimeMillis() + 5_000
+            while (bits() != 0 && System.currentTimeMillis() < endMs) {
+                shadowOf(Looper.getMainLooper()).idle()
+                java.lang.Thread.yield()
+            }
+            assertEquals(0, bits())
+        } finally {
+            tls.shutdown()
+        }
+    }
 }
