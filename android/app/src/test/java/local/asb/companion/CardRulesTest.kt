@@ -36,6 +36,7 @@ import local.asb.companion.ui.comfortableCardHeight
 import local.asb.companion.ui.compactRowHeight
 import local.asb.companion.ui.openLabel
 import local.asb.companion.ui.openReason
+import local.asb.companion.ui.movedRows
 import local.asb.companion.ui.packColumns
 import local.asb.companion.ui.panelReason
 import local.asb.companion.ui.providerMarkTint
@@ -303,5 +304,19 @@ class CardRulesTest {
         val unknown = idle.copy(state = "unknown")
         assertTrue(quietRow(unknown, true, false, now))
         assertFalse(quietRow(unknown.copy(alert = true), true, false, now))
+    }
+
+    @Test fun onlyRowsOutOfTheLongestOrderedRunMove() {
+        fun moved(before: String, after: String) =
+            movedRows(before.withIndex().associate { "${it.value}" to it.index }, after.map { "$it" }).sorted().joinToString("")
+        assertEquals("e", moved("abcde", "eabcd"))
+        assertEquals("a", moved("abcde", "bcdea"))
+        assertEquals("bd", moved("abcdef", "adcefb"))
+        // New rows count as moved; removed rows move no other row.
+        assertEquals("x", moved("abc", "axbc"))
+        assertEquals("", moved("abcde", "bd"))
+        assertEquals("", moved("abc", "abc"))
+        // The first list, also after an empty one, shows with no motion.
+        assertEquals("", moved("", "abc"))
     }
 }

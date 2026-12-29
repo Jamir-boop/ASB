@@ -157,46 +157,71 @@ class MotionUiTest {
         assertFalse(detailAlive)
     }
 
-    @Test fun reversalAndInsertionSnapButRemovalSlides() {
-        val first = listOf("a", "b", "c").map { Thread(id = it) }
+    @Test fun movedAndNewCardsCoverTheCardsThatSlide() {
+        val first = listOf("a", "b", "c", "d")
         var rows by mutableStateOf(first)
+        var filter by mutableStateOf(Filter())
+        lateinit var moves: CardMoves
         show {
-            val reordered = rememberReorderedRows(rows.indices.associateBy { rows[it].id })
-            LazyColumn(Modifier.background(Color.Black)) {
-                items(rows, key = { it.id }) {
-                    Text(it.id, cardMotion(it.id in reordered)
-                        .height(50.dp).fillMaxWidth().background(Color.White))
+            // A light under the list, as the message canvas.
+            Box(Modifier.fillMaxSize().background(Color.Red))
+            moves = rememberCardMoves(rows.withIndex().associate { it.value to it.index }, filter, rememberReducedMotion())
+            LazyColumn(Modifier.cardLayer(moves)) {
+                items(rows, key = { it }) { id ->
+                    // Each card has its white text in a column of its own, and no fill.
+                    Box(cardMotion(moves, id).height(50.dp).fillMaxWidth().testTag(id)) {
+                        Box(Modifier.offset(x = (id[0] - 'a').dp * 20).size(10.dp, 50.dp).background(Color.White))
+                    }
                 }
             }
         }
-        fun top() = compose.onNodeWithText("c").fetchSemanticsNode().boundsInRoot.top
-        rows = first.reversed()
+        fun tops() = rows.map { compose.onNodeWithTag(it).fetchSemanticsNode().boundsInRoot.top }
+        fun rest() = rows.indices.map { it * 50f }
+        assertTrue(moves.raised.isEmpty())
+
+        rows = listOf("d", "a", "b", "c")
         frame()
-        assertEquals(0f, top(), 0f)
-        frame()
-        rows = rows.take(1) + Thread(id = "new") + rows.drop(1)
-        fun middle() = compose.onNodeWithText("b").fetchSemanticsNode().boundsInRoot.top
-        frame()
-        assertEquals(100f, middle(), 0f)
-        assertEquals(Color.White, pixel(120, 75))
-        frame(192)
-        rows = first.reversed()
+        assertEquals(listOf(0f, 0f, 50f, 100f), tops())
+        // The text of d shows at once. The text of a is under d and does not show, but the light does.
+        assertEquals(Color.White, pixel(65, 25))
+        assertEquals(Color.Red, pixel(5, 25))
         frame(96)
-        assertTrue("middle=${middle()}", middle() > 50f && middle() < 100f)
-        frame(500)
-        rows = rows.take(1) + listOf(Thread(id = "q", questionAttention = true), Thread(id = "a2", actionRequired = true)) + rows.drop(1)
+        val slide = tops()
+        assertTrue("$slide", slide[0] == 0f && slide[1] > 0f && slide[1] < 50f)
+        assertEquals(slide[1] + 50f, slide[2], 1f)
+        assertEquals(Color.Red, pixel(5, 48))
+
+        // During the slide, a new card shows at its place over a, which slides on from its place now.
+        rows = listOf("d", "e", "a", "b", "c")
         frame()
-        assertEquals(Color.White, pixel(120, 75))
-        assertEquals(Color.White, pixel(120, 125))
+        assertEquals(50f, tops()[1], 0f)
+        assertEquals(Color.White, pixel(85, 75))
+        assertTrue("${tops()}", tops()[2] < 60f)
+        assertEquals(Color.Red, pixel(5, 75))
+        frame(900)
+        assertEquals(rest(), tops())
+        assertTrue(moves.raised.isEmpty())
+
+        // A removed card goes at once and the others close the gap.
+        rows = rows - "d"
+        frame(96)
+        assertTrue("${tops()}", tops()[0] > 0f && tops()[0] < 50f)
+        assertTrue(moves.raised.isEmpty())
+        frame(500)
+
+        // A filter change and animations off show the new order at once.
+        filter = Filter(query = "a")
+        rows = listOf("c", "a", "b")
+        frame()
+        assertEquals(rest(), tops())
+        assertTrue(moves.raised.isEmpty())
+        frame()
         motion(0f)
         frame(64)
-        rows = first.reversed()
-        frame(64)
-        assertEquals(50f, middle(), 0f)
-        rows = rows.take(1) + Thread(id = "new") + rows.drop(1)
-        frame(64)
-        assertEquals(100f, middle(), 0f)
-        assertEquals(Color.White, pixel(120, 75))
+        rows = listOf("new", "b", "c")
+        frame()
+        assertEquals(rest(), tops())
+        assertTrue(moves.raised.isEmpty())
     }
 
     private val peers = listOf(Thread(id = "a", title = "Sketch"), Thread(id = "b", title = "Print")).associateBy { it.id }

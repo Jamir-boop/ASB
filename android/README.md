@@ -567,9 +567,12 @@ match the search and filters.` with a `Clear search and filters` button. When
 the PC removed the phone, the screen says `studio-pc removed this phone.`, how
 to make a new pairing link on the PC, and `Pair again`.
 
-Cards move to new places with a critically damped spring of about 350 ms. New
-cards fade in, and removed cards go at once. A press shows the palette
-highlight. A view change or a new column layout shows at once, with no motion.
+When the order changes, the cards that keep their order slide to their new
+places with a critically damped spring of about 350 ms. A card that moves
+between them, or a new card, shows at its final place at once, and the sliding
+cards go under it. Removed cards go at once. A press shows the palette
+highlight. The first list, a view change, a new column layout, and a search or
+filter change show at once, with no motion.
 When Android animations are off, all motion is instant.
 
 The app has its own QR scanner and uses no Google Play services. Scan QR code

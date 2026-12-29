@@ -579,6 +579,24 @@ fun keepIndexOnChange(previousKeys: List<Any>?, keys: List<Any>, scrolling: Bool
     previousKeys != null && !scrolling && previousKeys != keys
 
 /**
+ * The rows that a change of the list puts at another place among the others: all but the longest run of rows that keep their
+ * order, and the new rows. The rows not in it can slide with no crossing. A first list has none.
+ */
+fun movedRows(previous: Map<String, Int>, ids: Collection<String>): Set<String> {
+    if (previous.isEmpty()) return emptySet()
+    // The last row of the best run of each length, and the row before each row in its run.
+    val ends = mutableListOf<String>()
+    val before = mutableMapOf<String, String?>()
+    for (id in ids) {
+        val place = previous[id] ?: continue
+        val length = ends.binarySearchBy(place) { previous.getValue(it) }.let { if (it < 0) -it - 1 else it }
+        before[id] = ends.getOrNull(length - 1)
+        if (length < ends.size) ends[length] = id else ends += id
+    }
+    return ids.toSet() - generateSequence(ends.lastOrNull()) { before[it] }.toSet()
+}
+
+/**
  * The first visible index and scroll offset after the items before the first row ([oldLead] before, [newLead] after)
  * change. A list at the top stays at the top, so a new warning shows. A row first keeps its row slot and offset. A
  * leading item first that is still a leading item ([keptIndex] is its new index, or -1 when it is gone) keeps its

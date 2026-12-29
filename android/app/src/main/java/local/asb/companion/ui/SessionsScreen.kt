@@ -61,6 +61,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import kotlinx.coroutines.launch
 import local.asb.companion.data.Palette
 import local.asb.companion.data.displaySourceColor
@@ -318,7 +319,6 @@ fun SessionsScreen(
     val hiddenRows = allRows.size - rows.size
     val rowsById = remember(rows) { rows.associateBy { it.id } }
     val rowIndexes = remember(rows) { rows.indices.associateBy { rows[it].id } }
-    val reordered = rememberReorderedRows(rowIndexes)
     val currentRowIndexes by rememberUpdatedState(rowIndexes)
     val currentDensity by rememberUpdatedState(density)
     val providers = state.dashboard?.providers.orEmpty()
@@ -572,9 +572,6 @@ fun SessionsScreen(
             if (viewModel.state.value.banner == message) viewModel.dismissBanner()
         }
     }
-
-    fun LazyItemScope.rowMotion(row: Thread) =
-        cardMotion(row.id in reordered)
 
     // The card reads its font scale from LocalDensity for its text and minimum height, so it matches rowHeight.
     @Composable
@@ -1004,6 +1001,8 @@ fun SessionsScreen(
                                 // Columns never scroll, so each column always shows its first card.
                                 val columnState = rememberLazyListState()
                                 KeepPositionOnChange(columnState, remember(part) { part.map { it.id } }, top = true)
+                                val moves = rememberCardMoves(remember(part) { part.indices.associateBy { part[it].id } },
+                                    state.filter, animationsOff)
                                 // Columns share the visible width equally; a 1 dp divider in the palette color separates them.
                                 LazyColumn(
                                     state = columnState,
@@ -1012,39 +1011,42 @@ fun SessionsScreen(
                                     modifier = Modifier.fillParentMaxWidth(1f / packing.columns).fillParentMaxHeight()
                                         .drawBehind {
                                             if (index > 0) drawLine(divider, Offset.Zero, Offset(0f, size.height), 1.dp.toPx())
-                                        },
+                                        }.cardLayer(moves),
                                 ) {
-                                    items(part, key = { it.id }) { row -> card(row, rowMotion(row)) }
+                                    items(part, key = { it.id }) { row -> card(row, cardMotion(moves, row.id)) }
                                 }
                             }
                         }
-                    } else LazyColumn(state = listState, modifier = Modifier.fillMaxSize(),
-                        verticalArrangement = Arrangement.spacedBy(rowGap.dp)) {
-                        warnings.forEach { provider ->
-                            item(key = "warning:${provider.id}") {
-                                ProviderWarning(provider) { dismissWarning(provider) }
-                            }
-                        }
-                        if (rows.isEmpty()) item(key = "empty") { emptyState(Modifier.fillParentMaxSize()) }
-                        itemsIndexed(rows, key = { _, row -> row.id }) { index, row ->
-                            Column(rowMotion(row)) {
-                                // The Pending rows sort first after the pins; a small header leads them (the pill has the count).
-                                if (pendingHeader(rows, index)) Text(PENDING_HEADER, fontSize = 11.sp,
-                                    lineHeight = CAPTION_LINE_HEIGHT.sp, color = hexColor(LocalPalette.current.muted),
-                                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = if (index > 0) 12.dp else 4.dp,
-                                        bottom = 4.dp).semantics { heading() })
-                                else if (index > 0 && rows[index - 1].pinned && !row.pinned) {
-                                    HorizontalDivider(Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                    } else {
+                        val moves = rememberCardMoves(rowIndexes, state.filter, animationsOff)
+                        LazyColumn(state = listState, modifier = Modifier.fillMaxSize().cardLayer(moves),
+                            verticalArrangement = Arrangement.spacedBy(rowGap.dp)) {
+                            warnings.forEach { provider ->
+                                item(key = "warning:${provider.id}") {
+                                    ProviderWarning(provider) { dismissWarning(provider) }
                                 }
-                                card(row, Modifier.padding(horizontal = 8.dp))
                             }
-                        }
-                        if (hiddenRows > 0) item(key = "show-more") {
-                            Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
-                                TextButton(onClick = { shown += ROW_PAGE }) { Text("Show more (${showMoreCount(hiddenRows)})") }
+                            if (rows.isEmpty()) item(key = "empty") { emptyState(Modifier.fillParentMaxSize()) }
+                            itemsIndexed(rows, key = { _, row -> row.id }) { index, row ->
+                                Column(cardMotion(moves, row.id)) {
+                                    // The Pending rows sort first after the pins; a small header leads them (the pill has the count).
+                                    if (pendingHeader(rows, index)) Text(PENDING_HEADER, fontSize = 11.sp,
+                                        lineHeight = CAPTION_LINE_HEIGHT.sp, color = hexColor(LocalPalette.current.muted),
+                                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = if (index > 0) 12.dp else 4.dp,
+                                            bottom = 4.dp).semantics { heading() })
+                                    else if (index > 0 && rows[index - 1].pinned && !row.pinned) {
+                                        HorizontalDivider(Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                                    }
+                                    card(row, Modifier.padding(horizontal = 8.dp))
+                                }
                             }
+                            if (hiddenRows > 0) item(key = "show-more") {
+                                Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                                    TextButton(onClick = { shown += ROW_PAGE }) { Text("Show more (${showMoreCount(hiddenRows)})") }
+                                }
+                            }
+                            item(key = "bottom-space") { Spacer(Modifier.height(16.dp)) }
                         }
-                        item(key = "bottom-space") { Spacer(Modifier.height(16.dp)) }
                     } }
                 }
             }
@@ -1160,29 +1162,56 @@ internal class DeliveryMotion {
     }
 }
 
-// Drop the whole item modifier for one layout. A fade-only modifier retains the previous placement for a frame.
-internal fun LazyItemScope.cardMotion(reordered: Boolean) =
-    if (reordered) Modifier else Modifier.animateItem(fadeInSpec = null, placementSpec = CardPlacement, fadeOutSpec = null)
+/**
+ * How the cards of one list take a change of its order. A card in [snapped] shows at its new place at once, for one layout.
+ * A card in [raised] also stays over the sliding cards until they stop, with its height among the raised cards.
+ */
+internal class CardMoves(val snapped: Set<String>, val raised: Map<String, Float>)
 
+/** The card motion for [places] (row ID to index). A change of [filter] and [still] (Android animations off) show at once. */
 @Composable
-internal fun rememberReorderedRows(positions: Map<String, Int>): Set<String> {
-    var previous by remember { mutableStateOf(emptyMap<String, Int>()) }
-    val reordered = remember(previous, positions) {
-        if (previous === positions) return@remember emptySet()
-        var last = -1
-        for (id in positions.keys) {
-            val index = previous[id]
-            // A new key before a survivor acts like an inversion. Only removals close a gap with the spring.
-            if (index != null && index < last) return@remember previous.keys
-            last = index ?: Int.MAX_VALUE
+internal fun rememberCardMoves(places: Map<String, Int>, filter: Filter, still: Boolean): CardMoves {
+    var shown by remember { mutableStateOf(places to filter) }
+    var raised by remember { mutableStateOf(emptyMap<String, Float>()) }
+    val moves = remember(shown, raised, places, filter, still) {
+        if (still || filter != shown.second) CardMoves(places.keys, emptyMap())
+        else {
+            val moved = movedRows(shown.first, places.keys)
+            // A later mover is over an earlier one, which can slide now.
+            val height = (raised.values.maxOrNull() ?: 0f) + 1f
+            CardMoves(moved, raised + moved.associateWith { height })
         }
-        emptySet()
     }
-    SideEffect { previous = positions }
-    return reordered
+    SideEffect {
+        shown = places to filter
+        raised = moves.raised
+    }
+    LaunchedEffect(places) {
+        if (moves.raised.isEmpty()) return@LaunchedEffect
+        // The spring of the cards over a longer way than any card slides, so it ends after them.
+        Animatable(0f).animateTo(10_000f, spring(CARD_DAMPING, CARD_STIFFNESS, visibilityThreshold = 1f))
+        raised = emptyMap()
+    }
+    return moves
 }
 
-private val CardPlacement = spring(dampingRatio = 1f, stiffness = 360f, visibilityThreshold = IntOffset.VisibilityThreshold)
+// A snapped card drops the whole item modifier. A fade-only modifier retains the previous placement for a frame.
+// A raised card clears what slides under it: the cards have no fill, so two texts would cross. With [cardLayer] this shows
+// the screen background and the message lights and pets, which draw under the list.
+internal fun LazyItemScope.cardMotion(moves: CardMoves, id: String): Modifier {
+    val motion = if (id in moves.snapped) Modifier
+        else Modifier.animateItem(fadeInSpec = null, placementSpec = CardPlacement, fadeOutSpec = null)
+    val height = moves.raised[id] ?: return motion
+    return motion.zIndex(height).drawBehind { drawRect(Color.Black, blendMode = BlendMode.Clear) }
+}
+
+/** The list draws in a layer of its own while a card is raised, so the card clears only other cards. */
+internal fun Modifier.cardLayer(moves: CardMoves) =
+    if (moves.raised.isEmpty()) this else graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+
+private const val CARD_DAMPING = 1f
+private const val CARD_STIFFNESS = 360f
+private val CardPlacement = spring(CARD_DAMPING, CARD_STIFFNESS, visibilityThreshold = IntOffset.VisibilityThreshold)
 
 /**
  * When the keys change, keep the list at the same row slot (or at its first item with [top]), as the desktop keeps
