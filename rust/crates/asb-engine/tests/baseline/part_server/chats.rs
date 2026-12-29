@@ -158,6 +158,37 @@ fn the_chat_route_gives_the_contract_body_for_a_local_claude_desktop_code_row_an
     });
 }
 
+/// Not in 1.26.0, which gave a tag only to the chats of Codex and agy.
+#[test]
+fn an_unchanged_claude_chat_gives_a_304_a_new_turn_a_new_tag_and_an_older_page_has_no_tag() {
+    run(async {
+        let folder = short_folder();
+        let file = at(&folder, &format!(".claude/projects/made-up/{SESSION}.jsonl"));
+        let mut records = claude_records();
+        write(&file, lines(&records));
+        let engine = start(&folder, json!([claude_row("one", SESSION)])).await;
+        let chat = async |query: &str, tag: &str| {
+            engine.get_with(&format!("/api/threads/one/chat{query}"), &[("if-none-match", tag)]).await
+        };
+        let first = chat("?limit=1", "").await;
+        let tag = first.header("etag").unwrap();
+        let same = chat("?limit=1", tag).await;
+        assert_eq!((same.status, same.header("etag"), &*same.body), (304, Some(tag), ""));
+        let before = format!("?limit=1&before={}", encode_component(str(&first.json()["older"])));
+        let older = chat(&before, tag).await;
+        assert_eq!((older.status, older.header("etag")), (200, None));
+        assert_eq!(turns(&older.json()), [("user", "Made-up prompt.")]);
+        records.push(json!({ "type": "user", "timestamp": at_second(4), "message": { "content": "A new turn." } }));
+        write(&file, lines(&records));
+        let changed = chat("?limit=1", tag).await;
+        assert_eq!((changed.status, turns(&changed.json())), (200, vec![("user", "A new turn.")]));
+        assert!(changed.header("etag").is_some_and(|new_tag| new_tag != tag));
+        fs::remove_file(&file).unwrap();
+        let gone = chat("", tag).await;
+        assert_eq!((gone.header("etag"), gone.error()), (None, no_chat()));
+    });
+}
+
 /// `asb-server.mjs` 1710: a source without its own folder has the one of Claude.
 #[test]
 fn a_claude_row_without_a_folder_of_its_source_reads_the_default_projects_folder() {
@@ -519,6 +550,33 @@ fn the_home_exposes_and_forwards_chat_cursors_only_with_member_paging_support() 
         assert_eq!(engine.calls(), [json!(["fetchMember", "0123456789abcdef", path])]);
         engine.reply_to("fetchMember", json!({ "status": 400, "body": { "error": "Invalid chat cursor." } }));
         assert_eq!(engine.chat(MEMBER, "?before=stale").await.error(), invalid_cursor());
+    });
+}
+
+/// Not in 1.26.0.
+#[test]
+fn an_unchanged_chat_of_a_member_gives_a_304_and_an_older_page_and_a_refusal_have_no_tag() {
+    run(async {
+        let engine = start(&short_folder(), json!([member_row()])).await;
+        engine.fakes.turn("older", true);
+        engine.reply_to("fetchMember", member_reply(false));
+        let chat = async |query: &str, tag: &str| {
+            let path = format!("/api/threads/{}/chat{query}", encode_component(MEMBER));
+            engine.get_with(&path, &[("if-none-match", tag)]).await
+        };
+        let first = chat("", "").await;
+        let tag = first.header("etag").unwrap();
+        let same = chat("", tag).await;
+        assert_eq!((same.status, same.header("etag"), &*same.body), (304, Some(tag), ""));
+        let older = chat("?before=cursor", tag).await;
+        assert_eq!((older.status, older.header("etag")), (200, None));
+        engine.reply_to("fetchMember", member_reply(true));
+        let changed = chat("", tag).await;
+        assert_eq!(changed.status, 200);
+        assert!(changed.header("etag").is_some_and(|new_tag| new_tag != tag));
+        engine.reply_to("fetchMember", json!({ "status": 500, "body": { "error": "x" } }));
+        let failed = chat("", tag).await;
+        assert_eq!((failed.status, failed.header("etag")), (503, None));
     });
 }
 
