@@ -327,8 +327,10 @@ Failed and refused states show in the error color: `Delivery not confirmed. Retr
 will not send a duplicate.` (or the PC's `error` text when the reply has one)
 after a network error, a timeout, a 5xx, or a 409 `This message is being sent.`,
 because the message can have arrived (Retry keeps the text and its message ID, so
-the session gets it only once). After such a reply the chat reads again at once and
-after 2 s. If a later chat read shows a phone turn with the same
+the session gets it only once). The PC forgets a message ID after 10 minutes. Nine
+minutes after the first attempt, the line changes to `Delivery not confirmed. Retry can
+send it a second time.` The app sends no Retry before it shows this line. After a
+not-confirmed reply the chat reads again at once and after 2 s. If a later chat read shows a phone turn with the same
 text, from the time of the send or later, the composer shows `Sent.` and clears the
 draft and its files without a new request; a not-live refusal (`Open the session on the PC to
 send a message.`) shows `Not sent. Open the session on the PC, then tap Send

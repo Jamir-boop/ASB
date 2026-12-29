@@ -239,6 +239,39 @@ class ChatMemoryUiTest {
         waitFor { shown("Made-up reply 50") && compose.onNodeWithText("Proceed?").isDisplayed() }
     }
 
+    @Test fun aRetryThatThePcCanNoLongerRecognizeSaysSoBeforeItGoesOut() {
+        var nowMs = 1_000_000L
+        val row = Thread(id = "agy:made-up", provider = "antigravity", canMessage = true)
+        messageReply = { MockResponse().setResponseCode(500).setBody("{}") }
+        compose.setContent {
+            if (open.value != null) ChatScreen(api, "", row.id, row, listOf(row), onBack = {}, clock = { nowMs }, requestModel = model)
+        }
+        field.performTextInput("Send me once")
+        send()
+        waitFor { shown(MESSAGE_FAILED) }
+        // The chat stays open: the note still has the old promise at the tap, so the tap only corrects it.
+        nowMs += MESSAGE_ID_KNOWN_MS
+        send("Retry")
+        waitFor { shown(MESSAGE_FAILED_OLD) }
+        assertEquals(1, messages.size)
+        send("Retry")
+        waitFor { messages.size == 2 && shown(MESSAGE_FAILED_OLD) }
+        messageReply = { MockResponse().setBody("""{"sent":true}""") }
+        send("Retry")
+        waitFor { shown(MESSAGE_SENT_AT_PROMPT) }
+        assertEquals(1, messages.map { it["messageId"] }.distinct().size)
+        // A chat that opens again shows the right note at once.
+        messageReply = { MockResponse().setResponseCode(500).setBody("{}") }
+        field.performTextInput("Another message")
+        send()
+        waitFor { shown(MESSAGE_FAILED) }
+        reopen(null)
+        nowMs += MESSAGE_ID_KNOWN_MS
+        reopen("a")
+        waitFor { shown(MESSAGE_FAILED_OLD) }
+        assertEquals(4, messages.size)
+    }
+
     @Test fun aNotificationTapOnTheOpenChatGoesToItsRequest() {
         chatReply = { MockResponse().setBody(turns(1..30)) }
         val tapMs = mutableStateOf(0L)

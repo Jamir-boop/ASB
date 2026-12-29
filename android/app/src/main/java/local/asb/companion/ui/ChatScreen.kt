@@ -660,6 +660,14 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
             }
         }
     }
+    LaunchedEffect(draft, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                draft.noteOldAttempts(clock())
+                delay(60_000)
+            }
+        }
+    }
     val density = LocalDensity.current
     val loadOlder: () -> Unit = {
         val requested = state.reply

@@ -76,8 +76,12 @@ const val MESSAGE_SENT = "Sent."
 const val MESSAGE_SENT_WORKING = "Sent. The session reads it while it works."
 const val MESSAGE_SENT_AT_PROMPT = "Sent. The session gets it when it is at its prompt."
 const val MESSAGE_FAILED = "Delivery not confirmed. Retry will not send a duplicate."
+internal const val MESSAGE_FAILED_OLD = "Delivery not confirmed. Retry can send it a second time."
 const val MESSAGE_REFUSED_NOT_LIVE = "Not sent. Open the session on the PC, then tap Send again."
 const val MESSAGE_SENDING = "Sending"
+
+/** The PC knows a message ID for 10 minutes. This is one minute less, for the time on the way. */
+internal const val MESSAGE_ID_KNOWN_MS = 9 * 60_000L
 
 /** The line of a row that cannot get a message now, by its code; `unsupported` has none, and a missing field has no composer. */
 fun messageReasonLine(reason: String): String? = when (reason) {
@@ -138,8 +142,12 @@ data class Composer(
     val attachments: List<PickedAttachment> = emptyList(),
     val attachNote: String = "",
     val draftCut: Boolean = false,
-    /** The start of the newest send attempt, which a poll compares with the phone turns. */
+    /** The start of the send, which a poll compares with the phone turns: the first attempt that the PC can have, else the newest. */
     val attemptAtMs: Long = 0L,
+    /** An attempt with this message ID was not confirmed, so the PC can have the message. A later refusal does not change that. */
+    val unconfirmed: Boolean = false,
+    /** The PC no longer knows the ID of an [unconfirmed] message, so the note says that Retry can send it a second time. */
+    val retryCanRepeat: Boolean = false,
 ) {
     val locked: Boolean get() = status == ComposerStatus.Sending
 
@@ -148,10 +156,12 @@ data class Composer(
         val value = takeCodePoints(text, DRAFT_LIMIT)
         val cut = value != text
         if (value == draft) return if (cut == draftCut) this else copy(draftCut = cut)
-        // After an attempt the text is a new draft: a new ID, so the PC never answers it with the old attempt's stored reply.
-        return copy(draft = value, draftCut = cut, status = ComposerStatus.Ready, serverText = "", attachNote = "",
-            messageId = if (status == ComposerStatus.Ready) messageId else newMessageId())
+        return edited().copy(draft = value, draftCut = cut)
     }
+
+    /** After an attempt an edit makes a new draft: a new ID, so the PC never answers it with the old attempt's stored reply. */
+    private fun edited(): Composer = copy(status = ComposerStatus.Ready, serverText = "", attachNote = "",
+        messageId = if (status == ComposerStatus.Ready) messageId else newMessageId(), unconfirmed = false, retryCanRepeat = false)
 
     /** Adds valid picked files up to [MAX_ATTACHMENT_COUNT]; invalid type, empty, >10 MiB, or overflow shows a note and skips. */
     fun addAttachments(items: List<PickedAttachment>): Composer {
@@ -168,8 +178,7 @@ data class Composer(
             }
         }
         return if (next.size != attachments.size) {
-            copy(attachments = next, attachNote = note, status = ComposerStatus.Ready, serverText = "",
-                messageId = if (status == ComposerStatus.Ready) messageId else newMessageId())
+            edited().copy(attachments = next, attachNote = note)
         } else if (note.isNotEmpty()) {
             copy(attachNote = note)
         } else {
@@ -181,8 +190,7 @@ data class Composer(
         if (locked) return this
         val next = attachments.filterNot { it.key == key }
         if (next.size == attachments.size) return this
-        return copy(attachments = next, attachNote = "", status = ComposerStatus.Ready, serverText = "",
-            messageId = if (status == ComposerStatus.Ready) messageId else newMessageId())
+        return edited().copy(attachments = next)
     }
 
     fun attachmentProgress(key: String, progress: Float?): Composer =
@@ -204,7 +212,12 @@ data class Composer(
     )
 
     fun sending(atMs: Long = attemptAtMs): Composer =
-        copy(status = ComposerStatus.Sending, serverText = "", attachNote = "", attemptAtMs = atMs)
+        copy(status = ComposerStatus.Sending, serverText = "", attachNote = "", attemptAtMs = if (unconfirmed) attemptAtMs else atMs)
+
+    /** Says that Retry can send the message a second time, as soon as the PC can have forgotten its ID. */
+    fun noteOldAttempt(nowMs: Long): Composer =
+        if (!unconfirmed || retryCanRepeat || nowMs - attemptAtMs < MESSAGE_ID_KNOWN_MS) this
+        else copy(status = ComposerStatus.Failed, serverText = "", retryCanRepeat = true)
 
     /** [reply] is null after a network error. Sent clears the field and chips and makes the next draft's ID new. */
     fun replied(reply: MessageReply?): Composer = when (reply) {
@@ -218,9 +231,9 @@ data class Composer(
                 attachments.map { it.copy(progress = null) }
             },
         )
-        is MessageReply.Failed -> copy(status = ComposerStatus.Failed, serverText = reply.message,
+        is MessageReply.Failed -> copy(status = ComposerStatus.Failed, serverText = reply.message, unconfirmed = true,
             attachments = attachments.map { it.copy(progress = null) })
-        null -> copy(status = ComposerStatus.Failed, attachments = attachments.map { it.copy(progress = null) })
+        null -> copy(status = ComposerStatus.Failed, unconfirmed = true, attachments = attachments.map { it.copy(progress = null) })
     }
 
     fun canSend(limit: Int = MESSAGE_LIMIT): Boolean =
@@ -235,7 +248,7 @@ data class Composer(
         ComposerStatus.Sending -> MESSAGE_SENDING
         ComposerStatus.Sent -> if (atPrompt) MESSAGE_SENT_AT_PROMPT else if (working) MESSAGE_SENT_WORKING else MESSAGE_SENT
         // A failure that may have reached the session shows the server text when it has one.
-        ComposerStatus.Failed -> serverText.ifBlank { MESSAGE_FAILED }
+        ComposerStatus.Failed -> if (retryCanRepeat) MESSAGE_FAILED_OLD else serverText.ifBlank { MESSAGE_FAILED }
         ComposerStatus.Refused -> if (isNotLiveRefusal()) MESSAGE_REFUSED_NOT_LIVE else serverText
     }
 

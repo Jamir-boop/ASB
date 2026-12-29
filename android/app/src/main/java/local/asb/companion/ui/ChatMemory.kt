@@ -146,6 +146,12 @@ internal class ChatDraft(private val memory: ChatMemory, private val engine: Str
         }
     }
 
+    /** Corrects the notes of the messages whose ID the PC can have forgotten. */
+    fun noteOldAttempts(nowMs: Long) {
+        if (!composer.locked) composer = composer.noteOldAttempt(nowMs)
+        unsent = unsent.map { it.noteOldAttempt(nowMs) }
+    }
+
     fun removeUnsent(attempt: Composer) { unsent = unsent.filterNot { it.messageId == attempt.messageId } }
 
     /** The chat shows [turns]: the real turn replaces a pending one, and a not-confirmed message in it is Sent, with no new request. */
@@ -188,7 +194,9 @@ internal class ChatDraft(private val memory: ChatMemory, private val engine: Str
             if (item.hasFreshUpload(clock())) continue
             (uploads[item.key] ?: upload(api, item, clock)).await()?.let { return attempt().uploadFailed(it) }
         }
-        val ready = attempt()
+        // A Retry whose note still says that it sends no duplicate does not go out when the PC can have forgotten the ID.
+        val ready = attempt().noteOldAttempt(clock())
+        if (!ready.locked) return ready
         return ready.replied(api.sendMessage(id, ready.messageId, ready.draft, engine, ready.attachments.mapNotNull { it.uploadedId }))
     }
 
