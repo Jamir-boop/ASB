@@ -1,5 +1,7 @@
 package local.asb.companion.ui
 
+import androidx.compose.animation.core.withInfiniteAnimationFrameMillis
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -12,6 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ListItemDefaults
@@ -26,15 +29,22 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -50,12 +60,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import local.asb.companion.data.PhoneApproval
 import local.asb.companion.data.PhoneQuestion
 import local.asb.companion.data.Thread
 import local.asb.companion.data.selectedOptionColor
 import local.asb.companion.net.Decision
 import local.asb.companion.net.AnswerReply
+
+/** The time before the buttons of an approval work after the card comes or moves. */
+private const val ARM_MS = 1_000L
 
 private data class RequestArrival(val placement: Modifier = Modifier, val heading: Modifier = Modifier)
 
@@ -96,6 +110,7 @@ internal fun QuestionCardPanel(
     val cardState: MutableState<QuestionCard> = draft ?: remember(rowId, question.requestId) { mutableStateOf(QuestionCard(question)) }
     var card by cardState
     val keyboard = LocalSoftwareKeyboardController.current
+    val haptic = LocalHapticFeedback.current
     val inChat = showResultOnCard != null
     val enabled = !closed && !card.locked && (!inChat || card.status == CardStatus.Ready)
     val arrival = requestArrival(announced)
@@ -193,6 +208,7 @@ internal fun QuestionCardPanel(
         AnswerSend(canSend, card.sendDescription(question, closed)) {
             if (answers != null && card.canSend(question, offline, closed) && (!inChat || card.status == CardStatus.Ready)) {
                 keyboard?.hide()
+                haptic.performHapticFeedback(HapticFeedbackType.Confirm)
                 onPost()
                 card = card.sending()
                 viewModel.answer(rowId, card.requestId, answers, nextStep, showResultOnCard,
@@ -206,16 +222,20 @@ internal fun QuestionCardPanel(
     }
 }
 
+/** The colors of [enabled] with [sendColor], so a button does not change in one frame. */
+@Composable
+private fun ButtonColors.eased(enabled: Boolean, reduced: Boolean): ButtonColors {
+    val fill = sendColor(if (enabled) containerColor else disabledContainerColor, reduced)
+    val label = sendColor(if (enabled) contentColor else disabledContentColor, reduced)
+    return copy(containerColor = fill, disabledContainerColor = fill, contentColor = label, disabledContentColor = label)
+}
+
 @Composable
 private fun AnswerSend(enabled: Boolean, description: String?, onClick: () -> Unit) {
-    val colors = ButtonDefaults.buttonColors()
-    val reduced = rememberReducedMotion()
-    val fill = sendColor(if (enabled) colors.containerColor else colors.disabledContainerColor, reduced)
-    val label = sendColor(if (enabled) colors.contentColor else colors.disabledContentColor, reduced)
     Button(
         onClick = onClick,
         enabled = enabled,
-        colors = colors.copy(containerColor = fill, disabledContainerColor = fill, contentColor = label, disabledContentColor = label),
+        colors = ButtonDefaults.buttonColors().eased(enabled, rememberReducedMotion()),
         shape = RoundedCornerShape(8.dp),
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
             .then(if (description == null) Modifier else Modifier.semantics { contentDescription = description }),
@@ -235,18 +255,30 @@ internal fun ApprovalCardPanel(
     val cardState: MutableState<ApprovalCard> = draft ?: remember(rowId, approval.requestId) { mutableStateOf(ApprovalCard(approval)) }
     var card by cardState
     val keyboard = LocalSoftwareKeyboardController.current
+    val haptic = LocalHapticFeedback.current
+    val reduced = rememberReducedMotion()
     val labels = approvalLabels(approval)
     val inChat = showResultOnCard != null
     val arrival = requestArrival(announced)
     var visible by remember(approval.requestId) { mutableStateOf(!inChat) }
     var armedEpoch by remember(approval.requestId) { mutableIntStateOf(-1) }
+    // The part of the wait that is over; the line above the buttons shows it.
+    var waited by remember(approval.requestId) { mutableFloatStateOf(0f) }
     LaunchedEffect(approval.requestId, visible, armEpoch) {
         armedEpoch = -1
+        waited = 0f
         if (visible) {
+            // By the frame clock and not by an animation: the wait does not follow the animator scale.
+            val line = launch {
+                val start = withInfiniteAnimationFrameMillis { it }
+                while (true) withInfiniteAnimationFrameMillis { waited = ((it - start) / ARM_MS.toFloat()).coerceAtMost(1f) }
+            }
             // Do not enable a button at a new position under a finger.
-            delay(1_000)
+            delay(ARM_MS)
+            line.cancel()
             card = card.arm()
             armedEpoch = armEpoch
+            waited = 0f
         }
     }
     val editable = !closed && !card.locked && !offline && (!inChat || card.status == CardStatus.Ready)
@@ -254,6 +286,7 @@ internal fun ApprovalCardPanel(
     fun decide(decision: Decision) {
         if (!enabled || !card.canDecide(offline, closed) || (inChat && card.status != CardStatus.Ready)) return
         keyboard?.hide()
+        haptic.performHapticFeedback(if (decision == Decision.Deny) HapticFeedbackType.Reject else HapticFeedbackType.Confirm)
         val note = card.noteFor(approval, decision)
         card = card.sending()
         viewModel.decide(rowId, card.requestId, decision, note, approval.kind == "plan", showResultOnCard,
@@ -295,11 +328,18 @@ internal fun ApprovalCardPanel(
             Text(it, fontSize = 11.sp, lineHeight = CAPTION_LINE_HEIGHT.sp, color = muted,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        val filled = ButtonDefaults.buttonColors().eased(enabled, reduced)
+        val border = ButtonDefaults.outlinedButtonBorder(enabled)
+        // The line is in the gap above the row, so it takes no place and moves no button.
+        Row(Modifier.drawBehind {
+            if (editable && !enabled && !reduced) drawRect(muted, Offset(0f, -5.dp.toPx()), Size(size.width * waited, 2.dp.toPx()))
+        }, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(
                 onClick = { decide(Decision.Deny) },
                 enabled = enabled,
                 shape = RoundedCornerShape(8.dp),
+                colors = ButtonDefaults.outlinedButtonColors().eased(enabled, reduced),
+                border = (border.brush as? SolidColor)?.let { BorderStroke(border.width, sendColor(it.value, reduced)) } ?: border,
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp),
             ) {
                 Text(labels.deny, fontSize = 13.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
@@ -308,6 +348,7 @@ internal fun ApprovalCardPanel(
                 onClick = { decide(Decision.Allow) },
                 enabled = enabled,
                 shape = RoundedCornerShape(8.dp),
+                colors = filled,
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                     .then(card.allowDescription(approval, closed)?.let { description ->
                         Modifier.semantics { contentDescription = description }
@@ -319,6 +360,7 @@ internal fun ApprovalCardPanel(
                 onClick = { decide(Decision.AllowAlways) },
                 enabled = enabled,
                 shape = RoundedCornerShape(8.dp),
+                colors = filled,
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp),
             ) {
                 Text(approval.allowAlwaysLabel, fontSize = 13.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)

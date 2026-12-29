@@ -498,7 +498,9 @@ button (`Allow once`, or `Approve plan`). The note field says `Note for the agen
 (sent with Deny)` on a tool card and `Note for the agent (sent with Keep
 planning)` on a plan card; the note goes only with a deny. The buttons arm one
 second after the card comes into view. This wait starts again if the chat
-scrolls to a request or the keyboard moves the card. After a decision, the
+scrolls to a request or the keyboard moves the card. A thin line above the buttons
+fills during the wait (with animations off, there is no line). The phone gives one
+short vibration when you allow, deny, or send an answer. After a decision, the
 card shows `Sending`, then `Sent` or `Answered on the PC`.
 `Approvals are off on the PC.` and `The PC did not take this answer.` stay on
 the card. `Replaced by a newer request.` shows when a newer approval

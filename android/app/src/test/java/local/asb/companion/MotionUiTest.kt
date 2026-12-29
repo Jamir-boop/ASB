@@ -16,6 +16,9 @@ import androidx.compose.ui.*
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.hapticfeedback.HapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.platform.testTag
@@ -453,6 +456,61 @@ class MotionUiTest {
         send.assertIsEnabled()
         assertEquals(enabled, fill())
         assertEquals(enabledImage[x, y], send.captureToImage().toPixelMap()[x, y])
+    }
+
+    @Test fun approvalWaitFillsALineEasesTheButtonsAndEachTapVibrates() {
+        val vibrations = mutableListOf<HapticFeedbackType>()
+        val haptic = object : HapticFeedback {
+            override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) { vibrations += hapticFeedbackType }
+        }
+        var request by mutableStateOf("a".repeat(32))
+        var muted = Color.Transparent
+        show {
+            val colors = activityColors()
+            muted = colors.muted
+            val model = remember { SessionsViewModel(AsbApi(MemoryPaths(emptyList()), 1, "0".repeat(64)), "Sample") }
+            CompositionLocalProvider(LocalHapticFeedback provides haptic) {
+                ApprovalCardPanel("sample", PhoneApproval(request, "tool", "Allow Bash?", listOf(ApprovalItem("Command", "echo made-up"))),
+                    false, false, model, colors.text, colors.muted, colors.track, null, onDone = {})
+            }
+        }
+        val deny = compose.onNodeWithText("Deny")
+        val allow = compose.onNodeWithText("Allow once")
+        fun line(part: Float): Color {
+            val left = deny.fetchSemanticsNode().boundsInRoot
+            val right = allow.fetchSemanticsNode().boundsInRoot
+            return pixel((left.left + (right.right - left.left) * part).toInt(), left.top.toInt() - 4)
+        }
+        fun fill() = allow.captureToImage().toPixelMap()[16, 8]
+        val empty = line(.9f)
+        val waiting = fill()
+        frame(500)
+        frame()
+        deny.assertIsNotEnabled()
+        allow.assertIsNotEnabled()
+        assertEquals(muted, line(.2f))
+        assertEquals(empty, line(.9f))
+        frame(500)
+        frame()
+        deny.assertIsEnabled()
+        assertEquals(empty, line(.2f))
+        frame(48)
+        val middle = fill()
+        frame(160)
+        assertTrue("$waiting $middle ${fill()}", middle.blue > waiting.blue && middle.blue < fill().blue)
+        allow.performClick()
+        assertEquals(listOf(HapticFeedbackType.Confirm), vibrations)
+        motion(0f)
+        request = "b".repeat(32)
+        frame()
+        frame(500)
+        frame()
+        deny.assertIsNotEnabled()
+        assertEquals(empty, line(.2f))
+        frame(600)
+        frame()
+        deny.performClick()
+        assertEquals(listOf(HapticFeedbackType.Confirm, HapticFeedbackType.Reject), vibrations)
     }
 
     @Test fun composerSendColorsMoveTogether() {
