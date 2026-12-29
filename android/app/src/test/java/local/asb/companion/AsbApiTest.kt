@@ -545,6 +545,34 @@ class AsbApiTest {
         assertEquals(3, b.server.requestCount)
     }
 
+    @Test fun aReadOfOneEngineSavesItsAddressAndDoesNotUndoTheReturnToThePairedPc() = runBlocking {
+        val b = peer("workLP")
+        val zerotier = Endpoint("zerotier", "127.0.0.1")
+        val engine = b.engine.copy(addresses = listOf(Endpoint("lan", "127.0.0.2"), zerotier))
+        val engines = MemoryEngines(listOf(engine), engine.machineId)
+        val api = api(up, engines)
+        suspend fun readChatOfB() {
+            b.server.enqueue(MockResponse().setBody("""{"turns":[],"more":false}"""))
+            assertTrue(api.chat("one", engine.machineId) is AsbApi.ChatResult.Shown)
+        }
+        readChatOfB()
+        assertEquals(engine.machineId to zerotier, engines.current to engines.endpoint)
+        b.server.enqueue(MockResponse().setBody(board))
+        server.enqueue(MockResponse().setBody(hello))
+        assertEquals(engine.machineId, (api.dashboard() as DashboardResult.Fetched).engine)
+        await { engines.current == "" }
+        // The chat of a row of B is still open.
+        AsbApi.forgetAddresses()
+        readChatOfB()
+        assertEquals("" to null, engines.current to engines.endpoint)
+        // An action tries one address only: the one that this read found.
+        b.server.enqueue(MockResponse().setBody("{}"))
+        api.action("one", "mark-read", engine = engine.machineId)
+        server.enqueue(MockResponse().setBody(board))
+        assertEquals("", (api.dashboard() as DashboardResult.Fetched).engine)
+        assertEquals(4, b.server.requestCount)
+    }
+
     @Test fun aPairedPcThatRemovedThePhoneIsUsedAgainSoTheNextReadEndsThePairing() = runBlocking {
         val b = peer("workLP")
         val engines = MemoryEngines(listOf(b.engine), b.engine.machineId, b.engine.addresses.single())

@@ -176,9 +176,10 @@ private const val NEXT_ADDRESS_MS = 300L
 
 /**
  * A GET tries the current engine, then the paired engine, then the other engines of the group. The endpoints of one engine
- * race for the connection ([race]), and the first that answers becomes current. An authenticated POST goes only to the first
- * endpoint of one engine and is never sent again to another one, so an action cannot run twice. The pairing POST (no token)
- * tries every endpoint of its link in order. [checkPreferred] brings the phone back to the paired PC and the home network.
+ * race for the connection ([race]), and the first that answers becomes current. A GET that names its engine (an open chat, Usage)
+ * goes only there and does not make it current. An authenticated POST goes only to the first endpoint of one engine and is never
+ * sent again to another one, so an action cannot run twice. The pairing POST (no token) tries every endpoint of its link in
+ * order. [checkPreferred] brings the phone back to the paired PC and the home network.
  */
 class AsbApi(
     private val paths: Paths,
@@ -596,12 +597,17 @@ class AsbApi(
     private fun place() = Triple(engines.current, paths.current, engines.endpoint)
 
     private fun usePlace(target: Target, endpoint: Endpoint) {
+        useEngine(target.id, endpoint.takeIf { target.id.isNotEmpty() })
+        useAddress(target, endpoint)
+    }
+
+    /** Saves the address that answered for its engine; the current engine stays. */
+    private fun useAddress(target: Target, endpoint: Endpoint) {
         if (target.id.isEmpty()) {
-            useEngine("", null)
             if (endpoint != paths.current) paths.current = endpoint
         } else {
             lastAddresses[target.id] = endpoint
-            useEngine(target.id, endpoint)
+            if (engines.current == target.id) useEngine(target.id, endpoint)
         }
     }
 
@@ -665,8 +671,7 @@ class AsbApi(
             // Another engine that does not know the phone yet (or left the group) is not an answer.
             if (reply.code == 401 && target.id.isNotEmpty()) continue
             if (!probe && place() == before) {
-                if (body == null) usePlace(target, endpoint)
-                else if (target.id.isEmpty() && endpoint != paths.current) paths.current = endpoint
+                if (only == null && body == null) usePlace(target, endpoint) else useAddress(target, endpoint)
             }
             response = reply.copy(engine = target.id)
             break

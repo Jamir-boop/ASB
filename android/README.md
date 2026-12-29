@@ -216,7 +216,8 @@ In a machine group, the phone learns the other ASB engines of the group from
 hello. When the paired PC does not answer, the app uses another engine of the
 group, with the same token and the pinned certificate of that engine. While it
 uses another engine, it checks the paired PC in the background once a minute and
-goes back to it when it answers again. The list does not wait for this check. An action goes only to the engine that showed the list.
+goes back to it when it answers again, also while a chat or Usage is open. The list
+does not wait for this check. An action goes only to the engine that showed the list.
 Cards of sessions on another machine and CLI sessions are view only: they show
 the machine name or `CLI` before the age, and a tap says where the session
 runs. Settings > Connection lists the machines with Online or Offline and marks
