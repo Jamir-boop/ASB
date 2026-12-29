@@ -92,6 +92,7 @@ class ChatScreenUiTest {
     private val uploads = Collections.synchronizedList(mutableListOf<RecordedRequest>())
     private val chatPaths = Collections.synchronizedList(mutableListOf<String>())
     private var files = false
+    @Volatile private var failHello = false
     private var failUploadOnCall = 0
     private var uploadGate: CountDownLatch? = null
     private var uploadCount = 0
@@ -116,6 +117,7 @@ class ChatScreenUiTest {
                     return when {
                         path == "/phone/v1/hello" -> {
                             helloCalls.incrementAndGet()
+                            if (failHello) return MockResponse().setResponseCode(503).setBody("{}")
                             MockResponse().setBody("""{"api":1,"deviceId":"0123456789ab","chatTools":false,"files":$files}""")
                         }
                         path == "/phone/v1/files" -> {
@@ -355,6 +357,40 @@ class ChatScreenUiTest {
         show(shown = row.copy(canAttach = true))
         compose.waitUntil(20_000) { descriptionShown("Attach file") && textShown("Answer one") }
         assertEquals(2, helloCalls.get())
+    }
+
+    /** A chat that opens with an old hello while its row is not live, then the row becomes live. */
+    private fun rowBecomesLive(helloFails: Boolean = false) {
+        runBlocking { api.hello("") }
+        chatBody = textChat
+        val shown = mutableStateOf(row.copy(canMessage = false, messageReason = "not-live"))
+        compose.setContent { ChatScreen(api, "", row.id, shown.value, listOf(shown.value), onBack = {}) }
+        compose.waitUntil(20_000) { textShown("Answer one") }
+        assertEquals(1, helloCalls.get())
+        files = true
+        failHello = helloFails
+        shown.value = row.copy(canAttach = true)
+    }
+
+    @Test fun attachButtonShowsWhenTheRowBecomesLiveWhileTheChatIsOpen() {
+        rowBecomesLive()
+        compose.waitUntil(20_000) { descriptionShown("Attach file") }
+        assertEquals(2, helloCalls.get())
+    }
+
+    @Test fun aFailedHelloIsReadAgainOnlyAtTheNextStart() {
+        rowBecomesLive(helloFails = true)
+        compose.waitUntil(20_000) { helloCalls.get() == 2 }
+        val reads = chatCalls.get()
+        compose.waitUntil(20_000) { chatCalls.get() >= reads + 2 }
+        assertEquals(2, helloCalls.get())
+        assertFalse(descriptionShown("Attach file"))
+        failHello = false
+        // The read after a send starts the poll again.
+        compose.onNode(hasSetTextAction()).performTextInput("Hello")
+        compose.onNodeWithContentDescription("Send").performClick()
+        compose.waitUntil(20_000) { descriptionShown("Attach file") }
+        assertEquals(3, helloCalls.get())
     }
 
     @Test fun failedUploadKeepsDraftAndChipsAndRetryReusesUploadedId() {

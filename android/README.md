@@ -368,6 +368,8 @@ message ID. The send waits up to 35 s for the reply, above the PC's 25 s call to
 another machine of the group. When the PC sets `files` in `hello` and the row has
 `canAttach: true`, the `+` button inside the field on the left opens the `Attach`
 menu. It shows `Up to 4 files, 10 MiB each` and the `Photo` and `File` pickers.
+If the row starts to take files while the chat is open and `files` was not set, the app reads
+`hello` once more. After a failed read it tries again when the chat reads start again.
 A picked file uploads at once, one file at a time, and its chip shows the progress.
 `Send` waits only for the files that are not complete. Remove a chip to stop its
 upload. The PC keeps an unsent file for 10 minutes. After that, `Send` uploads it again.

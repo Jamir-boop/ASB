@@ -446,7 +446,9 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
     // Expanded long code blocks while this chat stays open; leaving the screen forgets them.
     var expandedCodeBlocks by remember(id) { mutableStateOf(emptySet<String>()) }
     var filesAvailable by remember(id) { mutableStateOf(false) }
-    var helloRead by remember(id, engine) { mutableStateOf(false) }
+    // A row that starts to take files while the chat is open reads hello once more.
+    val takesFiles = row?.canMessage == true && row.canAttach
+    var helloRead by remember(id, engine, takesFiles) { mutableStateOf(false) }
     val dismissMention = { mention = Mention(pickedToken = mention.pickedToken) }
     val pending = draft.pending
     val list = rememberSaveable(id, engine, saver = AwayFromTheEnd) { LazyListState(PAST_THE_LAST_ITEM) }
@@ -611,18 +613,19 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
     // Without it a sent text has no turn on the screen, so it stays in the field until the PC answers.
     val showsTurns = readable && !state.off && !state.none
     // A send restarts the poll: once at once, and once more after 2 s.
-    LaunchedEffect(api, engine, id, lifecycle, draft.readKey, readable) {
+    LaunchedEffect(api, engine, id, lifecycle, draft.readKey, readable, takesFiles) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             if (!helloRead) {
-                // One hello for both flags; an older PC or failed hello keeps both false. The first read of the screen can use the
-                // hello that the list read last, so the first paint needs one round trip. That hello can be older than the row: a
-                // row that takes files needs a new one if it has no `files`.
+                // One hello for both flags; an older PC keeps both false. The first read of the screen can use the hello that the
+                // list read last, so the first paint needs one round trip. That hello can be older than the row: a row that takes
+                // files needs a new one if it has no `files`. After a failed hello, the next start of this effect tries again.
                 val known = api.knownHello(engine)
-                val hello = known?.takeIf { it.files || row?.canMessage != true || !row.canAttach }
-                    ?: try { api.hello(engine) } catch (_: AsbError) { known }
+                val fresh = if (known != null && (known.files || !takesFiles)) null
+                    else try { api.hello(engine) } catch (_: AsbError) { null }
+                val hello = fresh ?: known
                 filesAvailable = hello?.files ?: false
                 chatTools = hello?.chatTools ?: false
-                helloRead = hello != null
+                helloRead = fresh != null || known?.files == true
             }
             val tools = chatTools
             if (!readable) return@repeatOnLifecycle
