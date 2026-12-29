@@ -259,6 +259,7 @@ private fun PairedApp(
                             app.liveUpdates.value = LiveUpdate(dashboard.threads, System.currentTimeMillis(), engine)
                         },
                         networkChanges = app.networkChanges,
+                        screenPoll = app.screenPoll,
                     )
                 }
             }

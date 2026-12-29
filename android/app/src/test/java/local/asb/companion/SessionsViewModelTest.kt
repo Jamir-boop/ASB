@@ -50,6 +50,7 @@ import local.asb.companion.net.AsbError
 import local.asb.companion.net.sha256Hex
 import local.asb.companion.notify.BIT_DONE
 import local.asb.companion.notify.BIT_FAILED
+import local.asb.companion.notify.ScreenPoll
 import local.asb.companion.notify.diff
 import local.asb.companion.ui.Filter
 import local.asb.companion.ui.SessionsViewModel
@@ -86,6 +87,7 @@ class SessionsViewModelTest {
     private val certificates: HandshakeCertificates get() = fixture.tls
     private var revoked = false
     private val networks = MutableStateFlow(0L)
+    private val screenPoll = MutableStateFlow(ScreenPoll.OFF)
     private val helloReply = MockResponse().setBody("""{"api":1,"asbVersion":"1.8.1","deviceId":"0123456789ab","serverName":"Test PC"}""")
 
     @Before fun start() {
@@ -117,7 +119,7 @@ class SessionsViewModelTest {
     ): SessionsViewModel {
         val api = AsbApi(paths, server.port, fingerprint, "t".repeat(43), engines) { revoked = true }
         return SessionsViewModel(api, "Test PC", initiallyRevoked, saveBaseline, mutex, loadBaseline, initialView, savePalette,
-            networkChanges = networks).also {
+            networkChanges = networks, screenPoll = screenPoll).also {
                 models.put("sessions", it)
                 modelJobs += it.viewModelScope.coroutineContext.job
             }
@@ -432,6 +434,31 @@ class SessionsViewModelTest {
         assertNull(model.state.value.lastError)
         assertEquals(dashboard, model.state.value.dashboard)
         assertEquals("cached", server.takeRequest().getHeader("If-None-Match"))
+    }
+
+    @Test fun thePollTellsTheLiveServiceThatItRunsAlsoWhileOffline() = runBlocking {
+        val model = model()
+        // A read with no poll leaves the live service on its own.
+        load(model, Dashboard(1))
+        assertEquals(ScreenPoll.OFF, screenPoll.value)
+        server.enqueue(response(Dashboard(2)))
+        server.enqueue(helloReply)
+        val polling = poll(model)
+        await { model.state.value.dashboard?.generatedAtMs == 2L }
+        assertEquals(ScreenPoll.LIVE, screenPoll.value)
+        server.takeRequest()
+        takeHello()
+        server.enqueue(MockResponse().setResponseCode(500).setBody("{}"))
+        advance(5000)
+        await { model.state.value.offline }
+        assertEquals(ScreenPoll.OFFLINE, screenPoll.value)
+        server.enqueue(MockResponse().setResponseCode(304))
+        advance(5000)
+        await { !model.state.value.offline }
+        assertEquals(ScreenPoll.LIVE, screenPoll.value)
+        polling.cancel()
+        await { polling.isCompleted }
+        assertEquals(ScreenPoll.OFF, screenPoll.value)
     }
 
     @Test fun changedCertificateKeepsCachedRowsOfflineUntilPinned304Recovery() = runBlocking {

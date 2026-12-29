@@ -64,6 +64,12 @@ class LiveNotificationTest {
         assertEquals(5_000L, liveIntervalMs(listOf(row("a", "working")), offline = false, afterNetworkChange = true))
     }
 
+    @Test fun offlinePausesGrowAfterThreeTriesUpToTwoMinutes() {
+        assertEquals(listOf(30_000L, 30_000L, 30_000L, 60_000L, 120_000L, 120_000L),
+            (1..6).map { liveIntervalMs(null, offline = true, failures = it) })
+        assertEquals(3_000L, liveIntervalMs(null, offline = true, afterNetworkChange = true, failures = 6))
+    }
+
     @Test fun intervalIsShortForLessThanAMinuteAfterANewRequest() {
         val idle = listOf(row("a"))
         assertEquals(5_000L, liveIntervalMs(idle, offline = false, requestAgeMs = 10_000))

@@ -31,6 +31,7 @@ import local.asb.companion.net.AsbError
 import local.asb.companion.net.Decision
 import local.asb.companion.net.REPLACED_REQUEST
 import local.asb.companion.net.DashboardResult
+import local.asb.companion.notify.ScreenPoll
 import local.asb.companion.notify.update as updateBaseline
 
 data class UiState(
@@ -72,6 +73,8 @@ class SessionsViewModel(
     /** Counts the default-network changes (AsbApp.networkChanges). */
     private val networkChanges: StateFlow<Long> = MutableStateFlow(0L),
     initialPet: String = "off",
+    /** What this poll does, for the live service (AsbApp.screenPoll). */
+    private val screenPoll: MutableStateFlow<ScreenPoll> = MutableStateFlow(ScreenPoll.OFF),
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(UiState(revoked = initiallyRevoked, view = initialView, pet = initialPet))
     val state: StateFlow<UiState> = mutableState.asStateFlow()
@@ -109,6 +112,7 @@ class SessionsViewModel(
     suspend fun poll() {
         if (!pollMutex.tryLock()) return
         learnAddresses = true
+        screenPoll.value = ScreenPoll.LIVE
         try {
             while (currentCoroutineContext().isActive && !state.value.revoked) {
                 // Also a change while the screen was stopped: the user turns on ZeroTier in its own app.
@@ -135,6 +139,7 @@ class SessionsViewModel(
                 }
             }
         } finally {
+            screenPoll.value = ScreenPoll.OFF
             pollMutex.unlock()
         }
     }
@@ -319,6 +324,7 @@ class SessionsViewModel(
             withContext(Dispatchers.Main.immediate) {
                 ensureActive()
                 palette?.let(savePalette)
+                reportPoll(ScreenPoll.LIVE)
                 dashboard?.let { showLive(it, engine) }
                 if (result is DashboardResult.Fetched) {
                     etag = result.etag
@@ -345,6 +351,7 @@ class SessionsViewModel(
             withContext(Dispatchers.Main.immediate) {
                 ensureActive()
                 showError(cause, dashboardFailure = true)
+                reportPoll(ScreenPoll.OFFLINE)
                 if (cause is AsbError.Offline) {
                     // A network change sets -1, a good dashboard 0: both start again at the 3 s step.
                     offlineFailures = offlineFailures.coerceAtLeast(0) + 1
@@ -353,6 +360,9 @@ class SessionsViewModel(
             }
         }
     }
+
+    // A read of an action or a pull can end when no poll runs.
+    private fun reportPoll(value: ScreenPoll) { screenPoll.update { if (it == ScreenPoll.OFF) it else value } }
 
     private fun showError(cause: AsbError, dashboardFailure: Boolean = false) {
         mutableState.update {

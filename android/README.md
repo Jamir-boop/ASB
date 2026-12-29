@@ -136,12 +136,15 @@ A foreground service runs the notification. It is on by default after pairing.
 Turn it on or off in Settings > Notifications > Live notification. The service
 does not run while notifications are off for ASB. It starts again when the app
 opens with notifications allowed. It also starts again after a phone restart
-and after an app update. Unpair or a removed pairing stops it. While the session
-screen is open, the screen updates the notification and the service sends no
-requests. On the other screens of the app, the service reads the dashboard but
-shows no alerts. In the background, while the phone is awake, the service reads
-the dashboard every 5 seconds while a session is working, and every 30 seconds
-when not or when the PC is offline. For 60 seconds after a row gets a new open
+and after an app update. Unpair or a removed pairing stops it. While the app is
+open, the app reads the list and updates the notification, and the service sends
+no requests, also when the PC does not answer. During the first connection check
+of the app, the service reads the dashboard but shows no alerts. When the app
+opens, a read of the service that still runs ends, so the app tries at once. In
+the background, while the phone is awake, the service reads the dashboard every
+5 seconds while a session is working, and every 30 seconds when not. When the PC
+does not answer, the service waits 30 seconds after each of the first three
+tries, then 1 minute, then 2 minutes after each later try. For 60 seconds after a row gets a new open
 question or approval (a new request ID), it reads every 5 seconds. A new
 request on a row that already needs input posts the Needs input alert again.
 The saved baseline holds the open request ID of each row (32 hex characters),
@@ -187,7 +190,7 @@ live notification read the dashboard at once. They do not wait for the offline
 delay. When the PC does not answer yet (a new VPN can need a few seconds), the
 next try comes after 3 seconds, then the normal delays. The session screen
 waits 3, 5, 10, and then 30 seconds after the last good read; the live
-notification waits 30 seconds. When the PC restarts phone access and closes the
+notification waits 30 seconds three times, then 1 minute, then 2 minutes. When the PC restarts phone access and closes the
 open connections, a read that fails on such a connection tries once more on a
 new connection (never an action), so the app reconnects at once. A change of
 only the PC message text switch does not restart phone access. A
