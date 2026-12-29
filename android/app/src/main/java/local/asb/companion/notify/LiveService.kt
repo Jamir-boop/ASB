@@ -99,7 +99,8 @@ internal fun liveText(lines: List<String>): String = lines.joinToString(" · ")
 
 // Offline retries stay slow: each try can wait for every endpoint to time out. The first three pauses are 30 s, so a restart of
 // the engine or a short link fault recovers soon; then 1 min, then 2 min ([failures] counts the failed reads in a row). After a
-// network change one retry comes after 3 s, because a VPN that the user just turned on can need a few seconds.
+// network change one retry comes after 3 s, because a VPN that the user just turned on can need a few seconds. The failed read
+// before that retry does not count.
 internal fun liveIntervalMs(
     threads: List<Thread>?, offline: Boolean, afterNetworkChange: Boolean = false, requestAgeMs: Long? = null, failures: Int = 1,
 ): Long = if (offline && afterNetworkChange) 3_000L
@@ -313,7 +314,7 @@ class LiveService : Service() {
                         }
                     } catch (cause: AsbError) {
                         if (cause === AsbError.NotPaired && applyDashboardCheck(app, token, null, post = false)) return@withLock false
-                        failures++
+                        if (!afterNetworkChange) failures++
                         offline = true
                         show()
                     }

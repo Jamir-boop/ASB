@@ -19,6 +19,7 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -80,6 +81,22 @@ class LiveServiceTest {
         app.resumed = true
         app.screenPoll.value = ScreenPoll.LIVE
         await { !app.notificationMutex.isLocked }
+    }
+
+    @Test fun afterANetworkChangeTheServiceTriesAfterThreeSecondsAndThenHasAllItsPauses() {
+        fun reads(count: Int) = await { tls.server.requestCount == count && !app.notificationMutex.isLocked }
+        repeat(8) { tls.server.enqueue(MockResponse().setResponseCode(500)) }
+        startService()
+        reads(1)
+        app.networkChanges.value = 1L
+        reads(2)
+        for ((index, pauseSeconds) in listOf(3L, 30L, 30L, 30L, 60L, 120L).withIndex()) {
+            looper.idleFor(pauseSeconds * 1000 - 1, TimeUnit.MILLISECONDS)
+            assertFalse("No read before $pauseSeconds s", app.notificationMutex.isLocked)
+            assertEquals(index + 2, tls.server.requestCount)
+            looper.idleFor(1, TimeUnit.MILLISECONDS)
+            reads(index + 3)
+        }
     }
 
     @Test fun theServiceReadsNothingWhileTheResumedAppPollsAlsoWhenThatPollFails() {
