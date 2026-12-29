@@ -352,16 +352,37 @@ class SessionInspectorUiTest {
         assertTrue("$changed outside $card", changed.first() + top >= card.top && changed.last() + top <= card.bottom)
     }
 
+    private fun nextList() {
+        val before = model.state.value.lastUpdateMs
+        waitFor { System.currentTimeMillis() > before }
+        compose.runOnIdle { model.refresh() }
+        waitFor { !model.state.value.refreshing && model.state.value.lastUpdateMs > before }
+        compose.waitForIdle()
+    }
+
+    @Test fun aCoveredListReadsNoHelloUntilItIsInView() {
+        // No good read yet, so each list read needs a hello, with no 30 s pause.
+        val covered = mutableStateOf(true)
+        compose.setContent {
+            AsbTheme(Palette()) {
+                SessionDashboardPoll(model)
+                SessionsScreen(model, "Test PC", cardTextScale = 1f, backgroundCounts = false, covered = covered.value,
+                    onSettings = {}, onUsage = {}, onPairAgain = {}, onChat = {})
+            }
+        }
+        // The poll reads one for the addresses.
+        waitFor { model.state.value.dashboard != null && hellos.get() == 1 }
+        repeat(2) { nextList() }
+        assertEquals(1, hellos.get())
+        assertEquals(false, model.state.value.sendTextRead)
+        compose.runOnIdle { covered.value = false }
+        waitFor { model.state.value.sendText == true }
+        assertEquals(2, hellos.get())
+    }
+
     @Test fun listReadsHelloOnceAndTheInboxEach30SecondsOnlyInView() {
         show()
         waitFor { inboxReads.get() == 1 }
-        fun nextList() {
-            val before = model.state.value.lastUpdateMs
-            waitFor { System.currentTimeMillis() > before }
-            compose.runOnIdle { model.refresh() }
-            waitFor { !model.state.value.refreshing && model.state.value.lastUpdateMs > before }
-            compose.waitForIdle()
-        }
         // A list read reads neither again.
         nextList()
         // The poll reads one for the addresses, the list one for the text switch.
@@ -371,7 +392,7 @@ class SessionInspectorUiTest {
         assertEquals(1, inboxReads.get())
         compose.mainClock.advanceTimeBy(15_000)
         waitFor { inboxReads.get() == 2 }
-        // Under a chat both stop.
+        // Under a chat the inbox stops.
         card("Open chat").performClick()
         waitForText(CHAT_EMPTY)
         compose.waitForIdle()
