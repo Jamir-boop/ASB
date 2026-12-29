@@ -89,10 +89,12 @@ fun cleared(
     }
 }
 
-// Rows missing from one update keep their bits, so a skipped scan cannot replay an old mark.
+// Rows missing from one update keep their bits, so a skipped scan cannot replay an old mark. A missing row with no bit goes:
+// diff() reads it as Mark(0), so the alerts stay the same and the marks do not grow with each session ever seen.
 fun update(
     baseline: Map<String, Mark>?,
     threads: List<Thread>,
-): Map<String, Mark> = (baseline ?: emptyMap()).toMutableMap().apply {
-    for (row in threads) put(row.key, mark(row))
+): Map<String, Mark> {
+    val marks = threads.associate { it.key to mark(it) }
+    return (baseline.orEmpty() + marks).filter { (key, mark) -> mark.bits != 0 || key in marks }
 }

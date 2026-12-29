@@ -145,7 +145,8 @@ when not or when the PC is offline. For 60 seconds after a row gets a new open
 question or approval (a new request ID), it reads every 5 seconds. A new
 request on a row that already needs input posts the Needs input alert again.
 The saved baseline holds the open request ID of each row (32 hex characters),
-never request text. The service posts only `Needs input` alerts after the read
+never request text. A row that left the board stays in it only while it has an
+open mark. The service posts only `Needs input` alerts after the read
 that finds them. When the screen is off, Android can put
 the phone to sleep and delay these reads and alerts, sometimes by many minutes,
 until the phone wakes again. When the service is off, the 15-minute background
