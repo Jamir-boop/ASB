@@ -325,8 +325,10 @@ fun SessionsScreen(
     val warnings = providers.filter {
         it.status == "warning" && it.message.isNotBlank() && dismissedWarnings[it.id] != it.message
     }
-    val packing = remember(rows, listSize, rowHeight, rowGap, density) {
-        packColumns(rows, (listSize.width / density).toInt(), (listSize.height / density).toInt(), rowHeight = rowHeight,
+    // Only the column flow reads the list size here: the one-column list does not run this body again when its size changes.
+    val flowSize = if (flow) listSize else IntSize.Zero
+    val packing = remember(rows, flowSize, rowHeight, rowGap, density) {
+        packColumns(rows, (flowSize.width / density).toInt(), (flowSize.height / density).toInt(), rowHeight = rowHeight,
             minGap = minOf(rowGap, COMFORTABLE_MIN_CARD_GAP).toFloat(), maxGap = rowGap.toFloat())
     }
     val currentPacking by rememberUpdatedState(packing)
@@ -884,8 +886,9 @@ fun SessionsScreen(
         }
     }
 
+    // As in ChatScreen, the keyboard comes in with imePadding below, which reads it in layout.
     Scaffold(
-        contentWindowInsets = SafeContentInsets,
+        contentWindowInsets = SafeContentInsetsNoIme,
         topBar = { if (!state.revoked) topBar() },
     ) { padding ->
         Box(
@@ -909,7 +912,9 @@ fun SessionsScreen(
                     Spacer(Modifier.height(24.dp))
                     Button(onClick = onPairAgain) { Text("Pair again") }
                 }
-            } else Column(Modifier.then(if (flow) Modifier else Modifier.widthIn(max = 840.dp)).fillMaxSize().imePadding()) {
+            // Under a chat, the keyboard of the chat does not change the hidden list.
+            } else Column(Modifier.then(if (flow) Modifier else Modifier.widthIn(max = 840.dp)).fillMaxSize()
+                .then(if (covered) Modifier else Modifier.imePadding())) {
                 if (flow) warnings.forEach { provider ->
                     ProviderWarning(provider) { dismissWarning(provider) }
                 }

@@ -2,10 +2,12 @@ package local.asb.companion
 
 import android.app.Application
 import android.os.Looper
+import android.view.View
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -32,6 +34,9 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import java.util.Collections
 import kotlinx.serialization.encodeToString
 import local.asb.companion.data.AsbJson
@@ -58,6 +63,7 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -76,6 +82,7 @@ class SessionInspectorUiTest {
     private lateinit var tls: TlsTestServer
     private lateinit var api: AsbApi
     private lateinit var model: SessionsViewModel
+    private lateinit var view: View
     private val chat = Thread(id = "local_1", provider = "claude-desktop-code", providerLabel = "Claude", title = "Readable session",
         state = "idle", chat = true, canOpen = true, reference = "asb:1/claude-desktop-code/local_1")
     @Volatile private var row = chat
@@ -129,6 +136,7 @@ class SessionInspectorUiTest {
         compose.setContent {
             AsbTheme(Palette()) {
                 SessionDashboardPoll(model)
+                view = LocalView.current
                 var inChat by remember { mutableStateOf(false) }
                 var selected by remember { mutableStateOf<String?>(null) }
                 var pending by remember { mutableStateOf(if (tap) QuestionTap(notificationTag(shown.key, BIT_INPUT), System.currentTimeMillis()) else null) }
@@ -236,6 +244,48 @@ class SessionInspectorUiTest {
         compose.onNodeWithText("number").assertExists()
         assertEquals(first, model.anchorId)
         assertEquals(top, card.fetchSemanticsNode().positionInRoot.y)
+    }
+
+    private fun keyboard(height: Int) {
+        compose.runOnUiThread {
+            ViewCompat.dispatchApplyWindowInsets(view, WindowInsetsCompat.Builder()
+                .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, height)).build())
+        }
+        compose.waitForIdle()
+    }
+
+    @Test fun keyboardShortensTheListOnce() {
+        rows = List(40) { chat.copy(id = "row_$it", title = "Session number $it.") }
+        show()
+        val list = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex))
+        val bottom = list.fetchSemanticsNode().boundsInRoot.bottom
+        keyboard(300)
+        assertEquals(bottom - 300, list.fetchSemanticsNode().boundsInRoot.bottom, 0f)
+        keyboard(0)
+        assertEquals(bottom, list.fetchSemanticsNode().boundsInRoot.bottom, 0f)
+    }
+
+    @Test
+    @Config(qualifiers = "w873dp-h393dp")
+    fun keyboardOfTheChatDoesNotPackTheHiddenListAgain() {
+        rows = List(40) { chat.copy(id = "row_$it", title = "Session number $it.") }
+        // Compact rows: a column of the shorter list starts at another row.
+        model.setView("compact")
+        show()
+        compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex) and
+            SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange)).performScrollToIndex(1)
+        compose.waitForIdle()
+        val first = model.anchorId
+        assertTrue(!first.isNullOrEmpty())
+        compose.onNode(hasContentDescription(rows.first { it.id == first }.title, substring = true) and hasClickAction()).performClick()
+        waitForText(CHAT_EMPTY)
+        compose.waitForIdle()
+        keyboard(100)
+        assertEquals(first, model.anchorId)
+        // The same keyboard does change the list on screen.
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.waitForIdle()
+        assertNotEquals(first, model.anchorId)
     }
 
     @Test fun listHelloStopsUnderChatAndResumesOnBack() {
