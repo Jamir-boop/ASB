@@ -2,7 +2,10 @@ package local.asb.companion
 
 import android.app.Application
 import android.os.Looper
+import android.provider.Settings
 import android.view.View
+import android.view.WindowManager
+import android.view.inspector.WindowInspector
 import androidx.compose.runtime.Composer
 import androidx.compose.runtime.CompositionTracer
 import androidx.compose.runtime.InternalComposeTracingApi
@@ -380,6 +383,86 @@ class SessionInspectorUiTest {
         card("Open session menu").performTouchInput { click() }
         compose.onNodeWithText("Open on Test PC").assertExists()
         assertTrue(actions.isEmpty())
+    }
+
+    private fun frames(ms: Long) {
+        compose.mainClock.advanceTimeBy(ms)
+        compose.waitForIdle()
+    }
+
+    /** The flags of the inspector window, or null when there is none. */
+    private fun panelFlags(): Int? = WindowInspector.getGlobalWindowViews().map { it.layoutParams as WindowManager.LayoutParams }
+        .firstOrNull { it.type != WindowManager.LayoutParams.TYPE_BASE_APPLICATION }?.flags
+
+    @Test fun inspectorOpensWithWorkingButtonsAndFadesOutWithNoTouchOrFocus() {
+        val away = WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        show()
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        card("Open chat").performTouchInput { longClick() }
+        frames(16)
+        assertEquals(0, panelFlags()!! and away)
+        compose.onNodeWithText("Open on Test PC").performClick()
+        frames(32)
+        waitFor { actions.isNotEmpty() }
+        assertEquals("/phone/v1/threads/local_1/open", actions.single().first)
+        compose.onNodeWithText("Open on Test PC").assertDoesNotExist()
+        assertEquals(away, panelFlags()!! and away)
+        frames(160)
+        assertEquals(null, panelFlags())
+    }
+
+    @Test fun inspectorClosesAtOnceWithAnimationsOff() {
+        Settings.Global.putFloat(RuntimeEnvironment.getApplication().contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
+        show()
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        card("Open chat").performTouchInput { longClick() }
+        frames(16)
+        compose.onNodeWithText("Open on Test PC").performClick()
+        frames(16)
+        assertEquals(null, panelFlags())
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun mutePageFadesInAndTakesATapAtOnce() {
+        show()
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        card("Open chat").performTouchInput { longClick() }
+        frames(300)
+        mute("Off").performClick()
+        frames(16)
+        val choice = compose.onNodeWithText("1 hour")
+        fun shades() = choice.captureToImage().asAndroidBitmap().let { image ->
+            (0 until image.width).map { android.graphics.Color.green(image.getPixel(it, image.height / 2)) }
+        }
+        val first = shades()
+        frames(200)
+        assertTrue("$first ${shades()}", first.max() < shades().max())
+        compose.onNodeWithContentDescription("Back").performClick()
+        frames(16)
+        mute("Off").performClick()
+        frames(16)
+        choice.performClick()
+        frames(16)
+        waitFor { actions.isNotEmpty() }
+        assertEquals("/phone/v1/threads/local_1/mute", actions.single().first)
+    }
+
+    @Test fun doneSlidesTheFilterSheetAway() {
+        show()
+        compose.onNodeWithContentDescription("Filters").performClick()
+        waitForText("Include archived")
+        compose.onNodeWithText("Done").performScrollTo()
+        compose.mainClock.autoAdvance = false
+        val top = compose.onNodeWithText("Done").fetchSemanticsNode().positionInRoot.y
+        compose.onNodeWithText("Done").performClick()
+        frames(96)
+        assertTrue(compose.onNodeWithText("Done").fetchSemanticsNode().positionInRoot.y > top)
+        frames(2_000)
+        compose.onNodeWithText("Done").assertDoesNotExist()
     }
 
     @Test fun drawerSwitchOpensTimePageAndPostsTimedAlwaysAndTakeOut() {

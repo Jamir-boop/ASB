@@ -439,7 +439,9 @@ After a good Open, `Opened on <PC>` shows in a small dark pill under the top
 bar (and its band and chip row). All other messages and errors show in the same
 pill; while the Offline band shows, the pill does not repeat its error, and while
 the inspector is open, the pill shows over it. A tap closes it. The
-inspector has a scrim behind it.
+inspector has a scrim behind it. It grows a little from the touch point as it
+fades in (150 ms), and its buttons work at once. It fades out in 100 ms, and the
+list takes a tap in that time.
 
 The phone shows questions and approvals at the end of chat, above the message
 field. Open the chat to see the current request. If a request arrives while

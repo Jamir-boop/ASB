@@ -8,6 +8,7 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.os.SystemClock
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.ReportDrawnWhen
 import androidx.compose.animation.AnimatedVisibility
@@ -29,6 +30,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -1053,6 +1055,24 @@ fun SessionsScreen(
         }
     }
     val inspectorOpen = inspectorRow != null && !state.revoked
+    // The panel with its last row and point; it stays for the 100 ms exit fade.
+    var lastPanel by remember(covered) { mutableStateOf<Pair<Thread, Offset>?>(null) }
+    val panel = if (inspectorOpen) inspectorRow to (inspector?.second ?: Offset.Zero)
+        else lastPanel.takeUnless { animationsOff || state.revoked }
+    SideEffect { lastPanel = panel }
+    val panelFade = remember { Animatable(0f) }
+    val panelScale = remember { Animatable(INSPECTOR_SCALE) }
+    LaunchedEffect(inspectorOpen, animationsOff) {
+        if (inspectorOpen) {
+            launch { panelScale.animateTo(1f, EnterFade) }
+            panelFade.animateTo(1f, EnterFade)
+        } else {
+            panelFade.animateTo(0f, ExitFade)
+            panelScale.snapTo(INSPECTOR_SCALE)
+            lastPanel = null
+        }
+    }
+    val panelAlpha = { if (animationsOff) 1f else panelFade.value }
     // The pill shows 8 dp under the top bar, its band, and its chip row, so it never covers them. The SnackbarHost gives each
     // message a polite live region, so TalkBack reads it.
     val topBarDp = with(phoneDensity) { topBarHeight.toDp() }
@@ -1060,7 +1080,10 @@ fun SessionsScreen(
         else Modifier.padding(top = topBarDp).consumeWindowInsets(SafeTopBarInsets))
     val pillToolbar = if (state.revoked || topBarHeight == 0) 56.dp else 52.dp
     // The scrim dims the list behind the inspector; a tap outside the panel closes it, as before.
-    if (inspectorOpen) Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.scrim.copy(alpha = .5f)))
+    if (panel != null) {
+        val scrim = MaterialTheme.colorScheme.scrim
+        Box(Modifier.fillMaxSize().drawBehind { drawRect(scrim, alpha = .5f * panelAlpha()) })
+    }
     // While the inspector is open, the same pill shows in a popup over the panel (for example an error); this one stays composed
     // and hidden, so its message still times out.
     AsbMessagePill(snackbar, pillToolbar, Modifier.align(Alignment.TopCenter).then(pillModifier)
@@ -1070,21 +1093,26 @@ fun SessionsScreen(
         onChange = viewModel::setFilter,
         onDismiss = { showFilters = false },
     )
-    if (inspectorOpen && inspectorRow != null) SessionInspector(
-        row = inspectorRow,
-        showRequests = !opensPhoneChat(inspectorRow, state.sendText),
-        point = inspector?.second ?: Offset.Zero,
-        busy = inspectorRow.id in state.busyIds,
-        error = state.actionErrors[inspectorRow.id],
+    // A new long press during the exit fade starts a new panel.
+    if (panel != null) key(panel.first.id, panel.second) { SessionInspector(
+        row = panel.first,
+        showRequests = !opensPhoneChat(panel.first, state.sendText),
+        point = panel.second,
+        busy = panel.first.id in state.busyIds,
+        error = state.actionErrors[panel.first.id],
         offline = state.offline,
         nowMs = nowMs,
         workingNowMs = workingNowMs,
         serverName = serverName,
         viewModel = viewModel,
         windowSize = IntSize(constraints.maxWidth, constraints.maxHeight),
-        onOpen = { inspector = null; viewModel.action(inspectorRow.id, "open") },
+        leaving = !inspectorOpen,
+        animationsOff = animationsOff,
+        fade = panelAlpha,
+        scale = { if (animationsOff) 1f else panelScale.value },
+        onOpen = { inspector = null; viewModel.action(panel.first.id, "open") },
         onDismiss = { inspector = null },
-    )
+    ) }
     // Created after the inspector popup, so its window is above the panel; only while a message shows, so it takes no taps.
     if (inspectorOpen && snackbar.currentSnackbarData != null) Popup(
         popupPositionProvider = remember { TopLeftPosition },
@@ -1837,6 +1865,7 @@ private fun FilterSheet(filter: Filter, onChange: (Filter) -> Unit, onDismiss: (
         initialValue = SheetValue.Hidden,
         enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
     )
+    val scope = rememberCoroutineScope()
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(
             modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp)
@@ -1867,7 +1896,8 @@ private fun FilterSheet(filter: Filter, onChange: (Filter) -> Unit, onDismiss: (
             }
             Spacer(Modifier.height(8.dp))
             FilterCheckbox("Include archived", filter.archived) { onChange(filter.copy(archived = it)) }
-            Button(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) { Text("Done") }
+            // As a swipe down: the sheet slides away. A drag that keeps the sheet open cancels it.
+            Button(onClick = { scope.launch { sheetState.hide(); onDismiss() } }, modifier = Modifier.fillMaxWidth()) { Text("Done") }
         }
     }
 }
@@ -1888,16 +1918,18 @@ private fun FilterCheckbox(label: String, checked: Boolean, onChecked: (Boolean)
 // The inspector shadow needs room inside the popup window; the panel keeps 16 dp from the safe area edges.
 private val INSPECTOR_SHADOW_ROOM = 8.dp
 private val INSPECTOR_MARGIN = 16.dp
+private const val INSPECTOR_SCALE = .94f
 
 /**
  * The inspector is a focusable popup at the touch point. A dismissal returns from Mute or closes the main page.
- * Actions keep the inspector open on the current row.
+ * Actions keep the inspector open on the current row. It comes in with [fade] and [scale] from the touch point; while
+ * [leaving] it only fades, and the list has the touches and the focus.
  */
 @Composable
 private fun SessionInspector(
     row: Thread, showRequests: Boolean, point: Offset, busy: Boolean, error: String?, offline: Boolean, nowMs: Long, workingNowMs: Long,
     serverName: String, viewModel: SessionsViewModel,
-    windowSize: IntSize, onOpen: () -> Unit,
+    windowSize: IntSize, leaving: Boolean, animationsOff: Boolean, fade: () -> Float, scale: () -> Float, onOpen: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val density = LocalDensity.current
@@ -1922,6 +1954,12 @@ private fun SessionInspector(
     var focused by remember(row.id) { mutableStateOf<String?>(null) }
     var refocus by remember(row.id) { mutableStateOf<String?>(null) }
     var timePage by remember(row.id) { mutableStateOf<String?>(null) }
+    // Only a change of page fades: the first page comes in with the panel.
+    var pageChanged by remember(row.id) { mutableStateOf(false) }
+    val pageFade = remember(timePage) { Animatable(if (pageChanged || timePage != null) 0f else 1f) }
+    LaunchedEffect(pageFade) { if (pageFade.value < 1f) pageFade.animateTo(1f, EnterFade) }
+    SideEffect { if (timePage != null) pageChanged = true }
+    val page = Modifier.graphicsLayer { alpha = if (animationsOff) 1f else pageFade.value }
     val inspectorScroll = rememberScrollState()
     fun closeTimePage() { refocus = timePage; timePage = null }
     fun focusable(key: String) = Modifier.focusRequester(focusers.getOrPut(key) { FocusRequester() })
@@ -1981,27 +2019,34 @@ private fun SessionInspector(
     val app = row.providerLabel +
         if (row.sourceLabel.isNotEmpty() && row.sourceLabel != row.providerLabel) " · ${row.sourceLabel}" else ""
     val shape = RoundedCornerShape(12.dp)
+    val position = remember(point, safe) { InspectorPosition(point, safe) }
     Popup(
-        popupPositionProvider = remember(point, safe) { InspectorPosition(point, safe) },
+        popupPositionProvider = position,
         onDismissRequest = { if (timePage != null) closeTimePage() else onDismiss() },
-        properties = PopupProperties(focusable = true),
+        properties = if (leaving) LeavingPopup else PopupProperties(focusable = true),
         content = {
             Column(
-                Modifier.padding(INSPECTOR_SHADOW_ROOM).width(width).heightIn(max = maxHeight)
+                Modifier.graphicsLayer {
+                    alpha = fade()
+                    scaleX = scale()
+                    scaleY = scale()
+                    transformOrigin = position.origin(size)
+                }.then(if (leaving) Modifier.clearAndSetSemantics { } else Modifier)
+                    .padding(INSPECTOR_SHADOW_ROOM).width(width).heightIn(max = maxHeight)
                     .shadow(12.dp, shape, ambientColor = Color.Black, spotColor = Color.Black)
                     .background(hexColor(surface), shape).border(1.dp, hexColor(ring), shape)
                     .semantics { paneTitle = title },
             ) {
                 if (timePage != null) {
                     val drawerPage = timePage == "drawer"
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(page.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = ::closeTimePage) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = text)
                         }
                         Text(if (drawerPage) "Put in drawer" else "Mute", style = MaterialTheme.typography.titleMedium, color = text, modifier = Modifier.semantics { heading() })
                     }
                     Column(
-                        Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
+                        page.weight(1f, fill = false).verticalScroll(rememberScrollState())
                             .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
@@ -2030,7 +2075,7 @@ private fun SessionInspector(
                             Text("Unmute", fontSize = 13.sp, fontWeight = FontWeight.Bold)
                         }
                     }
-                } else Column(Modifier.weight(1f, fill = false).verticalScroll(inspectorScroll).padding(12.dp)) {
+                } else Column(page.weight(1f, fill = false).verticalScroll(inspectorScroll).padding(12.dp)) {
                     if (showRequests) InspectorRequestCards(row, approvalCard, questionCard, offline, viewModel, text, muted, hexColor(group),
                         approvalDraft, questionDraft, onDismiss)
                     Column(
@@ -2257,10 +2302,20 @@ private fun PanelDisabled(enabled: Boolean, words: String, content: @Composable 
     else Box(Modifier.clearAndSetSemantics { contentDescription = words; role = Role.Button; disabled() }) { content() }
 }
 
+// The inspector popup of the exit fade: the list under it has the touches and the focus.
+private val LeavingPopup = PopupProperties(
+    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
+
 // Port of panel_place (see [inspectorPlace]): the panel keeps its top edge after a size change (an action that changes a row
 // of the panel); it moves up only to keep its bottom inside safe.
 private class InspectorPosition(private val point: Offset, private val safe: IntRect) : PopupPositionProvider {
     private var placed: IntOffset? = null
+
+    /** The touch point as a part of the popup [size], the origin of the enter scale. */
+    fun origin(size: Size): TransformOrigin {
+        val corner = placed ?: return TransformOrigin.Center
+        return TransformOrigin(((point.x - corner.x) / size.width).coerceIn(0f, 1f), ((point.y - corner.y) / size.height).coerceIn(0f, 1f))
+    }
 
     override fun calculatePosition(
         anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize,
