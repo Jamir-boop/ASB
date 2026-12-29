@@ -586,6 +586,8 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
         if (!opened && !fingerDown && !list.isScrollInProgress) scrollToLatest(glide = false)
         opened = true
     }
+    // The first good read of this visit. A chat from the memory shows its request before the turns that came since the last visit.
+    var caughtUp by remember(list) { mutableStateOf(false) }
     val latest = rememberUpdatedState(state)
     val working = row?.state == "working"
     val workingNow = rememberUpdatedState(working)
@@ -614,6 +616,8 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
             val period = { chatPollPeriodMs(workingNow.value, draft.pending.isNotEmpty()) }
             chatPolls(latest.value, period) { etag -> api.chat(id, engine, tools = tools, etag = etag) }.collect { next ->
                 val wasAtEnd = !list.canScrollForward || glides > 0
+                val firstRead = !caughtUp && !next.failed
+                if (firstRead) caughtUp = true
                 val changed = next.reply != previousReply
                 if (next.reply == null) history = ChatHistory()
                 else if (changed) history = history.refresh(previousReply, next.reply)
@@ -633,7 +637,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                             opened = true
                             if (draft.followSendId == sendToFollow) draft.followSendId = null
                         } else if (isNew) hasNewReply = true
-                    } else if (sendToFollow != null || (wasAtEnd && changed && latestRequestKeys.isEmpty())) {
+                    } else if (sendToFollow != null || (wasAtEnd && changed && (firstRead || latestRequestKeys.isEmpty()))) {
                         draft.followSendId = null
                         // Not in the poll: a finger that ends the glide must not end the poll.
                         scope.launch {

@@ -44,6 +44,8 @@ class ChatMemoryUiTest {
     @Volatile private var chatReply: (RecordedRequest) -> MockResponse = { MockResponse().setBody("""{"turns":[],"more":false}""") }
     private val open = mutableStateOf<String?>("local_1")
 
+    private var question: PhoneQuestion? = null
+
     @Before fun start() {
         tls = TlsTestServer.start("ASB chat memory test") {
             dispatcher = object : Dispatcher() {
@@ -69,7 +71,7 @@ class ChatMemoryUiTest {
 
     @androidx.compose.runtime.Composable private fun OpenChat() {
         open.value?.let { id ->
-            val row = Thread(id = id, provider = "claude-desktop-code", title = "Made-up chat", canMessage = true)
+            val row = Thread(id = id, provider = "claude-desktop-code", title = "Made-up chat", canMessage = true, question = question)
             ChatScreen(api, "", id, row, listOf(row), onBack = {}, requestModel = model)
         }
     }
@@ -193,6 +195,23 @@ class ChatMemoryUiTest {
         waitFor { shown("Made-up reply 30") }
         rotation.emulateSavedInstanceStateRestore()
         waitFor { shown("Made-up reply 30") }
+    }
+
+    @Test fun aChatFromTheMemoryStaysAtItsRequestWhenTheFirstReadBringsNewTurns() {
+        chatReply = { MockResponse().setBody(turns(1..30)) }
+        compose.setContent { OpenChat() }
+        waitFor { shown("Made-up reply 30") }
+        reopen(null)
+        question = PhoneQuestion("a".repeat(32), listOf(QuestionItem("Proceed?", "", listOf(QuestionOption("Yes")))))
+        val gate = CountDownLatch(1)
+        chatReply = {
+            gate.await(20, TimeUnit.SECONDS)
+            MockResponse().setBody(turns(21..50))
+        }
+        reopen("local_1")
+        waitFor { shown("Made-up reply 30") && shown("Proceed?") }
+        gate.countDown()
+        waitFor { shown("Made-up reply 50") && compose.onNodeWithText("Proceed?").isDisplayed() }
     }
 
     @Test fun aNotificationTapOnTheOpenChatGoesToItsRequest() {

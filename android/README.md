@@ -228,7 +228,8 @@ At the top of the list, `Show older turns` loads one page when the PC offers it.
 The visible turn stays in place. The app keeps at most 300 text turns of a chat.
 If the page fails, tap `Cannot load older turns. Tap to retry.` to try again.
 The app keeps the turns of the last 5 chats in memory only, so a chat that you open
-again shows at once and then reads the changes. It opens at the end. The turns go
+again shows at once and then reads the changes. It opens at the end, or at its open
+request, and the first read keeps it there. The turns go
 away when the app stops, when the PC turns off message text or has no chat for the
 session, and when the pairing is gone. After a rotation, the chat stays at the place
 that you read. The
