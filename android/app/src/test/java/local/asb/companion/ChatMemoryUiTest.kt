@@ -272,6 +272,28 @@ class ChatMemoryUiTest {
         assertEquals(4, messages.size)
     }
 
+    @Test fun aTextWithNoTurnOnTheScreenStaysInTheFieldUntilThePcAnswers() {
+        val noChat = "No chat for this session."
+        for ((id, error, notice) in listOf(Triple("local_1", noChat, CHAT_NONE), Triple("local_2", "Route is not available.", CHAT_OFF))) {
+            val gate = CountDownLatch(1)
+            messageReply = {
+                gate.await(20, TimeUnit.SECONDS)
+                MockResponse().setBody("""{"sent":true}""")
+            }
+            chatReply = { MockResponse().setResponseCode(404).setBody("""{"error":"$error"}""") }
+            if (error == noChat) compose.setContent { OpenChat() } else reopen(id)
+            waitFor { shown(notice) }
+            field.performTextInput("Words for $id")
+            val sentBefore = messages.size
+            send()
+            waitFor { messages.size == sentBefore + 1 && shown(MESSAGE_SENDING) }
+            waitForField("Words for $id")
+            gate.countDown()
+            waitFor { shown(MESSAGE_SENT) }
+            waitForField("")
+        }
+    }
+
     @Test fun aNotificationTapOnTheOpenChatGoesToItsRequest() {
         chatReply = { MockResponse().setBody(turns(1..30)) }
         val tapMs = mutableStateOf(0L)

@@ -607,6 +607,8 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
     BackHandler(enabled = !mention.shown, onBack = onBack)
     // A send-only row (an agy session) reads no chat: no /chat request, and the note above the composer explains it.
     val readable = chatReadable(row)
+    // Without it a sent text has no turn on the screen, so it stays in the field until the PC answers.
+    val showsTurns = readable && !state.off && !state.none
     // A send restarts the poll: once at once, and once more after 2 s.
     LaunchedEffect(api, engine, id, lifecycle, draft.readKey, readable) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -751,7 +753,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding().background(colors.background)
             .semantics { isTraversalGroup = true }) {
-            val failureNotice = if (readable && !state.off && !state.none) chatFailureNotice(state) else null
+            val failureNotice = if (showsTurns) chatFailureNotice(state) else null
             val notice = when {
                 // A send-only row (an agy session) has no chat to read: it says so once.
                 !readable -> SEND_ONLY_NOTE
@@ -766,8 +768,8 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                         .semantics { liveRegion = LiveRegionMode.Polite })
             }
             // Remembered: after Show older turns, shown() would give a new reply at each recomposition and break the lazy list lambda.
-            val reply = remember(state, history, readable) {
-                state.reply?.takeIf { readable && !state.off && !state.none }?.let(history::shown)
+            val reply = remember(state, history, showsTurns) {
+                state.reply?.takeIf { showsTurns }?.let(history::shown)
             }
             val notes = undeliveredNotes(row)
             if (notes.isNotEmpty() && requestKeys.isEmpty()) {
@@ -777,7 +779,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                     for (note in notes) Text(note, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp, color = colors.muted)
                 }
             }
-            val shownPending = if (readable && !state.off && !state.none) pending else emptyList()
+            val shownPending = if (showsTurns) pending else emptyList()
             val hasList = reply != null || requestKeys.isNotEmpty() || shownPending.isNotEmpty()
             val canMessage = row?.canMessage
             val messageLimit = phoneMessageLimit(row?.provider)
@@ -899,10 +901,10 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                 }, onSend = {
                     if (composer.canSend(messageLimit)) {
                         openNote = ""
-                        draft.send(api, composer, readable, state.reply?.turns, clock)
+                        draft.send(api, composer, showsTurns, state.reply?.turns, clock)
                     }
                 }, sending = draft.sends, unsent = draft.unsent, onRemoveUnsent = draft::removeUnsent,
-                    onRetryUnsent = { draft.send(api, it, readable, state.reply?.turns, clock) })
+                    onRetryUnsent = { draft.send(api, it, showsTurns, state.reply?.turns, clock) })
             }
             // An older PC sends no canMessage field: no composer and no line.
             if (canMessage == false) {

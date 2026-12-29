@@ -296,10 +296,10 @@ While the PC sends `canMessage: true` for the row (hello `message`), the chat sc
 has one rounded field at the bottom. It grows up to 6 lines. The empty field
 shows `Write a message`, or `Write a message (not the answer)` while a question
 is open. The round `Send` button on the right shows a send arrow. For `Retry`,
-it shows a refresh icon. The keyboard stays open after `Send`. In a readable
-chat, the text shows at once as a phone turn and the field is empty, so you can
-write the next message. `Send` waits until the PC answers. A session with no chat to
-read keeps the text in the field until then. The turn from the PC
+it shows a refresh icon. The keyboard stays open after `Send`. When the
+screen shows the chat, the text shows at once as a phone turn and the field is empty, so
+you can write the next message. `Send` waits until the PC answers. When the PC gives no
+chat for the session, or message text is off, the text stays in the field until then. The turn from the PC
 replaces the temporary turn when it arrives. If the send fails or the PC refuses
 it, the temporary turn goes away and the text comes back to the field. If the
 field already has a new text, both stay: the earlier message shows above the

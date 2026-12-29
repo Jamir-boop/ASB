@@ -113,19 +113,19 @@ internal class ChatDraft(private val memory: ChatMemory, private val engine: Str
     }
 
     /**
-     * Sends [attempt]: the composer, or one of [unsent] again with the message ID that it has. A [readable] chat with the last
-     * [turns] shows the text as a phone turn at once, and the field is empty for the next text. A send-only row has no such turn,
-     * so its text stays in the locked field until the PC answers.
+     * Sends [attempt]: the composer, or one of [unsent] again with the message ID that it has. A chat that [showsTurns], with
+     * the last [turns], shows the text as a phone turn at once, and the field is empty for the next text. A send-only row, or a chat
+     * that the PC does not show, has no such turn, so its text stays in the locked field until the PC answers.
      */
-    fun send(api: AsbApi, attempt: Composer, readable: Boolean, turns: List<ChatTurn>?, clock: () -> Long) {
+    fun send(api: AsbApi, attempt: Composer, showsTurns: Boolean, turns: List<ChatTurn>?, clock: () -> Long) {
         if (sends) return
         val started = attempt.sending(clock())
         // This is display only: the message ID and Retry do not change.
-        val shown = if (readable) pendingPhoneTurn(attempt.draft,
+        val shown = if (showsTurns) pendingPhoneTurn(attempt.draft,
             attempt.attachments.map { ChatAttachment(it.name, it.size.coerceAtLeast(0)) }, turns) else null
         val again = unsent.any { it.messageId == attempt.messageId }
-        if (again) removeUnsent(attempt) else if (readable) clearField()
-        val freesField = readable || again
+        if (again) removeUnsent(attempt) else if (showsTurns) clearField()
+        val freesField = showsTurns || again
         if (freesField) outgoing = started else composer = started
         shown?.let { pending += it }
         mention = Mention()

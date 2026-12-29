@@ -362,8 +362,8 @@ internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFi
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.text)
             val fieldShape = RoundedCornerShape(24.dp)
-            // Not disabled while Sending: a disabled field ends the input session and hides the keyboard at each Send. On a send-only
-            // row a key typed meanwhile is dropped (Composer.type returns the locked composer, and chatEdit puts the draft back).
+            // Not disabled while Sending: a disabled field ends the input session and hides the keyboard at each Send. On a row
+            // that shows no chat a key typed meanwhile is dropped (Composer.type returns the locked composer, and chatEdit puts the draft back).
             BasicTextField(
                 value = field,
                 onValueChange = onField,
