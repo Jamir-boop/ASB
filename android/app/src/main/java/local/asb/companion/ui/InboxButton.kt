@@ -32,8 +32,9 @@ import local.asb.companion.data.InboxAccount
 @Composable
 internal fun InboxButton(viewModel: SessionsViewModel, engine: String, updated: Long, covered: Boolean) {
     var accounts by remember(viewModel, engine) { mutableStateOf(emptyList<InboxAccount>()) }
-    LaunchedEffect(viewModel, engine, updated) {
-        accounts = viewModel.waitingAccounts(engine).sortedBy { it.label }
+    // [updated] gives only the ages: each list read must not read the inbox too.
+    if (!covered) PollWhileResumed(viewModel, engine, intervalMs = { 30_000L }) {
+        viewModel.waitingAccounts(engine)?.let { read -> accounts = read.sortedBy { it.label } }
     }
     if (accounts.isEmpty()) return
     var open by remember(viewModel, engine, covered) { mutableStateOf(false) }

@@ -436,7 +436,8 @@ and the Read slot left of it, so they keep their places. The marks are `?` for a
 question or an approval, `!` for a failure, and a clock in the same disc for a
 usage limit stop; TalkBack reads their meaning (`Needs your answer`, `Waiting for
 approval`, `Failed`, `Usage limit`, `Done, unread`). Tap a corner control to use
-it. Pin, Put in drawer, and **Mark read when done** are in the session
+it. The Read target shows a check mark at the tap; if the PC refuses, the old mark
+comes back. The other controls are dim while an action of the row runs. Pin, Put in drawer, and **Mark read when done** are in the session
 inspector.
 
 A Working row has a small dot before `Working` that pulses (1.6 s) in the
@@ -484,7 +485,9 @@ After a good Open, `Opened on <PC>` shows in a small dark pill under the top
 bar (and its band and chip row). All other messages and errors show in the same
 pill; while the Offline band shows, the pill does not repeat its error, and while
 the inspector is open, the pill shows over it. A tap closes it. The
-inspector has a scrim behind it.
+inspector has a scrim behind it. It grows a little from the touch point as it
+fades in (150 ms), and its buttons work at once. It fades out in 100 ms, and the
+list takes a tap in that time.
 
 The phone shows questions and approvals at the end of chat, above the message
 field. Open the chat to see the current request. If a request arrives while
@@ -616,9 +619,12 @@ match the search and filters.` with a `Clear search and filters` button. When
 the PC removed the phone, the screen says `studio-pc removed this phone.`, how
 to make a new pairing link on the PC, and `Pair again`.
 
-Cards move to new places with a critically damped spring of about 350 ms. New
-cards fade in, and removed cards go at once. A press shows the palette
-highlight. A view change or a new column layout shows at once, with no motion.
+When the order changes, the cards that keep their order slide to their new
+places with a critically damped spring of about 350 ms. A card that moves
+between them, or a new card, shows at its final place at once, and the sliding
+cards go under it. Removed cards go at once. A press shows the palette
+highlight. The first list, a view change, a new column layout, and a search or
+filter change show at once, with no motion.
 When Android animations are off, all motion is instant.
 
 The app has its own QR scanner and uses no Google Play services. Scan QR code

@@ -8,6 +8,7 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.os.SystemClock
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.ReportDrawnWhen
 import androidx.compose.animation.AnimatedVisibility
@@ -29,6 +30,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -61,6 +63,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import kotlinx.coroutines.launch
 import local.asb.companion.data.Palette
 import local.asb.companion.data.displaySourceColor
@@ -190,9 +193,11 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 import local.asb.companion.R
 import local.asb.companion.data.Message
 import local.asb.companion.data.Provider
@@ -297,9 +302,9 @@ fun SessionsScreen(
     }
     var initialError by rememberSaveable { mutableStateOf<String?>(null) }
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    val providerCenters = remember { mutableStateMapOf<String, Offset>() }
-    // Each card's bounds in the root: a pet stands on the bottom, and the pet tint fills the card (see the flight canvas).
-    val cardBounds = remember { mutableStateMapOf<String, androidx.compose.ui.geometry.Rect>() }
+    // The placed marks and cards. Only a message in flight reads their places, so a scroll writes nothing here.
+    val placedMarks = remember { mutableMapOf<String, LayoutCoordinates>() }
+    val placedCards = remember { mutableMapOf<String, LayoutCoordinates>() }
     val pets by rememberPets()
     val delivery = remember { DeliveryMotion() }
     var petFlights by delivery.pets
@@ -318,15 +323,16 @@ fun SessionsScreen(
     val hiddenRows = allRows.size - rows.size
     val rowsById = remember(rows) { rows.associateBy { it.id } }
     val rowIndexes = remember(rows) { rows.indices.associateBy { rows[it].id } }
-    val reordered = rememberReorderedRows(rowIndexes)
     val currentRowIndexes by rememberUpdatedState(rowIndexes)
     val currentDensity by rememberUpdatedState(density)
     val providers = state.dashboard?.providers.orEmpty()
-    val warnings = providers.filter {
-        it.status == "warning" && it.message.isNotBlank() && dismissedWarnings[it.id] != it.message
+    val warnings = remember(providers, dismissedWarnings) {
+        providers.filter { it.status == "warning" && it.message.isNotBlank() && dismissedWarnings[it.id] != it.message }
     }
-    val packing = remember(rows, listSize, rowHeight, rowGap, density) {
-        packColumns(rows, (listSize.width / density).toInt(), (listSize.height / density).toInt(), rowHeight = rowHeight,
+    // Only the column flow reads the list size here: the one-column list does not run this body again when its size changes.
+    val flowSize = if (flow) listSize else IntSize.Zero
+    val packing = remember(rows, flowSize, rowHeight, rowGap, density) {
+        packColumns(rows, (flowSize.width / density).toInt(), (flowSize.height / density).toInt(), rowHeight = rowHeight,
             minGap = minOf(rowGap, COMFORTABLE_MIN_CARD_GAP).toFloat(), maxGap = rowGap.toFloat())
     }
     val currentPacking by rememberUpdatedState(packing)
@@ -357,7 +363,8 @@ fun SessionsScreen(
             else listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key in currentRowIndexes }?.key as? String
         }.collect { id -> if (id != null) viewModel.anchorId = id }
     }
-    val visibleRows by remember(rowsById, listState, flow, packing) {
+    // Not read in this body: each card that scrolls in or out changes it. The body reads only the two answers below.
+    val visibleRows = remember(rowsById, listState, flow, packing) {
         derivedStateOf {
             if (flow) listState.layoutInfo.visibleItemsInfo.flatMap { packing.parts.getOrNull(it.index).orEmpty() }
             else listState.layoutInfo.visibleItemsInfo.mapNotNull { rowsById[it.key] }
@@ -365,27 +372,36 @@ fun SessionsScreen(
     }
     val inspectorRow = inspector?.let { (id, _) -> rowsById[id] }
     // The inspector shows its row's timer even when the row is off screen.
-    val clockRows = visibleRows + listOfNotNull(inspectorRow)
-    val clockIntervalMs = if (clockRows.isEmpty()) 0L else clockInterval(clockRows, nowMs) * 1000
+    val clockRows = remember(visibleRows, inspectorRow) { { visibleRows.value + listOfNotNull(inspectorRow) } }
+    val clockIntervalMs by remember(clockRows) {
+        derivedStateOf { clockRows().let { if (it.isEmpty()) 0L else clockInterval(it, nowMs) * 1000 } }
+    }
+    val anyWorking by remember(visibleRows) { derivedStateOf { visibleRows.value.any { it.state == "working" } } }
     val workingOnly = state.filter.states == setOf("working")
     // The counts read only Include archived, so a search or another filter does not count again.
     val counts = remember(threads, state.filter.archived) { pillCounts(threads, state.filter) }
+    // The place in the list box now; ask only for a row on screen, as the list uses the nodes of a scrolled-out card again.
+    fun place(placed: LayoutCoordinates?) = placed?.takeIf { it.isAttached }
+        ?.let { androidx.compose.ui.geometry.Rect(it.positionInRoot() - listOrigin, it.size.toSize()) }
+
+    fun markCenter(id: String) = place(placedMarks[id])?.center
+
     fun endpoint(id: String) = if (flow) flowEndpoint(
-        id, providerCenters, listOrigin, listSize, listState.layoutInfo, currentRowIndexes, currentPacking.capacity,
+        id, ::markCenter, listSize, listState.layoutInfo, currentRowIndexes, currentPacking.capacity,
         rowHeight * currentDensity, currentPacking.gap * currentDensity, currentDensity,
     ) else messageEndpoint(
-        id, providerCenters, listOrigin, listSize, listState.layoutInfo, currentRowIndexes, currentDensity,
+        id, ::markCenter, listSize, listState.layoutInfo, currentRowIndexes, currentDensity,
     )
 
     fun petPoint(id: String): PetPoint? {
-        val center = providerCenters[id]?.minus(listOrigin) ?: return null
-        val floor = cardBounds[id]?.bottom?.minus(listOrigin.y) ?: return null
+        val center = markCenter(id) ?: return null
+        val floor = place(placedCards[id])?.bottom ?: return null
         return PetPoint((center.x / density).toDouble(), (center.y / density).toDouble(), (floor / density).toDouble())
     }
 
     val animationsOff = rememberReducedMotion()
     val reducedMotion by rememberUpdatedState(animationsOff)
-    val workingAlpha = rememberWorkingAlpha(animationsOff, !covered && !state.offline && visibleRows.any { it.state == "working" })
+    val workingAlpha = rememberWorkingAlpha(animationsOff, !covered && !state.offline && anyWorking)
     // While Offline, a Working time stays at the last good dashboard and does not count up.
     val workingNowMs = workingClockMs(nowMs, state.offline, state.lastUpdateMs)
     LaunchedEffect(viewModel, lifecycleOwner, state.revoked, covered) {
@@ -401,14 +417,14 @@ fun SessionsScreen(
             }
         }
     }
-    // Read at each tick, not a key: a row that scrolls in would restart the effect and set nowMs again, and all cards would recompose.
+    // Read at each tick, not a key: a row that scrolls in must not restart the clock.
     val currentClockRows by rememberUpdatedState(clockRows)
     LaunchedEffect(lifecycleOwner, clockIntervalMs, state.revoked, covered) {
         if (!covered && !state.revoked && clockIntervalMs > 0) {
             lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 while (isActive) {
                     nowMs = System.currentTimeMillis()
-                    val resetDelay = currentClockRows.map { it.limitResetsAtMs }.filter { it > nowMs }.minOrNull()?.minus(nowMs)
+                    val resetDelay = currentClockRows().map { it.limitResetsAtMs }.filter { it > nowMs }.minOrNull()?.minus(nowMs)
                     delay(minOf(clockIntervalMs, resetDelay ?: clockIntervalMs))
                 }
             }
@@ -426,8 +442,8 @@ fun SessionsScreen(
         flights = flights.filter { it.message.from in rowsById && it.message.to in rowsById }
         petFlights = petFlights.filter { it.message.from in rowsById && it.message.to in rowsById }
         highlights = highlights.filterKeys { it in rowsById }
-        cardBounds.keys.filter { it !in rowsById }.forEach { cardBounds.remove(it) }
-        providerCenters.keys.filter { it !in rowsById }.forEach { providerCenters.remove(it) }
+        placedCards.keys.retainAll(rowsById.keys)
+        placedMarks.keys.retainAll(rowsById.keys)
     }
     LaunchedEffect(viewModel, state.dashboard?.messages, rowsById, state.revoked, covered) {
         if (state.revoked) return@LaunchedEffect
@@ -493,7 +509,7 @@ fun SessionsScreen(
         }
         while (flights.isNotEmpty() || petFlights.isNotEmpty()) {
             withFrameNanos { frameNanos = it }
-            val visible = visibleRows.map { it.id }.toSet()
+            val visible = visibleRows.value.map { it.id }.toSet()
             petFlights = petFlights.mapNotNull { flight ->
                 if (flight.message.from !in visible || flight.message.to !in visible) null
                 else {
@@ -510,6 +526,8 @@ fun SessionsScreen(
             }.filter { it.elapsedMs(frameNanos) < it.durationMs + if (it.receiverOutside == true) 720 else 420 }
         }
     }
+    // The column flow always shows its search field.
+    LaunchedEffect(searching || flow) { if (searching || flow) withContext(Dispatchers.Default) { loadCasefold() } }
     LaunchedEffect(focusSearch) {
         if (focusSearch) {
             searchFocus.requestFocus()
@@ -527,9 +545,8 @@ fun SessionsScreen(
     LaunchedEffect(inspector, inspectorRow) {
         if (inspector != null && inspectorRow == null) inspector = null
     }
-    if (!covered && state.dashboard != null && !state.seeded && !state.offline && !state.revoked) {
-        val engine = state.engine
-        PollWhileResumed(viewModel, engine, intervalMs = { 5_000L }) { viewModel.refreshSendText(engine) }
+    LaunchedEffect(viewModel, lifecycleOwner, covered) {
+        if (!covered) lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { viewModel.watchSendText() }
     }
     // A notification tap uses the same destination as a card tap, after a fresh list and its engine's text switch.
     LaunchedEffect(questionTap, state.lastUpdateMs, state.sendTextRead) {
@@ -561,9 +578,6 @@ fun SessionsScreen(
         }
     }
 
-    fun LazyItemScope.rowMotion(row: Thread) =
-        cardMotion(row.id in reordered)
-
     // The card reads its font scale from LocalDensity for its text and minimum height, so it matches rowHeight.
     @Composable
     fun card(row: Thread, modifier: Modifier) = CompositionLocalProvider(LocalDensity provides cardDensity) {
@@ -580,8 +594,8 @@ fun SessionsScreen(
             offline = state.offline,
             messageLit = row.id in highlights,
             roles = delivery.roles(row.id),
-            onProviderCenter = { center -> providerCenters[row.id] = center },
-            onCardBounds = { bounds -> cardBounds[row.id] = bounds },
+            onMarkPlaced = { placedMarks[row.id] = it },
+            onCardPlaced = { placedCards[row.id] = it },
             workingAlpha = workingAlpha,
             sendText = state.sendText,
             onChat = { keyboard?.hide(); onChat(row.id) },
@@ -884,8 +898,9 @@ fun SessionsScreen(
         }
     }
 
+    // As in ChatScreen, the keyboard comes in with imePadding below, which reads it in layout.
     Scaffold(
-        contentWindowInsets = SafeContentInsets,
+        contentWindowInsets = SafeContentInsetsNoIme,
         topBar = { if (!state.revoked) topBar() },
     ) { padding ->
         Box(
@@ -909,7 +924,9 @@ fun SessionsScreen(
                     Spacer(Modifier.height(24.dp))
                     Button(onClick = onPairAgain) { Text("Pair again") }
                 }
-            } else Column(Modifier.then(if (flow) Modifier else Modifier.widthIn(max = 840.dp)).fillMaxSize().imePadding()) {
+            // Under a chat, the keyboard of the chat does not change the hidden list.
+            } else Column(Modifier.then(if (flow) Modifier else Modifier.widthIn(max = 840.dp)).fillMaxSize()
+                .then(if (covered) Modifier else Modifier.imePadding())) {
                 if (flow) warnings.forEach { provider ->
                     ProviderWarning(provider) { dismissWarning(provider) }
                 }
@@ -961,17 +978,18 @@ fun SessionsScreen(
                             val end = endpoint(flight.message.to) ?: continue
                             if (!start.outside || !end.outside) drawMessage(flight, frameNanos, start, end, messageColor, flow)
                         }
-                        for ((id, bounds) in cardBounds) {
+                        val visible = visibleRows.value.map { it.id }.toSet()
+                        for (id in petFlights.flatMap { listOf(it.message.from, it.message.to) }.toSet()) {
+                            val bounds = place(placedCards[id].takeIf { id in visible }) ?: continue
                             val alpha = petFlights.maxOfOrNull { flight ->
                                 val index = when (id) { flight.message.from -> 0; flight.message.to -> 1; else -> -1 }
                                 petTints(flight.plan, flight.elapsedMs(frameNanos))[index] ?: 0.0
                             }?.toFloat() ?: 0f
                             if (alpha > 0) drawRoundRect(messageColor.copy(alpha = .15f * alpha),
-                                topLeft = bounds.topLeft - listOrigin, size = bounds.size,
+                                topLeft = bounds.topLeft, size = bounds.size,
                                 cornerRadius = CornerRadius(3.dp.toPx()))
                         }
                         pets?.let { sprites ->
-                            val visible = visibleRows.map { it.id }.toSet()
                             for (flight in petFlights) {
                                 if (flight.message.from !in visible || flight.message.to !in visible) continue
                                 val sender = petPoint(flight.message.from) ?: continue
@@ -988,6 +1006,8 @@ fun SessionsScreen(
                                 // Columns never scroll, so each column always shows its first card.
                                 val columnState = rememberLazyListState()
                                 KeepPositionOnChange(columnState, remember(part) { part.map { it.id } }, top = true)
+                                val moves = rememberCardMoves(remember(part) { part.indices.associateBy { part[it].id } },
+                                    state.filter, animationsOff)
                                 // Columns share the visible width equally; a 1 dp divider in the palette color separates them.
                                 LazyColumn(
                                     state = columnState,
@@ -996,45 +1016,66 @@ fun SessionsScreen(
                                     modifier = Modifier.fillParentMaxWidth(1f / packing.columns).fillParentMaxHeight()
                                         .drawBehind {
                                             if (index > 0) drawLine(divider, Offset.Zero, Offset(0f, size.height), 1.dp.toPx())
-                                        },
+                                        }.cardLayer(moves),
                                 ) {
-                                    items(part, key = { it.id }) { row -> card(row, rowMotion(row)) }
+                                    items(part, key = { it.id }) { row -> card(row, cardMotion(moves, row.id)) }
                                 }
                             }
                         }
-                    } else LazyColumn(state = listState, modifier = Modifier.fillMaxSize(),
-                        verticalArrangement = Arrangement.spacedBy(rowGap.dp)) {
-                        warnings.forEach { provider ->
-                            item(key = "warning:${provider.id}") {
-                                ProviderWarning(provider) { dismissWarning(provider) }
-                            }
-                        }
-                        if (rows.isEmpty()) item(key = "empty") { emptyState(Modifier.fillParentMaxSize()) }
-                        itemsIndexed(rows, key = { _, row -> row.id }) { index, row ->
-                            Column(rowMotion(row)) {
-                                // The Pending rows sort first after the pins; a small header leads them (the pill has the count).
-                                if (pendingHeader(rows, index)) Text(PENDING_HEADER, fontSize = 11.sp,
-                                    lineHeight = CAPTION_LINE_HEIGHT.sp, color = hexColor(LocalPalette.current.muted),
-                                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = if (index > 0) 12.dp else 4.dp,
-                                        bottom = 4.dp).semantics { heading() })
-                                else if (index > 0 && rows[index - 1].pinned && !row.pinned) {
-                                    HorizontalDivider(Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                    } else {
+                        val moves = rememberCardMoves(rowIndexes, state.filter, animationsOff)
+                        LazyColumn(state = listState, modifier = Modifier.fillMaxSize().cardLayer(moves),
+                            verticalArrangement = Arrangement.spacedBy(rowGap.dp)) {
+                            warnings.forEach { provider ->
+                                item(key = "warning:${provider.id}") {
+                                    ProviderWarning(provider) { dismissWarning(provider) }
                                 }
-                                card(row, Modifier.padding(horizontal = 8.dp))
                             }
-                        }
-                        if (hiddenRows > 0) item(key = "show-more") {
-                            Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
-                                TextButton(onClick = { shown += ROW_PAGE }) { Text("Show more (${showMoreCount(hiddenRows)})") }
+                            if (rows.isEmpty()) item(key = "empty") { emptyState(Modifier.fillParentMaxSize()) }
+                            itemsIndexed(rows, key = { _, row -> row.id }) { index, row ->
+                                Column(cardMotion(moves, row.id)) {
+                                    // The Pending rows sort first after the pins; a small header leads them (the pill has the count).
+                                    if (pendingHeader(rows, index)) Text(PENDING_HEADER, fontSize = 11.sp,
+                                        lineHeight = CAPTION_LINE_HEIGHT.sp, color = hexColor(LocalPalette.current.muted),
+                                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = if (index > 0) 12.dp else 4.dp,
+                                            bottom = 4.dp).semantics { heading() })
+                                    else if (index > 0 && rows[index - 1].pinned && !row.pinned) {
+                                        HorizontalDivider(Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                                    }
+                                    card(row, Modifier.padding(horizontal = 8.dp))
+                                }
                             }
+                            if (hiddenRows > 0) item(key = "show-more") {
+                                Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                                    TextButton(onClick = { shown += ROW_PAGE }) { Text("Show more (${showMoreCount(hiddenRows)})") }
+                                }
+                            }
+                            item(key = "bottom-space") { Spacer(Modifier.height(16.dp)) }
                         }
-                        item(key = "bottom-space") { Spacer(Modifier.height(16.dp)) }
                     } }
                 }
             }
         }
     }
     val inspectorOpen = inspectorRow != null && !state.revoked
+    // The panel with its last row and point; it stays for the 100 ms exit fade.
+    var lastPanel by remember(covered) { mutableStateOf<Pair<Thread, Offset>?>(null) }
+    val panel = if (inspectorOpen) inspectorRow to (inspector?.second ?: Offset.Zero)
+        else lastPanel.takeUnless { animationsOff || state.revoked }
+    SideEffect { lastPanel = panel }
+    val panelFade = remember { Animatable(0f) }
+    val panelScale = remember { Animatable(INSPECTOR_SCALE) }
+    LaunchedEffect(inspectorOpen, animationsOff) {
+        if (inspectorOpen) {
+            launch { panelScale.animateTo(1f, EnterFade) }
+            panelFade.animateTo(1f, EnterFade)
+        } else {
+            panelFade.animateTo(0f, ExitFade)
+            panelScale.snapTo(INSPECTOR_SCALE)
+            lastPanel = null
+        }
+    }
+    val panelAlpha = { if (animationsOff) 1f else panelFade.value }
     // The pill shows 8 dp under the top bar, its band, and its chip row, so it never covers them. The SnackbarHost gives each
     // message a polite live region, so TalkBack reads it.
     val topBarDp = with(phoneDensity) { topBarHeight.toDp() }
@@ -1042,7 +1083,10 @@ fun SessionsScreen(
         else Modifier.padding(top = topBarDp).consumeWindowInsets(SafeTopBarInsets))
     val pillToolbar = if (state.revoked || topBarHeight == 0) 56.dp else 52.dp
     // The scrim dims the list behind the inspector; a tap outside the panel closes it, as before.
-    if (inspectorOpen) Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.scrim.copy(alpha = .5f)))
+    if (panel != null) {
+        val scrim = MaterialTheme.colorScheme.scrim
+        Box(Modifier.fillMaxSize().drawBehind { drawRect(scrim, alpha = .5f * panelAlpha()) })
+    }
     // While the inspector is open, the same pill shows in a popup over the panel (for example an error); this one stays composed
     // and hidden, so its message still times out.
     AsbMessagePill(snackbar, pillToolbar, Modifier.align(Alignment.TopCenter).then(pillModifier)
@@ -1052,21 +1096,26 @@ fun SessionsScreen(
         onChange = viewModel::setFilter,
         onDismiss = { showFilters = false },
     )
-    if (inspectorOpen && inspectorRow != null) SessionInspector(
-        row = inspectorRow,
-        showRequests = !opensPhoneChat(inspectorRow, state.sendText),
-        point = inspector?.second ?: Offset.Zero,
-        busy = inspectorRow.id in state.busyIds,
-        error = state.actionErrors[inspectorRow.id],
+    // A new long press during the exit fade starts a new panel.
+    if (panel != null) key(panel.first.id, panel.second) { SessionInspector(
+        row = panel.first,
+        showRequests = !opensPhoneChat(panel.first, state.sendText),
+        point = panel.second,
+        busy = panel.first.id in state.busyIds,
+        error = state.actionErrors[panel.first.id],
         offline = state.offline,
         nowMs = nowMs,
         workingNowMs = workingNowMs,
         serverName = serverName,
         viewModel = viewModel,
         windowSize = IntSize(constraints.maxWidth, constraints.maxHeight),
-        onOpen = { inspector = null; viewModel.action(inspectorRow.id, "open") },
+        leaving = !inspectorOpen,
+        animationsOff = animationsOff,
+        fade = panelAlpha,
+        scale = { if (animationsOff) 1f else panelScale.value },
+        onOpen = { inspector = null; viewModel.action(panel.first.id, "open") },
         onDismiss = { inspector = null },
-    )
+    ) }
     // Created after the inspector popup, so its window is above the panel; only while a message shows, so it takes no taps.
     if (inspectorOpen && snackbar.currentSnackbarData != null) Popup(
         popupPositionProvider = remember { TopLeftPosition },
@@ -1144,29 +1193,56 @@ internal class DeliveryMotion {
     }
 }
 
-// Drop the whole item modifier for one layout. A fade-only modifier retains the previous placement for a frame.
-internal fun LazyItemScope.cardMotion(reordered: Boolean) =
-    if (reordered) Modifier else Modifier.animateItem(fadeInSpec = null, placementSpec = CardPlacement, fadeOutSpec = null)
+/**
+ * How the cards of one list take a change of its order. A card in [snapped] shows at its new place at once, for one layout.
+ * A card in [raised] also stays over the sliding cards until they stop, with its height among the raised cards.
+ */
+internal class CardMoves(val snapped: Set<String>, val raised: Map<String, Float>)
 
+/** The card motion for [places] (row ID to index). A change of [filter] and [still] (Android animations off) show at once. */
 @Composable
-internal fun rememberReorderedRows(positions: Map<String, Int>): Set<String> {
-    var previous by remember { mutableStateOf(emptyMap<String, Int>()) }
-    val reordered = remember(previous, positions) {
-        if (previous === positions) return@remember emptySet()
-        var last = -1
-        for (id in positions.keys) {
-            val index = previous[id]
-            // A new key before a survivor acts like an inversion. Only removals close a gap with the spring.
-            if (index != null && index < last) return@remember previous.keys
-            last = index ?: Int.MAX_VALUE
+internal fun rememberCardMoves(places: Map<String, Int>, filter: Filter, still: Boolean): CardMoves {
+    var shown by remember { mutableStateOf(places to filter) }
+    var raised by remember { mutableStateOf(emptyMap<String, Float>()) }
+    val moves = remember(shown, raised, places, filter, still) {
+        if (still || filter != shown.second) CardMoves(places.keys, emptyMap())
+        else {
+            val moved = movedRows(shown.first, places.keys)
+            // A later mover is over an earlier one, which can slide now.
+            val height = (raised.values.maxOrNull() ?: 0f) + 1f
+            CardMoves(moved, raised + moved.associateWith { height })
         }
-        emptySet()
     }
-    SideEffect { previous = positions }
-    return reordered
+    SideEffect {
+        shown = places to filter
+        raised = moves.raised
+    }
+    LaunchedEffect(places) {
+        if (moves.raised.isEmpty()) return@LaunchedEffect
+        // The spring of the cards over a longer way than any card slides, so it ends after them.
+        Animatable(0f).animateTo(10_000f, spring(CARD_DAMPING, CARD_STIFFNESS, visibilityThreshold = 1f))
+        raised = emptyMap()
+    }
+    return moves
 }
 
-private val CardPlacement = spring(dampingRatio = 1f, stiffness = 360f, visibilityThreshold = IntOffset.VisibilityThreshold)
+// A snapped card drops the whole item modifier. A fade-only modifier retains the previous placement for a frame.
+// A raised card clears what slides under it: the cards have no fill, so two texts would cross. With [cardLayer] this shows
+// the screen background and the message lights and pets, which draw under the list.
+internal fun LazyItemScope.cardMotion(moves: CardMoves, id: String): Modifier {
+    val motion = if (id in moves.snapped) Modifier
+        else Modifier.animateItem(fadeInSpec = null, placementSpec = CardPlacement, fadeOutSpec = null)
+    val height = moves.raised[id] ?: return motion
+    return motion.zIndex(height).drawBehind { drawRect(Color.Black, blendMode = BlendMode.Clear) }
+}
+
+/** The list draws in a layer of its own while a card is raised, so the card clears only other cards. */
+internal fun Modifier.cardLayer(moves: CardMoves) =
+    if (moves.raised.isEmpty()) this else graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+
+private const val CARD_DAMPING = 1f
+private const val CARD_STIFFNESS = 360f
+private val CardPlacement = spring(CARD_DAMPING, CARD_STIFFNESS, visibilityThreshold = IntOffset.VisibilityThreshold)
 
 /**
  * When the keys change, keep the list at the same row slot (or at its first item with [top]), as the desktop keeps
@@ -1329,8 +1405,8 @@ internal fun cardDp(value: Float): Dp = (value * LocalDensity.current.fontScale)
 @Composable
 internal fun SessionCard(
     row: Thread, comfortable: Boolean, showBackground: Boolean, drawerView: Boolean, busy: Boolean, opening: Boolean, confirmed: Boolean,
-    nowMs: Long, messageLit: Boolean, onProviderCenter: (Offset) -> Unit, sendText: Boolean?, onChat: () -> Unit, onActions: (Offset) -> Unit,
-    onCorner: (String) -> Unit, onCardBounds: (androidx.compose.ui.geometry.Rect) -> Unit, workingAlpha: () -> Float,
+    nowMs: Long, messageLit: Boolean, onMarkPlaced: (LayoutCoordinates) -> Unit, sendText: Boolean?, onChat: () -> Unit,
+    onActions: (Offset) -> Unit, onCorner: (String) -> Unit, onCardPlaced: (LayoutCoordinates) -> Unit, workingAlpha: () -> Float,
     modifier: Modifier = Modifier,
     /** The time a Working duration counts to (see [workingClockMs]); [nowMs] while Live. */
     workingNowMs: Long = nowMs,
@@ -1397,8 +1473,7 @@ internal fun SessionCard(
     val muteText = muteFlagText(row, nowMs)
     val density = LocalDensity.current
     val fontScale = density.fontScale
-    val card = modifier.fillMaxWidth().onPlaced { coordinates.value = it }
-        .onGloballyPositioned { onCardBounds(androidx.compose.ui.geometry.Rect(it.positionInRoot(), it.size.toSize())) }
+    val card = modifier.fillMaxWidth().onPlaced { coordinates.value = it; onCardPlaced(it) }
         .heightIn(min = (if (comfortable) comfortableCardHeight(fontScale) else compactRowHeight(fontScale)).dp)
         .then(if (roles == null) Modifier else Modifier.semantics { stateDescription = roles.description })
         .combinedClickable(
@@ -1419,9 +1494,8 @@ internal fun SessionCard(
             },
         )
     val mark: @Composable () -> Unit = {
-        ProviderMark(row, limited, messageLit, palette, Modifier.onGloballyPositioned {
-            onProviderCenter(it.positionInRoot() + Offset(it.size.width / 2f, it.size.height / 2f))
-        }, quiet = tones.caption == palette.quietCaption, roles = roles)
+        ProviderMark(row, limited, messageLit, palette, Modifier.onPlaced(onMarkPlaced),
+            quiet = tones.caption == palette.quietCaption, roles = roles)
     }
     if (!comfortable) Row(
         modifier = card.semantics(mergeDescendants = true) { contentDescription = description }.padding(horizontal = 5.dp),
@@ -1695,11 +1769,12 @@ private fun CornerButton(
 ) {
     // The circle and its top inset scale with the card; the touch area is the whole slot. The glyph has no
     // semantics of its own, so TalkBack reads the meaning once and not the "?" or "!" after it.
+    val interaction = remember { MutableInteractionSource() }
     Box(
         Modifier.fillMaxSize()
             .then(if (control.action == null) Modifier.semantics { contentDescription = description }
             else Modifier.clickable(
-                interactionSource = null,
+                interactionSource = interaction,
                 indication = null,
                 enabled = !busy,
                 role = Role.Button,
@@ -1710,7 +1785,10 @@ private fun CornerButton(
             }),
         contentAlignment = Alignment.TopCenter,
     ) {
-        CornerGlyph(control, limit, palette, Modifier.padding(top = cardDp(2f)).testTag("corner-circle").clearAndSetSemantics { })
+        // The circle has the press highlight of the card, and it is dim while an action of the row runs.
+        CornerGlyph(control, limit, palette, Modifier.padding(top = cardDp(2f)).testTag("corner-circle").clearAndSetSemantics { }
+            .alpha(if (busy && control.action != null) .5f else 1f).clip(CircleShape)
+            .indication(interaction, remember(palette.highlight) { HighlightIndication(hexColor(palette.highlight)) }))
     }
 }
 
@@ -1794,6 +1872,7 @@ private fun FilterSheet(filter: Filter, onChange: (Filter) -> Unit, onDismiss: (
         initialValue = SheetValue.Hidden,
         enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
     )
+    val scope = rememberCoroutineScope()
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(
             modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp)
@@ -1824,7 +1903,8 @@ private fun FilterSheet(filter: Filter, onChange: (Filter) -> Unit, onDismiss: (
             }
             Spacer(Modifier.height(8.dp))
             FilterCheckbox("Include archived", filter.archived) { onChange(filter.copy(archived = it)) }
-            Button(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) { Text("Done") }
+            // As a swipe down: the sheet slides away. A drag that keeps the sheet open cancels it.
+            Button(onClick = { scope.launch { sheetState.hide(); onDismiss() } }, modifier = Modifier.fillMaxWidth()) { Text("Done") }
         }
     }
 }
@@ -1845,16 +1925,18 @@ private fun FilterCheckbox(label: String, checked: Boolean, onChecked: (Boolean)
 // The inspector shadow needs room inside the popup window; the panel keeps 16 dp from the safe area edges.
 private val INSPECTOR_SHADOW_ROOM = 8.dp
 private val INSPECTOR_MARGIN = 16.dp
+private const val INSPECTOR_SCALE = .94f
 
 /**
  * The inspector is a focusable popup at the touch point. A dismissal returns from Mute or closes the main page.
- * Actions keep the inspector open on the current row.
+ * Actions keep the inspector open on the current row. It comes in with [fade] and [scale] from the touch point; while
+ * [leaving] it only fades, and the list has the touches and the focus.
  */
 @Composable
 private fun SessionInspector(
     row: Thread, showRequests: Boolean, point: Offset, busy: Boolean, error: String?, offline: Boolean, nowMs: Long, workingNowMs: Long,
     serverName: String, viewModel: SessionsViewModel,
-    windowSize: IntSize, onOpen: () -> Unit,
+    windowSize: IntSize, leaving: Boolean, animationsOff: Boolean, fade: () -> Float, scale: () -> Float, onOpen: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val density = LocalDensity.current
@@ -1879,6 +1961,12 @@ private fun SessionInspector(
     var focused by remember(row.id) { mutableStateOf<String?>(null) }
     var refocus by remember(row.id) { mutableStateOf<String?>(null) }
     var timePage by remember(row.id) { mutableStateOf<String?>(null) }
+    // Only a change of page fades: the first page comes in with the panel.
+    var pageChanged by remember(row.id) { mutableStateOf(false) }
+    val pageFade = remember(timePage) { Animatable(if (pageChanged || timePage != null) 0f else 1f) }
+    LaunchedEffect(pageFade) { if (pageFade.value < 1f) pageFade.animateTo(1f, EnterFade) }
+    SideEffect { if (timePage != null) pageChanged = true }
+    val page = Modifier.graphicsLayer { alpha = if (animationsOff) 1f else pageFade.value }
     val inspectorScroll = rememberScrollState()
     fun closeTimePage() { refocus = timePage; timePage = null }
     fun focusable(key: String) = Modifier.focusRequester(focusers.getOrPut(key) { FocusRequester() })
@@ -1938,27 +2026,34 @@ private fun SessionInspector(
     val app = row.providerLabel +
         if (row.sourceLabel.isNotEmpty() && row.sourceLabel != row.providerLabel) " · ${row.sourceLabel}" else ""
     val shape = RoundedCornerShape(12.dp)
+    val position = remember(point, safe) { InspectorPosition(point, safe) }
     Popup(
-        popupPositionProvider = remember(point, safe) { InspectorPosition(point, safe) },
+        popupPositionProvider = position,
         onDismissRequest = { if (timePage != null) closeTimePage() else onDismiss() },
-        properties = PopupProperties(focusable = true),
+        properties = if (leaving) LeavingPopup else PopupProperties(focusable = true),
         content = {
             Column(
-                Modifier.padding(INSPECTOR_SHADOW_ROOM).width(width).heightIn(max = maxHeight)
+                Modifier.graphicsLayer {
+                    alpha = fade()
+                    scaleX = scale()
+                    scaleY = scale()
+                    transformOrigin = position.origin(size)
+                }.then(if (leaving) Modifier.clearAndSetSemantics { } else Modifier)
+                    .padding(INSPECTOR_SHADOW_ROOM).width(width).heightIn(max = maxHeight)
                     .shadow(12.dp, shape, ambientColor = Color.Black, spotColor = Color.Black)
                     .background(hexColor(surface), shape).border(1.dp, hexColor(ring), shape)
                     .semantics { paneTitle = title },
             ) {
                 if (timePage != null) {
                     val drawerPage = timePage == "drawer"
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(page.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = ::closeTimePage) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = text)
                         }
                         Text(if (drawerPage) "Put in drawer" else "Mute", style = MaterialTheme.typography.titleMedium, color = text, modifier = Modifier.semantics { heading() })
                     }
                     Column(
-                        Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
+                        page.weight(1f, fill = false).verticalScroll(rememberScrollState())
                             .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
@@ -1987,7 +2082,7 @@ private fun SessionInspector(
                             Text("Unmute", fontSize = 13.sp, fontWeight = FontWeight.Bold)
                         }
                     }
-                } else Column(Modifier.weight(1f, fill = false).verticalScroll(inspectorScroll).padding(12.dp)) {
+                } else Column(page.weight(1f, fill = false).verticalScroll(inspectorScroll).padding(12.dp)) {
                     if (showRequests) InspectorRequestCards(row, approvalCard, questionCard, offline, viewModel, text, muted, hexColor(group),
                         approvalDraft, questionDraft, onDismiss)
                     Column(
@@ -2214,10 +2309,20 @@ private fun PanelDisabled(enabled: Boolean, words: String, content: @Composable 
     else Box(Modifier.clearAndSetSemantics { contentDescription = words; role = Role.Button; disabled() }) { content() }
 }
 
+// The inspector popup of the exit fade: the list under it has the touches and the focus.
+private val LeavingPopup = PopupProperties(
+    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
+
 // Port of panel_place (see [inspectorPlace]): the panel keeps its top edge after a size change (an action that changes a row
 // of the panel); it moves up only to keep its bottom inside safe.
 private class InspectorPosition(private val point: Offset, private val safe: IntRect) : PopupPositionProvider {
     private var placed: IntOffset? = null
+
+    /** The touch point as a part of the popup [size], the origin of the enter scale. */
+    fun origin(size: Size): TransformOrigin {
+        val corner = placed ?: return TransformOrigin.Center
+        return TransformOrigin(((point.x - corner.x) / size.width).coerceIn(0f, 1f), ((point.y - corner.y) / size.height).coerceIn(0f, 1f))
+    }
 
     override fun calculatePosition(
         anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize,
@@ -2253,8 +2358,7 @@ internal data class MessageEndpoint(val point: Offset, val outside: Boolean)
 
 private fun messageEndpoint(
     id: String,
-    centers: Map<String, Offset>,
-    origin: Offset,
+    center: (String) -> Offset?,
     viewport: IntSize,
     layout: LazyListLayoutInfo,
     indexes: Map<String, Int>,
@@ -2265,20 +2369,19 @@ private fun messageEndpoint(
     val top = 2 * density
     val bottom = viewport.height - 2 * density
     if (visible.any { it.key == id }) {
-        val center = centers[id]?.minus(origin) ?: return null
-        val y = center.y.coerceIn(top, bottom)
-        return MessageEndpoint(Offset(center.x, y), y != center.y)
+        val point = center(id) ?: return null
+        val y = point.y.coerceIn(top, bottom)
+        return MessageEndpoint(Offset(point.x, y), y != point.y)
     }
     val index = indexes[id] ?: return null
     val first = visible.firstNotNullOfOrNull { indexes[it.key] } ?: return null
-    val x = visible.firstNotNullOfOrNull { centers[it.key]?.x?.minus(origin.x) } ?: return null
+    val x = visible.firstNotNullOfOrNull { center(it.key as String)?.x } ?: return null
     return MessageEndpoint(Offset(x, if (index < first) top else bottom), true)
 }
 
 private fun flowEndpoint(
     id: String,
-    centers: Map<String, Offset>,
-    origin: Offset,
+    center: (String) -> Offset?,
     viewport: IntSize,
     layout: LazyListLayoutInfo,
     indexes: Map<String, Int>,
@@ -2294,9 +2397,9 @@ private fun flowEndpoint(
     val left = 2 * density
     val right = viewport.width - 2 * density
     if (column in visible) {
-        val center = centers[id]?.minus(origin) ?: return null
-        val x = center.x.coerceIn(left, right)
-        return MessageEndpoint(Offset(x, center.y), x != center.x)
+        val point = center(id) ?: return null
+        val x = point.x.coerceIn(left, right)
+        return MessageEndpoint(Offset(x, point.y), x != point.x)
     }
     val first = visible.minOrNull() ?: return null
     // An off-screen card has no measured place; use its row slot in the column.

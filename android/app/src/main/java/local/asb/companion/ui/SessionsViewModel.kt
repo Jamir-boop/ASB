@@ -110,12 +110,13 @@ class SessionsViewModel(
     private var learnAddresses = false
     private val readTimers = mutableMapOf<String, Job>()
 
+    /** The AI accounts with waiting messages, or null when the read failed. */
     suspend fun waitingAccounts(engine: String) = try {
         api.connectorInbox(engine)
     } catch (cause: AsbError) {
         // The optional inbox must not make the session list go offline.
         if (cause === AsbError.NotPaired) showError(cause)
-        emptyList()
+        null
     }
 
     fun setFilter(filter: Filter) { mutableState.update { it.copy(filter = filter) } }
@@ -160,10 +161,24 @@ class SessionsViewModel(
         }
     }
 
-    /** Reads the message text switch before the cards offer chat for this engine. */
-    suspend fun refreshSendText(engine: String) {
-        val value = try { api.hello(engine).sendText } catch (_: AsbError) { null }
-        mutableState.update { if (it.engine == engine) it.copy(sendText = value, sendTextRead = true) else it }
+    // The list on screen at the last good read of the message text switch.
+    private var sendTextList: UiState? = null
+
+    /** Reads the message text switch when the list on screen needs it (see [sendTextDue]), until it is canceled. */
+    suspend fun watchSendText() {
+        while (true) {
+            val shown = state.first { sendTextDue(it, sendTextList) }
+            sendTextList = shown.takeIf { refreshSendText(shown.engine) }
+            // After a failure, the next list read tries again.
+            if (sendTextList == null) state.first { it.lastUpdateMs != shown.lastUpdateMs }
+        }
+    }
+
+    /** Reads the message text switch before the cards offer chat for this engine; false when the read failed. */
+    private suspend fun refreshSendText(engine: String): Boolean {
+        val hello = try { api.hello(engine) } catch (_: AsbError) { null }
+        mutableState.update { if (it.engine == engine) it.copy(sendText = hello?.sendText, sendTextRead = true) else it }
+        return hello != null
     }
 
     fun refresh() {
@@ -207,6 +222,7 @@ class SessionsViewModel(
         }
         mutableState.update { it.copy(busyIds = it.busyIds + id,
             openingIds = if (action == "open") it.openingIds + id else it.openingIds) }
+        if (action == "mark-read") showRead(id)
         viewModelScope.launch {
             try {
                 api.awaitAddress(notificationMutex)
@@ -225,6 +241,7 @@ class SessionsViewModel(
                 readAfterPost()
             } catch (cause: AsbError) {
                 currentCoroutineContext().ensureActive()
+                if (action == "mark-read") hideRead(id)
                 showError(cause)
                 cause.message?.let { message -> mutableState.update { it.copy(actionErrors = it.actionErrors + (id to message)) } }
             } finally {
@@ -311,14 +328,22 @@ class SessionsViewModel(
         }
     }
 
-    // The card corner shows a check for 1.6 s after a successful Read, as on the desktop.
-    private fun confirmRead(id: String) {
-        mutableState.update { it.copy(readConfirmedIds = it.readConfirmedIds + id) }
+    // The card corner shows a check from the tap on Read until 1.6 s after its success. A refusal puts the old mark back.
+    private fun showRead(id: String) {
         readTimers.remove(id)?.cancel()
+        mutableState.update { it.copy(readConfirmedIds = it.readConfirmedIds + id) }
+    }
+
+    private fun hideRead(id: String) {
+        readTimers.remove(id)?.cancel()
+        mutableState.update { it.copy(readConfirmedIds = it.readConfirmedIds - id) }
+    }
+
+    private fun confirmRead(id: String) {
+        showRead(id)
         readTimers[id] = viewModelScope.launch {
             delay(1600)
-            readTimers.remove(id)
-            mutableState.update { it.copy(readConfirmedIds = it.readConfirmedIds - id) }
+            hideRead(id)
         }
     }
 

@@ -68,6 +68,9 @@ private val casefoldMappings by lazy {
     }
 }
 
+/** Reads the case-fold table, so the first letter of a search does not wait for it on the main thread. */
+internal fun loadCasefold() { casefoldMappings }
+
 internal fun casefold(value: String): String = buildString {
     value.codePoints().forEach { codePoint ->
         val mapping = casefoldMappings[codePoint]
@@ -178,6 +181,18 @@ fun providerIcon(provider: String): Int = when (provider) {
 const val ROW_PAGE = 50
 
 fun pageRows(rows: List<Thread>, shown: Int, query: String): List<Thread> = if (query.isBlank()) rows.take(shown) else rows
+
+private const val SEND_TEXT_PAUSE_MS = 30_000L
+
+/**
+ * True when [shown] needs a hello for its message text switch: a first list, a list of a new engine, or a list that changed
+ * since the last good hello ([read]), at most once each 30 s. The switch changes the tag of the list, so an unchanged list
+ * needs none. The list that the process kept (seeded) is not a first list.
+ */
+fun sendTextDue(shown: UiState, read: UiState?): Boolean =
+    shown.dashboard != null && !shown.seeded && !shown.offline && !shown.revoked && (!shown.sendTextRead || read == null ||
+        shown.dashboard !== read.dashboard &&
+        shown.lastUpdateMs !in read.lastUpdateMs until read.lastUpdateMs + SEND_TEXT_PAUSE_MS)
 
 /** The number on Show more: the rows that one tap adds, at most one page. */
 fun showMoreCount(hiddenRows: Int): Int = minOf(hiddenRows, ROW_PAGE)
@@ -577,6 +592,24 @@ fun <T> packColumns(
  */
 fun keepIndexOnChange(previousKeys: List<Any>?, keys: List<Any>, scrolling: Boolean): Boolean =
     previousKeys != null && !scrolling && previousKeys != keys
+
+/**
+ * The rows that a change of the list puts at another place among the others: all but the longest run of rows that keep their
+ * order, and the new rows. The rows not in it can slide with no crossing. A first list has none.
+ */
+fun movedRows(previous: Map<String, Int>, ids: Collection<String>): Set<String> {
+    if (previous.isEmpty()) return emptySet()
+    // The last row of the best run of each length, and the row before each row in its run.
+    val ends = mutableListOf<String>()
+    val before = mutableMapOf<String, String?>()
+    for (id in ids) {
+        val place = previous[id] ?: continue
+        val length = ends.binarySearchBy(place) { previous.getValue(it) }.let { if (it < 0) -it - 1 else it }
+        before[id] = ends.getOrNull(length - 1)
+        if (length < ends.size) ends[length] = id else ends += id
+    }
+    return ids.toSet() - generateSequence(ends.lastOrNull()) { before[it] }.toSet()
+}
 
 /**
  * The first visible index and scroll offset after the items before the first row ([oldLead] before, [newLead] after)
