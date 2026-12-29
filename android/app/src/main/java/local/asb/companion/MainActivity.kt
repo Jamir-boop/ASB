@@ -162,6 +162,8 @@ class MainActivity : ComponentActivity() {
                     if (paired) PairedApp(app, notificationsAllowed, requestNotifications, questionTap, { questionTap = null }) {
                         LiveService.stop(app)
                         app.liveUpdates.value = null
+                        AsbApi.forgetUsage()
+                        AsbApi.forgetAddresses()
                         app.notifier.clear()
                         pairingModel.reset()
                         app.store.clear()
@@ -259,6 +261,8 @@ private fun PairedApp(
                             app.liveUpdates.value = LiveUpdate(dashboard.threads, System.currentTimeMillis(), engine)
                         },
                         networkChanges = app.networkChanges,
+                        screenPoll = app.screenPoll,
+                        lastRows = app.liveUpdates.value,
                     )
                 }
             }

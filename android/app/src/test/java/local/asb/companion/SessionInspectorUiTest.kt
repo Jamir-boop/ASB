@@ -17,6 +17,8 @@ import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performSemanticsAction
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
@@ -44,6 +46,7 @@ import local.asb.companion.data.Store
 import local.asb.companion.data.Thread
 import local.asb.companion.net.AsbApi
 import local.asb.companion.notify.BIT_INPUT
+import local.asb.companion.notify.LiveUpdate
 import local.asb.companion.notify.notificationTag
 import local.asb.companion.ui.AsbTheme
 import local.asb.companion.ui.CHAT_EMPTY
@@ -82,6 +85,10 @@ class SessionInspectorUiTest {
     @Volatile private var inbox = "{}"
     @Volatile private var sendText = true
     private val hellos = AtomicInteger()
+    /** While true, the first list read waits for the inbox read of the shown list, then the PC answers with errors. */
+    @Volatile private var failFirstRead = false
+    private val hellosBeforeTheList = AtomicInteger()
+    private val inboxRead = CountDownLatch(1)
     private var rows = emptyList<Thread>()
     private var tapsHandled = 0
     private val question = PhoneQuestion("a".repeat(32), listOf(QuestionItem("Test question?", "", listOf(QuestionOption("Yes")))))
@@ -103,6 +110,15 @@ class SessionInspectorUiTest {
                             "unmute" -> row = row.copy(muted = false, mutedAtMs = 0L, mutedUntilMs = 0L)
                         }
                         return MockResponse().setBody("{}")
+                    }
+                    if (failFirstRead) {
+                        if (path.endsWith("/hello")) hellosBeforeTheList.incrementAndGet()
+                        if (path.endsWith("/connector/inbox")) inboxRead.countDown()
+                        if (path.endsWith("/dashboard")) {
+                            inboxRead.await(5, TimeUnit.SECONDS)
+                            failFirstRead = false
+                        }
+                        return MockResponse().setResponseCode(500)
                     }
                     return MockResponse().setBody(when {
                         path.endsWith("/connector/inbox") -> inbox
@@ -313,5 +329,16 @@ class SessionInspectorUiTest {
         waitForText("Test question?")
         compose.onNodeWithText("Copy reference").assertDoesNotExist()
         assertEquals(1, tapsHandled)
+    }
+
+    @Test fun aNotificationTapOnTheListOfTheProcessWaitsForTheTextSwitchAfterAFailedFirstRead() {
+        val asked = chat.copy(question = question)
+        model = SessionsViewModel(api, "Test PC", lastRows = LiveUpdate(listOf(asked), System.currentTimeMillis() - 30_000, ""))
+        failFirstRead = true
+        show(asked, tap = true)
+        waitForText("Test question?")
+        compose.onNodeWithText("Copy reference").assertDoesNotExist()
+        assertEquals(1, tapsHandled)
+        assertEquals(0, hellosBeforeTheList.get())
     }
 }

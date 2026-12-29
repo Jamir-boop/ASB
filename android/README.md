@@ -13,10 +13,13 @@ Settings shows the connection, Persistent unread, the theme source, the view,
 notification switches, background check controls, and licenses.
 
 With a saved PC address and an active pairing, the app opens the list without a
-check screen. If the first read fails, the list shows `Offline`. Chat, Usage,
+check screen. While the app process still has a list that is less than
+2 minutes old, that list shows until the first read ends. If the first read
+fails, the list shows `Offline`. Chat, Usage,
 and Settings slide in and out. The list stays loaded under them, so Back shows
-it at once at the same scroll position. The app decodes dashboard and chat JSON
-off the main thread and shares one TLS client per PC. The APK includes a baseline
+it at once at the same scroll position. The app decodes dashboard and chat JSON,
+updates the saved notification marks, and makes the live notification text off
+the main thread. It shares one TLS client per PC. The APK includes a baseline
 profile.
 
 The app requests notification permission once after verified pairing. Settings
@@ -104,6 +107,11 @@ pairing starts; an old response cannot save credentials into that new flow.
 Each pairing gets its own session ViewModel and API. The session screen owns
 the lifecycle polling loop. Foreground dashboard reads share a mutex with
 baseline updates; only the current, resumed pairing can save that baseline.
+An action or an answer does not wait for that mutex, also from a notification.
+It uses the engine and the row order at the time of the tap. Its row stays busy
+until the list read after it ends. Two answers of one row go out one after the
+other. After a network change, an action waits until the running read finds an
+address, because an action tries only one address.
 
 ## Live notification
 
@@ -130,16 +138,20 @@ A foreground service runs the notification. It is on by default after pairing.
 Turn it on or off in Settings > Notifications > Live notification. The service
 does not run while notifications are off for ASB. It starts again when the app
 opens with notifications allowed. It also starts again after a phone restart
-and after an app update. Unpair or a removed pairing stops it. While the session
-screen is open, the screen updates the notification and the service sends no
-requests. On the other screens of the app, the service reads the dashboard but
-shows no alerts. In the background, while the phone is awake, the service reads
-the dashboard every 5 seconds while a session is working, and every 30 seconds
-when not or when the PC is offline. For 60 seconds after a row gets a new open
+and after an app update. Unpair or a removed pairing stops it. While the app is
+open, the app reads the list and updates the notification, and the service sends
+no requests, also when the PC does not answer. During the first connection check
+of the app, the service reads the dashboard but shows no alerts. When the app
+opens, a read of the service that still runs ends, so the app tries at once. In
+the background, while the phone is awake, the service reads the dashboard every
+5 seconds while a session is working, and every 30 seconds when not. When the PC
+does not answer, the service waits 30 seconds after each of the first three
+tries, then 1 minute, then 2 minutes after each later try. For 60 seconds after a row gets a new open
 question or approval (a new request ID), it reads every 5 seconds. A new
 request on a row that already needs input posts the Needs input alert again.
 The saved baseline holds the open request ID of each row (32 hex characters),
-never request text. The service posts only `Needs input` alerts after the read
+never request text. A row that left the board stays in it only while it has an
+open mark. The service posts only `Needs input` alerts after the read
 that finds them. When the screen is off, Android can put
 the phone to sleep and delay these reads and alerts, sometimes by many minutes,
 until the phone wakes again. When the service is off, the 15-minute background
@@ -160,10 +172,16 @@ home network address, and an existing pairing keeps its saved address. After
 each successful hello, the app saves the address list that the PC sends.
 
 A read (dashboard or hello) first uses the last address that answered. When
-that address does not answer, the app tries the other addresses in this order:
-home network, ZeroTier, Tailscale. Each address gets 3 seconds to connect. An
-action or a setting goes to one address only. The app never sends it again to
-another address, so an action cannot run two times. The pairing request has no
+that address does not connect in 300 ms, the app also tries the next address, in
+this order: home network, ZeroTier, Tailscale. The first address that connects
+gets the request, and the other tries stop. A slow reply starts no second
+request. Each address gets 3 seconds to connect. When the app uses ZeroTier or
+Tailscale, it checks the home network address in the background once a minute.
+When that address answers, the app uses it for the next request. An
+action or a setting goes to one address only: the last one that answered on the
+PC of that row, also when the app just went back to the paired PC. The app
+never sends it again to another address, so an action cannot run two times. The
+pairing request has no
 token and tries the addresses of the pairing link in the same order, like a read.
 The PC accepts a pairing code one time only, so a second address cannot add a
 second phone: a used code gets the message `This pairing code is not valid. Make
@@ -176,7 +194,7 @@ live notification read the dashboard at once. They do not wait for the offline
 delay. When the PC does not answer yet (a new VPN can need a few seconds), the
 next try comes after 3 seconds, then the normal delays. The session screen
 waits 3, 5, 10, and then 30 seconds after the last good read; the live
-notification waits 30 seconds. When the PC restarts phone access and closes the
+notification waits 30 seconds three times, then 1 minute, then 2 minutes. When the PC restarts phone access and closes the
 open connections, a read that fails on such a connection tries once more on a
 new connection (never an action), so the app reconnects at once. A change of
 only the PC message text switch does not restart phone access. A
@@ -197,8 +215,8 @@ the PC and on the phone to use ASB away from home.
 In a machine group, the phone learns the other ASB engines of the group from
 hello. When the paired PC does not answer, the app uses another engine of the
 group, with the same token and the pinned certificate of that engine. While it
-uses another engine, it checks the paired PC once a minute and goes back to it
-when it answers again. An action goes only to the engine that showed the list.
+uses another engine, it checks the paired PC in the background once a minute and
+goes back to it when it answers again. The list does not wait for this check. An action goes only to the engine that showed the list.
 Cards of sessions on another machine and CLI sessions are view only: they show
 the machine name or `CLI` before the age, and a tap says where the session
 runs. Settings > Connection lists the machines with Online or Offline and marks
@@ -210,7 +228,13 @@ Open **Usage** from the ⋮ main menu. It shows the cost and tokens by machine,
 app, model, provider, and session, with prices in the top bar. It starts on
 **All time** and keeps the chosen period after a rotation. The screen reads
 `/phone/v1/activity/usage` every 10 seconds while it shows, every 60 seconds for
-**All time**, or every 2 seconds while the scan runs or prices load. An older PC
+**All time**, or every 2 seconds while the scan runs or prices load. The app
+keeps the last report of each machine and period in memory, so it shows at once
+the next time, and a report with no change is not sent again. Unpair clears these
+reports. While another period loads for the first time, the old page stays at
+half opacity, and TalkBack reads `Loading usage, 7 days` instead of its rows. An
+error of the new period replaces the old page. The row bars move to their new
+share in 200 ms; the ring, the chart, and the numbers change at once. An older PC
 can show `This PC runs an older ASB. Update ASB on the PC to see All time.`
 The agent-to-agent **Messages** window is available on the PC board only.
 

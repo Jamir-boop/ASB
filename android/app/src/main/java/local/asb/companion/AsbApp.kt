@@ -23,6 +23,7 @@ import local.asb.companion.net.pinnedConnections
 import local.asb.companion.notify.CheckWorker
 import local.asb.companion.notify.LiveUpdate
 import local.asb.companion.notify.Notifier
+import local.asb.companion.notify.ScreenPoll
 
 open class AsbApp : Application() {
     val store by lazy { createStore() }
@@ -32,6 +33,8 @@ open class AsbApp : Application() {
     @Volatile var resumed = false
     /** The latest dashboard rows of the current pairing, shown by the live notification. */
     val liveUpdates = MutableStateFlow<LiveUpdate?>(null)
+    /** The dashboard poll of the screens; the live service reads nothing while it runs in the resumed app. */
+    val screenPoll = MutableStateFlow(ScreenPoll.OFF)
     /** Counts the default-network changes; the session poll and the live service wake on each one. */
     val networkChanges = MutableStateFlow(0L)
     var palette by mutableStateOf(Palette())
@@ -64,6 +67,7 @@ open class AsbApp : Application() {
             object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
                     if (!store.networkChanged(network.networkHandle)) return
+                    AsbApi.forgetAddresses()
                     // An idle socket of the old network can hang until its timeout, so no request may reuse one.
                     pinnedConnections.evictAll()
                     networkChanges.update { it + 1 }

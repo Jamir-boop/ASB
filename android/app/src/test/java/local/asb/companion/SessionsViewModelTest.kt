@@ -35,6 +35,8 @@ import local.asb.companion.data.Thread
 import local.asb.companion.data.Endpoint
 import local.asb.companion.data.Engine
 import local.asb.companion.data.Mark
+import local.asb.companion.data.Message
+import local.asb.companion.ui.newMessages
 import local.asb.companion.data.PhoneAnswer
 import local.asb.companion.data.PhoneQuestion
 import local.asb.companion.data.QuestionItem
@@ -50,6 +52,8 @@ import local.asb.companion.net.AsbError
 import local.asb.companion.net.sha256Hex
 import local.asb.companion.notify.BIT_DONE
 import local.asb.companion.notify.BIT_FAILED
+import local.asb.companion.notify.LiveUpdate
+import local.asb.companion.notify.ScreenPoll
 import local.asb.companion.notify.diff
 import local.asb.companion.ui.Filter
 import local.asb.companion.ui.SessionsViewModel
@@ -77,7 +81,8 @@ class SessionsViewModelTest {
     private val models = ViewModelStore()
     private val modelJobs = mutableListOf<Job>()
     private val polls = mutableListOf<Job>()
-    private val baselines = mutableListOf<Map<String, Mark>>()
+    // The model saves the marks off the main thread.
+    private val baselines = java.util.Collections.synchronizedList(mutableListOf<Map<String, Mark>>())
     private val palettes = mutableListOf<Palette>()
     private lateinit var fixture: TlsTestServer
     private val server: MockWebServer get() = fixture.server
@@ -85,6 +90,7 @@ class SessionsViewModelTest {
     private val certificates: HandshakeCertificates get() = fixture.tls
     private var revoked = false
     private val networks = MutableStateFlow(0L)
+    private val screenPoll = MutableStateFlow(ScreenPoll.OFF)
     private val helloReply = MockResponse().setBody("""{"api":1,"asbVersion":"1.8.1","deviceId":"0123456789ab","serverName":"Test PC"}""")
 
     @Before fun start() {
@@ -113,10 +119,11 @@ class SessionsViewModelTest {
         networks: MutableStateFlow<Long> = this.networks,
         paths: MemoryPaths = MemoryPaths(listOf(Endpoint("lan", "127.0.0.1"))),
         engines: MemoryEngines = MemoryEngines(),
+        lastRows: LiveUpdate? = null,
     ): SessionsViewModel {
         val api = AsbApi(paths, server.port, fingerprint, "t".repeat(43), engines) { revoked = true }
         return SessionsViewModel(api, "Test PC", initiallyRevoked, saveBaseline, mutex, loadBaseline, initialView, savePalette,
-            networkChanges = networks).also {
+            networkChanges = networks, screenPoll = screenPoll, lastRows = lastRows).also {
                 models.put("sessions", it)
                 modelJobs += it.viewModelScope.coroutineContext.job
             }
@@ -128,6 +135,7 @@ class SessionsViewModelTest {
     private fun response(dashboard: Dashboard, etag: String = "snapshot") = MockResponse()
         .setHeader("ETag", etag).setBody(AsbJson.encodeToString(dashboard))
 
+    // The marks are saved just before the rows show, so a test that then moves the time also waits for the next poll delay.
     private suspend fun await(condition: () -> Boolean) = withTimeout(5000) {
         while (true) {
             scheduler.runCurrent()
@@ -189,7 +197,7 @@ class SessionsViewModelTest {
         advance(1999)
         assertEquals(2, server.requestCount)
         advance(1)
-        await { baselines.size == 2 }
+        await { baselines.size == 2 && networks.subscriptionCount.value > 0 }
         assertEquals("one", server.takeRequest().getHeader("If-None-Match"))
         assertSame(dashboard, model.state.value.dashboard)
         advance(2000)
@@ -198,7 +206,7 @@ class SessionsViewModelTest {
         advance(4999)
         assertEquals(4, server.requestCount)
         advance(1)
-        await { baselines.size == 4 }
+        await { baselines.size == 4 && networks.subscriptionCount.value > 0 }
         assertEquals("two", server.takeRequest().getHeader("If-None-Match"))
         first.cancel()
         scheduler.runCurrent()
@@ -299,6 +307,50 @@ class SessionsViewModelTest {
         await { paths.endpoints.size == 2 }
         assertEquals("/phone/v1/hello", server.takeRequest().path)
         assertEquals(listOf(lan, zerotier), paths.endpoints)
+    }
+
+    @Test fun theMarksOfAReadAreSavedOffTheMainThreadBeforeTheRowsShow() = runBlocking {
+        // The test dispatcher runs Main on this thread.
+        val main = java.lang.Thread.currentThread()
+        val threads = java.util.Collections.synchronizedList(mutableListOf<java.lang.Thread>())
+        lateinit var model: SessionsViewModel
+        var shownAtSave: Dashboard? = Dashboard(9)
+        model = model(loadBaseline = { threads += java.lang.Thread.currentThread(); null }, saveBaseline = { baseline, _ ->
+            threads += java.lang.Thread.currentThread()
+            shownAtSave = model.state.value.dashboard
+            baselines += baseline
+        })
+        load(model, Dashboard(1, threads = listOf(Thread(id = "one", completionAttention = true))))
+        assertEquals(2, threads.size)
+        assertFalse(main in threads)
+        assertNull(shownAtSave)
+        assertEquals(mapOf("one" to Mark(BIT_DONE)), baselines.single())
+    }
+
+    @Test fun aYoungListOfThisProcessShowsUntilTheFirstRead() = runBlocking {
+        val rows = listOf(Thread(id = "one", state = "working"), Thread(id = "two"))
+        val nowMs = System.currentTimeMillis()
+        // An old list, or one from a clock that went back, does not show.
+        for (atMs in listOf(nowMs - 121_000, nowMs + 60_000)) {
+            assertNull(model(lastRows = LiveUpdate(rows, atMs, "")).state.value.dashboard)
+        }
+        val model = model(lastRows = LiveUpdate(rows, nowMs - 30_000, ""))
+        val seed = model.state.value
+        assertEquals(rows, seed.dashboard?.threads)
+        // A notification tap after that read still waits for a newer one, and the text switch is read again.
+        assertEquals(nowMs - 30_000, seed.lastUpdateMs)
+        assertFalse(seed.sendTextRead)
+        // The list screen reports the empty messages of the seed; they are not what the phone saw.
+        model.seenMessages = emptySet()
+        assertNull(model.seenMessages)
+        val before = Message("one", "two", nowMs - 5_000)
+        load(model, Dashboard(1, threads = rows, messages = listOf(before)))
+        fun played(messages: List<Message>) = newMessages(messages, model.seenMessages, setOf("one", "two"), nowMs, 4).first
+        assertEquals(emptyList<Message>(), played(listOf(before)))
+        val next = Message("two", "one", nowMs)
+        assertEquals(listOf(next), played(listOf(before, next)))
+        model.seenMessages = setOf(before, next)
+        assertEquals(emptyList<Message>(), played(listOf(before, next)))
     }
 
     @Test fun forcedRefreshAndPollingShareTheWholeFetchAndBaselineLock() = runBlocking {
@@ -407,11 +459,36 @@ class SessionsViewModelTest {
         assertEquals(3, server.requestCount)
         assertTrue(model.state.value.offline)
         advance(1)
-        await { baselines.size == 2 }
+        await { baselines.size == 2 && !model.state.value.offline }
         assertFalse(model.state.value.offline)
         assertNull(model.state.value.lastError)
         assertEquals(dashboard, model.state.value.dashboard)
         assertEquals("cached", server.takeRequest().getHeader("If-None-Match"))
+    }
+
+    @Test fun thePollTellsTheLiveServiceThatItRunsAlsoWhileOffline() = runBlocking {
+        val model = model()
+        // A read with no poll leaves the live service on its own.
+        load(model, Dashboard(1))
+        assertEquals(ScreenPoll.OFF, screenPoll.value)
+        server.enqueue(response(Dashboard(2)))
+        server.enqueue(helloReply)
+        val polling = poll(model)
+        await { model.state.value.dashboard?.generatedAtMs == 2L }
+        assertEquals(ScreenPoll.LIVE, screenPoll.value)
+        server.takeRequest()
+        takeHello()
+        server.enqueue(MockResponse().setResponseCode(500).setBody("{}"))
+        advance(5000)
+        await { model.state.value.offline }
+        assertEquals(ScreenPoll.OFFLINE, screenPoll.value)
+        server.enqueue(MockResponse().setResponseCode(304))
+        advance(5000)
+        await { !model.state.value.offline }
+        assertEquals(ScreenPoll.LIVE, screenPoll.value)
+        polling.cancel()
+        await { polling.isCompleted }
+        assertEquals(ScreenPoll.OFF, screenPoll.value)
     }
 
     @Test fun changedCertificateKeepsCachedRowsOfflineUntilPinned304Recovery() = runBlocking {
@@ -438,7 +515,7 @@ class SessionsViewModelTest {
         assertTrue(model.state.value.offline)
         assertEquals(1, baselines.size)
         advance(1)
-        await { baselines.size == 2 }
+        await { baselines.size == 2 && !model.state.value.offline }
         assertFalse(model.state.value.offline)
         assertNull(model.state.value.lastError)
         assertEquals(dashboard, model.state.value.dashboard)
@@ -512,17 +589,72 @@ class SessionsViewModelTest {
         model.action("one", "open")
         model.action("two", "mark-read")
         assertEquals(setOf("one", "two"), model.state.value.busyIds)
-        await { server.requestCount == 2 }
-        assertEquals("/phone/v1/threads/one/open", server.takeRequest().path)
-        assertEquals(2, server.requestCount)
+        // The other row does not wait for the slow action of the first one.
+        await { model.state.value.busyIds == setOf("one") }
+        assertEquals(4, server.requestCount)
         release.countDown()
-        await { model.state.value.dashboard?.generatedAtMs == 3L }
-        assertTrue(model.state.value.busyIds.isEmpty())
+        await { model.state.value.busyIds.isEmpty() }
+        assertEquals(3L, model.state.value.dashboard?.generatedAtMs)
         assertEquals("Opened on Test PC", model.state.value.banner)
-        assertEquals("/phone/v1/dashboard", server.takeRequest().path)
-        assertEquals("/phone/v1/threads/two/mark-read", server.takeRequest().path)
-        assertEquals("/phone/v1/dashboard", server.takeRequest().path)
+        assertEquals(mapOf("/phone/v1/threads/one/open" to 1, "/phone/v1/threads/two/mark-read" to 1, "/phone/v1/dashboard" to 2),
+            List(4) { server.takeRequest().path }.groupingBy { it }.eachCount())
         assertEquals(5, server.requestCount)
+    }
+
+    @Test fun actionsAndAnswersGoOutAtOnceWhileAListReadRuns() = runBlocking {
+        val question = PhoneQuestion("a".repeat(32), listOf(QuestionItem("Pick one?", "", listOf(QuestionOption("A")))))
+        val dashboard = Dashboard(1, threads = listOf(
+            Thread(id = "first", title = "visible first", state = "idle", pinned = true, pinIndex = 0),
+            Thread(id = "last", title = "visible last", state = "idle", pinned = true, pinIndex = 1),
+            Thread(id = "asks", question = question),
+        ))
+        val mutex = Mutex()
+        val model = model(mutex)
+        load(model, dashboard)
+        // A running list read holds the lock.
+        assertTrue(mutex.tryLock())
+        server.enqueue(MockResponse().setBody("{}"))
+        model.action("last", "pin-up")
+        // The order of the tap counts, not the filter that comes before the request.
+        model.setFilter(Filter(query = "last"))
+        await { server.requestCount == 2 }
+        val move = server.takeRequest()
+        assertEquals("/phone/v1/threads/last/move-pin", move.path)
+        assertEquals("{\"targetId\":\"first\",\"placement\":\"before\"}", move.body.readUtf8())
+        var reply: AnswerReply? = null
+        server.enqueue(MockResponse().setBody("""{"answered":true}"""))
+        model.answer("asks", question.requestId, listOf(PhoneAnswer(listOf("A")))) { reply = it }
+        await { reply != null }
+        assertEquals(AnswerReply.Sent, reply)
+        assertEquals("/phone/v1/threads/asks/answer", server.takeRequest().path)
+        // Each row stays busy until the list read after its request.
+        assertEquals(setOf("last", "asks"), model.state.value.busyIds)
+        repeat(2) { server.enqueue(response(dashboard.copy(generatedAtMs = 2))) }
+        mutex.unlock()
+        await { model.state.value.busyIds.isEmpty() }
+        assertEquals(2L, model.state.value.dashboard?.generatedAtMs)
+        repeat(2) { assertEquals("/phone/v1/dashboard", server.takeRequest().path) }
+    }
+
+    @Test fun anActionAfterANetworkChangeLetsTheRunningReadFindTheAddress() = runBlocking {
+        val dashboard = Dashboard(1, threads = listOf(Thread(id = "one")))
+        val mutex = Mutex()
+        val paths = MemoryPaths(listOf(Endpoint("lan", "127.0.0.2"), Endpoint("zerotier", "127.0.0.1")))
+        val model = model(mutex, paths = paths)
+        load(model, dashboard)
+        paths.current = null
+        assertTrue(mutex.tryLock())
+        model.action("one", "mark-unread")
+        scheduler.runCurrent()
+        assertEquals(1, server.requestCount)
+        // The running read finds the address; the action goes there and not to the dead home address.
+        paths.current = Endpoint("zerotier", "127.0.0.1")
+        server.enqueue(MockResponse().setBody("{}"))
+        server.enqueue(response(dashboard))
+        mutex.unlock()
+        await { model.state.value.busyIds.isEmpty() }
+        assertEquals("/phone/v1/threads/one/mark-unread", server.takeRequest().path)
+        assertEquals(emptyMap<String, String>(), model.state.value.actionErrors)
     }
 
     @Test fun aRowStaysBusyUntilTheBoardRefreshAfterItsAction() = runBlocking {

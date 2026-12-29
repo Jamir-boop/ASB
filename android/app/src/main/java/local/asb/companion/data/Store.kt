@@ -221,11 +221,13 @@ class Store(private val preferences: SharedPreferences, private val tokenCipher:
         preferences.edit().putString("baseline", value).putString("baselineEngine", engine).apply()
     }
 
-    @Synchronized
     fun loadBaselineIfPaired(token: String, engine: String): Map<String, Mark>? {
-        if (token.isEmpty() || this.token != token) return null
-        if (preferences.getString("baselineEngine", null) != engine) return null
-        val value = baseline ?: return null
+        // The screens read the token on the main thread under the same lock, so the decode stays outside it.
+        val value = synchronized(this) {
+            if (token.isEmpty() || this.token != token) return null
+            if (preferences.getString("baselineEngine", null) != engine) return null
+            baseline ?: return null
+        }
         return try { AsbJson.decodeFromString<Map<String, Mark>>(value) }
             catch (_: SerializationException) {
                 // An older app saved only the bits, with no times.

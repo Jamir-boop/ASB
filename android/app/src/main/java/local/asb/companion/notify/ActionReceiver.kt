@@ -63,22 +63,24 @@ class ActionReceiver : BroadcastReceiver() {
             var succeeded = false
             try {
                 withTimeout(10_000) {
-                    app.notificationMutex.withLock {
-                        val api = synchronized(app.store) {
-                            if (app.store.token != token || app.store.revoked || app.store.deviceId != deviceId) null
-                            else app.api()
-                        } ?: return@withLock
-                        val reply = api.action(id, action, engine = engine)
-                        val row = if (action == "mark-read") {
-                            val value = reply["thread"] ?: throw AsbError.Server("ASB sent an invalid response.")
-                            AsbJson.decodeFromJsonElement<Thread>(value).also {
-                                if (it.id != id) throw AsbError.Server("ASB sent an invalid response.")
-                            }
-                        } else {
-                            if (!actionOpened(reply)) throw AsbError.Server("ASB could not open this session.")
-                            null
+                    val api = synchronized(app.store) {
+                        if (app.store.token != token || app.store.revoked || app.store.deviceId != deviceId) null
+                        else app.api()
+                    } ?: return@withTimeout
+                    api.awaitAddress(app.notificationMutex)
+                    val reply = api.action(id, action, engine = engine)
+                    val row = if (action == "mark-read") {
+                        val value = reply["thread"] ?: throw AsbError.Server("ASB sent an invalid response.")
+                        AsbJson.decodeFromJsonElement<Thread>(value).also {
+                            if (it.id != id) throw AsbError.Server("ASB sent an invalid response.")
                         }
-                        succeeded = true
+                    } else {
+                        if (!actionOpened(reply)) throw AsbError.Server("ASB could not open this session.")
+                        null
+                    }
+                    succeeded = true
+                    // Only the read marks need the lock: a list read in flight still has the old row.
+                    app.notificationMutex.withLock {
                         val updated = row ?: try {
                             (api.dashboard(null, false) as? DashboardResult.Fetched)?.dashboard?.threads?.find { it.key == key }
                         } catch (_: AsbError) { null }

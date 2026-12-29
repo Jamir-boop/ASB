@@ -8,13 +8,25 @@ import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.SSLPeerUnverifiedException
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -39,11 +51,13 @@ import local.asb.companion.data.PairingInfo
 import local.asb.companion.data.PhoneAnswer
 import local.asb.companion.data.USAGE_PERIODS
 import local.asb.companion.data.endpointLabel
+import local.asb.companion.data.keptUsage
 import local.asb.companion.data.orderEndpoints
 import local.asb.companion.data.otherEngines
 import local.asb.companion.data.parseChat
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.Connection
 import okhttp3.EventListener
 import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
@@ -157,11 +171,14 @@ sealed interface DashboardResult {
     data object NotModified : DashboardResult
 }
 
+// The next address of a GET starts this long after the one before it, or at once when that one fails.
+private const val NEXT_ADDRESS_MS = 300L
+
 /**
- * A GET tries the current engine, then the paired engine, then the other engines of the group, each at its endpoints
- * in order, and the first that answers becomes current. An authenticated POST goes only to the first endpoint of one
- * engine and is never sent again to another one, so an action cannot run twice. The pairing POST (no token) tries every
- * endpoint of its link in order, like a GET.
+ * A GET tries the current engine, then the paired engine, then the other engines of the group. The endpoints of one engine
+ * race for the connection ([race]), and the first that answers becomes current. An authenticated POST goes only to the first
+ * endpoint of one engine and is never sent again to another one, so an action cannot run twice. The pairing POST (no token)
+ * tries every endpoint of its link in order. [checkPreferred] brings the phone back to the paired PC and the home network.
  */
 class AsbApi(
     private val paths: Paths,
@@ -170,14 +187,21 @@ class AsbApi(
     private val token: String = "",
     private val engines: Engines = MemoryEngines(),
     private val clock: () -> Long = System::currentTimeMillis,
+    private val nextAddressMs: Long = NEXT_ADDRESS_MS,
     private val onNotPaired: () -> Unit = {},
 ) {
     private val client = pinnedClient(fingerprint)
     private val fileUpload = client.newBuilder().readTimeout(100, TimeUnit.SECONDS).writeTimeout(65, TimeUnit.SECONDS).build()
-    @Volatile private var pairedTriedAtMs: Long? = null
+    @Volatile private var checkedAtMs: Long? = null
 
     /** The endpoint that answered last on the current engine, or null before the first answer on this network. */
     val endpoint: Endpoint? get() = if (engines.current.isEmpty()) paths.current else engines.endpoint
+
+    /**
+     * A POST tries one address only. After a network change no address has answered yet, so it lets the list read that holds
+     * [listLock] find one; with a known address it does not wait.
+     */
+    suspend fun awaitAddress(listLock: Mutex) { if (endpoint == null) listLock.withLock {} }
 
     /** The engine that answered last; "" is the paired engine. */
     val engine: String get() = engines.current
@@ -188,6 +212,24 @@ class AsbApi(
     companion object {
         // The last hello of each engine, kept for the process: every screen builds its own AsbApi, so none starts with a hello.
         private val knownHellos = ConcurrentHashMap<String, Hello>()
+
+        private class KnownUsage(val report: ActivityUsage, val etag: String?)
+
+        // The last usage report of each engine and period with its ETag, in memory only.
+        private val knownUsages = ConcurrentHashMap<String, KnownUsage>()
+
+        /** Unpair: nothing of the old pairing stays. */
+        fun forgetUsage() = knownUsages.clear()
+
+        // The address that answered last on each other engine, by machine ID: the saved engine can change to the paired PC while the
+        // screen still shows rows of the other one, and a POST for those rows tries one address only.
+        private val lastAddresses = ConcurrentHashMap<String, Endpoint>()
+
+        /** A network change or an unpair: no address of another engine has answered yet. */
+        fun forgetAddresses() = lastAddresses.clear()
+
+        // A check outlives the read that started it; each one ends with the timeouts of its connections.
+        private val checks = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
         suspend fun pair(info: PairingInfo, deviceName: String): PairReply {
             val api = AsbApi(MemoryPaths(info.addresses), info.port, info.fingerprint)
@@ -333,17 +375,27 @@ class AsbApi(
         request("settings", "unread", body = body.toString(), only = engine)
     }
 
+    /** The last report of exactly this [period] and [engine] in this process, or null; [activityUsage] reads a new one. */
+    fun knownUsage(period: String, engine: String): ActivityUsage? = knownUsages["$fingerprint/$engine/$period"]?.report
+
+    /** The usage report; it is the same object as [knownUsage] when only its time changed. */
     suspend fun activityUsage(period: String, engine: String): ActivityUsage {
         if (period !in USAGE_PERIODS) throw AsbError.Server("Invalid period.")
-        val body = try {
-            request("activity", "usage", query = mapOf("period" to period), only = engine, notFound = OLDER_ENGINE).body
+        val key = "$fingerprint/$engine/$period"
+        val known = knownUsages[key]
+        val response = try {
+            request("activity", "usage", query = mapOf("period" to period), only = engine, notFound = OLDER_ENGINE,
+                etag = known?.etag, etagEngine = engine, allowNotModified = known != null)
         } catch (cause: AsbError.Server) {
             // An older gateway answers period=all with HTTP 400.
             if (period == "all" && cause.message == "Invalid period.") throw AsbError.Server("This PC runs an older ASB. Update ASB on the PC to see All time.")
             throw cause
         }
+        if (known != null && response.code == 304) return known.report
         // A large reply takes tens of milliseconds to parse.
-        return withContext(Dispatchers.Default) { decode<ActivityUsage>(body) }
+        val report = withContext(Dispatchers.Default) { keptUsage(known?.report, decode<ActivityUsage>(response.body)) }
+        knownUsages[key] = KnownUsage(report, response.etag.takeIf { response.code == 200 })
+        return report
     }
 
     /** What the chat route gave: [Shown] with the reply, [NotModified] for an unchanged log, or the reason there is none. */
@@ -491,7 +543,8 @@ class AsbApi(
     }
 
     private fun engineTarget(engine: Engine): Target {
-        val first = engines.endpoint?.takeIf { engines.current == engine.machineId && it in engine.addresses }
+        val saved = engines.endpoint?.takeIf { engines.current == engine.machineId } ?: lastAddresses[engine.machineId]
+        val first = saved?.takeIf { it in engine.addresses }
         val endpoints = first?.let { listOf(it) + (engine.addresses - it) } ?: engine.addresses
         return Target(engine.machineId, endpoints, engine.port, pinnedClient(engine.fingerprint))
     }
@@ -504,11 +557,57 @@ class AsbApi(
         val current = engines.current.takeIf { id -> list.any { it.machineId == id } }.orEmpty()
         val others = list.filter { it.machineId != current }.map(::engineTarget)
         if (current.isEmpty()) return listOf(pairedTarget()) + others
-        // A phone on another engine tries its paired PC first again once a minute, so it returns when that PC is back.
-        val retry = pairedTriedAtMs?.let { clock() - it >= 60_000 } ?: true
-        val first = listOfNotNull(target(current))
-        return if (retry) listOf(pairedTarget()) + first + others else first + pairedTarget() + others
+        return listOfNotNull(target(current)) + pairedTarget() + others
     }
+
+    /**
+     * Once a minute, in the background, so the list never waits for it: a phone on another engine asks its paired PC, and a phone
+     * on another path asks the home network address of its PC. The one that answers is the saved one for the next request.
+     */
+    private fun checkPreferred() {
+        val before = place()
+        val id = engines.current
+        val current = endpoint
+        val asked = buildList {
+            if (id.isNotEmpty()) add(pairedTarget().let { it to it.endpoints })
+            target(id)?.let { target ->
+                if (current?.kind != "lan") add(target to target.endpoints.filter { it.kind == "lan" })
+            }
+        }.filter { (_, endpoints) -> endpoints.isNotEmpty() }
+        if (asked.isEmpty()) return
+        val now = clock()
+        if (checkedAtMs?.let { now - it < 60_000 } == true) return
+        checkedAtMs = now
+        checks.launch {
+            for ((target, endpoints) in asked) {
+                val (endpoint, reply) = race(target.client, endpoints, ConcurrentHashMap()) { endpoint ->
+                    Request.Builder().url(url(endpoint, target.port, "hello")).header("Authorization", "Bearer $token").build()
+                } ?: continue
+                // A paired PC that removed this phone also counts: the next read then ends the pairing.
+                if (validHello(reply.body) == null && !(reply.code == 401 && target.id.isEmpty())) continue
+                // A network change or another read that chose a new place in the meantime wins.
+                if (place() == before) usePlace(target, endpoint)
+                return@launch
+            }
+        }
+    }
+
+    /** The saved engine and addresses; a slow request compares them, so it does not undo a newer choice. */
+    private fun place() = Triple(engines.current, paths.current, engines.endpoint)
+
+    private fun usePlace(target: Target, endpoint: Endpoint) {
+        if (target.id.isEmpty()) {
+            useEngine("", null)
+            if (endpoint != paths.current) paths.current = endpoint
+        } else {
+            lastAddresses[target.id] = endpoint
+            useEngine(target.id, endpoint)
+        }
+    }
+
+    private fun url(endpoint: Endpoint, port: Int, vararg segments: String): HttpUrl =
+        HttpUrl.Builder().scheme("https").host(endpoint.host).port(port).addPathSegments("phone/v1")
+            .apply { segments.forEach { addPathSegment(it) } }.build()
 
     private fun useEngine(id: String, endpoint: Endpoint?) {
         if (engines.current != id) engines.current = id
@@ -534,49 +633,45 @@ class AsbApi(
     ): Reply = withContext(Dispatchers.IO) {
         // A POST names its engine, because remote row IDs differ per engine.
         val targets = if (only != null || body != null) listOfNotNull(target(only.orEmpty())) else getOrder()
+        val before = place()
         var tried = 0
         var hints = emptyList<Endpoint>()
         var pinMismatches = 0
         var response: Reply? = null
-        search@ for (target in targets) {
-            if (target.id.isEmpty() && !probe) pairedTriedAtMs = clock()
+        for (target in targets) {
             // The away-from-home hint names every overlay of a tried engine, also when a POST tried only one endpoint.
             hints = hints + target.endpoints
-            // Pairing sends no token, and the PC accepts a code one time only (a second use gets 403), so it can try the next endpoint.
-            for (endpoint in if (singleAttempt || body != null && authenticated) target.endpoints.take(1) else target.endpoints) {
-                ensureActive()
-                tried++
-                val url = HttpUrl.Builder().scheme("https").host(endpoint.host).port(target.port).addPathSegments("phone/v1").apply {
-                    segments.forEach { addPathSegment(it) }
+            val build = { endpoint: Endpoint ->
+                val url = url(endpoint, target.port, *segments).newBuilder().apply {
                     if (force) addQueryParameter("force", "1")
                     query.forEach { (name, value) -> addQueryParameter(name, value) }
                 }.build()
-                val request = Request.Builder().url(url).apply {
+                Request.Builder().url(url).apply {
                     if (authenticated) header("Authorization", "Bearer $token")
                     if (etag != null && target.id == etagEngine && (etagPath == null || url.encodedPath == etagPath)) {
                         header("If-None-Match", etag)
                     }
                     if (body != null) post(body.toRequestBody("application/json; charset=utf-8".toMediaType()))
                 }.build()
-                val reply = try {
-                    (if (singleAttempt) call(target.client, request) else send(target.client, request)).copy(engine = target.id)
-                } catch (cause: IOException) {
-                    // A pin mismatch can be another device at the same private address on this network.
-                    if (pinMismatch(cause)) pinMismatches++
-                    continue
-                }
-                // Another engine that does not know the phone yet (or left the group) is not an answer.
-                if (reply.code == 401 && target.id.isNotEmpty()) continue@search
-                if (!probe) {
-                    if (target.id.isEmpty()) {
-                        if (body == null) useEngine("", null)
-                        if (endpoint != paths.current) paths.current = endpoint
-                    } else if (body == null) useEngine(target.id, endpoint)
-                }
-                response = reply
-                break@search
             }
+            val failures = ConcurrentHashMap<Endpoint, IOException>()
+            val answer = if (body == null && !singleAttempt) race(target.client, target.endpoints, failures, build)
+                // Pairing sends no token, and the PC accepts a code one time only (a second use gets 403), so it can try the next endpoint.
+                else inOrder(target.client, if (authenticated) target.endpoints.take(1) else target.endpoints, failures, build)
+            // A pin mismatch can be another device at the same private address on this network.
+            tried += failures.size + if (answer == null) 0 else 1
+            pinMismatches += failures.values.count(::pinMismatch)
+            val (endpoint, reply) = answer ?: continue
+            // Another engine that does not know the phone yet (or left the group) is not an answer.
+            if (reply.code == 401 && target.id.isNotEmpty()) continue
+            if (!probe && place() == before) {
+                if (body == null) usePlace(target, endpoint)
+                else if (target.id.isEmpty() && endpoint != paths.current) paths.current = endpoint
+            }
+            response = reply.copy(engine = target.id)
+            break
         }
+        if (only == null && body == null && response != null) checkPreferred()
         if (response == null) {
             if (tried > 0 && pinMismatches == tried) throw AsbError.PinMismatch
             throw AsbError.Offline(hints.filter { it.kind != "lan" }.map { endpointLabel(it.kind) }.distinct())
@@ -601,21 +696,74 @@ class AsbApi(
         }
     }
 
+    /** Tries [endpoints] one after the other, each at most once; null when none answers. */
+    private suspend fun inOrder(client: OkHttpClient, endpoints: List<Endpoint>, failures: MutableMap<Endpoint, IOException>,
+                                build: (Endpoint) -> Request): Pair<Endpoint, Reply>? {
+        for (endpoint in endpoints) {
+            try { return endpoint to call(client, build(endpoint)) } catch (cause: IOException) { failures[endpoint] = cause }
+        }
+        return null
+    }
+
+    /**
+     * Sends one GET to the first of [endpoints] that connects; null when none answers. The first address starts at once and each
+     * next one [nextAddressMs] later, so a dead home address costs no 3 s. Only the connection races: a slow reply (a forced scan,
+     * a held read) starts no second request, and an address that connects too late sends nothing.
+     */
+    private suspend fun race(client: OkHttpClient, endpoints: List<Endpoint>, failures: MutableMap<Endpoint, IOException>,
+                             build: (Endpoint) -> Request): Pair<Endpoint, Reply>? {
+        while (true) {
+            val left = endpoints.filter { it !in failures }
+            if (left.isEmpty()) return null
+            val answer = coroutineScope {
+                val winner = AtomicReference<Endpoint>()
+                val connected = CompletableDeferred<Unit>()
+                val attempts = LinkedHashMap<Endpoint, Deferred<Reply?>>()
+                for (endpoint in left) {
+                    val attempt = async {
+                        try {
+                            send(client, build(endpoint)) {
+                                (winner.compareAndSet(null, endpoint) || winner.get() == endpoint).also { if (it) connected.complete(Unit) }
+                            }
+                        } catch (cause: IOException) {
+                            if (winner.get().let { it == null || it == endpoint }) failures[endpoint] = cause
+                            null
+                        }
+                    }
+                    attempts[endpoint] = attempt
+                    withTimeoutOrNull(nextAddressMs) { select { connected.onAwait {}; attempt.onJoin {} } }
+                    if (connected.isCompleted) break
+                }
+                val all = launch { attempts.values.joinAll() }
+                select { connected.onAwait {}; all.onJoin {} }
+                val first = winner.get() ?: return@coroutineScope null
+                attempts.forEach { (endpoint, attempt) -> if (endpoint != first) attempt.cancel() }
+                attempts.getValue(first).await()?.let { first to it }
+            }
+            if (answer != null) return answer
+        }
+    }
+
     // A restart of the gateway listener closes its sockets, and the pool hands each closed socket to one request, which fails
     // (retryOnConnectionFailure is off, so a POST never repeats). So a GET that fails on a reused socket drops the idle
-    // sockets and tries once on a new one; a POST and a GET on a new socket do not retry.
-    private suspend fun send(client: OkHttpClient, request: Request): Reply {
-        if (request.method != "GET") return call(client, request)
-        val connected = AtomicBoolean(false)
+    // sockets and tries once on a new one; a GET on a new socket does not retry. [mayUse] sees the connection before the request
+    // goes out; false ends the call there.
+    private suspend fun send(client: OkHttpClient, request: Request, mayUse: () -> Boolean): Reply {
+        val final = AtomicBoolean(false)
         val watched = client.newBuilder().eventListener(object : EventListener() {
-            override fun connectStart(call: Call, inetSocketAddress: InetSocketAddress, proxy: Proxy) = connected.set(true)
+            override fun connectStart(call: Call, inetSocketAddress: InetSocketAddress, proxy: Proxy) = final.set(true)
+            override fun connectionAcquired(call: Call, connection: Connection) {
+                if (mayUse()) return
+                final.set(true)
+                call.cancel()
+            }
         }).build()
         return try {
             call(watched, request)
         } catch (cause: IOException) {
-            if (connected.get()) throw cause
+            if (final.get()) throw cause
             client.connectionPool.evictAll()
-            call(client, request)
+            call(watched, request)
         }
     }
 

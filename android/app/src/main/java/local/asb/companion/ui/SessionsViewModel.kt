@@ -31,6 +31,8 @@ import local.asb.companion.net.AsbError
 import local.asb.companion.net.Decision
 import local.asb.companion.net.REPLACED_REQUEST
 import local.asb.companion.net.DashboardResult
+import local.asb.companion.notify.LiveUpdate
+import local.asb.companion.notify.ScreenPoll
 import local.asb.companion.notify.update as updateBaseline
 
 data class UiState(
@@ -57,7 +59,11 @@ data class UiState(
     /** The PC switch for message text on the engine on screen; null before a read or from an older PC. */
     val sendText: Boolean? = null,
     val sendTextRead: Boolean = false,
+    /** The rows are from an earlier read of the process; no list read of this model has succeeded yet. */
+    val seeded: Boolean = false,
 )
+
+private const val SEED_MAX_AGE_MS = 120_000L
 
 class SessionsViewModel(
     private val api: AsbApi,
@@ -72,10 +78,21 @@ class SessionsViewModel(
     /** Counts the default-network changes (AsbApp.networkChanges). */
     private val networkChanges: StateFlow<Long> = MutableStateFlow(0L),
     initialPet: String = "off",
+    /** What this poll does, for the live service (AsbApp.screenPoll). */
+    private val screenPoll: MutableStateFlow<ScreenPoll> = MutableStateFlow(ScreenPoll.OFF),
+    /** The rows that this process read last (AsbApp.liveUpdates); young ones show until the first read ends. */
+    lastRows: LiveUpdate? = null,
 ) : ViewModel() {
-    private val mutableState = MutableStateFlow(UiState(revoked = initiallyRevoked, view = initialView, pet = initialPet))
+    private val seed = lastRows?.takeIf { System.currentTimeMillis() - it.atMs in 0 until SEED_MAX_AGE_MS }
+    // lastUpdateMs is the time of that read, so a notification tap still waits for a newer one. sendTextRead stays false, and
+    // the screen asks for the text switch only after the first good read: a failed hello before it must not end the wait of the tap.
+    private val mutableState = MutableStateFlow(UiState(revoked = initiallyRevoked, view = initialView, pet = initialPet,
+        dashboard = seed?.let { Dashboard(threads = it.threads) }, engine = seed?.engine.orEmpty(), lastUpdateMs = seed?.atMs ?: 0,
+        sendText = seed?.let { api.knownHello(it.engine)?.sendText }, seeded = seed != null))
     val state: StateFlow<UiState> = mutableState.asStateFlow()
+    // The first rows of the seed came with no messages, so the messages of the first real read count as seen, not as new.
     var seenMessages: Set<Message>? = null
+        set(value) { if (!state.value.seeded) field = value }
     /** The first visible session ("" at the top of the list), so a rotation or a return from Settings can show it again. */
     var anchorId: String? = null
     private val pollMutex = Mutex()
@@ -109,6 +126,7 @@ class SessionsViewModel(
     suspend fun poll() {
         if (!pollMutex.tryLock()) return
         learnAddresses = true
+        screenPoll.value = ScreenPoll.LIVE
         try {
             while (currentCoroutineContext().isActive && !state.value.revoked) {
                 // Also a change while the screen was stopped: the user turns on ZeroTier in its own app.
@@ -135,6 +153,7 @@ class SessionsViewModel(
                 }
             }
         } finally {
+            screenPoll.value = ScreenPoll.OFF
             pollMutex.unlock()
         }
     }
@@ -171,39 +190,37 @@ class SessionsViewModel(
             mutableState.update { it.copy(banner = banner) }
             return
         }
+        // The tap decides the engine and, for a pin move, the order that the user saw.
+        val engine = state.value.engine
+        var apiAction = action
+        var payload = body
+        if (action == "pin-up" || action == "pin-down") {
+            val direction = if (action == "pin-up") "up" else "down"
+            val visible = filteredRows(state.value.dashboard?.threads.orEmpty(), state.value.filter)
+            payload = pinMoveBody(visible, id, direction) ?: run {
+                mutableState.update { it.copy(banner = if (direction == "up") "Already first" else "Already last") }
+                return
+            }
+            apiAction = "move-pin"
+        }
         mutableState.update { it.copy(busyIds = it.busyIds + id,
             openingIds = if (action == "open") it.openingIds + id else it.openingIds) }
         viewModelScope.launch {
             try {
-                notificationMutex.withLock {
-                    if (state.value.revoked) return@withLock
-                    var apiAction = action
-                    var payload = body
-                    if (action == "pin-up" || action == "pin-down") {
-                        val direction = if (action == "pin-up") "up" else "down"
-                        val visible = filteredRows(state.value.dashboard?.threads.orEmpty(), state.value.filter)
-                        payload = pinMoveBody(visible, id, direction) ?: run {
-                            mutableState.update { it.copy(banner = if (direction == "up") "Already first" else "Already last") }
-                            return@withLock
-                        }
-                        apiAction = "move-pin"
+                api.awaitAddress(notificationMutex)
+                val reply = api.action(id, apiAction, payload, engine)
+                currentCoroutineContext().ensureActive()
+                if (action == "open") {
+                    if (reply["opened"] != JsonPrimitive(true)) {
+                        throw AsbError.Server("ASB did not open this session. Try again.")
                     }
-                    val reply = api.action(id, apiAction, payload, state.value.engine)
-                    currentCoroutineContext().ensureActive()
-                    if (action == "open") {
-                        if (reply["opened"] != JsonPrimitive(true)) {
-                            throw AsbError.Server("ASB did not open this session. Try again.")
-                        }
-                        mutableState.update { it.copy(banner = "Opened on ${api.engineName(state.value.engine) ?: serverName}") }
-                    }
-                    // The row stays busy until the board refresh below, so its controls never act on the old row.
-                    // The snackbar of the old failure closes with the row's error.
-                    mutableState.update { it.copy(openingIds = it.openingIds - id, actionErrors = it.actionErrors - id,
-                        lastError = it.lastError.takeIf { e -> e != it.actionErrors[id] }) }
-                    if (action == "mark-read") confirmRead(id)
-                    etag = null
-                    fetchDashboard()
+                    mutableState.update { it.copy(banner = "Opened on ${api.engineName(engine) ?: serverName}") }
                 }
+                // The snackbar of the old failure closes with the row's error.
+                mutableState.update { it.copy(openingIds = it.openingIds - id, actionErrors = it.actionErrors - id,
+                    lastError = it.lastError.takeIf { e -> e != it.actionErrors[id] }) }
+                if (action == "mark-read") confirmRead(id)
+                readAfterPost()
             } catch (cause: AsbError) {
                 currentCoroutineContext().ensureActive()
                 showError(cause)
@@ -212,6 +229,15 @@ class SessionsViewModel(
                 mutableState.update { it.copy(busyIds = it.busyIds - id, openingIds = it.openingIds - id) }
             }
         }
+    }
+
+    /**
+     * The list read after a POST. The POST itself does not wait for the lock. The row stays busy until this read ends, so its
+     * controls never act on the old row, also when an older read was in flight.
+     */
+    private suspend fun readAfterPost() = notificationMutex.withLock {
+        etag = null
+        fetchDashboard()
     }
 
     /**
@@ -229,6 +255,8 @@ class SessionsViewModel(
 
     // The answers in flight, request ID -> row ID: a row with two cards sends both answers, each once.
     private val answering = mutableMapOf<String, String>()
+    // Row ID -> the lock that sends the answers of one row one after the other.
+    private val answerTurns = mutableMapOf<String, Mutex>()
 
     private fun sendAnswer(id: String, requestId: String, resultOnCard: (() -> Boolean)?, onError: (String) -> Unit,
                            done: (AnswerReply?) -> Unit, banner: (AnswerReply) -> String?,
@@ -237,12 +265,15 @@ class SessionsViewModel(
         if (state.value.revoked || requestId in answering || (id in state.value.busyIds && id !in answering.values)) { done(null); return }
         answering[requestId] = id
         mutableState.update { it.copy(busyIds = it.busyIds + id) }
+        val engine = state.value.engine
+        val turn = answerTurns.getOrPut(id) { Mutex() }
         viewModelScope.launch {
             var replied = false
             try {
-                notificationMutex.withLock {
-                    if (state.value.revoked) return@withLock
-                    val reply = call(state.value.engine)
+                turn.withLock {
+                    if (state.value.revoked) return@launch
+                    api.awaitAddress(notificationMutex)
+                    val reply = call(engine)
                     currentCoroutineContext().ensureActive()
                     // The inspector can close after a reply. In chat the result stays on the card instead.
                     if (resultOnCard?.invoke() != true) {
@@ -257,9 +288,8 @@ class SessionsViewModel(
                         lastError = it.lastError.takeIf { e -> e != it.actionErrors[id] }) }
                     replied = true
                     done(reply)
-                    etag = null
-                    fetchDashboard()
                 }
+                readAfterPost()
             } catch (cause: AsbError) {
                 currentCoroutineContext().ensureActive()
                 if (resultOnCard?.invoke() == true && cause !== AsbError.NotPaired) {
@@ -271,7 +301,10 @@ class SessionsViewModel(
             } finally {
                 if (!replied) done(null)
                 answering.remove(requestId)
-                if (id !in answering.values) mutableState.update { it.copy(busyIds = it.busyIds - id) }
+                if (id !in answering.values) {
+                    answerTurns.remove(id)
+                    mutableState.update { it.copy(busyIds = it.busyIds - id) }
+                }
             }
         }
     }
@@ -291,21 +324,28 @@ class SessionsViewModel(
         if (state.value.revoked) return 5000L
         return try {
             val result = api.dashboard(if (force) null else etag, force, etagEngine, archived = archived)
+            val dashboard = when (result) {
+                is DashboardResult.Fetched -> result.dashboard
+                DashboardResult.NotModified -> state.value.dashboard
+            }
+            val engine = if (result is DashboardResult.Fetched) result.engine else state.value.engine
+            // The marks of all rows and the palette take some milliseconds, so they stay off the main thread. The caller holds
+            // the notification lock, so the marks are saved before the rows show.
+            val palette = withContext(Dispatchers.Default) {
+                dashboard?.let { saveBaseline(updateBaseline(loadBaseline(engine), it.threads), engine) }
+                Palette.parse(dashboard?.palette)
+            }
             withContext(Dispatchers.Main.immediate) {
                 ensureActive()
-                val dashboard = when (result) {
-                    is DashboardResult.Fetched -> result.dashboard
-                    DashboardResult.NotModified -> state.value.dashboard
-                }
-                val engine = if (result is DashboardResult.Fetched) result.engine else state.value.engine
-                dashboard?.let { saveBaseline(updateBaseline(loadBaseline(engine), it.threads), engine) }
-                Palette.parse(dashboard?.palette)?.let(savePalette)
+                palette?.let(savePalette)
+                reportPoll(ScreenPoll.LIVE)
                 dashboard?.let { showLive(it, engine) }
                 if (result is DashboardResult.Fetched) {
                     etag = result.etag
                     etagEngine = result.engine
                 }
                 offlineFailures = 0
+                val firstRead = state.value.seeded
                 mutableState.update { old ->
                     val before = old.dashboard?.threads.orEmpty().associate { it.id to it.state }
                     val now = dashboard?.threads.orEmpty().associate { it.id to it.state }
@@ -318,14 +358,16 @@ class SessionsViewModel(
                         // A poll that ends an offline state (a dashboard failure, or an action that could not reach
                         // ASB) clears its stale message; another action error stays for its snackbar until its row error goes.
                         lastError = if (old.offline || old.lastError in (old.actionErrors - kept.keys).values) null else old.lastError,
-                        actionErrors = kept)
+                        actionErrors = kept, seeded = false)
                 }
+                if (firstRead) seenMessages = dashboard?.messages?.toSet()
                 dashboard?.refreshIntervalMs?.takeIf { it == 2000L || it == 5000L } ?: 5000L
             }
         } catch (cause: AsbError) {
             withContext(Dispatchers.Main.immediate) {
                 ensureActive()
                 showError(cause, dashboardFailure = true)
+                reportPoll(ScreenPoll.OFFLINE)
                 if (cause is AsbError.Offline) {
                     // A network change sets -1, a good dashboard 0: both start again at the 3 s step.
                     offlineFailures = offlineFailures.coerceAtLeast(0) + 1
@@ -334,6 +376,9 @@ class SessionsViewModel(
             }
         }
     }
+
+    // A read of an action or a pull can end when no poll runs.
+    private fun reportPoll(value: ScreenPoll) { screenPoll.update { if (it == ScreenPoll.OFF) it else value } }
 
     private fun showError(cause: AsbError, dashboardFailure: Boolean = false) {
         mutableState.update {

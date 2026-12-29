@@ -15,15 +15,24 @@ import android.os.Bundle
 import android.os.IBinder
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.dropWhile
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -42,6 +51,9 @@ import local.asb.companion.ui.limitLeft
 
 /** The last dashboard rows that the screen or the live service read, when, and from which engine ("" is the paired PC). */
 data class LiveUpdate(val threads: List<Thread>, val atMs: Long, val engine: String)
+
+/** The dashboard poll of the screens: it does not run, its last read was good, or its last read failed. */
+enum class ScreenPoll { OFF, LIVE, OFFLINE }
 
 private const val LIVE_CHANNEL = "asb_live"
 private const val LIVE_ID = 1
@@ -85,11 +97,14 @@ internal fun liveLines(threads: List<Thread>): List<String> {
 /** The collapsed text of the group lines: one line, the groups joined with ` · `. */
 internal fun liveText(lines: List<String>): String = lines.joinToString(" · ")
 
-// Offline retries stay slow: each try can wait for every endpoint to time out. After a network change one retry
-// comes after 3 s, because a VPN that the user just turned on can need a few seconds.
+// Offline retries stay slow: each try can wait for every endpoint to time out. The first three pauses are 30 s, so a restart of
+// the engine or a short link fault recovers soon; then 1 min, then 2 min ([failures] counts the failed reads in a row). After a
+// network change one retry comes after 3 s, because a VPN that the user just turned on can need a few seconds. The failed read
+// before that retry does not count.
 internal fun liveIntervalMs(
-    threads: List<Thread>?, offline: Boolean, afterNetworkChange: Boolean = false, requestAgeMs: Long? = null,
+    threads: List<Thread>?, offline: Boolean, afterNetworkChange: Boolean = false, requestAgeMs: Long? = null, failures: Int = 1,
 ): Long = if (offline && afterNetworkChange) 3_000L
+    else if (offline && failures > 3) if (failures == 4) 60_000L else 120_000L
     else if (!offline && (requestAgeMs != null && requestAgeMs < 60_000L ||
         threads.orEmpty().any { !it.archived && it.state == "working" })) 5_000L else 30_000L
 
@@ -150,6 +165,12 @@ internal fun newlyDone(previous: LiveUpdate?, current: LiveUpdate): Boolean {
 
 internal data class LiveContent(val title: String, val lines: List<String>, val status: String?, val badge: LiveBadge?)
 
+internal fun liveContent(update: LiveUpdate?, offline: Boolean, doneFlash: Boolean, nowMs: Long) = LiveContent(
+    update?.let { liveTitle(it.threads) } ?: "ASB",
+    update?.let { liveLines(it.threads) }.orEmpty(),
+    if (offline) liveOfflineText(update?.atMs ?: 0, nowMs) else null,
+    if (offline || update == null) null else liveBadge(update.threads, doneFlash))
+
 /**
  * Shows the session counts in an ongoing notification. While the session screen polls, this service only
  * shows its dashboards; otherwise the service polls, and in the background it also posts the attention alerts.
@@ -158,11 +179,11 @@ class LiveService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var loop: Job? = null
     private var last: LiveUpdate? = null
-    private var own: LiveUpdate? = null // the last update that this service wrote
     private var offline = false
     private var doneUntilMs = 0L // SystemClock.elapsedRealtime() time: a wall clock change has no effect, and deep sleep counts
     private var flash: Job? = null
     private var shown: LiveContent? = null
+    private val showing = Mutex()
 
     companion object {
         /**
@@ -195,7 +216,8 @@ class LiveService : Service() {
             return START_NOT_STICKY
         }
         try {
-            val content = content()
+            // Each open of the app starts the service again; the content on screen is still the current one.
+            val content = shown ?: liveContent(last, offline, doneFlash = false, System.currentTimeMillis())
             val notification = build(content)
             if (Build.VERSION.SDK_INT >= 34) startForeground(LIVE_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
             else startForeground(LIVE_ID, notification)
@@ -245,6 +267,7 @@ class LiveService : Service() {
         var seenNetwork = app.networkChanges.value
         var afterNetworkChange = false
         val requestWindow = LiveRequestWindow()
+        var failures = 0
         // The first good read also reads hello, so new PC addresses reach the phone.
         var learnAddresses = true
         while (scope.isActive) {
@@ -252,11 +275,13 @@ class LiveService : Service() {
                 if (!app.store.paired || app.store.revoked || !app.store.liveNotification) null else app.store.token
             }
             if (token == null) { stopSelf(); return }
-            val fed = app.liveUpdates.value
-            // Only the session screen feeds updates; on Settings or Connection the service reads itself.
-            if (app.resumed && fed != null && fed !== own && System.currentTimeMillis() - fed.atMs < 10_000) {
-                // The screen polls now; its baseline can be newer, so the next own read is a full one.
+            val screen = app.screenPoll.value
+            if (app.resumed && screen != ScreenPoll.OFF) {
+                // The screen polls and retries now, also while the PC does not answer. Its baseline can be newer, so the next own
+                // read is a full one.
                 etag = null
+                failures = 0
+                if (screen == ScreenPoll.OFFLINE && !offline) { offline = true; show() }
                 delay(1000)
                 continue
             }
@@ -264,63 +289,75 @@ class LiveService : Service() {
             if (!Notifier.notificationsAllowed(app)) { stopSelf(); return }
             if (api == null || apiToken != token) { api = app.api(); apiToken = token; etag = null }
             val current = api
-            app.notificationMutex.withLock {
-                try {
-                    // Decoding a large dashboard stays off the main thread.
-                    val reply = withContext(Dispatchers.Default) { current.dashboard(etag, etagEngine = etagEngine) }
-                    requestWindow.observe(reply, SystemClock.elapsedRealtime())
-                    val nowMs = System.currentTimeMillis()
-                    when (reply) {
-                        is DashboardResult.Fetched -> {
-                            // A read while the app shows Settings or Connection must not mark new attention as seen.
-                            etag = if (app.resumed) null else reply.etag
-                            etagEngine = reply.engine
-                            val threads = reply.dashboard.threads
-                            applyDashboardCheck(app, token, reply, post = !app.resumed)
-                            own = LiveUpdate(threads, nowMs, reply.engine).also { app.liveUpdates.value = it }
+            // False when the pairing is gone; null when the app opened, so the screen does not wait for the address walk of this read.
+            val paired = untilScreenPolls(app) {
+                app.notificationMutex.withLock {
+                    try {
+                        // Decoding a large dashboard stays off the main thread.
+                        val reply = withContext(Dispatchers.Default) { current.dashboard(etag, etagEngine = etagEngine) }
+                        requestWindow.observe(reply, SystemClock.elapsedRealtime())
+                        val nowMs = System.currentTimeMillis()
+                        when (reply) {
+                            is DashboardResult.Fetched -> {
+                                // A read while the app shows the first connection check must not mark new attention as seen.
+                                etag = if (app.resumed) null else reply.etag
+                                etagEngine = reply.engine
+                                applyDashboardCheck(app, token, reply, post = !app.resumed)
+                                app.liveUpdates.value = LiveUpdate(reply.dashboard.threads, nowMs, reply.engine)
+                            }
+                            DashboardResult.NotModified -> last?.let { app.liveUpdates.value = it.copy(atMs = nowMs) }
                         }
-                        DashboardResult.NotModified -> last?.let { own = it.copy(atMs = nowMs).also { u -> app.liveUpdates.value = u } }
+                        failures = 0
+                        if (learnAddresses) {
+                            learnAddresses = false
+                            try { current.hello() } catch (_: AsbError) {}
+                        }
+                    } catch (cause: AsbError) {
+                        if (cause === AsbError.NotPaired && applyDashboardCheck(app, token, null, post = false)) return@withLock false
+                        if (!afterNetworkChange) failures++
+                        offline = true
+                        show()
                     }
-                    if (learnAddresses) {
-                        learnAddresses = false
-                        try { current.hello() } catch (_: AsbError) {}
-                    }
-                } catch (cause: AsbError) {
-                    if (cause === AsbError.NotPaired && applyDashboardCheck(app, token, null, post = false)) {
-                        // The pairing is gone: stop now, so the shade does not also show Offline.
-                        stopSelf()
-                        return
-                    }
-                    offline = true
-                    show()
+                    true
                 }
             }
+            // The pairing is gone: stop now, so the shade does not also show Offline.
+            if (paired == false) { stopSelf(); return }
             val requestAgeMs = requestWindow.ageMs(SystemClock.elapsedRealtime())
-            withTimeoutOrNull(liveIntervalMs(last?.threads, offline, afterNetworkChange, requestAgeMs)) {
-                app.networkChanges.first { it != seenNetwork }
-            }
+            val opened = paired == null ||
+                withTimeoutOrNull(liveIntervalMs(last?.threads, offline, afterNetworkChange, requestAgeMs, failures)) {
+                    merge(app.networkChanges.filter { it != seenNetwork }.map { false }, screenOpens(app).map { true }).first()
+                } == true
             afterNetworkChange = app.networkChanges.value != seenNetwork
             if (afterNetworkChange) {
                 seenNetwork = app.networkChanges.value
                 learnAddresses = true
+                failures = 0
             }
+            // The poll starts just before the app counts as resumed.
+            if (opened) delay(1000)
         }
     }
 
-    private fun content(): LiveContent {
-        val update = last
-        val nowMs = System.currentTimeMillis()
-        return LiveContent(update?.let { liveTitle(it.threads) } ?: "ASB",
-            update?.let { liveLines(it.threads) }.orEmpty(),
-            if (offline) liveOfflineText(update?.atMs ?: 0, nowMs) else null,
-            if (offline || update == null) null else liveBadge(update.threads, SystemClock.elapsedRealtime() < doneUntilMs))
+    /** Emits when the poll of the screens starts; a poll that already runs does not count. */
+    private fun screenOpens(app: AsbApp) = app.screenPoll.dropWhile { it != ScreenPoll.OFF }.filter { it != ScreenPoll.OFF }
+
+    /** Runs [read], but cancels it and gives null when the poll of the screens starts. */
+    private suspend fun <T : Any> untilScreenPolls(app: AsbApp, read: suspend () -> T): T? = coroutineScope {
+        val result = async { read() }
+        val opened = launch { screenOpens(app).first(); result.cancel() }
+        try { result.await() } catch (_: CancellationException) { ensureActive(); null } finally { opened.cancel() }
     }
 
-    // Most updates change only the time, so the same content is not posted again.
+    // Most updates change only the time, so the same content is not posted again. The rows are sorted off the main thread; the
+    // lock keeps the order, so an older content never replaces a newer one.
     @SuppressLint("MissingPermission")
-    private fun show() {
-        val content = content()
-        if (content == shown) return
+    private suspend fun show() = showing.withLock {
+        val update = last
+        val wasOffline = offline
+        val doneFlash = SystemClock.elapsedRealtime() < doneUntilMs
+        val content = withContext(Dispatchers.Default) { liveContent(update, wasOffline, doneFlash, System.currentTimeMillis()) }
+        if (content == shown) return@withLock
         try {
             getSystemService(NotificationManager::class.java).notify(LIVE_ID, build(content))
             shown = content

@@ -243,6 +243,20 @@ class EventsTest {
         assertEquals(emptyList<Event>(), diff(skipped, listOf(done, other)))
     }
 
+    @Test fun aMissingRowWithNoBitLeavesTheMarksAndItsAlertsStayTheSame() {
+        val read = Thread(id = "read", completionAtMs = 100, failedAtMs = 100)
+        val open = Thread(id = "open", completionAttention = true, completionAtMs = 100)
+        val saved = update(null, listOf(read, open, row))
+        val next = update(saved, listOf(row))
+        // The kept rows stay in their order, so an unchanged list writes nothing.
+        assertEquals(listOf("open", "one"), next.keys.toList())
+        assertEquals(saved.getValue("open"), next.getValue("open"))
+        for (back in listOf(read, read.copy(completionAttention = true, completionAtMs = 200), read.copy(failedAttention = true),
+            read.copy(actionRequired = true, approval = PhoneApproval("a", "tool", "Approve?")), open, open.copy(completionAtMs = 200))) {
+            assertEquals(diff(saved, listOf(back)), diff(next, listOf(back)))
+        }
+    }
+
     @Test fun codexNativeAttentionOnAnIdleRowIsDone() {
         val native = row.copy(state = "idle", nativeAttention = true)
         assertEquals(BIT_DONE, bits(native))
