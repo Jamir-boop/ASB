@@ -162,6 +162,7 @@ class MainActivity : ComponentActivity() {
                     if (paired) PairedApp(app, notificationsAllowed, requestNotifications, questionTap, { questionTap = null }) {
                         LiveService.stop(app)
                         app.liveUpdates.value = null
+                        AsbApi.forgetUsage()
                         app.notifier.clear()
                         pairingModel.reset()
                         app.store.clear()

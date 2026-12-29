@@ -51,6 +51,7 @@ import local.asb.companion.data.PairingInfo
 import local.asb.companion.data.PhoneAnswer
 import local.asb.companion.data.USAGE_PERIODS
 import local.asb.companion.data.endpointLabel
+import local.asb.companion.data.keptUsage
 import local.asb.companion.data.orderEndpoints
 import local.asb.companion.data.otherEngines
 import local.asb.companion.data.parseChat
@@ -212,6 +213,14 @@ class AsbApi(
         // The last hello of each engine, kept for the process: every screen builds its own AsbApi, so none starts with a hello.
         private val knownHellos = ConcurrentHashMap<String, Hello>()
 
+        private class KnownUsage(val report: ActivityUsage, val etag: String?)
+
+        // The last usage report of each engine and period with its ETag, in memory only.
+        private val knownUsages = ConcurrentHashMap<String, KnownUsage>()
+
+        /** Unpair: nothing of the old pairing stays. */
+        fun forgetUsage() = knownUsages.clear()
+
         // A check outlives the read that started it; each one ends with the timeouts of its connections.
         private val checks = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -359,17 +368,27 @@ class AsbApi(
         request("settings", "unread", body = body.toString(), only = engine)
     }
 
+    /** The last report of exactly this [period] and [engine] in this process, or null; [activityUsage] reads a new one. */
+    fun knownUsage(period: String, engine: String): ActivityUsage? = knownUsages["$fingerprint/$engine/$period"]?.report
+
+    /** The usage report; it is the same object as [knownUsage] when only its time changed. */
     suspend fun activityUsage(period: String, engine: String): ActivityUsage {
         if (period !in USAGE_PERIODS) throw AsbError.Server("Invalid period.")
-        val body = try {
-            request("activity", "usage", query = mapOf("period" to period), only = engine, notFound = OLDER_ENGINE).body
+        val key = "$fingerprint/$engine/$period"
+        val known = knownUsages[key]
+        val response = try {
+            request("activity", "usage", query = mapOf("period" to period), only = engine, notFound = OLDER_ENGINE,
+                etag = known?.etag, etagEngine = engine, allowNotModified = known != null)
         } catch (cause: AsbError.Server) {
             // An older gateway answers period=all with HTTP 400.
             if (period == "all" && cause.message == "Invalid period.") throw AsbError.Server("This PC runs an older ASB. Update ASB on the PC to see All time.")
             throw cause
         }
+        if (known != null && response.code == 304) return known.report
         // A large reply takes tens of milliseconds to parse.
-        return withContext(Dispatchers.Default) { decode<ActivityUsage>(body) }
+        val report = withContext(Dispatchers.Default) { keptUsage(known?.report, decode<ActivityUsage>(response.body)) }
+        knownUsages[key] = KnownUsage(report, response.etag.takeIf { response.code == 200 })
+        return report
     }
 
     /** What the chat route gave: [Shown] with the reply, [NotModified] for an unchanged log, or the reason there is none. */

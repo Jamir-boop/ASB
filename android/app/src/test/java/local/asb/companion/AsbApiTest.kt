@@ -666,6 +666,37 @@ class AsbApiTest {
         assertEquals(1, server.requestCount)
     }
 
+    @Test fun usageSendsTheTagOfExactlyItsEngineAndPeriodAndKeepsTheReport() = runBlocking {
+        val b = peer("member")
+        val engines = MemoryEngines(listOf(b.engine))
+        val api = api(up, engines)
+        assertNull(api.knownUsage("30d", ""))
+        server.enqueue(MockResponse().setHeader("ETag", "\"u30\"").setBody("""{"period":"30d","nowMs":1}"""))
+        val first = api.activityUsage("30d", "")
+        assertNull(server.takeRequest().getHeader("If-None-Match"))
+        // The next screen has its own API object and shows the report at once; a 304 keeps it.
+        val next = api(up, engines)
+        assertSame(first, next.knownUsage("30d", ""))
+        server.enqueue(MockResponse().setResponseCode(304))
+        assertSame(first, next.activityUsage("30d", ""))
+        assertEquals("\"u30\"", server.takeRequest().getHeader("If-None-Match"))
+        // Another period and another engine have no report and get no tag.
+        assertNull(next.knownUsage("7d", ""))
+        assertNull(next.knownUsage("30d", b.engine.machineId))
+        server.enqueue(MockResponse().setBody("""{"period":"7d"}"""))
+        next.activityUsage("7d", "")
+        assertNull(server.takeRequest().getHeader("If-None-Match"))
+        b.server.enqueue(MockResponse().setBody("""{"period":"30d"}"""))
+        next.activityUsage("30d", b.engine.machineId)
+        assertNull(b.server.takeRequest().getHeader("If-None-Match"))
+        // A failed read keeps the report; unpair drops it.
+        server.enqueue(MockResponse().setResponseCode(500).setBody("{}"))
+        failure { next.activityUsage("30d", "") }
+        assertSame(first, next.knownUsage("30d", ""))
+        AsbApi.forgetUsage()
+        assertNull(next.knownUsage("30d", ""))
+    }
+
     @Test fun activityUsageAcceptsMakersAndOlderRecordsWithExtraFields() = runBlocking {
         server.enqueue(MockResponse().setBody("""{"future":true,"records":[
             {"app":"pi","model":"model-a","maker":"Anthropic","tokens":{"output":10},"future":1},

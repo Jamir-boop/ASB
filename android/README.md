@@ -224,7 +224,10 @@ Open **Usage** from the ⋮ main menu. It shows the cost and tokens by machine,
 app, model, provider, and session, with prices in the top bar. It starts on
 **All time** and keeps the chosen period after a rotation. The screen reads
 `/phone/v1/activity/usage` every 10 seconds while it shows, every 60 seconds for
-**All time**, or every 2 seconds while the scan runs or prices load. An older PC
+**All time**, or every 2 seconds while the scan runs or prices load. The app
+keeps the last report of each machine and period in memory, so it shows at once
+the next time, and a report with no change is not sent again. Unpair clears these
+reports. An older PC
 can show `This PC runs an older ASB. Update ASB on the PC to see All time.`
 The agent-to-agent **Messages** window is available on the PC board only.
 

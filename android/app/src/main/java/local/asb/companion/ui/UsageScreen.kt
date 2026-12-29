@@ -111,7 +111,6 @@ import local.asb.companion.data.appLabel
 import local.asb.companion.data.appRows
 import local.asb.companion.data.chartBars
 import local.asb.companion.data.chartSeries
-import local.asb.companion.data.keptUsage
 import local.asb.companion.data.costShares
 import local.asb.companion.data.makerRows
 import local.asb.companion.data.machineRows
@@ -166,12 +165,12 @@ fun UsageScreen(api: AsbApi, engine: String, onBack: () -> Unit) {
     var metric by rememberSaveable { mutableStateOf(Metric.COST) }
     var byMachine by rememberSaveable { mutableStateOf(false) }
     var off by rememberSaveable { mutableStateOf(listOf<String>()) }
-    var reply by remember(engine, period) { mutableStateOf<ActivityUsage?>(null) }
+    var reply by remember(engine, period) { mutableStateOf(api.knownUsage(period, engine)) }
     var error by remember(engine, period) { mutableStateOf<String?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
     PollWhileResumed(api, engine, period, attempt, intervalMs = { usageRefreshMs(reply) }) {
         try {
-            reply = keptUsage(reply, api.activityUsage(period, engine))
+            reply = api.activityUsage(period, engine)
             error = null
         } catch (cause: AsbError) {
             error = cause.message
