@@ -691,6 +691,52 @@ fn the_session_chat_route_refuses_a_reply_above_2_mib() {
     });
 }
 
+/// Not in 1.26.0, which sent a chat without gzip.
+#[test]
+fn a_chat_is_gzip_only_when_the_phone_accepts_it_and_its_limit_counts_the_text_before_gzip() {
+    local(async {
+        let size = Rc::new(Cell::new(2 * 1024 * 1024));
+        let own = size.clone();
+        let (f, token) = with_text(answer(move |record| {
+            let is_cached = record.header("if-none-match") == Some("\"x\"");
+            let status = if is_cached {
+                304
+            } else if record.url.contains("/gone/") {
+                404
+            } else {
+                200
+            };
+            let head = json_reply(status).header("etag", "\"x\"");
+            if is_cached { head } else { head.chunked(vec![b' '; own.get()]) }
+        }))
+        .await;
+        let chat = "/phone/v1/threads/source%3Aid/chat";
+        let form = |reply: &Got| (reply.status, reply.header("content-encoding"), reply.header("vary"));
+        let (gzip, vary) = (Some("gzip".to_owned()), Some("Accept-Encoding".to_owned()));
+        let zipped = f.get_with(chat, &token, GZIP).await;
+        assert_eq!(form(&zipped), (200, gzip, vary));
+        assert_eq!(zipped.header("etag").as_deref(), Some("\"x\""));
+        assert_eq!(zipped.unzipped().len(), size.get());
+        assert!(zipped.raw.len() < size.get() / 5);
+        assert_eq!(f.seen()[0].header("accept-encoding"), None);
+        for headers in [&[][..], &[("accept-encoding", "gzip;q=0")]] {
+            let plain = f.get_with(chat, &token, headers).await;
+            assert_eq!((form(&plain), plain.raw.len()), ((200, None, None), size.get()));
+        }
+        let cached = f.get_with(chat, &token, &[GZIP[0], ("if-none-match", "\"x\"")]).await;
+        assert_eq!((form(&cached), cached.raw.len()), ((304, None, None), 0));
+        let refused = f.get_with("/phone/v1/threads/gone/chat", &token, GZIP).await;
+        assert_eq!((form(&refused), refused.raw.len()), ((404, None, None), size.get()));
+        // The messages of the Messages window keep their form.
+        let thread = f.get_with("/phone/v1/activity/thread?all=1", &token, GZIP).await;
+        assert_eq!(form(&thread), (200, None, None));
+        size.set(size.get() + 1);
+        let too_large = f.get_with(chat, &token, GZIP).await;
+        assert_eq!(form(&too_large), (502, None, None));
+        assert_eq!(too_large.both(), error(502, "The ASB reply is too large."));
+    });
+}
+
 /// A loopback server that gives the JSON of this board, and one that a test can change.
 fn board_answer() -> (Rc<RefCell<Board>>, Answer) {
     let board = Rc::new(RefCell::new(Board::default()));
