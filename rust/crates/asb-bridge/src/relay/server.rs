@@ -657,9 +657,7 @@ impl RelayState {
                 if native == ClaudeNativeOutcome::TargetChanged {
                     return not_sent("target-changed");
                 }
-                if !self.platform.is_windows() {
-                    return not_sent("native-unavailable");
-                }
+                // ASB cannot type into this session, and nothing went out: it gets the text as an unlabeled peer message.
             }
         }
 

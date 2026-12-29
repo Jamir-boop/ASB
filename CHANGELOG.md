@@ -2,6 +2,10 @@
 
 ASB has its own release series.
 
+## Unreleased
+
+- Changed: ASB no longer refuses a phone message or next-step answer to a live Claude session because it cannot type into it. It then sends the text as an unlabeled message from `user`, as on Windows. Before, Linux and macOS showed `This session cannot take typing from the phone.`
+
 ## ASB 2.0.0 - 2026-12-29
 
 ASB is now a Rust program. It has the features of 1.26.0 and the additions at the end of this entry. Install 2.0.0 one time on each machine as [Update from ASB 1.x](docs/INSTALL.md#update-from-asb-1x) says; your settings, pins, paired phones, and machine group stay. ASB no longer needs Node.js (except to install it with npm), Bun, Python, or the `sqlite3` command.

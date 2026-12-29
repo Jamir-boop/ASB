@@ -1582,7 +1582,7 @@ fn test_outbox_writes_the_receipt_of_an_exact_member_send_and_checks_its_body_st
 // --- T4 (relay.test.ts:627): /deliver-bound with phoneInput for OpenCode, Codex, agy, and Claude ---
 
 #[cfg(unix)]
-fn test_deliver_bound_with_phone_input_sends_phone_input_native_line_and_refuses_claude() {
+fn test_deliver_bound_with_phone_input_sends_phone_input_a_native_line_or_a_peer_message() {
     run_local(async {
         let root = temp_dir("asb-relay-phone-input-");
         let r = path_str(root.path());
@@ -1665,11 +1665,19 @@ fn test_deliver_bound_with_phone_input_sends_phone_input_native_line_and_refuses
             assert!(frame.value().get("expires_at").is_none());
         }
 
-        // Refused Claude target gets native-unavailable and receives no frame.
-        let (_, refused) =
+        // A Claude target that takes no typing gets one unlabeled peer message from `user`.
+        let (msg_id, reply) =
             call_bound(relay.port, relay.token.clone(), &claude_unavailable, "peer text", "raw phone text").await;
-        assert_eq!(refused, json!({ "outcome": "not-sent", "reason": "native-unavailable" }));
-        assert!(claude_unavailable.frames.borrow().is_empty());
+        assert_eq!(reply, json!({ "outcome": "submitted" }));
+        let frame = wait_until(5_000, || {
+            let frames = claude_unavailable.frames.borrow();
+            frames.iter().find(|frame| frame.text("msg_id").as_deref() == Some(msg_id.as_str())).cloned()
+        })
+        .await;
+        let content = frame.content().unwrap().to_string_lossy();
+        assert!(content.contains("from-name=\"user\"") && content.contains("\nraw phone text\n"), "{content}");
+        assert!(!content.contains("[Sent from"), "{content}");
+        assert_eq!(claude_unavailable.frames.borrow().len(), 1);
 
         // Linux Claude target with `--input-format stream-json` receives the native JSON line and no socket frame.
         #[cfg(target_os = "linux")]
@@ -4362,9 +4370,9 @@ fn main() {
             test_outbox_writes_the_receipt_of_an_exact_member_send_and_checks_its_body_strictly,
         ),
         (
-            "deliver_bound_with_phone_input_sends_phone_input_native_line_and_refuses_claude",
+            "deliver_bound_with_phone_input_sends_phone_input_a_native_line_or_a_peer_message",
             false,
-            test_deliver_bound_with_phone_input_sends_phone_input_native_line_and_refuses_claude,
+            test_deliver_bound_with_phone_input_sends_phone_input_a_native_line_or_a_peer_message,
         ),
         (
             "deliver_bound_with_phone_input_on_windows_mode_sends_unlabeled_peer_message",
@@ -4428,9 +4436,9 @@ fn main() {
             test_outbox_writes_the_receipt_of_an_exact_member_send_and_checks_its_body_strictly,
         ),
         (
-            "deliver_bound_with_phone_input_sends_phone_input_native_line_and_refuses_claude",
+            "deliver_bound_with_phone_input_sends_phone_input_a_native_line_or_a_peer_message",
             false,
-            test_deliver_bound_with_phone_input_sends_phone_input_native_line_and_refuses_claude,
+            test_deliver_bound_with_phone_input_sends_phone_input_a_native_line_or_a_peer_message,
         ),
         (
             "deliver_bound_with_phone_input_on_windows_mode_sends_unlabeled_peer_message",
