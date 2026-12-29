@@ -99,6 +99,7 @@ class SessionInspectorUiTest {
     @Volatile private var inbox = "{}"
     @Volatile private var sendText = true
     private val hellos = AtomicInteger()
+    private val inboxReads = AtomicInteger()
     private var rows = emptyList<Thread>()
     @Volatile private var messages = emptyList<Message>()
     private var tapsHandled = 0
@@ -123,7 +124,7 @@ class SessionInspectorUiTest {
                         return MockResponse().setBody("{}")
                     }
                     return MockResponse().setBody(when {
-                        path.endsWith("/connector/inbox") -> inbox
+                        path.endsWith("/connector/inbox") -> inbox.also { inboxReads.incrementAndGet() }
                         path.endsWith("/dashboard") -> AsbJson.encodeToString(Dashboard(1, threads = rows.ifEmpty { listOf(row) }, messages = messages))
                         path.endsWith("/hello") -> {
                             hellos.incrementAndGet()
@@ -209,13 +210,13 @@ class SessionInspectorUiTest {
         compose.onNodeWithText("Copied").assertExists()
         compose.onNodeWithText("Copy prompt").assertExists()
         inbox = """{"accounts":[{"label":"demo","waiting":0},{"label":"second","app":"chatgpt","waiting":100}]}"""
-        compose.runOnIdle { model.refresh() }
+        compose.mainClock.advanceTimeBy(30_000)
         waitForText("99+")
         compose.onNodeWithContentDescription("100 messages wait for AI accounts").assertExists()
         compose.onNodeWithText("Open Claude").assertDoesNotExist()
         compose.onNodeWithText("Open ChatGPT").assertExists()
         inbox = """{"accounts":[{"label":"second","waiting":0}]}"""
-        compose.runOnIdle { model.refresh() }
+        compose.mainClock.advanceTimeBy(30_000)
         waitFor { compose.onAllNodesWithText("Waiting for AI accounts").fetchSemanticsNodes().isEmpty() }
         compose.onNode(hasContentDescription("messages wait for AI accounts", substring = true)).assertDoesNotExist()
         compose.onNodeWithText("99+").assertDoesNotExist()
@@ -351,17 +352,36 @@ class SessionInspectorUiTest {
         assertTrue("$changed outside $card", changed.first() + top >= card.top && changed.last() + top <= card.bottom)
     }
 
-    @Test fun listHelloStopsUnderChatAndResumesOnBack() {
+    @Test fun listReadsHelloOnceAndTheInboxEach30SecondsOnlyInView() {
         show()
+        waitFor { inboxReads.get() == 1 }
+        fun nextList() {
+            val before = model.state.value.lastUpdateMs
+            waitFor { System.currentTimeMillis() > before }
+            compose.runOnIdle { model.refresh() }
+            waitFor { !model.state.value.refreshing && model.state.value.lastUpdateMs > before }
+            compose.waitForIdle()
+        }
+        // A list read reads neither again.
+        nextList()
+        // The poll reads one for the addresses, the list one for the text switch.
+        assertEquals(2, hellos.get())
+        compose.mainClock.advanceTimeBy(20_000)
+        compose.waitForIdle()
+        assertEquals(1, inboxReads.get())
+        compose.mainClock.advanceTimeBy(15_000)
+        waitFor { inboxReads.get() == 2 }
+        // Under a chat both stop.
         card("Open chat").performClick()
         waitForText(CHAT_EMPTY)
         compose.waitForIdle()
-        val before = hellos.get()
-        compose.mainClock.advanceTimeBy(6_000)
-        compose.waitForIdle()
-        assertEquals(before, hellos.get())
+        compose.mainClock.advanceTimeBy(60_000)
+        nextList()
+        assertEquals(2, inboxReads.get())
         compose.onNodeWithContentDescription("Back").performClick()
-        waitFor { hellos.get() > before }
+        waitFor { inboxReads.get() == 3 }
+        nextList()
+        assertEquals(2, hellos.get())
     }
 
     @Test fun doubleZoomDoublesWorkingDotAndCornerCircle() {

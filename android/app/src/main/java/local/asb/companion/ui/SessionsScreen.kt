@@ -541,9 +541,8 @@ fun SessionsScreen(
     LaunchedEffect(inspector, inspectorRow) {
         if (inspector != null && inspectorRow == null) inspector = null
     }
-    if (!covered && state.dashboard != null && !state.offline && !state.revoked) {
-        val engine = state.engine
-        PollWhileResumed(viewModel, engine, intervalMs = { 5_000L }) { viewModel.refreshSendText(engine) }
+    LaunchedEffect(viewModel, lifecycleOwner, covered) {
+        if (!covered) lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { viewModel.watchSendText() }
     }
     // A notification tap uses the same destination as a card tap, after a fresh list and its engine's text switch.
     LaunchedEffect(questionTap, state.lastUpdateMs, state.sendTextRead) {

@@ -53,6 +53,8 @@ import local.asb.companion.notify.BIT_FAILED
 import local.asb.companion.notify.diff
 import local.asb.companion.ui.Filter
 import local.asb.companion.ui.SessionsViewModel
+import local.asb.companion.ui.UiState
+import local.asb.companion.ui.sendTextDue
 import okhttp3.Protocol
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
@@ -715,6 +717,54 @@ class SessionsViewModelTest {
         assertEquals(setOf("one"), model.state.value.readConfirmedIds)
         advance(1)
         assertTrue(model.state.value.readConfirmedIds.isEmpty())
+    }
+
+    @Test fun theTextSwitchIsReadAtTheFirstListAndAgainAtTheNextListAfterAFailure() = runBlocking {
+        val model = model()
+        val watch = CoroutineScope(dispatcher).launch { model.watchSendText() }.also { polls += it }
+        scheduler.runCurrent()
+        assertEquals(0, server.requestCount)
+        server.enqueue(response(Dashboard(1)))
+        server.enqueue(MockResponse().setResponseCode(500).setBody("{}"))
+        model.refresh()
+        await { model.state.value.sendTextRead }
+        assertNull(model.state.value.sendText)
+        repeat(2) { server.takeRequest() }
+        scheduler.runCurrent()
+        assertEquals(2, server.requestCount)
+        // The next list read is a 304: the failed read still runs again.
+        val failedAt = model.state.value.lastUpdateMs
+        await { System.currentTimeMillis() > failedAt }
+        server.enqueue(MockResponse().setResponseCode(304))
+        server.enqueue(MockResponse().setBody("""{"api":1,"deviceId":"0123456789ab","sendText":true}"""))
+        model.refresh()
+        await { model.state.value.sendText == true }
+        server.takeRequest()
+        assertEquals("/phone/v1/hello", server.takeRequest().path)
+        // A changed list right after a good read waits.
+        server.enqueue(response(Dashboard(2)))
+        model.refresh()
+        await { model.state.value.dashboard?.generatedAtMs == 2L && !model.state.value.refreshing }
+        assertEquals(5, server.requestCount)
+        assertTrue(watch.isActive)
+    }
+
+    @Test fun aChangedListReadsTheTextSwitchAtMostOnceEach30Seconds() {
+        val list = Dashboard(1)
+        val read = UiState(dashboard = list, lastUpdateMs = 100_000, sendTextRead = true)
+        assertFalse(sendTextDue(UiState(), null))
+        assertTrue(sendTextDue(read.copy(sendTextRead = false), null))
+        assertTrue(sendTextDue(read, null))
+        val changed = read.copy(dashboard = Dashboard(2))
+        assertFalse(sendTextDue(changed.copy(lastUpdateMs = 129_999), read))
+        assertTrue(sendTextDue(changed.copy(lastUpdateMs = 130_000), read))
+        // A clock that goes back does not stop the reads.
+        assertTrue(sendTextDue(changed.copy(lastUpdateMs = 50_000), read))
+        assertFalse(sendTextDue(read.copy(lastUpdateMs = 500_000), read))
+        // A new engine does not wait; an offline or removed phone does not ask.
+        assertTrue(sendTextDue(changed.copy(engine = "bbbb", sendTextRead = false, lastUpdateMs = 100_001), read))
+        assertFalse(sendTextDue(changed.copy(offline = true, lastUpdateMs = 500_000), read))
+        assertFalse(sendTextDue(changed.copy(revoked = true, lastUpdateMs = 500_000), read))
     }
 
     @Test fun thePollReadsHelloOnceAtItsStart() = runBlocking {

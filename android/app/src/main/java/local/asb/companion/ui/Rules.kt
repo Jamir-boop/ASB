@@ -179,6 +179,18 @@ const val ROW_PAGE = 50
 
 fun pageRows(rows: List<Thread>, shown: Int, query: String): List<Thread> = if (query.isBlank()) rows.take(shown) else rows
 
+private const val SEND_TEXT_PAUSE_MS = 30_000L
+
+/**
+ * True when [shown] needs a hello for its message text switch: a first list, a list of a new engine, or a list that changed
+ * since the last good hello ([read]), at most once each 30 s. The switch changes the tag of the list, so an unchanged list
+ * needs none.
+ */
+fun sendTextDue(shown: UiState, read: UiState?): Boolean =
+    shown.dashboard != null && !shown.offline && !shown.revoked && (!shown.sendTextRead || read == null ||
+        shown.dashboard !== read.dashboard &&
+        shown.lastUpdateMs !in read.lastUpdateMs until read.lastUpdateMs + SEND_TEXT_PAUSE_MS)
+
 /** The number on Show more: the rows that one tap adds, at most one page. */
 fun showMoreCount(hiddenRows: Int): Int = minOf(hiddenRows, ROW_PAGE)
 
