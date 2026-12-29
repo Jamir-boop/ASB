@@ -130,6 +130,31 @@ class ChatMemoryUiTest {
         assertEquals(messages[0]["messageId"]!!.jsonPrimitive.content, messages[1]["messageId"]!!.jsonPrimitive.content)
     }
 
+    @Test fun aSendThatEndsWhileTheChatIsClosedLeavesNoTurnAndNoStatus() {
+        val gate = CountDownLatch(1)
+        messageReply = {
+            gate.await(20, TimeUnit.SECONDS)
+            MockResponse().setBody("""{"sent":true}""")
+        }
+        compose.setContent { OpenChat() }
+        field.performTextInput("Sent long ago")
+        send()
+        waitFor { messages.size == 1 }
+        val draft = model.chats.draft("", "local_1")
+        reopen(null)
+        assertEquals(1, draft.pending.size)
+        gate.countDown()
+        waitFor { !draft.sends }
+        assertTrue(draft.pending.isEmpty())
+        assertNotSame(draft, model.chats.draft("", "local_1"))
+        // The newest turns no longer have the message.
+        chatReply = { MockResponse().setBody(turns(1..30)) }
+        reopen("local_1")
+        waitFor { shown("Made-up reply 30") }
+        assertFalse(shown("Sent long ago"))
+        assertFalse(shown(MESSAGE_SENT))
+    }
+
     @Test fun aRefusedMessageAndANewTextBothStayAndRetryKeepsTheMessageId() {
         val gate = CountDownLatch(1)
         messageReply = {

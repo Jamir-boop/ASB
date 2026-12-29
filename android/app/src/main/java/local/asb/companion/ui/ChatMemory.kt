@@ -54,9 +54,10 @@ internal class ChatMemory(val scope: CoroutineScope = CoroutineScope(SupervisorJ
 
     fun draft(engine: String, id: String): ChatDraft = drafts.getOrPut(engine to id) { ChatDraft(this, engine, id) }
 
-    /** The screen of the chat closed: only an unsent text and a running send stay. */
-    fun left(engine: String, id: String) {
+    /** A closed chat keeps only an unsent text and a running send. Called when its screen closes, and when a send ends. */
+    fun tidy(engine: String, id: String) {
         val draft = drafts[engine to id] ?: return
+        if (draft.screens > 0) return
         draft.left()
         if (draft.isEmpty) drafts -= engine to id
     }
@@ -96,13 +97,19 @@ internal class ChatDraft(private val memory: ChatMemory, private val engine: Str
     /** The uploads that run or wait, by file key. */
     private val uploads = mutableMapOf<String, Deferred<String?>>()
 
+    /** The screens that show this chat now. */
+    var screens = 0
+
     val sends: Boolean get() = outgoing != null || composer.locked
     val isEmpty: Boolean get() = !sends && unsent.isEmpty() && composer.draft.isEmpty() && composer.attachments.isEmpty()
 
     fun left() {
         mention = Mention()
         if (composer.status == ComposerStatus.Sent) composer = composer.copy(status = ComposerStatus.Ready)
-        if (!sends) pending = emptyList()
+        if (!sends) {
+            pending = emptyList()
+            followSendId = null
+        }
     }
 
     /**
@@ -133,6 +140,7 @@ internal class ChatDraft(private val memory: ChatMemory, private val engine: Str
                 pending = pending.filterNot { it === shown }
                 giveBack(ended)
             }
+            memory.tidy(engine, id)
             // A not-confirmed send may have arrived: the chat reads at once, so [showsTurns] can show Sent.
             if (ended.status != ComposerStatus.Refused) refreshAfterSend { readKey++ }
         }

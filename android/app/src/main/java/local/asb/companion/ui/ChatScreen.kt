@@ -430,7 +430,13 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
     var opening by remember(id) { mutableStateOf(false) }
     var openNote by remember(id) { mutableStateOf("") }
     val draft = remember(id, engine) { chats.draft(engine, id) }
-    DisposableEffect(draft) { onDispose { chats.left(engine, id) } }
+    DisposableEffect(draft) {
+        draft.screens++
+        onDispose {
+            draft.screens--
+            chats.tidy(engine, id)
+        }
+    }
     var composer by draft::composer
     var field by draft::field
     var mention by draft::mention
