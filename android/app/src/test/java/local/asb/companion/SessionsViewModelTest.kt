@@ -77,7 +77,8 @@ class SessionsViewModelTest {
     private val models = ViewModelStore()
     private val modelJobs = mutableListOf<Job>()
     private val polls = mutableListOf<Job>()
-    private val baselines = mutableListOf<Map<String, Mark>>()
+    // The model saves the marks off the main thread.
+    private val baselines = java.util.Collections.synchronizedList(mutableListOf<Map<String, Mark>>())
     private val palettes = mutableListOf<Palette>()
     private lateinit var fixture: TlsTestServer
     private val server: MockWebServer get() = fixture.server
@@ -128,6 +129,7 @@ class SessionsViewModelTest {
     private fun response(dashboard: Dashboard, etag: String = "snapshot") = MockResponse()
         .setHeader("ETag", etag).setBody(AsbJson.encodeToString(dashboard))
 
+    // The marks are saved just before the rows show, so a test that then moves the time also waits for the next poll delay.
     private suspend fun await(condition: () -> Boolean) = withTimeout(5000) {
         while (true) {
             scheduler.runCurrent()
@@ -189,7 +191,7 @@ class SessionsViewModelTest {
         advance(1999)
         assertEquals(2, server.requestCount)
         advance(1)
-        await { baselines.size == 2 }
+        await { baselines.size == 2 && networks.subscriptionCount.value > 0 }
         assertEquals("one", server.takeRequest().getHeader("If-None-Match"))
         assertSame(dashboard, model.state.value.dashboard)
         advance(2000)
@@ -198,7 +200,7 @@ class SessionsViewModelTest {
         advance(4999)
         assertEquals(4, server.requestCount)
         advance(1)
-        await { baselines.size == 4 }
+        await { baselines.size == 4 && networks.subscriptionCount.value > 0 }
         assertEquals("two", server.takeRequest().getHeader("If-None-Match"))
         first.cancel()
         scheduler.runCurrent()
@@ -299,6 +301,24 @@ class SessionsViewModelTest {
         await { paths.endpoints.size == 2 }
         assertEquals("/phone/v1/hello", server.takeRequest().path)
         assertEquals(listOf(lan, zerotier), paths.endpoints)
+    }
+
+    @Test fun theMarksOfAReadAreSavedOffTheMainThreadBeforeTheRowsShow() = runBlocking {
+        // The test dispatcher runs Main on this thread.
+        val main = java.lang.Thread.currentThread()
+        val threads = java.util.Collections.synchronizedList(mutableListOf<java.lang.Thread>())
+        lateinit var model: SessionsViewModel
+        var shownAtSave: Dashboard? = Dashboard(9)
+        model = model(loadBaseline = { threads += java.lang.Thread.currentThread(); null }, saveBaseline = { baseline, _ ->
+            threads += java.lang.Thread.currentThread()
+            shownAtSave = model.state.value.dashboard
+            baselines += baseline
+        })
+        load(model, Dashboard(1, threads = listOf(Thread(id = "one", completionAttention = true))))
+        assertEquals(2, threads.size)
+        assertFalse(main in threads)
+        assertNull(shownAtSave)
+        assertEquals(mapOf("one" to Mark(BIT_DONE)), baselines.single())
     }
 
     @Test fun forcedRefreshAndPollingShareTheWholeFetchAndBaselineLock() = runBlocking {
@@ -407,7 +427,7 @@ class SessionsViewModelTest {
         assertEquals(3, server.requestCount)
         assertTrue(model.state.value.offline)
         advance(1)
-        await { baselines.size == 2 }
+        await { baselines.size == 2 && !model.state.value.offline }
         assertFalse(model.state.value.offline)
         assertNull(model.state.value.lastError)
         assertEquals(dashboard, model.state.value.dashboard)
@@ -438,7 +458,7 @@ class SessionsViewModelTest {
         assertTrue(model.state.value.offline)
         assertEquals(1, baselines.size)
         advance(1)
-        await { baselines.size == 2 }
+        await { baselines.size == 2 && !model.state.value.offline }
         assertFalse(model.state.value.offline)
         assertNull(model.state.value.lastError)
         assertEquals(dashboard, model.state.value.dashboard)

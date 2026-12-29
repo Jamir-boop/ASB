@@ -305,15 +305,20 @@ class SessionsViewModel(
         if (state.value.revoked) return 5000L
         return try {
             val result = api.dashboard(if (force) null else etag, force, etagEngine, archived = archived)
+            val dashboard = when (result) {
+                is DashboardResult.Fetched -> result.dashboard
+                DashboardResult.NotModified -> state.value.dashboard
+            }
+            val engine = if (result is DashboardResult.Fetched) result.engine else state.value.engine
+            // The marks of all rows and the palette take some milliseconds, so they stay off the main thread. The caller holds
+            // the notification lock, so the marks are saved before the rows show.
+            val palette = withContext(Dispatchers.Default) {
+                dashboard?.let { saveBaseline(updateBaseline(loadBaseline(engine), it.threads), engine) }
+                Palette.parse(dashboard?.palette)
+            }
             withContext(Dispatchers.Main.immediate) {
                 ensureActive()
-                val dashboard = when (result) {
-                    is DashboardResult.Fetched -> result.dashboard
-                    DashboardResult.NotModified -> state.value.dashboard
-                }
-                val engine = if (result is DashboardResult.Fetched) result.engine else state.value.engine
-                dashboard?.let { saveBaseline(updateBaseline(loadBaseline(engine), it.threads), engine) }
-                Palette.parse(dashboard?.palette)?.let(savePalette)
+                palette?.let(savePalette)
                 dashboard?.let { showLive(it, engine) }
                 if (result is DashboardResult.Fetched) {
                     etag = result.etag

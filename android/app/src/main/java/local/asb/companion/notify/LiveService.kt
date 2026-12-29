@@ -24,6 +24,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -150,6 +151,12 @@ internal fun newlyDone(previous: LiveUpdate?, current: LiveUpdate): Boolean {
 
 internal data class LiveContent(val title: String, val lines: List<String>, val status: String?, val badge: LiveBadge?)
 
+internal fun liveContent(update: LiveUpdate?, offline: Boolean, doneFlash: Boolean, nowMs: Long) = LiveContent(
+    update?.let { liveTitle(it.threads) } ?: "ASB",
+    update?.let { liveLines(it.threads) }.orEmpty(),
+    if (offline) liveOfflineText(update?.atMs ?: 0, nowMs) else null,
+    if (offline || update == null) null else liveBadge(update.threads, doneFlash))
+
 /**
  * Shows the session counts in an ongoing notification. While the session screen polls, this service only
  * shows its dashboards; otherwise the service polls, and in the background it also posts the attention alerts.
@@ -163,6 +170,7 @@ class LiveService : Service() {
     private var doneUntilMs = 0L // SystemClock.elapsedRealtime() time: a wall clock change has no effect, and deep sleep counts
     private var flash: Job? = null
     private var shown: LiveContent? = null
+    private val showing = Mutex()
 
     companion object {
         /**
@@ -195,7 +203,8 @@ class LiveService : Service() {
             return START_NOT_STICKY
         }
         try {
-            val content = content()
+            // Each open of the app starts the service again; the content on screen is still the current one.
+            val content = shown ?: liveContent(last, offline, doneFlash = false, System.currentTimeMillis())
             val notification = build(content)
             if (Build.VERSION.SDK_INT >= 34) startForeground(LIVE_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
             else startForeground(LIVE_ID, notification)
@@ -307,20 +316,15 @@ class LiveService : Service() {
         }
     }
 
-    private fun content(): LiveContent {
-        val update = last
-        val nowMs = System.currentTimeMillis()
-        return LiveContent(update?.let { liveTitle(it.threads) } ?: "ASB",
-            update?.let { liveLines(it.threads) }.orEmpty(),
-            if (offline) liveOfflineText(update?.atMs ?: 0, nowMs) else null,
-            if (offline || update == null) null else liveBadge(update.threads, SystemClock.elapsedRealtime() < doneUntilMs))
-    }
-
-    // Most updates change only the time, so the same content is not posted again.
+    // Most updates change only the time, so the same content is not posted again. The rows are sorted off the main thread; the
+    // lock keeps the order, so an older content never replaces a newer one.
     @SuppressLint("MissingPermission")
-    private fun show() {
-        val content = content()
-        if (content == shown) return
+    private suspend fun show() = showing.withLock {
+        val update = last
+        val wasOffline = offline
+        val doneFlash = SystemClock.elapsedRealtime() < doneUntilMs
+        val content = withContext(Dispatchers.Default) { liveContent(update, wasOffline, doneFlash, System.currentTimeMillis()) }
+        if (content == shown) return@withLock
         try {
             getSystemService(NotificationManager::class.java).notify(LIVE_ID, build(content))
             shown = content

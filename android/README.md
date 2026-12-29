@@ -15,8 +15,9 @@ notification switches, background check controls, and licenses.
 With a saved PC address and an active pairing, the app opens the list without a
 check screen. If the first read fails, the list shows `Offline`. Chat, Usage,
 and Settings slide in and out. The list stays loaded under them, so Back shows
-it at once at the same scroll position. The app decodes dashboard and chat JSON
-off the main thread and shares one TLS client per PC. The APK includes a baseline
+it at once at the same scroll position. The app decodes dashboard and chat JSON,
+updates the saved notification marks, and makes the live notification text off
+the main thread. It shares one TLS client per PC. The APK includes a baseline
 profile.
 
 The app requests notification permission once after verified pairing. Settings
