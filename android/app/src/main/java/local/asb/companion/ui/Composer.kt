@@ -76,8 +76,12 @@ const val MESSAGE_SENT = "Sent."
 const val MESSAGE_SENT_WORKING = "Sent. The session reads it while it works."
 const val MESSAGE_SENT_AT_PROMPT = "Sent. The session gets it when it is at its prompt."
 const val MESSAGE_FAILED = "Delivery not confirmed. Retry will not send a duplicate."
+internal const val MESSAGE_FAILED_OLD = "Delivery not confirmed. Retry can send it a second time."
 const val MESSAGE_REFUSED_NOT_LIVE = "Not sent. Open the session on the PC, then tap Send again."
 const val MESSAGE_SENDING = "Sending"
+
+/** The PC knows a message ID for 10 minutes. This is one minute less, for the time on the way. */
+internal const val MESSAGE_ID_KNOWN_MS = 9 * 60_000L
 
 /** The line of a row that cannot get a message now, by its code; `unsupported` has none, and a missing field has no composer. */
 fun messageReasonLine(reason: String): String? = when (reason) {
@@ -127,7 +131,7 @@ enum class ComposerStatus { Ready, Sending, Sent, Failed, Refused }
 
 /**
  * The composer of the chat screen: the draft, the message ID of this draft, and its state. The draft and every text stay in
- * screen state only: never saved, logged, or in a notification. The engine keys a send by (row, messageId), so any new draft
+ * memory only ([ChatMemory]): never saved, logged, or in a notification. The engine keys a send by (row, messageId), so any new draft
  * after a send attempt gets a new ID.
  */
 data class Composer(
@@ -138,6 +142,12 @@ data class Composer(
     val attachments: List<PickedAttachment> = emptyList(),
     val attachNote: String = "",
     val draftCut: Boolean = false,
+    /** The start of the send, which a poll compares with the phone turns: the first attempt that the PC can have, else the newest. */
+    val attemptAtMs: Long = 0L,
+    /** An attempt with this message ID was not confirmed, so the PC can have the message. A later refusal does not change that. */
+    val unconfirmed: Boolean = false,
+    /** The PC no longer knows the ID of an [unconfirmed] message, so the note says that Retry can send it a second time. */
+    val retryCanRepeat: Boolean = false,
 ) {
     val locked: Boolean get() = status == ComposerStatus.Sending
 
@@ -146,10 +156,12 @@ data class Composer(
         val value = takeCodePoints(text, DRAFT_LIMIT)
         val cut = value != text
         if (value == draft) return if (cut == draftCut) this else copy(draftCut = cut)
-        // After an attempt the text is a new draft: a new ID, so the PC never answers it with the old attempt's stored reply.
-        return copy(draft = value, draftCut = cut, status = ComposerStatus.Ready, serverText = "", attachNote = "",
-            messageId = if (status == ComposerStatus.Ready) messageId else newMessageId())
+        return edited().copy(draft = value, draftCut = cut)
     }
+
+    /** After an attempt an edit makes a new draft: a new ID, so the PC never answers it with the old attempt's stored reply. */
+    private fun edited(): Composer = copy(status = ComposerStatus.Ready, serverText = "", attachNote = "",
+        messageId = if (status == ComposerStatus.Ready) messageId else newMessageId(), unconfirmed = false, retryCanRepeat = false)
 
     /** Adds valid picked files up to [MAX_ATTACHMENT_COUNT]; invalid type, empty, >10 MiB, or overflow shows a note and skips. */
     fun addAttachments(items: List<PickedAttachment>): Composer {
@@ -166,8 +178,7 @@ data class Composer(
             }
         }
         return if (next.size != attachments.size) {
-            copy(attachments = next, attachNote = note, status = ComposerStatus.Ready, serverText = "",
-                messageId = if (status == ComposerStatus.Ready) messageId else newMessageId())
+            edited().copy(attachments = next, attachNote = note)
         } else if (note.isNotEmpty()) {
             copy(attachNote = note)
         } else {
@@ -179,12 +190,11 @@ data class Composer(
         if (locked) return this
         val next = attachments.filterNot { it.key == key }
         if (next.size == attachments.size) return this
-        return copy(attachments = next, attachNote = "", status = ComposerStatus.Ready, serverText = "",
-            messageId = if (status == ComposerStatus.Ready) messageId else newMessageId())
+        return edited().copy(attachments = next)
     }
 
     fun attachmentProgress(key: String, progress: Float?): Composer =
-        if (!locked) this else copy(attachments = attachments.map {
+        copy(attachments = attachments.map {
             if (it.key == key && it.uploadedId == null) it.copy(progress = progress) else it
         })
 
@@ -201,7 +211,13 @@ data class Composer(
         attachments = attachments.map { it.copy(progress = null) },
     )
 
-    fun sending(): Composer = copy(status = ComposerStatus.Sending, serverText = "", attachNote = "")
+    fun sending(atMs: Long = attemptAtMs): Composer =
+        copy(status = ComposerStatus.Sending, serverText = "", attachNote = "", attemptAtMs = if (unconfirmed) attemptAtMs else atMs)
+
+    /** Says that Retry can send the message a second time, as soon as the PC can have forgotten its ID. */
+    fun noteOldAttempt(nowMs: Long): Composer =
+        if (!unconfirmed || retryCanRepeat || nowMs - attemptAtMs < MESSAGE_ID_KNOWN_MS) this
+        else copy(status = ComposerStatus.Failed, serverText = "", retryCanRepeat = true)
 
     /** [reply] is null after a network error. Sent clears the field and chips and makes the next draft's ID new. */
     fun replied(reply: MessageReply?): Composer = when (reply) {
@@ -215,9 +231,9 @@ data class Composer(
                 attachments.map { it.copy(progress = null) }
             },
         )
-        is MessageReply.Failed -> copy(status = ComposerStatus.Failed, serverText = reply.message,
+        is MessageReply.Failed -> copy(status = ComposerStatus.Failed, serverText = reply.message, unconfirmed = true,
             attachments = attachments.map { it.copy(progress = null) })
-        null -> copy(status = ComposerStatus.Failed, attachments = attachments.map { it.copy(progress = null) })
+        null -> copy(status = ComposerStatus.Failed, unconfirmed = true, attachments = attachments.map { it.copy(progress = null) })
     }
 
     fun canSend(limit: Int = MESSAGE_LIMIT): Boolean =
@@ -232,7 +248,7 @@ data class Composer(
         ComposerStatus.Sending -> MESSAGE_SENDING
         ComposerStatus.Sent -> if (atPrompt) MESSAGE_SENT_AT_PROMPT else if (working) MESSAGE_SENT_WORKING else MESSAGE_SENT
         // A failure that may have reached the session shows the server text when it has one.
-        ComposerStatus.Failed -> serverText.ifBlank { MESSAGE_FAILED }
+        ComposerStatus.Failed -> if (retryCanRepeat) MESSAGE_FAILED_OLD else serverText.ifBlank { MESSAGE_FAILED }
         ComposerStatus.Refused -> if (isNotLiveRefusal()) MESSAGE_REFUSED_NOT_LIVE else serverText
     }
 
@@ -252,7 +268,8 @@ internal fun composerHint(messageLabel: String): String = messageLabel.replace("
 /**
  * The composer at the bottom of the chat: the mention list, the counter and status lines, and the input row (the multi-line
  * field with its Attach button, and Send). [field] is the field's value with its cursor, which the mention list reads;
- * [onPick] inserts a mention of one item, and [onDismissMention] closes the list.
+ * [onPick] inserts a mention of one item, and [onDismissMention] closes the list. While a message is [sending], the field takes the
+ * next text and Send waits. [unsent] messages show above the field, each with its error and its own Retry.
  */
 @Composable
 internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFieldValue, mention: Mention,
@@ -261,7 +278,8 @@ internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFi
     attach: Boolean = false, onAttach: (AttachmentKind) -> Unit = {}, onRemoveAttachment: (String) -> Unit = {},
     onDismissMention: () -> Unit = {}, showRefusalOpen: Boolean = false, openingOnPc: Boolean = false,
     openOnPcNote: String = "", onOpenOnPc: () -> Unit = {}, cannotReachPc: Boolean = false,
-    messageLabel: String = "Message", modifier: Modifier = Modifier) {
+    messageLabel: String = "Message", sending: Boolean = composer.locked, unsent: List<Composer> = emptyList(),
+    onRetryUnsent: (Composer) -> Unit = {}, onRemoveUnsent: (Composer) -> Unit = {}, modifier: Modifier = Modifier) {
     val colors = activityColors()
     val disabledSend = remember(colors) { disabledSendButtonColors(colors) }
     var attachMenu by remember { mutableStateOf(false) }
@@ -282,6 +300,7 @@ internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFi
         .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (mention.shown) MentionList(mention, colors, onPick, onDismissMention)
+        for (attempt in unsent) UnsentMessage(attempt, !sending, colors, { onRetryUnsent(attempt) }, { onRemoveUnsent(attempt) })
         if (composer.draftCut) {
             Text(DRAFT_CUT_NOTICE, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp, color = colors.error,
                 modifier = plate.semantics { liveRegion = LiveRegionMode.Polite })
@@ -307,8 +326,8 @@ internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFi
             color = colors.muted, modifier = plate.semantics { liveRegion = LiveRegionMode.Polite })
         if (mention.note.isNotEmpty()) Text(mention.note, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp,
             color = colors.muted, modifier = plate.semantics { liveRegion = LiveRegionMode.Polite })
-        composer.note(working, atPrompt)?.let { note ->
-            if (composer.noteIsError()) {
+        (if (sending) MESSAGE_SENDING else composer.note(working, atPrompt))?.let { note ->
+            if (!sending && composer.noteIsError()) {
                 Text(note, fontSize = 13.sp, lineHeight = 20.sp, color = colors.error,
                     modifier = plate.semantics { liveRegion = LiveRegionMode.Polite })
             } else {
@@ -316,7 +335,7 @@ internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFi
                     modifier = plate.semantics { liveRegion = LiveRegionMode.Polite })
             }
         }
-        if (!reduced && composer.status == ComposerStatus.Sending && composer.attachments.none { it.progress != null }) {
+        if (!reduced && sending && composer.attachments.none { it.progress != null }) {
             LinearProgressIndicator(
                 modifier = Modifier.fillMaxWidth().height(2.dp),
                 color = colors.accent,
@@ -343,8 +362,8 @@ internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFi
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.text)
             val fieldShape = RoundedCornerShape(24.dp)
-            // Not disabled while Sending: a disabled field ends the input session and hides the keyboard at each Send. A key typed
-            // meanwhile is dropped (Composer.type returns the locked composer, and chatEdit puts the draft back).
+            // Not disabled while Sending: a disabled field ends the input session and hides the keyboard at each Send. On a row
+            // that shows no chat a key typed meanwhile is dropped (Composer.type returns the locked composer, and chatEdit puts the draft back).
             BasicTextField(
                 value = field,
                 onValueChange = onField,
@@ -387,7 +406,7 @@ internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFi
                 },
             )
             val retry = composer.status == ComposerStatus.Failed
-            val canSend = composer.canSend(limit)
+            val canSend = !sending && composer.canSend(limit)
             val sendFill = sendColor(if (!canSend) disabledSend.container else if (refusalOpen) colors.background else colors.accent, reduced)
             val sendLabel = sendColor(if (!canSend) disabledSend.content else if (refusalOpen) colors.accent else colors.background, reduced)
             FilledIconButton(onClick = onSend, enabled = canSend, shape = CircleShape,
@@ -400,6 +419,28 @@ internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFi
                 Icon(if (retry) Icons.Default.Refresh else Icons.AutoMirrored.Filled.Send,
                     contentDescription = if (retry) "Retry" else "Send", modifier = Modifier.size(22.dp))
             }
+        }
+    }
+}
+
+/** A message that did not go out while the owner wrote a new one: its words, why, Retry with the same message ID, and Remove. */
+@Composable
+private fun UnsentMessage(attempt: Composer, canRetry: Boolean, colors: ActivityColors, onRetry: () -> Unit, onRemove: () -> Unit) {
+    Row(Modifier.fillMaxWidth().background(colors.background, RoundedCornerShape(8.dp)).padding(start = 8.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {
+            Text(attempt.draft.trim().ifEmpty { attempt.attachments.joinToString { it.name } }, fontSize = 12.sp, lineHeight = 18.sp,
+                letterSpacing = 0.sp, color = colors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            attempt.note(working = false)?.let {
+                Text(it, fontSize = 13.sp, lineHeight = 20.sp, color = colors.error)
+            }
+        }
+        IconButton(onClick = onRetry, enabled = canRetry) {
+            Icon(Icons.Default.Refresh, contentDescription = "Retry the earlier message", modifier = Modifier.size(22.dp),
+                tint = if (canRetry) colors.accent else colors.muted)
+        }
+        IconButton(onClick = onRemove) {
+            Icon(Icons.Default.Close, contentDescription = "Remove the earlier message", modifier = Modifier.size(18.dp), tint = colors.muted)
         }
     }
 }

@@ -47,8 +47,8 @@ private val MIME_EXTENSIONS = mapOf(
 enum class AttachmentKind { Photo, File }
 
 /**
- * One file chosen by the user for the current draft. The bytes are read on demand from the picker URI during upload and
- * never saved in app storage. [uploadedId] is kept for [ATTACHMENT_TTL_MS] (10 minutes) so a retry skips re-uploading.
+ * One file chosen by the user for the current draft. It uploads at the pick. The bytes are read on demand from the picker URI during
+ * upload and never saved in app storage. [uploadedId] is kept for [ATTACHMENT_TTL_MS] (10 minutes), after which Send uploads again.
  */
 data class PickedAttachment(
     val key: String,

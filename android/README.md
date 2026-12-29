@@ -249,9 +249,14 @@ loads `/phone/v1/threads/<id>/chat` (30 turns, with `tools=1` when `hello` sets
 has not yet appeared in the chat from the PC. Otherwise it reads every 5 seconds.
 It stops when you leave the screen.
 At the top of the list, `Show older turns` loads one page when the PC offers it.
-The visible turn stays in place. The app keeps at most 300 text turns while the
-chat is open, in memory only. If the page fails, tap `Cannot load older turns.
-Tap to retry.` to try again. The
+The visible turn stays in place. The app keeps at most 300 text turns of a chat.
+If the page fails, tap `Cannot load older turns. Tap to retry.` to try again.
+The app keeps the turns of the last 5 chats in memory only, so a chat that you open
+again shows at once and then reads the changes. It opens at the end, or at its open
+request, and the first read keeps it there. The turns go
+away when the app stops, when the PC turns off message text or has no chat for the
+session, and when the pairing is gone. After a rotation, the chat stays at the place
+that you read. The
 top bar shows the row title on up to 2 lines (`Chat` when it has none), the PC
 name (with `CLI` when in a terminal or CLI) or member machine name and model label
 when present, and a 1 dp divider at the bottom. For local rows the PC can open,
@@ -288,11 +293,13 @@ of the row to expand or collapse it. This arrow and the arrow of a collapsed row
 the same column. Sent attachments on a phone
 turn show under `View these files on the PC.` with each file's name and size at 12 sp.
 
-An empty chat shows `No messages yet.` With `more: true` the top shows `Older
+The text of the first read fades in. If the PC does not answer in 0.4 s, a loading sign
+shows until the text or a request comes. An empty chat shows `No messages yet.` With `more: true` the top shows `Older
 turns are not shown.` While you read older turns, a round down-arrow button
 shows above the composer. TalkBack says `Jump to latest`. A new or changed
 assistant or peer turn adds a small accent dot. TalkBack then says
-`New reply · Jump to latest`. If you are at the end, the list stays there when the keyboard
+`New reply · Jump to latest`. If you are at the end, new text scrolls into view in 200 ms.
+A finger on the list stops this scroll. The list also stays at the end when the keyboard
 opens or the composer grows. After `Sent.`, the list goes to the end so that the new
 phone turn shows; a failed or refused send does not move it. A 404 `Route is not available.`
 clears the turns and shows `Turn on Send message text to phones on the PC to see
@@ -301,7 +308,7 @@ show.`; another error on first load shows `Cannot load the chat. Retrying.`, and
 from the first refresh failure after turns load it keeps the last turns and shows
 `Showing the last loaded messages. Retrying. Check that ASB runs on the PC and
 that the phone can reach it.` The composer shows `Cannot reach the PC. Sending may fail.`
-You can still edit the draft. The turns stay in screen memory only.
+You can still edit the draft.
 A question with `kind: "next-step"` (a Claude Desktop Code next-step question) uses
 the question card with its reply labels and Other (up to 4,000 characters), each
 app action as a line `On the PC: <label>`, and the line
@@ -313,10 +320,14 @@ While the PC sends `canMessage: true` for the row (hello `message`), the chat sc
 has one rounded field at the bottom. It grows up to 6 lines. The empty field
 shows `Write a message`, or `Write a message (not the answer)` while a question
 is open. The round `Send` button on the right shows a send arrow. For `Retry`,
-it shows a refresh icon. The keyboard stays open after `Send`. In a readable
-chat, the text shows at once as a phone turn. The turn from the PC replaces it
-when it arrives. If the send fails or the PC refuses it, the temporary turn goes
-away. The send limit is
+it shows a refresh icon. The keyboard stays open after `Send`. When the
+screen shows the chat, the text shows at once as a phone turn and the field is empty, so
+you can write the next message. `Send` waits until the PC answers. When the PC gives no
+chat for the session, or message text is off, the text stays in the field until then. The turn from the PC
+replaces the temporary turn when it arrives. If the send fails or the PC refuses
+it, the temporary turn goes away and the text comes back to the field. If the
+field already has a new text, both stay: the earlier message shows above the
+field with its error, `Retry`, and a remove button. The send limit is
 12,000 code points (4,000 for Antigravity CLI). At 90% of the limit, the field
 shows a count, for example `10,800 / 12,000`. At the limit, the count adds
 `· Limit reached` in the error color and TalkBack says `12,000 character limit reached`
@@ -339,9 +350,11 @@ shows up to five notes for 24 hours, newest last. TalkBack reads each note as on
 Failed and refused states show in the error color: `Delivery not confirmed. Retry
 will not send a duplicate.` (or the PC's `error` text when the reply has one)
 after a network error, a timeout, a 5xx, or a 409 `This message is being sent.`,
-because the message can have arrived (Retry keeps the draft and its message ID, so
-the session gets it only once). After such a reply the chat reads again at once and
-after 2 s. If a later chat read shows a phone turn with the same
+because the message can have arrived (Retry keeps the text and its message ID, so
+the session gets it only once). The PC forgets a message ID after 10 minutes. Nine
+minutes after the first attempt, the line changes to `Delivery not confirmed. Retry can
+send it a second time.` The app sends no Retry before it shows this line. After a
+not-confirmed reply the chat reads again at once and after 2 s. If a later chat read shows a phone turn with the same
 text, from the time of the send or later, the composer shows `Sent.` and clears the
 draft and its files without a new request; a not-live refusal (`Open the session on the PC to
 send a message.`) shows `Not sent. Open the session on the PC, then tap Send
@@ -352,6 +365,9 @@ message ID. The send waits up to 35 s for the reply, above the PC's 25 s call to
 another machine of the group. When the PC sets `files` in `hello` and the row has
 `canAttach: true`, the `+` button inside the field on the left opens the `Attach`
 menu. It shows `Up to 4 files, 10 MiB each` and the `Photo` and `File` pickers.
+A picked file uploads at once, one file at a time, and its chip shows the progress.
+`Send` waits only for the files that are not complete. Remove a chip to stop its
+upload. The PC keeps an unsent file for 10 minutes. After that, `Send` uploads it again.
 
 The field no longer shows a mention hint. Type `@` to open a list above the field
 with a `Tap a session to insert · N matches` header and a
@@ -370,8 +386,13 @@ when the PC sends `chat: true` for it. When `canMessage: false`, a local openabl
 on PC` button. A non-openable `not-live` row shows `Read-only on the phone. Open
 this session on <machine> to reply.` or uses `the PC` when the name is unknown.
 `relay` shows `The ASB message relay is not running on the PC.` A turn with `fromPhone: true` shows on the user side as
-`You`, without its first line. The draft stays in screen memory
-only.
+`You`, without its first line.
+
+The app keeps the message text and its files for each session when you go back or
+turn the phone, until the message is sent. A send goes on when you leave the chat. If it
+fails, the text, the error, and `Retry` show when you open the chat again. The
+app keeps this in memory only. It is gone when the app stops, and when you
+unpair the phone or the PC removes the pairing.
 Under the Messages status bar, a tap on the status list or its `Show meanings`
 button shows what each status means under its word (the PC tooltip sentences); a
 second tap or `Hide meanings` hides them. TalkBack reads the sentence with each
@@ -468,15 +489,17 @@ inspector has a scrim behind it.
 The phone shows questions and approvals at the end of chat, above the message
 field. Open the chat to see the current request. If a request arrives while
 you read older turns, tap the down arrow to go to the request.
-A tap on a Needs input notification opens the same chat. For rows that do not
-offer chat or messaging, the requests show in the session inspector instead.
+A tap on a Needs input notification opens the same chat from every screen of the app.
+If that chat is open already, it goes to the request. An unsent message in another
+chat stays. For rows that do not offer chat or messaging, the requests show in the
+session inspector instead, and the tap opens it.
 
 With **Send message text to phones** and **Answer questions from phones** on,
 a question card shows each question, its options and their descriptions, and
 an **Other** field when allowed. Some questions accept more than one choice.
 **Send** on the card sends the answer. The separate **Message (not the answer)**
 field sends a chat message. The answer button stays off until
-all questions have an answer and the phone is online. Drafts stay in memory,
+all questions have an answer and the phone is online. Drafts of answers stay in memory,
 including during refreshes, until a newer request replaces the card or you
 close the chat.
 
@@ -502,7 +525,9 @@ button (`Allow once`, or `Approve plan`). The note field says `Note for the agen
 (sent with Deny)` on a tool card and `Note for the agent (sent with Keep
 planning)` on a plan card; the note goes only with a deny. The buttons arm one
 second after the card comes into view. This wait starts again if the chat
-scrolls to a request or the keyboard moves the card. After a decision, the
+scrolls to a request or the keyboard moves the card. A thin line above the buttons
+fills during the wait (with animations off, there is no line). The phone gives one
+short vibration when you allow, deny, or send an answer. After a decision, the
 card shows `Sending`, then `Sent` or `Answered on the PC`.
 `Approvals are off on the PC.` and `The PC did not take this answer.` stay on
 the card. `Replaced by a newer request.` shows when a newer approval

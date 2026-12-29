@@ -14,6 +14,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -33,7 +34,6 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
@@ -71,6 +71,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -108,12 +110,12 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
-import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonPrimitive
 import local.asb.companion.data.ChatAttachment
 import local.asb.companion.data.ChatReply
@@ -124,8 +126,6 @@ import local.asb.companion.data.Store
 import local.asb.companion.data.Thread
 import local.asb.companion.net.AsbApi
 import local.asb.companion.net.AsbError
-import local.asb.companion.net.MessageReply
-import local.asb.companion.net.UploadReply
 
 /** The words of the states of the chat screen; Off, NoChat, and Failed as the contract names them. */
 const val CHAT_OFF = "Turn on Send message text to phones on the PC to see the chat."
@@ -183,7 +183,7 @@ else row.undelivered.asReversed().map { note ->
 
 /**
  * What the screen shows: the last good [reply] (turns and more) and the ETag of its 200 reply, the switch off, no chat, or a
- * failed read. The tag lives only in this screen state: it is gone when the screen closes.
+ * failed read. The tag stays with its turns, in memory only ([ChatMemory]).
  */
 internal data class ChatState(val reply: ChatReply? = null, val off: Boolean = false, val none: Boolean = false,
     val failed: Boolean = false, val etag: String? = null)
@@ -204,6 +204,11 @@ private const val CHAT_HISTORY_LIMIT = 300
 
 // A chat opens at its end: the lazy list clamps a first index past the last item to the last item.
 private const val PAST_THE_LAST_ITEM = 10_000
+
+/** A rotation keeps the place of a reader who scrolled up. A reader at the end gets a new state, which opens at the end. */
+private val AwayFromTheEnd = listSaver<LazyListState, Int>(
+    save = { if (it.canScrollForward) listOf(it.firstVisibleItemIndex, it.firstVisibleItemScrollOffset) else emptyList() },
+    restore = { (index, offset) -> LazyListState(index, offset) })
 
 internal data class ChatHistory(val prefix: List<ChatTurn> = emptyList(), val older: String? = null,
     val more: Boolean = false) {
@@ -251,8 +256,8 @@ private fun turnDividerTop(entry: ChatEntry) = if (entry is ChatEntry.Text) 6.dp
 private fun ChatReply.headerCount(): Int = if (older != null || more) 1 else 0
 
 @Composable
-private fun OlderTurnsButton(loading: Boolean, failed: Boolean, colors: ActivityColors, onClick: () -> Unit) {
-    TextButton(onClick = onClick, enabled = !loading, modifier = Modifier.fillMaxWidth()) {
+private fun OlderTurnsButton(loading: Boolean, failed: Boolean, colors: ActivityColors, onClick: () -> Unit, modifier: Modifier) {
+    TextButton(onClick = onClick, enabled = !loading, modifier = modifier.fillMaxWidth()) {
         Text(when {
             loading -> "Loading..."
             failed -> "Cannot load older turns. Tap to retry."
@@ -260,6 +265,17 @@ private fun OlderTurnsButton(loading: Boolean, failed: Boolean, colors: Activity
         }, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp,
             color = if (failed && !loading) colors.error else colors.accent)
     }
+}
+
+/** The loading sign of a chat that shows nothing yet. A PC that answers soon gets none. */
+@Composable
+private fun LateLoading() {
+    var late by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(400)
+        late = true
+    }
+    if (late) ActivityLoading()
 }
 
 /** The error banner of a failed read: first-load failure stays brief; refresh failures say the last turns stay and add the check hint. */
@@ -384,49 +400,55 @@ internal fun hasNewChatReply(previous: List<ChatTurn>?, turns: List<ChatTurn>): 
 
 /**
  * The chat view of a Claude Desktop Code session: turns oldest first, a poll every [CHAT_POLL_MS] while the screen shows (every
- * [CHAT_POLL_FAST_MS] while the session works or a sent text is not in the chat yet), and the text in screen state only (no saved
+ * [CHAT_POLL_FAST_MS] while the session works or a sent text is not in the chat yet), and the text in memory only (no saved
  * state, no file, no log). [row] is the dashboard row of the session, which offers the
  * composer while its `canMessage` is true; a null row (the row left the board) shows no composer. [sessions] is the dashboard's
- * session list, which gives the `@` mention list its rows.
+ * session list, which gives the `@` mention list its rows. A new [requestTapMs], the time of a notification tap, brings an open chat
+ * to its request card.
  */
 @Composable
 fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: List<Thread>, onBack: () -> Unit,
     clock: () -> Long = System::currentTimeMillis,
     pickAttachments: ((AttachmentKind, (List<PickedAttachment>) -> Unit) -> Unit)? = null,
-    requestModel: SessionsViewModel? = null, offline: Boolean = false) {
+    requestModel: SessionsViewModel? = null, offline: Boolean = false, requestTapMs: Long = 0L) {
     val colors = activityColors()
     val context = LocalContext.current
     // The paired PC's name, as the list banner names it; a member engine's own name comes first.
     val serverName = remember(context) { Store(context).serverName }
     var machineName by remember(engine, serverName) { mutableStateOf(serverName) }
-    var state by remember(id, engine) { mutableStateOf(ChatState()) }
-    var history by remember(id, engine) { mutableStateOf(ChatHistory()) }
+    val scope = rememberCoroutineScope()
+    // The message, its files, and its send stay over Back and a rotation, and so do the last turns.
+    val chats = requestModel?.chats ?: remember { ChatMemory(CoroutineScope(scope.coroutineContext + SupervisorJob())) }
+    val lastRead = remember(id, engine) { chats.lastRead(engine, id) }
+    var state by remember(id, engine) { mutableStateOf(lastRead?.state ?: ChatState()) }
+    var history by remember(id, engine) { mutableStateOf(lastRead?.history ?: ChatHistory()) }
+    val fromMemory = !lastRead?.state?.reply?.turns.isNullOrEmpty()
     var loadingOlder by remember(id, engine) { mutableStateOf(false) }
     var failedOlder by remember(id, engine) { mutableStateOf(false) }
     var chatTools by remember(id, engine) { mutableStateOf(false) }
     // The Open on PC button: its run, the line under it, and the `Opened on` name after a run succeeds.
     var opening by remember(id) { mutableStateOf(false) }
     var openNote by remember(id) { mutableStateOf("") }
-    var composer by remember(id) { mutableStateOf(Composer()) }
-    var field by remember(id) { mutableStateOf(TextFieldValue()) }
-    var mention by remember(id) { mutableStateOf(Mention()) }
+    val draft = remember(id, engine) { chats.draft(engine, id) }
+    DisposableEffect(draft) {
+        draft.screens++
+        onDispose {
+            draft.screens--
+            chats.tidy(engine, id)
+        }
+    }
+    var composer by draft::composer
+    var field by draft::field
+    var mention by draft::mention
     // The tool runs that the user opened, keyed by the `atMs` of their first item; leaving the screen forgets them.
     var openRuns by remember(id) { mutableStateOf(emptySet<Long>()) }
     // Expanded long code blocks while this chat stays open; leaving the screen forgets them.
     var expandedCodeBlocks by remember(id) { mutableStateOf(emptySet<String>()) }
     var filesAvailable by remember(id) { mutableStateOf(false) }
     var helloRead by remember(id, engine) { mutableStateOf(false) }
-    val composerLatest = rememberUpdatedState(composer)
-    val mentionLatest = rememberUpdatedState(mention)
     val dismissMention = { mention = Mention(pickedToken = mention.pickedToken) }
-    // A send restarts the poll: once at once, and once more after 2 s.
-    var pollKey by remember(id) { mutableIntStateOf(0) }
-    // The start of the newest send attempt, which a poll compares with the phone turns.
-    var attemptAtMs by remember(id) { mutableLongStateOf(0L) }
-    // The turns that sends showed at once, until the chat has the real ones. Screen state only: never saved.
-    var pending by remember(id, engine) { mutableStateOf(emptyList<ChatTurn>()) }
-    val scope = rememberCoroutineScope()
-    val list = rememberLazyListState(initialFirstVisibleItemIndex = PAST_THE_LAST_ITEM)
+    val pending = draft.pending
+    val list = rememberSaveable(id, engine, saver = AwayFromTheEnd) { LazyListState(PAST_THE_LAST_ITEM) }
     var fingerDown by remember(list) { mutableStateOf(false) }
     var armEpoch by remember(list) { mutableIntStateOf(0) }
     val kept = remember(id, engine) { ChatRequests() }
@@ -451,8 +473,11 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
         onDispose { active.value = false }
     }
     val newRequests = liveRequestKeys.filterNot { it in kept.liveKeys }
+    // The scrolls to new text that move, or that wait for its layout. The reader counts as at the end meanwhile.
+    var glides by remember(list) { mutableIntStateOf(0) }
+    val reducedMotion by rememberUpdatedState(rememberReducedMotion())
     // Read the previous list layout before the new items make it scrollable.
-    val followArrival = !list.canScrollForward && !fingerDown && !list.isScrollInProgress
+    val followArrival = !fingerDown && (glides > 0 || (!list.canScrollForward && !list.isScrollInProgress))
     SideEffect {
         if (phoneAnswerShown) nextStepDelivered = true
         kept.liveKeys = liveRequestKeys
@@ -468,7 +493,8 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
             } finally { fingerDown = false }
         }
     }
-    suspend fun scrollToLatest(requestKey: String? = latestRequestKeys.firstOrNull()) {
+    // Text glides in. A request card is there at once, because its buttons must not move under a finger.
+    suspend fun scrollToLatest(requestKey: String? = latestRequestKeys.firstOrNull(), glide: Boolean = true) {
         val keys = latestRequestKeys
         val count = list.layoutInfo.totalItemsCount
         if (count == 0) return
@@ -476,7 +502,21 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
         if (requestIndex >= 0 && count >= keys.size) {
             armEpoch++
             list.scrollToItem(count - keys.size + requestIndex)
-        } else scrollToEnd(list, count - 1)
+        } else if (glide && !reducedMotion) {
+            glides++
+            try { glideToEnd(list) } finally { glides-- }
+        } else scrollToEnd(list)
+    }
+    // Follows new text after its layout. False when a finger or a fling holds the list. A finger can also end the glide, which cancels
+    // the caller: run it in a coroutine of its own.
+    suspend fun followText(): Boolean {
+        glides++
+        try {
+            repeat(2) { withFrameNanos {} }
+            if (fingerDown || (list.isScrollInProgress && glides == 1)) return false
+            scrollToLatest()
+            return true
+        } finally { glides-- }
     }
     var composerHeight by remember(list, row?.canMessage) { mutableIntStateOf(0) }
     // Measure against the inset applied in composition, not the next animation frame from onSizeChanged.
@@ -503,17 +543,20 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
         if (newRequests.isEmpty()) return@LaunchedEffect
         val target = newRequests.first()
         repeat(2) { withFrameNanos {} }
-        if (followArrival && !fingerDown && !list.isScrollInProgress) scrollToLatest(target)
+        if (followArrival && !fingerDown && (glides > 0 || !list.isScrollInProgress)) scrollToLatest(target)
         else if (list.canScrollForward) {
             jumpRequest = target
             hasNewReply = true
         }
     }
+    LaunchedEffect(requestTapMs) {
+        if (requestTapMs == 0L || requestKeys.isEmpty()) return@LaunchedEffect
+        repeat(2) { withFrameNanos {} }
+        scrollToLatest()
+    }
     // A reader at the end sees the sent text at once; a reader higher up stays where they are (the jump after Sent is below).
     LaunchedEffect(pending.lastOrNull()) {
-        if (pending.isEmpty() || !followArrival) return@LaunchedEffect
-        repeat(2) { withFrameNanos {} }
-        if (!fingerDown && !list.isScrollInProgress) scrollToLatest()
+        if (pending.isNotEmpty() && followArrival) scope.launch { followText() }
     }
     val runOpenOnPc: () -> Unit = {
         if (!opening) {
@@ -533,11 +576,27 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
             }
         }
     }
+    // The transcript of the first reply fades in, once. Text from the memory, a sent turn, and a request card are there at once.
+    val transcriptAlpha = remember(list) { Animatable(if (fromMemory) 1f else 0f) }
+    LaunchedEffect(transcriptAlpha, state.reply != null, pending.isNotEmpty()) {
+        // The real turn takes the place of a sent turn that shows already, so it must not fade in again.
+        if (pending.isNotEmpty()) transcriptAlpha.snapTo(1f)
+        else if (state.reply != null) transcriptAlpha.animateTo(1f, EnterFade)
+    }
+    val transcriptFades by remember(transcriptAlpha) { derivedStateOf { transcriptAlpha.value < 1f } }
+    val fadeIn = if (transcriptFades && !reducedMotion) Modifier.graphicsLayer { alpha = transcriptAlpha.value } else Modifier
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    // The first reply opens at its newest turn; later polls follow only while the reader is at the end.
-    var opened by remember(id) { mutableStateOf(false) }
-    // After a Sent reply the next read goes to the end too, so the new phone turn shows (not after Failed or Refused).
-    var followSendId by remember(id) { mutableStateOf<String?>(null) }
+    // The first reply opens at its newest turn; later polls follow only while the reader is at the end. Turns from the memory open
+    // the chat without a reply, so the first reply does not pull a reader who scrolled up.
+    var opened by remember(list) { mutableStateOf(fromMemory && list.firstVisibleItemIndex != PAST_THE_LAST_ITEM) }
+    LaunchedEffect(list) {
+        if (!fromMemory || opened) return@LaunchedEffect
+        repeat(2) { withFrameNanos {} }
+        if (!opened && !fingerDown && !list.isScrollInProgress) scrollToLatest(glide = false)
+        opened = true
+    }
+    // The first good read of this visit. A chat from the memory shows its request before the turns that came since the last visit.
+    var caughtUp by remember(list) { mutableStateOf(false) }
     val latest = rememberUpdatedState(state)
     val working = row?.state == "working"
     val workingNow = rememberUpdatedState(working)
@@ -548,7 +607,10 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
     BackHandler(enabled = !mention.shown, onBack = onBack)
     // A send-only row (an agy session) reads no chat: no /chat request, and the note above the composer explains it.
     val readable = chatReadable(row)
-    LaunchedEffect(api, engine, id, lifecycle, pollKey, readable) {
+    // Without it a sent text has no turn on the screen, so it stays in the field until the PC answers.
+    val showsTurns = readable && !state.off && !state.none
+    // A send restarts the poll: once at once, and once more after 2 s.
+    LaunchedEffect(api, engine, id, lifecycle, draft.readKey, readable) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             if (!helloRead) {
                 // One hello for both flags; an older PC or failed hello keeps both false. The first read of the screen can use the
@@ -562,37 +624,49 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
             if (!readable) return@repeatOnLifecycle
             var previousReply = latest.value.reply
             var previousTurns = latest.value.reply?.turns
-            val period = { chatPollPeriodMs(workingNow.value, pending.isNotEmpty()) }
+            val period = { chatPollPeriodMs(workingNow.value, draft.pending.isNotEmpty()) }
             chatPolls(latest.value, period) { etag -> api.chat(id, engine, tools = tools, etag = etag) }.collect { next ->
-                val wasAtEnd = !list.canScrollForward
+                val wasAtEnd = !list.canScrollForward || glides > 0
+                val firstRead = !caughtUp && !next.failed
+                if (firstRead) caughtUp = true
                 val changed = next.reply != previousReply
                 if (next.reply == null) history = ChatHistory()
                 else if (changed) history = history.refresh(previousReply, next.reply)
                 previousReply = next.reply
                 state = next
+                chats.keep(engine, id, next, history)
                 val turns = next.reply?.turns
-                if (pending.isNotEmpty() && turns != null) pending = pending.filterNot { wanted -> turns.any { chatShowsPending(wanted, it) } }
-                // The chat shows the not-confirmed message: it is Sent from that evidence alone, with no new request.
-                if (turns != null && chatShowsAttempt(composerLatest.value, attemptAtMs, turns)) {
-                    composer = composerLatest.value.replied(MessageReply.Sent)
-                    field = TextFieldValue()
-                    mention = Mention()
-                }
+                turns?.let(draft::showsTurns)
                 if (turns != null && turns.isNotEmpty()) {
-                    val sendToFollow = followSendId
-                    if (!opened || sendToFollow != null || (wasAtEnd && changed && latestRequestKeys.isEmpty())) {
+                    val isNew = changed && hasNewChatReply(previousTurns, turns)
+                    val sendToFollow = draft.followSendId
+                    if (!opened) {
                         repeat(2) { withFrameNanos {} }
                         if (!fingerDown && !list.isScrollInProgress) {
-                            scrollToLatest()
+                            scrollToLatest(glide = false)
                             // A poll restart can cancel the scroll. Keep the request until the scroll finishes.
                             opened = true
-                            if (followSendId == sendToFollow) followSendId = null
-                        } else if (changed && hasNewChatReply(previousTurns, turns)) hasNewReply = true
-                    } else if (!wasAtEnd && changed && hasNewChatReply(previousTurns, turns)) {
-                        hasNewReply = true
-                    }
+                            if (draft.followSendId == sendToFollow) draft.followSendId = null
+                        } else if (isNew) hasNewReply = true
+                    } else if (sendToFollow != null || (wasAtEnd && changed && (firstRead || latestRequestKeys.isEmpty()))) {
+                        draft.followSendId = null
+                        // Not in the poll: a finger that ends the glide must not end the poll.
+                        scope.launch {
+                            if (followText()) return@launch
+                            if (draft.followSendId == null) draft.followSendId = sendToFollow
+                            if (isNew) hasNewReply = true
+                        }
+                    } else if (!wasAtEnd && isNew) hasNewReply = true
                 }
                 if (next.reply != null) previousTurns = turns
+            }
+        }
+    }
+    LaunchedEffect(draft, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                draft.noteOldAttempts(clock())
+                delay(60_000)
             }
         }
     }
@@ -610,6 +684,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                         val old = history.shown(newest)
                         val anchor = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index >= old.headerCount() }
                         history = history.prepend(result.reply, requested).refresh(requested, newest)
+                        chats.keep(engine, id, state, history)
                         val shown = history.shown(newest)
                         if (anchor != null) {
                             val beforeEntries = chatEntries(old.turns)
@@ -636,9 +711,11 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
     }
     // The names and sizes are read off the main thread: a provider of cloud files can block there.
     val addPicked: (List<Uri>) -> Unit = { uris ->
-        if (uris.isNotEmpty()) scope.launch {
-            val picked = resolvePickedUris(context, uris)
-            composer = composer.addAttachments(picked)
+        // The files stay longer than this screen, so they hold the application and not the activity.
+        if (uris.isNotEmpty()) chats.scope.launch {
+            val picked = resolvePickedUris(context.applicationContext, uris)
+            // Asked for again: a chat that closed meanwhile dropped its empty draft.
+            chats.draft(engine, id).attach(api, picked, clock)
         }
     }
     // System photo picker (images) and document picker (other types): no storage permission, no camera in v1.
@@ -646,10 +723,10 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
         ActivityResultContracts.PickMultipleVisualMedia(MAX_ATTACHMENT_COUNT), addPicked)
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), addPicked)
     val onAttach: (AttachmentKind) -> Unit = { kind ->
-        if (composerLatest.value.attachments.size >= MAX_ATTACHMENT_COUNT) {
-            composer = composerLatest.value.copy(attachNote = ATTACH_LIMIT_LINE)
+        if (composer.attachments.size >= MAX_ATTACHMENT_COUNT) {
+            composer = composer.copy(attachNote = ATTACH_LIMIT_LINE)
         } else if (pickAttachments != null) {
-            pickAttachments(kind) { picked -> composer = composerLatest.value.addAttachments(picked) }
+            pickAttachments(kind) { picked -> draft.attach(api, picked, clock) }
         } else {
             when (kind) {
                 AttachmentKind.Photo -> photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
@@ -668,7 +745,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
             openingOnPc = opening,
             onBack = {
                 when {
-                    mentionLatest.value.shown -> dismissMention()
+                    mention.shown -> dismissMention()
                     else -> onBack()
                 }
             },
@@ -676,7 +753,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding().background(colors.background)
             .semantics { isTraversalGroup = true }) {
-            val failureNotice = if (readable && !state.off && !state.none) chatFailureNotice(state) else null
+            val failureNotice = if (showsTurns) chatFailureNotice(state) else null
             val notice = when {
                 // A send-only row (an agy session) has no chat to read: it says so once.
                 !readable -> SEND_ONLY_NOTE
@@ -691,8 +768,8 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                         .semantics { liveRegion = LiveRegionMode.Polite })
             }
             // Remembered: after Show older turns, shown() would give a new reply at each recomposition and break the lazy list lambda.
-            val reply = remember(state, history, readable) {
-                state.reply?.takeIf { readable && !state.off && !state.none }?.let(history::shown)
+            val reply = remember(state, history, showsTurns) {
+                state.reply?.takeIf { showsTurns }?.let(history::shown)
             }
             val notes = undeliveredNotes(row)
             if (notes.isNotEmpty() && requestKeys.isEmpty()) {
@@ -702,7 +779,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                     for (note in notes) Text(note, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp, color = colors.muted)
                 }
             }
-            val shownPending = if (readable && !state.off && !state.none) pending else emptyList()
+            val shownPending = if (showsTurns) pending else emptyList()
             val hasList = reply != null || requestKeys.isNotEmpty() || shownPending.isNotEmpty()
             val canMessage = row?.canMessage
             val messageLimit = phoneMessageLimit(row?.provider)
@@ -720,16 +797,16 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                                 contentPadding = PaddingValues(top = 16.dp, bottom = 16.dp + composerInset),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 if (reply?.older != null) item(key = "more") {
-                                    OlderTurnsButton(loadingOlder, failedOlder, colors, loadOlder)
+                                    OlderTurnsButton(loadingOlder, failedOlder, colors, loadOlder, fadeIn)
                                 } else if (reply?.more == true) item(key = "more") {
                                     Text(CHAT_OLDER, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp, color = colors.muted,
-                                        modifier = Modifier.fillMaxWidth().padding(horizontal = TranscriptInset),
+                                        modifier = fadeIn.fillMaxWidth().padding(horizontal = TranscriptInset),
                                         textAlign = TextAlign.Center)
                                 }
                                 itemsIndexed(entries, key = { index, _ -> keys[index] },
                                     contentType = { _, entry -> entry is ChatEntry.Tools }) { index, entry ->
                                     if (entryShowsLeadingDivider(entries, index)) HorizontalDivider(
-                                        Modifier.padding(start = TranscriptInset, end = TranscriptInset,
+                                        fadeIn.padding(start = TranscriptInset, end = TranscriptInset,
                                             top = turnDividerTop(entry), bottom = turnDividerBottom),
                                         thickness = turnDividerThickness, color = colors.divider)
                                     when (entry) {
@@ -742,9 +819,9 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                                                 expandedCodeBlocks = if (key in expandedCodeBlocks) expandedCodeBlocks - key else expandedCodeBlocks + key
                                             },
                                             keyPrefix = keys[index],
-                                            modifier = if (entry.turn in shownPending) Modifier.appearOnce() else Modifier,
+                                            modifier = if (entry.turn in shownPending) Modifier.appearOnce() else fadeIn,
                                         )
-                                        is ChatEntry.Tools -> Box(Modifier.padding(start = toolRunStartPaddingDp(entries, index).dp, end = TranscriptInset)) {
+                                        is ChatEntry.Tools -> Box(fadeIn.padding(start = toolRunStartPaddingDp(entries, index).dp, end = TranscriptInset)) {
                                             ChatToolRun(entry, entry.key in openRuns, onToggle = {
                                                 openRuns = if (entry.key in openRuns) openRuns - entry.key else openRuns + entry.key
                                             }, colors = colors, stale = state.failed)
@@ -784,7 +861,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                     }
                     // An overlay on the list: only the arrow covers the transcript, not a full-width band.
                     JumpToLatestArrow(
-                        visible = jumpToLatestVisible(!reply?.turns.isNullOrEmpty() || shownPending.isNotEmpty() || requestKeys.isNotEmpty(), showJumpToLatest,
+                        visible = jumpToLatestVisible(!reply?.turns.isNullOrEmpty() || shownPending.isNotEmpty() || requestKeys.isNotEmpty(), showJumpToLatest && glides == 0,
                             mention.shown),
                         hasNewReply = hasNewReply, colors = colors,
                         onClick = {
@@ -797,6 +874,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                         modifier = Modifier.align(Alignment.BottomEnd).padding(bottom = composerInset),
                     )
                 }
+                if (!hasList && readable && notice == null) LateLoading()
                 if (canMessage == true) MessageComposer(composer, working, field, mention,
                     modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { composerHeight = it.height }
                         .semantics { isTraversalGroup = true; traversalIndex = 1f },
@@ -804,7 +882,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                     messageLabel = if (row.question != null && questionKey != null) "Message (not the answer)" else "Message",
                     cannotReachPc = failureNotice != null && reply != null, onDismissMention = dismissMention,
                     attach = filesAvailable && row.canAttach, onAttach = onAttach,
-                    onRemoveAttachment = { key -> composer = composer.removeAttachment(key) },
+                    onRemoveAttachment = draft::removeAttachment,
                     showRefusalOpen = canOpenLocalChatOnPc(row), openingOnPc = opening, openOnPcNote = openNote, onOpenOnPc = runOpenOnPc,
                     onField = {
                     val edit = chatEdit(composer, mention, it, sessions)
@@ -823,66 +901,10 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                 }, onSend = {
                     if (composer.canSend(messageLimit)) {
                         openNote = ""
-                        val attempt = composer
-                        attemptAtMs = clock()
-                        composer = composer.sending()
-                        mention = Mention()
-                        scope.launch {
-                            var current = attempt
-                            // shortcut: after Back, a failed upload or send has no place to show its error, and the attempt's draft is gone with the screen; upgrade to a ViewModel-owned send if a lost message is reported again.
-                            val (shown, reply) = withContext(NonCancellable) {
-                                val fileIds = mutableListOf<String>()
-                                for (item in attempt.attachments) {
-                                    if (item.hasFreshUpload(clock())) {
-                                        fileIds += item.uploadedId!!
-                                        continue
-                                    }
-                                    composer = composer.attachmentProgress(item.key, 0f)
-                                    val bytes = item.readBytes()
-                                    if (bytes == null || bytes.isEmpty() || bytes.size > MAX_ATTACHMENT_BYTES) {
-                                        val error = if (bytes != null && bytes.size > MAX_ATTACHMENT_BYTES) ATTACH_TOO_LARGE_LINE
-                                            else ATTACH_UPLOAD_FAILED
-                                        composer = current.uploadFailed(error)
-                                        return@withContext null
-                                    }
-                                    val uploaded = api.uploadFile(engine, item.name, bytes) { ratio ->
-                                        scope.launch { composer = composer.attachmentProgress(item.key, ratio) }
-                                    }
-                                    when (uploaded) {
-                                        is UploadReply.Uploaded -> {
-                                            val doneAt = clock()
-                                            current = current.attachmentUploaded(item.key, uploaded.fileId, doneAt)
-                                            composer = current.sending()
-                                            fileIds += uploaded.fileId
-                                        }
-                                        is UploadReply.Failed -> {
-                                            composer = current.uploadFailed(uploaded.message)
-                                            return@withContext null
-                                        }
-                                    }
-                                }
-                                // The text shows as a phone turn at once. This is display only: the message ID and Retry do not change.
-                                val shown = pendingPhoneTurn(attempt.draft,
-                                    attempt.attachments.map { ChatAttachment(it.name, it.size.coerceAtLeast(0)) }, state.reply?.turns)
-                                if (readable) pending += shown
-                                shown to api.sendMessage(id, attempt.messageId, attempt.draft, engine, fileIds)
-                            } ?: return@launch
-                            // A Failed send can still have arrived: a later read shows its turn, and chatShowsAttempt makes it Sent.
-                            if (reply != MessageReply.Sent) pending = pending.filterNot { it === shown }
-                            composer = current.sending().replied(reply)
-                            if (reply == MessageReply.Sent) {
-                                field = TextFieldValue()
-                                mention = Mention()
-                                followSendId = attempt.messageId
-                                refreshAfterSend { pollKey++ }
-                            } else if (reply is MessageReply.Failed) {
-                                // A not-confirmed send may have arrived: the chat reads at once, so chatShowsAttempt can show Sent.
-                                refreshAfterSend { pollKey++ }
-                            }
-                            // The field and its state line are the composer's; the chat itself reads again.
-                        }
+                        draft.send(api, composer, showsTurns, state.reply?.turns, clock)
                     }
-                })
+                }, sending = draft.sends, unsent = draft.unsent, onRemoveUnsent = draft::removeUnsent,
+                    onRetryUnsent = { draft.send(api, it, showsTurns, state.reply?.turns, clock) })
             }
             // An older PC sends no canMessage field: no composer and no line.
             if (canMessage == false) {
@@ -924,9 +946,22 @@ private fun ChatTurn.isNextStepAnswer(question: PhoneQuestion, after: Long): Boo
     return text.substringBefore('\n').endsWith(" through ASB. It answers your question: \"$head\"]")
 }
 
-private suspend fun scrollToEnd(list: LazyListState, lastItem: Int) {
-    list.scrollToItem(lastItem)
+private suspend fun scrollToEnd(list: LazyListState) {
+    list.scrollToItem(list.layoutInfo.totalItemsCount - 1)
     if (list.canScrollForward) list.scrollBy(1_000_000f)
+}
+
+/** Moves to the end in 200 ms. Only the last screen of the way moves; a longer way first jumps to there. */
+internal suspend fun glideToEnd(list: LazyListState) {
+    val screen = list.layoutInfo.viewportSize.height.toFloat()
+    // The list knows no size of an item that it has not laid out yet, so measure the way: go there and back in the same frame.
+    val rest = list.scrollBy(screen)
+    if (rest == 0f) return
+    if (list.canScrollForward) scrollToEnd(list)
+    list.scrollBy(-rest)
+    list.animateScrollBy(rest, tween(200))
+    // The text or the composer can grow during the glide.
+    if (list.canScrollForward) scrollToEnd(list)
 }
 
 /** The text of a turn that the owner sent: without the `[Sent from the owner's phone ...]` first line that older records have. */

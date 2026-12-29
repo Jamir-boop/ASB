@@ -20,6 +20,8 @@ import local.asb.companion.ui.Composer
 import local.asb.companion.ui.ComposerStatus
 import local.asb.companion.ui.DRAFT_LIMIT
 import local.asb.companion.ui.MESSAGE_FAILED
+import local.asb.companion.ui.MESSAGE_FAILED_OLD
+import local.asb.companion.ui.MESSAGE_ID_KNOWN_MS
 import local.asb.companion.ui.MESSAGE_REFUSED_NOT_LIVE
 import local.asb.companion.ui.MESSAGE_SENT
 import local.asb.companion.ui.MESSAGE_SENT_AT_PROMPT
@@ -334,6 +336,25 @@ class ComposerTest {
             assertTrue(refused.noteIsError())
             assertEquals("HTTP $code ($serverError)", expectedNote, refused.note(false))
         }
+    }
+
+    @Test fun anOldNotConfirmedAttemptNoLongerPromisesThatRetrySendsNoDuplicate() {
+        val failed = Composer(draft = "Hello", messageId = messageId).sending(1_000).replied(MessageReply.Failed("Not confirmed."))
+        assertEquals(failed, failed.noteOldAttempt(1_000 + MESSAGE_ID_KNOWN_MS - 1))
+        // The first attempt counts, and a refusal of the Retry does not say that the first one did not arrive.
+        val refused = failed.sending(300_000).replied(MessageReply.Refused("Too many messages. Try again in a minute."))
+        for (attempt in listOf(failed, refused)) {
+            val old = attempt.noteOldAttempt(1_000 + MESSAGE_ID_KNOWN_MS)
+            assertEquals(ComposerStatus.Failed, old.status)
+            assertEquals(MESSAGE_FAILED_OLD, old.note(false))
+            assertEquals(messageId, old.messageId)
+            // The first attempt can have arrived, so a new attempt brings no new promise. A new draft starts again.
+            assertEquals(MESSAGE_FAILED_OLD, old.sending(900_000).replied(null).note(false))
+            assertEquals(MESSAGE_FAILED, old.type("Hello again").sending(900_000).replied(null).note(false))
+        }
+        // A message that was only refused never arrived.
+        val onlyRefused = Composer(draft = "Hello").sending(1_000).replied(MessageReply.Refused("Invalid message."))
+        assertEquals(onlyRefused, onlyRefused.noteOldAttempt(Long.MAX_VALUE))
     }
 
     @Test fun retryAfterNotConfirmedPostsTheSameMessageId() = runBlocking {
