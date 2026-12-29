@@ -256,8 +256,8 @@ private fun turnDividerTop(entry: ChatEntry) = if (entry is ChatEntry.Text) 6.dp
 private fun ChatReply.headerCount(): Int = if (older != null || more) 1 else 0
 
 @Composable
-private fun OlderTurnsButton(loading: Boolean, failed: Boolean, colors: ActivityColors, onClick: () -> Unit) {
-    TextButton(onClick = onClick, enabled = !loading, modifier = Modifier.fillMaxWidth()) {
+private fun OlderTurnsButton(loading: Boolean, failed: Boolean, colors: ActivityColors, onClick: () -> Unit, modifier: Modifier) {
+    TextButton(onClick = onClick, enabled = !loading, modifier = modifier.fillMaxWidth()) {
         Text(when {
             loading -> "Loading..."
             failed -> "Cannot load older turns. Tap to retry."
@@ -265,6 +265,17 @@ private fun OlderTurnsButton(loading: Boolean, failed: Boolean, colors: Activity
         }, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp,
             color = if (failed && !loading) colors.error else colors.accent)
     }
+}
+
+/** The loading sign of a chat that shows nothing yet. A PC that answers soon gets none. */
+@Composable
+private fun LateLoading() {
+    var late by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(400)
+        late = true
+    }
+    if (late) ActivityLoading()
 }
 
 /** The error banner of a failed read: first-load failure stays brief; refresh failures say the last turns stay and add the check hint. */
@@ -411,6 +422,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
     val lastRead = remember(id, engine) { chats.lastRead(engine, id) }
     var state by remember(id, engine) { mutableStateOf(lastRead?.state ?: ChatState()) }
     var history by remember(id, engine) { mutableStateOf(lastRead?.history ?: ChatHistory()) }
+    val fromMemory = !lastRead?.state?.reply?.turns.isNullOrEmpty()
     var loadingOlder by remember(id, engine) { mutableStateOf(false) }
     var failedOlder by remember(id, engine) { mutableStateOf(false) }
     var chatTools by remember(id, engine) { mutableStateOf(false) }
@@ -558,10 +570,15 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
             }
         }
     }
+    // The first transcript fades in, once. Text from the memory, a sent turn, and a request card are there at once.
+    val transcriptAlpha = remember(list) { Animatable(if (fromMemory) 1f else 0f) }
+    val hasTranscript = !state.reply?.turns.isNullOrEmpty()
+    LaunchedEffect(transcriptAlpha, hasTranscript) { if (hasTranscript) transcriptAlpha.animateTo(1f, EnterFade) }
+    val transcriptFades by remember(transcriptAlpha) { derivedStateOf { transcriptAlpha.value < 1f } }
+    val fadeIn = if (transcriptFades && !reducedMotion) Modifier.graphicsLayer { alpha = transcriptAlpha.value } else Modifier
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     // The first reply opens at its newest turn; later polls follow only while the reader is at the end. Turns from the memory open
     // the chat without a reply, so the first reply does not pull a reader who scrolled up.
-    val fromMemory = !lastRead?.state?.reply?.turns.isNullOrEmpty()
     var opened by remember(list) { mutableStateOf(fromMemory && list.firstVisibleItemIndex != PAST_THE_LAST_ITEM) }
     LaunchedEffect(list) {
         if (!fromMemory || opened) return@LaunchedEffect
@@ -756,16 +773,16 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                                 contentPadding = PaddingValues(top = 16.dp, bottom = 16.dp + composerInset),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 if (reply?.older != null) item(key = "more") {
-                                    OlderTurnsButton(loadingOlder, failedOlder, colors, loadOlder)
+                                    OlderTurnsButton(loadingOlder, failedOlder, colors, loadOlder, fadeIn)
                                 } else if (reply?.more == true) item(key = "more") {
                                     Text(CHAT_OLDER, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp, color = colors.muted,
-                                        modifier = Modifier.fillMaxWidth().padding(horizontal = TranscriptInset),
+                                        modifier = fadeIn.fillMaxWidth().padding(horizontal = TranscriptInset),
                                         textAlign = TextAlign.Center)
                                 }
                                 itemsIndexed(entries, key = { index, _ -> keys[index] },
                                     contentType = { _, entry -> entry is ChatEntry.Tools }) { index, entry ->
                                     if (entryShowsLeadingDivider(entries, index)) HorizontalDivider(
-                                        Modifier.padding(start = TranscriptInset, end = TranscriptInset,
+                                        fadeIn.padding(start = TranscriptInset, end = TranscriptInset,
                                             top = turnDividerTop(entry), bottom = turnDividerBottom),
                                         thickness = turnDividerThickness, color = colors.divider)
                                     when (entry) {
@@ -778,9 +795,9 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                                                 expandedCodeBlocks = if (key in expandedCodeBlocks) expandedCodeBlocks - key else expandedCodeBlocks + key
                                             },
                                             keyPrefix = keys[index],
-                                            modifier = if (entry.turn in shownPending) Modifier.appearOnce() else Modifier,
+                                            modifier = if (entry.turn in shownPending) Modifier.appearOnce() else fadeIn,
                                         )
-                                        is ChatEntry.Tools -> Box(Modifier.padding(start = toolRunStartPaddingDp(entries, index).dp, end = TranscriptInset)) {
+                                        is ChatEntry.Tools -> Box(fadeIn.padding(start = toolRunStartPaddingDp(entries, index).dp, end = TranscriptInset)) {
                                             ChatToolRun(entry, entry.key in openRuns, onToggle = {
                                                 openRuns = if (entry.key in openRuns) openRuns - entry.key else openRuns + entry.key
                                             }, colors = colors, stale = state.failed)
@@ -833,6 +850,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                         modifier = Modifier.align(Alignment.BottomEnd).padding(bottom = composerInset),
                     )
                 }
+                if (!hasList && readable && notice == null) LateLoading()
                 if (canMessage == true) MessageComposer(composer, working, field, mention,
                     modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { composerHeight = it.height }
                         .semantics { isTraversalGroup = true; traversalIndex = 1f },

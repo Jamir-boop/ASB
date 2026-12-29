@@ -268,7 +268,8 @@ of the row to expand or collapse it. This arrow and the arrow of a collapsed row
 the same column. Sent attachments on a phone
 turn show under `View these files on the PC.` with each file's name and size at 12 sp.
 
-An empty chat shows `No messages yet.` With `more: true` the top shows `Older
+The first text of a chat fades in. If the PC does not answer in 0.4 s, a loading sign
+shows until the text or a request comes. An empty chat shows `No messages yet.` With `more: true` the top shows `Older
 turns are not shown.` While you read older turns, a round down-arrow button
 shows above the composer. TalkBack says `Jump to latest`. A new or changed
 assistant or peer turn adds a small accent dot. TalkBack then says

@@ -3,6 +3,7 @@ package local.asb.companion
 import android.app.Application
 import android.os.Looper
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
@@ -26,6 +27,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /** What stays of a chat while its screen is closed: the draft, its send, and the last turns ([ChatMemory]). */
 @RunWith(RobolectricTestRunner::class)
@@ -254,6 +256,42 @@ class ChatMemoryUiTest {
         compose.mainClock.autoAdvance = true
         waitFor { shown("Proceed?") }
         compose.onNodeWithText("Proceed?").assertIsDisplayed()
+    }
+
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test fun theFirstTextFadesInAfterALoadingSignAndARequestCardDoesNot() {
+        val gate = CountDownLatch(1)
+        chatReply = {
+            gate.await(20, TimeUnit.SECONDS)
+            MockResponse().setBody(turns(1..2))
+        }
+        val question = PhoneQuestion("a".repeat(32), listOf(QuestionItem("Proceed?", "", listOf(QuestionOption("Yes")))))
+        val row = mutableStateOf(Thread(id = "local_1", provider = "claude-desktop-code"))
+        compose.setContent { AsbTheme(Palette()) {
+            ChatScreen(api, "", "local_1", row.value, listOf(row.value), onBack = {}, requestModel = model)
+        } }
+        val loading = hasProgressBarRangeInfo(androidx.compose.ui.semantics.ProgressBarRangeInfo.Indeterminate)
+        fun loads() = compose.onAllNodes(loading).fetchSemanticsNodes().isNotEmpty()
+        assertFalse(loads())
+        waitFor { loads() }
+        row.value = row.value.copy(question = question)
+        waitFor { shown("Proceed?") }
+        assertFalse(loads())
+        fun light(text: String) = compose.onNodeWithText(text).captureToImage().toPixelMap().let { map ->
+            (0 until map.width).maxOf { x -> (0 until map.height).maxOf { y -> map[x, y].green } }
+        }
+        val card = light("Proceed?")
+        compose.mainClock.autoAdvance = false
+        gate.countDown()
+        waitFor {
+            compose.mainClock.advanceTimeByFrame()
+            shown("Made-up reply 2")
+        }
+        repeat(3) { compose.mainClock.advanceTimeByFrame() }
+        val early = light("Made-up reply 2")
+        assertEquals(card, light("Proceed?"), .01f)
+        compose.mainClock.advanceTimeBy(300)
+        assertTrue("$early ${light("Made-up reply 2")}", early < light("Made-up reply 2") - .1f)
     }
 
     @Test fun theMemoryKeepsFiveGoodReadsAndForgetsThemWhenThePcSaysSo() {
