@@ -190,7 +190,7 @@ messages from other sessions, each cut at 2,000 characters. The app reads the
 chat again every 5 seconds while it is open. Tool calls fold into a summary.
 Thinking, system reminders, images, and subagent turns are left out.
 
-At the top of the chat, tap **Show older turns** when it is available. The app keeps up to 300 text turns in memory while the chat is open. Older group members and Codex compressed logs above 8 MiB after decompression do not offer older turns.
+At the top of the chat, tap **Show older turns** when it is available. The app keeps up to 300 text turns for each chat, and the last 5 chats, in memory only. Older group members and Codex compressed logs above 8 MiB after decompression do not offer older turns.
 
 ## Antigravity CLI
 

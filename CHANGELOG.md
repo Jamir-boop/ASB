@@ -6,6 +6,24 @@ ASB has its own release series.
 
 - Changed: ASB no longer refuses a phone message or next-step answer to a live Claude session because it cannot type into it. It then sends the text as an unlabeled message from `user`, as on Windows. Before, Linux and macOS showed `This session cannot take typing from the phone.`
 
+**Android app:**
+
+- Changed: cards that keep their order slide to their new place when the list changes. A card that moved, or a new card, shows at once over them.
+- Changed: the session inspector opens from the point that you touch and fades out. **Done** in the Filters sheet slides the sheet away.
+- Changed: a tap on a card corner shows at once. **Read** shows its check at the tap.
+- Changed: new chat text at the end scrolls in over 0.2 s, not in one jump. A question or an approval still shows at once.
+- Changed: the last 5 chats open at once with their last text, in memory only. A chat that takes longer than 0.4 s to load shows a loading sign.
+- Changed: a message draft and its files stay when you leave the chat or turn the phone. A send goes on when you leave the chat.
+- Changed: the message field is empty as soon as you tap **Send**. If the send fails, the text comes back, or it shows above your next text with its own **Retry**.
+- Changed: a photo or file uploads when you pick it, so **Send** waits less.
+- Changed: a line above the approval buttons shows the wait of one second, and the phone vibrates for Allow, Deny, and Send.
+- Changed: Usage keeps the old page on the screen while another period loads, and shows a period that it read before at once.
+- Changed: Allow, answers, and row actions go out at once. Before, they waited for a list read that was running.
+- Changed: away from home, the app finds the PC sooner: it tries the next address after 0.3 s, not after 3 s.
+- Changed: less work and fewer requests: the open list reads the AI inbox every 30 s and the message switch only when necessary, an unchanged chat of any app gives a short reply with no text, and chat replies are compressed.
+- Changed: with the PC off, the live notification tries again after 30 s three times, then after 1 minute, then every 2 minutes.
+- Fixed: a tap on a **Needs input** notification opens the right chat also when another chat, Usage, or Settings is open.
+
 ## ASB 2.0.0 - 2026-12-29
 
 ASB is now a Rust program. It has the features of 1.26.0 and the additions at the end of this entry. Install 2.0.0 one time on each machine as [Update from ASB 1.x](docs/INSTALL.md#update-from-asb-1x) says; your settings, pins, paired phones, and machine group stay. ASB no longer needs Node.js (except to install it with npm), Bun, Python, or the `sqlite3` command.
