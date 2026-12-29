@@ -335,16 +335,66 @@ class ChatMemoryUiTest {
         waitFor { shown("Made-up reply 50") && compose.onNodeWithText("Proceed?").isDisplayed() }
     }
 
+    // The scroll to the end at the opening can come after the text.
+    private fun scrollUpTo(text: String) = waitFor {
+        list.performScrollToIndex(0)
+        shown(text)
+    }
+
+    /** Loads the second older page of a chat while a poll brings [polled]. */
+    private fun loadASecondOlderPageDuringAPollOf(polled: IntRange) {
+        val gate = CountDownLatch(1)
+        fun older(cursor: String) = """"more":true,"older":"$cursor""""
+        var newest = 61..90
+        chatReply = {
+            MockResponse().setBody(when (it.requestUrl!!.queryParameter("before")) {
+                "first" -> turns(31..60, older("second"))
+                "second" -> {
+                    gate.await(20, TimeUnit.SECONDS)
+                    turns(1..30)
+                }
+                else -> turns(newest, older("first"))
+            })
+        }
+        compose.setContent { OpenChat() }
+        waitFor { shown("Made-up reply 90") }
+        fun lastRead() = model.chats.lastRead("", "local_1")!!
+        scrollUpTo("Show older turns")
+        compose.onNodeWithText("Show older turns").performClick()
+        waitFor { lastRead().history.older == "second" }
+        scrollUpTo("Show older turns")
+        compose.onNodeWithText("Show older turns").performClick()
+        try {
+            newest = polled
+            waitFor { lastRead().state.reply!!.turns.last().atMs == polled.last.toLong() }
+            scrollUpTo("Loading...")
+        } finally {
+            gate.countDown()
+        }
+        waitFor { !shown("Loading...") }
+    }
+    private fun keptTurns() = model.chats.lastRead("", "local_1")!!.let { it.history.shown(it.state.reply!!).turns.map { turn -> turn.atMs.toInt() } }
+
+    @Test fun aTurnThatAPollMovesWhileAnOlderPageLoadsShowsOnce() {
+        loadASecondOlderPageDuringAPollOf(62..91)
+        assertEquals((1..91).toList(), keptTurns())
+        list.performScrollToIndex(60)
+        waitFor { shown("Made-up reply 61") }
+        compose.onAllNodesWithText("Made-up reply 61").assertCountEquals(1)
+    }
+
+    @Test fun anOlderPageDoesNotComeBackWhenAPollDroppedTheTurnsAfterIt() {
+        loadASecondOlderPageDuringAPollOf(151..180)
+        assertEquals((151..180).toList(), keptTurns())
+        scrollUpTo("Show older turns")
+        assertTrue(shown("Made-up reply 151"))
+    }
+
     @Test fun aChatFromTheMemoryDropsItsOlderPageWhenTurnsAreMissingAfterIt() {
         val more = """"more":true,"older":"made-up""""
         chatReply = { MockResponse().setBody(if (it.requestUrl!!.queryParameter("before") == null) turns(31..60, more) else turns(1..30)) }
         compose.setContent { OpenChat() }
         waitFor { shown("Made-up reply 60") }
-        // The scroll to the end at the opening can come after the text.
-        fun scrollUpTo(text: String) = waitFor {
-            list.performScrollToIndex(0)
-            shown(text)
-        }
         scrollUpTo("Show older turns")
         compose.onNodeWithText("Show older turns").performClick()
         waitFor { model.chats.lastRead("", "local_1")!!.history.prefix.size == 30 }

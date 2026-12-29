@@ -680,7 +680,9 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
     val density = LocalDensity.current
     val loadOlder: () -> Unit = {
         val requested = state.reply
-        val before = requested?.let(history::shown)?.older
+        // A poll during the load moves turns into the history, so the older page goes to the history of its request.
+        val base = history
+        val before = requested?.let(base::shown)?.older
         if (before != null && !loadingOlder) {
             loadingOlder = true
             scope.launch {
@@ -690,7 +692,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                     if (newest != null && result is AsbApi.ChatResult.Shown) {
                         val old = history.shown(newest)
                         val anchor = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index >= old.headerCount() }
-                        history = history.prepend(result.reply, requested).refresh(requested, newest)
+                        history = base.prepend(result.reply, requested).refresh(requested, newest)
                         chats.keep(engine, id, state, history)
                         val shown = history.shown(newest)
                         if (anchor != null) {
