@@ -67,6 +67,7 @@ open class AsbApp : Application() {
             object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
                     if (!store.networkChanged(network.networkHandle)) return
+                    AsbApi.forgetAddresses()
                     // An idle socket of the old network can hang until its timeout, so no request may reuse one.
                     pinnedConnections.evictAll()
                     networkChanges.update { it + 1 }

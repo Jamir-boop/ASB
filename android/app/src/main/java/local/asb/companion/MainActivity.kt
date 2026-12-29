@@ -163,6 +163,7 @@ class MainActivity : ComponentActivity() {
                         LiveService.stop(app)
                         app.liveUpdates.value = null
                         AsbApi.forgetUsage()
+                        AsbApi.forgetAddresses()
                         app.notifier.clear()
                         pairingModel.reset()
                         app.store.clear()

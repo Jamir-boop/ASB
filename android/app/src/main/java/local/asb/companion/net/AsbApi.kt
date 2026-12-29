@@ -221,6 +221,13 @@ class AsbApi(
         /** Unpair: nothing of the old pairing stays. */
         fun forgetUsage() = knownUsages.clear()
 
+        // The address that answered last on each other engine, by machine ID: the saved engine can change to the paired PC while the
+        // screen still shows rows of the other one, and a POST for those rows tries one address only.
+        private val lastAddresses = ConcurrentHashMap<String, Endpoint>()
+
+        /** A network change or an unpair: no address of another engine has answered yet. */
+        fun forgetAddresses() = lastAddresses.clear()
+
         // A check outlives the read that started it; each one ends with the timeouts of its connections.
         private val checks = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -536,7 +543,8 @@ class AsbApi(
     }
 
     private fun engineTarget(engine: Engine): Target {
-        val first = engines.endpoint?.takeIf { engines.current == engine.machineId && it in engine.addresses }
+        val saved = engines.endpoint?.takeIf { engines.current == engine.machineId } ?: lastAddresses[engine.machineId]
+        val first = saved?.takeIf { it in engine.addresses }
         val endpoints = first?.let { listOf(it) + (engine.addresses - it) } ?: engine.addresses
         return Target(engine.machineId, endpoints, engine.port, pinnedClient(engine.fingerprint))
     }
@@ -591,7 +599,10 @@ class AsbApi(
         if (target.id.isEmpty()) {
             useEngine("", null)
             if (endpoint != paths.current) paths.current = endpoint
-        } else useEngine(target.id, endpoint)
+        } else {
+            lastAddresses[target.id] = endpoint
+            useEngine(target.id, endpoint)
+        }
     }
 
     private fun url(endpoint: Endpoint, port: Int, vararg segments: String): HttpUrl =

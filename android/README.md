@@ -178,8 +178,10 @@ gets the request, and the other tries stop. A slow reply starts no second
 request. Each address gets 3 seconds to connect. When the app uses ZeroTier or
 Tailscale, it checks the home network address in the background once a minute.
 When that address answers, the app uses it for the next request. An
-action or a setting goes to one address only. The app never sends it again to
-another address, so an action cannot run two times. The pairing request has no
+action or a setting goes to one address only: the last one that answered on the
+PC of that row, also when the app just went back to the paired PC. The app
+never sends it again to another address, so an action cannot run two times. The
+pairing request has no
 token and tries the addresses of the pairing link in the same order, like a read.
 The PC accepts a pairing code one time only, so a second address cannot add a
 second phone: a used code gets the message `This pairing code is not valid. Make

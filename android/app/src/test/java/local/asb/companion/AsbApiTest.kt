@@ -523,6 +523,28 @@ class AsbApiTest {
         assertEquals(3, b.server.requestCount)
     }
 
+    @Test fun anActionOnRowsOfTheOtherEngineKeepsItsAddressAfterTheCheckChoseThePairedPc() = runBlocking {
+        val b = peer("workLP")
+        // The home address of B is down; its ZeroTier address answers.
+        val engine = b.engine.copy(addresses = listOf(Endpoint("lan", "127.0.0.2"), Endpoint("zerotier", "127.0.0.1")))
+        val engines = MemoryEngines(listOf(engine), engine.machineId)
+        val api = api(up, engines)
+        b.server.enqueue(MockResponse().setBody(board))
+        server.enqueue(MockResponse().setBody(hello))
+        assertEquals(engine.machineId, (api.dashboard() as DashboardResult.Fetched).engine)
+        await { engines.current == "" }
+        // The screen still shows the rows of B until the next list read. Another screen can have its own API object.
+        repeat(2) { b.server.enqueue(MockResponse().setBody("{}")) }
+        api.action("one", "mark-read", engine = engine.machineId)
+        api(up, engines).action("one", "mark-read", engine = engine.machineId)
+        assertEquals(3, b.server.requestCount)
+        assertEquals("", engines.current)
+        // After a network change no address has answered yet, so the order starts at the home network again.
+        AsbApi.forgetAddresses()
+        assertTrue(failure { api.action("one", "mark-read", engine = engine.machineId) } is AsbError.Offline)
+        assertEquals(3, b.server.requestCount)
+    }
+
     @Test fun aPairedPcThatRemovedThePhoneIsUsedAgainSoTheNextReadEndsThePairing() = runBlocking {
         val b = peer("workLP")
         val engines = MemoryEngines(listOf(b.engine), b.engine.machineId, b.engine.addresses.single())
