@@ -346,8 +346,13 @@ when the PC sends `chat: true` for it. When `canMessage: false`, a local openabl
 on PC` button. A non-openable `not-live` row shows `Read-only on the phone. Open
 this session on <machine> to reply.` or uses `the PC` when the name is unknown.
 `relay` shows `The ASB message relay is not running on the PC.` A turn with `fromPhone: true` shows on the user side as
-`You`, without its first line. The draft stays in screen memory
-only.
+`You`, without its first line.
+
+The app keeps the message text and its files for each session when you go back or
+turn the phone, until the message is sent. A send goes on when you leave the chat. If it
+fails, the text, the error, and `Retry` show when you open the chat again. The
+app keeps this in memory only. It is gone when the app stops, and when you
+unpair the phone or the PC removes the pairing.
 Under the Messages status bar, a tap on the status list or its `Show meanings`
 button shows what each status means under its word (the PC tooltip sentences); a
 second tap or `Hide meanings` hides them. TalkBack reads the sentence with each
@@ -452,7 +457,7 @@ a question card shows each question, its options and their descriptions, and
 an **Other** field when allowed. Some questions accept more than one choice.
 **Send** on the card sends the answer. The separate **Message (not the answer)**
 field sends a chat message. The answer button stays off until
-all questions have an answer and the phone is online. Drafts stay in memory,
+all questions have an answer and the phone is online. Drafts of answers stay in memory,
 including during refreshes, until a newer request replaces the card or you
 close the chat.
 

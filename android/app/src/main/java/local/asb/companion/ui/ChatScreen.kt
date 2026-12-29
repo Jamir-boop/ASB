@@ -108,12 +108,12 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
-import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonPrimitive
 import local.asb.companion.data.ChatAttachment
 import local.asb.companion.data.ChatReply
@@ -124,8 +124,6 @@ import local.asb.companion.data.Store
 import local.asb.companion.data.Thread
 import local.asb.companion.net.AsbApi
 import local.asb.companion.net.AsbError
-import local.asb.companion.net.MessageReply
-import local.asb.companion.net.UploadReply
 
 /** The words of the states of the chat screen; Off, NoChat, and Failed as the contract names them. */
 const val CHAT_OFF = "Turn on Send message text to phones on the PC to see the chat."
@@ -384,7 +382,7 @@ internal fun hasNewChatReply(previous: List<ChatTurn>?, turns: List<ChatTurn>): 
 
 /**
  * The chat view of a Claude Desktop Code session: turns oldest first, a poll every [CHAT_POLL_MS] while the screen shows (every
- * [CHAT_POLL_FAST_MS] while the session works or a sent text is not in the chat yet), and the text in screen state only (no saved
+ * [CHAT_POLL_FAST_MS] while the session works or a sent text is not in the chat yet), and the text in memory only (no saved
  * state, no file, no log). [row] is the dashboard row of the session, which offers the
  * composer while its `canMessage` is true; a null row (the row left the board) shows no composer. [sessions] is the dashboard's
  * session list, which gives the `@` mention list its rows.
@@ -407,25 +405,22 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
     // The Open on PC button: its run, the line under it, and the `Opened on` name after a run succeeds.
     var opening by remember(id) { mutableStateOf(false) }
     var openNote by remember(id) { mutableStateOf("") }
-    var composer by remember(id) { mutableStateOf(Composer()) }
-    var field by remember(id) { mutableStateOf(TextFieldValue()) }
-    var mention by remember(id) { mutableStateOf(Mention()) }
+    val scope = rememberCoroutineScope()
+    // The message, its files, and its send stay over Back and a rotation.
+    val chats = requestModel?.chats ?: remember { ChatMemory(CoroutineScope(scope.coroutineContext + SupervisorJob())) }
+    val draft = remember(id, engine) { chats.draft(engine, id) }
+    DisposableEffect(draft) { onDispose { chats.left(engine, id) } }
+    var composer by draft::composer
+    var field by draft::field
+    var mention by draft::mention
     // The tool runs that the user opened, keyed by the `atMs` of their first item; leaving the screen forgets them.
     var openRuns by remember(id) { mutableStateOf(emptySet<Long>()) }
     // Expanded long code blocks while this chat stays open; leaving the screen forgets them.
     var expandedCodeBlocks by remember(id) { mutableStateOf(emptySet<String>()) }
     var filesAvailable by remember(id) { mutableStateOf(false) }
     var helloRead by remember(id, engine) { mutableStateOf(false) }
-    val composerLatest = rememberUpdatedState(composer)
-    val mentionLatest = rememberUpdatedState(mention)
     val dismissMention = { mention = Mention(pickedToken = mention.pickedToken) }
-    // A send restarts the poll: once at once, and once more after 2 s.
-    var pollKey by remember(id) { mutableIntStateOf(0) }
-    // The start of the newest send attempt, which a poll compares with the phone turns.
-    var attemptAtMs by remember(id) { mutableLongStateOf(0L) }
-    // The turns that sends showed at once, until the chat has the real ones. Screen state only: never saved.
-    var pending by remember(id, engine) { mutableStateOf(emptyList<ChatTurn>()) }
-    val scope = rememberCoroutineScope()
+    val pending = draft.pending
     val list = rememberLazyListState(initialFirstVisibleItemIndex = PAST_THE_LAST_ITEM)
     var fingerDown by remember(list) { mutableStateOf(false) }
     var armEpoch by remember(list) { mutableIntStateOf(0) }
@@ -536,8 +531,6 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     // The first reply opens at its newest turn; later polls follow only while the reader is at the end.
     var opened by remember(id) { mutableStateOf(false) }
-    // After a Sent reply the next read goes to the end too, so the new phone turn shows (not after Failed or Refused).
-    var followSendId by remember(id) { mutableStateOf<String?>(null) }
     val latest = rememberUpdatedState(state)
     val working = row?.state == "working"
     val workingNow = rememberUpdatedState(working)
@@ -548,7 +541,8 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
     BackHandler(enabled = !mention.shown, onBack = onBack)
     // A send-only row (an agy session) reads no chat: no /chat request, and the note above the composer explains it.
     val readable = chatReadable(row)
-    LaunchedEffect(api, engine, id, lifecycle, pollKey, readable) {
+    // A send restarts the poll: once at once, and once more after 2 s.
+    LaunchedEffect(api, engine, id, lifecycle, draft.readKey, readable) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             if (!helloRead) {
                 // One hello for both flags; an older PC or failed hello keeps both false. The first read of the screen can use the
@@ -562,7 +556,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
             if (!readable) return@repeatOnLifecycle
             var previousReply = latest.value.reply
             var previousTurns = latest.value.reply?.turns
-            val period = { chatPollPeriodMs(workingNow.value, pending.isNotEmpty()) }
+            val period = { chatPollPeriodMs(workingNow.value, draft.pending.isNotEmpty()) }
             chatPolls(latest.value, period) { etag -> api.chat(id, engine, tools = tools, etag = etag) }.collect { next ->
                 val wasAtEnd = !list.canScrollForward
                 val changed = next.reply != previousReply
@@ -571,22 +565,16 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                 previousReply = next.reply
                 state = next
                 val turns = next.reply?.turns
-                if (pending.isNotEmpty() && turns != null) pending = pending.filterNot { wanted -> turns.any { chatShowsPending(wanted, it) } }
-                // The chat shows the not-confirmed message: it is Sent from that evidence alone, with no new request.
-                if (turns != null && chatShowsAttempt(composerLatest.value, attemptAtMs, turns)) {
-                    composer = composerLatest.value.replied(MessageReply.Sent)
-                    field = TextFieldValue()
-                    mention = Mention()
-                }
+                turns?.let(draft::showsTurns)
                 if (turns != null && turns.isNotEmpty()) {
-                    val sendToFollow = followSendId
+                    val sendToFollow = draft.followSendId
                     if (!opened || sendToFollow != null || (wasAtEnd && changed && latestRequestKeys.isEmpty())) {
                         repeat(2) { withFrameNanos {} }
                         if (!fingerDown && !list.isScrollInProgress) {
                             scrollToLatest()
                             // A poll restart can cancel the scroll. Keep the request until the scroll finishes.
                             opened = true
-                            if (followSendId == sendToFollow) followSendId = null
+                            if (draft.followSendId == sendToFollow) draft.followSendId = null
                         } else if (changed && hasNewChatReply(previousTurns, turns)) hasNewReply = true
                     } else if (!wasAtEnd && changed && hasNewChatReply(previousTurns, turns)) {
                         hasNewReply = true
@@ -636,9 +624,10 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
     }
     // The names and sizes are read off the main thread: a provider of cloud files can block there.
     val addPicked: (List<Uri>) -> Unit = { uris ->
-        if (uris.isNotEmpty()) scope.launch {
-            val picked = resolvePickedUris(context, uris)
-            composer = composer.addAttachments(picked)
+        // The files stay longer than this screen, so they hold the application and not the activity.
+        if (uris.isNotEmpty()) chats.scope.launch {
+            val picked = resolvePickedUris(context.applicationContext, uris)
+            draft.composer = draft.composer.addAttachments(picked)
         }
     }
     // System photo picker (images) and document picker (other types): no storage permission, no camera in v1.
@@ -646,10 +635,10 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
         ActivityResultContracts.PickMultipleVisualMedia(MAX_ATTACHMENT_COUNT), addPicked)
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), addPicked)
     val onAttach: (AttachmentKind) -> Unit = { kind ->
-        if (composerLatest.value.attachments.size >= MAX_ATTACHMENT_COUNT) {
-            composer = composerLatest.value.copy(attachNote = ATTACH_LIMIT_LINE)
+        if (composer.attachments.size >= MAX_ATTACHMENT_COUNT) {
+            composer = composer.copy(attachNote = ATTACH_LIMIT_LINE)
         } else if (pickAttachments != null) {
-            pickAttachments(kind) { picked -> composer = composerLatest.value.addAttachments(picked) }
+            pickAttachments(kind) { picked -> composer = composer.addAttachments(picked) }
         } else {
             when (kind) {
                 AttachmentKind.Photo -> photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
@@ -668,7 +657,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
             openingOnPc = opening,
             onBack = {
                 when {
-                    mentionLatest.value.shown -> dismissMention()
+                    mention.shown -> dismissMention()
                     else -> onBack()
                 }
             },
@@ -823,64 +812,7 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                 }, onSend = {
                     if (composer.canSend(messageLimit)) {
                         openNote = ""
-                        val attempt = composer
-                        attemptAtMs = clock()
-                        composer = composer.sending()
-                        mention = Mention()
-                        scope.launch {
-                            var current = attempt
-                            // shortcut: after Back, a failed upload or send has no place to show its error, and the attempt's draft is gone with the screen; upgrade to a ViewModel-owned send if a lost message is reported again.
-                            val (shown, reply) = withContext(NonCancellable) {
-                                val fileIds = mutableListOf<String>()
-                                for (item in attempt.attachments) {
-                                    if (item.hasFreshUpload(clock())) {
-                                        fileIds += item.uploadedId!!
-                                        continue
-                                    }
-                                    composer = composer.attachmentProgress(item.key, 0f)
-                                    val bytes = item.readBytes()
-                                    if (bytes == null || bytes.isEmpty() || bytes.size > MAX_ATTACHMENT_BYTES) {
-                                        val error = if (bytes != null && bytes.size > MAX_ATTACHMENT_BYTES) ATTACH_TOO_LARGE_LINE
-                                            else ATTACH_UPLOAD_FAILED
-                                        composer = current.uploadFailed(error)
-                                        return@withContext null
-                                    }
-                                    val uploaded = api.uploadFile(engine, item.name, bytes) { ratio ->
-                                        scope.launch { composer = composer.attachmentProgress(item.key, ratio) }
-                                    }
-                                    when (uploaded) {
-                                        is UploadReply.Uploaded -> {
-                                            val doneAt = clock()
-                                            current = current.attachmentUploaded(item.key, uploaded.fileId, doneAt)
-                                            composer = current.sending()
-                                            fileIds += uploaded.fileId
-                                        }
-                                        is UploadReply.Failed -> {
-                                            composer = current.uploadFailed(uploaded.message)
-                                            return@withContext null
-                                        }
-                                    }
-                                }
-                                // The text shows as a phone turn at once. This is display only: the message ID and Retry do not change.
-                                val shown = pendingPhoneTurn(attempt.draft,
-                                    attempt.attachments.map { ChatAttachment(it.name, it.size.coerceAtLeast(0)) }, state.reply?.turns)
-                                if (readable) pending += shown
-                                shown to api.sendMessage(id, attempt.messageId, attempt.draft, engine, fileIds)
-                            } ?: return@launch
-                            // A Failed send can still have arrived: a later read shows its turn, and chatShowsAttempt makes it Sent.
-                            if (reply != MessageReply.Sent) pending = pending.filterNot { it === shown }
-                            composer = current.sending().replied(reply)
-                            if (reply == MessageReply.Sent) {
-                                field = TextFieldValue()
-                                mention = Mention()
-                                followSendId = attempt.messageId
-                                refreshAfterSend { pollKey++ }
-                            } else if (reply is MessageReply.Failed) {
-                                // A not-confirmed send may have arrived: the chat reads at once, so chatShowsAttempt can show Sent.
-                                refreshAfterSend { pollKey++ }
-                            }
-                            // The field and its state line are the composer's; the chat itself reads again.
-                        }
+                        draft.send(api, readable, { state.reply?.turns }, clock)
                     }
                 })
             }

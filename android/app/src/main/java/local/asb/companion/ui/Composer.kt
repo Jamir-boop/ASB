@@ -127,7 +127,7 @@ enum class ComposerStatus { Ready, Sending, Sent, Failed, Refused }
 
 /**
  * The composer of the chat screen: the draft, the message ID of this draft, and its state. The draft and every text stay in
- * screen state only: never saved, logged, or in a notification. The engine keys a send by (row, messageId), so any new draft
+ * memory only ([ChatMemory]): never saved, logged, or in a notification. The engine keys a send by (row, messageId), so any new draft
  * after a send attempt gets a new ID.
  */
 data class Composer(
@@ -138,6 +138,8 @@ data class Composer(
     val attachments: List<PickedAttachment> = emptyList(),
     val attachNote: String = "",
     val draftCut: Boolean = false,
+    /** The start of the newest send attempt, which a poll compares with the phone turns. */
+    val attemptAtMs: Long = 0L,
 ) {
     val locked: Boolean get() = status == ComposerStatus.Sending
 
@@ -201,7 +203,8 @@ data class Composer(
         attachments = attachments.map { it.copy(progress = null) },
     )
 
-    fun sending(): Composer = copy(status = ComposerStatus.Sending, serverText = "", attachNote = "")
+    fun sending(atMs: Long = attemptAtMs): Composer =
+        copy(status = ComposerStatus.Sending, serverText = "", attachNote = "", attemptAtMs = atMs)
 
     /** [reply] is null after a network error. Sent clears the field and chips and makes the next draft's ID new. */
     fun replied(reply: MessageReply?): Composer = when (reply) {

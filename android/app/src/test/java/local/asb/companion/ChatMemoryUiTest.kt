@@ -1,0 +1,133 @@
+package local.asb.companion
+
+import android.app.Application
+import android.os.Looper
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.StateRestorationTester
+import androidx.compose.ui.test.junit4.createComposeRule
+import java.util.Collections
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import local.asb.companion.data.*
+import local.asb.companion.data.Thread
+import local.asb.companion.net.AsbApi
+import local.asb.companion.ui.*
+import okhttp3.mockwebserver.*
+import org.junit.*
+import org.junit.Assert.*
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
+import org.robolectric.annotation.Config
+
+/** What stays of a chat while its screen is closed: the draft, its send, and the last turns ([ChatMemory]). */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36], application = Application::class, qualifiers = "w393dp-h873dp")
+class ChatMemoryUiTest {
+    @OptIn(ExperimentalTestApi::class)
+    @get:Rule val compose = createComposeRule(effectContext = StandardTestDispatcher())
+
+    private lateinit var tls: TlsTestServer
+    private lateinit var api: AsbApi
+    private lateinit var model: SessionsViewModel
+    private val messages = Collections.synchronizedList(mutableListOf<JsonObject>())
+    @Volatile private var messageReply: () -> MockResponse = { MockResponse().setBody("""{"sent":true}""") }
+    @Volatile private var chatReply: (RecordedRequest) -> MockResponse = { MockResponse().setBody("""{"turns":[],"more":false}""") }
+    private val open = mutableStateOf<String?>("local_1")
+
+    @Before fun start() {
+        tls = TlsTestServer.start("ASB chat memory test") {
+            dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    val path = request.requestUrl!!.encodedPath
+                    return when {
+                        path.endsWith("/hello") -> MockResponse().setBody("""{"api":1,"deviceId":"0123456789ab","sendText":true}""")
+                        path.endsWith("/chat") -> chatReply(request)
+                        path.endsWith("/message") -> {
+                            messages += AsbJson.parseToJsonElement(request.body.readUtf8()) as JsonObject
+                            messageReply()
+                        }
+                        else -> MockResponse().setResponseCode(404)
+                    }
+                }
+            }
+        }
+        api = tls.api()
+        model = SessionsViewModel(api, "Test PC")
+    }
+
+    @After fun stop() = tls.shutdown()
+
+    @androidx.compose.runtime.Composable private fun OpenChat() {
+        open.value?.let { id ->
+            val row = Thread(id = id, provider = "claude-desktop-code", title = "Made-up chat", canMessage = true)
+            ChatScreen(api, "", id, row, listOf(row), onBack = {}, requestModel = model)
+        }
+    }
+
+    private fun waitFor(condition: () -> Boolean) = compose.waitUntil(20_000) {
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        condition()
+    }
+    private fun shown(text: String) = compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+    private val field get() = compose.onNode(hasSetTextAction())
+    private fun waitForField(text: String) = waitFor { field.fetchSemanticsNode().config[SemanticsProperties.EditableText].text == text }
+    private fun send(label: String = "Send") = compose.onNodeWithContentDescription(label).performClick()
+    private fun reopen(id: String?) {
+        open.value = id
+        compose.waitForIdle()
+    }
+
+    @Test fun aDraftStaysForItsRowOverBackAndRotation() {
+        val rotation = StateRestorationTester(compose)
+        rotation.setContent { OpenChat() }
+        field.performTextInput("Half a message")
+        rotation.emulateSavedInstanceStateRestore()
+        waitForField("Half a message")
+        reopen(null)
+        reopen("local_2")
+        waitForField("")
+        reopen("local_1")
+        waitForField("Half a message")
+        send()
+        waitFor { shown(MESSAGE_SENT) }
+        reopen(null)
+        reopen("local_1")
+        waitForField("")
+        assertFalse(shown(MESSAGE_SENT))
+    }
+
+    @Test fun aSendThatFailsWhileTheChatIsClosedComesBackWithRetryAndTheSameId() {
+        val gate = CountDownLatch(1)
+        messageReply = {
+            gate.await(20, TimeUnit.SECONDS)
+            MockResponse().setResponseCode(500).setBody("{}")
+        }
+        compose.setContent { OpenChat() }
+        field.performTextInput("Send me once")
+        send()
+        waitFor { messages.size == 1 }
+        reopen(null)
+        gate.countDown()
+        waitFor { model.chats.draft("", "local_1").composer.status == ComposerStatus.Failed }
+        messageReply = { MockResponse().setBody("""{"sent":true}""") }
+        reopen("local_1")
+        waitForField("Send me once")
+        send("Retry")
+        waitFor { shown(MESSAGE_SENT) }
+        assertEquals(2, messages.size)
+        assertEquals(messages[0]["messageId"]!!.jsonPrimitive.content, messages[1]["messageId"]!!.jsonPrimitive.content)
+    }
+
+    @Test fun aRemovedPairingLeavesNoText() {
+        val chats = model.chats
+        chats.draft("", "local_1").composer = Composer("Private words")
+        chats.clear()
+        assertEquals("", chats.draft("", "local_1").composer.draft)
+    }
+}

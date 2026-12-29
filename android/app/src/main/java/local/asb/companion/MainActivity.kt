@@ -265,11 +265,13 @@ private fun PairedApp(
         })
         val unpair = {
             sessionsModel.viewModelScope.cancel()
+            sessionsModel.chats.clear()
             onUnpair()
         }
         // Chat and Usage read from the engine that supplied the dashboard.
         val sessionState = sessionsModel.state.collectAsStateWithLifecycle().value
         val engine = sessionState.engine
+        LaunchedEffect(sessionState.revoked) { if (sessionState.revoked) sessionsModel.chats.clear() }
         SessionDashboardPoll(sessionsModel)
         val shown = when {
             sessionState.revoked -> Screen.SESSIONS
