@@ -227,7 +227,10 @@ app, model, provider, and session, with prices in the top bar. It starts on
 **All time**, or every 2 seconds while the scan runs or prices load. The app
 keeps the last report of each machine and period in memory, so it shows at once
 the next time, and a report with no change is not sent again. Unpair clears these
-reports. An older PC
+reports. While another period loads for the first time, the old page stays at
+half opacity, and TalkBack reads `Loading usage, 7 days` instead of its rows. An
+error of the new period replaces the old page. The row bars move to their new
+share in 200 ms; the ring, the chart, and the numbers change at once. An older PC
 can show `This PC runs an older ASB. Update ASB on the PC to see All time.`
 The agent-to-agent **Messages** window is available on the PC board only.
 

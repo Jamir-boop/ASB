@@ -1,6 +1,8 @@
 package local.asb.companion.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -62,13 +64,16 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -167,6 +172,16 @@ fun UsageScreen(api: AsbApi, engine: String, onBack: () -> Unit) {
     var off by rememberSaveable { mutableStateOf(listOf<String>()) }
     var reply by remember(engine, period) { mutableStateOf(api.knownUsage(period, engine)) }
     var error by remember(engine, period) { mutableStateOf<String?>(null) }
+    // The page of the period before; it stays while a period with no report in memory loads, and an error replaces it.
+    var previous by remember(engine) { mutableStateOf<ActivityUsage?>(null) }
+    val current = reply ?: previous.takeIf { error == null }
+    val old = reply == null && current != null
+    val choose = { value: String ->
+        if (value != period) {
+            previous = current?.takeIf { it.records.isNotEmpty() }
+            period = value
+        }
+    }
     var attempt by remember { mutableIntStateOf(0) }
     PollWhileResumed(api, engine, period, attempt, intervalMs = { usageRefreshMs(reply) }) {
         try {
@@ -177,12 +192,11 @@ fun UsageScreen(api: AsbApi, engine: String, onBack: () -> Unit) {
         }
     }
     Scaffold(contentWindowInsets = SafeContentInsets, topBar = {
-        ActivityTopBar("Usage", onBack, subtitle = reply?.let { pricesText(it.prices) }.orEmpty())
+        ActivityTopBar("Usage", onBack, subtitle = current?.let { pricesText(it.prices) }.orEmpty())
     }) { padding ->
         val pageScroll = rememberScrollState()
         Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding), contentAlignment = Alignment.TopCenter) {
             Column(Modifier.widthIn(max = 840.dp).fillMaxWidth().verticalScroll(pageScroll)) {
-                val current = reply
                 val machineIds = current?.machines?.map { it.machineId }.orEmpty()
                 val offSet = off.toSet().intersect(machineIds.toSet())
                 // The error page and the empty page disable the metric choice and the machine chips.
@@ -190,13 +204,13 @@ fun UsageScreen(api: AsbApi, engine: String, onBack: () -> Unit) {
                 Column(Modifier.fillMaxWidth().background(colors.background).padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     ChoiceRow(USAGE_PERIODS.map { it to periodShortLabel(it) }, period,
-                        descriptions = USAGE_PERIODS.associateWith { periodLabel(it) }) { period = it }
+                        descriptions = USAGE_PERIODS.associateWith { periodLabel(it) }, onSelect = choose)
                     ChoiceRow(listOf(Metric.COST.name to "Cost", Metric.TOKENS.name to "Tokens"), metric.name,
                         Modifier.width(168.dp), enabled = !statePage) { metric = Metric.valueOf(it) }
                     if (current != null) {
                         val onCount = machineIds.count { it !in offSet }
                         // The chips have their own row under the metric choice and wrap to more lines, so no chip is cut at the edge.
-                        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FlowRow(Modifier.fillMaxWidth().alpha(if (old) .5f else 1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             current.machines.forEachIndexed { index, machine ->
                                 val on = machine.machineId !in offSet
                                 Box(Modifier.heightIn(min = 48.dp).toggleable(value = on, enabled = !statePage && !(on && onCount == 1),
@@ -209,18 +223,26 @@ fun UsageScreen(api: AsbApi, engine: String, onBack: () -> Unit) {
                         }
                     }
                     if (current != null) {
-                        scanText(current.scan).takeIf { it.isNotEmpty() }?.let { Text(it, fontSize = 12.sp, color = colors.muted) }
+                        scanText(current.scan).takeIf { it.isNotEmpty() }?.let {
+                            Text(it, if (old) Modifier.alpha(.5f).clearAndSetSemantics {} else Modifier, fontSize = 12.sp, color = colors.muted)
+                        }
                     }
                 }
                 HorizontalDivider(thickness = 1.dp, color = colors.divider)
                 when {
                     current == null && error != null -> ActivityError(error.orEmpty(), colors) { attempt++ }
                     current == null -> ActivityLoading()
-                    current.records.isEmpty() -> UsageEmpty(period, colors) { period = "all" }
+                    current.records.isEmpty() -> UsageEmpty(period, colors) { choose("all") }
                     else -> {
                         error?.let { Text(it, fontSize = 12.sp, color = colors.muted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) }
                         val totals = remember(current, offSet) { usageTotals(current, offSet) }
-                        UsageContent(current, totals, metric, byMachine, { byMachine = it }, colors, pageScroll)
+                        // TalkBack hears that the new period loads, not the rows of the old one.
+                        Box(if (old) Modifier.alpha(.5f).clearAndSetSemantics {
+                            contentDescription = "Loading usage, ${periodLabel(period)}"
+                            liveRegion = LiveRegionMode.Polite
+                        } else Modifier) {
+                            UsageContent(current, totals, metric, byMachine, { byMachine = it }, colors, pageScroll)
+                        }
                     }
                 }
             }
@@ -243,17 +265,19 @@ private fun UsageContent(reply: ActivityUsage, totals: UsageTotals, metric: Metr
     onSplit: (Boolean) -> Unit, colors: ActivityColors, pageScroll: ScrollState) {
     val hues = remember(reply, colors) { reply.machines.mapIndexed { i, m -> m.machineId to colors.hue(i) }.toMap() }
     val machines = remember(reply) { reply.machines.associateBy { it.machineId } }
+    val reduced = rememberReducedMotion()
     Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 16.dp, bottom = 32.dp)) {
         RoundChart(reply, totals, metric, colors)
         Spacer(Modifier.height(16.dp))
         SectionTitle("Machines", colors)
-        for (row in machineRows(totals, metric, reply)) {
+        // The key keeps each bar with its row, because the order can change with the period and the metric.
+        for (row in machineRows(totals, metric, reply)) key(row.key) {
             val machine = machines[row.key]
-            UsageRowView(row, metric, colors, sub = machine?.let(::machineStateLine),
+            UsageRowView(row, metric, colors, reduced, sub = machine?.let(::machineStateLine),
                 spoken = listOf(machine?.name.orEmpty(), machine?.let(::machineStateLine).orEmpty(), rowWord(row) ?: formatValue(row.value, metric),
-                    if (rowWord(row) == null) formatShare(row.share) else "", appSplit(row, metric)).filter { it.isNotEmpty() }.joinToString(", "), bar = {
+                    if (rowWord(row) == null) formatShare(row.share) else "", appSplit(row, metric)).filter { it.isNotEmpty() }.joinToString(", "), bar = { width ->
                 val segments = row.segments.filter { it.second > 0 }
-                Row(Modifier.fillMaxWidth(row.share.toFloat().coerceIn(0f, 1f)).height(10.dp), horizontalArrangement = Arrangement.spacedBy(1.dp)) {
+                Row(width.height(10.dp), horizontalArrangement = Arrangement.spacedBy(1.dp)) {
                     for ((app, value) in segments) Box(Modifier.weight(value.toFloat()).height(10.dp)
                         .background(appColor(app, colors), RoundedCornerShape(2.dp)))
                 }
@@ -265,10 +289,9 @@ private fun UsageContent(reply: ActivityUsage, totals: UsageTotals, metric: Metr
         }
         Spacer(Modifier.height(20.dp))
         SectionTitle("Apps", colors)
-        for (row in appRows(totals, metric)) {
-            UsageRowView(row, metric, colors, sub = null, bar = {
-                Box(Modifier.fillMaxWidth(row.share.toFloat().coerceIn(0f, 1f)).height(10.dp)
-                    .background(appColor(row.key, colors), RoundedCornerShape(2.dp)))
+        for (row in appRows(totals, metric)) key(row.key) {
+            UsageRowView(row, metric, colors, reduced, sub = null, bar = { width ->
+                Box(width.height(10.dp).background(appColor(row.key, colors), RoundedCornerShape(2.dp)))
             }) {
                 Icon(painterResource(appMark(row.key)), contentDescription = null, tint = colors.text, modifier = Modifier.size(14.dp))
                 Text(appLabel(row.key), fontSize = 13.sp, color = colors.text,
@@ -277,10 +300,9 @@ private fun UsageContent(reply: ActivityUsage, totals: UsageTotals, metric: Metr
         }
         Spacer(Modifier.height(20.dp))
         SectionTitle("Providers", colors)
-        for (row in makerRows(totals, metric)) {
-            UsageRowView(row, metric, colors, sub = null, bar = {
-                Box(Modifier.fillMaxWidth(row.share.toFloat().coerceIn(0f, 1f)).height(10.dp)
-                    .background(colors.accent, RoundedCornerShape(2.dp)))
+        for (row in makerRows(totals, metric)) key(row.key) {
+            UsageRowView(row, metric, colors, reduced, sub = null, bar = { width ->
+                Box(width.height(10.dp).background(colors.accent, RoundedCornerShape(2.dp)))
             }) {
                 Text(row.key, fontSize = 13.sp, color = colors.text,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -324,8 +346,8 @@ private fun UsageContent(reply: ActivityUsage, totals: UsageTotals, metric: Metr
 }
 
 @Composable
-private fun UsageRowView(row: UsageRow, metric: Metric, colors: ActivityColors, sub: String?, bar: @Composable () -> Unit,
-    spoken: String? = null, name: @Composable () -> Unit) {
+private fun UsageRowView(row: UsageRow, metric: Metric, colors: ActivityColors, reduced: Boolean, sub: String?,
+    bar: @Composable (width: Modifier) -> Unit, spoken: String? = null, name: @Composable () -> Unit) {
     val shareStyle = LocalTextStyle.current.merge(TextStyle(fontSize = 12.sp))
     val shareWidth = shareColumnWidth(shareStyle)
     Column {
@@ -339,12 +361,21 @@ private fun UsageRowView(row: UsageRow, metric: Metric, colors: ActivityColors, 
                     name()
                 }
                 // The track starts 1 dp after the filled part, so a background-colored gap separates them.
-                val fraction = row.share.toFloat().coerceIn(0f, 1f)
+                val share = row.share.toFloat().coerceIn(0f, 1f)
+                val moving = animateFloatAsState(share, tween(200), label = "usage-share")
+                // Read in layout and draw only, so a moving bar does not compose the row again.
+                val fraction = { if (reduced) share else moving.value }
                 Box(Modifier.weight(1f).height(10.dp).drawBehind {
-                    val start = trackStart(size.width, fraction, 1.dp.toPx())
+                    val start = trackStart(size.width, fraction(), 1.dp.toPx())
                     if (start < size.width) drawRoundRect(colors.track, Offset(start, 0f), Size(size.width - start, size.height),
                         CornerRadius(2.dp.toPx()))
-                }) { bar() }
+                }) {
+                    bar(Modifier.layout { measurable, constraints ->
+                        val width = (constraints.maxWidth * fraction()).roundToInt()
+                        val filled = measurable.measure(constraints.copy(minWidth = width, maxWidth = width))
+                        layout(filled.width, filled.height) { filled.place(0, 0) }
+                    })
+                }
                 val word = rowWord(row)
                 Text(word ?: formatValue(row.value, metric), fontSize = 13.sp, style = figures,
                     color = if (word != null) colors.muted else colors.text, textAlign = TextAlign.End,
