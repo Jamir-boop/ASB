@@ -691,7 +691,8 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
         // The files stay longer than this screen, so they hold the application and not the activity.
         if (uris.isNotEmpty()) chats.scope.launch {
             val picked = resolvePickedUris(context.applicationContext, uris)
-            draft.attach(api, picked, clock)
+            // Asked for again: a chat that closed meanwhile dropped its empty draft.
+            chats.draft(engine, id).attach(api, picked, clock)
         }
     }
     // System photo picker (images) and document picker (other types): no storage permission, no camera in v1.
@@ -932,6 +933,7 @@ internal suspend fun glideToEnd(list: LazyListState) {
     val screen = list.layoutInfo.viewportSize.height.toFloat()
     // The list knows no size of an item that it has not laid out yet, so measure the way: go there and back in the same frame.
     val rest = list.scrollBy(screen)
+    if (rest == 0f) return
     if (list.canScrollForward) scrollToEnd(list)
     list.scrollBy(-rest)
     list.animateScrollBy(rest, tween(200))
