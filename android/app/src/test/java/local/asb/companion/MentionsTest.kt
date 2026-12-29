@@ -150,6 +150,28 @@ class MentionsTest {
         assertEquals(3, MENTION_GIVE_UP)
     }
 
+    @Test fun moreLettersAfterAGiveUpDoNotSearchTheListAgain() {
+        var reads = 0
+        val rows = object : AbstractList<Thread>() {
+            private val row = row("cl/1", "Alpha", "asb:1/a")
+            override val size get() = 1
+            override fun get(index: Int) = row.also { reads++ }
+        }
+        var state = Mention()
+        fun type(text: String) { state = mentionAfterEdit(state, text, text.length, rows) }
+        for (text in listOf("@Al", "@Alz", "@Alzz", "@Alzzz")) type(text)
+        assertFalse(state.open)
+        val searched = reads
+        for (text in listOf("@Alzzz ", "@Alzzz and", "@Alzzz and more")) type(text)
+        assertFalse(state.open)
+        assertEquals(searched, reads)
+        // Another token, and a corrected one, search again.
+        type("@Alzzz and @Al")
+        assertTrue(state.shown)
+        type("@Al")
+        assertTrue(state.shown)
+    }
+
     @Test fun aRowWithoutAReferenceIsNeverListedAndAMemberMatchesItsMachine() {
         val rows = listOf(
             row("cl/1", "Alpha", ""),

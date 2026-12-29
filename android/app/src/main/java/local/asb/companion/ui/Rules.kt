@@ -68,6 +68,9 @@ private val casefoldMappings by lazy {
     }
 }
 
+/** Reads the case-fold table, so the first letter of a search does not wait for it on the main thread. */
+internal fun loadCasefold() { casefoldMappings }
+
 internal fun casefold(value: String): String = buildString {
     value.codePoints().forEach { codePoint ->
         val mapping = casefoldMappings[codePoint]

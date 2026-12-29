@@ -98,6 +98,8 @@ data class Mention(
     val note: String = "",
     /** How many sessions matched before the cut to [MENTION_MAX]. */
     val total: Int = 0,
+    /** The `@` token (see [mentionQuery]) at which the list gave up: with more letters it has no match either. */
+    val gaveUp: Pair<Int, String>? = null,
 ) {
     val open: Boolean get() = start >= 0
 
@@ -178,7 +180,8 @@ internal fun mentionMatches(rows: List<Thread>, query: String): List<MentionItem
 
 /**
  * The mention state after an edit or a cursor move of [text] at [cursor]: the list of [rows] for its query, kept through a
- * query with no match until it is [MENTION_GIVE_UP] characters past the last match. A picked token stays closed.
+ * query with no match until it is [MENTION_GIVE_UP] characters past the last match. After that, more letters of the same token
+ * do not search [rows] again. A picked token stays closed.
  */
 fun mentionAfterEdit(mention: Mention, text: String, cursor: Int, rows: List<Thread>): Mention {
     // A picked token is plain text for good; its mark stays while the text still holds it.
@@ -186,11 +189,14 @@ fun mentionAfterEdit(mention: Mention, text: String, cursor: Int, rows: List<Thr
     val token = mentionQuery(text, cursor)
     if (token == null || (picked.isNotEmpty() && text.startsWith(picked, token.first))) return Mention(pickedToken = picked)
     val (at, query) = token
+    mention.gaveUp?.let { (start, tried) ->
+        if (at == start && query.startsWith(tried)) return Mention(pickedToken = picked, gaveUp = mention.gaveUp)
+    }
     val matches = mentionMatches(rows, query)
     val items = matches.take(MENTION_MAX)
     if (items.isEmpty()) {
         val matchedAt = if (at == mention.start) mention.matchedAt else query.length
-        return if (query.length - matchedAt >= MENTION_GIVE_UP) Mention(pickedToken = picked)
+        return if (query.length - matchedAt >= MENTION_GIVE_UP) Mention(pickedToken = picked, gaveUp = token)
         else Mention(at, cursor, query, matchedAt, pickedToken = picked)
     }
     return Mention(at, cursor, query, query.length, items, pickedToken = picked, total = matches.size)
