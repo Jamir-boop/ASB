@@ -167,8 +167,12 @@ home network address, and an existing pairing keeps its saved address. After
 each successful hello, the app saves the address list that the PC sends.
 
 A read (dashboard or hello) first uses the last address that answered. When
-that address does not answer, the app tries the other addresses in this order:
-home network, ZeroTier, Tailscale. Each address gets 3 seconds to connect. An
+that address does not connect in 300 ms, the app also tries the next address, in
+this order: home network, ZeroTier, Tailscale. The first address that connects
+gets the request, and the other tries stop. A slow reply starts no second
+request. Each address gets 3 seconds to connect. When the app uses ZeroTier or
+Tailscale, it checks the home network address in the background once a minute.
+When that address answers, the app uses it for the next request. An
 action or a setting goes to one address only. The app never sends it again to
 another address, so an action cannot run two times. The pairing request has no
 token and tries the addresses of the pairing link in the same order, like a read.
@@ -204,8 +208,8 @@ the PC and on the phone to use ASB away from home.
 In a machine group, the phone learns the other ASB engines of the group from
 hello. When the paired PC does not answer, the app uses another engine of the
 group, with the same token and the pinned certificate of that engine. While it
-uses another engine, it checks the paired PC once a minute and goes back to it
-when it answers again. An action goes only to the engine that showed the list.
+uses another engine, it checks the paired PC in the background once a minute and
+goes back to it when it answers again. The list does not wait for this check. An action goes only to the engine that showed the list.
 Cards of sessions on another machine and CLI sessions are view only: they show
 the machine name or `CLI` before the age, and a tap says where the session
 runs. Settings > Connection lists the machines with Online or Offline and marks

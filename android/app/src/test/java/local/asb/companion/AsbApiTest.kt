@@ -2,6 +2,7 @@ package local.asb.companion
 
 import java.io.ByteArrayOutputStream
 import java.net.InetAddress
+import java.net.ServerSocket
 import java.util.concurrent.TimeUnit
 import java.util.zip.GZIPOutputStream
 import kotlinx.coroutines.Dispatchers
@@ -264,7 +265,11 @@ class AsbApiTest {
     // All endpoints share one port; nothing listens on 127.0.0.2 or 127.0.0.3 unless a test starts a second server there.
     private fun paths(vararg endpoints: Pair<String, String>) = MemoryPaths(endpoints.map { Endpoint(it.first, it.second) })
 
-    private fun api(paths: MemoryPaths) = AsbApi(paths, server.port, fingerprint, token)
+    // A refused address gives way to the next one at once, so only a test of the race itself needs a short step.
+    private fun api(paths: MemoryPaths, nextAddressMs: Long = 10_000, clock: () -> Long = { 0L }) =
+        AsbApi(paths, server.port, fingerprint, token, clock = clock, nextAddressMs = nextAddressMs)
+
+    private suspend fun await(condition: () -> Boolean) = withTimeout(5_000) { while (!condition()) delay(5) }
 
     // The same PC on a second address: the same certificate and the same port.
     private fun second(): MockWebServer {
@@ -288,8 +293,8 @@ class AsbApiTest {
     @Test fun currentEndpointIsTriedFirstAndAResetStartsAtTheTop() = runBlocking {
         val other = second()
         try {
-            val paths = paths("lan" to "127.0.0.2", "zerotier" to "127.0.0.1")
-            paths.current = Endpoint("zerotier", "127.0.0.1")
+            val paths = paths("zerotier" to "127.0.0.2", "tailscale" to "127.0.0.1")
+            paths.current = Endpoint("tailscale", "127.0.0.1")
             server.enqueue(MockResponse().setBody(hello))
             api(paths).hello()
             assertEquals(0, other.requestCount)
@@ -299,8 +304,69 @@ class AsbApiTest {
             assertEquals(1, other.requestCount)
             assertEquals(1, server.requestCount)
             // An HTTP answer is from the paired PC, so it does not walk on to the next endpoint.
-            assertEquals(Endpoint("lan", "127.0.0.2"), paths.current)
+            assertEquals(Endpoint("zerotier", "127.0.0.2"), paths.current)
         } finally { other.shutdown() }
+    }
+
+    @Test fun aSilentAddressDoesNotHoldUpTheNextOne() = runBlocking {
+        // The home address takes the connection but never finishes TLS, as a PC that is still waking up.
+        ServerSocket(server.port, 5, InetAddress.getByName("127.0.0.2")).use {
+            val paths = paths("lan" to "127.0.0.2", "zerotier" to "127.0.0.1")
+            server.enqueue(MockResponse().setBody(hello))
+            withTimeout(10_000) { api(paths, nextAddressMs = 20).hello() }
+            assertEquals(Endpoint("zerotier", "127.0.0.1"), paths.current)
+            assertEquals(1, server.requestCount)
+        }
+    }
+
+    @Test fun aSlowReplyOfAConnectedAddressStartsNoSecondRequest() = runBlocking {
+        val other = second()
+        try {
+            server.enqueue(MockResponse().setBody(hello))
+            api().hello()
+            // The connection above is in the pool, so the home address wins at once; its reply takes longer than the step.
+            val paths = paths("lan" to "127.0.0.1", "zerotier" to "127.0.0.2")
+            server.enqueue(MockResponse().setBody("{}").setHeadersDelay(200, TimeUnit.MILLISECONDS))
+            assertTrue(api(paths, nextAddressMs = 20).dashboard(force = true) is DashboardResult.Fetched)
+            assertEquals(listOf(2, 0), listOf(server.requestCount, other.requestCount))
+            assertEquals(Endpoint("lan", "127.0.0.1"), paths.current)
+        } finally { other.shutdown() }
+    }
+
+    @Test fun anAddressThatFailsAfterItsConnectionGivesWayToTheNextOne() = runBlocking {
+        val other = second()
+        try {
+            val paths = paths("lan" to "127.0.0.1", "zerotier" to "127.0.0.2")
+            server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
+            other.enqueue(MockResponse().setBody("{}"))
+            assertTrue(api(paths).dashboard() is DashboardResult.Fetched)
+            assertEquals(listOf(1, 1), listOf(server.requestCount, other.requestCount))
+            assertEquals(Endpoint("zerotier", "127.0.0.2"), paths.current)
+        } finally { other.shutdown() }
+    }
+
+    @Test fun theHomeNetworkIsCheckedOnceAMinuteAndBecomesTheSavedAddress() = runBlocking {
+        val home = second()
+        try {
+            var now = 0L
+            val zerotier = Endpoint("zerotier", "127.0.0.1")
+            val paths = paths("lan" to "127.0.0.2", "zerotier" to "127.0.0.1").apply { current = zerotier }
+            val api = api(paths) { now }
+            home.enqueue(MockResponse().setResponseCode(500).setBody("{}"))
+            server.enqueue(MockResponse().setBody("{}"))
+            api.dashboard()
+            assertEquals("/phone/v1/hello", withContext(Dispatchers.IO) { home.takeRequest() }.path)
+            now = 59_999
+            server.enqueue(MockResponse().setBody("{}"))
+            api.dashboard()
+            assertEquals(zerotier, paths.current)
+            now = 60_000
+            home.enqueue(MockResponse().setBody(hello))
+            server.enqueue(MockResponse().setBody("{}"))
+            api.dashboard()
+            await { paths.current == Endpoint("lan", "127.0.0.2") }
+            assertEquals(listOf(3, 2), listOf(server.requestCount, home.requestCount))
+        } finally { home.shutdown() }
     }
 
     @Test fun postIsNotSentAgainToAnotherEndpoint() = runBlocking {
@@ -404,7 +470,7 @@ class AsbApiTest {
     private val board = """{"generatedAtMs":1,"threads":[{"id":"one"}]}"""
 
     private fun api(paths: MemoryPaths, engines: MemoryEngines, pin: String = fingerprint, clock: () -> Long = { 0L },
-        onNotPaired: () -> Unit = {}) = AsbApi(paths, server.port, pin, token, engines, clock, onNotPaired)
+        onNotPaired: () -> Unit = {}) = AsbApi(paths, server.port, pin, token, engines, clock, onNotPaired = onNotPaired)
 
     @Test fun anotherEngineAnswersWhenThePairedPcIsDownAndBecomesCurrent() = runBlocking {
         val b = peer("workLP")
@@ -428,32 +494,47 @@ class AsbApiTest {
         assertEquals(c.engine.machineId, engines.current)
     }
 
-    @Test fun onAnotherEngineThePairedPcIsTriedFirstOnceAMinute() = runBlocking {
+    @Test fun onAnotherEngineThePairedPcIsCheckedOnceAMinuteAndTheListNeverWaits() = runBlocking {
         val b = peer("workLP")
         val engines = MemoryEngines(listOf(b.engine), b.engine.machineId, b.engine.addresses.single())
         var now = 0L
         val paths = up
         val api = api(paths, engines, clock = { now })
-        // A new object counts as never tried: the paired PC first.
-        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
-        b.server.enqueue(MockResponse().setBody(board))
-        assertEquals(b.engine.machineId, (api.dashboard() as DashboardResult.Fetched).engine)
-        assertEquals(listOf(1, 1), listOf(server.requestCount, b.server.requestCount))
+        suspend fun readFromB() {
+            b.server.enqueue(MockResponse().setBody(board))
+            assertEquals(b.engine.machineId, (api.dashboard() as DashboardResult.Fetched).engine)
+        }
+        // A new object counts as never checked. The paired PC gives no reply, and the list comes at once.
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        readFromB()
+        assertEquals("/phone/v1/hello", withContext(Dispatchers.IO) { server.takeRequest() }.path)
         now = 59_999
-        b.server.enqueue(MockResponse().setBody(board))
-        assertEquals(b.engine.machineId, (api.dashboard() as DashboardResult.Fetched).engine)
-        assertEquals(listOf(1, 2), listOf(server.requestCount, b.server.requestCount))
+        readFromB()
+        assertEquals(b.engine.machineId, engines.current)
         now = 60_000
+        server.enqueue(MockResponse().setBody(hello))
+        readFromB()
+        await { engines.current == "" }
+        assertEquals(listOf(2, 3), listOf(server.requestCount, b.server.requestCount))
+        assertNull(engines.endpoint)
+        assertEquals(Endpoint("lan", "127.0.0.1"), paths.current)
         server.enqueue(MockResponse().setBody(board))
         assertEquals("", (api.dashboard() as DashboardResult.Fetched).engine)
-        assertEquals(listOf(2, 2), listOf(server.requestCount, b.server.requestCount))
-        assertEquals(listOf("", null), listOf(engines.current, engines.endpoint))
-        assertEquals(Endpoint("lan", "127.0.0.1"), paths.current)
-        // Another new object on the other engine goes to the paired PC first again.
-        engines.current = b.engine.machineId
-        server.enqueue(MockResponse().setBody(board))
-        assertEquals("", (api(up, engines).dashboard() as DashboardResult.Fetched).engine)
-        assertEquals(2, b.server.requestCount)
+        assertEquals(3, b.server.requestCount)
+    }
+
+    @Test fun aPairedPcThatRemovedThePhoneIsUsedAgainSoTheNextReadEndsThePairing() = runBlocking {
+        val b = peer("workLP")
+        val engines = MemoryEngines(listOf(b.engine), b.engine.machineId, b.engine.addresses.single())
+        var revoked = false
+        val api = api(up, engines) { revoked = true }
+        b.server.enqueue(MockResponse().setBody(board))
+        repeat(2) { server.enqueue(MockResponse().setResponseCode(401).setBody("{}")) }
+        api.dashboard()
+        await { engines.current == "" }
+        assertFalse(revoked)
+        assertSame(AsbError.NotPaired, failure { api.dashboard() })
+        assertTrue(revoked)
     }
 
     @Test fun eachEngineHasItsOwnPin() = runBlocking {
