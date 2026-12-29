@@ -59,6 +59,8 @@ data class UiState(
     /** The PC switch for message text on the engine on screen; null before a read or from an older PC. */
     val sendText: Boolean? = null,
     val sendTextRead: Boolean = false,
+    /** The rows are from an earlier read of the process; no list read of this model has succeeded yet. */
+    val seeded: Boolean = false,
 )
 
 private const val SEED_MAX_AGE_MS = 120_000L
@@ -82,16 +84,15 @@ class SessionsViewModel(
     lastRows: LiveUpdate? = null,
 ) : ViewModel() {
     private val seed = lastRows?.takeIf { System.currentTimeMillis() - it.atMs in 0 until SEED_MAX_AGE_MS }
-    // lastUpdateMs is the time of that read, so a notification tap still waits for a newer one. sendTextRead stays false, so the
-    // screen still asks for the text switch.
+    // lastUpdateMs is the time of that read, so a notification tap still waits for a newer one. sendTextRead stays false, and
+    // the screen asks for the text switch only after the first good read: a failed hello before it must not end the wait of the tap.
     private val mutableState = MutableStateFlow(UiState(revoked = initiallyRevoked, view = initialView, pet = initialPet,
         dashboard = seed?.let { Dashboard(threads = it.threads) }, engine = seed?.engine.orEmpty(), lastUpdateMs = seed?.atMs ?: 0,
-        sendText = seed?.let { api.knownHello(it.engine)?.sendText }))
+        sendText = seed?.let { api.knownHello(it.engine)?.sendText }, seeded = seed != null))
     val state: StateFlow<UiState> = mutableState.asStateFlow()
     // The first rows of the seed came with no messages, so the messages of the first real read count as seen, not as new.
-    private var seeded = seed != null
     var seenMessages: Set<Message>? = null
-        set(value) { if (!seeded) field = value }
+        set(value) { if (!state.value.seeded) field = value }
     /** The first visible session ("" at the top of the list), so a rotation or a return from Settings can show it again. */
     var anchorId: String? = null
     private val pollMutex = Mutex()
@@ -340,14 +341,11 @@ class SessionsViewModel(
                 reportPoll(ScreenPoll.LIVE)
                 dashboard?.let { showLive(it, engine) }
                 if (result is DashboardResult.Fetched) {
-                    if (seeded) {
-                        seeded = false
-                        seenMessages = result.dashboard.messages.toSet()
-                    }
                     etag = result.etag
                     etagEngine = result.engine
                 }
                 offlineFailures = 0
+                val firstRead = state.value.seeded
                 mutableState.update { old ->
                     val before = old.dashboard?.threads.orEmpty().associate { it.id to it.state }
                     val now = dashboard?.threads.orEmpty().associate { it.id to it.state }
@@ -360,8 +358,9 @@ class SessionsViewModel(
                         // A poll that ends an offline state (a dashboard failure, or an action that could not reach
                         // ASB) clears its stale message; another action error stays for its snackbar until its row error goes.
                         lastError = if (old.offline || old.lastError in (old.actionErrors - kept.keys).values) null else old.lastError,
-                        actionErrors = kept)
+                        actionErrors = kept, seeded = false)
                 }
+                if (firstRead) seenMessages = dashboard?.messages?.toSet()
                 dashboard?.refreshIntervalMs?.takeIf { it == 2000L || it == 5000L } ?: 5000L
             }
         } catch (cause: AsbError) {

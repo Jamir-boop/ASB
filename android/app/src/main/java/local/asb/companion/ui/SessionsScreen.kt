@@ -527,7 +527,7 @@ fun SessionsScreen(
     LaunchedEffect(inspector, inspectorRow) {
         if (inspector != null && inspectorRow == null) inspector = null
     }
-    if (!covered && state.dashboard != null && !state.offline && !state.revoked) {
+    if (!covered && state.dashboard != null && !state.seeded && !state.offline && !state.revoked) {
         val engine = state.engine
         PollWhileResumed(viewModel, engine, intervalMs = { 5_000L }) { viewModel.refreshSendText(engine) }
     }
