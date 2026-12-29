@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -14,7 +15,6 @@ import kotlinx.coroutines.launch
 import local.asb.companion.data.ChatAttachment
 import local.asb.companion.data.ChatTurn
 import local.asb.companion.net.AsbApi
-import local.asb.companion.net.MessageReply
 import local.asb.companion.net.UploadReply
 
 /**
@@ -67,11 +67,17 @@ private const val LAST_READ_LIMIT = 5
 /** The turns of a chat with their ETag, and the older pages before them. */
 internal data class LastRead(val state: ChatState, val history: ChatHistory)
 
-/** The unsent message of one chat, and its send. */
+/** The unsent message of one chat, and its send. One send of a chat runs at a time. */
 internal class ChatDraft(private val scope: CoroutineScope, private val engine: String, private val id: String) {
     var composer by mutableStateOf(Composer())
     var field by mutableStateOf(TextFieldValue())
     var mention by mutableStateOf(Mention())
+    /** The attempt on its way whose text shows as a phone turn, so [composer] is free for the next text. */
+    var outgoing by mutableStateOf<Composer?>(null)
+        private set
+    /** Attempts that the PC refused or did not confirm while [composer] already had a new text. */
+    var unsent by mutableStateOf(emptyList<Composer>())
+        private set
     /** The turns that sends showed at once, until the chat has the real ones. */
     var pending by mutableStateOf(emptyList<ChatTurn>())
         private set
@@ -81,68 +87,105 @@ internal class ChatDraft(private val scope: CoroutineScope, private val engine: 
     /** After a Sent reply the next read goes to the end too, so the new phone turn shows (not after Failed or Refused). */
     var followSendId: String? = null
 
-    val isEmpty: Boolean get() = composer.draft.isEmpty() && composer.attachments.isEmpty() && !composer.locked
+    val sends: Boolean get() = outgoing != null || composer.locked
+    val isEmpty: Boolean get() = !sends && unsent.isEmpty() && composer.draft.isEmpty() && composer.attachments.isEmpty()
 
     fun left() {
         mention = Mention()
-        if (composer.locked) return
-        pending = emptyList()
-        if (composer.status == ComposerStatus.Sent) clearField()
+        if (composer.status == ComposerStatus.Sent) composer = composer.copy(status = ComposerStatus.Ready)
+        if (!sends) pending = emptyList()
     }
 
-    /** Sends the composer. A [readable] chat with the last [turns] shows the text as a phone turn at once. */
-    fun send(api: AsbApi, readable: Boolean, turns: () -> List<ChatTurn>?, clock: () -> Long) {
-        val attempt = composer.sending(clock())
-        composer = attempt
+    /**
+     * Sends [attempt]: the composer, or one of [unsent] again with the message ID that it has. A [readable] chat with the last
+     * [turns] shows the text as a phone turn at once, and the field is empty for the next text. A send-only row has no such turn,
+     * so its text stays in the locked field until the PC answers.
+     */
+    fun send(api: AsbApi, attempt: Composer, readable: Boolean, turns: List<ChatTurn>?, clock: () -> Long) {
+        if (sends) return
+        val started = attempt.sending(clock())
+        // This is display only: the message ID and Retry do not change.
+        val shown = if (readable) pendingPhoneTurn(attempt.draft,
+            attempt.attachments.map { ChatAttachment(it.name, it.size.coerceAtLeast(0)) }, turns) else null
+        val again = attempt in unsent
+        if (again) unsent -= attempt else if (readable) clearField()
+        val freesField = readable || again
+        if (freesField) outgoing = started else composer = started
+        shown?.let { pending += it }
         mention = Mention()
         scope.launch {
-            val fileIds = mutableListOf<String>()
-            for (item in attempt.attachments) {
-                if (item.hasFreshUpload(clock())) {
-                    fileIds += item.uploadedId!!
-                    continue
-                }
-                composer = composer.attachmentProgress(item.key, 0f)
-                val bytes = item.readBytes()
-                if (bytes == null || bytes.isEmpty() || bytes.size > MAX_ATTACHMENT_BYTES) {
-                    composer = composer.uploadFailed(if (bytes != null && bytes.size > MAX_ATTACHMENT_BYTES) ATTACH_TOO_LARGE_LINE
-                        else ATTACH_UPLOAD_FAILED)
-                    return@launch
-                }
-                val uploaded = api.uploadFile(engine, item.name, bytes) { ratio ->
-                    scope.launch { composer = composer.attachmentProgress(item.key, ratio) }
-                }
-                when (uploaded) {
-                    is UploadReply.Uploaded -> {
-                        composer = composer.attachmentUploaded(item.key, uploaded.fileId, clock())
-                        fileIds += uploaded.fileId
-                    }
-                    is UploadReply.Failed -> {
-                        composer = composer.uploadFailed(uploaded.message)
-                        return@launch
-                    }
-                }
-            }
-            // The text shows as a phone turn at once. This is display only: the message ID and Retry do not change.
-            val shown = pendingPhoneTurn(attempt.draft,
-                attempt.attachments.map { ChatAttachment(it.name, it.size.coerceAtLeast(0)) }, turns())
-            if (readable) pending += shown
-            val reply = api.sendMessage(id, attempt.messageId, attempt.draft, engine, fileIds)
-            // A Failed send can still have arrived: a later read shows its turn, and [showsTurns] makes it Sent.
-            if (reply != MessageReply.Sent) pending = pending.filterNot { it === shown }
-            if (reply == MessageReply.Sent) {
-                clearField(ComposerStatus.Sent)
+            val ended = deliver(api, clock)
+            outgoing = null
+            if (ended.status == ComposerStatus.Sent) {
+                if (freesField) noteSent() else clearField(ComposerStatus.Sent)
                 followSendId = attempt.messageId
-            } else composer = composer.replied(reply)
+            } else {
+                // A Failed send can still have arrived: a later read shows its turn, and [showsTurns] makes it Sent.
+                pending = pending.filterNot { it === shown }
+                giveBack(ended)
+            }
             // A not-confirmed send may have arrived: the chat reads at once, so [showsTurns] can show Sent.
-            if (reply !is MessageReply.Refused) refreshAfterSend { readKey++ }
+            if (ended.status != ComposerStatus.Refused) refreshAfterSend { readKey++ }
         }
     }
+
+    fun removeUnsent(attempt: Composer) { unsent -= attempt }
 
     /** The chat shows [turns]: the real turn replaces a pending one, and a not-confirmed message in it is Sent, with no new request. */
     fun showsTurns(turns: List<ChatTurn>) {
         if (pending.isNotEmpty()) pending = pending.filterNot { wanted -> turns.any { chatShowsPending(wanted, it) } }
         if (chatShowsAttempt(composer, composer.attemptAtMs, turns)) clearField(ComposerStatus.Sent)
+        val arrived = unsent.filter { chatShowsAttempt(it, it.attemptAtMs, turns) }
+        if (arrived.isNotEmpty()) {
+            unsent -= arrived.toSet()
+            noteSent()
+        }
+    }
+
+    private suspend fun deliver(api: AsbApi, clock: () -> Long): Composer {
+        val fileIds = mutableListOf<String>()
+        for (item in sending().attachments) {
+            if (item.hasFreshUpload(clock())) {
+                fileIds += item.uploadedId!!
+                continue
+            }
+            changeSending { it.attachmentProgress(item.key, 0f) }
+            val bytes = item.readBytes()
+            if (bytes == null || bytes.isEmpty() || bytes.size > MAX_ATTACHMENT_BYTES) return sending().uploadFailed(
+                if (bytes != null && bytes.size > MAX_ATTACHMENT_BYTES) ATTACH_TOO_LARGE_LINE else ATTACH_UPLOAD_FAILED)
+            val uploaded = api.uploadFile(engine, item.name, bytes) { ratio ->
+                scope.launch { changeSending { it.attachmentProgress(item.key, ratio) } }
+            }
+            when (uploaded) {
+                is UploadReply.Uploaded -> {
+                    changeSending { it.attachmentUploaded(item.key, uploaded.fileId, clock()) }
+                    fileIds += uploaded.fileId
+                }
+                is UploadReply.Failed -> return sending().uploadFailed(uploaded.message)
+            }
+        }
+        val attempt = sending()
+        return attempt.replied(api.sendMessage(id, attempt.messageId, attempt.draft, engine, fileIds))
+    }
+
+    private fun sending(): Composer = outgoing ?: composer
+
+    private fun changeSending(change: (Composer) -> Composer) {
+        outgoing?.let { outgoing = change(it) } ?: run { composer = change(composer) }
+    }
+
+    /** The text of a failed [attempt] goes back into an empty field. With a new text in the field, both texts stay. */
+    private fun giveBack(attempt: Composer) {
+        if (!composer.locked && (composer.draft.isNotBlank() || composer.attachments.isNotEmpty())) unsent += attempt
+        else {
+            composer = attempt
+            field = TextFieldValue(attempt.draft, selection = TextRange(attempt.draft.length))
+        }
+    }
+
+    /** Sent shows over a new text too, but not over its error. */
+    private fun noteSent() {
+        if (composer.status == ComposerStatus.Ready) composer = composer.copy(status = ComposerStatus.Sent)
     }
 
     private fun clearField(status: ComposerStatus = ComposerStatus.Ready) {

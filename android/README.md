@@ -294,9 +294,13 @@ has one rounded field at the bottom. It grows up to 6 lines. The empty field
 shows `Write a message`, or `Write a message (not the answer)` while a question
 is open. The round `Send` button on the right shows a send arrow. For `Retry`,
 it shows a refresh icon. The keyboard stays open after `Send`. In a readable
-chat, the text shows at once as a phone turn. The turn from the PC replaces it
-when it arrives. If the send fails or the PC refuses it, the temporary turn goes
-away. The send limit is
+chat, the text shows at once as a phone turn and the field is empty, so you can
+write the next message. `Send` waits until the PC answers. A session with no chat to
+read keeps the text in the field until then. The turn from the PC
+replaces the temporary turn when it arrives. If the send fails or the PC refuses
+it, the temporary turn goes away and the text comes back to the field. If the
+field already has a new text, both stay: the earlier message shows above the
+field with its error, `Retry`, and a remove button. The send limit is
 12,000 code points (4,000 for Antigravity CLI). At 90% of the limit, the field
 shows a count, for example `10,800 / 12,000`. At the limit, the count adds
 `· Limit reached` in the error color and TalkBack says `12,000 character limit reached`
@@ -319,7 +323,7 @@ shows up to five notes for 24 hours, newest last. TalkBack reads each note as on
 Failed and refused states show in the error color: `Delivery not confirmed. Retry
 will not send a duplicate.` (or the PC's `error` text when the reply has one)
 after a network error, a timeout, a 5xx, or a 409 `This message is being sent.`,
-because the message can have arrived (Retry keeps the draft and its message ID, so
+because the message can have arrived (Retry keeps the text and its message ID, so
 the session gets it only once). After such a reply the chat reads again at once and
 after 2 s. If a later chat read shows a phone turn with the same
 text, from the time of the send or later, the composer shows `Sent.` and clears the

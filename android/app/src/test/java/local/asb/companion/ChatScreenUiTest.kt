@@ -396,7 +396,7 @@ class ChatScreenUiTest {
         assertEquals(1, messages.size)
     }
 
-    @Test fun pendingTurnShowsBeforeSentKeepsTheFieldAndGoesWhenTheChatHasTheTurn() {
+    @Test fun pendingTurnShowsBeforeSentFreesTheFieldAndGoesWhenTheChatHasTheTurn() {
         // A slow send, to see the screen while the reply is on its way. A known hello, as when the list was open before the chat.
         chatBody = textChat
         runBlocking { api.hello("") }
@@ -409,12 +409,14 @@ class ChatScreenUiTest {
         field.performTextInput("Phone fast")
         compose.onNodeWithContentDescription("Send").performClick()
         compose.waitUntil(20_000) { textShown(MESSAGE_SENDING) && youLabels() == owned + 1 }
-        // The field is still enabled, so the keyboard stays open. Its lock still holds, and Send cannot send twice.
-        field.assertIsEnabled().assertTextContains("Phone fast")
+        // The field is enabled, so the keyboard stays open. It takes the next text, and Send waits for the answer.
+        field.assertIsEnabled().assertTextContains("")
+        field.performTextInput("Next")
+        compose.waitUntil(20_000) { textShown("Next") }
         compose.onNodeWithContentDescription("Send").assertIsNotEnabled()
-        field.performTextInput("X")
-        field.assertTextContains("Phone fast")
         compose.waitUntil(20_000) { textShown(MESSAGE_SENT) && chatCalls.get() >= 2 }
+        field.assertTextContains("Next")
+        compose.onNodeWithContentDescription("Send").assertIsEnabled()
         assertEquals(1, helloCalls.get())
         assertEquals(1, messages.size)
         assertTrue(textShown("Phone fast"))

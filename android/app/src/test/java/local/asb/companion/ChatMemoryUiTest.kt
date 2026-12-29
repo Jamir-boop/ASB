@@ -125,6 +125,35 @@ class ChatMemoryUiTest {
         assertEquals(messages[0]["messageId"]!!.jsonPrimitive.content, messages[1]["messageId"]!!.jsonPrimitive.content)
     }
 
+    @Test fun aRefusedMessageAndANewTextBothStayAndRetryKeepsTheMessageId() {
+        val gate = CountDownLatch(1)
+        messageReply = {
+            gate.await(20, TimeUnit.SECONDS)
+            MockResponse().setResponseCode(429).setBody("""{"error":"Too many messages. Try again in a minute."}""")
+        }
+        compose.setContent { OpenChat() }
+        field.performTextInput("First text")
+        send()
+        waitFor { messages.size == 1 }
+        waitForField("")
+        field.performTextInput("Second text")
+        gate.countDown()
+        waitFor { shown("Too many messages. Try again in a minute.") }
+        waitForField("Second text")
+        assertTrue(shown("First text"))
+        messageReply = { MockResponse().setBody("""{"sent":true}""") }
+        send("Retry the earlier message")
+        waitFor { shown(MESSAGE_SENT) }
+        waitForField("Second text")
+        send()
+        waitFor { messages.size == 3 }
+        assertEquals(listOf("First text", "First text", "Second text"), messages.map { it["text"]!!.jsonPrimitive.content })
+        val ids = messages.map { it["messageId"]!!.jsonPrimitive.content }
+        assertEquals(ids[0], ids[1])
+        assertNotEquals(ids[1], ids[2])
+        compose.onNodeWithContentDescription("Retry the earlier message").assertDoesNotExist()
+    }
+
     private fun turns(range: IntRange) = range.joinToString(",", """{"turns":[""", """],"more":false}""") {
         """{"role":"assistant","text":"Made-up reply $it","atMs":$it,"cut":false}"""
     }

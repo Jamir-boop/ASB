@@ -255,7 +255,8 @@ internal fun composerHint(messageLabel: String): String = messageLabel.replace("
 /**
  * The composer at the bottom of the chat: the mention list, the counter and status lines, and the input row (the multi-line
  * field with its Attach button, and Send). [field] is the field's value with its cursor, which the mention list reads;
- * [onPick] inserts a mention of one item, and [onDismissMention] closes the list.
+ * [onPick] inserts a mention of one item, and [onDismissMention] closes the list. While a message is [sending], the field takes the
+ * next text and Send waits. [unsent] messages show above the field, each with its error and its own Retry.
  */
 @Composable
 internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFieldValue, mention: Mention,
@@ -264,7 +265,8 @@ internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFi
     attach: Boolean = false, onAttach: (AttachmentKind) -> Unit = {}, onRemoveAttachment: (String) -> Unit = {},
     onDismissMention: () -> Unit = {}, showRefusalOpen: Boolean = false, openingOnPc: Boolean = false,
     openOnPcNote: String = "", onOpenOnPc: () -> Unit = {}, cannotReachPc: Boolean = false,
-    messageLabel: String = "Message", modifier: Modifier = Modifier) {
+    messageLabel: String = "Message", sending: Boolean = composer.locked, unsent: List<Composer> = emptyList(),
+    onRetryUnsent: (Composer) -> Unit = {}, onRemoveUnsent: (Composer) -> Unit = {}, modifier: Modifier = Modifier) {
     val colors = activityColors()
     val disabledSend = remember(colors) { disabledSendButtonColors(colors) }
     var attachMenu by remember { mutableStateOf(false) }
@@ -285,6 +287,7 @@ internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFi
         .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (mention.shown) MentionList(mention, colors, onPick, onDismissMention)
+        for (attempt in unsent) UnsentMessage(attempt, !sending, colors, { onRetryUnsent(attempt) }, { onRemoveUnsent(attempt) })
         if (composer.draftCut) {
             Text(DRAFT_CUT_NOTICE, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp, color = colors.error,
                 modifier = plate.semantics { liveRegion = LiveRegionMode.Polite })
@@ -310,8 +313,8 @@ internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFi
             color = colors.muted, modifier = plate.semantics { liveRegion = LiveRegionMode.Polite })
         if (mention.note.isNotEmpty()) Text(mention.note, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp,
             color = colors.muted, modifier = plate.semantics { liveRegion = LiveRegionMode.Polite })
-        composer.note(working, atPrompt)?.let { note ->
-            if (composer.noteIsError()) {
+        (if (sending) MESSAGE_SENDING else composer.note(working, atPrompt))?.let { note ->
+            if (!sending && composer.noteIsError()) {
                 Text(note, fontSize = 13.sp, lineHeight = 20.sp, color = colors.error,
                     modifier = plate.semantics { liveRegion = LiveRegionMode.Polite })
             } else {
@@ -319,7 +322,7 @@ internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFi
                     modifier = plate.semantics { liveRegion = LiveRegionMode.Polite })
             }
         }
-        if (!reduced && composer.status == ComposerStatus.Sending && composer.attachments.none { it.progress != null }) {
+        if (!reduced && sending && composer.attachments.none { it.progress != null }) {
             LinearProgressIndicator(
                 modifier = Modifier.fillMaxWidth().height(2.dp),
                 color = colors.accent,
@@ -346,8 +349,8 @@ internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFi
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.text)
             val fieldShape = RoundedCornerShape(24.dp)
-            // Not disabled while Sending: a disabled field ends the input session and hides the keyboard at each Send. A key typed
-            // meanwhile is dropped (Composer.type returns the locked composer, and chatEdit puts the draft back).
+            // Not disabled while Sending: a disabled field ends the input session and hides the keyboard at each Send. On a send-only
+            // row a key typed meanwhile is dropped (Composer.type returns the locked composer, and chatEdit puts the draft back).
             BasicTextField(
                 value = field,
                 onValueChange = onField,
@@ -390,7 +393,7 @@ internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFi
                 },
             )
             val retry = composer.status == ComposerStatus.Failed
-            val canSend = composer.canSend(limit)
+            val canSend = !sending && composer.canSend(limit)
             val sendFill = sendColor(if (!canSend) disabledSend.container else if (refusalOpen) colors.background else colors.accent, reduced)
             val sendLabel = sendColor(if (!canSend) disabledSend.content else if (refusalOpen) colors.accent else colors.background, reduced)
             FilledIconButton(onClick = onSend, enabled = canSend, shape = CircleShape,
@@ -403,6 +406,28 @@ internal fun MessageComposer(composer: Composer, working: Boolean, field: TextFi
                 Icon(if (retry) Icons.Default.Refresh else Icons.AutoMirrored.Filled.Send,
                     contentDescription = if (retry) "Retry" else "Send", modifier = Modifier.size(22.dp))
             }
+        }
+    }
+}
+
+/** A message that did not go out while the owner wrote a new one: its words, why, Retry with the same message ID, and Remove. */
+@Composable
+private fun UnsentMessage(attempt: Composer, canRetry: Boolean, colors: ActivityColors, onRetry: () -> Unit, onRemove: () -> Unit) {
+    Row(Modifier.fillMaxWidth().background(colors.background, RoundedCornerShape(8.dp)).padding(start = 8.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {
+            Text(attempt.draft.trim().ifEmpty { attempt.attachments.joinToString { it.name } }, fontSize = 12.sp, lineHeight = 18.sp,
+                letterSpacing = 0.sp, color = colors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            attempt.note(working = false)?.let {
+                Text(it, fontSize = 13.sp, lineHeight = 20.sp, color = colors.error)
+            }
+        }
+        IconButton(onClick = onRetry, enabled = canRetry) {
+            Icon(Icons.Default.Refresh, contentDescription = "Retry the earlier message", modifier = Modifier.size(22.dp),
+                tint = if (canRetry) colors.accent else colors.muted)
+        }
+        IconButton(onClick = onRemove) {
+            Icon(Icons.Default.Close, contentDescription = "Remove the earlier message", modifier = Modifier.size(18.dp), tint = colors.muted)
         }
     }
 }

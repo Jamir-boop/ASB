@@ -829,9 +829,10 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
                 }, onSend = {
                     if (composer.canSend(messageLimit)) {
                         openNote = ""
-                        draft.send(api, readable, { state.reply?.turns }, clock)
+                        draft.send(api, composer, readable, state.reply?.turns, clock)
                     }
-                })
+                }, sending = draft.sends, unsent = draft.unsent, onRemoveUnsent = draft::removeUnsent,
+                    onRetryUnsent = { draft.send(api, it, readable, state.reply?.turns, clock) })
             }
             // An older PC sends no canMessage field: no composer and no line.
             if (canMessage == false) {
