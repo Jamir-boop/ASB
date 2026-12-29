@@ -1,0 +1,43 @@
+name: Bridge
+
+on:
+  # ASB has one user for now: CI runs only on a version tag and by hand (Actions > Run workflow).
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# The OpenCode plugin and the Pi extension. The other parts of ASB Bridge are in the Rust programs (test.yml).
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        # The tests that need Unix socket files, /tmp, modes, links, or signals skip on Windows (test.skipIf).
+        os: [ubuntu-24.04, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: bridge
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.2
+
+      - run: bun install --frozen-lockfile
+      - run: bun run check
+      - run: bun test
+
+      # dist/ is committed and each package has it from there, so a bundle that lags src/ ships stale code with no error anywhere.
+      - name: Committed bundles match src
+        if: matrix.os == 'ubuntu-24.04'
+        run: |
+          set -eu
+          bun run build
+          git diff --exit-code -- dist || {
+            echo "::error::dist is stale. Run 'bun run build' and commit the result."
+            exit 1
+          }

@@ -1,0 +1,4 @@
+Name: cairo-gobject
+Description: The functions of cairo-gobject.def
+Version: 1.18.0
+Libs: -L/lib-asb -lcairo-gobject

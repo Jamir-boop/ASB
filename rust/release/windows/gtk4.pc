@@ -1,0 +1,4 @@
+Name: gtk4
+Description: The functions of gtk-4.def
+Version: 4.14.0
+Libs: -L/lib-asb -lgtk-4

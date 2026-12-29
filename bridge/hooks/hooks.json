@@ -1,0 +1,12 @@
+{
+  "hooks": {
+    "SessionStart": [{
+      "matcher": "^(startup|resume|clear)$",
+      "hooks": [{ "type": "mcp_tool", "server": "asb_bridge", "tool": "session_start", "input": { "cwd": "${cwd}" }, "timeout": 15 }]
+    }],
+    "SessionEnd": [{
+      "hooks": [{ "type": "command", "command": "\"${PLUGIN_ROOT}/bin/asb\" codex-hook",
+        "commandWindows": "cmd.exe /d /c call \"${PLUGIN_ROOT}\\bin\\asb.exe\" codex-hook", "timeout": 3 }]
+    }]
+  }
+}

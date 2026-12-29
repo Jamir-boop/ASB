@@ -1,0 +1,20 @@
+{
+  "name": "asb-bridge",
+  "version": "0.16.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "bun build src/opencode.ts --target=bun --minify --outdir=dist && bun build src/pi.ts --target=node --format=esm --minify --outfile=dist/pi.js",
+    "check": "tsc --noEmit",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "ws": "^8.22.0",
+    "zod": "^4.6.4"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.2",
+    "@types/ws": "^8.18.2",
+    "typescript": "^7.0.2"
+  }
+}

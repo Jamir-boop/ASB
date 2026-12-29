@@ -1,0 +1,127 @@
+name: Programs
+
+# Builds and checks the release programs of all systems. The artifact `programs` has the files for the folder programs/ of the release commit.
+# This makes no release, and it changes nothing in the repository.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  RUSTUP_TOOLCHAIN: 1.100.1
+
+jobs:
+  build:
+    name: ${{ matrix.system }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: linux-x64, runner: ubuntu-24.04 }
+          - { system: linux-arm64, runner: ubuntu-24.04-arm }
+          - { system: linux-x64-musl, runner: ubuntu-24.04 }
+          - { system: linux-arm64-musl, runner: ubuntu-24.04-arm }
+          - { system: win32-x64, runner: ubuntu-24.04 }
+          - { system: darwin-x64, runner: macos-latest }
+          - { system: darwin-arm64, runner: macos-latest }
+    env:
+      SYSTEM: ${{ matrix.system }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: Install Rust
+        run: |
+          set -eu
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          case "$SYSTEM" in
+            # The container of Alpine takes this one: a compiler for glibc does not start there.
+            linux-*) rustup toolchain install "$RUSTUP_TOOLCHAIN-$(uname -m)-unknown-linux-musl" --force-non-host --profile minimal ;;
+            win32-x64) rustup target add x86_64-pc-windows-gnu ;;
+            darwin-x64) rustup target add x86_64-apple-darwin ;;
+          esac
+          rustc -vV
+          uname -a
+      - name: Build
+        run: sh rust/release/build-programs.sh "$SYSTEM"
+      - name: Check
+        run: sh rust/release/check-programs.sh "programs/$SYSTEM.tar.gz"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: programs-${{ matrix.system }}
+          path: programs/${{ matrix.system }}.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+
+  # The programs for Windows come from Linux, so their own job starts them.
+  start-windows:
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: programs-win32-x64
+          path: programs
+      - name: Install GTK
+        shell: pwsh
+        run: C:\msys64\usr\bin\bash.exe -lc "pacman -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-gtk4 mingw-w64-ucrt-x86_64-libadwaita"
+      - name: Start
+        run: |
+          set -eu
+          tar -xzf programs/win32-x64.tar.gz
+          # ends <exit code> <line> <command>...: the command ends with this code and prints this whole line (an extended regular expression).
+          ends() {
+            wanted=$1 line=$2 code=0
+            shift 2
+            said=$("$@" 2>&1) || code=$?
+            echo "$* ends with $code: $said"
+            [ "$code" = "$wanted" ]
+            printf '%s\n' "$said" | tr -d '\r' | grep -qxE "$line"
+          }
+          ends 2 'Usage: asb \[engine\|.*' ./asb.exe --help
+          # The tray needs no MSYS2, and says which libraries of the board it finds.
+          ends 0 '\{"gtk":.*' ./asb-tray.exe --probe
+          export PATH="/c/msys64/ucrt64/bin:$PATH"
+          ends 0 '\{"gtk":\[4,.*"adw":\[1,.*"glib":\[2,.*' ./asb-tray.exe --probe
+          # The board looks at its address after the start of GTK, and ends for a wrong one.
+          ends 1 'Use the local ASB address: .*' ./asb-board.exe wrong
+
+  # A system that is missing fails the check here. The Mac archives are not in the list of the systems yet, so without them this job goes on.
+  collect:
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: Install Rust
+        run: |
+          set -eu
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          rustc -vV
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: programs-*
+          path: programs
+          merge-multiple: true
+      - run: sh rust/release/hash-programs.sh
+      - run: cat programs/sha256.json
+      - name: Check
+        run: sh rust/release/check-programs.sh programs/*.tar.gz programs/sha256.json
+      - name: Check the checks with wrong programs
+        run: python3 rust/release/release_test.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: programs
+          path: |
+            programs/*.tar.gz
+            programs/sha256.json
+          if-no-files-found: error
+          compression-level: 0

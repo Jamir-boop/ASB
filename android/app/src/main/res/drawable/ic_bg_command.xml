@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Drawn for ASB, no outside source: a filled window with the prompt cut out (bg-command of the background counters option C). Tinted in code. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="12dp"
+    android:height="12dp"
+    android:viewportWidth="12"
+    android:viewportHeight="12">
+    <path
+        android:fillColor="#000000"
+        android:fillType="evenOdd"
+        android:pathData="M2.5 2h7A1.5 1.5 0 0 1 11 3.5v5A1.5 1.5 0 0 1 9.5 10h-7A1.5 1.5 0 0 1 1 8.5v-5A1.5 1.5 0 0 1 2.5 2zM3 4.1 4.9 6 3 7.9 4.1 9 7.1 6 4.1 3zM7 7.5V9h2.5V7.5z" />
+</vector>

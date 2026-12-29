@@ -1,0 +1,4 @@
+Name: glib-2.0
+Description: The functions of glib-2.0.def
+Version: 2.80.0
+Libs: -L/lib-asb -lglib-2.0

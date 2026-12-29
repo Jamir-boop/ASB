@@ -1,0 +1,676 @@
+# Made by tests/fixtures/make-locale-times.mjs. Do not edit.
+# The regions of each kind after the first one.
+AE,AG,AL,AR,AS,AU,BB,BD,BH,BM,BN,BO,BS,BT,CA,CL,CO,CR,CT,CU,CY,DJ,DM,DO,DZ,EC,EG,EH,ER,ET,FJ,FM,GD,GH,GM,GR,GT,GU,GY,HK,HN,IN,IQ,JM,JO,JT,KH,KI,KN,KP,KR,KW,KY,LB,LC,LR,LS,LY,MH,MI,MO,MP,MR,MW,MX,MY,NA,NH,NI,NZ,OM,PA,PE,PG,PH,PK,PR,PS,PU,PW,PY,PZ,QA,SA,SB,SD,SG,SL,SO,SS,SV,SY,SZ,TC,TD,TN,TO,TT,TW,UM,US,UY,VC,VE,VG,VI,VU,WK,WS,YD,YE,ZM,008,012,016,028,032,036,044,048,050,052,060,064,068,090,092,096,116,124,136,148,152,158,170,188,192,196,212,214,218,222,230,231,232,242,262,270,275,288,296,300,308,316,320,328,340,344,356,368,388,400,408,410,414,419,422,426,430,434,446,454,458,478,484,512,516,548,554,558,580,581,583,584,585,586,591,598,600,604,608,630,634,659,662,670,682,694,702,706,720,728,729,732,736,748,760,776,780,784,788,796,818,840,850,858,862,882,886,887,894
+AF,IR
+TH
+
+# hours calendar|zero digit|am|pm|date|time|date and time
+h12 gregory|0|AM|PM|%y-%0m-%0d|%h:%0n:%0s %a|%y-%0m-%0d %h:%0n:%0s %a
+h23 gregory|0|||%y-%0m-%0d|%0h:%0n:%0s|%y-%0m-%0d %0h:%0n:%0s
+h23 persian|0|||%y-%0m-%0d|%0h:%0n:%0s|%y-%0m-%0d %0h:%0n:%0s
+h23 buddhist|0|||%y-%0m-%0d|%0h:%0n:%0s|%y-%0m-%0d %0h:%0n:%0s
+h12 gregory|༠|སྔ་ཆ་|ཕྱི་ཆ་|%y-%m-%d|%h:%0n:%0s %a|%y-%m-%d %h:%0n:%0s %a
+h23 gregory|༠|||%y-%m-%d|%0h:%0n:%0s|%y-%m-%d %0h:%0n:%0s
+h23 persian|༠|||%y-%m-%d|%0h:%0n:%0s|%y-%m-%d %0h:%0n:%0s
+h23 buddhist|༠|||%y-%m-%d|%0h:%0n:%0s|%y-%m-%d %0h:%0n:%0s
+h12 gregory|0|vm.|nm.|%y-%0m-%0d|%h:%0n:%0s %a|%y-%0m-%0d %h:%0n:%0s %a
+h23 gregory|0|||%d/%m/%y|%0h:%0n:%0s|%d/%m/%y %0h:%0n:%0s
+h12 gregory|0|a.g|a.k|%d/%m/%y|%h:%0n:%0s %a|%d/%m/%y %h:%0n:%0s %a
+h23 persian|0|||%d/%m/%y|%0h:%0n:%0s|%d/%m/%y %0h:%0n:%0s
+h23 buddhist|0|||%d/%m/%y|%0h:%0n:%0s|%d/%m/%y %0h:%0n:%0s
+h12 gregory|0|AN|ANW|%y/%m/%d|%h:%0n:%0s %a|%y/%m/%d, %h:%0n:%0s %a
+h23 gregory|0|||%y/%m/%d|%0h:%0n:%0s|%y/%m/%d, %0h:%0n:%0s
+h23 persian|0|||%y/%m/%d|%0h:%0n:%0s|%y/%m/%d, %0h:%0n:%0s
+h23 buddhist|0|||%y/%m/%d|%0h:%0n:%0s|%y/%m/%d, %0h:%0n:%0s
+h12 gregory|0|ጥዋት|ከሰዓት|%d/%m/%y|%a %h:%0n:%0s|%d/%m/%y %a %h:%0n:%0s
+h12 gregory|0|ص|م|%d‏/%m‏/%y|%h:%0n:%0s %a|%d‏/%m‏/%y، %h:%0n:%0s %a
+h23 gregory|0|||%d‏/%m‏/%y|%0h:%0n:%0s|%d‏/%m‏/%y، %0h:%0n:%0s
+h23 persian|0|||%d‏/%m‏/%y|%0h:%0n:%0s|%d‏/%m‏/%y، %0h:%0n:%0s
+h23 buddhist|0|||%d‏/%m‏/%y|%0h:%0n:%0s|%d‏/%m‏/%y، %0h:%0n:%0s
+h12 gregory|٠|ص|م|%d‏/%m‏/%y|%h:%0n:%0s %a|%d‏/%m‏/%y، %h:%0n:%0s %a
+h23 gregory|٠|||%d‏/%m‏/%y|%0h:%0n:%0s|%d‏/%m‏/%y، %0h:%0n:%0s
+h23 persian|٠|||%d‏/%m‏/%y|%0h:%0n:%0s|%d‏/%m‏/%y، %0h:%0n:%0s
+h23 buddhist|٠|||%d‏/%m‏/%y|%0h:%0n:%0s|%d‏/%m‏/%y، %0h:%0n:%0s
+h12 gregory|০|পূৰ্বাহ্ন|অপৰাহ্ন|%0d-%0m-%y|%a %h:%0n:%0s|%0d-%0m-%y, %a %h:%0n:%0s
+h23 gregory|০|||%0d-%0m-%y|%0h:%0n:%0s|%0d-%0m-%y, %0h:%0n:%0s
+h23 persian|০|||%0d-%0m-%y|%0h:%0n:%0s|%0d-%0m-%y, %0h:%0n:%0s
+h23 buddhist|০|||%0d-%0m-%y|%0h:%0n:%0s|%0d-%0m-%y, %0h:%0n:%0s
+h12 gregory|0|icheheavo|ichamthi|%d/%m/%y|%h:%0n:%0s %a|%d/%m/%y %h:%0n:%0s %a
+h12 gregory|0|AM|PM|%d/%m/%y|%h:%0n:%0s %a|%d/%m/%y %h:%0n:%0s %a
+h23 gregory|0|||%0d.%0m.%y|%0h:%0n:%0s|%0d.%0m.%y, %0h:%0n:%0s
+h12 gregory|0|AM|PM|%0d.%0m.%y|%h:%0n:%0s %a|%0d.%0m.%y, %h:%0n:%0s %a
+h23 persian|0|||%0d.%0m.%y|%0h:%0n:%0s|%0d.%0m.%y, %0h:%0n:%0s
+h23 buddhist|0|||%0d.%0m.%y|%0h:%0n:%0s|%0d.%0m.%y, %0h:%0n:%0s
+h23 gregory|0|||%0d.%0m.%y|%0h:%0n:%0s|%0d.%0m.%y %0h:%0n:%0s
+h12 gregory|0|АМ|ПМ|%0d.%0m.%y|%h:%0n:%0s %a|%0d.%0m.%y %h:%0n:%0s %a
+h23 persian|0|||%0d.%0m.%y|%0h:%0n:%0s|%0d.%0m.%y %0h:%0n:%0s
+h23 buddhist|0|||%0d.%0m.%y|%0h:%0n:%0s|%0d.%0m.%y %0h:%0n:%0s
+h12 gregory|0|I bikɛ̂glà|I ɓugajɔp|%d/%m/%y|%h:%0n:%0s %a|%d/%m/%y %h:%0n:%0s %a
+h23 gregory|0|||%d.%m.%y|%0h:%0n:%0s|%d.%m.%y, %0h:%0n:%0s
+h12 gregory|0|AM|PM|%d.%m.%y|%h:%0n:%0s %a|%d.%m.%y, %h:%0n:%0s %a
+h23 persian|0|||%d.%m.%y|%0h:%0n:%0s|%d.%m.%y, %0h:%0n:%0s
+h23 buddhist|0|||%d.%m.%y|%0h:%0n:%0s|%d.%m.%y, %0h:%0n:%0s
+h12 gregory|0|uluchelo|akasuba|%d/%m/%y|%h:%0n:%0s %a|%d/%m/%y %h:%0n:%0s %a
+h12 gregory|০|AM|PM|%d/%m/%y|%h:%0n:%0s %a|%d/%m/%y, %h:%0n:%0s %a
+h23 gregory|০|||%d/%m/%y|%0h:%0n:%0s|%d/%m/%y, %0h:%0n:%0s
+h23 persian|০|||%d/%m/%y|%0h:%0n:%0s|%d/%m/%y, %0h:%0n:%0s
+h23 buddhist|০|||%d/%m/%y|%0h:%0n:%0s|%d/%m/%y, %0h:%0n:%0s
+h12 gregory|0|pamilau|pamunyi|%d/%m/%y|%h:%0n:%0s %a|%d/%m/%y %h:%0n:%0s %a
+h23 gregory|0|||%d.%0m.%y г.|%0h:%0n:%0s ч.|%d.%0m.%y г., %0h:%0n:%0s ч.
+h12 gregory|0|am|pm|%d.%0m.%y г.|%h:%0n:%0s ч. %a|%d.%0m.%y г., %h:%0n:%0s ч. %a
+h23 persian|0|||%d.%0m.%y г.|%0h:%0n:%0s ч.|%d.%0m.%y г., %0h:%0n:%0s ч.
+h23 buddhist|0|||%d.%0m.%y г.|%0h:%0n:%0s ч.|%d.%0m.%y г., %0h:%0n:%0s ч.
+h12 gregory|०|AM|PM|%y-%0m-%0d|%h:%0n:%0s %a|%y-%0m-%0d %h:%0n:%0s %a
+h23 gregory|०|||%y-%0m-%0d|%0h:%0n:%0s|%y-%0m-%0d %0h:%0n:%0s
+h23 persian|०|||%y-%0m-%0d|%0h:%0n:%0s|%y-%0m-%0d %0h:%0n:%0s
+h23 buddhist|०|||%y-%0m-%0d|%0h:%0n:%0s|%y-%0m-%0d %0h:%0n:%0s
+h23 gregory|0|||%m/%d/%y|%0h:%0n:%0s|%m/%d/%y, %0h:%0n:%0s
+h12 gregory|0|1ka|2ja|%m/%d/%y|%h:%0n:%0s %a|%m/%d/%y, %h:%0n:%0s %a
+h23 persian|0|||%m/%d/%y|%0h:%0n:%0s|%m/%d/%y, %0h:%0n:%0s
+h23 buddhist|0|||%m/%d/%y|%0h:%0n:%0s|%m/%d/%y, %0h:%0n:%0s
+h12 gregory|0|སྔ་དྲོ་|ཕྱི་དྲོ་|%y-%0m-%0d|%h:%0n:%0s %a|%y-%0m-%0d %h:%0n:%0s %a
+h23 gregory|0|||%d. %m. %y.|%0h:%0n:%0s|%d. %m. %y. u %0h:%0n:%0s
+h12 gregory|0|a. m.|p. m.|%d. %m. %y.|%0h:%0n:%0s %a|%d. %m. %y. u %0h:%0n:%0s %a
+h23 persian|0|||%d. %m. %y.|%0h:%0n:%0s|%d. %m. %y. u %0h:%0n:%0s
+h23 buddhist|0|||%d. %m. %y.|%0h:%0n:%0s|%d. %m. %y. u %0h:%0n:%0s
+h23 gregory|0|||%0d.%0m.%y.|%0h:%0n:%0s|%0d.%0m.%y. %0h:%0n:%0s
+h12 gregory|0|пре подне|поподне|%0d.%0m.%y.|%h:%0n:%0s %a|%0d.%0m.%y. %h:%0n:%0s %a
+h23 persian|0|||%0d.%0m.%y.|%0h:%0n:%0s|%0d.%0m.%y. %0h:%0n:%0s
+h23 buddhist|0|||%0d.%0m.%y.|%0h:%0n:%0s|%0d.%0m.%y. %0h:%0n:%0s
+h23 gregory|0|||%0d/%0m/%y|%0h:%0n:%0s|%0d/%0m/%y, %0h:%0n:%0s
+h12 gregory|0|A.M.|G.M.|%0d/%0m/%y|%h:%0n:%0s %a|%0d/%0m/%y, %h:%0n:%0s %a
+h23 persian|0|||%0d/%0m/%y|%0h:%0n:%0s|%0d/%0m/%y, %0h:%0n:%0s
+h23 buddhist|0|||%0d/%0m/%y|%0h:%0n:%0s|%0d/%0m/%y, %0h:%0n:%0s
+h12 gregory|0|फुं|बेलासे|%0d-%0m-%y|%h:%0n:%0s %a|%0d-%0m-%y, %h:%0n:%0s %a
+h23 gregory|0|||%0d-%0m-%y|%0h:%0n:%0s|%0d-%0m-%y, %0h:%0n:%0s
+h23 persian|0|||%0d-%0m-%y|%0h:%0n:%0s|%0d-%0m-%y, %0h:%0n:%0s
+h23 buddhist|0|||%0d-%0m-%y|%0h:%0n:%0s|%0d-%0m-%y, %0h:%0n:%0s
+h12 gregory|0|AM|PM|%0d.%0m.%y|%h:%0n:%0s %a|%0d.%0m.%y %h:%0n:%0s %a
+h23 gregory|0|||%d/%m/%y|%h:%0n:%0s|%d/%m/%y %h:%0n:%0s
+h12 gregory|0|a. m.|p. m.|%d/%m/%y|%h:%0n:%0s %a|%d/%m/%y %h:%0n:%0s %a
+h23 persian|0|||%d/%m/%y|%h:%0n:%0s|%d/%m/%y %h:%0n:%0s
+h23 buddhist|0|||%d/%m/%y|%h:%0n:%0s|%d/%m/%y %h:%0n:%0s
+h12 gregory|𑄶|AM|PM|%d/%m/%y|%h:%0n:%0s %a|%d/%m/%y %h:%0n:%0s %a
+h23 gregory|𑄶|||%d/%m/%y|%0h:%0n:%0s|%d/%m/%y %0h:%0n:%0s
+h23 persian|𑄶|||%d/%m/%y|%0h:%0n:%0s|%d/%m/%y %0h:%0n:%0s
+h23 buddhist|𑄶|||%d/%m/%y|%0h:%0n:%0s|%d/%m/%y %0h:%0n:%0s
+h12 gregory|0|AM|PM|%m/%d/%y|%h:%0n:%0s %a|%m/%d/%y, %h:%0n:%0s %a
+h23 gregory|0|||%d. %m. %y|%h:%0n:%0s|%d. %m. %y %h:%0n:%0s
+h12 gregory|0|dop.|odp.|%d. %m. %y|%h:%0n:%0s %a|%d. %m. %y %h:%0n:%0s %a
+h23 persian|0|||%d. %m. %y|%h:%0n:%0s|%d. %m. %y %h:%0n:%0s
+h23 buddhist|0|||%d. %m. %y|%h:%0n:%0s|%d. %m. %y %h:%0n:%0s
+h12 gregory|0|ᏌᎾᎴ|ᏒᎯᏱᎢ|%m/%d/%y|%h:%0n:%0s %a|%m/%d/%y, %h:%0n:%0s %a
+h23 gregory|0|||%y.%0m.%0d|%0h:%0n:%0s|%y.%0m.%0d, %0h:%0n:%0s
+h12 gregory|0|к. у.|к. х.|%y.%0m.%0d|%a %h:%0n:%0s|%y.%0m.%0d, %a %h:%0n:%0s
+h23 persian|0|||%y.%0m.%0d|%0h:%0n:%0s|%y.%0m.%0d, %0h:%0n:%0s
+h23 buddhist|0|||%y.%0m.%0d|%0h:%0n:%0s|%y.%0m.%0d, %0h:%0n:%0s
+h12 gregory|٠|ب.ن|د.ن|%d/%m/%y|%h:%0n:%0s %a|%d/%m/%y %h:%0n:%0s %a
+h23 gregory|٠|||%d/%m/%y|%0h:%0n:%0s|%d/%m/%y %0h:%0n:%0s
+h23 persian|٠|||%d/%m/%y|%0h:%0n:%0s|%d/%m/%y %0h:%0n:%0s
+h23 buddhist|٠|||%d/%m/%y|%0h:%0n:%0s|%d/%m/%y %0h:%0n:%0s
+h12 gregory|0|a.m.|p.m.|%y-%0m-%0d|%h:%0n:%0s %a|%y-%0m-%0d %h:%0n:%0s %a
+h12 gregory|0|ᐊᒼ|ᐲᒼ|%y-%0m-%0d|%h:%0n:%0s %a|%y-%0m-%0d %h:%0n:%0s %a
+h23 gregory|0|||%d/%m/%y|%0h:%0n:%0s|%d/%m/%y, %0h:%0n:%0s
+h12 gregory|0|AM|PM|%d/%m/%y|%h:%0n:%0s %a|%d/%m/%y, %h:%0n:%0s %a
+h23 persian|0|||%d/%m/%y|%0h:%0n:%0s|%d/%m/%y, %0h:%0n:%0s
+h23 buddhist|0|||%d/%m/%y|%0h:%0n:%0s|%d/%m/%y, %0h:%0n:%0s
+h23 gregory|0|||%d.%m.%y|%0h.%0n.%0s|%d.%m.%y, %0h.%0n.%0s
+h12 gregory|0|AM|PM|%d.%m.%y|%h.%0n.%0s %a|%d.%m.%y, %h.%0n.%0s %a
+h23 persian|0|||%d.%m.%y|%0h.%0n.%0s|%d.%m.%y, %0h.%0n.%0s
+h23 buddhist|0|||%d.%m.%y|%0h.%0n.%0s|%d.%m.%y, %0h.%0n.%0s
+h12 gregory|0|Luma lwa K|luma lwa p|%d/%m/%y|%h:%0n:%0s %a|%d/%m/%y %h:%0n:%0s %a
+h12 gregory|0|Subbaahi|Zaarikay b|%d/%m/%y|%h:%0n:%0s %a|%d/%m/%y %h:%0n:%0s %a
+h12 gregory|0|सवेर|स’ञ|%d/%m/%y|%h:%0n:%0s %a|%d/%m/%y, %h:%0n:%0s %a
+h23 gregory|0|||%d.%m.%y|%h:%0n:%0s|%d.%m.%y %h:%0n:%0s
+h12 gregory|0|dop.|wótp.|%d.%m.%y|%h:%0n:%0s %a|%d.%m.%y %h:%0n:%0s %a
+h23 persian|0|||%d.%m.%y|%h:%0n:%0s|%d.%m.%y %h:%0n:%0s
+h23 buddhist|0|||%d.%m.%y|%h:%0n:%0s|%d.%m.%y %h:%0n:%0s
+h12 gregory|0|idiɓa|ebyámu|%d/%m/%y|%h:%0n:%0s %a|%d/%m/%y %h:%0n:%0s %a
+h12 gregory|0|KI|UT|%d/%m/%y|%h:%0n:%0s %a|%d/%m/%y %h:%0n:%0s %a
+h12 gregory|0|ŋdi|ɣetrɔ|%m/%d/%y|%a ga %h:%0n:%0s|%a ga %h:%0n:%0s %m/%d/%y
+h23 gregory|0|||%m/%d/%y|%0h:%0n:%0s|%0h:%0n:%0s %m/%d/%y
+h23 persian|0|||%m/%d/%y|%0h:%0n:%0s|%m/%d/%y %0h:%0n:%0s
+h23 buddhist|0|||%m/%d/%y|%0h:%0n:%0s|%m/%d/%y %0h:%0n:%0s
+h12 gregory|0|π.μ.|μ.μ.|%d/%m/%y|%h:%0n:%0s %a|%d/%m/%y, %h:%0n:%0s %a
+h12 gregory|0|AM|PM|%0d/%0m/%y|%h:%0n:%0s %a|%0d/%0m/%y, %h:%0n:%0s %a
+h12 gregory|0|am|pm|%0d/%0m/%y|%h:%0n:%0s %a|%0d/%0m/%y, %h:%0n:%0s %a
+h12 gregory|0|a.m.|p.m.|%y-%0m-%0d|%h:%0n:%0s %a|%y-%0m-%0d, %h:%0n:%0s %a
+h23 gregory|0|||%0d/%0m/%y|%0h.%0n.%0s|%0d/%0m/%y, %0h.%0n.%0s
+h23 gregory|0|||%0d/%0m/%y|%h.%0n.%0s|%0d/%0m/%y, %h.%0n.%0s
+h12 gregory|0|am|pm|%d/%m/%y|%h:%0n:%0s %a|%d/%m/%y, %h:%0n:%0s %a
+h23 gregory|0|||%0d/%0m/%y|%h:%0n:%0s|%0d/%0m/%y, %h:%0n:%0s
+h23 gregory|0|||%y/%0m/%0d|%h:%0n:%0s|%y/%0m/%0d, %h:%0n:%0s
+h12 gregory|0|am|pm|%d/%0m/%y|%h:%0n:%0s %a|%d/%0m/%y, %h:%0n:%0s %a
+h23 gregory|0|||%y-%0m-%0d|%0h:%0n:%0s|%y-%0m-%0d, %0h:%0n:%0s
+h23 gregory|0|||%y/%0m/%0d|%0h:%0n:%0s|%y/%0m/%0d, %0h:%0n:%0s
+h12 gregory|0|atm|ptm|%y-%0m-%0d|%h:%0n:%0s %a|%y-%0m-%0d %h:%0n:%0s %a
+h23 gregory|0|||%d/%m/%y|%h:%0n:%0s|%d/%m/%y, %h:%0n:%0s
+h12 gregory|0|a. m.|p. m.|%d/%m/%y|%h:%0n:%0s %a|%d/%m/%y, %h:%0n:%0s %a
+h23 persian|0|||%d/%m/%y|%h:%0n:%0s|%d/%m/%y, %h:%0n:%0s
+h23 buddhist|0|||%d/%m/%y|%h:%0n:%0s|%d/%m/%y, %h:%0n:%0s
+h12 gregory|0|||%d/%m/%y|%0h:%0n:%0s|%d/%m/%y, %0h:%0n:%0s
+h12 gregory|0|a. m.|p. m.|%0d-%0m-%y|%h:%0n:%0s %a|%0d-%0m-%y, %h:%0n:%0s %a
+h12 gregory|0|a.m.|p.m.|%d/%m/%y|%h:%0n:%0s %a|%d/%m/%y, %h:%0n:%0s %a
+h12 gregory|0|a. m.|p. m.|%0m/%0d/%y|%h:%0n:%0s %a|%0m/%0d/%y, %h:%0n:%0s %a
+h23 gregory|0|||%y/%m/%d|%0h:%0n:%0s|%y/%m/%d (%0h:%0n:%0s)
+h12 gregory|0|AM|PM|%y/%m/%d|%h:%0n:%0s %a|%y/%m/%d (%h:%0n:%0s %a)
+h12 gregory|0|kíkíríg|ngəgógəle|%d/%m/%y|%h:%0n:%0s %a|%d/%m/%y %h:%0n:%0s %a
+h23 persian|۰|||%y/%m/%d|%h:%0n:%0s|%y/%m/%d, %h:%0n:%0s
+h23 gregory|۰|||%y/%m/%d|%h:%0n:%0s|%y/%m/%d, %h:%0n:%0s
+h12 gregory|۰|ق.ظ.|ب.ظ.|%y/%m/%d|%h:%0n:%0s %a|%y/%m/%d, %h:%0n:%0s %a
+h23 buddhist|۰|||%y/%m/%d|%h:%0n:%0s|%y/%m/%d, %h:%0n:%0s
+h12 gregory|0|subaka|kikiiɗe|%y-%0m-%0d|%h:%0n:%0s %a|%y-%0m-%0d %h:%0n:%0s %a
+h23 gregory|𞥐|||%d-%m-%y|%0h:%0n:%0s|%d-%m-%y %0h:%0n:%0s
+h12 gregory|𞥐|𞤀𞤎|𞤇𞤎|%d-%m-%y|%h:%0n:%0s %a|%d-%m-%y %h:%0n:%0s %a
+h23 persian|𞥐|||%d-%m-%y|%0h:%0n:%0s|%d-%m-%y %0h:%0n:%0s
+h23 buddhist|𞥐|||%d-%m-%y|%0h:%0n:%0s|%d-%m-%y %0h:%0n:%0s
+h23 gregory|0|||%d.%m.%y|%h.%0n.%0s|%d.%m.%y klo %h.%0n.%0s
+h12 gregory|0|ap.|ip.|%d.%m.%y|%h.%0n.%0s %a|%d.%m.%y klo %h.%0n.%0s %a
+h23 persian|0|||%d.%m.%y|%h.%0n.%0s|%d.%m.%y klo %h.%0n.%0s
+h23 buddhist|0|||%d.%m.%y|%h.%0n.%0s|%d.%m.%y klo %h.%0n.%0s
+h23 gregory|0|||%0d/%0m/%y|%0h:%0n:%0s|%0d/%0m/%y %0h:%0n:%0s
+h12 gregory|0|AM|PM|%0d/%0m/%y|%h:%0n:%0s %a|%0d/%0m/%y %h:%0n:%0s %a
+h23 persian|0|||%0d/%0m/%y|%0h:%0n:%0s|%0d/%0m/%y %0h:%0n:%0s
+h23 buddhist|0|||%0d/%0m/%y|%0h:%0n:%0s|%0d/%0m/%y %0h:%0n:%0s
+h23 gregory|0|||%y-%0m-%0d|%0h h %0n min %0s s|%y-%0m-%0d %0h h %0n min %0s s
+h23 gregory|0|||%d-%m-%y|%0h:%0n:%0s|%d-%m-%y %0h:%0n:%0s
+h12 gregory|0|AM|PM|%d-%m-%y|%h:%0n:%0s %a|%d-%m-%y %h:%0n:%0s %a
+h23 persian|0|||%d-%m-%y|%0h:%0n:%0s|%d-%m-%y %0h:%0n:%0s
+h23 buddhist|0|||%d-%m-%y|%0h:%0n:%0s|%d-%m-%y %0h:%0n:%0s
+h12 gregory|0|a.|p.|%y-%0m-%0d|%h:%0n:%0s %a|%y-%0m-%0d %h:%0n:%0s %a
+h12 gregory|0|r.n.|i.n.|%0d/%0m/%y|%h:%0n:%0s %a|%0d/%0m/%y, %h:%0n:%0s %a
+h12 gregory|0|AM|PM|%m/%d/%y|%h:%0n:%0s %a|%m/%d/%y %h:%0n:%0s %a
+h23 gregory|0|||%m/%d/%y|%0h:%0n:%0s|%m/%d/%y %0h:%0n:%0s
+h12 gregory|0|m|f|%d/%m/%y|%h:%0n:%0s %a|%d/%m/%y, %h:%0n:%0s %a
+h12 gregory|0|vorm.|nam.|%y-%0m-%0d|%h:%0n:%0s %a|%y-%0m-%0d %h:%0n:%0s %a
+h12 gregory|0|Ma|Mo|%y-%0m-%0d|%h:%0n:%0s %a|%y-%0m-%0d %h:%0n:%0s %a
+h12 gregory|0|SF|YM|%y-%0m-%0d|%h:%0n:%0s %a|%y-%0m-%0d, %h:%0n:%0s %a
+h23 persian|0|||%y-%0m-%0d|%0h:%0n:%0s|%y-%0m-%0d, %0h:%0n:%0s
+h23 buddhist|0|||%y-%0m-%0d|%0h:%0n:%0s|%y-%0m-%0d, %0h:%0n:%0s
+h23 gregory|0|||%d.%m.%y|%h:%0n:%0s|%d.%m.%y, %h:%0n:%0s
+h23 persian|0|||%d.%m.%y|%h:%0n:%0s|%d.%m.%y, %h:%0n:%0s
+h23 buddhist|0|||%d.%m.%y|%h:%0n:%0s|%d.%m.%y, %h:%0n:%0s
+h23 gregory|0|||%0d. %0m. %y.|%0h:%0n:%0s|%0d. %0m. %y. %0h:%0n:%0s
+h12 gregory|0|AM|PM|%0d. %0m. %y.|%0h:%0n:%0s %a|%0d. %0m. %y. %0h:%0n:%0s %a
+h23 persian|0|||%0d. %0m. %y.|%0h:%0n:%0s|%0d. %0m. %y. %0h:%0n:%0s
+h23 buddhist|0|||%0d. %0m. %y.|%0h:%0n:%0s|%0d. %0m. %y. %0h:%0n:%0s
+h12 gregory|0|dop.|pop.|%d.%m.%y|%h:%0n:%0s %a|%d.%m.%y %h:%0n:%0s %a
+h23 gregory|0|||%y. %0m. %0d.|%h:%0n:%0s|%y. %0m. %0d. %h:%0n:%0s
+h12 gregory|0|de.|du.|%y. %0m. %0d.|%a %h:%0n:%0s|%y. %0m. %0d. %a %h:%0n:%0s
+h23 persian|0|||%y. %0m. %0d.|%h:%0n:%0s|%y. %0m. %0d. %h:%0n:%0s
+h23 buddhist|0|||%y. %0m. %0d.|%h:%0n:%0s|%y. %0m. %0d. %h:%0n:%0s
+h23 gregory|0|||%0d.%0m.%y|%h:%0n:%0s|%0d.%0m.%y, %h:%0n:%0s
+h23 persian|0|||%0d.%0m.%y|%h:%0n:%0s|%0d.%0m.%y, %h:%0n:%0s
+h23 buddhist|0|||%0d.%0m.%y|%h:%0n:%0s|%0d.%0m.%y, %h:%0n:%0s
+h12 gregory|0|AM|PM|%0d-%0m-%y|%h:%0n:%0s %a|%0d-%0m-%y, %h:%0n:%0s %a
+h12 gregory|0|N’ụtụtụ|N’abalị|%d/%m/%y|%h:%0n:%0s %a|%d/%m/%y, %h:%0n:%0s %a
+h23 gregory|0|||%d/%m/%y|%0h.%0n.%0s|%d/%m/%y, %0h.%0n.%0s
+h12 gregory|0|AM|PM|%d/%m/%y|%h.%0n.%0s %a|%d/%m/%y, %h.%0n.%0s %a
+h23 persian|0|||%d/%m/%y|%0h.%0n.%0s|%d/%m/%y, %0h.%0n.%0s
+h23 buddhist|0|||%d/%m/%y|%0h.%0n.%0s|%d/%m/%y, %0h.%0n.%0s
+h23 gregory|0|||%d.%m.%y|%0h:%0n:%0s|%d.%m.%y %0h:%0n:%0s
+h12 gregory|0|a.m.|p.m.|%d.%m.%y|%h:%0n:%0s %a|%d.%m.%y %h:%0n:%0s %a
+h23 persian|0|||%d.%m.%y|%0h:%0n:%0s|%d.%m.%y %0h:%0n:%0s
+h23 buddhist|0|||%d.%m.%y|%0h:%0n:%0s|%d.%m.%y %0h:%0n:%0s
+h12 gregory|0|ꎸꄑ|ꁯꋒ|%y-%0m-%0d|%a%h:%0n:%0s|%y-%0m-%0d %a%h:%0n:%0s
+h12 gregory|0|f.h.|e.h.|%d.%m.%y|%h:%0n:%0s %a|%d.%m.%y, %h:%0n:%0s %a
+h23 gregory|0|||%y/%m/%d|%h:%0n:%0s|%y/%m/%d %h:%0n:%0s
+h12 gregory|0|午前|午後|%y/%m/%d|%a%h:%0n:%0s|%y/%m/%d %a%h:%0n:%0s
+h23 persian|0|||%y/%m/%d|%h:%0n:%0s|%y/%m/%d %h:%0n:%0s
+h23 buddhist|0|||%y/%m/%d|%h:%0n:%0s|%y/%m/%d %h:%0n:%0s
+h12 gregory|0|Isuk|Wengi|%0d-%0m-%y|%h:%0n:%0s %a|%0d-%0m-%y, %h:%0n:%0s %a
+h23 gregory|0|||%m.%d.%y|%0h:%0n:%0s|%m.%d.%y %0h:%0n:%0s
+h12 gregory|0|mbaꞌmbaꞌ|ŋka mbɔ́t nji|%m.%d.%y|%h:%0n:%0s %a|%m.%d.%y %h:%0n:%0s %a
+h23 persian|0|||%m.%d.%y|%0h:%0n:%0s|%m.%d.%y %0h:%0n:%0s
+h23 buddhist|0|||%m.%d.%y|%0h:%0n:%0s|%m.%d.%y %0h:%0n:%0s
+h12 gregory|0|פֿאַרמיטאָג|נאָכמיטאָג|%d-%m-%y|%h:%0n:%0s %a|%d-%m-%y %h:%0n:%0s %a
+h12 gregory|0|utuko|kyiukonyi|%y-%0m-%0d|%h:%0n:%0s %a|%y-%0m-%0d %h:%0n:%0s %a
+h12 gregory|0|n tufat|n tmeddit|%y-%0m-%0d|%h:%0n:%0s %a|%y-%0m-%0d %h:%0n:%0s %a
+h12 gregory|0|Ĩyakwakya|Ĩyawĩoo|%y-%0m-%0d|%h:%0n:%0s %a|%y-%0m-%0d %h:%0n:%0s %a
+h12 gregory|۰|AM|PM|%m/%d/%y|%h:%0n:%0s %a|%m/%d/%y, %h:%0n:%0s %a
+h23 gregory|۰|||%m/%d/%y|%0h:%0n:%0s|%m/%d/%y, %0h:%0n:%0s
+h23 persian|۰|||%m/%d/%y|%0h:%0n:%0s|%m/%d/%y, %0h:%0n:%0s
+h23 buddhist|۰|||%m/%d/%y|%0h:%0n:%0s|%m/%d/%y, %0h:%0n:%0s
+h23 persian|0|||%y-%d-%m|%0h:%0n:%0s|%y-%d-%m, %0h:%0n:%0s
+h23 gregory|0|||%y-%d-%m|%0h:%0n:%0s|%y-%d-%m, %0h:%0n:%0s
+h12 gregory|0|ت د|ت ك|%y-%d-%m|%h:%0n:%0s %a|%y-%d-%m, %h:%0n:%0s %a
+h23 buddhist|0|||%y-%d-%m|%0h:%0n:%0s|%y-%d-%m, %0h:%0n:%0s
+h12 gregory|0|Muhi|Chilo|%y-%0m-%0d|%h:%0n:%0s %a|%y-%0m-%0d %h:%0n:%0s %a
+h12 gregory|0|Adduha|Aluula|%y-%0m-%0d|%h:%0n:%0s %a|%y-%0m-%0d %h:%0n:%0s %a
+h12 gregory|0|Kiroko|Hwaĩ-inĩ|%y-%0m-%0d|%h:%0n:%0s %a|%y-%0m-%0d %h:%0n:%0s %a
+h23 gregory|0|||%0d-%0m-%y|%0h:%0n:%0s|%0d-%0m-%y %0h:%0n:%0s
+h12 gregory|0|AM|PM|%0d-%0m-%y|%h:%0n:%0s %a|%0d-%0m-%y %h:%0n:%0s %a
+h23 persian|0|||%0d-%0m-%y|%0h:%0n:%0s|%0d-%0m-%y %0h:%0n:%0s
+h23 buddhist|0|||%0d-%0m-%y|%0h:%0n:%0s|%0d-%0m-%y %0h:%0n:%0s
+h23 gregory|0|||%y-%0d-%0m|%0h:%0n:%0s|%y-%0d-%0m %0h:%0n:%0s
+h12 gregory|0|тң|тк|%y-%0d-%0m|%h:%0n:%0s %a|%y-%0d-%0m %h:%0n:%0s %a
+h23 persian|0|||%y-%0d-%0m|%0h:%0n:%0s|%y-%0d-%0m %0h:%0n:%0s
+h23 buddhist|0|||%y-%0d-%0m|%0h:%0n:%0s|%y-%0d-%0m %0h:%0n:%0s
+h23 gregory|0|||%0d/%0m %y|%0h:%0n:%0s|%0d/%0m %y %0h:%0n:%0s
+h12 gregory|0|AM|PM|%0d/%0m %y|%h:%0n:%0s %a|%0d/%0m %y %h:%0n:%0s %a
+h23 persian|0|||%0d/%0m %y|%0h:%0n:%0s|%0d/%0m %y %0h:%0n:%0s
+h23 buddhist|0|||%0d/%0m %y|%0h:%0n:%0s|%0d/%0m %y %0h:%0n:%0s
+h12 gregory|0|krn|koosk|%y-%0m-%0d|%h:%0n:%0s %a|%y-%0m-%0d %h:%0n:%0s %a
+h12 gregory|0|오전|오후|%y. %m. %d.|%a %h:%0n:%0s|%y. %m. %d. %a %h:%0n:%0s
+h23 gregory|0|||%y. %m. %d.|%h시 %n분 %s초|%y. %m. %d. %h시 %n분 %s초
+h23 persian|0|||%y. %m. %d.|%h시 %n분 %s초|%y. %m. %d. %h시 %n분 %s초
+h23 buddhist|0|||%y. %m. %d.|%h시 %n분 %s초|%y. %m. %d. %h시 %n분 %s초
+h12 gregory|0|AM|PM|%d-%m-%y|%a %h:%0n:%0s|%d-%m-%y, %a %h:%0n:%0s
+h23 gregory|0|||%d-%m-%y|%0h:%0n:%0s|%d-%m-%y, %0h:%0n:%0s
+h23 persian|0|||%d-%m-%y|%0h:%0n:%0s|%d-%m-%y, %0h:%0n:%0s
+h23 buddhist|0|||%d-%m-%y|%0h:%0n:%0s|%d-%m-%y, %0h:%0n:%0s
+h12 gregory|0|makeo|nyiaghuo|%y-%0m-%0d|%h:%0n:%0s %a|%y-%0m-%0d %h:%0n:%0s %a
+h12 gregory|0|sárúwá|cɛɛ́nko|%d/%m/%y|%h:%0n:%0s %a|%d/%m/%y %h:%0n:%0s %a
+h23 gregory|0|||%y-%0m-%0d|%h:%0n:%0s|%y-%0m-%0d %h:%0n:%0s
+h12 gregory|0|v.M.|n.M.|%y-%0m-%0d|%h:%0n:%0s %a|%y-%0m-%0d %h:%0n:%0s %a
+h23 persian|0|||%y-%0m-%0d|%h:%0n:%0s|%y-%0m-%0d %h:%0n:%0s
+h23 buddhist|0|||%y-%0m-%0d|%h:%0n:%0s|%y-%0m-%0d %h:%0n:%0s
+h12 gregory|0|BN|PN|%0d.%0m.%y|%h:%0n:%0s %a|%0d.%0m.%y %h:%0n:%0s %a
+h12 gregory|0|ए एम|पी एम|%d/%m/%y|%h:%0n:%0s %a|%d/%m/%y, %h:%0n:%0s %a
+h12 gregory|0|ఎ ఎమ్|పి ఎమ్|%d/%m/%y|%h:%0n:%0s %a|%d/%m/%y, %h:%0n:%0s %a
+h12 gregory|0|TOO|MUU|%y-%0m-%0d|%h:%0n:%0s %a|%y-%0m-%0d %h:%0n:%0s %a
+h12 gregory|0|ກ່ອນທ່ຽງ|ຫຼັງທ່ຽງ|%d/%m/%y|%h:%0n:%0s %a|%d/%m/%y, %h:%0n:%0s %a
+h23 gregory|0|||%d.%0m.%y.|%0h:%0n:%0s|%d.%0m.%y. %0h:%0n:%0s
+h12 gregory|0|priekšp.|pēcp.|%d.%0m.%y.|%h:%0n:%0s %a|%d.%0m.%y. %h:%0n:%0s %a
+h23 persian|0|||%d.%0m.%y.|%0h:%0n:%0s|%d.%0m.%y., %0h:%0n:%0s
+h23 buddhist|0|||%d.%0m.%y.|%0h:%0n:%0s|%d.%0m.%y., %0h:%0n:%0s
+h12 gregory|0|moies|nomëttes|%d.%m.%y|%h:%0n:%0s %a|%d.%m.%y %h:%0n:%0s %a
+h12 gregory|0|ntɔ́ngɔ́|mpókwa|%d/%m/%y|%h:%0n:%0s %a|%d/%m/%y %h:%0n:%0s %a
+h12 gregory|0|priešpiet|popiet|%y-%0m-%0d|%0h:%0n:%0s %a|%y-%0m-%0d %0h:%0n:%0s %a
+h23 persian|۰|||AP %y-%0m-%0d|%0h:%0n:%0s|AP %y-%0m-%0d %0h:%0n:%0s
+h23 gregory|۰|||CE %y-%0m-%0d|%0h:%0n:%0s|CE %y-%0m-%0d %0h:%0n:%0s
+h12 gregory|۰|AM|PM|CE %y-%0m-%0d|%h:%0n:%0s %a|CE %y-%0m-%0d %h:%0n:%0s %a
+h23 buddhist|۰|||BE %y-%0m-%0d|%0h:%0n:%0s|BE %y-%0m-%0d %0h:%0n:%0s
+h12 gregory|۰|AM|PM|%y-%0m-%0d|%h:%0n:%0s %a|%y-%0m-%0d %h:%0n:%0s %a
+h12 gregory|0|Dinda|Dilolo|%d/%m/%y|%h:%0n:%0s %a|%d/%m/%y %h:%0n:%0s %a
+h12 gregory|0|OD|OT|%y-%0m-%0d|%h:%0n:%0s %a|%y-%0m-%0d %h:%0n:%0s %a
+h12 gregory|0|भोर|सांझ|%d/%m/%y|%h:%0n:%0s %a|%d/%m/%y, %h:%0n:%0s %a
+h12 gregory|०|AM|PM|%d/%m/%y|%h:%0n:%0s %a|%d/%m/%y, %h:%0n:%0s %a
+h23 gregory|०|||%d/%m/%y|%h:%0n:%0s|%d/%m/%y, %h:%0n:%0s
+h23 persian|०|||%d/%m/%y|%h:%0n:%0s|%d/%m/%y, %h:%0n:%0s
+h23 buddhist|०|||%d/%m/%y|%h:%0n:%0s|%d/%m/%y, %h:%0n:%0s
+h12 gregory|0|Ɛnkakɛnyá|Ɛndámâ|%y-%0m-%0d|%h:%0n:%0s %a|%y-%0m-%0d %h:%0n:%0s %a
+h12 gregory|0|RŨ|ŨG|%y-%0m-%0d|%h:%0n:%0s %a|%y-%0m-%0d %h:%0n:%0s %a
+h12 gregory|0|wichishu|mchochil’l|%d/%m/%y|%h:%0n:%0s %a|%d/%m/%y %h:%0n:%0s %a
+h23 gregory|0|||%d.%m.%y г.|%0h:%0n:%0s|%d.%m.%y г., %0h:%0n:%0s
+h12 gregory|0|претпл.|попл.|%d.%m.%y г.|%h:%0n:%0s %a|%d.%m.%y г., %h:%0n:%0s %a
+h23 persian|0|||%d.%m.%y г.|%0h:%0n:%0s|%d.%m.%y г., %0h:%0n:%0s
+h23 buddhist|0|||%d.%m.%y г.|%0h:%0n:%0s|%d.%m.%y г., %0h:%0n:%0s
+h23 gregory|0|||%y.%0m.%0d|%0h:%0n:%0s|%y.%0m.%0d %0h:%0n:%0s
+h12 gregory|0|ү.ө.|ү.х.|%y.%0m.%0d|%h:%0n:%0s %a|%y.%0m.%0d %h:%0n:%0s %a
+h23 persian|0|||%y.%0m.%0d|%0h:%0n:%0s|%y.%0m.%0d %0h:%0n:%0s
+h23 buddhist|0|||%y.%0m.%0d|%0h:%0n:%0s|%y.%0m.%0d %0h:%0n:%0s
+h12 gregory|০|নুমাং|PM|%d/%m/%y|%h:%0n:%0s %a|%d/%m/%y, %h:%0n:%0s %a
+h12 gregory|0|a.m.|p.m.|%0d.%0m.%y|%h:%0n:%0s %a|%0d.%0m.%y, %h:%0n:%0s %a
+h12 gregory|0|PG|PTG|%d/%m/%y|%h:%0n:%0s %a|%d/%m/%y, %h:%0n:%0s %a
+h12 gregory|0|comme|lilli|%d/%m/%y|%h:%0n:%0s %a|%d/%m/%y %h:%0n:%0s %a
+h23 gregory|၀|||%d/%m/%y|%0h:%0n:%0s|%d/%m/%y %0h:%0n:%0s
+h12 gregory|၀|နံနက်|ညနေ|%d/%m/%y|%a %h:%0n:%0s|%d/%m/%y %a %h:%0n:%0s
+h23 persian|၀|||%d/%m/%y|%0h:%0n:%0s|%d/%m/%y %0h:%0n:%0s
+h23 buddhist|၀|||%d/%m/%y|%0h:%0n:%0s|%d/%m/%y %0h:%0n:%0s
+h23 gregory|۰|||م. %y-%0m-%0d|%0h:%0n:%0s|م. %y-%0m-%0d %0h:%0n:%0s
+h12 gregory|۰|AM|PM|م. %y-%0m-%0d|%h:%0n:%0s %a|م. %y-%0m-%0d %h:%0n:%0s %a
+h12 gregory|0|ǁgoagas|ǃuias|%y-%0m-%0d|%h:%0n:%0s %a|%y-%0m-%0d %h:%0n:%0s %a
+h12 gregory|0|a.m.|p.m.|%d.%m.%y|%h:%0n:%0s %a|%d.%m.%y, %h:%0n:%0s %a
+h23 gregory|0|||%d.%m.%y|Klock %h.%0n:%0s|%d.%m.%y Klock %h.%0n:%0s
+h12 gregory|0|AM|PM|%d.%m.%y|Klock %h.%0n:%0s %a|%d.%m.%y Klock %h.%0n:%0s %a
+h23 persian|0|||%d.%m.%y|Klock %h.%0n:%0s|%d.%m.%y Klock %h.%0n:%0s
+h23 buddhist|0|||%d.%m.%y|Klock %h.%0n:%0s|%d.%m.%y Klock %h.%0n:%0s
+h23 gregory|०|||%y-%0m-%0d|%0h:%0n:%0s|%y-%0m-%0d, %0h:%0n:%0s
+h12 gregory|०|पूर्वाह्न|अपराह्न|%y-%0m-%0d|%h:%0n:%0s %a|%y-%0m-%0d, %h:%0n:%0s %a
+h23 persian|०|||%y-%0m-%0d|%0h:%0n:%0s|%y-%0m-%0d, %0h:%0n:%0s
+h23 buddhist|०|||%y-%0m-%0d|%0h:%0n:%0s|%y-%0m-%0d, %0h:%0n:%0s
+h12 gregory|0|a.m.|p.m.|%d-%m-%y|%h:%0n:%0s %a|%d-%m-%y, %h:%0n:%0s %a
+h12 gregory|0|maná|kugú|%d/%m/%y|%h:%0n:%0s %a|%d/%m/%y %h:%0n:%0s %a
+h12 gregory|0|f.m.|e.m.|%d.%m.%y|%h:%0n:%0s %a|%d.%m.%y, %h:%0n:%0s %a
+h12 gregory|0|mbaʼámbaʼ|ncwònzém|%d/%m/%y|%h:%0n:%0s %a|%d/%m/%y %h:%0n:%0s %a
+h23 gregory|߀|||%y / %0d / %0m|%0h:%0n:%0s|%y / %0d / %0m %0h:%0n:%0s
+h12 gregory|߀|ߛ|ߥ|%y / %0d / %0m|%h:%0n:%0s %a|%y / %0d / %0m %h:%0n:%0s %a
+h23 persian|߀|||%y / %0d / %0m|%0h:%0n:%0s|%y / %0d / %0m %0h:%0n:%0s
+h23 buddhist|߀|||%y / %0d / %0m|%0h:%0n:%0s|%y / %0d / %0m %0h:%0n:%0s
+h12 gregory|0|RW|TŊ|%d/%m/%y|%h:%0n:%0s %a|%d/%m/%y %h:%0n:%0s %a
+h23 gregory|0|||%0d/%0m/%y|%0hh%0n %0s seg.|%0d/%0m/%y %0hh%0n %0s seg.
+h12 gregory|0|AM|PM|%0d/%0m/%y|%hh%0n:%0s %a|%0d/%0m/%y %hh%0n:%0s %a
+h23 persian|0|||%0d/%0m/%y|%0hh%0n %0s seg.|%0d/%0m/%y %0hh%0n %0s seg.
+h23 buddhist|0|||%0d/%0m/%y|%0hh%0n %0s seg.|%0d/%0m/%y %0hh%0n %0s seg.
+h12 gregory|0|WD|WB|%m/%d/%y|%h:%0n:%0s %a|%m/%d/%y, %h:%0n:%0s %a
+h12 gregory|0|AM|PM|%y-%0m-%0d|%h:%0n:%0s %a|%y-%0m-%0d, %h:%0n:%0s %a
+h23 gregory|۰|||%y-%0m-%0d|%0h:%0n:%0s|%y-%0m-%0d %0h:%0n:%0s
+h23 persian|۰|||%y-%0m-%0d|%0h:%0n:%0s|%y-%0m-%0d %0h:%0n:%0s
+h23 buddhist|۰|||%y-%0m-%0d|%0h:%0n:%0s|%y-%0m-%0d %0h:%0n:%0s
+h12 gregory|0|FM|FI|%d/%m/%y|%h:%0n:%0s %a|%d/%m/%y, %h:%0n:%0s %a
+h23 gregory|0|||%d.%0m.%y|%0h:%0n:%0s|%d.%0m.%y, %0h:%0n:%0s
+h12 gregory|0|AM|PM|%d.%0m.%y|%h:%0n:%0s %a|%d.%0m.%y, %h:%0n:%0s %a
+h23 persian|0|||%d.%0m.%y|%0h:%0n:%0s|%d.%0m.%y, %0h:%0n:%0s
+h23 buddhist|0|||%d.%0m.%y|%0h:%0n:%0s|%d.%0m.%y, %0h:%0n:%0s
+h12 gregory|0|a.m.|p.m.|%0d/%0m/%y|%h:%0n:%0s %a|%0d/%0m/%y, %h:%0n:%0s %a
+h12 gregory|0|AM|PM|%d.%m.%y|%h:%0n:%0s %a|%d.%m.%y %h:%0n:%0s %a
+h23 persian|۰|||AP %y-%0m-%0d|%h:%0n:%0s|AP %y-%0m-%0d %h:%0n:%0s
+h23 gregory|۰|||م. %y-%0m-%0d|%h:%0n:%0s|م. %y-%0m-%0d %h:%0n:%0s
+h12 gregory|۰|غ.م.|غ.و.|م. %y-%0m-%0d|%h:%0n:%0s %a|م. %y-%0m-%0d %h:%0n:%0s %a
+h23 buddhist|۰|||BE %y-%0m-%0d|%h:%0n:%0s|BE %y-%0m-%0d %h:%0n:%0s
+h12 gregory|۰|غ.م.|غ.و.|%y-%0m-%0d|%h:%0n:%0s %a|%y-%0m-%0d %h:%0n:%0s %a
+h12 gregory|0|a.m.|p.m.|%0d-%0m-%y|%h:%0n:%0s %a|%0d-%0m-%y, %h:%0n:%0s %a
+h12 gregory|0|AM|PM|%d-%m-%y|%h:%0n:%0s %a|%d-%m-%y, %h:%0n:%0s %a
+h12 gregory|0|Z.MU.|Z.MW.|%d/%m/%y|%h:%0n:%0s %a|%d/%m/%y %h:%0n:%0s %a
+h12 gregory|0|kang’ama|kingoto|%y-%0m-%0d|%h:%0n:%0s %a|%y-%0m-%0d %h:%0n:%0s %a
+h23 gregory|०|||%d/%m/%y|%0h:%0n:%0s|%d/%m/%y, %0h:%0n:%0s
+h23 persian|०|||%d/%m/%y|%0h:%0n:%0s|%d/%m/%y, %0h:%0n:%0s
+h23 buddhist|०|||%d/%m/%y|%0h:%0n:%0s|%d/%m/%y, %0h:%0n:%0s
+h12 gregory|0|ND|LK|%y-%0m-%0d|%h:%0n:%0s %a|%y-%0m-%0d %h:%0n:%0s %a
+h12 gregory|0|ЭИ|ЭК|%y-%0m-%0d|%h:%0n:%0s %a|%y-%0m-%0d %h:%0n:%0s %a
+h12 gregory|0|Tesiran|Teipa|%y-%0m-%0d|%h:%0n:%0s %a|%y-%0m-%0d %h:%0n:%0s %a
+h12 gregory|᱐|AM|PM|%y-%0m-%0d|%h:%0n:%0s %a|%y-%0m-%0d %h:%0n:%0s %a
+h23 gregory|᱐|||%y-%0m-%0d|%0h:%0n:%0s|%y-%0m-%0d %0h:%0n:%0s
+h23 persian|᱐|||%y-%0m-%0d|%0h:%0n:%0s|%y-%0m-%0d %0h:%0n:%0s
+h23 buddhist|᱐|||%y-%0m-%0d|%0h:%0n:%0s|%y-%0m-%0d %0h:%0n:%0s
+h12 gregory|0|Lwamilawu|Pashamihe|%m/%d/%y|%h:%0n:%0s %a|%m/%d/%y %h:%0n:%0s %a
+h23 gregory|0|||%d/%m/%y|%0h:%0n:%0s|%d/%m/%y ê %0h:%0n:%0s
+h12 gregory|0|AM|PM|%d/%m/%y|%h:%0n:%0s %a|%d/%m/%y ê %h:%0n:%0s %a
+h23 persian|0|||%d/%m/%y|%0h:%0n:%0s|%d/%m/%y ê %0h:%0n:%0s
+h23 buddhist|0|||%d/%m/%y|%0h:%0n:%0s|%d/%m/%y ê %0h:%0n:%0s
+h12 gregory|٠|صبح|شام|%y-%0m-%0d|%h:%0n:%0s %a|%y-%0m-%0d %h:%0n:%0s %a
+h23 gregory|٠|||%y-%0m-%0d|%0h:%0n:%0s|%y-%0m-%0d %0h:%0n:%0s
+h23 persian|٠|||%y-%0m-%0d|%0h:%0n:%0s|%y-%0m-%0d %0h:%0n:%0s
+h23 buddhist|٠|||%y-%0m-%0d|%0h:%0n:%0s|%y-%0m-%0d %0h:%0n:%0s
+h12 gregory|0|i.b.|e.b.|%y-%0m-%0d|%h:%0n:%0s %a|%y-%0m-%0d %h:%0n:%0s %a
+h23 gregory|0|||%d. %m. %y.|%0h:%0n:%0s|%d. %m. %y. %0h:%0n:%0s
+h12 gregory|0|AM|PM|%d. %m. %y.|%h:%0n:%0s %a|%d. %m. %y. %h:%0n:%0s %a
+h23 persian|0|||%d. %m. %y.|%0h:%0n:%0s|%d. %m. %y. %0h:%0n:%0s
+h23 buddhist|0|||%d. %m. %y.|%0h:%0n:%0s|%d. %m. %y. %0h:%0n:%0s
+h12 gregory|0|ⵜⵉⴼⴰⵡⵜ|ⵜⴰⴷⴳⴳⵯⴰⵜ|%y-%0m-%0d|%h:%0n:%0s %a|%y-%0m-%0d %h:%0n:%0s %a
+h12 gregory|0|tifawt|tadggʷat|%y-%0m-%0d|%h:%0n:%0s %a|%y-%0m-%0d %h:%0n:%0s %a
+h12 gregory|0|တၸ.|တလ.|%y-%0m-%0d|%h:%0n:%0s %a|%y-%0m-%0d %h:%0n:%0s %a
+h23 buddhist|0|||ပ.သ. %y-%0m-%0d|%0h:%0n:%0s|ပ.သ. %y-%0m-%0d %0h:%0n:%0s
+h23 gregory|0|||%y-%m-%d|%0h.%0n.%0s|%y-%m-%d, %0h.%0n.%0s
+h12 gregory|0|පෙ.ව.|ප.ව.|%y-%m-%d|%a %h.%0n.%0s|%y-%m-%d, %a %h.%0n.%0s
+h23 persian|0|||%y-%m-%d|%0h.%0n.%0s|%y-%m-%d, %0h.%0n.%0s
+h23 buddhist|0|||%y-%m-%d|%0h.%0n.%0s|%y-%m-%d, %0h.%0n.%0s
+h12 gregory|0|AM|PM|%d. %m. %y|%h:%0n:%0s %a|%d. %m. %y %h:%0n:%0s %a
+h23 gregory|0|||%d. %m. %y|%0h:%0n:%0s|%d. %m. %y, %0h:%0n:%0s
+h12 gregory|0|dop.|pop.|%d. %m. %y|%h:%0n:%0s %a|%d. %m. %y, %h:%0n:%0s %a
+h23 persian|0|||%d. %m. %y|%0h:%0n:%0s|%d. %m. %y, %0h:%0n:%0s
+h23 buddhist|0|||%d. %m. %y|%0h:%0n:%0s|%d. %m. %y, %0h:%0n:%0s
+h23 gregory|0|||%d.%m.%y|%h.%0n.%0s|%d.%m.%y %h.%0n.%0s
+h12 gregory|0|ip.|ep.|%d.%m.%y|%h.%0n.%0s %a|%d.%m.%y %h.%0n.%0s %a
+h23 persian|0|||%d.%m.%y|%h.%0n.%0s|%d.%m.%y %h.%0n.%0s
+h23 buddhist|0|||%d.%m.%y|%h.%0n.%0s|%d.%m.%y %h.%0n.%0s
+h12 gregory|0|GH|GD|%m/%d/%y|%h:%0n:%0s %a|%m/%d/%y, %h:%0n:%0s %a
+h12 gregory|0|p.d.|m.d.|%d.%m.%y|%h:%0n:%0s %a|%d.%m.%y, %h:%0n:%0s %a
+h12 gregory|0|fm|em|%y-%0m-%0d|%h:%0n:%0s %a|%y-%0m-%0d %h:%0n:%0s %a
+h23 gregory|0|||%d.%m.%y|%0h.%0n.%0s|%d.%m.%y %0h.%0n.%0s
+h12 gregory|0|܏ܩܛ‌|܏ܒܛ‌|%d/%m/%y|%h:%0n:%0s %a|%d/%m/%y، %h:%0n:%0s %a
+h23 gregory|0|||%d/%m/%y|%0h:%0n:%0s|%d/%m/%y، %0h:%0n:%0s
+h23 persian|0|||%d/%m/%y|%0h:%0n:%0s|%d/%m/%y، %0h:%0n:%0s
+h23 buddhist|0|||%d/%m/%y|%0h:%0n:%0s|%d/%m/%y، %0h:%0n:%0s
+h12 gregory|0|do połedniŏ|po połedniu|%0d.%0m.%y|%h:%0n:%0s %a|%0d.%0m.%y %h:%0n:%0s %a
+h12 gregory|0|Taparachu|Ebongi|%y-%0m-%0d|%h:%0n:%0s %a|%y-%0m-%0d %h:%0n:%0s %a
+h12 gregory|0|ቅ.ቀ.|ድ.ቀ.|%m/%d/%y|%h:%0n:%0s %a|%m/%d/%y %h:%0n:%0s %a
+h12 gregory|0|go.öň|go.soň|%0d.%0m.%y|%h:%0n:%0s %a|%0d.%0m.%y, %h:%0n:%0s %a
+h12 gregory|0|HH|EA|%d/%m/%y|%h:%0n:%0s %a|%d/%m/%y %h:%0n:%0s %a
+h23 gregory|0|||#%y)#%m)#%d|#%0h:%0n:%0s|#%y)#%m)#%d #%0h:%0n:%0s
+h12 gregory|0|AM|PM|#%y)#%m)#%d|#%h:%0n:%0s %a|#%y)#%m)#%d #%h:%0n:%0s %a
+h23 persian|0|||#%y)#%m)#%d|#%0h:%0n:%0s|#%y)#%m)#%d #%0h:%0n:%0s
+h23 buddhist|0|||#%y)#%m)#%d|#%0h:%0n:%0s|#%y)#%m)#%d #%0h:%0n:%0s
+h12 gregory|0|ÖÖ|ÖS|%0d.%0m.%y|%a %h:%0n:%0s|%0d.%0m.%y %a %h:%0n:%0s
+h12 gregory|0|Zdat azal|Ḍeffir aza|%y-%0m-%0d|%h:%0n:%0s %a|%y-%0m-%0d %h:%0n:%0s %a
+h23 gregory|0|||%y-%d-%m|%0h:%0n:%0s|%y-%d-%m، %0h:%0n:%0s
+h12 gregory|0|چ.ب|چ.ك|%y-%d-%m|%h:%0n:%0s %a|%y-%d-%m، %h:%0n:%0s %a
+h23 persian|0|||%y-%d-%m|%0h:%0n:%0s|%y-%d-%m، %0h:%0n:%0s
+h23 buddhist|0|||%y-%d-%m|%0h:%0n:%0s|%y-%d-%m، %0h:%0n:%0s
+h12 gregory|0|дп|пп|%0d.%0m.%y|%h:%0n:%0s %a|%0d.%0m.%y, %h:%0n:%0s %a
+h12 gregory|0|AM|PM|%d/%m/%y|%h:%0n:%0s %a|%d/%m/%y، %h:%0n:%0s %a
+h12 gregory|۰|AM|PM|%d/%m/%y|%h:%0n:%0s %a|%d/%m/%y، %h:%0n:%0s %a
+h12 gregory|0|TO|TK|%0d/%0m/%y|%h:%0n:%0s %a|%0d/%0m/%y, %h:%0n:%0s %a
+h12 gregory|0|ТО|ТК|%0d/%0m/%y|%h:%0n:%0s %a|%0d/%0m/%y %h:%0n:%0s %a
+h23 gregory|0|||%d/%m/%y|%0h:%0n:%0s|%0h:%0n:%0s %d/%m/%y
+h12 gregory|0|SA|CH|%d/%m/%y|%h:%0n:%0s %a|%h:%0n:%0s %a %d/%m/%y
+h23 persian|0|||%d/%m/%y|%0h:%0n:%0s|%0h:%0n:%0s %d/%m/%y
+h23 buddhist|0|||%d/%m/%y|%0h:%0n:%0s|%0h:%0n:%0s %d/%m/%y
+h23 gregory|0|||%0d-%0m-%y|%0h:%0n:%0s|%0d-%0m-%y - %0h:%0n:%0s
+h12 gregory|0|Sub|Ngo|%0d-%0m-%y|%h:%0n:%0s %a|%0d-%0m-%y - %h:%0n:%0s %a
+h23 persian|0|||%0d-%0m-%y|%0h:%0n:%0s|%0d-%0m-%y - %0h:%0n:%0s
+h23 buddhist|0|||%0d-%0m-%y|%0h:%0n:%0s|%0d-%0m-%y - %0h:%0n:%0s
+h12 gregory|0|भ्यागा|दपेहरा/संजा|%d/%m/%y|%h:%0n:%0s %a|%d/%m/%y, %h:%0n:%0s %a
+h12 gregory|0|Munkyo|Eigulo|%y-%0m-%0d|%h:%0n:%0s %a|%y-%0m-%0d %h:%0n:%0s %a
+h12 gregory|0|kiɛmɛ́ɛm|kisɛ́ndɛ|%d/%m/%y|%h:%0n:%0s %a|%d/%m/%y %h:%0n:%0s %a
+h12 gregory|0|Àárọ̀|Ọ̀sán|%d/%m/%y|%h:%0n:%0s %a|%d/%m/%y, %h:%0n:%0s %a
+h12 gregory|0|a. m.|p. m.|%0d/%0m/%y|%h:%0n:%0s %a|%0d/%0m/%y %h:%0n:%0s %a
+h12 gregory|0|上晝|下晝|%y/%m/%d|%a%h:%0n:%0s|%y/%m/%d %a%h:%0n:%0s
+h23 gregory|0|||%y/%m/%d|%0h:%0n:%0s|%y/%m/%d %0h:%0n:%0s
+h23 persian|0|||%y/%m/%d|%0h:%0n:%0s|%y/%m/%d %0h:%0n:%0s
+h23 buddhist|0|||%y/%m/%d|%0h:%0n:%0s|%y/%m/%d %0h:%0n:%0s
+h23 gregory|0|||%y/%m/%d|%0h:%0n:%0s|%y/%m/%d %0h:%0n:%0s
+h12 gregory|0|上昼|下昼|%y/%m/%d|%a%h:%0n:%0s|%y/%m/%d %a%h:%0n:%0s
+h23 persian|0|||%y/%m/%d|%0h:%0n:%0s|%y/%m/%d %0h:%0n:%0s
+h23 buddhist|0|||%y/%m/%d|%0h:%0n:%0s|%y/%m/%d %0h:%0n:%0s
+h12 gregory|0|AM|PM|%y/%m/%d|%a %h:%0n:%0s|%y/%m/%d %a %h:%0n:%0s
+h12 gregory|0|上午|下午|%y/%m/%d|%a%h:%0n:%0s|%y/%m/%d %a%h:%0n:%0s
+h12 gregory|0|上午|下午|%y/%m/%d|%a%h:%0n:%0s|%y/%m/%d %a%h:%0n:%0s
+h12 gregory|0|上午|下午|%d/%m/%y|%a%h:%0n:%0s|%d/%m/%y %a%h:%0n:%0s
+h12 gregory|0|上午|下午|%y年%m月%d日|%a%h:%0n:%0s|%y年%m月%d日 %a%h:%0n:%0s
+h12 gregory|0|上午|下午|%d/%m/%y|%a%h:%0n:%0s|%d/%m/%y %a%h:%0n:%0s
+
+# languages, then the form with no region and the one of each kind of region, then the regions with another form
+und,und-Latn 0,1,0,2,3 0:NT,PC,ZZ,001,582
+xx,ab,ab-Cyrl,abk,abk-Cyrl,ace,ace-Latn,ach,ach-Latn,ady,ady-Cyrl,ain,ain-Kana,aju,aju-Hebr,aln,aln-Latn,alt,alt-Cyrl,an,an-Latn,ang,ang-Latn,ann,ann-Latn,arg,arg-Latn,arm,arm-Armn,arw,arw-Latn,ary,ary-Arab,av,av-Cyrl,ava,ava-Cyrl,avk,avk-Latn,azj,azj-Latn,azj-Cyrl,ban,ban-Latn,baq,baq-Latn,bar,bar-Latn,bax,bax-Bamu,bbc,bbc-Latn,bbj,bbj-Latn,ber,bew,bew-Latn,bfd,bfd-Latn,bih,bih-Deva,bin,bin-Latn,bjn,bjn-Latn,bkm,bkm-Latn,blt,blt-Tavt,bss,bss-Latn,bug,bug-Latn,bum,bum-Latn,bur,bur-Mymr,bxk,bxk-Latn,bxr,bxr-Cyrl,byv,byv-Latn,cch,cch-Latn,ce,ce-Cyrl,che,che-Cyrl,chg,chg-Arab,chi,chi-Hans,chm,chm-Cyrl,chu,chu-Cyrl,cmn,cmn-Hans,cnr,cnr-Latn,cnr-Cyrl,co,co-Latn,cos,cos-Latn,crh,crh-Cyrl,crr,crs,crs-Latn,csb,csb-Latn,cu,cu-Cyrl,cze,cze-Latn,dar,dar-Cyrl,diq,diq-Latn,div,div-Thaa,drh,drh-Cyrl,drw,drw-Arab,dum,dum-Latn,dut,dut-Latn,dv,dv-Thaa,dyu,dyu-Latn,efi,efi-Latn,egl,egl-Latn,eka,eka-Latn,ekk,ekk-Latn,elx,enm,enm-Latn,ext,ext-Latn,fan,fan-Latn,fit,fit-Latn,fon,fon-Latn,fre,fre-Latn,frm,frm-Latn,fro,fro-Latn,frp,frp-Latn,frr,frr-Latn,frs,frs-Latn,fuc,fuc-Latn,fuc-Adlm,gag,gag-Latn,gan,gan-Hans,gay,gay-Latn,gba,gba-Latn,geo,geo-Geor,ger,ger-Latn,gmh,gmh-Latn,goh,goh-Latn,gor,gor-Latn,got,got-Goth,gya,gya-Latn,hak,hak-Hans,hbs,hbs-Latn,hbs-Cyrl,hea,hea-Latn,hit,hit-Xsux,hmn,hmn-Latn,hsn,hsn-Hans,ibb,ibb-Latn,ice,ice-Latn,ido,ido-Latn,inh,inh-Cyrl,io,io-Latn,izh,izh-Latn,jbo,jbo-Latn,jpr,jpr-Hebr,jrb,jrb-Hebr,jut,jut-Latn,kaa,kaa-Cyrl,kac,kac-Latn,kaj,kaj-Latn,kal,kal-Latn,kau,kau-Latn,kaw,kaw-Bali,kbd,kbd-Cyrl,kcg,kcg-Latn,ken,ken-Latn,kfo,kfo-Latn,kg,kg-Latn,khk,khk-Cyrl,kiu,kiu-Latn,kl,kl-Latn,kmb,kmb-Latn,kmr,kmr-Latn,knc,knc-Latn,kng,kng-Latn,koi,koi-Cyrl,kom,kom-Cyrl,kon,kon-Latn,kpv,kpv-Cyrl,kr,kr-Latn,krc,krc-Cyrl,krl,krl-Latn,kum,kum-Cyrl,kv,kv-Cyrl,la,la-Latn,lad,lad-Hebr,lat,lat-Latn,lez,lez-Cyrl,lfn,lfn-Latn,lg,lg-Latn,li,li-Latn,lim,lim-Latn,liv,liv-Latn,lmo,lmo-Latn,lol,lol-Latn,lsm,lsm-Latn,ltg,ltg-Latn,lua,lua-Latn,lug,lug-Latn,lvs,lvs-Latn,lzh,lzh-Hant,lzz,lzz-Latn,mac,mac-Cyrl,mad,mad-Latn,maf,maf-Latn,mak,mak-Latn,mdf,mdf-Cyrl,mdr,mdr-Latn,mfe,mfe-Latn,mg,mg-Latn,mga,mga-Latg,mgo,mgo-Latn,mhr,mhr-Cyrl,min,min-Latn,mlg,mlg-Latn,mnc,mnc-Mong,mnw,mnw-Mymr,mos,mos-Latn,mrj,mrj-Cyrl,mul,mwl,mwl-Latn,mwv,mwv-Latn,mye,mye-Latn,myv,myv-Cyrl,na,na-Latn,nan,nan-Hans,nap,nap-Latn,nau,nau-Latn,nbl,nbl-Latn,nd,nd-Latn,nde,nde-Latn,new,new-Deva,nia,nia-Latn,niu,niu-Latn,nog,nog-Cyrl,non,non-Runr,nov,nov-Latn,npi,npi-Deva,nr,nr-Latn,nwc,nwc-Newa,nym,nym-Latn,nyn,nyn-Latn,nyo,nyo-Latn,ota,ota-Arab,pap,pap-Latn,pcd,pcd-Latn,pfl,pfl-Latn,pi,pi-Latn,pli,pli-Latn,plt,plt-Latn,pmk,pro,pro-Latn,prs,prs-Arab,rar,rar-Latn,rgn,rgn-Latn,rhg,rhg-Rohg,rif,rif-Latn,rmy,rmy-Latn,rom,rom-Latn,rue,rue-Cyrl,rum,rum-Latn,rup,rup-Latn,sad,sad-Latn,sas,sas-Latn,scc,scc-Latn,scc-Cyrl,sco,sco-Latn,scr,scr-Latn,sdc,sdc-Latn,seh,seh-Latn,sel,sel-Cyrl,sga,sga-Latn,sgs,sgs-Latn,sh-Cyrl,sli,sli-Latn,slo,slo-Latn,sly,sly-Latn,sma,sma-Latn,smd,smd-Latn,smj,smj-Latn,sms,sms-Latn,sn,sn-Latn,sna,sna-Latn,snk,snk-Latn,sog,sog-Sogd,sot,sot-Latn,spy,spy-Latn,src,src-Latn,srn,srn-Latn,srr,srr-Latn,ss,ss-Latn,ssw,ssw-Latn,st,st-Latn,stq,stq-Latn,suk,suk-Latn,sus,sus-Latn,sux,swb,swb-Arab,swc,swc-Latn,swh,swh-Latn,syc,syc-Syrc,tah,tah-Latn,ter,ter-Latn,tet,tet-Latn,the,the-Deva,tib,tib-Tibt,tiv,tiv-Latn,tkl,tkl-Latn,tkr,tkr-Latn,tlh,tly,tly-Latn,tmh,tmh-Latn,tnf,tnf-Arab,tru,tru-Latn,ts,ts-Latn,tso,tso-Latn,ttq,ttq-Latn,ttt,ttt-Latn,tvl,tvl-Latn,ty,ty-Latn,udm,udm-Cyrl,umb,umb-Latn,uzn,uzn-Latn,uzn-Cyrl,ve,ve-Latn,ven,ven-Latn,vep,vep-Latn,vls,vls-Latn,vmf,vmf-Latn,vo,vo-Latn,vol,vol-Latn,vot,vot-Latn,vro,vro-Latn,wa,wa-Latn,wae,wae-Latn,wel,wel-Latn,wln,wln-Latn,wuu,wuu-Hans,xal,xal-Cyrl,xmf,xmf-Geor,yao,yao-Latn,ybb,ybb-Latn,ydd,ydd-Hebr,zbl,zea,zea-Latn,zu,zu-Latn,zul,zul-Latn,zxx,zyb,zyb-Latn,zza,zza-Latn,und-Adlm,und-Aghb,und-Armn,und-Bali,und-Bamu,und-Batk,und-Brai,und-Bugi,und-Cari,und-Cham,und-Chrs,und-Cyrl,und-Diak,und-Dupl,und-Gara,und-Geor,und-Glag,und-Goth,und-Gukh,und-Hani,und-Hans,und-Hebr,und-Hira,und-Hluw,und-Hmng,und-Hung,und-Ital,und-Java,und-Jpan,und-Kali,und-Kana,und-Kawi,und-Kits,und-Laoo,und-Lisu,und-Lyci,und-Lydi,und-Maka,und-Mani,und-Marc,und-Medf,und-Mong,und-Mymr,und-Newa,und-Nkoo,und-Ogam,und-Orkh,und-Ougr,und-Pauc,und-Perm,und-Phag,und-Phlp,und-Plrd,und-Rjng,und-Rohg,und-Runr,und-Samr,und-Shaw,und-Sidt,und-Sinh,und-Sogd,und-Sogo,und-Soyo,und-Sund,und-Sunu,und-Tale,und-Talu,und-Tang,und-Tavt,und-Tayo,und-Tfng,und-Thaa,und-Tibt,und-Yezi,und-Yiii,und-Zanb,chu-Glag,cu-Glag,drh-Mong,emk-Nkoo,en-Shaw,eng-Shaw,hnj-Hmng,khk-Mong,kir-Arab,kir-Latn,kmr-Cyrl,kmr-Yezi,ku-Cyrl,ku-Yezi,kur-Cyrl,kur-Yezi,ky-Arab,ky-Latn,lzz-Geor,man-Nkoo,mn-Mong,mon-Mong,pal-Phlp,pi-Mymr,pi-Sinh,pli-Mymr,pli-Sinh,pnt-Cyrl,pnt-Latn,ug-Cyrl,uig-Cyrl 1,1,0,2,3
+aa,aa-Latn,aar,aar-Latn,ada,ada-Latn,aeb,aeb-Arab,afh,afh-Latn,agr,agr-Latn,ajt,ajt-Arab,akk,akk-Xsux,akz,akz-Latn,alb,alb-Latn,ale,ale-Latn,als,als-Latn,ami,ami-Latn,anp,anp-Deva,arb,arb-Arab,arn,arn-Latn,aro,aro-Latn,arp,arp-Latn,arq,arq-Arab,arz,arz-Arab,ase,ase-Sgnw,atj,atj-Latn,awa,awa-Deva,ay,ay-Latn,ayc,ayc-Latn,aym,aym-Latn,ayr,ayr-Latn,bal,bal-Arab,bcc,bcc-Arab,bcl,bcl-Latn,bej,bej-Arab,bfq,bfq-Taml,bgn,bgn-Arab,bh,bh-Deva,bhb,bhb-Deva,bi,bi-Latn,bik,bik-Latn,bis,bis-Latn,bla,bla-Latn,blg,blg-Latn,bnn,bnn-Latn,bpy,bpy-Beng,bra,bra-Deva,brh,brh-Arab,byn,byn-Ethi,cad,cad-Latn,car,car-Latn,cay,cay-Latn,ch,ch-Latn,cha,cha-Latn,chb,chb-Latn,chi-Hant,chk,chk-Latn,chn,chn-Latn,cho,cho-Latn,chp,chp-Latn,chy,chy-Latn,cic,cic-Latn,clc,clc-Latn,cld,cld-Syrc,cls,cls-Deva,cmn-Hant,cop,cop-Copt,cps,cps-Latn,cr,cr-Cans,cre,cre-Cans,crg,crg-Latn,crj,crj-Cans,crk,crk-Cans,crl,crl-Cans,crm,crm-Cans,cwd,cwd-Cans,dak,dak-Latn,del,del-Latn,den,den-Latn,dgo,dgo-Deva,dgr,dgr-Latn,dhd,dhd-Deva,dik,dik-Latn,din,din-Latn,dtp,dtp-Latn,dzg,dzg-Latn,egy,egy-Egyp,emk,emk-Latn,esk,esk-Latn,esu,esu-Latn,fat,fat-Latn,fij,fij-Latn,fj,fj-Latn,frc,frc-Latn,gaz,gaz-Latn,gbm,gbm-Deva,gbo,gbo-Latn,gez,gez-Ethi,gil,gil-Latn,gn,gn-Latn,gno,gno-Deva,gom,gom-Latn,gom-Deva,gon,gon-Deva,grb,grb-Latn,grc,grc-Grek,gre,gre-Grek,grn,grn-Latn,guc,guc-Latn,gug,gug-Latn,gur,gur-Latn,gwi,gwi-Latn,hai,hai-Latn,hax,hax-Latn,hdn,hdn-Latn,her,her-Latn,hif,hif-Deva,hil,hil-Latn,hmo,hmo-Latn,hne,hne-Deva,hnj,hnj-Hmnp,ho,ho-Latn,hup,hup-Latn,hur,hur-Latn,hz,hz-Latn,iba,iba-Latn,ik,ik-Latn,ike,ike-Cans,ikt,ikt-Latn,iku,iku-Cans,ilo,ilo-Latn,ipk,ipk-Latn,iu,iu-Cans,jam,jam-Latn,kbl,kbl-Latn,kek,kek-Latn,kha,kha-Latn,khw,khw-Arab,kj,kj-Latn,kos,kos-Latn,kpe,kpe-Latn,kri,kri-Latn,krj,krj-Latn,kru,kru-Deva,ktr,ktr-Latn,kua,kua-Latn,kut,kut-Latn,kwk,kwk-Latn,kxl,kxl-Deva,kzj,kzj-Latn,kzt,kzt-Latn,lah,lah-Arab,lam,lam-Latn,lil,lil-Latn,lkt,lkt-Latn,lou,lou-Latn,loz,loz-Latn,lui,lui-Latn,lun,lun-Latn,lus,lus-Latn,mag,mag-Deva,mah,mah-Latn,man,man-Latn,mao,mao-Latn,may,may-Latn,mde,mde-Arab,men,men-Latn,mh,mh-Latn,mic,mic-Latn,miq,miq-Latn,mjw,mjw-Latn,moe,moe-Latn,moh,moh-Latn,mup,mup-Deva,mus,mus-Latn,mwr,mwr-Deva,nav,nav-Latn,ndo,ndo-Latn,ng,ng-Latn,nhn,nhn-Latn,njo,njo-Latn,nv,nv-Latn,ny,ny-Latn,nya,nya-Latn,nzi,nzi-Latn,oj,oj-Cans,ojb,ojb-Latn,ojc,ojc-Latn,ojg,ojg-Cans,oji,oji-Cans,ojs,ojs-Cans,ojw,ojw-Latn,oka,oka-Latn,ory,ory-Orya,osa,osa-Osge,pag,pag-Latn,pam,pam-Latn,pau,pau-Latn,pdc,pdc-Latn,pdt,pdt-Latn,phn,phn-Phnx,pis,pis-Latn,pnb,pnb-Arab,pnt,pnt-Grek,pon,pon-Latn,pqm,pqm-Latn,prp,prp-Gujr,pwn,pwn-Latn,quc,quc-Latn,qug,qug-Latn,quz,quz-Latn,rap,rap-Latn,rtm,rtm-Latn,rug,rug-Latn,sam,sam-Samr,saz,saz-Saur,sba,sba-Latn,see,see-Latn,sei,sei-Latn,shs,shs-Latn,shu,shu-Arab,sid,sid-Latn,slh,slh-Latn,sm,sm-Latn,smo,smo-Latn,snb,snb-Latn,ssy,ssy-Latn,str,str-Latn,tao,tao-Latn,tay,tay-Latn,tce,tce-Latn,tcy,tcy-Knda,tdu,tdu-Latn,tem,tem-Latn,tgx,tgx-Latn,tht,tht-Latn,tig,tig-Ethi,tli,tli-Latn,tog,tog-Latn,tpi,tpi-Latn,trv,trv-Latn,trw,trw-Arab,tsd,tsd-Grek,tsi,tsi-Latn,tsu,tsu-Latn,ttm,ttm-Latn,tum,tum-Latn,tw,tw-Latn,twi,twi-Latn,uga,uga-Ugar,umu,umu-Latn,unm,unm-Latn,vai,vai-Vaii,wal,wal-Ethi,war,war-Latn,was,was-Latn,wbp,wbp-Latn,xpe,xpe-Latn,xsl,xsl-Latn,yap,yap-Latn,yuw,yuw-Latn,zai,zai-Latn,zap,zap-Latn,zen,zen-Tfng,zsm,zsm-Latn,zun,zun-Latn,und-Ahom,und-Arab,und-Bass,und-Beng,und-Berf,und-Bhks,und-Bopo,und-Brah,und-Buhd,und-Cakm,und-Cans,und-Copt,und-Cpmn,und-Cprt,und-Deva,und-Dogr,und-Egyp,und-Elba,und-Ethi,und-Gong,und-Gonm,und-Gran,und-Grek,und-Gujr,und-Guru,und-Hanb,und-Hang,und-Hano,und-Hant,und-Hatr,und-Jamo,und-Khar,und-Khmr,und-Khoj,und-Knda,und-Kore,und-Krai,und-Kthi,und-Lepc,und-Limb,und-Lina,und-Linb,und-Mahj,und-Mend,und-Merc,und-Mero,und-Mlym,und-Modi,und-Mroo,und-Mtei,und-Mult,und-Nagm,und-Nand,und-Narb,und-Nbat,und-Olck,und-Onao,und-Orya,und-Osma,und-Palm,und-Phnx,und-Sarb,und-Saur,und-Shrd,und-Sidd,und-Sind,und-Sora,und-Sylo,und-Syrc,und-Tagb,und-Takr,und-Taml,und-Telu,und-Tglg,und-Tirh,und-Tnsa,und-Todr,und-Tols,und-Toto,und-Tutg,und-Ugar,und-Vaii,und-Vith,und-Wara,und-Wcho,und-Xsux,arc-Hatr,arc-Nbat,arc-Palm,chi-Bopo,chi-Hanb,cmn-Bopo,cmn-Hanb,hak-Hant,kmr-Arab,ku-Arab,kur-Arab,nan-Hant,pi-Deva,pli-Deva,sd-Khoj,sd-Sind,snd-Khoj,snd-Sind,tg-Arab,tgk-Arab,zh-Bopo,zh-Hanb,zho-Bopo,zho-Hanb 0,1,0,2,3
+adp,adp-Tibt,dz,dz-Tibt,dzo,dzo-Tibt 4,5,4,6,7
+ae,ae-Avst,arc,arc-Armi,ave,ave-Avst,bqi,bqi-Arab,gbz,gbz-Arab,glk,glk-Arab,kho,kho-Brah,pal,pal-Phli,pbu,pbu-Arab,peo,peo-Xpeo,per,per-Arab,pes,pes-Arab,sdh,sdh-Arab,uzn-Arab,und-Armi,und-Avst,und-Elym,und-Mand,und-Phli,und-Prti,und-Xpeo,az-Arab,aze-Arab,azj-Arab 2,1,0,2,3
+af,af-Latn,afr,afr-Latn 1,1,8,2,3
+agq,agq-Latn 9,9,10,11,12
+ak,ak-Latn,aka,aka-Latn 13,14,13,15,16
+am,am-Ethi,amh,amh-Ethi 17,9,17,11,12
+ar,ar-Arab,ara,ara-Arab 18,19,18,20,21 22:BH,DJ,EG,ER,IQ,JO,KW,LB,MR,OM,PS,QA,SA,SD,SO,SS,SY,TD,YD,YE 23:IL,KM 18:001
+ars,ars-Arab 22,23,22,24,25
+as,as-Beng,asm,asm-Beng 26,27,26,28,29
+asa,asa-Latn 9,9,30,11,12
+ast,ast-Latn,bam,bam-Latn,bm,bm-Latn,cgg,cgg-Latn,dyo,dyo-Latn,lij,lij-Latn,vmw,vmw-Latn 9,9,31,11,12
+az,aze 32,32,33,34,35 0:IQ 2:IR 36:RU
+az-Latn,aze-Latn,ba,ba-Cyrl,bak,bak-Cyrl,fao,fao-Latn,fo,fo-Latn,ru,ru-Cyrl,rus,rus-Cyrl,tat,tat-Cyrl,tt,tt-Cyrl 32,32,33,34,35
+az-Cyrl,aze-Cyrl 36,36,37,38,39
+bas,bas-Latn 9,9,40,11,12
+be,be-Cyrl,bel,bel-Cyrl,de,de-Latn,deu,deu-Latn,est,est-Latn,et,et-Latn,ka,ka-Geor,kat,kat-Geor 41,41,42,43,44
+bem,bem-Latn 45,9,45,11,12
+ben,ben-Beng,bn,bn-Beng 46,47,46,48,49
+bez,bez-Latn 9,9,50,11,12
+bg,bg-Cyrl,bul,bul-Cyrl 51,51,52,53,54
+bgc,bgc-Deva,bho,bho-Deva,raj,raj-Deva 55,56,55,57,58
+blo,blo-Latn 59,59,60,61,62
+bo,bo-Tibt,bod,bod-Tibt 1,1,63,2,3
+bos,bos-Latn,bs,bs-Latn 64,64,65,66,67
+bos-Cyrl,bs-Cyrl 68,68,69,70,71
+br,br-Latn,bre,bre-Latn 72,72,73,74,75
+brx,brx-Deva 76,77,76,78,79
+bua,bua-Cyrl 36,36,80,38,39
+ca,ca-Latn,cat,cat-Latn 81,81,82,83,84
+ccp,ccp-Cakm 85,86,85,87,88
+ceb,ceb-Latn,fil,fil-Latn,kas-Deva,ks-Deva,or,or-Orya,ori,ori-Orya,sd-Deva,snd-Deva,tgl,tgl-Latn,tl,tl-Latn 89,59,89,61,62
+ces,ces-Latn,cs,cs-Latn 90,90,91,92,93
+chr,chr-Cher 94,59,94,61,62
+chv,chv-Cyrl,cv,cv-Cyrl 95,95,96,97,98
+ckb,ckb-Arab 99,100,99,101,102
+cor,cor-Latn,glv,glv-Latn,gv,gv-Latn,kw,kw-Latn,luy,luy-Latn 1,1,103,2,3
+csw,csw-Cans 104,1,104,2,3
+cy,cy-Latn,cym,cym-Latn,sw,sw-Latn,swa,swa-Latn 105,105,106,107,108
+da,da-Latn,dan,dan-Latn 109,109,110,111,112
+dav,dav-Latn 9,9,113,11,12
+dje,dje-Latn,twq,twq-Latn 9,9,114,11,12
+doi,doi-Deva 115,105,115,107,108
+dsb,dsb-Latn 116,116,117,118,119
+dua,dua-Latn 9,9,120,11,12
+ebu,ebu-Latn 9,9,121,11,12
+ee,ee-Latn,ewe,ewe-Latn 122,123,122,124,125
+el,el-Grek,ell,ell-Grek 126,105,126,107,108
+en,en-Latn,eng,eng-Latn 89,59,89,61,62 127:AE 128:AG,AU,BB,BM,BS,CY,DM,ER,FJ,FM,GD,GH,GM,GY,JM,KI,KN,KY,LC,LR,LS,MO,MW,MY,NA,NH,PG,PK,PW,SB,SD,SG,SL,SS,SZ,TC,TO,TT,VC,VG,VU,WS,ZM,001 72:AI,AT,BW,BZ,CC,CK,CM,CX,CZ,DD,DE,DG,EE,ES,FK,FR,FX,GB,GE,GG,GI,GS,HU,IM,IO,IT,JE,KE,LT,LV,MG,MS,MT,MU,MV,NF,NG,NL,NO,NR,NU,PL,PN,PT,RO,RW,SC,SH,SI,SK,SX,TK,TV,TZ,UA,UG,150 105:BE,IE,RH,ZW 129:CA 32:CH 130:DK,ID 131:FI 132:HK,IN 133:IL 134:JP 135:NZ 136:SE 137:ZA
+eo,eo-Latn,epo,epo-Latn 1,1,138,2,3
+es,es-Latn,spa,spa-Latn 139,139,140,141,142 143:AR 105:BR,BZ 144:CL 145:CU,MX,US,419 146:PA,PR
+eu,eu-Latn,eus,eus-Latn 147,147,148,15,16
+ewo,ewo-Latn 9,9,149,11,12
+fa,fa-Arab,fas,fas-Arab 150,151,152,150,153
+ff,ff-Latn,ful,ful-Latn 1,1,154,2,3
+ff-Adlm,ful-Adlm 155,155,156,157,158
+fi,fi-Latn,fin,fin-Latn 159,159,160,161,162
+fr,fr-Latn,fra,fra-Latn 163,163,164,165,166 167:CA 36:CH 163:124
+fry,fry-Latn,fy,fy-Latn 168,168,169,170,171
+fur,fur-Latn 1,1,172,2,3
+ga,ga-Latn,gle,gle-Latn 72,72,173,74,75
+gaa,gaa-Latn,vai-Latn 174,175,174,124,125
+gd,gd-Latn,gla,gla-Latn 105,105,176,107,108
+gl,gl-Latn,glg,glg-Latn 105,105,145,107,108
+gsw,gsw-Latn 1,1,177,2,3
+gu,gu-Gujr,guj,guj-Gujr,haw,haw-Latn,te,te-Telu,tel,tel-Telu 31,9,31,11,12
+guz,guz-Latn 1,1,178,2,3
+ha,ha-Latn,hau,hau-Latn 136,136,179,180,181 1:CM 0:SD
+hat,hat-Latn,ht,ht-Latn,kgp,kgp-Latn,pms,pms-Latn 163,163,164,165,166
+he,he-Hebr,heb,heb-Hebr,iw,iw-Hebr 182,182,42,183,184
+hi,hi-Deva,hin,hin-Deva,kxv,kxv-Latn 132,105,132,107,108
+hi-Latn,hin-Latn,kan,kan-Knda,khm,khm-Khmr,km,km-Khmr,kn,kn-Knda,mal,mal-Mlym,ml,ml-Mlym,pa-Guru,pan-Guru,ta,ta-Taml,tam,tam-Taml 106,105,106,107,108
+hr,hr-Latn,hrv,hrv-Latn 185,185,186,187,188
+hsb,hsb-Latn 116,116,189,118,119
+hu,hu-Latn,hun,hun-Latn 190,190,191,192,193
+hy,hy-Armn,hye,hye-Armn 194,194,33,195,196
+ia,ia-Latn,ina,ina-Latn 77,77,197,78,79
+ibo,ibo-Latn,ig,ig-Latn 105,105,198,107,108
+id,id-Latn,in,in-Latn,ind,ind-Latn,su,su-Latn,sun,sun-Latn 199,199,200,201,202
+ie,ie-Latn,ile,ile-Latn 203,203,204,205,206
+ii,ii-Yiii,iii,iii-Yiii 1,1,207,2,3
+is,is-Latn,isl,isl-Latn 41,41,208,43,44
+it,it-Latn,ita,ita-Latn,sc,sc-Latn,srd,srd-Latn,vec,vec-Latn 72,72,127,74,75
+ja,ja-Jpan,jpn,jpn-Jpan 209,209,210,211,212
+jav,jav-Latn,jaw,jaw-Latn,jv,jv-Latn,jw,jw-Latn 77,77,213,78,79
+jgo,jgo-Latn 214,214,215,216,217
+ji,ji-Hebr,yi,yi-Hebr,yid,yid-Hebr 168,168,218,170,171
+jmc,jmc-Latn,rwk,rwk-Latn,vun,vun-Latn 1,1,219,2,3
+kab,kab-Latn 220,1,220,2,3
+kam,kam-Latn 1,1,221,2,3
+kas,kas-Arab,ks,ks-Arab 222,223,222,224,225
+kaz,kk 32,32,33,226,39 227:CN,MN
+kaz-Cyrl,kk-Cyrl 32,32,33,38,39
+kaz-Arab,kk-Arab 227,227,228,226,229
+kde,kde-Latn 1,1,230,2,3
+kea,kea-Latn 72,72,128,74,75
+khq,khq-Latn,ses,ses-Latn 1,1,231,2,3
+ki,ki-Latn,kik,kik-Latn 1,1,232,2,3
+kin,kin-Latn,rw,rw-Latn 233,233,234,235,236
+kir,kir-Cyrl,ky,ky-Cyrl 237,237,238,239,240 1:CN
+kkj,kkj-Latn 241,241,242,243,244
+kln,kln-Latn 1,1,245,2,3
+ko,ko-Kore,kor,kor-Kore 246,247,246,248,249
+kok,kok-Latn,kok-Deva 250,251,250,252,253
+ksb,ksb-Latn 1,1,254,2,3
+ksf,ksf-Latn 9,9,255,11,12
+ksh,ksh-Latn 256,256,257,258,259
+ku,kur 36,36,260,38,39 1:AM,AZ,GE,TM 0:IQ,LB 2:IR 36:SY,760
+ku-Latn,kur-Latn 36,36,260,38,39 36:SY,760
+kxv-Deva 261,105,261,107,108
+kxv-Telu 262,105,262,107,108
+lag,lag-Latn 1,1,263,2,3
+lao,lao-Laoo,lo,lo-Laoo 105,105,264,107,108
+lav,lav-Latn,lv,lv-Latn 265,265,266,267,268
+lb,lb-Latn,ltz,ltz-Latn 203,203,269,205,206
+lin,lin-Latn,ln,ln-Latn 9,9,270,11,12
+lit,lit-Latn,lt,lt-Latn 1,1,271,2,3
+lrc,lrc-Arab 272,273,274,272,275 276:IQ
+lu,lu-Latn,lub,lub-Latn 9,9,277,11,12
+luo,luo-Latn 1,1,278,2,3
+mai,mai-Deva 279,105,279,107,108
+mar,mar-Deva,mr,mr-Deva 280,281,280,282,283
+mas,mas-Latn 1,1,284,2,3
+mer,mer-Latn 1,1,285,2,3
+mgh,mgh-Latn 9,9,286,11,12
+mi,mi-Latn,mri,mri-Latn 234,233,234,235,236
+mk,mk-Cyrl,mkd,mkd-Cyrl 287,287,288,289,290
+mlt,mlt-Latn,mt,mt-Latn 175,175,174,124,125
+mn,mn-Cyrl,mon,mon-Cyrl 291,291,292,293,294 1:CN
+mni,mni-Beng 295,47,295,48,49
+mo,mo-Latn,mol,mol-Latn,ro,ro-Latn,ron,ron-Latn 32,32,296,34,35
+ms,ms-Latn,msa,msa-Latn 297,105,297,107,108 1:CC 199:ID
+mua,mua-Latn 9,9,298,11,12
+my,my-Mymr,mya,mya-Mymr 299,299,300,301,302
+mzn,mzn-Arab 272,303,304,272,275
+naq,naq-Latn 305,1,305,2,3
+nb,nb-Latn,no,no-Latn,nob,nob-Latn,nor,nor-Latn 41,41,306,43,44
+nds,nds-Latn 307,307,308,309,310
+ne,ne-Deva,nep,nep-Deva 311,311,312,313,314
+nl,nl-Latn,nld,nld-Latn 251,251,315,252,253 105:BE
+nmg,nmg-Latn 9,9,316,11,12
+nn,nn-Latn,nno,nno-Latn 41,41,317,43,44
+nnh,nnh-Latn 9,9,318,11,12
+nqo,nqo-Nkoo 319,319,320,321,322
+nso,nso-Latn 77,77,197,235,236
+nus,nus-Latn 323,9,323,11,12
+oc,oc-Latn,oci,oci-Latn 324,324,325,326,327
+om,om-Latn,orm,orm-Latn 328,59,328,61,62
+os,os-Cyrl,oss,oss-Cyrl,tyv,tyv-Cyrl 136,136,329,180,181
+pa,pan 106,105,106,107,108 276:PK
+pa-Arab,pan-Arab 276,330,276,331,332
+pcm,pcm-Latn 105,105,333,107,108
+pl,pl-Latn,pol,pol-Latn 334,334,335,336,337
+por,por-Latn,pt,pt-Latn 72,72,127,74,75 338:MO
+prg,prg-Latn 203,203,339,205,206
+ps,ps-Arab,pus,pus-Arab 340,341,342,340,343 344:PK
+qu,qu-Latn,que,que-Latn 345,77,345,78,79
+rm,rm-Latn,roh,roh-Latn 251,251,346,252,253
+rn,rn-Latn,run,run-Latn 9,9,347,11,12
+rof,rof-Latn 1,1,348,2,3
+sa,sa-Deva,san,san-Deva 280,349,280,350,351
+sag,sag-Latn,sg,sg-Latn 1,1,352,2,3
+sah,sah-Cyrl 1,1,353,2,3
+saq,saq-Latn 1,1,354,2,3
+sat,sat-Olck 355,356,355,357,358
+sbp,sbp-Latn 175,175,359,124,125
+scn,scn-Latn 360,360,361,362,363
+sd,snd 364,365,364,366,367 89:IN
+sd-Arab,snd-Arab 364,365,364,366,367
+se,se-Latn,sme,sme-Latn 1,1,368,2,3 36:FI
+sh,sh-Latn,sr,sr-Latn,sr-Cyrl,srp,srp-Latn,srp-Cyrl 369,369,370,371,372
+shi,shi-Tfng,zgh,zgh-Tfng 1,1,373,2,3
+shi-Latn 1,1,374,2,3
+shn,shn-Mymr 1,1,375,2,376
+si,si-Sinh,sin,sin-Sinh 377,377,378,379,380
+sk,sk-Latn,slk,slk-Latn 90,90,381,92,93
+sl,sl-Latn,slv,slv-Latn 382,382,383,384,385
+smn,smn-Latn 386,386,387,388,389
+so,so-Latn,som,som-Latn 390,59,390,61,62
+sq,sq-Latn,sqi,sqi-Latn 391,41,391,43,44
+sv,sv-Latn,swe,swe-Latn 1,1,392,2,3 393:FI
+syr,syr-Syrc 394,395,394,396,397
+szl,szl-Latn 36,36,398,38,39
+teo,teo-Latn 1,1,399,2,3
+tg,tg-Cyrl,tgk,tgk-Cyrl 41,41,42,43,44 0:PK
+th,th-Thai,tha,tha-Thai 12,9,31,11,12
+ti,ti-Ethi,tir,tir-Ethi 400,175,400,124,125
+tk,tk-Latn,tuk,tuk-Latn 32,32,401,34,35
+tn,tn-Latn,tsn,tsn-Latn 136,136,329,2,3
+to,to-Latn,ton,ton-Latn 402,9,402,107,108
+tok,tok-Latn 403,403,404,405,406
+tr,tr-Latn,tur,tur-Latn 36,36,407,38,39
+tzm,tzm-Latn 1,1,408,2,3
+ug,ug-Arab,uig,uig-Arab 409,409,410,411,412 1:KZ,MN
+uk,uk-Cyrl,ukr,ukr-Cyrl 32,32,413,34,35
+ur,ur-Arab,urd,urd-Arab 414,395,414,396,397 415:IN
+uz,uzb 72,72,416,74,75 331:AF 163:CN
+uz-Latn,uzb-Latn 72,72,416,74,75
+uz-Cyrl,uzb-Cyrl 163,163,417,165,166
+uz-Arab,uzb-Arab 272,273,274,272,275 331:AF
+vi,vi-Latn,vie,vie-Latn 418,418,419,420,421
+wo,wo-Latn,wol,wol-Latn 422,422,423,424,425
+xh,xh-Latn,xho,xho-Latn 59,59,89,61,62
+xnr,xnr-Deva 426,105,426,107,108
+xog,xog-Latn 1,1,427,2,3
+yav,yav-Latn 9,9,428,11,12
+yo,yo-Latn,yor,yor-Latn 105,105,429,107,108
+yrl,yrl-Latn 163,163,164,165,166 430:CO,VE
+yue 431,432,431,433,434 435:CN
+yue-Hans 435,435,436,437,438
+yue-Hant 431,432,431,433,434
+za,za-Latn,zha,zha-Latn 435,435,439,437,438
+zh,zho 435,435,440,437,434 441:AU,BN,PA,PH,TW,US 432:GB,GF,ID,PF,SR,VN 442:HK,MO 443:SG
+zh-Hans,zho-Hans 435,435,440,437,438 444:HK 443:MO,SG
+zh-Hant,zho-Hant 441,432,441,433,434 442:HK,MO
+und-Lana,und-Thai,pi-Thai,pli-Thai 3,1,0,2,3
+
+# the regions with three letters, then the old names of languages
+ABW:AW,AFG:AF,AGO:AO,AIA:AI,ALA:AX,ALB:AL,AND:AD,ANT:AN,ARE:AE,ARG:AR,ARM:AM,ASM:AS,ATA:AQ,ATF:TF,ATG:AG,AUS:AU,AUT:AT,AZE:AZ,BDI:BI,BEL:BE,BEN:BJ,BES:BQ,BFA:BF,BGD:BD,BGR:BG,BHR:BH,BHS:BS,BIH:BA,BLM:BL,BLR:BY,BLZ:BZ,BMU:BM,BOL:BO,BRA:BR,BRB:BB,BRN:BN,BTN:BT,BUR:MM,BVT:BV,BWA:BW,CAF:CF,CAN:CA,CCK:CC,CHE:CH,CHL:CL,CHN:CN,CIV:CI,CMR:CM,COD:CD,COG:CG,COK:CK,COL:CO,COM:KM,CPV:CV,CRI:CR,CRQ:CQ,CUB:CU,CUW:CW,CXR:CX,CYM:KY,CYP:CY,CZE:CZ,DEU:DE,DGA:DG,DJI:DJ,DMA:DM,DNK:DK,DOM:DO,DZA:DZ,ECU:EC,EGY:EG,ERI:ER,ESH:EH,ESP:ES,EST:EE,ETH:ET,FIN:FI,FJI:FJ,FLK:FK,FRA:FR,FRO:FO,FSM:FM,FXX:FR,GAB:GA,GBR:GB,GEO:GE,GGY:GG,GHA:GH,GIB:GI,GIN:GN,GLP:GP,GMB:GM,GNB:GW,GNQ:GQ,GRC:GR,GRD:GD,GRL:GL,GTM:GT,GUF:GF,GUM:GU,GUY:GY,HKG:HK,HMD:HM,HND:HN,HRV:HR,HTI:HT,HUN:HU,IDN:ID,IMN:IM,IND:IN,IOT:IO,IRL:IE,IRN:IR,IRQ:IQ,ISL:IS,ISR:IL,ITA:IT,JAM:JM,JEY:JE,JOR:JO,JPN:JP,KAZ:KZ,KEN:KE,KGZ:KG,KHM:KH,KIR:KI,KNA:KN,KOR:KR,KWT:KW,LAO:LA,LBN:LB,LBR:LR,LBY:LY,LCA:LC,LIE:LI,LKA:LK,LSO:LS,LTU:LT,LUX:LU,LVA:LV,MAC:MO,MAF:MF,MAR:MA,MCO:MC,MDA:MD,MDG:MG,MDV:MV,MEX:MX,MHL:MH,MKD:MK,MLI:ML,MLT:MT,MMR:MM,MNE:ME,MNG:MN,MNP:MP,MOZ:MZ,MRT:MR,MSR:MS,MTQ:MQ,MUS:MU,MWI:MW,MYS:MY,MYT:YT,NAM:NA,NCL:NC,NER:NE,NFK:NF,NGA:NG,NIC:NI,NIU:NU,NLD:NL,NOR:NO,NPL:NP,NRU:NR,NZL:NZ,OMN:OM,PAK:PK,PAN:PA,PCN:PN,PER:PE,PHL:PH,PLW:PW,PNG:PG,POL:PL,PRI:PR,PRK:KP,PRT:PT,PRY:PY,PSE:PS,PYF:PF,QAT:QA,REU:RE,ROM:RO,ROU:RO,RUS:RU,RWA:RW,SAU:SA,SCG:CS,SDN:SD,SEN:SN,SGP:SG,SGS:GS,SHN:SH,SJM:SJ,SLB:SB,SLE:SL,SLV:SV,SMR:SM,SOM:SO,SPM:PM,SRB:RS,SSD:SS,STP:ST,SUN:SU,SUR:SR,SVK:SK,SVN:SI,SWE:SE,SWZ:SZ,SXM:SX,SYC:SC,SYR:SY,TCA:TC,TCD:TD,TGO:TG,THA:TH,TJK:TJ,TKL:TK,TKM:TM,TLS:TL,TMP:TL,TON:TO,TTO:TT,TUN:TN,TUR:TR,TUV:TV,TWN:TW,TZA:TZ,UGA:UG,UKR:UA,UMI:UM,URY:UY,USA:US,UZB:UZ,VAT:VA,VCT:VC,VEN:VE,VGB:VG,VIR:VI,VNM:VN,VUT:VU,WLF:WF,WSM:WS,XEA:EA,XIC:IC,XKK:XK,YEM:YE,YMD:YE,YUG:YU,ZAF:ZA,ZAR:CD,ZMB:ZM,ZWE:ZW
+art-lojban:jbo,hy-arevmda:hyw,i-ami:ami,i-bnn:bnn,i-default:en,i-hak:hak,i-klingon:tlh,i-lux:lb,i-mingo:see,i-navajo:nv,i-pwn:pwn,i-tao:tao,i-tay:tay,i-tsu:tsu,zh-gan:gan,zh-hakka:hak,zh-min-nan:nan,zh-wuu:wuu,zh-xiang:hsn,zh-yue:yue

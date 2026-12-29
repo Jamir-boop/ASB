@@ -1,0 +1,4 @@
+Name: graphene-gobject-1.0
+Description: The functions of graphene-1.0.def
+Version: 1.10.8
+Libs: -L/lib-asb -lgraphene-1.0

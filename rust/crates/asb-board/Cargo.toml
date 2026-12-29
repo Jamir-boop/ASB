@@ -1,0 +1,34 @@
+[package]
+name = "asb-board"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The ASB board"
+
+[lints]
+workspace = true
+
+# GTK works only in the main thread, so these tests have their own start.
+[[test]]
+name = "widgets"
+harness = false
+
+[dependencies]
+adw.workspace = true
+asb-client.workspace = true
+asb-core.workspace = true
+gtk.workspace = true
+libc.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
+[dev-dependencies]
+flate2.workspace = true
+http-body-util.workspace = true
+hyper.workspace = true
+regex.workspace = true
+tempfile.workspace = true
+tokio.workspace = true

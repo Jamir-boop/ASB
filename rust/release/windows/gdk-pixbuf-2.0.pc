@@ -1,0 +1,4 @@
+Name: gdk-pixbuf-2.0
+Description: The functions of gdk_pixbuf-2.0.def
+Version: 2.42.10
+Libs: -L/lib-asb -lgdk_pixbuf-2.0

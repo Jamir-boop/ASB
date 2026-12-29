@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Drawn for ASB, no outside source: an hourglass for a running tool row. Tinted in code. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="14dp"
+    android:height="14dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#000000"
+        android:fillType="evenOdd"
+        android:pathData="M5,2 H19 V4 H18 V7.5 L13.5,12 L18,16.5 V20 H19 V22 H5 V20 H6 V16.5 L10.5,12 L6,7.5 V4 H5 Z M8,4 H16 V6.5 L12,10.5 L8,6.5 Z M8,20 H16 V17.5 L12,13.5 L8,17.5 Z" />
+    <path
+        android:fillColor="#000000"
+        android:pathData="M9,7.5 H15 L12,10.5 Z M8,20 H16 V19 L12,16.5 L8,19 Z" />
+</vector>

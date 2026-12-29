@@ -1,0 +1,11 @@
+LIBRARY "libgraphene-1.0-0.dll"
+EXPORTS
+  graphene_point_init
+  graphene_point_zero
+  graphene_rect_contains_point
+  graphene_rect_get_height
+  graphene_rect_get_width
+  graphene_rect_get_x
+  graphene_rect_get_y
+  graphene_rect_init
+  graphene_size_init

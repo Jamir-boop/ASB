@@ -1,0 +1,161 @@
+[workspace]
+resolver = "3"
+members = [
+  "crates/asb",
+  "crates/asb-board",
+  "crates/asb-bridge",
+  "crates/asb-client",
+  "crates/asb-core",
+  "crates/asb-engine",
+  "crates/asb-tray",
+]
+# asb-board needs the GTK development packages and asb-tray the ones of GLib, so a plain `cargo build` leaves them out.
+default-members = ["crates/asb", "crates/asb-bridge", "crates/asb-core", "crates/asb-engine"]
+
+[workspace.package]
+version = "2.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[workspace.lints.rust]
+# A system call that no used crate has gets one `#[allow(unsafe_code)]` with a comment.
+unsafe_code = "deny"
+
+# shortcut: the crates already declare the dependencies of the next waves, so that parallel workers do not edit the manifests; delete these two lines at the end.
+[workspace.lints.cargo]
+unused_dependencies = "allow"
+
+# One reason for each crate. Only asb-main adds crates here.
+[workspace.dependencies]
+asb-bridge = { path = "crates/asb-bridge" }
+asb-client = { path = "crates/asb-client" }
+asb-core = { path = "crates/asb-core" }
+asb-engine = { path = "crates/asb-engine" }
+
+# Records of ASB's own files as typed structs.
+serde = { version = "1.0.230", features = ["derive"] }
+# JSON values with the key order of the source (asb-core::js reads and writes them as JavaScript does).
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
+# The session stores of the apps; the bundled SQLite replaces node:sqlite and the sqlite3 command.
+rusqlite = { version = "0.44.0", default-features = false, features = ["bundled"] }
+# JavaScript Map semantics (insertion order) for caches and environments. serde_json already uses it.
+indexmap = "2.15.0"
+
+# Sockets, timers, processes, and signals of the engine, on one thread (a `LocalSet`), with `spawn_blocking` for asb-core.
+tokio = { version = "1.55.0", features = ["fs", "io-util", "macros", "net", "process", "rt", "signal", "sync", "time"] }
+# HTTP/1.1 server and client, as node:http.
+hyper = { version = "1.13.1", features = ["client", "http1", "server"] }
+# Only the tokio adapter of hyper.
+hyper-util = { version = "0.1.22", features = ["tokio"] }
+# Full, limited, and streamed HTTP bodies.
+http-body-util = "0.1.5"
+# The request and response types of hyper, without hyper, for asb-core::local_http.
+http = "1.6.0"
+# WHATWG URLs of request targets, with the result of `new URL()` in Node.js (`tests/fixtures/http.json` compares them).
+url = "2.5.9"
+# TLS 1.3 for the gateway and the group (rustls is `tokio_rustls::rustls`); ring needs only a C compiler.
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"] }
+# The WebSocket framing for the Codex app-server (custom HTTP/1.1 handshake via httparse).
+tungstenite = { version = "0.29.0", default-features = false }
+httparse = "1.10.1"
+# The Windows certificate files (`cert.pfx`), old 3DES and AES (decision R-08).
+p12-keystore = "0.4.3"
+# The Mozilla root certificates for the rate table and the connector events, as Node bundles them.
+webpki-roots = "1.0.12"
+
+# Linear-time patterns for the log scans.
+regex = "1.13.2"
+# Only for the baseline patterns with a lookahead.
+fancy-regex = "0.22.0"
+
+# Digests, cursor tags, and signatures.
+hmac = "0.13.0"
+sha1 = "0.11.0"
+sha2 = "0.11.3"
+base64 = "0.23.1"
+# Random IDs, tokens, and temporary names from the system.
+getrandom = "0.4.4"
+
+# gzip and raw deflate, in Rust and as fast as the zlib of Node.
+flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs"] }
+# Compressed Codex rollouts.
+zstd = { version = "0.14.5", default-features = false }
+
+# Local time zones with the daylight-saving rules of JavaScript Date. The bundled zones are for the names that a system does not have.
+jiff = { version = "1.1.1", features = ["tzdb-bundle-always"] }
+# String.prototype.localeCompare: the same CLDR collation as ICU in Node.
+icu_collator = "2.4.1"
+icu_locale_core = "2.4.0"
+
+# The integers of the pets file, which Python counts with at any size. p12-keystore already brings both.
+num-bigint = "0.4.8"
+num-traits = "0.2.19"
+
+# The C time record and the locale calls: the board shows times in the language of the user, and no used crate has a locale. Also the interface list and
+# the host name for the phone gateway.
+libc = "0.2.192"
+# Safe Unix calls that std does not have: getuid, access, kill, open flags, poll.
+rustix = { version = "1.1.7", features = ["event", "fs", "net", "process"] }
+# The Windows process check and the parent process, the file ID and change time, the user locale, the file events, the interface list, and the host name.
+windows-sys = { version = "0.61.2", features = [
+  "Win32_Foundation",
+  "Win32_Globalization",
+  "Win32_Graphics_Gdi",
+  "Win32_NetworkManagement_IpHelper",
+  "Win32_NetworkManagement_Ndis",
+  "Win32_Networking_WinSock",
+  "Win32_Security",
+  "Win32_Storage_FileSystem",
+  "Win32_System_DataExchange",
+  "Win32_System_Diagnostics_Debug",
+  "Win32_System_Diagnostics_ToolHelp",
+  "Win32_System_IO",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Memory",
+  "Win32_System_SystemInformation",
+  "Win32_System_Threading",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
+# The windows of the board. No feature of a newer version: the program must start on Ubuntu 24.04.
+gtk = { version = "0.11.5", package = "gtk4", features = ["v4_14"] }
+adw = { version = "0.9.2", package = "libadwaita", features = ["v1_5"] }
+# D-Bus and the main loop of the tray, which starts with no GTK. The same crates as below gtk.
+gio = "0.22.11"
+glib = "0.22.11"
+
+# The pairing code of the phone as a QR matrix, as the Python module `qrcode`.
+qrcode = { version = "0.14.1", default-features = false }
+
+# Temporary homes in tests.
+tempfile = "3.27.0"
+
+# The places in an error text stay. With all debug data, one test program of the board has 350 MB.
+[profile.dev]
+debug = "line-tables-only"
+
+# Small, for the static `asb` that only a system without the usual C library starts.
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+
+# The other programs of a release: as fast as with `opt-level = 3` for all crates, and one fifth smaller. The package for a machine of a group has a limit
+# of 30 MiB (`crates/asb-engine/tests/release_programs.rs`). These crates read the logs and the stores.
+[profile.fast]
+inherits = "release"
+
+[profile.fast.package]
+aho-corasick.opt-level = 3
+asb-core.opt-level = 3
+libsqlite3-sys.opt-level = 3
+memchr.opt-level = 3
+regex-automata.opt-level = 3
+ring.opt-level = 3
+serde_json.opt-level = 3
+sha2.opt-level = 3
+zlib-rs.opt-level = 3
+zstd-sys.opt-level = 3

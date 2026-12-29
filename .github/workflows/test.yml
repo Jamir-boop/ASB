@@ -1,0 +1,179 @@
+name: Test
+
+on:
+  # ASB has one user for now: CI runs only on a version tag and by hand (Actions > Run workflow).
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  RUSTUP_TOOLCHAIN: 1.100.1
+  CARGO_TERM_PROGRESS_WHEN: never
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      # rpm: the tests make and check the RPM only when rpmbuild exists.
+      - name: Install the packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgtk-4-dev libadwaita-1-dev rpm
+      - name: Install Rust
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt,clippy
+      - run: cargo fmt --check
+        working-directory: rust
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+        working-directory: rust
+      - name: Test
+        working-directory: rust
+        run: |
+          umask 022
+          cargo test --locked --workspace --no-fail-fast
+      # The launchers of npm also run with the oldest Node.js that ASB supports.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 20
+      - run: node test/run.mjs test/asb-shims.test.mjs
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+      # The launchers of npm, the top-bar extension, and the workflows.
+      - run: npm test
+
+  # The widget tests need GTK 4.18. The pointer of a new X server is in the middle of the screen, and a window of the tests must not be there.
+  widgets:
+    runs-on: ubuntu-24.04
+    container: debian:13
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: Install the packages
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates gcc rustup libgtk-4-dev libadwaita-1-dev dbus xvfb xauth xdotool procps \
+            fonts-cantarell adwaita-icon-theme librsvg2-common
+          useradd --create-home tester
+          chown -R tester .
+      # GTK sizes a window exactly only with a compositor selection owner. The tests with real keys and clicks need the display :9.
+      # A test makes a file read-only, which root can still write.
+      - name: Test the widgets
+        env:
+          ASB_TEST_DISPOSABLE_DISPLAY: '1'
+          GSK_RENDERER: cairo
+        run: |
+          su tester -c 'rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+            cd rust && cargo test --locked -p asb-board --test widgets --no-run
+            dbus-run-session -- xvfb-run -n 9 -s "-screen 0 1920x1200x24 -noreset" python3 -I ../test/compositor-stub.py cargo test --locked -p asb-board --test widgets'
+
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: Install Rust
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      # The default temp folder lies behind the link /var, and it is too long for the path of a socket.
+      - name: Test
+        working-directory: rust
+        env:
+          TMPDIR: /private/tmp
+        run: |
+          umask 022
+          cargo test --locked -p asb-core -p asb-bridge -p asb --no-fail-fast
+
+  # Linux builds the tests for Windows, as it builds the programs. The next job runs them.
+  windows-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: Install the compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy
+          rustup target add x86_64-pc-windows-gnu
+      # The board needs the GTK libraries of MSYS2 for its link. programs.yml builds and starts it.
+      - run: cargo clippy --locked --workspace --exclude asb-board --all-targets --target x86_64-pc-windows-gnu -- -D warnings
+        working-directory: rust
+      - name: Build the tests
+        working-directory: rust
+        run: |
+          set -eu
+          cargo test --locked --no-run --workspace --exclude asb-board --target x86_64-pc-windows-gnu --message-format=json > "$RUNNER_TEMP/build.json"
+          # A test finds its fixtures and the asb program by the full path that it has from its build.
+          jq -r 'select(.executable != null) | .executable' "$RUNNER_TEMP/build.json" | sort -u > "$RUNNER_TEMP/programs.txt"
+          jq -r 'select(.executable != null and .profile.test) | [(.manifest_path | rtrimstr("/Cargo.toml")), .executable] | @tsv' \
+            "$RUNNER_TEMP/build.json" > windows-tests.tsv
+          test -s windows-tests.tsv
+          xargs x86_64-w64-mingw32-strip -g < "$RUNNER_TEMP/programs.txt"
+          { git ls-files --full-name :/ | sed "s#^#$GITHUB_WORKSPACE/#"; cat "$RUNNER_TEMP/programs.txt"; echo "$PWD/windows-tests.tsv"; } > "$RUNNER_TEMP/files.txt"
+          tar --absolute-names --transform 's#^/##' -czf "$RUNNER_TEMP/windows-tests.tar.gz" --files-from "$RUNNER_TEMP/files.txt"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-tests
+          path: ${{ runner.temp }}/windows-tests.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+
+  windows-test:
+    needs: windows-build
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: windows-tests
+          path: tests
+      - name: Test
+        shell: pwsh
+        env:
+          # A debug build needs more stack for JSON with 1,000 levels; an optimized one does not.
+          RUST_MIN_STACK: '16777216'
+        run: |
+          $root = New-Item -ItemType Directory "$env:RUNNER_TEMP\root"
+          tar -xzf tests\windows-tests.tar.gz -C $root
+          if ($LASTEXITCODE) { exit 1 }
+          # The paths of the build start at the root of the drive.
+          subst X: $root
+          $own = New-Item -ItemType Directory "$env:RUNNER_TEMP\home"
+          foreach ($name in 'local', 'roaming', 'temp') { New-Item -ItemType Directory "$own\$name" | Out-Null }
+          $env:USERPROFILE = $own; $env:LOCALAPPDATA = "$own\local"; $env:APPDATA = "$own\roaming"; $env:TEMP = "$own\temp"; $env:TMP = "$own\temp"
+          Remove-Item Env:HOME -ErrorAction Ignore
+          $failed = @()
+          foreach ($line in Get-Content (Get-ChildItem X:\ -Recurse -Filter windows-tests.tsv | Select-Object -First 1)) {
+            $folder, $program = $line -split "`t"
+            Write-Host "== $program"
+            Set-Location "X:$folder"
+            & "X:$program" --test-threads=4
+            if ($LASTEXITCODE) { $failed += $program }
+          }
+          if ($failed) { Write-Host "::error::These tests failed: $failed"; exit 1 }
+
+  # The real launcher opens the real GTK board against a fake engine and checks its window image.
+  board-windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      # For the programs of programs.yml.
+      actions: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: Get the programs
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh rust/release/get-programs.sh
+      - name: Install GTK
+        shell: pwsh
+        run: C:\msys64\usr\bin\bash.exe -lc "pacman -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-gtk4 mingw-w64-ucrt-x86_64-libadwaita"
+      - run: node test/run.mjs test/windows-board.test.mjs
+        env:
+          ASB_BOARD_SMOKE: '1'

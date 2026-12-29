@@ -1,0 +1,64 @@
+.DS_Store
+node_modules/
+coverage/
+dist/
+# The bridge bundles are committed.
+!bridge/dist/
+build/
+__pycache__/
+*.py[cod]
+.impeccable/
+demo/out/
+demo/.cache/
+
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+.env
+.env.*
+
+# Local agent state and exported diagnostics must stay out of source control.
+.codex/
+.claude/
+.agent-mission-control/
+.codex-mission-control/
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*
+*.jsonl
+
+# Local-only investigation notes and generated research reports.
+docs/local-*.md
+docs/*-diagnosis-*.md
+docs/*-research.html
+docs/*-research-report.html
+docs/*-analysis-report.html
+docs/task-brief-*.md
+docs/superpowers/
+
+# Certificates and keys.
+*.pem
+*.key
+*.p12
+*.jks
+*.keystore
+*.pfx
+
+# Local Android SDK paths and build state.
+android/.gradle/
+android/.kotlin/
+android/local.properties
+android/captures/
+android/keystore.properties
+
+# The Rust workspace build.
+rust/target/
+
+# The programs of an ASB package. Git has only the list of their hashes.
+/bin/
+/bridge/bin/
+/programs/*.tar.gz

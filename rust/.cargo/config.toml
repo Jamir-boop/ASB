@@ -1,0 +1,4 @@
+# The main thread of a Windows program has 1 MB of stack, and 8 MB on Linux. Deep JSON needs more in a debug build.
+[target.x86_64-pc-windows-gnu]
+# The linker writes the time of the build into a program, so two builds of the same source would have two hashes.
+rustflags = ["-C", "link-arg=-Wl,--stack,8388608", "-C", "link-arg=-Wl,--no-insert-timestamp"]

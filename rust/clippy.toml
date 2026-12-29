@@ -1,0 +1,4 @@
+disallowed-methods = [
+  { path = "std::fs::read_dir", reason = "its order is not the order of Node.js: use asb_core::folder" },
+  { path = "std::path::Path::read_dir", reason = "its order is not the order of Node.js: use asb_core::folder" },
+]

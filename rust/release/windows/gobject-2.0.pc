@@ -1,0 +1,4 @@
+Name: gobject-2.0
+Description: The functions of gobject-2.0.def
+Version: 2.80.0
+Libs: -L/lib-asb -lgobject-2.0

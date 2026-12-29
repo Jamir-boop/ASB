@@ -1,0 +1,217 @@
+name: Distros
+
+on:
+  # ASB has one user for now: CI runs only on a version tag and by hand (Actions > Run workflow).
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      full:
+        description: Run all distributions (a tag always does)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  distros:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.select.outputs.matrix }}
+    steps:
+      - id: select
+        env:
+          FULL: ${{ github.event_name == 'push' || inputs.full }}
+        shell: node {0}
+        run: |
+          const full = process.env.FULL === 'true';
+          const rows = [
+            { job: 'debian-13', image: 'debian:13', runner: 'ubuntu-latest', family: 'debian', tier: 'board', package: 'deb' },
+            { job: 'debian-12', image: 'debian:12', runner: 'ubuntu-latest', family: 'debian', tier: 'engine', package: 'deb' },
+            { job: 'ubuntu-24.04', image: 'ubuntu:24.04', runner: 'ubuntu-latest', family: 'debian', tier: 'board', package: 'deb' },
+            { job: 'ubuntu-22.04', fullOnly: true, image: 'ubuntu:22.04', runner: 'ubuntu-latest', family: 'debian', tier: 'engine', package: 'deb' },
+            { job: 'ubuntu-26.04', fullOnly: true, image: 'ubuntu:26.04', runner: 'ubuntu-latest', family: 'debian', tier: 'board', package: 'deb' },
+            { job: 'fedora-43', fullOnly: true, image: 'fedora:43', runner: 'ubuntu-latest', family: 'fedora', tier: 'board', package: 'rpm' },
+            { job: 'fedora-44', image: 'fedora:44', runner: 'ubuntu-latest', family: 'fedora', tier: 'board', package: 'rpm' },
+            // A row with a GTK older than 4.14 has the tier engine. EL10 has no Xvfb: the check still proves that GTK and Libadwaita load, but it does not open the window.
+            { job: 'alma-10', image: 'almalinux:10', runner: 'ubuntu-latest', family: 'fedora', tier: 'board', window: 'skip', package: 'rpm' },
+            { job: 'tumbleweed', image: 'opensuse/tumbleweed', runner: 'ubuntu-latest', family: 'opensuse', tier: 'board', package: 'rpm' },
+            { job: 'leap-16', image: 'opensuse/leap:16.0', runner: 'ubuntu-latest', family: 'opensuse', tier: 'board', package: 'rpm' },
+            { job: 'arch', image: 'archlinux:latest', runner: 'ubuntu-latest', family: 'arch', tier: 'board', package: 'pkgbuild' },
+            { job: 'alpine-3.24', image: 'alpine:3.24', runner: 'ubuntu-latest', family: 'alpine', tier: 'board', package: 'none' },
+            { job: 'void', image: 'ghcr.io/void-linux/void-glibc-full:latest', runner: 'ubuntu-latest', family: 'void', tier: 'board', package: 'none' },
+            { job: 'debian-13-arm', fullOnly: true, image: 'debian:13', runner: 'ubuntu-24.04-arm', family: 'debian', tier: 'board', package: 'deb' },
+            { job: 'fedora-44-arm', fullOnly: true, image: 'fedora:44', runner: 'ubuntu-24.04-arm', family: 'fedora', tier: 'board', package: 'rpm' },
+          ];
+          const include = rows.filter(row => full || !row.fullOnly);
+          require('node:fs').appendFileSync(process.env.GITHUB_OUTPUT, `matrix=${JSON.stringify({ include })}\n`);
+
+  # Make the release packages once, from the finished programs of programs.yml. The next jobs install them in each image.
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      # For the programs of programs.yml.
+      actions: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: Get the programs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh rust/release/get-programs.sh
+      # rpmbuild: the build makes the RPM only when it exists.
+      - run: sudo apt-get update
+      - run: sudo apt-get install -y rpm
+      - run: npm run build
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release
+          path: |
+            dist/
+            programs/
+          if-no-files-found: error
+          compression-level: 0
+
+  # Install every package of the package table in each image, then probe what the image has.
+  probe:
+    needs: [build, distros]
+    name: probe ${{ matrix.job }}
+    runs-on: ${{ matrix.runner }}
+    # A good run takes under 6 minutes; a stalled package mirror ends as one red row after 15.
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.distros.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release
+      - name: Install the packages and probe the image
+        env:
+          IMAGE: ${{ matrix.image }}
+          FAMILY: ${{ matrix.family }}
+          TIER: ${{ matrix.tier }}
+          WINDOW: ${{ matrix.window }}
+        run: |
+          # The runner asks its own program for the names of the packages. The image gets the programs for its C library.
+          system=linux-$(uname -m | sed 's/x86_64/x64/; s/aarch64/arm64/')
+          mkdir -p "$RUNNER_TEMP/host" "$RUNNER_TEMP/programs"
+          tar -xzf "programs/$system.tar.gz" -C "$RUNNER_TEMP/host"
+          if [ "$FAMILY" = alpine ]; then system=$system-musl; fi
+          tar -xzf "programs/$system.tar.gz" -C "$RUNNER_TEMP/programs"
+          packages() { "$RUNNER_TEMP/host/asb" linux-distros "$FAMILY" "$@"; }
+          keys='openssl xdg gtk adw sound xvfb dbus font'
+          window=''
+          # A row without Xvfb leaves out the xvfb key, and the probe skips the xvfb-run check.
+          if [ "$WINDOW" = skip ]; then keys=${keys/ xvfb / }; window='-e ASB_PROBE_WINDOW=skip'; fi
+          # shellcheck disable=SC2086 # Each key is a word.
+          install=$(packages $keys)
+          # shellcheck disable=SC2016 # The image runs this text.
+          case "$FAMILY" in
+            debian) refresh='export DEBIAN_FRONTEND=noninteractive; apt-get update' ;;
+            arch) refresh='pacman -Syu --noconfirm' ;;
+            alpine) refresh='apk update' ;;
+            void) refresh='xbps-install -Syu xbps' ;;
+            fedora) refresh=':' ;;
+            # The repo-oss metadata fetch of this job hung 4 times until the 15-minute job timeout: bounded tries, then fail.
+            opensuse) refresh='ok=0; for try in 1 2 3; do if timeout 120 zypper --non-interactive refresh; then ok=1; break; fi; sleep 10; done; [ "$ok" = 1 ]' ;;
+            *) echo "No index update for $FAMILY." >&2; exit 1 ;;
+          esac
+          script="$refresh; $install; sh /asb/test/distro-probe.sh $TIER $FAMILY"
+          printf '%s\n' "$script"
+          mkdir -p "$RUNNER_TEMP/out"
+          # shellcheck disable=SC2086 # An empty $window is no word.
+          docker run --rm -v "$PWD:/asb:ro" -v "$RUNNER_TEMP/programs:/programs:ro" -v "$RUNNER_TEMP/out:/out" -e ASB_PROBE_OUT=/out/probe.json $window "$IMAGE" sh -eu -c "$script"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: distro-probe-${{ matrix.job }}
+          path: ${{ runner.temp }}/out/probe.json
+
+  # Install ASB in each image from the archive and from the release package, then start the engine (and the board on the board tier).
+  check:
+    name: check ${{ matrix.job }}
+    needs: [build, distros]
+    runs-on: ${{ matrix.runner }}
+    # A good run takes under 6 minutes; a stalled package mirror ends as one red row after 15.
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.distros.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release
+      - name: Install the packages and check ASB in the image
+        env:
+          IMAGE: ${{ matrix.image }}
+          FAMILY: ${{ matrix.family }}
+          TIER: ${{ matrix.tier }}
+          PACKAGE: ${{ matrix.package }}
+          WINDOW: ${{ matrix.window }}
+          SNAPSHOT: ${{ matrix.snapshot }}
+        run: |
+          # The runner asks its own program for the names of the packages.
+          system=linux-$(uname -m | sed 's/x86_64/x64/; s/aarch64/arm64/')
+          mkdir -p "$RUNNER_TEMP/host"
+          tar -xzf "programs/$system.tar.gz" -C "$RUNNER_TEMP/host"
+          packages() { "$RUNNER_TEMP/host/asb" linux-distros "$FAMILY" "$@"; }
+          ci='xvfb dbus font'
+          # A row without Xvfb leaves out the xvfb key.
+          if [ "$WINDOW" = skip ]; then ci=${ci#xvfb }; fi
+          ASB_CHECK_REQUIRED=$(packages openssl xdg)
+          # The libraries of the board go on both tiers. Without them, an engine row would list them in commands.required.
+          ASB_CHECK_BOARD=$(packages gtk adw)
+          ASB_CHECK_OPTIONAL=$(packages sound)
+          # shellcheck disable=SC2086 # Each key is a word.
+          ASB_CHECK_CI=$(packages $ci)
+          case "$FAMILY" in
+            debian) ASB_CHECK_REFRESH='export DEBIAN_FRONTEND=noninteractive; apt-get update' ;;
+            arch) ASB_CHECK_REFRESH='pacman -Syu --noconfirm' ;;
+            alpine) ASB_CHECK_REFRESH='apk update' ;;
+            void) ASB_CHECK_REFRESH='xbps-install -Syu xbps' ;;
+            fedora|opensuse) ASB_CHECK_REFRESH=':' ;;
+            *) echo "No index update for $FAMILY." >&2; exit 1 ;;
+          esac
+          export ASB_CHECK_REFRESH ASB_CHECK_REQUIRED ASB_CHECK_BOARD ASB_CHECK_OPTIONAL ASB_CHECK_CI
+          env | grep '^ASB_CHECK_'
+          docker run --rm -v "$PWD:/asb:ro" -e ASB_DISTRO_CHECK=1 -e ASB_CHECK_WINDOW="$WINDOW" -e ASB_CHECK_SNAPSHOT="$SNAPSHOT" \
+            -e ASB_CHECK_REFRESH -e ASB_CHECK_REQUIRED -e ASB_CHECK_BOARD -e ASB_CHECK_OPTIONAL -e ASB_CHECK_CI \
+            "$IMAGE" sh -eu /asb/test/distro-check.sh "$FAMILY" "$TIER" "$PACKAGE"
+
+  # Build the flake, then run its asb: the board libraries load and the engine starts.
+  nix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+      # flake.lock pins nixpkgs. When an input changes, nix writes a new lock, and the artifact below carries it out of the run.
+      - run: nix flake check
+      - run: nix build
+      - run: test -f ./result/share/gnome-shell/extensions/asb@jamir-boop.github.io/metadata.json
+      - name: Check the board libraries and the engine
+        run: |
+          # The runner is a throwaway VM, but ASB still gets its own home and no runtime folder.
+          home=$(mktemp -d)
+          export HOME="$home" XDG_CONFIG_HOME="$home/.config" XDG_DATA_HOME="$home/.local/share" XDG_STATE_HOME="$home/.local/state" XDG_CACHE_HOME="$home/.cache"
+          unset XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS
+          ./result/bin/asb doctor --json > "$home/doctor.json"
+          jq --exit-status '.board.ok == true' "$home/doctor.json" || { jq .board "$home/doctor.json"; exit 1; }
+          ./result/bin/asb engine start
+          test -f "$XDG_STATE_HOME/asb/run/service.json"
+          ./result/bin/asb engine status
+          ./result/bin/asb agent status
+          ./result/bin/asb engine stop
+          if ./result/bin/asb engine status; then echo "The engine still runs after the stop." >&2; exit 1; fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: flake-lock
+          path: flake.lock

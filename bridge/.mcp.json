@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "asb_bridge": {
+      "command": "./bin/asb",
+      "args": ["codex-mcp"],
+      "cwd": ".",
+      "required": true,
+      "env_vars": ["CODEX_HOME", "CLAUDE_CONFIG_DIR", "PATH", "HOME", "XDG_RUNTIME_DIR", "LOCALAPPDATA"]
+    }
+  }
+}

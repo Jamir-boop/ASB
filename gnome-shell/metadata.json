@@ -1,0 +1,13 @@
+{
+  "uuid": "asb@jamir-boop.github.io",
+  "name": "ASB",
+  "description": "Shows in the top bar how many ASB sessions need you and how many are working. Needs ASB (Agent Switch Board).",
+  "shell-version": [
+    "45",
+    "46",
+    "47",
+    "48",
+    "49"
+  ],
+  "url": "https://github.com/Jamir-boop/ASB"
+}

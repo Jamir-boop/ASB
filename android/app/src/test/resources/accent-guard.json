@@ -1,0 +1,12 @@
+[
+  {"accent":"#ffb900","background":"#000000","kind":"app","key":"grok","color":"#e8e46a","guarded":"#928d05"},
+  {"accent":"#ffb900","background":"#000000","kind":"hue","key":"3","color":"#d6a15e","guarded":"#b27f3b"},
+  {"accent":"#8de698","background":"#222226","kind":"hue","key":"1","color":"#7cc48a","guarded":"#5ba36b"},
+  {"accent":"#ffc057","background":"#222226","kind":"app","key":"grok","color":"#e8e46a","guarded":"#979201"},
+  {"accent":"#ff9c5b","background":"#222226","kind":"hue","key":"3","color":"#d6a15e","guarded":"#a4722d"},
+  {"accent":"#ff888c","background":"#222226","kind":"app","key":"claude","color":"#d97757","guarded":"#b75939"},
+  {"accent":"#ffa0d8","background":"#222226","kind":"hue","key":"0","color":"#b692c3","guarded":"#9a77a6"},
+  {"accent":"#bbd1e5","background":"#222226","kind":"app","key":"codex","color":"#c9ccd1","guarded":"#b0b3b7"},
+  {"accent":"#ffb900","background":"#000000","kind":"app","key":"codex","color":"#c9ccd1","guarded":"#c9ccd1"},
+  {"accent":"#81d0ff","background":"#222226","kind":"app","key":"claude","color":"#d97757","guarded":"#d97757"}
+]

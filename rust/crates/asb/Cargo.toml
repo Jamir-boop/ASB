@@ -1,0 +1,33 @@
+[package]
+name = "asb"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The asb command"
+
+[lints]
+workspace = true
+
+[dependencies]
+asb-bridge.workspace = true
+asb-core.workspace = true
+asb-engine.workspace = true
+hyper.workspace = true
+indexmap.workspace = true
+regex.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+rustix.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
+[dev-dependencies]
+base64.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }

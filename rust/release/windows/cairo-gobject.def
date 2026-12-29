@@ -1,0 +1,2 @@
+LIBRARY "libcairo-gobject-2.dll"
+EXPORTS

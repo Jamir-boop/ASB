@@ -1,0 +1,32 @@
+{
+  "name": "asb-bridge",
+  "version": "0.16.0",
+  "description": "Discover and message live Claude Code sessions and Codex tasks through local UDS inboxes. Part of ASB.",
+  "author": {
+    "name": "Jamir-boop"
+  },
+  "license": "MIT",
+  "homepage": "https://github.com/Jamir-boop/ASB",
+  "repository": "https://github.com/Jamir-boop/ASB",
+  "keywords": [
+    "claude-code",
+    "codex",
+    "messaging",
+    "multi-agent",
+    "mcp",
+    "asb"
+  ],
+  "interface": {
+    "displayName": "ASB Bridge",
+    "shortDescription": "Exchange messages with local Claude Code sessions.",
+    "longDescription": "Session lifecycle hooks make this task discoverable through Claude ListAgents. Peer messages steer its active turn or start a new turn when idle. MCP provides listing, sending, status, and inbox controls.",
+    "developerName": "Jamir-boop",
+    "category": "Productivity",
+    "capabilities": [
+      "Read",
+      "Write"
+    ],
+    "defaultPrompt": "Show my local agent sessions and this task's receive status."
+  },
+  "mcpServers": "./.mcp.json"
+}

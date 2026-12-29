@@ -1,0 +1,4 @@
+Name: pango
+Description: The functions of pango-1.0.def
+Version: 1.52.0
+Libs: -L/lib-asb -lpango-1.0

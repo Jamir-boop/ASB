@@ -1,0 +1,20 @@
+{
+  "name": "asb",
+  "interface": {
+    "displayName": "ASB"
+  },
+  "plugins": [
+    {
+      "name": "asb-bridge",
+      "source": {
+        "source": "local",
+        "path": "./bridge"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

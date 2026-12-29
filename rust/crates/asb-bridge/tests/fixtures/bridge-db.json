@@ -1,0 +1,2241 @@
+{
+  "threadId": "11111111-2222-4333-8444-555555555555",
+  "cases": [
+    {
+      "name": "fresh_empty",
+      "threadId": "11111111-2222-4333-8444-555555555555",
+      "setupSql": null,
+      "rawBytesHex": null,
+      "ok": true,
+      "error": null,
+      "mode": 384,
+      "snapshot": {
+        "userVersion": 0,
+        "journalMode": "wal",
+        "tables": [
+          "idle_requests",
+          "inbound_policy",
+          "lifecycle",
+          "messages",
+          "peer_guard",
+          "receiver",
+          "runtime",
+          "transport"
+        ],
+        "schema": {
+          "idle_requests": [
+            {
+              "cid": 0,
+              "name": "id",
+              "type": "TEXT",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 1
+            },
+            {
+              "cid": 1,
+              "name": "peer_id",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 2,
+              "name": "peer_address",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 3,
+              "name": "peer_start",
+              "type": "TEXT",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 4,
+              "name": "direction",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 5,
+              "name": "status",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 6,
+              "name": "expires_at",
+              "type": "INTEGER",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            }
+          ],
+          "inbound_policy": [
+            {
+              "cid": 0,
+              "name": "singleton",
+              "type": "INTEGER",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 1
+            },
+            {
+              "cid": 1,
+              "name": "policy",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            }
+          ],
+          "lifecycle": [
+            {
+              "cid": 0,
+              "name": "singleton",
+              "type": "INTEGER",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 1
+            },
+            {
+              "cid": 1,
+              "name": "generation",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 2,
+              "name": "active",
+              "type": "INTEGER",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 3,
+              "name": "ended_at",
+              "type": "INTEGER",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            }
+          ],
+          "messages": [
+            {
+              "cid": 0,
+              "name": "id",
+              "type": "TEXT",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 1
+            },
+            {
+              "cid": 1,
+              "name": "peer_id",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 2,
+              "name": "direction",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 3,
+              "name": "text",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 4,
+              "name": "status",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 5,
+              "name": "turn_id",
+              "type": "TEXT",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 6,
+              "name": "created_at",
+              "type": "INTEGER",
+              "notnull": 1,
+              "dflt_value": "unixepoch()",
+              "pk": 0
+            },
+            {
+              "cid": 7,
+              "name": "peer_address",
+              "type": "TEXT",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 8,
+              "name": "peer_start",
+              "type": "TEXT",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 9,
+              "name": "from_mode",
+              "type": "TEXT",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 10,
+              "name": "expires_at",
+              "type": "INTEGER",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 11,
+              "name": "kind",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": "'message'",
+              "pk": 0
+            },
+            {
+              "cid": 12,
+              "name": "drop_reason",
+              "type": "TEXT",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 13,
+              "name": "status_reason",
+              "type": "TEXT",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 14,
+              "name": "awaiting_input",
+              "type": "INTEGER",
+              "notnull": 1,
+              "dflt_value": "0",
+              "pk": 0
+            },
+            {
+              "cid": 15,
+              "name": "released_from_hold",
+              "type": "INTEGER",
+              "notnull": 1,
+              "dflt_value": "0",
+              "pk": 0
+            },
+            {
+              "cid": 16,
+              "name": "native_input_id",
+              "type": "TEXT",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 17,
+              "name": "phone_input",
+              "type": "INTEGER",
+              "notnull": 1,
+              "dflt_value": "0",
+              "pk": 0
+            },
+            {
+              "cid": 18,
+              "name": "desktop_input_id",
+              "type": "TEXT",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            }
+          ],
+          "peer_guard": [
+            {
+              "cid": 0,
+              "name": "sender",
+              "type": "TEXT",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 1
+            },
+            {
+              "cid": 1,
+              "name": "tokens",
+              "type": "REAL",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 2,
+              "name": "updated_at",
+              "type": "INTEGER",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 3,
+              "name": "body",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 4,
+              "name": "body_at",
+              "type": "INTEGER",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            }
+          ],
+          "receiver": [
+            {
+              "cid": 0,
+              "name": "singleton",
+              "type": "INTEGER",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 1
+            },
+            {
+              "cid": 1,
+              "name": "pid",
+              "type": "INTEGER",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 2,
+              "name": "proc_start",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            }
+          ],
+          "runtime": [
+            {
+              "cid": 0,
+              "name": "singleton",
+              "type": "INTEGER",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 1
+            },
+            {
+              "cid": 1,
+              "name": "status",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 2,
+              "name": "mode",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 3,
+              "name": "updated_at",
+              "type": "INTEGER",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 4,
+              "name": "hop_token",
+              "type": "TEXT",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 5,
+              "name": "approvals",
+              "type": "INTEGER",
+              "notnull": 1,
+              "dflt_value": "0",
+              "pk": 0
+            },
+            {
+              "cid": 6,
+              "name": "questions",
+              "type": "INTEGER",
+              "notnull": 1,
+              "dflt_value": "0",
+              "pk": 0
+            },
+            {
+              "cid": 7,
+              "name": "approval_at",
+              "type": "INTEGER",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 8,
+              "name": "question_at",
+              "type": "INTEGER",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            }
+          ],
+          "transport": [
+            {
+              "cid": 0,
+              "name": "singleton",
+              "type": "INTEGER",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 1
+            },
+            {
+              "cid": 1,
+              "name": "kind",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 2,
+              "name": "path",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            }
+          ]
+        },
+        "rows": {
+          "idle_requests": [],
+          "inbound_policy": [
+            {
+              "singleton": 1,
+              "policy": "default"
+            }
+          ],
+          "lifecycle": [],
+          "messages": [],
+          "peer_guard": [],
+          "receiver": [],
+          "runtime": [
+            {
+              "singleton": 1,
+              "status": "unknown",
+              "mode": "unknown",
+              "updated_at": null,
+              "hop_token": null,
+              "approvals": 0,
+              "questions": 0,
+              "approval_at": null,
+              "question_at": null
+            }
+          ],
+          "transport": []
+        }
+      }
+    },
+    {
+      "name": "v0_minimal_messages",
+      "threadId": "11111111-2222-4333-8444-555555555555",
+      "setupSql": "\n      CREATE TABLE messages (\n        id TEXT PRIMARY KEY, peer_id TEXT, direction TEXT, text TEXT,\n        status TEXT, queue_id TEXT, created_at INTEGER\n      );\n      INSERT INTO messages VALUES ('m-queued','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','in','old queued','queued','q-1',10);\n      INSERT INTO messages VALUES ('m-sub','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','in','old submitting','submitting',NULL,11);\n      INSERT INTO messages VALUES ('m-start','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','in','old started','started',NULL,12);\n      INSERT INTO messages VALUES ('m-steer','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','in','old steered','steered',NULL,13);\n      INSERT INTO messages VALUES ('m-unk','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','in','old unknown','unknown',NULL,14);\n      INSERT INTO messages VALUES ('m-held','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','in','old held','held',NULL,15);\n      INSERT INTO messages VALUES ('m-out-sub','bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb','out','out submitting','submitting',NULL,16);\n      INSERT INTO messages VALUES ('m-deliv','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','in','old delivered','delivered',NULL,17);\n    ",
+      "rawBytesHex": null,
+      "ok": true,
+      "error": null,
+      "mode": 384,
+      "snapshot": {
+        "userVersion": 0,
+        "journalMode": "wal",
+        "tables": [
+          "idle_requests",
+          "inbound_policy",
+          "lifecycle",
+          "messages",
+          "peer_guard",
+          "receiver",
+          "runtime",
+          "transport"
+        ],
+        "schema": {
+          "idle_requests": [
+            {
+              "cid": 0,
+              "name": "id",
+              "type": "TEXT",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 1
+            },
+            {
+              "cid": 1,
+              "name": "peer_id",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 2,
+              "name": "peer_address",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 3,
+              "name": "peer_start",
+              "type": "TEXT",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 4,
+              "name": "direction",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 5,
+              "name": "status",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 6,
+              "name": "expires_at",
+              "type": "INTEGER",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            }
+          ],
+          "inbound_policy": [
+            {
+              "cid": 0,
+              "name": "singleton",
+              "type": "INTEGER",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 1
+            },
+            {
+              "cid": 1,
+              "name": "policy",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            }
+          ],
+          "lifecycle": [
+            {
+              "cid": 0,
+              "name": "singleton",
+              "type": "INTEGER",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 1
+            },
+            {
+              "cid": 1,
+              "name": "generation",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 2,
+              "name": "active",
+              "type": "INTEGER",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 3,
+              "name": "ended_at",
+              "type": "INTEGER",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            }
+          ],
+          "messages": [
+            {
+              "cid": 0,
+              "name": "id",
+              "type": "TEXT",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 1
+            },
+            {
+              "cid": 1,
+              "name": "peer_id",
+              "type": "TEXT",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 2,
+              "name": "direction",
+              "type": "TEXT",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 3,
+              "name": "text",
+              "type": "TEXT",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 4,
+              "name": "status",
+              "type": "TEXT",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 5,
+              "name": "queue_id",
+              "type": "TEXT",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 6,
+              "name": "created_at",
+              "type": "INTEGER",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 7,
+              "name": "turn_id",
+              "type": "TEXT",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 8,
+              "name": "peer_address",
+              "type": "TEXT",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 9,
+              "name": "peer_start",
+              "type": "TEXT",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 10,
+              "name": "from_mode",
+              "type": "TEXT",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 11,
+              "name": "expires_at",
+              "type": "INTEGER",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 12,
+              "name": "kind",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": "'message'",
+              "pk": 0
+            },
+            {
+              "cid": 13,
+              "name": "drop_reason",
+              "type": "TEXT",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 14,
+              "name": "status_reason",
+              "type": "TEXT",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 15,
+              "name": "awaiting_input",
+              "type": "INTEGER",
+              "notnull": 1,
+              "dflt_value": "0",
+              "pk": 0
+            },
+            {
+              "cid": 16,
+              "name": "released_from_hold",
+              "type": "INTEGER",
+              "notnull": 1,
+              "dflt_value": "0",
+              "pk": 0
+            },
+            {
+              "cid": 17,
+              "name": "native_input_id",
+              "type": "TEXT",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 18,
+              "name": "phone_input",
+              "type": "INTEGER",
+              "notnull": 1,
+              "dflt_value": "0",
+              "pk": 0
+            },
+            {
+              "cid": 19,
+              "name": "desktop_input_id",
+              "type": "TEXT",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            }
+          ],
+          "peer_guard": [
+            {
+              "cid": 0,
+              "name": "sender",
+              "type": "TEXT",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 1
+            },
+            {
+              "cid": 1,
+              "name": "tokens",
+              "type": "REAL",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 2,
+              "name": "updated_at",
+              "type": "INTEGER",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 3,
+              "name": "body",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 4,
+              "name": "body_at",
+              "type": "INTEGER",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            }
+          ],
+          "receiver": [
+            {
+              "cid": 0,
+              "name": "singleton",
+              "type": "INTEGER",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 1
+            },
+            {
+              "cid": 1,
+              "name": "pid",
+              "type": "INTEGER",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 2,
+              "name": "proc_start",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            }
+          ],
+          "runtime": [
+            {
+              "cid": 0,
+              "name": "singleton",
+              "type": "INTEGER",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 1
+            },
+            {
+              "cid": 1,
+              "name": "status",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 2,
+              "name": "mode",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 3,
+              "name": "updated_at",
+              "type": "INTEGER",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 4,
+              "name": "hop_token",
+              "type": "TEXT",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 5,
+              "name": "approvals",
+              "type": "INTEGER",
+              "notnull": 1,
+              "dflt_value": "0",
+              "pk": 0
+            },
+            {
+              "cid": 6,
+              "name": "questions",
+              "type": "INTEGER",
+              "notnull": 1,
+              "dflt_value": "0",
+              "pk": 0
+            },
+            {
+              "cid": 7,
+              "name": "approval_at",
+              "type": "INTEGER",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 8,
+              "name": "question_at",
+              "type": "INTEGER",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            }
+          ],
+          "transport": [
+            {
+              "cid": 0,
+              "name": "singleton",
+              "type": "INTEGER",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 1
+            },
+            {
+              "cid": 1,
+              "name": "kind",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 2,
+              "name": "path",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            }
+          ]
+        },
+        "rows": {
+          "idle_requests": [],
+          "inbound_policy": [
+            {
+              "singleton": 1,
+              "policy": "default"
+            }
+          ],
+          "lifecycle": [],
+          "messages": [
+            {
+              "id": "m-deliv",
+              "peer_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+              "direction": "in",
+              "text": "old delivered",
+              "status": "delivered",
+              "queue_id": null,
+              "created_at": 17,
+              "turn_id": null,
+              "peer_address": null,
+              "peer_start": null,
+              "from_mode": null,
+              "expires_at": null,
+              "kind": "message",
+              "drop_reason": null,
+              "status_reason": null,
+              "awaiting_input": 0,
+              "released_from_hold": 0,
+              "native_input_id": null,
+              "phone_input": 0,
+              "desktop_input_id": null
+            },
+            {
+              "id": "m-held",
+              "peer_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+              "direction": "in",
+              "text": "old held",
+              "status": "held",
+              "queue_id": null,
+              "created_at": 15,
+              "turn_id": null,
+              "peer_address": null,
+              "peer_start": null,
+              "from_mode": null,
+              "expires_at": null,
+              "kind": "message",
+              "drop_reason": null,
+              "status_reason": null,
+              "awaiting_input": 0,
+              "released_from_hold": 0,
+              "native_input_id": null,
+              "phone_input": 0,
+              "desktop_input_id": null
+            },
+            {
+              "id": "m-out-sub",
+              "peer_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+              "direction": "out",
+              "text": "out submitting",
+              "status": "submitting",
+              "queue_id": null,
+              "created_at": 16,
+              "turn_id": null,
+              "peer_address": null,
+              "peer_start": null,
+              "from_mode": null,
+              "expires_at": null,
+              "kind": "message",
+              "drop_reason": null,
+              "status_reason": null,
+              "awaiting_input": 0,
+              "released_from_hold": 0,
+              "native_input_id": null,
+              "phone_input": 0,
+              "desktop_input_id": null
+            },
+            {
+              "id": "m-queued",
+              "peer_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+              "direction": "in",
+              "text": "old queued",
+              "status": "queued",
+              "queue_id": "q-1",
+              "created_at": 10,
+              "turn_id": null,
+              "peer_address": null,
+              "peer_start": null,
+              "from_mode": null,
+              "expires_at": null,
+              "kind": "message",
+              "drop_reason": null,
+              "status_reason": null,
+              "awaiting_input": 0,
+              "released_from_hold": 0,
+              "native_input_id": null,
+              "phone_input": 0,
+              "desktop_input_id": null
+            },
+            {
+              "id": "m-start",
+              "peer_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+              "direction": "in",
+              "text": "old started",
+              "status": "started",
+              "queue_id": null,
+              "created_at": 12,
+              "turn_id": null,
+              "peer_address": null,
+              "peer_start": null,
+              "from_mode": null,
+              "expires_at": null,
+              "kind": "message",
+              "drop_reason": null,
+              "status_reason": null,
+              "awaiting_input": 0,
+              "released_from_hold": 0,
+              "native_input_id": null,
+              "phone_input": 0,
+              "desktop_input_id": "m-start"
+            },
+            {
+              "id": "m-steer",
+              "peer_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+              "direction": "in",
+              "text": "old steered",
+              "status": "steered",
+              "queue_id": null,
+              "created_at": 13,
+              "turn_id": null,
+              "peer_address": null,
+              "peer_start": null,
+              "from_mode": null,
+              "expires_at": null,
+              "kind": "message",
+              "drop_reason": null,
+              "status_reason": null,
+              "awaiting_input": 0,
+              "released_from_hold": 0,
+              "native_input_id": null,
+              "phone_input": 0,
+              "desktop_input_id": "m-steer"
+            },
+            {
+              "id": "m-sub",
+              "peer_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+              "direction": "in",
+              "text": "old submitting",
+              "status": "submitting",
+              "queue_id": null,
+              "created_at": 11,
+              "turn_id": null,
+              "peer_address": null,
+              "peer_start": null,
+              "from_mode": null,
+              "expires_at": null,
+              "kind": "message",
+              "drop_reason": null,
+              "status_reason": null,
+              "awaiting_input": 0,
+              "released_from_hold": 0,
+              "native_input_id": null,
+              "phone_input": 0,
+              "desktop_input_id": "m-sub"
+            },
+            {
+              "id": "m-unk",
+              "peer_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+              "direction": "in",
+              "text": "old unknown",
+              "status": "unknown",
+              "queue_id": null,
+              "created_at": 14,
+              "turn_id": null,
+              "peer_address": null,
+              "peer_start": null,
+              "from_mode": null,
+              "expires_at": null,
+              "kind": "message",
+              "drop_reason": null,
+              "status_reason": null,
+              "awaiting_input": 0,
+              "released_from_hold": 0,
+              "native_input_id": null,
+              "phone_input": 0,
+              "desktop_input_id": "m-unk"
+            }
+          ],
+          "peer_guard": [],
+          "receiver": [],
+          "runtime": [
+            {
+              "singleton": 1,
+              "status": "unknown",
+              "mode": "unknown",
+              "updated_at": null,
+              "hop_token": null,
+              "approvals": 0,
+              "questions": 0,
+              "approval_at": null,
+              "question_at": null
+            }
+          ],
+          "transport": []
+        }
+      }
+    },
+    {
+      "name": "mid_migration_with_desktop_input_id",
+      "threadId": "11111111-2222-4333-8444-555555555555",
+      "setupSql": "\n      CREATE TABLE runtime (singleton INTEGER PRIMARY KEY CHECK(singleton=1), status TEXT NOT NULL, mode TEXT NOT NULL);\n      INSERT INTO runtime VALUES (1,'busy','bypass');\n      CREATE TABLE lifecycle (singleton INTEGER PRIMARY KEY CHECK(singleton=1), generation TEXT NOT NULL, active INTEGER NOT NULL);\n      INSERT INTO lifecycle VALUES (1,'22222222-3333-4444-8555-666666666666',1);\n      CREATE TABLE messages (\n        id TEXT PRIMARY KEY, peer_id TEXT NOT NULL, direction TEXT NOT NULL,\n        text TEXT NOT NULL, status TEXT NOT NULL, turn_id TEXT,\n        created_at INTEGER NOT NULL DEFAULT (unixepoch()),\n        desktop_input_id TEXT\n      );\n      INSERT INTO messages (id,peer_id,direction,text,status,turn_id,created_at,desktop_input_id)\n        VALUES ('m-keep-null','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','in','keep null','started','t-1',20,NULL);\n      INSERT INTO messages (id,peer_id,direction,text,status,turn_id,created_at,desktop_input_id)\n        VALUES ('m-keep-id','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','in','keep custom','steered',NULL,21,'custom-input-id');\n    ",
+      "rawBytesHex": null,
+      "ok": true,
+      "error": null,
+      "mode": 384,
+      "snapshot": {
+        "userVersion": 0,
+        "journalMode": "wal",
+        "tables": [
+          "idle_requests",
+          "inbound_policy",
+          "lifecycle",
+          "messages",
+          "peer_guard",
+          "receiver",
+          "runtime",
+          "transport"
+        ],
+        "schema": {
+          "idle_requests": [
+            {
+              "cid": 0,
+              "name": "id",
+              "type": "TEXT",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 1
+            },
+            {
+              "cid": 1,
+              "name": "peer_id",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 2,
+              "name": "peer_address",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 3,
+              "name": "peer_start",
+              "type": "TEXT",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 4,
+              "name": "direction",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 5,
+              "name": "status",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 6,
+              "name": "expires_at",
+              "type": "INTEGER",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            }
+          ],
+          "inbound_policy": [
+            {
+              "cid": 0,
+              "name": "singleton",
+              "type": "INTEGER",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 1
+            },
+            {
+              "cid": 1,
+              "name": "policy",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            }
+          ],
+          "lifecycle": [
+            {
+              "cid": 0,
+              "name": "singleton",
+              "type": "INTEGER",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 1
+            },
+            {
+              "cid": 1,
+              "name": "generation",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 2,
+              "name": "active",
+              "type": "INTEGER",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 3,
+              "name": "ended_at",
+              "type": "INTEGER",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            }
+          ],
+          "messages": [
+            {
+              "cid": 0,
+              "name": "id",
+              "type": "TEXT",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 1
+            },
+            {
+              "cid": 1,
+              "name": "peer_id",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 2,
+              "name": "direction",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 3,
+              "name": "text",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 4,
+              "name": "status",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 5,
+              "name": "turn_id",
+              "type": "TEXT",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 6,
+              "name": "created_at",
+              "type": "INTEGER",
+              "notnull": 1,
+              "dflt_value": "unixepoch()",
+              "pk": 0
+            },
+            {
+              "cid": 7,
+              "name": "desktop_input_id",
+              "type": "TEXT",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 8,
+              "name": "peer_address",
+              "type": "TEXT",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 9,
+              "name": "peer_start",
+              "type": "TEXT",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 10,
+              "name": "from_mode",
+              "type": "TEXT",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 11,
+              "name": "expires_at",
+              "type": "INTEGER",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 12,
+              "name": "kind",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": "'message'",
+              "pk": 0
+            },
+            {
+              "cid": 13,
+              "name": "drop_reason",
+              "type": "TEXT",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 14,
+              "name": "status_reason",
+              "type": "TEXT",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 15,
+              "name": "awaiting_input",
+              "type": "INTEGER",
+              "notnull": 1,
+              "dflt_value": "0",
+              "pk": 0
+            },
+            {
+              "cid": 16,
+              "name": "released_from_hold",
+              "type": "INTEGER",
+              "notnull": 1,
+              "dflt_value": "0",
+              "pk": 0
+            },
+            {
+              "cid": 17,
+              "name": "native_input_id",
+              "type": "TEXT",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 18,
+              "name": "phone_input",
+              "type": "INTEGER",
+              "notnull": 1,
+              "dflt_value": "0",
+              "pk": 0
+            }
+          ],
+          "peer_guard": [
+            {
+              "cid": 0,
+              "name": "sender",
+              "type": "TEXT",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 1
+            },
+            {
+              "cid": 1,
+              "name": "tokens",
+              "type": "REAL",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 2,
+              "name": "updated_at",
+              "type": "INTEGER",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 3,
+              "name": "body",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 4,
+              "name": "body_at",
+              "type": "INTEGER",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            }
+          ],
+          "receiver": [
+            {
+              "cid": 0,
+              "name": "singleton",
+              "type": "INTEGER",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 1
+            },
+            {
+              "cid": 1,
+              "name": "pid",
+              "type": "INTEGER",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 2,
+              "name": "proc_start",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            }
+          ],
+          "runtime": [
+            {
+              "cid": 0,
+              "name": "singleton",
+              "type": "INTEGER",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 1
+            },
+            {
+              "cid": 1,
+              "name": "status",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 2,
+              "name": "mode",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 3,
+              "name": "updated_at",
+              "type": "INTEGER",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 4,
+              "name": "hop_token",
+              "type": "TEXT",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 5,
+              "name": "approvals",
+              "type": "INTEGER",
+              "notnull": 1,
+              "dflt_value": "0",
+              "pk": 0
+            },
+            {
+              "cid": 6,
+              "name": "questions",
+              "type": "INTEGER",
+              "notnull": 1,
+              "dflt_value": "0",
+              "pk": 0
+            },
+            {
+              "cid": 7,
+              "name": "approval_at",
+              "type": "INTEGER",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 8,
+              "name": "question_at",
+              "type": "INTEGER",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            }
+          ],
+          "transport": [
+            {
+              "cid": 0,
+              "name": "singleton",
+              "type": "INTEGER",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 1
+            },
+            {
+              "cid": 1,
+              "name": "kind",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 2,
+              "name": "path",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            }
+          ]
+        },
+        "rows": {
+          "idle_requests": [],
+          "inbound_policy": [
+            {
+              "singleton": 1,
+              "policy": "default"
+            }
+          ],
+          "lifecycle": [
+            {
+              "singleton": 1,
+              "generation": "22222222-3333-4444-8555-666666666666",
+              "active": 1,
+              "ended_at": null
+            }
+          ],
+          "messages": [
+            {
+              "id": "m-keep-id",
+              "peer_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+              "direction": "in",
+              "text": "keep custom",
+              "status": "steered",
+              "turn_id": null,
+              "created_at": 21,
+              "desktop_input_id": "custom-input-id",
+              "peer_address": null,
+              "peer_start": null,
+              "from_mode": null,
+              "expires_at": null,
+              "kind": "message",
+              "drop_reason": null,
+              "status_reason": null,
+              "awaiting_input": 0,
+              "released_from_hold": 0,
+              "native_input_id": null,
+              "phone_input": 0
+            },
+            {
+              "id": "m-keep-null",
+              "peer_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+              "direction": "in",
+              "text": "keep null",
+              "status": "started",
+              "turn_id": "t-1",
+              "created_at": 20,
+              "desktop_input_id": null,
+              "peer_address": null,
+              "peer_start": null,
+              "from_mode": null,
+              "expires_at": null,
+              "kind": "message",
+              "drop_reason": null,
+              "status_reason": null,
+              "awaiting_input": 0,
+              "released_from_hold": 0,
+              "native_input_id": null,
+              "phone_input": 0
+            }
+          ],
+          "peer_guard": [],
+          "receiver": [],
+          "runtime": [
+            {
+              "singleton": 1,
+              "status": "busy",
+              "mode": "bypass",
+              "updated_at": null,
+              "hop_token": null,
+              "approvals": 0,
+              "questions": 0,
+              "approval_at": null,
+              "question_at": null
+            }
+          ],
+          "transport": []
+        }
+      }
+    },
+    {
+      "name": "pre_waits_runtime_and_guard",
+      "threadId": "11111111-2222-4333-8444-555555555555",
+      "setupSql": "\n      CREATE TABLE receiver (singleton INTEGER PRIMARY KEY CHECK(singleton=1), pid INTEGER NOT NULL, proc_start TEXT NOT NULL);\n      INSERT INTO receiver VALUES (1,424242,'12345');\n      CREATE TABLE transport (singleton INTEGER PRIMARY KEY CHECK(singleton=1), kind TEXT NOT NULL, path TEXT NOT NULL);\n      INSERT INTO transport VALUES (1,'app-server','/tmp/fake-app.sock');\n      CREATE TABLE runtime (\n        singleton INTEGER PRIMARY KEY CHECK(singleton=1),\n        status TEXT NOT NULL, mode TEXT NOT NULL, updated_at INTEGER, hop_token TEXT\n      );\n      INSERT INTO runtime VALUES (1,'idle','prompting',1700000000000,'0123456789abcdef01234567');\n      CREATE TABLE lifecycle (\n        singleton INTEGER PRIMARY KEY CHECK(singleton=1),\n        generation TEXT NOT NULL, active INTEGER NOT NULL, ended_at INTEGER\n      );\n      INSERT INTO lifecycle VALUES (1,'33333333-4444-4555-8666-777777777777',0,1700000001000);\n      CREATE TABLE inbound_policy (singleton INTEGER PRIMARY KEY CHECK(singleton=1), policy TEXT NOT NULL);\n      INSERT INTO inbound_policy VALUES (1,'hold');\n      CREATE TABLE idle_requests (\n        id TEXT PRIMARY KEY, peer_id TEXT NOT NULL, peer_address TEXT NOT NULL, peer_start TEXT,\n        direction TEXT NOT NULL, status TEXT NOT NULL, expires_at INTEGER NOT NULL,\n        UNIQUE(direction,peer_address)\n      );\n      INSERT INTO idle_requests VALUES ('sub-1','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','uds:/tmp/p.sock','99','in','waiting',1700000900000);\n      CREATE TABLE peer_guard (\n        sender TEXT PRIMARY KEY, recent_text TEXT NOT NULL, recent_at INTEGER NOT NULL,\n        window_start INTEGER NOT NULL, window_count INTEGER NOT NULL,\n        consecutive_hops INTEGER NOT NULL, updated_at INTEGER NOT NULL\n      );\n      INSERT INTO peer_guard VALUES ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','hello',1700000000000,1700000000000,1,0,1700000000000);\n    ",
+      "rawBytesHex": null,
+      "ok": true,
+      "error": null,
+      "mode": 384,
+      "snapshot": {
+        "userVersion": 0,
+        "journalMode": "wal",
+        "tables": [
+          "idle_requests",
+          "inbound_policy",
+          "lifecycle",
+          "messages",
+          "peer_guard",
+          "receiver",
+          "runtime",
+          "transport"
+        ],
+        "schema": {
+          "idle_requests": [
+            {
+              "cid": 0,
+              "name": "id",
+              "type": "TEXT",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 1
+            },
+            {
+              "cid": 1,
+              "name": "peer_id",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 2,
+              "name": "peer_address",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 3,
+              "name": "peer_start",
+              "type": "TEXT",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 4,
+              "name": "direction",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 5,
+              "name": "status",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 6,
+              "name": "expires_at",
+              "type": "INTEGER",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            }
+          ],
+          "inbound_policy": [
+            {
+              "cid": 0,
+              "name": "singleton",
+              "type": "INTEGER",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 1
+            },
+            {
+              "cid": 1,
+              "name": "policy",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            }
+          ],
+          "lifecycle": [
+            {
+              "cid": 0,
+              "name": "singleton",
+              "type": "INTEGER",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 1
+            },
+            {
+              "cid": 1,
+              "name": "generation",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 2,
+              "name": "active",
+              "type": "INTEGER",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 3,
+              "name": "ended_at",
+              "type": "INTEGER",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            }
+          ],
+          "messages": [
+            {
+              "cid": 0,
+              "name": "id",
+              "type": "TEXT",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 1
+            },
+            {
+              "cid": 1,
+              "name": "peer_id",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 2,
+              "name": "direction",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 3,
+              "name": "text",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 4,
+              "name": "status",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 5,
+              "name": "turn_id",
+              "type": "TEXT",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 6,
+              "name": "created_at",
+              "type": "INTEGER",
+              "notnull": 1,
+              "dflt_value": "unixepoch()",
+              "pk": 0
+            },
+            {
+              "cid": 7,
+              "name": "peer_address",
+              "type": "TEXT",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 8,
+              "name": "peer_start",
+              "type": "TEXT",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 9,
+              "name": "from_mode",
+              "type": "TEXT",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 10,
+              "name": "expires_at",
+              "type": "INTEGER",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 11,
+              "name": "kind",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": "'message'",
+              "pk": 0
+            },
+            {
+              "cid": 12,
+              "name": "drop_reason",
+              "type": "TEXT",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 13,
+              "name": "status_reason",
+              "type": "TEXT",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 14,
+              "name": "awaiting_input",
+              "type": "INTEGER",
+              "notnull": 1,
+              "dflt_value": "0",
+              "pk": 0
+            },
+            {
+              "cid": 15,
+              "name": "released_from_hold",
+              "type": "INTEGER",
+              "notnull": 1,
+              "dflt_value": "0",
+              "pk": 0
+            },
+            {
+              "cid": 16,
+              "name": "native_input_id",
+              "type": "TEXT",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 17,
+              "name": "phone_input",
+              "type": "INTEGER",
+              "notnull": 1,
+              "dflt_value": "0",
+              "pk": 0
+            },
+            {
+              "cid": 18,
+              "name": "desktop_input_id",
+              "type": "TEXT",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            }
+          ],
+          "peer_guard": [
+            {
+              "cid": 0,
+              "name": "sender",
+              "type": "TEXT",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 1
+            },
+            {
+              "cid": 1,
+              "name": "recent_text",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 2,
+              "name": "recent_at",
+              "type": "INTEGER",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 3,
+              "name": "window_start",
+              "type": "INTEGER",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 4,
+              "name": "window_count",
+              "type": "INTEGER",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 5,
+              "name": "consecutive_hops",
+              "type": "INTEGER",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 6,
+              "name": "updated_at",
+              "type": "INTEGER",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            }
+          ],
+          "receiver": [
+            {
+              "cid": 0,
+              "name": "singleton",
+              "type": "INTEGER",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 1
+            },
+            {
+              "cid": 1,
+              "name": "pid",
+              "type": "INTEGER",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 2,
+              "name": "proc_start",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            }
+          ],
+          "runtime": [
+            {
+              "cid": 0,
+              "name": "singleton",
+              "type": "INTEGER",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 1
+            },
+            {
+              "cid": 1,
+              "name": "status",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 2,
+              "name": "mode",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 3,
+              "name": "updated_at",
+              "type": "INTEGER",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 4,
+              "name": "hop_token",
+              "type": "TEXT",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 5,
+              "name": "approvals",
+              "type": "INTEGER",
+              "notnull": 1,
+              "dflt_value": "0",
+              "pk": 0
+            },
+            {
+              "cid": 6,
+              "name": "questions",
+              "type": "INTEGER",
+              "notnull": 1,
+              "dflt_value": "0",
+              "pk": 0
+            },
+            {
+              "cid": 7,
+              "name": "approval_at",
+              "type": "INTEGER",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 8,
+              "name": "question_at",
+              "type": "INTEGER",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 0
+            }
+          ],
+          "transport": [
+            {
+              "cid": 0,
+              "name": "singleton",
+              "type": "INTEGER",
+              "notnull": 0,
+              "dflt_value": null,
+              "pk": 1
+            },
+            {
+              "cid": 1,
+              "name": "kind",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            },
+            {
+              "cid": 2,
+              "name": "path",
+              "type": "TEXT",
+              "notnull": 1,
+              "dflt_value": null,
+              "pk": 0
+            }
+          ]
+        },
+        "rows": {
+          "idle_requests": [
+            {
+              "id": "sub-1",
+              "peer_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+              "peer_address": "uds:/tmp/p.sock",
+              "peer_start": "99",
+              "direction": "in",
+              "status": "waiting",
+              "expires_at": 1700000900000
+            }
+          ],
+          "inbound_policy": [
+            {
+              "singleton": 1,
+              "policy": "hold"
+            }
+          ],
+          "lifecycle": [
+            {
+              "singleton": 1,
+              "generation": "33333333-4444-4555-8666-777777777777",
+              "active": 0,
+              "ended_at": 1700000001000
+            }
+          ],
+          "messages": [],
+          "peer_guard": [
+            {
+              "sender": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+              "recent_text": "hello",
+              "recent_at": 1700000000000,
+              "window_start": 1700000000000,
+              "window_count": 1,
+              "consecutive_hops": 0,
+              "updated_at": 1700000000000
+            }
+          ],
+          "receiver": [
+            {
+              "singleton": 1,
+              "pid": 424242,
+              "proc_start": "12345"
+            }
+          ],
+          "runtime": [
+            {
+              "singleton": 1,
+              "status": "idle",
+              "mode": "prompting",
+              "updated_at": 1700000000000,
+              "hop_token": "0123456789abcdef01234567",
+              "approvals": 0,
+              "questions": 0,
+              "approval_at": null,
+              "question_at": null
+            }
+          ],
+          "transport": [
+            {
+              "singleton": 1,
+              "kind": "app-server",
+              "path": "/tmp/fake-app.sock"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "damaged_file",
+      "threadId": "11111111-2222-4333-8444-555555555555",
+      "setupSql": null,
+      "rawBytesHex": "6e6f7420612076616c69642073716c6974652064617461626173652066696c6520617420616c6c210a",
+      "ok": false,
+      "error": "file is not a database",
+      "mode": null,
+      "snapshot": null
+    }
+  ]
+}

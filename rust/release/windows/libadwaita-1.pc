@@ -1,0 +1,4 @@
+Name: libadwaita-1
+Description: The functions of adwaita-1.def
+Version: 1.5.0
+Libs: -L/lib-asb -ladwaita-1

@@ -1,0 +1,59 @@
+[package]
+name = "asb-bridge"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The ASB Bridge processes"
+
+[lints]
+workspace = true
+
+[dependencies]
+asb-core.workspace = true
+base64.workspace = true
+getrandom.workspace = true
+http-body-util.workspace = true
+httparse.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+indexmap.workspace = true
+regex.workspace = true
+rusqlite.workspace = true
+serde_json.workspace = true
+sha1.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tungstenite.workspace = true
+url.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+# Restoring default signal disposition and re-raising on a second SIGTERM/SIGINT in the receiver.
+libc.workspace = true
+# `system` is for `os.hostname()`, `process` for `kill_process`, `stdio` for detaching receiver stdio.
+rustix = { workspace = true, features = ["process", "stdio", "system"] }
+
+[target.'cfg(windows)'.dependencies]
+# The proof of a pipe server, host name, process termination, and detaching receiver stdio.
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_Pipes", "Win32_System_SystemInformation", "Win32_System_Threading"] }
+
+[[test]]
+name = "codex_proc"
+harness = false
+
+[[test]]
+name = "terminal_proc"
+harness = false
+
+[[test]]
+name = "pi_proc"
+harness = false
+
+[[test]]
+name = "relay_proc"
+harness = false
+
+[dev-dependencies]
+tempfile.workspace = true
+# The tests move the clock.
+tokio = { workspace = true, features = ["test-util"] }

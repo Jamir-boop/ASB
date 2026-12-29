@@ -1,0 +1,32 @@
+#!/bin/sh
+# ASB Linux launcher. The desktop PATH can be shorter than the one of a shell.
+set -eu
+PATH="${PATH:-}:/usr/local/bin:/usr/bin:/bin"
+export PATH
+ASB_ROOT=$(CDPATH= cd -- "$(dirname -- "$(readlink -f -- "$0")")/.." && pwd)
+ASB_PROGRAM="$ASB_ROOT/bin/asb"
+if [ ! -x "$ASB_PROGRAM" ] && [ ! -x "$ASB_ROOT/bin/asb-musl" ]; then
+  # npm can install ASB without its programs. asb.mjs gets them, or says what to do.
+  for ASB_CANDIDATE in "${ASB_NODE:-}" "$(command -v node || true)" "${HOME:-}/.local/bin/node" /home/linuxbrew/.linuxbrew/bin/node /usr/local/bin/node /usr/bin/node; do
+    if [ -n "$ASB_CANDIDATE" ] && [ -x "$ASB_CANDIDATE" ] && "$ASB_CANDIDATE" -e 'process.exit(Number(process.versions.node.split(".")[0]) < 20 ? 1 : 0)' >/dev/null 2>&1; then
+      export ASB_NODE="$ASB_CANDIDATE"
+      exec "$ASB_CANDIDATE" "$ASB_ROOT/scripts/asb.mjs" "$@"
+    fi
+  done
+  printf '%s\n' "This ASB has no programs: $ASB_PROGRAM is missing. Install ASB again: https://github.com/Jamir-boop/ASB/blob/main/docs/INSTALL.md" >&2
+  exit 1
+fi
+# The static program is for a system that cannot start the other one: it has another loader (NixOS) or an older C library.
+if [ -x "$ASB_ROOT/bin/asb-musl" ]; then
+  ASB_CODE=0
+  "$ASB_PROGRAM" --help </dev/null >/dev/null 2>&1 || ASB_CODE=$?
+  # The usage text has the exit code 2.
+  if [ "$ASB_CODE" != 2 ]; then ASB_PROGRAM="$ASB_ROOT/bin/asb-musl"; fi
+fi
+# The engine (the user service runs `service run`) gets the glibc settings that return freed memory (asb-core/src/memory_trim.rs). glibc reads
+# them at start, so they cannot come later. A setting that the user set (also to an empty value) stays.
+# The engine removes the ASB values from its own environment.
+if [ "$*" = "service run" ] || [ "$*" = "engine run" ]; then
+  export MALLOC_ARENA_MAX="${MALLOC_ARENA_MAX-2}" MALLOC_MMAP_THRESHOLD_="${MALLOC_MMAP_THRESHOLD_-131072}" MALLOC_TRIM_THRESHOLD_="${MALLOC_TRIM_THRESHOLD_-131072}"
+fi
+exec "$ASB_PROGRAM" "$@"

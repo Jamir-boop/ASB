@@ -1,0 +1,27 @@
+[package]
+name = "asb-tray"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The ASB tray icon. No GTK, so it starts on a PC without it"
+
+[lints]
+workspace = true
+
+[dependencies]
+asb-client.workspace = true
+asb-core.workspace = true
+libc.workspace = true
+serde_json.workspace = true
+
+# The Windows tray uses neither.
+[target.'cfg(not(windows))'.dependencies]
+gio.workspace = true
+glib.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
