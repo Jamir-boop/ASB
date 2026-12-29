@@ -391,13 +391,14 @@ internal fun hasNewChatReply(previous: List<ChatTurn>?, turns: List<ChatTurn>): 
  * [CHAT_POLL_FAST_MS] while the session works or a sent text is not in the chat yet), and the text in memory only (no saved
  * state, no file, no log). [row] is the dashboard row of the session, which offers the
  * composer while its `canMessage` is true; a null row (the row left the board) shows no composer. [sessions] is the dashboard's
- * session list, which gives the `@` mention list its rows.
+ * session list, which gives the `@` mention list its rows. A new [requestTapMs], the time of a notification tap, brings an open chat
+ * to its request card.
  */
 @Composable
 fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: List<Thread>, onBack: () -> Unit,
     clock: () -> Long = System::currentTimeMillis,
     pickAttachments: ((AttachmentKind, (List<PickedAttachment>) -> Unit) -> Unit)? = null,
-    requestModel: SessionsViewModel? = null, offline: Boolean = false) {
+    requestModel: SessionsViewModel? = null, offline: Boolean = false, requestTapMs: Long = 0L) {
     val colors = activityColors()
     val context = LocalContext.current
     // The paired PC's name, as the list banner names it; a member engine's own name comes first.
@@ -510,6 +511,11 @@ fun ChatScreen(api: AsbApi, engine: String, id: String, row: Thread?, sessions: 
             jumpRequest = target
             hasNewReply = true
         }
+    }
+    LaunchedEffect(requestTapMs) {
+        if (requestTapMs == 0L || requestKeys.isEmpty()) return@LaunchedEffect
+        repeat(2) { withFrameNanos {} }
+        scrollToLatest()
     }
     // A reader at the end sees the sent text at once; a reader higher up stays where they are (the jump after Sent is below).
     LaunchedEffect(pending.lastOrNull()) {

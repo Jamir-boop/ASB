@@ -58,6 +58,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -102,6 +103,9 @@ import local.asb.companion.ui.SessionDashboardPoll
 import local.asb.companion.ui.SessionsScreen
 import local.asb.companion.ui.SessionsViewModel
 import local.asb.companion.ui.SettingsScreen
+import local.asb.companion.ui.UiState
+import local.asb.companion.ui.answerRowToOpen
+import local.asb.companion.ui.opensPhoneChat
 
 /** The asb://pair link that a VIEW intent carries, or null. */
 internal fun pairingLink(action: String?, data: String?): String? =
@@ -225,10 +229,8 @@ private fun PairedApp(
     var screen by rememberSaveable(deviceId) { mutableStateOf(startScreen(store.currentEndpoint != null, store.revoked)) }
     var serverName by rememberSaveable(deviceId) { mutableStateOf(store.serverName) }
     var chatRow by rememberSaveable(deviceId) { mutableStateOf<String?>(null) }
-    // A tap that comes while another screen shows opens the app as before, with no inspector.
-    LaunchedEffect(questionTap) {
-        if (questionTap != null && screen != Screen.VERIFY && screen != Screen.SESSIONS) onQuestionTapDone()
-    }
+    // The time of the last tap that opened a chat; a new one brings the open chat to its request card.
+    var requestTapMs by remember { mutableLongStateOf(0L) }
     if (screen == Screen.VERIFY) {
         ConnectionScreen(app, api, onUnpair = onUnpair, onVerified = {
             serverName = it.serverName
@@ -279,6 +281,12 @@ private fun PairedApp(
             screen == Screen.USAGE || screen == Screen.CONNECTION -> screen
             else -> Screen.SESSIONS
         }
+        QuestionTapOverDetail(questionTap.takeIf { shown.isDetail() }, sessionState, onDone = onQuestionTapDone,
+            onList = { screen = Screen.SESSIONS }, onChat = { id, atMs ->
+                requestTapMs = atMs
+                chatRow = id
+                screen = Screen.CHAT
+            })
         ScreenLayers(shown, sessions = { covered ->
             SessionsScreen(sessionsModel, serverName, cardTextScale = app.textScale, backgroundCounts = app.backgroundCounts,
                 covered = covered,
@@ -290,11 +298,12 @@ private fun PairedApp(
                 onQuestionTapDone = onQuestionTapDone)
         }) { target ->
             when (target) {
-                Screen.CHAT -> {
+                Screen.CHAT -> ChatLayers(engine, chatRow!!) { chatEngine, id ->
                     // The dashboard row gives the composer its canMessage and its state; a row that leaves the board drops the composer.
-                    val chatThread = sessionState.dashboard?.threads?.firstOrNull { it.id == chatRow }
-                    ChatScreen(api, engine, chatRow!!, chatThread, sessionState.dashboard?.threads.orEmpty(),
-                        onBack = { screen = Screen.SESSIONS }, requestModel = sessionsModel, offline = sessionState.offline)
+                    val chatThread = sessionState.dashboard?.threads?.firstOrNull { it.id == id }
+                    ChatScreen(api, chatEngine, id, chatThread, sessionState.dashboard?.threads.orEmpty(),
+                        onBack = { screen = Screen.SESSIONS }, requestModel = sessionsModel, offline = sessionState.offline,
+                        requestTapMs = requestTapMs)
                 }
                 Screen.USAGE -> UsageScreen(api, engine, onBack = { screen = Screen.SESSIONS })
                 Screen.CONNECTION -> SettingsScreen(store, api, notificationsAllowed,
@@ -316,6 +325,34 @@ private fun PairedApp(
                 else -> Unit
             }
         }
+    }
+}
+
+/**
+ * A notification tap while a detail screen covers the list: after a fresh list it opens the chat of its row, as the list does. The
+ * list itself takes the tap when it must open the inspector or read the text switch first.
+ */
+@Composable
+internal fun QuestionTapOverDetail(tap: QuestionTap?, state: UiState, onDone: () -> Unit, onList: () -> Unit,
+    onChat: (String, Long) -> Unit) {
+    LaunchedEffect(tap, state.lastUpdateMs) {
+        if (tap == null || state.lastUpdateMs <= tap.atMs) return@LaunchedEffect
+        val row = answerRowToOpen(tap.tag, state.dashboard?.threads.orEmpty())
+        when {
+            // The request is over: the app opens as it was.
+            row == null -> onDone()
+            opensPhoneChat(row, state.sendText) -> { onDone(); onChat(row.id, tap.atMs) }
+            else -> onList()
+        }
+    }
+}
+
+/** One chat; another row (a notification tap) or engine fades to a chat of its own, with its own scroll place. */
+@Composable
+internal fun ChatLayers(engine: String, id: String, chat: @Composable (String, String) -> Unit) {
+    val shown = engine to id
+    AnimatedContent(shown, transitionSpec = { fadeIn(EnterFade) togetherWith fadeOut(ExitFade) using null }, label = "chat") { target ->
+        Box(if (target != shown) Modifier.clearAndSetSemantics {} else Modifier) { chat(target.first, target.second) }
     }
 }
 

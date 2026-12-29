@@ -192,6 +192,21 @@ class ChatMemoryUiTest {
         waitFor { shown("Made-up reply 30") }
     }
 
+    @Test fun aNotificationTapOnTheOpenChatGoesToItsRequest() {
+        chatReply = { MockResponse().setBody(turns(1..30)) }
+        val tapMs = mutableStateOf(0L)
+        val question = PhoneQuestion("a".repeat(32), listOf(QuestionItem("Proceed?", "", listOf(QuestionOption("Yes")))))
+        val row = Thread(id = "local_1", provider = "claude-desktop-code", question = question)
+        compose.setContent {
+            ChatScreen(api, "", row.id, row, listOf(row), onBack = {}, requestModel = model, requestTapMs = tapMs.value)
+        }
+        waitFor { shown("Made-up reply 30") && shown("Proceed?") }
+        list.performScrollToIndex(0)
+        waitFor { shown("Made-up reply 1") && !shown("Proceed?") }
+        tapMs.value = 1
+        waitFor { shown("Proceed?") }
+    }
+
     @Test fun theMemoryKeepsFiveGoodReadsAndForgetsThemWhenThePcSaysSo() {
         val chats = model.chats
         fun read(id: String, engine: String = "") = chats.keep(engine, id,

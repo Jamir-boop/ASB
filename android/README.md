@@ -460,8 +460,10 @@ inspector has a scrim behind it.
 The phone shows questions and approvals at the end of chat, above the message
 field. Open the chat to see the current request. If a request arrives while
 you read older turns, tap the down arrow to go to the request.
-A tap on a Needs input notification opens the same chat. For rows that do not
-offer chat or messaging, the requests show in the session inspector instead.
+A tap on a Needs input notification opens the same chat from every screen of the app.
+If that chat is open already, it goes to the request. An unsent message in another
+chat stays. For rows that do not offer chat or messaging, the requests show in the
+session inspector instead, and the tap opens it.
 
 With **Send message text to phones** and **Answer questions from phones** on,
 a question card shows each question, its options and their descriptions, and

@@ -2,6 +2,7 @@ package local.asb.companion
 
 import android.app.Application
 import android.os.Looper
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -20,6 +21,7 @@ import androidx.compose.ui.test.performSemanticsAction
 import java.util.concurrent.atomic.AtomicInteger
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
@@ -29,6 +31,7 @@ import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
@@ -58,6 +61,7 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -306,6 +310,45 @@ class SessionInspectorUiTest {
         mute("Off").assertExists()
         assertEquals(listOf("/phone/v1/threads/local_1/mute" to "{\"durationMs\":1800000}",
             "/phone/v1/threads/local_1/unmute" to "{}"), actions.toList())
+    }
+
+    @Test fun aNotificationTapInAChatOpensTheOtherChatOrTheInspectorAndKeepsTheDraft() {
+        val asks = chat.copy(id = "local_2", title = "Second chat.", question = question)
+        val noChat = asks.copy(id = "local_3", title = "Third session.", provider = "codex", chat = false)
+        rows = listOf(chat.copy(canMessage = true), asks, noChat)
+        var tap by mutableStateOf<QuestionTap?>(null)
+        var screen by mutableStateOf(Screen.SESSIONS)
+        var selected by mutableStateOf("local_1")
+        compose.setContent {
+            AsbTheme(Palette()) {
+                SessionDashboardPoll(model)
+                val state = model.state.collectAsState().value
+                QuestionTapOverDetail(tap.takeIf { screen == Screen.CHAT }, state, onDone = { tap = null },
+                    onList = { screen = Screen.SESSIONS }, onChat = { id, _ -> selected = id; screen = Screen.CHAT })
+                ScreenLayers(screen, sessions = { covered ->
+                    SessionsScreen(model, "Test PC", cardTextScale = 1f, backgroundCounts = false, covered = covered,
+                        onSettings = {}, onUsage = {}, onPairAgain = {}, onChat = { selected = it; screen = Screen.CHAT },
+                        questionTap = tap.takeIf { screen == Screen.SESSIONS }, onQuestionTapDone = { tap = null })
+                }) {
+                    ChatLayers("", selected) { engine, id ->
+                        ChatScreen(api, engine, id, state.dashboard?.threads?.firstOrNull { it.id == id }, rows, onBack = {},
+                            requestModel = model)
+                    }
+                }
+            }
+        }
+        waitFor { model.state.value.sendText == true }
+        screen = Screen.CHAT
+        waitFor { compose.onAllNodes(hasContentDescription("Message") and hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(hasContentDescription("Message") and hasSetTextAction()).performTextInput("Half a message")
+        tap = QuestionTap(notificationTag(asks.key, BIT_INPUT), System.currentTimeMillis())
+        waitForText("Test question?")
+        assertEquals("local_2", selected)
+        assertNull(tap)
+        assertEquals("Half a message", model.chats.draft("", "local_1").composer.draft)
+        tap = QuestionTap(notificationTag(noChat.key, BIT_INPUT), System.currentTimeMillis())
+        waitForText("Copy reference")
+        assertEquals(Screen.SESSIONS, screen)
     }
 
     @Test fun aNotificationTapBeforeTheDashboardOpensChatWhenOffered() {
