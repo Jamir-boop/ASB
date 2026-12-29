@@ -35,6 +35,8 @@ import local.asb.companion.data.Thread
 import local.asb.companion.data.Endpoint
 import local.asb.companion.data.Engine
 import local.asb.companion.data.Mark
+import local.asb.companion.data.Message
+import local.asb.companion.ui.newMessages
 import local.asb.companion.data.PhoneAnswer
 import local.asb.companion.data.PhoneQuestion
 import local.asb.companion.data.QuestionItem
@@ -50,6 +52,7 @@ import local.asb.companion.net.AsbError
 import local.asb.companion.net.sha256Hex
 import local.asb.companion.notify.BIT_DONE
 import local.asb.companion.notify.BIT_FAILED
+import local.asb.companion.notify.LiveUpdate
 import local.asb.companion.notify.ScreenPoll
 import local.asb.companion.notify.diff
 import local.asb.companion.ui.Filter
@@ -116,10 +119,11 @@ class SessionsViewModelTest {
         networks: MutableStateFlow<Long> = this.networks,
         paths: MemoryPaths = MemoryPaths(listOf(Endpoint("lan", "127.0.0.1"))),
         engines: MemoryEngines = MemoryEngines(),
+        lastRows: LiveUpdate? = null,
     ): SessionsViewModel {
         val api = AsbApi(paths, server.port, fingerprint, "t".repeat(43), engines) { revoked = true }
         return SessionsViewModel(api, "Test PC", initiallyRevoked, saveBaseline, mutex, loadBaseline, initialView, savePalette,
-            networkChanges = networks, screenPoll = screenPoll).also {
+            networkChanges = networks, screenPoll = screenPoll, lastRows = lastRows).also {
                 models.put("sessions", it)
                 modelJobs += it.viewModelScope.coroutineContext.job
             }
@@ -321,6 +325,32 @@ class SessionsViewModelTest {
         assertFalse(main in threads)
         assertNull(shownAtSave)
         assertEquals(mapOf("one" to Mark(BIT_DONE)), baselines.single())
+    }
+
+    @Test fun aYoungListOfThisProcessShowsUntilTheFirstRead() = runBlocking {
+        val rows = listOf(Thread(id = "one", state = "working"), Thread(id = "two"))
+        val nowMs = System.currentTimeMillis()
+        // An old list, or one from a clock that went back, does not show.
+        for (atMs in listOf(nowMs - 121_000, nowMs + 60_000)) {
+            assertNull(model(lastRows = LiveUpdate(rows, atMs, "")).state.value.dashboard)
+        }
+        val model = model(lastRows = LiveUpdate(rows, nowMs - 30_000, ""))
+        val seed = model.state.value
+        assertEquals(rows, seed.dashboard?.threads)
+        // A notification tap after that read still waits for a newer one, and the text switch is read again.
+        assertEquals(nowMs - 30_000, seed.lastUpdateMs)
+        assertFalse(seed.sendTextRead)
+        // The list screen reports the empty messages of the seed; they are not what the phone saw.
+        model.seenMessages = emptySet()
+        assertNull(model.seenMessages)
+        val before = Message("one", "two", nowMs - 5_000)
+        load(model, Dashboard(1, threads = rows, messages = listOf(before)))
+        fun played(messages: List<Message>) = newMessages(messages, model.seenMessages, setOf("one", "two"), nowMs, 4).first
+        assertEquals(emptyList<Message>(), played(listOf(before)))
+        val next = Message("two", "one", nowMs)
+        assertEquals(listOf(next), played(listOf(before, next)))
+        model.seenMessages = setOf(before, next)
+        assertEquals(emptyList<Message>(), played(listOf(before, next)))
     }
 
     @Test fun forcedRefreshAndPollingShareTheWholeFetchAndBaselineLock() = runBlocking {

@@ -31,6 +31,7 @@ import local.asb.companion.net.AsbError
 import local.asb.companion.net.Decision
 import local.asb.companion.net.REPLACED_REQUEST
 import local.asb.companion.net.DashboardResult
+import local.asb.companion.notify.LiveUpdate
 import local.asb.companion.notify.ScreenPoll
 import local.asb.companion.notify.update as updateBaseline
 
@@ -60,6 +61,8 @@ data class UiState(
     val sendTextRead: Boolean = false,
 )
 
+private const val SEED_MAX_AGE_MS = 120_000L
+
 class SessionsViewModel(
     private val api: AsbApi,
     private val serverName: String,
@@ -75,10 +78,20 @@ class SessionsViewModel(
     initialPet: String = "off",
     /** What this poll does, for the live service (AsbApp.screenPoll). */
     private val screenPoll: MutableStateFlow<ScreenPoll> = MutableStateFlow(ScreenPoll.OFF),
+    /** The rows that this process read last (AsbApp.liveUpdates); young ones show until the first read ends. */
+    lastRows: LiveUpdate? = null,
 ) : ViewModel() {
-    private val mutableState = MutableStateFlow(UiState(revoked = initiallyRevoked, view = initialView, pet = initialPet))
+    private val seed = lastRows?.takeIf { System.currentTimeMillis() - it.atMs in 0 until SEED_MAX_AGE_MS }
+    // lastUpdateMs is the time of that read, so a notification tap still waits for a newer one. sendTextRead stays false, so the
+    // screen still asks for the text switch.
+    private val mutableState = MutableStateFlow(UiState(revoked = initiallyRevoked, view = initialView, pet = initialPet,
+        dashboard = seed?.let { Dashboard(threads = it.threads) }, engine = seed?.engine.orEmpty(), lastUpdateMs = seed?.atMs ?: 0,
+        sendText = seed?.let { api.knownHello(it.engine)?.sendText }))
     val state: StateFlow<UiState> = mutableState.asStateFlow()
+    // The first rows of the seed came with no messages, so the messages of the first real read count as seen, not as new.
+    private var seeded = seed != null
     var seenMessages: Set<Message>? = null
+        set(value) { if (!seeded) field = value }
     /** The first visible session ("" at the top of the list), so a rotation or a return from Settings can show it again. */
     var anchorId: String? = null
     private val pollMutex = Mutex()
@@ -327,6 +340,10 @@ class SessionsViewModel(
                 reportPoll(ScreenPoll.LIVE)
                 dashboard?.let { showLive(it, engine) }
                 if (result is DashboardResult.Fetched) {
+                    if (seeded) {
+                        seeded = false
+                        seenMessages = result.dashboard.messages.toSet()
+                    }
                     etag = result.etag
                     etagEngine = result.engine
                 }

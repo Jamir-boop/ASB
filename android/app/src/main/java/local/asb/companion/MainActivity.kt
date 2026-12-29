@@ -261,6 +261,7 @@ private fun PairedApp(
                         },
                         networkChanges = app.networkChanges,
                         screenPoll = app.screenPoll,
+                        lastRows = app.liveUpdates.value,
                     )
                 }
             }
