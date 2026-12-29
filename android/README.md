@@ -259,7 +259,7 @@ again shows at once and then reads the changes. It opens at the end, or at its o
 request, and the first read keeps it there. The turns go
 away when the app stops, when the PC turns off message text or has no chat for the
 session, and when the pairing is gone. After a rotation, the chat stays at the place
-that you read. The
+that you read. With an open request, it goes to the request. The
 top bar shows the row title on up to 2 lines (`Chat` when it has none), the PC
 name (with `CLI` when in a terminal or CLI) or member machine name and model label
 when present, and a 1 dp divider at the bottom. For local rows the PC can open,
