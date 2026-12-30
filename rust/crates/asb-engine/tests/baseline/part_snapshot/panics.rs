@@ -10,10 +10,6 @@ fn board(now_ms: i64) -> LoadResult {
     Ok(board_of(&json!({ "threads": [] }), now_ms))
 }
 
-fn options(options: &mut SnapshotOptions) {
-    options.debounce_ms = 250.0;
-}
-
 #[test]
 fn a_scan_that_panics_is_a_failed_scan_and_the_next_one_comes_after_5_seconds() {
     run(async {
@@ -30,7 +26,7 @@ fn a_scan_that_panics_is_a_failed_scan_and_the_next_one_comes_after_5_seconds() 
         };
         let world = World::default();
         world.make("/w/codex");
-        let engine = Engine::new(world, vec![watched("/w/codex", "codex")], load, options).start().await;
+        let engine = Engine::new(world, vec![watched("/w/codex", "codex")], load, |_| {}).start().await;
         settle_files().await;
         assert_eq!((scans.get(), engine.snapshot.cached().is_none()), (1, true));
         engine.time(4_900).await;
@@ -50,7 +46,6 @@ fn watches_that_panic_give_a_failed_scan_and_the_next_reconcile_starts() {
         let world = World::default();
         world.make("/w/codex");
         let change = move |changed: &mut SnapshotOptions| {
-            options(changed);
             changed.watch_paths = Some(Rc::new(move || {
                 count.set(count.get() + 1);
                 let is_first = count.get() == 1;
@@ -88,7 +83,6 @@ fn an_event_whose_panel_tag_panics_goes_out_without_the_tag_and_the_next_one_has
     run(async {
         let reads = Rc::new(Cell::new(0));
         let change = move |changed: &mut SnapshotOptions| {
-            options(changed);
             changed.event_fields = Some(Rc::new(move |_| {
                 reads.set(reads.get() + 1);
                 let read = reads.get();

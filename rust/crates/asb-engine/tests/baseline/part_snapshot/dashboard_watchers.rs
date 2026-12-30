@@ -382,11 +382,7 @@ async fn service_with(
     let world = World::default();
     world.make("/w/codex");
     let paths = is_covered.then(|| watched("/w/codex", "codex")).into_iter().collect();
-    let options = |options: &mut SnapshotOptions| {
-        options.debounce_ms = 250.0;
-        change(options);
-    };
-    Engine::new(world, paths, move |now_ms, _| ready(load(now_ms)), options).start().await
+    Engine::new(world, paths, move |now_ms, _| ready(load(now_ms)), change).start().await
 }
 
 fn working(now_ms: i64) -> Board {

@@ -70,9 +70,6 @@ pub use engine::{Engine, EngineOptions};
 pub(crate) use inboxes::{claude_config_home, open_code_bridge_home};
 pub use opens::WAKE_WAIT;
 
-/// The time after a file event before its scan.
-const WATCH_DEBOUNCE_MS: f64 = 250.0;
-
 /// The message relay for the board.
 pub trait BoardRelay: RelayActions {
     /// The paths of the Claude homes with a proxy row.
@@ -474,14 +471,13 @@ impl Switchboard {
                 Box::pin(async move { board.watched_paths().await })
             })),
             platform: options.platform,
-            debounce_ms: WATCH_DEBOUNCE_MS,
             saved_list_file: options.saved_list_file.clone(),
             machine_id: Rc::new(move || machine().machine_id),
             sources_revision: Rc::new(move || {
                 let board = revision.clone();
                 Box::pin(async move { Ok(Some(app_sources_revision(&board.sources().await?))) })
             }),
-            ..SnapshotOptions::new(&options.env, options.watch.clone(), options.now.clone(), load)
+            ..SnapshotOptions::new(options.watch.clone(), options.now.clone(), load)
         }
     }
 

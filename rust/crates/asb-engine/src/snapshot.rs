@@ -8,8 +8,7 @@ use std::rc::{Rc, Weak};
 use std::time::Duration;
 
 use asb_core::js;
-use asb_core::local_http::positive_integer;
-use asb_core::platform::{Env, Platform};
+use asb_core::platform::Platform;
 use asb_core::reader::{FileChange, LoadError, WatchState};
 use asb_core::row::{Row, key};
 use serde::Serialize;
@@ -25,7 +24,8 @@ use crate::tasks::catch_panic;
 use crate::usage::{Clock, LocalFuture, Shared};
 use crate::watchers::{FileWatch, FolderChange, ReadWatchPaths, Timeout, Watchers};
 
-const DEFAULT_DEBOUNCE_MS: f64 = 500.0;
+/// The time after a file event before its scan.
+const WATCH_DEBOUNCE_MS: f64 = 250.0;
 /// Without full watch coverage: the age of the last full scan that starts the next one. Also the time between two checks of the active
 /// sources.
 pub const SERVICE_SAFETY_SCAN_MS: f64 = 30_000.0;
@@ -79,7 +79,7 @@ pub struct SnapshotOptions {
 }
 
 impl SnapshotOptions {
-    pub fn new(env: &Env, watch: Rc<dyn FileWatch>, now: Clock, load: LoadBoard) -> Self {
+    pub fn new(watch: Rc<dyn FileWatch>, now: Clock, load: LoadBoard) -> Self {
         Self {
             load,
             source_changed: Box::new(|_, _| {}),
@@ -87,10 +87,7 @@ impl SnapshotOptions {
             watch_paths: None,
             watch,
             platform: Platform::CURRENT,
-            debounce_ms: positive_integer(
-                env.get("DASHBOARD_WATCH_DEBOUNCE_MS").map(String::as_str),
-                DEFAULT_DEBOUNCE_MS,
-            ),
+            debounce_ms: WATCH_DEBOUNCE_MS,
             now,
             event_fields: None,
             saved_list_file: String::new(),

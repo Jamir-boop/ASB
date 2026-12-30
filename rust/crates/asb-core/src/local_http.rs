@@ -73,14 +73,6 @@ pub fn gzip_with_tail(head: &GzipHead, text: &str) -> Vec<u8> {
     [&GZIP_HEADER[..], &head.deflated, &tail, &crc.sum().to_le_bytes(), &crc.amount().to_le_bytes()].concat()
 }
 
-/// A whole number from 0 for a setting: `fallback` when the text is missing or no number. An empty text is 0, as in JavaScript.
-pub fn positive_integer(value: Option<&str>, fallback: f64) -> f64 {
-    match value.map(js::parse_number) {
-        Some(number) if number.is_finite() && number >= 0.0 => number.floor(),
-        _ => fallback,
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BodyError {
     /// Status 413.

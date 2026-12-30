@@ -215,7 +215,7 @@ impl Engine {
                 load(clock.now(), trusted)
             }
         };
-        let mut options = SnapshotOptions::new(&Env::new(), world.clone(), clock.clock(), Rc::new(board));
+        let mut options = SnapshotOptions::new(world.clone(), clock.clock(), Rc::new(board));
         options.platform = Platform::Linux;
         let hint_log = hints.clone();
         options.source_changed = Box::new(move |source, change| {

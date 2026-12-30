@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use asb_core::path;
-use asb_core::platform::{Env, Platform};
+use asb_core::platform::Platform;
 use asb_engine::board::Board;
 use asb_engine::snapshot::{Snapshot, SnapshotOptions};
 use asb_engine::watchers::{FileWatch as _, SystemWatch, WatchedPath};
@@ -71,7 +71,7 @@ fn real_watches_follow_a_new_directory_a_file_written_into_it_at_once_and_a_repl
             return;
         }
         let load = Rc::new(|_| -> asb_engine::usage::LocalFuture<_> { Box::pin(async { Ok(Board::default()) }) });
-        let mut options = SnapshotOptions::new(&Env::new(), system, Arc::new(|| 1_791_381_600_000), load);
+        let mut options = SnapshotOptions::new(system, Arc::new(|| 1_791_381_600_000), load);
         let watched = WatchedPath {
             path: root.clone(),
             source: Some("codex"),

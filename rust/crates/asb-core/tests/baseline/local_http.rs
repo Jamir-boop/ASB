@@ -111,11 +111,6 @@ fn small_request_helpers() {
     for value in [json!({ "b": 2 }), json!({ "a": 1, "c": 2 }), json!(["a"]), json!(null), json!("a")] {
         assert!(!exact_keys(&value, &["a"], &["b"]), "{value}");
     }
-    for (value, expected) in
-        [(Some("12.9"), 12.0), (Some(""), 0.0), (Some("0x10"), 16.0), (Some("-1"), 5.0), (Some("x"), 5.0), (None, 5.0)]
-    {
-        assert_eq!(positive_integer(value, 5.0), expected, "{value:?}");
-    }
     for (value, expected) in [
         (Some("1"), true),
         (Some("TRUE"), true),

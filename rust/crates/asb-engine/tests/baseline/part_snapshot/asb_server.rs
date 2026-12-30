@@ -350,18 +350,6 @@ fn a_scan_that_runs_at_the_close_ends_with_no_timer() {
 }
 
 #[test]
-fn the_time_after_a_change_comes_from_the_environment() {
-    let world = Rc::new(World::default());
-    let debounce = |text: Option<&str>| {
-        let name = "DASHBOARD_WATCH_DEBOUNCE_MS".to_owned();
-        let env: Env = text.map(|text| (name, text.to_owned())).into_iter().collect();
-        let load = Rc::new(|_| ready(Err(LoadError::new("no scan"))));
-        SnapshotOptions::new(&env, world.clone(), TestClock::at(NOW).clock(), load).debounce_ms
-    };
-    assert_eq!([None, Some("750"), Some("0"), Some("x")].map(debounce), [500.0, 750.0, 0.0, 500.0]);
-}
-
-#[test]
 fn an_open_raises_the_same_target_at_most_once_in_2_s() {
     let engine = engine(|now_ms| ready(Ok(titled("A", now_ms))));
     let window = |pid, title: Option<&str>| Raise::Window { pid, title: title.map(str::to_owned) };

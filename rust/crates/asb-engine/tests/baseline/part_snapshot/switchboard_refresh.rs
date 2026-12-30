@@ -57,7 +57,6 @@ async fn engine_with(
     };
     let options = |options: &mut SnapshotOptions| {
         options.platform = platform;
-        options.debounce_ms = 250.0;
     };
     Engine::new(world, paths(), load, options).start().await
 }
@@ -312,7 +311,6 @@ fn a_missing_store_keeps_the_recursive_fallback_and_the_retry_finds_new_director
         let load = |now_ms, _| ready(Ok(board_of(&json!({}), now_ms)));
         let engine = Engine::new(world, paths(), load, |options| {
             options.platform = Platform::MacOs;
-            options.debounce_ms = 250.0;
         });
         engine.snapshot.start();
         settle().await;
@@ -399,10 +397,7 @@ fn watcher_errors_and_failed_scans_retry_without_a_tight_loop() {
 async fn service(load: impl Fn(i64) -> Board + 'static) -> (Engine, Clients, Client) {
     let world = World::default();
     world.make(CODEX);
-    let options = |options: &mut SnapshotOptions| {
-        options.debounce_ms = 250.0;
-    };
-    let engine = Engine::new(world, vec![watched(CODEX, "codex")], move |now_ms, _| ready(Ok(load(now_ms))), options);
+    let engine = Engine::new(world, vec![watched(CODEX, "codex")], move |now_ms, _| ready(Ok(load(now_ms))), |_| {});
     let clients = Clients::new(&engine.snapshot, json!({})).await;
     let client = clients.connect().await;
     let engine = engine.start().await;

@@ -311,9 +311,7 @@ impl Setup {
         ]);
         let load = services.clone();
         let watch = Rc::<SystemWatch>::default();
-        let mut snapshot = SnapshotOptions::new(&env, watch, clock.clock(), Rc::new(move |_| load.board()));
-        // The value of the engine.
-        snapshot.debounce_ms = 250.0;
+        let mut snapshot = SnapshotOptions::new(watch, clock.clock(), Rc::new(move |_| load.board()));
         let own = services.clone();
         snapshot.sources_revision = Rc::new(move || own.revision());
         let mut options = ServerOptions { source_token: self.token.to_owned(), ..services.options(env, &folder) };

@@ -120,8 +120,7 @@ impl Folder {
                 Ok(board)
             })
         };
-        let mut options =
-            SnapshotOptions::new(&Env::new(), Rc::new(World::default()), self.clock.clock(), Rc::new(load));
+        let mut options = SnapshotOptions::new(Rc::new(World::default()), self.clock.clock(), Rc::new(load));
         options.saved_list_file = self.file.clone();
         options.machine_id = Rc::new(|| MACHINE.to_owned());
         options.sources_revision = Rc::new(|| Box::pin(async { Ok(Some(revision())) }));
