@@ -294,14 +294,15 @@ fn with_session() -> Home {
 
 /// The command prints this text after `ASB engine: `.
 #[test]
-fn a_port_that_another_program_has_ends_the_start_with_the_text_of_node() {
+fn a_port_that_another_program_has_ends_the_start() {
     run(async {
         let other = TcpListener::bind((LOOPBACK, 0)).await.unwrap();
         let (home, port) = (Home::new(), other.local_addr().unwrap().port());
         let options = EngineOptions::new(&home.env(), home.path(), port, &home.at("asb"), AsbVersion::default());
         let engine = Engine::new(options).unwrap();
         let error = engine.start().await.unwrap_err();
-        assert_eq!(error.to_string(), format!("listen EADDRINUSE: address already in use 127.0.0.1:{port}"));
+        assert_eq!(error.kind(), std::io::ErrorKind::AddrInUse);
+        assert!(error.to_string().contains(&port.to_string()), "{error}");
         assert_eq!(engine.address(), None);
         engine.stop(async {}).await.unwrap();
     });

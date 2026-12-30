@@ -544,7 +544,7 @@ pub async fn stop_running(runtime: Option<ServiceRuntime>, log: &dyn Fn(&str), f
                 log("ASB engine stopped.");
                 return Ok(0);
             }
-            PidState::Denied => return Err(io::Error::other("kill EPERM")),
+            PidState::Denied => return Err(io::Error::other("ASB has no permission to end the engine.")),
         }
     }
     Err(io::Error::other("The ASB engine did not stop in 10 s."))
@@ -553,16 +553,16 @@ pub async fn stop_running(runtime: Option<ServiceRuntime>, log: &dyn Fn(&str), f
 /// `process.kill(pid, 'SIGTERM')`
 #[cfg(unix)]
 fn end_process(pid: u32) -> io::Result<()> {
-    use asb_core::process::error_code;
+    use asb_core::runtime_text::SystemCall as _;
     use rustix::process::{Pid, Signal, kill_process};
-    let pid = Pid::from_raw(pid as i32).ok_or_else(|| io::Error::other("kill ESRCH"))?;
-    kill_process(pid, Signal::TERM).map_err(|error| io::Error::other(format!("kill {}", error_code(&error.into()))))
+    let pid = Pid::from_raw(pid as i32).ok_or(rustix::io::Errno::SRCH);
+    pid.and_then(|pid| kill_process(pid, Signal::TERM)).with_call("kill")
 }
 
 /// Only the Linux user service hands an engine over.
 #[cfg(not(unix))]
 fn end_process(_pid: u32) -> io::Result<()> {
-    Err(io::Error::other("kill ENOSYS"))
+    Err(io::Error::other("ASB cannot end an engine on this system."))
 }
 
 /// `asb engine run` of this package, for `ServiceOptions`.

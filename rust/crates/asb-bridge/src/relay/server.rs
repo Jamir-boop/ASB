@@ -16,7 +16,8 @@ use asb_core::platform::{Env, Platform, current_env, env_text};
 use asb_core::platform_paths::strip_windows_verbatim_path;
 use asb_core::process::{random_hex, random_uuid};
 use asb_core::program::{log, log_error};
-use asb_core::runtime_text::{bun, uninterrupted};
+use asb_core::runtime_text::uninterrupted;
+use asb_core::safe_file::create_private_dir;
 use indexmap::IndexMap;
 use regex::Regex;
 use serde_json::json;
@@ -1138,7 +1139,7 @@ where
 
     // Startup sequence before the first stdout line: any error logs `ASB relay: cannot start.` and exits 1.
     let startup = async {
-        bun::create_private_dir(&relay_dir)?;
+        create_private_dir(&relay_dir)?;
         let real_path = uninterrupted(|| std::fs::canonicalize(&relay_dir))?;
         let directory = strip_windows_verbatim_path(&real_path.to_string_lossy());
         private_directory(&directory, Platform::CURRENT)?;

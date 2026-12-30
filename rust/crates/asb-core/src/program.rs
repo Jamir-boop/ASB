@@ -9,7 +9,6 @@ use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use crate::platform::{Runtime, home_dir, runtime, set_runtime};
 #[cfg(unix)]
 use crate::process::stop_ignoring;
-use crate::runtime_text::{call_message, describe};
 
 #[cfg(unix)]
 mod pipe;
@@ -242,7 +241,8 @@ fn write_line(stream: Stream, text: &str) {
     }
 }
 
-/// `process.stdout.write(text)`: a closed pipe or a full disk ends the process with exit code 1. `runtime_text::bun` has the one of the Bridge.
+/// `process.stdout.write(text)`: a closed pipe or a full disk ends the process with exit code 1. Not for
+/// `pi-host`: an error of stdout is its shutdown, which ends with exit code 0. It calls `write_or_else`.
 ///
 /// The process ends inside this call, but 1.26.0 runs on to its next wait. So a caller does first what comes between the write and that wait there: a
 /// write or a delete of a file, a request, or the start of a program.
@@ -256,15 +256,7 @@ pub fn write_stderr(text: &str) {
 }
 
 fn write_or_end(stream: Stream, text: &str) {
-    write_or_else(stream, text, move |error| {
-        // Node.js writes to a file with another call than to a pipe or a terminal.
-        let message = if is_file(stream) {
-            describe(error, "write", None, None).to_string()
-        } else {
-            call_message(&error, "write")
-        };
-        uncaught(Origin::Exception, "Error", &message)
-    });
+    write_or_else(stream, text, |error| uncaught(Origin::Exception, "Error", &format!("write: {error}")));
 }
 
 /// `process.stdout.write(text)` directly before `process.exit`, and not a `console.log` there (`log`): both runtimes exit there before they see an error, and drop the text that a full pipe
@@ -338,16 +330,6 @@ fn write_fd(output: impl std::os::fd::AsFd, mut bytes: &[u8], full_pipe: FullPip
     Ok(())
 }
 
-#[cfg(unix)]
-fn is_file(stream: Stream) -> bool {
-    use std::io::IsTerminal;
-    let terminal = match stream {
-        Stream::Stdout => io::stdout().is_terminal(),
-        Stream::Stderr => io::stderr().is_terminal(),
-    };
-    !terminal && !is_pipe(stream)
-}
-
 /// A pipe or a socket.
 #[cfg(unix)]
 fn is_pipe(stream: Stream) -> bool {
@@ -373,12 +355,6 @@ fn write_to(stream: Stream, text: &str, _full_pipe: FullPipe) -> io::Result<()> 
 #[cfg(not(unix))]
 fn write_at_crash(text: &str) -> io::Result<()> {
     write_to(Stream::Stderr, text, FullPipe::Wait)
-}
-
-// shortcut: Windows does not tell a file from a pipe here, so a full disk gives the text of a pipe; use GetFileType if that text shows up.
-#[cfg(not(unix))]
-fn is_file(_stream: Stream) -> bool {
-    false
 }
 
 thread_local! { static CAUGHT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
@@ -421,7 +397,7 @@ mod tests {
         let full = File::options().write(true).open("/dev/full");
         if let Ok(full) = full {
             let error = write_fd(&full, b"text", FullPipe::Wait).unwrap_err();
-            assert_eq!(describe(error, "write", None, None).to_string(), "ENOSPC: no space left on device, write");
+            assert_eq!(error.kind(), io::ErrorKind::StorageFull);
         }
         let (reader, writer) = io::pipe().unwrap();
         rustix::io::ioctl_fionbio(&writer, true).unwrap();

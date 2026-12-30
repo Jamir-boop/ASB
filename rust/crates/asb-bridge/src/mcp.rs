@@ -11,7 +11,7 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use asb_core::js::{self, Lossless, Units};
-use asb_core::runtime_text::bun;
+use asb_core::program::write_stdout;
 use indexmap::IndexMap;
 use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _, ReadBuf};
@@ -1076,14 +1076,14 @@ impl AsyncRead for StdinReader {
 }
 
 /// Non-blocking stdout writer shared by stdio MCP servers (Codex, agy, mcode).
-/// Writes one whole message at a time through `bun::write_stdout` so a full pipe never blocks timers or revives,
+/// Writes one whole message at a time through `write_stdout` so a full pipe never blocks timers or revives,
 /// and a closed pipe ends the process with exit code 1.
 pub struct StdoutWriter;
 
 impl AsyncWrite for StdoutWriter {
     fn poll_write(self: Pin<&mut Self>, _cx: &mut Context<'_>, buf: &[u8]) -> Poll<io::Result<usize>> {
         let text = String::from_utf8_lossy(buf);
-        bun::write_stdout(&text);
+        write_stdout(&text);
         Poll::Ready(Ok(buf.len()))
     }
 

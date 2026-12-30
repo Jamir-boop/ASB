@@ -131,34 +131,6 @@ fn the_link_type_of_the_opencode_app_names_the_one_file_that_registers_it() {
     assert_eq!(find("x-scheme-handler/opencode"), None);
 }
 
-/// No baseline test: `readFile` gives an error for a read that the disk interrupts, and the next list decides.
-#[cfg(target_os = "linux")]
-#[test]
-fn a_default_list_with_an_interrupted_read_is_skipped() {
-    if crate::runtime_text::with_interrupts("leaves_app_raise::a_default_list_with_an_interrupted_read_is_skipped")
-        .is_none()
-    {
-        return;
-    }
-    let temp = TempDir::new().unwrap();
-    let [home, config] = ["home", "state-eintr-read"].map(|name| at(&temp, name));
-    for name in ["a.desktop", "b.desktop"] {
-        desktop(&home, name, "MimeType=x-scheme-handler/codex;\n");
-    }
-    fs::create_dir(&config).unwrap();
-    for (file, value) in [(at(&home, "applications/mimeapps.list"), "a"), (at(&config, "mimeapps.list"), "b")] {
-        fs::write(file, format!("[Default Applications]\nx-scheme-handler/codex={value}.desktop\n")).unwrap();
-    }
-    let folders = [
-        ("XDG_DATA_HOME", &*home),
-        ("XDG_DATA_DIRS", "/made-up/none"),
-        ("XDG_CONFIG_HOME", &config),
-        ("XDG_CONFIG_DIRS", "/made-up/none"),
-    ];
-    assert_eq!(find(provider("codex"), &folders).as_deref(), Some("a.desktop"));
-    assert_eq!(find(provider("codex"), &folders).as_deref(), Some("b.desktop"));
-}
-
 #[test]
 fn a_two_claim_link_type_takes_the_user_default_from_the_mimeapps_list_files() {
     let temp = TempDir::new().unwrap();

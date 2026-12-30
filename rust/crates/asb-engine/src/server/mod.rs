@@ -34,7 +34,6 @@ use asb_core::opener::OpenError;
 use asb_core::platform::{Env, Platform};
 use asb_core::reader::LoadError;
 use asb_core::row::Row;
-use asb_core::runtime_text::{address_text, listen_message};
 use asb_core::sources::AppSource;
 use tokio::task::{JoinSet, spawn_blocking};
 
@@ -222,7 +221,7 @@ impl AsbServer {
         let server = Server::listen(address, ServerSettings::LOOPBACK, None, handler).await;
         // The command shows this text.
         let server =
-            server.map_err(|error| io::Error::new(error.kind(), listen_message(&error, &address_text(address))))?;
+            server.map_err(|error| io::Error::new(error.kind(), format!("Cannot listen on {address}: {error}")))?;
         let address = server.address();
         // No request runs before this: it needs the next turn of the `LocalSet`.
         let _ = self.0.server.set(Rc::new(server));

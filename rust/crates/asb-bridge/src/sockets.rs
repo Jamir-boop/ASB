@@ -5,13 +5,12 @@ use std::io;
 use std::rc::Rc;
 use std::time::Duration;
 
-use asb_core::process::error_code;
-use asb_core::runtime_text::ABORTED;
 use asb_core::text::Utf8Decoder;
 use tokio::io::{AsyncRead, AsyncReadExt as _};
 use tokio::task::{JoinHandle, JoinSet, spawn_local};
 use tokio::time::{Instant, sleep, timeout_at};
 
+use crate::abort::timed_out;
 use crate::platform::unlink;
 
 #[cfg(unix)]
@@ -73,14 +72,12 @@ impl Server {
 
 /// `net.createConnection(path)` and the wait for its `connect` until the deadline.
 pub(crate) async fn connect(path: &str, deadline: Instant) -> io::Result<ClientConnection> {
-    timeout_at(deadline, open(path))
-        .await
-        .unwrap_or_else(|_| Err(io::Error::new(io::ErrorKind::TimedOut, ABORTED.message)))
+    timeout_at(deadline, open(path)).await.unwrap_or_else(|_| Err(timed_out()))
 }
 
-/// The text of an error on an open connection: `write EPIPE`.
+/// An error on an open connection.
 pub(crate) fn call_error(call: &str, error: &io::Error) -> io::Error {
-    io::Error::new(error.kind(), format!("{call} {}", error_code(error)))
+    io::Error::new(error.kind(), format!("{call}: {error}"))
 }
 
 /// The lines of a connection that reads with `setEncoding('utf8')`.
@@ -123,8 +120,8 @@ pub(crate) async fn drain(reader: &mut (impl AsyncRead + Unpin)) -> io::Result<(
 mod unix {
     use std::io;
 
-    use asb_core::runtime_text::bun;
     use asb_core::safe_file::set_mode;
+    use asb_core::unix_socket;
     use rustix::fs::Mode;
     use rustix::process::umask;
     use tokio::io::Interest;
@@ -139,9 +136,10 @@ mod unix {
         pub fn bind(path: &str) -> io::Result<Self> {
             // The umask is one value for the process, but this thread makes no other file until it is back.
             let mask = umask(Mode::from_raw_mode(0o077));
-            let listener = bun::listen(path);
+            let listener = unix_socket::listen(path);
             umask(mask);
-            let listener = listener.map_err(|error| io::Error::new(error.kind(), bun::listen_message(&error, path)))?;
+            let listener =
+                listener.map_err(|error| io::Error::new(error.kind(), format!("Cannot listen on {path}: {error}")))?;
             set_mode(path, 0o600)?;
             listener.set_nonblocking(true)?;
             UnixListener::from_std(listener).map(Self)
@@ -153,13 +151,14 @@ mod unix {
     }
 
     pub async fn open(path: &str) -> io::Result<ClientConnection> {
-        let stream = bun::connect(path);
-        let stream = stream.map_err(|error| io::Error::new(error.kind(), bun::connect_message(&error, path)))?;
+        let stream = unix_socket::connect(path);
+        let stream =
+            stream.map_err(|error| io::Error::new(error.kind(), format!("Cannot connect to {path}: {error}")))?;
         stream.set_nonblocking(true)?;
         let stream = UnixStream::from_std(stream)?;
         // Look again after one turn: a server that ended the connection until then is a failed connect, so nothing was sent.
         if stream.ready(Interest::WRITABLE).await?.is_write_closed() {
-            return Err(io::Error::new(io::ErrorKind::ConnectionReset, format!("connect ECONNRESET {path}")));
+            return Err(io::Error::new(io::ErrorKind::ConnectionReset, format!("{path} closed the connection.")));
         }
         Ok(stream)
     }
@@ -170,7 +169,6 @@ mod windows {
     use std::io;
     use std::time::Duration;
 
-    use asb_core::runtime_text::bun;
     use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeClient, NamedPipeServer, ServerOptions};
     use tokio::time::sleep;
     use windows_sys::Win32::Foundation::ERROR_PIPE_BUSY;
@@ -189,7 +187,7 @@ mod windows {
             // The first instance fails when another process has the name.
             let create = |is_first| {
                 let instance = ServerOptions::new().first_pipe_instance(is_first).create(path);
-                instance.map_err(|error| io::Error::new(error.kind(), bun::listen_message(&error, path)))
+                instance.map_err(|error| io::Error::new(error.kind(), format!("Cannot listen on {path}: {error}")))
             };
             Ok(Self { path: path.to_owned(), free: [create(true)?, create(false)?, create(false)?, create(false)?] })
         }
@@ -220,7 +218,8 @@ mod windows {
                     sleep(Duration::from_millis(5)).await;
                 }
                 result => {
-                    return result.map_err(|error| io::Error::new(error.kind(), bun::connect_message(&error, path)));
+                    return result
+                        .map_err(|error| io::Error::new(error.kind(), format!("Cannot connect to {path}: {error}")));
                 }
             }
         }

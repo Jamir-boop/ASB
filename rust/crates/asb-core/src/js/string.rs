@@ -122,43 +122,6 @@ pub fn string_of(value: &Value) -> Cow<'_, str> {
     }
 }
 
-/// `util.inspect(text)`, as Node.js shows a refused text in its own errors. It shows at most 10,000 units; the words about the rest are not here.
-pub(crate) fn inspect_text(text: &str) -> String {
-    let quoted = |line: &str| {
-        let quote = if !line.contains('\'') {
-            '\''
-        } else if !line.contains('"') {
-            '"'
-        } else if !line.contains('`') && !line.contains("${") {
-            '`'
-        } else {
-            '\''
-        };
-        let mut result = String::from(quote);
-        for char in line.chars() {
-            match char {
-                '\'' if quote == '\'' => result.push_str("\\'"),
-                '\\' => result.push_str("\\\\"),
-                '\u{8}' => result.push_str("\\b"),
-                '\t' => result.push_str("\\t"),
-                '\n' => result.push_str("\\n"),
-                '\u{c}' => result.push_str("\\f"),
-                '\r' => result.push_str("\\r"),
-                char if char.is_control() => result.push_str(&format!("\\x{:02X}", u32::from(char))),
-                char => result.push(char),
-            }
-        }
-        result.push(quote);
-        result
-    };
-    let text = &*utf16_slice(text, 0, Some(10_000));
-    // A long text has one part for each line, each with its own quote.
-    if utf16_len(text) <= 76 {
-        return quoted(text);
-    }
-    text.split_inclusive('\n').map(quoted).collect::<Vec<_>>().join(" +\n  ")
-}
-
 /// `Boolean(value)`
 pub fn truthy(value: &Value) -> bool {
     match value {

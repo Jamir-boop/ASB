@@ -13,7 +13,7 @@ use asb_core::platform::{Env, Platform};
 use asb_core::process::{start_text, start_with};
 use asb_core::resume::detach;
 use asb_core::row::{Row, key};
-use asb_core::runtime_text::{call_message, read_text};
+use asb_core::runtime_text::read_text;
 use serde_json::Value;
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 use tokio::process::Command;
@@ -388,8 +388,7 @@ impl Player {
                 if let Err(error) = written.await {
                     drop_windows(&player, number);
                     if let Some(player) = player.upgrade() {
-                        let message = call_message(&error, "write");
-                        player.report(&format!("ASB cannot play a sound with {POWERSHELL}: {message}"));
+                        player.report(&format!("ASB cannot play a sound with {POWERSHELL}: {error}"));
                     }
                     return;
                 }

@@ -9,7 +9,7 @@ use std::path::{Component, Path, PathBuf};
 
 use asb_core::platform::Platform;
 use asb_core::process::random_hex;
-use asb_core::runtime_text::{SystemError, is_missing_path};
+use asb_core::runtime_text::{is_missing_path, os_number};
 use asb_core::safe_file::TemporaryFile;
 use serde_json::{Map, Value, json};
 
@@ -56,15 +56,9 @@ impl fmt::Display for LayoutError {
 
 impl std::error::Error for LayoutError {}
 
-/// The number of the system, also of an error of `asb_core`, which has the text of Node.js.
-pub(super) fn system_number(error: &io::Error) -> Option<i32> {
-    let inner = error.get_ref().and_then(|inner| inner.downcast_ref::<SystemError>());
-    error.raw_os_error().or_else(|| inner?.errno)
-}
-
 /// `Permission denied`: the words of the system, without its number.
 pub(crate) fn system_text(error: &io::Error) -> String {
-    let Some(number) = system_number(error) else { return error.to_string() };
+    let Some(number) = os_number(error) else { return error.to_string() };
     let text = io::Error::from_raw_os_error(number).to_string();
     // Windows ends its texts with a point.
     text.split(" (os error ").next().unwrap_or_default().trim_end_matches('.').into()

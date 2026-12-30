@@ -1,4 +1,4 @@
-//! No baseline test. The error texts of Node.js and Bun against `fixtures/runtime-text.json`.
+//! File calls on a disk that fails or interrupts, with the tables of `fixtures/runtime-text.json`.
 
 use std::io::Write as _;
 use std::sync::LazyLock;
@@ -101,8 +101,7 @@ mod system {
 
     use asb_core::js;
     use asb_core::platform::Platform;
-    use asb_core::process::error_code;
-    use asb_core::runtime_text::{self as runtime, bun};
+    use asb_core::runtime_text::{self as runtime, SystemCall as _};
     use asb_core::unix_socket;
     use asb_core::{folder, safe_file};
     use serde_json::json;
@@ -116,7 +115,6 @@ mod system {
             "atomic" => safe_file::write_atomic(file, js::stringify(&value).as_bytes(), 0o600),
             "private" => safe_file::write_private_json(file, &value, Platform::Linux),
             "remove" => runtime::remove_file(file),
-            "removeSync" => runtime::remove_file_sync(file),
             "target" => {
                 let before = fs::symlink_metadata(file).ok();
                 let result = safe_file::write_target(file, before.as_ref(), &value.into(), |_| Ok(()));
@@ -131,14 +129,14 @@ mod system {
 
     /// NFS, SMB, and FUSE can report a full disk only at the close of a file, and they can refuse only its delete. The old file then stays.
     #[test]
-    fn a_disk_that_fails_at_the_close_or_at_the_delete_gives_the_error_of_node() {
-        let name = "runtime_text::system::a_disk_that_fails_at_the_close_or_at_the_delete_gives_the_error_of_node";
+    fn a_disk_that_fails_at_the_close_or_at_the_delete_gives_an_error() {
+        let name = "runtime_text::system::a_disk_that_fails_at_the_close_or_at_the_delete_gives_an_error";
         if with_library(name, str(&rows("diskLibrary")[0][0])).is_none() {
             return;
         }
         let folder = tempfile::tempdir().unwrap();
         let without_hex = |text: &str| match text.split_once("settings.json.") {
-            Some((start, end)) if end.ends_with(".tmp") || end.ends_with(".tmp'") => {
+            Some((start, end)) if end.ends_with(".tmp") => {
                 format!("{start}settings.json.<hex>{}", &end[12..])
             }
             _ => text.to_owned(),
@@ -152,8 +150,7 @@ mod system {
             if is_old {
                 fs::write(&file, "{}").unwrap();
             }
-            let error = write_or_remove(operation, &file).err();
-            let error = error.map(|error| [error_code(&error), without_hex(&error.to_string().replace(&place, "<f>"))]);
+            let error = write_or_remove(operation, &file).is_err();
             let names = folder::read_dir_sorted(&place).unwrap();
             let files: Vec<_> = names
                 .iter()
@@ -164,12 +161,10 @@ mod system {
         compare("diskFaults", results);
     }
 
-    /// FUSE and NFS can answer EINTR. libuv then calls again, and so does the port in each write and delete.
+    /// FUSE and NFS can answer EINTR. Each write and delete then calls again.
     #[test]
-    fn a_write_or_a_delete_that_the_disk_interrupts_goes_on_as_in_node() {
-        if with_interrupts("runtime_text::system::a_write_or_a_delete_that_the_disk_interrupts_goes_on_as_in_node")
-            .is_none()
-        {
+    fn a_write_or_a_delete_that_the_disk_interrupts_goes_on() {
+        if with_interrupts("runtime_text::system::a_write_or_a_delete_that_the_disk_interrupts_goes_on").is_none() {
             return;
         }
         let folder = tempfile::tempdir().unwrap();
@@ -181,57 +176,12 @@ mod system {
             if row[1] == true {
                 fs::write(&file, "{}").unwrap();
             }
-            let error = write_or_remove(operation, &file).err();
-            let error = error.map(|error| [error_code(&error), error.to_string().replace(&place, "<f>")]);
+            let error = write_or_remove(operation, &file).is_err();
             let names = folder::read_dir_sorted(&place).unwrap();
             let files = names.iter().map(|name| json!([name, fs::read_to_string(format!("{place}/{name}")).unwrap()]));
             (row.clone(), json!([error, files.collect::<Vec<_>>()]), json!([row[3], row[4]]))
         });
         compare("interrupts", results);
-    }
-
-    /// Files that grow during the read, and disks that give a part of a file, an error in the middle, or EINTR.
-    #[test]
-    fn a_read_ends_where_the_read_of_node_ends() {
-        if with_interrupts("runtime_text::system::a_read_ends_where_the_read_of_node_ends").is_none() {
-            return;
-        }
-        let folder = tempfile::tempdir().unwrap();
-        let summary = |text: String| {
-            let length = js::utf16_len(&text);
-            json!(format!("{length} {}", js::utf16_slice(&text, length.saturating_sub(3) as isize, None)))
-        };
-        let results = rows("reads").iter().map(|row| {
-            let [operation, state] = [&row[0], &row[1]].map(str);
-            let size = row[2].as_u64().unwrap() as usize;
-            let place = crate::support::at(&folder, &format!("{operation}-{size}/state-{state}"));
-            fs::create_dir_all(&place).unwrap();
-            let file = format!("{place}/file");
-            fs::write(&file, &"xé".repeat(size / 3 + 1).as_bytes()[..size]).unwrap();
-            let text = match operation {
-                "text" => runtime::read_text(&file),
-                "handle" => runtime::read_text_of(fs::File::open(&file).unwrap()),
-                _ => runtime::read_file(&file).map(|bytes| bytes.into_iter().map(char::from).collect()),
-            };
-            fs::remove_file(&file).unwrap();
-            let got = text.map_or_else(|error| json!([error_code(&error), error.to_string()]), summary);
-            (row.clone(), got, row[3].clone())
-        });
-        compare("reads", results);
-    }
-
-    /// The reads that have the limits and the errors of `readFile`: one that the disk interrupts gives nothing.
-    #[test]
-    fn a_private_json_file_with_an_interrupted_read_has_no_value() {
-        if with_interrupts("runtime_text::system::a_private_json_file_with_an_interrupted_read_has_no_value").is_none()
-        {
-            return;
-        }
-        let folder = tempfile::tempdir().unwrap();
-        let file = crate::support::at(&folder, "state-eintr-read/a.json");
-        safe_file::write_private_json(&file, &json!({ "a": 1 }), Platform::Linux).unwrap();
-        assert_eq!(safe_file::read_private_json(&file, Platform::Linux), None);
-        assert_eq!(safe_file::read_private_json(&file, Platform::Linux), Some(json!({ "a": 1 })));
     }
 
     /// `connect` of std waits here with no limit.
@@ -253,49 +203,72 @@ mod system {
                     Err(error) => break error,
                 }
             };
-            let _ = sender.send((open.len(), error, bun::connect(&place).unwrap_err()));
+            let _ = sender.send((open.len(), error));
         });
-        let (count, in_node, in_bun) = receiver.recv_timeout(Duration::from_secs(20)).expect("the connect waits");
-        assert_eq!((count, error_code(&in_node).as_str()), (2, "EAGAIN"));
-        assert_eq!(runtime::connect_message(&in_node, &path), format!("connect EAGAIN {path}"));
-        assert_eq!(bun::connect_message(&in_bun, &path), format!("connect ECONNREFUSED {path}"));
+        let (count, error) = receiver.recv_timeout(Duration::from_secs(20)).expect("the connect waits");
+        assert_eq!((count, error.kind()), (2, io::ErrorKind::WouldBlock));
     }
 
-    /// Condition C-16. The results are the ones of `readFile` of `node:fs/promises`; for the bytes of `/dev/zero`, Node.js has none.
     #[test]
-    fn a_file_above_the_limits_of_node_is_an_error_and_takes_no_memory() {
-        let name = "runtime_text::system::a_file_above_the_limits_of_node_is_an_error_and_takes_no_memory";
+    fn a_file_above_the_limits_is_an_error_and_takes_no_memory() {
+        let name = "runtime_text::system::a_file_above_the_limits_is_an_error_and_takes_no_memory";
         if crate::support::in_own_process(name, &[]).is_none() {
             return;
         }
         crate::support::limit_memory(3 << 30);
-        const TOO_LONG: &str = "Invalid string length";
         let file = tempfile::NamedTempFile::new().unwrap();
-        let too_large = "File size (2147483648) is greater than 2 GiB";
-        for (size, text) in [(0, None), (0x1fff_ffe8, None), (0x1fff_ffe9, Some(TOO_LONG)), (1 << 31, Some(too_large))]
-        {
-            file.as_file().set_len(size).unwrap();
-            let result = runtime::read_text(file.path());
-            assert_eq!(result.as_ref().err().map(ToString::to_string).as_deref(), text, "{size}");
-            assert!(result.is_err() || result.is_ok_and(|text| text.len() as u64 == size));
+        file.as_file().set_len((2 << 30) + 1).unwrap();
+        // The size of a device is 0.
+        for path in [file.path(), "/dev/zero".as_ref()] {
+            assert_eq!(runtime::read_text(path).unwrap_err().kind(), io::ErrorKind::FileTooLarge);
+            assert_eq!(runtime::read_file(path).unwrap_err().kind(), io::ErrorKind::FileTooLarge);
         }
-        let error = runtime::read_file(file.path()).unwrap_err();
-        assert_eq!((error.to_string().as_str(), error_code(&error).as_str()), (too_large, "ERR_FS_FILE_TOO_LARGE"));
-        for error in [runtime::read_text("/dev/zero").unwrap_err(), runtime::read_file("/dev/zero").unwrap_err()] {
-            assert_eq!((error.to_string().as_str(), error_code(&error).as_str()), (TOO_LONG, ""));
-        }
-        // A file of the system has the size 0. The rest has the texts of the table `files`.
+        // A file of the system also has the size 0.
         assert!(runtime::read_text("/proc/self/status").unwrap().starts_with("Name:"));
-        assert_eq!(
-            runtime::read_file("/proc/self/comm").unwrap(),
-            runtime::read_text("/proc/self/comm").unwrap().into_bytes()
-        );
         for path in ["/made-up/none", "/dev"] {
-            let [text, bytes] = [runtime::read_text(path).err(), runtime::read_file(path).err()];
-            assert_eq!(text.unwrap().to_string(), bytes.unwrap().to_string());
+            let error = runtime::read_text(path).unwrap_err().to_string();
+            assert!(error.contains(path), "{error}");
         }
-        file.as_file().set_len(0).unwrap();
         fs::write(file.path(), [b"a".repeat(512 * 1024 - 1), "é".into(), b"\xff\xc3".into()].concat()).unwrap();
         assert!(runtime::read_text(file.path()).unwrap().ends_with("aé\u{fffd}\u{fffd}"));
+    }
+
+    #[test]
+    fn an_error_names_the_call_and_the_file_and_keeps_its_kind_and_number() {
+        let raw = || Err::<(), _>(io::Error::from_raw_os_error(13));
+        for (error, text) in [
+            (raw().with_call("write"), "write: "),
+            (raw().with_path("open", "/x/a"), "open /x/a: "),
+            (raw().with_paths("rename", "/x/a", "/x/b").with_path("open", "/x/c"), "rename /x/a -> /x/b: "),
+        ] {
+            let error = error.unwrap_err();
+            assert!(error.to_string().starts_with(text), "{error}");
+            assert_eq!((error.kind(), runtime::os_number(&error)), (io::ErrorKind::PermissionDenied, Some(13)));
+        }
+    }
+
+    #[test]
+    fn a_path_is_missing_also_behind_a_file_and_in_a_link_loop() {
+        let folder = tempfile::tempdir().unwrap();
+        let [file, link] = ["file", "link"].map(|name| crate::support::at(&folder, name));
+        fs::write(&file, "").unwrap();
+        std::os::unix::fs::symlink(&link, &link).unwrap();
+        for path in [format!("{file}/x"), link, format!("{file}-none")] {
+            assert!(runtime::is_missing_path(&runtime::read_text(&path).unwrap_err()), "{path}");
+        }
+        assert!(!runtime::is_missing_path(&runtime::read_text(folder.path()).unwrap_err()));
+    }
+
+    #[test]
+    fn a_delete_takes_a_missing_file_and_no_folder() {
+        let folder = tempfile::tempdir().unwrap();
+        let [file, empty] = ["file", "empty"].map(|name| crate::support::at(&folder, name));
+        fs::write(&file, "").unwrap();
+        fs::create_dir(&empty).unwrap();
+        runtime::remove_known_file(&file).unwrap();
+        runtime::remove_file(&file).unwrap();
+        assert_eq!(runtime::remove_known_file(&file).unwrap_err().kind(), io::ErrorKind::NotFound);
+        runtime::remove_file(&empty).unwrap_err();
+        assert!(fs::exists(&empty).unwrap());
     }
 }

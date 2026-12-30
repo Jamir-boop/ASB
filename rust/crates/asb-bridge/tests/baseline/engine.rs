@@ -172,7 +172,7 @@ fn engine_requests_send_the_source_token_the_local_host_origin_and_json_on_post_
             get(Some(Duration::from_millis(300))).await.unwrap_err().to_string()
         };
         let head = |head: &str, body: &str| Reply::Raw(format!("HTTP/1.1 {head}\r\n\r\n{body}").into_bytes());
-        let cut = "The socket connection was closed unexpectedly. For more information, pass `verbose: true` in the second argument to fetch()";
+        let cut = "The ASB engine closed the connection.";
         let late = "The operation timed out.";
         for (reply, wanted) in [
             (Reply::Status(403), "The ASB engine answered HTTP 403"),
@@ -184,21 +184,20 @@ fn engine_requests_send_the_source_token_the_local_host_origin_and_json_on_post_
             (head("200 OK\r\nTransfer-Encoding: chunked", "2\r\n{"), cut),
             (Reply::Raw(b"HTTP/1.1 200 OK\r\n".to_vec()), cut),
             (Reply::Raw(Vec::new()), cut),
-            (head("200 OK\r\nContent-Length: 0", ""), "JSON Parse error: Unexpected EOF"),
-            (head("200 OK", "no"), "JSON Parse error: Unexpected identifier \"no\""),
+            (head("302 Found\r\nLocation: http://127.0.0.1:1/", ""), "The ASB engine sent a redirect."),
+            (head("200 OK\r\nContent-Length: 0", ""), "The text is not valid JSON."),
+            (head("200 OK", "no"), "The text is not valid JSON."),
             (head("200 OK", &"x".repeat(1024 * 1024 + 1)), "The ASB engine reply is too large"),
         ] {
             assert_eq!(error(reply).await, wanted);
         }
-        let redirect = error(head("302 Found\r\nLocation: http://127.0.0.1:1/", "")).await;
-        assert!(redirect.starts_with(&format!("UnexpectedRedirect fetching \"{origin}{GET}\".")), "{redirect}");
         answer.replace(head("200 OK\r\nTransfer-Encoding: chunked", "4;x=1\r\n\u{feff}{\r\n1\r\n}\r\n0\r\n\r\n"));
         assert_eq!(get(None).await.unwrap().to_value(), json!({}));
         let gone = own_runtime(1);
         // Windows itself would try for 2 s.
         let start = Instant::now();
-        let refused = engine_request(&gone, GET, EngineRequest::default()).await.unwrap_err().to_string();
-        assert_eq!(refused, "Unable to connect. Is the computer able to access the url?");
+        let refused = engine_request(&gone, GET, EngineRequest::default()).await.unwrap_err();
+        assert_eq!(refused.kind(), std::io::ErrorKind::ConnectionRefused);
         assert!(start.elapsed() < Duration::from_millis(1500), "{:?}", start.elapsed());
         let id = random_uuid();
         let peer = json!({ "machineId": "b".repeat(16), "machineName": "beta", "online": true, "sessionId": id, "name": "task",

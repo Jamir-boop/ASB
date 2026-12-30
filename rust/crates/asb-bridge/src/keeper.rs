@@ -17,8 +17,8 @@ use asb_core::platform_paths::state_dir;
 use asb_core::process::{random_uuid, start_with};
 use asb_core::program::own_program;
 use asb_core::resume::detach;
-use asb_core::runtime_text::{SystemCall as _, bun, uninterrupted};
-use asb_core::safe_file::{self, write_new_file};
+use asb_core::runtime_text::{SystemCall as _, remove_file, remove_known_file, uninterrupted};
+use asb_core::safe_file::{self, create_private_dir, write_new_file};
 use indexmap::IndexMap;
 use serde_json::json;
 use tokio::process::Command;
@@ -232,7 +232,7 @@ impl KeeperFile {
         platform: Platform,
         start_of: Option<StartOfFn>,
     ) -> io::Result<Self> {
-        bun::create_private_dir(state)?;
+        create_private_dir(state)?;
         private_directory(state, platform)?;
         let file = join(&[state, &format!("keeper-{}-{}.json", identity.agy_pid, identity.agy_start_ticks)]);
         Ok(Self { file, identity, platform, start_of: start_of.unwrap_or_else(|| default_start_of(platform)) })
@@ -315,7 +315,7 @@ impl KeeperFile {
                     }
                 }
             }
-            bun::remove_file_sync(&self.file, false)?;
+            remove_known_file(&self.file)?;
             claim()?;
         }
 
@@ -361,9 +361,9 @@ impl KeeperFile {
         }
         .await;
 
-        let _ = bun::remove_file_sync(&temp, true);
+        let _ = remove_file(&temp);
         if self.read() == KeeperRead::Claim {
-            let _ = bun::remove_file_sync(&self.file, true);
+            let _ = remove_file(&self.file);
         }
         step
     }
@@ -377,7 +377,7 @@ impl KeeperFile {
             return Ok(());
         }
         if self.platform.is_windows() {
-            bun::remove_file_sync(&self.file, false)?;
+            remove_known_file(&self.file)?;
         } else {
             let sig_res = match signal {
                 Some(f) => f(owner.pid),

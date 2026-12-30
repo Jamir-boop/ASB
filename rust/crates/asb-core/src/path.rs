@@ -51,7 +51,7 @@ pub(crate) fn keep_start_dir() {
 
 /// The process folder as the system has it now.
 pub(crate) fn system_dir() -> std::io::Result<String> {
-    Ok(std::env::current_dir().with_call("uv_cwd")?.to_string_lossy().into_owned())
+    Ok(std::env::current_dir().with_call("getcwd")?.to_string_lossy().into_owned())
 }
 
 /// The path without `.` parts, empty parts, and the `..` parts that it can resolve.

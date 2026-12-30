@@ -12,7 +12,6 @@ mod client;
 mod connection;
 mod der;
 mod flag;
-mod lookup;
 mod message;
 mod name_constraints;
 mod parser;

@@ -366,7 +366,7 @@ fn an_error_at_the_close_of_an_upload_is_an_error_of_the_disk_and_leaves_no_fold
         let mut compiler = std::process::Command::new("cc");
         let output = crate::support::output_of(compiler.args(["-shared", "-fPIC", "-o", &library, &source])).unwrap();
         assert!(output.status.success(), "{output:?}");
-        // ENOSPC, EIO, EDQUOT, and EINTR, for which libuv gives no error.
+        // ENOSPC, EIO, EDQUOT, and EINTR, which is no error.
         for errno in ["28", "5", "122", "4"] {
             crate::support::in_own_process(name, &[("LD_PRELOAD", &library), ("ASB_TEST_CLOSE", errno)]);
         }
@@ -374,17 +374,14 @@ fn an_error_at_the_close_of_an_upload_is_an_error_of_the_disk_and_leaves_no_fold
     };
     let store = PhoneFiles::new(Clock::new(1000).options(at(&temp, "phone-files"))).unwrap();
     let result = store.receive("d1", "a.txt", b"text");
-    let error = match &result {
-        Err(PhoneFileError::Refused(refusal)) => format!("{} {refusal}", refusal.status),
-        result => result.as_ref().err().map(ToString::to_string).unwrap_or_default(),
-    };
-    let wanted = match &*errno {
-        "28" => "507 The phone files folder is full.",
-        "5" => "EIO: i/o error, close",
-        "122" => "Unknown system error -122: Unknown system error -122, close",
-        _ => "",
-    };
-    assert_eq!(error, wanted);
+    match (&*errno, &result) {
+        ("28", Err(PhoneFileError::Refused(refusal))) => assert_eq!(refusal.status, 507),
+        ("5" | "122", Err(PhoneFileError::Io(error))) => {
+            assert_eq!(asb_core::runtime_text::os_number(error), errno.parse().ok());
+        }
+        ("4", Ok(_)) => {}
+        (_, result) => panic!("{errno}: {:?}", result.as_ref().err()),
+    }
     let kept = result.is_ok();
     assert_eq!(store.status().unwrap().count, usize::from(kept));
     assert_eq!(read_dir_sorted(store.dir()).unwrap().len(), usize::from(kept));

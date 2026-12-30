@@ -130,8 +130,8 @@ fn process_start_gives_the_start_time_that_the_system_records() {
         {
             let stat = std::fs::read_to_string("/proc/self/stat").unwrap();
             assert_eq!(start, stat.rsplit(") ").next().unwrap().split(' ').nth(19).unwrap());
-            let error = error_text(process_start(i32::MAX as u32).await);
-            assert_eq!(error, "ENOENT: no such file or directory, open '/proc/2147483647/stat'");
+            let error = process_start(i32::MAX as u32).await.unwrap_err();
+            assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
         }
         assert!(!start.is_empty() && (cfg!(target_os = "macos") || start.bytes().all(|byte| byte.is_ascii_digit())));
     });

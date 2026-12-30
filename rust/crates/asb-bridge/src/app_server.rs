@@ -1076,7 +1076,7 @@ mod unix_ws {
     use std::io::{self, ErrorKind, Read, Write};
     use std::time::Duration;
 
-    use asb_core::runtime_text::{ABORTED, bun};
+    use asb_core::unix_socket;
     use base64::Engine as _;
     use base64::engine::general_purpose::STANDARD as BASE64;
     use sha1::{Digest as _, Sha1};
@@ -1089,6 +1089,7 @@ mod unix_ws {
     use tungstenite::{Error as WsError, Message, WebSocket};
 
     use super::{AppServer, AppServerError, MAX_APP_SERVER_PAYLOAD};
+    use crate::abort::timed_out;
 
     const WS_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
     const MAX_HANDSHAKE_HEADERS: usize = 128;
@@ -1134,7 +1135,7 @@ mod unix_ws {
                     }
                     Err(_) => {
                         // No `on_disconnect`, and not `reconnectable`.
-                        return Err(io::Error::new(ErrorKind::TimedOut, ABORTED.message).into());
+                        return Err(timed_out().into());
                     }
                 }
             }
@@ -1156,7 +1157,7 @@ mod unix_ws {
 
     async fn do_handshake(path: &str) -> io::Result<WebSocket<AsyncUnixIo>> {
         let failed = || io::Error::other("handshake failed");
-        let std_stream = bun::connect(path)?;
+        let std_stream = unix_socket::connect(path)?;
         std_stream.set_nonblocking(true)?;
         let mut stream = UnixStream::from_std(std_stream)?;
 

@@ -50,9 +50,7 @@ fn closed_pipe() -> Stdio {
 /// The new secret counts already, so a person must see that its URL is lost. The error has no part of the URL.
 #[test]
 fn a_stdout_that_takes_no_text_ends_the_command_with_code_1_and_no_secret_in_the_error() {
-    for (stdout, error) in
-        [(full_disk(), "Error: ENOSPC: no space left on device, write\n"), (closed_pipe(), "Error: write EPIPE\n")]
-    {
+    for stdout in [full_disk(), closed_pipe()] {
         let world = paired();
         let secret = || {
             let config: Value = serde_json::from_str(&fs::read_to_string(world.path(CONFIG)).unwrap()).unwrap();
@@ -60,8 +58,9 @@ fn a_stdout_that_takes_no_text_ends_the_command_with_code_1_and_no_secret_in_the
         };
         let old = secret();
         let end = end_of(connector(&world, &["rotate", "--name", "work"], [Stdio::null(), stdout, Stdio::piped()]));
-        assert_eq!(end, (Some(1), String::new(), error.to_owned()));
         let new = secret();
+        assert_eq!((end.0, &*end.1), (Some(1), ""));
+        assert!(end.2.starts_with("Error: write: ") && !end.2.contains(&new), "{}", end.2);
         assert_ne!(new, old);
         // With a stdout that works, the same secret is in the URL.
         let (code, url, error) =
@@ -84,7 +83,7 @@ fn a_message_from_a_folder_a_write_only_file_or_an_input_with_no_end_gives_the_e
     let write_only = fs::File::create(world.path("write-only")).unwrap();
     for (stdin, error) in [
         (fs::File::open(world.home()).unwrap(), "Message text needs 1 to 8000 characters."),
-        (write_only, "EBADF: bad file descriptor, read\n"),
+        (write_only, "read: "),
         (fs::File::open("/dev/zero").unwrap(), "Invalid string length\n"),
     ] {
         let end = end_of(connector(&world, &SEND, [stdin.into(), Stdio::piped(), Stdio::piped()]));

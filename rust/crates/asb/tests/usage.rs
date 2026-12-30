@@ -540,7 +540,7 @@ fn a_lost_line_is_an_error_and_an_absolute_folder_needs_no_working_folder() {
     child.stdin.take().unwrap().write_all(b"go\n").unwrap();
     let mut text = String::new();
     errors.read_to_string(&mut text).unwrap();
-    assert_eq!((child.wait().unwrap().code(), text.contains("write EPIPE")), (Some(1), true), "{text}");
+    assert_eq!((child.wait().unwrap().code(), text.contains("write: ")), (Some(1), true), "{text}");
 
     #[cfg(target_os = "linux")]
     {

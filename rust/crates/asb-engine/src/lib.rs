@@ -45,7 +45,7 @@ pub fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
         .enable_all()
         .thread_keep_alive(std::time::Duration::MAX)
         .build()
-        .with_call("uv_loop_init")?;
+        .with_call("start of tokio")?;
     for _ in 0..THREADS_OF_NODE {
         runtime.spawn_blocking(|| ());
     }

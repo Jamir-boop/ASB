@@ -209,19 +209,21 @@ async fn result(target: &Target, call: Call) -> Value {
 #[test]
 fn the_client_has_the_results_and_the_errors_of_node() {
     local(async {
+        // The text of an error of the system is not here.
+        let coded = |result: Value| result.get("code").map_or(result.clone(), |code| json!({ "code": code }));
         let mut results = Vec::new();
         for row in rows("replies") {
             let port = raw_server(row["steps"].as_array().unwrap()).await;
             results.push((
                 str(&row["name"]).into(),
-                result(&Target::loopback(port), get("/a")).await,
+                coded(result(&Target::loopback(port), get("/a")).await),
                 row["result"].clone(),
             ));
         }
         for row in rows("refused") {
             let host = str(&row[0]);
             let target = Target { host: host.into(), ..Target::loopback(1) };
-            results.push((host.into(), result(&target, get("/")).await, row[1].clone()));
+            results.push((host.into(), coded(result(&target, get("/")).await), row[1].clone()));
         }
         compare(results);
         assert!(!send(&Target::loopback(1), get("/")).await.unwrap_err().handed_off);

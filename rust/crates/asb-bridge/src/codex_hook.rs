@@ -13,10 +13,11 @@ use std::time::Duration;
 use asb_core::js::{self, Lossless, Units};
 use asb_core::path::{dirname, join};
 use asb_core::platform::{Env, Platform, current_env, home_dir};
-use asb_core::process::{error_code, pid_alive, start_text, start_with};
+use asb_core::process::{pid_alive, start_text, start_with};
 use asb_core::program::{exit, log_error};
 use asb_core::resume::detach;
-use asb_core::runtime_text::{bun, remove_file};
+use asb_core::runtime_text::{SystemCall as _, remove_file};
+use asb_core::safe_file::create_private_dir;
 use indexmap::IndexMap;
 use rusqlite::{Connection, OpenFlags, types::ValueRef};
 use serde_json::json;
@@ -171,7 +172,7 @@ pub fn socket_directory(config_dir: &str, env: &Env, platform: Platform) -> io::
         if probe.len() > 103 {
             return Err(io::Error::other("Socket path too long"));
         }
-        bun::create_private_dir(&preferred)?;
+        create_private_dir(&preferred)?;
         private_directory(&preferred, platform)?;
         Ok(preferred)
     })();
@@ -179,7 +180,7 @@ pub fn socket_directory(config_dir: &str, env: &Env, platform: Platform) -> io::
         Ok(dir) => Ok(dir),
         Err(_) => {
             let fallback = format!("/tmp/cc-socks-{}", user_id());
-            bun::create_private_dir(&fallback)?;
+            create_private_dir(&fallback)?;
             private_directory(&fallback, platform)?;
             Ok(fallback)
         }
@@ -254,38 +255,28 @@ pub(crate) fn install_once_signals(handle_signals: bool, shutdown: Rc<dyn Fn()>)
 
 #[cfg(unix)]
 pub(crate) fn kill_pid_term(pid: u32) -> io::Result<()> {
-    let Ok(raw) = i32::try_from(pid) else {
-        return Err(io::Error::other(bun::kill_message("ERR_INVALID_ARG_TYPE")));
-    };
-    let Some(pid_val) = rustix::process::Pid::from_raw(raw) else {
-        return Err(io::Error::other(bun::kill_message("ESRCH")));
-    };
-    rustix::process::kill_process(pid_val, rustix::process::Signal::TERM)
-        .map_err(|err| io::Error::other(bun::kill_message(&error_code(&err.into()))))
+    let pid = i32::try_from(pid).ok().and_then(rustix::process::Pid::from_raw);
+    pid.ok_or(rustix::io::Errno::SRCH)
+        .and_then(|pid| rustix::process::kill_process(pid, rustix::process::Signal::TERM))
+        .with_call("kill")
 }
 
 #[cfg(windows)]
 #[allow(unsafe_code)]
 pub(crate) fn kill_pid_term(pid: u32) -> io::Result<()> {
-    use windows_sys::Win32::Foundation::{CloseHandle, ERROR_INVALID_PARAMETER};
+    use windows_sys::Win32::Foundation::CloseHandle;
     use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_TERMINATE, TerminateProcess};
     // std has no call to terminate a process by PID; handle is checked, used once, and closed.
     unsafe {
         let handle = OpenProcess(PROCESS_TERMINATE, 0, pid);
         if handle.is_null() {
-            let err = io::Error::last_os_error();
-            let code = if err.raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32) {
-                "ESRCH".into()
-            } else {
-                error_code(&err)
-            };
-            return Err(io::Error::other(bun::kill_message(&code)));
+            return Err(io::Error::last_os_error()).with_call("OpenProcess");
         }
         let ok = TerminateProcess(handle, 1);
         let err = io::Error::last_os_error();
         CloseHandle(handle);
         if ok == 0 {
-            return Err(io::Error::other(bun::kill_message(&error_code(&err))));
+            return Err(err).with_call("TerminateProcess");
         }
     }
     Ok(())

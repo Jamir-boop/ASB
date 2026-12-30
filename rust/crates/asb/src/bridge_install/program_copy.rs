@@ -608,7 +608,7 @@ mod tests {
         let missing = home.at("missing");
         let options = BridgeOptions { program: Some(&missing), ..BridgeOptions::new(&home.env) };
         let error = ProgramCopy::read(&options).err().unwrap().to_string();
-        assert_eq!(error, format!("ENOENT: no such file or directory, open '{missing}'"));
+        assert!(error.starts_with(&format!("open {missing}: ")), "{error}");
     }
 
     #[test]

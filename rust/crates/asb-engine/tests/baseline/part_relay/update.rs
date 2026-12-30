@@ -315,11 +315,8 @@ fn a_package_is_written_in_its_own_order_so_the_log_names_its_first_bad_file() {
         let error = updater.update().start(fetched(package_of(json!({ "files": files })))).await.unwrap_err();
         assert_eq!(error.message, units("ASB cannot save or start the new version."));
         let [line] = &updater.logs.take()[..] else { panic!("one line") };
-        let expected = format!(
-            "ASB cannot start its update: EISDIR: illegal operation on a directory, open '<folder>/update/{}/package/z'",
-            build("b")
-        );
-        assert_eq!(updater.shown(line), expected);
+        let expected = format!("ASB cannot start its update: open <folder>/update/{}/package/z: ", build("b"));
+        assert!(updater.shown(line).starts_with(&expected), "{line}");
     });
 }
 

@@ -17,10 +17,8 @@ pub use json::{
     parse, parse_lossless, read_lossless, stringify, stringify_lossless, stringify_pretty, stringify_pretty_lossless,
 };
 pub use json_error::JsonSyntaxError;
-pub(crate) use json_error::first_unit;
 pub use lossless::Lossless;
 pub use number::{is_object, number, number_of, number_text, parse_int, parse_number, try_number_of};
-pub(crate) use string::inspect_text;
 use string::to_primitive;
 pub use string::{
     NoPrimitive, collapse_white_space, is_white_space, string_of, trim, truthy, try_string_of, utf16_compare,

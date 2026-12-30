@@ -333,9 +333,7 @@ pub fn title_main() -> i32 {
     let env = current_env();
     let home = match home_dir() {
         Ok(home) => home,
-        Err(error) => {
-            program::uncaught(program::Origin::Exception, "SystemError [ERR_SYSTEM_ERROR]", &error.to_string())
-        }
+        Err(error) => program::uncaught(program::Origin::Exception, "Error", &error.to_string()),
     };
     let reply = Arc::new(Reply::new(program::write_stdout));
     let _limit = start_limit(&reply, NO_TITLE);

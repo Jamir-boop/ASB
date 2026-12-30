@@ -269,7 +269,7 @@ fn a_umask_without_the_rights_of_the_owner_stops_the_install_at_its_second_folde
         let output = package.command(&["--package", "install"], umask);
         let error = stderr(&output);
         assert_eq!(output.status.code(), Some(1), "{umask}: {error}");
-        assert!(error.starts_with("ASB install failed: EACCES: permission denied, mkdir '"), "{umask}: {error}");
+        assert!(error.starts_with("ASB install failed: mkdir "), "{umask}: {error}");
         assert_eq!(mode(package.path("data")), if umask == "0177" { 0o600 } else { 0 });
         chmod(package.path("data"), 0o755);
         assert_eq!(names(package.path("data")), <[String; 0]>::default());

@@ -4,7 +4,7 @@ use std::fs;
 use std::io::{self, Write};
 
 use asb_core::platform::Platform::Linux;
-use asb_core::process::error_code;
+use asb_core::runtime_text::os_number;
 use asb_core::safe_file::{
     TemporaryFile, mode, open_no_follow, open_record, read_private_json, set_mode, write_private_file,
     write_private_json,
@@ -48,7 +48,7 @@ fn private_files_sync_to_disk_before_the_rename_and_a_failed_write_leaves_no_tem
         };
         let json = || write_private_json(&file, &json!({ "a": 2 }), Linux);
         for error in [with_refused_call("fsync", Errno::IO, json), with_refused_call("fsync", Errno::IO, in_parts)] {
-            assert_eq!(error_code(&error.unwrap_err()), "EIO");
+            assert_eq!(os_number(&error.unwrap_err()), Some(Errno::IO.raw_os_error()));
             assert_eq!(names(&folder), ["ledger.json"]);
             assert_eq!(fs::read_to_string(&file).unwrap(), "{\"a\":1}");
         }
@@ -84,8 +84,6 @@ fn a_private_file_with_another_mode_or_behind_a_link_is_not_read() {
     assert_eq!(read(&at(&linked_folder, "rates.json")), None);
     let error = write_private_json(at(&linked_folder, "rates.json"), &json!([3]), Linux).unwrap_err();
     assert_eq!(error.to_string(), "The usage cache folder is not a folder of this user.");
-    // An `Error` of ASB has no code.
-    assert_eq!(error_code(&error), "");
     // JSON of another program, with a lone surrogate.
     let text = r#"{"a":"\ud83d","b":1}"#;
     let value = asb_core::js::parse_lossless(text).unwrap();
@@ -135,7 +133,7 @@ fn a_reader_with_its_own_limit_uses_the_same_open() {
     std::os::unix::fs::symlink(&file, &link).unwrap();
     assert!(open_no_follow(&file, Linux).is_ok());
     let error = open_no_follow(&link, Linux).unwrap_err();
-    assert_eq!(asb_core::process::error_code(&error), "ELOOP");
+    assert_eq!(os_number(&error), Some(rustix::io::Errno::LOOP.raw_os_error()));
     // A pipe with no writer does not stop the open.
     let pipe = at(&dir, "pipe");
     crate::support::output_of(std::process::Command::new("mkfifo").arg(&pipe)).unwrap();

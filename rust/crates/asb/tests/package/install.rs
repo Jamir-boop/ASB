@@ -416,7 +416,7 @@ fn a_folder_that_cannot_be_written_gives_back_the_previous_install() {
         chmod(home.data("applications"), 0o555);
         let error = home.install_error();
         chmod(home.data("applications"), 0o755);
-        assert!(error.starts_with("EACCES: permission denied, open '"), "{error}");
+        assert!(error.starts_with(&format!("open {}/", home.data("applications"))), "{error}");
         assert_eq!(tree(home.path("data")), before);
         assert_eq!(is_there(home.launcher()), had_install);
         assert!(!is_there(home.data("asb/.install-lock")));
@@ -434,8 +434,8 @@ fn a_release_folder_that_cannot_be_written_gives_an_error_with_the_name_of_the_s
     chmod(&releases, 0o555);
     let error = home.install_error();
     chmod(&releases, 0o755);
-    let name = error.strip_prefix(&format!("EACCES: permission denied, mkdtemp '{releases}/.install-"));
-    let name = name.and_then(|name| name.strip_suffix('\'')).unwrap_or_else(|| panic!("{error}"));
+    let name = error.strip_prefix(&format!("mkdtemp {releases}/.install-"));
+    let name = name.and_then(|name| name.split(':').next()).unwrap_or_else(|| panic!("{error}"));
     assert!(name.len() == 6 && name != "XXXXXX" && name.bytes().all(|byte| byte.is_ascii_alphanumeric()), "{error}");
 }
 

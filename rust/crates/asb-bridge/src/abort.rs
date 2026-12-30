@@ -2,7 +2,6 @@
 
 use std::io;
 
-use asb_core::runtime_text::bun::TIMED_OUT;
 use tokio::sync::watch;
 
 pub struct AbortController(watch::Sender<bool>);
@@ -39,7 +38,6 @@ impl AbortSignal {
     }
 }
 
-/// The `TimeoutError` of `AbortSignal.timeout`.
 pub(crate) fn timed_out() -> io::Error {
-    io::Error::new(io::ErrorKind::TimedOut, TIMED_OUT.message)
+    io::Error::new(io::ErrorKind::TimedOut, "The operation timed out.")
 }

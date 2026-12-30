@@ -76,7 +76,7 @@ impl JsonSyntaxError {
 }
 
 /// The first UTF-16 unit of a character. One half of a surrogate pair is no character of its own.
-pub(crate) fn first_unit(char: char) -> char {
+fn first_unit(char: char) -> char {
     if char.len_utf16() == 1 { char } else { '\u{fffd}' }
 }
 

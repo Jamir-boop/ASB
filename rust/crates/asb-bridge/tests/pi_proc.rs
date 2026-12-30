@@ -589,7 +589,7 @@ fn test_pi_sidecar_signals_broken_stdout_and_deleted_cwd() {
         assert_eq!(st["receiver"], expect_ok, "with_cwd={with_cwd} got {st}");
         if !expect_ok {
             let reason = st["reason"].as_str().unwrap();
-            assert!(reason.contains("ENOENT"), "expected ENOENT in reason: {reason}");
+            assert!(reason.contains("getcwd"), "{reason}");
         }
         writeln!(stdin, "{}", json!({ "t": "shutdown" })).unwrap();
         stdin.flush().unwrap();

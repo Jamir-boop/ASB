@@ -10,8 +10,8 @@ use asb_core::path::join;
 use asb_core::platform::{Platform, current_env};
 use asb_core::platform_paths::strip_windows_verbatim_path;
 use asb_core::process::{random_hex, random_uuid};
-use asb_core::runtime_text::{SystemCall as _, bun, uninterrupted};
-use asb_core::safe_file::write_new_file;
+use asb_core::runtime_text::{SystemCall as _, uninterrupted};
+use asb_core::safe_file::{create_private_dir, write_new_file};
 use indexmap::IndexMap;
 use serde_json::json;
 
@@ -135,7 +135,7 @@ pub async fn register(
 ) -> io::Result<Registration> {
     let peer_token = peer_token.or_else(|| cfg!(windows).then(|| random_hex(16)));
     let sessions = join(&[config_dir, "sessions"]);
-    bun::create_private_dir(&sessions)?;
+    create_private_dir(&sessions)?;
     let directory = uninterrupted(|| std::fs::canonicalize(&sessions)).with_path("lstat", &sessions)?;
     let directory = strip_windows_verbatim_path(&directory.to_string_lossy());
     private_directory(&directory, Platform::CURRENT)?;

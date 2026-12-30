@@ -170,7 +170,7 @@ fn a_failure_after_panel_writes_removes_new_files_or_restores_every_previous_byt
         };
         let error =
             home.with(|options| package::install(&PackageOptions { stop_signal: Some(&stop), ..options })).unwrap_err();
-        assert!(error.to_string().starts_with("ENOENT: no such file or directory"), "{error}");
+        assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
         assert!(is_moved.get());
         assert_eq!(tree(home.path("data")), before);
         assert_eq!(is_there(home.launcher()), had_install);

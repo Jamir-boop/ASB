@@ -172,14 +172,14 @@ fn home_paths_and_the_folders_of_agy_and_pi() {
     assert_eq!(pi_bridge_state_dir(&windows, "C:\\Users\\a", Windows), "D:\\Local\\asb\\state\\asb-bridge\\pi");
 }
 
-/// The result of `os.homedir()` with these values: an empty HOME counts, and the ASB folders are then relative.
 #[cfg(unix)]
 #[test]
-fn an_empty_home_is_the_home_folder() {
-    let name = "platform_paths::an_empty_home_is_the_home_folder";
+fn an_empty_home_variable_does_not_count() {
+    let name = "platform_paths::an_empty_home_variable_does_not_count";
     for home in ["", "/made-up"] {
         if crate::support::in_own_process(name, &[("HOME", home)]).is_some() && std::env::var("HOME").unwrap() == home {
-            assert_eq!(asb_core::platform::home_dir().unwrap(), home);
+            let found = asb_core::platform::home_dir().unwrap();
+            assert!(found.starts_with('/') && (home.is_empty() || found == home), "{found}");
         }
     }
 }
@@ -201,8 +201,7 @@ fn a_start_folder_that_is_gone_is_an_error_only_for_a_call_that_needs_it() {
     drop(folder);
     let gone = |result: std::io::Result<String>| {
         let error = result.unwrap_err();
-        assert_eq!(asb_core::process::error_code(&error), "ENOENT");
-        assert!(error.to_string().starts_with("ENOENT: process.cwd failed with error no such file"), "{error}");
+        assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
     };
     gone(resolve_dir());
     gone(resolve_here("a"));

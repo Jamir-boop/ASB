@@ -13,7 +13,6 @@ use std::time::Duration;
 use asb_core::js::{self, Lossless, Units};
 use asb_core::platform::Platform;
 use asb_core::process::random_uuid;
-use asb_core::runtime_text::ABORTED;
 use indexmap::IndexMap;
 use serde_json::json;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, ReadHalf, WriteHalf, split};
@@ -145,10 +144,6 @@ fn clone_error(err: &DeliveryError) -> DeliveryError {
         DeliveryError::Refused(r) => DeliveryError::Refused(r.clone()),
         DeliveryError::Failed(e) => DeliveryError::Failed(io::Error::new(e.kind(), e.to_string())),
     }
-}
-
-fn aborted_error() -> io::Error {
-    io::Error::new(io::ErrorKind::TimedOut, ABORTED.message)
 }
 
 type PendingPacket = oneshot::Sender<Result<Lossless, DeliveryError>>;
@@ -315,11 +310,7 @@ impl DesktopConnection {
         }
         let connect_ms = self.0.timeout_ms.min(5_000);
         let deadline = Instant::now() + Duration::from_millis(connect_ms);
-        let stream: ClientConnection = match sockets::connect(&self.0.path, deadline).await {
-            Ok(s) => s,
-            Err(err) if err.kind() == io::ErrorKind::TimedOut => return Err(DeliveryError::Failed(aborted_error())),
-            Err(err) => return Err(DeliveryError::Failed(err)),
-        };
+        let stream = sockets::connect(&self.0.path, deadline).await.map_err(DeliveryError::Failed)?;
         if self.0.destroyed.get() {
             return Err(DeliveryError::Failed(io::Error::other("Desktop probe timed out")));
         }

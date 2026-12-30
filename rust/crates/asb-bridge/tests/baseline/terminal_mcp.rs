@@ -155,7 +155,7 @@ fn agy_and_mcode_mcp_elicitation_conversation_change_and_corrupted_registry_row(
             r.read_line(&mut line).await.unwrap();
             let st_reply: Value = serde_json::from_str(&line).unwrap();
             assert_eq!(st_reply["result"]["isError"], true);
-            assert_eq!(st_reply["result"]["content"][0]["text"], "JSON Parse error: Unexpected EOF");
+            assert_eq!(st_reply["result"]["content"][0]["text"], "The text is not valid JSON.");
             // Restore valid own registry row before elicitation checks.
             fs::write(&own_row, &saved_row).unwrap();
             let _ = mcode_bridge_id;

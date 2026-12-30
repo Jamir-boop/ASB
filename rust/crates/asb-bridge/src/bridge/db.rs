@@ -5,8 +5,7 @@ use std::time::Duration;
 
 use asb_core::path::join;
 use asb_core::platform::Platform;
-use asb_core::runtime_text::bun;
-use asb_core::safe_file;
+use asb_core::safe_file::{self, create_private_dir};
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OpenFlags, OptionalExtension as _, Row, RowIndex, params};
 
@@ -142,7 +141,7 @@ fn add_columns(db: &Connection, table: &str, columns: &[(&str, &str)]) -> io::Re
 
 /// Opens (or creates) `<state_dir>/<thread_id>.sqlite` with mode 0600, and adds the tables and columns that an older file does not have.
 pub(crate) fn open_database(state_dir: &str, thread_id: &str) -> io::Result<Connection> {
-    bun::create_private_dir(state_dir)?;
+    create_private_dir(state_dir)?;
     private_directory(state_dir, Platform::CURRENT)?;
     let path = join(&[state_dir, &format!("{thread_id}.sqlite")]);
     let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE | OpenFlags::SQLITE_OPEN_NO_MUTEX;

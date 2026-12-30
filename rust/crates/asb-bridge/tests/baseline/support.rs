@@ -97,7 +97,7 @@ pub fn temporary(prefix: &str) -> TempDir {
 
 /// `mkdirSync(path, { recursive: true, mode: 0o700 })`
 pub fn make_dir(path: &str) {
-    asb_core::runtime_text::bun::create_private_dir(path).unwrap();
+    asb_core::safe_file::create_private_dir(path).unwrap();
 }
 
 pub fn write(path: &str, value: &Value) {

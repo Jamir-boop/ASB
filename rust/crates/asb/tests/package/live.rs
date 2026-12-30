@@ -41,7 +41,7 @@ fn a_full_disk_leaves_the_previous_install() {
         }
         let mut failures = 0;
         while let Err(error) = home.try_install() {
-            assert!(error.to_string().starts_with("ENOSPC: no space left on device, "), "{error}");
+            assert_eq!(error.kind(), std::io::ErrorKind::StorageFull);
             assert_eq!(data(), before, "{failures}");
             assert_eq!(fs::read(home.launcher()).ok(), launcher, "{failures}");
             assert!(!is_there(format!("{folder}/data/asb/.install-lock")));

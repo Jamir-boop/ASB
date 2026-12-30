@@ -325,11 +325,7 @@ pub fn write_atomic(file: impl AsRef<Path>, bytes: &[u8], mode: u32) -> io::Resu
 }
 
 fn replace_file(file: &Path, create: impl FnOnce(&Path) -> io::Result<TemporaryFile>) -> io::Result<()> {
-    let temporary = with_suffix(file, &format!(".{}.tmp", random_hex(6)));
-    let result = create(&temporary).and_then(|new| new.rename_to(file));
-    // The `finally` of the baseline: an error of this step, for example for a name that is too long, takes the place of the first one.
-    runtime_text::remove_file(&temporary)?;
-    result
+    create(&with_suffix(file, &format!(".{}.tmp", random_hex(6))))?.rename_to(file)
 }
 
 /// Mode 0600 in a 0700 folder, written in one step. `write` gives the data; it runs only when the folder checks passed.
@@ -516,20 +512,16 @@ pub fn replace(file: &str, bytes: &[u8], previous: Option<&[u8]>, mode: u32) -> 
     if !same(contents(file)?) {
         return Err(changed());
     }
-    let temp = format!("{file}.asb-{}", random_uuid());
-    let result = (|| {
-        let temporary = TemporaryFile::create(&temp, mode, |handle| handle.write_all(bytes))?;
-        set_mode(temporary.path(), mode)?;
-        if previous.is_none() {
-            return uninterrupted(|| fs::hard_link(temporary.path(), file)).with_paths("link", temporary.path(), file);
-        }
-        if !same(contents(file)?) {
-            return Err(changed());
-        }
-        temporary.rename_to(file)
-    })();
-    runtime_text::remove_file(&temp)?;
-    result
+    let temporary =
+        TemporaryFile::create(format!("{file}.asb-{}", random_uuid()), mode, |handle| handle.write_all(bytes))?;
+    set_mode(temporary.path(), mode)?;
+    if previous.is_none() {
+        return uninterrupted(|| fs::hard_link(temporary.path(), file)).with_paths("link", temporary.path(), file);
+    }
+    if !same(contents(file)?) {
+        return Err(changed());
+    }
+    temporary.rename_to(file)
 }
 
 #[cfg(test)]

@@ -1161,7 +1161,7 @@ fn test_mcode_cli_error_prefixes_and_identity_patterns() {
         "expected error: prefix, got: {err}"
     );
 
-    // 4. File in place of state folder keeps bare `EEXIST: ` (no `error: ` prefix).
+    // 4. An error of the system has the prefix too, and it names the folder.
     let d4 = temp_dir("asb-r4-file-");
     let h4 = path_str(d4.path());
     let parent4 = join(&[&h4, ".local", "state", "asb-bridge"]);
@@ -1169,7 +1169,7 @@ fn test_mcode_cli_error_prefixes_and_identity_patterns() {
     fs::write(join(&[&parent4, "mcode"]), "").unwrap();
     let (code, err) = run_case(&h4, &["--keep", &good]);
     assert_eq!(code, 1);
-    assert!(err.starts_with("EEXIST: "), "expected bare EEXIST, got: {err}");
+    assert!(err.starts_with(&format!("error: mkdir {parent4}/mcode: ")), "{err}");
 }
 
 /// `bridge/dist/mcode.js` on Windows: an MCP server of ASB 1.x starts it with Bun as the keeper and publishes the process ID of that Bun. A shell is the

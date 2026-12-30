@@ -14,7 +14,7 @@ use asb_core::js::{Lossless, Units};
 use asb_core::path::join;
 use asb_core::platform::{Env, Platform};
 use asb_core::program::log_error;
-use asb_core::runtime_text::bun;
+use asb_core::safe_file::create_private_dir;
 use indexmap::IndexMap;
 use serde_json::json;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
@@ -209,7 +209,7 @@ pub fn socket_directory(env: &Env, platform: Platform) -> io::Result<String> {
         Some(xdg) => join(&[xdg, "asb-bridge-socks"]),
         None => format!("/tmp/asb-bridge-socks-{}", user_id()),
     };
-    bun::create_private_dir(&directory)?;
+    create_private_dir(&directory)?;
     private_directory(&directory, platform)?;
     Ok(directory)
 }

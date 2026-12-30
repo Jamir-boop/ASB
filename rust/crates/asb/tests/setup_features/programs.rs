@@ -156,7 +156,7 @@ fn the_top_bar_goes_on_and_off_in_the_settings_of_gnome_shell() {
 }
 
 #[test]
-fn a_runtime_that_cannot_start_gives_the_error_text_of_the_other_errors() {
+fn a_runtime_that_cannot_start_gives_an_error() {
     let folder = tempfile::tempdir().unwrap();
     let fake = Fake::new(folder.path().to_str().unwrap());
     let package = Package::new();
@@ -164,5 +164,5 @@ fn a_runtime_that_cannot_start_gives_the_error_text_of_the_other_errors() {
     command.args(["-c", "ulimit -n 8; exec \"$0\" features list"]).arg(format!("{}/bin/asb", package.root()));
     let output = command.env_clear().envs(&fake.env).current_dir(fake.home()).output().unwrap();
     let error = String::from_utf8(output.stderr).unwrap();
-    assert_eq!((output.status.code(), &*error), (Some(1), "EMFILE: too many open files, uv_loop_init\n"));
+    assert!(output.status.code() == Some(1) && error.starts_with("start of tokio: "), "{error}");
 }

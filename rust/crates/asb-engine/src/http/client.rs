@@ -14,12 +14,11 @@ use std::time::Duration;
 
 use asb_core::js::{self, Lossless};
 use asb_core::process;
-use asb_core::runtime_text::{call_message, connect_at_once_message, connect_message, connect_without_socket_message};
 use asb_core::uri::decode_component;
 use flate2::bufread::{DeflateDecoder, GzDecoder, ZlibDecoder};
 use hyper::body::Bytes;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf, ReadHalf, WriteHalf};
-use tokio::net::{TcpSocket, TcpStream};
+use tokio::net::{TcpSocket, TcpStream, lookup_host};
 use tokio::time::Instant;
 use tokio_rustls::TlsConnector;
 use tokio_rustls::rustls::ClientConfig;
@@ -27,13 +26,12 @@ use tokio_rustls::rustls::pki_types::ServerName;
 use url::Url;
 
 use super::flag::Flag;
-use super::lookup::look_up;
 use super::message::{Headers, Output, header_bytes};
 use super::parser::{Event, Kind, Parser};
 use super::tls::{TlsFault, WebClient, fingerprint};
 
-/// `error.code` and `error.message` of Node.js. ASB's own codes are `timeout`, `too-large`, `pin-mismatch`, and `cut-off` (an end inside
-/// a body).
+/// `code` is a `process::error_code`, a code of TLS or of the parser, or one of ASB: `timeout`, `too-large`, `pin-mismatch`, `no-address`, and
+/// `cut-off` (an end inside a body).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClientError {
     pub code: String,
@@ -53,7 +51,7 @@ impl ClientError {
     }
 
     fn system(call: &str, error: &io::Error) -> Self {
-        Self::new(&process::error_code(error), call_message(error, call))
+        Self::new(&process::error_code(error), format!("{call}: {error}"))
     }
 }
 
@@ -446,38 +444,21 @@ fn hang_up() -> ClientError {
     ClientError::new("ECONNRESET", "socket hang up")
 }
 
-/// Opens a TCP connection. The addresses of a name go one after the other, IPv4 and IPv6 in turn, and each one but the last gets
-/// 250 ms, as in Node.js (`autoSelectFamily`).
+/// Opens a TCP connection. The addresses of a name go one after the other, IPv4 and IPv6 in turn, and each one but the last gets 250 ms.
 async fn connect(host: &str, port: u16) -> Result<TcpStream, ClientError> {
-    let addresses: Vec<SocketAddr> = match host.parse::<IpAddr>() {
+    let addresses = match host.parse::<IpAddr>() {
         Ok(address) => vec![(address, port).into()],
-        Err(_) => {
-            let found = look_up(host).await;
-            let found = found.map_err(|code| ClientError::new(&code, format!("getaddrinfo {code} {host}")))?;
-            in_turn(found.into_iter().map(|address| (address, port).into()).collect())
-        }
+        Err(_) => in_turn(lookup_host((host, port)).await.map(Iterator::collect).unwrap_or_default()),
     };
-    // An IPv6 address can have a zone, which only the host has.
-    let name = |ip: IpAddr| if host.contains(':') { format!("{host}:{port}") } else { format!("{ip}:{port}") };
-    let mut errors = Vec::new();
-    let mut fail = |error: &io::Error, text: String| errors.push(ClientError::new(&process::error_code(error), text));
+    let mut first_error = None;
     for (index, address) in addresses.iter().enumerate() {
-        let ip = address.ip();
-        let socket = match if address.is_ipv4() { TcpSocket::new_v4() } else { TcpSocket::new_v6() } {
-            Ok(socket) => socket,
-            Err(error) => {
-                fail(&error, connect_without_socket_message(&error, &name(ip)));
-                continue;
-            }
+        let attempt = async {
+            let socket = if address.is_ipv4() { TcpSocket::new_v4() } else { TcpSocket::new_v6() }?;
+            #[cfg(windows)]
+            asb_core::loopback::refuse_at_once(&socket, address.ip());
+            socket.connect(*address).await
         };
-        #[cfg(windows)]
-        asb_core::loopback::refuse_at_once(&socket, ip);
-        let mut attempt = pin!(socket.connect(*address));
-        let at_once = attempt.as_mut().poll(&mut Context::from_waker(Waker::noop()));
-        let is_at_once = at_once.is_ready();
-        let result = if let Poll::Ready(result) = at_once {
-            result
-        } else if index + 1 < addresses.len() {
+        let result = if index + 1 < addresses.len() {
             let limited = tokio::time::timeout(Duration::from_millis(250), attempt).await;
             limited.unwrap_or_else(|_| Err(io::ErrorKind::TimedOut.into()))
         } else {
@@ -485,17 +466,12 @@ async fn connect(host: &str, port: u16) -> Result<TcpStream, ClientError> {
         };
         match result {
             Ok(stream) => return Ok(stream),
-            Err(error) if is_at_once => fail(&error, connect_at_once_message(&error, &name(ip), ip)),
-            Err(error) => fail(&error, connect_message(&error, &name(ip))),
-        }
+            Err(error) => first_error.get_or_insert_with(|| {
+                ClientError::new(&process::error_code(&error), format!("Cannot connect to {address}: {error}"))
+            }),
+        };
     }
-    let is_aggregate = errors.len() > 1;
-    Err(match errors.into_iter().next() {
-        None => ClientError::new("ENOTFOUND", format!("getaddrinfo ENOTFOUND {host}")),
-        // The code of an `AggregateError` is the one of its first error, and it has no text.
-        Some(first) if is_aggregate => ClientError { message: String::new(), ..first },
-        Some(first) => first,
-    })
+    Err(first_error.unwrap_or_else(|| ClientError::new("no-address", format!("Cannot find the address of {host}."))))
 }
 
 /// The family of the first address, then the other one, and so on. Each address comes one time.

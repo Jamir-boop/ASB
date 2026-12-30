@@ -8,10 +8,6 @@ use std::sync::{OnceLock, PoisonError, RwLock};
 
 use indexmap::IndexMap;
 
-use crate::runtime_text::CodedError;
-#[cfg(unix)]
-use crate::runtime_text::SystemCall as _;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Platform {
     Linux,
@@ -76,13 +72,11 @@ pub fn delete_env(name: &str) {
     DELETED.write().unwrap_or_else(PoisonError::into_inner).insert(name.to_owned());
 }
 
-/// The variables of this process, each name once: the first value of a repeated name counts in Node.js, and the last one in Bun.
+/// The variables of this process, each name once: the first value of a repeated name counts.
 pub(crate) fn own_env() -> IndexMap<OsString, OsString> {
     let mut env = IndexMap::new();
     for (name, value) in std::env::vars_os() {
-        if runtime() == Runtime::Bun || !env.contains_key(&name) {
-            env.insert(name, value);
-        }
+        env.entry(name).or_insert(value);
     }
     let deleted = DELETED.read().unwrap_or_else(PoisonError::into_inner);
     env.retain(|name, _| name.to_str().is_none_or(|name| !deleted.contains(name)));
@@ -122,41 +116,13 @@ pub fn env_text<'a>(env: &'a Env, name: &str) -> &'a str {
     env.get(name).map_or("", String::as_str)
 }
 
-/// The largest home folder that Node.js takes, in bytes: `PATH_MAX` or `MAX_PATH * 4`, with a NUL. Bun has a limit only on Windows.
-const HOME_BUFFER: usize = if cfg!(windows) {
-    1040
-} else if cfg!(target_os = "macos") {
-    1024
-} else {
-    4096
-};
-
-/// `os.homedir()`: the variable counts when it is set, in Node.js also when it is empty. Without it, the folder of the account. An account with no
-/// folder is an error, so that ASB does not use folders below the current one.
+/// The home folder of the variable, else the one of the account. An account with no folder is an error, so that ASB does not use folders below the
+/// current one.
 pub fn home_dir() -> io::Result<String> {
     let variable = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
-    let counts = |home: &OsString| !home.is_empty() || runtime() == Runtime::Node;
-    let home = match variable.filter(counts) {
-        Some(home) => Ok(home),
-        None => account_home(),
-    };
-    let code = match home {
-        Ok(home) if home.len() < HOME_BUFFER || (cfg!(unix) && runtime() == Runtime::Bun) => {
-            return Ok(home.to_string_lossy().into_owned());
-        }
-        Ok(_) => "ENOBUFS".to_owned(),
-        #[cfg(unix)]
-        Err(error) if runtime() == Runtime::Bun => return Err(error).with_call("uv_os_homedir"),
-        Err(error) => crate::process::error_code(&error),
-    };
-    Err(system_error("uv_os_homedir", &code))
-}
-
-/// The `ERR_SYSTEM_ERROR` of `node:os`.
-fn system_error(call: &str, code: &str) -> io::Error {
-    let text = crate::runtime_text::text_of(code);
-    let text = format!("A system error occurred: {call} returned {code} ({text})");
-    io::Error::other(CodedError::new("ERR_SYSTEM_ERROR", text))
+    let home = variable.filter(|home| !home.is_empty()).map_or_else(account_home, Ok);
+    home.map(|home| home.to_string_lossy().into_owned())
+        .map_err(|error| io::Error::new(error.kind(), format!("ASB cannot find the home folder: {error}")))
 }
 
 /// `os.userInfo().username`: the name in the account record of the effective user.
@@ -171,7 +137,7 @@ pub fn user_name() -> io::Result<String> {
         },
     );
     name.map(|name| name.to_string_lossy().into_owned())
-        .map_err(|error| system_error("uv_os_get_passwd", &crate::process::error_code(&error)))
+        .map_err(|error| io::Error::new(error.kind(), format!("ASB cannot find the user name: {error}")))
 }
 
 /// The home folder in the account record of the effective user, as libuv reads it. `std::env::home_dir` takes the real user, and it refuses a record

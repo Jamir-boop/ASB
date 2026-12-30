@@ -399,7 +399,7 @@ fn errors_at_backup_time_set_last_error_a_success_clears_it_and_a_repeated_sched
         let start = format!("ASB cannot write the backup to {}: ", setup.default_folder());
         assert!(error.status_code == 500 && error.message.starts_with(&start));
         #[cfg(unix)]
-        assert_eq!(error.message, format!("{start}error EISDIR."));
+        assert_eq!(error.message, format!("{start}OS error 21."));
         last_error(&error.message).await;
         assert_eq!(setup.bench.take_logs(), [""; 0]);
         fs::remove_dir(setup.file(&today())).unwrap();
@@ -561,7 +561,7 @@ fn write_errors_use_the_exact_user_reason_and_leave_no_temporary_file() {
         (Errno::PERM, "no permission"),
         (Errno::NOSPC, "the disk is full"),
         (Errno::ROFS, "the disk is read-only"),
-        (Errno::IO, "error EIO"),
+        (Errno::IO, "OS error 5"),
     ];
     for (errno, why) in cases {
         for is_custom in [false, true] {

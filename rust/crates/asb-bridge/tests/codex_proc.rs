@@ -2528,7 +2528,7 @@ mod unix_tests {
         }
 
         run_local(async {
-            // 1. Desktop IPC sends bad JSON "x" during watch_codex -> hook reports the real JSON Parse error.
+            // 1. Desktop IPC sends bad JSON "x" during watch_codex -> hook reports the JSON error.
             {
                 let root = temp_dir("p6-bad-json-");
                 let root_str = path_str(root.path());
@@ -2568,7 +2568,7 @@ mod unix_tests {
                 srv.await.unwrap();
                 assert_eq!(c, 1);
                 assert!(
-                    e.contains("JSON Parse error: Unexpected identifier \"x\""),
+                    e.contains("The text is not valid JSON."),
                     "P6: expected real Desktop IPC parse error, got: {e:?}"
                 );
                 assert!(!e.contains("Receiver exited before readiness"), "P6: lost startup reason: {e:?}");

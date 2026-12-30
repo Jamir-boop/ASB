@@ -277,7 +277,7 @@ fn conflicts_symlinks_fifo_check_only_and_invalid_paths() {
     chmod(&apps_dir, 0o555);
     let err = register_app_icon(&f.options()).unwrap_err();
     chmod(&apps_dir, 0o755);
-    assert!(err.to_string().contains("EACCES"), "{err}");
+    assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
     assert!(!icon_path.exists(), "icon must be rolled back when desktop write fails");
 }
 
@@ -315,7 +315,7 @@ fn a_refused_registration_makes_no_folder() {
     let bad_root = format!("{}\nExec=bad", f.project_root.display());
     assert!(refused(IconOptions { project_root: Some(&bad_root), ..f.options() }).contains("control characters"));
     fs::remove_file(f.project_root.join(format!("assets/icons/{ASB_APP_ID}.svg"))).unwrap();
-    assert!(refused(f.options()).starts_with("ENOENT"));
+    assert!(refused(f.options()).contains(".svg"));
 
     // Root can write into each folder.
     if rustix::process::getuid().is_root() {
@@ -326,5 +326,5 @@ fn a_refused_registration_makes_no_folder() {
     chmod(&f.data_dir, 0o555);
     let error = register_app_icon(&f.options()).unwrap_err().to_string();
     chmod(&f.data_dir, 0o755);
-    assert!(error.starts_with("EACCES: permission denied, mkdir '"), "{error}");
+    assert!(error.starts_with("mkdir "), "{error}");
 }

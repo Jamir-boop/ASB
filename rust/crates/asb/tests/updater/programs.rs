@@ -321,11 +321,9 @@ fn an_error_that_ends_the_updater_has_its_name() {
         let update = NpmUpdate::with("{\"version\":\"2.0.0\"}", |home| set_mode(home, 0o555));
         set_mode(update.home.path(), 0o755);
         let file = text(update.home.path().join(file));
-        let wanted = format!("Error: EACCES: permission denied, {call} '{file}'\n");
-        assert_eq!(
-            (update.output.status.code(), String::from_utf8_lossy(&update.output.stderr)),
-            (Some(1), wanted.into())
-        );
+        assert_eq!(update.output.status.code(), Some(1));
+        let error = String::from_utf8_lossy(&update.output.stderr);
+        assert!(error.starts_with(&format!("Error: {call} {file}: ")), "{error}");
         assert_eq!(update.read("update/state.json").is_some(), is_saved);
     }
 }

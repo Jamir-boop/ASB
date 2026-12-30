@@ -11,11 +11,11 @@ use asb_core::path::posix;
 #[cfg(unix)]
 use asb_core::platform::Platform;
 #[cfg(unix)]
-use asb_core::runtime_text::{SystemCall as _, call_message, uninterrupted};
+use asb_core::runtime_text::{SystemCall as _, uninterrupted};
 #[cfg(unix)]
 use asb_core::safe_file::{mode, owned};
 #[cfg(unix)]
-use asb_core::{process, unix_socket};
+use asb_core::unix_socket;
 #[cfg(unix)]
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 #[cfg(unix)]
@@ -75,14 +75,14 @@ pub async fn write_outbox(inbox: &str, request: &Lossless, limit: Duration) -> R
             check_private(posix::dirname(&outbox), |kind| kind.is_dir())
                 .and_then(|()| check_private(&outbox, |kind| kind.is_socket()))
                 .map_err(|error| error.to_string())?;
-            let stream = unix_socket::connect(&outbox)
-                .map_err(|error| format!("connect {} {outbox}", process::error_code(&error)))?;
+            let stream =
+                unix_socket::connect(&outbox).map_err(|error| format!("Cannot connect to {outbox}: {error}"))?;
             stream.set_nonblocking(true).map(|()| stream).map_err(|error| error.to_string())
         })
     };
     let stream = connect.await.unwrap_or_else(|error| Err(error.to_string())).map_err(OutboxError::unsent)?;
     let mut stream = UnixStream::from_std(stream).map_err(|error| OutboxError::unsent(error.to_string()))?;
-    let failed = |call: &str, error: &io::Error| OutboxError::written(call_message(error, call));
+    let failed = |call: &str, error: &io::Error| OutboxError::written(format!("{call}: {error}"));
     let exchange = async {
         let line = format!("{}\n", js::stringify_lossless(request));
         stream.write_all(line.as_bytes()).await.map_err(|error| failed("write", &error))?;

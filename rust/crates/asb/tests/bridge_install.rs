@@ -425,9 +425,9 @@ fn a_folder_that_takes_no_staging_folder_gives_an_error_with_the_name_of_that_fo
     let result = f.run(&["install", "--opencode", "--opencode-config", &f.opencode]);
     chmod(&plugins, 0o755);
     assert_eq!(result.code, 1);
-    let start = format!("EACCES: permission denied, mkdtemp '{plugins}/.asb-bridge-stage-");
+    let start = format!("mkdtemp {plugins}/.asb-bridge-stage-");
     let (_, rest) = result.err.split_once(&start).unwrap_or_else(|| panic!("{}", result.err));
-    let name = rest.split('\'').next().unwrap();
+    let name = rest.split(':').next().unwrap();
     assert!(name.len() == 6 && name != "XXXXXX" && name.bytes().all(|byte| byte.is_ascii_alphanumeric()), "{name}");
 }
 
@@ -1054,7 +1054,7 @@ fn claude_registry_linking_refuses_unknown_files_invalid_json_nonfiles_and_linke
         (".heartbeat", "{}", "Unsupported registry entry"),
         ("303.json", "{", "Invalid registry JSON"),
         ("303.json", "directory", "Unsafe registry file"),
-        ("303.json", "link", "ELOOP"),
+        ("303.json", "link", "open "),
     ] {
         let r = Registries::new();
         let file = format!("{}/{name}", r.source);

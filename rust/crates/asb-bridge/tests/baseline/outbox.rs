@@ -251,13 +251,7 @@ fn a_row_keeps_its_name_while_its_base_holds_and_a_rename_needs_no_new_status() 
         // The status that is in the memory after a failed write is not written again.
         let sessions = format!("{}/sessions", f.config_dir);
         asb_core::safe_file::set_mode(&sessions, 0o500).unwrap();
-        assert!(
-            registration
-                .update("idle", false)
-                .unwrap_err()
-                .to_string()
-                .starts_with("EACCES: permission denied, open '")
-        );
+        assert_eq!(registration.update("idle", false).unwrap_err().kind(), std::io::ErrorKind::PermissionDenied);
         asb_core::safe_file::set_mode(&sessions, 0o700).unwrap();
         registration.update("idle", false).unwrap();
         assert_eq!(row().status, "busy".into());
@@ -507,7 +501,7 @@ fn the_outbox_refuses_a_bound_request_with_any_changed_field_and_applies_an_exac
         );
         let error = refresh_receiver(&f.config_dir, &f.receiver).await.unwrap_err().to_string();
         let path = outbox_path(&f.receiver.messaging_socket_path, Platform::CURRENT).unwrap();
-        assert_eq!(error, format!("ENOENT: no such file or directory, lstat '{path}'"));
+        assert!(error.contains(&path), "{error}");
     });
 }
 

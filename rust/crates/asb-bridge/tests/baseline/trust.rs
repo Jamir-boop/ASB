@@ -11,7 +11,8 @@ use asb_bridge::peer::{
 use asb_bridge::platform::{check_socket, key_name, private_directory, process_start};
 use asb_core::js::{self, Lossless};
 use asb_core::platform::Platform;
-use asb_core::process::{error_code, random_uuid};
+use asb_core::process::random_uuid;
+use asb_core::runtime_text::is_missing_path;
 use asb_core::safe_file::set_mode;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -147,7 +148,7 @@ fn discovery_drops_a_session_record_with_a_mismatched_registry_filename_or_missi
         assert_eq!(peers("/none/such").unwrap(), []);
         write(&format!("{}/file", f.root), &json!(1));
         let error = peers(&format!("{}/file", f.root)).unwrap_err();
-        assert_eq!(error.to_string(), format!("ENOTDIR: not a directory, scandir '{}/file/sessions'", f.root));
+        assert_eq!(error.kind(), std::io::ErrorKind::NotADirectory);
     });
 }
 
@@ -211,7 +212,7 @@ fn profiles_share_one_registry_through_a_sessions_directory_link() {
         let (record, saved) = (f.row_path(own), format!("{}/saved.json", f.root));
         std::fs::rename(&record, &saved).unwrap();
         symlink(&saved, &record).unwrap();
-        assert_eq!(error_code(&registration.update("idle", false).unwrap_err()), "ELOOP");
+        assert!(is_missing_path(&registration.update("idle", false).unwrap_err()));
         assert!(registration.close().is_err());
         std::fs::remove_file(&record).unwrap();
         std::fs::rename(&saved, &record).unwrap();
@@ -234,7 +235,7 @@ fn sending_through_a_shared_registry_uses_its_native_authentication_key_and_refu
         std::fs::rename(f.key_path(), &target).unwrap();
         symlink(&target, f.key_path()).unwrap();
         let Err(SendError::Failed(error)) = f.send(&linked, &peer).await else { panic!("no error") };
-        assert_eq!(error_code(&error), "ELOOP");
+        assert!(is_missing_path(&error));
         assert_eq!(f.lines.borrow().len(), 2);
     });
 }

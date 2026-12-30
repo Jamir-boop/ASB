@@ -99,25 +99,6 @@ fn asb_reports_unavailable_or_corrupt_claude_metadata_without_a_ready_status() {
     assert_eq!(fixture.load().lifecycle_running, UNKNOWN);
 }
 
-/// No baseline test: `readFile` gives an error for a read that the disk interrupts, and the next load reads the file again.
-#[cfg(target_os = "linux")]
-#[test]
-fn a_session_file_with_an_interrupted_read_counts_as_an_error_until_the_next_load() {
-    let name =
-        "part_claude::switchboard::a_session_file_with_an_interrupted_read_counts_as_an_error_until_the_next_load";
-    if crate::runtime_text::with_interrupts(name).is_none() {
-        return;
-    }
-    let fixture = Fixture::new();
-    let session = r#"{ "sessionId": "local_a" }"#;
-    fixture.write("Claude/claude-code-sessions/state-eintr-read/local_a.json", session);
-    let loads = [(); 2].map(|()| {
-        let loaded = fixture.load_all(NOW);
-        (loaded.provider.status, loaded.threads.len())
-    });
-    assert_eq!(loads, [(ProviderStatus::Error, 0), (ProviderStatus::Desktop, 1)]);
-}
-
 /// Discard follows the two last times of the turns.
 #[test]
 fn claude_cached_root_end_and_start_evidence_shows_a_missed_idle() {

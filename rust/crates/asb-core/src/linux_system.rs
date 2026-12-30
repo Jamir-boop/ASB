@@ -15,7 +15,7 @@ use crate::path::{self, posix, win32};
 use crate::platform::{Env, Platform, env_text, home_dir};
 use crate::platform_paths::{cache_dir, find_executable};
 use crate::process::{RunOptions, Runner};
-use crate::runtime_text::{read_text, remove_file_sync, uninterrupted};
+use crate::runtime_text::{read_text, remove_file, uninterrupted};
 use crate::safe_file::{create_private_dir, write_atomic};
 
 static WORD_PARTS: LazyLock<Regex> =
@@ -222,9 +222,9 @@ pub fn cached_board_check(options: CachedBoardCheck) -> BoardCheck {
 }
 
 /// The launcher calls this when the board ends with an error, so that the next start probes again. A missing file is not an error.
-/// The launcher shows the text of an error: `rmSync` looks at the path first, and it has own texts for a folder and for the delete itself.
+/// The launcher shows the text of an error.
 pub fn forget_board_check(file: &str) -> io::Result<()> {
-    remove_file_sync(file)
+    remove_file(file)
 }
 
 /// The result of `engineCheck`. A program that is not there is an empty text.

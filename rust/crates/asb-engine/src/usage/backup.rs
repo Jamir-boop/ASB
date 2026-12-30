@@ -15,9 +15,9 @@ use asb_core::names::valid_name;
 use asb_core::path::{posix, win32};
 use asb_core::platform::{Env, Platform};
 use asb_core::platform_paths::config_dir;
-use asb_core::process::{error_code, random_hex};
+use asb_core::process::random_hex;
 use asb_core::program::log_error;
-use asb_core::runtime_text::{SystemCall as _, read_text, remove_file};
+use asb_core::runtime_text::{SystemCall as _, os_number, read_text, remove_file};
 use asb_core::safe_file::{TemporaryFile, write_private_file, write_private_json};
 use asb_core::usage::ledger::{ExportDocument, exact_members, is_machine_id};
 use asb_core::usage::report::TimeZone;
@@ -109,10 +109,7 @@ fn reason(error: &io::Error) -> String {
         io::ErrorKind::PermissionDenied => "no permission".into(),
         io::ErrorKind::StorageFull => "the disk is full".into(),
         io::ErrorKind::ReadOnlyFilesystem => "the disk is read-only".into(),
-        _ => match error_code(error).as_str() {
-            "" => "an error".into(),
-            code => format!("error {code}"),
-        },
+        _ => os_number(error).map_or_else(|| "an error".into(), |number| format!("OS error {number}")),
     }
 }
 

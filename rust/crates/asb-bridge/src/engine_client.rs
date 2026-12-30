@@ -13,7 +13,6 @@ use asb_core::js::{self, Lossless, Units};
 use asb_core::path::{is_absolute, join, win32};
 use asb_core::platform::{Env, Platform, env_text};
 use asb_core::process::pid_alive;
-use asb_core::runtime_text::bun::{FETCH_CLOSED, FETCH_REFUSED};
 use asb_core::runtime_text::uninterrupted;
 use asb_core::safe_file;
 use http_body_util::{BodyExt as _, Full};
@@ -133,10 +132,7 @@ pub async fn engine_request(runtime: &EngineRuntime, route: &str, request: Engin
         reply = timeout(limit, exchange(runtime, route, &request)) => reply.unwrap_or_else(|_| Err(timed_out()))?,
     };
     if matches!(status, 301 | 302 | 303 | 307 | 308) {
-        return Err(io::Error::other(format!(
-            "UnexpectedRedirect fetching \"http://127.0.0.1:{}{route}\". For more information, pass `verbose: true` in the second argument to fetch()",
-            runtime.port
-        )));
+        return Err(io::Error::other("The ASB engine sent a redirect."));
     }
     if status != 200 {
         return Err(io::Error::other(HttpStatus(status)));
@@ -153,8 +149,8 @@ pub(crate) async fn exchange(
     route: &str,
     request: &EngineRequest<'_>,
 ) -> io::Result<(u16, Bytes)> {
-    let refused = |_| io::Error::new(io::ErrorKind::ConnectionRefused, FETCH_REFUSED.message);
-    let closed = |_| io::Error::new(io::ErrorKind::ConnectionReset, FETCH_CLOSED.message);
+    let refused = |_| io::Error::new(io::ErrorKind::ConnectionRefused, "The ASB engine does not run.");
+    let closed = |_| io::Error::new(io::ErrorKind::ConnectionReset, "The ASB engine closed the connection.");
     let address = (Ipv4Addr::LOCALHOST, runtime.port).into();
     let socket = TcpSocket::new_v4().map_err(refused)?;
     #[cfg(windows)]

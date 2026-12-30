@@ -15,8 +15,8 @@ use asb_core::platform::{Env, Platform};
 use asb_core::platform_paths::strip_windows_verbatim_path;
 use asb_core::process::{random_hex, random_uuid};
 use asb_core::program::log_error;
-use asb_core::runtime_text::{bun, uninterrupted};
-use asb_core::safe_file::write_new_file;
+use asb_core::runtime_text::uninterrupted;
+use asb_core::safe_file::{create_private_dir, write_new_file};
 use indexmap::IndexMap;
 use regex::Regex;
 use tokio::process::{Child, ChildStdin};
@@ -254,7 +254,7 @@ impl RowStore {
     /// Creates one proxy row (placeholder process, inbox socket, optional Windows key file, and `<pid>.json`).
     pub async fn add_row(&self, home: &str, peer: RemotePeer, on_frame: &FrameHandler) -> io::Result<Rc<RefCell<Row>>> {
         let sessions = join(&[home, "sessions"]);
-        bun::create_private_dir(&sessions)?;
+        create_private_dir(&sessions)?;
         let real_path = uninterrupted(|| std::fs::canonicalize(&sessions))?;
         let real = strip_windows_verbatim_path(&real_path.to_string_lossy());
         private_directory(&real, self.platform)?;

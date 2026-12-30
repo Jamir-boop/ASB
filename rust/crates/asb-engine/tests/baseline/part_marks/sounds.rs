@@ -516,7 +516,13 @@ fn the_win32_player_starts_a_new_process_after_an_exit_or_a_stdin_error_and_repo
         // The write of the next sound fails, and the sound after it has a new process.
         system.processes.borrow()[1].is_broken.set(true);
         system.play(Sound::Done).await;
-        assert_eq!(system.log.take(), ["ASB cannot play a sound with powershell.exe: write EPIPE"]);
+        assert_eq!(
+            system.log.take(),
+            [format!(
+                "ASB cannot play a sound with powershell.exe: {}",
+                std::io::Error::from(std::io::ErrorKind::BrokenPipe)
+            )]
+        );
         system.play(Sound::Done).await;
         assert_eq!((system.count(), system.written(2)), (3, windows_lines(&[DONE_FILE])));
         system.end(2, 1).await;

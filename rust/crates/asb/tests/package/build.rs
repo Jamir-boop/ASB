@@ -561,7 +561,7 @@ fn the_build_refuses_a_missing_file_by_name() {
     fs::remove_dir_all(factory.path("dist")).unwrap();
     write(factory.path("dist"), "User file.\n");
     let error = factory.try_build("dist").unwrap_err().to_string();
-    assert_eq!(error, format!("EEXIST: file already exists, mkdir '{}'", factory.path("dist")));
+    assert!(error.starts_with(&format!("mkdir {}: ", factory.path("dist"))), "{error}");
 }
 
 /// An installed ASB can lack the archive of another system. A release cannot.
@@ -613,7 +613,7 @@ fn the_build_refuses_a_source_with_no_write_permission() {
     chmod(factory.path("source"), 0o555);
     let error = factory.try_build("source/dist").unwrap_err().to_string();
     chmod(factory.path("source"), 0o755);
-    assert_eq!(error, format!("EACCES: permission denied, mkdir '{}'", factory.path("source/dist")));
+    assert!(error.starts_with(&format!("mkdir {}: ", factory.path("source/dist"))), "{error}");
     assert!(matches!(&names(factory.path("tmp"))[..], [left] if left.starts_with("asb-build-")));
 }
 

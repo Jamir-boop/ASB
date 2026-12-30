@@ -1,7 +1,7 @@
 //! The edges of the servers and of the sends.
 
 use std::cell::Cell;
-use std::io;
+use std::io::{self, ErrorKind};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -122,9 +122,9 @@ fn a_server_keeps_a_file_at_its_path_and_takes_a_long_path() {
         let root = temporary("asb-listen-");
         let root = text(root.path());
         let listen = |directory: &str, name: &str| inbox(directory, |_| Ok(()), Some(name), None);
-        let error = |directory: &str, name: &str| listen(directory, name).err().unwrap().to_string();
+        let error = |directory: &str, name: &str| listen(directory, name).err().unwrap();
         std::fs::write(format!("{root}/file.sock"), "x").unwrap();
-        assert_eq!(error(&root, "file.sock"), format!("listen EADDRINUSE: address already in use {root}/file.sock"));
+        assert_eq!(error(&root, "file.sock").kind(), ErrorKind::AddrInUse);
         assert_eq!(std::fs::read_to_string(format!("{root}/file.sock")).unwrap(), "x");
         let name = |length: usize| format!("{}.sock", "a".repeat(length - root.len() - 1 - 5));
         if cfg!(target_os = "linux") {
@@ -143,12 +143,12 @@ fn a_server_keeps_a_file_at_its_path_and_takes_a_long_path() {
                 assert!(!std::fs::exists(&path).unwrap());
             }
             let name = "a".repeat(92);
-            assert_eq!(error(&root, &name), format!("listen EINVAL: invalid argument {root}/{name}"));
+            assert_eq!(error(&root, &name).kind(), ErrorKind::InvalidInput);
         }
-        let missing = error(&format!("{root}/none"), "a.sock");
-        assert_eq!(missing, format!("ENOENT: no such file or directory, lstat '{root}/none'"));
+        assert_eq!(error(&format!("{root}/none"), "a.sock").kind(), ErrorKind::NotFound);
         asb_core::safe_file::set_mode(&root, 0o750).unwrap();
-        assert_eq!(error(&root, "a.sock"), "Socket/state directory must be private and owned by the current user");
+        let error = error(&root, "a.sock").to_string();
+        assert_eq!(error, "Socket/state directory must be private and owned by the current user");
     });
 }
 
@@ -231,7 +231,7 @@ fn a_send_waits_only_until_its_deadline_and_sees_a_connection_that_ends_in_the_f
         let options = SendOptions { can_write: Some(&end), ..SendOptions::default() };
         let start = Instant::now();
         let error = send_frames(&root, &self::peer(&ended), &[frame(&big)], options).await.unwrap_err();
-        assert_eq!(error.to_string(), "write EPIPE");
+        assert_eq!(kind_of(error), ErrorKind::BrokenPipe);
         assert!(start.elapsed().as_millis() < 4000);
         // It ends in the flush with data that it did not read.
         let (result, ms) = send("small", &|stream| {
@@ -242,7 +242,7 @@ fn a_send_waits_only_until_its_deadline_and_sees_a_connection_that_ends_in_the_f
         })
         .await;
         // macOS tells the sender nothing about the data that nobody read.
-        assert_eq!(result, if cfg!(target_os = "macos") { Ok(true) } else { Err("read ECONNRESET".into()) });
+        assert!(if cfg!(target_os = "macos") { result == Ok(true) } else { result.is_err() });
         assert!(ms >= 150, "{ms}");
         // It reads all, answers, and ends.
         let (result, _) = send(&big, &|mut stream| {
@@ -279,7 +279,7 @@ fn a_send_waits_only_until_its_deadline_and_sees_a_connection_that_ends_in_the_f
             let frames = [frame("x")];
             let send = send_frames(&root, &peer, &frames, options);
             let (result, ()) = tokio::join!(send, async { accept_and_end(&accepting, reply) });
-            assert_eq!(result.unwrap_err().to_string(), format!("connect ECONNRESET {ended}"));
+            assert_eq!(kind_of(result.unwrap_err()), ErrorKind::ConnectionReset);
             assert!(!is_asked.get());
         }
         // The budget of 30 messages came back each time.
@@ -287,12 +287,19 @@ fn a_send_waits_only_until_its_deadline_and_sees_a_connection_that_ends_in_the_f
             let (peer, frames) = (self::peer(&ended), [frame("x")]);
             let send = send_frames(&root, &peer, &frames, SendOptions::default());
             let (result, ()) = tokio::join!(send, async { accept_and_end(&accepting, b"") });
-            assert_eq!(result.unwrap_err().to_string(), format!("connect ECONNRESET {ended}"));
+            assert_eq!(kind_of(result.unwrap_err()), ErrorKind::ConnectionReset);
         }
         drop(listener);
         let error = send_frames(&root, &peer, &[frame("x")], SendOptions::default()).await.unwrap_err();
-        assert_eq!(error.to_string(), format!("connect ECONNREFUSED {path}"));
+        assert_eq!(kind_of(error), ErrorKind::ConnectionRefused);
     });
+}
+
+fn kind_of(error: SendError) -> ErrorKind {
+    match error {
+        SendError::Failed(error) => error.kind(),
+        refused => panic!("{refused}"),
+    }
 }
 
 /// A server that writes `reply` and ends the connection at once.
@@ -408,7 +415,7 @@ fn the_asking_side_has_a_text_for_each_fault_of_the_outbox() {
         for reply in [&b""[..], b"{\"written\":true}\n"] {
             let refresh = refresh_receiver(&root, &receiver);
             let (result, ()) = tokio::join!(refresh, async { accept_and_end(&stopping, reply) });
-            assert_eq!(result.unwrap_err().to_string(), format!("connect ECONNRESET {root}/b.out"));
+            assert_eq!(kind_of(result.unwrap_err()), ErrorKind::ConnectionReset);
             let id = random_uuid();
             let binding = json!({ "registryHome": "/a", "runtimeSessionId": id, "pid": 7, "procStart": "1", "messagingSocketPath": "/b",
                 "msgId": id, "expiresAtMs": 1 });

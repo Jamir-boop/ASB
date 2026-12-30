@@ -1,4 +1,4 @@
-//! The ASB Bridge processes. Their error texts are those of `asb_core::runtime_text::bun`.
+//! The ASB Bridge processes.
 //! The async functions need a `tokio::task::LocalSet` on one thread. Nothing that started a send stops it.
 
 pub mod abort;

@@ -1,4 +1,4 @@
-//! No baseline test: the process rules COM-003 to COM-005, with the results of Node.js 24 and Bun 1.4.2. Each case runs in its own process.
+//! No baseline test: the process rules COM-003 to COM-005, with the results of Node.js 24. Each case runs in its own process.
 
 #![cfg(target_os = "linux")]
 
@@ -9,7 +9,6 @@ use std::process::{Command, Stdio};
 use asb_core::platform::Runtime;
 use asb_core::process::start;
 use asb_core::program;
-use asb_core::runtime_text::bun;
 use rustix::event::{PollFd, PollFlags, poll};
 
 use crate::support::{at, block_signal, ignore_signal};
@@ -37,10 +36,10 @@ fn act(case: &str) {
         "log_error" => program::log_error("line"),
         "write_stdout" => program::write_stdout("line\n"),
         // The test reads or closes the pipe only after the ready file is there again.
-        "finish" | "bun_finish" => {
+        "finish" => {
             for line in ["a", "b"] {
                 let text = format!("{}\n", line.repeat(100_000));
-                if case == "finish" { program::write_stdout(&text) } else { bun::write_stdout(&text) }
+                program::write_stdout(&text);
             }
             fs::write(std::env::var("ASB_TEST_READY").unwrap(), "").unwrap();
             program::finish();
@@ -112,12 +111,13 @@ fn a_program_resets_its_signals_and_outlives_a_closed_log() {
     assert_eq!(run("signals", ""), result(7, &signals));
     assert_eq!(run("log", "stdout"), result(7, ""));
     assert_eq!(run("log_error", "stderr"), result(7, ""));
-    assert_eq!(run("write_stdout", "stdout"), result(1, "Error: write EPIPE\n"));
+    let (code, text) = run("write_stdout", "stdout");
+    assert!(code == Some(1) && text.starts_with("Error: write: "), "{code:?} {text}");
     let crash = "Error: made up\none\nuncaughtException: Error: made up\n";
     assert_eq!(run("log_file", ""), result(1, crash));
 }
 
-/// The end of `main` waits for a reader that comes late, and an error is still the end of the program. The results of Node.js 24.20.0 and Bun 1.4.2.
+/// The end of `main` waits for a reader that comes late, and an error is still the end of the program.
 #[test]
 fn the_end_of_a_program_waits_for_its_reader() {
     let end = |case: &str, is_read: bool| {
@@ -153,8 +153,6 @@ fn the_end_of_a_program_waits_for_its_reader() {
         let code = code_of(&mut child);
         (code, text.contains(&format!("{}\n{}\n", "a".repeat(100_000), "b".repeat(100_000))))
     };
-    for case in ["finish", "bun_finish"] {
-        assert_eq!(end(case, true), (Some(7), true), "{case}");
-        assert_eq!(end(case, false), (Some(1), false), "{case}");
-    }
+    assert_eq!(end("finish", true), (Some(7), true));
+    assert_eq!(end("finish", false), (Some(1), false));
 }

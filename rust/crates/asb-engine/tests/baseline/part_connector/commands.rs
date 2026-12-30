@@ -175,8 +175,11 @@ fn run_keeps_the_saved_gateway_until_the_engine_gives_another_one() {
             let reply = request(run.port, "POST", &format!("/mcp/{}", secret("a")), &[], body).await.json();
             str(&reply["result"]["content"][0]["text"]).to_owned()
         };
-        let refused = format!("Cannot reach ASB on the PC: connect ECONNREFUSED 127.0.0.1:{closed}");
-        assert_eq!(board().await, refused);
+        let is_refused = |text: String, host: &str| {
+            let start = format!("Cannot reach ASB on the PC: Cannot connect to {host}:{closed}: ");
+            assert!(text.starts_with(&start), "{text}");
+        };
+        is_refused(board().await, "127.0.0.1");
         // The config loads again only when its file changes. An answer with no list of addresses keeps the saved ones too.
         let reload = |extra: Value| {
             let mut value = on_port(run.port, json!({ "default": entry("a", json!({ "gatewayPort": closed })) }));
@@ -185,16 +188,16 @@ fn run_keeps_the_saved_gateway_until_the_engine_gives_another_one() {
         };
         phone.replace((200, json!({ "fingerprint": "a".repeat(64), "port": 1, "listening": [] })));
         reload(json!("a"));
-        assert_eq!(board().await, refused);
+        is_refused(board().await, "127.0.0.1");
         // The answer has two entries, and one of them has no address.
         let listening = json!([{ "address": "127.0.0.2" }, {}]);
         phone.replace((200, json!({ "fingerprint": "a".repeat(64), "port": closed, "listening": listening })));
         reload(json!("ab"));
-        assert_eq!(board().await, format!("Cannot reach ASB on the PC: connect ECONNREFUSED 127.0.0.2:{closed}"));
+        is_refused(board().await, "127.0.0.2");
         // Another certificate is another gateway.
         phone.replace((200, json!({ "fingerprint": "b".repeat(64), "port": closed, "listening": listening })));
         reload(json!("abc"));
-        assert_eq!(board().await, refused);
+        is_refused(board().await, "127.0.0.1");
         assert_eq!(run.stop().await.0, 0);
     });
 }
@@ -211,8 +214,8 @@ fn run_goes_on_when_the_inbox_folder_is_a_file() {
         })
         .await;
         let folder = at(&run.cli.home, "state/asb/connector-inbox");
-        let error = format!("asb connector: EEXIST: file already exists, mkdir '{folder}'");
-        assert_eq!(run.cli.err.all(), [error]);
+        let [error] = &run.cli.err.all()[..] else { panic!("one line") };
+        assert!(error.starts_with(&format!("asb connector: mkdir {folder}: ")), "{error}");
         assert_eq!(run.ping("a").await, 200);
         assert!(!run.task.is_finished());
         // Finding 2: a line of the events, and the one of the counts.

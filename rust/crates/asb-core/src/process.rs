@@ -13,7 +13,7 @@ use base64::prelude::{BASE64_STANDARD, Engine as _};
 
 use crate::platform::{Env, own_env};
 use crate::program::for_thread;
-use crate::runtime_text::{CodedError, SystemError, uninterrupted};
+use crate::runtime_text::{os_number, uninterrupted};
 
 /// The stdin of a program.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -408,17 +408,9 @@ pub(crate) fn wait_until(child: &mut Child, deadline: Instant) -> io::Result<Opt
 }
 
 /// `error.code` of Node.js, and an empty text for an error that has none (`io::Error::other` with a text of ASB). An error of the system that libuv
-/// does not name gives `Unknown system error -122` (here EDQUOT), which is also the code in the message of Node.js. Bun has its name.
+/// does not name gives `Unknown system error -122` (here EDQUOT). Bun has its name.
 pub fn error_code(error: &io::Error) -> String {
-    if let Some(inner) = error.get_ref() {
-        if let Some(error) = inner.downcast_ref::<SystemError>() {
-            return error.code.clone();
-        }
-        if let Some(error) = inner.downcast_ref::<CodedError>() {
-            return error.code.into();
-        }
-    }
-    if let Some(number) = error.raw_os_error() {
+    if let Some(number) = os_number(error) {
         #[cfg(unix)]
         return errno_name(number)
             .or_else(|| bun_errno_name(number).filter(|_| crate::platform::runtime() == crate::platform::Runtime::Bun))

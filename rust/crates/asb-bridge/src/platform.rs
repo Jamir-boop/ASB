@@ -11,8 +11,8 @@ use asb_core::js::{self, Lossless};
 use asb_core::path::{basename, dirname, is_absolute, join};
 use asb_core::platform::{Env, Platform};
 use asb_core::process::{PidState, pid_state, random_hex};
-use asb_core::runtime_text::{SystemCall as _, bun, read_text_of, uninterrupted};
-use asb_core::safe_file::{open_no_follow, owned};
+use asb_core::runtime_text::{SystemCall as _, read_text_of, uninterrupted};
+use asb_core::safe_file::{create_private_dir, open_no_follow, owned};
 use asb_core::{folder, safe_file};
 use regex::Regex;
 use sha2::{Digest as _, Sha256};
@@ -27,9 +27,8 @@ static PEER_PIPE: LazyLock<Regex> =
 static OUT_PIPE: LazyLock<Regex> = LazyLock::new(|| pattern(r"^\\\\\.\\pipe\\LOCAL\\asb-out-[0-9a-f]{32}$"));
 pub const CODEX_PIPE: &str = r"\\.\pipe\codex-ipc";
 
-/// `JSON.parse(text)`, with the error text of Bun.
 pub fn parse_json(text: &str) -> io::Result<Lossless> {
-    js::read_lossless(text).map_err(|_| io::Error::other(bun::json_message(text)))
+    js::read_lossless(text).map_err(|_| io::Error::other("The text is not valid JSON."))
 }
 
 /// The JSON of a regular file of this user with at most `max_bytes`, not through a link.
@@ -62,7 +61,7 @@ pub fn private_directory(path: &str, platform: Platform) -> io::Result<()> {
 /// The socket folder of a plugin receiver: the runtime folder, else a private folder in `/tmp`.
 pub fn bridge_socket_directory(env: &Env) -> io::Result<String> {
     let make = |directory: String| {
-        bun::create_private_dir(&directory)?;
+        create_private_dir(&directory)?;
         private_directory(&directory, Platform::CURRENT)?;
         Ok(directory)
     };

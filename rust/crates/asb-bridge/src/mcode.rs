@@ -24,7 +24,7 @@ use asb_core::platform::{Env, Platform, current_env, env_text, home_dir};
 use asb_core::platform_paths::find_executable;
 use asb_core::process::{random_uuid, run_command};
 use asb_core::program::{exit, log_error};
-use asb_core::runtime_text::{bun, uninterrupted};
+use asb_core::runtime_text::{remove_file, uninterrupted};
 use asb_core::safe_file::write_new_file;
 use indexmap::IndexMap;
 use rusqlite::{Connection, OpenFlags, OptionalExtension as _};
@@ -110,7 +110,7 @@ pub fn write_wt(dir: &str, id: &str, identity: &KeeperIdentity, env: &Env) {
     }
     let body = js::stringify_lossless(&Lossless::Object(obj));
     let _ = write_new_file(&temp, body.as_bytes(), 0o600).and_then(|()| rename(&temp, &file));
-    let _ = bun::remove_file_sync(&temp, true);
+    let _ = remove_file(&temp);
 }
 
 /// Default Windows console helper callback that runs `asb-console-input.ps1` next to `bundle_path`.
@@ -739,22 +739,6 @@ fn install_mcode_signals(handle_signals: bool, disconnect: Rc<dyn Fn()>) -> Vec<
     handles
 }
 
-/// Formats an uncaught mcode CLI error with Bun's `error: ` prefix for plain errors and no prefix for system errors.
-fn format_mcode_cli_error(err: &io::Error) -> String {
-    let msg = err.to_string();
-    if !asb_core::process::error_code(err).is_empty()
-        || msg.split_once(": ").is_some_and(|(code, _)| {
-            code.starts_with('E')
-                && code.len() >= 2
-                && code.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
-        })
-    {
-        msg
-    } else {
-        format!("error: {msg}")
-    }
-}
-
 /// Production CLI entrypoint for an mcode Bridge process (`bundle_path` plus optional `["--keep", identity_json, pid_of_the_starter]`).
 pub async fn run_mcode_cli(bundle_path: &str, args: &[String]) -> i32 {
     let env = current_env();
@@ -762,7 +746,7 @@ pub async fn run_mcode_cli(bundle_path: &str, args: &[String]) -> i32 {
     let home = match home_dir() {
         Ok(h) => h,
         Err(err) => {
-            log_error(&format_mcode_cli_error(&err));
+            log_error(&format!("error: {err}"));
             return 1;
         }
     };
@@ -803,7 +787,7 @@ pub async fn run_mcode_cli(bundle_path: &str, args: &[String]) -> i32 {
     {
         Ok(f) => f,
         Err(err) => {
-            log_error(&format_mcode_cli_error(&err));
+            log_error(&format!("error: {err}"));
             return 1;
         }
     };
@@ -813,7 +797,7 @@ pub async fn run_mcode_cli(bundle_path: &str, args: &[String]) -> i32 {
     let binding = match McodeBinding::new(cfg) {
         Ok(b) => b,
         Err(err) => {
-            log_error(&format_mcode_cli_error(&err));
+            log_error(&format!("error: {err}"));
             return 1;
         }
     };
@@ -849,7 +833,7 @@ pub async fn run_mcode_cli(bundle_path: &str, args: &[String]) -> i32 {
     {
         Ok(()) => exit(0),
         Err(err) => {
-            log_error(&format_mcode_cli_error(&err));
+            log_error(&format!("error: {err}"));
             1
         }
     }

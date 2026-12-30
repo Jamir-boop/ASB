@@ -4,7 +4,6 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::future::Future;
 use std::io;
-use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::rc::Rc;
@@ -838,8 +837,7 @@ async fn run(io: &mut MainIo<'_>) -> Result<(), Failure> {
         fail(if error.kind() == io::ErrorKind::AddrInUse {
             format!("Port {port} is in use.")
         } else {
-            let address = runtime_text::address_text(SocketAddr::from(([127, 0, 0, 1], port)));
-            format!("Cannot start the connector: {}", runtime_text::listen_message(&error, &address))
+            format!("Cannot start the connector on port {port}: {error}")
         })
     })?;
     if let Some(Err(error)) = connector.events.as_ref().map(|events| events.start()) {

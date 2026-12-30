@@ -118,9 +118,7 @@ fn failed(prefix: &str, error: &io::Error) -> i32 {
 
 /// The scripts of these commands read the home folder before their first line, so its error has no prefix.
 fn home_or_end() -> String {
-    home_dir().unwrap_or_else(|error| {
-        program::uncaught(program::Origin::Exception, "SystemError [ERR_SYSTEM_ERROR]", &error.to_string())
-    })
+    home_dir().unwrap_or_else(|error| program::uncaught(program::Origin::Exception, "Error", &error.to_string()))
 }
 
 /// On this thread, which lives as long as the program: Linux ends the tray with the thread that started it.

@@ -234,7 +234,7 @@ async fn open_session(engine: &Engine<'_>, body: &Lossless, wait_seconds: u64) -
 
 /// `asb agent`. `args` are the words after it. It gives the exit code.
 pub fn main(args: &[String]) -> i32 {
-    let home = home_dir().unwrap_or_else(|error| uncaught("SystemError [ERR_SYSTEM_ERROR]", &error.to_string()));
+    let home = home_dir().unwrap_or_else(|error| uncaught("Error", &error.to_string()));
     let words: Vec<_> = args.iter().map(String::as_str).collect();
     let setup: fn(&[String], &HookSetup) -> io::Result<HookReply> = match words[..] {
         ["claude-wait"] => return hook_wait::main(hook_wait::Provider::Claude),

@@ -163,7 +163,7 @@ fn the_handler_is_cached_for_60_s_the_clock_expires_it_and_the_source_checks_cle
     invalidate_open_code_rune();
 }
 
-/// The inputs and results of `findOpenCodeRuneHandler` and `findDesktopAppId`: a file above the limits of Node.js is skipped.
+/// The inputs and results of `findOpenCodeRuneHandler` and `findDesktopAppId`: a file above the limit is skipped.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_desktop_file_or_a_default_list_with_no_end_is_skipped() {
@@ -184,13 +184,12 @@ fn a_desktop_file_or_a_default_list_with_no_end_is_skipped() {
     std::os::unix::fs::symlink("/dev/zero", &zero).unwrap();
     assert_eq!(find_open_code_rune_handler(&env, "/made-up/home", Linux), Some("opencode-rune"));
     fs::remove_file(&zero).unwrap();
-    // A file with the right first line and 600 MB more, or 2.2 GB more.
+    // A file with the right first line and 2.2 GB more.
     desktop_file(&data, "large", "MimeType=x-scheme-handler/codex;", "");
     assert_eq!(app().as_deref(), Some("large.desktop"));
-    for size in [600_000_000, 2_200_000_000] {
-        fs::File::options().write(true).open(at(&data, "applications/large.desktop")).unwrap().set_len(size).unwrap();
-        assert_eq!(app(), None, "{size}");
-    }
+    let large = fs::File::options().write(true).open(at(&data, "applications/large.desktop")).unwrap();
+    large.set_len(2_200_000_000).unwrap();
+    assert_eq!(app(), None);
     fs::remove_file(at(&data, "applications/large.desktop")).unwrap();
     // The first list has no end, and the second one names the default.
     for name in ["a", "b"] {

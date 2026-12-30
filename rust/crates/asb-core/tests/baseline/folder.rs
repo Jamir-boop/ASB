@@ -4,11 +4,11 @@
 
 use std::ffi::OsStr;
 use std::fs;
+use std::io::ErrorKind::{NotADirectory, NotFound};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::symlink;
 
 use asb_core::folder::{is_file, is_folder, read_dir_entries, read_dir_recursive, read_dir_sorted};
-use asb_core::process::error_code;
 
 use crate::support::at;
 
@@ -74,9 +74,10 @@ fn names_come_in_byte_order_with_the_type_of_the_entry_itself() {
         };
         assert_eq!(kind, expected, "{}", entry.name);
     }
-    for (path, code) in [(at(&folder, "none"), "ENOENT"), (at(&folder, "A"), "ENOTDIR"), (String::new(), "ENOENT")] {
-        assert_eq!(error_code(&read_dir_sorted(&path).unwrap_err()), code);
-        assert_eq!(error_code(&read_dir_entries(&path).unwrap_err()), code);
-        assert_eq!(error_code(&read_dir_recursive(&path).unwrap_err()), code);
+    for (path, kind) in [(at(&folder, "none"), NotFound), (at(&folder, "A"), NotADirectory), (String::new(), NotFound)]
+    {
+        assert_eq!(read_dir_sorted(&path).unwrap_err().kind(), kind);
+        assert_eq!(read_dir_entries(&path).unwrap_err().kind(), kind);
+        assert_eq!(read_dir_recursive(&path).unwrap_err().kind(), kind);
     }
 }

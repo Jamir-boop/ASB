@@ -299,7 +299,7 @@ fn a_phone_json_that_cannot_be_read_is_read_again_at_the_next_call() {
         std::fs::create_dir_all(&store.settings).unwrap();
         let gateway = store.gateway();
         let error = gateway.status().await.unwrap_err();
-        assert_eq!((error.status_code, &*error.message), (500, "EISDIR: illegal operation on a directory, read"));
+        assert!(error.status_code == 500 && error.message.starts_with("read"), "{}", error.message);
         std::fs::remove_dir(&store.settings).unwrap();
         store.write_settings(&saved(json!({ "port": 4700 })));
         assert_eq!(gateway.status().await.unwrap().port, 4700);
