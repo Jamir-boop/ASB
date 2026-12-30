@@ -10,7 +10,7 @@ use asb_core::path::win32;
 use asb_core::platform::{Env, Platform, env_text};
 use asb_core::process::{RunError, RunOptions, Runner};
 use asb_core::program;
-use asb_core::safe_file::create_private_dir_sync;
+use asb_core::safe_file::create_private_dir;
 use asb_engine::instance::ServiceRuntime;
 
 use crate::engine::{Detached, EngineTools, engine_log_path, keep_previous_log, open_log, stop_running};
@@ -43,7 +43,7 @@ pub fn writes_engine_log(env: &Env, is_terminal: bool) -> bool {
 
 /// The output of a Windows tray engine goes to its log, also the text of an error that ends the program.
 pub fn log_to_file(log: &str) -> io::Result<()> {
-    create_private_dir_sync(path::dirname(log))?;
+    create_private_dir(path::dirname(log))?;
     keep_previous_log(log);
     program::set_log_file(open_log(log, 0o666)?);
     Ok(())

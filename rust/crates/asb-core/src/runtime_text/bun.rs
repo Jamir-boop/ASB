@@ -12,7 +12,7 @@ use crate::js::{first_unit, utf16_len, utf16_slice};
 use crate::process::error_code;
 use crate::program::{self, Origin, Stream};
 use crate::runtime_text::uninterrupted;
-use crate::safe_file::{MakeDir, make_dir};
+pub use crate::safe_file::create_private_dir;
 
 /// `fetch` to a port where nothing listens.
 pub const FETCH_REFUSED: FixedError =
@@ -72,11 +72,6 @@ pub(super) fn quote(text: &str) -> String {
         }
     }
     quoted + "\""
-}
-
-/// `mkdirSync(folder, { recursive: true, mode: 0o700 })`
-pub fn create_private_dir(folder: impl AsRef<Path>) -> io::Result<()> {
-    make_dir(folder.as_ref(), 0o700, MakeDir::Bun)
 }
 
 /// `rmSync(file, { force })`

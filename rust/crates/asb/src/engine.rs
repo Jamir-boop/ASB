@@ -21,7 +21,7 @@ use asb_core::process::{
 use asb_core::program;
 use asb_core::resume::detach;
 use asb_core::runtime_text::{SystemCall as _, read_text, spawn_message};
-use asb_core::safe_file::create_private_dir_sync;
+use asb_core::safe_file::create_private_dir;
 use asb_engine::instance::{
     PreparedRuntime, RequestOptions, RuntimeHooks, ServiceRuntime, find_running_service, prepare_instance_runtime,
     protect_windows_folder, publish_instance_runtime, quit_marker_path, remove_instance_runtime, request_instance,
@@ -148,7 +148,7 @@ pub async fn run_engine(options: EngineRun) -> io::Result<()> {
     forget_malloc_env(&mut env);
     if platform.is_windows() {
         for folder in engine_folders(&env, platform, &home) {
-            create_private_dir_sync(&folder)?;
+            create_private_dir(&folder)?;
             protect_windows_folder(&folder, &env, &run_command, program::log_error);
         }
     }
@@ -489,7 +489,7 @@ pub async fn start_engine(tools: &EngineTools<'_>) -> io::Result<ServiceRuntime>
     let mut place = JOURNAL.to_owned();
     if !is_enabled || is_skipped {
         place = engine_log_path(tools.env, Platform::Linux, tools.home);
-        create_private_dir_sync(path::dirname(&place))?;
+        create_private_dir(path::dirname(&place))?;
         keep_previous_log(&place);
         let log = open_log(&place, 0o600)?;
         let set_by_user = |(name, _): &(&str, &str)| !tools.env.contains_key(*name);

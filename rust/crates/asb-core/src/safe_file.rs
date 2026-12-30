@@ -1,7 +1,6 @@
 //! Reads of files that other programs write, and private files of ASB that appear in one step.
 //! A `Platform` argument selects the Windows rules: no owner, no POSIX mode, and `lstat` in place of `O_NOFOLLOW`.
 
-use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::fmt;
 use std::fs::{self, File, Metadata, OpenOptions};
@@ -226,94 +225,19 @@ fn parent(file: &Path) -> &Path {
     }
 }
 
-/// `mkdir(folder, { recursive: true, mode })` of `node:fs/promises`. The mode of Node.js is `0o777`.
+/// Makes a folder and the parents that are not there, each with `mode`. A folder that is there keeps its mode.
 pub fn create_dir(folder: impl AsRef<Path>, mode: u32) -> io::Result<()> {
-    make_dir(folder.as_ref(), mode, MakeDir::Promise)
-}
-
-/// `mkdir(folder, { recursive: true, mode: 0o700 })` of `node:fs/promises`
-pub fn create_private_dir(folder: impl AsRef<Path>) -> io::Result<()> {
-    create_dir(folder, 0o700)
-}
-
-/// `mkdirSync(folder, { recursive: true, mode: 0o700 })` of Node.js, whose errors have the path of the whole folder. `runtime_text::bun` has the
-/// one of the Bridge.
-pub fn create_private_dir_sync(folder: impl AsRef<Path>) -> io::Result<()> {
-    make_dir(folder.as_ref(), 0o700, MakeDir::Sync)
-}
-
-/// The three calls make the same folders, but their errors differ.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum MakeDir {
-    Promise,
-    Sync,
-    Bun,
-}
-
-pub(crate) fn make_dir(whole: &Path, mode: u32, form: MakeDir) -> io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, mode);
     #[cfg(not(unix))]
     let _ = mode;
-    let builder = fs::DirBuilder::new();
-    #[cfg(unix)]
-    let builder = {
-        let mut builder = builder;
-        std::os::unix::fs::DirBuilderExt::mode(&mut builder, mode);
-        builder
-    };
-    // The folders that need their parent first. No recursion: a path has room for 2,000 folders, which is too much for the stack of a thread.
-    let mut waiting = Vec::new();
-    let mut folder = whole;
-    let mut result = uninterrupted(|| builder.create(folder));
-    while let (Err(error), Some(parent)) = (&result, cut_last_name(folder))
-        && error.kind() == ErrorKind::NotFound
-    {
-        waiting.push(folder);
-        folder = parent;
-        result = uninterrupted(|| builder.create(folder));
-    }
-    check_made_dir(result, folder, whole, !waiting.is_empty(), false, form)?;
-    while let Some(folder) = waiting.pop() {
-        check_made_dir(uninterrupted(|| builder.create(folder)), folder, whole, !waiting.is_empty(), true, form)?;
-    }
-    Ok(())
+    uninterrupted(|| builder.recursive(true).create(&folder)).with_path("mkdir", folder)
 }
 
-/// The result of one `mkdir`. `is_parent`: `folder` is a parent of the whole folder. `made_parent`: the parent of `folder` is new.
-fn check_made_dir(
-    result: io::Result<()>,
-    folder: &Path,
-    whole: &Path,
-    is_parent: bool,
-    made_parent: bool,
-    form: MakeDir,
-) -> io::Result<()> {
-    let Err(error) = result else { return Ok(()) };
-    let error = match error_code(&error).as_str() {
-        "EACCES" | "ENOENT" | "ENOSPC" | "ENOTDIR" | "EPERM" => error,
-        // Bun looks only at a folder that its first call finds.
-        "EEXIST" if form == MakeDir::Bun && (is_parent || made_parent) => return Ok(()),
-        code => match uninterrupted(|| fs::metadata(folder)) {
-            Ok(info) if info.is_dir() => return Ok(()),
-            // A parent that is no folder: a link to a file, and for `mkdir` also a link to a folder that is not there.
-            info if form != MakeDir::Bun
-                && is_parent
-                && code == "EEXIST"
-                && (info.is_ok() || form == MakeDir::Promise) =>
-            {
-                ErrorKind::NotADirectory.into()
-            }
-            Err(info_error) if form != MakeDir::Bun => info_error,
-            _ => error,
-        },
-    };
-    let names_whole = form == MakeDir::Sync || (form == MakeDir::Bun && made_parent);
-    Err(error).with_path("mkdir", if names_whole { whole } else { folder })
-}
-
-/// The path before the last separator, as text: `Path::parent` also drops a separator at the end, which the runtimes keep in their errors.
-fn cut_last_name(folder: &Path) -> Option<&Path> {
-    let Some(text) = folder.to_str() else { return folder.parent() };
-    text.rfind(std::path::is_separator).filter(|end| *end > 0).map(|end| Path::new(&text[..end]))
+/// `create_dir` with mode 0700.
+pub fn create_private_dir(folder: impl AsRef<Path>) -> io::Result<()> {
+    create_dir(folder, 0o700)
 }
 
 /// Creates a file that must not exist (flag `wx`).
@@ -541,69 +465,16 @@ pub fn copy_new(from: &Path, to: &Path) -> io::Result<()> {
     result
 }
 
-/// `rm(path, { recursive: true, force: true })` of `node:fs/promises`, with its calls and its errors. Tries `rmdir`
-/// first on folders; only after `ENOTEMPTY`, `EEXIST`, or (on Unix) `EPERM` does it `scandir`, remove each child, and
-/// `rmdir` again. Never follows a symbolic link. After an error it still deletes what is in the other folders, and the
-/// first error is the result.
+/// Deletes a file, a link, or a folder with its content. It is no error when the path is not there.
 pub fn remove_all(path: impl AsRef<Path>) -> io::Result<()> {
     let path = path.as_ref();
-    match uninterrupted(|| fs::symlink_metadata(path)) {
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
-        info => info.with_path("lstat", path)?,
-    };
-    let mut result = Ok(());
-    let mut keep_first = |error: io::Error| {
-        if result.is_ok() && error.kind() != ErrorKind::NotFound {
-            result = Err(error);
-        }
-    };
-    let mut waiting = VecDeque::from([path.to_path_buf()]);
-    // Each folder with content, after its parent.
-    let mut folders = Vec::new();
-    while let Some(entry) = waiting.pop_front() {
-        match remove_entry(&entry) {
-            Ok(None) => {}
-            Ok(Some(children)) => {
-                waiting.extend(children);
-                folders.push(entry);
-            }
-            Err(error) => keep_first(error),
-        }
-    }
-    // A folder that keeps something stays: its error comes after the one of its content.
-    for folder in folders.iter().rev() {
-        uninterrupted(|| fs::remove_dir(folder)).with_path("rmdir", folder).unwrap_or_else(&mut keep_first);
-    }
-    result
-}
-
-/// Deletes a file or an empty folder. The result is the content of a folder that is not empty.
-fn remove_entry(path: &Path) -> io::Result<Option<Vec<PathBuf>>> {
-    let mut unlinked = Ok(());
-    if !uninterrupted(|| fs::symlink_metadata(path)).is_ok_and(|info| info.is_dir()) {
-        unlinked = uninterrupted(|| fs::remove_file(path)).with_path("unlink", path);
-        // With these errors Node.js takes the file for a folder.
-        if !unlinked.as_ref().is_err_and(|error| matches!(&*error_code(error), "EISDIR" | "EPERM")) {
-            return unlinked.map(|()| None);
-        }
-    }
-    let Err(error) = uninterrupted(|| fs::remove_dir(path)) else { return Ok(None) };
-    match &*error_code(&error) {
-        "ENOTEMPTY" | "EEXIST" => {}
-        "EPERM" if cfg!(unix) => {}
-        "ENOTDIR" => return unlinked.map(|()| None),
-        _ => return Err(error).with_path("rmdir", path),
-    }
-    // `folder` gives the names as text, and an entry whose name is not UTF-8 would stay. The order is the one of `folder`.
-    #[allow(clippy::disallowed_methods)]
-    let children = uninterrupted(|| {
-        fs::read_dir(path).and_then(|entries| entries.map(|entry| Ok(entry?.path())).collect::<io::Result<Vec<_>>>())
+    let removed = uninterrupted(|| fs::symlink_metadata(path)).and_then(|info| {
+        if info.is_dir() || info.is_symlink() { fs::remove_dir_all(path) } else { fs::remove_file(path) }
     });
-    let mut children = children.with_path("scandir", path)?;
-    if cfg!(unix) {
-        children.sort_unstable();
+    match removed {
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+        removed => removed.with_path("rm", path),
     }
-    Ok(Some(children))
 }
 
 /// The bytes of an install file (`contents` of `scripts/asb-package.mjs`), or `None` when it is missing. A link, a folder, and a pipe are refused.
@@ -704,5 +575,28 @@ mod package_helpers_tests {
             let through = format!("ASB will not write through a linked or non-directory path: {}", at("linked"));
             assert_eq!(text(safe_parents(&at("linked/missing/file"))), through);
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn each_new_folder_is_private_and_a_delete_does_not_follow_a_link() {
+        let folder = tempfile::tempdir().unwrap();
+        let at = |part: &str| folder.path().join(part);
+        create_private_dir(at("new/private")).unwrap();
+        create_private_dir(at("new/private")).unwrap();
+        for part in ["new", "new/private"] {
+            assert_eq!(mode(&fs::metadata(at(part)).unwrap()), 0o700, "{part}");
+        }
+        fs::create_dir(at("kept")).unwrap();
+        fs::write(at("kept/file"), "x").unwrap();
+        std::os::unix::fs::symlink(at("kept"), at("new/private/link")).unwrap();
+        std::os::unix::fs::symlink(at("kept"), at("link")).unwrap();
+        for part in ["new", "link", "missing"] {
+            remove_all(at(part)).unwrap();
+            assert!(fs::symlink_metadata(at(part)).is_err(), "{part}");
+        }
+        assert!(at("kept/file").exists());
+        remove_all(at("kept/file")).unwrap();
+        assert!(!at("kept/file").exists());
     }
 }
