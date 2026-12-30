@@ -1,17 +1,11 @@
 # ASB 2.0 in Rust
 
-A port of ASB 1.26.0 with the same behavior. The JavaScript and Python code of the release 1.26.0 is the specification, also where it has a bug. In this
-file, "the baseline" is that release, and a name such as `src/<name>.mjs` is a file of it.
+ASB 2.0.0 was made as a port of ASB 1.26.0 (JavaScript and Python) with the same behavior, and thousands of recorded answers of that release proved it.
+That work is done: this code is now the specification, and a wanted change needs no equality with 1.26.0. In this file and in comments, "the baseline" is
+the release 1.26.0, and a name such as `src/<name>.mjs` is a file of it.
 
-## The baseline
-
-The Git history of this repository starts at 2.0.0, so the baseline comes from the release `v1.26.0`: get its source archive
-(`https://github.com/Jamir-boop/ASB/archive/refs/tags/v1.26.0.tar.gz`), unpack it outside this repository, and run `bun install --frozen-lockfile` in its folder
-`bridge`. Then set `ASB_BASELINE` to its full path.
-
-- The answers of the baseline are in `crates/*/tests/fixtures/*.json`. The script `make-*.mjs` or `make-*.py` beside a file makes it again, and its first lines show how.
-- The ignored tests run the baseline beside the port: `cargo test -p <crate> -- --ignored`.
-- `android/app/src/test/resources/pet-motion.json` comes from the port: `ASB_UPDATE_PET_FIXTURE=1 cargo test -p asb-client --test pet_motion`.
+The JSON files in `crates/*/tests/fixtures/` are small tables of inputs and results. Edit them by hand when a behavior changes.
+`android/app/src/test/resources/pet-motion.json` comes from this code: `ASB_UPDATE_PET_FIXTURE=1 cargo test -p asb-client --test pet_motion`.
 
 ## Layout
 
@@ -70,15 +64,11 @@ ASB_TEST_DISPOSABLE_DISPLAY=1 xvfb-run -a -s '-screen 0 1920x1200x24 -noreset' p
    `gh run download <run ID> --name release --dir <new folder>`. That run made the RPMs too and installed its packages in the images. Do not mix
    them with the files of `../dist`, because `SHA256SUMS` and `PKGBUILD` have the hashes of their own build.
 
-## Port a module
+## Write a module
 
-- `src/<name>.mjs` becomes `<name>` with underscores. A function keeps its name in snake case.
-- `test/<name>.test.mjs` becomes `tests/baseline/<name>.rs` of the crate, with a `mod` line in `tests/baseline/main.rs`. Each `test()` keeps its name,
-  in snake case, and its cases. The first comment of the file names the tests that are in another place.
+- The tests of a module are in `tests/baseline/<name>.rs` of its crate, with a `mod` line in `tests/baseline/main.rs`.
 - Tests use made-up data in a temporary folder. The Windows code takes the platform, the environment, and the program runner as arguments,
   so its tests run on Linux.
-- For a function with many possible inputs, let the baseline answer: add a table to `crates/asb-core/tests/fixtures/make-node-values.mjs`, make
-  `node-values.json` again, and compare it in `tests/baseline/node_values.rs`. The first lines of the script show how to run a longer check.
 
 Use these in place of the usual Rust functions, because the results differ:
 
