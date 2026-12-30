@@ -3,7 +3,9 @@
 use std::pin::pin;
 
 use asb_core::js::Lossless;
-use asb_core::requests::{RequestKind, answers_for, checked_approval, checked_decision, checked_questions};
+use asb_core::requests::{
+    CODEX_FIRST_MS, RequestKind, answers_for, checked_approval, checked_decision, checked_questions,
+};
 use asb_engine::questions::RequestAnswer;
 
 use super::*;
@@ -241,10 +243,15 @@ fn a_wait_opens_regardless_of_switches_and_needs_a_body_with_exactly_one_kind() 
             (with(json!({ "question": { "questions": questions() } })), "Invalid approval."),
             (with(json!({ "approval": extra })), "Invalid approval."),
             (with(json!({ "approval": untitled })), "Invalid approval."),
+            (with(json!({ "closeBeforeCodexHookEnds": false })), "Invalid approval."),
             (json!({ "provider": "claude", "sessionKey": "one" }), "Invalid question."),
             (json!({ "sessionId": "one", "questions": questions() }), "Invalid question."),
             (
                 json!({ "provider": "claude", "sessionKey": "one", "question": { "questions": questions(), "extra": 1 } }),
+                "Invalid question.",
+            ),
+            (
+                json!({ "provider": "codex", "sessionKey": "one", "question": { "questions": questions() }, "closeBeforeCodexHookEnds": true }),
                 "Invalid question.",
             ),
         ] {
@@ -280,6 +287,25 @@ fn codex_approvals_open_without_a_recently_seen_phone_while_phone_approval_recen
         engine.fakes.turn("seen", true);
         assert!(!engine.server.phone_approval_recently_seen().await.unwrap());
         assert_eq!(engine.ask(&tool("codex", "one")).await["wait"], true);
+    });
+}
+
+/// The app-server approvals of ASB Bridge have a PC dialog that stays open; the hook has none.
+#[test]
+fn only_a_codex_approval_of_the_hook_closes_by_itself() {
+    run(async {
+        let engine = start("questions").await;
+        let mut of_hook = tool("codex", "one");
+        of_hook["closeBeforeCodexHookEnds"] = true.into();
+        let id = engine.open(&of_hook).await;
+        assert!(engine.is_open("codex", "one"));
+        engine.time(CODEX_FIRST_MS).await;
+        assert_eq!(engine.wait(&id).await, json!({ "state": "closed" }));
+        let id = engine.open(&tool("codex", "one")).await;
+        engine.time(CODEX_FIRST_MS + 100).await;
+        assert!(engine.is_open("codex", "one"));
+        assert!(engine.requests().answer(&id, decision()));
+        assert_eq!(engine.wait(&id).await, json!({ "state": "answered", "decision": "allow" }));
     });
 }
 

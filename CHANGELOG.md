@@ -15,6 +15,7 @@ ASB has its own release series.
 - Changed: ASB no longer refuses a phone message or next-step answer to a live Claude session because it cannot type into it. It then sends the text as an unlabeled message from `user`, as on Windows. Before, Linux and macOS showed `This session cannot take typing from the phone.`
 - Removed: the move from the old plugin `claude-uds-bridge`, the checks for Bun in `asb doctor` and `asb bridge status`, and the support for group members older than ASB 2.0.0. If you update from ASB 1.x, update each machine of the group, and run `asb bridge install`: a plugin of 1.x still starts with Bun until then.
 - Fixed: the engine follows a change of the system time zone without a restart.
+- Fixed: the card of a Codex approval from the Codex app-server stays open until you answer it on the PC, the board, or the phone. Before, it closed after 28 s while the PC dialog still waited.
 
 **Android app:**
 

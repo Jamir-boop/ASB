@@ -41,6 +41,8 @@ struct Wanted {
     approval: Option<Lossless>,
     /// OpenCode checks first, so it does not read the session context for a request that stays on the PC.
     is_check: bool,
+    /// Only the Codex hook asks for it: the approvals of the Codex app-server have a PC dialog that stays open.
+    closes_before_codex_hook_ends: bool,
 }
 
 /// `/^[A-Za-z0-9_-]{1,128}$/`
@@ -57,6 +59,7 @@ fn wanted_of(body: &Lossless, is_claude: bool) -> Option<Wanted> {
             questions: body.get("questions").cloned(),
             approval: None,
             is_check: false,
+            closes_before_codex_hook_ends: false,
         });
     }
     let provider = text_of(body.get("provider")).filter(|provider| PROVIDERS.contains(&provider.as_str()))?;
@@ -65,7 +68,9 @@ fn wanted_of(body: &Lossless, is_claude: bool) -> Option<Wanted> {
     let is_check = has_keys(body, &["checkApproval", "provider", "sessionKey"], &[])
         && provider == "opencode"
         && is_true(body.get("checkApproval"));
-    if !is_question && !is_check && !has_keys(body, &["approval", "provider", "sessionKey"], &[]) {
+    let is_approval = has_keys(body, &["approval", "provider", "sessionKey"], &["closeBeforeCodexHookEnds"])
+        && has_good_flags(body, &["closeBeforeCodexHookEnds"]);
+    if !is_question && !is_check && !is_approval {
         return None;
     }
     let questions = question.and_then(|question| question.get("questions").cloned());
@@ -75,6 +80,7 @@ fn wanted_of(body: &Lossless, is_claude: bool) -> Option<Wanted> {
         questions,
         approval: body.get("approval").cloned(),
         is_check,
+        closes_before_codex_hook_ends: is_true(body.get("closeBeforeCodexHookEnds")),
     })
 }
 
@@ -189,7 +195,7 @@ impl Inner {
             Ok(false) => return Answer::json(200, &json!({ "wait": false })),
             Err(error) => return request_error(&error),
         }
-        let Wanted { provider, session_key, questions, approval, is_check } = wanted;
+        let Wanted { provider, session_key, questions, approval, is_check, closes_before_codex_hook_ends } = wanted;
         if is_check {
             return Answer::json(200, &json!({ "wait": requests.can_open(&provider, &session_key) }));
         }
@@ -197,6 +203,9 @@ impl Inner {
             Ok(id) => id,
             Err(error) => return request_error(&error),
         };
+        if closes_before_codex_hook_ends {
+            requests.close_before_codex_hook_ends(&id);
+        }
         if let (Some(watch_agy), Some(approval), "antigravity") = (&self.options.watch_agy, &approval, &*provider) {
             // The watch of an older request with this ID ends first.
             drop(self.agy_watches.borrow_mut().remove(&id));

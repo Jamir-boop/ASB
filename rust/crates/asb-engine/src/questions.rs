@@ -334,28 +334,33 @@ impl RequestStore {
             created_at_ms: now_ms,
             is_on_screen: Cell::new((provider == "antigravity" && is_approval).then_some(false)),
         });
-        let has_deadline = provider == "codex" && is_approval;
-        let deadline_timer = has_deadline.then(|| {
-            let (store, request_id) = (Rc::downgrade(&self.0), request.request_id.clone());
-            timer(milliseconds(CODEX_FIRST_MS), move || {
-                if let Some(store) = store.upgrade() {
-                    Self(store).end(&request_id, WaitReply::Closed);
-                }
-            })
-        });
         self.0.records.borrow_mut().push(Record {
             request: request.clone(),
             last_wait_at_ms: now_ms,
             was_pending: false,
             was_replaced: false,
-            deadline_at_ms: has_deadline.then_some(now_ms + CODEX_FIRST_MS),
+            deadline_at_ms: None,
             end: None,
             waiters: Vec::new(),
             socket_timer: None,
-            deadline_timer,
+            deadline_timer: None,
         });
         self.changed(&request);
         Ok(request.request_id.clone())
+    }
+
+    /// Codex shows no dialog while its hook runs, and the hook gives up after 30 s: its card closes before that, so no answer is lost.
+    pub fn close_before_codex_hook_ends(&self, request_id: &str) {
+        let (store, id) = (Rc::downgrade(&self.0), request_id.to_owned());
+        let close = move || {
+            if let Some(store) = store.upgrade() {
+                Self(store).end(&id, WaitReply::Closed);
+            }
+        };
+        self.with(request_id, |record| {
+            record.deadline_at_ms = Some(record.request.created_at_ms + CODEX_FIRST_MS);
+            record.deadline_timer = Some(timer(milliseconds(CODEX_FIRST_MS), close));
+        });
     }
 
     /// Holds a client until the request ends, at most `max_ms`. `gone` ends when the client closed its socket: the wait then ends early, and with no next

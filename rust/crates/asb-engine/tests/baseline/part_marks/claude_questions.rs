@@ -74,6 +74,13 @@ impl Phone {
         self.try_hold(provider, session, approval(json!({}))).unwrap()
     }
 
+    /// Opens an approval of the Codex hook.
+    fn hold_for_codex_hook(&self, session: &str) -> String {
+        let id = self.hold("codex", session);
+        self.close_before_codex_hook_ends(&id);
+        id
+    }
+
     /// The reply of a wait that the client holds for `max_ms`.
     async fn poll(&self, id: &str, max_ms: i64) -> Option<WaitReply> {
         Some(self.wait(id, max_ms, pending())?.await)
@@ -530,25 +537,25 @@ fn codex_expires_in_28_s_on_answer_poll_and_list_reads_without_waiting_for_a_swe
         let clock = TestClock::at(NOW);
         let store = Phone(RequestStore::new(clock.clock(), SOCKET_GRACE));
         let wait = |ms: i64| clock.set(clock.now() + ms);
-        let answered = store.hold("codex", "s");
+        let answered = store.hold_for_codex_hook("s");
         wait(CODEX_FIRST_MS - 100);
         assert!(store.answer(&answered, decide(Decision::Allow)));
         assert_eq!(store.state(&answered).await, Some("answered"));
         // No list read or sweep before the late answer, poll, or list read.
-        let late = store.hold("codex", "s");
+        let late = store.hold_for_codex_hook("s");
         wait(CODEX_FIRST_MS + 100);
         assert!(!store.answer(&late, decide(Decision::Allow)));
         assert_eq!(store.state(&late).await, Some("closed"));
-        let polled = store.hold("codex", "s");
+        let polled = store.hold_for_codex_hook("s");
         wait(CODEX_FIRST_MS + 100);
         assert_eq!(store.state(&polled).await, Some("closed"));
-        let listed = store.hold("codex", "s");
+        let listed = store.hold_for_codex_hook("s");
         wait(CODEX_FIRST_MS + 100);
         assert!(store.open_requests().is_empty());
         assert_eq!(store.state(&listed).await, Some("closed"));
         // The timer ends a held wait.
         let store = Phone::new();
-        let id = store.hold("codex", "s");
+        let id = store.hold_for_codex_hook("s");
         sleep_ms(CODEX_FIRST_MS - 100).await;
         let held = store.wait(&id, MAX_WAIT_MS, pending()).unwrap();
         sleep_ms(101).await;
@@ -588,7 +595,7 @@ fn codex_alone_sends_one_change_per_open_answer_and_close() {
         assert_eq!(count.get(), 2);
         for end in ["close", "deadline", "gone"] {
             count.set(0);
-            let id = store.hold("codex", "s");
+            let id = if end == "deadline" { store.hold_for_codex_hook("s") } else { store.hold("codex", "s") };
             assert_eq!(count.get(), 1, "{end}");
             match end {
                 "close" => {

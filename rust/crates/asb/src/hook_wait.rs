@@ -221,7 +221,9 @@ impl<'a> Request<'a> {
             (None, Provider::Claude) => ("approval", claude_approval(hook)?),
             (None, Provider::Codex) => ("approval", codex_approval(hook)?),
         };
-        let body = object([("provider", text_of(provider.name())), ("sessionKey", session.clone().into()), part]);
+        let limit = (provider == Provider::Codex).then_some(("closeBeforeCodexHookEnds", Lossless::Bool(true)));
+        let fields = [("provider", text_of(provider.name())), ("sessionKey", session.clone().into()), part];
+        let body = object(fields.into_iter().chain(limit));
         Some((Self { provider, hook, questions }, body))
     }
 

@@ -212,7 +212,7 @@ fn codex_decisions_have_the_exact_output_and_only_the_approval_fields_go_to_the_
     let shown = |label: &str, text: &Value| json!({ "label": label, "text": text, "mono": true });
     let display = [shown("Command", &input["tool_input"]["command"]), shown("Folder", &input["cwd"])];
     let approval = json!({ "kind": "tool", "title": "Allow a shell command?", "note": true, "display": display });
-    let body = json!({ "provider": "codex", "sessionKey": input["session_id"], "approval": approval });
+    let body = json!({ "provider": "codex", "sessionKey": input["session_id"], "approval": approval, "closeBeforeCodexHookEnds": true });
     for (end, expected) in [
         (json!({ "state": "answered", "decision": "allow" }), decision(ALLOW)),
         (json!({ "state": "answered", "decision": "allow_always" }), decision(ALLOW)),
@@ -250,7 +250,8 @@ fn codex_accepts_non_bash_tools_and_sanitizes_long_or_hidden_inputs() {
                 { "label": "Input", "text": "path, limit", "mono": false }
             ],
             "note": true
-        }
+        },
+        "closeBeforeCodexHookEnds": true
     });
     assert_eq!(home.requests(), wait_requests(expected_read));
 
@@ -271,7 +272,8 @@ fn codex_accepts_non_bash_tools_and_sanitizes_long_or_hidden_inputs() {
             "title": "Allow a shell command?",
             "display": [{ "label": "Command", "text": format!("safe{}…", "x".repeat(15_995)), "mono": true }],
             "note": true
-        }
+        },
+        "closeBeforeCodexHookEnds": true
     });
     assert_eq!(home.requests(), wait_requests(expected_bash));
 }
