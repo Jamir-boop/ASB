@@ -4,7 +4,7 @@
 pub mod inputs;
 
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::io;
 use std::rc::Rc;
 use std::sync::LazyLock;
@@ -16,7 +16,8 @@ use asb_core::process::random_uuid;
 use asb_core::runtime_text::ABORTED;
 use indexmap::IndexMap;
 use serde_json::json;
-use tokio::sync::{Notify, oneshot};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, ReadHalf, WriteHalf, split};
+use tokio::sync::{mpsc, oneshot};
 use tokio::task::{AbortHandle, spawn_local};
 use tokio::time::{Instant, sleep, sleep_until, timeout};
 
@@ -150,79 +151,6 @@ fn aborted_error() -> io::Error {
     io::Error::new(io::ErrorKind::TimedOut, ABORTED.message)
 }
 
-#[cfg(unix)]
-mod io_split {
-    use std::io;
-    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-    use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
-
-    use crate::sockets::ClientConnection;
-
-    pub type ReadEnd = OwnedReadHalf;
-    pub type WriteEnd = OwnedWriteHalf;
-
-    pub fn split_conn(stream: ClientConnection) -> (ReadEnd, WriteEnd) {
-        stream.into_split()
-    }
-
-    pub fn try_write_end(w: &WriteEnd, buf: &[u8]) -> io::Result<usize> {
-        w.try_write(buf)
-    }
-
-    pub async fn writable_end(w: &WriteEnd) -> io::Result<()> {
-        w.writable().await
-    }
-
-    pub async fn shutdown_end(w: &mut WriteEnd) {
-        let _ = w.shutdown().await;
-    }
-
-    pub async fn read_end(r: &mut ReadEnd, buf: &mut [u8]) -> io::Result<usize> {
-        r.read(buf).await
-    }
-}
-
-#[cfg(windows)]
-mod io_split {
-    use std::io;
-    use std::rc::Rc;
-
-    use crate::sockets::ClientConnection;
-
-    pub type ReadEnd = Rc<ClientConnection>;
-    pub type WriteEnd = Rc<ClientConnection>;
-
-    pub fn split_conn(stream: ClientConnection) -> (ReadEnd, WriteEnd) {
-        let rc = Rc::new(stream);
-        (Rc::clone(&rc), rc)
-    }
-
-    pub fn try_write_end(w: &WriteEnd, buf: &[u8]) -> io::Result<usize> {
-        w.try_write(buf)
-    }
-
-    pub async fn writable_end(w: &WriteEnd) -> io::Result<()> {
-        w.writable().await
-    }
-
-    pub async fn shutdown_end(_w: &mut WriteEnd) {}
-
-    pub async fn read_end(r: &mut ReadEnd, buf: &mut [u8]) -> io::Result<usize> {
-        loop {
-            r.readable().await?;
-            match r.try_read(buf) {
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock => continue,
-                other => return other,
-            }
-        }
-    }
-}
-
-enum OutMsg {
-    Bytes(Vec<u8>, usize),
-    End,
-}
-
 type PendingPacket = oneshot::Sender<Result<Lossless, DeliveryError>>;
 type SnapshotWaiter = oneshot::Sender<Result<Lossless, DeliveryError>>;
 
@@ -244,10 +172,8 @@ struct Inner {
     refreshing: Cell<bool>,
     dirty: Cell<bool>,
     destroyed: Cell<bool>,
-    write_ended: Cell<bool>,
-    writer: RefCell<Option<io_split::WriteEnd>>,
-    write_queue: RefCell<VecDeque<OutMsg>>,
-    write_notify: Rc<Notify>,
+    /// The frames for `write_loop`. `None` before the connect and after the last frame.
+    frames: RefCell<Option<mpsc::UnboundedSender<Vec<u8>>>>,
     read_abort: RefCell<Option<AbortHandle>>,
     write_abort: RefCell<Option<AbortHandle>>,
 }
@@ -284,8 +210,7 @@ impl Inner {
         if let Some(h) = self.write_abort.borrow_mut().take() {
             h.abort();
         }
-        self.write_queue.borrow_mut().clear();
-        let _ = self.writer.borrow_mut().take();
+        self.frames.take();
         self.fail(&DeliveryError::Failed(io::Error::other("Desktop IPC disconnected; delivery may be unknown")));
         let this = Rc::clone(self);
         spawn_local(async move {
@@ -293,10 +218,7 @@ impl Inner {
         });
     }
 
-    fn write_packet(self: &Rc<Self>, packet: &Lossless) -> Result<(), DeliveryError> {
-        if self.destroyed.get() || self.write_ended.get() {
-            return Err(DeliveryError::Failed(io::Error::other("Desktop IPC is closed")));
-        }
+    fn write_packet(&self, packet: &Lossless) -> Result<(), DeliveryError> {
         let body = js::stringify_lossless(packet);
         let body_bytes = body.as_bytes();
         let len = u32::try_from(body_bytes.len())
@@ -305,40 +227,11 @@ impl Inner {
         frame.extend_from_slice(&len.to_le_bytes());
         frame.extend_from_slice(body_bytes);
 
-        let queue_empty = self.write_queue.borrow().is_empty();
-        if queue_empty {
-            let attempt = {
-                let guard = self.writer.borrow();
-                let Some(w) = guard.as_ref() else {
-                    return Err(DeliveryError::Failed(io::Error::other("Desktop IPC is closed")));
-                };
-                io_split::try_write_end(w, &frame)
-            };
-            match attempt {
-                Ok(n) if n == frame.len() => return Ok(()),
-                Ok(n) => {
-                    self.write_queue.borrow_mut().push_back(OutMsg::Bytes(frame, n));
-                    self.write_notify.notify_one();
-                    return Ok(());
-                }
-                Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
-                    self.write_queue.borrow_mut().push_back(OutMsg::Bytes(frame, 0));
-                    self.write_notify.notify_one();
-                    return Ok(());
-                }
-                Err(err) => {
-                    let wrapped = DeliveryError::Failed(call_error("write", &err));
-                    self.destroy(Some(clone_error(&wrapped)));
-                    return Err(wrapped);
-                }
-            }
-        }
-        self.write_queue.borrow_mut().push_back(OutMsg::Bytes(frame, 0));
-        self.write_notify.notify_one();
-        Ok(())
+        let sent = self.frames.borrow().as_ref().is_some_and(|frames| frames.send(frame).is_ok());
+        if sent { Ok(()) } else { Err(DeliveryError::Failed(io::Error::other("Desktop IPC is closed"))) }
     }
 
-    fn follow(self: &Rc<Self>, following: bool) -> Result<(), DeliveryError> {
+    fn follow(&self, following: bool) -> Result<(), DeliveryError> {
         let target_ids = match self.owner_id.borrow().as_ref() {
             Some(owner) => json!([owner]),
             None => json!([null]),
@@ -409,10 +302,7 @@ impl DesktopConnection {
             refreshing: Cell::new(false),
             dirty: Cell::new(false),
             destroyed: Cell::new(false),
-            write_ended: Cell::new(false),
-            writer: RefCell::new(None),
-            write_queue: RefCell::new(VecDeque::new()),
-            write_notify: Rc::new(Notify::new()),
+            frames: RefCell::new(None),
             read_abort: RefCell::new(None),
             write_abort: RefCell::new(None),
         })))
@@ -464,11 +354,11 @@ impl DesktopConnection {
     }
 
     fn attach_stream(&self, stream: ClientConnection) {
-        let (reader, writer) = io_split::split_conn(stream);
-        self.0.writer.replace(Some(writer));
+        let (reader, writer) = split(stream);
+        let (frames, queue) = mpsc::unbounded_channel();
+        self.0.frames.replace(Some(frames));
 
-        let inner_w = Rc::clone(&self.0);
-        let w_handle = spawn_local(write_loop(inner_w)).abort_handle();
+        let w_handle = spawn_local(write_loop(Rc::clone(&self.0), writer, queue)).abort_handle();
         self.0.write_abort.replace(Some(w_handle));
 
         let conn_r = self.clone();
@@ -823,22 +713,26 @@ impl DesktopConnection {
             self.0.destroy(Some(DeliveryError::Failed(io::Error::other("Desktop probe timed out"))));
             return;
         }
-        if !self.0.destroyed.get() && !self.0.write_ended.get() {
-            if self.0.owner_id.borrow().is_some() {
-                let _ = self.0.follow(false);
-            }
-            if !self.0.destroyed.get() && !self.0.write_ended.replace(true) {
-                self.0.write_queue.borrow_mut().push_back(OutMsg::End);
-                self.0.write_notify.notify_one();
-                let weak = Rc::downgrade(&self.0);
-                spawn_local(async move {
-                    sleep(Duration::from_millis(250)).await;
-                    if let Some(inner) = weak.upgrade() {
-                        inner.destroy(None);
-                    }
-                });
-            }
+        if self.0.read_abort.borrow().is_none() {
+            // Not connected yet, or not any more.
+            self.0.destroy(None);
+            return;
         }
+        if self.0.frames.borrow().is_none() {
+            return;
+        }
+        if self.0.owner_id.borrow().is_some() {
+            let _ = self.0.follow(false);
+        }
+        // `write_loop` still writes the frames that wait.
+        self.0.frames.take();
+        let weak = Rc::downgrade(&self.0);
+        spawn_local(async move {
+            sleep(Duration::from_millis(250)).await;
+            if let Some(inner) = weak.upgrade() {
+                inner.destroy(None);
+            }
+        });
     }
 }
 
@@ -856,87 +750,21 @@ impl PathKeyExt for Lossless {
     }
 }
 
-async fn write_loop(inner: Rc<Inner>) {
-    let notify = Rc::clone(&inner.write_notify);
-    loop {
-        let front_kind = match inner.write_queue.borrow().front() {
-            None => None,
-            Some(OutMsg::End) => Some(true),
-            Some(OutMsg::Bytes(_, _)) => Some(false),
-        };
-        let Some(is_end) = front_kind else {
-            notify.notified().await;
-            continue;
-        };
-        if is_end {
-            let writer = inner.writer.borrow_mut().take();
-            if let Some(mut w) = writer {
-                io_split::shutdown_end(&mut w).await;
-            }
-            let _ = inner.write_queue.borrow_mut().pop_front();
+async fn write_loop(
+    inner: Rc<Inner>,
+    mut writer: WriteHalf<ClientConnection>,
+    mut frames: mpsc::UnboundedReceiver<Vec<u8>>,
+) {
+    while let Some(frame) = frames.recv().await {
+        if let Err(error) = writer.write_all(&frame).await {
+            inner.destroy(Some(DeliveryError::Failed(call_error("write", &error))));
             return;
         }
-        // Keep the front frame in `write_queue` until every byte is written so concurrent
-        // `write_packet` and `close` calls queue behind it instead of seeing an empty queue with no writer.
-        loop {
-            let step = {
-                let queue = inner.write_queue.borrow();
-                let Some(OutMsg::Bytes(bytes, offset)) = queue.front() else {
-                    break;
-                };
-                if *offset >= bytes.len() {
-                    drop(queue);
-                    let _ = inner.write_queue.borrow_mut().pop_front();
-                    break;
-                }
-                let guard = inner.writer.borrow();
-                let Some(w) = guard.as_ref() else { return };
-                io_split::try_write_end(w, &bytes[*offset..])
-            };
-            match step {
-                Ok(0) => {
-                    inner
-                        .destroy(Some(DeliveryError::Failed(io::Error::new(io::ErrorKind::BrokenPipe, "write EPIPE"))));
-                    return;
-                }
-                Ok(n) => {
-                    let done = {
-                        let mut queue = inner.write_queue.borrow_mut();
-                        match queue.front_mut() {
-                            Some(OutMsg::Bytes(bytes, offset)) => {
-                                *offset += n;
-                                *offset >= bytes.len()
-                            }
-                            _ => false,
-                        }
-                    };
-                    if done {
-                        let _ = inner.write_queue.borrow_mut().pop_front();
-                        break;
-                    }
-                }
-                Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
-                    let Some(w) = inner.writer.borrow_mut().take() else { return };
-                    let wait_res = io_split::writable_end(&w).await;
-                    if inner.destroyed.get() {
-                        return;
-                    }
-                    inner.writer.replace(Some(w));
-                    if let Err(err) = wait_res {
-                        inner.destroy(Some(DeliveryError::Failed(call_error("write", &err))));
-                        return;
-                    }
-                }
-                Err(err) => {
-                    inner.destroy(Some(DeliveryError::Failed(call_error("write", &err))));
-                    return;
-                }
-            }
-        }
     }
+    let _ = writer.shutdown().await;
 }
 
-async fn read_loop(conn: DesktopConnection, mut reader: io_split::ReadEnd) {
+async fn read_loop(conn: DesktopConnection, mut reader: ReadHalf<ClientConnection>) {
     let mut header = [0u8; 4];
     let mut header_bytes = 0usize;
     let mut frame_length = 0usize;
@@ -944,7 +772,7 @@ async fn read_loop(conn: DesktopConnection, mut reader: io_split::ReadEnd) {
     let mut chunk = vec![0u8; DESKTOP_READ_BYTES];
 
     loop {
-        let n = match io_split::read_end(&mut reader, &mut chunk).await {
+        let n = match reader.read(&mut chunk).await {
             Ok(0) => {
                 conn.0.destroy(None);
                 return;
