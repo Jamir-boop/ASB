@@ -222,7 +222,8 @@ fn the_peer_client_pins_the_server_certificate_sends_its_own_and_limits_replies(
         })
         .await;
         let kept = KeptConnections::default();
-        let options = server.options();
+        // Only `/slow` tests a time limit.
+        let options = Options { timeout: MS(30_000), ..server.options() };
         let reply =
             request(&kept, "/peer/v1/hello", None, &Options { etag: "\"e0\"", ..options.clone() }).await.unwrap();
         assert_eq!((reply.status, &*reply.etag, &*reply.address), (200, "\"e1\"", "127.0.0.1"));
@@ -251,7 +252,7 @@ fn the_peer_client_pins_the_server_certificate_sends_its_own_and_limits_replies(
         assert_eq!(request(&kept, "/large", None, &options).await.unwrap_err().code, "too-large");
         // The activity request takes more: a reply of 5 MiB after gunzip passes there and is too large for the default.
         let activity = "/peer/v1/activity?period=7d";
-        let large = Options { max_bytes: 16 * 1024 * 1024, timeout: MS(30_000), ..options.clone() };
+        let large = Options { max_bytes: 16 * 1024 * 1024, ..options.clone() };
         let body = request(&kept, activity, None, &large).await.unwrap().body;
         assert_eq!(body.to_value().as_str().unwrap().len(), 5 * 1024 * 1024);
         assert_eq!(request(&kept, activity, None, &options).await.unwrap_err().code, "too-large");
