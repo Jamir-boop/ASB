@@ -7,7 +7,6 @@ use std::io;
 use std::process::Command;
 use std::time::Duration;
 
-use asb_core::js;
 use asb_core::linux_system::package_program;
 use asb_core::platform::Platform;
 use serde_json::Value;
@@ -22,7 +21,7 @@ pub const NO_WINDOW_CODE: i32 = 3;
 pub const LAUNCHER_WAIT: Duration = Duration::from_secs(30);
 
 const CANNOT_OPEN: &str = "ASB cannot open its window.";
-const NO_PAIRING_LINK: &str = "ASB cannot make a pairing link.";
+pub const NO_PAIRING_LINK: &str = "ASB cannot make a pairing link.";
 const REPEATED_FAILURES: &str = "ASB stopped after repeated failures.";
 const MOST_FAILURES: usize = 5;
 /// 10 minutes in the ticks of `System::local_time`
@@ -110,7 +109,7 @@ pub const MENU: [Option<(&str, Item)>; 6] = [
 pub trait System {
     /// The clock of the PC in its time zone, in units of 100 ns
     fn local_time(&self) -> i64;
-    /// A POST to the engine. The value of a reply that is no JSON is its text. The error is the body of a refusal, else empty.
+    /// A POST to the engine. The error is the text for the user.
     fn post(&self, route: &str, body: &str) -> Result<Value, String>;
     fn start(&self, program: Program) -> io::Result<u32>;
     /// `Tray::ended` gets the process after its end, also when it ended before this call.
@@ -274,10 +273,7 @@ impl<S: System> Tray<S> {
                 }
                 NO_PAIRING_LINK.into()
             }
-            Err(body) => match js::parse(&body).unwrap_or_default()["error"].as_str() {
-                Some(error) if !error.is_empty() => error.to_owned(),
-                _ => NO_PAIRING_LINK.into(),
-            },
+            Err(error) => error,
         };
         self.system.show_balloon(&text, Icon::Warning, SHORT);
     }

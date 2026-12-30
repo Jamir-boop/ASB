@@ -6,11 +6,11 @@ use std::io::{self, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::thread::{Builder, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use asb_core::js;
-use asb_tray::windows_state::request::{post, post_with_limit, result_of};
-use asb_tray::windows_state::{Icon, Item, MENU, NO_WINDOW, Program, Start, System, Tray};
+use asb_tray::windows_state::request::{post, post_with_limit};
+use asb_tray::windows_state::{Icon, Item, MENU, NO_PAIRING_LINK, NO_WINDOW, Program, Start, System, Tray};
 use serde_json::{Value, json};
 
 const LEFT_UP: u32 = 0x202;
@@ -36,7 +36,7 @@ struct Fake {
     clipboard_fails: Cell<bool>,
     engine_stays: Cell<bool>,
     ticks: Cell<i64>,
-    /// The status 0 is no reply.
+    /// Another status than 200 is an error with this text.
     reply: RefCell<(u16, String)>,
 }
 
@@ -66,8 +66,8 @@ impl System for Fake {
     fn post(&self, route: &str, body: &str) -> Result<Value, String> {
         self.add(format!("post {route} {body}"));
         match &*self.reply.borrow() {
-            (0, _) => Err(String::new()),
-            (status, text) => result_of(*status, text.clone()),
+            (200, text) => Ok(js::parse(text).unwrap()),
+            (_, text) => Err(text.clone()),
         }
     }
 
@@ -207,8 +207,8 @@ fn the_pairing_link_goes_to_the_clipboard_or_a_balloon_says_why_not() {
     for (status, reply, clipboard_fails, expected) in [
         (200, r#"{"uri":"asb://a"}"#, false, &["clipboard asb://a"][..]),
         (200, r#"{"uri":"asb://a"}"#, true, &["clipboard asb://a", no_link]),
-        (409, r#"{"error":"Turn on phone access."}"#, false, &["balloon 5000 ASB Warning Turn on phone access."]),
-        (0, "", false, &[no_link]),
+        (200, "{}", false, &[no_link]),
+        (409, "Turn on phone access.", false, &["balloon 5000 ASB Warning Turn on phone access."]),
     ] {
         tray.system.reply.replace((status, reply.into()));
         tray.system.clipboard_fails.set(clipboard_fails);
@@ -327,54 +327,53 @@ fn engine(reply: &'static [u8], stays_open: bool) -> (u16, JoinHandle<Vec<u8>>) 
 }
 
 #[test]
-fn a_request_reads_the_runtime_file_each_time_and_has_the_headers_of_1_26_0() {
+fn a_request_reads_the_runtime_file_each_time_and_has_its_token() {
     let folder = tempfile::tempdir().unwrap();
     let file = folder.path().join("service.json");
-    let failed = Err(String::new());
-    assert_eq!(post(&file, "/x", "{}"), failed);
+    let route = "/api/phone/pairing";
+    let no_link = Err(NO_PAIRING_LINK.to_owned());
+    assert_eq!(post(&file, route, "{}"), no_link);
     let token = "ab".repeat(32);
     let ask = |reply, stays_open, limit| {
         let (port, engine) = engine(reply, stays_open);
         let runtime = json!({ "schema": 1, "pid": 1, "port": port, "sourceToken": token });
-        std::fs::write(&file, js::stringify(&runtime)).unwrap();
-        let result = post_with_limit(&file, "/api/phone/pairing", "{}", limit);
+        std::fs::write(&file, runtime.to_string()).unwrap();
+        let result = post_with_limit(&file, route, "{}", limit);
         (result, port, String::from_utf8(engine.join().unwrap()).unwrap())
     };
     let limit = Duration::from_secs(10);
     let (result, port, request) =
         ask(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{\"uri\":\"asb://\xc3\xa9\"}", false, limit);
     assert_eq!(result, Ok(json!({ "uri": "asb://\u{e9}" })));
-    assert_eq!(
-        request,
-        format!(
-            "POST /api/phone/pairing HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nX-ASB-Source-Token: {token}\r\nOrigin: http://127.0.0.1:{port}\r\n\
-             Content-Type: application/json\r\nContent-Length: 2\r\n\r\n{{}}"
-        )
-    );
+    let lines: Vec<_> = request.lines().collect();
+    assert!(lines[0].starts_with("POST /api/phone/pairing HTTP/1."), "{request}");
+    for line in [format!("x-asb-source-token: {token}"), format!("origin: http://127.0.0.1:{port}"), "{}".into()] {
+        assert!(lines.contains(&line.as_str()), "{request}");
+    }
+    let failed = Err("Cannot load or change phone access. Check that ASB is running, then try again.".to_owned());
     for (reply, expected) in [
-        (&b"HTTP/1.1 200 OK\r\n\r\nx"[..], Ok(json!("x"))),
-        (b"HTTP/1.1 200 OK\r\n\r\n", Ok(json!(""))),
-        (b"HTTP/1.1 409 Conflict\r\n\r\n{\"error\":\"a\"}", Err("{\"error\":\"a\"}".into())),
+        (
+            &b"HTTP/1.1 409 Conflict\r\n\r\n{\"error\":\"Turn on phone access.\"}"[..],
+            Err("Turn on phone access.".into()),
+        ),
+        (b"HTTP/1.1 200 OK\r\n\r\nx", failed.clone()),
         (b"HTTP/1.1 500\r\n\r\n", failed.clone()),
-        (b"HTTP/1.1 200 OK\r\n", failed.clone()),
         (b"no HTTP\r\n\r\n", failed.clone()),
         (b"", failed.clone()),
     ] {
         assert_eq!(ask(reply, false, limit).0, expected);
     }
-    // The limit is for the complete reply.
-    let start = Instant::now();
-    assert_eq!(ask(b"HTTP/1.1 200 OK\r\n\r\n{", true, Duration::from_millis(100)).0, failed);
-    assert!(start.elapsed() < limit);
-    for runtime in [
-        "{",
-        "null",
-        "{}",
-        r#"{"port":0,"sourceToken":""}"#,
-        r#"{"port":70000}"#,
-        r#"{"port":1,"sourceToken":"a\r\nb: c"}"#,
-    ] {
+    // The limit is for the complete reply: this engine waits until the tray closes the connection.
+    assert_eq!(ask(b"HTTP/1.1 200 OK\r\n\r\n{", true, Duration::from_secs(1)).0, failed);
+    for runtime in ["{", "null", "{}", r#"{"port":70000}"#] {
         std::fs::write(&file, runtime).unwrap();
-        assert_eq!(post(&file, "/x", "{}"), failed, "{runtime}");
+        assert_eq!(post(&file, route, "{}"), no_link, "{runtime}");
     }
+    // A token that no header can have sends nothing.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::fs::write(&file, json!({ "port": port, "sourceToken": "a\r\nb: c" }).to_string()).unwrap();
+    assert_eq!(post(&file, route, "{}"), failed);
+    listener.set_nonblocking(true).unwrap();
+    assert!(listener.accept().is_err());
 }

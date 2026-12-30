@@ -44,7 +44,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use windows_sys::core::w;
 
 use crate::windows_state::{
-    Icon, LAUNCHER_WAIT, MENU, NO_WINDOW, NO_WINDOW_CODE, Program, Start, System, TITLE, Tray, request,
+    Icon, LAUNCHER_WAIT, MENU, NO_PAIRING_LINK, NO_WINDOW, NO_WINDOW_CODE, Program, Start, System, TITLE, Tray, request,
 };
 
 /// The mouse messages of the icon
@@ -298,7 +298,7 @@ impl System for Windows {
     }
 
     fn post(&self, route: &str, body: &str) -> Result<Value, String> {
-        request::post(self.runtime_file.as_deref().ok_or_else(String::new)?, route, body)
+        request::post(self.runtime_file.as_deref().ok_or(NO_PAIRING_LINK)?, route, body)
     }
 
     fn start(&self, program: Program) -> io::Result<u32> {
