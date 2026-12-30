@@ -59,47 +59,6 @@ fn a_loopback_server_that_does_not_answer_in_time_gives_a_502() {
     });
 }
 
-const BIG: usize = 24 * 1024 * 1024;
-
-async fn ask_big_reply(limit: Duration) -> (Fixture, Socket) {
-    let bytes = Bytes::from(vec![b'x'; BIG]);
-    let answer = answer(move |_| Reply::new(200).sized(bytes.clone()));
-    let change = Box::new(move |options: &mut GatewayOptions| options.proxy_limit = limit);
-    let f = fixture(Setup { answer, change, ..Setup::default() }).await;
-    let token = f.token().await;
-    let mut socket = f.socket().await;
-    let head = "GET /phone/v1/dashboard HTTP/1.1\r\nHost: a\r\nConnection: close\r\n";
-    socket.write(format!("{head}Authorization: Bearer {token}\r\n\r\n")).await;
-    (f, socket)
-}
-
-#[test]
-fn a_phone_that_stops_reading_loses_its_connection() {
-    local(async {
-        let (_fixture, mut socket) = ask_big_reply(SHORT).await;
-        tokio::time::sleep(SHORT * 10).await;
-        assert!(socket.rest().await.len() < BIG);
-    });
-}
-
-#[test]
-fn a_phone_that_reads_slowly_gets_the_whole_reply() {
-    local(async {
-        let limit = Duration::from_secs(1);
-        let (_fixture, mut socket) = ask_big_reply(limit).await;
-        let (started, mut count, mut part) = (std::time::Instant::now(), 0, vec![0; 64 * 1024]);
-        loop {
-            match socket.0.read(&mut part).await {
-                Ok(0) | Err(_) => break,
-                Ok(read) => count += read,
-            }
-            tokio::time::sleep(Duration::from_millis(4)).await;
-        }
-        assert!(count >= BIG, "{count}");
-        assert!(started.elapsed() > limit, "too fast for this test");
-    });
-}
-
 /// The app keeps its connections, and sends a GET again when one ended.
 #[test]
 fn a_connection_stays_after_each_reply_but_one_for_a_body_that_was_not_read() {

@@ -16,7 +16,7 @@ use sha2::{Digest, Sha256};
 use tokio::time::timeout;
 use url::form_urlencoded::Serializer;
 
-use super::proxy::{Exchange, Forward, ReplyForm};
+use super::proxy::{Exchange, Forward};
 use super::settings::{MAX_NAME_POINTS, has_fields, text_of};
 use super::{
     AddressKind, CANNOT_SAVE, Device, Gateway, MAX_DEVICES, NOT_PAIRED, PHONE_API_VERSION, Right, SEEN_SAVE_MS,
@@ -25,7 +25,6 @@ use super::{
 use crate::http::{BytesError, Request, RequestUrl, Response};
 
 pub(super) const NO_ROUTE: &str = "Route is not available.";
-const TEXT_REPLY_LIMIT: usize = 2 * 1024 * 1024;
 const OLDER_READS: usize = 120;
 const OLDER_READS_WINDOW_MS: i64 = 60_000;
 const MAX_CONCURRENT_UPLOADS: usize = 4;
@@ -363,12 +362,10 @@ impl Gateway {
         }
         match self.forward_of(&route, &url.query, body, &caller) {
             Ok(Step::Hello) => drop(exchange.json(200, &self.hello(&caller).into())),
-            Ok(Step::Forward(path, body, form)) => {
+            Ok(Step::Forward(path, body)) => {
                 let limit = self.options().proxy_limit;
-                let forward = Forward { method: route.method(), path, body, form, headers: Vec::new(), limit };
-                if let Err((exchange, _)) = exchange.forward(&caller, forward).await {
-                    exchange.refuse_if_open(500, CANNOT_SAVE);
-                }
+                let forward = Forward { method: route.method(), path, body, headers: Vec::new(), limit };
+                exchange.forward(&caller, forward).await;
             }
             Err((status, message)) => exchange.refuse(status, message),
         }
@@ -542,13 +539,10 @@ impl Gateway {
             method: "POST",
             path: "/api/files".into(),
             body: Some(file.data),
-            form: ReplyForm::AsItIs,
             headers,
             limit: self.options().file_proxy_limit,
         };
-        if let Err((exchange, _)) = exchange.forward(caller, forward).await {
-            exchange.refuse_if_open(500, CANNOT_SAVE);
-        }
+        exchange.forward(caller, forward).await;
     }
 
     /// Marks one concurrent upload for a device (up to `MAX_CONCURRENT_UPLOADS`); `None` when full.
@@ -578,15 +572,14 @@ impl Gateway {
                 if get(query, "before").is_some() && !self.count_older_read(&caller.id) {
                     return Err((429, "Too many chat requests. Try again in a minute."));
                 }
-                let form = ReplyForm::GzipAtMost(TEXT_REPLY_LIMIT);
-                Step::Forward(format!("/api/threads/{thread}/chat{own}"), None, form)
+                Step::Forward(format!("/api/threads/{thread}/chat{own}"), None)
             }
             PhoneRoute::Thread => {
                 if !send_text {
                     return Err(CLOSED);
                 }
                 let own = thread_query(query).ok_or(INVALID_QUERY)?;
-                Step::Forward(format!("/api/activity/thread?{own}"), None, ReplyForm::AtMost(TEXT_REPLY_LIMIT))
+                Step::Forward(format!("/api/activity/thread?{own}"), None)
             }
             // Only a valid period goes on; every other query value stays here.
             PhoneRoute::Messages | PhoneRoute::Usage => {
@@ -599,9 +592,9 @@ impl Gateway {
                 } else {
                     format!("/api/activity/messages?period={period}&text=0")
                 };
-                Step::Forward(path, None, ReplyForm::Gzip)
+                Step::Forward(path, None)
             }
-            PhoneRoute::Inbox => Step::Forward("/api/connector/inbox".into(), None, ReplyForm::AsItIs),
+            PhoneRoute::Inbox => Step::Forward("/api/connector/inbox".into(), None),
             PhoneRoute::Dashboard => {
                 // Only with the text switch on does the dashboard carry the question text of a waiting Claude session.
                 let own = [
@@ -611,14 +604,14 @@ impl Gateway {
                 ];
                 let own: Vec<&str> = own.into_iter().flatten().collect();
                 let mark = if own.is_empty() { "" } else { "?" };
-                Step::Forward(format!("/api/dashboard{mark}{}", own.join("&")), None, ReplyForm::Gzip)
+                Step::Forward(format!("/api/dashboard{mark}{}", own.join("&")), None)
             }
-            PhoneRoute::Unread => Step::Forward("/api/settings/unread".into(), body, ReplyForm::AsItIs),
+            PhoneRoute::Unread => Step::Forward("/api/settings/unread".into(), body),
             PhoneRoute::Action { thread, action } => {
                 let value = json_of(body.as_deref().unwrap_or_default());
                 self.check_action(action, value.as_ref(), caller)?;
                 let body = if *action == "open" { open_body(value.as_ref()) } else { body };
-                Step::Forward(format!("/api/threads/{thread}/{action}"), body, ReplyForm::AsItIs)
+                Step::Forward(format!("/api/threads/{thread}/{action}"), body)
             }
             // Their requests end before this step.
             PhoneRoute::Pair | PhoneRoute::Files => return Err(CLOSED),
@@ -679,8 +672,8 @@ type Checked = Result<Step, Refusal>;
 
 enum Step {
     Hello,
-    /// The path, the body, and the form of the reply.
-    Forward(String, Option<Vec<u8>>, ReplyForm),
+    /// The path and the body.
+    Forward(String, Option<Vec<u8>>),
 }
 
 /// The upload of a device that runs.

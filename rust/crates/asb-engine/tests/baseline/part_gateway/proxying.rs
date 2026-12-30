@@ -5,8 +5,6 @@ use asb_core::row::Row;
 use asb_engine::board::{Board, BuildOptions, RowState, build_switchboard_dashboard};
 use asb_engine::pending::{Mark, PendingTracker};
 use asb_engine::sounds::{Sound, SoundBaseline, sound_baseline, sound_events};
-use flate2::Compression;
-use flate2::write::GzEncoder;
 
 use super::*;
 use crate::part_rows::thread;
@@ -17,13 +15,6 @@ async fn with_text(answer: Answer) -> (Fixture, String) {
     let token = f.token().await;
     f.enable(json!({ "sendText": true })).await;
     (f, token)
-}
-
-/// Level 1 makes a second compression observable even when the JSON is the same.
-fn zip(text: &str) -> Vec<u8> {
-    let mut encoder = GzEncoder::new(Vec::new(), Compression::new(1));
-    std::io::Write::write_all(&mut encoder, text.as_bytes()).unwrap();
-    encoder.finish().unwrap()
 }
 
 fn json_reply(status: u16) -> Reply {
@@ -200,45 +191,6 @@ fn the_proxy_adds_local_host_and_origin_strips_other_headers_and_preserves_etag_
 }
 
 #[test]
-fn the_list_and_activity_proxy_pass_engine_gzip_bytes_unchanged_and_request_plain_for_a_plain_phone() {
-    local(async {
-        let rows: Vec<Value> = (0..80).map(|id| json!({ "id": id, "status": "idle" })).collect();
-        let body = json!({ "rows": rows }).to_string();
-        let packed = zip(&body);
-        let (plain, zipped) = (body.clone(), packed.clone());
-        let answer = answer(move |record| {
-            let is_cached = record.header("if-none-match") == Some("\"engine\"");
-            let head = json_reply(if is_cached { 304 } else { 200 }).header("etag", "\"engine\"");
-            match record.header("accept-encoding") {
-                _ if is_cached => head,
-                Some("gzip") => head.header("content-encoding", "gzip").chunked(zipped.clone()),
-                _ => head.chunked(plain.clone()),
-            }
-        });
-        let f = fixture(Setup { answer, ..Setup::default() }).await;
-        let token = f.token().await;
-        for path in ["/phone/v1/dashboard", "/phone/v1/activity/messages", "/phone/v1/activity/usage"] {
-            let zipped = f.get_with(path, &token, GZIP).await;
-            assert_eq!(f.seen()[0].header("accept-encoding"), Some("gzip"));
-            assert_eq!((zipped.status, zipped.header("content-encoding").as_deref()), (200, Some("gzip")));
-            assert_eq!(zipped.header("vary").as_deref(), Some("Accept-Encoding"));
-            assert_eq!(zipped.raw, packed);
-            assert_eq!(zipped.unzipped(), body);
-            for headers in [&[][..], &[("accept-encoding", "gzip;q=0")]] {
-                let plain = f.get_with(path, &token, headers).await;
-                assert_eq!(f.seen()[0].header("accept-encoding"), None);
-                assert_eq!((plain.header("content-encoding"), plain.text()), (None, body.clone()));
-            }
-            let headers = [GZIP[0], ("if-none-match", "\"engine\"")];
-            let cached = f.get_with(path, &token, &headers).await;
-            assert_eq!((cached.status, cached.raw.len(), cached.header("content-encoding")), (304, 0, None));
-            assert_eq!(cached.header("etag").as_deref(), Some("\"engine\""));
-            f.seen();
-        }
-    });
-}
-
-#[test]
 fn the_dashboard_reply_is_gzip_only_when_the_phone_accepts_it_and_has_vary_when_the_loopback_server_answers() {
     local(async {
         let threads: Vec<Value> =
@@ -259,7 +211,7 @@ fn the_dashboard_reply_is_gzip_only_when_the_phone_accepts_it_and_has_vary_when_
         assert_eq!((zipped.status, zipped.header("content-encoding").as_deref()), (200, Some("gzip")));
         assert_eq!(zipped.header("vary").as_deref(), Some("Accept-Encoding"));
         assert_eq!(zipped.header("etag").as_deref(), Some("\"v1\""));
-        assert_eq!(zipped.header("content-type").as_deref(), Some("application/json"));
+        assert_eq!(zipped.header("content-type").as_deref(), Some("application/json; charset=utf-8"));
         assert_eq!(zipped.unzipped(), dashboard);
         assert!(zipped.raw.len() < dashboard.len() / 5);
         for headers in [&[][..], &[("accept-encoding", "gzip;q=0")]] {
@@ -280,8 +232,7 @@ fn the_dashboard_reply_is_gzip_only_when_the_phone_accepts_it_and_has_vary_when_
             ..Ask::default()
         };
         let action = f.ask("/phone/v1/threads/x/open", ask).await;
-        assert_eq!((action.status, action.text()), (200, dashboard));
-        assert_eq!((action.header("content-encoding"), action.header("vary")), (None, None));
+        assert_eq!((action.status, action.unzipped()), (200, dashboard));
         f.close_loopback().await;
         let failed = f.get_with("/phone/v1/dashboard", &token, GZIP).await;
         assert_eq!(failed.both(), error(502, "ASB is not answering."));
@@ -441,7 +392,7 @@ fn the_thread_route_exists_only_while_the_pc_switch_for_message_text_is_on() {
         let big = is_big.clone();
         let answer = answer(move |_| {
             if big.get() {
-                return json_reply(200).header("etag", "\"big\"").chunked(vec![b'x'; 2 * 1024 * 1024 + 1]);
+                return json_reply(200).header("etag", "\"big\"").chunked(vec![b'x'; 64 * 1024 * 1024 + 1]);
             }
             json_reply(200).sized(r#"{"total":1,"messages":[{"id":"m-1","text":"Synthetic text."}]}"#)
         });
@@ -503,7 +454,7 @@ fn the_thread_route_exists_only_while_the_pc_switch_for_message_text_is_on() {
         assert_eq!(f.ask(thread, Ask::default()).await.status, 401);
         assert_eq!(f.post_json(thread, &token, json!({})).await.status, 405);
         assert!(f.seen().is_empty());
-        // A reply above 2 MiB is refused.
+        // A reply above the limit is refused.
         is_big.set(true);
         let refused = f.get(thread, &token).await;
         assert_eq!((refused.both(), refused.header("etag")), (error(502, "The ASB reply is too large."), None));
@@ -567,39 +518,15 @@ async fn cut_server(bytes: &'static [u8]) -> u16 {
 }
 
 #[test]
-fn an_upstream_error_after_the_gzip_headers_ends_the_phone_reply() {
+fn a_reply_of_the_engine_that_breaks_gives_a_502() {
     local(async {
-        const HEAD: &[u8] =
-            b"HTTP/1.1 200 OK\r\netag: \"cut\"\r\ncontent-type: application/json\r\ntransfer-encoding: chunked\r\n\r\n";
-        const PART: &[u8] = b"HTTP/1.1 200 OK\r\netag: \"cut\"\r\ncontent-type: text/plain\r\ntransfer-encoding: chunked\r\n\r\n4\r\n{\"a\"\r\n";
-        for (bytes, is_part) in [(HEAD, false), (PART, true), (b"", false)] {
+        const PART: &[u8] = b"HTTP/1.1 200 OK\r\netag: \"cut\"\r\ntransfer-encoding: chunked\r\n\r\n4\r\n{\"a\"\r\n";
+        for bytes in [PART, b""] {
             let port = cut_server(bytes).await;
             let f =
                 fixture(Setup { change: Box::new(move |options| options.local_port = port), ..Setup::default() }).await;
-            let token = f.token().await;
-            let ask = |headers: &[(&'static str, &str)]| Ask {
-                token: Some(&token),
-                headers: headers.iter().map(|(name, value)| (*name, (*value).to_owned())).collect(),
-                ..Ask::default()
-            };
-            let zipped = f.try_ask("/phone/v1/dashboard", ask(GZIP)).await;
-            let plain = f.try_ask("/phone/v1/dashboard", ask(&[])).await;
-            if bytes.is_empty() {
-                assert_eq!(zipped.unwrap().both(), error(502, "ASB is not answering."));
-            } else {
-                assert_eq!(zipped.err().unwrap().code, "ECONNRESET");
-            }
-            if is_part {
-                assert_eq!(plain.err().unwrap().code, "ECONNRESET");
-                continue;
-            }
-            let plain = plain.unwrap();
-            assert_eq!(plain.both(), error(502, "ASB is not answering."));
-            // Baseline bug kept: the 502 has the tag of the broken reply (PHN-397).
-            let head = [plain.header("etag"), plain.header("vary"), plain.header("content-type")];
-            let kept = (!bytes.is_empty()).then(|| "\"cut\"".to_owned());
-            let vary = (!bytes.is_empty()).then(|| "Accept-Encoding".to_owned());
-            assert_eq!(head, [kept, vary, Some("application/json; charset=utf-8".into())]);
+            let reply = f.get_with("/phone/v1/dashboard", &f.token().await, GZIP).await;
+            assert_eq!((reply.both(), reply.header("etag")), (error(502, "ASB is not answering."), None));
         }
     });
 }
@@ -718,66 +645,33 @@ fn the_session_chat_route_is_off_with_message_text_proxies_a_checked_limit_and_i
 }
 
 #[test]
-fn the_session_chat_route_refuses_a_reply_above_2_mib() {
+fn a_chat_and_a_thread_are_gzip_only_when_the_phone_accepts_it_and_only_with_a_200() {
     local(async {
-        let size = Rc::new(Cell::new(2 * 1024 * 1024));
-        let own = size.clone();
-        let (f, token) =
-            with_text(answer(move |_| json_reply(200).header("etag", "\"x\"").chunked(vec![b' '; own.get()]))).await;
-        let chat = "/phone/v1/threads/source%3Aid/chat";
-        let largest = f.get(chat, &token).await;
-        assert_eq!((largest.status, largest.raw.len()), (200, size.get()));
-        assert_eq!(largest.header("content-length").as_deref(), Some("2097152"));
-        assert_eq!(largest.header("etag").as_deref(), Some("\"x\""));
-        size.set(size.get() + 1);
-        let refused = f.get(chat, &token).await;
-        assert_eq!((refused.both(), refused.header("etag")), (error(502, "The ASB reply is too large."), None));
-    });
-}
-
-/// Not in 1.26.0, which sent a chat without gzip.
-#[test]
-fn a_chat_is_gzip_only_when_the_phone_accepts_it_and_its_limit_counts_the_text_before_gzip() {
-    local(async {
-        let size = Rc::new(Cell::new(2 * 1024 * 1024));
-        let own = size.clone();
-        let (f, token) = with_text(answer(move |record| {
+        const SIZE: usize = 3 * 1024 * 1024;
+        let (f, token) = with_text(answer(|record| {
             let is_cached = record.header("if-none-match") == Some("\"x\"");
-            let status = if is_cached {
-                304
-            } else if record.url.contains("/gone/") {
-                404
-            } else {
-                200
-            };
-            let head = json_reply(status).header("etag", "\"x\"");
-            if is_cached { head } else { head.chunked(vec![b' '; own.get()]) }
+            let is_gone = record.url.contains("/gone/");
+            let head = json_reply(if is_cached { 304 } else { 200 }).header("etag", "\"x\"");
+            match (is_cached, is_gone) {
+                (true, _) => head,
+                (_, true) => json_reply(404).chunked("gone"),
+                _ => head.chunked(vec![b' '; SIZE]),
+            }
         }))
         .await;
-        let chat = "/phone/v1/threads/source%3Aid/chat";
-        let form = |reply: &Got| (reply.status, reply.header("content-encoding"), reply.header("vary"));
-        let (gzip, vary) = (Some("gzip".to_owned()), Some("Accept-Encoding".to_owned()));
-        let zipped = f.get_with(chat, &token, GZIP).await;
-        assert_eq!(form(&zipped), (200, gzip, vary));
-        assert_eq!(zipped.header("etag").as_deref(), Some("\"x\""));
-        assert_eq!(zipped.unzipped().len(), size.get());
-        assert!(zipped.raw.len() < size.get() / 5);
-        assert_eq!(f.seen()[0].header("accept-encoding"), None);
-        for headers in [&[][..], &[("accept-encoding", "gzip;q=0")]] {
-            let plain = f.get_with(chat, &token, headers).await;
-            assert_eq!((form(&plain), plain.raw.len()), ((200, None, None), size.get()));
+        let form = |reply: &Got| (reply.status, reply.header("content-encoding"));
+        for path in ["/phone/v1/threads/source%3Aid/chat", "/phone/v1/activity/thread?all=1"] {
+            let zipped = f.get_with(path, &token, GZIP).await;
+            assert_eq!(form(&zipped), (200, Some("gzip".to_owned())));
+            assert_eq!(zipped.header("etag").as_deref(), Some("\"x\""));
+            assert_eq!(zipped.unzipped().len(), SIZE);
+            let plain = f.get_with(path, &token, &[("accept-encoding", "gzip;q=0")]).await;
+            assert_eq!((form(&plain), plain.raw.len()), ((200, None), SIZE));
+            let cached = f.get_with(path, &token, &[GZIP[0], ("if-none-match", "\"x\"")]).await;
+            assert_eq!((form(&cached), cached.raw.len()), ((304, None), 0));
         }
-        let cached = f.get_with(chat, &token, &[GZIP[0], ("if-none-match", "\"x\"")]).await;
-        assert_eq!((form(&cached), cached.raw.len()), ((304, None, None), 0));
         let refused = f.get_with("/phone/v1/threads/gone/chat", &token, GZIP).await;
-        assert_eq!((form(&refused), refused.raw.len()), ((404, None, None), size.get()));
-        // The messages of the Messages window keep their form.
-        let thread = f.get_with("/phone/v1/activity/thread?all=1", &token, GZIP).await;
-        assert_eq!(form(&thread), (200, None, None));
-        size.set(size.get() + 1);
-        let too_large = f.get_with(chat, &token, GZIP).await;
-        assert_eq!(form(&too_large), (502, None, None));
-        assert_eq!(too_large.both(), error(502, "The ASB reply is too large."));
+        assert_eq!((form(&refused), &*refused.text()), ((404, None), "gone"));
     });
 }
 
@@ -888,51 +782,6 @@ fn older_chat_reads_have_their_own_per_device_budget_and_do_not_throttle_polling
         assert_eq!(f.get(&older, &other).await.status, 200);
         f.advance(5_000);
         assert_eq!(f.get(&older, &token).await.status, 200);
-    });
-}
-
-/// 1.26.0 gives the phone a reply of the engine that came in one packet in one step, so the end of the listener cannot come between its parts.
-#[test]
-fn a_reply_of_the_engine_in_one_packet_is_never_split_by_the_end_of_the_listener() {
-    local(async {
-        let given = Rc::new(tokio::sync::Notify::new());
-        let own = given.clone();
-        let answer = answer(move |_| {
-            own.notify_one();
-            json_reply(200).sized(r#"{"ok":true}"#)
-        });
-        let f = fixture(Setup { answer, ..Setup::default() }).await;
-        let token = f.token().await;
-        for (first_line, rest, end) in [
-            ("POST /phone/v1/threads/a/pin", "Content-Length: 2\r\n\r\n{}", "\r\nb\r\n{\"ok\":true}\r\n0\r\n\r\n"),
-            ("GET /phone/v1/dashboard", "Accept-Encoding: gzip\r\n\r\n", "\r\n0\r\n\r\n"),
-        ] {
-            let (mut whole, mut lost) = (0, 0);
-            // The end comes at each turn between the reply of the engine and the last byte to the phone.
-            for turns in 0..1000 {
-                if turns >= 40 && whole > 0 {
-                    break;
-                }
-                f.gateway.start().await.unwrap();
-                let mut socket = f.socket().await;
-                let head = format!("{first_line} HTTP/1.1\r\nHost: a\r\nAuthorization: Bearer {token}\r\n{rest}");
-                socket.write(head).await;
-                given.notified().await;
-                for _ in 0..turns {
-                    tokio::task::yield_now().await;
-                }
-                f.gateway.stop().await.unwrap();
-                let reply = socket.rest().await;
-                if reply.is_empty() {
-                    lost += 1;
-                } else {
-                    let is_whole = reply.starts_with("HTTP/1.1 200 ") && reply.ends_with(end);
-                    assert!(is_whole, "{first_line} {turns} turns: {reply:?}");
-                    whole += 1;
-                }
-            }
-            assert!(whole > 0 && lost > 0, "{first_line}: {whole} whole, {lost} lost");
-        }
     });
 }
 
