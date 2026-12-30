@@ -8,7 +8,7 @@ use serde_json::Value;
 use super::colors::{ThemeColors, contrast, edge_color, mix_color};
 use super::phone_text::table_text;
 use super::py;
-use super::py::time::{datetime_at, day_of, local_day, next_midnight_ms};
+use super::py::time::{day_of, local_day, local_time, next_midnight_ms};
 use super::row::{BadReply, Row, RowRead};
 
 pub const ACTIVITY_APPS: [&str; 3] = ["codex", "claude", "opencode"];
@@ -151,22 +151,22 @@ fn short_month(at: &LocalFields) -> &'static str {
 }
 
 pub fn weekday(ms: f64) -> Result<&'static str, BadReply> {
-    Ok(ACTIVITY_WEEKDAYS[(datetime_at(ms)?.weekday as usize + 6) % 7])
+    Ok(ACTIVITY_WEEKDAYS[(local_time(ms).weekday as usize + 6) % 7])
 }
 
 /// An error for an impossible time, as each function here with a time: a group member can send each finite number.
 pub fn format_clock(ms: f64) -> Result<String, BadReply> {
-    let at = datetime_at(ms)?;
+    let at = local_time(ms);
     Ok(format!("{:02}:{:02}", at.hours, at.minutes))
 }
 
 pub fn format_day(ms: f64) -> Result<String, BadReply> {
-    let at = datetime_at(ms)?;
+    let at = local_time(ms);
     Ok(format!("{} {}", short_month(&at), at.day))
 }
 
 pub fn day_line(ms: f64, now_ms: f64) -> Result<String, BadReply> {
-    match local_day(now_ms)? - local_day(ms)? {
+    match local_day(now_ms) - local_day(ms) {
         0 => Ok("Today".into()),
         1 => Ok("Yesterday".into()),
         _ => format_day(ms),
@@ -176,7 +176,7 @@ pub fn day_line(ms: f64, now_ms: f64) -> Result<String, BadReply> {
 /// The time of a message in the ledger and the table center: the clock in 24 hours and for today, the short weekday and the clock within the
 /// last 6 days, else the date and the clock.
 pub fn message_time(ms: f64, now_ms: f64, period: &str) -> Result<String, BadReply> {
-    let days = local_day(now_ms)? - local_day(ms)?;
+    let days = local_day(now_ms) - local_day(ms);
     if period == "24h" || days <= 0 {
         return format_clock(ms);
     }
@@ -233,7 +233,7 @@ impl Buckets {
 pub fn usage_partial_first(buckets: &Buckets) -> Result<bool, BadReply> {
     match (buckets.first_ms, buckets.starts_ms.first()) {
         (Some(first), Some(start)) if matches!(buckets.unit.as_str(), "week" | "month") => {
-            Ok(local_day(first)? > local_day(*start)?)
+            Ok(local_day(first) > local_day(*start))
         }
         _ => Ok(false),
     }
@@ -242,7 +242,7 @@ pub fn usage_partial_first(buckets: &Buckets) -> Result<bool, BadReply> {
 /// The label of a partial first bucket: `From Jul 16`, or `From Jul 16, 2024` for months.
 pub fn usage_first_label(buckets: &Buckets) -> Result<String, BadReply> {
     let first = buckets.first_ms.unwrap_or(0.0);
-    let year = if buckets.unit == "month" { format!(", {}", datetime_at(first)?.year) } else { String::new() };
+    let year = if buckets.unit == "month" { format!(", {}", local_time(first).year) } else { String::new() };
     Ok(format!("From {}{year}", format_day(first)?))
 }
 
@@ -250,41 +250,19 @@ pub fn usage_first_label(buckets: &Buckets) -> Result<String, BadReply> {
 /// units plus 1, of the units in the bucket (local time: a daylight saving day has 23 or 25 hours). Empty without a time or buckets.
 pub fn usage_bucket_progress(buckets: &Buckets, now_ms: Option<f64>) -> Result<String, BadReply> {
     let (Some(&start_ms), Some(now_ms)) = (buckets.starts_ms.last(), now_ms) else { return Ok(String::new()) };
-    let start = datetime_at(start_ms)?;
-    let days = local_day(now_ms)? - local_day(start_ms)?;
+    let start = local_time(start_ms);
+    let days = local_day(now_ms) - local_day(start_ms);
     let elapsed = |unit_ms: f64| py::floor_div(now_ms - start_ms, unit_ms) as i64;
     let (word, done, total) = match buckets.unit.as_str() {
         "hour" => ("minute", elapsed(60_000.0), 60),
         "day" => {
-            let hours = (next_midnight_ms(&start)? - start_ms) / 3_600_000.0;
+            let hours = (next_midnight_ms(start_ms) - start_ms) / 3_600_000.0;
             ("hour", elapsed(3_600_000.0), py::round_half_even(hours))
         }
         "week" => ("day", days, 7),
-        _ if (start.year, start.month) == (9999, 11) => {
-            return Err(BadReply("OverflowError: date value out of range".into()));
-        }
-        _ => ("day", days, day_of(start.year, start.month + 1, 1) - local_day(start_ms)?),
+        _ => ("day", days, day_of(start.year, start.month + 1, 1) - local_day(start_ms)),
     };
     Ok(format!("{word} {} of {total}", total.min(done + 1).max(1)))
-}
-
-pub fn bucket_label(buckets: &Buckets, index: usize) -> Result<String, BadReply> {
-    let start = buckets.starts_ms[index];
-    let is_last = index + 1 == buckets.starts_ms.len();
-    Ok(match buckets.unit.as_str() {
-        "week" if is_last => "This week".into(),
-        "month" if is_last => "This month".into(),
-        "month" => {
-            let at = datetime_at(start)?;
-            let month = short_month(&at);
-            if index == 0 || at.month == 0 { format!("{month} {}", at.year) } else { month.into() }
-        }
-        "hour" if is_last => "Now".into(),
-        "hour" => format_clock(start)?,
-        "week" => format_day(start)?,
-        _ if is_last => "Today".into(),
-        _ => format_day(start)?,
-    })
 }
 
 /// A label below the chart, with its left x.
@@ -350,7 +328,7 @@ pub fn usage_axis_labels(
         if buckets.unit != "month" {
             return format_day(buckets.starts_ms[index]);
         }
-        let at = datetime_at(buckets.starts_ms[index])?;
+        let at = local_time(buckets.starts_ms[index]);
         Ok(if with_year { format!("{} {}", short_month(&at), at.year) } else { short_month(&at).into() })
     };
     // A month label is measured with its year, so the year rule below never makes it wider than measured.
@@ -385,7 +363,7 @@ pub fn usage_axis_labels(
     }
     let mut year = None;
     let label = |index: usize| {
-        let own_year = Some(datetime_at(buckets.starts_ms[index])?.year);
+        let own_year = Some(local_time(buckets.starts_ms[index]).year);
         let text = text(index, own_year != year)?;
         year = own_year;
         Ok(AxisLabel { index, left: layout.place(index, measure(&text)), text })
@@ -399,10 +377,10 @@ fn usage_hour_weekdays(starts_ms: &[f64], ticks: &BTreeSet<usize>) -> Result<BTr
     let mut named = BTreeSet::new();
     let mut previous = None;
     for index in ticks {
-        let day = local_day(starts_ms[*index])?;
+        let day = local_day(starts_ms[*index]);
         let is_named = match previous {
             Some(previous) => day > previous,
-            None => day < local_day(starts_ms[starts_ms.len() - 1])?,
+            None => day < local_day(starts_ms[starts_ms.len() - 1]),
         };
         if is_named {
             named.insert(*index);

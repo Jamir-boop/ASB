@@ -195,9 +195,8 @@ impl SwitchboardWindow {
         }
         self.state().geometry.text_scale.set(text_scale(self.settings().gtk_xft_dpi()));
         self.measure_sizes();
-        if self.set_palette(self.hover_colors()) {
-            self.queue_geometry();
-        }
+        self.set_palette(self.hover_colors());
+        self.queue_geometry();
     }
 
     fn measure_sizes(&self) {
@@ -248,8 +247,8 @@ impl SwitchboardWindow {
             let pocket = self.measure_pocket_bottom();
             must_restyle |= geometry.pocket_bottom.replace(pocket) != pocket;
         }
-        if must_restyle && !self.set_palette(self.hover_colors()) {
-            return;
+        if must_restyle {
+            self.set_palette(self.hover_colors());
         }
         let is_same = (geometry.size.get(), geometry.row_height.get()) == (Some(size), row_height);
         if size.0 > 0 && size.1 > 0 && !is_same {
@@ -354,10 +353,6 @@ impl SwitchboardWindow {
         }
         match load_pets(&program_file(PET_FILE)) {
             Ok(pets) => Some(pets),
-            Err(LayoutError::Uncaught(line)) => {
-                print_error(line);
-                None
-            }
             Err(error) => {
                 // The light plays instead, and the error prints only once.
                 has_failed.set(true);
@@ -488,12 +483,11 @@ impl SwitchboardWindow {
         zoomed(layout.column_width.into(), layout.zoom)
     }
 
-    /// Shows the board at a zoom level and saves it; the cards measure their new height at the next layout. `Some(false)` when nothing
-    /// changes, and `None` when the new colors failed: only the badge, the card heights, and the CSS have the new zoom then.
-    pub fn set_board_zoom(&self, zoom: i32) -> Option<bool> {
+    /// Shows the board at a zoom level and saves it; the cards measure their new height at the next layout.
+    pub fn set_board_zoom(&self, zoom: i32) {
         let (state, geometry) = (self.state(), &self.state().geometry);
         if zoom == state.board_zoom() || state.is_closed.get() {
-            return Some(false);
+            return;
         }
         self.cancel_scroll();
         let focused = self.focused_session();
@@ -501,9 +495,7 @@ impl SwitchboardWindow {
         self.show_zoom_badge(true);
         // The card heights and the pocket at the new zoom: a height that the last zoom measured does not stay.
         self.measure_sizes();
-        if !self.set_palette(self.hover_colors()) {
-            return None;
-        }
+        self.set_palette(self.hover_colors());
         geometry.row_height.set(self.default_row_height());
         self.render(RenderOptions { preserve_focus: focused, reveal_focus: true, ..RenderOptions::default() });
         // The cards keep their old heights until the next frame lays them out with the new CSS; check_geometry waits for it,
@@ -532,7 +524,6 @@ impl SwitchboardWindow {
                 }
             });
         }
-        Some(true)
     }
 
     /// The toolbar badge shows the zoom level while it is not 100%. A change rings it for 400 ms; a reset to 100% shows 100% with the ring for

@@ -10,10 +10,9 @@ use asb_core::process::random_hex;
 use asb_core::safe_file::TemporaryFile;
 use serde_json::{Value, json};
 
-use super::cards::times::local_time;
 use super::layout_file::system_number;
 use super::py;
-use super::py::time::{datetime_at, local_day, next_midnight_ms};
+use super::py::time::{local_day, local_time, next_midnight_ms};
 use super::row::{BadReply, Row};
 use super::usage::number::Number;
 
@@ -150,9 +149,9 @@ fn clock_text(at: &LocalFields) -> String {
 
 /// The time of a backup file. An error for an impossible one.
 pub fn backup_when(ms: f64, now_ms: f64) -> Result<String, BadReply> {
-    let at = datetime_at(ms)?;
+    let at = local_time(ms);
     let clock = clock_text(&at);
-    Ok(match local_day(now_ms)? - local_day(ms)? {
+    Ok(match local_day(now_ms) - local_day(ms) {
         0 => format!("Today at {clock}"),
         1 => format!("Yesterday at {clock}"),
         _ => format!("{} {clock}", date_text(&at)),
@@ -178,8 +177,8 @@ pub fn backup_next_text(status: &BackupStatus, now_ms: f64) -> Result<String, Ba
     let Some(next) = status.next_at_ms.map(|next| next as f64).filter(|next| *next > now_ms) else {
         return Ok("Next backup: in a few minutes.".into());
     };
-    let at = datetime_at(next)?;
-    let day = match local_day(next)? - local_day(now_ms)? {
+    let at = local_time(next);
+    let day = match local_day(next) - local_day(now_ms) {
         0 => "today at".into(),
         1 => "tomorrow at".into(),
         _ => date_text(&at),
@@ -190,7 +189,7 @@ pub fn backup_next_text(status: &BackupStatus, now_ms: f64) -> Result<String, Ba
 /// Milliseconds until the Usage page reads the backup status again: 5 s after the next backup, or 1 s after local midnight. A late backup (the
 /// engine was off, or the backup failed) is read again every 60 s, not every second.
 pub fn backup_refresh_delay(next_at_ms: f64, now_ms: f64) -> Result<i64, BadReply> {
-    let midnight = next_midnight_ms(&datetime_at(now_ms)?)?;
+    let midnight = next_midnight_ms(now_ms);
     let after = if next_at_ms + 5000.0 > now_ms { next_at_ms + 5000.0 } else { now_ms + 60_000.0 };
     Ok(((midnight + 1000.0).min(after) - now_ms).max(1000.0) as i64)
 }

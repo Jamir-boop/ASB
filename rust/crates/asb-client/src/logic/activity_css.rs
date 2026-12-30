@@ -113,7 +113,6 @@ pub fn activity_window_style(
 {scope}.asb-scroll-edge .top-bar {{ box-shadow: inset 0 -1px {rule}; }}\n\
 {scope} .asb-dim {{ color: {dim}; }}\n\
 {scope} .asb-mono {{ font-feature-settings: \"tnum\"; }}\n\
-{scope} .asb-paths-note {{ font-size: {}px; }}\n\
 {scope} .asb-error-title {{ font-size: {}px; font-weight: 700; }}\n\
 {scope}.asb-status-compact .asb-error-title {{ font-size: {}px; }}\n\
 {scope} .asb-error-text {{ font-size: {}px; }}\n\
@@ -124,7 +123,6 @@ pub fn activity_window_style(
         g(12.0),
         g(13.0),
         g(28.0),
-        g(12.0),
         g(12.0),
         g(26.0),
         g(20.0),

@@ -61,7 +61,7 @@ pub fn a_glide_and_the_lights_end_and_free_their_cards() {
     assert!(light.upgrade().is_none(), "a light that is over stays in memory");
 
     let pets = load_pets(&program_folder().join(PET_FILE)).unwrap();
-    strip.start_pet(source, target, pets.clone(), "crab", rgba("#ffffff"), 2).unwrap();
+    strip.start_pet(source, target, pets.clone(), "crab", rgba("#ffffff"), 2);
     let pet = Rc::downgrade(&strip.flights()[0]);
     wait_until(|| strip.flights().is_empty());
     assert!(pet.upgrade().is_none(), "a pet that is over stays in memory");
@@ -69,7 +69,7 @@ pub fn a_glide_and_the_lights_end_and_free_their_cards() {
 
     // A light that runs when the board closes keeps neither the cards nor the strip.
     strip.start_flight(source, target, rgba("#ffffff"), ends);
-    strip.start_pet(source, target, pets, "cat", rgba("#ffffff"), 1).unwrap();
+    strip.start_pet(source, target, pets, "cat", rgba("#ffffff"), 1);
     let flights: Vec<_> = strip.flights().iter().map(Rc::downgrade).collect();
     let widgets: Vec<_> =
         cards.iter().map(|card| card.downgrade()).chain([strip.upcast_ref::<gtk::Widget>().downgrade()]).collect();
@@ -165,7 +165,7 @@ pub fn the_pet_sample_waits_before_each_message() {
 
 pub fn the_pictures_of_a_choice_stop_the_ticks() {
     let host = Host::new(&[], (600, 200));
-    let strip = PetTiles::new(host.owner()).unwrap();
+    let strip = PetTiles::new(host.owner());
     host.window.set_child(Some(&strip));
     host.window.present();
     settle(&host.window);

@@ -355,7 +355,7 @@ impl MessagesWindow {
 
     /// The height of a text line in a ledger row
     fn line_height(&self, scale: f64) -> i32 {
-        let text = activity_layout(self.base().window(), "Ay", 12.0 * scale, pango::Weight::Normal, false);
+        let text = activity_layout(&self.base().window, "Ay", 12.0 * scale, pango::Weight::Normal, false);
         text.pixel_extents().1.height()
     }
 

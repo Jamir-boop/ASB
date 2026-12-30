@@ -123,7 +123,7 @@ fn machine_result(name: &str, args: &[Value]) -> Option<Value> {
         "join_link_summary" => machine::join_link_summary(text(&args[0]))
             .map(|link| json!({ "name": link.name, "fingerprint": link.fingerprint }))
             .into(),
-        "machine_invite_text" => result(machine::machine_invite_text(float(&args[0]))),
+        "machine_invite_text" => machine::machine_invite_text(float(&args[0])).into(),
         _ => return None,
     })
 }
@@ -147,7 +147,6 @@ fn activity_result(name: &str, args: &[Value]) -> Option<Value> {
         "usage_partial_first" => result(activity::usage_partial_first(&buckets(&args[0]))),
         "usage_first_label" => result(activity::usage_first_label(&buckets(&args[0]))),
         "usage_bucket_progress" => result(activity::usage_bucket_progress(&buckets(&args[0]), py::float_of(&args[1]))),
-        "bucket_label" => result(activity::bucket_label(&buckets(&args[0]), size(&args[1]))),
         "usage_axis_labels" => {
             let centers: Vec<f64> = list(&args[1]).iter().map(float).collect();
             let layout = AxisLayout {
@@ -204,9 +203,6 @@ fn chat_result(name: &str, args: &[Value]) -> Option<Value> {
         "chat_mine" => chat::chat_mine(&object(0)).into(),
         "chat_body" => chat::chat_body(&object(0)).into(),
         "fit_chat_history" => fitted(args),
-        "activation_body" => chat::activation_body(args[0].as_str(), args[1].as_str())
-            .map(|body| String::from_utf8(body).unwrap())
-            .into(),
         "md_inline" => inline(text(&args[0])),
         "md_blocks" => blocks(&markdown::md_blocks(text(&args[0]), 0)),
         "md_link_target" => markdown::md_link_target(args[0].as_str()).into(),
@@ -233,29 +229,12 @@ fn fitted(args: &[Value]) -> Value {
 }
 
 fn check_calls(tables: &Value) {
-    // The functions with an error.
-    const FAILING: [&str; 12] = [
-        "machine_invite_text",
-        "format_tokens",
-        "machine_last_report",
-        "format_clock",
-        "format_day",
-        "day_line",
-        "message_time",
-        "usage_partial_first",
-        "usage_first_label",
-        "usage_bucket_progress",
-        "bucket_label",
-        "usage_axis_labels",
-    ];
     for (name, rows) in tables.as_object().unwrap() {
         check_rows(name, list(rows), |row| {
             let (wanted, args) = row.split_last().unwrap();
             let results = [phone_result, machine_result, activity_result, chat_result];
             let result = results.iter().find_map(|result| result(name, args)).unwrap();
-            // The baseline fails for a value of a wrong type. Here such a value reads as a missing one (T-06).
-            let is_wrong_type = wanted.get("raised").is_some() && !FAILING.contains(&name.as_str());
-            vec![(if is_wrong_type { wanted.clone() } else { result }, wanted.clone())]
+            vec![(result, wanted.clone())]
         });
     }
 }

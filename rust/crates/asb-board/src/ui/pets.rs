@@ -9,14 +9,13 @@ use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{gdk, glib, graphene, pango};
 
-use super::callback::{guard, print_error};
+use super::callback::guard;
 use super::helpers::{SHORTCUT_MASK, faded, label, set_accessible_label};
 use super::host::{BoardHost, Card, CardParts, Owner};
 use super::icons::set_icon;
 use super::program_file;
 use super::strip::{SessionStrip, SpriteKey, SpriteNodes, Stage, draw_node, draw_tail, fill_rounded, rect};
 use crate::logic::cards::provider_icon;
-use crate::logic::layout_file::LayoutError;
 use crate::logic::light::{MESSAGE_LIGHT_MS, bezier_point, ease_in_out_cubic, message_control};
 use crate::logic::pets::{PET_FILE, PET_WORDS, PETS, PetFrame, Pets, load_pets, pet_box, pet_tile_pose};
 use crate::logic::py;
@@ -72,11 +71,7 @@ mod tile {
             snapshot.save();
             snapshot.translate(&graphene::Point::new(-1.0, -1.0));
             let width = self.obj().width() + 2;
-            let result = guard(Ok(()), || self.obj().snapshot_picture(snapshot, width, monotonic_ms()));
-            if let Err(error) = result {
-                print_error(error);
-                return;
-            }
+            guard((), || self.obj().snapshot_picture(snapshot, width, monotonic_ms()));
             snapshot.restore();
             self.parent_snapshot(snapshot);
         }
@@ -210,10 +205,10 @@ impl PetTile {
         true
     }
 
-    /// The picture at a time of the clock. The error is the line of an error that the baseline does not catch.
-    pub fn snapshot_picture(&self, snapshot: &gtk::Snapshot, width: i32, now: f64) -> Result<(), String> {
+    /// The picture at a time of the clock
+    pub fn snapshot_picture(&self, snapshot: &gtk::Snapshot, width: i32, now: f64) {
         let Some((tiles, owner)) = self.tiles().and_then(|tiles| Some((tiles.clone(), tiles.owner()?))) else {
-            return Ok(());
+            return;
         };
         let width = f64::from(width);
         let color = owner.message_color();
@@ -224,22 +219,22 @@ impl PetTile {
         if self.name() == "off" {
             let time = elapsed.filter(|time| *time < 700.0).or(hovered.map(|time| py::floor_rem(time, 1200.0)));
             draw_light(snapshot, width, time.filter(|time| *time < 700.0), &color);
-            return Ok(());
+            return;
         }
         let Some(pet) = tiles.imp().sprites.get().and_then(Option::as_ref).and_then(|sprites| sprites.pet(self.name()))
         else {
-            return Ok(());
+            return;
         };
         let (frame, offset) = match (elapsed.and_then(pet_tile_pose), hovered) {
             (Some(pose), _) => pose,
-            (None, Some(time)) => (PetFrame::walking(time, pet.walk_fps)?, 0.0),
+            (None, Some(time)) => (PetFrame::walking(time, pet.walk_fps), 0.0),
             (None, None) => (PetFrame::Stand, 0.0),
         };
         let middle = py::round_half_even(width / 2.0) as f64;
-        let place = pet_box(pet, 2.0, frame, middle, 53.0 + offset, 1.0)?;
+        let place = pet_box(pet, 2.0, frame, middle, 53.0 + offset, 1.0);
         let key = SpriteKey::frame(self.name(), frame, place.is_flipped, 2);
         let node = tiles.imp().sprite_nodes.borrow_mut().node(&color, key, place.runs);
-        Ok(draw_node(snapshot, node, place.left, place.top)?)
+        draw_node(snapshot, node, place.left, place.top);
     }
 }
 
@@ -291,12 +286,7 @@ mod tiles {
 }
 
 impl PetTiles {
-    /// The error is the line of an error that the baseline does not catch, for a pets file with an integer that is too large.
-    pub fn new(owner: Owner) -> Result<Self, LayoutError> {
-        let sprites = match load_pets(&program_file(PET_FILE)) {
-            Err(error @ LayoutError::Uncaught(_)) => return Err(error),
-            sprites => sprites.ok(),
-        };
+    pub fn new(owner: Owner) -> Self {
         let strip: Self = glib::Object::builder()
             .property("spacing", 8)
             .property("homogeneous", true)
@@ -305,7 +295,7 @@ impl PetTiles {
             .property("accessible-role", gtk::AccessibleRole::RadioGroup)
             .build();
         let _ = strip.imp().owner.set(owner);
-        let _ = strip.imp().sprites.set(sprites);
+        let _ = strip.imp().sprites.set(load_pets(&program_file(PET_FILE)).ok());
         set_accessible_label(&strip, "Pets");
         let tiles: Vec<_> = (0..PETS.len()).map(|index| PetTile::new(&strip, index)).collect();
         for tile in &tiles {
@@ -318,7 +308,7 @@ impl PetTiles {
         strip.sync_choice();
         strip.connect_map(|strip| guard((), || strip.watch_motion()));
         strip.connect_unmap(|strip| guard((), || strip.stop()));
-        Ok(strip)
+        strip
     }
 
     /// One tile for each name of `PETS`
@@ -551,10 +541,7 @@ impl PetStage {
         let [source, target] = &self.cards();
         if let Some(sprites) = owner.pet_sprites() {
             let color = owner.message_color();
-            if let Err(error) = self.strip.start_pet(source, target, sprites, owner.pet(), color, 2) {
-                print_error(error);
-                return;
-            }
+            self.strip.start_pet(source, target, sprites, owner.pet(), color, 2);
             self.strip.light_card(source, 400);
         } else if let Some(ends) = self.strip.message_ends(&[source.clone(), target.clone()]) {
             self.strip.start_flight(source, target, owner.message_color(), ends);

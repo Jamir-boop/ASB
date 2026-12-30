@@ -369,9 +369,8 @@ impl ActivityWindows for Activity {
         self.0.borrow_mut().push(format!("show {kind}{}", of_session.unwrap_or_default()));
     }
 
-    fn set_palette(&self, colors: Option<&ThemeColors>) -> bool {
+    fn set_palette(&self, colors: Option<&ThemeColors>) {
         self.0.borrow_mut().push(colors.map_or("GNOME".into(), |colors| colors.accent.clone()));
-        true
     }
 
     fn destroy_hidden(&self) {

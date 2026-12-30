@@ -18,10 +18,8 @@ use crate::logic::colors::ThemeColors;
 pub trait ActivityWindows {
     /// Shows the window `messages` or `usage`, and makes it on its first use. `session` and `title` are of the session whose messages it shows.
     fn show_activity(&self, kind: &str, session: Option<&str>, title: Option<&str>);
-    /// The windows that are open take these colors, or the GNOME colors. `false` when the redraw of a window failed: the windows after it keep their
-    /// colors, and the callback that changes the colors ends there.
-    #[must_use]
-    fn set_palette(&self, colors: Option<&ThemeColors>) -> bool;
+    /// The windows that are open take these colors, or the GNOME colors.
+    fn set_palette(&self, colors: Option<&ThemeColors>);
     /// Ends the windows that do not show, at the close of the board.
     fn destroy_hidden(&self);
 }

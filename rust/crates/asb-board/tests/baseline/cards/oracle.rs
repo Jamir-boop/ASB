@@ -5,7 +5,6 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::LazyLock;
 
-use asb_board::logic::cards::address::local_base_url;
 use asb_board::logic::cards::bridge::{machine_bridge_line, profile_subtitle};
 use asb_board::logic::cards::copy::*;
 use asb_board::logic::cards::ellipsis::{card_title, ellipsis_cut};
@@ -224,7 +223,6 @@ fn texts() {
             pair(short_age(NOW + left, NOW), &row[4]),
         ]
     });
-    each("addresses", |row| vec![pair(outcome(local_base_url(str(&row[0]))), &row[1])]);
     each("queries", |row| {
         let (text, app) = provider_query(str(&row[0]));
         vec![pair(json!([text, app.unwrap_or("all")]), &row[1])]

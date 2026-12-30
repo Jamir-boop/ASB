@@ -3,7 +3,7 @@
 use super::Status;
 use crate::logic::activity_text::{ACTIVITY_STATUS_COLORS, ActivityPalette, MACHINE_HUES};
 use crate::logic::colors::{accent_guard, contrast, contrast_floor, luminance, mix_color, oklab, oklch_color};
-use crate::logic::curve::{hypot, sum};
+use crate::logic::curve::sum;
 use crate::logic::py;
 
 /// The first mix of the color into the window from a percentage up that has 3:1 on each fill, else the color.
@@ -71,7 +71,7 @@ pub fn status_text_on(palette: &ActivityPalette, status: Status, surface: &str) 
         return color;
     }
     let (mut lightness, a, b) = oklab(&color);
-    let (chroma, hue) = (hypot(&[a, b]), hue_of(a, b));
+    let (chroma, hue) = (a.hypot(b), hue_of(a, b));
     let step = if lightness >= oklab(surface).0 { 0.005 } else { -0.005 };
     while 0.0 < lightness && lightness < 1.0 {
         lightness = (lightness + step).clamp(0.0, 1.0);
@@ -89,7 +89,7 @@ pub fn message_block_surface(palette: &ActivityPalette, hue: &str) -> String {
     let mixes = MACHINE_HUES.map(|color| oklab(&mix_color(&palette.win, color, amount)));
     let count = mixes.len() as f64;
     let lightness = sum(mixes.map(|(lightness, _, _)| lightness)) / count;
-    let chroma = (sum(mixes.map(|(_, a, b)| hypot(&[a, b]))) / count).max(0.03);
+    let chroma = (sum(mixes.map(|(_, a, b)| a.hypot(b))) / count).max(0.03);
     let (_, a, b) = oklab(hue);
     oklch_color(lightness, chroma, hue_of(a, b))
 }

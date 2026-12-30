@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use serde_json::Value;
 
-use super::curve::{Point, hypot, power};
+use super::curve::Point;
 use super::py;
 
 pub const MESSAGE_MAX_AGE_MS: f64 = 30_000.0;
@@ -70,7 +70,7 @@ pub fn message_duration(distance: f64) -> f64 {
 /// Quadratic Bezier control point: bow to the upper side for mostly horizontal travel, else to the left.
 pub fn message_control(start: Point, end: Point) -> Point {
     let (dx, dy) = (end.0 - start.0, end.1 - start.1);
-    let distance = hypot(&[dx, dy]);
+    let distance = dx.hypot(dy);
     let (mut x, mut y) = ((start.0 + end.0) / 2.0, (start.1 + end.1) / 2.0);
     if distance != 0.0 {
         let bow = (0.22 * distance).min(60.0);
@@ -90,7 +90,7 @@ pub fn bezier_point(start: Point, control: Point, end: Point, t: f64) -> Point {
 }
 
 pub fn ease_in_out_cubic(t: f64) -> f64 {
-    if t < 0.5 { 4.0 * power(t, 3.0) } else { 1.0 - power(-2.0 * t + 2.0, 3.0) / 2.0 }
+    if t < 0.5 { 4.0 * t.powi(3) } else { 1.0 - (-2.0 * t + 2.0).powi(3) / 2.0 }
 }
 
 /// A piece of the tail. `from` and `to` are eased path progress.

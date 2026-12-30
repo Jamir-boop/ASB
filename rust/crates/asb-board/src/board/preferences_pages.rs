@@ -31,7 +31,6 @@ pub struct Pages {
     pub background_counts_setting: adw::SwitchRow,
     pub sounds_setting: adw::SwitchRow,
     /// `None` when the pets file has an error that the baseline does not catch
-    pub pet_tiles: Option<PetTiles>,
     pub pet_stage: Rc<PetStage>,
     pub width_control: gtk::SpinButton,
     pub layout_error: gtk::Label,
@@ -145,10 +144,7 @@ impl Pages {
         );
         appearance.append(&card_options);
         appearance.append(&label("Pets", None));
-        let pet_tiles = SwitchboardWindow::print_failure(PetTiles::new(window.owner()));
-        if let Some(tiles) = &pet_tiles {
-            appearance.append(tiles);
-        }
+        appearance.append(&PetTiles::new(window.owner()));
         appearance.append(&caption("A pixel pet carries each message from card to card."));
         let pet_stage = PetStage::new(window.owner());
         appearance.append(pet_stage.widget());
@@ -206,7 +202,6 @@ impl Pages {
             view_filter,
             background_counts_setting,
             sounds_setting,
-            pet_tiles,
             pet_stage,
             width_control,
             layout_error,

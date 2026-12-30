@@ -2,7 +2,7 @@
 
 use super::{MessagesReply, Status};
 use crate::logic::activity_text::{format_clock, format_count, format_day, weekday};
-use crate::logic::py::time::{datetime_at, local_day, next_midnight_ms};
+use crate::logic::py::time::{local_day, next_midnight_ms};
 use crate::logic::row::BadReply;
 
 const HOUR_MS: f64 = 3_600_000.0;
@@ -61,13 +61,13 @@ pub fn message_bucket_name(start_ms: f64, unit: &str, now_ms: f64) -> Result<Str
         return format_day(start_ms);
     }
     let clock = format_clock(start_ms)?;
-    Ok(if local_day(start_ms)? == local_day(now_ms)? { clock } else { format!("{} {clock}", weekday(start_ms)?) })
+    Ok(if local_day(start_ms) == local_day(now_ms) { clock } else { format!("{} {clock}", weekday(start_ms)?) })
 }
 
 /// The end of the last reply bucket: an hour after its start, or the next local midnight; `None` with no buckets.
 pub fn message_bucket_end(reply: &MessagesReply) -> Result<Option<f64>, BadReply> {
     let Some(&start) = reply.starts.last() else { return Ok(None) };
-    Ok(Some(if reply.unit == "hour" { start + HOUR_MS } else { next_midnight_ms(&datetime_at(start)?)? }))
+    Ok(Some(if reply.unit == "hour" { start + HOUR_MS } else { next_midnight_ms(start) }))
 }
 
 /// The last reply bucket holds `nowMs`: the current hour or day, which is not complete.

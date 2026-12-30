@@ -5,7 +5,6 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use super::machine_text::decimal_digit;
 use super::py;
 
 /// The font sizes of the heading levels 1 to 6.
@@ -247,9 +246,9 @@ fn list_entry(line: &str) -> Option<ListItem> {
     let marker_length = if matches!(first, '-' | '*' | '+') {
         1
     } else {
-        let after_digits = text.trim_start_matches(|char| decimal_digit(char).is_some());
+        let after_digits = text.trim_start_matches(|char: char| char.is_ascii_digit());
         let digits = &text[..text.len() - after_digits.len()];
-        if !(1..=9).contains(&py::char_len(digits)) || !after_digits.starts_with(['.', ')']) {
+        if !(1..=9).contains(&digits.len()) || !after_digits.starts_with(['.', ')']) {
             return None;
         }
         digits.len() + 1

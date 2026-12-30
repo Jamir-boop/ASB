@@ -10,7 +10,7 @@
 //! | `sorted(list, key=key, reverse=True)` | `list.sort_by(\|a, b\| key(b).cmp(&key(a)))`: equal items keep their order, so no `reverse()` |
 //! | `text.lstrip()`, `text.rstrip()` | `text.trim_start_matches(is_space)`, `text.trim_end_matches(is_space)` |
 //! | `\s`, `\w` in a pattern | `[\s\x1c-\x1f]`, `[\p{L}\p{N}_]`; `.` is equal, `\d` is equal for ASCII, `\w` knows some newer letters and digits than Python 3.13, and `$` also matches before a last `\n` |
-//! | `time.localtime(ms / 1000)`, `datetime.fromtimestamp(ms / 1000)` | `cards::times::local_time(ms)`, `time::datetime_at(ms)`: not `js::local_fields` |
+//! | `time.localtime(ms / 1000)`, `datetime.fromtimestamp(ms / 1000)` | `time::local_time(ms)` |
 
 pub mod locale;
 mod printable;
@@ -556,10 +556,10 @@ const MAX_JSON_DEPTH: usize = 1000;
 /// Python 3.13 refuses a text that is deeper than this.
 const MAX_PYTHON_DEPTH: usize = 9998;
 /// The digits of the longest integer that Python reads, with the zeros at its start.
-pub const MAX_INTEGER_DIGITS: usize = 4300;
+const MAX_INTEGER_DIGITS: usize = 4300;
 
 /// The error of Python for an integer with more digits.
-pub fn too_many_digits(count: usize) -> String {
+fn too_many_digits(count: usize) -> String {
     format!(
         "Exceeds the limit ({MAX_INTEGER_DIGITS} digits) for integer string conversion: value has {count} digits; use \
          sys.set_int_max_str_digits() to increase the limit"

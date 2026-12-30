@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use super::table::{Chord, Circle, PIN_RADIUS, Rect, TableGeometry, segment_inside};
-use crate::logic::curve::{Point, curve_point, hypot, sum};
+use crate::logic::curve::{Point, curve_point, sum};
 use crate::logic::py;
 
 /// How far the largest rings that a pin can get reach past its 16 px, in every state: the focus ring of an open pin, which an end pin of a
@@ -151,7 +151,7 @@ fn hit(a: &Rect, b: &Rect) -> bool {
 
 /// The distance of a point from a box
 fn near(area: &Rect, x: f64, y: f64) -> f64 {
-    hypot(&[x.max(area.left).min(area.right) - x, y.max(area.top).min(area.bottom) - y])
+    (x.max(area.left).min(area.right) - x).hypot(y.max(area.top).min(area.bottom) - y)
 }
 
 /// The facts of a candidate that depend only on the geometry.
@@ -364,7 +364,7 @@ impl<'a> Placer<'a> {
         let (geometry, area) = (self.table.geometry, &label.area);
         let (cx, cy) = (geometry.cx, geometry.cy);
         let corners = [area.left, area.right].into_iter().flat_map(|x| [area.top, area.bottom].map(|y| (x, y)));
-        let far = corners.fold(0f64, |far, (x, y)| far.max(hypot(&[x - cx, y - cy])));
+        let far = corners.fold(0f64, |far, (x, y)| far.max((x - cx).hypot(y - cy)));
         let center = near(area, cx, cy);
         let gap = |circle: &Circle| near(area, circle.x, circle.y) - circle.radius + shrink;
         let own = gap(&self.circles[seat]);
@@ -442,7 +442,7 @@ impl<'a> Placer<'a> {
     /// Stacked, or stray: the center of the box is not 4 px or more nearer its own pin center than each other pin center.
     fn has_fault(&self, seat: usize, area: &Rect) -> bool {
         let (x, y) = ((area.left + area.right) / 2.0, (area.top + area.bottom) / 2.0);
-        let distance = |pin: &Circle| hypot(&[x - pin.x, y - pin.y]);
+        let distance = |pin: &Circle| (x - pin.x).hypot(y - pin.y);
         let mine = distance(&self.circles[seat]);
         let near_other =
             |(other, pin): (usize, &Circle)| other != seat && distance(pin) - mine < 4.0 * self.table.scale;

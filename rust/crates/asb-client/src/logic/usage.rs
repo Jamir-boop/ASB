@@ -16,7 +16,6 @@ use super::activity_text::{
     machine_hue, machine_state_text,
 };
 use super::colors::{contrast, oklab, oklch_color};
-use super::curve::{hypot, power};
 use super::messages::{needed, needed_text, numbers, objects};
 use super::py;
 use super::row::{BadReply, Row, RowRead};
@@ -693,7 +692,7 @@ pub fn usage_axis(largest: f64, metric: Metric) -> Result<(f64, Vec<String>), Ba
             if is_exact(size) {
                 decimal(size)
             } else {
-                size * if exponent < 0.0 { power(10.0, exponent) } else { decimal(1.0) }
+                size * if exponent < 0.0 { 10f64.powf(exponent) } else { decimal(1.0) }
             }
         };
         let reaches = |size: f64, count: f64, limit: f64| {
@@ -751,7 +750,7 @@ pub fn usage_end_label_tops(centers: &[f64], height: f64, top: f64, bottom: f64)
 /// scales with lightness; the output step is the accent itself.
 pub fn usage_token_ramp(accent: &str, window: &str) -> [String; 4] {
     let (accent_lightness, a, b) = oklab(accent);
-    let (chroma, hue) = (hypot(&[a, b]), py::floor_rem(b.atan2(a).to_degrees(), 360.0));
+    let (chroma, hue) = (a.hypot(b), py::floor_rem(b.atan2(a).to_degrees(), 360.0));
     let step = |lightness: f64| {
         let chroma = if accent_lightness != 0.0 { chroma * lightness / accent_lightness } else { 0.0 };
         oklch_color(lightness, chroma, hue)

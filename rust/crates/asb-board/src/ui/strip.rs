@@ -9,7 +9,7 @@ use adw::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{gdk, glib, graphene, gsk};
 
-use super::callback::{guard, print_error};
+use super::callback::guard;
 use super::helpers::{faded, hex_color, rgba, theme_color};
 use super::host::{self, Card, Owner};
 use crate::logic::cards::motion::CardMotion;
@@ -127,18 +127,13 @@ impl SpriteNodes {
     }
 }
 
-/// Draws a sprite. The error is the one of a frame with no pixels.
-pub fn draw_node(
-    snapshot: &gtk::Snapshot,
-    node: Option<gsk::RenderNode>,
-    left: i64,
-    top: i64,
-) -> Result<(), &'static str> {
+/// Draws a sprite. A frame with no pixels has no node.
+pub fn draw_node(snapshot: &gtk::Snapshot, node: Option<gsk::RenderNode>, left: i64, top: i64) {
+    let Some(node) = node else { return };
     snapshot.save();
     snapshot.translate(&graphene::Point::new(left as f32, top as f32));
-    snapshot.append_node(node.ok_or("TypeError: Argument 1 does not allow None as a value")?);
+    snapshot.append_node(node);
     snapshot.restore();
-    Ok(())
 }
 
 pub fn rect(x: f64, y: f64, width: f64, height: f64) -> graphene::Rect {
@@ -506,8 +501,7 @@ impl SessionStrip {
         }
     }
 
-    /// Starts a pet between two cards. The error is the line of an error that the baseline does not catch: the caller prints it and ends its
-    /// work.
+    /// Starts a pet between two cards.
     pub fn start_pet(
         &self,
         source: &gtk::Widget,
@@ -516,10 +510,10 @@ impl SessionStrip {
         name: &str,
         color: gdk::RGBA,
         scale: i32,
-    ) -> Result<(), String> {
-        let pet = pets.pet(name).ok_or_else(|| format!("KeyError: {}", py::repr_text(name)))?;
-        let Some((sender, receiver)) = self.pet_ends(&[source.clone(), target.clone()]) else { return Ok(()) };
-        let plan = pet_plan(pet, f64::from(scale), sender, receiver)?;
+    ) {
+        let Some(pet) = pets.pet(name) else { return };
+        let Some((sender, receiver)) = self.pet_ends(&[source.clone(), target.clone()]) else { return };
+        let plan = pet_plan(pet, f64::from(scale), sender, receiver);
         let end = plan.end;
         let (time, has_arrived) = (Cell::default(), Cell::default());
         let runner = PetRunner { pets, name: name.into(), scale, plan, time, has_arrived };
@@ -534,7 +528,6 @@ impl SessionStrip {
         flight.animations.replace(vec![animation.clone()]);
         self.imp().flights.borrow_mut().push(flight);
         animation.play();
-        Ok(())
     }
 
     /// Moves a part of a light that runs.
@@ -657,13 +650,7 @@ impl SessionStrip {
         for flight in self.flights() {
             match &flight.kind {
                 FlightKind::Light(light) => self.snapshot_light(snapshot, &flight, light),
-                FlightKind::Pet(pet) => {
-                    if let Err(error) = self.snapshot_pet(snapshot, &flight, pet) {
-                        // The error ends the paint of the strip, also for the other flights.
-                        print_error(error);
-                        return;
-                    }
-                }
+                FlightKind::Pet(pet) => self.snapshot_pet(snapshot, &flight, pet),
             }
         }
     }
@@ -690,36 +677,34 @@ impl SessionStrip {
         }
     }
 
-    /// The error is the line of an error that the baseline does not catch: the paint ends there, with no `pop`.
-    fn snapshot_pet(&self, snapshot: &gtk::Snapshot, flight: &Flight, runner: &PetRunner) -> Result<(), String> {
-        let Some((sender, receiver)) = self.pet_ends(&flight.cards.borrow()) else { return Ok(()) };
-        let Some(pet) = runner.pets.pet(&runner.name) else { return Ok(()) };
+    fn snapshot_pet(&self, snapshot: &gtk::Snapshot, flight: &Flight, runner: &PetRunner) {
+        let Some((sender, receiver)) = self.pet_ends(&flight.cards.borrow()) else { return };
+        let Some(pet) = runner.pets.pet(&runner.name) else { return };
         let (plan, t, scale) = (&runner.plan, runner.time.get(), f64::from(runner.scale));
         let [width, height] = [self.width(), self.height()].map(f64::from);
         let node = |key, runs: &[PetRun]| self.imp().sprite_nodes.borrow_mut().node(&flight.color, key, runs);
         snapshot.push_clip(&rect(0.0, 0.0, width, height));
-        if let Some(pose) = pet_pose(pet, scale, plan, t, sender, receiver)? {
-            let place = pet_box(pet, scale, pose.frame, pose.x, pose.y, pose.face)?;
+        if let Some(pose) = pet_pose(pet, scale, plan, t, sender, receiver) {
+            let place = pet_box(pet, scale, pose.frame, pose.x, pose.y, pose.face);
             if let Some(clip) = pose.clip {
                 // Only the pixels above the floor line show while the pet climbs out or dives in.
                 snapshot.push_clip(&rect(0.0, 0.0, width, clip.max(0.0)));
             }
             let key = SpriteKey::frame(&runner.name, pose.frame, place.is_flipped, runner.scale);
-            draw_node(snapshot, node(key, place.runs), place.left, place.top)?;
+            draw_node(snapshot, node(key, place.runs), place.left, place.top);
             if pose.clip.is_some() {
                 snapshot.pop();
             }
         }
-        if let Some((left, top)) = pet_envelope(pet, scale, plan, t, receiver)? {
+        if let Some((left, top)) = pet_envelope(pet, scale, plan, t, receiver) {
             let key = SpriteKey::Envelope { scale: runner.scale };
-            draw_node(snapshot, node(key, &runner.pets.envelope), left, top)?;
+            draw_node(snapshot, node(key, &runner.pets.envelope), left, top);
         }
-        for dot in pet_particles(pet, scale, plan, t, sender, receiver)? {
+        for dot in pet_particles(pet, scale, plan, t, sender, receiver) {
             let place = rect(dot.x as f64, dot.y as f64, 2.0, 2.0);
             snapshot.append_color(&faded(&flight.color, dot.alpha), &place);
         }
         snapshot.pop();
-        Ok(())
     }
 }
 

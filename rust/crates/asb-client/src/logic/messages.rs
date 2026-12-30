@@ -496,7 +496,7 @@ pub fn message_reply_key(reply: &Row) -> Result<ReplyKey<'_>, BadReply> {
     let machines = reply.get("machines").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
     Ok(ReplyKey {
         period: reply.get("period"),
-        day: local_day(reply.millis("nowMs").unwrap_or(0.0))?,
+        day: local_day(reply.millis("nowMs").unwrap_or(0.0)),
         machines: machines
             .iter()
             .map(|machine| ["machineId", "name", "state"].map(|key| machine.get(key).filter(|value| !value.is_null())))

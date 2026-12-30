@@ -160,7 +160,7 @@ fn make_probe(
     start.event_times = EventTimes { reply: Duration::from_millis(200), retry: Duration::from_millis(50) };
     let win = ActivityWindow::new(TEST_SPEC, start);
     let delegate = ProbeDelegate::new();
-    delegate.window.replace(Some(win.window().downgrade()));
+    delegate.window.replace(Some(win.window.downgrade()));
     win.set_delegate(Rc::downgrade(&delegate) as _);
     win.apply_current_palette();
     (win, delegate)
@@ -180,13 +180,13 @@ pub fn window_title_periods_and_loading_page() {
         Ok(row_of(json!({"nowMs": 100, "messages": []})))
     });
     let (win, _del) = make_probe(&dir, TestApp::new(false), "http://127.0.0.1:1", Some(fetch), None);
-    win.window().present();
-    settle(win.window());
+    win.window.present();
+    settle(&win.window);
 
-    assert_eq!(win.window().title().as_deref(), Some("Test activity"));
-    assert!(!win.window().is_modal());
-    assert!(win.window().transient_for().is_none());
-    let menu = win.period_menu();
+    assert_eq!(win.window.title().as_deref(), Some("Test activity"));
+    assert!(!win.window.is_modal());
+    assert!(win.window.transient_for().is_none());
+    let menu = &win.period_menu;
     let model = menu.model().unwrap().downcast::<gtk::StringList>().unwrap();
     let items: Vec<String> = (0..model.n_items()).map(|i| model.string(i).unwrap().into()).collect();
     assert_eq!(items, ["24 hours", "7 days", "30 days"]);
@@ -196,11 +196,11 @@ pub fn window_title_periods_and_loading_page() {
     assert_eq!(win.period(), "7d");
     assert!(win.data().is_none());
     assert!(routes.borrow().is_empty());
-    assert_eq!(win.stack().visible_child_name().as_deref(), Some("loading"));
-    let spinner = win.stack().visible_child().unwrap().downcast::<gtk::Spinner>().unwrap();
+    assert_eq!(win.stack.visible_child_name().as_deref(), Some("loading"));
+    let spinner = win.stack.visible_child().unwrap().downcast::<gtk::Spinner>().unwrap();
     assert!(spinner.is_spinning());
 
-    win.window().close();
+    win.window.close();
     run_idle_work();
 }
 
@@ -276,22 +276,22 @@ pub fn errors_before_and_after_data() {
     let (win, del) = make_probe(&dir, TestApp::new(false), "http://127.0.0.1:1", Some(fetch), None);
 
     win.refresh();
-    assert_eq!(win.stack().visible_child_name().as_deref(), Some("error"));
-    assert_eq!(win.error_label().label(), "Cannot load the activity. Check that ASB is running, then try again.");
-    assert!(win.error_label().wraps());
-    assert_eq!(win.retry_button().label().as_deref(), Some("Try again"));
-    let page = win.stack().child_by_name("error").unwrap().downcast::<gtk::Box>().unwrap();
+    assert_eq!(win.stack.visible_child_name().as_deref(), Some("error"));
+    assert_eq!(win.error_label.label(), "Cannot load the activity. Check that ASB is running, then try again.");
+    assert!(win.error_label.wraps());
+    assert_eq!(win.retry_button.label().as_deref(), Some("Try again"));
+    let page = win.stack.child_by_name("error").unwrap().downcast::<gtk::Box>().unwrap();
     assert_eq!(page.spacing(), 12);
-    assert!(!win.error_command_row().get_visible());
-    assert!(!win.error_reason_clamp().get_visible());
-    assert!(win.error_reason().is_selectable());
-    assert_eq!(win.error_icon().icon_name().as_deref(), Some("computer-fail-symbolic"));
-    assert_eq!(win.error_icon().pixel_size(), 128);
-    assert!(win.error_icon().has_css_class("asb-dim"));
-    assert_eq!(win.error_title().label(), "Cannot load test activity");
-    assert!(win.error_title().has_css_class("asb-error-title"));
-    assert!(win.retry_button().has_css_class("suggested-action"));
-    assert!(win.retry_button().has_css_class("pill"));
+    assert!(!win.error_command_row.get_visible());
+    assert!(!win.error_reason_clamp.get_visible());
+    assert!(win.error_reason.is_selectable());
+    assert_eq!(win.error_icon.icon_name().as_deref(), Some("computer-fail-symbolic"));
+    assert_eq!(win.error_icon.pixel_size(), 128);
+    assert!(win.error_icon.has_css_class("asb-dim"));
+    assert_eq!(win.error_title.label(), "Cannot load test activity");
+    assert!(win.error_title.has_css_class("asb-error-title"));
+    assert!(win.retry_button.has_css_class("suggested-action"));
+    assert!(win.retry_button.has_css_class("pill"));
 
     let custom = validate_theme(&json!({
         "background": "#171c22",
@@ -302,18 +302,18 @@ pub fn errors_before_and_after_data() {
     }))
     .unwrap();
     win.set_palette(Some(custom));
-    assert!(win.css_text().contains("button.suggested-action { background: #f3c66b; color: #171c22; }"));
+    assert!(win.css.to_str().contains("rgb(243,198,107)"));
 
-    win.retry_button().emit_clicked();
+    win.retry_button.emit_clicked();
     assert_eq!(routes.borrow().len(), 2);
-    assert_eq!(win.stack().visible_child_name().as_deref(), Some("data"));
+    assert_eq!(win.stack.visible_child_name().as_deref(), Some("data"));
     assert_eq!(del.renders.borrow().len(), 1);
     assert!(del.renders.borrow()[0].1.is_none());
 
     // Error while data shows keeps data and does not call render again.
     win.refresh();
     assert_eq!(routes.borrow().len(), 3);
-    assert_eq!(win.stack().visible_child_name().as_deref(), Some("data"));
+    assert_eq!(win.stack.visible_child_name().as_deref(), Some("data"));
     assert_eq!(win.data().unwrap()["n"], json!(1));
     assert_eq!(del.renders.borrow().len(), 1);
 
@@ -332,7 +332,7 @@ pub fn period_change_reads_the_new_period() {
     let fetch: SyncFetch = Rc::new(move |route| {
         r.borrow_mut().push(route.into());
         if let Some(w) = ws.borrow().as_ref() {
-            p.borrow_mut().push(w.stack().visible_child_name().unwrap().into());
+            p.borrow_mut().push(w.stack.visible_child_name().unwrap().into());
         }
         Ok(row_of(json!({"nowMs": 100})))
     });
@@ -344,21 +344,21 @@ pub fn period_change_reads_the_new_period() {
     assert_eq!(routes.borrow().last().unwrap(), "/api/activity/messages?period=30d");
     assert_eq!(pages.borrow().last().unwrap(), "loading");
     assert!(del.renders.borrow().last().unwrap().1.is_none());
-    assert_eq!(win.period_menu().selected(), 2);
+    assert_eq!(win.period_menu.selected(), 2);
 
     assert_eq!(win.set_period("x").unwrap_err(), "Unknown period: x");
     assert_eq!(win.period(), "30d");
 
     let reads = routes.borrow().len();
-    win.period_menu().set_selected(2);
+    win.period_menu.set_selected(2);
     assert_eq!(routes.borrow().len(), reads);
 
-    win.period_menu().set_selected(0);
+    win.period_menu.set_selected(0);
     assert_eq!(win.period(), "24h");
     assert_eq!(routes.borrow().last().unwrap(), "/api/activity/messages?period=24h");
     assert_eq!(pages.borrow().last().unwrap(), "loading");
     assert_eq!(routes.borrow().len(), 3);
-    assert_eq!(win.stack().visible_child_name().as_deref(), Some("data"));
+    assert_eq!(win.stack.visible_child_name().as_deref(), Some("data"));
 
     win_slot.take();
     win.finish();
@@ -379,7 +379,7 @@ pub fn live_refresh_runs_only_while_mapped() {
     assert!(!win.has_poll_timer());
     assert_eq!(engine1.count("/api/activity/messages"), 0);
 
-    win.window().present();
+    win.window.present();
     wait_until(|| win.has_events() && win.has_poll_timer() && engine1.count("/api/activity/messages") >= 1);
     wait_until(|| engine1.open_streams() >= 1);
 
@@ -388,16 +388,16 @@ pub fn live_refresh_runs_only_while_mapped() {
     wait_until(|| engine2.count("/api/activity/messages") >= 1 && engine2.open_streams() >= 1);
 
     // Hide stops stream and poll timer.
-    win.window().set_visible(false);
-    wait_until(|| !win.window().is_mapped());
+    win.window.set_visible(false);
+    wait_until(|| !win.window.is_mapped());
     assert!(!win.has_events());
     assert!(!win.has_poll_timer());
 
     // Show again restarts stream and poll timer.
-    win.window().present();
+    win.window.present();
     wait_until(|| win.has_events() && win.has_poll_timer() && engine2.count("/api/activity/messages") >= 2);
 
-    win.window().close();
+    win.window.close();
     run_idle_work();
     assert!(win.is_closed());
     assert!(!win.has_events());
@@ -410,18 +410,18 @@ pub fn control_w_closes_and_forgets_the_window() {
     let app = TestApp::new(false);
     let fetch: SyncFetch = Rc::new(|_| Ok(row_of(json!({"nowMs": 100}))));
     let (win, del) = make_probe(&dir, app.clone(), "http://127.0.0.1:1", Some(fetch), None);
-    win.window().present();
-    settle(win.window());
+    win.window.present();
+    settle(&win.window);
 
     let mut found = None;
-    for i in 0..win.shortcuts().n_items() {
-        let item = win.shortcuts().item(i).unwrap().downcast::<gtk::Shortcut>().unwrap();
+    for i in 0..win.shortcuts.n_items() {
+        let item = win.shortcuts.item(i).unwrap().downcast::<gtk::Shortcut>().unwrap();
         if item.trigger().is_some_and(|t| t.to_str() == "<Control>w") {
             found = Some(item);
         }
     }
     let shortcut = found.expect("<Control>w shortcut missing");
-    shortcut.action().unwrap().activate(gtk::ShortcutActionFlags::EXCLUSIVE, win.window(), None);
+    shortcut.action().unwrap().activate(gtk::ShortcutActionFlags::EXCLUSIVE, &win.window, None);
     run_idle_work();
     assert!(win.is_closed());
     assert_eq!(del.finished_count.get(), 1);
@@ -434,26 +434,26 @@ pub fn no_engine_error_splits_reason_and_copy_command() {
     let msg = format!("{ACTIVITY_NO_ENGINE}\nConnection refused");
     let fetch: SyncFetch = Rc::new(move |_| Err(msg.clone()));
     let (win, _del) = make_probe(&dir, TestApp::new(false), "http://127.0.0.1:1", Some(fetch), None);
-    win.window().present();
+    win.window.present();
     win.refresh();
-    settle(win.window());
+    settle(&win.window);
 
-    assert_eq!(win.stack().visible_child_name().as_deref(), Some("error"));
-    assert_eq!(win.error_label().label(), ACTIVITY_NO_ENGINE);
-    assert!(win.error_command().get_visible());
-    assert!(win.error_command_row().get_visible());
-    assert_eq!(win.error_command().label(), ACTIVITY_ENGINE_COMMAND);
-    assert!(win.error_reason().get_visible());
-    assert!(win.error_reason_clamp().get_visible());
-    assert_eq!(win.error_reason().label(), "Connection refused");
+    assert_eq!(win.stack.visible_child_name().as_deref(), Some("error"));
+    assert_eq!(win.error_label.label(), ACTIVITY_NO_ENGINE);
+    assert!(win.error_command.get_visible());
+    assert!(win.error_command_row.get_visible());
+    assert_eq!(win.error_command.label(), ACTIVITY_ENGINE_COMMAND);
+    assert!(win.error_reason.get_visible());
+    assert!(win.error_reason_clamp.get_visible());
+    assert_eq!(win.error_reason.label(), "Connection refused");
 
-    win.copy_command().emit_clicked();
-    assert_eq!(win.copy_command().tooltip_text().as_deref(), Some("Copied"));
+    win.copy_command.emit_clicked();
+    assert_eq!(win.copy_command.tooltip_text().as_deref(), Some("Copied"));
     assert_eq!(
-        accessible_text(win.copy_command().upcast_ref(), gtk::ffi::GTK_ACCESSIBLE_PROPERTY_LABEL).as_deref(),
+        accessible_text(win.copy_command.upcast_ref(), gtk::ffi::GTK_ACCESSIBLE_PROPERTY_LABEL).as_deref(),
         Some("Copy command")
     );
-    win.window().close();
+    win.window.close();
     run_idle_work();
 }
 
@@ -472,7 +472,7 @@ pub fn period_change_and_reconnect_during_held_read_drop_old_reply() {
 
     // Change period while 7d read is held: old reply must be dropped, 30d read runs next.
     win.set_period("30d").unwrap();
-    assert_eq!(win.stack().visible_child_name().as_deref(), Some("loading"));
+    assert_eq!(win.stack.visible_child_name().as_deref(), Some("loading"));
     engine1.hold(false);
     wait_until(|| del.renders.borrow().len() == 1);
     assert_eq!(engine1.routes(), ["GET /api/activity/messages?period=7d", "GET /api/activity/messages?period=30d"]);
@@ -506,7 +506,7 @@ pub fn a_304_with_no_data_reads_the_data_again() {
     engine.hold(false);
     wait_until(|| del.renders.borrow().len() == 2);
     assert_eq!(engine.count("/api/activity/messages"), 3);
-    assert_eq!(win.stack().visible_child_name().as_deref(), Some("data"));
+    assert_eq!(win.stack.visible_child_name().as_deref(), Some("data"));
     win.finish();
 }
 
@@ -535,7 +535,7 @@ pub fn dashboard_events_debounce_to_one_refresh() {
     engine.say("/api/activity/messages", &json!({"n": 1}));
 
     let (win, _del) = make_probe(&dir, TestApp::new(false), &engine.base, None, None);
-    win.window().present();
+    win.window.present();
     wait_until(|| engine.count("/api/activity/messages") == 1 && engine.open_streams() >= 1);
 
     engine.send_event("dashboard", &json!({}));
@@ -544,7 +544,7 @@ pub fn dashboard_events_debounce_to_one_refresh() {
     run_for(1250);
     assert_eq!(engine.count("/api/activity/messages"), 2);
 
-    win.window().close();
+    win.window.close();
     run_idle_work();
 }
 
@@ -557,15 +557,15 @@ pub fn close_with_board_hides_and_saves_size_and_without_board_destroys() {
     let app = TestApp::new(true);
     let fetch: SyncFetch = Rc::new(|_| Ok(row_of(json!({"nowMs": 100}))));
     let (win, del) = make_probe(&dir, app.clone(), "http://127.0.0.1:1", Some(fetch), None);
-    assert_eq!(win.window().default_size(), (820, 640));
-    win.window().present();
-    settle(win.window());
+    assert_eq!(win.window.default_size(), (820, 640));
+    win.window.present();
+    settle(&win.window);
 
-    win.window().set_default_size(900, 700);
-    win.window().close();
+    win.window.set_default_size(900, 700);
+    win.window.close();
     run_idle_work();
     assert!(!win.is_closed());
-    assert!(!win.window().get_visible());
+    assert!(!win.window.get_visible());
     assert_eq!((del.hidden_count.get(), del.hidden_while_visible.get()), (1, false));
     assert_eq!(app.trims.get(), 1);
     assert!(app.forgotten.borrow().is_empty());
@@ -574,9 +574,9 @@ pub fn close_with_board_hides_and_saves_size_and_without_board_destroys() {
 
     // Now with no open board: close destroys and calls finish/forget once.
     app.open_board.set(false);
-    win.window().present();
-    settle(win.window());
-    win.window().close();
+    win.window.present();
+    settle(&win.window);
+    win.window.close();
     run_idle_work();
     assert!(win.is_closed());
     assert_eq!(del.finished_count.get(), 1);
@@ -594,10 +594,10 @@ pub fn escape_steps_scroll_edge_and_realize_hook() {
     let scroll = gtk::ScrolledWindow::builder().vexpand(true).build();
     let tall = gtk::Box::builder().height_request(1200).build();
     scroll.set_child(Some(&tall));
-    win.data_page().append(&scroll);
+    win.data_page.append(&scroll);
     win.refresh();
-    win.window().present();
-    settle(win.window());
+    win.window.present();
+    settle(&win.window);
 
     // Dark window (#000000) + scrolled > 0 sets asb-scroll-edge.
     win.set_palette(Some(ThemeColors {
@@ -609,10 +609,10 @@ pub fn escape_steps_scroll_edge_and_realize_hook() {
     }));
     scroll.vadjustment().set_value(40.0);
     run_idle_work();
-    assert!(win.window().has_css_class("asb-scroll-edge"));
+    assert!(win.window.has_css_class("asb-scroll-edge"));
     scroll.vadjustment().set_value(0.0);
     run_idle_work();
-    assert!(!win.window().has_css_class("asb-scroll-edge"));
+    assert!(!win.window.has_css_class("asb-scroll-edge"));
 
     // Escape step 1: mapped cursor clears first.
     del.cursor_active.set(true);
@@ -653,9 +653,9 @@ pub fn escape_steps_scroll_edge_and_realize_hook() {
         c.fetch_add(1, Ordering::Relaxed);
     }));
     let win2 = ActivityWindow::new(TEST_SPEC, start);
-    win2.window().present();
-    settle(win2.window());
+    win2.window.present();
+    settle(&win2.window);
     assert_eq!(calls.load(Ordering::Relaxed), 1);
-    win2.window().close();
+    win2.window.close();
     run_idle_work();
 }

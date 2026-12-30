@@ -205,7 +205,7 @@ impl std::ops::Deref for Shown {
 impl Drop for Shown {
     fn drop(&mut self) {
         self.base().finish();
-        self.base().window().destroy();
+        self.base().window.destroy();
         run_idle_work();
     }
 }
@@ -225,8 +225,8 @@ impl Shown {
         let mut start = ActivityStart::new(None, app, "http://127.0.0.1:1".into(), folder.path().join("theme.json"));
         start.fetch = Some(sample.fetch());
         let window = MessagesWindow::new(start);
-        window.base().window().present();
-        settle(window.base().window());
+        window.base().window.present();
+        settle(&window.base().window);
         Self { window, sample, _folder: folder, _settings: settings }
     }
 
@@ -243,9 +243,9 @@ impl Shown {
 
     /// Waits until the list is whole and the table stands still.
     pub fn rest(&self) {
-        settle(self.base().window());
+        settle(&self.base().window);
         wait_until(|| !(self.thread().is_some() && self.page.has_steps_left()) && !self.table.has_active_move());
-        settle(self.base().window());
+        settle(&self.base().window);
     }
 
     pub fn open_thread(&self, thread: Thread) {
@@ -315,12 +315,12 @@ pub fn one_escape_closes_the_messages_window_after_a_reopen() {
     window.base().set_period("7d").unwrap();
     window.rest();
     for _ in 0..2 {
-        assert!(window.base().window().get_visible());
+        assert!(window.base().window.get_visible());
         window.base().escape_pressed();
         run_idle_work();
-        assert!(!window.base().window().get_visible());
-        window.base().window().present();
-        settle(window.base().window());
+        assert!(!window.base().window.get_visible());
+        window.base().window.present();
+        settle(&window.base().window);
         // The pointer of the hidden display can rest on a chart: no cursor, so Escape has only the window to close.
         for cursor in window.escape_cursors() {
             cursor.clear_hover();
@@ -337,14 +337,14 @@ pub fn a_new_messages_window_reads_24_hours_first() {
     assert_eq!(routes[0], "/api/activity/messages?period=24h");
     assert!(routes.contains(&"/api/activity/thread?period=24h&seat=docs".into()), "{routes:?}");
     assert_eq!(window.base().period(), "24h");
-    assert_eq!(window.base().period_menu().selected(), 0);
+    assert_eq!(window.base().period_menu.selected(), 0);
     window.base().set_period("7d").unwrap();
     window.base().close_to_hidden();
-    window.base().window().present();
+    window.base().window.present();
     window.base().refresh();
     window.rest();
     assert_eq!(window.base().period(), "7d");
-    assert_eq!(window.base().period_menu().selected(), 1);
+    assert_eq!(window.base().period_menu.selected(), 1);
 }
 
 pub fn a_pair_thread_and_escape() {
@@ -450,7 +450,7 @@ pub fn the_window_opens_on_the_totals_and_reads_no_thread_before_a_click() {
     // No message text shows before a thread opens: the center has only the route of the newest message.
     let texts: BTreeSet<String> =
         window.sample.records("7d").iter().filter_map(|record| record[6].as_str().map(String::from)).collect();
-    let shown = tree(window.base().window().upcast_ref());
+    let shown = tree(window.base().window.upcast_ref());
     let mut shown =
         shown.iter().filter(|widget| widget.is_mapped()).filter_map(|widget| widget.downcast_ref::<gtk::Label>());
     assert!(!shown.any(|label| texts.contains(label.label().as_str())));
@@ -569,7 +569,7 @@ pub fn reopening_from_recent_after_focusing_a_body_focuses_back() {
         );
         let window = Shown::with(sample, "24h");
         gtk::Settings::default().unwrap().set_gtk_enable_animations(false);
-        window.base().window().set_default_size(width, 760);
+        window.base().window.set_default_size(width, 760);
         window.rest();
         window.show_session("docs", "").unwrap();
         window.rest();
@@ -635,7 +635,7 @@ pub fn escape_on_the_dashboard_closes_the_window() {
     window.base().set_thread_closed_at_us(window.base().thread_closed_at_us() - 400_000);
     assert!(window.escape());
     run_idle_work();
-    assert!(window.base().is_closed() || !window.base().window().get_visible());
+    assert!(window.base().is_closed() || !window.base().window.get_visible());
     // Alt+Left on the dashboard does nothing.
     let other = Shown::new();
     assert!(!other.window_key(gdk::Key::Left, gdk::ModifierType::ALT_MASK));
@@ -709,7 +709,7 @@ pub fn an_empty_period_shows_the_machines_and_a_way_to_a_longer_period() {
         }
     }
     assert!(!window.layout.ledger.get_visible());
-    assert_eq!(table.width(), window.base().window().width());
+    assert_eq!(table.width(), window.base().window.width());
     let stats = &window.stats;
     let hidden: [&gtk::Widget; 5] = [
         stats.share.upcast_ref(),
@@ -766,12 +766,12 @@ pub fn a_focused_seat_that_goes_with_the_last_message_leaves_the_window_open() {
 pub fn a_route_that_fits_stays_on_one_line_in_a_window_that_becomes_narrow() {
     let window = Shown::new();
     for turn in 0..4 {
-        window.base().window().set_default_size(480, 520);
+        window.base().window.set_default_size(480, 520);
         window.rest();
         assert!(window.reader.is_mapped());
         let shown = labels(&window.reader);
         assert!(shown.contains(&"docs →\u{a0}release-plan".into()), "turn {turn}: {shown:?}");
-        window.base().window().set_default_size(968, 760);
+        window.base().window.set_default_size(968, 760);
         window.rest();
         assert!(!window.reader.get_visible());
     }
@@ -781,7 +781,7 @@ pub fn a_route_that_fits_stays_on_one_line_in_a_window_that_becomes_narrow() {
 pub fn the_period_menu_has_no_grab() {
     let window = Shown::new();
     let menus: Vec<_> =
-        tree(window.base().window().upcast_ref()).into_iter().filter(|widget| widget.is::<gtk::DropDown>()).collect();
+        tree(window.base().window.upcast_ref()).into_iter().filter(|widget| widget.is::<gtk::DropDown>()).collect();
     assert_eq!(menus.len(), 1);
     let popovers: Vec<_> =
         tree(&menus[0]).into_iter().filter_map(|widget| widget.downcast::<gtk::Popover>().ok()).collect();
@@ -816,9 +816,9 @@ impl Live {
     }
 
     pub fn present(&self) {
-        self.window.base().window().present();
+        self.window.base().window.present();
         wait_until(|| self.window.view().is_some());
-        settle(self.window.base().window());
+        settle(&self.window.base().window);
     }
 
     fn count(&self, route: &str) -> usize {
@@ -838,7 +838,7 @@ impl Live {
     pub fn wait_for_list(&self) {
         let page = &self.window.page;
         wait_until(|| !page.blocks().is_empty() && !page.has_steps_left() && !self.window.is_watching_layout());
-        settle(self.window.base().window());
+        settle(&self.window.base().window);
     }
 }
 
@@ -846,7 +846,7 @@ impl Drop for Live {
     fn drop(&mut self) {
         self.engine.hold(false);
         self.window.base().finish();
-        self.window.base().window().destroy();
+        self.window.base().window.destroy();
         run_idle_work();
     }
 }
@@ -928,12 +928,12 @@ pub fn a_hidden_window_closes_its_thread_and_reads_again_at_its_next_show() {
     wait_until(|| live.engine.open_streams() == 1);
     window.show_session("docs", "").unwrap();
     wait_until(|| !window.page.blocks().is_empty());
-    window.base().window().close();
-    assert!(!window.base().window().get_visible() && !window.base().is_closed());
+    window.base().window.close();
+    assert!(!window.base().window.get_visible() && !window.base().is_closed());
     assert!(window.thread().is_none() && !window.base().has_events() && !window.base().has_poll_timer());
     assert!(!window.table.has_tick_callback() && !window.is_watching_layout());
     let count = live.count(REPORT);
-    window.base().window().present();
+    window.base().window.present();
     wait_until(|| live.count(REPORT) == count + 1);
     assert!(window.base().has_events() && window.base().has_poll_timer());
     // Another engine: the window reads it, and its thread.
@@ -952,14 +952,14 @@ pub fn back_in_a_narrow_window_returns_to_its_place_with_a_late_reply() {
     let window = &live.window;
     live.present();
     live.say_long_messages(30);
-    window.base().window().set_default_size(480, 640);
-    settle(window.base().window());
+    window.base().window.set_default_size(480, 640);
+    settle(&window.base().window);
     let outer = window.layout.narrow_scroll.vadjustment();
     let open = |thread: Thread, place: f64| {
         window.open(OpenThread::new(thread, String::new(), None), false, false).unwrap();
         live.wait_for_list();
         outer.set_value(place);
-        settle(window.base().window());
+        settle(&window.base().window);
         assert_eq!(outer.value(), place);
     };
     let open_two = || {
@@ -969,13 +969,13 @@ pub fn back_in_a_narrow_window_returns_to_its_place_with_a_late_reply() {
     };
     let draw = |frames: i32| {
         if frames > 0 {
-            draw_frames(window.base().window(), frames);
+            draw_frames(&window.base().window, frames);
         }
     };
     // The places of the page in the painted frames that show messages
     let places = || {
         let places = Rc::new(RefCell::new(Vec::new()));
-        let clock = window.base().window().frame_clock().unwrap();
+        let clock = window.base().window.frame_clock().unwrap();
         let (seen, page, adjustment) = (places.clone(), window.clone(), outer.clone());
         let handler = clock.connect_after_paint(move |_| {
             if !page.page.blocks().is_empty() {
@@ -1045,7 +1045,7 @@ pub fn enter_on_a_route_link_opens_its_thread_at_the_end() {
     live.present();
     let scroll = window.page.scroll.vadjustment();
     let is_at_end = || window.page.is_at_bottom() && scroll.value() == scroll.upper() - scroll.page_size();
-    let clock = window.base().window().frame_clock().unwrap();
+    let clock = window.base().window.frame_clock().unwrap();
     // The rounds in which the new rows were there at the next frame. The reply has 16 ms, so on a busy PC it needs several tries.
     let early = Rc::new(Cell::new(0));
     for round in 0..60 {
@@ -1058,7 +1058,7 @@ pub fn enter_on_a_route_link_opens_its_thread_at_the_end() {
             .find(|button| button.has_css_class("asb-msg-route-link"))
             .unwrap();
         assert!(link.grab_focus());
-        settle(window.base().window());
+        settle(&window.base().window);
         let threads = live.count(THREAD);
         // The first two rounds have a late reply.
         let frames = [1, 5].get(round as usize).copied();
@@ -1066,7 +1066,7 @@ pub fn enter_on_a_route_link_opens_its_thread_at_the_end() {
         if let Some(frames) = frames {
             link.emit_activate();
             wait_until(|| live.count(THREAD) > threads);
-            draw_frames(window.base().window(), frames);
+            draw_frames(&window.base().window, frames);
         } else {
             // Directly after a frame
             let is_open = Rc::new(Cell::new(false));
@@ -1083,7 +1083,7 @@ pub fn enter_on_a_route_link_opens_its_thread_at_the_end() {
                     seen.set(seen.get() + 1);
                 }
             });
-            window.base().window().queue_draw();
+            window.base().window.queue_draw();
             wait_until(|| live.count(THREAD) > threads);
             live.wait_for_list();
             clock.disconnect(painted);
@@ -1092,7 +1092,7 @@ pub fn enter_on_a_route_link_opens_its_thread_at_the_end() {
         live.engine.hold(false);
         live.wait_for_list();
         assert!(matches!(window.thread().unwrap().thread, Thread::Pair(_)));
-        let focus = gtk::prelude::GtkWindowExt::focus(window.base().window());
+        let focus = gtk::prelude::GtkWindowExt::focus(&window.base().window);
         assert!(focus.is_none(), "round {round}: {focus:?}");
         assert!(is_at_end(), "round {round}: {} of {}", scroll.value(), scroll.upper() - scroll.page_size());
         // The list follows a new message.
@@ -1135,7 +1135,7 @@ pub fn the_blocks_in_view_stand_still_while_the_list_grows() {
             window.open(OpenThread::new(thread.clone(), String::new(), wanted), false, false).unwrap();
         }
         let places = Rc::new(RefCell::new(Vec::new()));
-        let clock = window.base().window().frame_clock().unwrap();
+        let clock = window.base().window.frame_clock().unwrap();
         let (seen, page) = (places.clone(), window.clone());
         let id = target.to_owned();
         let handler = clock.connect_after_paint(move |_| {
@@ -1145,7 +1145,7 @@ pub fn the_blocks_in_view_stand_still_while_the_list_grows() {
             seen.borrow_mut().extend(point.map(|point| point.y()));
         });
         wait_until(|| !window.page.blocks().is_empty() && !window.page.has_steps_left());
-        settle(window.base().window());
+        settle(&window.base().window);
         clock.disconnect(handler);
         let places = places.take();
         assert!(places.len() > 5, "{target}");
@@ -1161,7 +1161,7 @@ fn assert_ends(prepare: impl FnOnce(&Live)) {
     let live = Live::new();
     live.present();
     prepare(&live);
-    let (window, widget) = (Rc::downgrade(&live.window), live.window.base().window().downgrade());
+    let (window, widget) = (Rc::downgrade(&live.window), live.window.base().window.downgrade());
     let table = live.window.table.downgrade();
     let block = live.window.page.list.downgrade();
     drop(live);
@@ -1192,13 +1192,13 @@ pub fn fifty_opens_and_closes_keep_no_memory() {
             ActivityStart::new(None, Rc::new(NoBoard), "http://127.0.0.1:1".into(), folder.path().join("theme.json"));
         start.fetch = Some(sample.fetch());
         let window = MessagesWindow::new(start);
-        window.base().window().present();
+        window.base().window.present();
         window.base().refresh();
         window.show_session("docs", "").unwrap();
-        settle(window.base().window());
+        settle(&window.base().window);
         window.back_thread();
-        window.base().window().close();
-        let (weak, widget) = (Rc::downgrade(&window), window.base().window().downgrade());
+        window.base().window.close();
+        let (weak, widget) = (Rc::downgrade(&window), window.base().window.downgrade());
         drop(window);
         wait_until(|| weak.upgrade().is_none() && widget.upgrade().is_none());
         sample.take_routes();
@@ -1223,16 +1223,16 @@ pub fn a_thread_of_600_messages_opens_at_once() {
         Ok(map_of(if route.starts_with(THREAD) { long.clone() } else { reads.reply(route) }))
     }));
     let window = MessagesWindow::new(start);
-    window.base().window().present();
+    window.base().window.present();
     window.base().refresh();
-    settle(window.base().window());
+    settle(&window.base().window);
     let begin = Instant::now();
     window.open(OpenThread::new(Thread::All, String::new(), None), false, false).unwrap();
     let opened = begin.elapsed();
     let first_blocks = window.page.blocks().len();
     let is_drawn = Rc::new(Cell::new(false));
     let drawn = is_drawn.clone();
-    let clock = window.base().window().frame_clock().unwrap();
+    let clock = window.base().window.frame_clock().unwrap();
     let handler = clock.connect_after_paint(move |_| drawn.set(true));
     wait_until(|| is_drawn.get());
     let first_frame = begin.elapsed();
@@ -1245,6 +1245,6 @@ pub fn a_thread_of_600_messages_opens_at_once() {
     assert_eq!(window.page.blocks().len(), 600);
     assert!(first_blocks < 40, "{first_blocks}");
     window.base().finish();
-    window.base().window().destroy();
+    window.base().window.destroy();
     run_idle_work();
 }

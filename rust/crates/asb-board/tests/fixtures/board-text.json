@@ -3,56 +3,24 @@
     "UTC": {
       "format_clock": [
         [1774826541000,"23:22"],
-        [-29733693,"15:44"],
-        [NaN,{"raised":"ValueError: Invalid value NaN (not a number)"}]
+        [-29733693,"15:44"]
       ],
       "format_day": [
         [1772928000000,"Mar 8"],
-        [-29733693,"Dec 31"],
-        [NaN,{"raised":"ValueError: Invalid value NaN (not a number)"}]
-      ],
-      "machine_invite_text": [
-        [67768036191608399000,{"raised":"OverflowError: year out of range"}],
-        [1e+22,{"raised":"OverflowError: timestamp out of range for platform time_t"}],
-        [NaN,{"raised":"ValueError: Invalid value NaN (not a number)"}]
-      ],
-      "day_line": [
-        [-62135510400001,1797900000000,{"raised":"ValueError: year 0 is out of range"}],
-        [1e+300,1e+300,{"raised":"OverflowError: timestamp out of range for platform time_t"}],
-        [NaN,NaN,{"raised":"ValueError: Invalid value NaN (not a number)"}]
-      ],
-      "message_time": [
-        [-62135510400001,1797900000000,"24h",{"raised":"ValueError: year 0 is out of range"}],
-        [1e+300,1e+300,"7d",{"raised":"OverflowError: timestamp out of range for platform time_t"}],
-        [NaN,NaN,"7d",{"raised":"ValueError: Invalid value NaN (not a number)"}]
+        [-29733693,"Dec 31"]
       ],
       "machine_last_report": [
         [{"state":"offline","lastReportAtMs":1774810646185.7544},"Last report Mar 29, 18:57"],
-        [{"state":"offline"},""],
-        [{"state":"offline","lastReportAtMs":253402300800000},{"raised":"ValueError: year 10000 is out of range"}]
+        [{"state":"offline"},""]
       ],
       "usage_partial_first": [
         [{"unit":"month","startsMs":[-62135510400000],"firstMs":1797900000000},true],
-        [{"unit":"week","startsMs":[NaN,1797900000000],"firstMs":NaN},{"raised":"ValueError: Invalid value NaN (not a number)"}],
         [{"unit":"day","startsMs":[]},false]
       ],
-      "usage_first_label": [
-        [{"unit":"hour","startsMs":[-62135510400001,1797900000000],"firstMs":-62135510400001},{"raised":"ValueError: year 0 is out of range"}],
-        [{"unit":"week","startsMs":[1e+300,1797900000000],"firstMs":1e+300},{"raised":"OverflowError: timestamp out of range for platform time_t"}],
-        [{"unit":"day","startsMs":[NaN,1797900000000],"firstMs":NaN},{"raised":"ValueError: Invalid value NaN (not a number)"}]
-      ],
       "usage_bucket_progress": [
-        [{"unit":"week","startsMs":[-62135510400001],"firstMs":1797900000000},1797900000000,{"raised":"ValueError: year 0 is out of range"}],
-        [{"unit":"day","startsMs":[NaN,1797900000000],"firstMs":NaN},NaN,{"raised":"ValueError: Invalid value NaN (not a number)"}],
         [{"unit":"hour","startsMs":[],"firstMs":null},null,""]
       ],
-      "bucket_label": [
-        [{"unit":"hour","startsMs":[-62135510400001,1797900000000],"firstMs":-62135510400001},0,{"raised":"ValueError: year 0 is out of range"}],
-        [{"unit":"week","startsMs":[1e+300,1797900000000],"firstMs":1e+300},0,{"raised":"OverflowError: timestamp out of range for platform time_t"}],
-        [{"unit":"day","startsMs":[NaN,1797900000000],"firstMs":NaN},0,{"raised":"ValueError: Invalid value NaN (not a number)"}]
-      ],
       "usage_axis_labels": [
-        [{"unit":"day","startsMs":[NaN,1797900000000],"firstMs":NaN},[300,600],600,1,7,false,16,{"raised":"ValueError: Invalid value NaN (not a number)"}],
         [{"unit":"hour","startsMs":[99997200000]},[324.0],600,8,6.5,true,16,[[0,"09:00",307.75]]],
         [{"unit":"week","startsMs":[1789344000000,1789948800000,1790553600000],"firstMs":1789552094302},[48.0,234.25,420.5],420.5,5,12,true,20.8,[[0,"From Sep 16",48.0],[2,"Sep 28",348.5]]]
       ]
@@ -60,56 +28,23 @@
     "America/New_York": {
       "format_clock": [
         [1791135775345,"13:42"],
-        [-62135492638000,"00:00"],
-        [NaN,{"raised":"ValueError: Invalid value NaN (not a number)"}]
+        [-62135492638000,"00:00"]
       ],
       "format_day": [
         [1791135775345,"Oct 4"],
-        [-62135492638000,"Jan 2"],
-        [NaN,{"raised":"ValueError: Invalid value NaN (not a number)"}]
-      ],
-      "machine_invite_text": [
-        [67768036191608399000,{"raised":"OverflowError: year out of range"}],
-        [1e+22,{"raised":"OverflowError: timestamp out of range for platform time_t"}],
-        [NaN,{"raised":"ValueError: Invalid value NaN (not a number)"}]
-      ],
-      "day_line": [
-        [-62135492638001,1797900000000,{"raised":"ValueError: year 0 is out of range"}],
-        [1e+300,1e+300,{"raised":"OverflowError: timestamp out of range for platform time_t"}],
-        [NaN,NaN,{"raised":"ValueError: Invalid value NaN (not a number)"}]
-      ],
-      "message_time": [
-        [-62135492638001,1797900000000,"24h",{"raised":"ValueError: year 0 is out of range"}],
-        [1e+300,1e+300,"7d",{"raised":"OverflowError: timestamp out of range for platform time_t"}],
-        [NaN,NaN,"7d",{"raised":"ValueError: Invalid value NaN (not a number)"}]
+        [-62135492638000,"Jan 2"]
       ],
       "machine_last_report": [
-        [{"state":"online","lastReportAtMs":1798782038899.192},""],
-        [{"state":"offline","lastReportAtMs":253402318800000},{"raised":"ValueError: year 10000 is out of range"}],
-        [{"state":"offline","lastReportAtMs":1e+300},{"raised":"OverflowError: timestamp out of range for platform time_t"}]
+        [{"state":"online","lastReportAtMs":1798782038899.192},""]
       ],
       "usage_partial_first": [
         [{"unit":"month","startsMs":[-62135492638000],"firstMs":1797900000000},true],
-        [{"unit":"week","startsMs":[NaN,1797900000000],"firstMs":NaN},{"raised":"ValueError: Invalid value NaN (not a number)"}],
         [{"unit":"day","startsMs":[]},false]
       ],
-      "usage_first_label": [
-        [{"unit":"hour","startsMs":[-62135492638001,1797900000000],"firstMs":-62135492638001},{"raised":"ValueError: year 0 is out of range"}],
-        [{"unit":"week","startsMs":[1e+300,1797900000000],"firstMs":1e+300},{"raised":"OverflowError: timestamp out of range for platform time_t"}],
-        [{"unit":"day","startsMs":[NaN,1797900000000],"firstMs":NaN},{"raised":"ValueError: Invalid value NaN (not a number)"}]
-      ],
       "usage_bucket_progress": [
-        [{"unit":"week","startsMs":[-62135492638001],"firstMs":1797900000000},1797900000000,{"raised":"ValueError: year 0 is out of range"}],
-        [{"unit":"day","startsMs":[NaN,1797900000000],"firstMs":NaN},NaN,{"raised":"ValueError: Invalid value NaN (not a number)"}],
         [{"unit":"hour","startsMs":[]},null,""]
       ],
-      "bucket_label": [
-        [{"unit":"hour","startsMs":[-62135492638001,1797900000000],"firstMs":-62135492638001},0,{"raised":"ValueError: year 0 is out of range"}],
-        [{"unit":"week","startsMs":[1e+300,1797900000000],"firstMs":1e+300},0,{"raised":"OverflowError: timestamp out of range for platform time_t"}],
-        [{"unit":"day","startsMs":[NaN,1797900000000],"firstMs":NaN},0,{"raised":"ValueError: Invalid value NaN (not a number)"}]
-      ],
       "usage_axis_labels": [
-        [{"unit":"hour","startsMs":[NaN,1797900000000],"firstMs":NaN},[300,600],600,1,7,false,16,{"raised":"ValueError: Invalid value NaN (not a number)"}],
         [{"unit":"day","startsMs":[1793505600000]},[84.0],120,6,12,true,16,[[0,"Nov 1",54.0]]],
         [{"unit":"day","startsMs":[99896400000,99982800000],"firstMs":100404895837},[48.0,420.5],420.5,2,6.5,true,20.8,[[0,"Mar 2",48.0],[1,"Mar 3",388.0]]]
       ]
@@ -117,18 +52,11 @@
     "Australia/Lord_Howe": {
       "format_clock": [
         [1798721999999,"23:59"],
-        [-92277304,"08:22"],
-        [NaN,{"raised":"ValueError: Invalid value NaN (not a number)"}]
+        [-92277304,"08:22"]
       ],
       "format_day": [
         [1793526973622,"Nov 1"],
-        [-92277304,"Dec 31"],
-        [NaN,{"raised":"ValueError: Invalid value NaN (not a number)"}]
-      ],
-      "machine_invite_text": [
-        [67768036191608399000,{"raised":"OverflowError: year out of range"}],
-        [1e+22,{"raised":"OverflowError: timestamp out of range for platform time_t"}],
-        [NaN,{"raised":"ValueError: Invalid value NaN (not a number)"}]
+        [-92277304,"Dec 31"]
       ],
       "day_line": [
         [1518939038182.418,1519504750931.418,"Feb 18"],
@@ -146,7 +74,6 @@
         [{"state":"offline","lastReportAtMs":1772888399999},"Last report Mar 7, 23:59"]
       ],
       "usage_bucket_progress": [
-        [{"unit":"day","startsMs":[253402174800000]},253402182000000,{"raised":"OverflowError: date value out of range"}],
         [{"unit":"month","startsMs":[],"firstMs":null},null,""],
         [{"unit":"week","startsMs":[1797771600000,1798376400000],"firstMs":1797771600000},1798386920153.1318,"day 1 of 7"]
       ],
@@ -154,11 +81,6 @@
         [{"unit":"month","startsMs":[1785504600000,1788183000000,1790775000000],"firstMs":null},false],
         [{"unit":"day","startsMs":[]},false],
         [{"unit":"week","startsMs":[99496800000],"firstMs":100023725488},true]
-      ],
-      "bucket_label": [
-        [{"unit":"hour","startsMs":[1541242800000,1541246400000],"firstMs":1541242800000},1,"Now"],
-        [{"unit":"week","startsMs":[1797771600000,1798376400000],"firstMs":null},1,"This week"],
-        [{"unit":"day","startsMs":[1775221200000]},0,"Today"]
       ],
       "usage_axis_labels": [
         [{"unit":"hour","startsMs":[99997200000],"firstMs":null},[174.0],300,3,6.5,true,16,[[0,"19:00",157.75]]],
@@ -174,18 +96,11 @@
     "America/Sao_Paulo": {
       "format_clock": [
         [1793501999999,"23:59"],
-        [-75600001,"23:59"],
-        [NaN,{"raised":"ValueError: Invalid value NaN (not a number)"}]
+        [-75600001,"23:59"]
       ],
       "format_day": [
         [1772938800000,"Mar 8"],
-        [-75600001,"Dec 30"],
-        [NaN,{"raised":"ValueError: Invalid value NaN (not a number)"}]
-      ],
-      "machine_invite_text": [
-        [67768036191608399000,{"raised":"OverflowError: year out of range"}],
-        [1e+22,{"raised":"OverflowError: timestamp out of range for platform time_t"}],
-        [NaN,{"raised":"ValueError: Invalid value NaN (not a number)"}]
+        [-75600001,"Dec 30"]
       ],
       "day_line": [
         [1793501999999,-1523000,"Oct 31"],
@@ -203,7 +118,6 @@
         [{"state":"offline","lastReportAtMs":1774814525453.19},"Last report Mar 29, 17:02"]
       ],
       "usage_bucket_progress": [
-        [{"unit":"day","startsMs":[253402225200000]},253402232400000,{"raised":"OverflowError: date value out of range"}],
         [{"unit":"week","startsMs":[1517796000000,1518400800000],"firstMs":1517796000000},null,""],
         [{"unit":"hour","startsMs":[]},null,""]
       ],
@@ -211,11 +125,6 @@
         [{"unit":"month","startsMs":[1788231600000,1790823600000],"firstMs":1788907193674},true],
         [{"unit":"week","startsMs":[1798426800000],"firstMs":null},false],
         [{"unit":"hour","startsMs":[]},false]
-      ],
-      "bucket_label": [
-        [{"unit":"hour","startsMs":[99997200000]},0,"Now"],
-        [{"unit":"week","startsMs":[1798426800000],"firstMs":1798426800000},0,"This week"],
-        [{"unit":"day","startsMs":[1518832800000,1518922800000],"firstMs":null},1,"Today"]
       ],
       "usage_axis_labels": [
         [{"unit":"month","startsMs":[1785553200000,1788231600000,1790823600000]},[48.0,474.0,900.0],900,8,12,true,16,[[0,"Aug 2026",48.0],[2,"Oct",864.0]]],
@@ -231,18 +140,11 @@
     "Asia/Kolkata": {
       "format_clock": [
         [1791052200000,"00:00"],
-        [-56059505,"13:55"],
-        [NaN,{"raised":"ValueError: Invalid value NaN (not a number)"}]
+        [-56059505,"13:55"]
       ],
       "format_day": [
         [1791052200000,"Oct 4"],
-        [-56059505,"Dec 31"],
-        [NaN,{"raised":"ValueError: Invalid value NaN (not a number)"}]
-      ],
-      "machine_invite_text": [
-        [67768036191608399000,{"raised":"OverflowError: year out of range"}],
-        [1e+22,{"raised":"OverflowError: timestamp out of range for platform time_t"}],
-        [NaN,{"raised":"ValueError: Invalid value NaN (not a number)"}]
+        [-56059505,"Dec 31"]
       ],
       "day_line": [
         [1792878972052.655,1792895256035.655,"Today"],
@@ -260,7 +162,6 @@
         [{"state":"offline","lastReportAtMs":1775396253000},"Last report Apr 5, 19:07"]
       ],
       "usage_bucket_progress": [
-        [{"unit":"day","startsMs":[253402194600000]},253402201800000,{"raised":"OverflowError: date value out of range"}],
         [{"unit":"hour","startsMs":[],"firstMs":null},1797902668561.251,""],
         [{"unit":"month","startsMs":[1788201000000,1790793000000,1793471400000],"firstMs":1788578360311},null,""]
       ],
@@ -273,11 +174,6 @@
         [{"unit":"month","startsMs":[1790793000000,1793471400000],"firstMs":1791429384902},"From Oct 8, 2026"],
         [{"unit":"day","startsMs":[],"firstMs":1797900000000},"From Dec 22"],
         [{"unit":"week","startsMs":[1774204200000],"firstMs":1775036638514},"From Apr 1"]
-      ],
-      "bucket_label": [
-        [{"unit":"hour","startsMs":[1792927800000]},0,"Now"],
-        [{"unit":"month","startsMs":[1704047400000,1706725800000],"firstMs":null},1,"This month"],
-        [{"unit":"day","startsMs":[1774722600000],"firstMs":1774722600000},0,"Today"]
       ],
       "usage_axis_labels": [
         [{"unit":"hour","startsMs":[1792927800000]},[474.0],900,5,7,false,20.8,[[0,"17:00",456.5]]],
@@ -296,16 +192,11 @@
       ["é😀語é😀","é😀語é 😀"]
     ],
     "phone_address_rows": [
-      [[{"kind":"zerotier","interface":"enp0s1"}],["10.147.17.4","192.168.50.4","fd00::1"],{"raised":"KeyError: 'address'"}],
       [[],["192.168.50.4"],[{"address":"192.168.50.4","title":"Not on this PC now","subtitle":"192.168.50.4 · ASB listens on it when it appears"}]],
-      [[{"kind":"zerotier"},{"address":"fd00::1","kind":{"a":1},"interface":"enp0s1"},{"address":""},{"address":"fd00::1","kind":"lan","interface":"enp0s1"}],["10.147.17.4","fd00::1","192.168.50.4"],{"raised":"KeyError: 'address'"}],
       [[{"address":"192.168.50.4","kind":"zerotier","interface":-1},{"address":"","kind":"","interface":"enp0s1"},{"address":"","kind":"other"},{"address":"10.147.17.4","kind":"zerotier","interface":"enp0s1"}],[],[{"address":"192.168.50.4","title":"ZeroTier","subtitle":"192.168.50.4 · Works away from home"},{"address":"10.147.17.4","title":"ZeroTier","subtitle":"10.147.17.4 · Works away from home"}]],
       [[{"address":"10.147.17.4","kind":"","interface":"enp0s1"},{"address":"192.168.50.4","kind":"other","interface":"x"},{"address":"fd00::1","kind":"lan","interface":"enp0s1"}],[],[{"address":"fd00::1","title":"Home network","subtitle":"fd00::1"}]],
       [[{"address":"10.147.17.4","kind":false}],["fd00::1","100.101.102.103","10.147.17.4"],[{"address":"fd00::1","title":"Not on this PC now","subtitle":"fd00::1 · ASB listens on it when it appears"},{"address":"100.101.102.103","title":"Not on this PC now","subtitle":"100.101.102.103 · ASB listens on it when it appears"},{"address":"10.147.17.4","title":"Not on this PC now","subtitle":"10.147.17.4 · ASB listens on it when it appears"}]],
       [[],[],[]],
-      [[{"address":{},"kind":"zerotier","interface":"enp0s1"},{"address":[1],"kind":"other","interface":"enp0s1"}],[""],{"raised":"TypeError: unsupported operand type(s) for +: 'dict' and 'str'"}],
-      [[{"address":"fd00::1","kind":"tailscale","interface":null},{"address":"100.101.102.103","kind":"tailscale","interface":"enp0s1"},{"address":0,"kind":"lan","interface":"enp0s1"},{"address":"100.101.102.103","interface":"enp0s1"}],["10.147.17.4"],{"raised":"TypeError: unsupported operand type(s) for +: 'int' and 'str'"}],
-      [[{"address":true,"kind":"other","interface":"enp0s1"},{"address":"192.168.50.4","kind":{},"interface":"enp0s1"}],["192.168.50.4","10.147.17.4"],{"raised":"TypeError: unhashable type: 'dict'"}],
       [[{"address":"fd00::1","kind":"zerotier","interface":"enp0s1"},{"address":"","kind":"lan","interface":"enp0s1"}],[],[{"address":"fd00::1","title":"ZeroTier","subtitle":"fd00::1 · Works away from home"},{"address":"","title":"Home network","subtitle":""}]],
       [[{"address":"","kind":"tailscale","interface":"enp0s1"},{"address":"10.147.17.4","kind":"","interface":"enp0s1"},{"address":"fd00::1","kind":"lan","interface":"enp0s1"},{"address":1,"kind":"other"}],["fd00::1"],[{"address":"","title":"Tailscale","subtitle":" · Works away from home"},{"address":"fd00::1","title":"Home network","subtitle":"fd00::1"}]]
     ],
@@ -318,7 +209,6 @@
       [[{"address":"fd00::1","kind":true,"interface":"enp0s1"}],"Install and join ZeroTier or Tailscale on this PC and the phone to use ASB away from home."],
       [[{"address":"fd00::1","kind":"tailscale","interface":"enp0s1"}],""],
       [[{"address":"10.147.17.4","kind":"tailscale"}],""],
-      [[{"address":"","kind":[],"interface":[]}],{"raised":"TypeError: unhashable type: 'list'"}],
       [[{"address":"192.168.50.4","kind":"zerotier","interface":"enp0s1"},{"address":"fd00::1","kind":null,"interface":{}}],""],
       [[{"address":"fd00::1","kind":"zerotier","interface":"enp0s1"}],""],
       [[{"address":"fd00::1","kind":"zerotier","interface":"enp0s1"}],""]
@@ -348,50 +238,29 @@
       [{"isSelf":false,"online":false,"lastOkAtMs":0,"machineId":1,"addresses":[],"asbVersion":"2.0.0+b1","asbBuild":[],"asbBuildAtMs":2000,"canUpdate":false,"name":-1,"update":{}},1797900000000,"Offline"],
       [{"isSelf":true,"online":{},"machineId":"abc","asbVersion":"","asbBuild":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","canUpdate":true,"name":"é😀","update":{"a":1}},1797900000000,"This machine"],
       [{"isSelf":false,"online":true,"lastOkAtMs":"","machineId":"é😀é😀é😀é😀é😀é😀","addresses":[],"asbBuild":"","asbBuildAtMs":2000.5,"canUpdate":true,"name":"","update":null},1797900000000,"Online"],
-      [{"isSelf":false,"online":false,"lastOkAtMs":1797896400000,"machineId":"0123456789abcdef","addresses":[{"address":"","kind":"other","interface":"x"}],"asbVersion":"2.0.0","asbBuild":null,"asbBuildAtMs":1000,"canUpdate":true,"name":"Made-up PC","update":null},1797900000000,"Offline · last seen 1h ago"],
-      [{"isSelf":false,"online":false,"lastOkAtMs":{"a":1},"machineId":"0123456789abcdef","addresses":[],"asbVersion":"1.999999999999999999999999999999.0","asbBuild":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","asbBuildAtMs":2000,"canUpdate":true,"name":"Made-up PC","update":{"state":"failed","error":"Made-up failure."}},1797900000000,{"raised":"TypeError: unsupported operand type(s) for -: 'int' and 'dict'"}]
+      [{"isSelf":false,"online":false,"lastOkAtMs":1797896400000,"machineId":"0123456789abcdef","addresses":[{"address":"","kind":"other","interface":"x"}],"asbVersion":"2.0.0","asbBuild":null,"asbBuildAtMs":1000,"canUpdate":true,"name":"Made-up PC","update":null},1797900000000,"Offline · last seen 1h ago"]
     ],
     "machine_member_subtitle": [
-      [{"isSelf":false,"online":true,"lastOkAtMs":1797899999999,"machineId":2.5,"addresses":[{"address":"100.101.102.103","interface":"enp0s1"}],"asbVersion":"1.10.0","asbBuild":"é😀é😀é😀é😀é😀","asbBuildAtMs":2000,"canUpdate":{"a":1},"name":"Claude connector (xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)","update":null},1797900000000,{"raised":"TypeError: 'float' object is not subscriptable"}],
-      [{"isSelf":false,"online":true,"addresses":[{"address":"192.168.50.4","kind":"","interface":"enp0s1"},{"address":"","kind":"tailscale","interface":1}],"asbVersion":"٢.0.0","asbBuild":"é😀é😀é😀é😀é😀","asbBuildAtMs":1,"name":"Claude connector (xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)","update":{"state":"failed"}},1797900000000,{"raised":"KeyError: 'machineId'"}],
-      [{"isSelf":false,"online":true,"lastOkAtMs":1797813600001,"machineId":"abc","addresses":[{"address":"fd00::1","kind":"lan","interface":"enp0s1"},{"address":"fd00::1","kind":[1],"interface":"enp0s1"}],"asbVersion":"1.26.0-é","asbBuild":"","asbBuildAtMs":1000,"canUpdate":false,"name":"a","update":{"state":"idle"}},1797900000000,{"raised":"TypeError: unhashable type: 'list'"}],
       [{"isSelf":true,"online":false,"lastOkAtMs":0,"machineId":"abc","addresses":[{"address":"100.101.102.103","kind":"lan","interface":"enp0s1"}],"asbBuild":"","asbBuildAtMs":false,"canUpdate":true,"name":"a","update":1},1797900000000,"This machine · ID abc\n100.101.102.103 (Home network)"],
-      [{"isSelf":1,"online":true,"lastOkAtMs":0,"machineId":"é😀é😀é😀é😀é😀é😀","addresses":0,"asbVersion":"1.9.0","asbBuild":"é😀é😀é😀é😀é😀","asbBuildAtMs":true,"canUpdate":false,"update":null},1797900000000,{"raised":"TypeError: 'int' object is not iterable"}],
-      [{"isSelf":false,"online":false,"lastOkAtMs":0,"machineId":1,"addresses":[],"asbVersion":"2.0.0+b1","asbBuild":[],"asbBuildAtMs":2000,"canUpdate":false,"name":-1,"update":{}},1797900000000,{"raised":"TypeError: 'int' object is not subscriptable"}],
       [{"isSelf":true,"online":"","lastOkAtMs":1797036000000,"machineId":"0123456789abcdef","addresses":"","asbVersion":"-1.0.0","asbBuild":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","asbBuildAtMs":1000,"canUpdate":true,"update":null},1797900000000,"This machine · ID 01234567"],
-      [{"isSelf":true,"online":{},"machineId":"abc","asbVersion":"","asbBuild":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","canUpdate":true,"name":"é😀","update":{"a":1}},1797900000000,"This machine · ID abc"],
-      [{"isSelf":false,"online":-1,"lastOkAtMs":0,"machineId":"0123456789abcdef","addresses":[{"address":"100.101.102.103","kind":{"a":1},"interface":"enp0s1"}],"asbVersion":"1.2६.0","asbBuild":"é😀é😀é😀é😀é😀","asbBuildAtMs":2000,"name":"Claude connector (Work)"},1797900000000,{"raised":"TypeError: unhashable type: 'dict'"}],
-      [{"isSelf":true,"online":true,"lastOkAtMs":0,"machineId":"abc","addresses":[{"kind":"zerotier"},{"address":"100.101.102.103","kind":1,"interface":"enp0s1"}],"asbVersion":"1.26.0","asbBuild":2.5,"asbBuildAtMs":0,"canUpdate":false,"name":"claude connector","update":{"state":"idle"}},1797900000000,{"raised":"KeyError: 'address'"}],
-      [{"isSelf":false,"online":true,"lastOkAtMs":"x","machineId":"é😀é😀é😀é😀é😀é😀","addresses":[{"address":"fd00::1","interface":"enp0s1"}],"asbVersion":"٢.0.0","asbBuild":null,"asbBuildAtMs":2000.5,"canUpdate":false,"update":{"state":"running","error":""}},1797900000000,{"raised":"KeyError: 'kind'"}],
-      [{"isSelf":false,"online":false,"lastOkAtMs":{"a":1},"machineId":"0123456789abcdef","addresses":[],"asbVersion":"1.999999999999999999999999999999.0","asbBuild":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","asbBuildAtMs":2000,"canUpdate":true,"name":"Made-up PC","update":{"state":"failed","error":"Made-up failure."}},1797900000000,{"raised":"TypeError: unsupported operand type(s) for -: 'int' and 'dict'"}]
+      [{"isSelf":true,"online":{},"machineId":"abc","asbVersion":"","asbBuild":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","canUpdate":true,"name":"é😀","update":{"a":1}},1797900000000,"This machine · ID abc"]
     ],
     "machine_addresses_text": [
       [{"isSelf":false,"online":null,"lastOkAtMs":0,"addresses":[{"address":0,"kind":"tailscale","interface":"enp0s1"}],"asbVersion":"1.26.0\n","asbBuild":"é😀é😀é😀é😀é😀","asbBuildAtMs":0,"canUpdate":true,"name":"Claude connector\n","update":{"state":"idle"}},"0 (Tailscale)"],
       [{"isSelf":true,"online":false,"machineId":"0123456789abcdef","addresses":[],"asbVersion":"1.26.0\n","asbBuild":"é😀é😀é😀é😀é😀","asbBuildAtMs":0,"canUpdate":true,"name":{},"update":{"state":"idle"}},""],
-      [{"isSelf":false,"online":false,"machineId":"é😀é😀é😀é😀é😀é😀","addresses":[{"address":2.5,"kind":"zerotier","interface":"enp0s1"},{"kind":"","interface":"enp0s1"}],"asbBuild":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","asbBuildAtMs":2000,"canUpdate":false,"name":"Claude connector ()","update":{"state":"idle"}},{"raised":"KeyError: 'address'"}],
-      [{"isSelf":false,"online":true,"lastOkAtMs":1797813600001,"machineId":"abc","addresses":[{"address":"fd00::1","kind":"lan","interface":"enp0s1"},{"address":"fd00::1","kind":[1],"interface":"enp0s1"}],"asbVersion":"1.26.0-é","asbBuild":"","asbBuildAtMs":1000,"canUpdate":false,"name":"a","update":{"state":"idle"}},{"raised":"TypeError: unhashable type: 'list'"}],
-      [{"isSelf":1,"online":true,"lastOkAtMs":0,"machineId":"é😀é😀é😀é😀é😀é😀","addresses":0,"asbVersion":"1.9.0","asbBuild":"é😀é😀é😀é😀é😀","asbBuildAtMs":true,"canUpdate":false,"update":null},{"raised":"TypeError: 'int' object is not iterable"}],
-      [{"isSelf":false,"online":false,"lastOkAtMs":1797899939999,"addresses":[1],"asbVersion":"1.²6.0","asbBuild":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","canUpdate":true,"name":"Claude connector ()","update":{"state":"failed","error":"Made-up failure."}},{"raised":"TypeError: 'int' object is not subscriptable"}],
       [{"isSelf":false,"online":false,"lastOkAtMs":0,"machineId":1,"addresses":[],"asbVersion":"2.0.0+b1","asbBuild":[],"asbBuildAtMs":2000,"canUpdate":false,"name":-1,"update":{}},""],
       [{"isSelf":false,"online":true,"lastOkAtMs":0,"machineId":"é😀é😀é😀é😀é😀é😀","addresses":[{"address":"10.147.17.4","kind":"lan"},{"address":"100.101.102.103","kind":"zerotier","interface":"enp0s1"}],"asbVersion":"1.10.0","asbBuild":null,"asbBuildAtMs":"x","canUpdate":[1],"name":"claude connector","update":{"state":"failed"}},"10.147.17.4 (Home network) · 100.101.102.103 (ZeroTier)"],
       [{"isSelf":false,"online":true,"lastOkAtMs":1797899939999,"machineId":"é😀é😀é😀é😀é😀é😀","addresses":[{"address":"","kind":"zerotier","interface":"enp0s1"},{"address":"fd00::1","kind":"other","interface":true}],"asbVersion":"1.9.0","asbBuild":"","asbBuildAtMs":0,"canUpdate":true,"name":{},"update":{"state":"failed","error":"Made-up failure."}}," (ZeroTier) · fd00::1 (other)"],
-      [{"isSelf":false,"online":-1,"lastOkAtMs":0,"machineId":"0123456789abcdef","addresses":[{"address":"100.101.102.103","kind":{"a":1},"interface":"enp0s1"}],"asbVersion":"1.2६.0","asbBuild":"é😀é😀é😀é😀é😀","asbBuildAtMs":2000,"name":"Claude connector (Work)"},{"raised":"TypeError: unhashable type: 'dict'"}],
-      [{"isSelf":false,"online":[],"lastOkAtMs":0,"machineId":"abc","addresses":[{"address":"192.168.50.4","kind":"lan"},{"address":[],"kind":"zerotier","interface":"enp0s1"}],"asbVersion":"","asbBuild":-1,"asbBuildAtMs":2000.5,"canUpdate":false,"name":"Made-up PC","update":{"state":"failed"}},"192.168.50.4 (Home network) · [] (ZeroTier)"],
-      [{"isSelf":false,"online":true,"lastOkAtMs":"x","machineId":"é😀é😀é😀é😀é😀é😀","addresses":[{"address":"fd00::1","interface":"enp0s1"}],"asbVersion":"٢.0.0","asbBuild":null,"asbBuildAtMs":2000.5,"canUpdate":false,"update":{"state":"running","error":""}},{"raised":"KeyError: 'kind'"}]
+      [{"isSelf":false,"online":[],"lastOkAtMs":0,"machineId":"abc","addresses":[{"address":"192.168.50.4","kind":"lan"},{"address":[],"kind":"zerotier","interface":"enp0s1"}],"asbVersion":"","asbBuild":-1,"asbBuildAtMs":2000.5,"canUpdate":false,"name":"Made-up PC","update":{"state":"failed"}},"192.168.50.4 (Home network) · [] (ZeroTier)"]
     ],
     "machine_asb_relation": [
-      [{"isSelf":false,"online":true,"lastOkAtMs":1797899999999,"machineId":2.5,"addresses":[{"address":"100.101.102.103","interface":"enp0s1"}],"asbVersion":"1.10.0","asbBuild":"é😀é😀é😀é😀é😀","asbBuildAtMs":2000,"canUpdate":{"a":1},"name":"Claude connector (xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)","update":null},{"isSelf":false,"online":true,"lastOkAtMs":0,"machineId":"0123456789abcdef","asbVersion":[1],"asbBuild":null,"canUpdate":true,"name":"Claude connector (work-1)","update":null},{"raised":"TypeError: expected string or bytes-like object, got 'list'"}],
-      [{"isSelf":false,"online":true,"lastOkAtMs":1797899940001,"machineId":"é😀é😀é😀é😀é😀é😀","addresses":[{"address":"10.147.17.4","kind":"lan","interface":"enp0s1"},{"address":"10.147.17.4","kind":"","interface":"enp0s1"}],"asbVersion":"1.10.0","asbBuild":"é😀é😀é😀é😀é😀","asbBuildAtMs":1000,"canUpdate":true,"name":"é😀","update":{"state":"failed"}},{"isSelf":false,"online":true,"machineId":"0123456789abcdef","addresses":[{"address":-1,"kind":"other","interface":"enp0s1"}],"asbVersion":{"a":1},"asbBuild":null,"asbBuildAtMs":1000,"canUpdate":false,"name":"","update":{"state":"failed"}},{"raised":"TypeError: expected string or bytes-like object, got 'dict'"}],
       [{"isSelf":true,"online":true,"lastOkAtMs":0,"machineId":"0123456789abcdef","addresses":[],"asbVersion":"2.0.0-rc.1","asbBuild":"dd6bd05000000000000000000000000000000000","asbBuildAtMs":2000.5,"canUpdate":true,"name":"Claude connector\n","update":{}},{"online":false,"lastOkAtMs":0,"machineId":1,"addresses":[],"asbVersion":"2.0.0-rc.1+b-1","asbBuild":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","asbBuildAtMs":0,"canUpdate":true,"name":"Claude connector (xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)","update":{"state":"running","error":""}},"newer build than this machine"],
       [{"isSelf":false,"online":true,"addresses":[{"address":"192.168.50.4","kind":"","interface":"enp0s1"},{"address":"","kind":"tailscale","interface":1}],"asbVersion":"٢.0.0","asbBuild":"é😀é😀é😀é😀é😀","asbBuildAtMs":1,"name":"Claude connector (xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)","update":{"state":"failed"}},{"isSelf":[1],"online":1,"lastOkAtMs":1793721297313,"machineId":"0123456789abcdef","addresses":[{"address":"fd00::1","kind":"other","interface":null},{"address":"fd00::1","kind":"","interface":"enp0s1"}],"asbVersion":"1.26","asbBuild":null,"asbBuildAtMs":1000,"canUpdate":true,"name":"Claude connector (Work)","update":{"state":"idle"}},""],
       [{"isSelf":false,"online":true,"lastOkAtMs":1797813600001,"machineId":"abc","addresses":[{"address":"fd00::1","kind":"lan","interface":"enp0s1"},{"address":"fd00::1","kind":[1],"interface":"enp0s1"}],"asbVersion":"1.26.0-é","asbBuild":"","asbBuildAtMs":1000,"canUpdate":false,"name":"a","update":{"state":"idle"}},{"isSelf":false,"online":true,"lastOkAtMs":0,"machineId":"é😀é😀é😀é😀é😀é😀","addresses":[{"address":"10.147.17.4","kind":[1],"interface":"enp0s1"}],"asbVersion":"1.10.0","asbBuild":[],"asbBuildAtMs":2000,"canUpdate":true,"name":"a","update":null},""],
-      [{"isSelf":1,"online":true,"lastOkAtMs":0,"machineId":"é😀é😀é😀é😀é😀é😀","addresses":0,"asbVersion":"1.9.0","asbBuild":"é😀é😀é😀é😀é😀","asbBuildAtMs":true,"canUpdate":false,"update":null},{"isSelf":false,"online":false,"lastOkAtMs":0,"machineId":"abc","addresses":[{"address":"100.101.102.103","kind":"tailscale","interface":-1},{"address":"100.101.102.103","kind":"tailscale","interface":"enp0s1"}],"asbVersion":-1,"asbBuild":"é😀é😀é😀é😀é😀","canUpdate":false,"name":"Made-up PC","update":{}},{"raised":"TypeError: expected string or bytes-like object, got 'int'"}],
-      [{"isSelf":false,"online":true,"lastOkAtMs":0,"addresses":[{"address":"10.147.17.4","kind":"zerotier","interface":"enp0s1"},{"address":"100.101.102.103","kind":"zerotier","interface":"enp0s1"}],"asbVersion":[],"asbBuild":"","asbBuildAtMs":2000,"name":"Claude connector (xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)","update":null},{"isSelf":false,"online":true,"lastOkAtMs":1797813600000,"machineId":"é😀é😀é😀é😀é😀é😀","addresses":[{"kind":""},{"address":"","interface":"enp0s1"}],"asbVersion":2.5,"asbBuild":"","asbBuildAtMs":1000,"canUpdate":true,"name":"Pixel","update":[]},{"raised":"TypeError: expected string or bytes-like object, got 'float'"}],
       [{"isSelf":false,"online":false,"lastOkAtMs":{"a":1},"machineId":"0123456789abcdef","addresses":[],"asbVersion":"1.999999999999999999999999999999.0","asbBuild":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","asbBuildAtMs":2000,"canUpdate":true,"name":"Made-up PC","update":{"state":"failed","error":"Made-up failure."}},{"isSelf":false,"online":2.5,"lastOkAtMs":0,"machineId":"abc","addresses":[{"address":"100.101.102.103","kind":"","interface":"enp0s1"},{"address":"fd00::1","kind":"zerotier","interface":"enp0s1"}],"asbVersion":"1.999999999999999999999999999999.0","asbBuild":"é😀é😀é😀é😀é😀","asbBuildAtMs":2000.5,"canUpdate":true,"name":-1,"update":{"state":"failed","error":"Made-up failure."}},"older build than this machine"],
       [{"asbVersion":"1.9.0"},{"asbVersion":"1.9.0"},"same version as this machine"],
       [{"asbVersion":"1.9.0"},{"asbVersion":"2.0.0"},"older than this machine"],
-      [{"asbVersion":""},{"asbVersion":""},""],
-      [{"asbVersion":"٢.0.0"},{"asbVersion":"1.2६.0"},"newer than this machine"]
+      [{"asbVersion":""},{"asbVersion":""},""]
     ],
     "machine_updating": [
       [{"isSelf":false,"online":null,"lastOkAtMs":0,"addresses":[{"address":0,"kind":"tailscale","interface":"enp0s1"}],"asbVersion":"1.26.0\n","asbBuild":"é😀é😀é😀é😀é😀","asbBuildAtMs":0,"canUpdate":true,"name":"Claude connector\n","update":{"state":"idle"}},false],
@@ -399,9 +268,7 @@
       [{"isSelf":false,"online":true,"lastOkAtMs":-1,"machineId":"é😀é😀é😀é😀é😀é😀","asbVersion":"1.26.0","asbBuild":"","canUpdate":true,"update":{"state":"running","error":""}},true],
       [{"isSelf":false,"online":true,"lastOkAtMs":1797899940000,"machineId":"0123456789abcdef","addresses":[{"address":"","kind":"tailscale","interface":[]},{"address":"192.168.50.4","kind":"lan","interface":"enp0s1"}],"asbVersion":"2.0.0-rc.1+b-1","asbBuild":null,"asbBuildAtMs":0,"canUpdate":true,"name":"","update":{"state":"failed"}},false],
       [{"isSelf":false,"online":false,"lastOkAtMs":1797900000000,"machineId":"abc","addresses":[{"address":"192.168.50.4","kind":"lan","interface":0},{"address":"192.168.50.4","kind":"other","interface":"enp0s1"}],"asbVersion":"01.026.0","asbBuild":{"a":1},"asbBuildAtMs":{},"canUpdate":true,"name":"Claude connector (work-1)","update":{"state":"running","error":""}},true],
-      [{"isSelf":true,"online":false,"lastOkAtMs":0,"machineId":"abc","addresses":[{"address":"100.101.102.103","kind":"lan","interface":"enp0s1"}],"asbBuild":"","asbBuildAtMs":false,"canUpdate":true,"name":"a","update":1},{"raised":"AttributeError: 'int' object has no attribute 'get'"}],
       [{"isSelf":1,"online":true,"lastOkAtMs":0,"machineId":"é😀é😀é😀é😀é😀é😀","addresses":0,"asbVersion":"1.9.0","asbBuild":"é😀é😀é😀é😀é😀","asbBuildAtMs":true,"canUpdate":false,"update":null},false],
-      [{"isSelf":false,"addresses":[],"asbVersion":"1.2६.0","asbBuild":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","asbBuildAtMs":2000.5,"canUpdate":true,"name":"Claude connector (xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)","update":2.5},{"raised":"AttributeError: 'float' object has no attribute 'get'"}],
       [{"isSelf":false,"online":true,"lastOkAtMs":0,"machineId":"é😀é😀é😀é😀é😀é😀","addresses":[{"address":"10.147.17.4","kind":"lan"},{"address":"100.101.102.103","kind":"zerotier","interface":"enp0s1"}],"asbVersion":"1.10.0","asbBuild":null,"asbBuildAtMs":"x","canUpdate":[1],"name":"claude connector","update":{"state":"failed"}},false],
       [{"isSelf":true,"online":{},"machineId":"abc","asbVersion":"","asbBuild":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","canUpdate":true,"name":"é😀","update":{"a":1}},false],
       [{"isSelf":false,"online":-1,"lastOkAtMs":0,"machineId":"0123456789abcdef","addresses":[{"address":"100.101.102.103","kind":{"a":1},"interface":"enp0s1"}],"asbVersion":"1.2६.0","asbBuild":"é😀é😀é😀é😀é😀","asbBuildAtMs":2000,"name":"Claude connector (Work)"},false],
@@ -422,11 +289,8 @@
       [[{"name":"a"},{"name":"Claude connector\n"}],"Phones in the group: a, Claude connector\n. A phone paired on one machine works with all of them."]
     ],
     "machines_view": [
-      [{"networkEnabled":false,"groupId":"abc","members":0},{"raised":"TypeError: 'int' object is not iterable"}],
       [{"networkEnabled":true,"groupId":""},{"off":false,"grouped":false,"others":[],"add":true,"join":true,"join_visible":true,"leave_visible":false}],
-      [{"networkEnabled":false,"groupId":null,"members":"x"},{"raised":"AttributeError: 'str' object has no attribute 'get'"}],
       [{"networkEnabled":2.5,"members":[{"isSelf":true,"name":"claude connector"},{"isSelf":true,"name":"Claude connector\n"},{"isSelf":true,"name":"Claude connector\n"}]},{"off":false,"grouped":false,"others":[],"add":true,"join":true,"join_visible":true,"leave_visible":false}],
-      [{"networkEnabled":false,"groupId":null,"members":-1},{"raised":"TypeError: 'int' object is not iterable"}],
       [{"networkEnabled":false,"groupId":null,"members":[{"isSelf":true,"name":"Made-up PC"},{"isSelf":"","name":""}]},{"off":true,"grouped":false,"others":[{"isSelf":"","name":""}],"add":false,"join":false,"join_visible":true,"leave_visible":false}],
       [{"networkEnabled":false,"groupId":null,"members":[{"isSelf":"x","name":""}]},{"off":true,"grouped":false,"others":[],"add":false,"join":false,"join_visible":true,"leave_visible":false}],
       [{"networkEnabled":true,"groupId":-1,"members":[]},{"off":false,"grouped":true,"others":[],"add":true,"join":true,"join_visible":false,"leave_visible":true}],
@@ -502,8 +366,6 @@
       [-5,"-5"],
       [-0.3,"0"],
       [-1.7e+308,"-169999999999999993883079578865998174333346074304075874502773119193537729178160565864330091787584707988572262467983188919169916105593357174268369962062473635296474636515660464935663040684957844303524367815028553272712298986386310828644513212353921123253311675499856875650512437415429217994623324794855339589632"],
-      [Infinity,{"raised":"OverflowError: cannot convert float infinity to integer"}],
-      [NaN,{"raised":"ValueError: cannot convert float NaN to integer"}],
       [53,"53"],
       [66,"66"],
       [57,"57"],
@@ -668,15 +530,11 @@
       [[{"role":"user","text":2.5,"fromPhone":{}},{"role":"assistant","text":"a","fromPhone":true}],[{"role":"user","text":2.5,"fromPhone":{}},{"role":"assistant","text":"a","fromPhone":true}]]
     ],
     "chat_run_label": [
-      [[{"role":"tool","state":"done","more":[1]},{"state":"failed","more":1}],{"raised":"TypeError: unsupported operand type(s) for +: 'int' and 'list'"}],
       [[{"role":"tool","state":""}],"1 tool call"],
       [[{"role":"tool"},{"role":[1],"state":"done","more":1},{"role":"tool","more":0},{"role":"tool","state":"done","more":0}],"4 tool calls"],
-      [[{"role":"tool","state":"failed","more":1},{"role":"tool","state":"failed","more":{"a":1}}],{"raised":"TypeError: unsupported operand type(s) for +: 'int' and 'dict'"}],
       [[{"role":"tool","state":null,"more":null},{"role":"tool","state":"done","more":3},{"role":"tool","state":1,"more":0}],"5 tool calls"],
       [[{"role":"tool","state":"stopped","more":1},{"role":"tool"},{"role":"tool","state":"stopped","more":3},{}],"6 tool calls, 2 stopped"],
       [[{"role":"tool","state":"done","more":0},{"role":"tool","state":"done","more":1},{"role":"tool","state":[1],"more":1},{"role":"tool","state":"done"}],"4 tool calls"],
-      [[{"role":"tool","more":3},{"role":"tool","state":"failed","more":"x"},{"role":"tool","state":"done","more":null}],{"raised":"TypeError: unsupported operand type(s) for +: 'int' and 'str'"}],
-      [[{"role":"tool","state":"stopped","more":2.5},{"role":"tool","state":"failed","more":1},{"role":"tool","state":"done","more":1},{"state":"failed","more":0}],{"raised":"ValueError: invalid literal for int() with base 10: '5.5'"}],
       [[{"state":"failed","more":0}],"1 tool call, 1 failed"],
       [[{"role":"tool","more":3},{"role":0,"state":false,"more":1},{"role":"tool","state":"failed"},{"role":"","state":"failed","more":null}],"6 tool calls, 2 failed"],
       [[{"role":"tool","state":"done"},{"role":{"a":1},"state":"failed","more":3}],"4 tool calls, 1 failed"]
@@ -685,7 +543,6 @@
       [{"role":-1,"text":"b","fromPhone":false},false],
       [{"role":[1]},false],
       [{"role":null,"text":"b","fromPhone":false},false],
-      [{"text":"a"},{"raised":"KeyError: 'role'"}],
       [{"role":0,"text":true,"fromPhone":true},true],
       [{"role":"","text":"b","fromPhone":true},true],
       [{"role":"peer","text":false,"fromPhone":false},false],
@@ -698,15 +555,12 @@
     "chat_body": [
       [{"role":"peer","text":"[Sent from the owner's phone (Pixel) through ASB.]\nHello\nthere"},"[Sent from the owner's phone (Pixel) through ASB.]\nHello\nthere"],
       [{"role":"peer","fromPhone":[1],"text":"[Sent from the owner's phone"},""],
-      [{"fromPhone":true,"text":[]},{"raised":"AttributeError: 'list' object has no attribute 'startswith'"}],
       [{"role":1,"fromPhone":false},""],
       [{"fromPhone":true,"text":"[Sent from the owner's phone (Pixel) through ASB.]\nHello\nthere"},"Hello\nthere"],
       [{"fromPhone":0,"text":"[Sent from the owner's phone"},"[Sent from the owner's phone"],
       [{"fromPhone":true,"text":""},""],
-      [{"role":"peer","fromPhone":false,"text":0},{"raised":"TypeError: descriptor '__str__' requires a 'str' object but received a 'int'"}],
       [{"role":"peer"},""],
       [{"role":null,"fromPhone":false,"text":"First\nSecond"},"First\nSecond"],
-      [{"fromPhone":false,"text":{"a":1}},{"raised":"TypeError: descriptor '__str__' requires a 'str' object but received a 'dict'"}],
       [{"role":"peer","fromPhone":{"a":1},"text":"[sent from the owner's phone]\nx"},"[sent from the owner's phone]\nx"]
     ],
     "fit_chat_history": [
@@ -722,20 +576,6 @@
       [40,280,true,null,false,[40,null,true]],
       [299,1,true,"",true,[598,null,true]],
       [300,1,true,"",true,[598,null,true]]
-    ],
-    "activation_body": [
-      [null,"",null],
-      [null,"é","{\"via\": \"\\u00e9\"}"],
-      ["",null,null],
-      ["","",null],
-      ["has space","",null],
-      ["xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","","{\"activationToken\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}"],
-      ["\n","",null],
-      ["xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n","","{\"activationToken\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\n\"}"],
-      ["é","",null],
-      ["é","cli","{\"via\": \"cli\"}"],
-      ["",null,null],
-      ["","",null]
     ],
     "md_inline": [
       ["",["",[]]],
@@ -762,8 +602,7 @@
       [">>>>>>>> deep\n> x",[["quote",[["quote",[["quote",[["quote",[["quote",[["quote",[["quote",[["quote",[["paragraph","deep"]]]]]]]]]]]]]]],["paragraph","x"]]]]],
       [">>>>>>>>> deep\n> x",[["quote",[["quote",[["quote",[["quote",[["quote",[["quote",[["quote",[["quote",[["quote",[["paragraph","deep"]]]]]]]]]]]]]]]]],["paragraph","x"]]]]],
       ["``\n|---|---|---|\n``` \n\t",[["paragraph","``\n|---|---|---|"],["code","","\t"]]],
-      ["* * *\n> - a",[["rule"],["quote",[["items",[[0,"-",null,"a"]]]]]]],
-      ["- [X]\n      - a\n٢. a\n  # a\n```",[["items",[[0,"-",true,""],[3,"-",null,"a"],[0,"٢.",null,"a"]]],["heading",1,"a"],["code","",""]]]
+      ["* * *\n> - a",[["rule"],["quote",[["items",[[0,"-",null,"a"]]]]]]]
     ],
     "md_link_target": [
       [null,null],

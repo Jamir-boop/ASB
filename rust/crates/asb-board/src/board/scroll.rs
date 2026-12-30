@@ -119,8 +119,7 @@ impl SwitchboardWindow {
         if state.is_closed.get() || delta == 0.0 {
             return glib::Propagation::Stop;
         }
-        let Some(is_zoomed) = self.zoom_wheel(controller, dy) else { return glib::Propagation::Proceed };
-        if is_zoomed || self.turn_corner_choice(controller, delta) {
+        if self.zoom_wheel(controller, dy) || self.turn_corner_choice(controller, delta) {
             return glib::Propagation::Stop;
         }
         self.dismiss_no_open_toast(None);
@@ -200,19 +199,18 @@ impl SwitchboardWindow {
         copy.is_tag_shown.get() && copy.choice_button.borrow().as_ref() == Some(button)
     }
 
-    /// Ctrl+wheel zooms the board, also on a card button and in the row panel; true when it took the step. `None` when the zoom
-    /// failed: the event then goes on.
-    pub fn zoom_wheel(&self, controller: &gtk::EventControllerScroll, dy: f64) -> Option<bool> {
+    /// Ctrl+wheel zooms the board, also on a card button and in the row panel; true when it took the step.
+    pub fn zoom_wheel(&self, controller: &gtk::EventControllerScroll, dy: f64) -> bool {
         if !controller.current_event_state().contains(gdk::ModifierType::CONTROL_MASK) {
-            return Some(false);
+            return false;
         }
         let (state, sum) = (self.state(), &self.state().geometry.zoom_total);
         let (steps, total) = zoom_wheel_step(sum.get(), dy, controller.unit() != gdk::ScrollUnit::Wheel);
         sum.set(total);
         if steps != 0 && !state.is_closed.get() {
-            self.set_board_zoom(zoom_step(state.board_zoom(), steps))?;
+            self.set_board_zoom(zoom_step(state.board_zoom(), steps));
         }
-        Some(true)
+        true
     }
 
     /// A frame of the scroll animation

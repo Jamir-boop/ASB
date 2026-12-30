@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use super::{Machine, Pair, Seats, index_of};
-use crate::logic::curve::{CurveTable, Point, curve_point, curve_table, hypot};
+use crate::logic::curve::{CurveTable, Point, curve_point, curve_table};
 use crate::logic::py;
 
 /// The table shows its center disc from this size up.
@@ -178,7 +178,7 @@ pub fn chord_curve(geometry: &TableGeometry, (a, b): (usize, usize), same_machin
     let end = geometry.point(geometry.seat_radius, geometry.angles[b]);
     let (cx, cy) = (geometry.cx, geometry.cy);
     let (mx, my) = ((start.0 + end.0) / 2.0, (start.1 + end.1) / 2.0);
-    let distance = hypot(&[mx - cx, my - cy]);
+    let distance = (mx - cx).hypot(my - cy);
     let (ux, uy) = if distance > 1.0 {
         ((mx - cx) / distance, (my - cy) / distance)
     } else {
@@ -295,7 +295,7 @@ pub fn segment_inside((ax, ay): Point, (bx, by): Point, area: &Rect) -> f64 {
             high = high.min(q / p);
         }
     }
-    (high - low).max(0.0) * hypot(&[dx, dy])
+    (high - low).max(0.0) * dx.hypot(dy)
 }
 
 /// The dashes of an offline band as (start, end) angles: about 12 px dashes and 4 px gaps at the middle radius of the band (not times the text

@@ -1,6 +1,5 @@
 //! Pure geometry, state, hit testing, keyboard steps, and center layout for `UsageRound`.
 
-use crate::logic::curve;
 use crate::logic::py;
 use crate::logic::usage::facts_lines;
 
@@ -190,7 +189,7 @@ impl RingState {
         let scale = RING_SIZE / self.size;
         let (x, y) = ((x - self.origin) * scale, y * scale);
         let half = RING_SIZE / 2.0;
-        let radius = curve::hypot(&[x - half, y - half]);
+        let radius = (x - half).hypot(y - half);
         let mut angle = (y - half).atan2(x - half).to_degrees();
         if angle < -90.0 {
             angle += 360.0;

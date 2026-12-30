@@ -12,8 +12,8 @@ use asb_board::logic::activity_text::{
     ACTIVITY_STATUSES, MESSAGE_PERIODS, USAGE_PERIODS, format_cost, format_count, format_share, format_tokens,
 };
 use asb_board::logic::chat_rules::{
-    self, ChatEntry, activation_body, approval_labels, chat_body, chat_entries, chat_moved, chat_new_reply,
-    chat_run_label, draft_notes, fit_chat_history, question_answers, selected_option_color,
+    self, ChatEntry, approval_labels, chat_body, chat_entries, chat_moved, chat_new_reply, chat_run_label, draft_notes,
+    fit_chat_history, question_answers, selected_option_color,
 };
 use asb_board::logic::machine_text::{machine_asb_line, machine_can_update, machine_outdated};
 use asb_board::logic::markdown::{
@@ -658,18 +658,5 @@ fn the_address_line_gives_the_engine_pid_and_the_node_path_only_when_they_are_va
     for node in [json!(""), json!(7), json!(null), json!(["/opt/asb"])] {
         let address = line(json!({ "pid": 4242, "node": node }));
         assert_eq!((address.pid, address.program), (Some(4242), None), "{node}");
-    }
-}
-
-/// The rules for the token. The kind of the display belongs to the window.
-#[test]
-fn activation_body_takes_a_wayland_token_only() {
-    let token = "asb_1a2B-3c4D:5e6F";
-    let body = |token, via| activation_body(token, via).map(|body| String::from_utf8(body).unwrap());
-    assert_eq!(body(Some(token), None), Some(format!(r#"{{"activationToken": "{token}"}}"#)));
-    let both = body(Some(token), Some("cli")).unwrap();
-    assert_eq!(py::json_loads(&both), Ok(json!({ "activationToken": token, "via": "cli" })));
-    for token in [None, Some(""), Some("has space"), Some(&*"x".repeat(257)), Some("bad\u{7}token")] {
-        assert_eq!(body(token, None), None);
     }
 }

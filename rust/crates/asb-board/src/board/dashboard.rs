@@ -31,31 +31,10 @@ pub(super) fn threads(dashboard: Option<&Rc<Row>>) -> &[Value] {
     dashboard.and_then(|dashboard| dashboard.get("threads")?.as_array()).map_or(&[], Vec::as_slice)
 }
 
-/// `type(row.get("sourceCount"))`: a card reads the count only when it is an integer, and `1 == 1.0 == True`.
-fn source_count_type(session: &Value) -> &'static str {
-    match session.get("sourceCount") {
-        None | Some(Value::Null) => "NoneType",
-        Some(Value::Bool(_)) => "bool",
-        Some(Value::String(_)) => "str",
-        Some(Value::Array(_)) => "list",
-        Some(count) if py::is_int(count) => "int",
-        Some(count) if py::float_of(count).is_some() => "float",
-        Some(_) => "dict",
-    }
-}
-
-/// The cards of these two lists are equal.
-pub fn is_same_list(threads: &[Value], shown: &[Value]) -> bool {
-    threads.len() == shown.len()
-        && threads.iter().zip(shown).all(|(session, shown)| {
-            py::equals(session, shown) && source_count_type(session) == source_count_type(shown)
-        })
-}
-
 /// Takes a new list. `true`: the cards render again, because the list differs from the one that they show.
 pub fn take_list(shown: &mut Option<ShownList>, list: &Rc<Row>) -> bool {
     match shown {
-        Some(shown) if is_same_list(threads(Some(list)), threads(Some(&shown.list))) => {
+        Some(shown) if threads(Some(list)) == threads(Some(&shown.list)) => {
             shown.keep_old_rows();
             false
         }
@@ -342,10 +321,7 @@ impl SwitchboardWindow {
                 if has_room {
                     let scale = if layout.view == BoardView::Comfortable { 2 } else { 1 };
                     let color = self.message_color();
-                    if let Err(error) = strip.start_pet(&source, &target, sprites, layout.pet, color, scale) {
-                        print_error(error);
-                        return;
-                    }
+                    strip.start_pet(&source, &target, sprites, layout.pet, color, scale);
                     self.light_row(&source, 400);
                 }
             } else if !has_animations {

@@ -3,10 +3,11 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use asb_core::js::{self, LocalFields};
+use asb_core::js::LocalFields;
 use serde_json::{Value, json};
 
 use crate::logic::py;
+use crate::logic::py::time::local_time;
 use crate::logic::row::{Row, RowRead};
 
 const MINUTE_MS: f64 = 60_000.0;
@@ -17,15 +18,6 @@ const DAY_S: i64 = 86_400;
 /// `time.time() * 1000`
 pub fn now_ms() -> f64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |time| time.as_secs_f64() * 1000.0)
-}
-
-/// `time.localtime(ms / 1000)`
-pub(in crate::logic) fn local_time(ms: f64) -> LocalFields {
-    // The limit is above each time of the engine, which ends at 2^53. Below it, only the C library of Windows has times with no local form: before
-    // 1970 and after the year 3000.
-    let seconds = (ms / 1000.0).floor().clamp(-1e15, 1e15);
-    py::time::localtime(seconds)
-        .unwrap_or_else(|_| js::local_fields(ms.clamp(-8.64e15, 8.64e15) as i64).expect("a time in the range"))
 }
 
 pub(in crate::logic) fn is_same_day(a: &LocalFields, b: &LocalFields) -> bool {

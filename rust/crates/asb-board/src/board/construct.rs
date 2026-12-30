@@ -140,12 +140,11 @@ impl SwitchboardWindow {
         self.connect_map(|window| {
             guard((), || {
                 if window.caption_px() != window.state().palette.caption_size.get() {
-                    let _ = window.set_palette(window.hover_colors());
+                    window.set_palette(window.hover_colors());
                 }
             });
         });
-        // An open Messages or Usage window has a board already, so this one cannot fail.
-        let _ = self.set_palette(None);
+        self.set_palette(None);
         let changed = self.call(Self::text_scale_changed);
         let signal = self.settings().connect_gtk_xft_dpi_notify(move |_| changed());
         self.state().geometry.text_scale_signal.replace(Some(signal));
@@ -538,7 +537,7 @@ impl SwitchboardWindow {
         match read_theme(&self.fixed().theme_path) {
             Ok(None) => {}
             Ok(Some(colors)) => {
-                let _ = self.set_palette(Some(Rc::new(colors.clone())));
+                self.set_palette(Some(Rc::new(colors.clone())));
                 self.pages().theme_mode.set_selected(1);
                 self.set_theme_pickers(&colors);
             }

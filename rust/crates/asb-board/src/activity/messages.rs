@@ -110,7 +110,6 @@ pub struct MessagesWindow {
     /// The scroll that the stacked page was too short for, until the reply of the thread is there, with the generation of that thread
     outer_goal: Cell<Option<(u64, f64)>>,
     scale_applied: Cell<f64>,
-    pub(crate) palette_failed: Cell<bool>,
     reply: RefCell<Option<Rc<MessagesReply>>>,
     /// Changes with each reply
     revision: Cell<u64>,
@@ -168,7 +167,7 @@ impl MessagesWindow {
     pub fn new(start: ActivityStart) -> Rc<Self> {
         let base = ActivityWindow::new(MESSAGES_SPEC, start);
         let scale = base.text_scale();
-        base.window().set_size_request(480, 420);
+        base.window.set_size_request(480, 420);
         let window = Rc::new_cyclic(|this: &Weak<Self>| {
             let table = RoundTable::new(this.clone());
             // The reader under a small table stands in the table, directly under the drawn table and above the key line.
@@ -190,7 +189,6 @@ impl MessagesWindow {
                 outer_watch: LayoutWatch::default(),
                 outer_goal: Cell::default(),
                 scale_applied: Cell::new(scale),
-                palette_failed: Cell::new(false),
                 reply: RefCell::default(),
                 revision: Cell::default(),
                 messages: RefCell::default(),
@@ -206,13 +204,13 @@ impl MessagesWindow {
 
     fn connect(&self) {
         let (base, layout) = (&self.base, &self.layout);
-        base.data_page().append(&layout.wide);
-        base.data_page().append(&layout.narrow_scroll);
+        base.data_page.append(&layout.wide);
+        base.data_page.append(&layout.narrow_scroll);
         for breakpoint in [&layout.narrow, &layout.small] {
-            base.window().add_breakpoint(breakpoint.clone());
+            base.window.add_breakpoint(breakpoint.clone());
         }
         let changed = self.call(Self::breakpoint_changed);
-        base.window().connect_current_breakpoint_notify(move |_| changed());
+        base.window.connect_current_breakpoint_notify(move |_| changed());
         // The strips can ask for the text scale only now.
         self.stats.count_strip.set_scale();
         self.page.strip.set_scale();
@@ -224,7 +222,7 @@ impl MessagesWindow {
         keys.connect_key_pressed(move |_, key, _, state| {
             guard(false, || this.upgrade().is_some_and(|window| window.window_key(key, state))).into()
         });
-        base.window().add_controller(keys);
+        base.window.add_controller(keys);
         for (trigger, is_up) in [("<Alt>Up", true), ("<Alt>Down", false)] {
             let step = self.call(move |window| window.step_time(is_up, None));
             let this = self.this.clone();
@@ -237,7 +235,7 @@ impl MessagesWindow {
         let mouse_back = gtk::GestureClick::builder().button(8).build();
         let back = self.call(Self::back_thread);
         mouse_back.connect_pressed(move |_, _, _, _| back());
-        base.window().add_controller(mouse_back);
+        base.window.add_controller(mouse_back);
 
         // A page that is too short stands at its end, also after GTK cuts the value again. Another place is a scroll of the user, which wins.
         let scrolled = self.call(|window| {
@@ -309,7 +307,7 @@ impl MessagesWindow {
     }
 
     fn is_small(&self) -> bool {
-        self.base.window().current_breakpoint().as_ref() == Some(&self.layout.small)
+        self.base.window.current_breakpoint().as_ref() == Some(&self.layout.small)
     }
 
     /// A new text scale: the breakpoints, the ledger width, the table, and the ledger follow it at once.
@@ -333,7 +331,7 @@ impl MessagesWindow {
     }
 
     fn breakpoint_changed(&self) {
-        let current = self.base.window().current_breakpoint();
+        let current = self.base.window.current_breakpoint();
         let is_narrow = current.as_ref() == Some(&self.layout.narrow);
         let is_stacked = is_narrow || self.is_small();
         // Below 640 px the Messages section fills the width less its margins; the 340 px cap stays only from 640 px.
@@ -395,7 +393,7 @@ impl MessagesWindow {
         }
         layout.wide.set_visible(!is_narrow);
         layout.narrow_scroll.set_visible(is_narrow);
-        if self.base.window().is_mapped() && self.base.stack().visible_child_name().as_deref() == Some("data") {
+        if self.base.window.is_mapped() && self.base.stack.visible_child_name().as_deref() == Some("data") {
             // The reader breaks a route by the width of the table, so it waits for the first layout in the new place. 1.26.0 only waits for an idle, and
             // is so slow there that the layout comes first.
             self.table.report_next_size();
@@ -622,7 +620,7 @@ impl MessagesWindow {
             let is_cut = adjustment.value() < outer && window.page.reply.borrow().is_none();
             window.outer_goal.set(is_cut.then_some((generation, outer)));
         };
-        let Some(clock) = self.base.window().frame_clock() else {
+        let Some(clock) = self.base.window.frame_clock() else {
             glib::idle_add_local_once(self.call(restore));
             return;
         };
@@ -637,7 +635,7 @@ impl MessagesWindow {
 
     /// In stacked layouts, after the next layout: the thread head at the top of the view, or the chosen pins in view.
     fn scroll_page(&self, target: PageTarget) {
-        let Some(clock) = self.base.window().frame_clock().filter(|_| self.table.narrow()) else { return };
+        let Some(clock) = self.base.window.frame_clock().filter(|_| self.table.narrow()) else { return };
         let (frame, this) = (Cell::new(0), self.this.clone());
         self.page_watch.start(&clock, move |clock| {
             let Some(window) = this.upgrade() else { return };
@@ -847,7 +845,7 @@ impl ActivityWindowImpl for MessagesWindow {
     }
 
     fn palette_css(&self, palette: &ActivityPalette) -> String {
-        palette_css(self.base.css_scope(), self.base.text_scale(), palette)
+        palette_css(&self.base.css_scope, self.base.text_scale(), palette)
     }
 
     fn on_palette_changed(&self, _palette: &Rc<ActivityPalette>, _has_custom_colors: bool) {
@@ -859,7 +857,6 @@ impl ActivityWindowImpl for MessagesWindow {
         } else {
             Ok(())
         };
-        self.palette_failed.set(result.is_err());
         if let Err(error) = result {
             print_error(error);
             return;

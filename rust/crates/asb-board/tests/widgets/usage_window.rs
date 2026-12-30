@@ -86,7 +86,7 @@ impl std::ops::Deref for Shown {
 impl Drop for Shown {
     fn drop(&mut self) {
         self.base().finish();
-        self.base().window().destroy();
+        self.base().window.destroy();
         run_idle_work();
     }
 }
@@ -98,8 +98,8 @@ impl Shown {
         let reads = sample.clone();
         start.fetch = Some(Rc::new(move |route| Ok(reads.read(route))));
         let window = UsageWindow::new(start);
-        window.base().window().present();
-        settle(window.base().window());
+        window.base().window.present();
+        settle(&window.base().window);
         Self { window, sample, _folder: folder, _settings: settings }
     }
 
@@ -116,7 +116,7 @@ impl Shown {
     }
 
     fn rest(&self) {
-        settle(self.base().window());
+        settle(&self.base().window);
         run_idle_work();
     }
 
@@ -125,7 +125,7 @@ impl Shown {
     }
 
     fn period(&self) -> (String, u32) {
-        (self.base().period(), self.base().period_menu().selected())
+        (self.base().period(), self.base().period_menu.selected())
     }
 
     /// The value of each figure, by its title
@@ -144,7 +144,7 @@ impl Shown {
 
     /// Runs the window shortcut with this trigger. `None` when nothing handled it.
     fn shortcut(&self, trigger: &str) -> bool {
-        let window = self.base().window();
+        let window = &self.base().window;
         let controllers = objects(&window.observe_controllers());
         let shortcuts: Vec<gtk::Shortcut> = controllers
             .iter()
@@ -174,7 +174,7 @@ pub fn a_new_usage_window_reads_all_time_first() {
     assert_eq!(window.period(), ("all".into(), 4));
     window.base().set_period("7d").unwrap();
     window.base().close_to_hidden();
-    window.base().window().present();
+    window.base().window.present();
     window.base().refresh();
     window.rest();
     assert_eq!(window.period(), ("7d".into(), 1));
@@ -183,9 +183,9 @@ pub fn a_new_usage_window_reads_all_time_first() {
 pub fn the_usage_toolbar_has_its_controls() {
     let window = Shown::new();
     let (base, toolbar) = (window.base(), &window.toolbar);
-    assert_eq!((base.window().title().as_deref(), base.kind()), (Some("Usage"), "usage"));
+    assert_eq!((base.window.title().as_deref(), base.spec.kind), (Some("Usage"), "usage"));
     assert_eq!(window.routes(), ["/api/activity/usage?period=30d"]);
-    let menu = base.period_menu();
+    let menu = &base.period_menu;
     let model = menu.model().and_downcast::<gtk::StringList>().unwrap();
     let periods: Vec<_> = (0..model.n_items()).map(|index| model.string(index).unwrap()).collect();
     assert_eq!(periods, ["24 hours", "7 days", "30 days", "90 days", "All time"]);
@@ -211,7 +211,7 @@ pub fn the_usage_toolbar_has_its_controls() {
     }
     let tooltip = "Prices: LiteLLM, Oct 26\n1 unpriced model: 144.2M tokens not in the cost.\nmimo-v2.6-pro";
     assert_eq!(window.page.round.tooltip_text().as_deref(), Some(tooltip));
-    assert!(!labels(base.toolbar()).iter().any(|text| text.starts_with("Prices:")));
+    assert!(!labels(&base.toolbar).iter().any(|text| text.starts_with("Prices:")));
     assert!(!toolbar.scan_label.get_visible());
 }
 
@@ -281,11 +281,11 @@ pub fn one_escape_closes_the_usage_window_after_a_reopen() {
     for _ in 0..2 {
         // The pointer of the hidden display can rest on a chart: no cursor, so Escape has only the window to close.
         window.escape_cursors().iter().for_each(|cursor| cursor.clear_hover());
-        assert!(window.base().window().get_visible());
+        assert!(window.base().window.get_visible());
         window.base().escape_pressed();
         run_idle_work();
-        assert!(!window.base().window().get_visible());
-        window.base().window().present();
+        assert!(!window.base().window.get_visible());
+        window.base().window.present();
         window.rest();
     }
     // An arc and a bucket at the cursor take one Escape each, the chart first.
@@ -295,7 +295,7 @@ pub fn one_escape_closes_the_usage_window_after_a_reopen() {
         window.base().escape_pressed();
         assert_eq!((window.page.chart.hover(), window.page.round.hover()), (None, left));
     }
-    assert!(window.base().window().get_visible());
+    assert!(window.base().window.get_visible());
 }
 
 /// The window half of `test_a_split_switch_changes_only_the_chart`
@@ -375,20 +375,20 @@ pub fn the_shortcuts_of_the_usage_window_and_its_period_rows() {
     assert_eq!(tooltips, wanted);
     // Nothing happens while a text entry has the focus.
     let entry = gtk::Entry::new();
-    window.base().data_page().append(&entry);
+    window.base().data_page.append(&entry);
     entry.grab_focus();
     run_idle_work();
     for trigger in ["<Control>3", "<Control>t", "<Control>b"] {
         assert!(!window.shortcut(trigger), "{trigger}");
     }
     assert_eq!((window.period().0, state().0, state().1), ("24h".into(), Metric::Cost, Split::App));
-    window.base().data_page().remove(&entry);
+    window.base().data_page.remove(&entry);
 }
 
 /// The Usage half of `test_every_dropdown_and_profile_combo_has_no_grab`, and the filter
 pub fn the_usage_menus_have_no_grab() {
     let window = Shown::new();
-    let widgets = tree(window.base().window().upcast_ref());
+    let widgets = tree(window.base().window.upcast_ref());
     assert_eq!(widgets.iter().filter(|widget| widget.is::<gtk::DropDown>()).count(), 1);
     let popovers: Vec<_> = widgets.iter().filter_map(|widget| widget.downcast_ref::<gtk::Popover>()).collect();
     assert_eq!(popovers.len(), 2);
@@ -399,7 +399,7 @@ pub fn the_usage_menus_have_no_grab() {
 pub fn the_machine_filter_closes_with_the_focus_and_with_its_window() {
     let shown = Shown::waiting(Sample::new(), Rc::new(OpenBoard));
     shown.base().set_period("30d").unwrap();
-    let (window, filter) = (shown.base().window(), &shown.toolbar.filter);
+    let (window, filter) = (&shown.base().window, &shown.toolbar.filter);
     let (popover, outside) = (filter.popover().unwrap(), &shown.toolbar.metrics[1]);
     let focus = || gtk::prelude::GtkWindowExt::focus(window).unwrap();
     let open = || {
@@ -424,23 +424,6 @@ pub fn the_machine_filter_closes_with_the_focus_and_with_its_window() {
     open();
     window.close();
     wait_until(|| !popover.get_visible());
-}
-
-/// A reply that 1.26.0 cannot show ends the redraw for a new palette, and the callback of the board with it.
-pub fn a_palette_change_fails_for_a_reply_with_a_bad_amount() {
-    let window = Shown::new();
-    let is_failed = || {
-        window.base().set_palette(None);
-        window.window.palette_failed()
-    };
-    assert!(!is_failed());
-    window.sample.data.borrow_mut()["30d"]["records"][0]["tokens"]["output"] = Value::Null;
-    window.base().refresh();
-    // The numbers stay as they were.
-    assert_eq!(window.figure("Processed tokens"), "3.33B");
-    assert!(is_failed());
-    window.base().set_period("7d").unwrap();
-    assert!(!is_failed());
 }
 
 /// While a render takes away the widget with the focus or the cursor, the handlers of the focus change nothing. GTK prints no warning.
@@ -497,14 +480,14 @@ pub fn more_sessions_keep_the_place_of_the_page() {
     assert_eq!(adjustment.value(), offset);
     let offsets = Rc::new(RefCell::new(BTreeSet::new()));
     let (seen, shown) = (offsets.clone(), adjustment.clone());
-    let clock = window.base().window().frame_clock().unwrap();
+    let clock = window.base().window.frame_clock().unwrap();
     let handler = clock.connect_after_paint(move |_| {
         seen.borrow_mut().insert(shown.value().to_string());
     });
     button.emit_clicked();
     let next = window.tables.more_button().unwrap();
     assert!(next.has_focus() && next != button && count() > rows);
-    draw_frames(window.base().window(), 8);
+    draw_frames(&window.base().window, 8);
     clock.disconnect(handler);
     assert_eq!(offsets.take(), BTreeSet::from([offset.to_string()]));
     adjustment.set_value(0.0);
@@ -515,7 +498,7 @@ pub fn more_sessions_keep_the_place_of_the_page() {
         assert!(button.grab_focus());
         button.emit_clicked();
     }
-    let focus = gtk::prelude::GtkWindowExt::focus(window.base().window()).unwrap();
+    let focus = gtk::prelude::GtkWindowExt::focus(&window.base().window).unwrap();
     assert!(focus == window.page.chart, "{focus:?}");
 }
 
@@ -540,9 +523,9 @@ impl Live {
             ActivityStart::new(None, Rc::new(OpenBoard), engine.base.clone(), folder.path().join("theme.json"));
         start.event_times = EventTimes { reply: Duration::from_secs(100), retry: Duration::from_secs(100) };
         let window = UsageWindow::new(start);
-        window.base().window().present();
-        wait_until(|| engine.count(REPORT) == 1 && window.base().stack().visible_child_name().unwrap() != "loading");
-        settle(window.base().window());
+        window.base().window.present();
+        wait_until(|| engine.count(REPORT) == 1 && window.base().stack.visible_child_name().unwrap() != "loading");
+        settle(&window.base().window);
         Self { window, engine, sample, _folder: folder, _settings: settings }
     }
 
@@ -551,7 +534,7 @@ impl Live {
     }
 
     fn page(&self) -> String {
-        self.window.base().stack().visible_child_name().unwrap().into()
+        self.window.base().stack.visible_child_name().unwrap().into()
     }
 
     fn total(&self) -> String {
@@ -563,7 +546,7 @@ impl Drop for Live {
     fn drop(&mut self) {
         self.engine.hold(false);
         self.window.base().finish();
-        self.window.base().window().destroy();
+        self.window.base().window.destroy();
         run_idle_work();
     }
 }
@@ -653,10 +636,10 @@ pub fn a_hidden_usage_window_reads_again_at_its_next_show() {
     wait_until(|| live.engine.open_streams() == 1);
     live.window.chips()[2].1.set_active(false);
     let total = live.total();
-    base.window().close();
-    assert!(!base.window().get_visible() && !base.is_closed());
+    base.window.close();
+    assert!(!base.window.get_visible() && !base.is_closed());
     assert!(!base.has_events() && !base.has_poll_timer());
-    base.window().present();
+    base.window.present();
     wait_until(|| live.count() == 2);
     run_for(100);
     // The filter stays.
@@ -675,7 +658,7 @@ pub fn a_hidden_usage_window_reads_again_at_its_next_show() {
 fn assert_ends(prepare: impl FnOnce(&Live)) {
     let live = Live::new(|_| ());
     prepare(&live);
-    let (window, widget) = (Rc::downgrade(&live.window), live.window.base().window().downgrade());
+    let (window, widget) = (Rc::downgrade(&live.window), live.window.base().window.downgrade());
     let (page, tables) = (&live.window.page, &live.window.tables);
     let parts: [glib::WeakRef<gtk::Widget>; 5] = [
         page.round.upcast_ref::<gtk::Widget>().downgrade(),
@@ -698,11 +681,11 @@ pub fn fifty_opens_and_closes_of_the_usage_window_keep_no_memory() {
         let reads = sample.clone();
         start.fetch = Some(Rc::new(move |route| Ok(reads.read(route))));
         let window = UsageWindow::new(start);
-        window.base().window().present();
+        window.base().window.present();
         window.base().refresh();
-        settle(window.base().window());
-        window.base().window().close();
-        let (weak, widget) = (Rc::downgrade(&window), window.base().window().downgrade());
+        settle(&window.base().window);
+        window.base().window.close();
+        let (weak, widget) = (Rc::downgrade(&window), window.base().window.downgrade());
         drop(window);
         wait_until(|| weak.upgrade().is_none() && widget.upgrade().is_none());
         sample.routes.take();

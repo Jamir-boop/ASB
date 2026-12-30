@@ -15,7 +15,7 @@ use super::table_labels::{
     KeyVisual, MachineLabelVisual, PinVisual, build_key_visual, build_pin_visual, layout_geometry_and_machine_labels,
 };
 use crate::logic::activity_text::ActivityPalette;
-use crate::logic::curve::{CurveTable, curve_distance, hypot};
+use crate::logic::curve::{CurveTable, curve_distance};
 use crate::logic::messages::labels::{Emphasis, LabelTable, PinTexts, SeatLabel, place_labels};
 use crate::logic::messages::round_table::{
     ArrivalRing, Flight, HighlightState, PlateCrossings, ProxyKey, TableHover, TableStep, chord_accessible_name,
@@ -1285,7 +1285,7 @@ impl RoundTable {
         let (Some(tip), Some(g)) = (&state.disc_tip, &state.geometry) else {
             return false;
         };
-        if !g.has_disc() || hypot(&[f64::from(x) - g.cx, f64::from(y) - g.cy]) > g.disc_radius {
+        if !g.has_disc() || (f64::from(x) - g.cx).hypot(f64::from(y) - g.cy) > g.disc_radius {
             return false;
         }
         tooltip.set_text(Some(c_text(tip)));

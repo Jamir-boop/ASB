@@ -25,10 +25,6 @@ const HEAP_TRIM_SECONDS: u32 = 10;
 /// An activity window of the application. It lives until the application forgets it.
 pub trait Activity {
     fn base(&self) -> &Rc<ActivityWindow>;
-    /// The last `set_palette` ended with an error.
-    fn palette_failed(&self) -> bool {
-        false
-    }
     /// Shows the messages of a session. Only the Messages window has them.
     fn show_session(&self, _session: &str, _title: &str) {}
 }
@@ -36,10 +32,6 @@ pub trait Activity {
 impl Activity for MessagesWindow {
     fn base(&self) -> &Rc<ActivityWindow> {
         MessagesWindow::base(self)
-    }
-
-    fn palette_failed(&self) -> bool {
-        self.palette_failed.get()
     }
 
     fn show_session(&self, session: &str, title: &str) {
@@ -52,10 +44,6 @@ impl Activity for MessagesWindow {
 impl Activity for UsageWindow {
     fn base(&self) -> &Rc<ActivityWindow> {
         UsageWindow::base(self)
-    }
-
-    fn palette_failed(&self) -> bool {
-        self.palette_failed.get()
     }
 }
 
@@ -159,7 +147,7 @@ impl SwitchboardApplication {
             guard((), || {
                 let found = this.upgrade().and_then(|application| {
                     let windows = application.windows.borrow();
-                    windows.iter().map(|(_, known)| known.clone()).find(|known| known.base().window() == window)
+                    windows.iter().map(|(_, known)| known.clone()).find(|known| &known.base().window == window)
                 });
                 if let Some(found) = found {
                     found.base().finish();
@@ -233,7 +221,7 @@ impl SwitchboardApplication {
             self.windows.borrow_mut().push((kind, window.clone()));
             window
         });
-        window.base().window().present();
+        window.base().window.present();
         if let Some(session) = session {
             window.show_session(session, title.unwrap_or_default());
         }
@@ -315,17 +303,16 @@ impl ActivityWindows for ApplicationLink {
         }
     }
 
-    fn set_palette(&self, colors: Option<&ThemeColors>) -> bool {
-        self.0.upgrade().iter().flat_map(|application| application.activity_windows()).all(|window| {
+    fn set_palette(&self, colors: Option<&ThemeColors>) {
+        for window in self.0.upgrade().iter().flat_map(|application| application.activity_windows()) {
             window.base().set_palette(colors.cloned());
-            !window.palette_failed()
-        })
+        }
     }
 
     fn destroy_hidden(&self) {
         for window in self.0.upgrade().iter().flat_map(|application| application.activity_windows()) {
-            if !window.base().window().get_visible() {
-                window.base().window().destroy();
+            if !window.base().window.get_visible() {
+                window.base().window.destroy();
             }
         }
     }
@@ -349,7 +336,7 @@ impl ActivityApp for ApplicationLink {
             // The window ends after the borrow.
             let gone = {
                 let mut windows = application.windows.borrow_mut();
-                let place = windows.iter().position(|(known, item)| *known == kind && item.base().window() == window);
+                let place = windows.iter().position(|(known, item)| *known == kind && &item.base().window == window);
                 place.map(|place| windows.remove(place))
             };
             drop(gone);

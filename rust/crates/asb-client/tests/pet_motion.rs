@@ -37,17 +37,17 @@ fn phase_name(phase: PetPhase) -> String {
 fn case_of(pet: &Pet, (sender, receiver, scale): ([i32; 3], [i32; 3], i32)) -> Value {
     let end = |[x, y, floor]: [i32; 3]| PetEnd { x: x.into(), y: y.into(), floor: floor.into() };
     let (from, to, size) = (end(sender), end(receiver), f64::from(scale));
-    let plan = pet_plan(pet, size, from, to).unwrap();
+    let plan = pet_plan(pet, size, from, to);
     let sample = |t: usize| {
         let at = t as f64;
-        let pose = pet_pose(pet, size, &plan, at, from, to).unwrap();
-        let place = pose.as_ref().map(|pose| pet_box(pet, size, pose.frame, pose.x, pose.y, pose.face).unwrap());
-        let particles = pet_particles(pet, size, &plan, at, from, to).unwrap();
+        let pose = pet_pose(pet, size, &plan, at, from, to);
+        let place = pose.as_ref().map(|pose| pet_box(pet, size, pose.frame, pose.x, pose.y, pose.face));
+        let particles = pet_particles(pet, size, &plan, at, from, to);
         let tints: Map<_, _> =
             pet_tints(&plan, at).into_iter().map(|(card, tint)| (card.to_string(), json!(tint))).collect();
         json!({
             "box": place.map(|place| json!({ "flip": place.is_flipped, "left": place.left, "top": place.top })),
-            "envelope": pet_envelope(pet, size, &plan, at, to).unwrap(),
+            "envelope": pet_envelope(pet, size, &plan, at, to),
             "particles": particles.iter().map(|item| json!([item.x, item.y, item.alpha])).collect::<Vec<_>>(),
             "pose": pose.map(|pose| json!({ "clip": pose.clip, "face": pose.face, "frame": PET_FRAMES[pose.frame as usize],
                 "x": pose.x, "y": pose.y })),

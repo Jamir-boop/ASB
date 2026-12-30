@@ -9,9 +9,8 @@ use asb_board::activity::messages::MessagesWindow;
 use asb_board::activity::window::{ActivityStart, ActivityWindow};
 use asb_board::app::{ACTIVITY_WINDOWS, Activity, ApplicationStart, SwitchboardApplication};
 use asb_board::board::window::{BoardHooks, SwitchboardWindow};
-use asb_board::logic::layout_file::{WINDOW_SIZES_FILE, WindowSize, read_window_sizes, write_window_size};
+use asb_board::logic::layout_file::{WINDOW_SIZES_FILE, WindowSize, read_layout, read_window_sizes, write_window_size};
 use asb_board::logic::messages::threads::Thread;
-use asb_board::logic::zoom::zoom_step;
 use asb_board::net::events::{BoardEvent, EventTimes};
 use asb_board::net::request::source_token;
 use asb_board::usage::window::UsageWindow;
@@ -19,7 +18,6 @@ use gtk::{gdk, gio};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-use crate::controls::HELD_KEYS;
 use crate::engine::Engine;
 use crate::harness::{Settings, dashboard, run_for, run_idle_work, settle, wait_until};
 use crate::messages_window::Sample;
@@ -131,7 +129,7 @@ impl Program {
     }
 
     pub(crate) fn is_kind_shown(&self, kind: &str) -> bool {
-        self.activity_window(kind).is_some_and(|window| window.base().window().get_visible())
+        self.activity_window(kind).is_some_and(|window| window.base().window.get_visible())
     }
 
     pub(crate) fn is_shown(&self) -> bool {
@@ -139,11 +137,6 @@ impl Program {
     }
 
     /// The palettes that the engine got, when no request is on its way
-    fn sent_palettes(&self) -> usize {
-        let is_sending = self.board().state().palette.share.is_sending.get();
-        if is_sending { 0 } else { self.engine.count("/api/palette") }
-    }
-
     fn sizes_file(&self) -> std::path::PathBuf {
         self.folder.path().join(WINDOW_SIZES_FILE)
     }
@@ -152,7 +145,7 @@ impl Program {
 impl Drop for Program {
     fn drop(&mut self) {
         for window in self.activity_windows() {
-            window.base().window().destroy();
+            window.base().window.destroy();
         }
         for board in self.boards() {
             board.close();
@@ -183,7 +176,7 @@ pub fn show_activity_keeps_one_window_per_kind() {
     let token = source_token();
     program.reconnect("http://127.0.0.1:3", &token);
     assert_eq!(first.base(), "http://127.0.0.1:3");
-    first.window().close();
+    first.window.close();
     run_idle_work();
     assert!(program.activity_window("messages").is_none());
     // Reopening makes a new window, which has the new engine; a window destroyed without a close request is forgotten too.
@@ -191,7 +184,7 @@ pub fn show_activity_keeps_one_window_per_kind() {
     let third = program.messages();
     assert!(!Rc::ptr_eq(&first, &third));
     assert_eq!(third.base(), "http://127.0.0.1:3");
-    third.window().destroy();
+    third.window.destroy();
     run_idle_work();
     assert!(third.is_closed());
     assert!(program.activity_window("messages").is_none());
@@ -200,7 +193,7 @@ pub fn show_activity_keeps_one_window_per_kind() {
 pub fn signal_shutdown_closes_all_windows() {
     let program = Program::with_board(|_| ());
     program.show_activity("messages", None, None);
-    settle(program.messages().window());
+    settle(&program.messages().window);
     let (board, messages) = (program.board(), program.messages());
     program.close_windows();
     run_idle_work();
@@ -217,130 +210,37 @@ pub fn the_keys_and_the_actions_open_the_windows() {
         assert_eq!(application.accels_for_action(action), [key], "{action}");
     }
     application.activate_action("messages", None);
-    settle(program.messages().window());
+    settle(&program.messages().window);
     let messages = program.messages();
     assert!(program.is_shown());
     application.activate_action("messages", None);
     run_idle_work();
     assert!(Rc::ptr_eq(&messages, &program.messages()));
     assert_eq!(program.activity_windows().len(), 1);
-    messages.window().close();
+    messages.window.close();
     run_idle_work();
     assert!(!program.is_shown() && !messages.is_closed());
     application.activate_action("usage", None);
-    settle(program.window_of("usage").window());
+    settle(&program.window_of("usage").window);
     assert!(program.is_kind_shown("usage") && !program.is_shown());
 }
 
-/// A board that gave its colors to the engine, and an open Messages window with its data. With `is_failed`, the read of another period failed, so
-/// the window has no data and cannot draw its center again.
-fn with_messages(is_failed: bool) -> Program {
+pub fn a_messages_window_with_an_error_stops_no_theme_or_zoom() {
     let program = Program::with_board(|start| start.change_activity = with_engine);
+    program.engine.say_with(REPORT, 500, &json!({ "error": "Read failed" }), None);
     program.show_activity("messages", None, None);
     let window = program.messages();
-    let page = |name| window.stack().visible_child_name().as_deref() == Some(name);
-    wait_until(|| page("data"));
-    if is_failed {
-        program.engine.say_with(REPORT, 500, &json!({ "error": "Read failed" }), None);
-        window.set_period("7d").unwrap();
-        wait_until(|| page("error"));
-    }
-    settle(window.window());
-    settle(&program.board());
-    wait_until(|| program.sent_palettes() == 1);
-    program
-}
-
-pub fn a_failed_redraw_ends_the_theme_callbacks() {
-    for is_failed in [true, false] {
-        let program = with_messages(is_failed);
-        let (board, sent) = (program.board(), Cell::new(1));
-        let pages = board.pages();
-        // The wanted text and mode after a callback that comes to its end
-        let check = |name: &str, label: &str, mode: u32, before: (String, u32)| {
-            let is_sending = board.state().palette.share.is_sending.get();
-            assert_eq!(is_sending, !is_failed, "{name}");
-            sent.set(sent.get() + usize::from(!is_failed));
-            wait_until(|| program.sent_palettes() == sent.get());
-            let shown = (pages.theme_error.label().to_string(), pages.theme_mode.selected());
-            assert_eq!(shown, if is_failed { before } else { (label.into(), mode) }, "{name}");
-        };
-        let state = || (pages.theme_error.label().to_string(), pages.theme_mode.selected());
-        let is_saved = || std::fs::read_to_string(program.folder.path().join("theme.json")).is_ok();
-
-        pages.color_buttons[2].set_rgba(&gdk::RGBA::new(0.0, 1.0, 0.0, 1.0));
-        let before = state();
-        assert_eq!(before, ("Colors changed. Select Apply theme to save.".into(), 1));
-        board.apply_theme();
-        assert!(is_saved());
-        check("apply", "Custom theme saved.", 1, before);
-
-        let before = state();
-        board.reset_theme();
-        check("reset", "Reset to GNOME colors.", 0, before);
-
-        let before = state();
-        adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceLight);
-        run_idle_work();
-        check("follow", "Reset to GNOME colors.", 0, before);
-        adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceDark);
-    }
-}
-
-pub fn a_failed_redraw_ends_the_zoom_and_the_text_scale() {
-    let settings = gtk::Settings::default().unwrap();
-    for is_failed in [true, false] {
-        let program = with_messages(is_failed);
-        let board = program.board();
-        let geometry = &board.state().geometry;
-        let saved_zoom = || {
-            let text = std::fs::read(program.folder.path().join("layout.json")).ok()?;
-            serde_json::from_slice::<Value>(&text).unwrap()["zoom"].as_i64()
-        };
-        let old_height = geometry.row_height.get();
-        assert_eq!(board.set_board_zoom(100), Some(false));
-        let result = board.set_board_zoom(125);
-        let is_new = |height: i32| (height != old_height, height == board.default_row_height());
-        assert_eq!(board.widgets().zoom_badge.label().as_deref(), Some("125%"));
-        // The geometry waits for the frame after the render.
-        let waits = || (geometry.idle.is_set(), geometry.zoom_frame.borrow().is_some());
-        let found = (result, saved_zoom(), is_new(geometry.row_height.get()), waits());
-        let wanted = if is_failed {
-            (None, None, (false, false), (false, false))
-        } else {
-            (Some(true), Some(125), (true, true), (true, true))
-        };
-        assert_eq!(found, wanted);
-        // The key and the wheel are used only when their zoom comes to its end.
-        board.present();
-        wait_until(|| board.is_active());
-        let control = gdk::ModifierType::CONTROL_MASK;
-        let is_key_used = board.window_key(gdk::Key::plus, control).is_stop();
-        HELD_KEYS.set(control.bits());
-        let wheel = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::BOTH_AXES);
-        let is_wheel_used = board.scroll_horizontal(&wheel, 0.0, -1.0).is_stop();
-        HELD_KEYS.set(0);
-        let zoom = zoom_step(zoom_step(125, 1), 1);
-        assert_eq!((is_key_used, is_wheel_used, board.state().board_zoom()), (!is_failed, !is_failed, zoom));
-        assert_eq!(saved_zoom(), (!is_failed).then_some(zoom.into()));
-
-        settle(&board);
-        run_idle_work();
-        settings.set_gtk_xft_dpi(144 * 1024);
-        assert_eq!(geometry.text_scale.get(), 1.5);
-        assert_eq!(geometry.idle.is_set(), !is_failed, "the text scale asks for a new layout");
-
-        // Lines that are taller than the estimate give the cards other heights, and so other colors.
-        settle(&board);
-        run_idle_work();
-        geometry.card_heights.set([1, 1]);
-        geometry.size.set(None);
-        board.check_geometry();
-        assert!(geometry.card_heights.get() != [1, 1]);
-        assert_eq!(geometry.size.get().is_some(), !is_failed, "the new size is only kept with a render");
-        settings.set_gtk_xft_dpi(-1);
-        run_idle_work();
-    }
+    wait_until(|| window.stack.visible_child_name().as_deref() == Some("error"));
+    let (board, path) = (program.board(), program.folder.path());
+    board.pages().color_buttons[2].set_rgba(&gdk::RGBA::new(0.0, 1.0, 0.0, 1.0));
+    board.apply_theme();
+    assert_eq!(board.pages().theme_error.label(), "Custom theme saved.");
+    assert!(path.join("theme.json").is_file() && window.has_custom_colors());
+    board.reset_theme();
+    assert_eq!(board.pages().theme_error.label(), "Reset to GNOME colors.");
+    assert!(!path.join("theme.json").exists() && !window.has_custom_colors());
+    board.set_board_zoom(125);
+    assert_eq!(read_layout(&path.join("layout.json")).unwrap().zoom, 125);
 }
 
 pub fn closing_a_window_hides_it_and_the_next_open_shows_it_again() {
@@ -352,14 +252,14 @@ pub fn closing_a_window_hides_it_and_the_next_open_shows_it_again() {
     assert_eq!(count(REPORT), 1);
     let route = program.engine.routes().into_iter().find(|route| route.contains("/thread")).unwrap();
     assert_eq!(route, "GET /api/activity/thread?period=24h&seat=docs");
-    assert_eq!(window.stack().visible_child_name().as_deref(), Some("data"));
+    assert_eq!(window.stack.visible_child_name().as_deref(), Some("data"));
     assert_eq!(thread_of_last_window().unwrap().0, Thread::Session("docs".into()));
-    window.window().close();
+    window.window.close();
     run_idle_work();
     // Hidden, not closed: no stream, no timers, and the thread is closed.
-    assert!(!window.window().get_visible() && !window.is_closed());
+    assert!(!window.window.get_visible() && !window.is_closed());
     assert!(Rc::ptr_eq(&window, &program.messages()));
-    assert!(program.application().windows().contains(window.window().upcast_ref()));
+    assert!(program.application().windows().contains(window.window.upcast_ref()));
     assert!(!window.has_events() && !window.has_poll_timer());
     assert_eq!(thread_of_last_window(), None);
     assert!(program.has_heap_trim());
@@ -368,16 +268,16 @@ pub fn closing_a_window_hides_it_and_the_next_open_shows_it_again() {
     wait_until(|| count(REPORT) == 2);
     assert!(Rc::ptr_eq(&window, &program.messages()));
     assert!(program.is_shown() && window.has_events() && window.has_poll_timer());
-    assert_eq!(window.stack().visible_child_name().as_deref(), Some("data"));
+    assert_eq!(window.stack.visible_child_name().as_deref(), Some("data"));
     assert_eq!(thread_of_last_window(), None);
     // The board close destroys a hidden window; no request runs after it.
-    window.window().close();
+    window.window.close();
     run_idle_work();
     program.board().close();
     run_idle_work();
     assert!(window.is_closed());
     assert!(program.activity_window("messages").is_none());
-    assert!(!program.application().windows().contains(window.window().upcast_ref()));
+    assert!(!program.application().windows().contains(window.window.upcast_ref()));
     window.refresh();
     run_for(100);
     assert_eq!(count(REPORT), 2);
@@ -388,12 +288,12 @@ pub fn a_window_without_a_board_closes_for_good() {
         let program = Program::with_board(|_| ());
         program.show_activity(kind, None, None);
         let window = program.window_of(kind);
-        settle(window.window());
+        settle(&window.window);
         program.board().close();
         run_idle_work();
         // A shown window stays when the board closes; its own close then destroys it.
         assert!(program.is_kind_shown(kind) && !window.is_closed());
-        window.window().close();
+        window.window.close();
         run_idle_work();
         assert!(window.is_closed());
         assert!(program.activity_window(kind).is_none());
@@ -407,7 +307,7 @@ pub fn show_messages_opens_the_thread_of_that_session() {
     program.board().fixed().activity.show_activity("messages", Some("parser-review"), Some(title));
     let window = program.messages();
     window.refresh();
-    settle(window.window());
+    settle(&window.window);
     assert_eq!(thread_of_last_window(), Some((Thread::Session("parser-review".into()), title.into())));
     let routes = SAMPLE.with(Sample::take_routes);
     assert!(routes.contains(&"/api/activity/thread?period=24h&seat=parser-review".into()), "{routes:?}");
@@ -460,30 +360,30 @@ pub fn messages_and_usage_keep_their_own_size() {
     let open_kind = |kind: &str| {
         program.show_activity(kind, None, None);
         let window = program.window_of(kind);
-        settle(window.window());
+        settle(&window.window);
         window
     };
     let open = || open_kind("messages");
     let close = |window: Rc<ActivityWindow>| {
-        window.window().close();
+        window.window.close();
         run_idle_work();
         // The next window reads the file.
-        window.window().destroy();
+        window.window.destroy();
         run_idle_work();
     };
-    let size = |window: &ActivityWindow| (window.window().width(), window.window().height());
+    let size = |window: &ActivityWindow| (window.window.width(), window.window.height());
     let window = open();
-    assert_eq!(window.window().default_size(), (968, 760));
-    window.window().set_default_size(1000, 700);
+    assert_eq!(window.window.default_size(), (968, 760));
+    window.window.set_default_size(1000, 700);
     wait_until(|| size(&window) == (1000, 700));
     close(window);
     let read = || serde_json::from_slice::<Value>(&std::fs::read(program.sizes_file()).unwrap()).unwrap();
     assert_eq!(read(), json!({"version": 1, "messages": {"width": 1000, "height": 700, "maximized": false}}));
     let window = open();
-    assert_eq!((window.window().default_size(), size(&window)), ((1000, 700), (1000, 700)));
+    assert_eq!((window.window.default_size(), size(&window)), ((1000, 700), (1000, 700)));
     close(window);
     let window = open_kind("usage");
-    assert_eq!(window.window().default_size(), (948, 760));
+    assert_eq!(window.window.default_size(), (948, 760));
     close(window);
     let size_of = |width, height, is_maximized| WindowSize { width, height, is_maximized };
     let saved = read_window_sizes(&program.sizes_file());
@@ -491,14 +391,14 @@ pub fn messages_and_usage_keep_their_own_size() {
     // A broken file gives the defaults; the next close writes a valid file.
     std::fs::write(program.sizes_file(), "{").unwrap();
     let window = open();
-    assert_eq!(window.window().default_size(), (968, 760));
+    assert_eq!(window.window.default_size(), (968, 760));
     close(window);
     let saved = read_window_sizes(&program.sizes_file());
     assert_eq!(saved, [("messages", size_of(968, 760, false))]);
     write_window_size(&program.sizes_file(), "usage", size_of(900, 600, true)).unwrap();
     let window = open_kind("usage");
-    assert_eq!(window.window().default_size(), (900, 600));
-    wait_until(|| window.window().is_maximized());
+    assert_eq!(window.window.default_size(), (900, 600));
+    wait_until(|| window.window.is_maximized());
 }
 
 pub fn the_heap_is_trimmed_some_time_after_the_last_close() {
@@ -506,8 +406,8 @@ pub fn the_heap_is_trimmed_some_time_after_the_last_close() {
     TRIMS.set(0);
     for _ in 0..2 {
         program.show_activity("messages", None, None);
-        settle(program.messages().window());
-        program.messages().window().close();
+        settle(&program.messages().window);
+        program.messages().window.close();
         run_idle_work();
         assert!(program.has_heap_trim());
     }

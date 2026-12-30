@@ -1,6 +1,6 @@
 //! The rules and texts of the chat pane and its question and approval cards.
 
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use super::activity_text::format_count;
 use super::colors::{contrast, mix_color};
@@ -246,22 +246,4 @@ pub fn chat_new_reply(previous: &[Value], turns: &[Value]) -> bool {
         }
         None => true,
     })
-}
-
-/// The body of an open request: the optional target and Wayland activation token, or `None` when neither is there. The caller gives the text
-/// of `get_startup_notify_id` only for a `GdkWaylandDisplay`; the engine takes only printable ASCII with no space.
-pub fn activation_body(token: Option<&str>, via: Option<&str>) -> Option<Vec<u8>> {
-    let mut body = Map::new();
-    if let Some(via) = via.filter(|via| !via.is_empty()) {
-        body.insert("via".into(), via.into());
-    }
-    let is_token = |token: &&str| {
-        // The `$` of the baseline pattern lets one newline at the end through.
-        let text = token.strip_suffix('\n').unwrap_or(token);
-        (1..=256).contains(&text.len()) && text.bytes().all(|byte| byte.is_ascii_graphic())
-    };
-    if let Some(token) = token.filter(is_token) {
-        body.insert("activationToken".into(), token.into());
-    }
-    (!body.is_empty()).then(|| py::json_dumps(&body.into()).into_bytes())
 }

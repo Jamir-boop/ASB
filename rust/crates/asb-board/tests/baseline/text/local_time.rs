@@ -3,7 +3,7 @@
 use std::ffi::OsStr;
 
 use asb_board::logic::activity_text::{
-    self, AxisLayout, Buckets, bucket_label, machine_hue, machine_last_report, machine_state_text, usage_axis_labels,
+    self, AxisLayout, Buckets, machine_hue, machine_last_report, machine_state_text, usage_axis_labels,
     usage_bucket_progress, usage_partial_first,
 };
 use asb_board::logic::backup::{BackupStatus, backup_next_text, backup_refresh_delay, usage_export_name};
@@ -64,10 +64,6 @@ fn make_buckets(unit: &str, starts_ms: &[f64], first_ms: Option<f64>) -> Buckets
     Buckets { unit: unit.into(), starts_ms: starts_ms.into(), first_ms, now_ms: None }
 }
 
-fn labels(buckets: &Buckets) -> Vec<String> {
-    (0..buckets.starts_ms.len()).map(|index| bucket_label(buckets, index).unwrap()).collect()
-}
-
 #[test]
 fn time_formats_and_day_lines() {
     let now = utc(2026, 10, 26, 0, 5);
@@ -100,16 +96,6 @@ fn machines() {
             |state: &str, at: f64| machine_last_report(&row(json!({ "state": state, "lastReportAtMs": at }))).unwrap();
         assert_eq!([report("online", at), report("offline", 0.0)], ["", ""]);
         assert_eq!(report("offline", at), "Last report Oct 25, 14:30");
-    });
-}
-
-#[test]
-fn buckets() {
-    in_zone("UTC", "local_time::buckets", || {
-        let hours = [9, 10, 11, 12].map(|hour| utc(2026, 10, 26, hour, 0));
-        assert_eq!(labels(&make_buckets("hour", &hours, None)), ["09:00", "10:00", "11:00", "Now"]);
-        let days = [23, 24, 25, 26].map(|day| utc(2026, 10, day, 0, 0));
-        assert_eq!(labels(&make_buckets("day", &days, None)), ["Oct 23", "Oct 24", "Oct 25", "Today"]);
     });
 }
 

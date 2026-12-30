@@ -387,7 +387,7 @@ impl MessagesWindow {
         let keeps_place = !page.is_at_bottom.get() && open.target.is_none() && page.list.is_mapped();
         let place = if keeps_place { page.view_place() } else { None };
         page.stop_steps();
-        let window = self.base().window();
+        let window = &self.base().window;
         let mut focus = gtk::prelude::GtkWindowExt::focus(window);
         if content.is_none() && !is_missing && focus.as_ref().is_some_and(|focus| focus.is_ancestor(&page.list)) {
             // GTK moves the focus of a removed row after the next frame. With a fast reply it would go to the first new row, and the list would
@@ -470,7 +470,7 @@ impl MessagesWindow {
         let head = || ledger.height() - page.head.measure(gtk::Orientation::Vertical, -1).1;
         let height = or_else(page.scroll.height(), &head);
         // No frames to wait for, no size yet, or a place to go back to: build the whole list.
-        let is_whole = self.base().window().frame_clock().is_none() || self.navigation.borrow().restore.is_some();
+        let is_whole = self.base().window.frame_clock().is_none() || self.navigation.borrow().restore.is_some();
         let mut failure = None;
         let shown = (!is_whole && width > 0).then(|| View { width, height: height.into() });
         plan.build(&page.built, content.messages.len(), shown, |index, is_front, width| {
@@ -667,7 +667,7 @@ impl MessagesWindow {
     /// Runs `scroll_step` after the next layout and before its paint, so that no frame shows the list at a wrong place.
     fn watch_thread_layout(&self) {
         // A window with no frame clock has the whole list and nothing to scroll.
-        let Some(clock) = self.base().window().frame_clock().filter(|_| !self.page.watch.is_set()) else { return };
+        let Some(clock) = self.base().window.frame_clock().filter(|_| !self.page.watch.is_set()) else { return };
         let step = self.call(Self::scroll_step);
         self.page.watch.start(&clock, move |_| step());
     }

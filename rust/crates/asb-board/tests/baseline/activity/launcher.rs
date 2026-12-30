@@ -394,7 +394,7 @@ fn a_line_that_is_not_an_address_stops_the_start_and_sends_no_request() {
     const NO_ADDRESS: &str = "ASB did not get the engine address from its launcher.";
     const NOT_LOCAL: &str = "Use the local ASB address: http://127.0.0.1:<port>.";
     let url = |url: &str| line(&json!({ "url": url }));
-    let cases: [(&[u8], &str); 16] = [
+    let cases: [(&[u8], &str); 12] = [
         (b"", NO_ADDRESS),
         (b"\n", NO_ADDRESS),
         (b"not json\n", NO_ADDRESS),
@@ -407,10 +407,6 @@ fn a_line_that_is_not_an_address_stops_the_start_and_sends_no_request() {
         (&url("http://example.com:4629"), NOT_LOCAL),
         (&url("http://127.0.0.1:4629/path"), NOT_LOCAL),
         (&url("https://127.0.0.1:4629"), NOT_LOCAL),
-        (&url("http://127.0.0.1:0"), NOT_LOCAL),
-        (&url(""), NOT_LOCAL),
-        (&url("http://127.0.0.1:65536"), "Port out of range 0-65535"),
-        (&url("http://127.0.0.1:x"), "Port could not be cast to integer value as 'x'"),
     ];
     for (data, problem) in cases {
         let calls = Calls::default();

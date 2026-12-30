@@ -10,8 +10,8 @@ use serde_json::Value;
 use super::cards::times::age_text;
 use super::phone_text::{kind_name, list, objects, shown};
 use super::py;
-use super::py::time::localtime;
-use super::row::{BadReply, Row, RowRead};
+use super::py::time::local_time;
+use super::row::{Row, RowRead};
 
 pub const MACHINE_INTRO: &str = "All boards in the group can read and send chat, even with phone access off. \
                                  To stop sharing, leave the group. Machines use the addresses that you select in Phone.";
@@ -55,39 +55,17 @@ pub fn machine_member_subtitle(member: &Row, now_ms: f64) -> String {
     if addresses.is_empty() { status } else { format!("{status}\n{addresses}") }
 }
 
-/// `unicodedata.decimal(char)`, which is `None` where `char.isdecimal()` is false: the digits of each script, in the Unicode of Python 3.13.
-pub(super) fn decimal_digit(char: char) -> Option<u32> {
-    const ZEROS: [u32; 68] = [
-        0x30, 0x660, 0x6f0, 0x7c0, 0x966, 0x9e6, 0xa66, 0xae6, 0xb66, 0xbe6, 0xc66, 0xce6, 0xd66, 0xde6, 0xe50, 0xed0,
-        0xf20, 0x1040, 0x1090, 0x17e0, 0x1810, 0x1946, 0x19d0, 0x1a80, 0x1a90, 0x1b50, 0x1bb0, 0x1c40, 0x1c50, 0xa620,
-        0xa8d0, 0xa900, 0xa9d0, 0xa9f0, 0xaa50, 0xabf0, 0xff10, 0x104a0, 0x10d30, 0x11066, 0x110f0, 0x11136, 0x111d0,
-        0x112f0, 0x11450, 0x114d0, 0x11650, 0x116c0, 0x11730, 0x118e0, 0x11950, 0x11c50, 0x11d50, 0x11da0, 0x11f50,
-        0x16a60, 0x16ac0, 0x16b50, 0x1d7ce, 0x1d7d8, 0x1d7e2, 0x1d7ec, 0x1d7f6, 0x1e140, 0x1e2f0, 0x1e4f0, 0x1e950,
-        0x1fbf0,
-    ];
-    let code = u32::from(char);
-    let zero = ZEROS[..ZEROS.partition_point(|zero| *zero <= code)].last()?;
-    Some(code - zero).filter(|digit| *digit < 10)
-}
-
 /// The three numbers of a version as the length and digits of each, and whether it is a release: a pre-release is older.
-type VersionKey = ([(usize, String); 3], bool);
+type VersionKey<'a> = ([(usize, &'a str); 3], bool);
 
-fn version_key(version: &str) -> Option<VersionKey> {
+fn version_key(version: &str) -> Option<VersionKey<'_>> {
     static VERSION: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"\A([^.+-]+)\.([^.+-]+)\.([^.+-]+)(-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?\z")
+        Regex::new(r"\A0*([0-9]+)\.0*([0-9]+)\.0*([0-9]+)(-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?\z")
             .expect("a valid pattern")
     });
     let parts = VERSION.captures(version)?;
-    let number = |index: usize| {
-        let digits: Option<String> = parts[index]
-            .chars()
-            .map(|char| decimal_digit(char).and_then(|digit| char::from_digit(digit, 10)))
-            .collect();
-        let digits = digits?.trim_start_matches('0').to_owned();
-        Some((digits.len(), digits))
-    };
-    Some(([number(1)?, number(2)?, number(3)?], parts.get(4).is_none()))
+    let numbers = [1, 2, 3].map(|index| parts.get(index).map_or("", |number| number.as_str()));
+    Some((numbers.map(|number| (number.len(), number)), parts.get(4).is_none()))
 }
 
 pub fn machine_asb_relation(member: &Row, own: &Row) -> &'static str {
@@ -278,15 +256,11 @@ fn percent_decoded(text: &str) -> String {
     String::from_utf8_lossy(&result).into_owned()
 }
 
-/// An error for an impossible time.
-pub fn machine_invite_text(expires_at_ms: f64) -> Result<String, BadReply> {
-    let ends = localtime((expires_at_ms / 1000.0).floor())?;
-    if ends.year < i64::from(i32::MIN) + 1900 {
-        return Err(BadReply("OverflowError: year out of range".into()));
-    }
-    Ok(format!(
+pub fn machine_invite_text(expires_at_ms: f64) -> String {
+    let ends = local_time(expires_at_ms);
+    format!(
         "On the other machine, open Preferences > Machines, select Join a group, and paste this link. The link works once and ends at \
          {:02}:{:02}.",
         ends.hours, ends.minutes
-    ))
+    )
 }

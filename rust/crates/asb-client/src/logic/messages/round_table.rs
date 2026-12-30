@@ -10,7 +10,7 @@ use super::table::{
 use super::threads::Thread;
 use super::{Machine, Message, MessagesView, Pair, PairKey, SeatCounts, Seats, Status, unlisted_tip};
 use crate::logic::activity_text::{activity_app_label, format_count, machine_state_text};
-use crate::logic::curve::{Point, curve_distance, curve_point, ease_bars, hypot, sum};
+use crate::logic::curve::{Point, curve_distance, curve_point, ease_bars, sum};
 use crate::logic::py;
 use crate::logic::row::BadReply;
 
@@ -541,7 +541,7 @@ pub fn layout_key(
         let near_x = geometry.cx.max(bounds.left).min(bounds.right);
         let near_y = geometry.cy.max(bounds.top).min(bounds.bottom);
         let clear = bounds.right <= geometry.width - 12.0
-            && hypot(&[near_x - geometry.cx, near_y - geometry.cy]) > geometry.outer + 2.0;
+            && (near_x - geometry.cx).hypot(near_y - geometry.cy) > geometry.outer + 2.0;
         let touches = others
             .iter()
             .any(|o| bounds.left < o.right && o.left < bounds.right && bounds.top < o.bottom && o.top < bounds.bottom);
@@ -916,7 +916,7 @@ pub fn hit_test(
     for (index, seat_id) in geometry.ids.iter().enumerate() {
         let Some(&angle) = geometry.angles.get(index) else { continue };
         let (px, py) = geometry.point(geometry.seat_radius, angle);
-        if hypot(&[x - px, y - py]) <= PIN_RADIUS {
+        if (x - px).hypot(y - py) <= PIN_RADIUS {
             return (Some(seat_id.clone()), None);
         }
     }

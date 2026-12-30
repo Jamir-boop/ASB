@@ -1,14 +1,13 @@
 //! The texts of the card tooltip and of the accessible description of a card.
 
-use super::cards::times::{
-    age_text, is_same_day, limit_left, local_clock_text, local_time, mute_flag_text, working_duration,
-};
+use super::cards::times::{age_text, is_same_day, limit_left, local_clock_text, mute_flag_text, working_duration};
 use super::cards::{
     RESUME_CAPTION, RowMark, STATES, app_name, attention_indicator, background_sentence, is_view_only, no_open_title,
     remote_machine, shows_action, source_marker_color, state_word,
 };
 use super::layout_file::posix_path_text;
 use super::py;
+use super::py::time::local_time;
 use super::row::{Row, RowRead};
 
 /// The path with `~` for the home folder.

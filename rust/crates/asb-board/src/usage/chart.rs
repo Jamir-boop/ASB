@@ -17,8 +17,8 @@ use crate::logic::activity_text::{
 use crate::logic::row::BadReply;
 use crate::logic::usage::Metric;
 use crate::logic::usage::chart::{
-    CHART_KEY_WIDTH, CHART_LABEL, CHART_PLOT, CHART_RING, CHART_TOTAL, ChartHoverChange, ChartSeries, ChartState,
-    ChartTextSize, ChartTip, ChartViewport, ChartWeight, CurrentSegmentPlan, SeriesPathPlan,
+    CHART_LABEL, CHART_TOTAL, ChartHoverChange, ChartSeries, ChartState, ChartTextSize, ChartTip, ChartViewport,
+    ChartWeight, CurrentSegmentPlan, SeriesPathPlan,
 };
 use crate::logic::usage::number::Number;
 use crate::logic::usage::round::NavKey;
@@ -156,12 +156,6 @@ mod imp {
 }
 
 impl UsageChart {
-    pub const PLOT: f64 = CHART_PLOT;
-    pub const RING: f64 = CHART_RING;
-    pub const TOTAL: &'static str = CHART_TOTAL;
-    pub const LABEL: &'static str = CHART_LABEL;
-    pub const KEY_WIDTH: f64 = CHART_KEY_WIDTH;
-
     pub fn new() -> Self {
         let chart: Self = glib::Object::builder()
             .property("accessible-role", gtk::AccessibleRole::Img)
@@ -438,10 +432,6 @@ impl UsageChart {
 
     pub fn path_builds(&self) -> usize {
         self.imp().state.borrow().path_builds
-    }
-
-    pub fn clear_paths_cache(&self) {
-        self.imp().state.borrow_mut().paths_key = None;
     }
 
     pub fn hover(&self) -> Option<usize> {

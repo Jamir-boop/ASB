@@ -9,7 +9,7 @@ use crate::logic::activity_text::{
 };
 use crate::logic::curve::{self, Point};
 use crate::logic::py;
-use crate::logic::py::time::datetime_at;
+use crate::logic::py::time::local_time;
 use crate::logic::row::BadReply;
 use crate::logic::usage::number::{self, Number};
 use crate::logic::usage::round::NavKey;
@@ -963,7 +963,7 @@ impl ChartState {
         match self.buckets.unit.as_str() {
             "week" => Ok(format!("Week of {}", format_day(ms)?)),
             "month" => {
-                let month = datetime_at(ms)?;
+                let month = local_time(ms);
                 let name = ACTIVITY_MONTHS.get(month.month as usize).copied().unwrap_or("");
                 Ok(format!("{name} {}", month.year))
             }

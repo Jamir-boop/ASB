@@ -34,8 +34,6 @@ pub enum LayoutError {
     Invalid(String),
     /// The system cannot read or write the file (`OSError`).
     System(String),
-    /// The last line of an error of a pets file that the baseline does not catch.
-    Uncaught(String),
 }
 
 impl From<String> for LayoutError {
@@ -53,7 +51,7 @@ impl LayoutError {
 
 impl fmt::Display for LayoutError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let (Self::Invalid(text) | Self::System(text) | Self::Uncaught(text)) = self;
+        let (Self::Invalid(text) | Self::System(text)) = self;
         formatter.write_str(text)
     }
 }

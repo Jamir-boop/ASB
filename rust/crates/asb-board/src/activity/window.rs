@@ -68,7 +68,7 @@ pub trait ActivityWindowImpl {
     fn time_changed(&self) -> Result<(), BadReply> {
         Ok(())
     }
-    /// Extra CSS rules scoped with `window.css_scope()`, appended to the shared rules.
+    /// Extra CSS rules scoped with `window.css_scope`, appended to the shared rules.
     fn palette_css(&self, _palette: &ActivityPalette) -> String {
         String::new()
     }
@@ -146,8 +146,8 @@ fn system_clock_ms() -> i64 {
 
 /// The shared activity window base (`adw::Window` owner + state + controllers).
 pub struct ActivityWindow {
-    spec: ActivitySpec,
-    window: adw::Window,
+    pub spec: ActivitySpec,
+    pub window: adw::Window,
     app: Rc<dyn ActivityApp>,
     theme_path: PathBuf,
     sizes_path: PathBuf,
@@ -156,29 +156,27 @@ pub struct ActivityWindow {
     event_times: EventTimes,
     delegate: RefCell<Weak<dyn ActivityWindowImpl>>,
 
-    scope_class: String,
-    css_scope: String,
-    css: gtk::CssProvider,
-    last_css: RefCell<String>,
+    pub css_scope: String,
+    pub css: gtk::CssProvider,
 
-    toolbar_view: adw::ToolbarView,
-    toolbar: gtk::Box,
-    app_mark: gtk::Image,
-    period_menu: gtk::DropDown,
-    toolbar_start: gtk::Box,
-    toolbar_end: gtk::Box,
-    stack: gtk::Stack,
-    data_page: gtk::Box,
-    error_icon: gtk::Image,
-    error_title: gtk::Label,
-    error_label: gtk::Label,
-    error_command: gtk::Label,
-    error_command_row: gtk::Box,
-    error_reason: gtk::Label,
-    error_reason_clamp: adw::Clamp,
-    copy_command: gtk::Button,
-    retry_button: gtk::Button,
-    shortcuts: gtk::ShortcutController,
+    pub toolbar_view: adw::ToolbarView,
+    pub toolbar: gtk::Box,
+    pub app_mark: gtk::Image,
+    pub period_menu: gtk::DropDown,
+    pub toolbar_start: gtk::Box,
+    pub toolbar_end: gtk::Box,
+    pub stack: gtk::Stack,
+    pub data_page: gtk::Box,
+    pub error_icon: gtk::Image,
+    pub error_title: gtk::Label,
+    pub error_label: gtk::Label,
+    pub error_command: gtk::Label,
+    pub error_command_row: gtk::Box,
+    pub error_reason: gtk::Label,
+    pub error_reason_clamp: adw::Clamp,
+    pub copy_command: gtk::Button,
+    pub retry_button: gtk::Button,
+    pub shortcuts: gtk::ShortcutController,
 
     base: RefCell<String>,
     period: RefCell<String>,
@@ -427,10 +425,8 @@ impl ActivityWindow {
             clock,
             event_times: start.event_times,
             delegate: RefCell::new(Weak::<NoDelegate>::new()),
-            scope_class,
             css_scope,
             css,
-            last_css: RefCell::new(String::new()),
             toolbar_view,
             toolbar,
             app_mark,
@@ -657,90 +653,6 @@ impl ActivityWindow {
         }
     }
 
-    pub fn window(&self) -> &adw::Window {
-        &self.window
-    }
-
-    pub fn toolbar_view(&self) -> &adw::ToolbarView {
-        &self.toolbar_view
-    }
-
-    pub fn toolbar(&self) -> &gtk::Box {
-        &self.toolbar
-    }
-
-    pub fn toolbar_start(&self) -> &gtk::Box {
-        &self.toolbar_start
-    }
-
-    pub fn toolbar_end(&self) -> &gtk::Box {
-        &self.toolbar_end
-    }
-
-    pub fn app_mark(&self) -> &gtk::Image {
-        &self.app_mark
-    }
-
-    pub fn period_menu(&self) -> &gtk::DropDown {
-        &self.period_menu
-    }
-
-    pub fn stack(&self) -> &gtk::Stack {
-        &self.stack
-    }
-
-    pub fn data_page(&self) -> &gtk::Box {
-        &self.data_page
-    }
-
-    pub fn error_icon(&self) -> &gtk::Image {
-        &self.error_icon
-    }
-
-    pub fn error_title(&self) -> &gtk::Label {
-        &self.error_title
-    }
-
-    pub fn error_label(&self) -> &gtk::Label {
-        &self.error_label
-    }
-
-    pub fn error_command(&self) -> &gtk::Label {
-        &self.error_command
-    }
-
-    pub fn error_command_row(&self) -> &gtk::Box {
-        &self.error_command_row
-    }
-
-    pub fn error_reason(&self) -> &gtk::Label {
-        &self.error_reason
-    }
-
-    pub fn error_reason_clamp(&self) -> &adw::Clamp {
-        &self.error_reason_clamp
-    }
-
-    pub fn copy_command(&self) -> &gtk::Button {
-        &self.copy_command
-    }
-
-    pub fn retry_button(&self) -> &gtk::Button {
-        &self.retry_button
-    }
-
-    pub fn shortcuts(&self) -> &gtk::ShortcutController {
-        &self.shortcuts
-    }
-
-    pub fn kind(&self) -> &'static str {
-        self.spec.kind
-    }
-
-    pub fn periods(&self) -> &'static [(&'static str, &'static str)] {
-        self.spec.periods
-    }
-
     pub fn base(&self) -> String {
         self.base.borrow().clone()
     }
@@ -779,22 +691,6 @@ impl ActivityWindow {
 
     pub fn has_custom_colors(&self) -> bool {
         self.colors.borrow().is_some()
-    }
-
-    pub fn scope_class(&self) -> &str {
-        &self.scope_class
-    }
-
-    pub fn css_scope(&self) -> &str {
-        &self.css_scope
-    }
-
-    pub fn css_text(&self) -> String {
-        self.last_css.borrow().clone()
-    }
-
-    pub fn css_provider(&self) -> &gtk::CssProvider {
-        &self.css
     }
 
     pub fn now_ms(&self) -> i64 {
@@ -1208,7 +1104,6 @@ impl ActivityWindow {
         self.app_mark.set_size_request(style.icon_px + 4, -1);
         self.toolbar.set_spacing(style.toolbar_spacing);
         self.css.load_from_string(&style.css);
-        self.last_css.replace(style.css);
         self.update_scroll_edge();
         self.window.queue_draw();
 

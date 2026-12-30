@@ -2,7 +2,7 @@
 
 use serde_json::{Map, Value, json};
 
-use super::curve::{hypot, power, sum};
+use super::curve::sum;
 use super::py;
 
 pub const THEME_KEYS: [&str; 5] = ["background", "text", "accent", "muted", "divider"];
@@ -48,7 +48,7 @@ pub fn hex_color(value: &Value) -> Option<&str> {
 /// A channel of sRGB (0 to 255) as linear light.
 fn linear(channel: f64) -> f64 {
     let value = channel / 255.0;
-    if value <= 0.04045 { value / 12.92 } else { power((value + 0.055) / 1.055, 2.4) }
+    if value <= 0.04045 { value / 12.92 } else { ((value + 0.055) / 1.055).powf(2.4) }
 }
 
 pub fn luminance(color: &str) -> f64 {
@@ -111,7 +111,7 @@ fn quiet_color(background: &str, color: &str, fraction: f64, highlight: &str) ->
 /// CIE L* (D65) of an sRGB hex color, 0 to 100.
 pub fn lightness(color: &str) -> f64 {
     let y = luminance(color);
-    if y > 216.0 / 24389.0 { 116.0 * power(y, 1.0 / 3.0) - 16.0 } else { 24389.0 / 27.0 * y }
+    if y > 216.0 / 24389.0 { 116.0 * y.cbrt() - 16.0 } else { 24389.0 / 27.0 * y }
 }
 
 /// The quiet title and caption colors with their fractions. The caption is at least 10 L* below the title:
@@ -143,11 +143,6 @@ pub fn quiet_tones(colors: &ThemeColors, highlight: &str, custom: bool) -> (Tone
     (title, caption)
 }
 
-/// The text color of a limited row: the dimmest mix of text into the background with 4.5:1 on the background.
-pub fn limited_color(colors: &ThemeColors) -> Tone {
-    quiet_color(&colors.background, &colors.text, 0.0, &colors.background)
-}
-
 /// The weakest mix of ink into color with the minimum contrast on the surface.
 pub fn contrast_floor(color: &str, ink: &str, surface: &str, minimum: f64) -> String {
     let floor = mixes(color, ink, 0.0).find(|(value, _)| contrast(value, surface) >= minimum);
@@ -162,10 +157,10 @@ pub fn accent_guard(color: &str, accent: &str, window: &str) -> String {
     let lab @ (lightness, a, b) = oklab(color);
     let accent_lab @ (accent_lightness, accent_a, accent_b) = oklab(accent);
     let hue_of = |a: f64, b: f64| py::floor_rem(b.atan2(a).to_degrees(), 360.0);
-    let (chroma, accent_chroma) = (hypot(&[a, b]), hypot(&[accent_a, accent_b]));
+    let (chroma, accent_chroma) = (a.hypot(b), accent_a.hypot(accent_b));
     let hue = hue_of(a, b);
     let hues = (py::floor_rem(hue - hue_of(accent_a, accent_b) + 180.0, 360.0) - 180.0).abs();
-    let distance = |a: Lab, b: Lab| hypot(&[a.0 - b.0, a.1 - b.1, a.2 - b.2]);
+    let distance = |a: Lab, b: Lab| (a.0 - b.0).hypot(a.1 - b.1).hypot(a.2 - b.2);
     let similar = chroma >= 0.04 && accent_chroma >= 0.04 && hues < 30.0 && contrast(color, accent) < 1.5;
     let near = distance(lab, accent_lab) < 0.09;
     if !similar && !near {
@@ -189,7 +184,7 @@ pub fn accent_guard(color: &str, accent: &str, window: &str) -> String {
     let (away, other) = (first(direction), first(-direction));
     let chroma_of = |color: &str| {
         let (_, a, b) = oklab(color);
-        hypot(&[a, b])
+        a.hypot(b)
     };
     match (away, other) {
         // The other direction wins only with clearly more chroma after gamut mapping, so an error color does not turn near-white.
@@ -293,10 +288,9 @@ type Lab = (f64, f64, f64);
 /// Björn Ottosson's OKLab (L, a, b) of an sRGB hex color.
 pub fn oklab(color: &str) -> Lab {
     let [r, g, b] = channels(color).map(linear);
-    let root = |value: f64| power(value, 1.0 / 3.0);
-    let l = root(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
-    let m = root(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
-    let s = root(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+    let l = (0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b).cbrt();
+    let m = (0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b).cbrt();
+    let s = (0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b).cbrt();
     (
         0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
         1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
@@ -309,9 +303,9 @@ pub fn oklch_color(lightness: f64, mut chroma: f64, hue: f64) -> String {
     let (sin, cos) = (hue.to_radians().sin(), hue.to_radians().cos());
     let channels = loop {
         let (a, b) = (chroma * cos, chroma * sin);
-        let l = power(lightness + 0.3963377774 * a + 0.2158037573 * b, 3.0);
-        let m = power(lightness - 0.1055613458 * a - 0.0638541728 * b, 3.0);
-        let s = power(lightness - 0.0894841775 * a - 1.2914855480 * b, 3.0);
+        let l = (lightness + 0.3963377774 * a + 0.2158037573 * b).powi(3);
+        let m = (lightness - 0.1055613458 * a - 0.0638541728 * b).powi(3);
+        let s = (lightness - 0.0894841775 * a - 1.2914855480 * b).powi(3);
         let channels = [
             4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
             -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
@@ -324,7 +318,7 @@ pub fn oklch_color(lightness: f64, mut chroma: f64, hue: f64) -> String {
     };
     let srgb = |channel: f64| {
         let light = channel.clamp(0.0, 1.0);
-        let value = if light <= 0.0031308 { 12.92 * light } else { 1.055 * power(light, 1.0 / 2.4) - 0.055 };
+        let value = if light <= 0.0031308 { 12.92 * light } else { 1.055 * light.powf(1.0 / 2.4) - 0.055 };
         py::round_half_even(value * 255.0).clamp(0, 255)
     };
     channels.into_iter().fold("#".into(), |color, channel| format!("{color}{:02x}", srgb(channel)))

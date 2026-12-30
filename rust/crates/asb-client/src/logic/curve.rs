@@ -1,6 +1,4 @@
-//! Curves by points, and the `math.hypot` and the `sum` of Python that the places and the colors go through.
-
-use std::hint::black_box;
+//! Curves by points
 
 use super::light::bezier_point;
 use super::usage::number::{self, Number};
@@ -8,64 +6,13 @@ use super::usage::number::{self, Number};
 /// A place in px: x, y.
 pub type Point = (f64, f64);
 
-/// `math.hypot(*parts)`, which is also `math.dist(a, b)` of the differences. Python does not use the one of the C library.
-pub fn hypot(parts: &[f64]) -> f64 {
-    let max = parts.iter().fold(0f64, |max, part| if part.abs() > max { part.abs() } else { max });
-    if max.is_infinite() {
-        return max;
-    }
-    if parts.iter().any(|part| part.is_nan()) {
-        return f64::NAN;
-    }
-    if max == 0.0 || parts.len() <= 1 {
-        return max;
-    }
-    if max < f64::MIN_POSITIVE {
-        let normal: Vec<f64> = parts.iter().map(|part| part / f64::MIN_POSITIVE).collect();
-        return f64::MIN_POSITIVE * hypot(&normal);
-    }
-    // The power of two that brings the largest part to 0.5 up to 1. A large number has no such factor in one step.
-    let exponent = (max.to_bits() >> 52) as i32 - 1022;
-    let scale = |value: f64, power: i32| value * two_to(power / 2) * two_to(power - power / 2);
-    let square = |value: f64, factor: f64| {
-        let product = value * factor;
-        (product, value.mul_add(factor, -product))
-    };
-    let (mut total, mut low_products, mut low_sums) = (1.0, 0.0, 0.0);
-    let mut add = |(high, low): (f64, f64)| {
-        let sum = total + high;
-        low_products += low;
-        low_sums += (total - sum) + high;
-        total = sum;
-        total - 1.0 + (low_products + low_sums)
-    };
-    let mut squares = 0.0;
-    for part in parts {
-        let part = scale(part.abs(), -exponent);
-        squares = add(square(part, part));
-    }
-    let root = squares.sqrt();
-    let rest = add(square(-root, root));
-    scale(root + rest / (2.0 * root), exponent)
-}
-
-fn two_to(power: i32) -> f64 {
-    f64::from_bits(((power + 1023) as u64) << 52)
-}
-
-/// `math.dist(a, b)`
 pub fn distance(a: Point, b: Point) -> f64 {
-    hypot(&[a.0 - b.0, a.1 - b.1])
+    (a.0 - b.0).hypot(a.1 - b.1)
 }
 
 /// `sum(values)` of floats
 pub fn sum(values: impl IntoIterator<Item = f64>) -> f64 {
     number::sum(values.into_iter().map(Number::Float)).float()
-}
-
-/// `value ** power` of floats. The compiler makes `x * x` of a power of 2, and the last digit of the C library can differ.
-pub fn power(value: f64, power: f64) -> f64 {
-    value.powf(black_box(power))
 }
 
 /// A line through points on a curve, with the length up to each point, for positions by arc length.
@@ -116,7 +63,7 @@ pub fn curve_distance(table: &CurveTable, x: f64, y: f64) -> f64 {
         } else {
             0.0
         };
-        best.min(hypot(&[x - ax - dx * k, y - ay - dy * k]))
+        best.min((x - ax - dx * k).hypot(y - ay - dy * k))
     })
 }
 
@@ -128,7 +75,7 @@ pub fn cubic_bezier([x1, y1, x2, y2]: [f64; 4], x: f64) -> f64 {
     if x >= 1.0 {
         return 1.0;
     }
-    let axis = |a: f64, b: f64, t: f64| 3.0 * a * t * power(1.0 - t, 2.0) + 3.0 * b * t * t * (1.0 - t) + power(t, 3.0);
+    let axis = |a: f64, b: f64, t: f64| 3.0 * a * t * (1.0 - t).powi(2) + 3.0 * b * t * t * (1.0 - t) + t.powi(3);
     let (mut low, mut high) = (0.0, 1.0);
     for _ in 0..30 {
         let middle = (low + high) / 2.0;

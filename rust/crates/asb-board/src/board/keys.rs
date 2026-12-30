@@ -364,8 +364,8 @@ impl SwitchboardWindow {
             NumberKey::Zoom(steps) if !self.zoom_keys_blocked() => {
                 self.hide_numbers();
                 let zoom = if steps == 0 { DEFAULT_ZOOM } else { zoom_step(self.state().board_zoom(), steps) };
-                // After a zoom that failed, the key goes on to the focus.
-                return Some(self.set_board_zoom(zoom).is_some());
+                self.set_board_zoom(zoom);
+                return Some(true);
             }
             NumberKey::Open(_) | NumberKey::Zoom(_) => true,
             NumberKey::Other(has_control) => has_control,

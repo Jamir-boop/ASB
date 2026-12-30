@@ -231,7 +231,7 @@ impl StripState {
         let (first, last) = (self.bucket(0)?.start_ms, self.bucket(self.buckets.len() - 1)?.start_ms);
         let mut names = if self.unit == "hour" {
             let mut name = format_clock(first)?;
-            if local_day(first)? < local_day(last)? {
+            if local_day(first) < local_day(last) {
                 name = format!("{} {name}", weekday(first)?);
             }
             vec![name, format_clock(last)?]

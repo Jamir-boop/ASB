@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use asb_board::board::dashboard::{is_same_list, loading_text};
+use asb_board::board::dashboard::loading_text;
 use asb_board::board::state::{PaletteShare, RefreshQueue, Report, dashboard_route};
 use serde_json::json;
 
@@ -110,22 +110,6 @@ fn test_palette_publish_sends_changes_once_and_retries_after_failure() {
     assert_eq!(share.begin(second.clone()), None);
     assert!(share.end(first, false));
     assert_eq!(share.begin(second.clone()), Some(second));
-}
-
-/// `signature != self.signature or any(type(row.get("sourceCount")) is not type(...))`
-#[test]
-fn a_list_is_the_same_only_with_equal_values_and_the_same_type_of_source_count() {
-    let row = |count| vec![json!({ "id": "a", "updatedAtMs": 5, "sourceCount": count })];
-    let one = row(json!(1));
-    assert!(is_same_list(&[], &[]) && is_same_list(&one, &one));
-    assert!(is_same_list(&one, &[json!({ "sourceCount": 1, "updatedAtMs": 5.0, "id": "a" })]));
-    for other in [json!(1.0), json!(true), json!(2), json!("1"), json!(null)] {
-        assert!(!is_same_list(&one, &row(other)));
-    }
-    assert!(is_same_list(&row(json!(null)), &row(json!(null))));
-    // A missing key is not equal to a null one.
-    assert!(!is_same_list(&row(json!(null)), &[json!({ "id": "a", "updatedAtMs": 5 })]));
-    assert!(!is_same_list(&one, &[]) && !is_same_list(&one, &[one.clone(), one.clone()].concat()));
 }
 
 #[test]

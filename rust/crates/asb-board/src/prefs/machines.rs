@@ -913,16 +913,12 @@ impl MachinesEditor {
                 editor.view.borrow().others.iter().map(|member| member.text("machineId").to_owned()).collect();
             let matrix = qr_matrix(&link);
             let has_qr = matrix.is_some();
-            let help_text = machine_invite_text(expires_at_ms).map_err(|error| {
-                print_error(error);
-                Stopped
-            })?;
             editor.invite_state.replace(InviteState { link: link.clone(), expires_at_ms, member_ids, matrix });
             editor.qr.set_visible(has_qr);
             editor.qr_help.set_visible(!has_qr);
             editor.qr.queue_draw();
             editor.link.set_label(c_text(&link));
-            editor.invite_help.set_label(c_text(&help_text));
+            editor.invite_help.set_label(c_text(&machine_invite_text(expires_at_ms)));
             show_fingerprint(&editor.own_fingerprint, &fingerprint);
             editor.actions.set_visible(false);
             editor.invite_box.set_visible(true);

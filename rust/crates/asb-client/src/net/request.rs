@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::error::Error;
 use std::ffi::OsString;
 use std::io;
-use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
+use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError, RwLock};
@@ -597,41 +597,10 @@ fn bytes_repr(data: &[u8]) -> String {
     text
 }
 
-/// The host with its port, and the path with its query, as `urllib` takes them from an address.
-fn split_url(url: &str) -> Result<(&str, String), Failure> {
-    let url = py::strip(url);
-    let url = url.rsplit_once('#').map_or(url, |(url, _)| url);
-    let (scheme, rest) = url.split_once(':').ok_or(Failure::Other)?;
-    if !scheme.eq_ignore_ascii_case("http") {
-        return Err(Failure::System(format!("unknown url type: {}", scheme.to_lowercase())));
-    }
-    let rest = rest.strip_prefix("//").ok_or_else(|| Failure::System("no host given".into()))?;
-    let (host, path) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
-    Ok((host, if path.starts_with('/') { path.into() } else { format!("/{path}") }))
-}
-
-/// Where `HTTPConnection(host)` of Python connects to. `local_base_url` lets a tab and an empty user through, and Python then takes them as a
-/// part of the port or the host.
-fn addresses_of(host: &str) -> Result<Vec<SocketAddr>, Failure> {
-    let (name, port) = host.rsplit_once(':').unwrap_or((host, "80"));
-    // `InvalidURL` is no error of the system.
-    let port = py::strip(port).parse().map_err(|_| Failure::Other)?;
-    if name.contains(|char| char <= ' ' || char == '\x7f') {
-        return Err(Failure::Other);
-    }
-    if let Ok(address) = name.parse::<IpAddr>() {
-        return Ok(vec![(address, port).into()]);
-    }
-    // The thread of the request waits for the name service, as in Python.
-    let found = (name, port).to_socket_addrs().map_err(|error| match error.raw_os_error() {
-        _ if cfg!(windows) => Failure::System("getaddrinfo failed".into()),
-        Some(_) => Failure::of_io(error),
-        None => {
-            let text = error.to_string();
-            Failure::System(text.strip_prefix("failed to lookup address information: ").unwrap_or(&text).into())
-        }
-    })?;
-    Ok(found.collect())
+/// The host with its port, and the path with its query
+fn split_url(url: &str) -> Result<(&str, &str), Failure> {
+    let rest = url.strip_prefix("http://").ok_or(Failure::Other)?;
+    Ok(rest.split_at(rest.find('/').unwrap_or(rest.len())))
 }
 
 /// The headers and the body of a 2xx reply.
@@ -649,7 +618,7 @@ async fn fetch(
         let (host, path) = split_url(&url)?;
         headers.insert(header::HOST, header_value(host)?);
         let uri: Uri =
-            Some(&path).filter(|path| path.is_ascii()).and_then(|path| path.parse().ok()).ok_or(Failure::Other)?;
+            Some(path).filter(|path| path.is_ascii()).and_then(|path| path.parse().ok()).ok_or(Failure::Other)?;
         let mut request = hyper::Request::new(Full::new(body.clone().unwrap_or_default()));
         *request.method_mut() = method.clone();
         *request.uri_mut() = uri;
@@ -719,8 +688,8 @@ impl Connection {
 
     async fn connect(host: &str, limit: Duration) -> Result<Self, Fault> {
         let timed_out = |_| Fault::of_connection(&io::ErrorKind::TimedOut.into());
-        let addresses = addresses_of(host)?;
-        let stream = tokio::time::timeout(limit, TcpStream::connect(&*addresses)).await.map_err(timed_out)?;
+        let address: SocketAddr = host.parse().map_err(|_| Failure::Other)?;
+        let stream = tokio::time::timeout(limit, TcpStream::connect(address)).await.map_err(timed_out)?;
         let stream = stream.map_err(|error| Fault::of_connection(&error))?;
         let steps = Arc::new(Steps { limit: Mutex::new(Some(limit)), ..Steps::default() });
         let stream = TimedStream {

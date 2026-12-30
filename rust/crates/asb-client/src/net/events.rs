@@ -92,7 +92,8 @@ impl EventStream {
         let status = Arc::new(Status::default());
         let ui_client = ui_client.filter(|client| !client.is_empty());
         let route = ui_client.map_or("/api/events".into(), |client| format!("/api/events?ui={}", quote(client)));
-        let reader = Reader { host: server(base), route, times, send, status: status.clone() };
+        let reader =
+            Reader { host: base.trim_start_matches("http://").into(), route, times, send, status: status.clone() };
         Ok(Self { status, worker: start_thread(move || reader.run())? })
     }
 
@@ -132,22 +133,6 @@ impl Drop for EventStream {
     fn drop(&mut self) {
         self.stop();
     }
-}
-
-/// `<host>:<port>` of `urlsplit(base)`, for an address that `local_base_url` accepts: also `HTTP://`, an empty user, and an empty `?` or `#`. The
-/// port has no zeros at its start.
-fn server(base: &str) -> String {
-    let url = base.replace(['\t', '\r', '\n'], "");
-    let server = url.split_once("://").map_or("", |(_, rest)| rest);
-    let server = server.split(['/', '?', '#']).next().unwrap_or_default();
-    let server = server.rsplit_once('@').map_or(server, |(_, host)| host);
-    let (host, port) = server.split_once(':').unwrap_or((server, ""));
-    format!("{host}:{}", port.trim_start_matches('0'))
-}
-
-/// `http.client` leaves out port 80. The engine then refuses the stream, as in the baseline.
-fn host_header(server: &str) -> &str {
-    server.strip_suffix(":80").unwrap_or(server)
 }
 
 /// `urllib.parse.quote(text)`
@@ -215,7 +200,7 @@ impl<F: Fn(BoardEvent) + Send + 'static> Reader<F> {
     /// Reads one connection to its end. Each error only ends the connection, so it has no text.
     async fn read(&self) -> Option<()> {
         let request = Request::get(&self.route)
-            .header(header::HOST, host_header(&self.host))
+            .header(header::HOST, &self.host)
             .header(header::ACCEPT_ENCODING, "identity")
             .header(header::ACCEPT, "text/event-stream");
         let mut connection = Connection::open(&self.host, self.times.reply).await.ok()?;
@@ -327,22 +312,4 @@ impl<F: Fn(BoardEvent) + Send + 'static> Reader<F> {
 fn chosen(data: &Value, key: &str, known: &[&str]) -> Option<(String, String)> {
     let value = data.get(key)?.as_str().filter(|value| known.contains(value))?;
     Some((value.into(), data.get("clientId")?.as_str()?.into()))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{host_header, server};
-
-    /// The other tests cannot listen on port 80.
-    #[test]
-    fn only_port_80_is_not_in_the_host_header() {
-        for (base, header) in [
-            ("http://127.0.0.1:80", "127.0.0.1"),
-            ("http://127.0.0.1:080/", "127.0.0.1"),
-            ("http://127.0.0.1:8080", "127.0.0.1:8080"),
-            ("http://127.0.0.1:4680", "127.0.0.1:4680"),
-        ] {
-            assert_eq!(host_header(&server(base)), header, "{base}");
-        }
-    }
 }

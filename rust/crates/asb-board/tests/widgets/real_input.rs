@@ -652,30 +652,30 @@ pub fn activity_window_escape_twice_and_held() {
         let is_used = key == gtk::gdk::Key::Escape && base.upgrade().is_some_and(|window| window.escape_pressed());
         if is_used { gtk::glib::Propagation::Stop } else { gtk::glib::Propagation::Proceed }
     });
-    win.window().add_controller(escape);
-    win.window().present();
-    let _pointer = Pointer::new(win.window().upcast_ref());
+    win.window.add_controller(escape);
+    win.window.present();
+    let _pointer = Pointer::new(win.window.upcast_ref());
 
     // First Escape closes the thread and leaves the window open.
     xdotool(&["key", "Escape"]);
     run_for(120);
     assert!(!del.open.get());
-    assert!(win.window().get_visible());
+    assert!(win.window.get_visible());
 
     // An Escape in the 400 ms after the close of the thread does not close the window, and its key repeats after that time do not, too.
     xdotool(&["keydown", "Escape"]);
     run_for(1200);
-    assert!(win.window().get_visible());
+    assert!(win.window.get_visible());
     xdotool(&["keyup", "Escape"]);
 
     // After 450ms pause, a fresh Escape hides the window.
     run_for(450);
     xdotool(&["key", "Escape"]);
     run_for(200);
-    assert!(!win.window().get_visible());
+    assert!(!win.window.get_visible());
 
     win.finish();
-    win.window().destroy();
+    win.window.destroy();
 }
 
 // The row panel, and the ways to open a session
@@ -1280,7 +1280,7 @@ pub mod messages_input {
             press("ctrl+m");
             assert!(program.is_shown());
             assert!(board.widgets().search.text().is_empty());
-            program.messages().window().close();
+            program.messages().window.close();
             crate::harness::settle(&board);
         }
         for search in [true, false] {
@@ -1304,7 +1304,7 @@ pub mod messages_input {
 
     fn shown() -> (Shown, Pointer) {
         let shown = Shown::with(Sample::new(), "7d");
-        let pointer = Pointer::new(shown.base().window().upcast_ref());
+        let pointer = Pointer::new(shown.base().window.upcast_ref());
         // Out of the table, where the pointer lights a seat
         xdotool(&["mousemove", "--window", &pointer.id, "4", "4"]);
         run_for(300);
@@ -1320,7 +1320,7 @@ pub mod messages_input {
         assert_eq!(shown.page_name(), "thread");
         press("Escape");
         assert_eq!(shown.kind(), None);
-        assert!(shown.base().window().get_visible());
+        assert!(shown.base().window.get_visible());
         run_for(500);
         press("Escape");
         assert!(shown.base().is_closed());
@@ -1333,7 +1333,7 @@ pub mod messages_input {
         shown.show_session("docs", "").unwrap();
         shown.rest();
         // The seat has the focus now. It takes each arrow key, also with Alt, and moves the focus.
-        let focus = || gtk::prelude::GtkWindowExt::focus(shown.base().window());
+        let focus = || gtk::prelude::GtkWindowExt::focus(&shown.base().window);
         let seat = focus();
         press("alt+Left");
         assert_eq!(shown.kind(), Some(Thread::Session("docs".into())));
@@ -1381,7 +1381,7 @@ pub mod messages_input {
         let mut links = Vec::new();
         for _ in 0..12 {
             press("Tab");
-            let focus = gtk::prelude::GtkWindowExt::focus(shown.base().window());
+            let focus = gtk::prelude::GtkWindowExt::focus(&shown.base().window);
             let Some(link) = focus.filter(|widget| widget.has_css_class("asb-msg-route-link")) else { continue };
             assert!(link.is_ancestor(list));
             let place = link.compute_bounds(scroll).unwrap();
@@ -1397,8 +1397,8 @@ pub mod messages_input {
         live.say_long_messages(30);
         live.present();
         let window = &live.window;
-        window.base().window().set_default_size(width, height);
-        let pointer = Pointer::new(window.base().window().upcast_ref());
+        window.base().window.set_default_size(width, height);
+        let pointer = Pointer::new(window.base().window.upcast_ref());
         let row = window.stats.recent_rows.borrow()[0].parent().unwrap().last_child().unwrap();
         let outer = window.layout.narrow_scroll.vadjustment();
         if window.layout.narrow_scroll.is_mapped() {
@@ -1438,7 +1438,7 @@ pub mod messages_input {
     pub fn enter_on_a_link_opens_its_thread_at_the_end_with_no_focus() {
         let (live, _pointer) = all_messages(968, 760);
         let window = &live.window;
-        let focus = || gtk::prelude::GtkWindowExt::focus(window.base().window());
+        let focus = || gtk::prelude::GtkWindowExt::focus(&window.base().window);
         for _ in 0..6 {
             while !focus().is_some_and(|widget| widget.has_css_class("asb-msg-route-link")) {
                 press("Tab");
@@ -1471,7 +1471,7 @@ pub mod usage_input {
 
     fn shown() -> (Shown, Pointer) {
         let shown = Shown::new();
-        let pointer = Pointer::new(shown.base().window().upcast_ref());
+        let pointer = Pointer::new(shown.base().window.upcast_ref());
         // Out of the charts, where the pointer has a cursor
         xdotool(&["mousemove", "--window", &pointer.id, "4", "4"]);
         run_for(300);
@@ -1479,15 +1479,15 @@ pub mod usage_input {
     }
 
     fn focus(shown: &Shown) -> gtk::Widget {
-        gtk::prelude::GtkWindowExt::focus(shown.base().window()).unwrap()
+        gtk::prelude::GtkWindowExt::focus(&shown.base().window).unwrap()
     }
 
     pub fn a_held_click_on_cost_closes_the_period_menu_and_sets_cost() {
         let (shown, pointer) = shown();
         shown.set_metric(Metric::Tokens).unwrap();
         run_for(100);
-        let menu = all::<gtk::Popover>(shown.base().period_menu()).remove(0);
-        pointer.held_click(shown.base().period_menu());
+        let menu = all::<gtk::Popover>(&shown.base().period_menu).remove(0);
+        pointer.held_click(&shown.base().period_menu);
         assert!(menu.is_mapped());
         pointer.held_click(&shown.toolbar.metrics[0]);
         assert!(!menu.get_visible());
@@ -1508,29 +1508,29 @@ pub mod usage_input {
         press("space");
         assert_eq!(shown.machine_rows().len(), 3);
         press("Escape");
-        assert!(!popover.get_visible() && shown.base().window().get_visible());
+        assert!(!popover.get_visible() && shown.base().window.get_visible());
         let focus = focus(&shown);
         assert!(focus == *filter || focus.is_ancestor(filter), "the focus is on {focus:?}");
     }
 
     pub fn escape_closes_the_open_menu_and_then_the_usage_window() {
         let (shown, _pointer) = shown();
-        let menu = all::<gtk::Popover>(shown.base().period_menu()).remove(0);
-        shown.base().period_menu().grab_focus();
+        let menu = all::<gtk::Popover>(&shown.base().period_menu).remove(0);
+        shown.base().period_menu.grab_focus();
         press("space");
         assert!(menu.get_visible());
         press("Escape");
-        assert!(!menu.get_visible() && shown.base().window().get_visible());
+        assert!(!menu.get_visible() && shown.base().window.get_visible());
         let filter = &shown.toolbar.filter;
         filter.popup();
         run_for(200);
         assert!(filter.popover().unwrap().get_visible());
         press("Escape");
-        assert!(!filter.popover().unwrap().get_visible() && shown.base().window().get_visible());
+        assert!(!filter.popover().unwrap().get_visible() && shown.base().window.get_visible());
         press("ctrl+Escape");
-        assert!(shown.base().window().get_visible());
+        assert!(shown.base().window.get_visible());
         press("Escape");
-        assert!(!shown.base().window().get_visible() && shown.base().is_closed());
+        assert!(!shown.base().window.get_visible() && shown.base().is_closed());
     }
 
     pub fn ctrl_t_and_ctrl_b_change_the_metric_and_the_split() {
@@ -1567,7 +1567,7 @@ pub mod usage_input {
         }
         press("Escape");
         assert_eq!(chart.hover(), None);
-        assert!(shown.base().window().get_visible());
+        assert!(shown.base().window.get_visible());
         press("Escape");
         assert!(shown.base().is_closed());
     }
@@ -1576,7 +1576,7 @@ pub mod usage_input {
         let (shown, _pointer) = shown();
         let count = || shown.tables.sessions.observe_children().n_items();
         shown.tables.more_button().unwrap().grab_focus();
-        settle(shown.base().window());
+        settle(&shown.base().window);
         for key in ["space", "Return"] {
             let (rows, button) = (count(), shown.tables.more_button().unwrap());
             assert!(button.has_focus());
@@ -1597,7 +1597,7 @@ pub mod usage_input {
             window.set_title(title.as_deref());
         };
         let close = |kind: &str| {
-            program.window_of(kind).window().close();
+            program.window_of(kind).window.close();
             settle(&board);
             assert!(!program.is_kind_shown(kind));
         };
@@ -1605,13 +1605,13 @@ pub mod usage_input {
         press("ctrl+u");
         assert!(program.is_kind_shown("usage"));
         let usage = program.window_of("usage");
-        point_at(usage.window().upcast_ref());
+        point_at(usage.window.upcast_ref());
         press("ctrl+m");
         assert!(program.is_kind_shown("messages"));
-        point_at(usage.window().upcast_ref());
+        point_at(usage.window.upcast_ref());
         press("ctrl+w");
         assert!(!program.is_kind_shown("usage"));
-        point_at(program.messages().window().upcast_ref());
+        point_at(program.messages().window.upcast_ref());
         press("ctrl+u");
         assert!(program.is_kind_shown("usage"));
         close("usage");

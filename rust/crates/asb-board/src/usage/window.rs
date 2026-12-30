@@ -167,7 +167,6 @@ pub struct UsageWindow {
     totals: OnceCell<Totals>,
     /// Libadwaita applies only the last breakpoint that matches, so "small" means narrow too.
     breakpoints: [adw::Breakpoint; 2],
-    pub(crate) palette_failed: Cell<bool>,
 
     metric: Cell<Metric>,
     split: Cell<Split>,
@@ -253,7 +252,7 @@ impl Toolbar {
         let texts = [("Cost", "Show cost (Ctrl+T)"), ("Tokens", "Show tokens (Ctrl+T)")];
         let choose = |window: &UsageWindow, index| window.set_metric([Metric::Cost, Metric::Tokens][index]);
         let (linked, metrics) = linked_toggles(this, texts, choose);
-        base.toolbar_start().append(&linked);
+        base.toolbar_start.append(&linked);
 
         let filter =
             gtk::MenuButton::builder().valign(gtk::Align::Center).visible(false).tooltip_text("Machines").build();
@@ -282,20 +281,20 @@ impl Toolbar {
         let popover =
             gtk::Popover::builder().child(&filters).autohide(false).halign(gtk::Align::End).has_arrow(false).build();
         filter.set_popover(Some(&popover));
-        non_autohide_popover(base.window(), &popover, &filter);
+        non_autohide_popover(&base.window, &popover, &filter);
         let scan_label = text("", &["asb-usage-small", "asb-dim"], 0.0);
         scan_label.set_visible(false);
         scan_label.set_valign(gtk::Align::Center);
-        base.toolbar_end().append(&scan_label);
-        base.toolbar_end().append(&filter);
+        base.toolbar_end.append(&scan_label);
+        base.toolbar_end.append(&filter);
 
         // The scan bar lies over the top edge of the content, along the bottom edge of the toolbar: nothing below it moves.
         let scan_bar = gtk::ProgressBar::builder().valign(gtk::Align::Start).visible(false).can_target(false).build();
         scan_bar.add_css_class("asb-usage-scan");
-        base.toolbar_view().set_content(None::<&gtk::Widget>);
-        let overlay = gtk::Overlay::builder().child(base.stack()).build();
+        base.toolbar_view.set_content(None::<&gtk::Widget>);
+        let overlay = gtk::Overlay::builder().child(&base.stack).build();
         overlay.add_overlay(&scan_bar);
-        base.toolbar_view().set_content(Some(&overlay));
+        base.toolbar_view.set_content(Some(&overlay));
         Self { metrics, filter, filter_image, filter_count, chips, show_all, scan_label, scan_bar }
     }
 }
@@ -641,8 +640,8 @@ impl UsageWindow {
             let tables = Tables::new(this);
             let page = Page::new(this, &tables);
             let empty = EmptyPage::new(this, scale);
-            base.data_page().append(&page.scroll);
-            base.data_page().append(&empty.root);
+            base.data_page.append(&page.scroll);
+            base.data_page.append(&empty.root);
             Self {
                 this: this.clone(),
                 base,
@@ -652,7 +651,6 @@ impl UsageWindow {
                 tables,
                 totals: OnceCell::new(),
                 breakpoints: conditions(scale).map(adw::Breakpoint::new),
-                palette_failed: Cell::new(false),
                 metric: Cell::new(Metric::Cost),
                 split: Cell::default(),
                 machines_off: RefCell::default(),
@@ -681,7 +679,7 @@ impl UsageWindow {
         });
         let shortcuts = gtk::ShortcutController::new();
         shortcuts.add_shortcut(gtk::Shortcut::new(gtk::ShortcutTrigger::parse_string("Escape"), Some(action)));
-        base.window().add_controller(shortcuts);
+        base.window.add_controller(shortcuts);
     }
 
     fn connect(&self) {
@@ -690,7 +688,7 @@ impl UsageWindow {
             window.state_controls();
             Ok(())
         });
-        base.stack().connect_visible_child_name_notify(move |_| changed());
+        base.stack.connect_visible_child_name_notify(move |_| changed());
         // Ctrl+T switches Cost and Tokens, Ctrl+B By app and By machine, while their toggles are sensitive.
         let switch = self.call(|window| {
             window.set_metric(if window.metric.get() == Metric::Cost { Metric::Tokens } else { Metric::Cost })
@@ -704,7 +702,7 @@ impl UsageWindow {
         let this = self.this.clone();
         let has_chart = move || {
             this.upgrade().is_some_and(|window| {
-                let page = window.base.stack().visible_child_name();
+                let page = window.base.stack.visible_child_name();
                 page.as_deref() == Some("data") && window.page.scroll.get_visible()
             })
         };
@@ -712,10 +710,10 @@ impl UsageWindow {
 
         self.layout_content();
         for breakpoint in &self.breakpoints {
-            base.window().add_breakpoint(breakpoint.clone());
+            base.window.add_breakpoint(breakpoint.clone());
         }
         let changed = self.call(Self::breakpoint_changed);
-        base.window().connect_current_breakpoint_notify(move |_| changed());
+        base.window.connect_current_breakpoint_notify(move |_| changed());
         let delegate: Weak<dyn ActivityWindowImpl> = self.this.clone();
         base.set_delegate(delegate);
         base.apply_current_palette();
@@ -753,7 +751,7 @@ impl UsageWindow {
     /// While the error page or the empty page shows, the metric toggles and the machine filter are insensitive, so the page has one accent (its
     /// button).
     fn state_controls(&self) {
-        let page = self.base.stack().visible_child_name();
+        let page = self.base.stack.visible_child_name();
         let is_empty = page.as_deref() == Some("data") && self.empty.root.get_visible();
         let is_on = !is_empty && page.as_deref() != Some("error");
         self.toolbar.metrics.iter().for_each(|button| button.set_sensitive(is_on));
@@ -797,7 +795,7 @@ impl UsageWindow {
 
     // Layout.
     fn breakpoint_name(&self) -> Width {
-        let current = self.base.window().current_breakpoint();
+        let current = self.base.window.current_breakpoint();
         let is_current = |index: usize| current.as_ref() == Some(&self.breakpoints[index]);
         if is_current(1) {
             Width::Small
@@ -971,7 +969,7 @@ impl UsageWindow {
         empty.root.set_visible(is_empty);
         self.state_controls();
         let period = self.base.period();
-        empty.title.set_label(&empty_title(&period, self.base.periods()));
+        empty.title.set_label(&empty_title(&period, self.base.spec.periods));
         empty.all_time.set_visible(period != "all");
 
         let (reply, metric) = (self.usage_reply(&data)?, self.metric.get());
@@ -1061,7 +1059,7 @@ impl UsageWindow {
         let has_more = section.is_some_and(|(_, other)| other.is_some_and(|other| other.next > 0));
         if has_focus
             && !has_more
-            && let Some(stop) = tab_stop_before(self.base.window().upcast_ref(), button.upcast_ref())
+            && let Some(stop) = tab_stop_before(self.base.window.upcast_ref(), button.upcast_ref())
         {
             stop.grab_focus();
         }
@@ -1158,7 +1156,7 @@ impl ActivityWindowImpl for UsageWindow {
     }
 
     fn palette_css(&self, palette: &ActivityPalette) -> String {
-        palette_css(self.base.css_scope(), self.base.text_scale(), palette)
+        palette_css(&self.base.css_scope, self.base.text_scale(), palette)
     }
 
     fn on_palette_changed(&self, palette: &Rc<ActivityPalette>, has_custom_colors: bool) {
@@ -1177,9 +1175,7 @@ impl ActivityWindowImpl for UsageWindow {
             breakpoint.set_condition(Some(&condition));
         }
         // The kept Models rows take their share bar color only when they render.
-        let result = self.render_view();
-        self.palette_failed.set(result.is_err());
-        if let Err(error) = result {
+        if let Err(error) = self.render_view() {
             print_error(error);
         }
     }

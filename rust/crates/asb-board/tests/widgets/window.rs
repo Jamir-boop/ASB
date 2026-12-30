@@ -899,7 +899,7 @@ pub fn palette_publish_sends_changes_once_and_retries_after_failure() {
     for accent in ["#ffffff", "#f3c66b", "#aabbcc"] {
         let mut colors = native_colors(window);
         colors.accent = accent.into();
-        assert!(window.set_palette(Some(Rc::new(colors))));
+        window.set_palette(Some(Rc::new(colors)));
         window.publish_palette();
     }
     board.engine.hold(false);

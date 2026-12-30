@@ -12,9 +12,7 @@ use crate::activity::shapes::{
     activity_layout, alpha_color, circle_path, sector_path, snapshot_layout, snapshot_stroke,
 };
 use crate::logic::activity_text::ActivityPalette;
-use crate::logic::usage::round::{
-    HoverChange, NavKey, RING_HOLE, RING_LABEL, RING_OUTER, RING_SIZE, RingArc, RingState, TextMetrics,
-};
+use crate::logic::usage::round::{HoverChange, NavKey, RING_LABEL, RING_SIZE, RingArc, RingState, TextMetrics};
 use crate::ui::callback::guard;
 use crate::ui::helpers::{c_text, set_accessible_label};
 
@@ -96,9 +94,6 @@ mod imp {
 
 impl UsageRound {
     pub const SIZE: f64 = RING_SIZE;
-    pub const HOLE: f64 = RING_HOLE;
-    pub const OUTER: f64 = RING_OUTER;
-    pub const LABEL: &'static str = RING_LABEL;
 
     pub fn new() -> Self {
         let round: Self = glib::Object::builder()

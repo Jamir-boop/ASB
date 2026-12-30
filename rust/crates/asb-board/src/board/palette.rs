@@ -70,11 +70,6 @@ impl Style {
             gtk::style_context_remove_provider_for_display(display, provider);
         }
     }
-
-    /// The CSS that is loaded now: the main text, and the one of the badges
-    pub fn css_texts(&self) -> [glib::GString; 2] {
-        [self.css.to_str(), self.badge_css.to_str()]
-    }
 }
 
 impl SwitchboardWindow {
@@ -97,10 +92,8 @@ impl SwitchboardWindow {
         Some(if font.is_size_absolute() { size } else { size * 96.0 * scale / 72.0 })
     }
 
-    /// Shows the custom colors, or the GNOME colors. `false` when the Messages or the Usage window could not draw them: the callback of the caller
-    /// then ends, as with the error of 1.26.0.
-    #[must_use]
-    pub fn set_palette(&self, colors: Option<Rc<ThemeColors>>) -> bool {
+    /// Shows the custom colors, or the GNOME colors.
+    pub fn set_palette(&self, colors: Option<Rc<ThemeColors>>) {
         let (state, style) = (self.state(), self.style());
         // The card captions get the theme caption size in px, so the zoom scales it also when a theme sets it in points.
         state.palette.caption_size.set(self.caption_px());
@@ -154,7 +147,7 @@ impl SwitchboardWindow {
             preferences.set_custom(colors.is_some());
         }
         // The theme reaches the Messages and Usage windows too.
-        self.fixed().activity.set_palette(colors.as_deref())
+        self.fixed().activity.set_palette(colors.as_deref());
     }
 
     /// The style class of a profile badge color; the rules of all badge colors are in one provider.
@@ -170,8 +163,8 @@ impl SwitchboardWindow {
 
     /// With GNOME colors, the Messages and Usage windows wrote the old accent into their CSS: give them the new one.
     pub fn follow_system_style(&self) {
-        if !self.state().is_closed.get() && self.hover_colors().is_none() && !self.set_palette(None) {
-            return;
+        if !self.state().is_closed.get() && self.hover_colors().is_none() {
+            self.set_palette(None);
         }
         self.publish_palette();
     }
@@ -251,7 +244,8 @@ impl SwitchboardWindow {
         match saved {
             Ok(colors) => {
                 let is_custom = colors.is_some();
-                if !self.set_palette(colors) || !self.publish_palette() {
+                self.set_palette(colors);
+                if !self.publish_palette() {
                     return;
                 }
                 pages.theme_error.remove_css_class("warning");
@@ -271,7 +265,8 @@ impl SwitchboardWindow {
             pages.theme_error.set_label("Cannot reset the ASB theme. Check its config folder.");
             return;
         }
-        if !self.set_palette(None) || !self.publish_palette() {
+        self.set_palette(None);
+        if !self.publish_palette() {
             return;
         }
         pages.theme_mode.set_selected(0);

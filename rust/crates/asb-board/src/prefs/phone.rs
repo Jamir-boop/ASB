@@ -75,9 +75,8 @@ fn is_allowed(device: &Row, key: &str) -> bool {
     device.get(key).is_none_or(py::truthy)
 }
 
-fn date_text(ms: f64) -> Option<String> {
-    let time = py::time::localtime((ms / 1000.0).floor()).ok()?;
-    Some(py::strftime("%Y-%m-%d", &time))
+fn date_text(ms: f64) -> String {
+    py::strftime("%Y-%m-%d", &py::time::local_time(ms))
 }
 
 /// The values that a row of the phones shows
@@ -664,7 +663,7 @@ impl PhoneEditor {
     fn add_device(&self, device: &Row) -> DeviceRow {
         let (identity, name) = (device.text("id").to_owned(), device.text("name"));
         let created = device.millis("createdAtMs").filter(|created| *created != 0.0);
-        let date = created.map_or(Some("Unknown".into()), date_text).unwrap_or_default();
+        let date = created.map_or("Unknown".into(), date_text);
         let last_seen = age_text(device.millis("lastSeenAtMs"), now_ms());
         let row = adw::ActionRow::builder()
             .title(c_text(name))

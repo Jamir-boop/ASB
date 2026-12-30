@@ -326,7 +326,7 @@ impl SwitchboardWindow {
             .propagation_phase(capture)
             .build();
         let scrolled = self.with(false, |window, (controller, dy): (gtk::EventControllerScroll, f64)| {
-            window.zoom_wheel(&controller, dy).unwrap_or(false)
+            window.zoom_wheel(&controller, dy)
         });
         zoom.connect_scroll(move |controller, _, dy| scrolled((controller.clone(), dy)).into());
         popover.add_controller(zoom);
