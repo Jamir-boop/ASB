@@ -1,10 +1,8 @@
 // The OpenCode host behind one Bridge: delivery, event-backed runtime, and the inboxID map.
 // Policy, receipts, idle notices, limits, and hop chains stay in Bridge.
 import { createHash } from 'node:crypto';
-import type { Host } from './bridge';
+import type { Host, Inputs, Runtime } from './bridge';
 import { bridgeNameBase } from './claude';
-import type { Inputs } from './desktop-input';
-import type { Runtime } from './desktop';
 import { DeliveryRefused } from './delivery';
 
 // Fixed namespace for the bridge UUID of an OpenCode session. UUID v5 of `opencode:<ses_...>` is stable across restarts.

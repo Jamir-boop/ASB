@@ -3,8 +3,8 @@
 import net from 'node:net';
 import { once } from 'node:events';
 import { createHash, randomBytes } from 'node:crypto';
-import { constants, openSync, closeSync, fstatSync, readFileSync, readdirSync, lstatSync, chmodSync, mkdirSync } from 'node:fs';
-import { basename, dirname, join, isAbsolute } from 'node:path';
+import { constants, openSync, closeSync, fstatSync, readFileSync, lstatSync, chmodSync, mkdirSync } from 'node:fs';
+import { dirname, join, isAbsolute } from 'node:path';
 import { hostname } from 'node:os';
 import { dlopen, FFIType, ptr, read, type Pointer } from 'bun:ffi';
 
@@ -13,7 +13,7 @@ const PIPE = '\\\\.\\pipe\\';
 const PEER_PIPE = /^\\\\\.\\pipe\\(?:LOCAL\\)?cc-msg-[0-9a-f]{32}$/i;
 // The pipe of a receiver's outbound server (outboxPath).
 const OUT_PIPE = /^\\\\\.\\pipe\\LOCAL\\asb-out-[0-9a-f]{32}$/;
-export const CODEX_PIPE = '\\\\.\\pipe\\codex-ipc';
+
 
 export const isWindows = (platform: string = process.platform) => platform === 'win32';
 
@@ -63,15 +63,6 @@ export function checkSocket(path: string) {
 export function checkPeerSocket(path: string, platform: string = process.platform) {
   if (!isWindows(platform)) return checkSocket(path);
   if (!PEER_PIPE.test(path)) throw new Error('Invalid peer socket');
-}
-
-// Codex's app-server socket on Windows is an AF_UNIX reparse point that Bun cannot lstat or stat; readdir sees it.
-export function checkSocketFile(path: string, platform: string = process.platform) {
-  if (!isWindows(platform)) return checkSocket(path);
-  privateDirectory(dirname(path), platform);
-  const entry = readdirSync(dirname(path), { withFileTypes: true }).find(item => item.name === basename(path));
-  if (!entry) throw Object.assign(new Error(`Socket not found: ${path}`), { code: 'ENOENT' });
-  if (entry.isDirectory()) throw new Error('Invalid socket path');
 }
 
 // The Win32 signatures, in one place so the bridge-windows CI job proves them all. The three old symbols keep their

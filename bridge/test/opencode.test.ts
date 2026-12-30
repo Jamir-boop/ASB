@@ -182,7 +182,10 @@ posix('send_message validation errors are byte-equal across the Codex and OpenCo
     };
     await plugin.setup(fake.ctx);
     const send = tools.find(tool => tool.name === 'send_message')!;
-    const bridge = new Bridge(randomUUID(), configDir, stateDir, join(root, 'x.sock'));
+    const bridge = new Bridge(randomUUID(), configDir, stateDir, createOpenCodeHost({
+      openCodeSessionId: 'ses_eq', session: fake.ctx.session, agent: fake.ctx.agent,
+      isRunning: () => false, recentInputs: () => [], pid: process.pid,
+    }));
     try {
       const cases = [
         { sessionId: 'not-a-uuid' },
@@ -244,7 +247,7 @@ posix('outgoing frames carry from-mode from V27 agent rules', async () => {
     },
     isRunning: () => false, recentInputs: () => [{ id: 'msg_1', kind: 'user', text: 'human earlier' }], pid: process.pid,
   });
-  const bridge = new Bridge(randomUUID(), configDir, stateDir, join(root, 'x.sock'), host);
+  const bridge = new Bridge(randomUUID(), configDir, stateDir, host);
   try {
     await bridge.start(folder, '/tmp', bridge.beginSession());
     await bridge.updateRuntime(await host.runtime());
@@ -338,7 +341,7 @@ posix('a sender with any mode is delivered at once (no hold)', async () => {
       session: fake.ctx.session, agent: fake.ctx.agent,
       isRunning: () => false, recentInputs: () => [], pid: process.pid,
     });
-    const bridge = new Bridge(randomUUID(), configDir, stateDir, join(root, 'x.sock'), host);
+    const bridge = new Bridge(randomUUID(), configDir, stateDir, host);
     try {
       const socks = join(root, 'socks');
       mkdirSync(socks, { recursive: true, mode: 0o700 });
@@ -905,10 +908,10 @@ posix('after a reload the origin comes from context, else the exact refusal text
     pid: process.pid,
   });
   expect(await empty.peekLatest()).toBeUndefined();
-  expect((await empty.inputs([])).latest).toBeUndefined();
+  expect((await empty.inputs()).latest).toBeUndefined();
   const { root, configDir, stateDir } = tempHome();
   try {
-    const bridge = new Bridge(randomUUID(), configDir, stateDir, join(root, 'x.sock'), empty);
+    const bridge = new Bridge(randomUUID(), configDir, stateDir, empty);
     const socks = join(root, 'socks');
     mkdirSync(socks, { recursive: true, mode: 0o700 });
     chmodSync(socks, 0o700);
@@ -940,7 +943,7 @@ posix('queue-full, duplicate, and rate limit report their drop reason', async ()
       session: fake.ctx.session, agent: fake.ctx.agent,
       isRunning: () => false, recentInputs: () => [], pid: process.pid,
     });
-    const bridge = new Bridge(randomUUID(), configDir, stateDir, join(root, 'x.sock'), host);
+    const bridge = new Bridge(randomUUID(), configDir, stateDir, host);
     const socks = join(root, 'socks');
     mkdirSync(socks, { recursive: true, mode: 0o700 });
     chmodSync(socks, 0o700);

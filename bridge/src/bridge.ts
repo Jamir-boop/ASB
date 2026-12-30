@@ -3,9 +3,6 @@ import { mkdirSync, chmodSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { accountReceipt, connectorName, findPeer, findPeerProcess, hopChain, inbox, ownerName, peerAddress, peers, privateDirectory, processStart, register, SendRefused, sendFrames, senderMode, serializeFrame, socketPath, userFrame, uuid, verifyPhoneInput, type Frame, type Peer } from './claude';
-import type { Runtime } from './desktop';
-import type { Inputs } from './desktop-input';
-import { deliverToCodex, readCodexInputs, readCodexRuntime, targetSchema, type Target } from './codex';
 import { z } from 'zod';
 import { bindingSchema, boundPeer, outboundServer, refreshReceiver, refuse, sendBound, sendBoundViaReceiver, sendViaReceiver, type Binding, type ExactReceipt } from './outbound';
 import { isWindows, outboxPath } from './platform';
@@ -42,21 +39,27 @@ const remoteRefusals: Record<'machine-offline' | 'too-large' | 'rate-limited' | 
   refused: machine => `${machine} refused the message. Nothing sent.`,
 };
 
+export type Runtime = { status: 'idle' | 'busy' | 'unknown'; mode: 'prompting' | 'bypass' | 'unknown' };
+type Input = { id: string; clientId: string | null };
+// A withdrawn input was never read; `reason` names why (the agy host's WithdrawnReason), so the sender gets a clear receipt.
+export type Inputs = { latest: Input | null | undefined; consumed: Input[]; lost?: Input[];
+  withdrawn?: (Input & { reason?: string })[] };
+
 // A deadline permits replay. NULL marks a possible handover to agy or mcode, so never replay it.
 export type AgyQueue = { createdAt: number; expiresAt: number | null; checkpoint(expiresAt: number | null): void };
 
 // Policy, receipts, idle notices, limits, and hop chains stay in Bridge and do not depend on the host.
 export type Host = {
-  entrypoint: 'codex-asb-bridge' | 'opencode-asb-bridge' | 'agy-asb-bridge' | 'pi-asb-bridge' | 'mcode-asb-bridge';
+  entrypoint: 'opencode-asb-bridge' | 'agy-asb-bridge' | 'pi-asb-bridge' | 'mcode-asb-bridge';
   transport: string;
-  remoteAgent: 'codex' | 'claude';
+  remoteAgent: 'claude';
   identity: { pid: number };
-  // Codex registers under its own title rule; OpenCode passes its nameBase and extra row fields.
-  nameBase?: (cwd: string, sessionId: string) => string;
+  // OpenCode passes its nameBase and extra row fields.
+  nameBase: (cwd: string, sessionId: string) => string;
   extraRow?: Record<string, unknown>;
   receiverError: string;
   runtime(): Promise<Runtime>;
-  inputs(awaiting: string[]): Promise<Inputs>;
+  inputs(): Promise<Inputs>;
   deliver(inputId: string, text: string, namedMessage?: boolean, agyQueue?: AgyQueue, phone?: boolean): Promise<{ status: string; turnId: string | null }>;
 };
 
@@ -80,8 +83,7 @@ export class Bridge {
   private serial: Promise<unknown> = Promise.resolve();
   private expiryTimer?: ReturnType<typeof setTimeout>;
   private incomingMessages = 0;
-  private host: Host;
-  constructor(readonly threadId: string, readonly configDir: string, stateDir: string, readonly ipcPath: string, host?: Host, requestTimeoutMs?: number) {
+  constructor(readonly threadId: string, readonly configDir: string, stateDir: string, private readonly host: Host) {
     uuid.parse(threadId);
     mkdirSync(stateDir, { recursive: true, mode: 0o700 });
     privateDirectory(stateDir);
@@ -96,9 +98,6 @@ export class Bridge {
       );
       CREATE TABLE IF NOT EXISTS lifecycle (
         singleton INTEGER PRIMARY KEY CHECK(singleton=1), generation TEXT NOT NULL, active INTEGER NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS transport (
-        singleton INTEGER PRIMARY KEY CHECK(singleton=1), kind TEXT NOT NULL, path TEXT NOT NULL
       );
       CREATE TABLE IF NOT EXISTS runtime (
         singleton INTEGER PRIMARY KEY CHECK(singleton=1), status TEXT NOT NULL, mode TEXT NOT NULL
@@ -157,24 +156,6 @@ export class Bridge {
       if (!runtimeColumns.some(column => column.name === name)) this.db.exec(sql);
     }
     this.guard = new PeerGuard(this.db);
-    this.host = host ?? this.codexHost(requestTimeoutMs);
-  }
-
-  // The default host: the Codex desktop or app-server transport that this class always used.
-  private codexHost(requestTimeoutMs?: number): Host {
-    const bridge = this;
-    return {
-      entrypoint: 'codex-asb-bridge',
-      get transport() { return bridge.target().kind; },
-      remoteAgent: 'codex',
-      identity: { pid: process.pid },
-      receiverError: 'This Codex task has no active receiver or has more than one registration. The receiver starts at the first turn '
-        + 'and when Codex loads a task that registered before. If it stays inactive during a turn, the plugin hooks are not trusted '
-        + 'or the SessionStart hook failed: ask the user to check hook trust. No tool restarts it.',
-      runtime: () => readCodexRuntime(bridge.target(), bridge.threadId),
-      inputs: awaiting => readCodexInputs(bridge.target(), bridge.threadId, awaiting, requestTimeoutMs),
-      deliver: (inputId, text, _namedMessage, _agyQueue, phone) => deliverToCodex(bridge.target(), bridge.threadId, inputId, text, phone, requestTimeoutMs),
-    };
   }
 
   private get usesAgyQueue() {
@@ -208,16 +189,6 @@ export class Bridge {
   session() {
     return this.db.query<{ generation: string; active: number; pid: number | null }, []>(
       'SELECT generation,active,(SELECT pid FROM receiver WHERE singleton=1) AS pid FROM lifecycle WHERE singleton=1').get();
-  }
-
-  setTarget(target: Target) {
-    targetSchema.parse(target);
-    this.db.run('INSERT INTO transport VALUES (1,?,?) ON CONFLICT(singleton) DO UPDATE SET kind=excluded.kind,path=excluded.path', [target.kind, target.path]);
-  }
-
-  target(): Target {
-    const target = this.db.query<{ kind: string; path: string }, []>('SELECT kind,path FROM transport WHERE singleton=1').get();
-    return targetSchema.parse(target ?? { kind: 'desktop', path: this.ipcPath });
   }
 
   endSession() {
@@ -263,7 +234,7 @@ export class Bridge {
       this.db.run("UPDATE messages SET status='unknown',awaiting_input=0 WHERE status='submitting'");
       // Windows needs the token in the inbox before the row exists (plan 17.2).
       const token = isWindows() ? randomBytes(16).toString('hex') : undefined;
-      // One socket name per receiver process: Codex uses its own PID, OpenCode the placeholder PID.
+      // One socket name per receiver process: OpenCode uses the placeholder PID.
       this.listener = await inbox(directory, frame => {
         if (this.closing) return;
         if (frame.type !== 'control') this.incomingMessages++;
@@ -310,11 +281,6 @@ export class Bridge {
       this.db.run('UPDATE runtime SET updated_at=CASE WHEN status<>? THEN ? ELSE updated_at END,status=?,mode=? WHERE singleton=1',
         [state.status, now, state.status, state.mode]);
       if (state.status === 'unknown') this.db.run(`UPDATE runtime SET ${clearWaits} WHERE singleton=1`);
-      // Codex only: the approval time is when this wait was first seen.
-      else if (state.approval !== undefined) {
-        const waiting = state.status === 'busy' && state.approval ? 1 : 0;
-        this.db.run('UPDATE runtime SET approvals=?,approval_at=CASE WHEN ?=1 THEN coalesce(approval_at,?) END WHERE singleton=1', [waiting, waiting, now]);
-      }
     })();
     this.registration?.update(state.status, renamed);
     if (this.listener) return this.exclusive(async () => {
@@ -341,10 +307,7 @@ export class Bridge {
   }
 
   private async syncInputs() {
-    const awaiting = this.db.query<{ desktop_input_id: string | null }, []>(
-      "SELECT desktop_input_id FROM messages WHERE direction='in' AND awaiting_input=1").all()
-      .flatMap(message => message.desktop_input_id ? [message.desktop_input_id] : []);
-    const inputs = await this.host.inputs(awaiting);
+    const inputs = await this.host.inputs();
     const delivered: Message[] = [];
     const withdrawn = this.db.transaction(() => {
       for (const input of inputs.consumed) {
@@ -807,7 +770,7 @@ export class Bridge {
     if (message.kind === 'message') {
       try { await this.syncInputs(); }
       catch {
-        // Nothing went to Codex: the sender gets the same drop receipt as for a refused delivery.
+        // Nothing went to OpenCode: the sender gets the same drop receipt as for a refused delivery.
         if (this.db.run("UPDATE messages SET status='dropped',drop_reason='delivery-refused',awaiting_input=0 WHERE id=? AND status IN ('pending','held')", [message.id]).changes) {
           await this.receipt(message, 'dropped', 'delivery-refused');
         }
@@ -840,8 +803,7 @@ export class Bridge {
       let text = body;
       if (!message.phone_input) {
         const { sessionId, name } = this.currentPeer(message);
-        const embedInput = this.host.transport === 'app-server' ? inputId : undefined;
-        text = `${peerHeader(sessionId, name, embedInput)}\n${body}`;
+        text = `${peerHeader(sessionId, name)}\n${body}`;
       }
       const agyQueue = this.usesAgyQueue ? {
         createdAt: message.created_at * 1000,

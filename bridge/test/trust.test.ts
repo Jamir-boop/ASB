@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import net from 'node:net';
 import { once } from 'node:events';
-import { checkSocket, findPeer, findPeerProcess, nativePeer, peerAddress, peers, privateDirectory, processStart, register, sendFrames } from '../src/claude';
+import { bridgeNameBase, checkSocket, findPeer, findPeerProcess, nativePeer, peerAddress, peers, privateDirectory, processStart, register, sendFrames } from '../src/claude';
 // POSIX only on Windows CI: Unix socket files, file modes, owners, and symbolic links.
 const posix = test.skipIf(process.platform === 'win32');
 
@@ -80,30 +80,27 @@ test('only a native Claude row names the folder of a new receiver socket', () =>
 
 posix('profiles share one registry through a sessions directory link for registration, names, updates, and close', async () => {
   const f = await fixture();
-  const previous = process.env.CODEX_HOME;
-  const codexHome = join(f.root, '.codex');
-  mkdirSync(codexHome);
-  process.env.CODEX_HOME = codexHome;
+  let title: string | undefined;
+  const identity = { pid: process.pid, entrypoint: 'opencode-asb-bridge', nameBase: (cwd: string) => bridgeNameBase('opencode', title, cwd) };
   try {
     const linked = join(f.root, 'proxy');
     mkdirSync(linked, { mode: 0o700 });
     symlinkSync('../claude/sessions', join(linked, 'sessions'));
     rmSync(join(f.sessions, `${process.pid}.json`));
-    const registration = await register(linked, f.sessionId, peerAddress(f.socketPath), f.root, 'idle');
+    const registration = await register(linked, f.sessionId, peerAddress(f.socketPath), f.root, 'idle', undefined, identity);
     const peer = findPeer(f.configDir, f.sessionId);
     expect(peers(f.configDir)).toEqual([peer]);
     expect(peers(linked)).toEqual([peer]);
     expect(findPeerProcess(linked, peerAddress(f.socketPath), f.procStart)).toEqual(peer);
-    await expect(register(f.configDir, randomUUID(), peerAddress(f.socketPath), f.root, 'idle')).rejects.toHaveProperty('code', 'EEXIST');
-    writeFileSync(join(codexHome, 'session_index.jsonl'), JSON.stringify({ id: f.sessionId, thread_name: 'Shared Title' }) + '\n');
+    await expect(register(f.configDir, randomUUID(), peerAddress(f.socketPath), f.root, 'idle', undefined, identity)).rejects.toHaveProperty('code', 'EEXIST');
+    title = 'Shared Title';
     registration.update('busy');
     const updated = findPeer(linked, f.sessionId);
-    expect(updated).toMatchObject({ status: 'busy', name: `codex-shared-title-${f.sessionId.slice(-2)}` });
+    expect(updated).toMatchObject({ status: 'busy', name: `opencode-shared-title-${f.sessionId.slice(-2)}` });
     expect(peers(f.configDir)).toEqual([updated]);
     const other = randomUUID().slice(0, -2) + f.sessionId.slice(-2);
-    writeFileSync(join(codexHome, 'session_index.jsonl'), JSON.stringify({ id: other, thread_name: 'Shared Title' }) + '\n', { flag: 'a' });
-    const otherReg = await register(linked, other, peerAddress(f.socketPath), f.root, 'idle', undefined, { pid: process.ppid });
-    try { expect(findPeer(linked, other).name).toBe(`codex-shared-title-${other.slice(-4)}`); }
+    const otherReg = await register(linked, other, peerAddress(f.socketPath), f.root, 'idle', undefined, { ...identity, pid: process.ppid });
+    try { expect(findPeer(linked, other).name).toBe(`opencode-shared-title-${other.slice(-4)}`); }
     finally { otherReg.close(); }
     const recordPath = join(f.sessions, `${process.pid}.json`);
     const saved = join(f.root, 'saved.json');
@@ -117,8 +114,6 @@ posix('profiles share one registry through a sessions directory link for registr
     expect(peers(f.configDir)).toEqual([]);
     expect(peers(linked)).toEqual([]);
   } finally {
-    if (previous === undefined) delete process.env.CODEX_HOME;
-    else process.env.CODEX_HOME = previous;
     await f.close();
   }
 });
@@ -185,7 +180,9 @@ posix.each(['public', 'wrong owner', 'file'])('registration refuses an unsafe sh
     symlinkSync(target, join(linked, 'sessions'));
     rmSync(join(f.sessions, `${process.pid}.json`));
     if (kind === 'wrong owner') owner = spyOn(process, 'getuid').mockReturnValue(process.getuid!() + 1);
-    const registration = register(linked, randomUUID(), peerAddress(f.socketPath), f.root, 'idle');
+    const registration = register(linked, randomUUID(), peerAddress(f.socketPath), f.root, 'idle', undefined, {
+      pid: process.pid, entrypoint: 'opencode-asb-bridge', nameBase: () => 'opencode-test',
+    });
     if (kind === 'file') await expect(registration).rejects.toThrow();
     else await expect(registration).rejects.toThrow('directory must be private and owned by the current user');
   } finally { owner?.mockRestore(); await f.close(); }

@@ -5,10 +5,9 @@
 // https://github.com/PeterSR/claude-code-socket-transport/tree/480bd83c0bf1c63161c5afdb0976bbff849c926b
 import net from 'node:net';
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
-import { readFileSync, readdirSync, realpathSync, mkdirSync, writeFileSync, unlinkSync, renameSync } from 'node:fs';
+import { readdirSync, realpathSync, mkdirSync, writeFileSync, unlinkSync, renameSync } from 'node:fs';
 import { join, basename } from 'node:path';
 import { once } from 'node:events';
-import { homedir } from 'node:os';
 import { z } from 'zod';
 import { BurstBudget } from './guard';
 import { maxLineLength } from './tool-inputs';
@@ -135,32 +134,8 @@ export function namedSession(configDir: string, prefix: string, title: string | 
   return uniqueName(configDir, bridgeNameBase(prefix, title, cwd), sessionId);
 }
 
-function codexPrefix() {
-  const home = slug(basename(process.env.CODEX_HOME ?? ''));
-  return !home ? 'codex' : home.startsWith('codex') ? home : `codex-${home}`;
-}
-
 function slug(text: string) { return trim(text.toLowerCase().replace(/[^a-z0-9]+/g, '-')); }
 function trim(part: string) { return part.replace(/^-+|-+$/g, ''); }
-
-// Codex appends a line to session_index.jsonl when it names or renames a thread, so the last match wins.
-function taskTitle(threadId: string) {
-  let lines: string[];
-  try { lines = readFileSync(join(process.env.CODEX_HOME ?? join(homedir(), '.codex'), 'session_index.jsonl'), 'utf8').split('\n'); }
-  catch { return undefined; }
-  let title: string | undefined;
-  for (const line of lines.filter(line => line.includes(threadId))) {
-    try {
-      const row = JSON.parse(line);
-      if (row?.id === threadId && typeof row.thread_name === 'string') title = row.thread_name;
-    } catch { /* Ignore a malformed line. */ }
-  }
-  return title;
-}
-
-function nameBase(cwd: string, sessionId: string) {
-  return bridgeNameBase(codexPrefix(), taskTitle(sessionId), cwd);
-}
 
 export function uniqueName(configDir: string, base: string, sessionId: string) {
   const taken = new Set(peers(configDir).filter(peer => peer.sessionId !== sessionId).map(peer => peer.name));
@@ -192,7 +167,7 @@ export function removeReceiverFiles(configDir: string, pid: number, procStart: s
 // The row of a dead receiver stays visible while another process has its PID. Its files go; that process is never signaled.
 // A row stays when its start time is missing or when the start time of the process cannot be read: neither proves that the
 // receiver is gone (on Windows the read can fail for a live process). Only a start time that is read and differs removes it.
-export async function removeStaleReceivers(configDir: string, threadId: string, entrypoint = 'codex-asb-bridge') {
+export async function removeStaleReceivers(configDir: string, threadId: string, entrypoint: string) {
   for (const row of peers(configDir)) {
     if (row.sessionId !== threadId || row.entrypoint !== entrypoint || !row.procStart) continue;
     const started = await processStart(row.pid).catch(() => undefined);
@@ -209,23 +184,20 @@ export function removePeerKey(path: string, procStart: string) {
 export type RegisterIdentity = {
   pid: number;
   procStart?: string;
-  entrypoint?: string;
-  nameBase?: (cwd: string, sessionId: string) => string;
+  entrypoint: string;
+  nameBase: (cwd: string, sessionId: string) => string;
   extra?: Record<string, unknown>;
 };
 
 // The receiver's inbox checks the auth line with peerToken; Windows always needs one (plan 17.2).
-// The identity defaults to this process and the Codex entrypoint. OpenCode passes its placeholder PID.
 export async function register(configDir: string, sessionId: string, address: string, cwd: string, status: string,
   peerToken = isWindows() ? randomBytes(16).toString('hex') : undefined,
-  identity: RegisterIdentity = { pid: process.pid, entrypoint: 'codex-asb-bridge' }) {
+  identity: RegisterIdentity) {
   const sessions = join(configDir, 'sessions');
   mkdirSync(sessions, { recursive: true, mode: 0o700 });
   const directory = realpathSync(sessions);
   privateDirectory(directory);
-  const pid = identity.pid;
-  const entrypoint = identity.entrypoint ?? 'codex-asb-bridge';
-  const nameOf = identity.nameBase ?? nameBase;
+  const { pid, entrypoint, nameBase: nameOf } = identity;
   const path = join(directory, `${pid}.json`);
   let base = nameOf(cwd, sessionId);
   const domain = pidDomain();

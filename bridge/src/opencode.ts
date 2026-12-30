@@ -162,7 +162,7 @@ async function registerSessionOnce(co: Coordinator, instance: Instance, session:
     pid: placeholder.pid,
   };
   const host = createOpenCodeHost(parts);
-  const bridge = new Bridge(bridgeId, co.configDir, co.stateDir, '', host);
+  const bridge = new Bridge(bridgeId, co.configDir, co.stateDir, host);
   const receiver: Receiver = {
     bridge, host, placeholder, openCodeSessionId: session.id, bridgeId,
     location: instance.directory, lastActivity: Date.now(), closed: false, asks: new Map(),
