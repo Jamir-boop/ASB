@@ -17,7 +17,7 @@ use crate::logic::py;
 pub const FIRST_DASHBOARD: &str = "/api/dashboard?stale=1";
 /// The time between two follow helpers for a lost engine, after an answer without a change.
 pub const FOLLOW_WAIT: Duration = Duration::from_secs(30);
-const LINE_LIMIT: usize = 4096;
+pub const LINE_LIMIT: usize = 4096;
 
 pub type Fetch<D> = Box<dyn FnOnce(&str, &str) -> Result<D, String> + Send>;
 pub type Follow = Box<dyn Fn(&str, &str) -> Result<Vec<u8>, String> + Send + Sync>;

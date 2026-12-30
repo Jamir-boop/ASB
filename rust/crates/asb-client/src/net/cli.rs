@@ -27,7 +27,7 @@ use crate::logic::row::RowRead;
 
 const FOLLOW_TIMEOUT: Duration = Duration::from_secs(30);
 /// The most bytes of the output of the follow helper, with one more to see that it is too long.
-const FOLLOW_OUTPUT: u64 = 4097;
+pub const FOLLOW_OUTPUT: u64 = 4097;
 /// The most bytes of the JSON object of a command.
 const COMMAND_OUTPUT: u64 = 65536;
 /// How often to look for the end of a program that has closed its output.

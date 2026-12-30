@@ -279,9 +279,9 @@ fn chat_markdown_inline() {
     let lines = |count: usize| (0..count).map(|n| format!("line {n}")).collect::<Vec<_>>().join("\n");
     let code = lines(30);
     assert_eq!([code_line_count(&code), code_line_count("")], [30, 0]);
-    assert_eq!(folded_code_text(&code, false), lines(10));
+    assert_eq!(folded_code_text(&code, false), lines(markdown::CODE_FOLD_PREVIEW));
     assert_eq!(folded_code_text(&code, true), code);
-    let short = "a\n".repeat(23) + "a";
+    let short = "a\n".repeat(markdown::CODE_FOLD_THRESHOLD - 1) + "a";
     assert_eq!(folded_code_text(&short, false), short);
     let buttons = [code_fold_button_text(30, false), code_fold_button_text(30, true)];
     assert_eq!(buttons, ["Show all 30 lines", "Show fewer lines"]);
@@ -289,7 +289,8 @@ fn chat_markdown_inline() {
 
 #[test]
 fn remote_chat_history_and_runs() {
-    let turns: Vec<Value> = (0..301).map(|i| json!({ "role": "assistant", "text": i.to_string() })).collect();
+    let turns: Vec<Value> =
+        (0..=chat_rules::CHAT_HISTORY_LIMIT).map(|i| json!({ "role": "assistant", "text": i.to_string() })).collect();
     let tools = [
         json!({ "role": "tool", "state": "failed" }),
         json!({ "role": "tool", "state": "stopped" }),
@@ -301,9 +302,10 @@ fn remote_chat_history_and_runs() {
         [ChatEntry::Turn(turns[0].clone()), ChatEntry::Tools(tools.to_vec()), ChatEntry::Turn(turns[1].clone())];
     assert_eq!(chat_entries(&mixed), entries);
     assert_eq!(chat_moved(&turns[..30], &turns[2..32]), &turns[..2]);
-    let fitted = fit_chat_history(&turns[..271], &turns[271..], Some("cursor"), false);
-    assert_eq!(fitted, (&turns[1..271], None, true));
-    let last = &turns[300..];
+    let (old, new) = turns.split_at(chat_rules::CHAT_HISTORY_LIMIT - 29);
+    let fitted = fit_chat_history(old, new, Some("cursor"), false);
+    assert_eq!(fitted, (&old[1..], None, true));
+    let last = &turns[chat_rules::CHAT_HISTORY_LIMIT..];
     assert!(!chat_new_reply(&turns, &[last, &tools, &[json!({ "role": "peer", "fromPhone": true })]].concat()));
     assert!(chat_new_reply(&turns, &[last, &[json!({ "role": "peer" })]].concat()));
 }

@@ -7,7 +7,7 @@ use serde_json::Value;
 use super::curve::{Point, hypot, power};
 use super::py;
 
-const MESSAGE_MAX_AGE_MS: f64 = 30_000.0;
+pub const MESSAGE_MAX_AGE_MS: f64 = 30_000.0;
 pub const MESSAGE_FLIGHT_LIMIT: usize = 6;
 pub const MESSAGE_LIGHT_MS: u32 = 2000;
 

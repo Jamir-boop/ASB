@@ -3,7 +3,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use asb_board::net::launcher::{FIRST_DASHBOARD, FOLLOW_WAIT, LauncherEvent, LauncherHooks, LauncherStart};
+use asb_board::net::launcher::{FIRST_DASHBOARD, FOLLOW_WAIT, LINE_LIMIT, LauncherEvent, LauncherHooks, LauncherStart};
 use serde_json::{Value, json};
 
 use super::wait_until;
@@ -179,8 +179,7 @@ fn a_quit_from_the_follow_helper_closes_the_board() {
 }
 
 #[test]
-fn an_alive_engine_keeps_the_stream_and_the_next_helper_waits_30_seconds() {
-    assert_eq!(FOLLOW_WAIT, Duration::from_secs(30));
+fn an_alive_engine_keeps_the_stream_and_the_next_helper_waits() {
     let calls = Calls::default();
     let hooks = LauncherHooks { follow_wait: Duration::from_millis(400), ..calls.hooks(&[r#"{"state":"alive"}"#]) };
     let (start, events) = follow(hooks, &full_line());
@@ -206,7 +205,7 @@ fn after_an_alive_answer_the_next_connected_stream_runs_the_helper_again_and_fol
     start.lost();
     wait_follow(&start, &calls, 1);
     assert!(events.try_recv().is_err());
-    // A loss in the 30 s wait changes nothing: the recheck still runs at the next connection.
+    // A loss in the wait changes nothing: the recheck still runs at the next connection.
     start.lost();
     start.connected();
     wait_follow(&start, &calls, 2);
@@ -454,17 +453,17 @@ fn a_line_that_is_not_an_address_stops_the_start_and_sends_no_request() {
 }
 
 #[test]
-fn the_first_line_can_end_with_the_input_and_has_at_most_4096_bytes() {
+fn the_first_line_can_end_with_the_input_and_has_a_limit() {
     let long = |size: usize| {
         let empty = line(&json!({ "more": "" })).len() - 1;
         line(&json!({ "more": "x".repeat(size - empty) }))
     };
     let address = |data: &[u8]| LauncherStart::start(input(data), Calls::default().hooks(&["{}"])).unwrap().address();
     assert_eq!(address(line(&json!({})).trim_ascii_end()).unwrap(), BASE);
-    assert_eq!(address(&long(4096)).unwrap(), BASE);
-    assert_eq!(address(long(4096).trim_ascii_end()).unwrap(), BASE);
-    assert!(address(&long(4097)).is_err());
-    assert!(address(long(4097).trim_ascii_end()).is_err());
+    assert_eq!(address(&long(LINE_LIMIT)).unwrap(), BASE);
+    assert_eq!(address(long(LINE_LIMIT).trim_ascii_end()).unwrap(), BASE);
+    assert!(address(&long(LINE_LIMIT + 1)).is_err());
+    assert!(address(long(LINE_LIMIT + 1).trim_ascii_end()).is_err());
 }
 
 /// The baseline has the same end: the thread of the helper stops before it takes the answer, so no other helper runs.

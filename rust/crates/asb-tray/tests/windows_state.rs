@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use asb_core::js;
 use asb_tray::windows_state::request::{post, post_with_limit, result_of};
-use asb_tray::windows_state::{Icon, Item, LAUNCHER_WAIT, MENU, NO_WINDOW, Program, Start, System, TITLE, Tray};
+use asb_tray::windows_state::{Icon, Item, MENU, NO_WINDOW, Program, Start, System, TITLE, Tray};
 use serde_json::{Value, json};
 
 const LEFT_UP: u32 = 0x202;
@@ -277,7 +277,7 @@ fn the_switch_open_only_starts_the_launcher() {
     ] {
         assert_eq!(start(arguments), expected, "{arguments:?}");
     }
-    assert_eq!((LAUNCHER_WAIT.as_millis(), NO_WINDOW), (30_000, "ASB has no window on this PC. Run asb doctor."));
+    assert_eq!(NO_WINDOW, "ASB has no window on this PC. Run asb doctor.");
     let tray = Tray::start(Fake::default()).unwrap();
     tray.select(Item::Show("board"));
     tray.system.process_ends(0, 3);

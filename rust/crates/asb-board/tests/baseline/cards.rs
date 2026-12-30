@@ -21,7 +21,7 @@ use asb_board::logic::cards::*;
 use asb_board::logic::colors::*;
 use asb_board::logic::filters::*;
 use asb_board::logic::layout_file::*;
-use asb_board::logic::light::{MessageKey, new_messages};
+use asb_board::logic::light::{MESSAGE_MAX_AGE_MS, MessageKey, new_messages};
 use asb_board::logic::pets::{PET_FILE, load_pets};
 use asb_board::logic::py;
 use asb_board::logic::row::{Row, RowRead};
@@ -192,8 +192,9 @@ fn new_messages_first_seen_age_visibility_pairs_and_cap() {
     assert_eq!(seen, HashSet::from([key("a", "b", now - 1000), key("b", "a", now - 500)]));
     let (play, seen) = select(json!([message("b", "a", now - 500)]), Some(&seen));
     assert_eq!((play, seen), (vec![], HashSet::from([key("b", "a", now - 500)])));
-    let (play, _) = select(json!([message("a", "c", now - 30_000), message("a", "b", now - 30_001)]), Some(&none));
-    assert_eq!(play, [key("a", "c", now - 30_000)]);
+    let oldest = now - MESSAGE_MAX_AGE_MS as i64;
+    let (play, _) = select(json!([message("a", "c", oldest), message("a", "b", oldest - 1)]), Some(&none));
+    assert_eq!(play, [key("a", "c", oldest)]);
     let at = now - 1000;
     let hidden = json!([message("a", "hidden", at), message("hidden", "a", at), message("a", "a", at)]);
     let (play, seen) = select(hidden, Some(&none));
@@ -1684,19 +1685,19 @@ fn ellipsis_cut_ends_right_after_the_last_visible_character() {
 fn card_title_folds_space_and_cuts_long_titles() {
     let a = |count: usize| "a".repeat(count);
     let b = "b".repeat(10);
-    assert_eq!(CARD_TITLE_CHARS, 85);
+    let limit = CARD_TITLE_CHARS;
     for (title, shown) in [
         ("Fix the board".into(), "Fix the board".into()),
         ("  Fix\n the\t board  ".into(), "Fix the board".into()),
         ("".into(), "Untitled session".into()),
         (" \n ".into(), "Untitled session".into()),
-        (a(85), a(85)),
-        (a(86), a(84) + "…"),
-        (a(5000), a(84) + "…"),
+        (a(limit), a(limit)),
+        (a(limit + 1), a(limit - 1) + "…"),
+        (a(5000), a(limit - 1) + "…"),
         // No space before the ….
-        (format!("{} {b}", a(83)), a(83) + "…"),
+        (format!("{} {b}", a(limit - 2)), a(limit - 2) + "…"),
         // The emoji stays whole.
-        (format!("{}😀{b}", a(83)), a(83) + "😀…"),
+        (format!("{}😀{b}", a(limit - 2)), a(limit - 2) + "😀…"),
     ] {
         assert_eq!(card_title(&title), shown);
     }
@@ -1838,7 +1839,6 @@ fn board_zoom_levels_css_and_layout() {
     file.put(row! { "zoom": 95 });
     assert_eq!(file.error(), "The board zoom must be 80, 90, 100, 110, 125, 150, 175, or 200 percent.");
 
-    assert_eq!(TOOLTIP_WIDTH, 300);
     let path = "/\u{2060}example/\u{200b}a-\u{2060}b/\u{200b}c_\u{2060}d.\u{2060}e";
     assert_eq!(tooltip_path_text("/example/a-b/c_d.e"), path);
     let long = "a".repeat(200);

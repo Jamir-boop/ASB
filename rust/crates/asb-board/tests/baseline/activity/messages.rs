@@ -114,18 +114,21 @@ fn seats_go_to_the_most_recent_sessions() {
     assert_eq!(view.circle, circle);
     let mut recent: Vec<&str> = circle.iter().copied().filter(|id| newest.contains_key(id)).collect();
     recent.sort_by(|a, b| newest[b].total_cmp(&newest[a]));
-    recent.truncate(12);
+    recent.truncate(MESSAGE_SEATS);
     let expected: Vec<&str> = circle.iter().copied().filter(|id| recent.contains(id)).collect();
     assert_eq!(view.seated, expected);
-    // A selected seat outside the 12 gets a seat, and the seat count stays 12.
+    // A selected seat outside the first ones gets a seat, and the seat count stays.
     let outside = view.circle.iter().find(|id| !view.seated.contains(id)).unwrap();
     let chosen = messages_view(&reply, std::slice::from_ref(outside), MESSAGE_SEATS);
     assert!(chosen.seated.contains(outside));
-    assert_eq!(chosen.seated.len(), 12);
+    assert_eq!(chosen.seated.len(), MESSAGE_SEATS);
     let gone: Vec<&String> = view.seated.iter().filter(|id| !chosen.seated.contains(id)).collect();
-    assert_eq!(gone, [recent[11]]);
-    // 13 selected sessions all sit.
-    assert_eq!(messages_view(&reply, &view.circle[..13], MESSAGE_SEATS).seated, view.circle[..13]);
+    assert_eq!(gone, [recent[MESSAGE_SEATS - 1]]);
+    // One selected session more than the seats: all sit.
+    assert_eq!(
+        messages_view(&reply, &view.circle[..=MESSAGE_SEATS], MESSAGE_SEATS).seated,
+        view.circle[..=MESSAGE_SEATS]
+    );
     assert_eq!(messages_view(&reply, &[], 8).seated.len(), 8);
     // A seat with no message in the period never sits, also when it is selected.
     let quiet = Seat {

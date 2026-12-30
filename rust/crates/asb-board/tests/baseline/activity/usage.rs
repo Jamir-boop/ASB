@@ -261,7 +261,7 @@ fn sessions_rank_the_top_8_and_the_rows_add_up_to_the_total() {
             let view = view(&reply, &ALL, metric);
             let (rows, other) = sessions(&reply, &ALL, metric).unwrap();
             let other = other.unwrap();
-            assert_eq!(rows.len(), 8, "{period}");
+            assert_eq!(rows.len(), USAGE_SESSION_ROWS, "{period}");
             assert!(rows.is_sorted_by(|a, b| a.value >= b.value));
             // 18 sessions on three machines: 10 more, and Desk has usage with no session.
             assert_eq!(other.label, "Other sessions (10)");

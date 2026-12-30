@@ -987,7 +987,7 @@ mod commands {
         assert_eq!((&*program.file("args"), &*program.file("input")), ("--follow\n", "{\"pid\":7}\n"));
         // A helper that does not read its input is no error.
         let long = Program::new("exec <&-; head -c 4100 /dev/zero");
-        assert_eq!(cli::follow_engine(&long.prefix, &"x".repeat(1 << 20)).unwrap().len(), 4097);
+        assert_eq!(cli::follow_engine(&long.prefix, &"x".repeat(1 << 20)).unwrap().len() as u64, cli::FOLLOW_OUTPUT);
         let failed = Program::new("exit 3");
         assert_eq!(cli::follow_engine(&failed.prefix, "").unwrap_err(), "The follow helper ended with code 3.");
         let slow = Program::new("exec sleep 20");
