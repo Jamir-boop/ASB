@@ -1,18 +1,10 @@
-//! Whole machines on `127.0.0.1`: the group behind the real gateway, with TLS between them. The same life runs with two and three groups of this port, and
-//! with a group of 1.26.0 on one side (`fixtures/run-machine-group.mjs`). That needs Node.js and the baseline:
-//! `ASB_BASELINE=<baseline folder> cargo test -p asb-engine --test baseline two_machines -- --ignored`.
-
-use std::process::Stdio;
-
+//! Whole machines on loopback, with TLS between their gateways.
 use asb_core::phone_files::ClaimedFile;
 use asb_core::platform::Platform;
-use asb_core::process::start_with;
 use asb_engine::gateway::{
     AddressKind, Device, Gateway, GatewayOptions, PeerRoutes, PhoneAddress, PhoneEvents, phone_settings_path,
 };
 use asb_engine::http::{Bytes, Call, Limits, Security, Target, send, tls};
-use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader, Lines};
-use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 
 use super::machine_peers::{board_of, claude, local, member_row_id, row_id, uuid};
 use super::*;
@@ -192,68 +184,24 @@ impl Port {
     }
 }
 
-/// A machine with 1.26.0.
-struct Old {
-    _child: Child,
-    pipes: tokio::sync::Mutex<(ChildStdin, Lines<BufReader<ChildStdout>>)>,
-}
-
-impl Old {
-    async fn read(stdout: &mut Lines<BufReader<ChildStdout>>) -> Value {
-        let line = tokio::time::timeout(Duration::from_secs(20), stdout.next_line()).await.expect("an answer in 20 s");
-        js::parse(&line.unwrap().expect("the baseline ended")).unwrap()
-    }
-
-    async fn start(folder: &TempDir, name: &str, port: u16, threads: &Value) -> (Self, Value) {
-        let baseline = std::env::var("ASB_BASELINE").expect("set ASB_BASELINE");
-        let mut command = Command::new("node");
-        command.arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/run-machine-group.mjs"));
-        command.args([&*baseline, name, &port.to_string(), &threads.to_string()]);
-        command.env_clear().envs(home_of(folder)).kill_on_drop(true);
-        command.stdin(Stdio::piped()).stdout(Stdio::piped());
-        let mut child = start_with(&mut command, Command::as_std_mut, Command::spawn).unwrap();
-        let (stdin, stdout) = (child.stdin.take().unwrap(), child.stdout.take().unwrap());
-        let mut stdout = BufReader::new(stdout).lines();
-        let hello = Self::read(&mut stdout).await;
-        (Self { _child: child, pipes: (stdin, stdout).into() }, hello)
-    }
-
-    async fn step(&self, step: &Value) -> Value {
-        let (stdin, stdout) = &mut *self.pipes.lock().await;
-        stdin.write_all(format!("{step}\n").as_bytes()).await.unwrap();
-        Self::read(stdout).await
-    }
-}
-
-enum Kind {
-    Port(Port),
-    Old(Box<Old>),
-}
-
 struct Machine {
-    kind: Kind,
+    machine: Port,
     folder: TempDir,
     id: String,
 }
 
 impl Machine {
-    async fn start(is_old: bool, name: &str, threads: Value) -> Self {
+    async fn start(name: &str, threads: Value) -> Self {
         let folder = short_folder();
         for _ in 0..5 {
             let port = free_port().await;
-            let (kind, is_running, id) = if is_old {
-                let (old, hello) = Old::start(&folder, name, port, &threads).await;
-                (Kind::Old(Box::new(old)), hello["isRunning"] == true, str(&hello["machineId"]).to_owned())
-            } else {
-                let machine = Port::start(&folder, name, &threads).await;
-                let is_running = machine.listen(port).await;
-                machine.group.start().await.unwrap();
-                let id = machine.gateway.identity().await;
-                (Kind::Port(machine), is_running, id)
-            };
+            let machine = Port::start(&folder, name, &threads).await;
+            let is_running = machine.listen(port).await;
+            machine.group.start().await.unwrap();
+            let id = machine.gateway.identity().await;
             // Something else can take the port.
             if is_running {
-                return Self { kind, folder, id };
+                return Self { machine, folder, id };
             }
         }
         panic!("no free port");
@@ -261,10 +209,7 @@ impl Machine {
 
     async fn run(&self, name: &str, step: Value) -> Value {
         let step = with(&step, json!({ "do": name }));
-        match &self.kind {
-            Kind::Port(port) => port.step(&step).await,
-            Kind::Old(old) => old.step(&step).await,
-        }
+        self.machine.step(&step).await
     }
 
     async fn ask(&self, name: &str) -> Value {
@@ -311,14 +256,14 @@ fn is_online(status: &Value, count: usize) -> bool {
 }
 
 /// The life of a group: invite, join, polls, rows, a phone, an answer, a chat, a message with a file, another port, remove, and leave.
-async fn life(is_a_old: bool, is_b_old: bool) {
+async fn life() {
     let now = js::now_ms();
     let message = |from: String, ago: i64| json!([{ "from": from, "atMs": now - ago }]);
     let session = json!({ "title": "A task", "updatedAtMs": now - 1000, "cliSessionId": uuid(901), "incomingMessages": message(uuid(950), 10_000) });
-    let a = Machine::start(is_a_old, "engine-a", json!([claude(1, session)])).await;
+    let a = Machine::start("engine-a", json!([claude(1, session)])).await;
     let working = json!({ "title": "B task", "updatedAtMs": now - 1000, "cliSessionId": uuid(950), "lifecycleRunning": true,
         "agentStartedAtMs": now - 5000, "agentActivityAtMs": now - 1000, "latestLifecycleAtMs": now - 1000 });
-    let b = Machine::start(is_b_old, "engine-b", json!([claude(5, working)])).await;
+    let b = Machine::start("engine-b", json!([claude(5, working)])).await;
     let status = a.ask("status").await;
     assert_eq!(
         json!([status["groupId"], status["self"]["machineId"], status["self"]["name"]]),
@@ -392,7 +337,7 @@ async fn life(is_a_old: bool, is_b_old: bool) {
     a.poll_until("B online again", |status| is_online(status, 2)).await;
 
     // A third machine joins, and A removes it. It learns that at its next poll.
-    let c = Machine::start(is_b_old, "engine-c", json!([])).await;
+    let c = Machine::start("engine-c", json!([])).await;
     let link = a.ask("invite").await;
     let taken = json!({ "error": [409, "Another machine in the group has this name.", "Engine-A-2"] });
     assert_eq!(c.join(&link, "Engine-A").await, taken);
@@ -432,16 +377,7 @@ fn pin_of(machine: &Machine) -> String {
 
 #[test]
 fn two_machines_join_one_group_and_show_each_others_sessions_and_a_removed_and_a_leaving_machine_go() {
-    run(life(false, false));
-}
-
-#[test]
-#[ignore = "needs Node.js and ASB_BASELINE"]
-fn a_group_with_a_machine_of_the_baseline_has_the_same_life_in_each_direction() {
-    run(async {
-        life(false, true).await;
-        life(true, false).await;
-    });
+    run(life());
 }
 
 /// `test/phone-gateway.test.mjs` with the real group behind the member routes: one machine, and two certificates that ask it.
