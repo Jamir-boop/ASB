@@ -234,7 +234,7 @@ fn the_message_route_runs_the_contract_replies_in_order_and_sends_one_frame_with
 fn the_message_route_accepts_32000_code_points_after_trim_and_rejects_32001() {
     run(async {
         let engine = start(desktop()).await;
-        let max = format!("{}{}", "a".repeat(31_999), "\u{1fa81}");
+        let max = "\u{1fa81}".repeat(32_000);
         let too_long = engine.say("local:1", &message("a", &format!("  {max}\u{1fa81}  "))).await;
         assert_eq!(too_long.error(), (413, TOO_LONG.to_owned()));
         ok(&engine.say("local:1", &message("a", &format!("  {max}  "))).await);

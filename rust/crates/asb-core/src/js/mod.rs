@@ -26,4 +26,4 @@ pub use string::{
     NoPrimitive, collapse_white_space, is_white_space, string_of, trim, truthy, try_string_of, utf16_compare,
     utf16_len, utf16_slice,
 };
-pub use units::{Units, UriMalformed};
+pub use units::Units;

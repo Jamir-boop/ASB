@@ -1,5 +1,3 @@
-use std::fmt;
-
 use super::is_white_space;
 
 /// `MARKER` in `json.rs`. Its four hex digits are always there.
@@ -133,30 +131,4 @@ impl Units {
     pub fn is_well_formed(&self) -> bool {
         char::decode_utf16(self.0.iter().copied()).all(|char| char.is_ok())
     }
-
-    /// `encodeURIComponent(text)`
-    pub fn encode_uri_component(&self) -> Result<String, UriMalformed> {
-        let text = String::from_utf16(&self.0).map_err(|_| UriMalformed)?;
-        let mut result = String::with_capacity(text.len());
-        for byte in text.bytes() {
-            if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
-                result.push(char::from(byte));
-            } else {
-                result.push_str(&format!("%{byte:02X}"));
-            }
-        }
-        Ok(result)
-    }
 }
-
-/// `encodeURIComponent` refused a lone surrogate (a `URIError` in the baseline).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct UriMalformed;
-
-impl fmt::Display for UriMalformed {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("URI malformed")
-    }
-}
-
-impl std::error::Error for UriMalformed {}

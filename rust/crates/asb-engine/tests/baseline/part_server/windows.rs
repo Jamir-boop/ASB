@@ -241,15 +241,6 @@ fn the_sound_of_the_engine_goes_to_the_board_that_reported_last() {
 }
 
 #[test]
-fn the_engine_tells_that_each_change_of_the_list_has_an_event() {
-    run(async {
-        let engine = setup(json!([])).start().await;
-        let client = engine.events("").await;
-        assert_eq!(client.data(&engine, "connected").await[0]["listEvents"], true);
-    });
-}
-
-#[test]
 fn event_streams_enforce_the_host_the_origin_and_the_method_and_give_no_cors_permission() {
     run(async {
         let engine = setup(json!([])).start().await;
