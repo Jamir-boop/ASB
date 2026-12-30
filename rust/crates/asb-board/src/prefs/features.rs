@@ -7,7 +7,7 @@ use adw::prelude::*;
 use gtk::glib;
 use serde_json::Value;
 
-use super::{ConnectorReply, Done, EditorOwner, Preferences, boxed_list, clear_list, run};
+use super::{ConnectorReply, Done, Editor, EditorOwner, Preferences, boxed_list, clear_list, run};
 use crate::logic::row::RowRead;
 use crate::net::NO_THREAD;
 use crate::net::cli::{FEATURE_STATES, features_command, features_valid};
@@ -120,24 +120,8 @@ impl FeaturesEditor {
         })
     }
 
-    pub fn widget(&self) -> &gtk::Box {
-        &self.root
-    }
-
     fn is_done(&self) -> bool {
         self.is_closed.get() || self.owner.is_closed()
-    }
-
-    pub fn set_active(&self, is_active: bool) {
-        let is_window_closed = || self.preferences.upgrade().is_none_or(|preferences| preferences.is_closed());
-        let is_active = is_active && !self.is_done() && !is_window_closed();
-        if self.is_active.replace(is_active) == is_active {
-            return;
-        }
-        if is_active && !self.is_working.get() {
-            self.show_status("", false);
-            self.request_list();
-        }
     }
 
     fn show_status(&self, text: &str, is_warning: bool) {
@@ -342,8 +326,26 @@ impl FeaturesEditor {
             }),
         );
     }
+}
 
-    pub fn close(&self) {
+impl Editor for FeaturesEditor {
+    fn widget(&self) -> &gtk::Box {
+        &self.root
+    }
+
+    fn set_active(&self, is_active: bool) {
+        let is_window_closed = || self.preferences.upgrade().is_none_or(|preferences| preferences.is_closed());
+        let is_active = is_active && !self.is_done() && !is_window_closed();
+        if self.is_active.replace(is_active) == is_active {
+            return;
+        }
+        if is_active && !self.is_working.get() {
+            self.show_status("", false);
+            self.request_list();
+        }
+    }
+
+    fn close(&self) {
         self.is_closed.set(true);
         self.is_active.set(false);
         self.generation.set(self.generation.get() + 1);

@@ -9,7 +9,7 @@ use adw::prelude::*;
 use gtk::{gio, glib};
 use serde_json::{Value, json};
 
-use super::{Done, EditorOwner, EditorRequest, Preferences, Step, Stopped, boxed_list, call, clear_list, run};
+use super::{Done, Editor, EditorOwner, EditorRequest, Preferences, Step, Stopped, boxed_list, call, clear_list, run};
 use crate::logic::backup::{
     BackupStatus, backup_error_text, backup_made_text, backup_next_text, backup_refresh_delay, backup_settings_body,
     backup_size, backup_when, export_usage_file, import_usage_file, usage_export_name,
@@ -359,38 +359,8 @@ impl UsageBackupEditor {
         editor
     }
 
-    pub fn widget(&self) -> &gtk::Box {
-        &self.root
-    }
-
-    pub fn set_base(&self, base: &str) {
-        self.base.replace(base.into());
-    }
-
     fn is_done(&self) -> bool {
         self.is_closed.get() || self.owner.is_closed()
-    }
-
-    pub fn set_active(&self, is_active: bool) -> Step {
-        let is_window_closed = || self.preferences.upgrade().is_none_or(|preferences| preferences.is_closed());
-        let is_active = is_active && !self.is_done() && !is_window_closed();
-        if self.is_active.replace(is_active) == is_active {
-            return Ok(());
-        }
-        if !is_active {
-            self.is_loading.set(false);
-            self.generation.set(self.generation.get() + 1);
-            self.refresh_timer.stop();
-            let cancellable = self.cancellable.borrow().clone();
-            if let Some(cancellable) = cancellable {
-                cancellable.cancel();
-            }
-            self.update_controls();
-            return Ok(());
-        }
-        self.is_loaded.set(false);
-        self.update_controls();
-        self.request_backup(BackupRequest::Read, None)
     }
 
     fn update_controls(&self) {
@@ -740,9 +710,41 @@ impl UsageBackupEditor {
             editor.run_file_job(false, path, "Importing…")
         });
     }
+}
 
-    pub fn close(&self) {
-        let _ = self.set_active(false);
+impl Editor for UsageBackupEditor {
+    fn widget(&self) -> &gtk::Box {
+        &self.root
+    }
+
+    fn set_base(&self, base: &str) {
+        self.base.replace(base.into());
+    }
+
+    fn set_active(&self, is_active: bool) {
+        let is_window_closed = || self.preferences.upgrade().is_none_or(|preferences| preferences.is_closed());
+        let is_active = is_active && !self.is_done() && !is_window_closed();
+        if self.is_active.replace(is_active) == is_active {
+            return;
+        }
+        if !is_active {
+            self.is_loading.set(false);
+            self.generation.set(self.generation.get() + 1);
+            self.refresh_timer.stop();
+            let cancellable = self.cancellable.borrow().clone();
+            if let Some(cancellable) = cancellable {
+                cancellable.cancel();
+            }
+            self.update_controls();
+            return;
+        }
+        self.is_loaded.set(false);
+        self.update_controls();
+        let _ = self.request_backup(BackupRequest::Read, None);
+    }
+
+    fn close(&self) {
+        self.set_active(false);
         self.is_closed.set(true);
     }
 }

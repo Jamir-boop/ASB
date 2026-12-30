@@ -10,7 +10,7 @@ use adw::prelude::*;
 use gtk::{glib, pango};
 use serde_json::Value;
 
-use super::{ConnectorReply, Done, EditorOwner, EditorRequest, Preferences, Step, call, set_row_label};
+use super::{ConnectorReply, Done, Editor, EditorOwner, EditorRequest, Preferences, Step, call, set_row_label};
 use crate::logic::cards::times::{now_ms, short_age};
 use crate::logic::phone_text::{connector_address, connector_subtitle};
 use crate::logic::py;
@@ -918,38 +918,12 @@ impl AIAccountsEditor {
         })
     }
 
-    pub fn widget(&self) -> &gtk::Box {
-        &self.root
-    }
-
-    pub fn set_base(&self, base: &str) {
-        self.base.replace(base.into());
-    }
-
     pub fn update_inbox(&self) {
         self.connectors.update_inbox();
     }
 
     fn is_done(&self) -> bool {
         self.is_closed.get() || self.owner.is_closed()
-    }
-
-    pub fn set_active(&self, is_active: bool) -> Step {
-        let is_window_closed = || self.preferences.upgrade().is_none_or(|preferences| preferences.is_closed());
-        let is_active = is_active && !self.is_done() && !is_window_closed();
-        if self.is_active.replace(is_active) == is_active {
-            return Ok(());
-        }
-        self.connectors.set_active(is_active);
-        if is_active {
-            // The switch can change while the page is hidden, so each open reads it again.
-            self.is_loaded.set(false);
-            return self.request_phone();
-        }
-        // A reply that comes after the page was hidden is dropped.
-        self.is_loading.set(false);
-        self.generation.set(self.generation.get() + 1);
-        Ok(())
     }
 
     fn request_phone(&self) -> Step {
@@ -978,10 +952,37 @@ impl AIAccountsEditor {
             Ok(())
         })
     }
+}
 
-    pub fn close(&self) {
-        // A page that goes away sends no request, so this cannot fail.
-        let _ = self.set_active(false);
+impl Editor for AIAccountsEditor {
+    fn widget(&self) -> &gtk::Box {
+        &self.root
+    }
+
+    fn set_base(&self, base: &str) {
+        self.base.replace(base.into());
+    }
+
+    fn set_active(&self, is_active: bool) {
+        let is_window_closed = || self.preferences.upgrade().is_none_or(|preferences| preferences.is_closed());
+        let is_active = is_active && !self.is_done() && !is_window_closed();
+        if self.is_active.replace(is_active) == is_active {
+            return;
+        }
+        self.connectors.set_active(is_active);
+        if is_active {
+            // The switch can change while the page is hidden, so each open reads it again.
+            self.is_loaded.set(false);
+            let _ = self.request_phone();
+            return;
+        }
+        // A reply that comes after the page was hidden is dropped.
+        self.is_loading.set(false);
+        self.generation.set(self.generation.get() + 1);
+    }
+
+    fn close(&self) {
+        self.set_active(false);
         self.is_closed.set(true);
     }
 }

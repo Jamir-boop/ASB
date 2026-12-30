@@ -9,7 +9,7 @@ use adw::prelude::*;
 use gtk::{cairo, glib, pango};
 use serde_json::{Value, json};
 
-use super::{EditorOwner, EditorRequest, Preferences, Step, boxed_list, call, clear_list, run, set_row_label};
+use super::{Editor, EditorOwner, EditorRequest, Preferences, Step, boxed_list, call, clear_list, run, set_row_label};
 use crate::logic::cards::QR_HELP;
 use crate::logic::cards::times::{age_text, now_ms};
 use crate::logic::phone_text::{
@@ -379,14 +379,6 @@ impl PhoneEditor {
         });
     }
 
-    pub fn widget(&self) -> &gtk::Box {
-        &self.root
-    }
-
-    pub fn set_base(&self, base: &str) {
-        self.base.replace(base.into());
-    }
-
     /// The files dialog, while it shows
     pub fn files_dialog(&self) -> Option<adw::AlertDialog> {
         self.files_dialog.borrow().clone()
@@ -394,28 +386,6 @@ impl PhoneEditor {
 
     fn is_done(&self) -> bool {
         self.is_closed.get() || self.owner.is_closed()
-    }
-
-    pub fn set_active(&self, is_active: bool) -> Step {
-        let is_window_closed = || self.preferences.upgrade().is_none_or(|preferences| preferences.is_closed());
-        let is_active = is_active && !self.is_done() && !is_window_closed();
-        if self.is_active.replace(is_active) == is_active {
-            return Ok(());
-        }
-        if is_active {
-            // The addresses can change while the pane is hidden, so each open reads them again; `render_status` keeps form edits.
-            self.is_loaded.set(false);
-            return self.request_phone(&PhoneRequest::Read, None);
-        }
-        self.is_loading.set(false);
-        self.is_poll_loading.set(false);
-        self.is_files_loading.set(false);
-        self.files_generation.set(self.files_generation.get() + 1);
-        if let Some(dialog) = self.files_dialog.take() {
-            dialog.force_close();
-        }
-        self.stop_pairing();
-        Ok(())
     }
 
     /// The hook lines matter only while the answer switch is on.
@@ -930,10 +900,41 @@ impl PhoneEditor {
         self.pairing.set_visible(false);
         self.link.set_label("");
     }
+}
 
-    pub fn close(&self) {
-        // A page that goes away sends no request, so this cannot fail.
-        let _ = self.set_active(false);
+impl Editor for PhoneEditor {
+    fn widget(&self) -> &gtk::Box {
+        &self.root
+    }
+
+    fn set_base(&self, base: &str) {
+        self.base.replace(base.into());
+    }
+
+    fn set_active(&self, is_active: bool) {
+        let is_window_closed = || self.preferences.upgrade().is_none_or(|preferences| preferences.is_closed());
+        let is_active = is_active && !self.is_done() && !is_window_closed();
+        if self.is_active.replace(is_active) == is_active {
+            return;
+        }
+        if is_active {
+            // The addresses can change while the pane is hidden, so each open reads them again; `render_status` keeps form edits.
+            self.is_loaded.set(false);
+            let _ = self.request_phone(&PhoneRequest::Read, None);
+            return;
+        }
+        self.is_loading.set(false);
+        self.is_poll_loading.set(false);
+        self.is_files_loading.set(false);
+        self.files_generation.set(self.files_generation.get() + 1);
+        if let Some(dialog) = self.files_dialog.take() {
+            dialog.force_close();
+        }
+        self.stop_pairing();
+    }
+
+    fn close(&self) {
+        self.set_active(false);
         self.is_closed.set(true);
     }
 }

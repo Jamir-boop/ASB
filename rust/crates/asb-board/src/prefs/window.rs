@@ -1,5 +1,6 @@
 //! The Preferences window: its eight sections, narrow/wide navigation, lazy editors, and Escape handling.
 
+use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
@@ -12,7 +13,7 @@ use super::features::FeaturesEditor;
 use super::machines::MachinesEditor;
 use super::phone::PhoneEditor;
 use super::sources::AppSourcesEditor;
-use super::{EditorOwner, Preferences, call, run};
+use super::{Editor, EditorOwner, Preferences, call, run};
 use crate::board::window::SwitchboardWindow;
 use crate::ui::callback::guard;
 use crate::ui::helpers::{SHORTCUT_MASK, label, remove_children, set_accessible_label, set_css_class};
@@ -32,7 +33,22 @@ pub fn section_name(title: &str) -> String {
     title.to_lowercase().replace(' ', "-")
 }
 
-type MakeEditor<E> = fn(Rc<dyn EditorOwner>, Weak<dyn Preferences>) -> Rc<E>;
+type MakeEditor = fn(Rc<dyn EditorOwner>, Weak<dyn Preferences>) -> Rc<dyn Editor>;
+
+/// A section with an editor, which the first use of the section makes
+struct EditorSection {
+    /// The name of its page in the stack
+    name: &'static str,
+    page: gtk::Box,
+    make: MakeEditor,
+    editor: RefCell<Option<Rc<dyn Editor>>>,
+}
+
+impl EditorSection {
+    fn editor(&self) -> Option<Rc<dyn Editor>> {
+        self.editor.borrow().clone()
+    }
+}
 
 /// The Preferences window. The board makes it on its first use, with its own two pages, and keeps it.
 pub struct PreferencesWindow {
@@ -47,18 +63,7 @@ pub struct PreferencesWindow {
     pub section_list: gtk::ListBox,
     pub pages: gtk::Stack,
     pub breakpoint: adw::Breakpoint,
-    pub profiles: gtk::Box,
-    pub phone: gtk::Box,
-    pub ai_accounts: gtk::Box,
-    pub machines: gtk::Box,
-    pub usage: gtk::Box,
-    pub features: gtk::Box,
-    profiles_editor: RefCell<Option<Rc<AppSourcesEditor>>>,
-    phone_editor: RefCell<Option<Rc<PhoneEditor>>>,
-    ai_accounts_editor: RefCell<Option<Rc<AIAccountsEditor>>>,
-    machines_editor: RefCell<Option<Rc<MachinesEditor>>>,
-    usage_editor: RefCell<Option<Rc<UsageBackupEditor>>>,
-    features_editor: RefCell<Option<Rc<FeaturesEditor>>>,
+    sections: [EditorSection; 6],
 }
 
 impl PreferencesWindow {
@@ -113,22 +118,32 @@ impl PreferencesWindow {
         pages.set_visible_child_name("section");
         body.append(&pages);
 
-        let profiles = gtk::Box::new(gtk::Orientation::Vertical, 12);
-        let phone = gtk::Box::new(gtk::Orientation::Vertical, 12);
-        let ai_accounts = gtk::Box::new(gtk::Orientation::Vertical, 12);
-        let machines = gtk::Box::new(gtk::Orientation::Vertical, 12);
-        let usage = gtk::Box::new(gtk::Orientation::Vertical, 12);
-        let features = gtk::Box::new(gtk::Orientation::Vertical, 12);
+        let editor_section = |name, make| EditorSection {
+            name,
+            page: gtk::Box::new(gtk::Orientation::Vertical, 12),
+            make,
+            editor: RefCell::default(),
+        };
+        let sections = [
+            editor_section("profiles", |owner, preferences| AppSourcesEditor::new(owner, preferences)),
+            editor_section("phone", |owner, preferences| PhoneEditor::new(owner, preferences)),
+            editor_section("ai-accounts", |owner, preferences| AIAccountsEditor::new(owner, preferences)),
+            editor_section("machines", |owner, preferences| MachinesEditor::new(owner, preferences)),
+            editor_section("usage", |owner, preferences| UsageBackupEditor::new(owner, preferences)),
+            editor_section("features", |owner, preferences| FeaturesEditor::new(owner, preferences)),
+        ];
+        let [profiles, phone, ai_accounts, machines, usage, features] =
+            sections.each_ref().map(|section| &section.page);
 
         for (section_title, content) in [
             ("Sessions", sessions),
             ("Appearance", appearance),
-            ("Profiles", &profiles),
-            ("Phone", &phone),
-            ("AI accounts", &ai_accounts),
-            ("Machines", &machines),
-            ("Usage", &usage),
-            ("Features", &features),
+            ("Profiles", profiles),
+            ("Phone", phone),
+            ("AI accounts", ai_accounts),
+            ("Machines", machines),
+            ("Usage", usage),
+            ("Features", features),
         ] {
             let page = gtk::Box::builder()
                 .orientation(gtk::Orientation::Vertical)
@@ -175,18 +190,7 @@ impl PreferencesWindow {
             section_list,
             pages,
             breakpoint,
-            profiles,
-            phone,
-            ai_accounts,
-            machines,
-            usage,
-            features,
-            profiles_editor: RefCell::default(),
-            phone_editor: RefCell::default(),
-            ai_accounts_editor: RefCell::default(),
-            machines_editor: RefCell::default(),
-            usage_editor: RefCell::default(),
-            features_editor: RefCell::default(),
+            sections,
         });
 
         let weak = &preferences.this;
@@ -265,146 +269,61 @@ impl PreferencesWindow {
 
     /// `None` when there is no Profiles editor yet.
     pub fn profiles_report(&self) -> Option<ProfilesReport> {
-        let editor = self.profiles_editor.borrow().clone()?;
-        Some(editor.report())
+        Some(self.editor::<AppSourcesEditor>()?.report())
     }
 
-    pub fn profiles_editor(&self) -> Option<Rc<AppSourcesEditor>> {
-        self.profiles_editor.borrow().clone()
-    }
-
-    pub fn phone_editor(&self) -> Option<Rc<PhoneEditor>> {
-        self.phone_editor.borrow().clone()
-    }
-
-    pub fn ai_accounts_editor(&self) -> Option<Rc<AIAccountsEditor>> {
-        self.ai_accounts_editor.borrow().clone()
-    }
-
-    pub fn machines_editor(&self) -> Option<Rc<MachinesEditor>> {
-        self.machines_editor.borrow().clone()
-    }
-
-    pub fn usage_editor(&self) -> Option<Rc<UsageBackupEditor>> {
-        self.usage_editor.borrow().clone()
-    }
-
-    pub fn features_editor(&self) -> Option<Rc<FeaturesEditor>> {
-        self.features_editor.borrow().clone()
+    /// The editor of this type, after the first use of its section
+    pub fn editor<E: Editor>(&self) -> Option<Rc<E>> {
+        self.sections.iter().find_map(|section| (section.editor()? as Rc<dyn Any>).downcast().ok())
     }
 
     /// The revision of the profiles in the engine, for the Profiles editor.
     pub fn observe_revision(&self, revision: Option<&str>) {
-        if let Some(editor) = self.profiles_editor.borrow().clone() {
+        if let Some(editor) = self.editor::<AppSourcesEditor>() {
             let _ = editor.observe_revision(revision);
         }
     }
 
-    /// The engine is at another address: the Profiles, Phone, AI accounts, Machines, and Usage editors use it.
+    /// The engine is at another address.
     pub fn set_base(&self, base: &str) {
-        if let Some(editor) = self.profiles_editor.borrow().clone() {
-            editor.set_base(base);
-        }
-        if let Some(editor) = self.phone_editor.borrow().clone() {
-            editor.set_base(base);
-        }
-        if let Some(editor) = self.ai_accounts_editor.borrow().clone() {
-            editor.set_base(base);
-        }
-        if let Some(editor) = self.machines_editor.borrow().clone() {
-            editor.set_base(base);
-        }
-        if let Some(editor) = self.usage_editor.borrow().clone() {
-            editor.set_base(base);
-        }
+        self.sections.iter().filter_map(EditorSection::editor).for_each(|editor| editor.set_base(base));
     }
 
     /// The board has other colors: the class `asb-custom`, and the marker colors of the Profiles editor.
     pub fn set_custom(&self, is_custom: bool) {
         set_css_class(&self.window, "asb-custom", is_custom);
-        if let Some(editor) = self.profiles_editor.borrow().clone() {
+        if let Some(editor) = self.editor::<AppSourcesEditor>() {
             editor.update_marker_colors();
         }
     }
 
     /// The board has other waiting messages for the AI accounts.
     pub fn update_inbox(&self) {
-        if let Some(editor) = self.ai_accounts_editor.borrow().clone() {
+        if let Some(editor) = self.editor::<AIAccountsEditor>() {
             editor.update_inbox();
         }
     }
 
-    /// The editor of a section. `is_needed` makes it, and puts it on its page, if there is none yet.
-    fn editor<E>(
-        &self,
-        is_needed: bool,
-        slot: &RefCell<Option<Rc<E>>>,
-        page: &gtk::Box,
-        make: MakeEditor<E>,
-        widget: fn(&E) -> &gtk::Box,
-    ) -> Option<Rc<E>> {
-        if is_needed && slot.borrow().is_none() {
-            let editor = make(Rc::new(self.owner.clone()), self.this.clone());
-            slot.replace(Some(editor.clone()));
-            page.append(widget(&editor));
-        }
-        slot.borrow().clone()
-    }
-
     pub fn section_changed(&self) {
-        let section = self.stack.visible_child_name().map(String::from).unwrap_or_default();
-        let is_profiles = !self.is_closed.get() && section == "profiles";
-        let profiles_editor = self.editor(
-            is_profiles,
-            &self.profiles_editor,
-            &self.profiles,
-            AppSourcesEditor::new,
-            AppSourcesEditor::widget,
-        );
+        let current = self.stack.visible_child_name().map(String::from).unwrap_or_default();
         // The narrow section list covers the section page.
         let shown = !self.is_closed.get()
             && self.window.get_visible()
             && self.window.is_mapped()
             && self.pages.visible_child_name().as_deref() == Some("section");
         if let Some(owner) = self.owner.upgrade() {
-            owner.pages().pet_stage.set_active(shown && section == "appearance");
+            owner.pages().pet_stage.set_active(shown && current == "appearance");
         }
-        if let Some(editor) = profiles_editor {
-            let _ = editor.set_active(shown && section == "profiles");
-        }
-        let is_shown = shown && section == "phone";
-        if let Some(editor) =
-            self.editor(is_shown, &self.phone_editor, &self.phone, PhoneEditor::new, PhoneEditor::widget)
-        {
-            let _ = editor.set_active(is_shown);
-        }
-        let is_shown = shown && section == "ai-accounts";
-        if let Some(editor) = self.editor(
-            is_shown,
-            &self.ai_accounts_editor,
-            &self.ai_accounts,
-            AIAccountsEditor::new,
-            AIAccountsEditor::widget,
-        ) {
-            let _ = editor.set_active(is_shown);
-        }
-        let is_shown = shown && section == "machines";
-        if let Some(editor) =
-            self.editor(is_shown, &self.machines_editor, &self.machines, MachinesEditor::new, MachinesEditor::widget)
-        {
-            let _ = editor.set_active(is_shown);
-        }
-        let is_shown = shown && section == "usage";
-        if let Some(editor) =
-            self.editor(is_shown, &self.usage_editor, &self.usage, UsageBackupEditor::new, UsageBackupEditor::widget)
-        {
-            let _ = editor.set_active(is_shown);
-        }
-        let is_shown = shown && section == "features";
-        if let Some(editor) =
-            self.editor(is_shown, &self.features_editor, &self.features, FeaturesEditor::new, FeaturesEditor::widget)
-        {
-            editor.set_active(is_shown);
+        for section in &self.sections {
+            let is_shown = shown && current == section.name;
+            if is_shown && section.editor().is_none() {
+                let editor = (section.make)(Rc::new(self.owner.clone()), self.this.clone());
+                section.editor.replace(Some(editor.clone()));
+                section.page.append(editor.widget());
+            }
+            if let Some(editor) = section.editor() {
+                editor.set_active(is_shown);
+            }
         }
         if let Some(owner) = self.owner.upgrade() {
             owner.report_ui();
@@ -492,7 +411,7 @@ impl PreferencesWindow {
 
     pub fn window_key(&self, key: gdk::Key, modifiers: gdk::ModifierType) -> glib::Propagation {
         if key == gdk::Key::Escape && !modifiers.intersects(SHORTCUT_MASK) {
-            let has_mapped_profile_dialog = self.profiles_editor.borrow().as_ref().is_some_and(|editor| {
+            let has_mapped_profile_dialog = self.editor::<AppSourcesEditor>().is_some_and(|editor| {
                 editor.is_editing.get() && editor.dialog().is_some_and(|dialog| dialog.dialog.is_mapped())
             });
             if has_mapped_profile_dialog {
@@ -509,7 +428,7 @@ impl PreferencesWindow {
     }
 
     pub fn cancel_dialogs(&self) {
-        if let Some(editor) = self.profiles_editor.borrow().clone() {
+        if let Some(editor) = self.editor::<AppSourcesEditor>() {
             let _ = editor.cancel_dialogs();
         }
         for toplevel in gtk::Window::list_toplevels() {
@@ -522,15 +441,7 @@ impl PreferencesWindow {
 
     pub fn close(&self) {
         // GtkWindow::close closes an embedded AdwDialog first instead of hiding Preferences.
-        if let Some(editor) = self.profiles_editor.borrow().clone() {
-            let _ = editor.set_active(false);
-        }
-        if let Some(editor) = self.usage_editor.borrow().clone() {
-            let _ = editor.set_active(false);
-        }
-        if let Some(editor) = self.features_editor.borrow().clone() {
-            editor.set_active(false);
-        }
+        self.sections.iter().filter_map(EditorSection::editor).for_each(|editor| editor.set_active(false));
         self.cancel_dialogs();
         self.window.set_visible(false);
     }
@@ -538,26 +449,11 @@ impl PreferencesWindow {
     /// The board closes.
     pub fn dispose(&self) {
         self.is_closed.set(true);
-        if let Some(editor) = self.profiles_editor.take() {
-            editor.close();
-        }
-        if let Some(editor) = self.phone_editor.take() {
-            editor.close();
-        }
-        if let Some(editor) = self.ai_accounts_editor.take() {
-            editor.close();
-        }
-        if let Some(editor) = self.machines_editor.take() {
-            editor.close();
-        }
-        if let Some(editor) = self.usage_editor.take() {
-            editor.close();
-        }
-        if let Some(editor) = self.features_editor.take() {
-            editor.close();
-        }
-        for container in [&self.profiles, &self.phone, &self.ai_accounts, &self.machines, &self.usage, &self.features] {
-            remove_children(container);
+        for section in &self.sections {
+            if let Some(editor) = section.editor.take() {
+                editor.close();
+            }
+            remove_children(&section.page);
         }
         self.cancel_dialogs();
         self.window.set_transient_for(gtk::Window::NONE);

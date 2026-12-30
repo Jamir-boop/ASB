@@ -8,6 +8,7 @@ pub mod phone;
 pub mod sources;
 pub mod window;
 
+use std::any::Any;
 use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 
@@ -133,6 +134,17 @@ impl EditorOwner for glib::WeakRef<SwitchboardWindow> {
         let launcher = self.upgrade().and_then(|window| window.fixed().launcher.clone());
         launcher.and_then(|launcher| launcher.program()).into_iter().collect()
     }
+}
+
+/// The editor of a section of Preferences
+pub trait Editor: Any {
+    fn widget(&self) -> &gtk::Box;
+    /// The engine is at another address.
+    fn set_base(&self, _base: &str) {}
+    /// The section shows, or it hides.
+    fn set_active(&self, is_active: bool);
+    /// The board closes.
+    fn close(&self);
 }
 
 /// The Preferences window for its editors, which it owns.

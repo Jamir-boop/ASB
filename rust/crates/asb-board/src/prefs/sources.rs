@@ -15,7 +15,7 @@ use gtk::{gdk, gio, glib, pango};
 use serde_json::{Value, json};
 
 use super::window::ProfilesReport;
-use super::{EditorOwner, EditorRequest, FileReply, Preferences, Step, call, run, set_row_label};
+use super::{Editor, EditorOwner, EditorRequest, FileReply, Preferences, Step, call, run, set_row_label};
 use crate::logic::cards::bridge::{
     BRIDGE_INSTALL_FAILED, bridge_action, bridge_detail, bridge_self_apps, bridge_state, bridge_state_line,
     bridge_valid, profile_subtitle,
@@ -735,10 +735,6 @@ impl AppSourcesEditor {
         self.reload_button.connect_clicked(move |_| refresh());
     }
 
-    pub fn widget(&self) -> &gtk::Box {
-        &self.root
-    }
-
     /// The dialog, after its first use
     pub fn dialog(&self) -> Option<&ProfileDialog> {
         self.dialog.get()
@@ -747,10 +743,6 @@ impl AppSourcesEditor {
     /// The rows of the list, in their order
     pub fn rows(&self) -> Vec<Rc<ProfileRow>> {
         self.rows.borrow().clone()
-    }
-
-    pub fn set_base(&self, base: &str) {
-        self.base.replace(base.into());
     }
 
     pub fn report(&self) -> ProfilesReport {
@@ -865,17 +857,6 @@ impl AppSourcesEditor {
 
     fn form_changed(&self) -> Step {
         if self.is_setting_form.get() { Ok(()) } else { self.owner.report_ui() }
-    }
-
-    pub fn set_active(&self, is_active: bool) -> Step {
-        let is_active = is_active && !self.is_done();
-        let was_active = self.is_active.replace(is_active);
-        if was_active && !is_active {
-            self.bridge_generation.set(self.bridge_generation.get() + 1);
-            self.is_bridge_loading.set(false);
-            self.bridge_queued.set(None);
-        }
-        if is_active && !was_active { self.request_sources(SourceRequest::Read) } else { Ok(()) }
     }
 
     /// The engine has profiles with this revision.
@@ -1519,8 +1500,31 @@ impl AppSourcesEditor {
         self.update_controls();
         self.flush_refresh()
     }
+}
 
-    pub fn close(&self) {
+impl Editor for AppSourcesEditor {
+    fn widget(&self) -> &gtk::Box {
+        &self.root
+    }
+
+    fn set_base(&self, base: &str) {
+        self.base.replace(base.into());
+    }
+
+    fn set_active(&self, is_active: bool) {
+        let is_active = is_active && !self.is_done();
+        let was_active = self.is_active.replace(is_active);
+        if was_active && !is_active {
+            self.bridge_generation.set(self.bridge_generation.get() + 1);
+            self.is_bridge_loading.set(false);
+            self.bridge_queued.set(None);
+        }
+        if is_active && !was_active {
+            let _ = self.request_sources(SourceRequest::Read);
+        }
+    }
+
+    fn close(&self) {
         self.is_closed.set(true);
         // A closed editor sends no request, so this cannot fail.
         let _ = self.cancel_dialogs();

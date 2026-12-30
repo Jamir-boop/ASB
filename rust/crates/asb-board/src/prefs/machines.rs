@@ -12,7 +12,7 @@ use gtk::{glib, pango};
 use serde_json::{Value, json};
 
 use super::phone::draw_qr;
-use super::{EditorOwner, EditorRequest, Preferences, Step, Stopped, boxed_list, call, clear_list};
+use super::{Editor, EditorOwner, EditorRequest, Preferences, Step, Stopped, boxed_list, call, clear_list};
 use crate::logic::cards::QR_HELP;
 use crate::logic::cards::bridge::{bridge_valid, machine_bridge_line};
 use crate::logic::cards::times::now_ms;
@@ -490,14 +490,6 @@ impl MachinesEditor {
         editor
     }
 
-    pub fn widget(&self) -> &gtk::Box {
-        &self.root
-    }
-
-    pub fn set_base(&self, base: &str) {
-        self.base.replace(base.into());
-    }
-
     /// The open confirmation dialog, if any
     pub fn dialog(&self) -> Option<adw::AlertDialog> {
         self.dialog.borrow().clone()
@@ -505,38 +497,6 @@ impl MachinesEditor {
 
     fn is_done(&self) -> bool {
         self.is_closed.get() || self.owner.is_closed()
-    }
-
-    pub fn set_active(&self, is_active: bool) -> Step {
-        let is_window_closed = || self.preferences.upgrade().is_none_or(|preferences| preferences.is_closed());
-        let is_active = is_active && !self.is_done() && !is_window_closed();
-        if self.is_active.replace(is_active) == is_active {
-            return Ok(());
-        }
-        if !is_active {
-            let dialog = self.dialog.borrow().clone();
-            if let Some(dialog) = dialog {
-                dialog.force_close();
-            }
-            self.generation.set(self.generation.get() + 1);
-            self.is_loading.set(false);
-            self.is_poll_loading.set(false);
-            self.is_bridge_loading.set(false);
-            self.poll_timer.stop();
-            self.close_invite();
-            return Ok(());
-        }
-        self.request_group_read(false, String::new())?;
-        self.request_bridge()?;
-        let editor = self.this.clone();
-        self.poll_timer.set(glib::timeout_add_seconds_local(POLL_SECONDS, move || {
-            let Some(editor) = editor.upgrade() else { return glib::ControlFlow::Break };
-            guard(None, || Some(editor.poll())).unwrap_or_else(|| {
-                editor.poll_timer.end();
-                glib::ControlFlow::Break
-            })
-        }));
-        Ok(())
     }
 
     fn show_message(&self, text: &str) {
@@ -1092,9 +1052,50 @@ impl MachinesEditor {
             })
         });
     }
+}
 
-    pub fn close(&self) {
-        let _ = self.set_active(false);
+impl Editor for MachinesEditor {
+    fn widget(&self) -> &gtk::Box {
+        &self.root
+    }
+
+    fn set_base(&self, base: &str) {
+        self.base.replace(base.into());
+    }
+
+    fn set_active(&self, is_active: bool) {
+        let is_window_closed = || self.preferences.upgrade().is_none_or(|preferences| preferences.is_closed());
+        let is_active = is_active && !self.is_done() && !is_window_closed();
+        if self.is_active.replace(is_active) == is_active {
+            return;
+        }
+        if !is_active {
+            let dialog = self.dialog.borrow().clone();
+            if let Some(dialog) = dialog {
+                dialog.force_close();
+            }
+            self.generation.set(self.generation.get() + 1);
+            self.is_loading.set(false);
+            self.is_poll_loading.set(false);
+            self.is_bridge_loading.set(false);
+            self.poll_timer.stop();
+            self.close_invite();
+            return;
+        }
+        let _ = self.request_group_read(false, String::new());
+        let _ = self.request_bridge();
+        let editor = self.this.clone();
+        self.poll_timer.set(glib::timeout_add_seconds_local(POLL_SECONDS, move || {
+            let Some(editor) = editor.upgrade() else { return glib::ControlFlow::Break };
+            guard(None, || Some(editor.poll())).unwrap_or_else(|| {
+                editor.poll_timer.end();
+                glib::ControlFlow::Break
+            })
+        }));
+    }
+
+    fn close(&self) {
+        self.set_active(false);
         self.is_closed.set(true);
     }
 }

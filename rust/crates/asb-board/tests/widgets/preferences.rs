@@ -13,6 +13,7 @@ use asb_board::logic::machine_text::{MACHINE_GROUP_LOST, machine_confirm_body, m
 use asb_board::logic::phone_text::{group_fingerprint, home_folder};
 use asb_board::logic::row::Row;
 use asb_board::logic::tooltip::short_home_path;
+use asb_board::prefs::Editor;
 use asb_board::prefs::backup::UsageBackupEditor;
 use asb_board::prefs::connector::{AIAccountsEditor, AccountRow, ConnectorAccounts};
 use asb_board::prefs::features::FeaturesEditor;
@@ -145,7 +146,7 @@ impl Profiles {
         let page = Page::new(width);
         let editor = AppSourcesEditor::new(page.owner.clone(), page.preferences.weak());
         page.preferences.show(editor.widget());
-        editor.set_active(true).unwrap();
+        editor.set_active(true);
         Self { page, editor }
     }
 
@@ -237,8 +238,8 @@ impl Profiles {
 
     fn reload(&self) {
         // The button of the page takes the text of the last action away, and asks for a new check of ASB Bridge.
-        self.set_active(false).unwrap();
-        self.set_active(true).unwrap();
+        self.set_active(false);
+        self.set_active(true);
     }
 
     fn has_conflict(&self) -> bool {
@@ -818,7 +819,7 @@ impl Accounts {
         };
         let this = Self { page, editor, replies: replies.into(), calls: RefCell::default() };
         assert_eq!(this.public_address_row.subtitle().unwrap(), "Not set");
-        this.editor.set_active(true).unwrap();
+        this.editor.set_active(true);
         this.serve();
         this
     }
@@ -1122,8 +1123,8 @@ pub fn connector_rows_have_no_message_switch_the_hint_follows_phone_messages_and
     assert!(!hint.get_visible());
     for (number, can_send) in [true, false, true].into_iter().enumerate() {
         if number > 0 {
-            accounts.editor.set_active(false).unwrap();
-            accounts.editor.set_active(true).unwrap();
+            accounts.editor.set_active(false);
+            accounts.editor.set_active(true);
             accounts.serve();
         }
         accounts.page.engine.reply(PHONE, 200, &json!({ "devices": [], "addresses": [], "message": can_send }));
@@ -1349,14 +1350,14 @@ pub fn connector_refresh_runs_every_10_seconds_only_while_the_page_shows_and_one
     finish(json!({ "url": null }));
     assert_eq!((accounts.status().0.as_str(), waiting()), ("Set a public address first.", vec!["list".into()]));
     // A reply after the page was hidden changes nothing, and the timer is gone.
-    accounts.editor.set_active(false).unwrap();
+    accounts.editor.set_active(false);
     assert!(!accounts.refresh_timer.is_set());
     finish(json!({ "publicUrl": null, "publicUrlSource": null, "port": 1, "running": true, "accounts": [] }));
     assert_eq!((accounts.rows().len(), waiting().len()), (1, 0));
-    accounts.editor.set_active(true).unwrap();
+    accounts.editor.set_active(true);
     accounts.serve();
     button(&row, "Copy URL").emit_clicked();
-    accounts.editor.set_active(false).unwrap();
+    accounts.editor.set_active(false);
     finish(json!({ "url": null }));
     assert_eq!(accounts.status().0, "Working…");
 }
@@ -1418,8 +1419,8 @@ pub fn ai_accounts_reads_the_phone_status_and_updates_the_message_hint() {
         assert_eq!(accounts.status(), (text.into(), !text.is_empty()));
         // The status of the phone reads no list.
         assert!(accounts.page.owner.commands.borrow().is_empty());
-        accounts.editor.set_active(false).unwrap();
-        accounts.editor.set_active(true).unwrap();
+        accounts.editor.set_active(false);
+        accounts.editor.set_active(true);
         accounts.serve();
     }
 }
@@ -1460,7 +1461,7 @@ impl Phone {
         let page = Page::new(900);
         let editor = PhoneEditor::new(page.owner.clone(), page.preferences.weak());
         page.preferences.show(editor.widget());
-        editor.set_active(true).unwrap();
+        editor.set_active(true);
         Self { page, editor }
     }
 
@@ -1488,8 +1489,8 @@ impl Phone {
 
     /// Another open of the page, which keeps the edits
     fn read(&self, status: Value) {
-        self.set_active(false).unwrap();
-        self.set_active(true).unwrap();
+        self.set_active(false);
+        self.set_active(true);
         self.reply(PHONE, status);
         self.reply(FILES, json!({}));
     }
@@ -1668,8 +1669,8 @@ pub fn phone_files_row_shows_summary_and_confirms_delete() {
     assert_eq!(phone.files_summary.label(), "1 file (512 B)");
     assert_eq!(phone.message(), "Phone files deleted.");
     assert_eq!(phone.page.requests(), ["GET /api/phone/files", "POST /api/phone/files/delete"]);
-    phone.set_active(false).unwrap();
-    phone.set_active(true).unwrap();
+    phone.set_active(false);
+    phone.set_active(true);
     phone.reply(PHONE, empty_status(json!({})));
     phone.reply(FILES, json!({ "count": 0, "bytes": 0 }));
     assert_eq!(phone.files_summary.label(), "No files (0 B)");
@@ -1800,11 +1801,11 @@ pub fn pairing_poll_stops_for_success_expiry_hide_and_stale_callbacks() {
     clock = Some(FixedClock::new(NOW));
     pair();
     let _ = phone.poll_pairing();
-    phone.set_active(false).unwrap();
+    phone.set_active(false);
     assert!(phone.poll_pairing().is_break() && !phone.poll_timer.is_set());
     phone.reply(PHONE, running_status(json!({})));
     assert_eq!(phone.device_titles().len(), 1);
-    phone.set_active(true).unwrap();
+    phone.set_active(true);
     phone.reply(PHONE, running_status(json!({ "devices": [device] })));
     phone.reply(FILES, json!({}));
     phone.pair.emit_clicked();
@@ -1837,7 +1838,7 @@ pub fn settings_revoke_pairing_and_qr_use_native_values() {
     phone.pair.emit_clicked();
     let request = phone.reply(PAIRING, json!({}));
     assert!(request.starts_with("POST ") && body(&request) == json!({}));
-    phone.set_active(false).unwrap();
+    phone.set_active(false);
     phone.page.requests();
     for button in [&phone.apply, &button(&phone.devices, "Remove"), &phone.pair] {
         button.emit_clicked();
@@ -1993,7 +1994,7 @@ impl Backup {
         let page = Page::new(900);
         let editor = UsageBackupEditor::new(page.owner.clone(), page.preferences.weak());
         page.preferences.show(editor.widget());
-        editor.set_active(true).unwrap();
+        editor.set_active(true);
         page.settle();
         Self { page, editor }
     }
@@ -2113,8 +2114,8 @@ pub fn usage_backup_loads_applies_backs_up_handles_errors_and_runs_file_jobs() {
     assert!(!backup.refresh_timer.is_set());
 
     // 4. Custom folder shows Default folder row; Use returns to default.
-    backup.set_active(false).unwrap();
-    backup.set_active(true).unwrap();
+    backup.set_active(false);
+    backup.set_active(true);
     backup.reply(
         BACKUP,
         200,
@@ -2163,8 +2164,8 @@ pub fn usage_backup_loads_applies_backs_up_handles_errors_and_runs_file_jobs() {
     backup.reply(BACKUP_NOW, 200, &backup_status(json!({})));
     assert_eq!(backup.message.label(), "The usage backup response is not valid. Try again.");
 
-    backup.set_active(false).unwrap();
-    backup.set_active(true).unwrap();
+    backup.set_active(false);
+    backup.set_active(true);
     backup.reply(BACKUP, 500, &json!({}));
     assert!(backup.retry.get_visible() && backup.retry.get_sensitive() && !backup.settings.get_sensitive());
     assert!(backup.export_button.get_sensitive() && backup.import_button.get_sensitive());
@@ -2174,12 +2175,12 @@ pub fn usage_backup_loads_applies_backs_up_handles_errors_and_runs_file_jobs() {
     assert!(backup.retry.get_visible() && backup.retry.get_sensitive());
     backup.retry.emit_clicked();
     assert!(!backup.retry.get_visible());
-    backup.set_active(false).unwrap();
+    backup.set_active(false);
     backup.reply(BACKUP, 200, &backup_status(json!({ "keep": 9 })));
     assert_ne!(backup.keep.value() as i32, 9);
 
     // 7. Folder chooser, Open folder, Export, Import, and cancel on hide.
-    backup.set_active(true).unwrap();
+    backup.set_active(true);
     backup.reply(BACKUP, 200, &backup_status(json!({})));
     let temporary = tempfile::tempdir().unwrap();
     let temp_str = temporary.path().to_string_lossy().to_string();
@@ -2240,7 +2241,7 @@ pub fn usage_backup_loads_applies_backs_up_handles_errors_and_runs_file_jobs() {
     backup.export_button.emit_clicked();
     let cancellable = backup.page.owner.cancellables.borrow().last().unwrap().clone();
     assert!(!cancellable.is_cancelled());
-    backup.set_active(false).unwrap();
+    backup.set_active(false);
     assert!(cancellable.is_cancelled() && !backup.is_loading.get());
 }
 
@@ -2445,7 +2446,7 @@ impl Machines {
         let page = Page::new(900);
         let editor = MachinesEditor::new(page.owner.clone(), page.preferences.weak());
         page.preferences.show(editor.widget());
-        editor.set_active(true).unwrap();
+        editor.set_active(true);
         page.settle();
         Self { page, editor }
     }
@@ -2495,9 +2496,9 @@ pub fn machines_flows_dialogs_timer_and_invite_join() {
     assert!(machines.poll_timer.is_set());
 
     // Hide stops poll timer.
-    machines.set_active(false).unwrap();
+    machines.set_active(false);
     assert!(!machines.poll_timer.is_set());
-    machines.set_active(true).unwrap();
+    machines.set_active(true);
     machines.reply_group(grouped_machines(json!({})));
     let rows = list_rows(&machines.others);
     assert_eq!(rows.len(), 2);
@@ -2532,16 +2533,16 @@ pub fn machines_flows_dialogs_timer_and_invite_join() {
     assert_eq!(machines.message_text(), "Pins and marks stay on this machine.");
 
     // Network off disables Add/Join and Open Phone settings calls show_section("phone").
-    machines.set_active(false).unwrap();
-    machines.set_active(true).unwrap();
+    machines.set_active(false);
+    machines.set_active(true);
     machines.reply_group(alone_machines(json!({ "networkEnabled": false })));
     assert!(machines.off.get_visible() && !machines.add_button.get_sensitive() && !machines.join_open.get_sensitive());
     machines.phone_button.emit_clicked();
     assert_eq!(machines.page.preferences.shown_sections.borrow().as_slice(), ["phone"]);
 
     // Invite flow: QR, link, fingerprint, poll join, expiry.
-    machines.set_active(false).unwrap();
-    machines.set_active(true).unwrap();
+    machines.set_active(false);
+    machines.set_active(true);
     machines.reply_group(alone_machines(json!({})));
     let expires = NOW + 600_000;
     machines.add_button.emit_clicked();
@@ -2566,8 +2567,8 @@ pub fn machines_flows_dialogs_timer_and_invite_join() {
     assert_eq!(machines.message_text(), "Joined: laptop");
 
     // Invite expiry
-    machines.set_active(false).unwrap();
-    machines.set_active(true).unwrap();
+    machines.set_active(false);
+    machines.set_active(true);
     machines.reply_group(alone_machines(json!({})));
     machines.add_button.emit_clicked();
     machines.reply(GROUP_INVITE, 200, &json!({ "link": link, "fingerprint": JOIN_FP, "expiresAtMs": expires }));
@@ -2652,7 +2653,7 @@ pub fn machines_flows_dialogs_timer_and_invite_join() {
     machines.leave_button.emit_clicked();
     machines.page.settle();
     assert!(machines.dialog().is_some());
-    machines.set_active(false).unwrap();
+    machines.set_active(false);
     machines.page.settle();
     assert!(machines.dialog().is_none());
 }
@@ -2775,20 +2776,20 @@ pub fn preferences_window_sections_navigation_escape_and_lazy_editors() {
     assert_eq!(name_of(&preferences.back), "Back");
 
     // Lazy creation: none created yet.
-    assert!(preferences.profiles_editor().is_none());
-    assert!(preferences.phone_editor().is_none());
-    assert!(preferences.ai_accounts_editor().is_none());
-    assert!(preferences.machines_editor().is_none());
-    assert!(preferences.usage_editor().is_none());
-    assert!(preferences.features_editor().is_none());
+    assert!(preferences.editor::<AppSourcesEditor>().is_none());
+    assert!(preferences.editor::<PhoneEditor>().is_none());
+    assert!(preferences.editor::<AIAccountsEditor>().is_none());
+    assert!(preferences.editor::<MachinesEditor>().is_none());
+    assert!(preferences.editor::<UsageBackupEditor>().is_none());
+    assert!(preferences.editor::<FeaturesEditor>().is_none());
 
     // Selecting Profiles creates Profiles editor, sets shows_profiles, and populates profiles_report.
     preferences.stack.set_visible_child_name("profiles");
     settle(preferences.window());
     assert!(preferences.shows_profiles());
-    assert!(preferences.profiles_editor().is_some());
+    assert!(preferences.editor::<AppSourcesEditor>().is_some());
     wait_until(|| preferences.profiles_report().is_some_and(|r| r.revision.as_deref() == Some(revision("a").as_str())));
-    let profiles_editor = preferences.profiles_editor().unwrap();
+    let profiles_editor = preferences.editor::<AppSourcesEditor>().unwrap();
     profiles_editor.open_source(&object(main_source(json!({})))).unwrap();
     settle(preferences.window());
     // Escape while profile dialog is mapped returns Proceed (leaves Preferences open).
@@ -2802,11 +2803,11 @@ pub fn preferences_window_sections_navigation_escape_and_lazy_editors() {
         preferences.stack.set_visible_child_name(section);
         settle(preferences.window());
     }
-    assert!(preferences.phone_editor().is_some());
-    assert!(preferences.ai_accounts_editor().is_some());
-    assert!(preferences.machines_editor().is_some());
-    assert!(preferences.usage_editor().is_some());
-    assert!(preferences.features_editor().is_some());
+    assert!(preferences.editor::<PhoneEditor>().is_some());
+    assert!(preferences.editor::<AIAccountsEditor>().is_some());
+    assert!(preferences.editor::<MachinesEditor>().is_some());
+    assert!(preferences.editor::<UsageBackupEditor>().is_some());
+    assert!(preferences.editor::<FeaturesEditor>().is_some());
 
     // Narrow layout (420x560): shows section list, activating a row shows section + Back button, Escape goes back, Escape again hides.
     preferences.window().set_default_size(420, 560);
@@ -2847,12 +2848,12 @@ pub fn preferences_window_sections_navigation_escape_and_lazy_editors() {
     // Closing the board disposes Preferences and frees the window and all editors.
     let weak_widgets: Vec<glib::WeakRef<gtk::Widget>> = vec![
         preferences.window().clone().upcast::<gtk::Widget>().downgrade(),
-        preferences.profiles_editor().unwrap().widget().clone().upcast::<gtk::Widget>().downgrade(),
-        preferences.phone_editor().unwrap().widget().clone().upcast::<gtk::Widget>().downgrade(),
-        preferences.ai_accounts_editor().unwrap().widget().clone().upcast::<gtk::Widget>().downgrade(),
-        preferences.machines_editor().unwrap().widget().clone().upcast::<gtk::Widget>().downgrade(),
-        preferences.usage_editor().unwrap().widget().clone().upcast::<gtk::Widget>().downgrade(),
-        preferences.features_editor().unwrap().widget().clone().upcast::<gtk::Widget>().downgrade(),
+        preferences.editor::<AppSourcesEditor>().unwrap().widget().clone().upcast::<gtk::Widget>().downgrade(),
+        preferences.editor::<PhoneEditor>().unwrap().widget().clone().upcast::<gtk::Widget>().downgrade(),
+        preferences.editor::<AIAccountsEditor>().unwrap().widget().clone().upcast::<gtk::Widget>().downgrade(),
+        preferences.editor::<MachinesEditor>().unwrap().widget().clone().upcast::<gtk::Widget>().downgrade(),
+        preferences.editor::<UsageBackupEditor>().unwrap().widget().clone().upcast::<gtk::Widget>().downgrade(),
+        preferences.editor::<FeaturesEditor>().unwrap().widget().clone().upcast::<gtk::Widget>().downgrade(),
     ];
     drop(profiles_editor);
     drop(preferences);
@@ -2939,8 +2940,8 @@ pub fn only_the_shown_page_of_preferences_is_active() {
     show("ai-accounts");
     wait_until(|| count(PHONE) == 1);
     show("sessions");
-    let machines = preferences.machines_editor().unwrap();
-    let accounts = preferences.ai_accounts_editor().unwrap().connectors.clone();
+    let machines = preferences.editor::<MachinesEditor>().unwrap();
+    let accounts = preferences.editor::<AIAccountsEditor>().unwrap().connectors.clone();
     let hint = || accounts.messages_row.get_visible();
     let is_running = || (machines.poll_timer.is_set(), accounts.refresh_timer.is_set());
     let before = hint();
@@ -2991,7 +2992,7 @@ pub fn only_the_shown_page_of_preferences_is_active() {
     preferences.window().set_default_size(780, 560);
     wait_until(|| !preferences.is_narrow());
     show("profiles");
-    let profiles = preferences.profiles_editor().unwrap();
+    let profiles = preferences.editor::<AppSourcesEditor>().unwrap();
     wait_until(|| !profiles.rows().is_empty());
     profiles.open_source(&object(main_source(json!({})))).unwrap();
     settle(preferences.window());
