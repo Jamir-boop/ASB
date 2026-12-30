@@ -89,7 +89,8 @@ internal fun resolvePickedUri(context: Context, uri: Uri): PickedAttachment {
     }
     if (displayName.isBlank()) displayName = uri.lastPathSegment?.substringAfterLast('/').orEmpty()
     displayName = displayName.ifBlank { "file" }
-    if (displayName.substringAfterLast('.', "").isBlank()) {
+    // The PC takes an extension of 1 to 16 letters or digits, so the end of "Invoice No. 5" is none.
+    if (!Regex("[A-Za-z0-9]{1,16}").matches(displayName.substringAfterLast('.', ""))) {
         MimeTypeMap.getSingleton().getExtensionFromMimeType(resolver.getType(uri))?.let { displayName = "${displayName.trimEnd('.', ' ')}.$it" }
     }
     val key = "${uri}#${attachmentSeq.incrementAndGet()}"

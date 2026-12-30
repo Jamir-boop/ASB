@@ -204,7 +204,7 @@ class AttachmentsTest {
 class PickedFileNameTest {
     @Test fun aNameWithNoExtensionGetsTheOneOfItsTypeOrStaysAsItIs() {
         shadowOf(MimeTypeMap.getSingleton()).addExtensionMimeTypeMapping("pdf", "application/pdf")
-        val types = mapOf("Report" to "application/pdf", "Makefile" to "application/x-made-up", "tool.py" to "application/pdf")
+        val types = mapOf("Report" to "application/pdf", "Invoice No. 5" to "application/pdf", "Makefile" to "application/x-made-up", "tool.py" to "application/pdf")
         ShadowContentResolver.registerProviderInternal("picked", object : ContentProvider() {
             override fun onCreate() = true
             override fun getType(uri: Uri) = types[uri.lastPathSegment]
@@ -215,7 +215,7 @@ class PickedFileNameTest {
             override fun update(uri: Uri, values: ContentValues?, selection: String?, args: Array<String>?) = 0
         })
         val context = RuntimeEnvironment.getApplication()
-        assertEquals(listOf("Report.pdf", "Makefile", "tool.py"),
+        assertEquals(listOf("Report.pdf", "Invoice No. 5.pdf", "Makefile", "tool.py"),
             types.keys.map { resolvePickedUri(context, Uri.parse("content://picked/$it")).name })
     }
 }
