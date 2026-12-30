@@ -74,11 +74,10 @@ Use these in place of the usual Rust functions, because the results differ. `asb
 
 | Not this | This |
 |---|---|
-| `serde_json::from_str`, `to_string`, `to_string_pretty` | `js::parse`, `js::stringify`, `js::stringify_pretty` |
-| the same for JSON of another program that ASB gives back or writes again | `js::parse_lossless` with `js::stringify_lossless` or `js::stringify_pretty_lossless` (type `js::Lossless`); in HTTP, `JsonBody::finish_lossless` |
+| `serde_json::from_str`, `to_string`, `to_string_pretty` | `js::parse`, where half an emoji is U+FFFD, `js::stringify`, `js::stringify_pretty` |
+| the same for a file of another program that ASB writes again | `js::parse_strict` with `js::stringify_pretty`: a text that ASB cannot write back exactly (half an emoji) is an error |
 | `Value::from(f64)`; `as_f64()` for `Number(value)` | `js::number`; `js::number_of` (`as_f64()` is only for `typeof value === 'number' && Number.isFinite(value)`) |
 | `len()`, a slice, `trim()`, `cmp` of texts | `js::utf16_len`, `js::utf16_slice`, `js::trim`, `js::utf16_compare` or `js::locale_compare` |
-| `js::utf16_slice` for a cut that is compared, searched, a key, or sent in JSON; `encodeURIComponent` | `js::Units` |
 | `\s`, `\d`, `\w`, `\b` in a pattern | `[\s\u{feff}--\u{85}]`, `[0-9]`, `[A-Za-z0-9_]`, `(?-u:\b)` |
 | `.` in a pattern | `[^\n\r\u{2028}\u{2029}]` |
 | `std::fs::read`, `read_to_string` for a file that another program can write | `runtime_text::read_file`, `read_text`: a file of more than 2 GiB, or one with no known size and more than 512 MiB (`/dev/zero`), is the error `The file is too large.` |

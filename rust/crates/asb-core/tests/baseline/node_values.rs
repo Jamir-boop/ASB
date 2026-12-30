@@ -2,7 +2,6 @@
 
 use std::sync::LazyLock;
 
-use asb_core::js::Lossless;
 use asb_core::kitty_window::kitty_window_title;
 use asb_core::platform_paths::strip_windows_verbatim_path;
 use asb_core::{js, kitty_paste, linux_system, local_http, text};
@@ -58,32 +57,6 @@ fn kitty_window_ids_are_compared_as_texts() {
     each("kittyIds", |row| {
         vec![(kitty_window_title(&js::parse(str(&row[0])).unwrap(), str(&row[1])).into(), row[2].clone())]
     });
-}
-
-/// The bytes of `JSON.stringify(JSON.parse(text))`, also for a lone surrogate, U+FDD0, and a number above the range.
-#[test]
-fn json_that_goes_back_has_the_bytes_of_node() {
-    each("lossless", |row| {
-        let value = js::parse_lossless(str(&row[0])).ok();
-        vec![
-            (value.as_ref().map(js::stringify_lossless).into(), row[1].clone()),
-            (value.as_ref().map(js::stringify_pretty_lossless).into(), row[2].clone()),
-        ]
-    });
-    // Own changes of such a value, and a text of ASB that looks like the marker between the parser and the writer.
-    let mut value = js::parse_lossless(r#"{"a":"\ud83d","2":0}"#).unwrap();
-    let half = value.get("a").unwrap().clone();
-    let Lossless::Object(map) = &mut value else { panic!("an object") };
-    map.insert("b".into(), Lossless::from(json!({ "\u{fdd0}d83d": ["é\n\u{fdd0}d83d\u{fdd0}", 1.5, null, true] })));
-    let Lossless::String(units) = half else { panic!("a text") };
-    map.insert(units.between("k", ""), units.between("", "x").into());
-    let expected = "{\"2\":0,\"a\":\"\\ud83d\",\"b\":{\"\u{fdd0}d83d\":[\"é\\n\u{fdd0}d83d\u{fdd0}\",1.5,null,true]},\"k\\ud83d\":\"\\ud83dx\"}";
-    assert_eq!(js::stringify_lossless(&value), expected);
-    assert_eq!(js::parse_lossless(expected).unwrap(), value);
-    assert_eq!(js::stringify(&value.to_value()), js::stringify(&js::parse(expected).unwrap()));
-    assert_eq!(value.get("b").unwrap().get("missing"), None);
-    // A text of `js::parse` that looks like a marker stays as it is.
-    assert_eq!(js::stringify(&js::parse("\"\u{fdd0}d83d\"").unwrap()), "\"\u{fdd0}d83d\"");
 }
 
 #[test]

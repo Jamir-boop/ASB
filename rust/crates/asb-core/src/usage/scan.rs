@@ -219,7 +219,7 @@ fn process_cpu_ms() -> f64 {
     unsafe {
         GetProcessTimes(GetCurrentProcess(), created, ended, kernel, user);
     }
-    // Units of 100 nanoseconds.
+    // One step is 100 nanoseconds.
     let ms =
         |time: FILETIME| (f64::from(time.dwHighDateTime) * 4_294_967_296.0 + f64::from(time.dwLowDateTime)) / 10_000.0;
     ms(times[2]) + ms(times[3])

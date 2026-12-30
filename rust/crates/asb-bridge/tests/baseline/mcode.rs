@@ -111,8 +111,7 @@ fn keeper_permits_only_parent_and_terminal_fields_and_a_small_environment() {
         json!({ "agyPid": 123, "agyStartTicks": "456", "kittyListenOn": "tcp:localhost" }),
         json!({ "agyPid": 123, "agyStartTicks": "456", "extra": true }),
     ] {
-        let lossless = bad;
-        assert!(keeper_parent_schema().fit(&lossless).is_none());
+        assert!(keeper_parent_schema().fit(&bad).is_none());
     }
 }
 

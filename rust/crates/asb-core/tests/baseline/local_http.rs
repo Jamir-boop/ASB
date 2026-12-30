@@ -1,6 +1,6 @@
 use std::io::Read;
 
-use asb_core::js::{self, Lossless};
+use asb_core::js;
 use asb_core::local_http::*;
 use flate2::read::GzDecoder;
 use serde_json::{Value, json};
@@ -76,29 +76,6 @@ fn a_json_body_counts_utf_16_units_and_joins_split_characters() {
     assert_eq!(body(100, &[b"\"\xff\xc3\"", b""]), Ok(json!("\u{fffd}\u{fffd}")));
     assert!(matches!(body(100, &[b"\"a\xc3"]), Err(BodyError::Syntax(_))));
     assert!(matches!(body(100, &[b"{"]), Err(BodyError::Syntax(_))));
-}
-
-/// A reply and a body with text of another program: the values are from `readJsonBody`.
-#[test]
-fn the_lossless_forms_keep_a_lone_surrogate() {
-    let text = r#"{"a":"\ude00\ud83d","\ud83d":1,"\ud83e":2}"#;
-    let finish = |chunks: &[&[u8]]| {
-        let mut body = JsonBody::new(100);
-        chunks.iter().try_for_each(|chunk| body.push(chunk)).unwrap();
-        body.finish_lossless()
-    };
-    let value = finish(&[text.as_bytes()]).unwrap();
-    assert_eq!(js::stringify_lossless(&value), text);
-    // The text that a message sends on, and the one that ASB compares with a screen.
-    let Lossless::String(units) = finish(&[br#"{"text":"a\ud800b"}"#]).unwrap().get("text").unwrap().clone() else {
-        panic!("a text")
-    };
-    assert_ne!(units, js::Units::from("a\u{fffd}b"));
-    assert_eq!(units.len(), 3);
-    assert_eq!(finish(&[b" "]).unwrap(), json!({}).into());
-    assert!(matches!(finish(&[b"{"]), Err(BodyError::Syntax(_))));
-    // The normal form is for a text that is only shown.
-    assert_eq!(body(100, &[br#"{"text":"a\ud800b"}"#]).unwrap(), json!({ "text": "a\u{fffd}b" }));
 }
 
 #[test]

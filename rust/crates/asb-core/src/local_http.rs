@@ -8,7 +8,7 @@ use flate2::{Compression, Crc};
 use http::{Response, header::CONTENT_TYPE};
 use serde_json::{Value, json};
 
-use crate::js::{self, Lossless};
+use crate::js;
 use crate::text::Utf8Decoder;
 
 /// `sendJson(response, statusCode, body)`. Node.js sends such a body with `Transfer-Encoding: chunked` and no `Content-Length`.
@@ -120,19 +120,12 @@ impl JsonBody {
         if self.length > self.limit { Err(BodyError::TooLarge) } else { Ok(()) }
     }
 
-    /// An empty body is an empty object. `finish_lossless` is for a body with text that ASB sends on or compares.
-    pub fn finish(self) -> Result<Value, BodyError> {
-        js::parse(&self.text()?).map_err(|error| BodyError::Syntax(error.to_string()))
-    }
-
-    pub fn finish_lossless(self) -> Result<Lossless, BodyError> {
-        js::parse_lossless(&self.text()?).map_err(|error| BodyError::Syntax(error.to_string()))
-    }
-
-    fn text(mut self) -> Result<String, BodyError> {
+    /// An empty body is an empty object.
+    pub fn finish(mut self) -> Result<Value, BodyError> {
         let rest = self.decoder.finish();
         self.append(&rest)?;
-        Ok(if js::trim(&self.text).is_empty() { "{}".into() } else { self.text })
+        let text = if js::trim(&self.text).is_empty() { "{}" } else { &self.text };
+        js::parse(text).map_err(|error| BodyError::Syntax(error.to_string()))
     }
 }
 
