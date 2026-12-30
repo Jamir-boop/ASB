@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 
 use super::activity_text::format_count;
 use super::colors::{contrast, mix_color};
+use super::curve::sum;
 use super::py;
 use super::row::{Row, RowRead};
 
@@ -196,18 +197,9 @@ pub fn chat_entries(turns: &[Value]) -> Vec<ChatEntry> {
 }
 
 pub fn chat_run_label(run: &[Value]) -> String {
-    let one = Value::from(1);
-    let calls = |item: &'_ Value| {
-        let more = item.get("more").filter(|more| py::truthy(more) && py::float_of(more).is_some());
-        more.unwrap_or(&one).clone()
-    };
-    // A group member can send whole numbers up to 2^53, and their sum has no `f64`.
-    let whole = |sum: i128, item| sum.checked_add(py::repr(&calls(item)).parse().ok()?);
-    let count = run.iter().try_fold(0, whole).map_or_else(
-        || py::float_text(run.iter().filter_map(|item| py::float_of(&calls(item))).sum()),
-        |count| count.to_string(),
-    );
-    let mut text = if matches!(&*count, "1" | "1.0") { "1 tool call".into() } else { format!("{count} tool calls") };
+    let calls = |item: &Value| item.get("more").and_then(Value::as_f64).filter(|more| *more != 0.0).unwrap_or(1.0);
+    let count = sum(run.iter().map(calls));
+    let mut text = if count == 1.0 { "1 tool call".into() } else { format!("{count} tool calls") };
     for state in ["failed", "stopped"] {
         let number = run.iter().filter(|item| item.get("state").and_then(Value::as_str) == Some(state)).count();
         if number > 0 {

@@ -10,9 +10,8 @@ use asb_board::logic::activity_text::{
     format_share, format_tokens,
 };
 use asb_board::logic::colors::ThemeColors;
-use asb_board::logic::py;
+use asb_board::logic::curve;
 use asb_board::logic::usage::chart::ChartSeries;
-use asb_board::logic::usage::number::{self, Number};
 use asb_board::logic::usage::parts::BarSegment;
 use asb_board::logic::usage::round::{NavKey, RingArc};
 use asb_board::logic::usage::{Metric, UsageReply, UsageView, usage_ring_note, usage_round_arcs, usage_view};
@@ -27,7 +26,7 @@ use crate::harness::{accessible_text, node, run_for, settle};
 
 fn load_sample_replies() -> Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../test/fixtures/activity/usage-sample.json");
-    py::json_loads(&std::fs::read_to_string(path).unwrap()).unwrap()
+    js::parse(&std::fs::read_to_string(path).unwrap()).unwrap()
 }
 
 pub fn series_keys(chart: &UsageChart) -> Vec<String> {
@@ -52,11 +51,11 @@ fn format_metric(metric: Metric, value: f64) -> String {
 }
 
 fn build_ring_arcs(view: &UsageView) -> Vec<RingArc> {
-    let total = view.total.float();
+    let total = view.total;
     usage_round_arcs(view)
         .into_iter()
         .map(|arc| {
-            let val = arc.value.float();
+            let val = arc.value;
             let value_text = format_metric(view.metric, val);
             let (id, tip) = match arc.app {
                 None => {
@@ -65,7 +64,7 @@ fn build_ring_arcs(view: &UsageView) -> Vec<RingArc> {
                 }
                 Some(app) => {
                     let machine = view.machines.iter().find(|m| m.id == arc.machine).unwrap();
-                    let mval = machine.value.float();
+                    let mval = machine.value;
                     let share = if mval != 0.0 { val / mval } else { 0.0 };
                     (
                         format!("{}/{app}", arc.machine),
@@ -101,7 +100,7 @@ fn build_chart_inputs(
     reply_json: &Value,
     view: &UsageView,
     split_machine: bool,
-) -> (Vec<ChartSeries>, Vec<HashMap<String, Number>>, Buckets) {
+) -> (Vec<ChartSeries>, Vec<HashMap<String, f64>>, Buckets) {
     let series: Vec<ChartSeries> = if split_machine {
         view.machines
             .iter()
@@ -121,7 +120,7 @@ fn build_chart_inputs(
             })
             .collect()
     };
-    let bars: Vec<HashMap<String, Number>> = view
+    let bars: Vec<HashMap<String, f64>> = view
         .bars
         .iter()
         .map(|bar| {
@@ -179,7 +178,7 @@ pub fn chart_period_and_metric() {
     chart.set_data(series, bars, buckets, Metric::Cost, false);
     round.set_arcs(
         build_ring_arcs(&view30),
-        format_cost(Some(view30.total.float())),
+        format_cost(Some(view30.total)),
         "if paid at API prices".into(),
         usage_ring_note(&view30, false, 3, 3),
     );
@@ -198,8 +197,8 @@ pub fn chart_period_and_metric() {
     );
     assert_eq!(chart.state().axis, ["$50", "$100", "$150"]);
     assert_eq!(series_keys(&chart), ["codex", "claude", "opencode"]);
-    let total_sum = number::sum(chart.state().sums.iter().copied()).float();
-    assert!((total_sum - view30.total.float()).abs() < 0.01);
+    let total_sum = curve::sum(chart.state().sums.iter().copied());
+    assert!((total_sum - view30.total).abs() < 0.01);
 
     // Switch to machine split with animation
     let (m_series, m_bars, m_buckets) = build_chart_inputs(r30, &view30, true);
@@ -222,7 +221,7 @@ pub fn chart_period_and_metric() {
     chart.set_data(s24t, b24t, bk24t, Metric::Tokens, true);
     round.set_arcs(
         build_ring_arcs(&view24t),
-        format_tokens(view24t.total.float()),
+        format_tokens(view24t.total),
         "processed tokens".into(),
         usage_ring_note(&view24t, false, 3, 3),
     );
@@ -237,7 +236,7 @@ pub fn chart_period_and_metric() {
     chart.set_data(s90t, b90t, bk90t, Metric::Tokens, false);
     round.set_arcs(
         build_ring_arcs(&view90t),
-        format_tokens(view90t.total.float()),
+        format_tokens(view90t.total),
         "processed tokens".into(),
         usage_ring_note(&view90t, false, 3, 3),
     );
@@ -260,7 +259,7 @@ pub fn a_chip_changes_every_number_and_the_last_stays_on() {
     round.set_palette(default_palette());
     round.set_arcs(
         build_ring_arcs(&view),
-        format_cost(Some(view.total.float())),
+        format_cost(Some(view.total)),
         "if paid at API prices".into(),
         usage_ring_note(&view, false, 2, 3),
     );
@@ -269,7 +268,7 @@ pub fn a_chip_changes_every_number_and_the_last_stays_on() {
     settle(&win);
 
     assert_eq!(round.center().0, "$2,096.01");
-    assert_eq!(round.center().0, format_cost(Some(view.total.float())));
+    assert_eq!(round.center().0, format_cost(Some(view.total)));
     assert_eq!(view.machines.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["desk", "laptop"]);
     assert!(view.bars.iter().all(|bar| !bar.machines.contains_key("studio")));
     win.destroy();
@@ -298,7 +297,7 @@ pub fn a_split_switch_changes_only_the_chart() {
     chart.set_hover(Some(29));
     let values: Vec<_> = view.machines.iter().map(|machine| view.bars[29].machines.get(&machine.id)).collect();
     for (machine, value) in view.machines.iter().zip(values) {
-        let line = format!("{} {}", machine.name, format_cost(Some(value.map_or(0.0, |value| value.float()))));
+        let line = format!("{} {}", machine.name, format_cost(Some(value.copied().unwrap_or(0.0))));
         assert!(spoken(&chart).contains(&line), "{line} in {}", spoken(&chart));
     }
     assert!(!spoken(&chart).contains("Codex"));
@@ -331,10 +330,8 @@ pub fn animations_off_jump_to_end() {
     let series = vec![ChartSeries { id: "a".into(), label: "A".into(), color: "#d97757".into() }];
     let buckets =
         Buckets { unit: "day".into(), starts_ms: vec![base, base + 86_400_000.0], first_ms: None, now_ms: None };
-    let bars1 =
-        vec![HashMap::from([("a".into(), Number::Float(10.0))]), HashMap::from([("a".into(), Number::Float(20.0))])];
-    let bars2 =
-        vec![HashMap::from([("a".into(), Number::Float(50.0))]), HashMap::from([("a".into(), Number::Float(90.0))])];
+    let bars1 = vec![HashMap::from([("a".into(), 10.0)]), HashMap::from([("a".into(), 20.0)])];
+    let bars2 = vec![HashMap::from([("a".into(), 50.0)]), HashMap::from([("a".into(), 90.0)])];
     chart.set_data(series.clone(), bars1, buckets.clone(), Metric::Cost, false);
     settle(&win);
     chart.set_data(series, bars2, buckets, Metric::Cost, true);
@@ -392,14 +389,12 @@ pub fn chart_non_animated_data_during_animation_sets_progress_1() {
         first_ms: None,
         now_ms: None,
     };
-    let bars1 =
-        vec![HashMap::from([("a".into(), Number::Float(10.0))]), HashMap::from([("a".into(), Number::Float(20.0))])];
-    let bars2 =
-        vec![HashMap::from([("a".into(), Number::Float(50.0))]), HashMap::from([("a".into(), Number::Float(90.0))])];
+    let bars1 = vec![HashMap::from([("a".into(), 10.0)]), HashMap::from([("a".into(), 20.0)])];
+    let bars2 = vec![HashMap::from([("a".into(), 50.0)]), HashMap::from([("a".into(), 90.0)])];
     let bars3 = vec![
-        HashMap::from([("a".into(), Number::Float(15.0))]),
-        HashMap::from([("a".into(), Number::Float(25.0))]),
-        HashMap::from([("a".into(), Number::Float(35.0))]),
+        HashMap::from([("a".into(), 15.0)]),
+        HashMap::from([("a".into(), 25.0)]),
+        HashMap::from([("a".into(), 35.0)]),
     ];
 
     chart.set_data(series.clone(), bars1.clone(), buckets_a.clone(), Metric::Cost, false);
@@ -487,7 +482,7 @@ impl Pair {
     fn set_values(&self, count: usize, value: f64, animate: bool) {
         let ids = || (0..count).map(|index| format!("series {index}"));
         let series = ids().map(|id| ChartSeries { label: id.clone(), id, color: "#d97757".into() }).collect();
-        let bar = |share: f64| ids().map(|id| (id, Number::Float(value * share))).collect::<HashMap<_, _>>();
+        let bar = |share: f64| ids().map(|id| (id, value * share)).collect::<HashMap<_, _>>();
         let starts_ms = (0..4).map(|day| Self::first_day() + f64::from(day) * DAY_MS).collect();
         let buckets = Buckets { unit: "day".into(), starts_ms, first_ms: None, now_ms: None };
         let bars = vec![bar(1.0), bar(0.5), bar(2.0), bar(1.5)];
@@ -516,7 +511,7 @@ pub fn a_change_of_a_usage_widget_draws_and_measures_it_again() {
     };
     let bar = UsageBar::new(10, Some("#444444"), -1, 0.0);
     window.child().and_downcast::<gtk::Box>().unwrap().append(&bar);
-    let segment = BarSegment { value: Number::Int(1), color: "#d97757".into(), tip: None };
+    let segment = BarSegment { value: 1.0, color: "#d97757".into(), tip: None };
     assert_drawn("segments", bar.upcast_ref(), &|| bar.set_segments([segment.clone()], 0.5));
     let now = Pair::first_day() + 3.5 * DAY_MS;
     assert_drawn("reply time", chart.upcast_ref(), &|| chart.set_now(Some(now)));

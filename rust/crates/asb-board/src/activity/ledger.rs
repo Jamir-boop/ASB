@@ -18,7 +18,6 @@ use crate::logic::messages::ledger::{
 use crate::logic::messages::threads::{Thread, message_status_tip};
 use crate::logic::messages::window::px;
 use crate::logic::messages::{Message, MessagesView, PairKey, Status};
-use crate::logic::usage::number::Number;
 use crate::logic::usage::parts::BarSegment;
 use crate::ui::helpers::{c_text, label, remove_children, set_accessible_label};
 use crate::usage::parts::UsageBar;
@@ -361,7 +360,7 @@ impl MessagesWindow {
     fn share_bar(&self, row: &ShareRow, scale: f64, [spacing, end]: [i32; 2]) -> gtk::Box {
         let palette = self.base().palette();
         let bar = UsageBar::new(px(scale, 3), Some(&palette.track), -1, 0.0);
-        let segment = BarSegment { value: Number::Int(row.total as i128), color: palette.accent.clone(), tip: None };
+        let segment = BarSegment { value: row.total as f64, color: palette.accent.clone(), tip: None };
         bar.set_segments([segment], row.fraction);
         let bars = line(px(scale, spacing));
         bars.set_margin_top(px(scale, 4));

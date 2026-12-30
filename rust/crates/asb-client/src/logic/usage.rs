@@ -1,7 +1,6 @@
 //! The Usage window without widgets: the numbers of a usage reply, the round chart, the axis, the colors, and the texts.
 
 pub mod chart;
-pub mod number;
 pub mod parts;
 pub mod round;
 pub mod tables;
@@ -12,14 +11,14 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use serde_json::Value;
 
 use super::activity_text::{
-    USAGE_APPS, USAGE_OTHER_MAKER, activity_app_color, activity_app_label, format_clock, format_day, format_tokens,
-    machine_hue, machine_state_text,
+    USAGE_APPS, USAGE_OTHER_MAKER, activity_app_color, activity_app_label, format_clock, format_count, format_day,
+    format_tokens, machine_hue, machine_state_text,
 };
 use super::colors::{contrast, oklab, oklch_color};
+use super::curve::sum;
 use super::messages::{needed_text, numbers, objects};
 use super::py;
 use super::row::{Row, RowRead};
-use number::{Number, sum};
 
 /// The token parts, in the order of the chart and of each list of four numbers here
 pub const USAGE_PARTS: [&str; 4] = ["cacheRead", "cacheWrite", "uncached", "output"];
@@ -54,9 +53,9 @@ struct Machine {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Cost {
-    total: Number,
-    savings: Number,
-    parts: [Number; 4],
+    total: f64,
+    savings: f64,
+    parts: [f64; 4],
 }
 
 /// The price of a record. An empty object counts as no price, but its maker then shows a cost of 0 and not a missing one.
@@ -74,7 +73,7 @@ struct Record {
     app: String,
     model: String,
     maker: String,
-    tokens: [Number; 4],
+    tokens: [f64; 4],
     price: Price,
 }
 
@@ -84,8 +83,8 @@ struct Session {
     machine_id: String,
     app: String,
     title: String,
-    tokens: Number,
-    cost: Number,
+    tokens: f64,
+    cost: f64,
     is_unpriced: bool,
 }
 
@@ -105,11 +104,11 @@ pub struct UsageReply {
 }
 
 /// Two finite counts of a group member can add up to infinity, which is `null` in the reply and counts as 0 here.
-fn number(row: &Row, key: &str) -> Number {
-    row.get(key).and_then(Number::of).unwrap_or(Number::ZERO)
+fn number(row: &Row, key: &str) -> f64 {
+    row.get(key).and_then(Value::as_f64).unwrap_or(0.0)
 }
 
-fn four_parts(row: &Row) -> [Number; 4] {
+fn four_parts(row: &Row) -> [f64; 4] {
     USAGE_PARTS.map(|key| number(row, key))
 }
 
@@ -187,19 +186,18 @@ impl UsageReply {
 /// The cost and the tokens of a group of records. The cost has only the records with a price.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Amount {
-    pub cost: Number,
-    pub tokens: Number,
+    pub cost: f64,
+    pub tokens: f64,
     /// A record of the group has a price.
     pub is_priced: bool,
     /// The tokens of its records with no price
-    pub unpriced_tokens: Number,
+    pub unpriced_tokens: f64,
 }
 
 impl Amount {
-    const ZERO: Self =
-        Self { cost: Number::ZERO, tokens: Number::ZERO, is_priced: false, unpriced_tokens: Number::ZERO };
+    const ZERO: Self = Self { cost: 0.0, tokens: 0.0, is_priced: false, unpriced_tokens: 0.0 };
 
-    fn add(&mut self, tokens: Number, price: &Price) {
+    fn add(&mut self, tokens: f64, price: &Price) {
         self.tokens += tokens;
         if let Price::Known(cost) = price {
             self.cost += cost.total;
@@ -209,7 +207,7 @@ impl Amount {
         }
     }
 
-    pub fn value(&self, metric: Metric) -> Number {
+    pub fn value(&self, metric: Metric) -> f64 {
         match metric {
             Metric::Cost => self.cost,
             Metric::Tokens => self.tokens,
@@ -228,7 +226,7 @@ pub struct MachineUsage {
     pub amount: Amount,
     /// The amount of each app of the rows
     apps: [Amount; USAGE_APPS.len() + 1],
-    pub value: Number,
+    pub value: f64,
     pub share: f64,
 }
 
@@ -249,7 +247,7 @@ impl MachineUsage {
             last_report_ms: at,
             amount: Amount::ZERO,
             apps: [Amount::ZERO; USAGE_APPS.len() + 1],
-            value: Number::ZERO,
+            value: 0.0,
             share: 0.0,
         }
     }
@@ -264,7 +262,7 @@ pub struct AppUsage {
     pub id: &'static str,
     pub label: &'static str,
     pub amount: Amount,
-    pub value: Number,
+    pub value: f64,
     pub share: f64,
 }
 
@@ -272,11 +270,11 @@ pub struct AppUsage {
 pub struct MakerUsage {
     /// The ID is also the name.
     pub id: String,
-    pub cost: Number,
-    pub tokens: Number,
+    pub cost: f64,
+    pub tokens: f64,
     pub is_priced: bool,
     /// `None` in Cost when no record of the maker has a price
-    pub value: Option<Number>,
+    pub value: Option<f64>,
     pub share: Option<f64>,
 }
 
@@ -286,36 +284,36 @@ pub struct ModelUsage {
     pub app: &'static str,
     /// The IDs in the order of the rows
     pub machines: Vec<String>,
-    pub cost: Option<Number>,
-    pub tokens: Number,
-    pub value: Option<Number>,
+    pub cost: Option<f64>,
+    pub tokens: f64,
+    pub value: Option<f64>,
     pub share: Option<f64>,
 }
 
 /// The values of one bucket of the chart, by app and by machine ID
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Bar {
-    pub apps: HashMap<&'static str, Number>,
-    pub machines: HashMap<String, Number>,
+    pub apps: HashMap<&'static str, f64>,
+    pub machines: HashMap<String, f64>,
 }
 
 /// Every number of the Usage window for the machines that are on.
 #[derive(Clone, Debug, PartialEq)]
 pub struct UsageView {
     pub metric: Metric,
-    pub cost: Number,
-    pub tokens: Number,
+    pub cost: f64,
+    pub tokens: f64,
     /// The cost or the tokens, by the metric
-    pub total: Number,
+    pub total: f64,
     pub machines: Vec<MachineUsage>,
     pub apps: Vec<AppUsage>,
     pub makers: Vec<MakerUsage>,
     pub models: Vec<ModelUsage>,
     /// The tokens and the cost of each part of `USAGE_PARTS`
-    pub parts: [Number; 4],
-    pub cost_parts: [Number; 4],
-    pub savings: Number,
-    pub unpriced_tokens: Number,
+    pub parts: [f64; 4],
+    pub cost_parts: [f64; 4],
+    pub savings: f64,
+    pub unpriced_tokens: f64,
     pub unpriced_models: Vec<String>,
     pub unit: String,
     pub starts: Vec<f64>,
@@ -331,7 +329,7 @@ pub fn usage_view(reply: &UsageReply, machines_on: &BTreeSet<String>, metric: Me
     let mut makers: Vec<MakerUsage> = Vec::new();
     let mut models: Vec<ModelUsage> = Vec::new();
     let mut bars = vec![Bar::default(); reply.starts.len()];
-    let (mut parts, mut cost_parts, mut savings) = ([Number::ZERO; 4], [Number::Float(0.0); 4], Number::ZERO);
+    let (mut parts, mut cost_parts, mut savings) = ([0.0; 4], [0.0; 4], 0.0);
     let mut unpriced_models: Vec<String> = Vec::new();
     for record in &reply.records {
         let machine = machines.iter_mut().find(|machine| machine.id == record.machine_id);
@@ -341,13 +339,13 @@ pub fn usage_view(reply: &UsageReply, machines_on: &BTreeSet<String>, metric: Me
         let app = app_index(&record.app);
         let tokens = sum(*token_parts);
         let known = if let Price::Known(cost) = price { Some(cost) } else { None };
-        let spent = known.map_or(Number::ZERO, |cost| cost.total);
+        let spent = known.map_or(0.0, |cost| cost.total);
         for amount in [&mut total, &mut machine.amount, &mut machine.apps[app], &mut app_amounts[app]] {
             amount.add(tokens, price);
         }
         let value = if metric == Metric::Cost { spent } else { tokens };
-        *bar.apps.entry(apps[app]).or_insert(Number::ZERO) += value;
-        *bar.machines.entry(machine.id.clone()).or_insert(Number::ZERO) += value;
+        *bar.apps.entry(apps[app]).or_insert(0.0) += value;
+        *bar.machines.entry(machine.id.clone()).or_insert(0.0) += value;
 
         let maker = find_or_add(&mut makers, |maker| maker.id == record.maker, || MakerUsage::new(&record.maker));
         maker.cost += spent;
@@ -362,7 +360,7 @@ pub fn usage_view(reply: &UsageReply, machines_on: &BTreeSet<String>, metric: Me
         model.tokens += tokens;
         add_parts(&mut parts, token_parts);
         if let Some(cost) = known {
-            model.cost = Some(model.cost.unwrap_or(Number::ZERO) + spent);
+            model.cost = Some(model.cost.unwrap_or(0.0) + spent);
             savings += cost.savings;
             add_parts(&mut cost_parts, &cost.parts);
         } else if !unpriced_models.contains(&record.model) {
@@ -370,17 +368,16 @@ pub fn usage_view(reply: &UsageReply, machines_on: &BTreeSet<String>, metric: Me
         }
     }
     let value = total.value(metric);
-    let share = |item: Number| if value == Number::ZERO { 0.0 } else { item.ratio(value) };
+    let share = |item: f64| if value == 0.0 { 0.0 } else { item / value };
     for machine in &mut machines {
         machine.value = machine.amount.value(metric);
         machine.share = share(machine.value);
     }
-    let app_rows =
-        apps.into_iter().zip(app_amounts).filter(|(_, amount)| amount.tokens > Number::ZERO).map(|(id, amount)| {
-            let value = amount.value(metric);
-            AppUsage { id, label: activity_app_label(id), amount, value, share: share(value) }
-        });
-    makers.retain(|maker| maker.tokens > Number::ZERO);
+    let app_rows = apps.into_iter().zip(app_amounts).filter(|(_, amount)| amount.tokens > 0.0).map(|(id, amount)| {
+        let value = amount.value(metric);
+        AppUsage { id, label: activity_app_label(id), amount, value, share: share(value) }
+    });
+    makers.retain(|maker| maker.tokens > 0.0);
     for maker in &mut makers {
         maker.value = if metric == Metric::Tokens { Some(maker.tokens) } else { maker.is_priced.then_some(maker.cost) };
         maker.share = maker.value.map(share);
@@ -388,7 +385,7 @@ pub fn usage_view(reply: &UsageReply, machines_on: &BTreeSet<String>, metric: Me
     makers.sort_by(|a, b| {
         let last = |maker: &MakerUsage| (maker.id == USAGE_OTHER_MAKER, maker.value.is_none());
         let size = |maker: &MakerUsage| maker.value.unwrap_or(maker.tokens);
-        last(a).cmp(&last(b)).then(size(b).cmp(&size(a))).then_with(|| a.id.cmp(&b.id))
+        last(a).cmp(&last(b)).then(size(b).total_cmp(&size(a))).then_with(|| a.id.cmp(&b.id))
     });
     let place = |id: &String| machines.iter().position(|machine| machine.id == *id);
     for model in &mut models {
@@ -397,8 +394,8 @@ pub fn usage_view(reply: &UsageReply, machines_on: &BTreeSet<String>, metric: Me
         model.share = model.value.map(share);
     }
     models.sort_by(|a, b| {
-        let size = |model: &ModelUsage| model.value.unwrap_or(Number::ZERO);
-        a.value.is_none().cmp(&b.value.is_none()).then(size(b).cmp(&size(a)))
+        let size = |model: &ModelUsage| model.value.unwrap_or(0.0);
+        a.value.is_none().cmp(&b.value.is_none()).then(size(b).total_cmp(&size(a)))
     });
     UsageView {
         metric,
@@ -420,7 +417,7 @@ pub fn usage_view(reply: &UsageReply, machines_on: &BTreeSet<String>, metric: Me
     }
 }
 
-fn add_parts(sums: &mut [Number; 4], parts: &[Number; 4]) {
+fn add_parts(sums: &mut [f64; 4], parts: &[f64; 4]) {
     for (sum, part) in sums.iter_mut().zip(parts) {
         *sum += *part;
     }
@@ -436,21 +433,13 @@ fn find_or_add<T>(items: &mut Vec<T>, is_it: impl Fn(&T) -> bool, new: impl FnOn
 
 impl MakerUsage {
     fn new(id: &str) -> Self {
-        Self { id: id.into(), cost: Number::ZERO, tokens: Number::ZERO, is_priced: false, value: None, share: None }
+        Self { id: id.into(), cost: 0.0, tokens: 0.0, is_priced: false, value: None, share: None }
     }
 }
 
 impl ModelUsage {
     fn new(model: &str, app: &'static str) -> Self {
-        Self {
-            model: model.into(),
-            app,
-            machines: Vec::new(),
-            cost: None,
-            tokens: Number::ZERO,
-            value: None,
-            share: None,
-        }
+        Self { model: model.into(), app, machines: Vec::new(), cost: None, tokens: 0.0, value: None, share: None }
     }
 }
 
@@ -459,10 +448,10 @@ pub type ValueCell = (Option<&'static str>, Option<String>);
 
 /// The value cell of an app row: in Cost `Unpriced` for a row whose tokens all have no price, and only a tooltip for some unpriced tokens.
 pub fn usage_app_value(amount: &Amount, metric: Metric) -> ValueCell {
-    if metric != Metric::Cost || amount.unpriced_tokens == Number::ZERO {
+    if metric != Metric::Cost || amount.unpriced_tokens == 0.0 {
         return (None, None);
     }
-    let tokens = format_tokens(amount.unpriced_tokens.float());
+    let tokens = format_tokens(amount.unpriced_tokens);
     if amount.is_priced {
         (None, Some(format!("Without {tokens} unpriced tokens")))
     } else {
@@ -473,7 +462,7 @@ pub fn usage_app_value(amount: &Amount, metric: Metric) -> ValueCell {
 /// The value cell of a machine row: `No data` for an offline machine with no tokens whose last report is before the period, else as for an app.
 pub fn usage_machine_value(machine: &MachineUsage, view: &UsageView) -> ValueCell {
     let is_before = view.starts.first().is_some_and(|start| machine.last_report_ms < *start);
-    if machine.is_offline && machine.amount.tokens == Number::ZERO && is_before {
+    if machine.is_offline && machine.amount.tokens == 0.0 && is_before {
         return (Some("No data"), Some(format!("No report from {} in this period", machine.name)));
     }
     usage_app_value(&machine.amount, view.metric)
@@ -486,9 +475,9 @@ pub struct SessionRow {
     pub title: String,
     /// The index in the machines of the view
     pub machine: usize,
-    pub value: Number,
-    pub cost: Number,
-    pub tokens: Number,
+    pub value: f64,
+    pub cost: f64,
+    pub tokens: f64,
     pub is_unpriced: bool,
     pub share: f64,
 }
@@ -498,9 +487,9 @@ pub struct SessionRow {
 pub struct OtherSessions {
     pub label: String,
     pub tip: String,
-    pub value: Number,
-    pub cost: Number,
-    pub tokens: Number,
+    pub value: f64,
+    pub cost: f64,
+    pub tokens: f64,
     pub share: f64,
     /// How many more sessions a click shows: at most `USAGE_SESSION_ROWS`, 0 when the reply has no other session with a value
     pub next: usize,
@@ -518,13 +507,13 @@ pub fn usage_sessions(reply: &UsageReply, view: &UsageView, metric: Metric, show
     if count == 0 {
         return None;
     }
-    let metric_value = |cost: Number, tokens: Number| if metric == Metric::Cost { cost } else { tokens };
-    let share = |value: Number| if view.total == Number::ZERO { 0.0 } else { value.ratio(view.total) };
+    let metric_value = |cost: f64, tokens: f64| if metric == Metric::Cost { cost } else { tokens };
+    let share = |value: f64| if view.total == 0.0 { 0.0 } else { value / view.total };
     let mut rows = Vec::new();
     for session in &reply.sessions {
         let Some(machine) = view.machines.iter().position(|machine| machine.id == session.machine_id) else { continue };
         let value = metric_value(session.cost, session.tokens);
-        if value > Number::ZERO {
+        if value > 0.0 {
             rows.push(SessionRow {
                 id: session.id.clone(),
                 app: row_apps()[app_index(&session.app)],
@@ -538,20 +527,20 @@ pub fn usage_sessions(reply: &UsageReply, view: &UsageView, metric: Metric, show
             });
         }
     }
-    rows.sort_by(|a, b| b.value.cmp(&a.value).then_with(|| (&a.title, &a.id).cmp(&(&b.title, &b.id))));
+    rows.sort_by(|a, b| b.value.total_cmp(&a.value).then_with(|| (&a.title, &a.id).cmp(&(&b.title, &b.id))));
     let ready = rows.len();
     rows.truncate(shown);
     let more = count - rows.len() as i64;
     // The member sessions cover the member's own hours, so the rest is never below 0.
-    let rest = |all: Number, shown: Number| {
+    let rest = |all: f64, shown: f64| {
         // Infinity less infinity has no value, and counts as 0 too.
-        if (all - shown).float() > 0.0 { all - shown } else { Number::ZERO }
+        if all - shown > 0.0 { all - shown } else { 0.0 }
     };
     let cost = rest(view.cost, sum(rows.iter().map(|row| row.cost)));
     let tokens = rest(view.tokens, sum(rows.iter().map(|row| row.tokens)));
     let value = metric_value(cost, tokens);
     let untied = view.machines.iter().any(|machine| reply.untied.contains(&machine.id));
-    let other = (more > 0 || untied && value > Number::ZERO).then(|| {
+    let other = (more > 0 || untied && value > 0.0).then(|| {
         let sessions = format!("{more} more session{}", if more == 1 { "" } else { "s" });
         OtherSessions {
             // With no other session, the row holds only the usage with no session.
@@ -587,7 +576,7 @@ pub struct Arc {
     pub machine: String,
     pub app: Option<&'static str>,
     pub label: String,
-    pub value: Number,
+    pub value: f64,
     pub inner: f64,
     pub outer: f64,
     pub start: f64,
@@ -597,13 +586,13 @@ pub struct Arc {
 
 /// The arcs of the round chart: machines on the inner ring, their apps on the outer ring, from -90 degrees, clockwise.
 pub fn usage_round_arcs(view: &UsageView) -> Vec<Arc> {
-    let shown: Vec<&MachineUsage> = view.machines.iter().filter(|machine| machine.value > Number::ZERO).collect();
+    let shown: Vec<&MachineUsage> = view.machines.iter().filter(|machine| machine.value > 0.0).collect();
     let total = sum(shown.iter().map(|machine| machine.value));
     let gap = if shown.len() > 1 { 1.5 } else { 0.0 };
-    let available = if shown.len() > 1 { Number::Float(360.0 - gap * shown.len() as f64) } else { Number::Int(360) };
+    let available = if shown.len() > 1 { 360.0 - gap * shown.len() as f64 } else { 360.0 };
     let (mut arcs, mut start) = (Vec::new(), -90.0);
     for machine in shown {
-        let span = (available * machine.value).ratio(total);
+        let span = available * machine.value / total;
         if span >= 0.5 {
             arcs.push(Arc {
                 machine: machine.id.clone(),
@@ -617,15 +606,15 @@ pub fn usage_round_arcs(view: &UsageView) -> Vec<Arc> {
                 color: machine.hue,
             });
         }
-        let apps: Vec<(&'static str, Number)> = row_apps()
+        let apps: Vec<(&'static str, f64)> = row_apps()
             .into_iter()
             .map(|app| (app, machine.app(app).value(view.metric)))
-            .filter(|(_, value)| *value > Number::ZERO)
+            .filter(|(_, value)| *value > 0.0)
             .collect();
         let app_span = span - 0.6 * apps.len().saturating_sub(1) as f64;
         let mut app_start = start;
         for (app, value) in apps {
-            let part = app_span * value.float() / machine.value.float();
+            let part = app_span * value / machine.value;
             if part >= 0.5 {
                 arcs.push(Arc {
                     machine: machine.id.clone(),
@@ -697,14 +686,14 @@ pub fn usage_end_label_tops(centers: &[f64], height: f64, top: f64, bottom: f64)
 /// scales with lightness; the output step is the accent itself.
 pub fn usage_token_ramp(accent: &str, window: &str) -> [String; 4] {
     let (accent_lightness, a, b) = oklab(accent);
-    let (chroma, hue) = (a.hypot(b), py::floor_rem(b.atan2(a).to_degrees(), 360.0));
+    let (chroma, hue) = (a.hypot(b), b.atan2(a).to_degrees().rem_euclid(360.0));
     let step = |lightness: f64| {
         let chroma = if accent_lightness != 0.0 { chroma * lightness / accent_lightness } else { 0.0 };
         oklch_color(lightness, chroma, hue)
     };
     let mut floor = 0.30;
     while contrast(&step(floor), window) < 3.0 && floor < 1.0 {
-        floor = py::round_digits(floor + 0.005, 3);
+        floor = ((floor + 0.005) * 1000.0).round() / 1000.0;
     }
     let part = |index: f64| step(floor + index * (accent_lightness - floor) / 3.0);
     [part(0.0), part(1.0), part(2.0), accent.into()]
@@ -722,7 +711,7 @@ pub fn usage_ring_note(view: &UsageView, is_scanning: bool, shown: usize, total:
     let parts = [
         is_scanning.then(|| "still reading".into()),
         (shown < total).then(|| format!("{shown} of {total} machines")),
-        (view.metric == Metric::Cost && view.unpriced_tokens > Number::ZERO).then(|| unpriced_models_text(view)),
+        (view.metric == Metric::Cost && view.unpriced_tokens > 0.0).then(|| unpriced_models_text(view)),
     ];
     parts.into_iter().flatten().map(|part| part.replace(' ', "\u{a0}")).collect::<Vec<_>>().join(" · ")
 }
@@ -730,11 +719,7 @@ pub fn usage_ring_note(view: &UsageView, is_scanning: bool, shown: usize, total:
 /// The dim line under the Totals Cost: `if paid at API prices`, then the unpriced models when the period has unpriced tokens (in either metric).
 pub fn usage_cost_basis(view: &UsageView) -> String {
     let basis = "if paid at API prices";
-    if view.unpriced_tokens > Number::ZERO {
-        format!("{basis} · {}", unpriced_models_text(view))
-    } else {
-        basis.into()
-    }
+    if view.unpriced_tokens > 0.0 { format!("{basis} · {}", unpriced_models_text(view)) } else { basis.into() }
 }
 
 /// The lines of facts joined by ` · ` in at most the width (`measure` gives a text width): a line breaks only between two facts, and the ` · ` at a
@@ -753,11 +738,11 @@ pub fn facts_lines(facts: &[&str], width: f64, measure: impl Fn(&str) -> f64) ->
 
 pub fn usage_unpriced_note(view: &UsageView) -> String {
     let count = view.unpriced_models.len();
-    if view.metric != Metric::Cost || view.unpriced_tokens <= Number::ZERO {
+    if view.metric != Metric::Cost || view.unpriced_tokens <= 0.0 {
         return String::new();
     }
     let plural = if count == 1 { "" } else { "s" };
-    let tokens = format_tokens(view.unpriced_tokens.float());
+    let tokens = format_tokens(view.unpriced_tokens);
     format!("{count} unpriced model{plural}: {tokens} tokens not in the cost.")
 }
 
@@ -782,8 +767,8 @@ pub fn usage_scan_text(scan: Option<&Row>) -> String {
         return String::new();
     };
     // A member can send counts with a fraction.
-    let count = |key| scan.get(key).and_then(Number::of).filter(|count| *count != Number::ZERO);
+    let count = |key| scan.get(key).and_then(Value::as_f64).filter(|count| *count != 0.0);
     let Some(files) = count("files") else { return "Reading usage".into() };
-    let scanned = count("scannedFiles").unwrap_or(Number::ZERO);
-    format!("Reading usage: {} of {} files", scanned.grouped(), files.grouped())
+    let scanned = count("scannedFiles").unwrap_or(0.0);
+    format!("Reading usage: {} of {} files", format_count(scanned), format_count(files))
 }

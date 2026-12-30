@@ -1,6 +1,5 @@
 //! Pure geometry, state, animation targets, paths, labels, and tooltip layout for `UsageChart`.
 
-use std::cmp::Reverse;
 use std::collections::HashMap;
 
 use crate::logic::activity_text::{
@@ -10,7 +9,6 @@ use crate::logic::activity_text::{
 use crate::logic::curve::{self, Point};
 use crate::logic::py;
 use crate::logic::py::time::local_time;
-use crate::logic::usage::number::{self, Number};
 use crate::logic::usage::round::NavKey;
 use crate::logic::usage::{Metric, usage_axis, usage_end_label_tops};
 
@@ -158,9 +156,9 @@ pub struct ChartPathsPlan {
 pub struct ChartState {
     pub narrow: bool,
     pub series: Vec<ChartSeries>,
-    pub bars: Vec<HashMap<String, Number>>,
+    pub bars: Vec<HashMap<String, f64>>,
     pub buckets: Buckets,
-    pub sums: Vec<Number>,
+    pub sums: Vec<f64>,
     pub step: f64,
     pub axis: Vec<String>,
     pub targets: HashMap<(usize, String), f64>,
@@ -251,8 +249,8 @@ pub struct SetDataOutcome {
 }
 
 /// `values.get(id, 0)`
-fn value_of(values: &HashMap<String, Number>, id: &str) -> Number {
-    values.get(id).copied().unwrap_or(Number::ZERO)
+fn value_of(values: &HashMap<String, f64>, id: &str) -> f64 {
+    values.get(id).copied().unwrap_or(0.0)
 }
 
 impl ChartState {
@@ -360,12 +358,12 @@ impl ChartState {
         if let (Some(last_bar), Some(&last_sum)) = (self.bars.last(), self.sums.last())
             && !self.order.is_empty()
         {
-            let total_text = format(last_sum.float());
+            let total_text = format(last_sum);
             self.end_texts.push((CHART_TOTAL.into(), format!("Total {total_text}")));
             self.key_values.push((CHART_TOTAL.into(), "Total".into(), total_text));
             for key in &self.order {
                 let label = labels.get(key.as_str()).copied().unwrap_or("");
-                let formatted = format(value_of(last_bar, key).float());
+                let formatted = format(value_of(last_bar, key));
                 self.end_texts.push((key.clone(), format!("{label} {formatted}")));
                 self.key_values.push((key.clone(), label.into(), formatted));
             }
@@ -461,7 +459,7 @@ impl ChartState {
     pub fn prepare_data(
         &mut self,
         series: Vec<ChartSeries>,
-        bars: Vec<HashMap<String, Number>>,
+        bars: Vec<HashMap<String, f64>>,
         buckets: Buckets,
         metric: Metric,
         animate: bool,
@@ -480,17 +478,17 @@ impl ChartState {
         self.bars = bars;
         self.buckets = buckets;
         self.sums =
-            self.bars.iter().map(|bar| number::sum(self.series.iter().map(|item| value_of(bar, &item.id)))).collect();
-        let largest = self.sums.iter().copied().max().unwrap_or(Number::ZERO);
-        let (step, axis) = usage_axis(largest.float(), metric);
+            self.bars.iter().map(|bar| curve::sum(self.series.iter().map(|item| value_of(bar, &item.id)))).collect();
+        let largest = self.sums.iter().copied().fold(0.0, f64::max);
+        let (step, axis) = usage_axis(largest, metric);
         self.step = step;
         self.axis = axis;
 
         // Preserve insertion order of unique series keys as Python dict comprehension does.
         let mut total_order: Vec<String> = Vec::new();
-        let mut totals: HashMap<String, Number> = HashMap::new();
+        let mut totals: HashMap<String, f64> = HashMap::new();
         for item in &self.series {
-            let total = number::sum(self.bars.iter().map(|bar| value_of(bar, &item.id)));
+            let total = curve::sum(self.bars.iter().map(|bar| value_of(bar, &item.id)));
             if !totals.contains_key(&item.id) {
                 total_order.push(item.id.clone());
             }
@@ -500,14 +498,14 @@ impl ChartState {
         self.targets.clear();
         for (index, bar) in self.bars.iter().enumerate() {
             for key in &total_order {
-                if value_of(&totals, key) > Number::ZERO {
-                    self.targets.insert((index, key.clone()), self.y(value_of(bar, key).float()));
+                if value_of(&totals, key) > 0.0 {
+                    self.targets.insert((index, key.clone()), self.y(value_of(bar, key)));
                 }
             }
         }
         if !self.targets.is_empty() {
             for (index, &value) in self.sums.iter().enumerate() {
-                self.targets.insert((index, CHART_TOTAL.into()), self.y(value.float()));
+                self.targets.insert((index, CHART_TOTAL.into()), self.y(value));
             }
         }
 
@@ -522,9 +520,8 @@ impl ChartState {
             self.targets.clone()
         };
 
-        let mut order: Vec<String> =
-            total_order.into_iter().filter(|key| value_of(&totals, key) > Number::ZERO).collect();
-        order.sort_by_key(|key| Reverse(value_of(&totals, key)));
+        let mut order: Vec<String> = total_order.into_iter().filter(|key| value_of(&totals, key) > 0.0).collect();
+        order.sort_by(|a, b| value_of(&totals, b).total_cmp(&value_of(&totals, a)));
         self.order = order;
 
         self.hover = None;
@@ -557,7 +554,7 @@ impl ChartState {
     pub fn set_data(
         &mut self,
         series: Vec<ChartSeries>,
-        bars: Vec<HashMap<String, Number>>,
+        bars: Vec<HashMap<String, f64>>,
         buckets: Buckets,
         metric: Metric,
         animate: bool,
@@ -848,16 +845,16 @@ impl ChartState {
     ) -> Option<ChartTip> {
         let bar = self.bars.get(index)?;
         let mut sorted: Vec<&ChartSeries> = self.series.iter().collect();
-        sorted.sort_by_key(|item| Reverse(value_of(bar, &item.id)));
+        sorted.sort_by(|a, b| value_of(bar, &b.id).total_cmp(&value_of(bar, &a.id)));
         let mut rows: Vec<(String, String, String)> = Vec::with_capacity(sorted.len());
         for item in sorted {
-            let text = format(value_of(bar, &item.id).float());
+            let text = format(value_of(bar, &item.id));
             rows.push((item.label.clone(), text, item.color.clone()));
         }
         let full = if index + 1 == self.bars.len() { self.header() } else { self.full_label(index) };
         let size12 = 12.0 * self.text_scale;
         let title_size = measure(&full, size12, ChartWeight::Semibold, false);
-        let total_value = self.sums.get(index)?.float();
+        let total_value = *self.sums.get(index)?;
         let total_text = format(total_value);
 
         let total_name_w = f64::from(measure("Total", size12, ChartWeight::Normal, false).width);

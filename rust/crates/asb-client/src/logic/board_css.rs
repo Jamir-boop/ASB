@@ -9,7 +9,7 @@ use super::colors::{
     quiet_tones, row_panel_colors,
 };
 use super::markdown::MD_HEADING_PX;
-use super::py::{float_text, format_general};
+use super::py::format_general;
 use super::zoom::{zoom_css, zoomed};
 
 const BASE: &str = ".asb-column-flow";
@@ -55,9 +55,8 @@ fn first_fraction(mut percents: impl Iterator<Item = u8>, is_good: impl Fn(f64) 
 fn dimmest_text(colors: &ThemeColors, surfaces: &[&str]) -> (String, String) {
     let mix = |fraction| mix_color(&colors.background, &colors.text, fraction);
     let is_good = |fraction| surfaces.iter().all(|surface| contrast(&mix(fraction), surface) >= 4.5);
-    // Python has an integer 1 for a text that has no 4.5:1 itself.
     first_fraction(0..=100, is_good)
-        .map_or_else(|| (colors.text.clone(), "1".into()), |fraction| (mix(fraction), float_text(fraction)))
+        .map_or_else(|| (colors.text.clone(), "1".into()), |fraction| (mix(fraction), fraction.to_string()))
 }
 
 fn selectors(scope: &str, parts: &[&str]) -> String {
@@ -111,7 +110,6 @@ impl BoardCss<'_> {
         matches!(self.colors, BoardColors::Custom(_))
     }
 
-    /// `f"{size * scale:g}"`
     fn scaled(&self, size: f64) -> String {
         format_general(size * self.text_scale)
     }
@@ -573,7 +571,7 @@ tooltip.background {{ background-color: @popover_bg_color; color: @popover_fg_co
         let [quiet_title, quiet_caption, limited, limited_hover] = if is_custom {
             [quiet_title, caption_tone, limited, limited_hover]
         } else {
-            [&float_text(title_fraction), &float_text(caption_fraction), &limited_fraction, &hover_fraction]
+            [&title_fraction.to_string(), &caption_fraction.to_string(), &limited_fraction, &hover_fraction]
                 .map(|text| window_mix(text))
         };
         let quiet_ink = if is_custom { &palette.muted } else { &palette.text };

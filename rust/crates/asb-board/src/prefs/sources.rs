@@ -517,11 +517,7 @@ impl ProfileRow {
 
     fn is_shown(&self, source: &Row, app: Option<&Row>, is_bridge_known: bool) -> bool {
         self.shown.borrow().as_ref().is_some_and(|(shown_source, shown_app, was_known)| {
-            let is_same_app = match (shown_app, app) {
-                (Some(shown), Some(app)) => py::equal_maps(shown, app),
-                (shown, app) => shown.is_none() && app.is_none(),
-            };
-            is_same_app && *was_known == is_bridge_known && py::equal_maps(shown_source, source)
+            shown_app.as_ref() == app && *was_known == is_bridge_known && shown_source == source
         })
     }
 
@@ -1527,8 +1523,5 @@ impl Editor for AppSourcesEditor {
 
 /// The values that the dialog can edit are equal. Two missing profiles are equal too.
 fn is_same_profile(a: Option<&Row>, b: Option<&Row>) -> bool {
-    match (a, b) {
-        (Some(a), Some(b)) => source_edit_values(a).iter().zip(&source_edit_values(b)).all(|(a, b)| py::equals(a, b)),
-        (a, b) => a.is_none() && b.is_none(),
-    }
+    a.map(source_edit_values) == b.map(source_edit_values)
 }

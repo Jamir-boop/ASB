@@ -25,6 +25,7 @@ use asb_board::logic::phone_text::{
 use asb_board::logic::py;
 use asb_board::logic::row::Row;
 use asb_board::net::cli::{features_valid, launcher_address};
+use asb_core::js;
 use regex::Regex;
 use serde_json::{Value, json};
 
@@ -32,7 +33,7 @@ const NOW: f64 = 1_797_900_000_000.0;
 
 static VALUES: LazyLock<Value> = LazyLock::new(|| {
     let file = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/board-text.json");
-    py::json_loads(&std::fs::read_to_string(file).unwrap()).unwrap()
+    js::parse(&std::fs::read_to_string(file).unwrap()).unwrap()
 });
 
 /// Runs `check` for each row of a table, and fails with every row whose result differs.
@@ -43,7 +44,9 @@ fn check_rows(table: &str, rows: &[Value], check: impl Fn(&[Value]) -> Vec<(Valu
         .iter()
         .flat_map(|row| {
             let results = check(row.as_array().unwrap());
-            results.into_iter().filter(|(got, wanted)| got != wanted).map(move |(got, wanted)| (row, got, wanted))
+            // A whole number is an integer in the file.
+            let results = results.into_iter().map(|(got, wanted)| (js::parse(&got.to_string()).unwrap(), wanted));
+            results.filter(|(got, wanted)| got != wanted).map(move |(got, wanted)| (row, got, wanted))
         })
         .map(|(row, got, wanted)| format!("{}\n  got    {}\n  wanted {}", cut(row), cut(&got), cut(&wanted)))
         .collect();

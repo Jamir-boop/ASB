@@ -11,14 +11,14 @@ mod usage;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use asb_board::logic::py;
 use asb_board::logic::row::Row;
+use asb_core::js;
 use serde_json::Value;
 
 /// A file of the made-up data of the baseline tests
 fn sample(name: &str) -> Value {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../test/fixtures/activity");
-    py::json_loads(&std::fs::read_to_string(folder.join(name)).unwrap()).unwrap()
+    js::parse(&std::fs::read_to_string(folder.join(name)).unwrap()).unwrap()
 }
 
 fn row(value: &Value) -> &Row {

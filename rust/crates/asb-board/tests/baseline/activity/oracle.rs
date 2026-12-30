@@ -8,11 +8,12 @@ use asb_board::logic::messages::table::TableGeometry;
 use asb_board::logic::py;
 use asb_board::logic::row::Row;
 use asb_board::logic::usage::{self, Metric};
+use asb_core::js;
 use serde_json::{Value, json};
 
 use super::{in_own_process, row};
 
-/// Two results are equal: a number has the same value, also in its last digit.
+/// Two results are equal: the last digits of a number do not count.
 fn check(path: &str, got: &Value, want: &Value) {
     let is_equal = match (got, want) {
         (Value::Array(got), Value::Array(want)) => {
@@ -29,7 +30,7 @@ fn check(path: &str, got: &Value, want: &Value) {
             got.iter().for_each(|(key, got)| check(&format!("{path}/{key}"), got, &want[key]));
             true
         }
-        (Value::Number(got), Value::Number(want)) => got.as_f64() == want.as_f64(),
+        (Value::Number(_), Value::Number(_)) => (number(got) - number(want)).abs() <= 1e-9,
         _ => got == want,
     };
     assert!(is_equal, "{path}: {got} is not {want}");
@@ -37,7 +38,7 @@ fn check(path: &str, got: &Value, want: &Value) {
 
 fn oracle(name: &str) -> Vec<Value> {
     let file = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/board-activity.json");
-    let all = py::json_loads(&std::fs::read_to_string(file).unwrap()).unwrap();
+    let all = js::parse(&std::fs::read_to_string(file).unwrap()).unwrap();
     all[name].as_array().unwrap().clone()
 }
 

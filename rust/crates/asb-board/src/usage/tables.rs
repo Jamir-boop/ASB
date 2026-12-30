@@ -12,7 +12,6 @@ use super::window::{UsageWindow, call};
 use super::{app_mark, machine_dot, section_heading, silent_text, text};
 use crate::logic::activity_text::{ActivityPalette, activity_app_label};
 use crate::logic::messages::window::px;
-use crate::logic::usage::number::Number;
 use crate::logic::usage::parts::BarSegment;
 use crate::logic::usage::tables::{
     Cell, MachinesKey, ModelPlan, SessionPlan, SessionsKey, ShareCell, Slots, Table, breakable_model, columns, head,
@@ -80,7 +79,7 @@ fn share_bar(palette: &ActivityPalette, scale: f64) -> UsageBar {
 }
 
 fn whole_segment(color: &str) -> [BarSegment; 1] {
-    [BarSegment { value: Number::Int(1), color: color.into(), tip: None }]
+    [BarSegment { value: 1.0, color: color.into(), tip: None }]
 }
 
 fn table_head(table: Table, cell: Cell, look: &Look) -> gtk::Widget {

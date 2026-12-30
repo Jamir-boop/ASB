@@ -101,20 +101,15 @@ pub const MESSAGE_PERIODS: [(&str, &str); 3] = [("24h", "24 hours"), ("7d", "7 d
 pub const USAGE_PERIODS: [(&str, &str); 5] =
     [("24h", "24 hours"), ("7d", "7 days"), ("30d", "30 days"), ("90d", "90 days"), ("all", "All time")];
 
-/// `f"{n:,}"` of an `int` or a `float`: a group member can send a count with a fraction.
+/// A count with a `,` between its thousands. A group member can send one with a fraction.
 pub fn format_count(n: impl Into<Value>) -> String {
-    let text = py::repr(&n.into());
-    // `group_thousands` would count the exponent as digits.
-    if text.contains('e') { text } else { py::group_thousands(&text) }
-}
-
-/// `f"{value:.{digits}f}"`: std writes `NaN`.
-fn fixed(value: f64, digits: usize) -> String {
-    if value.is_nan() { "nan".into() } else { format!("{value:.digits$}") }
+    let n = n.into();
+    let text = n.as_f64().map_or_else(|| n.to_string(), |n| n.to_string());
+    py::group_thousands(&text)
 }
 
 pub fn format_cost(usd: Option<f64>) -> String {
-    usd.map_or_else(|| "Unpriced".into(), |usd| format!("${}", py::group_thousands(&fixed(usd, 2))))
+    usd.map_or_else(|| "Unpriced".into(), |usd| format!("${}", py::group_thousands(&format!("{usd:.2}"))))
 }
 
 pub fn format_tokens(n: f64) -> String {
@@ -135,7 +130,7 @@ pub fn format_tokens(n: f64) -> String {
 }
 
 pub fn format_share(fraction: f64) -> String {
-    format!("{}%", fixed(fraction * 100.0, 1))
+    format!("{:.1}%", fraction * 100.0)
 }
 
 // English names do not follow the locale.
@@ -244,7 +239,7 @@ pub fn usage_bucket_progress(buckets: &Buckets, now_ms: Option<f64>) -> String {
     let (Some(&start_ms), Some(now_ms)) = (buckets.starts_ms.last(), now_ms) else { return String::new() };
     let start = local_time(start_ms);
     let days = local_day(now_ms) - local_day(start_ms);
-    let elapsed = |unit_ms: f64| py::floor_div(now_ms - start_ms, unit_ms) as i64;
+    let elapsed = |unit_ms: f64| ((now_ms - start_ms) / unit_ms).floor() as i64;
     let (word, done, total) = match buckets.unit.as_str() {
         "hour" => ("minute", elapsed(60_000.0), 60),
         "day" => {

@@ -1,7 +1,6 @@
 //! Curves by points
 
 use super::light::bezier_point;
-use super::usage::number::{self, Number};
 
 /// A place in px: x, y.
 pub type Point = (f64, f64);
@@ -10,9 +9,9 @@ pub fn distance(a: Point, b: Point) -> f64 {
     (a.0 - b.0).hypot(a.1 - b.1)
 }
 
-/// `sum(values)` of floats
+/// `Iterator::sum` of no value can be -0.0, which shows as `-0`.
 pub fn sum(values: impl IntoIterator<Item = f64>) -> f64 {
-    number::sum(values.into_iter().map(Number::Float)).float()
+    values.into_iter().fold(0.0, |a, b| a + b)
 }
 
 /// A line through points on a curve, with the length up to each point, for positions by arc length.

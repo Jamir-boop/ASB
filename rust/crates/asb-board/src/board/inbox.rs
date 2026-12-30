@@ -190,12 +190,5 @@ impl SwitchboardWindow {
 
 /// The `==` of two dicts by label: the order does not count.
 fn is_same_inbox(waiting: &[Row], known: &[Row]) -> bool {
-    waiting.len() == known.len()
-        && waiting.iter().all(|account| {
-            known.iter().any(|known| {
-                known.get("label") == account.get("label")
-                    && known.len() == account.len()
-                    && account.iter().all(|(key, value)| known.get(key).is_some_and(|known| py::equals(known, value)))
-            })
-        })
+    waiting.len() == known.len() && waiting.iter().all(|account| known.contains(account))
 }

@@ -21,7 +21,6 @@ use crate::logic::cards::panel::Press;
 use crate::logic::cards::times::{mute_done, now_ms};
 use crate::logic::cards::{MORE_ID, attention_indicator, attention_signature, ignore_discard_after_read};
 use crate::logic::layout_file::BoardView;
-use crate::logic::py;
 use crate::logic::row::{Row, RowRead};
 use crate::net::request::{Method, Reply, RequestError};
 use crate::ui::host::Card;
@@ -89,8 +88,7 @@ impl Origin {
     /// The card shows the session still, and its attention did not change.
     fn is_same(&self, current: Option<&gtk::Widget>) -> bool {
         let Some(now) = current.filter(|current| **current == self.widget).and_then(Self::of) else { return false };
-        now.read_generation == self.read_generation
-            && now.attention.iter().zip(&self.attention).all(|(now, old)| py::equals(now, old))
+        now.read_generation == self.read_generation && now.attention == self.attention
     }
 }
 

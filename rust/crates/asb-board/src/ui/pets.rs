@@ -217,7 +217,7 @@ impl PetTile {
         let elapsed = self.chosen_at().filter(|_| is_moving).map(|at| now - at);
         let hovered = (is_moving && self.imp().is_hovered.get()).then(|| now - self.hover_at());
         if self.name() == "off" {
-            let time = elapsed.filter(|time| *time < 700.0).or(hovered.map(|time| py::floor_rem(time, 1200.0)));
+            let time = elapsed.filter(|time| *time < 700.0).or(hovered.map(|time| time.rem_euclid(1200.0)));
             draw_light(snapshot, width, time.filter(|time| *time < 700.0), &color);
             return;
         }

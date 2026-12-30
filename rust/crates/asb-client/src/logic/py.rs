@@ -19,98 +19,16 @@ pub mod time;
 use std::borrow::Cow;
 
 use asb_core::js::{self, LocalFields};
-use serde_json::{Map, Number, Value};
+use serde_json::{Map, Value};
 
 /// `round(value)`: a half goes to the even number. Python refuses NaN and the infinities, and that is for the caller.
 pub fn round_half_even(value: f64) -> i64 {
     value.round_ties_even() as i64
 }
 
-/// `round(value, digits)`
-pub fn round_digits(value: f64, digits: usize) -> f64 {
-    format!("{value:.digits$}").parse().unwrap_or(value)
-}
-
-/// `a // b` of floats. `(a / b).floor()` is wrong, because the division rounds: `1.0 // 0.1` is 9. Python refuses a zero as `b`, and that is
-/// for the caller.
-pub fn floor_div(a: f64, b: f64) -> f64 {
-    floor_div_rem(a, b).0
-}
-
-/// `a % b` of floats: the result has the sign of `b`, also a zero, which `rem_euclid` does not do.
-pub fn floor_rem(a: f64, b: f64) -> f64 {
-    floor_div_rem(a, b).1
-}
-
-fn floor_div_rem(a: f64, b: f64) -> (f64, f64) {
-    let mut rest = a % b;
-    let mut quotient = (a - rest) / b;
-    if rest == 0.0 {
-        rest = 0f64.copysign(b);
-    } else if (rest < 0.0) != (b < 0.0) {
-        rest += b;
-        quotient -= 1.0;
-    }
-    if quotient == 0.0 {
-        return (0f64.copysign(a / b), rest);
-    }
-    // The quotient is a whole number, except for the error of the division.
-    let whole = quotient.floor();
-    (if quotient - whole > 0.5 { whole + 1.0 } else { whole }, rest)
-}
-
-/// `f"{value:g}"`, which is also `f"{value:.6g}"`.
+/// At most four decimals, for a size in CSS and the axis of a chart.
 pub fn format_general(value: f64) -> String {
-    if !value.is_finite() {
-        return non_finite_text(value).into();
-    }
-    let scientific = format!("{value:.5e}");
-    let (mantissa, exponent) = split_exponent(&scientific);
-    if (-4..6).contains(&exponent) {
-        without_end_zeros(&format!("{value:.*}", (5 - exponent) as usize)).into()
-    } else {
-        with_exponent(without_end_zeros(mantissa), exponent)
-    }
-}
-
-/// `repr(value)`, which is also `str(value)`, `f"{value}"`, and the text in JSON.
-pub fn float_text(value: f64) -> String {
-    if !value.is_finite() {
-        return non_finite_text(value).into();
-    }
-    let shortest = format!("{value:e}");
-    let decimals = split_exponent(&shortest).0.bytes().filter(u8::is_ascii_digit).count() - 1;
-    // Of two equally near texts Python takes the one with the even digit, and std does not. Some powers of two do not read back from it.
-    let even = format!("{value:.decimals$e}");
-    let (mantissa, exponent) = split_exponent(if even.parse() == Ok(value) { &even } else { &shortest });
-    if (-4..16).contains(&exponent) {
-        format!("{value:.*}", (decimals as i32 - exponent).max(1) as usize)
-    } else {
-        with_exponent(mantissa, exponent)
-    }
-}
-
-fn non_finite_text(value: f64) -> &'static str {
-    if value.is_nan() {
-        "nan"
-    } else if value > 0.0 {
-        "inf"
-    } else {
-        "-inf"
-    }
-}
-
-fn split_exponent(text: &str) -> (&str, i32) {
-    let (mantissa, exponent) = text.split_once('e').unwrap_or((text, "0"));
-    (mantissa, exponent.parse().unwrap_or(0))
-}
-
-fn with_exponent(mantissa: &str, exponent: i32) -> String {
-    format!("{mantissa}e{}{:02}", if exponent < 0 { '-' } else { '+' }, exponent.abs())
-}
-
-fn without_end_zeros(text: &str) -> &str {
-    if text.contains('.') { text.trim_end_matches('0').trim_end_matches('.') } else { text }
+    ((value * 1e4).round() / 1e4).to_string()
 }
 
 /// The `,` of a number format: `group_thousands(&n.to_string())` is `f"{n:,}"`, and `group_thousands(&format!("{x:.2}"))` is `f"{x:,.2f}"`.
@@ -287,43 +205,6 @@ pub fn is_int(value: &Value) -> bool {
     }
 }
 
-/// `a == b` of two JSON values: `1`, `1.0`, and `true` are equal, and the order of the keys does not count.
-pub fn equals(a: &Value, b: &Value) -> bool {
-    if let (Value::Number(a), Value::Number(b)) = (a, b)
-        && a == b
-    {
-        return true;
-    }
-    let number = |value: &Value| value.as_bool().map(f64::from).or_else(|| float_of(value));
-    match (number(a), number(b)) {
-        // Two integers can differ and have the same float.
-        (Some(a_float), Some(b_float)) => match (integer(a), integer(b)) {
-            (Some(a), Some(b)) => a == b,
-            _ => a_float == b_float,
-        },
-        (None, None) => match (a, b) {
-            (Value::Array(a), Value::Array(b)) => a.len() == b.len() && a.iter().zip(b).all(|(a, b)| equals(a, b)),
-            (Value::Object(a), Value::Object(b)) => equal_maps(a, b),
-            _ => a == b,
-        },
-        _ => false,
-    }
-}
-
-/// [`equals`] of two objects
-pub fn equal_maps(a: &Map<String, Value>, b: &Map<String, Value>) -> bool {
-    a.len() == b.len() && a.iter().all(|(key, a)| b.get(key).is_some_and(|b| equals(a, b)))
-}
-
-/// The exact value of an integer, a bool, or a float with a whole number, in decimal digits
-fn integer(value: &Value) -> Option<String> {
-    match value {
-        Value::Bool(value) => Some(i32::from(*value).to_string()),
-        _ if is_int(value) => Some(special_number(value).map_or_else(|| value.to_string(), str::to_owned)),
-        _ => float_of(value).filter(|value| value.fract() == 0.0).map(|value| format!("{:.0}", value + 0.0)),
-    }
-}
-
 /// The truth value of a JSON value: an empty list and an empty object are false, unlike in JavaScript.
 pub fn truthy(value: &Value) -> bool {
     match value {
@@ -354,7 +235,7 @@ pub fn repr(value: &Value) -> String {
         Value::Null => "None".into(),
         Value::Bool(true) => "True".into(),
         Value::Bool(false) => "False".into(),
-        Value::Number(number) => json_number(number),
+        Value::Number(number) => number.to_string(),
         Value::String(text) => repr_text(text),
         Value::Array(items) => format!("[{}]", items.iter().map(repr).collect::<Vec<_>>().join(", ")),
         Value::Object(map) => {
@@ -878,7 +759,7 @@ impl JsonWriter {
         match value {
             Value::Null => self.out.push_str("null"),
             Value::Bool(value) => self.out.push_str(if *value { "true" } else { "false" }),
-            Value::Number(number) => self.out.push_str(&json_number(number)),
+            Value::Number(number) => self.out.push_str(&number.to_string()),
             Value::String(text) => self.string(text),
             Value::Array(items) => {
                 self.out.push('[');
@@ -934,13 +815,6 @@ impl JsonWriter {
                 }
             }
         }
-    }
-}
-
-fn json_number(number: &Number) -> String {
-    match number.as_f64() {
-        Some(value) if number.is_f64() => float_text(value),
-        _ => number.to_string(),
     }
 }
 

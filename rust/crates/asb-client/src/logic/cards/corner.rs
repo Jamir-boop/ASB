@@ -85,7 +85,7 @@ pub struct CornerButtons {
     pub hover: Option<HoverButtons>,
 }
 
-/// The values that decide if the buttons need an update. Compare two of them with `py::equals`.
+/// The values that decide if the buttons need an update.
 pub fn corner_signature(row: &Row, state: &CornerState) -> Value {
     let value = |key: &str| row.get(key).cloned().unwrap_or_default();
     let copy = card_copy(row, state.copy_kind);

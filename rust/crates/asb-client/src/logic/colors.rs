@@ -156,10 +156,10 @@ pub fn contrast_floor(color: &str, ink: &str, surface: &str, minimum: f64) -> St
 pub fn accent_guard(color: &str, accent: &str, window: &str) -> String {
     let lab @ (lightness, a, b) = oklab(color);
     let accent_lab @ (accent_lightness, accent_a, accent_b) = oklab(accent);
-    let hue_of = |a: f64, b: f64| py::floor_rem(b.atan2(a).to_degrees(), 360.0);
+    let hue_of = |a: f64, b: f64| b.atan2(a).to_degrees().rem_euclid(360.0);
     let (chroma, accent_chroma) = (a.hypot(b), accent_a.hypot(accent_b));
     let hue = hue_of(a, b);
-    let hues = (py::floor_rem(hue - hue_of(accent_a, accent_b) + 180.0, 360.0) - 180.0).abs();
+    let hues = ((hue - hue_of(accent_a, accent_b) + 180.0).rem_euclid(360.0) - 180.0).abs();
     let distance = |a: Lab, b: Lab| (a.0 - b.0).hypot(a.1 - b.1).hypot(a.2 - b.2);
     let similar = chroma >= 0.04 && accent_chroma >= 0.04 && hues < 30.0 && contrast(color, accent) < 1.5;
     let near = distance(lab, accent_lab) < 0.09;

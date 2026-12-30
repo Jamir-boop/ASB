@@ -6,7 +6,6 @@ use std::fmt::Write;
 use serde_json::Value;
 
 use super::chart::ChartSeries;
-use super::number::{Number, sum};
 use super::parts::BarSegment;
 use super::round::{RING_SIZE, RingArc};
 use super::{
@@ -19,6 +18,7 @@ use crate::logic::activity_text::{
     format_cost, format_share, format_tokens, machine_last_report, machine_state_text,
 };
 use crate::logic::colors::{accent_guard, contrast_floor};
+use crate::logic::curve::sum;
 use crate::logic::messages::objects;
 use crate::logic::messages::window::px;
 use crate::logic::py;
@@ -68,17 +68,17 @@ impl Metric {
         }
     }
 
-    pub fn show(self, value: Number) -> String {
+    pub fn show(self, value: f64) -> String {
         match self {
-            Self::Cost => format_cost(Some(value.float())),
-            Self::Tokens => format_tokens(value.float()),
+            Self::Cost => format_cost(Some(value)),
+            Self::Tokens => format_tokens(value),
         }
     }
 }
 
 /// The part of a total, 0 for no total
-pub(super) fn part_of(value: Number, total: Number) -> f64 {
-    if total == Number::ZERO { 0.0 } else { value.ratio(total) }
+pub(super) fn part_of(value: f64, total: f64) -> f64 {
+    if total == 0.0 { 0.0 } else { value / total }
 }
 
 /// The app data color; Other has 3:1 or more on the window. A color too close to the accent moves in lightness.
@@ -218,8 +218,7 @@ pub fn open_folds(choices: [Option<bool>; 3], width: Width) -> [bool; 3] {
 pub fn is_same_but_time(data: &Row, previous: &Row) -> bool {
     let count = |row: &Row| row.len() - usize::from(row.contains_key("nowMs"));
     let mut rest = data.iter().filter(|(key, _)| *key != "nowMs");
-    count(data) == count(previous)
-        && rest.all(|(key, value)| previous.get(key).is_some_and(|known| py::equals(value, known)))
+    count(data) == count(previous) && rest.all(|(key, value)| previous.get(key).is_some_and(|known| value == known))
 }
 
 /// What the toolbar shows of the scan of the logs
@@ -234,7 +233,7 @@ pub struct ScanPlan {
 
 pub fn scan_plan(data: &Row) -> ScanPlan {
     let scan = data.get("scan").and_then(Value::as_object);
-    let count = |key| scan.and_then(|scan| scan.get(key)).and_then(Number::of).unwrap_or(Number::ZERO);
+    let count = |key| scan.and_then(|scan| scan.get(key)).and_then(Value::as_f64).unwrap_or(0.0);
     let (text, files) = (usage_scan_text(scan), count("files"));
     let prices = data.get("prices").and_then(Value::as_object);
     let is_loading = prices.is_some_and(|prices| prices.text("status") == "loading");
@@ -265,15 +264,8 @@ pub fn machines_on(ids: BTreeSet<String>, off: &BTreeSet<String>) -> BTreeSet<St
 }
 
 /// The text scale, and the ID, the name, the state, and the last report of each machine: another key makes the checks of the filter again.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ChipKey(f64, Vec<[Value; 4]>);
-
-impl PartialEq for ChipKey {
-    fn eq(&self, other: &Self) -> bool {
-        let is_same = |(a, b): (&[Value; 4], &[Value; 4])| a.iter().zip(b).all(|(a, b)| py::equals(a, b));
-        self.0 == other.0 && self.1.len() == other.1.len() && self.1.iter().zip(&other.1).all(is_same)
-    }
-}
 
 impl ChipKey {
     pub fn new(scale: f64, machines: &[&Row]) -> Self {
@@ -331,7 +323,7 @@ pub struct RingPlan {
 }
 
 /// `Desk · Codex: $1.00, 50.0% of Desk`
-fn segment_tip(machine: &MachineUsage, app: &str, value: Number, metric: Metric) -> String {
+fn segment_tip(machine: &MachineUsage, app: &str, value: f64, metric: Metric) -> String {
     let (name, share) = (&machine.name, format_share(part_of(value, machine.value)));
     format!("{name} · {}: {}, {share} of {name}", activity_app_label(app), metric.show(value))
 }
@@ -365,7 +357,7 @@ pub fn ring_plan(
         arcs.push(RingArc {
             id,
             label: arc.label,
-            value: arc.value.float(),
+            value: arc.value,
             value_text,
             r0: arc.inner,
             r1: arc.outer,
@@ -444,7 +436,7 @@ pub struct RowPlan {
 }
 
 struct RowValue {
-    value: Option<Number>,
+    value: Option<f64>,
     share: Option<f64>,
     note: Option<&'static str>,
     tooltip: Option<String>,
@@ -480,7 +472,7 @@ pub fn overview_rows(view: &UsageView, palette: &ActivityPalette) -> [Vec<RowPla
         let (mut segments, mut split) = (Vec::new(), Vec::new());
         for app in row_apps() {
             let value = machine.app(app).value(metric);
-            if value > Number::ZERO {
+            if value > 0.0 {
                 split.push(format!("{} {}", activity_app_label(app), metric.show(value)));
                 let tip = Some(segment_tip(machine, app, value, metric));
                 segments.push(BarSegment { value, color: app_color(palette, app), tip });
@@ -494,7 +486,7 @@ pub fn overview_rows(view: &UsageView, palette: &ActivityPalette) -> [Vec<RowPla
         RowPlan { machine: Some(line), ..row }
     };
     let machines = view.machines.iter().map(machine_row).collect();
-    let one = |value: Number, color: String| vec![BarSegment { value, color, tip: None }];
+    let one = |value: f64, color: String| vec![BarSegment { value, color, tip: None }];
     let apps = view.apps.iter().map(|app| {
         let (note, tooltip) = usage_app_value(&app.amount, metric);
         let number = RowValue { value: Some(app.value), share: Some(app.share), note, tooltip };
@@ -503,7 +495,7 @@ pub fn overview_rows(view: &UsageView, palette: &ActivityPalette) -> [Vec<RowPla
     });
     let makers = view.makers.iter().map(|maker| {
         let number = RowValue { value: maker.value, share: maker.share, note: None, tooltip: None };
-        let segments = one(maker.value.unwrap_or(Number::ZERO), palette.accent.clone());
+        let segments = one(maker.value.unwrap_or(0.0), palette.accent.clone());
         RowPlan::new(&maker.id, &maker.id, number, segments, metric)
     });
     [machines, apps.collect(), makers.collect()]
@@ -557,7 +549,7 @@ pub fn chart_series(view: &UsageView, split: Split, palette: &ActivityPalette) -
     row_apps().into_iter().filter(is_shown).map(series).collect()
 }
 
-pub fn chart_bars(view: &UsageView, split: Split) -> Vec<HashMap<String, Number>> {
+pub fn chart_bars(view: &UsageView, split: Split) -> Vec<HashMap<String, f64>> {
     let bars = view.bars.iter().map(|bar| match split {
         Split::App => bar.apps.iter().map(|(app, value)| (String::from(*app), *value)).collect(),
         Split::Machine => bar.machines.clone(),
@@ -585,10 +577,10 @@ pub struct BlockPlan {
 
 pub fn totals_plan(view: &UsageView, palette: &ActivityPalette) -> TotalsPlan {
     let ramp = usage_token_ramp(&palette.accent, &palette.win);
-    let block = |values: [Number; 4], metric: Metric| {
+    let block = |values: [f64; 4], metric: Metric| {
         let total = sum(values);
-        let segment = |(value, color): (Number, &String)| BarSegment { value, color: color.clone(), tip: None };
-        let line = |value: Number| (metric.show(value), format_share(part_of(value, total)));
+        let segment = |(value, color): (f64, &String)| BarSegment { value, color: color.clone(), tip: None };
+        let line = |value: f64| (metric.show(value), format_share(part_of(value, total)));
         BlockPlan {
             segments: values.into_iter().zip(&ramp).map(segment).collect(),
             lines: values.into_iter().map(line).collect(),

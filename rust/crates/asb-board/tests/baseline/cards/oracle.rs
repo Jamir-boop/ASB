@@ -15,10 +15,10 @@ use asb_board::logic::colors::*;
 use asb_board::logic::filters::*;
 use asb_board::logic::layout_file::*;
 use asb_board::logic::pets::*;
-use asb_board::logic::py;
 use asb_board::logic::row::Row;
 use asb_board::logic::tooltip::*;
 use asb_board::logic::zoom::*;
+use asb_core::js;
 use asb_core::platform::Platform;
 use serde_json::{Value, json};
 
@@ -26,8 +26,7 @@ use super::NOW;
 
 static VALUES: LazyLock<Value> = LazyLock::new(|| {
     let file = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/board-cards.json");
-    // This reader keeps 1.0 as a float.
-    py::json_loads(&std::fs::read_to_string(file).unwrap()).unwrap()
+    js::parse(&std::fs::read_to_string(file).unwrap()).unwrap()
 });
 
 /// A result and the wanted one

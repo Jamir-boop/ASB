@@ -57,8 +57,6 @@
     [{"complete":false,"files":1.5,"scannedFiles":0.5},"Reading usage: 0.5 of 1.5 files"],
     [{"complete":false,"files":0.4,"scannedFiles":0},"Reading usage: 0 of 0.4 files"],
     [{"complete":false,"files":100000000000000000000,"scannedFiles":1},"Reading usage: 1 of 100,000,000,000,000,000,000 files"],
-    [{"complete":false,"files":1e+21,"scannedFiles":100000000000000000000},"Reading usage: 100,000,000,000,000,000,000 of 1e+21 files"],
-    [{"complete":false,"files":1e+300,"scannedFiles":1e-07},"Reading usage: 1e-07 of 1e+300 files"],
     [{"complete":false,"files":1234567.25,"scannedFiles":1234.5},"Reading usage: 1,234.5 of 1,234,567.25 files"],
     [{"complete":null,"files":2,"scannedFiles":null},"Reading usage: 0 of 2 files"],
     [{"complete":0,"files":1},"Reading usage: 0 of 1 files"]

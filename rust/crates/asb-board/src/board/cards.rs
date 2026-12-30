@@ -855,9 +855,8 @@ impl SwitchboardWindow {
         let Some(card) = Card::of(widget) else { return };
         let (view, old) = (self.state().layout.borrow().view, card.row.borrow().clone());
         let (is_new, is_other_view) = (card.view.get().is_none(), card.view.get() != Some(view));
-        let is_equal = || {
-            Rc::ptr_eq(&old, row) || py::equal_maps(&old, row) && source_marker_color(&old) == source_marker_color(row)
-        };
+        let is_equal =
+            || Rc::ptr_eq(&old, row) || *old == **row && source_marker_color(&old) == source_marker_color(row);
         if !is_other_view && is_equal() {
             self.update_drawer_style(widget);
             return;
@@ -867,11 +866,8 @@ impl SwitchboardWindow {
             Some(RowMark::Question | RowMark::Alert | RowMark::Dot | RowMark::Stop)
         );
         let value = |row: &Row, key: &str| row.get(key).cloned().unwrap_or_default();
-        let is_other = |key: &str| !py::equals(&value(&old, key), &value(row, key));
-        let has_other_attention = || {
-            let (old, new) = (attention_signature(&old), attention_signature(row));
-            !old.iter().zip(&new).all(|(old, new)| py::equals(old, new))
-        };
+        let is_other = |key: &str| value(&old, key) != value(row, key);
+        let has_other_attention = || attention_signature(&old) != attention_signature(row);
         if is_other_view || (has_mark || is_other("discardResult")) && has_other_attention() {
             self.clear_read_feedback(widget);
         }

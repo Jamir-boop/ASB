@@ -4,7 +4,6 @@ use super::window::{Look, MachineDot, Width};
 use super::{Metric, ModelUsage, SessionRow, SessionsSection, UsageView};
 use crate::logic::activity_text::{ActivityPalette, activity_app_label, format_cost, format_share, format_tokens};
 use crate::logic::colors::{contrast_floor, mix_color};
-use crate::logic::usage::number::Number;
 
 /// What a column shows
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -86,8 +85,8 @@ pub struct CostCell {
 }
 
 impl CostCell {
-    fn new(cost: Option<Number>) -> Self {
-        Self { text: format_cost(cost.map(Number::float)), is_number: cost.is_some() }
+    fn new(cost: Option<f64>) -> Self {
+        Self { text: format_cost(cost), is_number: cost.is_some() }
     }
 }
 
@@ -129,7 +128,7 @@ pub fn model_plan(model: &ModelUsage, view: &UsageView) -> ModelPlan {
         model: model.model.clone(),
         app: model.app,
         cost: CostCell::new(model.cost),
-        tokens: format_tokens(model.tokens.float()),
+        tokens: format_tokens(model.tokens),
         slots: view.machines.iter().map(slot).collect(),
         share: model.share.map(|share| ShareCell::new(share, view.metric)),
     }
@@ -161,7 +160,7 @@ pub fn machines_key(view: &UsageView, scale: f64) -> MachinesKey {
 }
 
 /// The part of a session that counts in a key. As in 1.26.0, a change of only its share does not.
-type SessionKey = (String, &'static str, String, Option<String>, [Number; 3], bool);
+type SessionKey = (String, &'static str, String, Option<String>, [f64; 3], bool);
 
 /// The Sessions table is built again only for another key.
 #[derive(Clone, Debug, PartialEq)]
@@ -214,7 +213,7 @@ fn rest_color(palette: &ActivityPalette) -> String {
 
 pub fn session_plans(section: &SessionsSection, view: &UsageView, look: &Look) -> Vec<SessionPlan> {
     let (palette, metric) = (look.palette, look.metric);
-    let sentence = |facts: &[&str], value: Number, share: f64| {
+    let sentence = |facts: &[&str], value: f64, share: f64| {
         let end = [metric.show(value), share_text(share, metric)];
         facts.iter().copied().chain(end.iter().map(String::as_str)).collect::<Vec<_>>().join(", ")
     };
@@ -222,7 +221,7 @@ pub fn session_plans(section: &SessionsSection, view: &UsageView, look: &Look) -
     for row in &section.0 {
         let Some(machine) = view.machines.get(row.machine).map(MachineDot::of) else { continue };
         // A session with no priced tokens reads Unpriced, dim, as an unpriced model in the Models table.
-        let is_unpriced = row.is_unpriced && row.cost == Number::ZERO;
+        let is_unpriced = row.is_unpriced && row.cost == 0.0;
         plans.push(SessionPlan {
             sentence: sentence(&[&row.title, activity_app_label(row.app), &machine.name], row.value, row.share),
             title: row.title.clone(),
@@ -231,7 +230,7 @@ pub fn session_plans(section: &SessionsSection, view: &UsageView, look: &Look) -
             share: ShareCell::new(row.share, metric),
             bar_color: palette.accent.clone(),
             cost: CostCell::new((!is_unpriced).then_some(row.cost)),
-            tokens: format_tokens(row.tokens.float()),
+            tokens: format_tokens(row.tokens),
             more: None,
         });
     }
@@ -245,7 +244,7 @@ pub fn session_plans(section: &SessionsSection, view: &UsageView, look: &Look) -
             share: ShareCell::new(other.share, metric),
             bar_color: rest_color(palette),
             cost: CostCell::new(Some(other.cost)),
-            tokens: format_tokens(other.tokens.float()),
+            tokens: format_tokens(other.tokens),
             more: (other.next > 0).then(|| format!("Show {} more session{plural}", other.next)),
         });
     }

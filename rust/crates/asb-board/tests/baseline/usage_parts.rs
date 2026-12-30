@@ -6,10 +6,7 @@ use std::path::Path;
 
 #[cfg(unix)]
 use asb_board::logic::activity_text::Buckets;
-#[cfg(unix)]
-use asb_board::logic::py;
 use asb_board::logic::usage::chart::ChartState;
-use asb_board::logic::usage::number::Number;
 use asb_board::logic::usage::parts::{
     BarSegment, BarState, KeyChild, RowWidthsInput, facts_text_for, key_lines_allocate, key_lines_measure_horizontal,
     key_lines_measure_vertical, plain_facts, row_widths, split_facts,
@@ -36,7 +33,7 @@ fn in_zone(zone: &str, test: &str, check: impl FnOnce()) {
 }
 
 fn segment(value: f64, tip: &str) -> BarSegment {
-    BarSegment { value: Number::Float(value), color: "#d97757".into(), tip: Some(tip.into()) }
+    BarSegment { value, color: "#d97757".into(), tip: Some(tip.into()) }
 }
 
 #[test]
@@ -130,7 +127,7 @@ fn month_bucket_labels_and_tooltip_titles_are_english() {
 
         let fixture_path =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../test/fixtures/activity/usage-sample.json");
-        let sample = py::json_loads(&std::fs::read_to_string(fixture_path).unwrap()).unwrap();
+        let sample = js::parse(&std::fs::read_to_string(fixture_path).unwrap()).unwrap();
         let all_buckets = Buckets::of_reply(sample["all"]["buckets"].as_object().unwrap());
         chart.buckets = all_buckets;
         assert_eq!(chart.full_label(3), "October 2026");

@@ -16,18 +16,3 @@ fn json_loads_of_a_deep_value() {
     // The form that writes again refuses it, so nothing is lost.
     assert!(py::json_loads_lossless(&nested(1001)).is_err());
 }
-
-#[test]
-fn json_loads_keeps_the_type_of_a_number() {
-    let numbers = "[1, 1.0, true, 9223372036854775808, 18446744073709551616, -9223372036854775809, 1e20, NaN, Infinity, \"1\", {}]";
-    let value = py::json_loads(numbers).unwrap();
-    let numbers = value.as_array().unwrap();
-    let ints: Vec<_> = numbers.iter().map(py::is_int).collect();
-    assert_eq!(ints, [true, false, false, true, true, true, false, false, false, false, false]);
-    let floats: Vec<_> = numbers.iter().map(|value| py::float_of(value).map(py::float_text)).collect();
-    let expected =
-        ["1.0", "1.0", "-", "9.223372036854776e+18", "1.8446744073709552e+19", "-9.223372036854776e+18", "1e+20"];
-    let expected =
-        expected.into_iter().chain(["nan", "inf", "-", "-"]).map(|text| (text != "-").then(|| text.to_owned()));
-    assert_eq!(floats, expected.collect::<Vec<_>>());
-}

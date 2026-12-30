@@ -19,7 +19,6 @@ use crate::logic::usage::chart::{
     CHART_LABEL, CHART_TOTAL, ChartHoverChange, ChartSeries, ChartState, ChartTextSize, ChartTip, ChartViewport,
     ChartWeight, CurrentSegmentPlan, SeriesPathPlan,
 };
-use crate::logic::usage::number::Number;
 use crate::logic::usage::round::NavKey;
 use crate::ui::callback::guard;
 use crate::ui::helpers::set_accessible_label;
@@ -268,7 +267,7 @@ impl UsageChart {
     pub fn set_data(
         &self,
         series: Vec<ChartSeries>,
-        bars: Vec<HashMap<String, Number>>,
+        bars: Vec<HashMap<String, f64>>,
         buckets: Buckets,
         metric: Metric,
         animate: bool,

@@ -4,7 +4,6 @@ use super::Status;
 use crate::logic::activity_text::{ACTIVITY_STATUS_COLORS, ActivityPalette, MACHINE_HUES};
 use crate::logic::colors::{accent_guard, contrast, contrast_floor, luminance, mix_color, oklab, oklch_color};
 use crate::logic::curve::sum;
-use crate::logic::py;
 
 /// The first mix of the color into the window from a percentage up that has 3:1 on each fill, else the color.
 fn weakest_mix(win: &str, color: &str, from_percent: u32, fills: &[&str]) -> String {
@@ -60,7 +59,7 @@ pub fn message_status_text_color(palette: &ActivityPalette, status: Status) -> S
 }
 
 fn hue_of(a: f64, b: f64) -> f64 {
-    py::floor_rem(b.atan2(a).to_degrees(), 360.0)
+    b.atan2(a).to_degrees().rem_euclid(360.0)
 }
 
 /// The status word color with 4.5:1 on the surface: the OKLCH lightness moves away from the surface in steps of 0.005, with the same hue and

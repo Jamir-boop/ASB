@@ -15,7 +15,6 @@ use crate::logic::cards::corner::{CornerButton, CornerState, corner_buttons, cor
 use crate::logic::cards::times::{DRAWER_CHOICES, MUTE_CHOICES, limit_left, now_ms};
 use crate::logic::cards::{CARD_ACTION_KEYS, MORE_ID, POCKET_TAG_FADE, POCKET_TAG_START};
 use crate::logic::layout_file::BoardView;
-use crate::logic::py;
 use crate::logic::row::RowRead;
 use crate::logic::zoom::zoomed;
 use crate::ui::helpers::{c_text, label, set_accessible_label, set_css_class};
@@ -449,7 +448,7 @@ impl SwitchboardWindow {
             now_ms: now_ms(),
         };
         let signature = corner_signature(&row, &corner_state);
-        if card.action_signature.borrow().as_ref().is_some_and(|old| py::equals(old, &signature)) {
+        if card.action_signature.borrow().as_ref() == Some(&signature) {
             return;
         }
         card.action_signature.replace(Some(signature));

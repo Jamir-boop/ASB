@@ -15,6 +15,7 @@ use super::thread_list::ThreadPage;
 use super::window::{ActivitySpec, ActivityStart, ActivityWindow, ActivityWindowImpl, EscapeCursor};
 use crate::logic::activity_text::{ActivityPalette, MESSAGE_PERIODS};
 use crate::logic::messages::round_table::ProxyKey;
+use crate::logic::messages::status_colors::status_text_on;
 use crate::logic::messages::strip::StripState;
 use crate::logic::messages::thread_list::{page_step, pin_goal};
 use crate::logic::messages::threads::Thread;
@@ -26,7 +27,6 @@ use crate::logic::messages::{
     messages_view,
 };
 use crate::logic::row::{Row, RowRead};
-use crate::logic::{messages::status_colors::status_text_on, py};
 use crate::net::request::{Method, Reply, RequestError};
 use crate::ui::callback::guard;
 use crate::ui::helpers::{c_text, set_accessible_label, set_css_class};
@@ -738,7 +738,7 @@ impl MessagesWindow {
                     let error = if error.is_empty() { "Cannot load the messages.".into() } else { error };
                     window.page.error.replace(Some(error));
                 }
-                Ok(data) if shown.is_some_and(|shown| py::equal_maps(&data, &shown)) => return,
+                Ok(data) if shown.is_some_and(|shown| data == *shown) => return,
                 Ok(data) => {
                     window.page.reply.replace(Some(Rc::new(data)));
                 }

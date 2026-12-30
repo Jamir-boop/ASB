@@ -304,7 +304,7 @@ pub fn pack_columns<T>(
     column_width: i32,
     row_height: i32,
 ) -> PackedColumns<'_, T> {
-    let fits = |space: f64, size: i32| py::floor_div(space, f64::from(size)).max(1.0) as usize;
+    let fits = |space: f64, size: i32| (space / f64::from(size)).floor().max(1.0) as usize;
     let capacity = fits(height - 4.0, row_height);
     PackedColumns { columns: fits(width + 12.0, column_width + 12), capacity, parts: rows.chunks(capacity).collect() }
 }

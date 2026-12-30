@@ -139,8 +139,7 @@ pub fn machine_bridge_line(machine: &Row) -> String {
     // A group member can send a version that is no text.
     let expected = machine.get("expectedVersion").filter(|version| py::truthy(version));
     let part = |app: &&Row| {
-        let is_other =
-            |version: &&Value| py::truthy(version) && !expected.is_some_and(|other| is_equal(version, other));
+        let is_other = |version: &&Value| py::truthy(version) && expected != Some(*version);
         let version = app.get("version").filter(is_other);
         let installed = version.map_or_else(String::new, |version| format!(" {}", py::str_of(version)));
         format!("{}{installed} {}", app.text("label"), bridge_state(app.text("state")).phrase)
@@ -148,16 +147,6 @@ pub fn machine_bridge_line(machine: &Row) -> String {
     let parts = apps.iter().map(part).collect::<Vec<_>>().join(" · ");
     let expected = expected.map_or_else(String::new, |version| format!(" {}", py::str_of(version)));
     format!("Bridge{expected}: {parts}")
-}
-
-/// `a == b` of two versions: in Python, `1`, `1.0`, and `True` are equal, and two whole numbers above 2^53 are equal only with the same digits.
-fn is_equal(a: &Value, b: &Value) -> bool {
-    let number = |value: &Value| value.as_bool().map(f64::from).or_else(|| py::float_of(value));
-    let whole = |value: &Value, number: f64| py::repr(value).parse().unwrap_or(number as i128);
-    match (number(a), number(b)) {
-        (Some(x), Some(y)) => x == y && whole(a, x) == whole(b, y),
-        _ => a == b,
-    }
 }
 
 /// `Codex · 2 chats`: the app and the status of a profile.

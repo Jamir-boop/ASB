@@ -1,13 +1,13 @@
 //! Pure layout and geometry for the small usage widgets: `UsageBar`, `FactsLabel`, `KeyLineLayout`, and `UsageRowLayout`.
 
+use crate::logic::curve;
 use crate::logic::py;
 use crate::logic::usage::facts_lines;
-use crate::logic::usage::number::{self, Number};
 
 /// One segment of a [`BarState`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct BarSegment {
-    pub value: Number,
+    pub value: f64,
     pub color: String,
     pub tip: Option<String>,
 }
@@ -48,7 +48,7 @@ impl BarState {
 
     /// Drops segments with value 0 or less and clamps the fraction to 0..=1.
     pub fn set_segments(&mut self, segments: impl IntoIterator<Item = BarSegment>, fraction: f64) {
-        self.segments = segments.into_iter().filter(|segment| segment.value > Number::ZERO).collect();
+        self.segments = segments.into_iter().filter(|segment| segment.value > 0.0).collect();
         self.fraction = clamp_unit(fraction);
     }
 
@@ -64,11 +64,11 @@ impl BarState {
 
     /// The index of the segment under `x`, or `None`.
     pub fn segment_at(&self, width: f64, x: f64) -> Option<usize> {
-        let total = number::sum(self.segments.iter().map(|segment| segment.value)).float();
+        let total = curve::sum(self.segments.iter().map(|segment| segment.value));
         let room = self.filled(width) - (self.segments.len() as f64 - 1.0);
         let mut left = 0.0;
         for (index, segment) in self.segments.iter().enumerate() {
-            let size = if total != 0.0 { room * segment.value.float() / total } else { 0.0 };
+            let size = if total != 0.0 { room * segment.value / total } else { 0.0 };
             if left <= x && x < left + size {
                 return Some(index);
             }
@@ -85,7 +85,7 @@ impl BarState {
             let start = width.min(filled + gap);
             BarRect { x: start, width: width - start }
         });
-        let total = number::sum(self.segments.iter().map(|segment| segment.value)).float();
+        let total = curve::sum(self.segments.iter().map(|segment| segment.value));
         let room = filled - (self.segments.len() as f64 - 1.0);
         if total == 0.0 || room <= 0.0 {
             return BarLayout { track, clipped: false, segments: Vec::new() };
@@ -93,7 +93,7 @@ impl BarState {
         let mut segments = Vec::with_capacity(self.segments.len());
         let mut x = 0.0;
         for segment in &self.segments {
-            let size = room * segment.value.float() / total;
+            let size = room * segment.value / total;
             segments.push(BarRect { x, width: size });
             x += size + 1.0;
         }
