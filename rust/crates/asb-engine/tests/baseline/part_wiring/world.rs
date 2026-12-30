@@ -258,6 +258,8 @@ impl Members {
         self.group.set_server(Rc::new(board.clone()));
         self.group.start().await.unwrap();
         self.idle().await;
+        // The engine tells the board about a change of the group. Here the scan of the start can be older than the members.
+        let _ = board.server().dashboard(true).await;
     }
 
     /// Each poller waits with three timers.

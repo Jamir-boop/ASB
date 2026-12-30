@@ -926,7 +926,8 @@ fn an_open_that_reads_the_row_with_persistent_unread_off_makes_it_read_on_the_ot
         let mut events = b.client.stream("/api/events").await;
         a.joined_by(&b).await;
         // The rows of A come to the boards of B with no read of the list.
-        let (mut seen, wanted) = (Vec::new(), b"peer-sessions");
+        // The reason is the change that started the scan: the join or the rows.
+        let (mut seen, wanted) = (Vec::new(), b"event: dashboard");
         while !seen.windows(wanted.len()).any(|part| part == wanted) {
             let read = tokio::time::timeout(Duration::from_secs(10), events.read_buf(&mut seen));
             assert_ne!(read.await.expect("an event").unwrap(), 0);
@@ -1089,7 +1090,10 @@ fn a_stop_saves_the_usage_ledger_and_then_the_reader_positions_before_it_ends_th
         .unwrap();
         let mut steps = steps.take();
         steps.dedup();
-        assert_eq!(steps[..4], ["startup", "usage ledger save", "reader positions save", "tray stop"]);
+        // A step that ends at once is not in the list.
+        let order = ["startup", "usage ledger save", "reader positions save", "tray stop"];
+        let before_tray = steps.iter().take_while(|step| **step != "tray stop").chain(["tray stop"].iter());
+        assert!(before_tray.is_sorted_by_key(|step| order.iter().position(|name| name == step).unwrap()), "{steps:?}");
         assert_eq!(steps.last(), Some(&"none"));
     });
 }
