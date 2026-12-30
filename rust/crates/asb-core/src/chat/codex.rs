@@ -7,7 +7,6 @@ use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError};
 
 use regex::Regex;
 use serde_json::Value;
-use zstd::stream::raw::{Decoder, Operation};
 
 use super::ChatError;
 use super::page::{
@@ -15,6 +14,7 @@ use super::page::{
     peer_header, peer_turn, position_tag, read_file_page, text_lines, time_of,
 };
 use crate::claude::registry::is_phone_name;
+use crate::codex::rollout::read_compressed_lines;
 use crate::data_cache::{StatSignature, path_signature};
 use crate::js::{self, NoPrimitive};
 use crate::limits::{CHAT_HISTORY_LIMIT, MESSAGE_TEXT_LIMIT};
@@ -22,13 +22,9 @@ use crate::message_text::cut_text;
 use crate::runtime_text::SystemCall as _;
 
 const MAX_PACKED_HISTORY_BYTES: u64 = 8 * 1024 * 1024;
-/// A compressed log cannot seek, so a very large one is read whole: the frame header refuses one over this cap before any decompression, and a
-/// stream that still reaches it is refused too (never old turns as the newest).
+/// A compressed log cannot seek, so a very large one is read whole: the frame header refuses one over this cap before any decompression.
 const MAX_DECOMPRESSED_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_STREAM_LINE_BYTES: usize = 4 * 1024 * 1024;
-/// The read size of `createReadStream` and the output size of the zstd stream of Node.js.
-const STREAM_READ_BYTES: usize = 64 * 1024;
-const STREAM_OUTPUT_BYTES: usize = 16 * 1024;
 const PEER_PREFIXES: [&str; 2] = ["Peer message ", "[ASB Bridge peer message"];
 const SKIPPED_USER_PREFIXES: [&str; 5] = [
     "<codex_internal_context>",
@@ -388,122 +384,19 @@ fn packed_turns(file: &str, scope: &Scope, frame_size: u64) -> Result<Arc<Packed
     read.clone()
 }
 
-/// The lines of a decompressed stream. A line longer than `MAX_STREAM_LINE_BYTES` is skipped (a huge tool output).
-/// shortcut: upgrade if a chat line can be that long.
-struct StreamLines {
-    parser: Parser,
-    line: Vec<u8>,
-    is_skipping: bool,
-    number: u64,
-}
-
-impl StreamLines {
-    fn take(&mut self, piece: &[u8]) {
-        if self.line.len() + piece.len() > MAX_STREAM_LINE_BYTES {
-            self.is_skipping = true;
-            self.line = Vec::new();
-        }
-        if !self.is_skipping {
-            self.line.extend_from_slice(piece);
-        }
-    }
-
-    fn end_line(&mut self) -> Result<(), NoPrimitive> {
-        if !self.is_skipping {
-            self.parser.line(&String::from_utf8_lossy(&self.line), self.number)?;
-        }
-        self.number += 1;
-        self.is_skipping = false;
-        self.line.clear();
-        Ok(())
-    }
-
-    fn push(&mut self, bytes: &[u8]) -> Result<(), NoPrimitive> {
-        let mut pieces = bytes.split(|byte| *byte == b'\n');
-        self.take(pieces.next().unwrap_or_default());
-        for piece in pieces {
-            self.end_line()?;
-            self.take(piece);
-        }
-        Ok(())
-    }
-}
-
-/// The turns of a compressed log (`<rolloutPath>.zst`, while the plain log is gone), one line at a time. It fails when the stream fails, when the frame
-/// header gives a size over `MAX_DECOMPRESSED_BYTES` (before any decompression), and when the stream still reaches that cap.
-/// shortcut: the frame header count covers only the first frame; a plain stream over the cap throws instead of showing old turns.
+/// The turns of a compressed log (`<rolloutPath>.zst`, while the plain log is gone). `frame_size` is the size in its frame header, and a frame with another
+/// size is an error of the decoder.
 fn read_packed_turns(file: &str, frame_size: u64) -> Result<PackedTurns, ChatError> {
     // Refuse a huge log from its header alone: a decompression of it would take long and could show old turns as newest.
     if frame_size > MAX_DECOMPRESSED_BYTES {
         return Err(frame_error("The log is too large."));
     }
     DECOMPRESSIONS.fetch_add(1, Ordering::Relaxed);
-    let key_of = |position| position_tag(&js::number(position as f64));
-    let mut lines = StreamLines { parser: Parser::new(key_of), line: Vec::new(), is_skipping: false, number: 0 };
-    let mut decompressed = 0;
-    let read = decompress(file, |piece| {
-        if decompressed + piece.len() as u64 > MAX_DECOMPRESSED_BYTES {
-            return Err(ChatError::new("The Codex chat read reached its decompressed byte cap."));
-        }
-        decompressed += piece.len() as u64;
-        Ok(lines.push(piece)?)
-    });
-    DECOMPRESSED_BYTES.fetch_add(decompressed, Ordering::Relaxed);
-    read?;
-    lines.end_line()?;
-    let (turns, dropped) = lines.parser.finish();
-    Ok(PackedTurns { turns, dropped, is_pageable: decompressed <= MAX_PACKED_HISTORY_BYTES })
-}
-
-/// The zstd stream of Node.js, with the rules that `read_compressed` of `codex::rollout` explains: it ends when a frame ends inside a read block, with room
-/// in the output. The rest of this block is ignored, and an error or more output in a later block makes the log unreadable.
-fn decompress(file: &str, mut push: impl FnMut(&[u8]) -> Result<(), ChatError>) -> Result<(), ChatError> {
-    let unreadable = |error: std::io::Error| ChatError::new(error.to_string());
-    let mut input = open_file(file)?;
-    let mut decoder = Decoder::new().map_err(unreadable)?;
-    let mut block = vec![0; STREAM_READ_BYTES];
-    let mut output = vec![0; STREAM_OUTPUT_BYTES];
-    let mut output_length = 0;
-    // The bytes that the open frame still needs; 0 is the end of a frame.
-    let mut missing = 1;
-    let mut has_ended = false;
-    // The decoder calls for the block with the end of the frame.
-    let mut steps = 0;
-    loop {
-        let block_length = input.read(&mut block).with_call("read")?;
-        if block_length == 0 {
-            break;
-        }
-        let mut rest = &block[..block_length];
-        if has_ended {
-            let closes_early = steps > 2 && block_length < STREAM_READ_BYTES;
-            if closes_early || decoder.run_on_buffers(rest, &mut output).map_err(unreadable)?.bytes_written > 0 {
-                return Err(ChatError::coded("ERR_STREAM_PREMATURE_CLOSE", "Premature close"));
-            }
-            steps = 0;
-            continue;
-        }
-        steps = 0;
-        loop {
-            steps += 1;
-            let step = decoder.run_on_buffers(rest, &mut output[output_length..]).map_err(unreadable)?;
-            push(&output[output_length..output_length + step.bytes_written])?;
-            output_length += step.bytes_written;
-            rest = &rest[step.bytes_read..];
-            missing = step.remaining;
-            if output_length < output.len() {
-                has_ended = !rest.is_empty();
-                break;
-            }
-            output_length = 0;
-            // The frame ended with the full output, and there is no input for the next one.
-            if missing == 0 && rest.is_empty() {
-                break;
-            }
-        }
-    }
-    if missing != 0 && !has_ended {
-        return Err(ChatError::coded("Z_BUF_ERROR", "unexpected end of file"));
-    }
-    Ok(())
+    let mut parser = Parser::new(|position| position_tag(&js::number(position as f64)));
+    read_compressed_lines(open_file(file)?, MAX_STREAM_LINE_BYTES, |line, number| {
+        Ok::<_, ChatError>(parser.line(line, number)?)
+    })?;
+    DECOMPRESSED_BYTES.fetch_add(frame_size, Ordering::Relaxed);
+    let (turns, dropped) = parser.finish();
+    Ok(PackedTurns { turns, dropped, is_pageable: frame_size <= MAX_PACKED_HISTORY_BYTES })
 }

@@ -231,10 +231,18 @@ fn a_compressed_codex_log_is_unreadable_when_broken() {
     let broken = at(&folder, "broken.jsonl");
     fs::write(format!("{broken}.zst"), "not a zstd frame").unwrap();
     let unreadable = RolloutSignals { unreadable: true, ..RolloutSignals::default() };
-    for path in [broken, at(&folder, "absent.jsonl")] {
+    // Codex still writes it: the first frame is not complete.
+    let frame = compress(line("task_started"));
+    let cut = at(&folder, "cut.jsonl");
+    fs::write(format!("{cut}.zst"), &frame[..frame.len() - 3]).unwrap();
+    for path in [broken, cut, at(&folder, "absent.jsonl")] {
         assert_eq!(read(&reader, &path, 4096, 4096), unreadable);
     }
     assert_eq!(reader.read("", &RolloutOptions::default(), &FileScan::untrusted()), Arc::default());
+    // A complete first frame gives its lines, also when the next frame is not complete.
+    let two = at(&folder, "two.jsonl");
+    fs::write(format!("{two}.zst"), [&frame[..], &frame[..frame.len() - 3]].concat()).unwrap();
+    assert_eq!(read(&reader, &two, 4096, 4096).lifecycle.agent_running, Some(true));
 }
 
 #[test]

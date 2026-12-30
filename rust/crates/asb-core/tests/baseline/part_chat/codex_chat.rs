@@ -478,7 +478,7 @@ mod counters {
         // A header under the cap with no body: the reader takes the size and runs the stream, which fails at the end of the file.
         for (count, (flag, bytes)) in (1..).zip([(0, 100), (1, 300), (2, 70_000)]) {
             fs::write(fixture.zst(), frame_header(bytes, flag)).unwrap();
-            assert_eq!(error(&fixture), "unexpected end of file");
+            assert!(error(&fixture).contains("incomplete frame"));
             assert_eq!(codex_chat_stats().decompressions, count, "content size flag {flag}");
         }
     }

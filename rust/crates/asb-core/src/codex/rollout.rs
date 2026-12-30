@@ -3,14 +3,13 @@
 
 use std::collections::HashSet;
 use std::fs::File;
-use std::io::{self, Read};
+use std::io::{self, BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 
 use regex::Regex;
 use serde_json::Value;
-use zstd::stream::raw::{Decoder, Operation};
 
 use super::database::THREAD_LIMIT;
 use super::positions::{ActivityPositions, GUARD_BYTES, SavedActivity, SavedTail, TailPositions};
@@ -28,11 +27,8 @@ pub const DEFAULT_INITIAL_BYTES: u64 = 512 * 1024;
 pub const DEFAULT_MAX_BYTES: u64 = 16 * 1024 * 1024;
 const SCAN_CHUNK_BYTES: i64 = 1024 * 1024;
 const SCAN_OVERLAP_BYTES: usize = 256;
-/// The longest line that the stream reader of a compressed log keeps.
+/// The longest line of a compressed log that is read.
 const STREAM_LINE_BYTES: usize = 1024 * 1024;
-/// The read size of `createReadStream` and the output size of the zstd stream of Node.js. The frame rule of `read_compressed` depends on both.
-const STREAM_READ_BYTES: usize = 64 * 1024;
-const STREAM_OUTPUT_BYTES: usize = 16 * 1024;
 const QUESTION_CALL_NEEDLE: &str = "request_user_input";
 const QUESTION_CALL_PREFIX_BYTES: usize = 128;
 
@@ -364,42 +360,42 @@ fn question_call_in(chunk: &[u8], from: usize) -> Option<usize> {
     None
 }
 
-/// The lines of a compressed log, one at a time, so memory stays at one line.
-/// shortcut: a line longer than 1 MiB is skipped (a huge tool output or pasted prompt), upgrade if a lifecycle line can be that long.
-#[derive(Default)]
-struct StreamLines {
-    parser: SignalParser,
-    pending: Vec<u8>,
-    skipping: bool,
-}
-
-impl StreamLines {
-    fn push(&mut self, mut bytes: &[u8]) -> Result<(), NoPrimitive> {
-        while let Some(newline) = newline_in(bytes) {
-            self.take(&bytes[..newline]);
-            self.end_line()?;
-            bytes = &bytes[newline + 1..];
-        }
-        self.take(bytes);
-        Ok(())
-    }
-
-    fn take(&mut self, piece: &[u8]) {
-        self.skipping |= self.pending.len() + piece.len() > STREAM_LINE_BYTES;
-        if self.skipping {
-            self.pending.clear();
+/// Gives each line of a compressed log and its number to `line`, one at a time, so memory stays at one line. Only the first zstd frame counts, and a cut
+/// frame is an error.
+/// shortcut: a line longer than `max_line_bytes` is skipped (a huge tool output or pasted prompt), upgrade if a line that ASB needs can be that long.
+pub(crate) fn read_compressed_lines<E: From<io::Error>>(
+    file: File,
+    max_line_bytes: usize,
+    mut line: impl FnMut(&str, u64) -> Result<(), E>,
+) -> Result<(), E> {
+    let mut input = BufReader::with_capacity(64 * 1024, zstd::Decoder::new(file)?.single_frame());
+    let mut pending = Vec::new();
+    let mut is_skipping = false;
+    let mut number = 0;
+    loop {
+        let bytes = input.fill_buf()?;
+        let newline = newline_in(bytes);
+        let is_end = bytes.is_empty();
+        let piece = &bytes[..newline.unwrap_or(bytes.len())];
+        is_skipping |= pending.len() + piece.len() > max_line_bytes;
+        if is_skipping {
+            pending.clear();
         } else {
-            self.pending.extend_from_slice(piece);
+            pending.extend_from_slice(piece);
         }
-    }
-
-    fn end_line(&mut self) -> Result<(), NoPrimitive> {
-        if !self.skipping {
-            self.parser.line(&String::from_utf8_lossy(&self.pending))?;
+        let used = piece.len() + usize::from(newline.is_some());
+        input.consume(used);
+        if newline.is_some() || is_end {
+            if !is_skipping {
+                line(&String::from_utf8_lossy(&pending), number)?;
+            }
+            pending.clear();
+            is_skipping = false;
+            number += 1;
         }
-        self.skipping = false;
-        self.pending.clear();
-        Ok(())
+        if is_end {
+            return Ok(());
+        }
     }
 }
 
@@ -865,61 +861,10 @@ impl<'a> LogRead<'a> {
     /// tail read. The compressed bytes do provide the guard of a saved whole-log result.
     fn read_compressed(&self, log: &str, size: i64) -> Result<(RolloutSignals, Option<Vec<u8>>), Unreadable> {
         count(&self.counters().decompressions, 1);
-        let mut lines = StreamLines::default();
-        // The `end` of the baseline stream is inclusive, so it reads one byte more than the size when a file grows.
-        let mut input = File::open(log)?.take(size as u64 + 1);
-        let mut decoder = Decoder::new()?;
-        let mut block = vec![0; STREAM_READ_BYTES];
-        let mut output = vec![0; STREAM_OUTPUT_BYTES];
-        let mut output_length = 0;
-        // The bytes that the open frame still needs; 0 is the end of a frame. An empty file has no frame.
-        let mut missing = 1;
-        let mut ended = false;
-        // The decoder calls for the block with the end of the frame.
-        let mut steps = 0;
-        loop {
-            let block_length = input.read(&mut block)?;
-            if block_length == 0 {
-                break;
-            }
-            count(&self.counters().bytes_read, block_length);
-            // The stream of Node.js ends when a frame ends inside a read block: the rest of this block is ignored. It still decodes the later
-            // blocks, and only an error or more output there makes the log unreadable.
-            if ended {
-                // It closes too early (`Premature close`) when it knows the end of the file before its reader has the last output. A short next
-                // block needs 2 file reads for that, at the same time as the steps: with 2 steps the baseline gives one result or the other.
-                let closes_early = steps > 2 && block_length < STREAM_READ_BYTES;
-                if closes_early || decoder.run_on_buffers(&block[..block_length], &mut output)?.bytes_written > 0 {
-                    return Err(Unreadable);
-                }
-                steps = 0;
-                continue;
-            }
-            steps = 0;
-            let mut rest = &block[..block_length];
-            loop {
-                steps += 1;
-                let step = decoder.run_on_buffers(rest, &mut output[output_length..])?;
-                lines.push(&output[output_length..output_length + step.bytes_written])?;
-                output_length += step.bytes_written;
-                rest = &rest[step.bytes_read..];
-                missing = step.remaining;
-                if output_length < output.len() {
-                    ended = !rest.is_empty();
-                    break;
-                }
-                output_length = 0;
-                // The frame ended with the full output, and there is no input for the next one.
-                if missing == 0 && rest.is_empty() {
-                    break;
-                }
-            }
-        }
-        if missing != 0 && !ended {
-            return Err(Unreadable);
-        }
-        lines.end_line()?;
-        let signals = lines.parser.finish()?;
+        count(&self.counters().bytes_read, size as usize);
+        let mut parser = SignalParser::default();
+        read_compressed_lines(File::open(log)?, STREAM_LINE_BYTES, |line, _| Ok::<_, Unreadable>(parser.line(line)?))?;
+        let signals = parser.finish()?;
         let guard = match self.tail_positions {
             Some(_) => LogFile::open(log)?.read_guard(size, guard_bytes_of(size), &self.counters().bytes_read)?,
             None => None,
