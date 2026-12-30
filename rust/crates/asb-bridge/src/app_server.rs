@@ -33,14 +33,7 @@ pub const MAX_APP_SERVER_PAYLOAD: usize = 128 * 1024 * 1024;
 /// Default per-request timeout (10 s).
 pub const DEFAULT_APP_SERVER_TIMEOUT_MS: u64 = 10_000;
 
-/// Exact Windows connect error text from Bun 1.4.2 (`ws` ignores `createConnection`, D-107).
-pub const WINDOWS_APP_SERVER_ERROR: &str =
-    "App-server connection failed: WebSocket connection to 'ws://localhost/' failed: Failed to connect";
-
-/// One small function for the Windows D-107 connect failure (no socket or port is ever opened).
-pub fn windows_app_server_connect_error() -> AppServerError {
-    AppServerError::Coded { code: "ECONNREFUSED".into(), message: WINDOWS_APP_SERVER_ERROR.into() }
-}
+pub const WINDOWS_APP_SERVER_ERROR: &str = "ASB does not connect to the Codex app-server on Windows";
 
 /// Callback used by `AppServer::observe` to wait for a phone answer to a Codex question card.
 pub type WaitForQuestion = Rc<dyn Fn(Lossless, AbortSignal) -> LocalFuture<'static, Option<Lossless>>>;
@@ -59,6 +52,11 @@ pub enum AppServerError {
 }
 
 impl AppServerError {
+    /// No app-server answers. With this code the caller tries again, or uses the app in place of the server.
+    fn no_server(message: String) -> Self {
+        Self::Coded { code: "ECONNREFUSED".into(), message }
+    }
+
     pub fn code(&self) -> Option<&str> {
         match self {
             Self::Coded { code, .. } => Some(code.as_str()),
@@ -410,8 +408,8 @@ impl AppServer {
         if !self.0.platform.is_windows() {
             return unix_ws::connect_and_spawn(self).await;
         }
-        // Single D-107 Windows site: never opens any socket or port.
-        let err = windows_app_server_connect_error();
+        // Windows opens no socket and no port.
+        let err = AppServerError::no_server(WINDOWS_APP_SERVER_ERROR.into());
         self.0.disconnect_error.replace(Some(err.clone_lossy()));
         self.0.on_socket_closed();
         Err(err)
@@ -1100,7 +1098,7 @@ mod unix_ws {
     use base64::Engine as _;
     use base64::engine::general_purpose::STANDARD as BASE64;
     use sha1::{Digest as _, Sha1};
-    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, Interest};
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
     use tokio::net::UnixStream;
     use tokio::sync::mpsc;
     use tokio::task::spawn_local;
@@ -1132,79 +1130,10 @@ mod unix_ws {
         }
     }
 
-    fn connect_error_href(href: &str, reason: &str) -> AppServerError {
-        AppServerError::Coded {
-            code: "ECONNREFUSED".into(),
-            message: format!("App-server connection failed: WebSocket connection to '{href}' failed: {reason}"),
-        }
-    }
-
-    fn connect_error(path: &str, reason: &str) -> AppServerError {
-        connect_error_href(&format!("ws+unix://{path}:/"), reason)
-    }
-
-    fn percent_encode(out: &mut String, text: &str, should_encode: impl Fn(u8) -> bool) {
-        for &b in text.as_bytes() {
-            if should_encode(b) {
-                out.push('%');
-                const HEX: &[u8; 16] = b"0123456789ABCDEF";
-                out.push(HEX[(b >> 4) as usize] as char);
-                out.push(HEX[(b & 0x0f) as usize] as char);
-            } else {
-                out.push(b as char);
-            }
-        }
-    }
-
-    /// Formats `ws+unix://<path>:/` as WHATWG non-special URL parsing does in Bun, and checks whether
-    /// URL parsing rejects (`#` fragment) or alters the socket path (spaces, non-ASCII, controls, `?`, `:`, etc.).
-    fn format_ws_unix_href(path: &str) -> (String, bool, bool) {
-        let cleaned: String = path.chars().filter(|&c| !matches!(c, '\t' | '\n' | '\r')).collect();
-        let raw = format!("{cleaned}:/");
-        let (before_hash, fragment) = match raw.split_once('#') {
-            Some((a, b)) => (a, Some(b)),
-            None => (raw.as_str(), None),
-        };
-        let (path_part, query_part) = match before_hash.split_once('?') {
-            Some((a, b)) => (a, Some(b)),
-            None => (before_hash, None),
-        };
-        let mut href = String::from("ws+unix://");
-        percent_encode(&mut href, path_part, |b| {
-            b <= 0x1F || b >= 0x7F || matches!(b, b' ' | b'"' | b'<' | b'>' | b'^' | b'`' | b'{' | b'}')
-        });
-        if let Some(q) = query_part {
-            href.push('?');
-            percent_encode(&mut href, q, |b| b <= 0x1F || b >= 0x7F || matches!(b, b' ' | b'"' | b'#' | b'<' | b'>'));
-        }
-        if let Some(f) = fragment {
-            href.push('#');
-            percent_encode(&mut href, f, |b| b <= 0x1F || b >= 0x7F || matches!(b, b' ' | b'"' | b'<' | b'>' | b'`'));
-        }
-        let has_fragment = fragment.is_some();
-        let path_changed = query_part.is_some()
-            || path.contains(':')
-            || cleaned != path
-            || path
-                .bytes()
-                .any(|b| b <= 0x1F || b >= 0x7F || matches!(b, b' ' | b'"' | b'<' | b'>' | b'^' | b'`' | b'{' | b'}'));
-        (href, has_fragment, path_changed)
-    }
-
     pub(super) async fn connect_and_spawn(server: &AppServer) -> Result<(), AppServerError> {
         let path = server.0.path.clone();
-        let (href, has_fragment, path_changed) = format_ws_unix_href(&path);
-        if has_fragment {
-            return Err(AppServerError::Io(io::Error::other(format!("URL has fragment component {href}"))));
-        }
         if server.0.stopped.get() {
             return Err(AppServerError::Disconnected("App-server disconnected; delivery may be unknown".into()));
-        }
-        if path_changed {
-            let err = connect_error_href(&href, "Failed to connect");
-            server.0.disconnect_error.replace(Some(err.clone_lossy()));
-            server.0.on_socket_closed();
-            return Err(err);
         }
         let notify = std::rc::Rc::clone(&server.0.close_notify);
         let ws = tokio::select! {
@@ -1216,6 +1145,7 @@ mod unix_ws {
                 match ws_res {
                     Ok(Ok(ws)) => ws,
                     Ok(Err(err)) => {
+                        let err = AppServerError::no_server(format!("App-server connection to {path} failed: {err}"));
                         server.0.disconnect_error.replace(Some(err.clone_lossy()));
                         server.0.on_socket_closed();
                         return Err(err);
@@ -1243,18 +1173,16 @@ mod unix_ws {
         Ok(())
     }
 
-    async fn do_handshake(path: &str) -> Result<WebSocket<AsyncUnixIo>, AppServerError> {
-        let std_stream = bun::connect(path).map_err(|_| connect_error(path, "Failed to connect"))?;
-        std_stream.set_nonblocking(true).map_err(|_| connect_error(path, "Failed to connect"))?;
-        let mut stream = UnixStream::from_std(std_stream).map_err(|_| connect_error(path, "Failed to connect"))?;
-        let ready = stream.ready(Interest::WRITABLE).await.map_err(|_| connect_error(path, "Failed to connect"))?;
-        if ready.is_write_closed() {
-            return Err(connect_error(path, "Connection ended"));
-        }
+    async fn do_handshake(path: &str) -> io::Result<WebSocket<AsyncUnixIo>> {
+        let failed = || io::Error::other("handshake failed");
+        let std_stream = bun::connect(path)?;
+        std_stream.set_nonblocking(true)?;
+        let mut stream = UnixStream::from_std(std_stream)?;
 
         let mut key_bytes = [0u8; 16];
-        getrandom::fill(&mut key_bytes).map_err(|_| connect_error(path, "Failed to connect"))?;
+        getrandom::fill(&mut key_bytes).map_err(io::Error::other)?;
         let sec_key = BASE64.encode(key_bytes);
+        let accept = BASE64.encode(Sha1::digest(format!("{sec_key}{WS_GUID}")));
 
         let request = format!(
             "GET / HTTP/1.1\r\n\
@@ -1265,71 +1193,24 @@ mod unix_ws {
              Sec-WebSocket-Key: {sec_key}\r\n\
              \r\n"
         );
-        stream.write_all(request.as_bytes()).await.map_err(|_| connect_error(path, "Connection ended"))?;
+        stream.write_all(request.as_bytes()).await?;
 
         let mut buf = Vec::with_capacity(1024);
-        let mut chunk = [0u8; 4096];
         let head_len = loop {
-            let n = stream.read(&mut chunk).await.map_err(|_| connect_error(path, "Connection ended"))?;
-            if n == 0 {
-                return Err(connect_error(path, "Connection ended"));
+            if stream.read_buf(&mut buf).await? == 0 || buf.len() > MAX_HANDSHAKE_BYTES {
+                return Err(failed());
             }
-            buf.extend_from_slice(&chunk[..n]);
-            if buf.len() > MAX_HANDSHAKE_BYTES {
-                return Err(connect_error(path, "Invalid response"));
-            }
-
             let mut headers = [httparse::EMPTY_HEADER; MAX_HANDSHAKE_HEADERS];
-            let mut resp = httparse::Response::new(&mut headers);
-            match resp.parse(&buf) {
-                Ok(httparse::Status::Partial) => continue,
-                Ok(httparse::Status::Complete(len)) => {
-                    if resp.code != Some(101) {
-                        return Err(connect_error(path, "Expected 101 status code"));
-                    }
-                    let mut upgrade: Option<String> = None;
-                    let mut connection: Option<String> = None;
-                    let mut accept: Option<String> = None;
-                    for h in resp.headers.iter() {
-                        let val = std::str::from_utf8(h.value).map_err(|_| connect_error(path, "Invalid response"))?;
-                        if h.name.eq_ignore_ascii_case("sec-websocket-extensions") {
-                            return Err(connect_error(path, "Invalid response"));
-                        } else if h.name.eq_ignore_ascii_case("upgrade") {
-                            upgrade = Some(val.trim().to_owned());
-                        } else if h.name.eq_ignore_ascii_case("connection") {
-                            connection = Some(val.trim().to_owned());
-                        } else if h.name.eq_ignore_ascii_case("sec-websocket-accept") {
-                            accept = Some(val.trim().to_owned());
-                        }
-                    }
-
-                    // Exact Bun 1.4.2 validation order.
-                    let Some(upgrade) = upgrade else {
-                        return Err(connect_error(path, "Missing upgrade header"));
-                    };
-                    let Some(connection) = connection else {
-                        return Err(connect_error(path, "Missing connection header"));
-                    };
-                    let Some(accept) = accept.filter(|a| !a.is_empty()) else {
-                        return Err(connect_error(path, "Missing websocket accept header"));
-                    };
-                    let has_upgrade_token = connection.split(',').any(|tok| tok.trim().eq_ignore_ascii_case("upgrade"));
-                    if !has_upgrade_token {
-                        return Err(connect_error(path, "Invalid connection header"));
-                    }
-                    if !upgrade.eq_ignore_ascii_case("websocket") {
-                        return Err(connect_error(path, "Invalid upgrade header"));
-                    }
-                    let mut sha = Sha1::new();
-                    sha.update(sec_key.as_bytes());
-                    sha.update(WS_GUID.as_bytes());
-                    let expected_accept = BASE64.encode(sha.finalize());
-                    if accept != expected_accept {
-                        return Err(connect_error(path, "Mismatch websocket accept header"));
-                    }
-                    break len;
+            let mut reply = httparse::Response::new(&mut headers);
+            if let httparse::Status::Complete(len) = reply.parse(&buf).map_err(|_| failed())? {
+                let is_accepted = reply.headers.iter().any(|header| {
+                    header.name.eq_ignore_ascii_case("sec-websocket-accept")
+                        && header.value.trim_ascii() == accept.as_bytes()
+                });
+                if reply.code != Some(101) || !is_accepted {
+                    return Err(failed());
                 }
-                Err(_) => return Err(connect_error(path, "Invalid response")),
+                break len;
             }
         };
 

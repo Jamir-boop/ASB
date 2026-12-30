@@ -12,7 +12,7 @@ use asb_core::process::random_uuid;
 use crate::support::{make_dir, run, temporary, text};
 
 /// Verifies D-107 on both Linux and Windows: `check_socket_file` runs first (only `ENOENT` falls back),
-/// and an existing socket file fails with `ECONNREFUSED` + `WINDOWS_APP_SERVER_ERROR` without connecting.
+/// and an existing socket file fails with `ECONNREFUSED` without connecting.
 #[test]
 fn windows_d107_discover_target_and_loaded_threads_never_connect() {
     run(async {
@@ -501,7 +501,7 @@ mod unix_tests {
                 .await
                 .unwrap_err();
             assert_eq!(failure.code(), Some("ECONNREFUSED"));
-            assert!(failure.to_string().starts_with("App-server connection failed: "), "{failure}");
+            assert!(failure.to_string().starts_with("App-server connection to "), "{failure}");
             assert_eq!(
                 discover_target(&root_str, &ipc_path, &thread_id, Platform::CURRENT).await.unwrap(),
                 Target::desktop(&ipc_path)
@@ -522,7 +522,10 @@ mod unix_tests {
         }
         run(async {
             let root = temporary("codex-parts-");
-            let path = format!("{}/app.sock", text(root.path()));
+            // Each name that a folder can have works.
+            let folder = format!("{}/a é:#", text(root.path()));
+            make_dir(&folder);
+            let path = format!("{folder}/app.sock");
             let listener = UnixListener::bind(&path).unwrap();
             fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
             spawn_local(async move {
@@ -541,7 +544,7 @@ mod unix_tests {
             });
             let client = || AppServer::new(&path, None, None, None, Platform::CURRENT).unwrap();
             let error = client().connect_host().await.unwrap_err();
-            assert!(error.to_string().ends_with("failed: Expected 101 status code"), "{error}");
+            assert_eq!(error.to_string(), format!("App-server connection to {path} failed: handshake failed"));
             let client = client();
             client.connect_host().await.unwrap();
             let error = client.request("turn/start", json!({}).into()).await.unwrap_err();
@@ -1209,7 +1212,7 @@ mod unix_tests {
     }
 
     #[test]
-    fn p8_app_server_rejects_message_over_128_mib_and_p3_p11_and_zod_infinity() {
+    fn p8_app_server_rejects_message_over_128_mib_and_p11_and_zod_infinity() {
         use base64::Engine as _;
         use sha1::{Digest as _, Sha1};
         use std::os::unix::fs::PermissionsExt as _;
@@ -1270,44 +1273,7 @@ mod unix_tests {
                 server.abort();
             }
 
-            // 2. P3: spaces in path fail connect (falling back to desktop in discover_target); `#` fails with fragment error.
-            {
-                let root = temporary("p3-url-");
-                let space_dir = format!("{}/with space/app-server-control", text(root.path()));
-                make_dir(&format!("{}/with space", text(root.path())));
-                make_dir(&space_dir);
-                let space_sock = format!("{space_dir}/app-server-control.sock");
-                let _l1 = UnixListener::bind(&space_sock).unwrap();
-                fs::set_permissions(&space_sock, fs::Permissions::from_mode(0o600)).unwrap();
-                let tid = random_uuid();
-                let fallback = asb_bridge::codex::discover_target(
-                    &format!("{}/with space", text(root.path())),
-                    "/tmp/desk.sock",
-                    &tid,
-                    Platform::CURRENT,
-                )
-                .await
-                .unwrap();
-                assert_eq!(fallback, Target::desktop("/tmp/desk.sock"));
-
-                let hash_dir = format!("{}/with#hash/app-server-control", text(root.path()));
-                make_dir(&format!("{}/with#hash", text(root.path())));
-                make_dir(&hash_dir);
-                let hash_sock = format!("{hash_dir}/app-server-control.sock");
-                let _l2 = UnixListener::bind(&hash_sock).unwrap();
-                fs::set_permissions(&hash_sock, fs::Permissions::from_mode(0o600)).unwrap();
-                let frag_err = asb_bridge::codex::discover_target(
-                    &format!("{}/with#hash", text(root.path())),
-                    "/tmp/desk.sock",
-                    &tid,
-                    Platform::CURRENT,
-                )
-                .await
-                .unwrap_err();
-                assert!(frag_err.to_string().starts_with("URL has fragment component ws+unix://"), "got: {frag_err}");
-            }
-
-            // 3. P11: close() during a slow HTTP 101 handshake aborts connect immediately and sends no initialize.
+            // 2. P11: close() during a slow HTTP 101 handshake aborts connect immediately and sends no initialize.
             {
                 let root = temporary("p11-stop-");
                 let sock_path = format!("{}/app.sock", text(root.path()));
