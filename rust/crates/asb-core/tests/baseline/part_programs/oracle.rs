@@ -1,4 +1,4 @@
-//! The hook installers against `fixtures/engine-programs.json`, which `fixtures/make-engine-programs.mjs` made with Node.js and the baseline.
+//! The hook installers against `fixtures/engine-programs.json`.
 
 use std::fs;
 

@@ -1,5 +1,4 @@
-//! No baseline test. The error texts of Node.js and Bun against `fixtures/runtime-text.json`, which `fixtures/make-runtime-text.mjs` made
-//! with real faults.
+//! No baseline test. The error texts of Node.js and Bun against `fixtures/runtime-text.json`.
 
 use std::io;
 #[cfg(target_os = "linux")]
@@ -72,7 +71,7 @@ fn with_library(test: &str, source: &str) -> Option<()> {
 }
 
 /// `with_library` for a disk that interrupts the first call of a kind, or that changes a file during its read: the words in the name of a folder
-/// `state-...` say which one (see `fixtures/make-runtime-text.mjs`).
+/// `state-...` say which one.
 #[cfg(target_os = "linux")]
 pub fn with_interrupts(test: &str) -> Option<()> {
     with_library(test, str(&rows("interruptLibrary")[0][0]))
@@ -300,7 +299,7 @@ mod system {
 
     use super::{compare, rows, str, with_interrupts, with_library};
 
-    /// The folder of `make-runtime-text.mjs`.
+    /// The folder of the runtime fault fixtures.
     fn made_up_folder() -> tempfile::TempDir {
         let folder = crate::support::short_folder();
         let at = |name: &str| folder.path().join(name);

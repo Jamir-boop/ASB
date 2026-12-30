@@ -1,5 +1,4 @@
-//! The ledger and the pure parts of the report against `fixtures/usage-service.json`, which `fixtures/make-usage-service.mjs` made with Node.js and the
-//! baseline modules.
+//! The ledger and the pure parts of the report against `fixtures/usage-service.json`.
 
 use std::fs;
 use std::sync::{Arc, LazyLock};

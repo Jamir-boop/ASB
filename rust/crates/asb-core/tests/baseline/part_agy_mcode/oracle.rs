@@ -1,4 +1,4 @@
-//! The modules of part 1E against `fixtures/agy-mcode.json`, which `fixtures/make-agy-mcode.mjs` made with the baseline modules.
+//! The modules of part 1E against `fixtures/agy-mcode.json`.
 
 use std::collections::BTreeSet;
 use std::fs;

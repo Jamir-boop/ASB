@@ -1,4 +1,4 @@
-//! The modules of part 1.0 against `fixtures/leaves.json`, which `fixtures/make-leaves.mjs` made with the baseline modules.
+//! The modules of part 1.0 against `fixtures/leaves.json`.
 
 use std::sync::LazyLock;
 

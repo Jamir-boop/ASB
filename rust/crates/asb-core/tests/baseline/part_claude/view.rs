@@ -1,4 +1,4 @@
-//! The values of a thread and of the signals of a transcript as `fixtures/make-claude.mjs` gives them: a default value is left out.
+//! Thread and transcript signal values without defaults.
 
 use asb_core::claude::lifecycle::Lifecycle;
 use asb_core::claude::signals::Signals;

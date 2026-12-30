@@ -1,5 +1,4 @@
-//! The JavaScript semantics, the path rules, and the text helpers against `fixtures/node-values.json`, which
-//! `fixtures/make-node-values.mjs` made with Node.js and the baseline modules.
+//! The JavaScript semantics, the path rules, and the text helpers against `fixtures/node-values.json`.
 
 use std::cmp::Ordering;
 use std::sync::LazyLock;

@@ -1,4 +1,4 @@
-//! The chat readers and the messages against `fixtures/chat.json`, which `fixtures/make-chat.mjs` made with Node.js and the baseline modules.
+//! The chat readers and the messages against `fixtures/chat.json`.
 
 use std::cell::Cell;
 use std::fs;
@@ -287,7 +287,7 @@ fn claude_source(projects_dir: String) -> ActivitySource {
     ActivitySource { enabled: true, provider, projects_dir, ..ActivitySource::default() }
 }
 
-/// The saved cache with the names of `make-chat.mjs` in place of the file keys, the IDs, and the change times, which are different on each PC.
+/// The saved cache with the fixture names in place of the file keys, the IDs, and the change times, which are different on each PC.
 struct StateForm {
     /// The name in the fixture, and the text on this PC.
     names: Vec<(String, String)>,

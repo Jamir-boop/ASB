@@ -1,4 +1,4 @@
-//! The installers of the agy and MiniMax Code hooks against `fixtures/agent-hook-files.json`, which `fixtures/make-agent-hook-files.mjs` made with Node.js and the baseline.
+//! The installers of the agy and MiniMax Code hooks against `fixtures/agent-hook-files.json`.
 
 use std::fs;
 use std::io;

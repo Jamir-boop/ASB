@@ -1,4 +1,4 @@
-//! The Codex reader and `insights` against `fixtures/codex.json`, which `fixtures/make-codex.mjs` made with the baseline modules.
+//! The Codex reader and `insights` against `fixtures/codex.json`.
 
 use std::collections::BTreeMap;
 use std::fs::{self, File};

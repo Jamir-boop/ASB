@@ -1,5 +1,4 @@
-//! `src/data-cache.mjs` has no test file of its own. The expected values are from `fixtures/make-node-values.mjs`, which plays the same
-//! random steps on the baseline cache.
+//! Random cache steps and expected values from `fixtures/node-values.json`.
 
 use asb_core::data_cache::{SourceCache, file_signature, path_signature, remember_bounded};
 use indexmap::IndexMap;

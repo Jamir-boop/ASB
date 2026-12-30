@@ -1,5 +1,4 @@
-//! The two OpenCode modules and the Pi reader against `fixtures/opencode-pi.json`, which `fixtures/make-opencode-pi.mjs` made with the
-//! baseline modules.
+//! The two OpenCode modules and the Pi reader against `fixtures/opencode-pi.json`.
 
 use std::sync::{Arc, LazyLock, Mutex};
 

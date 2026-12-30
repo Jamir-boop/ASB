@@ -1,4 +1,4 @@
-//! `js::Units` against `fixtures/units.json`, which `fixtures/make-units.mjs` made with Node.js and the baseline modules.
+//! `js::Units` against `fixtures/units.json`.
 
 use std::sync::LazyLock;
 

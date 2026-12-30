@@ -1,4 +1,4 @@
-//! The Claude reader against `fixtures/claude.json`, which `fixtures/make-claude.mjs` made with the baseline.
+//! The Claude reader against `fixtures/claude.json`.
 
 use std::cell::RefCell;
 use std::fs;

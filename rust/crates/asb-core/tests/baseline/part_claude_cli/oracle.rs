@@ -1,4 +1,4 @@
-//! The readers and the positions file against `fixtures/claude-cli.json`, which `fixtures/make-claude-cli.mjs` made with the baseline.
+//! The readers and the positions file against `fixtures/claude-cli.json`.
 
 use std::collections::HashSet;
 use std::fs;

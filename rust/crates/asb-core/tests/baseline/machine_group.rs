@@ -1,5 +1,5 @@
 //! The rules of `group.json`, the invites, and the join links: the first tests of `test/machine-group.test.mjs`, and the comparison with
-//! `fixtures/machine-group.json`, which `fixtures/make-machine-group.mjs` made with the baseline.
+//! `fixtures/machine-group.json`.
 
 use std::fs;
 use std::sync::LazyLock;

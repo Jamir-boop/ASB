@@ -1,4 +1,4 @@
-//! The usage modules against `fixtures/usage.json`, which `fixtures/make-usage.mjs` made with Node.js and the baseline modules.
+//! The usage modules against `fixtures/usage.json`.
 
 use std::collections::HashMap;
 use std::fs;
