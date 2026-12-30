@@ -14,6 +14,7 @@ ASB has its own release series.
 
 **Android app:**
 
+- Changed: the search ignores accents: `cafe` finds `Café`.
 - Changed: cards that keep their order slide to their new place when the list changes. A card that moved, or a new card, shows at once over them.
 - Changed: the session inspector opens from the point that you touch and fades out. **Done** in the Filters sheet slides the sheet away.
 - Changed: a tap on a card corner shows at once. **Read** shows its check at the tap.

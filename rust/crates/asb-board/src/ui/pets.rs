@@ -173,10 +173,6 @@ impl PetTile {
         self.imp().chosen_at.set(at_ms);
     }
 
-    pub fn is_badge_visible(&self) -> bool {
-        self.imp().badge.get().is_some_and(|badge| badge.get_visible())
-    }
-
     pub fn hover(&self, is_hovered: bool) {
         self.imp().is_hovered.set(is_hovered);
         self.imp().hover_at.set(monotonic_ms());

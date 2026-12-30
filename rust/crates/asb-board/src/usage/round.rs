@@ -233,11 +233,6 @@ impl UsageRound {
         self.imp().state.borrow().hover
     }
 
-    pub fn set_raised_for_test(&self, raised: f64) {
-        self.imp().state.borrow_mut().raised = raised;
-        self.queue_draw();
-    }
-
     pub fn pointer_motion_at(&self, x: f64, y: f64) {
         let change = self.imp().state.borrow_mut().pointer_motion(x, y);
         self.apply_hover_change(change);

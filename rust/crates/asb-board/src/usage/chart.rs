@@ -405,11 +405,6 @@ impl UsageChart {
         self.update_hover(|state, viewport, format, measure| state.key_step(key, viewport, format, measure))
     }
 
-    pub fn set_progress_for_test(&self, progress: f64) {
-        self.imp().state.borrow_mut().progress = progress;
-        self.queue_draw();
-    }
-
     pub fn height_for(&self, width: i32) -> f64 {
         let mut measure = self.measurer();
         match self.imp().state.borrow().height_for(width, &mut measure) {

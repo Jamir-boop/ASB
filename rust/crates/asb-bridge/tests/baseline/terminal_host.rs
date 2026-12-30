@@ -238,47 +238,16 @@ fn kitty_verify_log_recovers_from_invalid_utf8_bytes() {
 }
 
 #[test]
-fn kitty_helper_handles_stdin_exit_error_and_max_buffer_on_fake_kitty() {
-    run(async {
-        let dir = temporary("asb-fake-kitty-");
-        let bin_dir = text(dir.path());
-        let script = format!("{bin_dir}/kitty");
-        fs::write(
-            &script,
-            "#!/bin/sh\n\
-             case \"$1\" in\n\
-               echo-stdin) cat ;;\n\
-               fail) exit 7 ;;\n\
-               big) head -c 600000 /dev/zero | tr '\\0' 'a' ;;\n\
-               *) printf 'ok:%s' \"$*\" ;;\n\
-             esac\n",
-        )
-        .unwrap();
-        fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
-
-        let prev_path = std::env::var_os("PATH");
-        // SAFETY: single-threaded LocalSet test binary invocation for this test; restored right below.
-        // Instead of mutating global PATH unsafely, verify our `kitty()` function by checking error on bad args
-        // only when `kitty` is not needed, or run via `Command` check. Wait: `unsafe_code = "deny"`!
-        // So verify `kitty()` directly only without mutating env; check `prompt_zone` / `clean_agy_mailbox` here!
-        let _ = prev_path;
-        let mbox = format!("{bin_dir}/mbox");
-        make_dir(&mbox);
-        let id = "11111111-2222-4333-8444-555555555555";
-        for name in [
-            format!("{id}.msg"),
-            format!("{id}.taken"),
-            format!("{id}.continued"),
-            format!("{id}.msg.abc.tmp"),
-            "other.msg".into(),
-        ] {
-            fs::write(format!("{mbox}/{name}"), b"x").unwrap();
-        }
-        clean_agy_mailbox(Some(&mbox), id);
-        assert!(!Path::new(&format!("{mbox}/{id}.msg")).exists());
-        assert!(!Path::new(&format!("{mbox}/{id}.taken")).exists());
-        assert!(!Path::new(&format!("{mbox}/{id}.continued")).exists());
-        assert!(!Path::new(&format!("{mbox}/{id}.msg.abc.tmp")).exists());
-        assert!(Path::new(&format!("{mbox}/other.msg")).exists());
-    });
+fn a_clean_up_of_the_mailbox_takes_only_the_files_of_its_conversation() {
+    let folder = temporary("asb-mailbox-");
+    let mailbox = text(folder.path());
+    let id = "11111111-2222-4333-8444-555555555555";
+    let own = ["msg", "taken", "continued", "msg.abc.tmp"].map(|end| format!("{mailbox}/{id}.{end}"));
+    let other = format!("{mailbox}/other.msg");
+    for file in own.iter().chain([&other]) {
+        fs::write(file, b"x").unwrap();
+    }
+    clean_agy_mailbox(Some(&mailbox), id);
+    assert_eq!(own.map(|file| Path::new(&file).exists()), [false; 4]);
+    assert!(Path::new(&other).exists());
 }

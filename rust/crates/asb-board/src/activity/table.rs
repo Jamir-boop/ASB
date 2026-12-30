@@ -621,17 +621,6 @@ impl RoundTable {
         self.imp().state.borrow_mut().hover.row = row;
     }
 
-    /// Sets the pointer hover directly (useful for deterministic scene tests without synthetic pointer events).
-    pub fn set_hover_for_test(&self, seat: Option<String>, chord: Option<PairKey>, row: Option<PairKey>) {
-        {
-            let mut state = self.imp().state.borrow_mut();
-            state.hover.seat = seat;
-            state.hover.chord = chord;
-            state.hover.row = row;
-        }
-        self.changed();
-    }
-
     /// Reads the current highlight state.
     pub fn state(&self) -> HighlightState {
         let thread = self.host().and_then(|h| h.thread());
@@ -643,10 +632,6 @@ impl RoundTable {
         let state = self.imp().state.borrow();
         let Some(geometry) = &state.geometry else { return Vec::new() };
         geometry.ids.iter().cloned().zip(state.labels.iter().copied()).collect()
-    }
-
-    pub fn key_shown(&self) -> bool {
-        self.imp().state.borrow().key.as_ref().is_some_and(|k| k.plan.shown)
     }
 
     pub fn has_active_move(&self) -> bool {
