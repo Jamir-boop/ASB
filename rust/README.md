@@ -77,8 +77,6 @@ Use these in place of the usual Rust functions, because the results differ. `asb
 | `serde_json::from_str`, `to_string`, `to_string_pretty` | `js::parse`, `js::stringify`, `js::stringify_pretty` |
 | the same for JSON of another program that ASB gives back or writes again | `js::parse_lossless` with `js::stringify_lossless` or `js::stringify_pretty_lossless` (type `js::Lossless`); in HTTP, `JsonBody::finish_lossless` |
 | `Value::from(f64)`; `as_f64()` for `Number(value)` | `js::number`; `js::number_of` (`as_f64()` is only for `typeof value === 'number' && Number.isFinite(value)`) |
-| `js::string_of`, `js::number_of` for a value that can be an object of another program | `js::try_string_of`, `js::try_number_of`: an object with an own `toString` throws in JavaScript |
-| `is_object()` for a value that can be `Infinity` or NaN | `js::is_object`: `js::number` holds these two as an object |
 | `len()`, a slice, `trim()`, `cmp` of texts | `js::utf16_len`, `js::utf16_slice`, `js::trim`, `js::utf16_compare` or `js::locale_compare` |
 | `js::utf16_slice` for a cut that is compared, searched, a key, or sent in JSON; `encodeURIComponent` | `js::Units` |
 | `\s`, `\d`, `\w`, `\b` in a pattern | `[\s\u{feff}--\u{85}]`, `[0-9]`, `[A-Za-z0-9_]`, `(?-u:\b)` |
