@@ -228,20 +228,6 @@
 ["listen","/proc/x","Failed to listen at /proc/x"],
 ["connect","/proc/x","connect ENOENT /proc/x"]
 ],
-"uncaught":[
-["","<anonymous_script>:1\n\n\nSyntaxError: Unexpected end of JSON input"],
-[" ","<anonymous_script>:1\n \n\nSyntaxError: Unexpected end of JSON input"],
-["\r\n","<anonymous_script>:2\n\n\nSyntaxError: Unexpected end of JSON input"],
-["NaN","<anonymous_script>:1\nNaN\n^\n\nSyntaxError: \"NaN\" is not valid JSON"],
-["tru","<anonymous_script>:1\ntru\n\nSyntaxError: Unexpected end of JSON input"],
-["\"\\","<anonymous_script>:1\n\"\\\n\nSyntaxError: Unexpected end of JSON input"],
-["{\"a\":","<anonymous_script>:1\n{\"a\":\n\nSyntaxError: Unexpected end of JSON input"],
-["[","<anonymous_script>:1\n[\n\nSyntaxError: Unexpected end of JSON input"],
-["[1,","<anonymous_script>:1\n[1,\n\nSyntaxError: Unexpected end of JSON input"],
-["nul","<anonymous_script>:1\nnul\n\nSyntaxError: Unexpected end of JSON input"],
-["fals","<anonymous_script>:1\nfals\n\nSyntaxError: Unexpected end of JSON input"],
-["\n\r\n","<anonymous_script>:3\n\n\nSyntaxError: Unexpected end of JSON input"]
-],
 "search":[
 ["linux","foo","<d>",null],
 ["linux","x","<d>/loop","ELOOP: too many symbolic links encountered, access '<d>/loop/x'"],

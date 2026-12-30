@@ -119,9 +119,5 @@ first line of a script (C-15 of the allowed differences):
 
 `program::finish()` is the last call of each such `main`.
 
-The board and the tray were Python programs. Their first call is `program::start_as_python()`: it ignores SIGPIPE and SIGXFSZ, lets a SIGINT write `KeyboardInterrupt` before it ends the program, reads the path of the
-program and the package folder, and keeps a text that stdout or stderr did not take for the next write. The file limit, the other signals, and a panic stay as they are. Their last call is
-`program::python_exit_code(code, os_error_text)`, which gives 120 when a text is still not written, and writes the error of stdout to stderr, as Python does.
-
-One duty stays with the program: the first local time and the first `js::to_iso_string` fix the time zone of the process, and in Node.js the first `Date` header of an HTTP reply does it too. An HTTP server calls
-`js::keep_time_zone()` before its first reply.
+The first call of the board and the tray is `program::start_window_program()`: it ignores SIGPIPE and SIGXFSZ, and reads the path of the program and the package folder. The file limit, the other signals, and a panic
+stay as they are, because these programs go on after an error in a callback. Their last call is also `program::finish()`.

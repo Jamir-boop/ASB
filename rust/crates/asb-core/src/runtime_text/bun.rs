@@ -107,7 +107,7 @@ pub fn remove_file_sync(file: impl AsRef<Path>, force: bool) -> io::Result<()> {
 /// `program::write_or_else`.
 pub fn write_stdout(text: &str) {
     program::write_or_else(Stream::Stdout, text, |error| {
-        program::end(Origin::Exception, "", &describe(error, "write", None, None).to_string());
+        program::end(Origin::Exception, &describe(error, "write", None, None).to_string());
     });
 }
 

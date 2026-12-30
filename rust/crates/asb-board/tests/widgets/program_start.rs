@@ -187,9 +187,9 @@ pub fn sigint_ends_the_board_as_a_normal_close() {
     board(Some(""), "", "-INT");
 }
 
-/// Ctrl-C while the board waits for its address: the last line of the traceback of 1.26.0, and the end by the signal.
+/// Ctrl-C while the board waits for its address: the end by the signal.
 #[cfg(unix)]
-pub fn ctrl_c_before_the_address_ends_the_board_with_the_line_of_python() {
+pub fn ctrl_c_before_the_address_ends_the_board() {
     use std::os::unix::process::ExitStatusExt;
 
     let home = tempfile::tempdir().unwrap();
@@ -206,11 +206,11 @@ pub fn ctrl_c_before_the_address_ends_the_board_with_the_line_of_python() {
     wait_until(|| child.try_wait().unwrap().is_some());
     let result = child.wait_with_output().unwrap();
     assert_eq!(result.status.signal(), Some(libc::SIGINT));
-    assert_eq!(String::from_utf8(result.stderr).unwrap(), "KeyboardInterrupt\n");
+    assert_eq!(String::from_utf8(result.stderr).unwrap(), "");
 }
 
 #[cfg(not(unix))]
-pub fn ctrl_c_before_the_address_ends_the_board_with_the_line_of_python() {}
+pub fn ctrl_c_before_the_address_ends_the_board() {}
 
 /// 1.26.0 also writes the warnings of GTK and GObject for its calls without a display.
 #[cfg(unix)]

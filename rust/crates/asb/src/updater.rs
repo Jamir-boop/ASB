@@ -660,7 +660,7 @@ fn node_program(kind: InstallKind, env: &Env, home: &str, platform: Platform) ->
 fn check_package(file: &str) -> io::Result<()> {
     let info = read_text(file)?;
     match js::parse_lossless(&info) {
-        Err(error) => program::uncaught_json(Origin::Exception, &info, &error),
+        Err(error) => program::uncaught(Origin::Exception, "SyntaxError", &error.to_string()),
         Ok(Lossless::Null) => {
             let message = "Cannot read properties of null (reading 'version')";
             program::uncaught(Origin::Exception, "TypeError", message)
@@ -672,8 +672,8 @@ fn check_package(file: &str) -> io::Result<()> {
 /// `asb asb-update <JSON>`. The result is the exit code.
 pub fn main(args: &[&str], (env, home, platform): (&Env, &str, Platform), system: &str) -> io::Result<i32> {
     let json = args.first().copied().unwrap_or("undefined");
-    let value =
-        js::parse_lossless(json).unwrap_or_else(|error| program::uncaught_json(Origin::Exception, json, &error));
+    let value = js::parse_lossless(json)
+        .unwrap_or_else(|error| program::uncaught(Origin::Exception, "SyntaxError", &error.to_string()));
     let Some(plan) = UpdatePlan::read(&value) else {
         return Err(io::Error::other("ASB cannot read this update."));
     };

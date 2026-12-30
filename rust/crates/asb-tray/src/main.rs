@@ -5,7 +5,7 @@
 fn main() -> std::process::ExitCode {
     use asb_core::program;
 
-    program::start_as_python();
+    program::start_window_program();
     asb_client::logic::program_start::use_locale();
     let code = if std::env::args_os().skip(1).eq(["--probe"]) {
         program::log(&asb_tray::probe::probe());
@@ -13,7 +13,8 @@ fn main() -> std::process::ExitCode {
     } else {
         asb_tray::tray::run()
     };
-    program::python_exit_code(code, asb_client::net::request::os_error_text).into()
+    program::finish();
+    code.into()
 }
 
 #[cfg(windows)]

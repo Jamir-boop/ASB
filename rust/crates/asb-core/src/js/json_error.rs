@@ -75,40 +75,6 @@ impl JsonSyntaxError {
     }
 }
 
-/// Node.js draws no longer line of spaces and `^`.
-const MAX_MARK_LINE: usize = 1020;
-
-impl JsonSyntaxError {
-    /// What Node.js prints before `SyntaxError: <message>` when no code catches the error: the place, that line of `text`, and a `^` below the
-    /// fault. `text` is the text that `js::parse` refused.
-    pub fn source_block(&self, text: &str) -> String {
-        const BREAKS: [char; 4] = ['\n', '\r', '\u{2028}', '\u{2029}'];
-        let (mut number, mut line_start, mut rest) = (1, 0, text);
-        let line = loop {
-            let (line, after) = rest.split_at(rest.find(BREAKS).unwrap_or(rest.len()));
-            let break_size = if after.starts_with("\r\n") { 2 } else { after.chars().next().map_or(0, char::len_utf8) };
-            let (line_break, after) = after.split_at(break_size);
-            let next = line_start + utf16_len(line) + utf16_len(line_break);
-            if line_break.is_empty() || self.position < next {
-                break line;
-            }
-            (number, line_start, rest) = (number + 1, next, after);
-        };
-        // Node.js uses the UTF-16 column as a place in the UTF-8 bytes, and a NUL ends the spaces.
-        let column = self.position - line_start;
-        let mut marks = String::new();
-        if column < line.len() {
-            let before = line.bytes().take(column.min(MAX_MARK_LINE)).take_while(|byte| *byte != 0);
-            marks.extend(before.map(|byte| if byte == b'\t' { '\t' } else { ' ' }));
-            if marks.len() < MAX_MARK_LINE && line.as_bytes()[column] != 0 {
-                marks.push('^');
-            }
-            marks.push('\n');
-        }
-        format!("<anonymous_script>:{number}\n{line}\n{marks}\n")
-    }
-}
-
 /// The first UTF-16 unit of a character. One half of a surrogate pair is no character of its own.
 pub(crate) fn first_unit(char: char) -> char {
     if char.len_utf16() == 1 { char } else { '\u{fffd}' }

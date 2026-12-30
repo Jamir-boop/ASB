@@ -50,7 +50,7 @@ fn main() -> ExitCode {
         program_start::the_board_reads_its_address_before_gtk_has_started,
         program_start::a_started_program_gets_the_changed_environment_of_the_board,
         program_start::sigint_ends_the_board_as_a_normal_close,
-        program_start::ctrl_c_before_the_address_ends_the_board_with_the_line_of_python,
+        program_start::ctrl_c_before_the_address_ends_the_board,
         program_start::without_a_display_the_board_writes_the_error_of_its_window_and_ends,
         program_start::the_board_reads_its_layout_and_theme_from_the_config_folder,
         program_start::the_search_field_has_the_focus_after_a_start_with_the_search,

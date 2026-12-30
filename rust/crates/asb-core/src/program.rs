@@ -6,7 +6,6 @@ use std::panic::PanicHookInfo;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
-use crate::js::JsonSyntaxError;
 use crate::platform::{Runtime, home_dir, runtime, set_runtime};
 #[cfg(unix)]
 use crate::process::stop_ignoring;
@@ -19,7 +18,7 @@ mod pipe;
 /// before the first line of a script. `README.md` has the list. A panic on any thread then ends the process as an uncaught error. The last call of
 /// `main` is `finish`.
 ///
-/// Not for the board: it goes on after an error in a callback.
+/// Not for the board and the tray of Linux: they go on after an error in a callback.
 pub fn start(runtime: Runtime) {
     set_runtime(runtime);
     match runtime {
@@ -39,11 +38,7 @@ pub fn start(runtime: Runtime) {
         set_signals(runtime);
         raise_open_file_limit();
     }
-    #[cfg(windows)]
-    keep_own_output();
-    // Its error comes back at the next call.
-    let _ = own_program();
-    let _ = package_root();
+    start_window_program();
     std::panic::set_hook(Box::new(|info| {
         let text = panic_text(info);
         if !CAUGHT.get() {
@@ -54,21 +49,17 @@ pub fn start(runtime: Runtime) {
     }));
 }
 
-/// The first call of `main` in the board and the tray, which were Python programs, before another thread starts: what Python does before the first line of
-/// a script. The limit of open files and the other signals stay as the parent gave them, and a panic has no handler, because these programs go on after an
-/// error in a callback. The last call of `main` is `python_exit_code`.
-pub fn start_as_python() {
+/// The first call of `main` in the board and the tray, before another thread starts: a write to a closed pipe is an error and not the end of the
+/// program, and a program that ASB starts does not get the outputs of this one. There is no handler for a panic, because these programs go on after an
+/// error in a callback. `start` calls it for the other programs. The last call of `main` is `finish`.
+pub fn start_window_program() {
     #[cfg(unix)]
-    {
-        ignore_write_signals();
-        end_by_interrupt();
-    }
+    ignore_write_signals();
     #[cfg(windows)]
     keep_own_output();
     // Its error comes back at the next call.
     let _ = own_program();
     let _ = package_root();
-    let _ = UNWRITTEN.set(Mutex::default());
 }
 
 /// Original signal mask inherited from the parent before `set_signals` clears it for this process.
@@ -80,7 +71,7 @@ pub(crate) fn inherited_signal_mask() -> Option<libc::sigset_t> {
     INHERITED_SIGNAL_MASK.get().copied()
 }
 
-/// Both runtimes ignore SIGPIPE and SIGXFSZ, and unblock signals that their parent blocked
+/// Both runtimes unblock signals that their parent blocked
 /// (Node.js at startup, Bun while waiting in its event loop). Node.js also resets ignored signals.
 #[cfg(unix)]
 #[allow(unsafe_code)]
@@ -99,7 +90,6 @@ fn set_signals(runtime: Runtime) {
             let _ = INHERITED_SIGNAL_MASK.set(old);
         }
     }
-    ignore_write_signals();
 }
 
 #[cfg(unix)]
@@ -108,29 +98,6 @@ fn ignore_write_signals() {
     for signal in [libc::SIGPIPE, libc::SIGXFSZ] {
         // No used crate has a safe form of this call. It installs no handler.
         unsafe { libc::signal(signal, libc::SIG_IGN) };
-    }
-}
-
-/// Ctrl-C writes the last line of the traceback of Python, and then ends the program by its signal. A SIGINT that the parent ignores stays ignored.
-#[cfg(unix)]
-#[allow(unsafe_code)]
-fn end_by_interrupt() {
-    extern "C" fn end(signal: libc::c_int) {
-        let line = b"KeyboardInterrupt\n";
-        // Both calls are allowed in a handler. SA_RESETHAND brought the default action back, so the raised signal ends the program when this one returns.
-        unsafe {
-            libc::write(libc::STDERR_FILENO, line.as_ptr().cast(), line.len());
-            libc::raise(signal);
-        }
-    }
-    // No used crate has a safe form of these calls. `action` is a complete value of the system, and only its handler and its flags change.
-    unsafe {
-        let mut action: libc::sigaction = std::mem::zeroed();
-        if libc::sigaction(libc::SIGINT, std::ptr::null(), &mut action) == 0 && action.sa_sigaction == libc::SIG_DFL {
-            action.sa_sigaction = end as extern "C" fn(libc::c_int) as usize;
-            action.sa_flags = libc::SA_RESETHAND;
-            libc::sigaction(libc::SIGINT, &action, std::ptr::null_mut());
-        }
     }
 }
 
@@ -231,23 +198,18 @@ pub enum Origin {
 }
 
 /// An error that no code catches: `<name>: <message>` on stderr and exit code 1. After `set_log_file`, the log gets it too. `name` is `Error`
-/// or the name of the class of the baseline; `uncaught_json` is for a `JsonSyntaxError`.
+/// or the name of the class of the baseline.
 pub fn uncaught(origin: Origin, name: &str, message: &str) -> ! {
-    end(origin, "", &format!("{name}: {message}"))
-}
-
-/// A `JSON.parse(text)` that no code catches: stderr also has the line of the fault, and the log does not.
-pub fn uncaught_json(origin: Origin, text: &str, error: &JsonSyntaxError) -> ! {
-    end(origin, &error.source_block(text), &format!("SyntaxError: {error}"))
+    end(origin, &format!("{name}: {message}"))
 }
 
 /// `text` is the name and the message.
-pub(crate) fn end(origin: Origin, source_block: &str, text: &str) -> ! {
+pub(crate) fn end(origin: Origin, text: &str) -> ! {
     if let Some(log) = log_file().as_mut() {
         let origin = if origin == Origin::Exception { "uncaughtException" } else { "unhandledRejection" };
         let _ = log.write_all(format!("{origin}: {text}\n").as_bytes());
     }
-    let text = format!("{source_block}{text}\n");
+    let text = format!("{text}\n");
     let _ = match runtime() {
         Runtime::Node => write_at_crash(&text),
         Runtime::Bun => write_to(Stream::Stderr, &text, FullPipe::Drop),
@@ -285,65 +247,11 @@ pub fn log_error(text: &str) {
 
 fn write_line(stream: Stream, text: &str) {
     let text = format!("{text}\n");
-    if UNWRITTEN.get().is_some() {
-        return write_or_keep(stream, &text);
-    }
     match runtime() {
         Runtime::Node => write(stream, &text),
         Runtime::Bun if write_log_file(&text) => {}
         Runtime::Bun => drop(write_to(stream, &text, FullPipe::Drop)),
     }
-}
-
-/// The texts that stdout and stderr did not take, in a program with `start_as_python`. As in Python, a text comes again before the next one and at the end.
-static UNWRITTEN: OnceLock<Mutex<[Unwritten; 2]>> = OnceLock::new();
-/// The size of the buffer of Python.
-const UNWRITTEN_LIMIT: usize = 8192;
-
-#[derive(Default)]
-struct Unwritten {
-    text: String,
-    /// Why the last write failed
-    error: Option<io::Error>,
-}
-
-fn unwritten() -> MutexGuard<'static, [Unwritten; 2]> {
-    UNWRITTEN.get_or_init(Mutex::default).lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-fn write_or_keep(stream: Stream, text: &str) {
-    let text = std::mem::take(&mut unwritten()[stream as usize]).text + text;
-    let kept = text.clone();
-    write_or_else(stream, &text, move |error| {
-        let unwritten = &mut unwritten()[stream as usize];
-        if unwritten.text.len() < UNWRITTEN_LIMIT {
-            unwritten.text.push_str(&kept);
-        }
-        unwritten.error = Some(error);
-    });
-}
-
-/// The exit code of the board or the tray. Python ends with 120 when its outputs do not take the last text, for example on a full disk, and stderr then has
-/// the error of stdout. `os_error_text` is `str(error)` of Python.
-pub fn python_exit_code(code: u8, os_error_text: fn(&io::Error) -> String) -> u8 {
-    finish();
-    for stream in [Stream::Stdout, Stream::Stderr] {
-        if !unwritten()[stream as usize].text.is_empty() {
-            write_or_keep(stream, "");
-            finish();
-        }
-        let error = unwritten()[stream as usize].error.take();
-        if let (Stream::Stdout, Some(error)) = (stream, error) {
-            let class = match error.kind() {
-                io::ErrorKind::BrokenPipe => "BrokenPipeError",
-                io::ErrorKind::ConnectionReset => "ConnectionResetError",
-                _ => "OSError",
-            };
-            log_error(&format!("Exception ignored on flushing sys.stdout:\n{class}: {}", os_error_text(&error)));
-        }
-    }
-    finish();
-    if unwritten().iter().all(|unwritten| unwritten.text.is_empty()) { code } else { 120 }
 }
 
 /// `process.stdout.write(text)`: a closed pipe or a full disk ends the process with exit code 1. `runtime_text::bun` has the one of the Bridge.

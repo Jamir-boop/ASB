@@ -61,22 +61,17 @@ fn tray_starts_without_gtk() {
     }
 }
 
-/// As in Python, a text that stdout does not take gives the exit code 120 and two lines on stderr.
+/// Nobody reads the text, and the program ends as usual.
 #[cfg(target_os = "linux")]
 #[test]
-fn a_full_or_closed_stdout_gives_the_exit_code_120_and_the_error() {
+fn a_full_or_closed_stdout_is_no_error() {
     let home = tempfile::tempdir().unwrap();
     let full = std::fs::File::options().write(true).open("/dev/full").unwrap();
     let (_, closed) = std::io::pipe().unwrap();
-    for (stdout, error) in [
-        (std::process::Stdio::from(full), "OSError: [Errno 28] No space left on device"),
-        (closed.into(), "BrokenPipeError: [Errno 32] Broken pipe"),
-    ] {
+    for stdout in [std::process::Stdio::from(full), closed.into()] {
         let mut command = Command::new(program());
         command.env_clear().env("HOME", home.path()).env("XDG_RUNTIME_DIR", home.path()).arg("--probe").stdout(stdout);
         let output = command.stderr(std::process::Stdio::piped()).spawn().unwrap().wait_with_output().unwrap();
-        assert_eq!(output.status.code(), Some(120));
-        let expected = format!("Exception ignored on flushing sys.stdout:\n{error}\n");
-        assert_eq!(String::from_utf8(output.stderr).unwrap(), expected);
+        assert_eq!((output.status.code(), output.stderr), (Some(0), Vec::new()));
     }
 }

@@ -13,7 +13,7 @@ use asb_board::logic::layout_file::{LAYOUT_FILE, THEME_FILE, config_dir};
 use asb_board::logic::program_start::{limits_malloc_arenas, renderer_variables};
 use asb_board::net::cli::follow_engine;
 use asb_board::net::launcher::{FOLLOW_WAIT, LauncherHooks, LauncherStart};
-use asb_board::net::request::{Method, Request, os_error_text, set_source_token};
+use asb_board::net::request::{Method, Request, set_source_token};
 use asb_board::ui;
 use asb_core::platform::{Platform, home_dir};
 use asb_core::program;
@@ -22,12 +22,13 @@ static PROGRAM_START: LazyLock<Instant> = LazyLock::new(Instant::now);
 
 fn main() -> ExitCode {
     LazyLock::force(&PROGRAM_START);
-    program::start_as_python();
+    program::start_window_program();
     let code = run().unwrap_or_else(|error| {
         program::log_error(&error);
         1
     });
-    program::python_exit_code(code, os_error_text).into()
+    program::finish();
+    code.into()
 }
 
 /// The exit code, or the line of the error that ends the board.

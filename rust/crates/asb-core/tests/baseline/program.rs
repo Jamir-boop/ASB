@@ -119,7 +119,7 @@ fn act(case: &str) {
 /// The damaged `package.json` of CME-319 and SWB-511.
 fn uncaught_json() -> ! {
     let text = "{\n\t\"version\": x\n}";
-    program::uncaught_json(Origin::Exception, text, &js::parse(text).unwrap_err())
+    program::uncaught(Origin::Exception, "SyntaxError", &js::parse(text).unwrap_err().to_string())
 }
 
 enum Output {
@@ -272,9 +272,8 @@ fn a_program_ends_as_in_node() {
     assert_eq!(run("panic_in_a_thread", "", Kept, Kept), result(1, "Error: in a thread\n"));
     assert_eq!(run("uncaught", "", Kept, Kept), result(1, "SyntaxError: made up\n"));
     let error = "SyntaxError: Unexpected token 'x', \"{\n\t\"version\": x\n}\" is not valid JSON\n";
-    let block = "<anonymous_script>:2\n\t\"version\": x\n\t           ^\n\n";
-    assert_eq!(run("uncaught_json", "", Kept, Kept), result(1, &format!("{block}{error}")));
-    assert_eq!(run("log_file_json", "", Kept, Kept), result(1, &format!("{block}{error}uncaughtException: {error}")));
+    assert_eq!(run("uncaught_json", "", Kept, Kept), result(1, error));
+    assert_eq!(run("log_file_json", "", Kept, Kept), result(1, &format!("{error}uncaughtException: {error}")));
     assert_eq!(
         run("log_file", "", Kept, Kept),
         result(1, "Error: made up\none\ntwo\nthreefour\nuncaughtException: Error: made up\n")

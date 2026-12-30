@@ -143,11 +143,6 @@ fn a_bad_json_text_has_the_error_of_v8_and_of_java_script_core() {
         "Expected ':' after property name in JSON at position 1505 (line 1 column 1506)"
     );
     assert!(bun::json_message(&"[".repeat(200_000)).ends_with("Unexpected EOF"));
-    let blocks = rows("uncaught").iter().map(|row| {
-        let error = error(str(&row[0])).unwrap();
-        (row[0].clone(), format!("{}SyntaxError: {error}", error.source_block(str(&row[0]))).into(), row[1].clone())
-    });
-    compare("uncaught", blocks);
     for row in rows("json") {
         let text = str(&row[0]);
         assert_eq!(js::parse_lossless(text).err(), error(text), "{text}");
