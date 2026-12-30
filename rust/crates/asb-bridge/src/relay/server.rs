@@ -1,9 +1,10 @@
-//! Relay HTTP server, engine client, forwarding, delivery routes, refresh loop, and lifecycle.
+//! The relay: its calls from the engine, the forwarding of the frames of its proxy rows, the refresh, and the start and the stop.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr};
+use std::pin::pin;
 use std::rc::Rc;
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -24,7 +25,7 @@ use serde_json::json;
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Notify;
-use tokio::task::{AbortHandle, JoinHandle, spawn_local};
+use tokio::task::{AbortHandle, spawn_local};
 use tokio::time::{sleep, timeout};
 use url::Url;
 
@@ -39,9 +40,10 @@ use super::rows::{
     DeliverSender, FrameHandler, Row, RowStore, find_sender, live_peers, remove_sockets, remove_stale_rows,
 };
 use crate::bridge::{ENVELOPE_BODY, object};
-use crate::claude_input::{ClaudeNativeOutcome, deliver_claude_native, is_claude_target};
+use crate::claude_input::{ClaudeNativeOutcome, deliver_claude_native, finish_line, is_claude_target};
 use crate::delivery::peer_header;
 use crate::engine_client::{EngineRequest, EngineRuntime, exchange};
+use crate::host::LocalFuture;
 use crate::mcp::StdinReader;
 use crate::outbound::{Binding, binding_schema, bound_peer, exact_receipt_schema, request_receiver, send_bound};
 use crate::peer::{
@@ -56,11 +58,19 @@ const MAX_HEADER_BYTES: usize = 64 * 1024;
 const ENGINE_TIMEOUT: Duration = Duration::from_secs(30);
 const STALE_ENGINE_MS: f64 = 30_000.0;
 
-/// Runtime configuration for [`run_relay`].
+/// One call of the relay to the engine: a path of its relay routes, and the body of a POST.
+pub type EngineCall =
+    Rc<dyn Fn(&'static str, Option<Lossless>) -> LocalFuture<'static, Result<Lossless, ForwardError>>>;
+
 pub struct RelayConfig {
+    /// The folder of the sockets.
+    pub relay_dir: String,
+    /// The environment of the placeholders.
     pub env: Env,
+    /// Windows has no native input into a session.
     pub platform: Platform,
     pub refresh_ms: u64,
+    pub engine: EngineCall,
 }
 
 // --- Schemas ---
@@ -165,7 +175,7 @@ fn applied_schema() -> Schema {
     Schema::Strict(vec![("applied", Field::Needed(Schema::Number(vec![NumberRule::Int, NumberRule::Min(0.0)])))])
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 struct SelfHomes {
     machine_id: String,
     homes: Vec<Home>,
@@ -339,8 +349,7 @@ fn unwrap_envelope(content: &Units) -> Units {
 }
 
 struct RelayState {
-    engine_port: u16,
-    source_token: String,
+    engine: EngineCall,
     platform: Platform,
     store: Rc<RowStore>,
     self_homes: RefCell<SelfHomes>,
@@ -350,8 +359,8 @@ struct RelayState {
 }
 
 impl RelayState {
-    async fn call_engine(&self, path: &str, body: Option<&Lossless>) -> Result<Lossless, ForwardError> {
-        engine_call(self.engine_port, &self.source_token, path, body, ENGINE_TIMEOUT).await
+    async fn call_engine(&self, path: &'static str, body: Option<Lossless>) -> Result<Lossless, ForwardError> {
+        timeout(ENGINE_TIMEOUT, (self.engine)(path, body)).await.unwrap_or(Err(ForwardError::Other))
     }
 
     fn frame_handler(&self) -> FrameHandler {
@@ -390,7 +399,7 @@ impl RelayState {
             if let Some(rec) = receipt {
                 let body =
                     object([("machineId", Units::from(rec.machine_id.as_str()).into()), ("control", rec.control)]);
-                let _ = self.call_engine("/api/relay/receipt", Some(&body)).await;
+                let _ = self.call_engine("/api/relay/receipt", Some(body)).await;
             }
             return Ok(());
         }
@@ -424,7 +433,7 @@ impl RelayState {
                 if let Some(ex) = split.exact {
                     let body =
                         object([("machineId", Units::from(ex.machine_id.as_str()).into()), ("control", ex.control)]);
-                    let _ = self.call_engine("/api/relay/receipt", Some(&body)).await;
+                    let _ = self.call_engine("/api/relay/receipt", Some(body)).await;
                 }
             };
             let legacy_fut = async {
@@ -435,7 +444,7 @@ impl RelayState {
                         ("sender", build_from("unknown")),
                         ("control", leg),
                     ]);
-                    let _ = self.call_engine("/api/relay/send", Some(&body)).await;
+                    let _ = self.call_engine("/api/relay/send", Some(body)).await;
                 }
             };
             tokio::join!(exact_fut, legacy_fut);
@@ -468,7 +477,7 @@ impl RelayState {
                 ]),
             ),
         ]);
-        let res = self.call_engine("/api/relay/send", Some(&send_body)).await;
+        let res = self.call_engine("/api/relay/send", Some(send_body)).await;
         let outcome = forward_outcome(res.as_ref().map_err(|&e| e));
         if outcome == ForwardOutcome::Sent {
             return Ok(());
@@ -623,7 +632,7 @@ impl RelayState {
             uninterrupted(|| std::fs::canonicalize(join(&[&item.path, "sessions"])))
                 .is_ok_and(|p| strip_windows_verbatim_path(&p.to_string_lossy()) == binding.registry_home)
         });
-        // Propagate `bound_peer` errors (e.g. unreadable sessions folder) as HTTP 500.
+        // An error of `bound_peer`, for example for a sessions folder that ASB cannot read, is no proof that nothing went out.
         let target = match home.as_ref() {
             Some(h) => bound_peer(&h.path, &binding)?,
             None => None,
@@ -832,6 +841,106 @@ impl RelayState {
     }
 }
 
+/// The message relay of one start: the queue of a stopped one stays closed. It needs a `LocalSet` of its own, whose end ends its tasks.
+pub struct Relay {
+    state: Rc<RelayState>,
+    refresh: Duration,
+    stopped: Notify,
+    removal: RefCell<Option<LocalFuture<'static, ()>>>,
+}
+
+impl Relay {
+    /// Makes the folder ready, reads the Claude homes, and removes what a killed relay left. The first rows come in `run`.
+    pub async fn start(config: RelayConfig) -> io::Result<Self> {
+        let RelayConfig { relay_dir, mut env, platform, refresh_ms, engine } = config;
+        env.shift_remove("ASB_SOURCE_TOKEN");
+        create_private_dir(&relay_dir)?;
+        let real_path = uninterrupted(|| std::fs::canonicalize(&relay_dir))?;
+        let directory = strip_windows_verbatim_path(&real_path.to_string_lossy());
+        private_directory(&directory, Platform::CURRENT)?;
+        remove_sockets(&directory)?;
+
+        let closing = Rc::new(Cell::new(false));
+        let state = Rc::new(RelayState {
+            engine,
+            platform,
+            store: Rc::new(RowStore::new(directory, Platform::CURRENT, env, Rc::clone(&closing))),
+            self_homes: RefCell::default(),
+            last_ok_at_ms: Cell::new(js::now_ms() as f64),
+            closing,
+            on_frame: RefCell::new(None),
+        });
+        let homes = state.call_engine("/api/relay/homes", None).await.ok().as_ref().and_then(parse_homes);
+        let homes = homes.ok_or_else(|| io::Error::other("The engine gave no list of Claude homes."))?;
+        for home in &homes.homes {
+            remove_stale_rows(&home.path, Platform::CURRENT).await;
+        }
+        state.self_homes.replace(homes);
+
+        let st_weak = Rc::downgrade(&state);
+        state.on_frame.replace(Some(Rc::new(move |row, frame| {
+            if let Some(st) = st_weak.upgrade() {
+                spawn_local(async move {
+                    if st.forward(row, frame).await.is_err() {
+                        log_error("ASB relay: cannot forward a frame.");
+                    }
+                });
+            }
+        })));
+        let refresh = Duration::from_millis(refresh_ms);
+        Ok(Self { state, refresh, stopped: Notify::new(), removal: RefCell::default() })
+    }
+
+    /// Keeps the rows until `stop`, and then removes them and the sockets.
+    pub async fn run(&self) {
+        let ticks = async {
+            loop {
+                if self.state.tick().await.is_err() {
+                    log_error("ASB relay: cannot update the proxy rows.");
+                }
+                sleep(self.refresh).await;
+            }
+        };
+        let mut ticks = pin!(ticks);
+        tokio::select! {
+            biased;
+            () = self.stopped.notified() => {}
+            () = &mut ticks => {}
+        }
+        if let Some(removal) = self.removal.take() {
+            // A tick that changes the rows now must end first: the removal waits for its place in the queue.
+            tokio::select! {
+                biased;
+                () = removal => {}
+                () = &mut ticks => {}
+            }
+        }
+        finish_line().await;
+        if let Err(error) = remove_sockets(&self.state.store.relay_dir) {
+            log_error(&format!("ASB relay: cannot remove the sockets: {error}"));
+        }
+    }
+
+    /// `run` ends soon. From this call on, a message gets no answer that needs a row.
+    pub fn stop(&self) {
+        if !self.state.closing.replace(true) {
+            self.removal.replace(Some(self.state.store.begin_last_removal()));
+            self.stopped.notify_one();
+        }
+    }
+
+    /// One call of the engine. `None`: refused before any write. An error is no proof that nothing went out.
+    pub async fn call(&self, path: &str, body: Option<&Lossless>) -> io::Result<Option<Lossless>> {
+        match path {
+            "/peers" => Ok(Some(self.state.list_peers())),
+            "/deliver" => Ok(self.state.handle_deliver(body).await),
+            "/deliver-bound" => self.state.handle_deliver_bound(body).await,
+            "/outbox" => Ok(self.state.handle_outbox(body).await),
+            _ => Ok(None),
+        }
+    }
+}
+
 // --- Minimal HTTP/1.1 Server ---
 
 fn json_http_response(status: u16, reason: &str, body: &str, close: bool) -> Vec<u8> {
@@ -918,7 +1027,7 @@ async fn read_fixed_body(stream: &mut TcpStream, buf: &mut Vec<u8>, len: usize) 
 
 async fn serve_connection(
     mut stream: TcpStream,
-    state: Rc<RelayState>,
+    relay: Rc<Relay>,
     expected_auth: Rc<Vec<u8>>,
     expected_host: Rc<String>,
 ) {
@@ -1028,37 +1137,20 @@ async fn serve_connection(
             Vec::new()
         };
 
-        let (status, reason, body_str) = match (method.as_str(), pathname.as_str()) {
-            ("GET", "/peers") => (200, "OK", js::stringify_lossless(&state.list_peers())),
-            ("POST", "/deliver") => {
-                let parsed = js::read_lossless(&String::from_utf8_lossy(&raw_body)).ok();
-                match state.handle_deliver(parsed.as_ref()).await {
-                    Some(reply) => (200, "OK", js::stringify_lossless(&reply)),
-                    None => (400, "Bad Request", r#"{"error":"Invalid relay request."}"#.to_owned()),
+        let (status, reason, body_str) = if is_post_route || (method == "GET" && pathname == "/peers") {
+            let parsed = js::read_lossless(&String::from_utf8_lossy(&raw_body)).ok();
+            match relay.call(&pathname, parsed.as_ref()).await {
+                Ok(Some(reply)) => (200, "OK", js::stringify_lossless(&reply)),
+                Ok(None) => (400, "Bad Request", r#"{"error":"Invalid relay request."}"#.to_owned()),
+                Err(_) => {
+                    let resp = b"HTTP/1.1 500 Internal Server Error\r\ncontent-length: 0\r\nConnection: close\r\n\r\n";
+                    let _ = stream.write_all(resp).await;
+                    let _ = stream.shutdown().await;
+                    return;
                 }
             }
-            ("POST", "/deliver-bound") => {
-                let parsed = js::read_lossless(&String::from_utf8_lossy(&raw_body)).ok();
-                match state.handle_deliver_bound(parsed.as_ref()).await {
-                    Ok(Some(reply)) => (200, "OK", js::stringify_lossless(&reply)),
-                    Ok(None) => (400, "Bad Request", r#"{"error":"Invalid relay request."}"#.to_owned()),
-                    Err(_) => {
-                        let resp =
-                            b"HTTP/1.1 500 Internal Server Error\r\ncontent-length: 0\r\nConnection: close\r\n\r\n";
-                        let _ = stream.write_all(resp).await;
-                        let _ = stream.shutdown().await;
-                        return;
-                    }
-                }
-            }
-            ("POST", "/outbox") => {
-                let parsed = js::read_lossless(&String::from_utf8_lossy(&raw_body)).ok();
-                match state.handle_outbox(parsed.as_ref()).await {
-                    Some(reply) => (200, "OK", js::stringify_lossless(&reply)),
-                    None => (400, "Bad Request", r#"{"error":"Invalid relay request."}"#.to_owned()),
-                }
-            }
-            _ => (404, "Not Found", r#"{"error":"Not found."}"#.to_owned()),
+        } else {
+            (404, "Not Found", r#"{"error":"Not found."}"#.to_owned())
         };
 
         let resp = json_http_response(status, reason, &body_str, conn_close);
@@ -1117,98 +1209,46 @@ fn is_valid_source_token(token: &str) -> bool {
 }
 
 /// Runs the ASB relay process over an arbitrary stdin reader (for EOF shutdown) and returns its exit code.
-pub async fn run_relay<R>(config: RelayConfig, mut stdin: R) -> i32
+pub async fn run_relay<R>(env: Env, platform: Platform, refresh_ms: u64, mut stdin: R) -> i32
 where
     R: AsyncRead + Unpin + 'static,
 {
-    let engine_url = env_text(&config.env, "ASB_ENGINE_URL").to_owned();
-    let source_token = env_text(&config.env, "ASB_SOURCE_TOKEN").to_owned();
-    let relay_dir = env_text(&config.env, "ASB_RELAY_DIR").to_owned();
-
-    let Some(engine_port) = parse_engine_url(&engine_url) else {
+    let source_token = env_text(&env, "ASB_SOURCE_TOKEN").to_owned();
+    let relay_dir = env_text(&env, "ASB_RELAY_DIR").to_owned();
+    let engine_port = parse_engine_url(env_text(&env, "ASB_ENGINE_URL"));
+    let Some(engine_port) = engine_port.filter(|_| is_valid_source_token(&source_token) && is_absolute(&relay_dir))
+    else {
         log_error("ASB relay: ASB_ENGINE_URL, ASB_SOURCE_TOKEN, and ASB_RELAY_DIR are not valid.");
         return 2;
     };
-    if !is_valid_source_token(&source_token) || !is_absolute(&relay_dir) {
-        log_error("ASB relay: ASB_ENGINE_URL, ASB_SOURCE_TOKEN, and ASB_RELAY_DIR are not valid.");
-        return 2;
-    }
-
-    let mut placeholder_env = config.env.clone();
-    placeholder_env.shift_remove("ASB_SOURCE_TOKEN");
-
-    // Startup sequence before the first stdout line: any error logs `ASB relay: cannot start.` and exits 1.
-    let startup = async {
-        create_private_dir(&relay_dir)?;
-        let real_path = uninterrupted(|| std::fs::canonicalize(&relay_dir))?;
-        let directory = strip_windows_verbatim_path(&real_path.to_string_lossy());
-        private_directory(&directory, Platform::CURRENT)?;
-        remove_sockets(&directory)?;
-
-        let homes_raw = engine_call(engine_port, &source_token, "/api/relay/homes", None, ENGINE_TIMEOUT)
-            .await
-            .map_err(|_| io::Error::other("homes failed"))?;
-        let self_homes = parse_homes(&homes_raw).ok_or_else(|| io::Error::other("invalid homes"))?;
-        for home in &self_homes.homes {
-            remove_stale_rows(&home.path, Platform::CURRENT).await;
-        }
-        let listener = TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0))).await?;
-        let port = listener.local_addr()?.port();
-        Ok::<_, io::Error>((directory, self_homes, listener, port))
-    };
-
-    let (directory, self_homes, listener, port) = match startup.await {
-        Ok(ok) => ok,
-        Err(_) => {
-            log_error("ASB relay: cannot start.");
-            return 1;
-        }
-    };
-
-    let closing = Rc::new(Cell::new(false));
-    let state = Rc::new(RelayState {
-        engine_port,
-        source_token,
-        platform: config.platform,
-        store: Rc::new(RowStore::new(directory.clone(), Platform::CURRENT, placeholder_env, Rc::clone(&closing))),
-        self_homes: RefCell::new(self_homes),
-        last_ok_at_ms: Cell::new(js::now_ms() as f64),
-        closing: Rc::clone(&closing),
-        on_frame: RefCell::new(None),
+    let engine: EngineCall = Rc::new(move |path, body| {
+        let source_token = source_token.clone();
+        Box::pin(async move { engine_call(engine_port, &source_token, path, body.as_ref(), ENGINE_TIMEOUT).await })
     });
 
-    let st_weak = Rc::downgrade(&state);
-    state.on_frame.replace(Some(Rc::new(move |row, frame| {
-        if let Some(st) = st_weak.upgrade() {
-            spawn_local(async move {
-                if st.forward(row, frame).await.is_err() {
-                    log_error("ASB relay: cannot forward a frame.");
-                }
-            });
-        }
-    })));
+    // Before the first stdout line: any error logs `ASB relay: cannot start.` and exits 1.
+    let startup = async {
+        let relay = Relay::start(RelayConfig { relay_dir, env, platform, refresh_ms, engine }).await?;
+        let listener = TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0))).await?;
+        let port = listener.local_addr()?.port();
+        Ok::<_, io::Error>((Rc::new(relay), listener, port))
+    };
+    let Ok((relay, listener, port)) = startup.await else {
+        log_error("ASB relay: cannot start.");
+        return 1;
+    };
 
     let token = random_hex(32);
     let expected_auth = Rc::new(format!("Bearer {token}").into_bytes());
     let expected_host = Rc::new(format!("127.0.0.1:{port}"));
-
-    let conn_handles: Rc<RefCell<Vec<AbortHandle>>> = Rc::new(RefCell::new(Vec::new()));
-    let accept_handle = spawn_local({
-        let st = Rc::clone(&state);
-        let auth = Rc::clone(&expected_auth);
-        let host = Rc::clone(&expected_host);
-        let conns = Rc::clone(&conn_handles);
+    spawn_local({
+        let relay = Rc::clone(&relay);
         async move {
             loop {
                 match listener.accept().await {
                     Ok((stream, _)) => {
-                        let st_c = Rc::clone(&st);
-                        let auth_c = Rc::clone(&auth);
-                        let host_c = Rc::clone(&host);
-                        let h = spawn_local(serve_connection(stream, st_c, auth_c, host_c)).abort_handle();
-                        let mut list = conns.borrow_mut();
-                        list.retain(|x| !x.is_finished());
-                        list.push(h);
+                        let (auth, host) = (Rc::clone(&expected_auth), Rc::clone(&expected_host));
+                        spawn_local(serve_connection(stream, Rc::clone(&relay), auth, host));
                     }
                     // Continue after transient accept errors (EMFILE, ECONNABORTED), matching sockets.rs.
                     Err(_) => sleep(Duration::from_millis(50)).await,
@@ -1217,89 +1257,24 @@ where
         }
     });
 
-    let stop_notify = Rc::new(Notify::new());
-    let removal = Rc::new(RefCell::new(None));
     let trigger_stop: Rc<dyn Fn()> = Rc::new({
-        let st = Rc::clone(&state);
-        let n = Rc::clone(&stop_notify);
-        let removal = Rc::clone(&removal);
-        move || {
-            if !st.closing.replace(true) {
-                removal.replace(Some(st.store.begin_last_removal()));
-                n.notify_waiters();
-            }
-        }
+        let relay = Rc::clone(&relay);
+        move || relay.stop()
     });
-
-    let signal_handles = install_relay_signals(Rc::clone(&trigger_stop));
-    let stdin_handle = spawn_local({
-        let stop = Rc::clone(&trigger_stop);
-        async move {
-            let mut sink = [0u8; 256];
-            while matches!(stdin.read(&mut sink).await, Ok(n) if n > 0) {}
-            stop();
-        }
+    install_relay_signals(Rc::clone(&trigger_stop));
+    spawn_local(async move {
+        let mut sink = [0u8; 256];
+        while matches!(stdin.read(&mut sink).await, Ok(n) if n > 0) {}
+        trigger_stop();
     });
 
     // First and only stdout line.
     log(&format!("{{\"port\":{port},\"token\":\"{token}\"}}"));
-
-    let refresh_dur = Duration::from_millis(config.refresh_ms);
-    let loop_handle: JoinHandle<()> = spawn_local({
-        let st = Rc::clone(&state);
-        let c = Rc::clone(&closing);
-        let n = Rc::clone(&stop_notify);
-        async move {
-            loop {
-                if st.tick().await.is_err() {
-                    log_error("ASB relay: cannot update the proxy rows.");
-                }
-                if c.get() {
-                    break;
-                }
-                tokio::select! {
-                    biased;
-                    () = n.notified() => break,
-                    () = sleep(refresh_dur) => {}
-                }
-                if c.get() {
-                    break;
-                }
-            }
-        }
-    });
-
-    // Wait for SIGTERM, SIGINT, or stdin EOF.
-    if !closing.get() {
-        stop_notify.notified().await;
-    }
-
-    // Stop timer, wait for any in-flight row change, remove all rows in the queue, remove sockets, stop server.
-    let removal = removal.take();
-    if let Some(removal) = removal {
-        removal.await;
-    }
-    loop_handle.abort();
-    let exit_code = match remove_sockets(&directory) {
-        Ok(()) => 0,
-        Err(err) => {
-            log_error(&err.to_string());
-            1
-        }
-    };
-    accept_handle.abort();
-    for h in conn_handles.borrow_mut().drain(..) {
-        h.abort();
-    }
-    stdin_handle.abort();
-    for h in signal_handles {
-        h.abort();
-    }
-    exit_code
+    relay.run().await;
+    0
 }
 
 /// `asb bridge-process relay`: gives the exit code. The program ends without waiting for a reader thread.
 pub async fn run_relay_cli() -> i32 {
-    let config = RelayConfig { env: current_env(), platform: Platform::CURRENT, refresh_ms: 5_000 };
-    run_relay(config, StdinReader::spawn()).await
+    run_relay(current_env(), Platform::CURRENT, 5_000, StdinReader::spawn()).await
 }

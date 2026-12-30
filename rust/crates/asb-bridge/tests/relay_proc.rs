@@ -25,7 +25,7 @@ use asb_bridge::platform::{key_name, pid_domain, process_start};
 use asb_bridge::relay::plan::{RemoteAgent, RemotePeer};
 use asb_bridge::relay::receipts::{ForwardOutcome, forward_outcome};
 use asb_bridge::relay::rows::{DeliverSender, FrameHandler, RowStore, live_peers, remove_stale_rows};
-use asb_bridge::relay::server::{RelayConfig, engine_call, run_relay};
+use asb_bridge::relay::server::{engine_call, run_relay};
 use asb_core::folder::read_dir_sorted;
 use asb_core::js::{self, Lossless, Units};
 use asb_core::path::join;
@@ -2014,10 +2014,10 @@ fn test_http_limits_proxy_env_partial_refresh_and_deleted_relay_dir() {
         let (_, peers_after) = http_json(relay.port, "GET", "/peers", Some(&relay.token), None, None).await;
         assert!(peers_after["peers"].as_array().unwrap().iter().any(|p| p["sessionId"] == agent2.session_id));
 
-        // delete relay dir before SIGTERM -> exits with code 1.
+        // delete relay dir before SIGTERM -> it ends all the same.
         fs::remove_dir_all(&relay_dir).unwrap();
         send_sig(relay.child.id(), rustix::process::Signal::TERM);
-        assert_eq!(wait_child_exit(&mut relay.child, 10_000).await.code(), Some(1));
+        assert_eq!(wait_child_exit(&mut relay.child, 10_000).await.code(), Some(0));
 
         // Loopback engine calls never go through HTTP_PROXY (the proxy receives nothing, the engine gets the call).
         let proxy_hits: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
@@ -2819,8 +2819,8 @@ fn main() {
                 _ => i += 1,
             }
         }
-        let cfg = RelayConfig { env: current_env(), platform, refresh_ms };
-        let code = run_local(run_relay(cfg, asb_bridge::mcp::StdinReader::spawn()));
+        let input = asb_bridge::mcp::StdinReader::spawn();
+        let code = run_local(run_relay(current_env(), platform, refresh_ms, input));
         exit(code);
     }
 

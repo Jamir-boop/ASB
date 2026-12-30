@@ -356,6 +356,11 @@ where
 /// A full input stops a write in the middle of its line: the line of another message must not come in between.
 static ONE_LINE: Mutex<()> = Mutex::const_new(());
 
+/// Waits until no message is in the middle of its line: a relay that ends must not cut it.
+pub(crate) async fn finish_line() {
+    drop(ONE_LINE.lock().await);
+}
+
 /// Writes the whole payload, and waits up to 3 s for a reader of a full input after the first byte. After the first byte goes out, any error still
 /// returns `Sent`.
 async fn write_all(fd: i32, payload: &[u8], write: &WriteSyncFn) -> io::Result<ClaudeNativeOutcome> {
