@@ -800,7 +800,7 @@ impl Inner {
         let has_cache = self.state.borrow().cache.is_some();
         if !has_cache {
             let file = self.cache_file.clone();
-            let cache = blocking(move || load_usage_cache(&file, platform, tiers_from_ms)).await?.ok()?;
+            let cache = blocking(move || load_usage_cache(&file, platform, tiers_from_ms)).await?;
             let mut state = self.state.borrow_mut();
             state.cache = Some(cache);
             state.version += 1;

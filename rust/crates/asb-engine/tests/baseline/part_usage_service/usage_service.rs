@@ -119,7 +119,7 @@ fn report_and_local_hourly_match_the_contract_shapes_with_dedupe_cost_and_unpric
         // Rates younger than 24 hours come from the disk cache.
         assert_eq!((&after["prices"]["status"], bench.fetches.get()), (&json!("cached"), 1));
         let saved = js::parse(&read_gzip(&bench.path("cache/usage/usage-cache.json.gz"))).unwrap();
-        assert_eq!(saved["files"].as_object().unwrap().len(), 2);
+        assert_eq!(saved["files"].as_array().unwrap().len(), 2);
     });
 }
 

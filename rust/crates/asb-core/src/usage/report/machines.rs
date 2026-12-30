@@ -10,10 +10,9 @@ use crate::names::{suggest_name, valid_name};
 use crate::usage::buckets::{HourRecord, SessionUsage};
 use crate::usage::ledger::{
     ExportDocument, HOUR_MS, Ledger, RecordKey, Records, SavedMachine, is_machine_id, merge_record, merge_records,
-    rekey_records, valid_record,
+    rekey_records, safe_count, valid_record,
 };
 use crate::usage::pricing::tier_tag;
-use crate::usage::scan::safe_count;
 
 /// The newest hourly records of a member reply.
 pub const MAX_HOURLY_RECORDS: usize = 50_000;

@@ -151,6 +151,31 @@ fn a_deleted_transcript_keeps_its_tokens_and_cost_in_report_and_local_hourly_wit
     });
 }
 
+/// The scan cache of ASB 2.0.0 had another form.
+#[test]
+fn a_scan_cache_of_an_older_form_is_read_again_and_the_ledger_keeps_its_counts() {
+    run(async {
+        let bench = Bench::new();
+        bench.claude("a", &[claude_line(BASE - HOUR, 1, 7)]);
+        bench.claude("b", &[claude_line(BASE - DAY, 2, 9)]);
+        let usage = bench.service();
+        load(&usage).await;
+        let hours = hourly(&usage, "all")["usage"].clone();
+        usage.stop().await;
+        let ledger = fs::read_to_string(bench.ledger_file()).unwrap();
+        let file = bench.path("cache/usage/usage-cache.json.gz");
+        write_gzip(&file, r#"{"version":3,"t":0,"fv":{"claude":1},"models":["claude-test-5"],"files":{}}"#);
+        bench.remove_claude("b");
+        let next = bench.service();
+        load(&next).await;
+        assert!(next.stats().bytes_read > 0);
+        assert_eq!(hourly(&next, "all")["usage"], hours);
+        next.stop().await;
+        assert_eq!(fs::read_to_string(bench.ledger_file()).unwrap(), ledger);
+        assert_eq!(length(&js::parse(&read_gzip(&file)).unwrap()["files"]), 1);
+    });
+}
+
 #[test]
 fn a_transcript_that_falls_out_of_the_newest_file_limit_still_counts() {
     run(async {

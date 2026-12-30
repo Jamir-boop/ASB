@@ -101,9 +101,6 @@ fn a_summary_takes_its_own_provider_and_model_else_the_model_of_the_newest_earli
         with(&entry("b1", "branch_summary", usage()), json!({ "provider": "provider-test", "model": "model-own" }));
     let own = read(own);
     assert_eq!((own.model.as_str(), own.dedupe_key), ("model-own", key("b1", "Tools/summaries")));
-    // The state is valid for the scan cache.
-    assert_eq!(PiScanState::from_value(&state.to_value()), Some(state));
-    assert_eq!(PiScanState::from_value(&Value::Null), None);
 }
 
 #[test]

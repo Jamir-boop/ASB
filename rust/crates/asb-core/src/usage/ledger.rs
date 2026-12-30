@@ -12,7 +12,6 @@ use serde_json::Value;
 
 use super::Tokens;
 use super::buckets::HourRecord;
-use super::scan::{json_text, push_counts, push_number, safe_count};
 use super::types::compare_numbers;
 use crate::js;
 use crate::names::valid_name;
@@ -31,6 +30,30 @@ pub(super) const DAY_MS: f64 = 24.0 * HOUR_MS;
 pub(super) const FIRST_USAGE_MS: f64 = 1_577_836_800_000.0;
 const MAX_EXPORT_MACHINES: usize = 64;
 const MAX_EXPORT_RECORDS: usize = 500_000;
+const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
+
+fn push_number(text: &mut String, value: f64) {
+    if value.is_finite() {
+        text.push_str(&js::number_text(value));
+    } else {
+        text.push_str("null");
+    }
+}
+
+fn push_counts(text: &mut String, tokens: Tokens) {
+    for count in tokens.to_array() {
+        text.push(',');
+        push_number(text, count);
+    }
+}
+
+fn json_text(text: &str) -> String {
+    js::stringify(&Value::from(text))
+}
+
+pub(super) fn safe_count(value: &Value) -> Option<f64> {
+    value.as_f64().filter(|value| (0.0..=MAX_SAFE_INTEGER).contains(value) && value.fract() == 0.0)
+}
 
 pub fn usage_ledger_path(env: &Env, platform: Platform, home: &str) -> String {
     let join = if platform.is_windows() { path::win32::join } else { path::posix::join };

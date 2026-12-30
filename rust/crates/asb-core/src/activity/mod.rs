@@ -2,6 +2,8 @@
 
 use std::cmp::Ordering;
 
+use serde::{Deserialize, Serialize};
+
 pub mod claude_messages;
 pub mod messages;
 
@@ -20,7 +22,7 @@ pub struct ActivitySource {
     pub projects_dir: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Direction {
     In,
     Out,

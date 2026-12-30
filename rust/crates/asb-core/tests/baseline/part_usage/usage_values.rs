@@ -1,7 +1,7 @@
 //! The usage modules against `fixtures/usage.json`.
 
 use std::collections::HashMap;
-use std::sync::{Arc, LazyLock};
+use std::sync::LazyLock;
 
 use asb_core::js;
 use asb_core::usage::buckets::*;
@@ -10,13 +10,12 @@ use asb_core::usage::format_codex::{CodexScanState, parse_codex_line};
 use asb_core::usage::format_grok::parse_grok_line;
 use asb_core::usage::format_pi::{PiScanState, parse_pi_line};
 use asb_core::usage::pricing::*;
-use asb_core::usage::scan::*;
 use asb_core::usage::{Tokens, UsageRecord};
 use jiff::tz::TimeZone;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use super::{part_value, record_value};
+use super::record_value;
 use crate::support::in_own_process;
 
 static VALUES: LazyLock<Value> = LazyLock::new(|| js::parse(include_str!("../../fixtures/usage.json")).unwrap());
@@ -86,21 +85,21 @@ fn grok_lines() {
 const FIXTURE_ZONE: (&str, &str) = ("TZ", "Etc/GMT+5");
 
 #[test]
-fn pi_lines_and_their_state() {
-    if in_own_process("part_usage::usage_values::pi_lines_and_their_state", &[FIXTURE_ZONE]).is_none() {
+fn pi_lines() {
+    if in_own_process("part_usage::usage_values::pi_lines", &[FIXTURE_ZONE]).is_none() {
         return;
     }
     each("pi", |row| {
         let mut state = PiScanState::default();
         let read = |line: &Value| list(parse_pi_line(str(line), &mut state).iter().map(record_value));
         let result = list(items(&row[0]).iter().map(read));
-        vec![(result, row[1].clone()), (state.to_value(), row[2].clone())]
+        vec![(result, row[1].clone())]
     });
 }
 
 #[test]
-fn codex_lines_and_their_state() {
-    if in_own_process("part_usage::usage_values::codex_lines_and_their_state", &[FIXTURE_ZONE]).is_none() {
+fn codex_lines() {
+    if in_own_process("part_usage::usage_values::codex_lines", &[FIXTURE_ZONE]).is_none() {
         return;
     }
     each("codex", |row| {
@@ -109,9 +108,7 @@ fn codex_lines_and_their_state() {
             parse_codex_line(str(line), &mut state, row[1].as_f64()).as_ref().map_or(Value::Null, record_value)
         };
         let result = list(items(&row[0]).iter().map(read));
-        let saved = state.to_value();
-        assert_eq!(CodexScanState::from_value(&saved).as_ref(), Some(&state));
-        vec![(result, row[2].clone()), (saved, row[3].clone())]
+        vec![(result, row[2].clone())]
     });
 }
 

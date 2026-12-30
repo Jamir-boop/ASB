@@ -16,7 +16,7 @@ use std::{mem, thread};
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use regex::bytes::Regex;
-use serde_json::Value;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::format_claude::parse_claude_line;
@@ -30,7 +30,6 @@ use crate::js;
 use crate::runtime_text::{buffer_text, read_range};
 
 mod cache;
-mod json_items;
 
 pub use cache::*;
 
@@ -42,8 +41,8 @@ const YIELD_AFTER_MS: f64 = 25.0;
 pub const SCAN_REST_RATIO: f64 = 3.0;
 pub const MAX_REST_MS: f64 = 200.0;
 
-/// The apps that write their usage to transcript files, in the order of the cache file.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// The apps that write their usage to transcript files.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum FileApp {
     Codex,
     Claude,
@@ -61,16 +60,6 @@ impl FileApp {
             Self::Grok => "grok",
             Self::Pi => "pi",
         }
-    }
-
-    fn from_name(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|app| app.name() == name)
-    }
-
-    /// A format with a new version drops its old entries, so only its files are read again.
-    /// Pi 2: summaries take a model and calls take tier tags.
-    fn cache_version(self) -> i64 {
-        if self == Self::Pi { 2 } else { 1 }
     }
 
     /// Only lines with a marker are parsed.
@@ -93,14 +82,6 @@ impl FileApp {
             Self::Pi => ReaderState::Pi(PiScanState::default()),
         }
     }
-
-    fn state_from_value(self, state: &Value) -> Option<ReaderState> {
-        match self {
-            Self::Codex => CodexScanState::from_value(state).map(ReaderState::Codex),
-            Self::Claude | Self::Grok => state.is_null().then_some(ReaderState::None),
-            Self::Pi => PiScanState::from_value(state).map(ReaderState::Pi),
-        }
-    }
 }
 
 fn marker(pattern: &str) -> Regex {
@@ -108,7 +89,7 @@ fn marker(pattern: &str) -> Regex {
 }
 
 /// What a reader carries from line to line.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ReaderState {
     /// Claude and Grok.
     None,
@@ -116,19 +97,9 @@ pub enum ReaderState {
     Pi(PiScanState),
 }
 
-impl ReaderState {
-    fn to_value(&self) -> Value {
-        match self {
-            Self::None => Value::Null,
-            Self::Codex(state) => state.to_value(),
-            Self::Pi(state) => state.to_value(),
-        }
-    }
-}
-
 /// The tokens of a model in a quarter hour. Parts with no key in the same quarter hour and model are one record, so a Codex rollout keeps a few
 /// records.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ScanRecord {
     /// The number of quarter hours since 1970.
     pub quarter: f64,
@@ -139,14 +110,14 @@ pub struct ScanRecord {
 }
 
 /// The bytes before the offset of an entry: the file is resumed only when they did not change.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TailGuard {
     pub length: usize,
     pub hash: String,
 }
 
 /// The usage of one transcript file up to `offset`.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ScanEntry {
     pub app: FileApp,
     pub size: f64,

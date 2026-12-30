@@ -33,7 +33,7 @@ fn the_tier_start_0_for_a_ledger_with_no_records_of_this_machine_saved_once_and_
         assert_eq!(models(&usage), json!([["claude-test-5[200k+]"]]));
         // The scan cache was loaded and saved with the start.
         let cache = js::parse(&read_gzip(&bench.path("cache/usage/usage-cache.json.gz"))).unwrap();
-        assert_eq!(cache["t"], 0);
+        assert_eq!(cache["tiers_from_ms"], 0);
         usage.stop().await;
         // The ledger now has records of this machine, but the saved start stays.
         let next = bench.service_with_cache("next-cache");

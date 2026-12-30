@@ -108,7 +108,7 @@ fn summed_parts_give_the_same_report_and_local_hourly_records_as_the_single_part
             let cache = load_usage_cache(&bench.path("cache/usage/usage-cache.json.gz"), Platform::CURRENT, Some(0.0));
             let open_code =
                 read_open_code_usage(&bench.path("opencode"), 0.0, &open_usage_database, &mut 0, &mut || {});
-            let parts = single_parts(&cache.unwrap(), &open_code);
+            let parts = single_parts(&cache, &open_code);
             let count = |app: &str| parts.iter().filter(|part| &*part.app == app).count();
             assert_eq!((count("claude"), count("opencode")), (82, 7));
             for period in Period::ALL {

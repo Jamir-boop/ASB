@@ -3,6 +3,7 @@
 //! Ported from T3 Code (<https://github.com/pingdotgg/t3code>), packages/provider-pi/src/server/usage.ts, commit 3cb16cf. MIT License,
 //! Copyright (c) 2026 T3 Tools Inc. See THIRD_PARTY_NOTICES.md.
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::format_claude::token_count;
@@ -15,21 +16,9 @@ use crate::js;
 pub const PI_SUMMARY_MODEL: &str = "Tools/summaries";
 
 /// The model of the newest attributed message of the file, for the compaction and branch summary entries.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct PiScanState {
     pub model: String,
-}
-
-impl PiScanState {
-    /// The state of the disk cache.
-    pub fn from_value(state: &Value) -> Option<Self> {
-        let model = state.as_object().filter(|state| state.len() == 1)?.get("model")?.as_str()?;
-        (js::utf16_len(model) <= 300).then(|| Self { model: model.to_owned() })
-    }
-
-    pub fn to_value(&self) -> Value {
-        json!({ "model": self.model })
-    }
 }
 
 fn nonempty(value: Option<&Value>) -> Option<&str> {

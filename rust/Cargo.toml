@@ -33,10 +33,11 @@ asb-client = { path = "crates/asb-client" }
 asb-core = { path = "crates/asb-core" }
 asb-engine = { path = "crates/asb-engine" }
 
-# Records of ASB's own files as typed structs.
-serde = { version = "1.0.230", features = ["derive"] }
-# JSON values with the key order of the source (asb-core::js reads and writes them as JavaScript does).
-serde_json = { version = "1.0.157", features = ["preserve_order"] }
+# Records of ASB's own files as typed structs, also with shared texts (`Arc<str>`).
+serde = { version = "1.0.230", features = ["derive", "rc"] }
+# JSON values with the key order of the source (asb-core::js reads and writes them as JavaScript does). The file times of a cache must read back
+# as the same numbers.
+serde_json = { version = "1.0.157", features = ["float_roundtrip", "preserve_order"] }
 # The session stores of the apps; the bundled SQLite replaces node:sqlite and the sqlite3 command.
 rusqlite = { version = "0.44.0", default-features = false, features = ["bundled"] }
 # JavaScript Map semantics (insertion order) for caches and environments. serde_json already uses it.

@@ -5,21 +5,13 @@
 //! ASB keeps the token_count deltas and the model carried forward from turn_context. It drops the service tiers (ASB prices them at the
 //! standard rates), but tags a request above 200,000 or 272,000 input tokens. Records hold tokens only, never message text.
 
-use serde_json::{Map, Value, json};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use super::pricing::tier_model;
 use super::types::is_object_or_array;
 use super::{Tokens, UsageRecord};
 use crate::js;
-
-const USAGE_FIELDS: [&str; 6] = [
-    "input_tokens",
-    "cached_input_tokens",
-    "cache_write_input_tokens",
-    "output_tokens",
-    "reasoning_output_tokens",
-    "total_tokens",
-];
 
 /// `Number.isInteger(value) && value >= 0`
 fn is_count(value: f64) -> bool {
@@ -30,8 +22,8 @@ pub fn parse_timestamp_ms(value: Option<&Value>) -> Option<f64> {
     js::date_parse(value?.as_str()?).map(|ms| ms as f64)
 }
 
-/// The counts of `USAGE_FIELDS`. All instances are valid.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// The input tokens, the cached and the cache write tokens of them, the output tokens, the reasoning tokens of them, and the total.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CodexUsage([f64; 6]);
 
 impl CodexUsage {
@@ -58,13 +50,8 @@ impl CodexUsage {
         ])
     }
 
-    fn to_value(self) -> Value {
-        USAGE_FIELDS
-            .iter()
-            .zip(self.0)
-            .map(|(name, count)| ((*name).to_owned(), js::number(count)))
-            .collect::<Map<_, _>>()
-            .into()
+    fn advanced_by(previous: Option<Self>, last: Self) -> Option<Self> {
+        previous.unwrap_or(Self([0.0; 6])).zip(last, |a, b| a + b)
     }
 
     fn zip(self, other: Self, combine: impl Fn(f64, f64) -> f64) -> Option<Self> {
@@ -72,101 +59,17 @@ impl CodexUsage {
     }
 }
 
-/// The cumulative counters of the last event.
-#[derive(Clone, Debug, PartialEq)]
-pub struct CumulativeUsage {
-    /// The counts of `USAGE_FIELDS`. A field that a saved object does not have is NaN: it is equal to no count, and no difference with it is a count.
-    counts: [f64; 6],
-    /// A saved object with other fields, from a damaged cache file. The next save writes it again.
-    saved: Option<Box<Value>>,
-}
-
-impl CumulativeUsage {
-    /// The object must be valid as counts, where a missing field is 0 or the sum, but it keeps its fields.
-    fn from_value(value: &Value) -> Option<Self> {
-        CodexUsage::from_value(value)?;
-        let counts = USAGE_FIELDS.map(|name| value.get(name).and_then(Value::as_f64).unwrap_or(f64::NAN));
-        let has_all_fields = value.as_object()?.keys().eq(USAGE_FIELDS);
-        Some(Self { counts, saved: (!has_all_fields).then(|| Box::new(value.clone())) })
-    }
-
-    fn to_value(&self) -> Value {
-        self.saved.as_deref().cloned().unwrap_or_else(|| CodexUsage(self.counts).to_value())
-    }
-
-    fn advanced_by(previous: Option<&Self>, last: CodexUsage) -> Option<Self> {
-        let previous =
-            previous.map_or([0.0; 6], |previous| previous.counts.map(|count| if count.is_nan() { 0.0 } else { count }));
-        CodexUsage(previous).zip(last, |a, b| a + b).map(Self::from)
-    }
-}
-
-impl From<CodexUsage> for CumulativeUsage {
-    fn from(usage: CodexUsage) -> Self {
-        Self { counts: usage.0, saved: None }
-    }
-}
-
 /// `token_count` events carry no model, so the model comes from the most recent `turn_context`.
-#[derive(Clone, Debug, Default, PartialEq)]
+/// The disk cache keeps this state, so that a grown rollout resumes with the right model and counters.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct CodexScanState {
     pub model: String,
-    pub last_usage_signature: Option<String>,
-    pub last_cumulative_usage: Option<CumulativeUsage>,
+    pub last_usage: Option<CodexUsage>,
+    pub last_cumulative_usage: Option<CodexUsage>,
     pub malformed_records: f64,
     pub saw_session_meta: bool,
     pub suppressing_fork_copies: bool,
     pub fork_copy_anchor_ms: f64,
-    /// A saved state with other fields, from a damaged cache file. The next save writes them again.
-    pub saved: Option<Box<Map<String, Value>>>,
-}
-
-const STATE_FIELDS: [&str; 7] = [
-    "model",
-    "lastUsageSignature",
-    "lastCumulativeUsage",
-    "malformedRecords",
-    "sawSessionMeta",
-    "suppressingForkCopies",
-    "forkCopyAnchorMs",
-];
-
-impl CodexScanState {
-    /// The disk cache keeps this state so that a grown rollout resumes with the right model and counters.
-    pub fn from_value(state: &Value) -> Option<Self> {
-        let optional = |name: &str| state.get(name).map(|value| Some(value).filter(|value| !value.is_null()));
-        Some(Self {
-            model: state.get("model")?.as_str()?.to_owned(),
-            last_usage_signature: match optional("lastUsageSignature")? {
-                Some(signature) => Some(signature.as_str()?.to_owned()),
-                None => None,
-            },
-            last_cumulative_usage: match optional("lastCumulativeUsage")? {
-                Some(usage) => Some(CumulativeUsage::from_value(usage)?),
-                None => None,
-            },
-            malformed_records: state.get("malformedRecords")?.as_f64().filter(|count| is_count(*count))?,
-            saw_session_meta: state.get("sawSessionMeta")?.as_bool()?,
-            suppressing_fork_copies: state.get("suppressingForkCopies")?.as_bool()?,
-            fork_copy_anchor_ms: state.get("forkCopyAnchorMs")?.as_f64()?,
-            saved: state.as_object().filter(|state| !state.keys().eq(STATE_FIELDS)).cloned().map(Box::new),
-        })
-    }
-
-    pub fn to_value(&self) -> Value {
-        let values = [
-            json!(self.model),
-            json!(self.last_usage_signature),
-            json!(self.last_cumulative_usage.as_ref().map(CumulativeUsage::to_value)),
-            js::number(self.malformed_records),
-            json!(self.saw_session_meta),
-            json!(self.suppressing_fork_copies),
-            js::number(self.fork_copy_anchor_ms),
-        ];
-        let mut state = self.saved.as_deref().cloned().unwrap_or_default();
-        state.extend(STATE_FIELDS.map(str::to_owned).into_iter().zip(values));
-        state.into()
-    }
 }
 
 /// Forks copy and restamp parent history in a burst (0-40ms gaps); genuine child usage follows a model turn (5s+ observed).
@@ -221,28 +124,27 @@ fn parse_codex_record(record: &Value, state: &mut CodexScanState, tiers_from_ms:
     let raw_cumulative = info.get("total_token_usage").filter(|usage| !usage.is_null());
     let has_cumulative = raw_cumulative.is_some();
     let cumulative = raw_cumulative.and_then(CodexUsage::from_value);
-    let signature = last.map(|last| js::stringify(&last.to_value()));
 
     if state.suppressing_fork_copies {
         if timestamp_ms - state.fork_copy_anchor_ms < FORK_COPY_MAX_GAP_MS {
             state.fork_copy_anchor_ms = timestamp_ms;
             // Copied history is already billed in the parent, but establishes the child's baseline.
             if let Some(cumulative) = cumulative {
-                state.last_cumulative_usage = Some(cumulative.into());
-            } else if let Some(last) = last.filter(|_| !has_cumulative && signature != state.last_usage_signature) {
-                state.last_cumulative_usage = CumulativeUsage::advanced_by(state.last_cumulative_usage.as_ref(), last);
+                state.last_cumulative_usage = Some(cumulative);
+            } else if let Some(usage) = last.filter(|_| !has_cumulative && last != state.last_usage) {
+                state.last_cumulative_usage = CodexUsage::advanced_by(state.last_cumulative_usage, usage);
             }
-            state.last_usage_signature = signature;
+            state.last_usage = last;
             return None;
         }
         state.suppressing_fork_copies = false;
-        state.last_usage_signature = None;
+        state.last_usage = None;
     }
 
-    let previous = state.last_cumulative_usage.clone();
+    let previous = state.last_cumulative_usage;
     // A valid snapshot remains the next baseline even when its paired request is malformed.
     if let Some(cumulative) = cumulative {
-        state.last_cumulative_usage = Some(cumulative.into());
+        state.last_cumulative_usage = Some(cumulative);
     }
     let Some(last) = last.filter(|_| !has_cumulative || cumulative.is_some()) else {
         state.malformed_records += 1.0;
@@ -253,11 +155,11 @@ fn parse_codex_record(record: &Value, state: &mut CodexScanState, tiers_from_ms:
     // Zero-component counters report context size, not a request: fill_to_context_window, or the post-compaction marker whose total is the new
     // context size (its cumulative may reset to zero).
     if input + output == 0.0 {
-        state.last_usage_signature = None;
+        state.last_usage = None;
         return None;
     }
 
-    if cumulative.zip(previous.as_ref()).is_some_and(|(cumulative, previous)| cumulative.0 == previous.counts) {
+    if cumulative.is_some() && cumulative == previous {
         return None;
     }
 
@@ -271,26 +173,26 @@ fn parse_codex_record(record: &Value, state: &mut CodexScanState, tiers_from_ms:
         let restarted = cumulative == last;
         // Forks and paginated continuations can inherit totals without copying a counter snapshot. Only bill the latest request, and require the
         // unseen prefix to be valid usage too.
-        let reconciled = || match &previous {
+        let reconciled = || match previous {
             None => cumulative.zip(last, |a, b| a - b).is_some(),
-            Some(previous) => (0..6).all(|index| cumulative.0[index] - previous.counts[index] == last.0[index]),
+            Some(previous) => (0..6).all(|index| cumulative.0[index] - previous.0[index] == last.0[index]),
         };
         if !restarted && !reconciled() {
             state.malformed_records += 1.0;
             return None;
         }
     } else {
-        if signature == state.last_usage_signature {
+        if Some(last) == state.last_usage {
             return None;
         }
         // Advance expected totals for billed legacy requests so a cumulative re-emission is stale.
-        let Some(advanced) = CumulativeUsage::advanced_by(previous.as_ref(), last) else {
+        let Some(advanced) = CodexUsage::advanced_by(previous, last) else {
             state.malformed_records += 1.0;
             return None;
         };
         state.last_cumulative_usage = Some(advanced);
     }
-    state.last_usage_signature = signature;
+    state.last_usage = Some(last);
 
     // Codex reports input_tokens inclusive of the cached portion; output_tokens includes the reasoning tokens.
     let tokens = Tokens {

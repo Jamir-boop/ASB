@@ -1,7 +1,5 @@
 //! `test/usage-all.test.mjs`.
 
-use std::fs;
-
 use asb_core::safe_file::set_file_time;
 
 use super::*;
@@ -102,28 +100,5 @@ fn the_newest_file_limit_is_applied_before_reading_and_unchanged_scans_read_no_b
         warm.refresh().await;
         assert_eq!(warm.stats().bytes_read, 0);
         assert_eq!(output_sum(&hourly(&warm, "all")["usage"]), 10);
-    });
-}
-
-#[test]
-fn version_1_pruned_caches_rebuild_an_unchanged_file_and_recover_its_old_record() {
-    run(async {
-        let bench = Bench::new();
-        let line = claude_line(OLD, "old", 5);
-        bench.claude("old", std::slice::from_ref(&line));
-        bench.service_without_ledger().refresh().await;
-        let file = bench.path("cache/usage/usage-cache.json.gz");
-        let mut cache = js::parse(&read_gzip(&file)).unwrap();
-        cache["version"] = 1.into();
-        for entry in cache["files"].as_object_mut().unwrap().values_mut() {
-            entry["r"] = json!([]);
-        }
-        write_gzip(&file, &js::stringify(&cache));
-        let usage = bench.service_without_ledger();
-        usage.refresh().await;
-        assert!(usage.stats().bytes_read > line.len() as u64);
-        assert_eq!(report(&usage, "all", &[])["records"][0]["tokens"], token_value(10, 1000, 50, 5));
-        assert_eq!(js::parse(&read_gzip(&file)).unwrap()["version"], 3);
-        assert!(fs::exists(&file).unwrap());
     });
 }

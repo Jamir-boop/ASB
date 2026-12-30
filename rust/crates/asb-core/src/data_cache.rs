@@ -7,6 +7,7 @@ use std::io;
 use std::path::Path;
 
 use indexmap::{IndexMap, IndexSet};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::runtime_text::SystemCall as _;
@@ -161,7 +162,7 @@ impl<V> SourceCache<V> {
 }
 
 /// The size and times of a file, as the numbers of a Node.js `Stats`. ASB saves them in its caches, so they are `f64`, as in JavaScript.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct StatSignature {
     pub size: f64,
     pub mtime_ms: f64,

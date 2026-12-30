@@ -1,6 +1,7 @@
 //! The messages between sessions in the Claude transcripts (`src/claude-messages.mjs`). Bodies exist only while a line is parsed or a text request is
 //! answered, never in the cache. The saved cache also has no path and no name.
 
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -8,7 +9,8 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use indexmap::{IndexMap, IndexSet};
 use regex::Regex;
-use serde_json::{Map, Value, json};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
 use super::{ActivitySource, Direction, MessageStatus, compare_times};
 use crate::agy::screen::pattern;
@@ -28,6 +30,8 @@ use crate::usage::scan::path_key;
 
 const CHUNK_BYTES: usize = 1024 * 1024;
 const GUARD_BYTES: usize = 64;
+/// Another version of the saved cache is not used: the transcripts are read again.
+const CACHE_VERSION: u32 = 2;
 /// A saved state that is a few minutes old still spares the full read after a restart; the appended bytes are small.
 const SAVE_EVERY_MS: f64 = 5.0 * 60.0 * 1000.0;
 const KEEP_MS: f64 = 30.0 * 86_400_000.0;
@@ -100,18 +104,16 @@ impl ClaudeMessagesOptions {
 }
 
 /// A message without its body.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 struct Row {
     id: String,
     direction: Direction,
     at_ms: f64,
-    status: MessageStatus,
-    reason: &'static str,
-    /// A saved file can have a list with one hash, which no text has.
-    hash: Value,
+    hash: String,
     offset: u64,
     length: u64,
-    /// A loaded row has no session names before its line is read.
+    /// They never go to disk: a loaded row has none before its line is read.
+    #[serde(skip)]
     names: Option<Names>,
 }
 
@@ -123,23 +125,21 @@ struct Names {
 }
 
 /// The messages of one transcript up to `offset`.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 struct Entry {
     signature: StatSignature,
     offset: u64,
     /// The hash of the first bytes, and their number.
-    first: Value,
+    first: String,
     guard_length: usize,
     rows: Vec<Row>,
     /// The messages whose result is a failure.
-    failed: IndexSet<String>,
-    /// The entry comes from the saved cache, which has another order of the keys.
-    is_loaded: bool,
+    failed: HashSet<String>,
 }
 
 #[derive(Default)]
 struct State {
-    entries: IndexMap<String, Entry>,
+    entries: HashMap<String, Entry>,
     is_loaded: bool,
     is_dirty: bool,
     saved_at_ms: Option<f64>,
@@ -259,7 +259,7 @@ fn messages_of(event: &Value, owner: &str) -> Result<Vec<Message>, NoPrimitive> 
 }
 
 /// Adds the IDs of the messages that a tool result calls failed.
-fn add_failed(failed: &mut IndexSet<String>, event: &Value) -> Result<(), NoPrimitive> {
+fn add_failed(failed: &mut HashSet<String>, event: &Value) -> Result<(), NoPrimitive> {
     let items = event["message"]["content"].as_array().filter(|_| event["type"] == "user");
     for item in items.into_iter().flatten().filter(|item| item["type"] == "tool_result") {
         if event["toolUseResult"]["success"] == false
@@ -308,112 +308,12 @@ impl Entry {
             id: message.id,
             direction: message.direction,
             at_ms: message.at_ms,
-            status: MessageStatus::Accepted,
-            reason: "",
-            hash: body_hash(message.body).into(),
+            hash: body_hash(message.body),
             offset: self.offset + start as u64,
             length: (end - start) as u64,
             names: Some(message.names),
         }));
         Ok(add_failed(&mut self.failed, &event)?)
-    }
-
-    fn to_value(&self) -> Value {
-        let rows = self.rows.iter().map(|row| {
-            json!([
-                row.id,
-                row.direction.name(),
-                js::number(row.at_ms),
-                row.status.name(),
-                row.reason,
-                row.hash,
-                row.offset,
-                row.length
-            ])
-        });
-        let mut values = Map::from_iter([
-            ("rows".to_owned(), rows.collect()),
-            ("failed".to_owned(), self.failed.iter().map(String::as_str).collect()),
-            ("size".to_owned(), js::number(self.signature.size)),
-            ("offset".to_owned(), self.offset.into()),
-            ("guardLength".to_owned(), self.guard_length.into()),
-            ("ino".to_owned(), js::number(self.signature.ino)),
-            ("dev".to_owned(), js::number(self.signature.dev)),
-            ("mtimeMs".to_owned(), js::number(self.signature.mtime_ms)),
-            ("ctimeMs".to_owned(), js::number(self.signature.ctime_ms)),
-            ("first".to_owned(), self.first.clone()),
-        ]);
-        const NEW: [&str; 10] =
-            ["offset", "rows", "failed", "ino", "dev", "size", "mtimeMs", "ctimeMs", "first", "guardLength"];
-        const LOADED: [&str; 10] =
-            ["size", "offset", "guardLength", "ino", "dev", "mtimeMs", "ctimeMs", "first", "rows", "failed"];
-        let keys = if self.is_loaded { LOADED } else { NEW };
-        keys.into_iter().filter_map(|key| values.remove_entry(key)).collect::<Map<_, _>>().into()
-    }
-
-    /// An entry of the saved cache; `None` when a part of it is not valid.
-    fn from_value(entry: &Value) -> Option<Self> {
-        let whole = |key: &str| entry[key].as_f64().filter(|value| value.fract() == 0.0 && *value >= 0.0);
-        let safe = |key: &str| whole(key).filter(|value| *value <= MAX_SAFE_INTEGER);
-        let (size, offset, guard_length) = (safe("size")?, safe("offset")?, safe("guardLength")?);
-        let signature = StatSignature {
-            size,
-            // An NTFS file ID can be above 2^53. `ino` and `dev` are only compared, so a whole number above it keeps the saved scan.
-            ino: whole("ino")?,
-            dev: whole("dev")?,
-            mtime_ms: entry["mtimeMs"].as_f64()?,
-            ctime_ms: entry["ctimeMs"].as_f64()?,
-        };
-        if offset > size || guard_length > GUARD_BYTES as f64 || guard_length > size || !is_hash(&entry["first"]) {
-            return None;
-        }
-        let failed = entry["failed"].as_array()?.iter().map(|id| id.as_str().map(str::to_owned));
-        Some(Self {
-            signature,
-            offset: offset as u64,
-            first: entry["first"].clone(),
-            guard_length: guard_length as usize,
-            failed: failed.collect::<Option<_>>()?,
-            rows: entry["rows"].as_array()?.iter().map(|row| Row::from_value(row, offset)).collect::<Option<_>>()?,
-            is_loaded: true,
-        })
-    }
-}
-
-const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
-
-/// `/^[a-f0-9]{16}$/.test(value)`, which also takes a list with one hash.
-fn is_hash(value: &Value) -> bool {
-    js::try_string_of(value)
-        .is_ok_and(|text| text.len() == 16 && text.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')))
-}
-
-impl Row {
-    fn from_value(row: &Value, end: f64) -> Option<Self> {
-        let [id, direction, at_ms, status, reason, hash, offset, length] = row.as_array()?.as_slice() else {
-            return None;
-        };
-        let place = |value: &Value| {
-            value.as_f64().filter(|value| value.fract() == 0.0 && (0.0..=MAX_SAFE_INTEGER).contains(value))
-        };
-        let (offset, length) = (place(offset)?, place(length)?);
-        if !is_hash(hash) || offset + length > end {
-            return None;
-        }
-        let direction = Direction::from_name(direction.as_str()?).filter(|direction| *direction != Direction::Both)?;
-        Some(Self {
-            id: id.as_str()?.to_owned(),
-            direction,
-            at_ms: at_ms.as_f64()?,
-            status: [MessageStatus::Accepted, MessageStatus::NotSent]
-                .into_iter()
-                .find(|known| status == known.name())?,
-            reason: ["", NOT_SENT].into_iter().find(|known| reason == known)?,
-            hash: hash.clone(),
-            offset: offset as u64,
-            length: length as u64,
-            names: None,
-        })
     }
 }
 
@@ -442,12 +342,9 @@ impl ClaudeMessages {
             return;
         }
         state.is_loaded = true;
-        let Some(document) = read_private_json(&self.options.state_file, self.options.platform) else { return };
-        let files = document["files"].as_object().filter(|_| js::is_object(&document["files"]));
-        let Some(files) = files.filter(|_| document["version"].as_f64() == Some(1.0)) else { return };
-        let is_key = |key: &str| key.len() == 64 && key.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
-        let entries = files.iter().filter(|(key, _)| is_key(key));
-        state.entries.extend(entries.filter_map(|(key, entry)| Some((key.clone(), Entry::from_value(entry)?))));
+        let saved = read_private_json(&self.options.state_file, self.options.platform);
+        let Some(mut saved) = saved.filter(|saved| saved["version"] == CACHE_VERSION) else { return };
+        state.entries = serde_json::from_value(saved["files"].take()).unwrap_or_default();
     }
 
     fn save(&self, state: &mut State) {
@@ -456,9 +353,7 @@ impl ClaudeMessages {
         if self.options.state_file.is_empty() || !state.is_dirty || is_early {
             return;
         }
-        let files: Map<String, Value> =
-            state.entries.iter().map(|(key, entry)| (key.clone(), entry.to_value())).collect();
-        let document = json!({ "version": 1, "files": files });
+        let document = json!({ "version": CACHE_VERSION, "files": state.entries });
         match write_private_json(&self.options.state_file, &document, self.options.platform) {
             Ok(()) => (state.is_dirty, state.saved_at_ms) = (false, Some((self.options.now)() as f64)),
             Err(_) => (self.options.log)("ASB cannot save its Claude message cache. It keeps the old file."),
@@ -492,7 +387,7 @@ impl ClaudeMessages {
         let entry = old.unwrap_or(&mut new);
         self.read_new_lines(&mut handle, entry, size, owner_of(file), since_ms, MAX_LINE_BYTES)?;
         entry.signature = stat;
-        entry.first = body_hash(&guard).into();
+        entry.first = body_hash(&guard);
         entry.guard_length = guard.len();
         if is_new {
             state.entries.insert(key.to_owned(), new);
@@ -577,7 +472,7 @@ impl ClaudeMessages {
         let cutoff = since_ms.max(keep_since_ms);
         let mut seen = IndexSet::new();
         let mut found = IndexMap::new();
-        let mut failed = IndexSet::new();
+        let mut failed = HashSet::new();
         for (file, stat) in roots.iter().flat_map(|root| self.transcripts(root)) {
             if stat.mtime_ms < keep_since_ms {
                 continue;
@@ -645,9 +540,9 @@ impl ClaudeMessages {
                 to: names.to,
                 label: names.label,
                 at_ms: row.at_ms,
-                status: row.status,
-                reason: row.reason,
-                hash: js::string_of(&row.hash).into_owned(),
+                status: MessageStatus::Accepted,
+                reason: "",
+                hash: row.hash.clone(),
                 place,
             };
             found.insert(row.id.clone(), message);
@@ -655,7 +550,7 @@ impl ClaudeMessages {
     }
 
     /// A loaded record has no session names. Reads its one line to restore them; bodies stay out of both caches.
-    fn read_message(&self, place: &Place, id: &str, hash: &Value) -> Option<Message> {
+    fn read_message(&self, place: &Place, id: &str, hash: &str) -> Option<Message> {
         let bytes = read_range(&File::open(&*place.file).ok()?, place.offset, place.length).ok()?;
         self.read_bytes.fetch_add(bytes.len() as u64, Ordering::Relaxed);
         self.line_bytes_read.fetch_add(bytes.len() as u64, Ordering::Relaxed);
@@ -665,12 +560,12 @@ impl ClaudeMessages {
         }
         let event = js::parse(&buffer_text(&bytes).ok()?).ok()?;
         let messages = messages_of(&event, owner_of(&place.file)).ok()?;
-        messages.into_iter().find(|message| message.id == id).filter(|message| *hash == body_hash(&message.body))
+        messages.into_iter().find(|message| message.id == id).filter(|message| hash == body_hash(&message.body))
     }
 
     /// The body of a message, cut to the limit; `None` when its line changed.
     pub fn text(&self, message: &ClaudeMessage) -> Option<String> {
-        let read = self.read_message(&message.place, &message.id, &message.hash.as_str().into())?;
+        let read = self.read_message(&message.place, &message.id, &message.hash)?;
         Some(cut_text(&read.body).into_owned())
     }
 }
@@ -695,7 +590,7 @@ mod tests {
         let reader = ClaudeMessages::new(ClaudeMessagesOptions::new("", ""));
         let mut entry = Entry::default();
         reader.read_new_lines(&mut file, &mut entry, data.len() as u64, "owner", 0.0, max_line_bytes).ok()?;
-        Some(entry.to_value())
+        serde_json::to_value(&entry).ok()
     }
 
     #[test]

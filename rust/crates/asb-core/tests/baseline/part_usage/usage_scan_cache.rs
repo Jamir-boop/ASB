@@ -3,7 +3,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::fs;
-use std::io::{Seek, SeekFrom, Write};
+use std::io::Write;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -11,8 +11,6 @@ use asb_core::js;
 use asb_core::platform::Platform;
 use asb_core::safe_file::write_private_file;
 use asb_core::usage::Part;
-use asb_core::usage::format_codex::CodexScanState;
-use asb_core::usage::format_pi::PiScanState;
 use asb_core::usage::scan::*;
 use flate2::Compression;
 use flate2::read::GzDecoder;
@@ -73,7 +71,7 @@ fn codex(file: &str, previous: Option<&Arc<ScanEntry>>) -> (Arc<ScanEntry>, usiz
 }
 
 fn load(file: &str) -> ScanCache {
-    load_usage_cache(file, Platform::CURRENT, None).unwrap()
+    load_usage_cache(file, Platform::CURRENT, None)
 }
 
 fn save(file: &str, cache: &ScanCache) {
@@ -99,33 +97,6 @@ fn small_cache(dir: &TempDir) -> ScanCache {
     let transcript = at(dir, "a.jsonl");
     fs::write(&transcript, lines(&[turn("gpt-test-1"), count((10, 2), (10, 2), 1000)])).unwrap();
     ScanCache::from_iter([(path_key(&transcript), codex(&transcript, None).0)])
-}
-
-fn record(quarter: i64, model: &str, output: i64, key: Option<&str>) -> ScanRecord {
-    ScanRecord {
-        quarter: quarter as f64,
-        model: model.into(),
-        tokens: tokens(1, 2, 3, output),
-        key: key.map(Into::into),
-    }
-}
-
-fn made_up_entry(app: FileApp, state: ReaderState, record: ScanRecord) -> ScanEntry {
-    ScanEntry {
-        app,
-        size: 10.0,
-        mtime_ms: 1.0,
-        offset: 10,
-        guard_length: 10,
-        guard_hash: "a".repeat(32),
-        tail: Some(TailGuard { length: 10, hash: "b".repeat(32) }),
-        state,
-        records: vec![record],
-    }
-}
-
-fn codex_state() -> ReaderState {
-    ReaderState::Codex(CodexScanState { model: "gpt-test-1".into(), ..CodexScanState::default() })
 }
 
 #[test]
@@ -210,109 +181,23 @@ fn the_disk_cache_is_private_keyed_by_hashes_and_has_no_path_title_or_text() {
         assert!(!text.contains(secret), "{secret}");
     }
     let document: Value = serde_json::from_str(&text).unwrap();
-    assert_eq!(
-        document["files"].as_object().unwrap().keys().collect::<Vec<_>>(),
-        [&path_key(&transcript), &path_key(&claude)]
-    );
+    let keys: Vec<_> = document["files"].as_array().unwrap().iter().map(|file| &file[0]).collect();
+    assert_eq!(keys, [&*path_key(&transcript), &path_key(&claude)]);
     assert_eq!(load(&file), cache);
     assert_eq!(asb_core::folder::read_dir_sorted(folder).unwrap().len(), 1, "no temporary file is left");
 }
 
+/// The form of ASB 2.0.0 and before.
 #[test]
-fn a_cache_larger_than_one_gzip_slice_saves_and_loads_equal() {
+fn a_cache_of_an_older_form_is_empty() {
     let dir = tempfile::tempdir().unwrap();
     let file = at(&dir, "usage/usage-cache.json.gz");
-    let entry = |index: i64| {
-        let row = |row: i64| {
-            record(index + row, &format!("gpt-test-{}", row % 3), index, Some(&format!("key-{index}-{row}")))
-        };
-        let entry = ScanEntry {
-            size: index as f64,
-            mtime_ms: index as f64,
-            offset: index as u64,
-            guard_length: 0,
-            tail: None,
-            records: (0..10).map(row).collect(),
-            ..made_up_entry(FileApp::Codex, codex_state(), record(0, "", 0, None))
-        };
-        (path_key(&format!("made-up-{index}")), Arc::new(entry))
-    };
-    let cache: ScanCache = (0..8000).map(entry).collect();
-    assert!(encode_scan_cache(&cache, None).len() > 2 * CACHE_SLICE_CHARS);
-    save(&file, &cache);
-    assert_eq!(load(&file), cache);
-}
-
-#[test]
-fn a_broken_or_unsafe_cache_file_is_ignored_and_replaced() {
-    let dir = tempfile::tempdir().unwrap();
-    let file = at(&dir, "usage/usage-cache.json.gz");
-    write_private(&file, b"{\"version\":1,\"models\":[");
-    assert!(load(&file).is_empty());
-    let entry =
-        ScanEntry { tail: None, ..made_up_entry(FileApp::Codex, codex_state(), record(1, "gpt-test-1", 4, None)) };
-    save(&file, &ScanCache::from_iter([(path_key("a"), Arc::new(entry.clone()))]));
-    assert_eq!(load(&file).len(), 1);
-    // An entry with a bad record or a bad state is dropped whole.
-    let bad_record = ScanEntry { records: vec![record(-1, "gpt-test-1", 4, None)], ..entry.clone() };
-    let entries = [("a", entry.clone()), ("b", entry), ("c", bad_record)];
-    let encoded =
-        encode_scan_cache(&entries.into_iter().map(|(key, entry)| (path_key(key), Arc::new(entry))).collect(), None);
-    let mut document: Value = serde_json::from_str(&encoded).unwrap();
-    document["files"][path_key("b")]["cs"] = json!({ "model": 1 });
-    let decoded = decode_scan_cache(&document.to_string(), None).unwrap();
-    assert_eq!(decoded.keys().collect::<Vec<_>>(), [&path_key("a")]);
-    #[cfg(unix)]
-    {
-        asb_core::safe_file::set_mode(&file, 0o644).unwrap();
-        assert!(load(&file).is_empty());
-    }
-}
-
-#[test]
-fn a_plain_cache_loads_only_without_gzip_and_is_removed_only_after_a_successful_compressed_save() {
-    let dir = tempfile::tempdir().unwrap();
+    let old = r#"{"version":3,"t":0,"fv":{"codex":1,"claude":1,"grok":1,"pi":2},"models":["claude-test-5"],"files":{"KEY":{"s":10,"m":1.5,"o":10,"gl":1,"gh":"HASH","a":"claude","tl":10,"th":"HASH","cs":null,"r":[[1991666,0,10,1000,50,7,"key"]]}}}"#;
+    write_private(&file, &gzip(&old.replace("KEY", &"a".repeat(64)).replace("HASH", &"b".repeat(32))));
+    assert!(load_usage_cache(&file, Platform::CURRENT, Some(0.0)).is_empty());
     let cache = small_cache(&dir);
-    let file = at(&dir, "usage/usage-cache.json.gz");
-    let old = file.strip_suffix(".gz").unwrap();
-    let encoded = encode_scan_cache(&cache, None);
-    write_private(old, encoded.as_bytes());
-    assert_eq!(load(&file), cache);
-    fs::create_dir(&file).unwrap();
-    assert!(save_usage_cache(&file, &cache, Platform::CURRENT, None).is_err());
-    assert_eq!(fs::read_to_string(old).unwrap(), encoded);
-    fs::remove_dir(&file).unwrap();
     save(&file, &cache);
-    assert!(!Path::new(old).exists());
     assert_eq!(load(&file), cache);
-    // A broken gzip must not fall back to an obsolete plain cache.
-    write_private(old, encoded.as_bytes());
-    write_private(&file, b"not gzip");
-    assert!(load(&file).is_empty());
-    // A `null` entry: an empty cache from gzip, and an error from the plain file, as in ASB 1.26.
-    let null_entry = r#"{"version":3,"models":[],"files":{"a":null}}"#;
-    write_private(&file, &gzip(null_entry));
-    assert!(load(&file).is_empty());
-    fs::remove_file(&file).unwrap();
-    write_private(old, null_entry.as_bytes());
-    assert!(load_usage_cache(&file, Platform::CURRENT, None).is_err());
-    write_private(old, b"{broken JSON");
-    assert!(load(&file).is_empty());
-}
-
-/// No baseline test of its own: libuv makes the call again (D-43).
-#[cfg(target_os = "linux")]
-#[test]
-fn a_save_goes_on_when_the_disk_interrupts_the_delete_of_the_plain_cache() {
-    let name = "part_usage::usage_scan_cache::a_save_goes_on_when_the_disk_interrupts_the_delete_of_the_plain_cache";
-    if crate::runtime_text::with_each_change_interrupted(name).is_none() {
-        return;
-    }
-    let dir = tempfile::tempdir().unwrap();
-    let file = at(&dir, "usage/usage-cache.json.gz");
-    write_private(file.strip_suffix(".gz").unwrap(), b"{}");
-    save(&file, &small_cache(&dir));
-    assert_eq!(crate::support::names(at(&dir, "usage")), ["usage-cache.json.gz"]);
 }
 
 /// The next test has the file of another user.
@@ -342,15 +227,15 @@ fn gzip_caches_reject_links_unsafe_modes_and_broken_json() {
     }
     write_private(&file, &gzip("{broken JSON"));
     assert!(load(&file).is_empty());
-    // The bytes after the last member: a next member counts, zeros are ignored, and other bytes make the file bad, as in Node.js.
-    let encoded = encode_scan_cache(&cache, None);
-    let (start, end) = encoded.split_at(encoded.len() / 2);
-    write_private(&file, &[gzip(start), gzip(end), vec![0, 1, 2]].concat());
-    assert_eq!(load(&file), cache);
-    for bytes in [[gzip(&encoded), b"x".to_vec()].concat(), gzip(&encoded)[..20].to_vec(), Vec::new()] {
-        write_private(&file, &bytes);
-        assert!(load(&file).is_empty());
+    // A file that is cut in the middle.
+    save(&file, &cache);
+    let bytes = fs::read(&file).unwrap();
+    for end in [0, 5, bytes.len() / 2, bytes.len() - 1] {
+        write_private(&file, &bytes[..end]);
+        assert!(load(&file).is_empty(), "{end}");
     }
+    save(&file, &cache);
+    assert_eq!(load(&file), cache);
 }
 
 /// The baseline test changes the owner in the result of `handle.stat()`. A test cannot make a file of another user, so here the files are of the
@@ -397,11 +282,9 @@ fn array_parsers_keep_every_record_in_order_and_both_new_formats_survive_the_dis
     assert_eq!(rows, [("grok-test-a", tokens(3, 0, 0, 0)), ("grok-test-b", tokens(0, 0, 0, 4))]);
     let (second, _) = scan(&pi, None, FileApp::Pi, None);
     let cache = ScanCache::from_iter([(path_key(&grok), first), (path_key(&pi), second)]);
-    let encoded = encode_scan_cache(&cache, None);
-    assert!(encoded.starts_with("{\"version\":3,"));
-    assert_eq!(decode_scan_cache(&encoded, None).unwrap(), cache);
-    // A version 2 cache kept the first output count of a repeated key: it is read again.
-    assert!(decode_scan_cache(&encoded.replacen("\"version\":3", "\"version\":2", 1), None).unwrap().is_empty());
+    let file = at(&dir, "usage/usage-cache.json.gz");
+    save(&file, &cache);
+    assert_eq!(load(&file), cache);
 }
 
 /// The timer of Node.js that keeps the event loop alive has no port: the rest is a sleep of the scan thread.
@@ -462,16 +345,10 @@ fn the_cache_keeps_its_tier_start_and_is_dropped_for_another_one() {
     assert_eq!(entry.records.iter().map(|record| &*record.model).collect::<Vec<_>>(), ["gpt-test-1[272k+]"]);
     let cache = ScanCache::from_iter([(path_key(&transcript), entry)]);
     let from = ms("2026-10-20T10:00:00Z");
-    let encoded = encode_scan_cache(&cache, Some(from));
-    assert!(encoded.starts_with(&format!("{{\"version\":3,\"t\":{from},")));
-    assert_eq!(decode_scan_cache(&encoded, Some(from)).unwrap(), cache);
-    assert!(decode_scan_cache(&encoded, Some(0.0)).unwrap().is_empty());
-    assert!(decode_scan_cache(&encoded, None).unwrap().is_empty());
-    assert!(decode_scan_cache(&encoded.replacen(&format!("\"t\":{from},"), "", 1), Some(from)).unwrap().is_empty());
     let file = at(&dir, "cache/usage-cache.json.gz");
     save_usage_cache(&file, &cache, Platform::CURRENT, Some(from)).unwrap();
-    assert_eq!(load_usage_cache(&file, Platform::CURRENT, Some(from)).unwrap(), cache);
-    assert!(load_usage_cache(&file, Platform::CURRENT, Some(from + 3_600_000.0)).unwrap().is_empty());
+    assert_eq!(load_usage_cache(&file, Platform::CURRENT, Some(from)), cache);
+    assert!(load_usage_cache(&file, Platform::CURRENT, Some(from + 3_600_000.0)).is_empty());
 }
 
 #[test]
@@ -510,24 +387,6 @@ fn a_grown_file_resumes_only_when_the_64_bytes_before_its_offset_ending_in_a_new
 }
 
 #[test]
-fn a_cache_saved_before_a_format_got_a_new_version_drops_only_the_entries_of_that_format() {
-    let codex = made_up_entry(FileApp::Codex, codex_state(), record(1, "gpt-test-1", 4, None));
-    let state = ReaderState::Pi(PiScanState { model: "model-test".into() });
-    let pi = made_up_entry(FileApp::Pi, state, record(1, "model-test", 4, Some("key")));
-    let cache = ScanCache::from_iter([(path_key("codex"), Arc::new(codex)), (path_key("pi"), Arc::new(pi))]);
-    let mut document: Value = serde_json::from_str(&encode_scan_cache(&cache, None)).unwrap();
-    assert_eq!(document["fv"], json!({ "codex": 1, "claude": 1, "grok": 1, "pi": 2 }));
-    let decode = |document: &Value| decode_scan_cache(&document.to_string(), None).unwrap();
-    assert_eq!(decode(&document), cache);
-    let mut old = document.clone();
-    old.as_object_mut().unwrap().remove("fv");
-    assert_eq!(decode(&old).keys().collect::<Vec<_>>(), [&path_key("codex")]);
-    // A bad tail guard drops the entry.
-    document["files"][path_key("codex")]["tl"] = 9.into();
-    assert_eq!(decode(&document).keys().collect::<Vec<_>>(), [&path_key("pi")]);
-}
-
-#[test]
 fn a_missing_damaged_or_invalid_sessions_file_gives_none() {
     let dir = tempfile::tempdir().unwrap();
     let file = at(&dir, "usage/usage-sessions.json.gz");
@@ -545,40 +404,10 @@ fn a_missing_damaged_or_invalid_sessions_file_gives_none() {
     save_usage_sessions(&file, &encoded, Platform::CURRENT).unwrap();
     assert_eq!(load(), Some(vec![part(Some("a")), part(Some("b"))]));
     let other_version = encoded.replacen("\"version\":1", "\"version\":2", 1);
-    let invalid_part = encoded.replacen("[0,0,0,7,", "[0,0,0,-1,", 1);
+    let invalid_part = encoded.replacen("[0,0,0,7,", "[0,0,9,7,", 1);
     assert!(other_version != encoded && invalid_part != encoded);
     for bytes in [b"not gzip".to_vec(), gzip(&other_version), gzip(&invalid_part)] {
         write_private(&file, &bytes);
         assert_eq!(load(), None);
     }
-}
-
-/// A power cut can cut the plain file of an older ASB at each byte, also after the backslash of a text.
-#[test]
-fn a_cut_cache_or_sessions_text_is_no_json_at_each_length() {
-    let dir = tempfile::tempdir().unwrap();
-    let entry = made_up_entry(FileApp::Codex, codex_state(), record(1, "a \\ \"b\" \u{1f600}", 5, Some("k\"")));
-    let cache = ScanCache::from([(path_key("a"), Arc::new(entry))]);
-    let encoded = encode_scan_cache(&cache, None);
-    let sessions = encode_usage_sessions(&[Part {
-        app: "codex".into(),
-        model: "a \\ \"b\"".into(),
-        at_ms: 0.0,
-        tokens: tokens(1, 2, 3, 4),
-        key: None,
-        session: Some("s\"".into()),
-    }]);
-    assert!(encoded.contains(r#"\\ \"b\""#) && sessions.contains(r#"\\ \"b\""#));
-    for (end, _) in encoded.char_indices() {
-        assert!(decode_scan_cache(&encoded[..end], None).unwrap().is_empty(), "{}", &encoded[..end]);
-    }
-    for (end, _) in sessions.char_indices() {
-        assert_eq!(decode_usage_sessions(&sessions[..end]), None, "{}", &sessions[..end]);
-    }
-    let file = at(&dir, "usage/usage-cache.json.gz");
-    let cut = &encoded[..encoded.find('\\').unwrap() + 1];
-    write_private(file.strip_suffix(".gz").unwrap(), cut.as_bytes());
-    assert!(load(&file).is_empty());
-    write_private(&file, &gzip(cut));
-    assert!(load(&file).is_empty());
 }

@@ -74,18 +74,3 @@ fn record_value(record: &UsageRecord) -> Value {
     }
     value
 }
-
-fn part_value(part: &Part) -> Value {
-    let mut value = json!({
-        "app": *part.app,
-        "model": *part.model,
-        "atMs": js::number(part.at_ms),
-        "tokens": part.tokens.to_value(),
-    });
-    for (name, text) in [("key", &part.key), ("session", &part.session)] {
-        if let Some(text) = text {
-            value[name] = (**text).into();
-        }
-    }
-    value
-}
