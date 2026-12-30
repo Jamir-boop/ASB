@@ -67,7 +67,7 @@ fn schema_table(table: &str, schema: &Schema) {
 #[test]
 fn oracle_frames() {
     each("frames", 1, |row| {
-        let frame = Frame::parse(&value(&row[0]).unwrap()).unwrap();
+        let frame = Frame::parse(&value(&row[0]).unwrap());
         vec![json_text(frame.map(|frame| frame.value().clone()))]
     });
 }

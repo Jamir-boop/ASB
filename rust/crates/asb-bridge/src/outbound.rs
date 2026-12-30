@@ -212,7 +212,7 @@ pub async fn send_bound(
     if is_expired() {
         return Err(refuse(BoundCode::BindingExpired).into());
     }
-    let parsed = frames.iter().map(Frame::parse).collect::<io::Result<Vec<Option<Frame>>>>()?;
+    let parsed = frames.iter().map(Frame::parse).collect::<Vec<_>>();
     let is_phone = parsed.iter().flatten().any(|frame| frame.kind == FrameKind::PhoneInput);
     let current_peer = || {
         let peer = bound_peer(config_dir, binding)?;
@@ -397,8 +397,7 @@ impl Outbox {
             return Ok(json!({ "applied": self.handlers.on_receipt(&receipt)? }));
         }
         let values = list_of(&request, "frames");
-        let frames =
-            values.iter().filter_map(|value| Frame::parse(value).transpose()).collect::<io::Result<Vec<_>>>()?;
+        let frames = values.iter().filter_map(Frame::parse).collect::<Vec<_>>();
         let from = Units::from(&*self.address);
         if frames.iter().any(|frame| frame.kind == FrameKind::PhoneInput || frame.units("from") != Some(&from)) {
             return Err(failed("Wrong sending task"));
@@ -435,7 +434,7 @@ fn sent(reply: &Lossless) -> Result<bool, SendError> {
             Schema::Object(vec![("refused", Field::Needed(zod::text()))]),
         ])
     });
-    let reply = REPLY.parse(Some(reply)).map_err(io::Error::from)?;
+    let reply = REPLY.parse(Some(reply))?;
     match text_of(&reply, "refused") {
         Some(refused) => Err(SendRefused::new(refused).into()),
         None => Ok(reply.get("written") == Some(&Lossless::Bool(true))),
@@ -477,7 +476,7 @@ pub async fn refresh_receiver(config_dir: &str, receiver: &Peer) -> Result<(), S
         LazyLock::new(|| Schema::Object(vec![("refreshed", Field::Needed(zod::literal(true)))]));
     let request = json!({ "type": "refresh" }).into();
     let reply = request_receiver(config_dir, &receiver.process(), &request, None, false).await?;
-    REPLY.parse(Some(&reply)).map_err(io::Error::from)?;
+    REPLY.parse(Some(&reply))?;
     Ok(())
 }
 

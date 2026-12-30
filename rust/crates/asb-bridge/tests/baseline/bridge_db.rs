@@ -222,7 +222,7 @@ fn bridge_lifecycle_start_close_sessions_and_targets() {
             Ok(_) => panic!("invalid uuid must fail"),
             Err(err) => err.to_string(),
         };
-        assert!(bad_id.contains("Invalid UUID"), "{bad_id}");
+        assert!(bad_id.contains("expected a UUID"), "{bad_id}");
 
         let thread_id = random_uuid();
         let ipc_path = format!("{root_str}/unavailable.sock");
@@ -236,7 +236,12 @@ fn bridge_lifecycle_start_close_sessions_and_targets() {
 
         // Invalid generation fails with zod error.
         assert!(
-            bridge.start(&sock_dir, &root_str, Some("bad-gen")).await.unwrap_err().to_string().contains("Invalid UUID")
+            bridge
+                .start(&sock_dir, &root_str, Some("bad-gen"))
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("expected a UUID")
         );
 
         // begin_session + begin_session(Some(expected)) + end_session.

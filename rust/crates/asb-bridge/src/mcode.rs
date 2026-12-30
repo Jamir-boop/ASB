@@ -779,7 +779,7 @@ pub async fn run_mcode_cli(bundle_path: &str, args: &[String]) -> i32 {
         match parse_keeper_parent(Some(&json)) {
             Ok(id) => Some(id),
             Err(err) => {
-                log_error(&format!("ZodError: {err}"));
+                log_error(&format!("Invalid keeper parent: {err}"));
                 return 1;
             }
         }

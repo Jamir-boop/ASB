@@ -12,7 +12,7 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use asb_core::js::{self, Lossless, Units};
-use asb_core::path::{dirname, is_absolute, join};
+use asb_core::path::{dirname, join};
 use asb_core::platform::{Env, Platform, current_env, home_dir};
 use asb_core::process::{error_code, start_with};
 use asb_core::program::{exit, log_error};
@@ -63,7 +63,7 @@ fn event_schema() -> &'static Schema {
     static SCHEMA: LazyLock<Schema> = LazyLock::new(|| {
         Schema::Object(vec![
             ("session_id", Field::Needed(zod::uuid())),
-            ("cwd", Field::Needed(Schema::Text(vec![TextRule::Refine(is_absolute)]))),
+            ("cwd", Field::Needed(Schema::Text(vec![TextRule::AbsolutePath]))),
             ("hook_event_name", Field::Needed(zod::one_of(&["SessionStart", "SessionEnd"]))),
             ("generation", Field::Optional(zod::uuid())),
         ])
@@ -81,7 +81,7 @@ fn readiness_schema() -> &'static Schema {
 /// Parses and validates a Codex hook event JSON string.
 pub fn parse_hook_event(raw: &str) -> io::Result<HookEvent> {
     let json = parse_json(raw)?;
-    let parsed = event_schema().parse(Some(&json)).map_err(io::Error::from)?;
+    let parsed = event_schema().parse(Some(&json))?;
     Ok(HookEvent {
         session_id: text_of(&parsed, "session_id").unwrap_or_default(),
         cwd: text_of(&parsed, "cwd").unwrap_or_default(),
@@ -490,10 +490,8 @@ pub async fn run_receiver_process(env: Env, platform: Platform) -> ! {
             } else {
                 socket_directory(&paths.config_dir, &env, platform)?
             };
-            let gen_val = event.generation.as_deref().map(|g| Lossless::String(Units::from(g)));
-            let parsed_gen = zod::uuid().parse(gen_val.as_ref()).map_err(io::Error::from)?;
-            let Lossless::String(gen_units) = parsed_gen else { unreachable!("uuid schema") };
-            let generation = gen_units.to_string_lossy();
+            // `start` refuses a missing generation.
+            let generation = event.generation.clone().unwrap_or_default();
 
             state.bridge.start(&sock_dir, &event.cwd, Some(&generation)).await?;
             if state.closing.get() {

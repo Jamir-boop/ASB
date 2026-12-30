@@ -66,7 +66,7 @@ pub struct RelayConfig {
 
 fn home_schema() -> Schema {
     Schema::Object(vec![
-        ("path", Field::Needed(Schema::Text(vec![TextRule::Refine(is_absolute)]))),
+        ("path", Field::Needed(Schema::Text(vec![TextRule::AbsolutePath]))),
         ("remoteClaude", Field::Needed(zod::one_of(&["auto", "bridge", "native"]))),
         ("hasRemoteControl", Field::Needed(Schema::Bool)),
     ])
@@ -154,7 +154,7 @@ fn deliver_bound_schema() -> Schema {
 
 fn outbox_schema() -> Schema {
     Schema::Strict(vec![
-        ("configDir", Field::Needed(Schema::Text(vec![TextRule::Refine(is_absolute)]))),
+        ("configDir", Field::Needed(Schema::Text(vec![TextRule::AbsolutePath]))),
         ("messagingSocketPath", Field::Needed(Schema::Text(vec![TextRule::Min(1)]))),
         ("request", Field::Needed(Schema::Strict(vec![("exactReceipt", Field::Needed(exact_receipt_schema()))]))),
     ])

@@ -257,7 +257,7 @@ fn a_native_key_authenticates_only_the_process_that_the_row_names() {
             assert_eq!(f.send_error().await, OTHER);
         }
         write(&f.key_path(), &json!({ "peerToken": "x" }));
-        assert!(f.send_error().await.contains("must match pattern /^[a-f0-9]{32}$/"));
+        assert!(f.send_error().await.contains("peerToken: expected text like ^[a-f0-9]{32}$"));
         write(&f.key_path(), &json!({ "peerToken": TOKEN, "more": "x".repeat(4096) }));
         assert_eq!(f.send_error().await, "Invalid local metadata file");
         assert_eq!(f.lines.borrow().len(), 2);

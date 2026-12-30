@@ -374,7 +374,7 @@ impl AppServer {
         platform: Platform,
     ) -> Result<Self, AppServerError> {
         if let Some(tid) = thread_id {
-            let _ = zod::uuid().parse(Some(&Units::from(tid).into())).map_err(io::Error::from)?;
+            zod::check_uuid("task ID", tid)?;
         }
         check_socket_file(path, platform)?;
         Ok(Self(Rc::new(Inner {
@@ -468,7 +468,7 @@ impl AppServer {
         let reply = self.request("thread/read", Lossless::from(json!({ "threadId": tid }))).await?;
         static WRAP: LazyLock<Schema> =
             LazyLock::new(|| Schema::Object(vec![("thread", Field::Needed(thread_schema()))]));
-        let parsed = WRAP.parse(reply.as_ref()).map_err(io::Error::from)?;
+        let parsed = WRAP.parse(reply.as_ref())?;
         let thread = parsed.get("thread").unwrap().clone();
         let status_type = thread.get("status").and_then(|s| text_of(s, "type"));
         let can_input = thread.get("canAcceptDirectInput") != Some(&Lossless::Bool(false));
@@ -486,7 +486,7 @@ impl AppServer {
         let reply = self.request("thread/read", Lossless::from(json!({ "threadId": tid }))).await?;
         static WRAP: LazyLock<Schema> =
             LazyLock::new(|| Schema::Object(vec![("thread", Field::Needed(thread_schema()))]));
-        let parsed = WRAP.parse(reply.as_ref()).map_err(io::Error::from)?;
+        let parsed = WRAP.parse(reply.as_ref())?;
         let thread = parsed.get("thread").unwrap();
         let raw_status = thread.get("status").unwrap();
         let status_type = text_of(raw_status, "type");
@@ -503,7 +503,7 @@ impl AppServer {
             static QUEUE: LazyLock<Schema> = LazyLock::new(|| {
                 Schema::Object(vec![("data", Field::Needed(Schema::List(Schema::Unknown.into(), None, None)))])
             });
-            let parsed_q = QUEUE.parse(q.as_ref()).map_err(io::Error::from)?;
+            let parsed_q = QUEUE.parse(q.as_ref())?;
             if !list_of(&parsed_q, "data").is_empty() {
                 status = "busy";
             }
@@ -518,7 +518,7 @@ impl AppServer {
         static WRAP: LazyLock<Schema> = LazyLock::new(|| {
             Schema::Object(vec![("thread", Field::Needed(Schema::Object(vec![("cwd", Field::Needed(zod::text()))])))])
         });
-        let parsed = WRAP.parse(reply.as_ref()).map_err(io::Error::from)?;
+        let parsed = WRAP.parse(reply.as_ref())?;
         Ok(parsed.get("thread").and_then(|t| text_of(t, "cwd")).unwrap_or_default())
     }
 
@@ -548,7 +548,7 @@ impl AppServer {
                 ("sandbox", Field::Needed(Schema::Object(vec![("type", Field::Needed(zod::text()))]))),
             ])
         });
-        let snapshot = SNAP.parse(reply.as_ref()).map_err(io::Error::from)?;
+        let snapshot = SNAP.parse(reply.as_ref())?;
         let thread = snapshot.get("thread").unwrap();
         let status_type = thread.get("status").and_then(|s| text_of(s, "type"));
         let can_input = thread.get("canAcceptDirectInput") != Some(&Lossless::Bool(false));
@@ -604,7 +604,7 @@ impl AppServer {
                 "sortDirection": "desc"
             }));
             let raw_page = self.request("thread/items/list", req).await?;
-            let page = page_schema().parse(raw_page.as_ref()).map_err(io::Error::from)?;
+            let page = page_schema().parse(raw_page.as_ref())?;
             for entry in list_of(&page, "data") {
                 let item = entry.get("item").unwrap();
                 let item_type = text_of(item, "type").unwrap_or_default();
@@ -663,7 +663,7 @@ impl AppServer {
 
     /// Submits a peer message (via `toolOutput` `peer_message`) or phone message (via `submit_phone`).
     pub async fn submit(&self, input_id: &str, text: &str, phone: bool) -> Result<Delivered, AppServerError> {
-        let _ = zod::uuid().parse(Some(&Units::from(input_id).into())).map_err(io::Error::from)?;
+        zod::check_uuid("message ID", input_id)?;
         if phone {
             return self.submit_phone(input_id, text).await;
         }
@@ -677,7 +677,7 @@ impl AppServer {
         static TURN: LazyLock<Schema> = LazyLock::new(|| {
             Schema::Object(vec![("turn", Field::Needed(Schema::Object(vec![("id", Field::Needed(zod::uuid()))])))])
         });
-        let parsed = TURN.parse(reply.as_ref()).map_err(io::Error::from)?;
+        let parsed = TURN.parse(reply.as_ref())?;
         let turn_id = parsed.get("turn").and_then(|t| text_of(t, "id"));
         Ok(Delivered { status: "accepted".into(), turn_id })
     }
@@ -698,7 +698,7 @@ impl AppServer {
                     Schema::Object(vec![("id", Field::Needed(zod::uuid())), ("status", Field::Needed(zod::text()))]);
                 Schema::Object(vec![("data", Field::Needed(Schema::List(turn.into(), None, None)))])
             });
-            let parsed_turns = TURNS.parse(turns_reply.as_ref()).map_err(io::Error::from)?;
+            let parsed_turns = TURNS.parse(turns_reply.as_ref())?;
             if let Some(turn) = list_of(&parsed_turns, "data").first()
                 && text_of(turn, "status").as_deref() == Some("inProgress")
                 && let Some(turn_id) = text_of(turn, "id")
@@ -712,7 +712,7 @@ impl AppServer {
                     Ok(reply) => {
                         static STEER: LazyLock<Schema> =
                             LazyLock::new(|| Schema::Object(vec![("turnId", Field::Needed(zod::uuid()))]));
-                        let parsed = STEER.parse(reply.as_ref()).map_err(io::Error::from)?;
+                        let parsed = STEER.parse(reply.as_ref())?;
                         return Ok(Delivered { status: "steered".into(), turn_id: text_of(&parsed, "turnId") });
                     }
                     Err(AppServerError::Refused(ref r)) if r.0 == "App-server -32600: no active turn to steer" => {}
@@ -728,7 +728,7 @@ impl AppServer {
         static TURN: LazyLock<Schema> = LazyLock::new(|| {
             Schema::Object(vec![("turn", Field::Needed(Schema::Object(vec![("id", Field::Needed(zod::uuid()))])))])
         });
-        let parsed = TURN.parse(reply.as_ref()).map_err(io::Error::from)?;
+        let parsed = TURN.parse(reply.as_ref())?;
         let turn_id = parsed.get("turn").and_then(|t| text_of(t, "id"));
         Ok(Delivered { status: "accepted".into(), turn_id })
     }
@@ -736,7 +736,7 @@ impl AppServer {
     fn handle_message(&self, text: &str) {
         let step: Result<(), AppServerError> = (|| {
             let raw = parse_json(text)?;
-            let packet = packet_schema().parse(Some(&raw)).map_err(io::Error::from)?;
+            let packet = packet_schema().parse(Some(&raw))?;
             self.read_packet(&packet)
         })();
         if let Err(err) = step {
@@ -790,7 +790,7 @@ impl AppServer {
             if method == "thread/settings/updated" {
                 static SETTINGS: LazyLock<Schema> =
                     LazyLock::new(|| Schema::Object(vec![("threadSettings", Field::Needed(permissions_schema()))]));
-                let parsed = SETTINGS.parse(packet.get("params")).map_err(io::Error::from)?;
+                let parsed = SETTINGS.parse(packet.get("params"))?;
                 self.0.mode.replace(permission_mode(parsed.get("threadSettings")));
                 self.0.settings_received.set(true);
             }
@@ -1071,7 +1071,7 @@ pub async fn loaded_app_server_threads(path: &str, platform: Platform) -> Result
                 ("nextCursor", Field::Optional(Schema::Nullable(zod::text().into()))),
             ])
         });
-        let page = PAGE.parse(raw.as_ref()).map_err(io::Error::from)?;
+        let page = PAGE.parse(raw.as_ref())?;
         if text_of(&page, "nextCursor").is_some_and(|c| !c.is_empty()) {
             return Err(AppServerError::Io(io::Error::other("App-server returned a partial loaded-thread list")));
         }
@@ -1180,7 +1180,7 @@ mod unix_ws {
         let mut stream = UnixStream::from_std(std_stream)?;
 
         let mut key_bytes = [0u8; 16];
-        getrandom::fill(&mut key_bytes).map_err(io::Error::other)?;
+        getrandom::fill(&mut key_bytes).expect("the system has a random source");
         let sec_key = BASE64.encode(key_bytes);
         let accept = BASE64.encode(Sha1::digest(format!("{sec_key}{WS_GUID}")));
 

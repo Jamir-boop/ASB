@@ -437,7 +437,7 @@ impl DesktopConnection {
         let initialized = self.request("initialize", Lossless::from(json!({ "clientType": "asb-bridge" })), 0).await?;
         static CLIENT_ID: LazyLock<Schema> =
             LazyLock::new(|| Schema::Object(vec![("clientId", Field::Needed(Schema::Text(vec![TextRule::Min(1)])))]));
-        let parsed = CLIENT_ID.parse(initialized.get("result")).map_err(io::Error::from)?;
+        let parsed = CLIENT_ID.parse(initialized.get("result"))?;
         let id = text_of(&parsed, "clientId").unwrap_or_default();
         self.0.client_id.replace(id);
         Ok(())
@@ -456,8 +456,8 @@ impl DesktopConnection {
         static SUPPORTS: LazyLock<Schema> =
             LazyLock::new(|| Schema::Object(vec![("supportsUntrustedAppInput", Field::Needed(zod::literal(true)))]));
         static OWNER_ID: LazyLock<Schema> = LazyLock::new(|| Schema::Text(vec![TextRule::Min(1)]));
-        let _ = SUPPORTS.parse(owner.get("result")).map_err(io::Error::from)?;
-        let handled = OWNER_ID.parse(owner.get("handledByClientId")).map_err(io::Error::from)?;
+        let _ = SUPPORTS.parse(owner.get("result"))?;
+        let handled = OWNER_ID.parse(owner.get("handledByClientId"))?;
         let Lossless::String(owner_units) = handled else { unreachable!("string schema") };
         self.0.owner_id.replace(Some(owner_units.to_string_lossy()));
         Ok(())
@@ -700,7 +700,7 @@ impl DesktopConnection {
             _ => return Err(DeliveryRefused("Codex task is neither active nor idle".into()).into()),
         };
 
-        let accepted = accepted_schema().parse(response.get("result")).map_err(io::Error::from)?;
+        let accepted = accepted_schema().parse(response.get("result"))?;
         let inner = accepted.get("result").unwrap();
         let turn_id = text_of(inner, "turnId").or_else(|| inner.get("turn").and_then(|t| text_of(t, "id")));
         Ok(Delivered { status: status.into(), turn_id })
@@ -709,7 +709,7 @@ impl DesktopConnection {
     fn handle_frame(&self, body: &[u8]) -> Result<(), DeliveryError> {
         let text = String::from_utf8_lossy(body);
         let raw = parse_json(&text)?;
-        let packet = packet_schema().parse(Some(&raw)).map_err(io::Error::from)?;
+        let packet = packet_schema().parse(Some(&raw))?;
         let packet_type = text_of(&packet, "type").unwrap_or_default();
 
         if packet_type == "client-discovery-request"
@@ -749,7 +749,7 @@ impl DesktopConnection {
             && text_of(&packet, "method").as_deref() == Some("thread-stream-state-changed")
             && text_of(&packet, "sourceClientId") == *self.0.owner_id.borrow()
         {
-            let params = stream_params_schema().parse(packet.get("params")).map_err(io::Error::from)?;
+            let params = stream_params_schema().parse(packet.get("params"))?;
             // Thread check runs before stream version check: another thread with version != 11 is ignored.
             if text_of(&params, "conversationId").as_deref() != Some(self.0.thread_id.as_str()) {
                 return Ok(());
@@ -762,7 +762,7 @@ impl DesktopConnection {
             if change_type == "snapshot" {
                 // Keep outer slot filled until `snapshot()` clears it, so a second bad snapshot in the same chunk still fails.
                 if self.0.snapshot_result.borrow().is_some() {
-                    let parsed = snapshot_schema().parse(change.get("conversationState")).map_err(io::Error::from)?;
+                    let parsed = snapshot_schema().parse(change.get("conversationState"))?;
                     if let Some(tx) = self.0.snapshot_result.borrow_mut().as_mut().and_then(Option::take) {
                         let _ = tx.send(Ok(parsed));
                     }
@@ -1028,8 +1028,8 @@ pub async fn deliver_to_desktop(
     message_id: &str,
     text: &str,
 ) -> Result<Delivered, DeliveryError> {
-    let _ = zod::uuid().parse(Some(&Units::from(thread_id).into())).map_err(io::Error::from)?;
-    let _ = zod::uuid().parse(Some(&Units::from(message_id).into())).map_err(io::Error::from)?;
+    zod::check_uuid("task ID", thread_id)?;
+    zod::check_uuid("message ID", message_id)?;
     let conn = DesktopConnection::new(path, thread_id, None, None)?;
     let result = async {
         conn.connect().await?;

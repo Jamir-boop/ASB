@@ -2065,7 +2065,7 @@ mod unix_tests {
             assert_eq!(out.status.code(), Some(0));
             let line = String::from_utf8_lossy(&out.stdout);
             let parsed = js::parse(line.trim()).unwrap();
-            assert!(parsed["error"].as_str().unwrap().contains("Invalid input"));
+            assert_eq!(parsed["error"], "session generation: expected a UUID");
             // socketDirectory ran BEFORE uuid.parse(generation), so cc-socks was created!
             assert!(Path::new(&format!("{root_str}/cc-socks")).exists());
             desktop.close();

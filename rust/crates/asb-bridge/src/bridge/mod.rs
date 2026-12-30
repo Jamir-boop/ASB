@@ -228,7 +228,7 @@ impl Bridge {
         env: Option<Env>,
         make_host: impl FnOnce(std::rc::Weak<BridgeInner>) -> Rc<dyn Host>,
     ) -> io::Result<Self> {
-        let _ = zod::uuid().parse(Some(&Units::from(thread_id).into()))?;
+        zod::check_uuid("session ID", thread_id)?;
         let db = open_database(state_dir, thread_id)?;
         let rc = Rc::new_cyclic(|weak| BridgeInner {
             thread_id: thread_id.to_owned(),
@@ -379,7 +379,7 @@ impl Bridge {
     /// restores agy/mcode queued rows, and routes pending messages.
     pub async fn start(&self, directory: &str, cwd: &str, generation: Option<&str>) -> io::Result<()> {
         if let Some(generation_id) = generation {
-            let _ = zod::uuid().parse(Some(&Units::from(generation_id).into()))?;
+            zod::check_uuid("session generation", generation_id)?;
         }
         let bridge = self.clone();
         let directory = directory.to_owned();

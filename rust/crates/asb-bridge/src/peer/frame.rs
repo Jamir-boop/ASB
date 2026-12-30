@@ -103,17 +103,10 @@ pub fn frame_schema() -> Schema {
 }
 
 impl Frame {
-    /// `frameSchema.safeParse(value).data`. The error is the one that `safeParse` throws (`ZodError::is_thrown`).
-    pub fn parse(value: &Lossless) -> io::Result<Option<Self>> {
+    /// `None` for a value that is no known frame.
+    pub fn parse(value: &Lossless) -> Option<Self> {
         static FORMS: LazyLock<[(FrameKind, Schema); 5]> = LazyLock::new(forms);
-        for (kind, schema) in &*FORMS {
-            match schema.parse(Some(value)) {
-                Ok(value) => return Ok(Some(Self { kind: *kind, value })),
-                Err(error) if error.is_thrown() => return Err(error.into()),
-                Err(_) => {}
-            }
-        }
-        Ok(None)
+        FORMS.iter().find_map(|(kind, schema)| Some(Self { kind: *kind, value: schema.fit(value)? }))
     }
 
     pub fn value(&self) -> &Lossless {

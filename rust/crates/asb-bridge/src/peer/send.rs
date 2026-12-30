@@ -128,10 +128,8 @@ pub async fn send_frames(
         lines += &serialize_frame(frame)?;
         lines.push('\n');
     }
-    let mut users = 0;
-    for frame in frames {
-        users += usize::from(Frame::parse(frame)?.is_some_and(|frame| frame.kind == FrameKind::User));
-    }
+    let is_user = |frame: &&Lossless| Frame::parse(frame).is_some_and(|frame| frame.kind == FrameKind::User);
+    let users = frames.iter().filter(is_user).count();
     let mut reservation = Reservation { key: budget_key(peer), count: 0, is_written: false };
     while reservation.count < users {
         if !send_budget().reserve(&reservation.key, js::now_ms()) {

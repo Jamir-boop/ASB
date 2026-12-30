@@ -97,11 +97,11 @@ fn phone_input_frames_have_no_mac_or_expiry_and_verify_only_relay_sender_from_an
     let wanted = json!({ "msgV": 1, "type": "phone-input", "msg_id": INPUT, "from": "uds:/tmp/asb-test-relay.sock",
         "session_id": SESSION, "text": "raw phone message" });
     assert_eq!(value.to_value(), wanted);
-    let frame = Frame::parse(&value).unwrap().unwrap();
+    let frame = Frame::parse(&value).unwrap();
     for (key, more) in [("mac", json!("0".repeat(64))), ("expires_at", json!(1_766_400_000_123_i64))] {
         let mut value = wanted.clone();
         value[key] = more;
-        assert_eq!(Frame::parse(&Lossless::from(value)).unwrap(), None);
+        assert_eq!(Frame::parse(&Lossless::from(value)), None);
     }
     let with = |change: &dyn Fn(&mut Peer)| {
         let mut peer = relay.clone();

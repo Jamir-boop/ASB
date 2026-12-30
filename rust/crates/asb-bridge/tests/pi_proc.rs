@@ -336,7 +336,7 @@ fn test_pi_sidecar_register_deliver_call_shutdown_and_orphan() {
 
     let c3 = pipe.wait_find(10_000, |v| v.get("t") == Some(&json!("result")) && v.get("id") == Some(&json!("c3")));
     assert_eq!(c3["ok"], false);
-    assert!(c3["text"].as_str().unwrap().contains("too_small"), "unexpected c3: {c3}");
+    assert!(c3["text"].as_str().unwrap().contains("text: expected 1 or more characters"), "unexpected c3: {c3}");
 
     // Send a peer message from a real Bridge sender to the Pi sidecar over the Unix socket.
     run_local(async {

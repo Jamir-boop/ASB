@@ -216,8 +216,7 @@ fn engine_requests_send_the_source_token_the_local_host_origin_and_json_on_post_
         assert_eq!(listed.len(), 256);
         assert_eq!((&*listed[0].machine_id, &*listed[0].session_id), (&*"b".repeat(16), &*id));
         answer.replace(Reply::Json(json!({ "peers": 1 })));
-        let wanted = "[\n  {\n    \"expected\": \"array\",\n    \"code\": \"invalid_type\",\n    \"path\": [\n      \"peers\"\n    ],\n    \"message\": \"Invalid input: expected array, received number\"\n  }\n]";
-        assert_eq!(remote_peers(&runtime).await.unwrap_err().to_string(), wanted);
+        assert_eq!(remote_peers(&runtime).await.unwrap_err().to_string(), "peers: expected a list");
     });
 }
 

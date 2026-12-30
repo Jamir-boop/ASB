@@ -1146,15 +1146,12 @@ fn test_mcode_cli_error_prefixes_and_identity_patterns() {
     assert_eq!(code, 1);
     assert!(err.starts_with("SyntaxError: "), "expected SyntaxError prefix, got: {err}");
 
-    // 2. Bad identity gets `ZodError: ` and exact JS pattern forms.
-    let d2 = temp_dir("asb-r4-zod-");
-    let bad_id = r#"{"agyPid":50,"agyStartTicks":"1x","kittyPid":"x","kittyListenOn":"tcp:x"}"#;
+    // 2. A bad identity names its first wrong part.
+    let d2 = temp_dir("asb-r4-identity-");
+    let bad_id = r#"{"agyPid":50,"agyStartTicks":"1x"}"#;
     let (code, err) = run_case(&path_str(d2.path()), &["--keep", bad_id]);
     assert_eq!(code, 1);
-    assert!(err.starts_with("ZodError: "), "expected ZodError prefix, got: {err}");
-    assert!(err.contains(r"/^\\d{1,20}$/"), "missing ticks pattern in: {err}");
-    assert!(err.contains(r"/^\\d{1,10}$/"), "missing kittyId pattern in: {err}");
-    assert!(err.contains(r"/^unix:(?:\\/|@)[^\\x00-\\x1f\\x7f]+$/"), "missing listenOn pattern in: {err}");
+    assert_eq!(err, "Invalid keeper parent: agyStartTicks: expected text like ^[0-9]{1,20}$");
 
     // 3. Open state folder gets `error: ` prefix.
     let d3 = temp_dir("asb-r4-open-");

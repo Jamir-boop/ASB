@@ -550,7 +550,7 @@ mod unix_pi {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn asb_bridge_json_state_after_start_unknown_tool_zod_error_and_fast_eof_on_slow_call() {
+    fn asb_bridge_json_state_after_start_unknown_tool_bad_arguments_and_fast_eof_on_slow_call() {
         run(async {
             let root2 = temp_dir("asb-pi-order-");
             let r2 = root2.path().to_str().unwrap().to_owned();
@@ -630,7 +630,7 @@ mod unix_pi {
             let by_id = |id: &str| results.iter().find(|v| v["id"] == id).unwrap().clone();
             assert_eq!(by_id("u1"), json!({ "t": "result", "id": "u1", "ok": false, "text": "Unknown tool: nope." }));
             assert_eq!(by_id("z1")["ok"], false);
-            assert!(by_id("z1")["text"].as_str().unwrap().contains("expected string"));
+            assert!(by_id("z1")["text"].as_str().unwrap().contains("text: expected text"));
 
             // State applied after start: verify status shows busy.
             tokio::time::sleep(Duration::from_millis(50)).await;

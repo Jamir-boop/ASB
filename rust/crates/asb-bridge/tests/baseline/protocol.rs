@@ -11,7 +11,7 @@ fn size_validation_counts_code_points_in_a_text_and_utf16_units_in_a_line() {
     let kind = |content: String| {
         let frame = json!({ "msgV": 1, "type": "user", "msg_id": "7568b073-35bf-47a4-95d8-15ad095c4b31", "from": "",
             "message": { "role": "user", "content": content } });
-        Frame::parse(&frame.into()).unwrap().map(|frame| frame.kind)
+        Frame::parse(&frame.into()).map(|frame| frame.kind)
     };
     assert_eq!(kind("x".repeat(MAX_LINE_LENGTH)), Some(FrameKind::User));
     assert_eq!(kind("😀".repeat(MAX_LINE_LENGTH)), Some(FrameKind::User));

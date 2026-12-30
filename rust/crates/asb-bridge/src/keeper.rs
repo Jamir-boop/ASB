@@ -28,7 +28,7 @@ use tokio::time::sleep;
 use crate::codex_hook::kill_pid_term;
 use crate::host::LocalFuture;
 use crate::platform::{owned_json, private_directory, rename, unlink, user_id};
-use crate::zod::{self, Field, NumberRule, Schema, TextRule, text_of};
+use crate::zod::{self, Field, NumberRule, Schema, TextRule, pattern, text_of};
 
 const CLAIM_TTL_MS: f64 = 10_000.0;
 const KEEPER_MAX_BYTES: u64 = 256;
@@ -131,17 +131,15 @@ fn pid_schema() -> Schema {
 }
 
 fn ticks_schema() -> Schema {
-    zod::matching_named("^[0-9]{1,20}$", r"^\d{1,20}$")
+    zod::matching("^[0-9]{1,20}$")
 }
 
 /// Strict schema for the `--keep` parent identity JSON argument.
 pub fn keeper_parent_schema() -> &'static Schema {
     static SCHEMA: LazyLock<Schema> = LazyLock::new(|| {
-        let kitty_id = || zod::matching_named("^[0-9]{1,10}$", r"^\d{1,10}$");
-        let listen_on = Schema::Text(vec![
-            TextRule::Max(300),
-            zod::pattern_named(r"^unix:(?:/|@)[^\x00-\x1f\x7f]+$", r"^unix:(?:\/|@)[^\x00-\x1f\x7f]+$"),
-        ]);
+        let kitty_id = || zod::matching("^[0-9]{1,10}$");
+        let listen_on =
+            Schema::Text(vec![TextRule::Max(300), TextRule::Pattern(pattern(r"^unix:(?:/|@)[^\x00-\x1f\x7f]+$"))]);
         Schema::Strict(vec![
             ("agyPid", Field::Needed(pid_schema())),
             ("agyStartTicks", Field::Needed(ticks_schema())),
@@ -160,7 +158,7 @@ fn keeper_owner_schema() -> &'static Schema {
     &SCHEMA
 }
 
-/// Parses and validates a `--keep` parent identity value with zod rules.
+/// Parses and validates a `--keep` parent identity value.
 pub fn parse_keeper_parent(value: Option<&Lossless>) -> io::Result<KeeperIdentity> {
     let parsed = keeper_parent_schema().parse(value)?;
     let agy_pid = match parsed.get("agyPid") {

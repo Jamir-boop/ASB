@@ -58,14 +58,12 @@ fn an_inbox_joins_cut_lines_skips_strange_frames_and_ends_at_a_line_that_is_no_j
         assert!(is_ended(&mut socket).await);
         assert_eq!(contents(&frames), ["cut 😀 é", "bad \u{fffd}\u{fffd}"]);
 
-        // `safeParse` throws for the last one, where another strange frame is skipped.
-        let thrown = line("x").replace("\"x\"", "{\"length\":{\"toString\":1}}");
-        for bad in ["x\n", "\n", "{\n", &thrown] {
+        for bad in ["x\n", "\n", "{\n"] {
             let mut socket = open().await;
             socket.write_all(format!("{}{bad}{}", line("before"), line("after")).as_bytes()).await.unwrap();
             assert!(is_ended(&mut socket).await, "{bad:?}");
         }
-        assert_eq!(contents(&frames)[2..], ["before"; 4]);
+        assert_eq!(contents(&frames)[2..], ["before"; 3]);
 
         // The limit counts UTF-16 units: this rest has two bytes for each.
         let mut socket = open().await;

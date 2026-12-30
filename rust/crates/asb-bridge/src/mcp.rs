@@ -12,7 +12,6 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use asb_core::js::{self, Lossless, Units};
-use asb_core::path::is_absolute;
 use asb_core::runtime_text::bun;
 use indexmap::IndexMap;
 use serde_json::{Value, json};
@@ -24,7 +23,7 @@ use crate::host::LocalFuture;
 use crate::peer::MAX_LINE_LENGTH;
 use crate::tools::{LIST_SESSIONS_INPUT, SEND_MESSAGE_INPUT};
 use crate::version::VERSION;
-use crate::zod::{self, Field, Schema, TextRule, ZodError, text_of};
+use crate::zod::{self, Field, Schema, TextRule, text_of};
 
 /// Maximum input buffer size before the stdio transport closes (10 MiB, matching SDK 1.30.0).
 pub const MAX_BUFFER_BYTES: usize = 10 * 1024 * 1024;
@@ -160,73 +159,35 @@ impl Default for ServerConfig {
 /// 1. `x-codex-turn-metadata` (object or JSON string) with valid UUID `thread_id`.
 /// 2. `_meta.threadId` if present and non-null (a non-UUID fails immediately without fallback).
 /// 3. `_meta.thread_id`.
-pub fn caller_thread(meta: Option<&Lossless>) -> Result<String, ZodError> {
+pub fn caller_thread(meta: Option<&Lossless>) -> io::Result<String> {
     static TURN: LazyLock<Schema> = LazyLock::new(|| Schema::Object(vec![("thread_id", Field::Needed(zod::uuid()))]));
-    static UUID_SCHEMA: LazyLock<Schema> = LazyLock::new(zod::uuid);
-
-    if let Some(meta_obj) = meta {
-        if let Some(raw_turn) = meta_obj.get("x-codex-turn-metadata") {
-            let parsed_turn = match raw_turn {
-                Lossless::String(text) => js::read_lossless(&text.to_string_lossy()).ok(),
-                other => Some(other.clone()),
-            };
-            if let Some(turn_val) = parsed_turn
-                && let Some(checked) = TURN.fit(&turn_val)
-                && let Some(id) = text_of(&checked, "thread_id")
-            {
-                return Ok(id);
-            }
-        }
-        let candidate = match meta_obj.get("threadId") {
-            Some(Lossless::Null) | None => meta_obj.get("thread_id"),
-            Some(other) => Some(other),
-        };
-        let checked = UUID_SCHEMA.parse(candidate)?;
-        return match checked {
-            Lossless::String(units) => Ok(units.to_string_lossy()),
-            _ => unreachable!("uuid schema returns string"),
-        };
+    let turn = match meta.and_then(|meta| meta.get("x-codex-turn-metadata")) {
+        Some(Lossless::String(text)) => js::read_lossless(&text.to_string_lossy()).ok(),
+        turn => turn.cloned(),
+    };
+    if let Some(id) = turn.and_then(|turn| text_of(&TURN.fit(&turn)?, "thread_id")) {
+        return Ok(id);
     }
-    let _ = UUID_SCHEMA.parse(None)?;
-    unreachable!("uuid schema rejects undefined")
+    let id = meta.and_then(|meta| match meta.get("threadId") {
+        None | Some(Lossless::Null) => text_of(meta, "thread_id"),
+        Some(_) => text_of(meta, "threadId"),
+    });
+    let id = id.unwrap_or_default();
+    zod::check_uuid("threadId in the _meta of the call", &id)?;
+    Ok(id)
 }
 
-/// Validates tool arguments against `schema` and formats any `ZodError` in exact MCP SDK 1.30.0 text.
+/// Validates tool arguments against `schema`.
 pub fn validate_tool_args(tool_name: &str, schema: &Schema, arguments: Option<&Lossless>) -> Result<Lossless, String> {
-    schema.parse(arguments).map_err(|err| format_mcp_zod_error(tool_name, &err))
-}
-
-/// Formats a `ZodError` matching `@modelcontextprotocol/sdk` 1.30.0 `formatZodError`.
-pub fn format_mcp_zod_error(tool_name: &str, error: &ZodError) -> String {
-    let prefix = format!("MCP error -32602: Input validation error: Invalid arguments for tool {tool_name}: ");
-    if error.is_thrown() {
-        return format!("{prefix}{error}");
-    }
-    let details: Vec<String> = error
-        .issues()
-        .map(|(path, message)| {
-            if path.is_empty() {
-                message.to_owned()
-            } else {
-                let path_str: Vec<String> = path
-                    .iter()
-                    .map(|segment| match segment {
-                        Value::String(s) => s.clone(),
-                        other => other.to_string(),
-                    })
-                    .collect();
-                format!("{message} at {}", path_str.join("."))
-            }
-        })
-        .collect();
-    format!("{prefix}{}", details.join("\n"))
+    schema.parse(arguments).map_err(|error| {
+        format!("MCP error -32602: Input validation error: Invalid arguments for tool {tool_name}: {error}")
+    })
 }
 
 /// Shared schema for `session_start`: `{ cwd: z.string().refine(isAbsolute) }`.
 pub fn session_start_validator() -> &'static Schema {
-    static SCHEMA: LazyLock<Schema> = LazyLock::new(|| {
-        Schema::Object(vec![("cwd", Field::Needed(Schema::Text(vec![TextRule::Refine(is_absolute)])))])
-    });
+    static SCHEMA: LazyLock<Schema> =
+        LazyLock::new(|| Schema::Object(vec![("cwd", Field::Needed(Schema::Text(vec![TextRule::AbsolutePath])))]));
     &SCHEMA
 }
 
@@ -510,92 +471,18 @@ impl McpContext {
     }
 }
 
-/// Validates an `elicitation/create` reply against SDK 1.30.0 `ElicitResultSchema`.
+/// The action and the content of an `elicitation/create` reply.
 fn parse_elicit_result(result: &Lossless) -> io::Result<(String, Option<Lossless>)> {
-    let mut issues = Vec::new();
-    let action = match result.get("action") {
-        Some(Lossless::String(u)) if matches!(u.to_string_lossy().as_str(), "accept" | "decline" | "cancel") => {
-            Some(u.to_string_lossy())
-        }
-        _ => {
-            issues.push(json!({
-                "code": "invalid_value",
-                "values": ["accept", "decline", "cancel"],
-                "path": ["action"],
-                "message": "Invalid option: expected one of \"accept\"|\"decline\"|\"cancel\""
-            }));
-            None
-        }
-    };
-
-    let content = match result.get("content") {
-        None | Some(Lossless::Null) => None,
-        Some(Lossless::Object(map)) => {
-            for (k, v) in map {
-                if let Some(issue) = validate_elicit_content_value(&k.to_string_lossy(), v) {
-                    issues.push(issue);
-                }
-            }
-            Some(Lossless::Object(map.clone()))
-        }
-        Some(other) => {
-            issues.push(invalid_type_issue("record", &["content"], lossless_type_name(other)));
-            None
-        }
-    };
-
-    if !issues.is_empty() {
-        return Err(io::Error::other(serde_json::to_string_pretty(&issues).unwrap()));
-    }
-    Ok((action.unwrap(), content))
-}
-
-fn validate_elicit_content_value(key: &str, value: &Lossless) -> Option<Value> {
-    match value {
-        Lossless::String(_) | Lossless::Number(_) | Lossless::Bool(_) => None,
-        Lossless::Array(items) => {
-            let mut item_errors = Vec::new();
-            for (idx, item) in items.iter().enumerate() {
-                if !matches!(item, Lossless::String(_)) {
-                    item_errors.push(json!({
-                        "expected": "string",
-                        "code": "invalid_type",
-                        "path": [idx],
-                        "message": format!("Invalid input: expected string, received {}", lossless_type_name(item))
-                    }));
-                }
-            }
-            if item_errors.is_empty() {
-                None
-            } else {
-                Some(json!({
-                    "code": "invalid_union",
-                    "errors": [
-                        [invalid_type_issue("string", &[], "array")],
-                        [invalid_type_issue("number", &[], "array")],
-                        [invalid_type_issue("boolean", &[], "array")],
-                        item_errors
-                    ],
-                    "path": ["content", key],
-                    "message": "Invalid input"
-                }))
-            }
-        }
-        other => {
-            let got = lossless_type_name(other);
-            Some(json!({
-                "code": "invalid_union",
-                "errors": [
-                    [invalid_type_issue("string", &[], got)],
-                    [invalid_type_issue("number", &[], got)],
-                    [invalid_type_issue("boolean", &[], got)],
-                    [invalid_type_issue("array", &[], got)]
-                ],
-                "path": ["content", key],
-                "message": "Invalid input"
-            }))
-        }
-    }
+    static RESULT: LazyLock<Schema> = LazyLock::new(|| {
+        let content = Schema::Nullable(Schema::Record(Schema::Unknown.into()).into());
+        Schema::Object(vec![
+            ("action", Field::Needed(zod::one_of(&["accept", "decline", "cancel"]))),
+            ("content", Field::Optional(content)),
+        ])
+    });
+    let result = RESULT.parse(Some(result))?;
+    let content = result.get("content").filter(|content| **content != Lossless::Null).cloned();
+    Ok((text_of(&result, "action").unwrap_or_default(), content))
 }
 
 /// Validates elicitation `accept` content against `requestedSchema` using SDK 1.30.0 (Ajv `allErrors`) wording.
@@ -863,24 +750,26 @@ impl McpServer {
                 self.send_result(id, object([]));
             }
             "tools/list" => {
-                if let Some(p) = params.as_ref()
-                    && let Some(cursor) = p.get("cursor")
-                    && !matches!(cursor, Lossless::String(_))
-                {
-                    let issues = vec![invalid_type_issue("string", &["params", "cursor"], lossless_type_name(cursor))];
-                    self.send_error(id, -32603, &serde_json::to_string_pretty(&issues).unwrap());
-                    return;
-                }
                 let tools: Vec<Lossless> = self.state.tools.iter().map(ToolSpec::to_listed).collect();
                 self.send_result(id, object([("tools", Lossless::Array(tools))]));
             }
             "tools/call" => {
-                let issues = validate_tools_call_params(params.as_ref());
-                if !issues.is_empty() {
-                    self.send_error(id, -32603, &serde_json::to_string_pretty(&issues).unwrap());
-                    return;
-                }
-                let params = params.unwrap();
+                static CALL: LazyLock<Schema> = LazyLock::new(|| {
+                    let arguments = Schema::Record(Schema::Unknown.into());
+                    Schema::Object(vec![
+                        ("name", Field::Needed(zod::text())),
+                        ("arguments", Field::Optional(arguments)),
+                        ("task", Field::Optional(Schema::Unknown)),
+                        ("_meta", Field::Optional(Schema::Unknown)),
+                    ])
+                });
+                let params = match CALL.parse(params.as_ref()) {
+                    Ok(params) => params,
+                    Err(error) => {
+                        self.send_error(id, -32603, &format!("Invalid params: {error}"));
+                        return;
+                    }
+                };
                 if params.get("task").is_some() {
                     self.send_error(id, -32603, "Server does not support task creation (required for tools/call)");
                     return;
@@ -1085,55 +974,6 @@ fn parse_jsonrpc_message(value: Lossless) -> Option<RpcMessage> {
     }
 
     None
-}
-
-fn lossless_type_name(value: &Lossless) -> &'static str {
-    match value {
-        Lossless::Null => "null",
-        Lossless::Bool(_) => "boolean",
-        Lossless::Number(_) => "number",
-        Lossless::String(_) => "string",
-        Lossless::Array(_) => "array",
-        Lossless::Object(_) => "object",
-    }
-}
-
-fn invalid_type_issue(expected: &str, path: &[&str], received: &str) -> Value {
-    json!({
-        "expected": expected,
-        "code": "invalid_type",
-        "path": path,
-        "message": format!("Invalid input: expected {expected}, received {received}")
-    })
-}
-
-fn validate_tools_call_params(params: Option<&Lossless>) -> Vec<Value> {
-    let Some(Lossless::Object(p)) = params else {
-        return vec![invalid_type_issue("object", &["params"], "undefined")];
-    };
-    let mut issues = Vec::new();
-    match p.get(&Units::from("task")) {
-        None => {}
-        Some(task @ Lossless::Object(_)) => {
-            if let Some(ttl) = task.get("ttl")
-                && !matches!(ttl, Lossless::Number(_))
-            {
-                issues.push(invalid_type_issue("number", &["params", "task", "ttl"], lossless_type_name(ttl)));
-            }
-        }
-        Some(task) => issues.push(invalid_type_issue("object", &["params", "task"], lossless_type_name(task))),
-    }
-    match p.get(&Units::from("name")) {
-        Some(Lossless::String(_)) => {}
-        Some(other) => issues.push(invalid_type_issue("string", &["params", "name"], lossless_type_name(other))),
-        None => issues.push(invalid_type_issue("string", &["params", "name"], "undefined")),
-    }
-    if let Some(args) = p.get(&Units::from("arguments"))
-        && !matches!(args, Lossless::Object(_))
-    {
-        issues.push(invalid_type_issue("record", &["params", "arguments"], lossless_type_name(args)));
-    }
-    issues
 }
 
 fn send_result_with(state: &Rc<ServerState>, id: Lossless, result: Lossless) {

@@ -101,9 +101,7 @@ fn send_message_checks_the_session_id_then_the_reference_and_then_the_count() {
     const ONE: &str = "Give exactly one of sessionId or reference.";
     assert_eq!(refusal(json!({})), ONE);
     assert_eq!(refusal(json!({ "sessionId": id, "reference": "asb:x" })), ONE);
-    assert!(refusal(json!({ "sessionId": 3 })).contains("expected string, received number"));
-    // A length that is no number for JavaScript: the agent sees only this text.
-    assert_eq!(refusal(json!({ "text": { "length": { "toString": 1 } } })), "No default value");
+    assert_eq!(refusal(json!({ "sessionId": 3 })), "sessionId: expected text");
 }
 
 /// The list part of three tests of `protocol.test.ts` that start the MCP server there: the order, the shown fields, and the filter.

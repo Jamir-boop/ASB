@@ -1212,19 +1212,12 @@ mod unix_tests {
     }
 
     #[test]
-    fn p8_app_server_rejects_message_over_128_mib_and_p11_and_zod_infinity() {
+    fn the_client_rejects_message_over_128_mib_and_a_close_ends_a_slow_handshake() {
         use base64::Engine as _;
         use sha1::{Digest as _, Sha1};
         use std::os::unix::fs::PermissionsExt as _;
         use tokio::io::AsyncReadExt as _;
         use tokio::net::UnixListener;
-
-        // Note 2: zod reports Infinity and -Infinity for non-number schemas too.
-        let inf_err = asb_bridge::zod::text().parse(Some(&asb_core::js::Lossless::Number(f64::INFINITY))).unwrap_err();
-        assert!(inf_err.to_string().contains("expected string, received Infinity"), "got: {inf_err}");
-        let neg_inf_err =
-            asb_bridge::zod::text().parse(Some(&asb_core::js::Lossless::Number(f64::NEG_INFINITY))).unwrap_err();
-        assert!(neg_inf_err.to_string().contains("expected string, received -Infinity"), "got: {neg_inf_err}");
 
         run(async {
             // 1. P8: WebSocket frame header claiming 128 MiB + 1 byte immediately disconnects.

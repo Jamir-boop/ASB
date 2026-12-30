@@ -99,8 +99,7 @@ async fn serve(mut connection: ServerConnection, token: Option<Rc<str>>, receive
             }
             deadline = None;
             let Ok(value) = value else { return };
-            let Ok(frame) = Frame::parse(&value) else { return };
-            if let Some(frame) = frame
+            if let Some(frame) = Frame::parse(&value)
                 && receive(frame).is_err()
             {
                 return;
