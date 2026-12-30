@@ -18,7 +18,6 @@ use crate::logic::messages::ledger::{
 use crate::logic::messages::threads::{Thread, message_status_tip};
 use crate::logic::messages::window::px;
 use crate::logic::messages::{Message, MessagesView, PairKey, Status};
-use crate::logic::row::BadReply;
 use crate::logic::usage::number::Number;
 use crate::logic::usage::parts::BarSegment;
 use crate::ui::helpers::{c_text, label, remove_children, set_accessible_label};
@@ -316,8 +315,8 @@ fn legend_row(window: &MessagesWindow, item: &Legend, scale: f64) -> gtk::Widget
 }
 
 impl MessagesWindow {
-    pub(super) fn render_ledger(&self, arrivals: &[Message], is_live: bool) -> Result<(), BadReply> {
-        let Some(view) = self.view() else { return Ok(()) };
+    pub(super) fn render_ledger(&self, arrivals: &[Message], is_live: bool) {
+        let (Some(view), Some(reply)) = (self.view(), self.shown_reply()) else { return };
         let (scale, stats) = (self.base().text_scale(), &self.stats);
         stats.render_totals(&view, scale, is_live);
         // An empty period gives the whole width to the table and its empty center.
@@ -341,16 +340,15 @@ impl MessagesWindow {
         stats.share.set_margin_bottom(px(scale, 10));
         stats.count_strip.set_margin_bottom(10);
         stats.count_strip.set_scale();
-        stats.count_strip.update(&*self.loaded_reply()?)?;
+        stats.count_strip.update(&reply);
         remove_children(&stats.legend);
         for item in legend(&view) {
             stats.legend.append(&legend_row(self, &item, scale));
         }
         stats.render_matrix(&view, scale);
         self.render_machines(&view, scale);
-        self.render_recent(&view, arrivals, is_live, scale)?;
+        self.render_recent(&view, arrivals, is_live, scale);
         self.render_busiest(&view, scale);
-        Ok(())
     }
 
     /// The height of a text line in a ledger row
@@ -411,19 +409,13 @@ impl MessagesWindow {
         }
     }
 
-    fn render_recent(
-        &self,
-        view: &MessagesView,
-        arrivals: &[Message],
-        is_live: bool,
-        scale: f64,
-    ) -> Result<(), BadReply> {
+    fn render_recent(&self, view: &MessagesView, arrivals: &[Message], is_live: bool, scale: f64) {
         let list = &self.stats.recent;
         remove_children(list);
         self.stats.recent_rows.take();
         // The time column is as wide as its widest label, so the routes start at one x.
         let times = gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal);
-        for item in recent(view, self.now_ms()?, &self.base().period(), arrivals, is_live)? {
+        for item in recent(view, self.now_ms(), &self.base().period(), arrivals, is_live) {
             let row = self.recent_row(&item, &times, scale);
             if item.is_new {
                 let slide = gtk::Revealer::builder()
@@ -450,7 +442,6 @@ impl MessagesWindow {
         let open = self.call(|window| window.open_kind(Thread::All, true));
         row.connect_clicked(move |_| open());
         list.append(&row);
-        Ok(())
     }
 
     fn recent_row(&self, item: &Recent, times: &gtk::SizeGroup, scale: f64) -> gtk::Button {

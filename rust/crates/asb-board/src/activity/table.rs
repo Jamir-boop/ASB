@@ -27,7 +27,7 @@ use crate::logic::messages::table::{Chord, Rect, TableGeometry, table_chords};
 use crate::logic::messages::threads::Thread;
 use crate::logic::messages::{Message, MessagesView, PairKey};
 use crate::logic::py;
-use crate::ui::callback::{guard, print_error, when_idle};
+use crate::ui::callback::{guard, when_idle};
 use crate::ui::helpers::c_text;
 
 /// Callback run once a seat move finishes (or immediately when no move animates).
@@ -797,8 +797,8 @@ impl RoundTable {
                         if let Some(pair) = view.pair(pair_key) {
                             let text = chord_accessible_name(&view, pair);
                             let lit_count = lit.as_ref().and_then(|m| m.get(pair_key).copied());
-                            let tip = chord_tooltip(&view, pair, thread.as_ref(), lit_count).map_err(print_error).ok();
-                            updates.push((proxy, text, tip));
+                            let tip = chord_tooltip(&view, pair, thread.as_ref(), lit_count);
+                            updates.push((proxy, text, Some(tip)));
                         }
                     }
                 }

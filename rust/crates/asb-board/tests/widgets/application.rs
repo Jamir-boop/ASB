@@ -7,7 +7,7 @@ use std::time::Duration;
 use adw::prelude::*;
 use asb_board::activity::messages::MessagesWindow;
 use asb_board::activity::window::{ActivityStart, ActivityWindow};
-use asb_board::app::{ACTIVITY_WINDOWS, Activity, ApplicationStart, SwitchboardApplication};
+use asb_board::app::{Activity, ApplicationStart, SwitchboardApplication};
 use asb_board::board::window::{BoardHooks, SwitchboardWindow};
 use asb_board::logic::layout_file::{WINDOW_SIZES_FILE, WindowSize, read_layout, read_window_sizes, write_window_size};
 use asb_board::logic::messages::threads::Thread;

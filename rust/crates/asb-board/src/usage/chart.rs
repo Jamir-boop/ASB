@@ -14,7 +14,6 @@ use crate::activity::shapes::{activity_layout, alpha_color, snapshot_layout, sna
 use crate::logic::activity_text::{
     ActivityPalette, AxisLayout, Buckets, format_cost, format_tokens, usage_axis_labels,
 };
-use crate::logic::row::BadReply;
 use crate::logic::usage::Metric;
 use crate::logic::usage::chart::{
     CHART_LABEL, CHART_TOTAL, ChartHoverChange, ChartSeries, ChartState, ChartTextSize, ChartTip, ChartViewport,
@@ -22,7 +21,7 @@ use crate::logic::usage::chart::{
 };
 use crate::logic::usage::number::Number;
 use crate::logic::usage::round::NavKey;
-use crate::ui::callback::{guard, print_error};
+use crate::ui::callback::guard;
 use crate::ui::helpers::set_accessible_label;
 
 /// Built `gsk::Path`s mirrored from `ChartPathsPlan`, cached alongside `paths_key`.
@@ -50,9 +49,9 @@ pub enum ChartFormat {
 }
 
 impl ChartFormat {
-    pub fn format(self, value: f64) -> Result<String, BadReply> {
+    pub fn format(self, value: f64) -> String {
         match self {
-            Self::Cost => Ok(format_cost(Some(value))),
+            Self::Cost => format_cost(Some(value)),
             Self::Tokens => format_tokens(value),
         }
     }
@@ -138,13 +137,9 @@ mod imp {
                 let format = |v: f64| fmt.format(v);
                 let mut measure = obj.measurer();
                 let changed = self.state.borrow_mut().size_allocate(viewport, &format, &mut measure);
-                match changed {
-                    Ok(true) => {
-                        obj.rebuild_tip_layouts();
-                        obj.queue_draw();
-                    }
-                    Ok(false) => {}
-                    Err(error) => print_error(error),
+                if changed {
+                    obj.rebuild_tip_layouts();
+                    obj.queue_draw();
                 }
             });
         }
@@ -263,17 +258,12 @@ impl UsageChart {
         let fmt = self.imp().format.get();
         let format = |v: f64| fmt.format(v);
         let mut measure = self.measurer();
-        let result = self.imp().state.borrow_mut().set_text_scale(scale, viewport, &format, &mut measure);
-        match result {
-            Ok(()) => {
-                let height = self.imp().state.borrow().height as i32;
-                self.rebuild_tip_layouts();
-                self.set_size_request(-1, height);
-                self.queue_resize();
-                self.queue_draw();
-            }
-            Err(error) => print_error(error),
-        }
+        self.imp().state.borrow_mut().set_text_scale(scale, viewport, &format, &mut measure);
+        let height = self.imp().state.borrow().height as i32;
+        self.rebuild_tip_layouts();
+        self.set_size_request(-1, height);
+        self.queue_resize();
+        self.queue_draw();
     }
 
     pub fn set_data(
@@ -283,7 +273,7 @@ impl UsageChart {
         buckets: Buckets,
         metric: Metric,
         animate: bool,
-    ) -> Result<(), BadReply> {
+    ) {
         let chart_fmt = match metric {
             Metric::Cost => ChartFormat::Cost,
             Metric::Tokens => ChartFormat::Tokens,
@@ -303,7 +293,7 @@ impl UsageChart {
             viewport,
             &format,
             &mut measure,
-        )?;
+        );
         self.rebuild_tip_layouts();
         self.queue_resize();
         let animation = self.imp().animation.borrow().clone();
@@ -319,28 +309,26 @@ impl UsageChart {
         }
         let mut measure = self.measurer();
         let hover_changed =
-            self.imp().state.borrow_mut().restore_hover(pending.cursor, viewport, &format, &mut measure)?;
+            self.imp().state.borrow_mut().restore_hover(pending.cursor, viewport, &format, &mut measure);
         if hover_changed {
             self.rebuild_tip_layouts();
             let label = self.imp().state.borrow().accessible_label.clone();
             set_accessible_label(self, &label);
         }
         self.queue_draw();
-        Ok(())
     }
 
-    pub fn set_now(&self, now_ms: Option<f64>) -> Result<(), BadReply> {
+    pub fn set_now(&self, now_ms: Option<f64>) {
         let viewport = self.viewport();
         let fmt = self.imp().format.get();
         let format = |v: f64| fmt.format(v);
         let mut measure = self.measurer();
-        let changed = self.imp().state.borrow_mut().set_now(now_ms, viewport, &format, &mut measure)?;
+        let changed = self.imp().state.borrow_mut().set_now(now_ms, viewport, &format, &mut measure);
         if changed {
             self.rebuild_tip_layouts();
             self.queue_resize();
             self.queue_draw();
         }
-        Ok(())
     }
 
     fn update_hover<F>(&self, step: F) -> bool
@@ -348,51 +336,40 @@ impl UsageChart {
         F: FnOnce(
             &mut ChartState,
             ChartViewport,
-            &dyn Fn(f64) -> Result<String, BadReply>,
+            &dyn Fn(f64) -> String,
             &mut dyn FnMut(&str, f64, ChartWeight, bool) -> ChartTextSize,
-        ) -> Result<Option<ChartHoverChange>, BadReply>,
+        ) -> Option<ChartHoverChange>,
     {
         let viewport = self.viewport();
         let fmt = self.imp().format.get();
         let format = |v: f64| fmt.format(v);
         let mut measure = self.measurer();
-        let result = step(&mut self.imp().state.borrow_mut(), viewport, &format, &mut measure);
-        match result {
-            Ok(Some(change)) => {
-                if change.changed {
-                    self.rebuild_tip_layouts();
-                    let label = self.imp().state.borrow().accessible_label.clone();
-                    set_accessible_label(self, &label);
-                    self.queue_draw();
-                }
-                true
-            }
-            Ok(None) => false,
-            Err(error) => {
-                print_error(error);
-                false
-            }
+        let change = step(&mut self.imp().state.borrow_mut(), viewport, &format, &mut measure);
+        if change.is_some_and(|change| change.changed) {
+            self.rebuild_tip_layouts();
+            let label = self.imp().state.borrow().accessible_label.clone();
+            set_accessible_label(self, &label);
+            self.queue_draw();
         }
+        change.is_some()
     }
 
     pub fn set_hover(&self, index: Option<usize>) {
-        self.update_hover(|state, viewport, format, measure| {
-            state.set_hover(index, viewport, format, measure).map(Some)
-        });
+        self.update_hover(|state, viewport, format, measure| Some(state.set_hover(index, viewport, format, measure)));
     }
 
     pub fn pointer_motion_at(&self, x: f64, y: f64) {
         self.update_hover(|state, viewport, format, measure| {
-            state.pointer_motion(x, y, viewport, format, measure).map(Some)
+            Some(state.pointer_motion(x, y, viewport, format, measure))
         });
     }
 
     pub fn pointer_leave_now(&self) {
-        self.update_hover(|state, viewport, format, measure| state.pointer_leave(viewport, format, measure).map(Some));
+        self.update_hover(|state, viewport, format, measure| Some(state.pointer_leave(viewport, format, measure)));
     }
 
     pub fn focus_leave_now(&self) {
-        self.update_hover(|state, viewport, format, measure| state.focus_leave(viewport, format, measure).map(Some));
+        self.update_hover(|state, viewport, format, measure| Some(state.focus_leave(viewport, format, measure)));
     }
 
     pub fn key_press(&self, key: NavKey) -> bool {
@@ -400,14 +377,7 @@ impl UsageChart {
     }
 
     pub fn height_for(&self, width: i32) -> f64 {
-        let mut measure = self.measurer();
-        match self.imp().state.borrow().height_for(width, &mut measure) {
-            Ok(height) => height,
-            Err(error) => {
-                print_error(error);
-                self.imp().state.borrow().height
-            }
-        }
+        self.imp().state.borrow().height_for(width, &mut self.measurer())
     }
 
     pub fn bar_count(&self) -> usize {
@@ -473,12 +443,12 @@ impl UsageChart {
         self.imp().tip_layouts.replace(layouts);
     }
 
-    fn ensure_built_paths(&self, width: i32, accent: &str) -> Result<(), BadReply> {
+    fn ensure_built_paths(&self, width: i32, accent: &str) {
         let mut measure = self.measurer();
-        let rebuilt = self.imp().state.borrow_mut().ensure_paths(width, accent, &mut measure)?;
+        let rebuilt = self.imp().state.borrow_mut().ensure_paths(width, accent, &mut measure);
         let state = self.imp().state.borrow();
         if !rebuilt && state.path_builds == self.imp().built_paths.borrow().builds {
-            return Ok(());
+            return;
         }
         let plan = &state.cached_paths;
         let paths = plan.paths.iter().map(build_series_path).collect();
@@ -500,7 +470,6 @@ impl UsageChart {
             b.to_path()
         });
         self.imp().built_paths.replace(BuiltPaths { builds: state.path_builds, paths, current, first_rings, dots });
-        Ok(())
     }
 
     fn draw_label(&self, snapshot: &gtk::Snapshot, layout: &pango::Layout, x: f64, y: f64, color: &gdk::RGBA) {
@@ -514,8 +483,8 @@ impl UsageChart {
     fn snapshot_all(&self, snapshot: &gtk::Snapshot) {
         self.imp().drawn.borrow_mut().clear();
         let has_bars = !self.imp().state.borrow().bars.is_empty();
-        if has_bars && let Err(error) = self.snapshot_chart(snapshot) {
-            print_error(error);
+        if has_bars {
+            self.snapshot_chart(snapshot);
         }
         if self.state_flags().contains(gtk::StateFlags::FOCUS_VISIBLE) {
             // The 2 px accent focus ring with 6 px corners, its inner edge 6 px outside the plot and every label.
@@ -535,14 +504,14 @@ impl UsageChart {
         }
     }
 
-    fn snapshot_chart(&self, snapshot: &gtk::Snapshot) -> Result<(), crate::logic::row::BadReply> {
+    fn snapshot_chart(&self, snapshot: &gtk::Snapshot) {
         let palette = self.imp().palette.borrow().clone();
         let chart_width = self.width();
         let dim = alpha_color(&palette.dim, 1.0);
         let rule = alpha_color(&palette.rule, 1.0);
         let text = alpha_color(&palette.text, 1.0);
 
-        self.ensure_built_paths(chart_width, &palette.accent)?;
+        self.ensure_built_paths(chart_width, &palette.accent);
 
         let state = self.imp().state.borrow();
         let right = state.plot_right(chart_width);
@@ -634,7 +603,7 @@ impl UsageChart {
         }
         drop(built);
 
-        self.snapshot_labels(snapshot, &state, &palette, chart_width, &dim, &text)?;
+        self.snapshot_labels(snapshot, &state, &palette, chart_width, &dim, &text);
 
         let centers = state.centers(chart_width);
         let mut layouts: HashMap<String, pango::Layout> = HashMap::new();
@@ -651,7 +620,7 @@ impl UsageChart {
                 .or_insert_with(|| self.text_layout(label, 11.0 * s, ChartWeight::Normal, false));
             f64::from(layout.pixel_extents().1.width())
         };
-        let axis_labels = usage_axis_labels(&state.buckets, &axis_layout, &mut measure_axis)?;
+        let axis_labels = usage_axis_labels(&state.buckets, &axis_layout, &mut measure_axis);
         for item in axis_labels {
             if let Some(layout) = layouts.get(&item.text) {
                 let left = (8.0 * s).max(item.left);
@@ -677,7 +646,6 @@ impl UsageChart {
             }
             self.snapshot_tip(snapshot, &state, tip, &palette, &text, &rule);
         }
-        Ok(())
     }
 
     fn snapshot_labels(
@@ -688,16 +656,16 @@ impl UsageChart {
         chart_width: i32,
         dim: &gdk::RGBA,
         text: &gdk::RGBA,
-    ) -> Result<(), crate::logic::row::BadReply> {
+    ) {
         let colors = state.colors(&palette.accent);
         let centers = state.centers(chart_width);
         let right = centers.last().copied().unwrap_or(0.0);
         let last = state.bars.len().saturating_sub(1);
         let mut measure = self.measurer();
-        let labels = state.end_labels(chart_width, &mut measure)?;
-        let entries = state.key_entries(chart_width, &mut measure)?;
-        let place = state.header_place(chart_width, &mut measure)?;
-        let dotted = state.dotted_ends(chart_width, &mut measure)?;
+        let labels = state.end_labels(chart_width, &mut measure);
+        let entries = state.key_entries(chart_width, &mut measure);
+        let place = state.header_place(chart_width, &mut measure);
+        let dotted = state.dotted_ends(chart_width, &mut measure);
         let s = state.text_scale;
 
         if let Some(place) = place {
@@ -741,7 +709,6 @@ impl UsageChart {
             title.set_ellipsize(pango::EllipsizeMode::Middle);
             self.draw_label(snapshot, &title, entry.left + 14.0 * s, middle, text);
         }
-        Ok(())
     }
 
     fn snapshot_tip(

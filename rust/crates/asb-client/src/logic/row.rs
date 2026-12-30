@@ -1,5 +1,3 @@
-use std::fmt;
-
 use serde_json::{Map, Value};
 
 use super::py;
@@ -30,16 +28,3 @@ impl RowRead for Row {
         self.get(key).and_then(py::float_of)
     }
 }
-
-/// An object of the engine without a key that the board needs, or with another type, an impossible time, or a number near the limits of a float
-/// there. The baseline raises an error here, so the window keeps what it shows.
-#[derive(Clone, Debug, PartialEq)]
-pub struct BadReply(pub(in crate::logic) String);
-
-impl fmt::Display for BadReply {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for BadReply {}

@@ -19,7 +19,7 @@ use crate::harness::{
     FixedClock, accessible_text, animate, card, clear_focus, close_panel, context_menu, dashboard, focus, run_for,
     settle, show_panel, title_of, wait_until,
 };
-use crate::window::{Board, DASHBOARD, NOW, assert_window_ends, row, sessions};
+use crate::window::{Board, DASHBOARD, NOW, row, sessions};
 
 const NONE: gdk::ModifierType = gdk::ModifierType::empty();
 

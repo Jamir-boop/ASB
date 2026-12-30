@@ -35,9 +35,7 @@ impl Activity for MessagesWindow {
     }
 
     fn show_session(&self, session: &str, title: &str) {
-        if let Err(error) = MessagesWindow::show_session(self, session, title) {
-            print_error(error);
-        }
+        MessagesWindow::show_session(self, session, title);
     }
 }
 

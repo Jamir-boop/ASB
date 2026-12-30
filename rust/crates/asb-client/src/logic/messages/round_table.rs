@@ -12,7 +12,6 @@ use super::{Machine, Message, MessagesView, Pair, PairKey, SeatCounts, Seats, St
 use crate::logic::activity_text::{activity_app_label, format_count, machine_state_text};
 use crate::logic::curve::{Point, curve_distance, curve_point, ease_bars, sum};
 use crate::logic::py;
-use crate::logic::row::BadReply;
 
 pub const MESSAGE_FLIGHT_LIMIT: usize = 6;
 pub const UNLISTED_TITLE: &str = "Unlisted sessions";
@@ -163,11 +162,11 @@ pub fn thread_counts(
 }
 
 /// The name of an open status or time thread in the key and chord tooltips.
-pub fn thread_label(thread: &Thread, weekday: bool) -> Result<String, BadReply> {
+pub fn thread_label(thread: &Thread, weekday: bool) -> String {
     match thread {
-        Thread::Status(status) => Ok(status.label().into()),
+        Thread::Status(status) => status.label().into(),
         Thread::Time(start, end) => message_time_name((*start, *end), None, weekday),
-        _ => Ok(String::new()),
+        _ => String::new(),
     }
 }
 
@@ -181,12 +180,7 @@ pub fn chord_accessible_name(view: &MessagesView, pair: &Pair) -> String {
     )
 }
 
-pub fn chord_tooltip(
-    view: &MessagesView,
-    pair: &Pair,
-    thread: Option<&Thread>,
-    lit_count: Option<usize>,
-) -> Result<String, BadReply> {
+pub fn chord_tooltip(view: &MessagesView, pair: &Pair, thread: Option<&Thread>, lit_count: Option<usize>) -> String {
     let a = seat_title(view, &pair.key.0);
     let b = seat_title(view, &pair.key.1);
     let mut tip =
@@ -195,9 +189,9 @@ pub fn chord_tooltip(
         tip.push_str(&format!("\nNot sent: {}", format_count(pair.not_sent as i64)));
     }
     if let (Some(count), Some(thread)) = (lit_count.filter(|&count| count > 0), thread) {
-        tip.push_str(&format!("\n{}: {}", thread_label(thread, true)?, format_count(count as i64)));
+        tip.push_str(&format!("\n{}: {}", thread_label(thread, true), format_count(count as i64)));
     }
-    Ok(tip)
+    tip
 }
 
 pub fn chord_focus_label(
@@ -421,9 +415,9 @@ pub fn layout_key(
     machine_items: &[(String, [MachineLabelItem; 2])],
     scale: f64,
     measure: &mut dyn FnMut(&str, f64) -> (f64, f64),
-) -> Result<Option<KeyPlan>, BadReply> {
+) -> Option<KeyPlan> {
     if chords.is_empty() {
-        return Ok(None);
+        return None;
     }
     let status =
         lit_counts.is_some_and(|lit| matches!(thread, Some(Thread::Status(_))) || lit.values().any(|&count| count > 0));
@@ -439,13 +433,13 @@ pub fn layout_key(
         })
         .collect();
     if counts.is_empty() {
-        return Ok(None);
+        return None;
     }
     let low = counts.iter().copied().min().unwrap_or(0);
     let high = counts.iter().copied().max().unwrap_or(0);
     let middle = py::round_half_even(high as f64 / 4.0) as usize;
     let thread_suffix = match (status, thread) {
-        (true, Some(thread)) => format!(" ({})", thread_label(thread, false)?),
+        (true, Some(thread)) => format!(" ({})", thread_label(thread, false)),
         _ => String::new(),
     };
     let tail =
@@ -568,7 +562,7 @@ pub fn layout_key(
             }
         }
     }
-    Ok(plan)
+    plan
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]

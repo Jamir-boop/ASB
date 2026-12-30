@@ -11,15 +11,9 @@ use crate::logic::activity_css::guarded_machine_hue;
 use crate::logic::activity_text::{ActivityPalette, MACHINE_HUES, MESSAGE_PERIODS};
 use crate::logic::cards::actions::quote;
 use crate::logic::py;
-use crate::logic::row::BadReply;
 
 /// The newest messages that the engine gives for one thread
 pub const MESSAGE_THREAD_MAX: usize = 600;
-
-/// Between a new period and its first reply, 1.26.0 fails in each part that needs the reply. What the window shows then stays the same here.
-pub fn no_reply() -> BadReply {
-    BadReply("AttributeError: 'NoneType' object has no attribute 'get'".into())
-}
 
 /// A size of the design at a text scale, in whole px
 pub fn px(scale: f64, size: i32) -> i32 {
@@ -289,17 +283,17 @@ pub struct Head {
     pub markup: String,
 }
 
-fn back_name(previous: Option<&Thread>, view: &MessagesView) -> Result<String, BadReply> {
-    Ok(match previous {
+fn back_name(previous: Option<&Thread>, view: &MessagesView) -> String {
+    match previous {
         None => "the overview".into(),
         Some(Thread::All) => "All messages".into(),
         Some(Thread::Status(status)) => status.label().into(),
-        Some(Thread::Time(start, end)) => message_time_name((*start, *end), None, true)?,
+        Some(Thread::Time(start, end)) => message_time_name((*start, *end), None, true),
         Some(Thread::Session(id)) => seat_title(view, id).into(),
         Some(Thread::Pair((first, second))) => {
             format!("{} ⇄ {}", seat_title(view, first), seat_title(view, second))
         }
-    })
+    }
 }
 
 /// The counts with the not-sent part in its color. As in 1.26.0, a number with a comma gets no color.
@@ -328,8 +322,8 @@ pub fn thread_head(
     view: &MessagesView,
     period: &str,
     color: &str,
-) -> Result<Head, BadReply> {
-    let header = message_thread(&reply.messages, &view.seats, &open.thread, reply.now_ms)?;
+) -> Head {
+    let header = message_thread(&reply.messages, &view.seats, &open.thread, reply.now_ms);
     let mut route = if open.is_missing(view) && !open.title.is_empty() { open.title.clone() } else { header.route };
     if matches!(open.thread, Thread::All | Thread::Status(_)) {
         let _ = write!(route, " · {}", period_name(period));
@@ -339,26 +333,26 @@ pub fn thread_head(
         _ => "",
     };
     let tip = sentence.split(". ").map(|part| part.replacen(' ', "\u{a0}", 1)).collect::<Vec<_>>().join(". ");
-    Ok(Head {
+    Head {
         tooltip: if sentence.is_empty() { route.clone() } else { sentence.into() },
         route,
         tip,
-        back: format!("Back to {}", back_name(previous, view)?),
+        back: format!("Back to {}", back_name(previous, view)),
         markup: counts_markup(&header.counts, color),
-    })
+    }
 }
 
 /// The thread of an hour or a day of the count strip. `None` for one with no message.
-pub fn time_thread(reply: &MessagesReply, index: usize) -> Result<Option<Thread>, BadReply> {
-    let Some(&start) = reply.starts.get(index) else { return Ok(None) };
+pub fn time_thread(reply: &MessagesReply, index: usize) -> Option<Thread> {
+    let start = *reply.starts.get(index)?;
     if message_buckets(reply)[index].count == 0 {
-        return Ok(None);
+        return None;
     }
     let end = match reply.starts.get(index + 1) {
         Some(end) => *end,
-        None => message_bucket_end(reply)?.unwrap_or(start),
+        None => message_bucket_end(reply).unwrap_or(start),
     };
-    Ok(Some(Thread::Time(start.trunc(), end.trunc())))
+    Some(Thread::Time(start.trunc(), end.trunc()))
 }
 
 /// The buckets with messages before and after the open one
@@ -369,13 +363,13 @@ pub fn time_steps(strip: &StripState) -> [Option<usize>; 2] {
 }
 
 /// The tooltip and the accessible name of a step button
-pub fn step_text(strip: &StripState, index: Option<usize>, is_up: bool) -> Result<(String, String), BadReply> {
+pub fn step_text(strip: &StripState, index: Option<usize>, is_up: bool) -> (String, String) {
     let unit = if strip.unit == "hour" { "hour" } else { "day" };
     let (side, keys, edge) = if is_up { ("Previous", "Alt+Up", "earlier") } else { ("Next", "Alt+Down", "later") };
     let Some(index) = index else {
         let text = format!("No {edge} {unit} with messages");
-        return Ok((text.clone(), text));
+        return (text.clone(), text);
     };
-    let tip = strip.tip(index)?;
-    Ok((format!("{tip} ({keys})"), format!("{side} {unit}: {}", tip.replacen(": ", ", ", 1))))
+    let tip = strip.tip(index);
+    (format!("{tip} ({keys})"), format!("{side} {unit}: {}", tip.replacen(": ", ", ", 1)))
 }

@@ -22,7 +22,7 @@ use crate::harness::{
     accessible_text, animate, card, chip, clear_focus, filter_row, focus, node, pinned, png, popover, run_for, settle,
     threads, three_machines, wait_until,
 };
-use crate::window::{Board, NOW, assert_window_ends, row, sessions, texts};
+use crate::window::{Board, NOW, row, sessions, texts};
 
 const NONE: gdk::ModifierType = gdk::ModifierType::empty();
 const CONTROL: gdk::ModifierType = gdk::ModifierType::CONTROL_MASK;

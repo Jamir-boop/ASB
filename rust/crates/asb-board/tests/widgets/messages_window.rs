@@ -249,7 +249,7 @@ impl Shown {
     }
 
     pub fn open_thread(&self, thread: Thread) {
-        self.open(OpenThread::new(thread, String::new(), None), false, false).unwrap();
+        self.open(OpenThread::new(thread, String::new(), None), false, false);
     }
 
     fn escape(&self) -> bool {
@@ -330,7 +330,7 @@ pub fn one_escape_closes_the_messages_window_after_a_reopen() {
 
 pub fn a_new_messages_window_reads_24_hours_first() {
     let window = Shown::waiting(Sample::new(), Rc::new(OpenBoard));
-    window.show_session("docs", "docs").unwrap();
+    window.show_session("docs", "docs");
     window.base().refresh();
     window.rest();
     let routes = window.sample.take_routes();
@@ -373,7 +373,7 @@ pub fn a_pair_thread_and_escape() {
     assert_eq!(block.halign(), side);
     let route = "/api/activity/thread?period=7d&a=release-plan&b=parser-review";
     assert!(window.sample.take_routes().contains(&route.into()));
-    let day = day_line(at(newest), window.sample.now_ms as f64).unwrap();
+    let day = day_line(at(newest), window.sample.now_ms as f64);
     assert!(labels(&window.page.list).contains(&day));
     // A pair with no local endpoint shows no text.
     window.open_thread(pair("parser-review", "render-farm"));
@@ -400,7 +400,7 @@ pub fn show_session_opens_and_seats_the_session() {
     let window = Shown::new();
     let view = window.view().unwrap();
     let outside = view.circle.iter().find(|id| !view.seated.contains(id)).unwrap().clone();
-    window.show_session(&outside, "").unwrap();
+    window.show_session(&outside, "");
     window.rest();
     assert_eq!(window.page_name(), "thread");
     let seated = window.view().unwrap().seated.clone();
@@ -409,7 +409,7 @@ pub fn show_session_opens_and_seats_the_session() {
     assert!(window.table.proxy(&ProxyKey::Pin(outside.clone())).is_some());
     let route = format!("/api/activity/thread?period=7d&seat={outside}");
     assert!(window.sample.take_routes().contains(&route));
-    window.show_session("parser-review", "").unwrap();
+    window.show_session("parser-review", "");
     window.rest();
     assert_eq!(window.page.route.label(), "parser-review");
     // The count line adds the not-sent messages of the session in the error text color.
@@ -426,15 +426,15 @@ pub fn show_session_opens_and_seats_the_session() {
     let name = if is_sent { format!("To {}", field(record, 2)) } else { format!("From {}", field(record, 1)) };
     assert_eq!(labels(&first.root)[0], name);
     // A card with no message in the period.
-    window.show_session("not-in-reply", "Write the API examples").unwrap();
+    window.show_session("not-in-reply", "Write the API examples");
     assert_eq!(window.page.route.label(), "Write the API examples");
     assert_eq!(window.page.counts.text(), "Outgoing 0   Incoming 0");
     assert_eq!(labels(&window.page.list), ["No messages in 7 days."]);
-    window.show_session("not-in-reply", "").unwrap();
+    window.show_session("not-in-reply", "");
     assert_eq!(window.page.route.label(), "This session");
     // Before the first reply, the window waits.
     let later = Shown::waiting(Sample::new(), Rc::new(NoBoard));
-    later.show_session("docs", "").unwrap();
+    later.show_session("docs", "");
     assert_eq!(later.kind(), None);
     later.base().refresh();
     assert_eq!(later.kind(), Some(session("docs")));
@@ -571,7 +571,7 @@ pub fn reopening_from_recent_after_focusing_a_body_focuses_back() {
         gtk::Settings::default().unwrap().set_gtk_enable_animations(false);
         window.base().window.set_default_size(width, 760);
         window.rest();
-        window.show_session("docs", "").unwrap();
+        window.show_session("docs", "");
         window.rest();
         assert!(last(&window.block("m3")).grab_focus());
         assert!(window.escape());
@@ -593,7 +593,7 @@ pub fn names_texts_and_reasons_come_from_the_reply() {
         json!(["m-off", "unknown:laptop", "docs", now - 1000, "not-sent", "Machine offline", null, "beta-helper", ""]),
     ]);
     let window = Shown::with(sample, "7d");
-    let clock = |ago: i64| format_clock((now - ago) as f64).unwrap();
+    let clock = |ago: i64| format_clock((now - ago) as f64);
     // The center: the route with the name from the message, with no thread read.
     let center = tree(window.table.center().upcast_ref());
     let center: Vec<_> = center.iter().filter_map(|widget| widget.downcast_ref::<gtk::Label>()).collect();
@@ -606,7 +606,7 @@ pub fn names_texts_and_reasons_come_from_the_reply() {
     let mark = rows[0].child().and_then(|line| line.last_child()).and_then(|chevron| chevron.prev_sibling()).unwrap();
     assert_eq!(mark.tooltip_text().as_deref(), Some("Not sent · Desk was not reachable"));
     // The thread of the session: sender lines, status marks, and texts.
-    window.show_session("docs", "").unwrap();
+    window.show_session("docs", "");
     window.rest();
     let offline = window.block("m-off");
     let not_sent = "Not sent · Desk was not reachable";
@@ -652,7 +652,7 @@ pub fn the_step_buttons_go_through_the_times_with_messages() {
         Some(Thread::Time(start, _)) => start,
         other => panic!("{other:?}"),
     };
-    window.open_bucket(full[full.len() - 1], false).unwrap();
+    window.open_bucket(full[full.len() - 1], false);
     window.rest();
     assert!(window.page.up.get_sensitive() && !window.page.down.get_sensitive());
     for index in full.iter().rev().skip(1) {
@@ -741,7 +741,7 @@ pub fn a_focused_seat_that_goes_with_the_last_message_leaves_the_window_open() {
         sample.extra.borrow_mut().push(message);
         let window = Shown::with(sample, "24h");
         if has_thread {
-            window.show_session("docs", "").unwrap();
+            window.show_session("docs", "");
             window.rest();
         }
         let seats_and_lines = window.table.proxy_order();
@@ -856,7 +856,7 @@ pub fn the_window_reads_the_engine_and_keeps_its_page_for_a_304() {
     let window = &live.window;
     live.present();
     let row = window.stats.recent_rows.borrow()[0].clone();
-    window.show_session("docs", "").unwrap();
+    window.show_session("docs", "");
     wait_until(|| !window.page.blocks().is_empty() && !window.page.has_steps_left());
     let block = window.page.blocks()[0].root.clone();
     // The same tag: no widget changes, and the thread is not read again.
@@ -882,7 +882,7 @@ pub fn an_error_of_a_thread_shows_only_with_no_reply_yet() {
     let window = &live.window;
     live.present();
     live.engine.say_with(THREAD, 500, &json!({"error": "Example fault."}), None);
-    window.show_session("docs", "").unwrap();
+    window.show_session("docs", "");
     wait_until(|| !live.lines().is_empty());
     let shown = live.lines();
     assert_eq!(shown.len(), 1);
@@ -890,7 +890,7 @@ pub fn an_error_of_a_thread_shows_only_with_no_reply_yet() {
     // With a reply in the list, an error keeps the blocks.
     live.engine.say(THREAD, &live.sample.reply("/api/activity/thread?period=24h&seat=docs"));
     window.back_thread();
-    window.show_session("docs", "").unwrap();
+    window.show_session("docs", "");
     wait_until(|| !window.page.blocks().is_empty());
     live.engine.say_with(THREAD, 500, &json!({"error": "Example fault."}), None);
     let count = live.count(THREAD);
@@ -905,7 +905,7 @@ pub fn a_late_reply_of_a_closed_thread_does_not_count() {
     let window = &live.window;
     live.present();
     live.engine.hold(true);
-    window.show_session("docs", "").unwrap();
+    window.show_session("docs", "");
     wait_until(|| live.count(THREAD) == 1);
     window.back_thread();
     live.engine.hold(false);
@@ -913,9 +913,9 @@ pub fn a_late_reply_of_a_closed_thread_does_not_count() {
     assert!(window.thread().is_none() && window.page.blocks().is_empty() && window.page.list.first_child().is_none());
     // The reply of a thread that another one replaced
     live.engine.hold(true);
-    window.show_session("docs", "").unwrap();
+    window.show_session("docs", "");
     wait_until(|| live.count(THREAD) == 2);
-    window.show_session("not-in-reply", "").unwrap();
+    window.show_session("not-in-reply", "");
     live.engine.hold(false);
     run_for(150);
     assert_eq!(live.lines(), ["No messages in 24 hours."]);
@@ -926,7 +926,7 @@ pub fn a_hidden_window_closes_its_thread_and_reads_again_at_its_next_show() {
     let window = &live.window;
     live.present();
     wait_until(|| live.engine.open_streams() == 1);
-    window.show_session("docs", "").unwrap();
+    window.show_session("docs", "");
     wait_until(|| !window.page.blocks().is_empty());
     window.base().window.close();
     assert!(!window.base().window.get_visible() && !window.base().is_closed());
@@ -942,7 +942,7 @@ pub fn a_hidden_window_closes_its_thread_and_reads_again_at_its_next_show() {
     other.say(THREAD, &live.sample.reply("/api/activity/thread?period=24h&seat=docs"));
     window.base().reconnect(&other.base);
     wait_until(|| other.count(REPORT) == 1);
-    window.show_session("docs", "").unwrap();
+    window.show_session("docs", "");
     wait_until(|| other.count(THREAD) == 1 && !window.page.blocks().is_empty());
 }
 
@@ -956,7 +956,7 @@ pub fn back_in_a_narrow_window_returns_to_its_place_with_a_late_reply() {
     settle(&window.base().window);
     let outer = window.layout.narrow_scroll.vadjustment();
     let open = |thread: Thread, place: f64| {
-        window.open(OpenThread::new(thread, String::new(), None), false, false).unwrap();
+        window.open(OpenThread::new(thread, String::new(), None), false, false);
         live.wait_for_list();
         outer.set_value(place);
         settle(&window.base().window);
@@ -1032,7 +1032,7 @@ pub fn back_in_a_narrow_window_returns_to_its_place_with_a_late_reply() {
     open_two();
     window.back_thread();
     draw(5);
-    window.show_session("docs", "").unwrap();
+    window.show_session("docs", "");
     places();
     let head = window.page.head.compute_point(&window.layout.narrow_box, &gtk::graphene::Point::zero()).unwrap();
     assert_eq!(outer.value(), f64::from(head.y()));
@@ -1051,7 +1051,7 @@ pub fn enter_on_a_route_link_opens_its_thread_at_the_end() {
     for round in 0..60 {
         let count = 30 + round;
         live.say_long_messages(count);
-        window.open(OpenThread::new(Thread::All, String::new(), None), false, false).unwrap();
+        window.open(OpenThread::new(Thread::All, String::new(), None), false, false);
         live.wait_for_list();
         let link = buttons(window.page.list.upcast_ref())
             .into_iter()
@@ -1128,11 +1128,11 @@ pub fn the_blocks_in_view_stand_still_while_the_list_grows() {
     // At the end, at a message in the middle, and at the place of the reader after Back
     for (target, is_back) in [("long-199", false), ("long-90", false), ("long-90", true)] {
         if is_back {
-            window.show_session("not-in-reply", "").unwrap();
+            window.show_session("not-in-reply", "");
             window.back_thread();
         } else {
             let wanted = (target != "long-199").then(|| target.to_owned());
-            window.open(OpenThread::new(thread.clone(), String::new(), wanted), false, false).unwrap();
+            window.open(OpenThread::new(thread.clone(), String::new(), wanted), false, false);
         }
         let places = Rc::new(RefCell::new(Vec::new()));
         let clock = window.base().window.frame_clock().unwrap();
@@ -1153,20 +1153,6 @@ pub fn the_blocks_in_view_stand_still_while_the_list_grows() {
         assert!((0.0..window.page.scroll.height() as f32).contains(&place(target).unwrap()));
         assert_eq!(window.page.is_at_bottom(), target == "long-199");
     }
-}
-
-// The end of a window during its work
-
-fn assert_ends(prepare: impl FnOnce(&Live)) {
-    let live = Live::new();
-    live.present();
-    prepare(&live);
-    let (window, widget) = (Rc::downgrade(&live.window), live.window.base().window.downgrade());
-    let table = live.window.table.downgrade();
-    let block = live.window.page.list.downgrade();
-    drop(live);
-    wait_until(|| window.upgrade().is_none());
-    wait_until(|| widget.upgrade().is_none() && table.upgrade().is_none() && block.upgrade().is_none());
 }
 
 fn long_message(index: i64) -> Value {
@@ -1194,7 +1180,7 @@ pub fn fifty_opens_and_closes_keep_no_memory() {
         let window = MessagesWindow::new(start);
         window.base().window.present();
         window.base().refresh();
-        window.show_session("docs", "").unwrap();
+        window.show_session("docs", "");
         settle(&window.base().window);
         window.back_thread();
         window.base().window.close();
@@ -1227,7 +1213,7 @@ pub fn a_thread_of_600_messages_opens_at_once() {
     window.base().refresh();
     settle(&window.base().window);
     let begin = Instant::now();
-    window.open(OpenThread::new(Thread::All, String::new(), None), false, false).unwrap();
+    window.open(OpenThread::new(Thread::All, String::new(), None), false, false);
     let opened = begin.elapsed();
     let first_blocks = window.page.blocks().len();
     let is_drawn = Rc::new(Cell::new(false));

@@ -3,15 +3,13 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use std::rc::Rc;
-use std::time::Instant;
 
 use adw::prelude::*;
 use asb_board::logic::activity_text::{
-    ACTIVITY_APPS, Buckets, MACHINE_HUES, USAGE_APPS, activity_app_color, activity_app_label, activity_palette,
-    format_cost, format_share, format_tokens,
+    ACTIVITY_APPS, Buckets, USAGE_APPS, activity_app_color, activity_app_label, activity_palette, format_cost,
+    format_share, format_tokens,
 };
 use asb_board::logic::colors::ThemeColors;
-use asb_board::logic::curve::ease_bars;
 use asb_board::logic::py;
 use asb_board::logic::usage::chart::ChartSeries;
 use asb_board::logic::usage::number::{self, Number};
@@ -19,13 +17,13 @@ use asb_board::logic::usage::parts::BarSegment;
 use asb_board::logic::usage::round::{NavKey, RingArc};
 use asb_board::logic::usage::{Metric, UsageReply, UsageView, usage_ring_note, usage_round_arcs, usage_view};
 use asb_board::usage::chart::UsageChart;
-use asb_board::usage::parts::{FactsLabel, UsageBar, UsageRowLayout, UsageRowWidgets};
+use asb_board::usage::parts::UsageBar;
 use asb_board::usage::round::UsageRound;
 use asb_core::js;
 use gtk::gsk;
 use serde_json::Value;
 
-use crate::harness::{accessible_text, draw_frames, node, run_for, run_idle_work, settle};
+use crate::harness::{accessible_text, draw_frames, node, run_for, settle};
 
 fn load_sample_replies() -> Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../test/fixtures/activity/usage-sample.json");
@@ -45,7 +43,7 @@ fn default_palette() -> Rc<asb_board::logic::activity_text::ActivityPalette> {
 fn format_metric(metric: Metric, value: f64) -> String {
     match metric {
         Metric::Cost => format_cost(Some(value)),
-        Metric::Tokens => format_tokens(value).unwrap(),
+        Metric::Tokens => format_tokens(value),
     }
 }
 
@@ -173,9 +171,9 @@ pub fn chart_period_and_metric() {
     win.present();
 
     let r30 = &replies["30d"];
-    let view30 = usage_view(&UsageReply::read(r30.as_object().unwrap()).unwrap(), &all, Metric::Cost).unwrap();
+    let view30 = usage_view(&UsageReply::read(r30.as_object().unwrap()), &all, Metric::Cost);
     let (series, bars, buckets) = build_chart_inputs(r30, &view30, false);
-    chart.set_data(series, bars, buckets, Metric::Cost, false).unwrap();
+    chart.set_data(series, bars, buckets, Metric::Cost, false);
     round.set_arcs(
         build_ring_arcs(&view30),
         format_cost(Some(view30.total.float())),
@@ -199,7 +197,7 @@ pub fn chart_period_and_metric() {
 
     // Switch to machine split with animation
     let (m_series, m_bars, m_buckets) = build_chart_inputs(r30, &view30, true);
-    chart.set_data(m_series, m_bars, m_buckets, Metric::Cost, true).unwrap();
+    chart.set_data(m_series, m_bars, m_buckets, Metric::Cost, true);
     assert_eq!(chart.series_keys(), ["desk", "laptop", "studio"]);
     assert_eq!(chart.progress(), 0.0);
     run_for(400);
@@ -207,18 +205,18 @@ pub fn chart_period_and_metric() {
 
     // 24h cost
     let r24 = &replies["24h"];
-    let view24 = usage_view(&UsageReply::read(r24.as_object().unwrap()).unwrap(), &all, Metric::Cost).unwrap();
+    let view24 = usage_view(&UsageReply::read(r24.as_object().unwrap()), &all, Metric::Cost);
     let (s24, b24, bk24) = build_chart_inputs(r24, &view24, true);
-    chart.set_data(s24, b24, bk24, Metric::Cost, true).unwrap();
+    chart.set_data(s24, b24, bk24, Metric::Cost, true);
     assert_eq!(chart.bar_count(), 24);
 
     // 24h tokens
-    let view24t = usage_view(&UsageReply::read(r24.as_object().unwrap()).unwrap(), &all, Metric::Tokens).unwrap();
+    let view24t = usage_view(&UsageReply::read(r24.as_object().unwrap()), &all, Metric::Tokens);
     let (s24t, b24t, bk24t) = build_chart_inputs(r24, &view24t, true);
-    chart.set_data(s24t, b24t, bk24t, Metric::Tokens, true).unwrap();
+    chart.set_data(s24t, b24t, bk24t, Metric::Tokens, true);
     round.set_arcs(
         build_ring_arcs(&view24t),
-        format_tokens(view24t.total.float()).unwrap(),
+        format_tokens(view24t.total.float()),
         "processed tokens".into(),
         usage_ring_note(&view24t, false, 3, 3),
     );
@@ -228,12 +226,12 @@ pub fn chart_period_and_metric() {
 
     // 90d tokens
     let r90 = &replies["90d"];
-    let view90t = usage_view(&UsageReply::read(r90.as_object().unwrap()).unwrap(), &all, Metric::Tokens).unwrap();
+    let view90t = usage_view(&UsageReply::read(r90.as_object().unwrap()), &all, Metric::Tokens);
     let (s90t, b90t, bk90t) = build_chart_inputs(r90, &view90t, true);
-    chart.set_data(s90t, b90t, bk90t, Metric::Tokens, false).unwrap();
+    chart.set_data(s90t, b90t, bk90t, Metric::Tokens, false);
     round.set_arcs(
         build_ring_arcs(&view90t),
-        format_tokens(view90t.total.float()).unwrap(),
+        format_tokens(view90t.total.float()),
         "processed tokens".into(),
         usage_ring_note(&view90t, false, 3, 3),
     );
@@ -248,9 +246,9 @@ pub fn chart_period_and_metric() {
 pub fn a_chip_changes_every_number_and_the_last_stays_on() {
     let replies = load_sample_replies();
     let r30 = &replies["30d"];
-    let parsed = UsageReply::read(r30.as_object().unwrap()).unwrap();
+    let parsed = UsageReply::read(r30.as_object().unwrap());
     let two: BTreeSet<String> = ["desk", "laptop"].into_iter().map(str::to_owned).collect();
-    let view = usage_view(&parsed, &two, Metric::Cost).unwrap();
+    let view = usage_view(&parsed, &two, Metric::Cost);
 
     let win = gtk::Window::builder().default_width(800).default_height(500).build();
     let round = UsageRound::new();
@@ -277,20 +275,20 @@ pub fn a_split_switch_changes_only_the_chart() {
     let replies = load_sample_replies();
     let r30 = &replies["30d"];
     let all: BTreeSet<String> = ["desk", "laptop", "studio"].into_iter().map(str::to_owned).collect();
-    let view = usage_view(&UsageReply::read(r30.as_object().unwrap()).unwrap(), &all, Metric::Cost).unwrap();
+    let view = usage_view(&UsageReply::read(r30.as_object().unwrap()), &all, Metric::Cost);
 
     let win = gtk::Window::builder().default_width(900).default_height(300).build();
     let chart = UsageChart::new();
     chart.set_palette(default_palette(), false);
     let (s_app, b_app, bk_app) = build_chart_inputs(r30, &view, false);
-    chart.set_data(s_app, b_app, bk_app, Metric::Cost, false).unwrap();
+    chart.set_data(s_app, b_app, bk_app, Metric::Cost, false);
     win.set_child(Some(&chart));
     win.present();
     settle(&win);
 
     assert_eq!(chart.series_keys(), ["codex", "claude", "opencode"]);
     let (s_mach, b_mach, bk_mach) = build_chart_inputs(r30, &view, true);
-    chart.set_data(s_mach, b_mach, bk_mach, Metric::Cost, true).unwrap();
+    chart.set_data(s_mach, b_mach, bk_mach, Metric::Cost, true);
     assert_eq!(chart.series_keys(), ["desk", "laptop", "studio"]);
     // The values of a bucket too, and not the sums
     chart.set_hover(Some(29));
@@ -301,7 +299,7 @@ pub fn a_split_switch_changes_only_the_chart() {
     }
     assert!(!spoken(&chart).contains("Codex"));
     let (s_app2, b_app2, bk_app2) = build_chart_inputs(r30, &view, false);
-    chart.set_data(s_app2, b_app2, bk_app2, Metric::Cost, true).unwrap();
+    chart.set_data(s_app2, b_app2, bk_app2, Metric::Cost, true);
     assert_eq!(chart.series_keys(), ["codex", "claude", "opencode"]);
     chart.set_hover(Some(29));
     assert!(spoken(&chart).contains("Codex $") && !spoken(&chart).contains("Desk"));
@@ -333,9 +331,9 @@ pub fn animations_off_jump_to_end() {
         vec![HashMap::from([("a".into(), Number::Float(10.0))]), HashMap::from([("a".into(), Number::Float(20.0))])];
     let bars2 =
         vec![HashMap::from([("a".into(), Number::Float(50.0))]), HashMap::from([("a".into(), Number::Float(90.0))])];
-    chart.set_data(series.clone(), bars1, buckets.clone(), Metric::Cost, false).unwrap();
+    chart.set_data(series.clone(), bars1, buckets.clone(), Metric::Cost, false);
     settle(&win);
-    chart.set_data(series, bars2, buckets, Metric::Cost, true).unwrap();
+    chart.set_data(series, bars2, buckets, Metric::Cost, true);
     assert_eq!(chart.progress(), 1.0);
 
     round.set_arcs(
@@ -400,14 +398,14 @@ pub fn chart_non_animated_data_during_animation_sets_progress_1() {
         HashMap::from([("a".into(), Number::Float(35.0))]),
     ];
 
-    chart.set_data(series.clone(), bars1.clone(), buckets_a.clone(), Metric::Cost, false).unwrap();
+    chart.set_data(series.clone(), bars1.clone(), buckets_a.clone(), Metric::Cost, false);
     settle(&win);
     assert_eq!(chart.progress(), 1.0);
 
     // Start animation, then immediately send non-animated data with the same buckets.
-    chart.set_data(series.clone(), bars2.clone(), buckets_a.clone(), Metric::Cost, true).unwrap();
+    chart.set_data(series.clone(), bars2.clone(), buckets_a.clone(), Metric::Cost, true);
     assert_eq!(chart.progress(), 0.0);
-    chart.set_data(series.clone(), bars1.clone(), buckets_a.clone(), Metric::Cost, false).unwrap();
+    chart.set_data(series.clone(), bars1.clone(), buckets_a.clone(), Metric::Cost, false);
     assert_eq!(chart.progress(), 1.0);
     settle(&win);
     assert_eq!(chart.progress(), 1.0);
@@ -416,80 +414,15 @@ pub fn chart_non_animated_data_during_animation_sets_progress_1() {
     assert_eq!(chart.progress(), 1.0);
 
     // Start animation again, then immediately send new buckets (which disables animation even with animate=true).
-    chart.set_data(series.clone(), bars2, buckets_a, Metric::Cost, true).unwrap();
+    chart.set_data(series.clone(), bars2, buckets_a, Metric::Cost, true);
     assert_eq!(chart.progress(), 0.0);
-    chart.set_data(series, bars3, buckets_b, Metric::Cost, true).unwrap();
+    chart.set_data(series, bars3, buckets_b, Metric::Cost, true);
     assert_eq!(chart.progress(), 1.0);
     settle(&win);
     assert_eq!(chart.progress(), 1.0);
     let _ = node(&chart);
     run_for(50);
     assert_eq!(chart.progress(), 1.0);
-
-    win.destroy();
-}
-
-/// Real-widget error recovery: a failing `set_data` does not panic on next draw, hover, or recovery.
-pub fn chart_set_data_error_does_not_panic_on_draw_hover_or_recovery() {
-    let win = gtk::Window::builder().default_width(800).default_height(300).build();
-    let chart = UsageChart::new();
-    chart.set_palette(default_palette(), false);
-    win.set_child(Some(&chart));
-    win.present();
-
-    let base = js::utc_ms(2026, 6, 13, 4, 0, 0, 0) as f64;
-    let series = vec![ChartSeries { id: "a".into(), label: "A".into(), color: "#d97757".into() }];
-    let buckets = Buckets {
-        unit: "day".into(),
-        starts_ms: vec![base, base + 86_400_000.0, base + 2.0 * 86_400_000.0],
-        first_ms: None,
-        now_ms: None,
-    };
-    let bars = vec![
-        HashMap::from([("a".into(), Number::Float(10.0))]),
-        HashMap::from([("a".into(), Number::Float(20.0))]),
-        HashMap::from([("a".into(), Number::Float(30.0))]),
-    ];
-    chart.set_data(series.clone(), bars.clone(), buckets.clone(), Metric::Cost, false).unwrap();
-    chart.set_hover(Some(2));
-    settle(&win);
-
-    // Trigger usage_axis error with a shorter bar list and infinity: set_data returns Err (leaving render_chart in P15).
-    let bad_buckets = Buckets { unit: "day".into(), starts_ms: vec![base], first_ms: None, now_ms: None };
-    let bad_bars = vec![HashMap::from([("a".into(), Number::Float(f64::INFINITY))])];
-    assert!(chart.set_data(series.clone(), bad_bars, bad_buckets, Metric::Tokens, false).is_err());
-
-    // set_now also returns Err when the current bucket unit is invalid.
-    let bad_unit = Buckets { unit: "decade".into(), starts_ms: vec![base], first_ms: None, now_ms: None };
-    assert!(
-        chart
-            .set_data(
-                series.clone(),
-                vec![HashMap::from([("a".into(), Number::Float(10.0))])],
-                bad_unit,
-                Metric::Cost,
-                false
-            )
-            .is_err()
-    );
-    assert!(chart.set_now(Some(base + 1000.0)).is_err());
-
-    // Restore bad-axis partial state, then check next draw, hover, and leave do not panic.
-    let bad_buckets2 = Buckets { unit: "day".into(), starts_ms: vec![base], first_ms: None, now_ms: None };
-    let bad_bars2 = vec![HashMap::from([("a".into(), Number::Float(f64::INFINITY))])];
-    assert!(chart.set_data(series.clone(), bad_bars2, bad_buckets2, Metric::Tokens, false).is_err());
-    let _ = node(&chart);
-    chart.pointer_motion_at(200.0, 80.0);
-    chart.pointer_leave_now();
-    let _ = node(&chart);
-
-    // Subsequent valid set_data and set_now recover cleanly.
-    chart.set_data(series, bars, buckets, Metric::Cost, false).unwrap();
-    chart.set_now(Some(base + 2.0 * 86_400_000.0 + 3_600_000.0)).unwrap();
-    settle(&win);
-    assert_eq!(chart.bar_count(), 3);
-    assert_eq!(chart.progress(), 1.0);
-    let _ = node(&chart);
 
     win.destroy();
 }
@@ -554,20 +487,7 @@ impl Pair {
         let starts_ms = (0..4).map(|day| Self::first_day() + f64::from(day) * DAY_MS).collect();
         let buckets = Buckets { unit: "day".into(), starts_ms, first_ms: None, now_ms: None };
         let bars = vec![bar(1.0), bar(0.5), bar(2.0), bar(1.5)];
-        self.chart.set_data(series, bars, buckets, Metric::Cost, animate).unwrap();
-    }
-
-    /// The time from the start of the work and a value, for each frame
-    fn frames(&self, work: impl Fn(), value: impl Fn(&Self) -> f64) -> Vec<(f64, f64)> {
-        let clock = self.window.frame_clock().unwrap();
-        let (start, mut found) = (clock.frame_time() / 1000, Vec::new());
-        work();
-        while found.last().is_none_or(|(time, _)| *time < 300.0) {
-            draw_frames(&self.window, 1);
-            found.push(((clock.frame_time() / 1000 - start) as f64, value(self)));
-            assert!(found.len() < 2000, "the clock stands still");
-        }
-        found
+        self.chart.set_data(series, bars, buckets, Metric::Cost, animate);
     }
 }
 
@@ -595,7 +515,7 @@ pub fn a_change_of_a_usage_widget_draws_and_measures_it_again() {
     let segment = BarSegment { value: Number::Int(1), color: "#d97757".into(), tip: None };
     assert_drawn("segments", bar.upcast_ref(), &|| bar.set_segments([segment.clone()], 0.5));
     let now = Pair::first_day() + 3.5 * DAY_MS;
-    assert_drawn("reply time", chart.upcast_ref(), &|| chart.set_now(Some(now)).unwrap());
+    assert_drawn("reply time", chart.upcast_ref(), &|| chart.set_now(Some(now)));
     assert_drawn("chart hover", chart.upcast_ref(), &|| chart.set_hover(Some(1)));
     assert_drawn("chart values", chart.upcast_ref(), &|| pair.set_values(1, 30.0, false));
     assert_drawn("ring hover", round.upcast_ref(), &|| round.set_hover(Some(1)));

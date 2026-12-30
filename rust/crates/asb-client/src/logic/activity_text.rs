@@ -9,7 +9,7 @@ use super::colors::{ThemeColors, contrast, edge_color, mix_color};
 use super::phone_text::table_text;
 use super::py;
 use super::py::time::{day_of, local_day, local_time, next_midnight_ms};
-use super::row::{BadReply, Row, RowRead};
+use super::row::{Row, RowRead};
 
 pub const ACTIVITY_APPS: [&str; 3] = ["codex", "claude", "opencode"];
 pub const USAGE_APPS: [&str; 7] = ["codex", "claude", "opencode", "antigravity", "grok", "pi", "mcode"];
@@ -117,28 +117,21 @@ pub fn format_cost(usd: Option<f64>) -> String {
     usd.map_or_else(|| "Unpriced".into(), |usd| format!("${}", py::group_thousands(&fixed(usd, 2))))
 }
 
-/// Two finite counts of a group member can add up to infinity, and Python has no whole number for it.
-pub fn format_tokens(n: f64) -> Result<String, BadReply> {
-    if n.is_nan() {
-        return Err(BadReply("ValueError: cannot convert float NaN to integer".into()));
-    }
-    if n.is_infinite() {
-        return Err(BadReply("OverflowError: cannot convert float infinity to integer".into()));
-    }
+pub fn format_tokens(n: f64) -> String {
     if n < 1000.0 {
         // The sum makes 0 of -0. A count below the range of an integer keeps its digits.
-        return Ok(format!("{:.0}", n.round_ties_even() + 0.0));
+        return format!("{:.0}", n.round_ties_even() + 0.0);
     }
     // Round half up on the shown digit; a value that rounds to 1000 of a unit shows in the next unit.
     let shown = |size: f64, scale: f64| (n / size * scale + 0.5).floor() / scale;
     let (thousands, millions) = (shown(1e3, 10.0), shown(1e6, 10.0));
-    Ok(if thousands < 1000.0 {
+    if thousands < 1000.0 {
         format!("{thousands:.1}K")
     } else if millions < 1000.0 {
         format!("{millions:.1}M")
     } else {
         format!("{:.2}B", shown(1e9, 100.0))
-    })
+    }
 }
 
 pub fn format_share(fraction: f64) -> String {
@@ -150,38 +143,37 @@ fn short_month(at: &LocalFields) -> &'static str {
     &ACTIVITY_MONTHS[at.month as usize][..3]
 }
 
-pub fn weekday(ms: f64) -> Result<&'static str, BadReply> {
-    Ok(ACTIVITY_WEEKDAYS[(local_time(ms).weekday as usize + 6) % 7])
+pub fn weekday(ms: f64) -> &'static str {
+    ACTIVITY_WEEKDAYS[(local_time(ms).weekday as usize + 6) % 7]
 }
 
-/// An error for an impossible time, as each function here with a time: a group member can send each finite number.
-pub fn format_clock(ms: f64) -> Result<String, BadReply> {
+pub fn format_clock(ms: f64) -> String {
     let at = local_time(ms);
-    Ok(format!("{:02}:{:02}", at.hours, at.minutes))
+    format!("{:02}:{:02}", at.hours, at.minutes)
 }
 
-pub fn format_day(ms: f64) -> Result<String, BadReply> {
+pub fn format_day(ms: f64) -> String {
     let at = local_time(ms);
-    Ok(format!("{} {}", short_month(&at), at.day))
+    format!("{} {}", short_month(&at), at.day)
 }
 
-pub fn day_line(ms: f64, now_ms: f64) -> Result<String, BadReply> {
+pub fn day_line(ms: f64, now_ms: f64) -> String {
     match local_day(now_ms) - local_day(ms) {
-        0 => Ok("Today".into()),
-        1 => Ok("Yesterday".into()),
+        0 => "Today".into(),
+        1 => "Yesterday".into(),
         _ => format_day(ms),
     }
 }
 
 /// The time of a message in the ledger and the table center: the clock in 24 hours and for today, the short weekday and the clock within the
 /// last 6 days, else the date and the clock.
-pub fn message_time(ms: f64, now_ms: f64, period: &str) -> Result<String, BadReply> {
+pub fn message_time(ms: f64, now_ms: f64, period: &str) -> String {
     let days = local_day(now_ms) - local_day(ms);
     if period == "24h" || days <= 0 {
         return format_clock(ms);
     }
-    let day = if days <= 6 { weekday(ms)?.into() } else { format_day(ms)? };
-    Ok(format!("{day} {}", format_clock(ms)?))
+    let day = if days <= 6 { weekday(ms).into() } else { format_day(ms) };
+    format!("{day} {}", format_clock(ms))
 }
 
 pub fn machine_hue(index: usize) -> &'static str {
@@ -197,12 +189,12 @@ pub fn machine_state_text(state: &str) -> &'static str {
     }
 }
 
-pub fn machine_last_report(machine: &Row) -> Result<String, BadReply> {
+pub fn machine_last_report(machine: &Row) -> String {
     let at = machine.millis("lastReportAtMs").unwrap_or(0.0);
     if machine.text("state") == "offline" && at > 0.0 {
-        Ok(format!("Last report {}, {}", format_day(at)?, format_clock(at)?))
+        format!("Last report {}, {}", format_day(at), format_clock(at))
     } else {
-        Ok(String::new())
+        String::new()
     }
 }
 
@@ -230,26 +222,26 @@ impl Buckets {
 }
 
 /// True when the first week or month bucket starts before the local day of the first record (All time).
-pub fn usage_partial_first(buckets: &Buckets) -> Result<bool, BadReply> {
+pub fn usage_partial_first(buckets: &Buckets) -> bool {
     match (buckets.first_ms, buckets.starts_ms.first()) {
         (Some(first), Some(start)) if matches!(buckets.unit.as_str(), "week" | "month") => {
-            Ok(local_day(first) > local_day(*start))
+            local_day(first) > local_day(*start)
         }
-        _ => Ok(false),
+        _ => false,
     }
 }
 
 /// The label of a partial first bucket: `From Jul 16`, or `From Jul 16, 2024` for months.
-pub fn usage_first_label(buckets: &Buckets) -> Result<String, BadReply> {
+pub fn usage_first_label(buckets: &Buckets) -> String {
     let first = buckets.first_ms.unwrap_or(0.0);
     let year = if buckets.unit == "month" { format!(", {}", local_time(first).year) } else { String::new() };
-    Ok(format!("From {}{year}", format_day(first)?))
+    format!("From {}{year}", format_day(first))
 }
 
 /// The running part of the current (last) bucket as `day 1 of 7`, `day 26 of 31`, `hour 17 of 24`, or `minute 29 of 60`: the whole elapsed
 /// units plus 1, of the units in the bucket (local time: a daylight saving day has 23 or 25 hours). Empty without a time or buckets.
-pub fn usage_bucket_progress(buckets: &Buckets, now_ms: Option<f64>) -> Result<String, BadReply> {
-    let (Some(&start_ms), Some(now_ms)) = (buckets.starts_ms.last(), now_ms) else { return Ok(String::new()) };
+pub fn usage_bucket_progress(buckets: &Buckets, now_ms: Option<f64>) -> String {
+    let (Some(&start_ms), Some(now_ms)) = (buckets.starts_ms.last(), now_ms) else { return String::new() };
     let start = local_time(start_ms);
     let days = local_day(now_ms) - local_day(start_ms);
     let elapsed = |unit_ms: f64| py::floor_div(now_ms - start_ms, unit_ms) as i64;
@@ -262,7 +254,7 @@ pub fn usage_bucket_progress(buckets: &Buckets, now_ms: Option<f64>) -> Result<S
         "week" => ("day", days, 7),
         _ => ("day", days, day_of(start.year, start.month + 1, 1) - local_day(start_ms)),
     };
-    Ok(format!("{word} {} of {total}", total.min(done + 1).max(1)))
+    format!("{word} {} of {total}", total.min(done + 1).max(1))
 }
 
 /// A label below the chart, with its left x.
@@ -315,12 +307,12 @@ pub fn usage_axis_labels(
     buckets: &Buckets,
     layout: &AxisLayout,
     measure: &mut dyn FnMut(&str) -> f64,
-) -> Result<Vec<AxisLabel>, BadReply> {
-    let Some(last) = layout.centers.len().checked_sub(1) else { return Ok(Vec::new()) };
+) -> Vec<AxisLabel> {
+    let Some(last) = layout.centers.len().checked_sub(1) else { return Vec::new() };
     if buckets.unit == "hour" {
         return usage_hour_labels(&buckets.starts_ms, layout, measure);
     }
-    let is_partial = usage_partial_first(buckets)?;
+    let is_partial = usage_partial_first(buckets);
     let text = |index: usize, with_year: bool| {
         if index == 0 && is_partial {
             return usage_first_label(buckets);
@@ -329,20 +321,20 @@ pub fn usage_axis_labels(
             return format_day(buckets.starts_ms[index]);
         }
         let at = local_time(buckets.starts_ms[index]);
-        Ok(if with_year { format!("{} {}", short_month(&at), at.year) } else { short_month(&at).into() })
+        if with_year { format!("{} {}", short_month(&at), at.year) } else { short_month(&at).into() }
     };
     // A month label is measured with its year, so the year rule below never makes it wider than measured.
     let mut bounds = |index: usize| {
-        let width = measure(&text(index, true)?);
+        let width = measure(&text(index, true));
         let left = layout.place(index, width);
-        Ok::<_, BadReply>((left, left + width))
+        (left, left + width)
     };
     let keep_first = layout.ends || is_partial;
     // From the last label to the first
     let mut shown: Vec<usize> = Vec::new();
     let mut limit = f64::INFINITY;
     for index in layout.ticks_from_the_last() {
-        let (left, right) = bounds(index)?;
+        let (left, right) = bounds(index);
         let gap = if shown.len() == 1 || (index == 0 && keep_first) { layout.end_gap } else { 4.0 };
         if right <= limit - gap {
             shown.push(index);
@@ -351,10 +343,10 @@ pub fn usage_axis_labels(
     }
     // A partial first bucket keeps its `From …` label, as the narrow chart keeps its first label.
     if keep_first && last > 0 && shown.last() != Some(&0) {
-        let (_, end) = bounds(0)?;
-        if end <= bounds(last)?.0 - layout.end_gap {
+        let (_, end) = bounds(0);
+        if end <= bounds(last).0 - layout.end_gap {
             while let Some(index) = shown.last()
-                && bounds(*index)?.0 < end + layout.end_gap
+                && bounds(*index).0 < end + layout.end_gap
             {
                 shown.pop();
             }
@@ -364,16 +356,16 @@ pub fn usage_axis_labels(
     let mut year = None;
     let label = |index: usize| {
         let own_year = Some(local_time(buckets.starts_ms[index]).year);
-        let text = text(index, own_year != year)?;
+        let text = text(index, own_year != year);
         year = own_year;
-        Ok(AxisLabel { index, left: layout.place(index, measure(&text)), text })
+        AxisLabel { index, left: layout.place(index, measure(&text)), text }
     };
     shown.into_iter().rev().map(label).collect()
 }
 
 /// The ticks (in order) whose hour label names its weekday: the first when its bucket is on an earlier local day than the last bucket, and each
 /// one on a later local day than the tick before it.
-fn usage_hour_weekdays(starts_ms: &[f64], ticks: &BTreeSet<usize>) -> Result<BTreeSet<usize>, BadReply> {
+fn usage_hour_weekdays(starts_ms: &[f64], ticks: &BTreeSet<usize>) -> BTreeSet<usize> {
     let mut named = BTreeSet::new();
     let mut previous = None;
     for index in ticks {
@@ -387,23 +379,19 @@ fn usage_hour_weekdays(starts_ms: &[f64], ticks: &BTreeSet<usize>) -> Result<BTr
         }
         previous = Some(day);
     }
-    Ok(named)
+    named
 }
 
-fn usage_hour_text(start_ms: f64, with_weekday: bool) -> Result<String, BadReply> {
-    let clock = format_clock(start_ms)?;
-    Ok(if with_weekday { format!("{} {clock}", weekday(start_ms)?) } else { clock })
+fn usage_hour_text(start_ms: f64, with_weekday: bool) -> String {
+    let clock = format_clock(start_ms);
+    if with_weekday { format!("{} {clock}", weekday(start_ms)) } else { clock }
 }
 
 /// The x labels of an hourly chart, as `usage_axis_labels`: the ticks are every step-th point from the last (and the first in the narrow chart),
 /// and a label with a weekday or at an end keeps `end_gap` px from its neighbors: it stays, and a regular neighbor that comes nearer is
 /// dropped. Regular labels keep 4 px between them. A weekday label that does not fit gives its tick up, and the weekday names are chosen again
 /// over the other ticks: the next tick names the new day.
-fn usage_hour_labels(
-    starts_ms: &[f64],
-    layout: &AxisLayout,
-    measure: &mut dyn FnMut(&str) -> f64,
-) -> Result<Vec<AxisLabel>, BadReply> {
+fn usage_hour_labels(starts_ms: &[f64], layout: &AxisLayout, measure: &mut dyn FnMut(&str) -> f64) -> Vec<AxisLabel> {
     struct Kept {
         label: AxisLabel,
         right: f64,
@@ -412,7 +400,7 @@ fn usage_hour_labels(
     let last = layout.centers.len() - 1;
     let mut ticks: BTreeSet<usize> = layout.ticks_from_the_last().chain(layout.ends.then_some(0)).collect();
     loop {
-        let named = usage_hour_weekdays(starts_ms, &ticks)?;
+        let named = usage_hour_weekdays(starts_ms, &ticks);
         // The strong labels first (the last, a narrow chart's first, then the weekdays from the right), then the regular ones from the right.
         let mut order: Vec<usize> = Vec::with_capacity(ticks.len());
         let strong = [last].into_iter().chain(layout.ends.then_some(0)).chain(named.iter().rev().copied());
@@ -427,7 +415,7 @@ fn usage_hour_labels(
         let mut kept: Vec<Kept> = Vec::new();
         for (place, &index) in order.iter().enumerate() {
             let is_strong = place < strong_count;
-            let text = usage_hour_text(starts_ms[index], named.contains(&index))?;
+            let text = usage_hour_text(starts_ms[index], named.contains(&index));
             let width = measure(&text);
             let left = layout.place(index, width);
             let right = left + width;
@@ -444,7 +432,7 @@ fn usage_hour_labels(
         if dropped.is_empty() {
             let mut labels: Vec<AxisLabel> = kept.into_iter().map(|kept| kept.label).collect();
             labels.sort_by_key(|label| label.index);
-            return Ok(labels);
+            return labels;
         }
         ticks.retain(|index| !dropped.contains(index));
     }

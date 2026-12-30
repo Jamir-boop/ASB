@@ -9,9 +9,7 @@ use asb_board::logic::pets::{PET_FILE, load_pets};
 use asb_board::ui::columns::{ColumnScroll, SessionColumn};
 use asb_board::ui::helpers::rgba;
 use asb_board::ui::host::{self, Card, CardParts};
-use asb_board::ui::labels::SentenceLabel;
 use asb_board::ui::pets::{PetStage, PetTiles};
-use asb_board::ui::snapshot::{SnapshotError, save_snapshot};
 use asb_board::ui::strip::{LightEnd, SessionStrip};
 use gtk::glib;
 

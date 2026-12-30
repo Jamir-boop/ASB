@@ -6,7 +6,6 @@ use crate::logic::activity_text::{format_clock, format_day, weekday};
 use crate::logic::curve::sum;
 use crate::logic::py;
 use crate::logic::py::time::local_day;
-use crate::logic::row::BadReply;
 
 /// The width of each segment of the status bar, 1 px apart: its share of the width, but at least 2 px, then all of them scaled to fit.
 pub fn status_share_sizes(counts: &[usize], width: i32) -> Vec<f64> {
@@ -119,12 +118,11 @@ impl StripState {
     }
 
     /// Takes a new reply. The cursor goes.
-    pub fn update(&mut self, reply: &MessagesReply) -> Result<(), BadReply> {
+    pub fn update(&mut self, reply: &MessagesReply) {
         self.unit.clone_from(&reply.unit);
         self.buckets = message_buckets(reply);
-        self.is_partial = message_bucket_partial(reply)?;
+        self.is_partial = message_bucket_partial(reply);
         self.hover = None;
-        Ok(())
     }
 
     fn unit_word(&self) -> &'static str {
@@ -159,8 +157,8 @@ impl StripState {
     }
 
     /// The point of the open bucket or of the cursor
-    pub fn point(&self, index: usize, size: StripSize) -> Result<(f64, f64), BadReply> {
-        Ok((size.snap(self.x(index, size)), size.snap(self.y(self.bucket(index)?.count, size))))
+    pub fn point(&self, index: usize, size: StripSize) -> (f64, f64) {
+        (size.snap(self.x(index, size)), size.snap(self.y(self.bucket(index).count, size)))
     }
 
     /// The bucket at a place. The hit areas split at the midpoints between the buckets, and the first of two equal distances counts.
@@ -173,29 +171,30 @@ impl StripState {
         self.is_partial && index + 1 == self.buckets.len()
     }
 
-    fn bucket(&self, index: usize) -> Result<Bucket, BadReply> {
-        self.buckets.get(index).copied().ok_or_else(|| BadReply("IndexError: list index out of range".into()))
+    /// The bucket at an index, or an empty one
+    pub fn bucket(&self, index: usize) -> Bucket {
+        self.buckets.get(index).copied().unwrap_or_default()
     }
 
-    pub fn tip(&self, index: usize) -> Result<String, BadReply> {
-        message_bucket_tip(self.bucket(index)?, &self.unit, self.is_current(index))
+    pub fn tip(&self, index: usize) -> String {
+        message_bucket_tip(self.bucket(index), &self.unit, self.is_current(index))
     }
 
-    pub fn readout(&self, index: usize) -> Result<String, BadReply> {
-        message_bucket_readout(self.bucket(index)?, &self.unit, self.is_current(index))
+    pub fn readout(&self, index: usize) -> String {
+        message_bucket_readout(self.bucket(index), &self.unit, self.is_current(index))
     }
 
     /// The accessible description of a bucket at the cursor
-    pub fn description(&self, index: usize) -> Result<String, BadReply> {
-        let tip = self.tip(index)?;
-        Ok(if self.is_target(index) { format!("{tip}. Press Enter to read these messages") } else { tip })
+    pub fn description(&self, index: usize) -> String {
+        let tip = self.tip(index);
+        if self.is_target(index) { format!("{tip}. Press Enter to read these messages") } else { tip }
     }
 
     /// The tooltip of the bucket at the cursor
-    pub fn tooltip(&self) -> Result<Option<String>, BadReply> {
-        let Some(index) = self.hover else { return Ok(None) };
-        let (tip, action) = (self.tip(index)?, if self.is_keyboard { "Press Enter" } else { "Click" });
-        Ok(Some(if self.is_target(index) { format!("{tip}\n{action} to read these messages") } else { tip }))
+    pub fn tooltip(&self) -> Option<String> {
+        let index = self.hover?;
+        let (tip, action) = (self.tip(index), if self.is_keyboard { "Press Enter" } else { "Click" });
+        Some(if self.is_target(index) { format!("{tip}\n{action} to read these messages") } else { tip })
     }
 
     /// The radius of a not-sent dot: 2 px when two buckets are less than 14 px apart, else 3 px.
@@ -227,27 +226,27 @@ impl StripState {
     }
 
     /// The names of the first and the last bucket. In 24 hours the first one has its weekday when its bucket is on an earlier day than the last.
-    fn end_names(&self) -> Result<Vec<String>, BadReply> {
-        let (first, last) = (self.bucket(0)?.start_ms, self.bucket(self.buckets.len() - 1)?.start_ms);
+    fn end_names(&self) -> Vec<String> {
+        let (first, last) = (self.bucket(0).start_ms, self.bucket(self.buckets.len().saturating_sub(1)).start_ms);
         let mut names = if self.unit == "hour" {
-            let mut name = format_clock(first)?;
+            let mut name = format_clock(first);
             if local_day(first) < local_day(last) {
-                name = format!("{} {name}", weekday(first)?);
+                name = format!("{} {name}", weekday(first));
             }
-            vec![name, format_clock(last)?]
+            vec![name, format_clock(last)]
         } else {
-            vec![format_day(first)?, format_day(last)?]
+            vec![format_day(first), format_day(last)]
         };
         names.truncate(self.buckets.len());
-        Ok(names)
+        names
     }
 
-    /// The bucket name row. `make` gives a text in the font of 11 px times the text scale. Needs a bucket.
-    pub fn names<T: RowText>(&self, size: StripSize, make: impl Fn(&str) -> T) -> Result<NameRow<T>, BadReply> {
+    /// The bucket name row. `make` gives a text in the font of 11 px times the text scale.
+    pub fn names<T: RowText>(&self, size: StripSize, make: impl Fn(&str) -> T) -> NameRow<T> {
         let scale = size.text_scale;
-        let mut ends: Vec<(T, f64)> = self.end_names()?.iter().map(|name| (make(name), 0.0)).collect();
+        let mut ends: Vec<(T, f64)> = self.end_names().iter().map(|name| (make(name), 0.0)).collect();
         let [(first, _), (last, last_x)] = &mut ends[..] else {
-            return Ok(NameRow { ends, caption: Vec::new(), dot_x: None });
+            return NameRow { ends, caption: Vec::new(), dot_x: None };
         };
         *last_x = f64::from(size.width - last.width());
         // The caption, centered between the names, keeps 12 px from each. When it does not fit, the not-sent part goes first.
@@ -276,22 +275,17 @@ impl StripState {
                 }
                 x += width;
             }
-            return Ok(NameRow { ends, caption, dot_x });
+            return NameRow { ends, caption, dot_x };
         }
-        Ok(NameRow { ends, caption: Vec::new(), dot_x: None })
+        NameRow { ends, caption: Vec::new(), dot_x: None }
     }
 
     /// The name row while the bucket has the cursor. The readout keeps 12 px from each end name. When it does not fit, the end names hide, and then
     /// it gets an ellipsis at its end.
-    pub fn hover_names<T: RowText>(
-        &self,
-        index: usize,
-        size: StripSize,
-        make: impl Fn(&str) -> T,
-    ) -> Result<Readout<T>, BadReply> {
+    pub fn hover_names<T: RowText>(&self, index: usize, size: StripSize, make: impl Fn(&str) -> T) -> Readout<T> {
         let scale = size.text_scale;
-        let ends = self.names(size, &make)?.ends;
-        let text = make(&self.readout(index)?);
+        let ends = self.names(size, &make).ends;
+        let text = make(&self.readout(index));
         // A bucket that opens nothing has no chevron.
         let (icon, gap) =
             if self.is_target(index) { (py::round_half_even(12.0 * scale) as i32, 4.0 * scale) } else { (0, 0.0) };
@@ -300,7 +294,7 @@ impl StripState {
             let (left, right) = (f64::from(first.width()) + 12.0 * scale, last_x - 12.0 * scale);
             if wide + gap + icon_width <= right - left {
                 let x = left + (right - left - wide - gap - icon_width) / 2.0;
-                return Ok(Readout { ends, text, x, icon_x: x + wide + gap, icon });
+                return Readout { ends, text, x, icon_x: x + wide + gap, icon };
             }
         }
         let free = f64::from(size.width) - gap - icon_width;
@@ -310,7 +304,7 @@ impl StripState {
             wide = text.width().into();
         }
         let x = (f64::from(size.width) - wide - gap - icon_width) / 2.0;
-        Ok(Readout { ends: Vec::new(), text, x, icon_x: x + wide + gap, icon })
+        Readout { ends: Vec::new(), text, x, icon_x: x + wide + gap, icon }
     }
 }
 

@@ -2,7 +2,6 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;
-use std::process::Command;
 use std::rc::Rc;
 
 use adw::prelude::*;
@@ -21,7 +20,7 @@ use crate::controls::{change, children, name_of, order, wheel};
 use crate::harness::{
     animate, card, clear_focus, context_menu, dashboard, run_for, settle, wait_until, within_seconds,
 };
-use crate::window::{Board, DASHBOARD, NOW, assert_window_ends, row, sessions};
+use crate::window::{Board, DASHBOARD, NOW, row, sessions};
 
 /// A board on the screen with these sessions
 pub fn board_of(threads: &[Value], view: u32, (width, height): (i32, i32)) -> Board {

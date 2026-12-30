@@ -57,7 +57,7 @@ fn sample_messages(period: &str, extra: &[Value]) -> MessagesReply {
         "messages": messages.collect::<Vec<_>>(),
         "truncated": false
     });
-    MessagesReply::read(row(&reply)).unwrap()
+    MessagesReply::read(row(&reply))
 }
 
 fn view(reply: &MessagesReply) -> MessagesView {
@@ -238,7 +238,7 @@ fn thread_headers_count_the_records() {
     let reply = sample_messages("7d", &[]);
     let (seats, records) = (seats(&reply), &reply.messages);
     let header = |thread: &Thread| {
-        let header = message_thread(records, &seats, thread, None).unwrap();
+        let header = message_thread(records, &seats, thread, None);
         (header.route, header.counts, header.total)
     };
     let of_pair = Thread::Pair(key("release-plan", "parser-review"));
@@ -248,7 +248,7 @@ fn thread_headers_count_the_records() {
     let of_session = Thread::Session("parser-review".into());
     let counts = "Outgoing 81 · 1 not sent   Incoming 109";
     assert_eq!(header(&of_session), ("parser-review".into(), counts.into(), 190));
-    let gone = message_thread(records, &Seats::new(), &Thread::Session("gone".into()), None).unwrap();
+    let gone = message_thread(records, &Seats::new(), &Thread::Session("gone".into()), None);
     assert_eq!((gone.route.as_str(), gone.counts.as_str()), ("This session", "Outgoing 0   Incoming 0"));
     let sent = records.iter().find(|record| record.from == "parser-review").unwrap();
     let received = records.iter().find(|record| record.to == "parser-review").unwrap();
@@ -259,8 +259,8 @@ fn thread_headers_count_the_records() {
     let failed: Vec<&Message> = records.iter().filter(|record| record.status == Status::NotSent).collect();
     let of_status = Thread::Status(Status::NotSent);
     assert_eq!(header(&of_status), ("Not sent".into(), format!("{} messages", failed.len()), failed.len()));
-    assert_eq!(message_thread(&[], &seats, &Thread::Status(Status::Held), None).unwrap().counts, "0 messages");
-    assert_eq!(message_thread(&[failed[0].clone()], &seats, &of_status, None).unwrap().counts, "1 message");
+    assert_eq!(message_thread(&[], &seats, &Thread::Status(Status::Held), None).counts, "0 messages");
+    assert_eq!(message_thread(&[failed[0].clone()], &seats, &of_status, None).counts, "1 message");
     assert_eq!(message_block(&of_status, failed[0], &seats), (true, format!("{} → {}", failed[0].from, failed[0].to)));
 }
 
@@ -275,14 +275,14 @@ fn a_seat_and_a_line_of_the_table_say_their_messages() {
         message("3", "tests", "docs", "accepted"),
     ];
     let reply = json!({ "machines": machines, "seats": [seat("docs"), seat("tests")], "messages": messages });
-    let reply = MessagesReply::read(row(&reply)).unwrap();
+    let reply = MessagesReply::read(row(&reply));
     let view = view(&reply);
     let pair = view.pair(&view.pairs[0].key).unwrap();
     assert_eq!(chord_accessible_name(&view, pair), "docs and tests: 3 messages");
     let ways = "docs → tests: 2\ntests → docs: 1";
-    assert_eq!(chord_tooltip(&view, pair, None, None).unwrap(), format!("{ways}\nNot sent: 1"));
+    assert_eq!(chord_tooltip(&view, pair, None, None), format!("{ways}\nNot sent: 1"));
     let failed = Thread::Status(Status::NotSent);
-    assert_eq!(chord_tooltip(&view, pair, Some(&failed), Some(1)).unwrap(), format!("{ways}\nNot sent: 1"));
+    assert_eq!(chord_tooltip(&view, pair, Some(&failed), Some(1)), format!("{ways}\nNot sent: 1"));
     let name = seat_base_accessible_label("docs", "codex", "Desk", SeatCounts { sent: 2, received: 1 });
     assert_eq!(seat_accessible_label(&name, 0, 2), "docs, Codex, Desk: 2 outgoing, 1 incoming, seat 1 of 2");
     // The seat of unlisted sessions names at most 5 of them.
@@ -299,7 +299,7 @@ fn a_seat_and_a_line_of_the_table_say_their_messages() {
 #[test]
 fn a_message_of_a_session_to_itself_is_not_sent_on_both_sides() {
     let record = Message { from: "a".into(), to: "a".into(), status: Status::NotSent, ..Message::default() };
-    let header = message_thread(&[record], &Seats::new(), &Thread::Session("a".into()), None).unwrap();
+    let header = message_thread(&[record], &Seats::new(), &Thread::Session("a".into()), None);
     assert_eq!(header.counts, "Outgoing 1 · 1 not sent   Incoming 0 · 1 not sent");
 }
 
@@ -389,9 +389,9 @@ fn d9_buckets_use_the_reply_starts_and_count_not_sent() {
     reply.starts.clear();
     assert!(message_buckets(&reply).is_empty());
     let day = js::local_ms(2026, 9, 22, 12, 0, 0, 0) as f64;
-    let tip = |count, not_sent| message_bucket_tip(bucket(day, count, not_sent), "day", false).unwrap();
+    let tip = |count, not_sent| message_bucket_tip(bucket(day, count, not_sent), "day", false);
     assert_eq!(tip(84, 2), "Oct 22: 84 messages, 2 not sent");
-    assert_eq!(message_bucket_tip(bucket(day + 7_200_000.0, 9, 0), "hour", false).unwrap(), "14:00: 9 messages");
+    assert_eq!(message_bucket_tip(bucket(day + 7_200_000.0, 9, 0), "hour", false), "14:00: 9 messages");
     assert_eq!(tip(1, 0), "Oct 22: 1 message");
     assert_eq!(tip(1234, 1), "Oct 22: 1,234 messages, 1 not sent");
 }
@@ -412,7 +412,7 @@ fn a_not_sent_message_shows_its_reason_and_text_may_be_missing() {
     let text = |text: Value| {
         let mut record = row(&json!({ "id": "a", "from": "b", "to": "c", "atMs": 1 })).clone();
         record.insert("text".into(), text);
-        Message::read_all(row(&json!({ "messages": [record] }))).unwrap().remove(0).text
+        Message::read_all(row(&json!({ "messages": [record] }))).remove(0).text
     };
     assert_eq!(text(json!("One\nTwo")).as_deref(), Some("One\nTwo"));
     assert_eq!(text(json!("")).as_deref(), Some(""));
@@ -434,4 +434,21 @@ fn arrivals_are_new_and_recent() {
     assert!(ids(Some(&both), &both).is_empty());
     assert!(ids(None, &both).is_empty());
     assert_eq!(ids(Some(&reply), &later(&[edge])), ["m-edge"]);
+}
+
+#[test]
+fn a_bad_row_does_not_empty_the_messages_window() {
+    let message = |id: &str, at: Value| json!({ "id": id, "from": "a", "to": "b", "atMs": at, "status": "accepted" });
+    let reply = json!({
+        "nowMs": 9000,
+        "buckets": { "unit": "day", "startsMs": [1000, null] },
+        "machines": [{ "name": "No ID" }, { "machineId": "desk" }],
+        "seats": [7, { "title": "No ID" }, { "id": "a" }, { "id": "b", "order": 1 }],
+        "messages": [null, message("m1", Value::Null), message("m2", json!(2000))],
+    });
+    let reply = MessagesReply::read(row(&reply));
+    let view = messages_view(&reply, &[], MESSAGE_SEATS);
+    assert_eq!((reply.machines.len(), reply.messages.len(), view.pairs.len()), (1, 1, 1));
+    assert_eq!(view.pairs[0].total, 1);
+    assert_eq!(MessagesReply::read(&Default::default()).messages, []);
 }

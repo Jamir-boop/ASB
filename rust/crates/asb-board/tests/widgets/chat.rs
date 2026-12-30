@@ -16,7 +16,7 @@ use gtk::{gdk, glib, graphene};
 use serde_json::{Value, json};
 
 use crate::cards::{board_of, session};
-use crate::harness::{accessible_text, dashboard, focus, run_for, settle, wait_until};
+use crate::harness::{accessible_text, focus, run_for, settle, wait_until};
 use crate::panels::say_list;
 use crate::window::{Board, NOW};
 

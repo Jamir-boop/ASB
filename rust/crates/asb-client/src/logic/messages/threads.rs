@@ -5,7 +5,6 @@ use std::collections::HashSet;
 use super::buckets::{message_time_name, messages_text};
 use super::{Machine, Message, PairKey, Seats, Status, UNKNOWN_SEAT};
 use crate::logic::activity_text::format_count;
-use crate::logic::row::BadReply;
 
 /// An open thread: the messages that it shows.
 #[derive(Clone, Debug, PartialEq)]
@@ -32,25 +31,20 @@ fn with_not_sent(text: String, count: String) -> String {
 }
 
 /// The name and the counts of a thread, from the messages of the report.
-pub fn message_thread(
-    records: &[Message],
-    seats: &Seats,
-    thread: &Thread,
-    now_ms: Option<f64>,
-) -> Result<ThreadHeader, BadReply> {
+pub fn message_thread(records: &[Message], seats: &Seats, thread: &Thread, now_ms: Option<f64>) -> ThreadHeader {
     let title = |id: &str| match seats.get(id).map(|seat| seat.title.as_str()) {
         None | Some("") => "This session".to_owned(),
         Some(title) => title.to_owned(),
     };
     let count = |test: &dyn Fn(&Message) -> bool| records.iter().filter(|record| test(record)).count();
     let not_sent = |record: &Message| record.status == Status::NotSent;
-    Ok(match thread {
+    match thread {
         Thread::Time(start, end) => {
             let inside = |record: &Message| *start <= record.at_ms && record.at_ms < *end;
             let total = count(&inside);
             let bad = count(&|record| inside(record) && not_sent(record));
             let counts = with_not_sent(messages_text(total), format_count(bad as i64));
-            ThreadHeader { route: message_time_name((*start, *end), now_ms, true)?, counts, total }
+            ThreadHeader { route: message_time_name((*start, *end), now_ms, true), counts, total }
         }
         Thread::All => {
             let ends = |record: &Message| {
@@ -81,7 +75,7 @@ pub fn message_thread(
             let incoming = with_not_sent(format!("Incoming {}", total - sent), bad_received.to_string());
             ThreadHeader { route: title(id), counts: format!("{outgoing}   {incoming}"), total }
         }
-    })
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

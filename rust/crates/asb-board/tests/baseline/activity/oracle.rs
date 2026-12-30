@@ -4,24 +4,17 @@ use std::collections::BTreeSet;
 
 use asb_board::logic::activity_text::{ActivityPalette, activity_palette};
 use asb_board::logic::colors::ThemeColors;
-use asb_board::logic::curve::{self, Point};
-use asb_board::logic::messages::labels::{
-    LabelText, PIN_RING, label_place, pin_circles, seat_label_offset, seat_label_text,
-};
-use asb_board::logic::messages::table::{Rect, TableGeometry, segment_inside, status_chord_width};
-use asb_board::logic::messages::{
-    MESSAGE_SEATS, MessagesReply, Status, buckets, message_reply_key, messages_view, status_colors,
-};
-use asb_board::logic::row::{BadReply, Row};
-use asb_board::logic::usage::number::{self, Number};
-use asb_board::logic::usage::{self, Metric, UsageReply};
-use asb_board::logic::{backup, colors, py};
+use asb_board::logic::curve::Point;
+use asb_board::logic::messages::labels::{LabelText, PIN_RING, label_place, pin_circles};
+use asb_board::logic::messages::message_reply_key;
+use asb_board::logic::messages::table::TableGeometry;
+use asb_board::logic::py;
+use asb_board::logic::row::Row;
+use asb_board::logic::usage::number::Number;
+use asb_board::logic::usage::{self, Metric};
 use serde_json::{Value, json};
 
 use super::{in_own_process, row};
-
-/// `NOW` of the generator
-const NOW: f64 = 1_793_554_200_000.0;
 
 /// Two results are equal: a number has the same value, also in its last digit.
 fn check(path: &str, got: &Value, want: &Value) {
@@ -72,10 +65,6 @@ fn numbers(value: &Value) -> Vec<f64> {
     value.as_array().unwrap().iter().map(number).collect()
 }
 
-fn point(value: &Value) -> Point {
-    (number(&value[0]), number(&value[1]))
-}
-
 fn text(value: &Value) -> &str {
     value.as_str().unwrap()
 }
@@ -84,31 +73,9 @@ fn texts(value: &Value) -> Vec<String> {
     value.as_array().unwrap().iter().map(|item| text(item).into()).collect()
 }
 
-fn count(value: &Value) -> usize {
-    value.as_u64().unwrap() as usize
-}
-
 /// The last item of a case is the result.
 fn check_last(path: &str, case: &Value, got: Value) {
     check(path, &got, case.as_array().unwrap().last().unwrap());
-}
-
-fn palette(value: &Value) -> ActivityPalette {
-    let color = |key: &str| text(&value[key]).to_owned();
-    let theme = ThemeColors {
-        background: color("win"),
-        text: color("text"),
-        accent: color("accent"),
-        muted: color("dim"),
-        divider: color("win"),
-    };
-    ActivityPalette { warn: color("warn"), bad: color("bad"), ..activity_palette(&theme) }
-}
-
-/// `null` is a `TypeError` of the baseline: its text has the types of Python.
-fn check_error(path: &str, got: Result<(), impl std::fmt::Display>, want: &Value) {
-    let got = got.unwrap_err().to_string();
-    assert!(want.as_str().is_none_or(|want| want == got), "{path}: {got} is not {want}");
 }
 
 #[test]
@@ -121,12 +88,7 @@ fn reply_keys() {
     for item in case[1].as_array().unwrap() {
         let mut changed = base.clone();
         changed.extend(row(&item[0]).clone());
-        assert_eq!(
-            json!(message_reply_key(base).unwrap() == message_reply_key(&changed).unwrap()),
-            item[1],
-            "{}",
-            item[0]
-        );
+        assert_eq!(json!(message_reply_key(base) == message_reply_key(&changed)), item[1], "{}", item[0]);
     }
 }
 
@@ -157,38 +119,6 @@ fn the_nine_places_of_a_label_stand_around_its_pin() {
     }
 }
 
-/// The number in the form of [`py::json_loads`]
-fn value(number: Number) -> Value {
-    match number {
-        Number::Int(whole) => py::json_loads(&whole.to_string()).unwrap(),
-        Number::Float(float) => json_float(float),
-    }
-}
-
-/// `json!` makes `null` of a number that is not finite.
-fn json_float(value: f64) -> Value {
-    let special = if value.is_nan() {
-        "NaN"
-    } else if value > 0.0 {
-        "Infinity"
-    } else {
-        "-Infinity"
-    };
-    if value.is_finite() { json!(value) } else { py::json_loads(special).unwrap() }
-}
-
-/// The result, or the `error` of the generator when both have one
-fn result_value<T: Into<Value>>(path: &str, got: Result<T, BadReply>, want: &Value) -> Value {
-    got.map_or_else(
-        |error| {
-            assert!(want.is_object(), "{path}: {error} is not {want}");
-            check_error(path, Err(error), &want["error"]);
-            want.clone()
-        },
-        Into::into,
-    )
-}
-
 #[test]
 fn usage_texts() {
     let names = ["axis", "endLabels", "facts", "prices", "scans", "toggles"];
@@ -196,8 +126,8 @@ fn usage_texts() {
         "axis" => {
             let largest = number(&case[0]);
             for (metric, want) in [(Metric::Cost, &case[1]), (Metric::Tokens, &case[2])] {
-                let got = usage::usage_axis(largest, metric).map(|(step, labels)| json!([step, labels]));
-                check(path, &result_value(path, got, want), want);
+                let (step, labels) = usage::usage_axis(largest, metric);
+                check(path, &json!([step, labels]), want);
             }
         }
         "endLabels" => {
@@ -210,7 +140,7 @@ fn usage_texts() {
             let got = usage::facts_lines(&facts, number(&case[1]), |line| py::char_len(line) as f64);
             check_last(path, case, json!(got));
         }
-        "prices" => check_last(path, case, json!(usage::usage_prices_text(case[0].as_object()).unwrap())),
+        "prices" => check_last(path, case, json!(usage::usage_prices_text(case[0].as_object()))),
         "scans" => check_last(path, case, json!(usage::usage_scan_text(case[0].as_object()))),
         _ => {
             let machines_on = texts(&case[0]).into_iter().collect();

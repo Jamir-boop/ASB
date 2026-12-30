@@ -10,7 +10,6 @@ use asb_board::logic::chat_cards::CardStatus;
 use asb_board::logic::chat_rules::{ANSWER_NOT_TAKEN, AnswerOutcome, CHAT_NONE, MESSAGE_FAILED, answer_outcome};
 use asb_board::logic::machine_text::MACHINE_GROUP_LOST;
 use asb_board::logic::py;
-use asb_board::net::cli;
 use asb_board::net::request::{self, Connection, Failure, Method, Reply, Request, request_json};
 use serde_json::{Value, json};
 

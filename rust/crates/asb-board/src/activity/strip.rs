@@ -19,8 +19,7 @@ use crate::logic::messages::strip::{
 };
 use crate::logic::messages::{MessagesReply, Status};
 use crate::logic::py;
-use crate::logic::row::BadReply;
-use crate::ui::callback::{guard, print_error};
+use crate::ui::callback::guard;
 use crate::ui::helpers::{c_text, rgba, set_accessible_label};
 
 /// What the strips and the status bar read from the Messages window, and what they call
@@ -146,11 +145,7 @@ mod count {
 
     impl WidgetImpl for CountStrip {
         fn snapshot(&self, snapshot: &gtk::Snapshot) {
-            guard((), || {
-                if let Err(error) = self.obj().draw(snapshot) {
-                    print_error(error);
-                }
-            });
+            guard((), || self.obj().draw(snapshot));
         }
     }
 }
@@ -302,13 +297,12 @@ impl CountStrip {
         self.imp().state.borrow_mut().open = open;
     }
 
-    pub fn update(&self, reply: &MessagesReply) -> Result<(), BadReply> {
-        self.imp().state.borrow_mut().update(reply)?;
+    pub fn update(&self, reply: &MessagesReply) {
+        self.imp().state.borrow_mut().update(reply);
         let label = self.imp().state.borrow().accessible_label();
         set_accessible_label(self, &label);
         self.reset_property(gtk::AccessibleProperty::Description);
         self.queue_draw();
-        Ok(())
     }
 
     /// The cursor on a bucket
@@ -320,8 +314,7 @@ impl CountStrip {
         let description = index.map(|index| self.imp().state.borrow().description(index));
         match description {
             None => self.reset_property(gtk::AccessibleProperty::Description),
-            Some(Ok(text)) => self.update_property(&[gtk::accessible::Property::Description(c_text(&text))]),
-            Some(Err(error)) => return print_error(error),
+            Some(text) => self.update_property(&[gtk::accessible::Property::Description(c_text(&text))]),
         }
         self.trigger_tooltip_query();
         self.queue_draw();
@@ -344,17 +337,10 @@ impl CountStrip {
 
     fn query_tooltip(&self, tooltip: &gtk::Tooltip) -> bool {
         let text = self.imp().state.borrow().tooltip();
-        match text {
-            Ok(Some(text)) => {
-                tooltip.set_text(Some(c_text(&text)));
-                true
-            }
-            Ok(None) => false,
-            Err(error) => {
-                print_error(error);
-                false
-            }
+        if let Some(text) = &text {
+            tooltip.set_text(Some(c_text(text)));
         }
+        text.is_some()
     }
 
     fn row_text(&self, size: StripSize) -> impl Fn(&str) -> RowLayout {
@@ -379,9 +365,9 @@ impl CountStrip {
         snapshot.restore();
     }
 
-    fn draw(&self, snapshot: &gtk::Snapshot) -> Result<(), BadReply> {
+    fn draw(&self, snapshot: &gtk::Snapshot) {
         let (state, size) = (self.imp().state.borrow(), self.size());
-        let Some(host) = self.host().filter(|_| !state.buckets.is_empty() && size.width != 0) else { return Ok(()) };
+        let Some(host) = self.host().filter(|_| !state.buckets.is_empty() && size.width != 0) else { return };
         let (palette, scale) = (host.palette(), size.text_scale);
         let (window, text, gray) = (rgba(&palette.win), rgba(&palette.text), rgba(&host.chord_gray()));
         let (accent, dim) = (rgba(&palette.accent), rgba(&palette.dim));
@@ -405,7 +391,7 @@ impl CountStrip {
             usage_rect(snapshot, x - 1.0, 0.0, 2.0, state.plot, &accent, 0.0);
         }
         if let Some(index) = state.hover {
-            let x = state.point(index, size)?.0 as f32;
+            let x = state.point(index, size).0 as f32;
             let line = gsk::PathBuilder::new();
             line.move_to(x, 0.0);
             line.line_to(x, state.plot as f32);
@@ -456,8 +442,8 @@ impl CountStrip {
             snapshot_circle(snapshot, x, y, 3.0 * scale, color);
         };
         if let Some(index) = state.open {
-            let point = state.point(index, size)?;
-            if state.buckets[index].not_sent > 0 {
+            let point = state.point(index, size);
+            if state.bucket(index).not_sent > 0 {
                 // A not-sent mark keeps its color and form, with a 1.5 px accent ring around it (a 1 px gap).
                 ring(point, edge(index) + 1.75, 1.5, &accent);
             } else {
@@ -465,8 +451,8 @@ impl CountStrip {
             }
         }
         if let Some(index) = state.hover {
-            let point = state.point(index, size)?;
-            if state.buckets[index].not_sent > 0 {
+            let point = state.point(index, size);
+            if state.bucket(index).not_sent > 0 {
                 // A not-sent mark keeps its color and gets a 1 px ring in the text color just outside it.
                 ring(point, edge(index) + 0.5, 1.0, &text);
             } else {
@@ -475,10 +461,10 @@ impl CountStrip {
         }
         let top = state.plot + 2.0 * scale;
         let make = self.row_text(size);
-        let NameRow { mut ends, mut caption, mut dot_x } = state.names(size, &make)?;
+        let NameRow { mut ends, mut caption, mut dot_x } = state.names(size, &make);
         if let Some(index) = state.hover {
             // The readout of the bucket at the cursor stands in place of the caption, with the row chevron after it.
-            let readout = state.hover_names(index, size, &make)?;
+            let readout = state.hover_names(index, size, &make);
             (ends, caption, dot_x) = (readout.ends, Vec::new(), None);
             snapshot_layout(snapshot, &readout.text.0, readout.x, top, &text);
             if readout.icon > 0 {
@@ -494,15 +480,13 @@ impl CountStrip {
         }
         if self.state_flags().contains(gtk::StateFlags::FOCUS_VISIBLE) {
             // The 2 px accent focus ring with 6 px corners, its inner edge 4 px outside the plot and the name row
-            let bottoms =
-                state.names(size, &make)?.ends.into_iter().map(|(layout, _)| top + f64::from(layout.height()));
+            let bottoms = state.names(size, &make).ends.into_iter().map(|(layout, _)| top + f64::from(layout.height()));
             let bottom = bottoms.fold(state.plot, f64::max);
             let reach = 4.0 * scale + 2.0;
             let (width, height) = (f64::from(size.width) + 2.0 * reach, bottom + 2.0 * reach);
             let bounds = graphene::Rect::new(-reach as f32, -reach as f32, width as f32, height as f32);
             snapshot.append_border(&gsk::RoundedRect::from_rect(bounds, 6.0), &[2.0; 4], &[accent; 4]);
         }
-        Ok(())
     }
 }
 

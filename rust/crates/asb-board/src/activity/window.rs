@@ -20,7 +20,7 @@ use crate::logic::cards::{APP_ID, text_scale};
 use crate::logic::colors::{ThemeColors, luminance};
 use crate::logic::layout_file::{WINDOW_SIZES_FILE, WindowSize, read_theme, read_window_sizes, write_window_size};
 use crate::logic::py;
-use crate::logic::row::{BadReply, Row};
+use crate::logic::row::Row;
 use crate::net::events::{BoardEvent, EventStream, EventTimes};
 use crate::net::request::{ACTIVITY_ENGINE_COMMAND, ACTIVITY_NO_ENGINE, Method, Reply, RequestError};
 use crate::ui::callback::{Source, guard, print_error, to_main_thread};
@@ -61,12 +61,10 @@ pub trait EscapeCursor {
 
 /// Specialization hooks implemented by `MessagesWindow` (P13) and `UsageWindow` (P15).
 pub trait ActivityWindowImpl {
-    /// Renders a fresh reply (`data`) with the previous reply (`None` after a period change). An error prints.
-    fn render(&self, data: &Rc<Row>, previous: Option<&Rc<Row>>) -> Result<(), BadReply>;
-    /// Called on HTTP 304 after `nowMs` has moved to the PC clock. An error prints.
-    fn time_changed(&self) -> Result<(), BadReply> {
-        Ok(())
-    }
+    /// Renders a fresh reply (`data`) with the previous reply (`None` after a period change).
+    fn render(&self, data: &Rc<Row>, previous: Option<&Rc<Row>>);
+    /// Called on HTTP 304 after `nowMs` has moved to the PC clock.
+    fn time_changed(&self) {}
     /// Extra CSS rules scoped with `window.css_scope`, appended to the shared rules.
     fn palette_css(&self, _palette: &ActivityPalette) -> String {
         String::new()
@@ -948,9 +946,8 @@ impl ActivityWindow {
                 });
                 if has_data.is_some()
                     && let Some(delegate) = self.delegate()
-                    && let Err(error) = delegate.time_changed()
                 {
-                    print_error(error);
+                    delegate.time_changed();
                 }
             }
             Ok(Reply::Data(data)) => {
@@ -958,10 +955,8 @@ impl ActivityWindow {
                 let data = Rc::new(data);
                 let previous = self.data.replace(Some(data.clone()));
                 self.stack.set_visible_child_name("data");
-                if let Some(delegate) = self.delegate()
-                    && let Err(error) = delegate.render(&data, previous.as_ref())
-                {
-                    print_error(error);
+                if let Some(delegate) = self.delegate() {
+                    delegate.render(&data, previous.as_ref());
                 }
             }
             Ok(Reply::NotModified) => {}
@@ -1177,9 +1172,7 @@ impl ActivityWindow {
 
 struct NoDelegate;
 impl ActivityWindowImpl for NoDelegate {
-    fn render(&self, _data: &Rc<Row>, _previous: Option<&Rc<Row>>) -> Result<(), BadReply> {
-        Ok(())
-    }
+    fn render(&self, _data: &Rc<Row>, _previous: Option<&Rc<Row>>) {}
 }
 
 /// The mapped popovers under `widget`, at every depth.

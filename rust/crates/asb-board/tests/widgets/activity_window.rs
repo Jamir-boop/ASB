@@ -14,8 +14,7 @@ use asb_board::activity::window::{
 use asb_board::logic::activity_text::MESSAGE_PERIODS;
 use asb_board::logic::colors::{ThemeColors, validate_theme};
 use asb_board::logic::layout_file::{WINDOW_SIZES_FILE, WindowSize, read_window_sizes, write_window_size};
-use asb_board::logic::messages::MessagesReply;
-use asb_board::logic::row::{BadReply, Row};
+use asb_board::logic::row::Row;
 use asb_board::net::events::EventTimes;
 use asb_board::net::request::{ACTIVITY_ENGINE_COMMAND, ACTIVITY_NO_ENGINE};
 use gtk::gdk;
@@ -64,8 +63,6 @@ type Render = (Rc<Row>, Option<Rc<Row>>);
 
 struct ProbeDelegate {
     renders: RefCell<Vec<Render>>,
-    /// The error of the next render
-    fails: RefCell<Option<BadReply>>,
     /// The window, for what it shows when it calls this
     window: RefCell<Option<gtk::glib::WeakRef<adw::Window>>>,
     hidden_while_visible: Cell<bool>,
@@ -82,7 +79,6 @@ impl ProbeDelegate {
     fn new() -> Rc<Self> {
         Rc::new(Self {
             renders: RefCell::new(Vec::new()),
-            fails: RefCell::new(None),
             window: RefCell::new(None),
             hidden_while_visible: Cell::new(false),
             time_changes: Cell::new(0),
@@ -114,13 +110,11 @@ impl EscapeCursor for DummyCursor {
 }
 
 impl ActivityWindowImpl for ProbeDelegate {
-    fn render(&self, data: &Rc<Row>, previous: Option<&Rc<Row>>) -> Result<(), BadReply> {
+    fn render(&self, data: &Rc<Row>, previous: Option<&Rc<Row>>) {
         self.renders.borrow_mut().push((data.clone(), previous.cloned()));
-        self.fails.take().map_or(Ok(()), Err)
     }
-    fn time_changed(&self) -> Result<(), BadReply> {
+    fn time_changed(&self) {
         self.time_changes.set(self.time_changes.get() + 1);
-        Ok(())
     }
     fn escape_cursors(&self) -> Vec<Box<dyn EscapeCursor>> {
         vec![Box::new(DummyCursor { active: self.cursor_active.clone(), mapped: self.cursor_mapped.clone() })]
@@ -507,23 +501,6 @@ pub fn a_304_with_no_data_reads_the_data_again() {
     wait_until(|| del.renders.borrow().len() == 2);
     assert_eq!(engine.count("/api/activity/messages"), 3);
     assert_eq!(win.stack.visible_child_name().as_deref(), Some("data"));
-    win.finish();
-}
-
-pub fn an_error_in_a_render_loses_no_queued_refresh() {
-    let dir = TempDir::new().unwrap();
-    let engine = Engine::new();
-    engine.say("/api/activity/messages", &json!({"n": 1}));
-    let (win, del) = make_probe(&dir, TestApp::new(false), &engine.base, None, None);
-    let machine_without_id = row_of(json!({"machines": [{}]}));
-    del.fails.replace(Some(MessagesReply::read(&machine_without_id).unwrap_err()));
-    engine.hold(true);
-    win.refresh();
-    wait_until(|| engine.count("/api/activity/messages") == 1);
-    win.refresh();
-    engine.hold(false);
-    wait_until(|| del.renders.borrow().len() == 2);
-    assert_eq!(engine.count("/api/activity/messages"), 2);
     win.finish();
 }
 

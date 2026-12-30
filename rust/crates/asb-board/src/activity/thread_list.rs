@@ -10,7 +10,7 @@ use gtk::{gdk, glib, graphene, pango};
 
 use super::layouts::{ThreadBlockLayout, ThreadHeadLayout};
 use super::ledger::{chevron, keep_hyphens, ledger_button, status_icon};
-use super::messages::{LayoutWatch, MessagesWindow, call, print_failure};
+use super::messages::{LayoutWatch, MessagesWindow, call};
 use super::strip::{CountStrip, StripHost};
 use crate::logic::activity_text::{MACHINE_HUES, format_clock};
 use crate::logic::messages::thread_list::{
@@ -22,9 +22,9 @@ use crate::logic::messages::threads::{
 use crate::logic::messages::window::{OpenThread, Place, period_name, px};
 use crate::logic::messages::{Message, Status};
 use crate::logic::py;
-use crate::logic::row::{BadReply, Row};
+use crate::logic::row::Row;
 use crate::logic::thread_blocks::BuiltBlocks;
-use crate::ui::callback::{Source, guard, print_error, when_idle};
+use crate::ui::callback::{Source, guard, when_idle};
 use crate::ui::helpers::{c_text, label, set_accessible_label};
 
 /// The widgets of a message
@@ -364,24 +364,21 @@ impl ThreadPage {
 
 impl MessagesWindow {
     /// The thread list of the reply. A refresh with the same look keeps every widget and the reading place.
-    pub(super) fn render_thread_list(&self) -> Result<(), BadReply> {
-        let (Some(open), Some(view)) = (self.thread(), self.view()) else { return Ok(()) };
+    pub(super) fn render_thread_list(&self) {
+        let (Some(open), Some(view)) = (self.thread(), self.view()) else { return };
         let (page, reply) = (&self.page, self.page.reply.borrow().clone());
         let is_missing = self.is_missing(&open);
-        let content = match reply.filter(|_| !is_missing) {
-            Some(reply) => {
-                let (look, messages) = thread_look(&open.thread, &reply, &view, self.now_ms()?)?;
-                let entries = entries(&open.thread, &look, &messages);
-                Some(Rc::new(Content { look, messages, entries }))
-            }
-            None => None,
-        };
+        let content = reply.filter(|_| !is_missing).map(|reply| {
+            let (look, messages) = thread_look(&open.thread, &reply, &view, self.now_ms());
+            let entries = entries(&open.thread, &look, &messages);
+            Rc::new(Content { look, messages, entries })
+        });
         let is_same = match (&content, &*page.shown.borrow()) {
             (Some(content), Some(shown)) => content.look == shown.look,
             _ => false,
         };
         if is_same && open.target.is_none() {
-            return Ok(());
+            return;
         }
         page.shown.replace(content.clone());
         let keeps_place = !page.is_at_bottom.get() && open.target.is_none() && page.list.is_mapped();
@@ -407,24 +404,24 @@ impl MessagesWindow {
         if is_missing {
             let text = format!("No messages in {}.", period_name(&self.base().period()));
             page.add_line(&dim_line(&text, "asb-msg-tday"));
-            return Ok(());
+            return;
         }
         let Some(content) = content else {
             if let Some(error) = &*page.error.borrow() {
                 page.add_line(&dim_line(error, "asb-msg-tday"));
             }
-            return Ok(());
+            return;
         };
-        self.add_more_row(&open.thread, &content)?;
+        self.add_more_row(&open.thread, &content);
         page.content.replace(content.clone());
-        self.build_first_frame(&open, &content, place.as_ref())
+        self.build_first_frame(&open, &content, place.as_ref());
     }
 
     /// The row over the messages when the thread has more of them
-    fn add_more_row(&self, thread: &Thread, content: &Content) -> Result<(), BadReply> {
-        let reply = self.loaded_reply()?;
-        let row: gtk::Widget = match more(thread, &content.look, &content.messages, &reply, self.now_ms()?)? {
-            None => return Ok(()),
+    fn add_more_row(&self, thread: &Thread, content: &Content) {
+        let Some(reply) = self.shown_reply() else { return };
+        let row: gtk::Widget = match more(thread, &content.look, &content.messages, &reply, self.now_ms()) {
+            None => return,
             Some(More::Bucket { index, text, tip }) => {
                 // The engine sends at most 600 messages: a row in the Recent row style opens the hour or day of the oldest block shown.
                 let scale = self.base().text_scale();
@@ -435,7 +432,7 @@ impl MessagesWindow {
                 line.append(&gtk::Label::builder().label(text).xalign(0.0).hexpand(true).build());
                 line.append(&chevron(scale));
                 row.set_child(Some(&line));
-                let open = self.call(move |window| print_failure(window.open_bucket(index, false)));
+                let open = self.call(move |window| window.open_bucket(index, false));
                 row.connect_clicked(move |_| open());
                 row.upcast()
             }
@@ -455,14 +452,13 @@ impl MessagesWindow {
         };
         self.page.add_line(&row);
         self.page.top.replace(Some(row));
-        Ok(())
     }
 
     /// The first frame gets only the blocks that fill the view (at the bottom, or around the target), plus one block. The others go in at idle, a few
     /// at a time, and the blocks that show stay in place.
-    fn build_first_frame(&self, open: &OpenThread, content: &Content, place: Option<&Place>) -> Result<(), BadReply> {
+    fn build_first_frame(&self, open: &OpenThread, content: &Content, place: Option<&Place>) {
         let page = &self.page;
-        let Some(plan) = FirstFrame::plan(&content.messages, open.target.as_deref(), place) else { return Ok(()) };
+        let Some(plan) = FirstFrame::plan(&content.messages, open.target.as_deref(), place) else { return };
         // Before the first thread shows, the thread page has no size: the ledger less the list padding and the head.
         let ledger = &self.layout.ledger;
         let or_else = |size: i32, other: &dyn Fn() -> i32| if size != 0 { size } else { other() };
@@ -471,23 +467,13 @@ impl MessagesWindow {
         let height = or_else(page.scroll.height(), &head);
         // No frames to wait for, no size yet, or a place to go back to: build the whole list.
         let is_whole = self.base().window.frame_clock().is_none() || self.navigation.borrow().restore.is_some();
-        let mut failure = None;
         let shown = (!is_whole && width > 0).then(|| View { width, height: height.into() });
         plan.build(&page.built, content.messages.len(), shown, |index, is_front, width| {
-            match self.add_block(index, is_front, width) {
-                Ok(height) => height.into(),
-                Err(error) => {
-                    failure.get_or_insert(error);
-                    0.0
-                }
-            }
+            self.add_block(index, is_front, width).into()
         });
-        if let Some(error) = failure {
-            return Err(error);
-        }
         let middle = page.blocks.borrow().get(&plan.middle).map(|block| block.root.clone());
         page.anchor.replace(middle.clone());
-        let Some(middle) = middle else { return Ok(()) };
+        let Some(middle) = middle else { return };
         if plan.is_target {
             let restore = {
                 let mut navigation = self.navigation.borrow_mut();
@@ -512,18 +498,17 @@ impl MessagesWindow {
         } else if page.has_steps_left() {
             self.watch_thread_layout();
         }
-        Ok(())
     }
 
     /// Builds the block of one message with its day line. With a width, the result is their height at that list width.
-    fn add_block(&self, index: usize, is_front: bool, width: i32) -> Result<i32, BadReply> {
+    fn add_block(&self, index: usize, is_front: bool, width: i32) -> i32 {
         let page = &self.page;
         let content = page.content.borrow().clone();
         let (Some(record), Some(entry)) = (content.messages.get(index), content.entries.get(index)) else {
-            return Ok(0);
+            return 0;
         };
         let is_left = content.look.blocks[index].is_left;
-        let block = self.make_block(&content, index)?;
+        let block = self.make_block(&content, index);
         // Grid columns of 2%: a block spans 86% at the left or the right.
         page.list.attach(&block, if is_left { 0 } else { 7 }, entry.row, 43, 1);
         let day = entry.day.as_ref().map(|day| {
@@ -552,11 +537,11 @@ impl MessagesWindow {
             height(block.upcast_ref(), block_width) + day.as_ref().map_or(0, |day| height(day.upcast_ref(), width))
         };
         page.blocks.borrow_mut().insert(index, ThreadBlock { id: record.id.clone(), root: block, day });
-        Ok(total)
+        total
     }
 
-    fn make_block(&self, content: &Content, index: usize) -> Result<gtk::Box, BadReply> {
-        let (Some(thread), Some(view)) = (self.open_thread_kind(), self.view()) else { return Ok(gtk::Box::default()) };
+    fn make_block(&self, content: &Content, index: usize) -> gtk::Box {
+        let (Some(thread), Some(view)) = (self.open_thread_kind(), self.view()) else { return gtk::Box::default() };
         let scale = self.base().text_scale();
         let (record, entry, shown) = (&content.messages[index], &content.entries[index], &content.look.blocks[index]);
         let side = if shown.is_left { gtk::Align::Start } else { gtk::Align::End };
@@ -586,7 +571,7 @@ impl MessagesWindow {
                 line.append(&self.route_button(&name, pair, &tooltip, scale));
             }
         }
-        let when = label(&format_clock(record.at_ms)?, Some("asb-msg-tiny"));
+        let when = label(&format_clock(record.at_ms), Some("asb-msg-tiny"));
         when.add_css_class("asb-mono");
         when.add_css_class("asb-dim");
         line.append(&when);
@@ -603,7 +588,7 @@ impl MessagesWindow {
             block.append(&line);
         }
         block.append(&body_label(record.text.as_deref()));
-        Ok(block)
+        block
     }
 
     /// A route in All messages or a status thread, and the To or From name in a session thread, opens its pair thread over this one: a link with a
@@ -646,15 +631,9 @@ impl MessagesWindow {
         let anchor = page.anchor.borrow().clone();
         page.anchor_y.set(anchor.and_then(|anchor| top_in(&anchor, &page.list)));
         let content = page.content.borrow().clone();
-        let mut failure = None;
         idle_step(&page.built, &content.messages, |index, is_front| {
-            if let Err(error) = self.add_block(index, is_front, 0) {
-                failure.get_or_insert(error);
-            }
+            self.add_block(index, is_front, 0);
         });
-        if let Some(error) = failure {
-            return print_error(error);
-        }
         self.watch_thread_layout();
     }
 

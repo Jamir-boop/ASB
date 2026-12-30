@@ -1,14 +1,13 @@
 //! The Usage window over time, ported from `UsageWindowCheck` of test/asb_native_test.py, and with a made-up engine.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use adw::prelude::*;
 use asb_board::activity::window::{ActivityApp, ActivityStart, ActivityWindowImpl};
-use asb_board::app::Activity;
 use asb_board::logic::activity_text::{format_cost, format_tokens};
 use asb_board::logic::row::Row;
 use asb_board::logic::usage::number;
@@ -22,9 +21,7 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 
 use crate::engine::Engine;
-use crate::harness::{
-    NOW_MS, NoBoard, advance_clock, draw_frames, make_reply, map_of, run_for, run_idle_work, settle, wait_until,
-};
+use crate::harness::{NoBoard, advance_clock, draw_frames, map_of, run_for, run_idle_work, settle, wait_until};
 use crate::messages_window::{OpenBoard, Settings, labels, memory_kb, spoken, tree};
 use crate::popovers::{activate, leave};
 
@@ -63,7 +60,7 @@ impl Sample {
 
     fn view(&self, period: &str, machines: &[&str], metric: Metric) -> UsageView {
         let on = machines.iter().map(ToString::to_string).collect();
-        usage_view(&UsageReply::read(&self.reply(period)).unwrap(), &on, metric).unwrap()
+        usage_view(&UsageReply::read(&self.reply(period)), &on, metric)
     }
 }
 
@@ -256,7 +253,7 @@ pub fn a_machine_check_changes_every_number_and_the_last_stays_on() {
     assert_eq!(window.page.round.center().0, "$2,096.01");
     assert_eq!(window.page.round.center().0, format_cost(Some(view.total.float())));
     assert_eq!(window.machine_rows(), ["Desk", "Laptop"]);
-    assert_eq!(window.figure("Processed tokens"), format_tokens(view.tokens.float()).unwrap());
+    assert_eq!(window.figure("Processed tokens"), format_tokens(view.tokens.float()));
     assert_ne!(window.figure("Processed tokens"), "3.33B");
     assert!(!studio.is_active() && [&desk, &laptop, &studio].iter().all(|check| check.get_sensitive()));
     laptop.set_active(false);
@@ -651,25 +648,6 @@ pub fn a_hidden_usage_window_reads_again_at_its_next_show() {
     base.reconnect(&other.base);
     wait_until(|| other.count(REPORT) == 1 && live.total() != total);
     assert_eq!(live.count(), 2);
-}
-
-// The end of a window during its work
-
-fn assert_ends(prepare: impl FnOnce(&Live)) {
-    let live = Live::new(|_| ());
-    prepare(&live);
-    let (window, widget) = (Rc::downgrade(&live.window), live.window.base().window.downgrade());
-    let (page, tables) = (&live.window.page, &live.window.tables);
-    let parts: [glib::WeakRef<gtk::Widget>; 5] = [
-        page.round.upcast_ref::<gtk::Widget>().downgrade(),
-        page.chart.upcast_ref::<gtk::Widget>().downgrade(),
-        page.scroll.upcast_ref::<gtk::Widget>().downgrade(),
-        tables.sessions.upcast_ref::<gtk::Widget>().downgrade(),
-        live.window.toolbar.filter.upcast_ref::<gtk::Widget>().downgrade(),
-    ];
-    drop(live);
-    wait_until(|| window.upgrade().is_none() && widget.upgrade().is_none());
-    wait_until(|| parts.iter().all(|part| part.upgrade().is_none()));
 }
 
 pub fn fifty_opens_and_closes_of_the_usage_window_keep_no_memory() {

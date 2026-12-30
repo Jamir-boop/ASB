@@ -8,9 +8,7 @@ mod oracle;
 use std::path::MAIN_SEPARATOR;
 use std::sync::LazyLock;
 
-use asb_board::logic::activity_text::{
-    ACTIVITY_STATUSES, MESSAGE_PERIODS, USAGE_PERIODS, format_cost, format_count, format_share, format_tokens,
-};
+use asb_board::logic::activity_text::{format_cost, format_count, format_share, format_tokens};
 use asb_board::logic::chat_rules::{
     self, ChatEntry, approval_labels, chat_body, chat_entries, chat_moved, chat_new_reply, chat_run_label, draft_notes,
     fit_chat_history, question_answers, selected_option_color,
@@ -21,13 +19,12 @@ use asb_board::logic::markdown::{
     md_inline, md_link_target,
 };
 use asb_board::logic::phone_text::{
-    CLAUDE_HOOK_STATES, PHONE_KINDS, PhoneForm, claude_hook_text, codex_hook_text, connector_address,
-    connector_subtitle, group_fingerprint, paired_phones, phone_files_text, phone_form_values, phone_status_text,
-    qr_matrix,
+    CLAUDE_HOOK_STATES, PhoneForm, claude_hook_text, codex_hook_text, connector_address, connector_subtitle,
+    group_fingerprint, paired_phones, phone_files_text, phone_form_values, phone_status_text, qr_matrix,
 };
 use asb_board::logic::py;
 use asb_board::logic::row::Row;
-use asb_board::net::cli::{FEATURE_STATES, features_valid, launcher_address};
+use asb_board::net::cli::{features_valid, launcher_address};
 use regex::Regex;
 use serde_json::{Value, json};
 
@@ -63,11 +60,6 @@ fn strings(value: &Value) -> Vec<String> {
     value.as_array().unwrap().iter().map(|item| item.as_str().unwrap().into()).collect()
 }
 
-fn bytes(value: &Value) -> Vec<u8> {
-    let hex = value.as_str().unwrap();
-    (0..hex.len()).step_by(2).map(|at| u8::from_str_radix(&hex[at..at + 2], 16).unwrap()).collect()
-}
-
 #[test]
 fn number_formats() {
     assert_eq!([format_count(1234), format_count(0)], ["1,234", "0"]);
@@ -85,7 +77,7 @@ fn number_formats() {
         (1_940_000_000.0, "1.94B"),
         (1_945_000_000.0, "1.95B"),
     ] {
-        assert_eq!(format_tokens(value).unwrap(), expected);
+        assert_eq!(format_tokens(value), expected);
     }
     assert_eq!([0.384, 0.0, 1.0].map(format_share), ["38.4%", "0.0%", "100.0%"]);
 }

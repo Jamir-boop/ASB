@@ -5,7 +5,6 @@ use super::threads::{End, message_end_title, message_status_label};
 use super::window::{px, seat_title};
 use super::{Message, MessagesView, PairKey, Status};
 use crate::logic::activity_text::{activity_app_label, format_count, format_share, message_time};
-use crate::logic::row::BadReply;
 
 /// The total and the button for the messages that were not sent
 pub struct Totals {
@@ -178,19 +177,13 @@ pub struct Recent {
     pub is_new: bool,
 }
 
-pub fn recent(
-    view: &MessagesView,
-    now_ms: f64,
-    period: &str,
-    arrivals: &[Message],
-    is_live: bool,
-) -> Result<Vec<Recent>, BadReply> {
+pub fn recent(view: &MessagesView, now_ms: f64, period: &str, arrivals: &[Message], is_live: bool) -> Vec<Recent> {
     let rows = view.recent.iter().map(|message| {
-        let when = message_time(message.at_ms, now_ms, period)?;
+        let when = message_time(message.at_ms, now_ms, period);
         let [from, to] = [End::From, End::To].map(|end| message_end_title(message, end, &view.seats));
         let route = format!("{from} → {to}");
         let label = message_status_label(message, &view.seats, &view.machines);
-        Ok(Recent {
+        Recent {
             spoken: format!("{when}, {}, {label}", before_nul(&route)),
             when,
             route,
@@ -199,7 +192,7 @@ pub fn recent(
             pair: view.pair_key(message),
             message_id: message.id.clone(),
             is_new: is_live && arrivals.iter().any(|arrival| arrival.id == message.id),
-        })
+        }
     });
     rows.collect()
 }

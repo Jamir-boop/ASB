@@ -3,29 +3,23 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::Instant;
 
 use adw::prelude::*;
 use asb_board::activity::table::{RoundTable, TableHost};
-use asb_board::activity::window::{ActivityApp, ActivitySpec, ActivityStart, ActivityWindow, ActivityWindowImpl};
+use asb_board::activity::window::{ActivityApp, ActivitySpec, ActivityWindowImpl};
 use asb_board::logic::activity_text::MESSAGE_PERIODS;
 use asb_board::logic::messages::round_table::{ProxyKey, TableStep};
 use asb_board::logic::messages::threads::Thread;
-use asb_board::logic::messages::{MESSAGE_SEATS, Message, MessagesReply, Status, messages_view};
-use asb_board::logic::row::{BadReply, Row};
+use asb_board::logic::messages::{MESSAGE_SEATS, MessagesReply, messages_view};
+use asb_board::logic::row::Row;
 use gtk::glib::translate::IntoGlib;
-use serde_json::{Value, json};
-use tempfile::TempDir;
 
-use crate::engine::Engine;
 use crate::harness::table::{SceneTableHost, make_empty_reply, make_rich_reply};
-use crate::harness::{accessible_text, node, run_for, run_idle_work, settle, wait_until};
-
-const NOW_MS: f64 = 1_784_028_600_000.0;
+use crate::harness::{accessible_text, node, run_idle_work, settle, wait_until};
 
 fn setup_table(reply_row: &Row, w: i32, h: i32) -> (Rc<SceneTableHost>, RoundTable) {
     let host = SceneTableHost::new(None, 1.0);
-    let reply = MessagesReply::read(reply_row).unwrap();
+    let reply = MessagesReply::read(reply_row);
     host.set_messages(reply.messages.clone());
     let table = RoundTable::new(Rc::downgrade(&host) as _);
     table.add_overlay(&host.reader);
@@ -81,7 +75,7 @@ pub fn reseating_updates_proxies_and_animates_move_callbacks() {
     let after_ran = Rc::new(Cell::new(0));
     let ran_clone = after_ran.clone();
     table.set_test_clock(Some(50_000_000));
-    let parsed2 = MessagesReply::read(&reply2).unwrap();
+    let parsed2 = MessagesReply::read(&reply2);
     let view2 = Rc::new(messages_view(&parsed2, &[], MESSAGE_SEATS));
     table.update(view2, true, vec![Box::new(move || ran_clone.set(ran_clone.get() + 1))], false);
     table.detach_tick_for_test();
@@ -137,7 +131,7 @@ pub fn focus_hover_and_update_open_no_thread() {
     assert_eq!(table.hover().seat, None);
 
     // Refreshing with a new view opens nothing.
-    let parsed = MessagesReply::read(&reply).unwrap();
+    let parsed = MessagesReply::read(&reply);
     table.update(Rc::new(messages_view(&parsed, &[], MESSAGE_SEATS)), false, Vec::new(), true);
     assert!(host.opened.borrow().is_empty());
     assert_eq!(host.thread(), None);
@@ -223,29 +217,3 @@ pub fn empty_period_shows_machines_and_thin_band() {
     host.window.destroy();
     run_idle_work();
 }
-
-struct DummyApp;
-impl ActivityApp for DummyApp {
-    fn has_open_board(&self) -> bool {
-        false
-    }
-    fn trim_heap_later(&self) {}
-    fn forget(&self, _kind: &str, _window: &adw::Window) {}
-}
-
-struct DummyDelegate;
-impl ActivityWindowImpl for DummyDelegate {
-    fn render(&self, _data: &Rc<Row>, _previous: Option<&Rc<Row>>) -> Result<(), BadReply> {
-        Ok(())
-    }
-}
-
-const TEST_SPEC: ActivitySpec = ActivitySpec {
-    kind: "messages",
-    title: "Test activity",
-    route: "/api/activity/messages",
-    periods: &MESSAGE_PERIODS,
-    default_period: "7d",
-    default_size: (968, 760),
-    poll_seconds: 15,
-};

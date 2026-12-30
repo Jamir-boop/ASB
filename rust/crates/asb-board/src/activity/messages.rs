@@ -19,17 +19,16 @@ use crate::logic::messages::strip::StripState;
 use crate::logic::messages::thread_list::{page_step, pin_goal};
 use crate::logic::messages::threads::Thread;
 use crate::logic::messages::window::{
-    Navigation, OpenThread, breakpoints, no_reply, palette_css, px, selected_ids, step_text, thread_head, time_steps,
-    time_thread,
+    Navigation, OpenThread, breakpoints, palette_css, px, selected_ids, step_text, thread_head, time_steps, time_thread,
 };
 use crate::logic::messages::{
     MESSAGE_SEATS, Message, MessagesReply, MessagesView, PairKey, Status, message_arrivals, message_reply_key,
     messages_view,
 };
-use crate::logic::row::{BadReply, Row, RowRead};
+use crate::logic::row::{Row, RowRead};
 use crate::logic::{messages::status_colors::status_text_on, py};
 use crate::net::request::{Method, Reply, RequestError};
-use crate::ui::callback::{guard, print_error};
+use crate::ui::callback::guard;
 use crate::ui::helpers::{c_text, set_accessible_label, set_css_class};
 use crate::ui::requests::request_async;
 
@@ -268,8 +267,9 @@ impl MessagesWindow {
         self.reply.borrow().clone().filter(|_| self.base.data().is_some())
     }
 
-    pub(super) fn loaded_reply(&self) -> Result<Rc<MessagesReply>, BadReply> {
-        self.reply().ok_or_else(no_reply)
+    /// The reply of the view, also between a new period and its first reply
+    pub(super) fn shown_reply(&self) -> Option<Rc<MessagesReply>> {
+        self.reply.borrow().clone()
     }
 
     pub fn view(&self) -> Option<Rc<MessagesView>> {
@@ -295,9 +295,9 @@ impl MessagesWindow {
     }
 
     /// The time of the reply, or of this PC
-    pub(super) fn now_ms(&self) -> Result<f64, BadReply> {
-        let time = self.loaded_reply()?.now_ms.filter(|time| *time != 0.0);
-        Ok(time.unwrap_or_else(|| self.base.now_ms() as f64))
+    pub(super) fn now_ms(&self) -> f64 {
+        let time = self.shown_reply().and_then(|reply| reply.now_ms).filter(|time| *time != 0.0);
+        time.unwrap_or_else(|| self.base.now_ms() as f64)
     }
 
     // Layout.
@@ -310,7 +310,7 @@ impl MessagesWindow {
     }
 
     /// A new text scale: the breakpoints, the ledger width, the table, and the ledger follow it at once.
-    fn apply_text_scale(&self) -> Result<(), BadReply> {
+    fn apply_text_scale(&self) {
         let scale = self.base.text_scale();
         self.scale_applied.set(scale);
         let [narrow, small] = conditions(scale);
@@ -322,11 +322,10 @@ impl MessagesWindow {
         self.layout.cap.set_cap(self.table_cap());
         self.layout.head_messages.queue_resize();
         if let Some(view) = self.view() {
-            self.render_ledger(&[], false)?;
+            self.render_ledger(&[], false);
             self.table.update(view, false, Vec::new(), false);
-            self.render_center()?;
+            self.render_center();
         }
-        Ok(())
     }
 
     fn breakpoint_changed(&self) {
@@ -440,11 +439,11 @@ impl MessagesWindow {
     }
 
     /// A new selection: seat it, and redraw the table and the center.
-    fn update_view(&self) -> Result<(), BadReply> {
-        let Some(reply) = self.reply() else { return Ok(()) };
+    fn update_view(&self) {
+        let Some(reply) = self.reply() else { return };
         let view = self.make_view(&reply);
         self.table.update(view, true, Vec::new(), true);
-        self.render_center()
+        self.render_center();
     }
 
     fn make_view(&self, reply: &MessagesReply) -> Rc<MessagesView> {
@@ -479,9 +478,9 @@ impl MessagesWindow {
     }
 
     /// Opens a thread. With `toggle`, the thread that is already open closes.
-    pub fn open(&self, next: OpenThread, toggle: bool, replace: bool) -> Result<(), BadReply> {
+    pub fn open(&self, next: OpenThread, toggle: bool, replace: bool) {
         if self.reply().is_none() {
-            return Ok(());
+            return;
         }
         let current = self.open_thread_kind();
         if toggle && current.as_ref() == Some(&next.thread) {
@@ -494,48 +493,45 @@ impl MessagesWindow {
         // The ledger page with the Busiest pairs rows goes away: their light ends.
         self.table.set_hover_row(None);
         self.page.reply.take();
-        self.update_view()?;
-        self.render_thread()?;
+        self.update_view();
+        self.render_thread();
         self.page.is_at_bottom.set(true);
-        self.fetch_thread()?;
+        self.fetch_thread();
         if current.is_none() {
             self.layout.ledger.upcast_ref::<gtk::Stack>().set_visible_child_name("thread");
         }
         self.scroll_page(PageTarget::ThreadHead);
-        Ok(())
     }
 
     pub fn open_kind(&self, thread: Thread, toggle: bool) {
-        print_failure(self.open(OpenThread::new(thread, String::new(), None), toggle, false));
+        self.open(OpenThread::new(thread, String::new(), None), toggle, false);
     }
 
     pub(super) fn open_message(&self, pair: PairKey, id: String) {
-        print_failure(self.open(OpenThread::new(Thread::Pair(pair), String::new(), Some(id)), true, false));
+        self.open(OpenThread::new(Thread::Pair(pair), String::new(), Some(id)), true, false);
     }
 
-    fn close(&self) -> Result<(), BadReply> {
-        let Some(open) = self.thread() else { return Ok(()) };
+    fn close(&self) {
+        let Some(open) = self.thread() else { return };
         self.navigation.borrow_mut().stack.clear();
         self.page.stop_steps();
         self.navigation.borrow_mut().close();
         self.page.reply.take();
-        self.update_view()?;
+        self.update_view();
         self.layout.ledger.upcast_ref::<gtk::Stack>().set_visible_child_name("stats");
         self.scroll_page(PageTarget::Pins(selected_ids(Some(&open.thread))));
-        Ok(())
     }
 
     /// A count strip bucket opens its hour or day as a time thread, stacked like the other threads; from the strip or the step buttons of a time
     /// thread (`replace`) it shows in place of that thread. The open bucket and a bucket with no message do nothing.
-    pub fn open_bucket(&self, index: usize, replace: bool) -> Result<(), BadReply> {
-        let Some(reply) = self.reply() else { return Ok(()) };
-        let Some(thread) = time_thread(&reply, index)? else { return Ok(()) };
+    pub fn open_bucket(&self, index: usize, replace: bool) {
+        let Some(thread) = self.reply().and_then(|reply| time_thread(&reply, index)) else { return };
         let current = self.open_thread_kind();
         if current.as_ref() == Some(&thread) {
-            return Ok(());
+            return;
         }
         let replace = replace && matches!(current, Some(Thread::Time(..)));
-        self.open(OpenThread::new(thread, String::new(), None), false, replace)
+        self.open(OpenThread::new(thread, String::new(), None), false, replace);
     }
 
     /// Alt+Up, Alt+Down, and the step buttons: the previous or the next bucket with messages, in place.
@@ -545,9 +541,7 @@ impl MessagesWindow {
         }
         let steps = time_steps(&self.page.strip.state());
         let Some(index) = steps[usize::from(!is_up)] else { return };
-        if let Err(error) = self.open_bucket(index, true) {
-            return print_error(error);
-        }
+        self.open_bucket(index, true);
         if button.is_some_and(|button| !button.get_sensitive()) {
             // The focus stays on the pressed button; at an end it moves to the other one.
             let other = if is_up { &self.page.down } else { &self.page.up };
@@ -556,17 +550,17 @@ impl MessagesWindow {
     }
 
     /// The strip and the step buttons of a time thread head; the other threads have none.
-    fn render_steps(&self, thread: &Thread, reply: &MessagesReply) -> Result<(), BadReply> {
+    fn render_steps(&self, thread: &Thread, reply: &MessagesReply) {
         let page = &self.page;
         let time = if let Thread::Time(start, _) = thread { Some(*start) } else { None };
         page.strip.set_visible(time.is_some());
         page.steps.set_visible(time.is_some());
         let Some(start) = time else {
             page.strip.set_open(None);
-            return Ok(());
+            return;
         };
         page.strip.set_scale();
-        page.strip.update(reply)?;
+        page.strip.update(reply);
         page.strip.set_open(page.strip.state().buckets.iter().position(|bucket| bucket.start_ms == start));
         if page.strip.has_focus() && page.strip.state().open.is_some() {
             // After a step from the strip the keyboard cursor stays on the open bucket.
@@ -576,35 +570,33 @@ impl MessagesWindow {
         let [previous, next] = time_steps(&state);
         for (button, index, is_up) in [(&page.up, previous, true), (&page.down, next, false)] {
             button.set_sensitive(index.is_some());
-            let (tooltip, spoken) = step_text(&state, index, is_up)?;
+            let (tooltip, spoken) = step_text(&state, index, is_up);
             button.set_tooltip_text(Some(c_text(&tooltip)));
             set_accessible_label(button, &spoken);
         }
-        Ok(())
     }
 
     pub fn back_thread(&self) {
         // Escape closes the window only 400 ms or more after an Escape or Back that closed a thread.
         self.base.set_thread_closed_now();
-        print_failure(self.go_back());
+        self.go_back();
     }
 
-    fn go_back(&self) -> Result<(), BadReply> {
+    fn go_back(&self) {
         if self.navigation.borrow().stack.is_empty() {
             return self.close();
         }
         self.page.stop_steps();
-        let Some(outer) = self.navigation.borrow_mut().back() else { return Ok(()) };
+        let Some(outer) = self.navigation.borrow_mut().back() else { return };
         self.page.reply.take();
         self.page.forget_shown();
         self.page.is_at_bottom.set(self.navigation.borrow().restore.is_none());
-        self.update_view()?;
-        self.render_thread()?;
-        self.fetch_thread()?;
+        self.update_view();
+        self.render_thread();
+        self.fetch_thread();
         if self.table.narrow() {
             self.restore_outer_scroll(outer);
         }
-        Ok(())
     }
 
     /// Scrolls the stacked page after its next layout, when it has its new height, and before its paint. 1.26.0 waits for an idle. When its redraw is
@@ -678,16 +670,15 @@ impl MessagesWindow {
     }
 
     /// Show messages of a Board card: the session thread of that seat; before the first reply, after it.
-    pub fn show_session(&self, session: &str, title: &str) -> Result<(), BadReply> {
+    pub fn show_session(&self, session: &str, title: &str) {
         if self.reply().is_none() {
             self.pending_session.replace(Some((session.into(), title.into())));
-            return Ok(());
+            return;
         }
-        self.open(OpenThread::new(Thread::Session(session.into()), title.into(), None), false, false)?;
+        self.open(OpenThread::new(Thread::Session(session.into()), title.into(), None), false, false);
         if let Some(proxy) = self.table.proxy(&ProxyKey::Pin(session.into())) {
             proxy.grab_focus();
         }
-        Ok(())
     }
 
     /// Escape in steps; Alt+Left goes back from a thread.
@@ -703,27 +694,26 @@ impl MessagesWindow {
         false
     }
 
-    fn render_thread(&self) -> Result<(), BadReply> {
-        let (Some(open), Some(view)) = (self.thread(), self.view()) else { return Ok(()) };
-        let reply = self.loaded_reply()?;
+    fn render_thread(&self) {
+        let (Some(open), Some(view), Some(reply)) = (self.thread(), self.view(), self.shown_reply()) else { return };
         let previous = self.navigation.borrow().stack.last().map(|item| item.open.thread.clone());
         let palette = self.base.palette();
         let color = status_text_on(&palette, Status::NotSent, &palette.win);
-        let head = thread_head(&open, previous.as_ref(), &reply, &view, &self.base.period(), &color)?;
+        let head = thread_head(&open, previous.as_ref(), &reply, &view, &self.base.period(), &color);
         let page = &self.page;
         page.route.set_label(c_text(&head.route));
         page.route.set_tooltip_text(Some(c_text(&head.tooltip)));
         page.tip.set_label(&head.tip);
         page.tip.set_visible(matches!(open.thread, Thread::Status(_)));
-        self.render_steps(&open.thread, &reply)?;
+        self.render_steps(&open.thread, &reply);
         page.back.set_tooltip_text(Some(c_text(&format!("{} (Esc)", head.back))));
         set_accessible_label(&page.back, &head.back);
         page.counts.set_markup(&head.markup);
-        self.render_thread_list()
+        self.render_thread_list();
     }
 
-    fn fetch_thread(&self) -> Result<(), BadReply> {
-        let Some(open) = self.thread() else { return Ok(()) };
+    fn fetch_thread(&self) {
+        let Some(open) = self.thread() else { return };
         if self.is_missing(&open) {
             let empty = json!({"total": 0, "messages": []}).as_object().cloned();
             self.page.reply.replace(empty.map(Rc::new));
@@ -753,12 +743,11 @@ impl MessagesWindow {
                     window.page.reply.replace(Some(Rc::new(data)));
                 }
             }
-            print_failure(window.render_thread_list());
+            window.render_thread_list();
             if let Some((_, outer)) = window.outer_goal.take().filter(|(wanted, _)| *wanted == generation) {
                 window.restore_outer_scroll(outer);
             }
         });
-        Ok(())
     }
 
     pub fn show_older(&self) {
@@ -766,14 +755,7 @@ impl MessagesWindow {
         if let Some(open) = &mut self.navigation.borrow_mut().current {
             open.ask_for_older();
         }
-        print_failure(self.fetch_thread());
-    }
-
-    fn time_changed_now(&self) {
-        let now = self.base.data().and_then(|data| data.millis("nowMs"));
-        if let Some(reply) = self.reply.borrow_mut().as_mut() {
-            Rc::make_mut(reply).now_ms = now;
-        }
+        self.fetch_thread();
     }
 }
 
@@ -789,33 +771,22 @@ pub(super) fn call(this: &Weak<MessagesWindow>, work: impl Fn(&MessagesWindow) +
     }
 }
 
-pub(super) fn print_failure(result: Result<(), BadReply>) {
-    if let Err(error) = result {
-        print_error(error);
-    }
-}
-
 impl ActivityWindowImpl for MessagesWindow {
-    fn render(&self, data: &Rc<Row>, previous: Option<&Rc<Row>>) -> Result<(), BadReply> {
-        let before = self.take_reply(MessagesReply::read(data)?);
-        let is_shown = match (&*self.rendered.borrow(), &*self.view.borrow()) {
-            (Some(rendered), Some(_)) => message_reply_key(rendered)? == message_reply_key(data)?,
-            _ => {
-                message_reply_key(data)?;
-                false
-            }
-        };
+    fn render(&self, data: &Rc<Row>, previous: Option<&Rc<Row>>) {
+        let before = self.take_reply(MessagesReply::read(data));
+        let has_same_look = |rendered: &Rc<Row>| message_reply_key(rendered) == message_reply_key(data);
+        let is_shown = self.view.borrow().is_some() && self.rendered.borrow().as_ref().is_some_and(has_same_look);
         if is_shown && self.pending_session.borrow().is_none() {
             // The same view: no widget changes and no draw.
-            return Ok(());
+            return;
         }
         self.rendered.replace(Some(data.clone()));
-        let Some(reply) = self.reply() else { return Ok(()) };
+        let Some(reply) = self.reply() else { return };
         let is_live = previous.is_some();
         let before = before.filter(|_| is_live);
         let arrivals: Vec<Message> = message_arrivals(before.as_deref(), &reply).into_iter().cloned().collect();
         let view = self.make_view(&reply);
-        self.render_ledger(&arrivals, is_live)?;
+        self.render_ledger(&arrivals, is_live);
         let mut after: Vec<Box<dyn FnOnce()>> = Vec::new();
         if !arrivals.is_empty() {
             let table = self.table.downgrade();
@@ -828,17 +799,19 @@ impl ActivityWindowImpl for MessagesWindow {
         self.table.update(view, is_live, after, false);
         let pending = self.pending_session.take();
         if let Some((session, title)) = pending {
-            self.show_session(&session, &title)?;
+            self.show_session(&session, &title);
         } else if self.open_thread_kind().is_some() {
-            self.render_thread()?;
-            self.fetch_thread()?;
+            self.render_thread();
+            self.fetch_thread();
         }
-        self.render_center()
+        self.render_center();
     }
 
-    fn time_changed(&self) -> Result<(), BadReply> {
-        self.time_changed_now();
-        Ok(())
+    fn time_changed(&self) {
+        let now = self.base.data().and_then(|data| data.millis("nowMs"));
+        if let Some(reply) = self.reply.borrow_mut().as_mut() {
+            Rc::make_mut(reply).now_ms = now;
+        }
     }
 
     fn palette_css(&self, palette: &ActivityPalette) -> String {
@@ -846,17 +819,11 @@ impl ActivityWindowImpl for MessagesWindow {
     }
 
     fn on_palette_changed(&self, _palette: &Rc<ActivityPalette>, _has_custom_colors: bool) {
-        let result = if self.base.text_scale() != self.scale_applied.get() {
-            self.apply_text_scale()
+        if self.base.text_scale() != self.scale_applied.get() {
+            self.apply_text_scale();
         } else if let Some(view) = self.view() {
             self.table.update(view, false, Vec::new(), false);
-            MessagesWindow::render_center(self)
-        } else {
-            Ok(())
-        };
-        if let Err(error) = result {
-            print_error(error);
-            return;
+            self.render_center();
         }
         self.table.canvas().queue_draw();
         self.stats.share.queue_draw();
@@ -886,7 +853,7 @@ impl ActivityWindowImpl for MessagesWindow {
             navigation.current.is_some() && navigation.has_time()
         };
         if has_time {
-            print_failure(self.close());
+            self.close();
         }
         self.navigation.borrow_mut().stack.clear();
         // The steps end with part of the list: the next reply builds the whole list again, also with the same look.
@@ -897,7 +864,7 @@ impl ActivityWindowImpl for MessagesWindow {
     fn on_close_to_hidden(&self) {
         // The next open shows the totals with the same period; Show messages opens a thread again.
         self.pending_session.take();
-        print_failure(self.close());
+        self.close();
         self.table.stop_motion();
         self.outer_watch.stop();
     }
@@ -952,16 +919,16 @@ impl TableHost for MessagesWindow {
     }
 
     fn close_thread(&self) {
-        print_failure(self.close());
+        self.close();
     }
 
     fn render_center(&self) {
-        print_failure(MessagesWindow::render_center(self));
+        MessagesWindow::render_center(self);
     }
 
     fn table_size_changed(&self) {
         if !self.base.is_closed() {
-            print_failure(MessagesWindow::render_center(self));
+            MessagesWindow::render_center(self);
         }
     }
 }
@@ -980,6 +947,6 @@ impl StripHost for MessagesWindow {
     }
 
     fn open_time(&self, index: usize, in_thread: bool) {
-        print_failure(self.open_bucket(index, in_thread));
+        self.open_bucket(index, in_thread);
     }
 }

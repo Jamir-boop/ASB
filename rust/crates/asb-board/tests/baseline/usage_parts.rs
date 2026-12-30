@@ -4,13 +4,10 @@ use std::collections::HashMap;
 #[cfg(unix)]
 use std::path::Path;
 
-use asb_board::logic::activity_text::{Buckets, format_cost, format_tokens};
+use asb_board::logic::activity_text::Buckets;
 #[cfg(unix)]
 use asb_board::logic::py;
-use asb_board::logic::usage::Metric;
-use asb_board::logic::usage::chart::{
-    ChartSeries, ChartState, ChartTextSize, ChartViewport, ChartWeight, header_prefix,
-};
+use asb_board::logic::usage::chart::ChartState;
 use asb_board::logic::usage::number::Number;
 use asb_board::logic::usage::parts::{
     BarSegment, BarState, KeyChild, RowWidthsInput, facts_text_for, key_lines_allocate, key_lines_measure_horizontal,
@@ -128,7 +125,7 @@ fn month_bucket_labels_and_tooltip_titles_are_english() {
             buckets: Buckets { unit: "month".into(), starts_ms: starts, first_ms: None, now_ms: None },
             ..Default::default()
         };
-        let titles: Vec<String> = (0..4).map(|idx| chart.full_label(idx).unwrap()).collect();
+        let titles: Vec<String> = (0..4).map(|idx| chart.full_label(idx)).collect();
         assert_eq!(titles, ["November 2026", "December 2026", "January 2027", "February 2027"]);
 
         let fixture_path =
@@ -136,7 +133,7 @@ fn month_bucket_labels_and_tooltip_titles_are_english() {
         let sample = py::json_loads(&std::fs::read_to_string(fixture_path).unwrap()).unwrap();
         let all_buckets = Buckets::of_reply(sample["all"]["buckets"].as_object().unwrap());
         chart.buckets = all_buckets;
-        assert_eq!(chart.full_label(3).unwrap(), "October 2026");
+        assert_eq!(chart.full_label(3), "October 2026");
     });
 }
 
@@ -155,11 +152,11 @@ fn week_labels_titles_and_a_partial_first_bucket() {
             },
             ..Default::default()
         };
-        let titles: Vec<String> = (0..3).map(|idx| chart.full_label(idx).unwrap()).collect();
+        let titles: Vec<String> = (0..3).map(|idx| chart.full_label(idx)).collect();
         assert_eq!(titles, ["Week of Jul 13", "Week of Jul 20", "Week of Jul 27"]);
 
         chart.buckets.first_ms = Some(utc(2026, 7, 16, 9));
-        assert_eq!(chart.full_label(0).unwrap(), "From Jul 16");
+        assert_eq!(chart.full_label(0), "From Jul 16");
 
         chart.buckets = Buckets {
             unit: "month".into(),
@@ -167,7 +164,7 @@ fn week_labels_titles_and_a_partial_first_bucket() {
             first_ms: Some(utc(2024, 7, 16, 9)),
             now_ms: None,
         };
-        assert_eq!(chart.full_label(0).unwrap(), "From Jul 16, 2024");
+        assert_eq!(chart.full_label(0), "From Jul 16, 2024");
     });
 }
 
@@ -229,127 +226,4 @@ fn inventory_boundary_checks() {
     chart.buckets.unit = "hour".into();
     chart.bars = vec![HashMap::new(); 24];
     assert_eq!(chart.label_step(), 3);
-}
-
-/// Bad inputs (`header_prefix`, `full_label`, `tip_box`, `usage_axis`, fallible formatter) return `BadReply` and never panic.
-#[test]
-fn chart_errors_and_partial_state_stay_safe() {
-    assert_eq!(header_prefix("decade").unwrap_err().to_string(), "KeyError: 'decade'");
-
-    let mut measure = |text: &str, _size: f64, _weight: ChartWeight, _mono: bool| ChartTextSize {
-        width: (text.chars().count() as i32) * 7,
-        height: 14,
-    };
-    let viewport = ChartViewport { width: 800, height: 220, scale_factor: 1 };
-    let cost_fmt = |v: f64| Ok(format_cost(Some(v)));
-    let tokens_fmt = format_tokens;
-
-    let mut chart = ChartState::default();
-    chart.set_text_scale(1.0, viewport, &cost_fmt, &mut measure).unwrap();
-    let series_a = vec![ChartSeries { id: "a".into(), label: "A".into(), color: "#d97757".into() }];
-    let bars_a = vec![
-        HashMap::from([("a".into(), Number::Float(10.0))]),
-        HashMap::from([("a".into(), Number::Float(20.0))]),
-        HashMap::from([("a".into(), Number::Float(30.0))]),
-    ];
-    let buckets_a = Buckets {
-        unit: "day".into(),
-        starts_ms: vec![1_783_900_800_000.0, 1_783_987_200_000.0, 1_784_073_600_000.0],
-        first_ms: None,
-        now_ms: None,
-    };
-    chart
-        .set_data(series_a, bars_a, buckets_a.clone(), Metric::Cost, false, false, viewport, &cost_fmt, &mut measure)
-        .unwrap();
-    chart.set_hover(Some(2), viewport, &cost_fmt, &mut measure).unwrap();
-    assert_eq!(chart.hover, Some(2));
-    assert_eq!(chart.full_label(5).unwrap_err().to_string(), "IndexError: list index out of range");
-    assert_eq!(
-        chart.tip_box(5, viewport, &cost_fmt, &mut measure).unwrap_err().to_string(),
-        "IndexError: list index out of range"
-    );
-
-    // Save state that must stay old when `usage_axis` fails mid-`set_data` (matching Python).
-    let old_step = chart.step;
-    let old_axis = chart.axis.clone();
-    let old_targets = chart.targets.clone();
-    let old_starts = chart.starts.clone();
-    let old_order = chart.order.clone();
-
-    let series_b = vec![ChartSeries { id: "b".into(), label: "B".into(), color: "#4f8fe0".into() }];
-    let bad_bars = vec![HashMap::from([("b".into(), Number::Float(f64::INFINITY))])];
-    let bad_buckets =
-        Buckets { unit: "day".into(), starts_ms: vec![1_783_900_800_000.0], first_ms: None, now_ms: None };
-    let err = chart
-        .set_data(
-            series_b.clone(),
-            bad_bars,
-            bad_buckets.clone(),
-            Metric::Tokens,
-            false,
-            true,
-            viewport,
-            &tokens_fmt,
-            &mut measure,
-        )
-        .unwrap_err()
-        .to_string();
-    assert!(err.contains("OverflowError") || err.contains("ValueError"), "unexpected error: {err}");
-
-    // Partial state matches Python: series, bars, buckets, sums updated; step, axis, targets, starts, order, hover stay old.
-    assert_eq!(chart.series, series_b);
-    assert_eq!(chart.bars.len(), 1);
-    assert_eq!(chart.buckets, bad_buckets);
-    assert_eq!(chart.sums.len(), 1);
-    assert!(chart.sums[0].float().is_infinite());
-    assert_eq!(chart.step, old_step);
-    assert_eq!(chart.axis, old_axis);
-    assert_eq!(chart.targets, old_targets);
-    assert_eq!(chart.starts, old_starts);
-    assert_eq!(chart.order, old_order);
-    assert_eq!(chart.hover, Some(2));
-
-    // Next draw geometry, hover, and a second valid set_data stay safe and never panic.
-    chart.ensure_paths(viewport.width, "#3584e4", &mut measure).unwrap();
-    assert_eq!(
-        chart.tip_box(2, viewport, &tokens_fmt, &mut measure).unwrap_err().to_string(),
-        "IndexError: list index out of range"
-    );
-    assert!(chart.tip_box(0, viewport, &tokens_fmt, &mut measure).is_err());
-    chart.set_hover(None, viewport, &tokens_fmt, &mut measure).unwrap();
-
-    // Unknown unit in header returns KeyError instead of silent empty prefix.
-    chart.buckets.unit = "decade".into();
-    assert_eq!(chart.header().unwrap_err().to_string(), "KeyError: 'decade'");
-
-    // Fallible formatter error in measure_insets propagates cleanly.
-    let failing_fmt = |_: f64| format_tokens(f64::INFINITY);
-    let good_bars = vec![
-        HashMap::from([("b".into(), Number::Float(5.0))]),
-        HashMap::from([("b".into(), Number::Float(15.0))]),
-        HashMap::from([("b".into(), Number::Float(25.0))]),
-    ];
-    let fmt_err = chart
-        .set_data(
-            series_b.clone(),
-            good_bars.clone(),
-            buckets_a.clone(),
-            Metric::Cost,
-            false,
-            false,
-            viewport,
-            &failing_fmt,
-            &mut measure,
-        )
-        .unwrap_err()
-        .to_string();
-    assert!(fmt_err.contains("OverflowError") || fmt_err.contains("ValueError"), "unexpected error: {fmt_err}");
-
-    // Full recovery on valid set_data.
-    chart
-        .set_data(series_b, good_bars, buckets_a, Metric::Cost, false, false, viewport, &cost_fmt, &mut measure)
-        .unwrap();
-    assert_eq!(chart.progress, 1.0);
-    assert_eq!(chart.order, ["b"]);
-    chart.ensure_paths(viewport.width, "#3584e4", &mut measure).unwrap();
 }

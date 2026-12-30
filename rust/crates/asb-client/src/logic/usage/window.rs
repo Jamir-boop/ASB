@@ -19,10 +19,10 @@ use crate::logic::activity_text::{
     format_cost, format_share, format_tokens, machine_last_report, machine_state_text,
 };
 use crate::logic::colors::{accent_guard, contrast_floor};
+use crate::logic::messages::objects;
 use crate::logic::messages::window::px;
-use crate::logic::messages::{needed, needed_text, objects};
 use crate::logic::py;
-use crate::logic::row::{BadReply, Row, RowRead};
+use crate::logic::row::{Row, RowRead};
 
 /// What the chart splits its lines by
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -57,7 +57,6 @@ pub struct Look<'a> {
     pub palette: &'a ActivityPalette,
     pub scale: f64,
     pub width: Width,
-    /// The metric of the window. After a render that failed, it can differ from the metric of the shown view.
     pub metric: Metric,
 }
 
@@ -69,9 +68,9 @@ impl Metric {
         }
     }
 
-    pub fn show(self, value: Number) -> Result<String, BadReply> {
+    pub fn show(self, value: Number) -> String {
         match self {
-            Self::Cost => Ok(format_cost(Some(value.float()))),
+            Self::Cost => format_cost(Some(value.float())),
             Self::Tokens => format_tokens(value.float()),
         }
     }
@@ -250,13 +249,13 @@ pub fn has_records(data: &Row) -> bool {
     data.get("records").is_some_and(py::truthy)
 }
 
-/// The machines of the reply, in its order
-pub fn reply_machines(data: &Row) -> Result<Vec<&Row>, BadReply> {
-    Ok(objects(Some(needed(data, "machines", Some)?))?.collect())
+/// The machines of the reply with an ID, in its order
+pub fn reply_machines(data: &Row) -> Vec<&Row> {
+    objects(data.get("machines")).filter(|machine| !machine.text("machineId").is_empty()).collect()
 }
 
-pub fn machine_ids(data: &Row) -> Result<BTreeSet<String>, BadReply> {
-    reply_machines(data)?.into_iter().map(|machine| needed_text(machine, "machineId")).collect()
+pub fn machine_ids(data: &Row) -> BTreeSet<String> {
+    reply_machines(data).into_iter().map(|machine| machine.text("machineId").into()).collect()
 }
 
 /// The machines that are not off, or all of them when each one is off
@@ -295,20 +294,20 @@ pub struct Chip {
     pub offline: Option<&'static str>,
 }
 
-pub fn chip(machine: &Row) -> Result<Chip, BadReply> {
-    let (name, state) = (needed_text(machine, "name")?, machine.text("state"));
-    Ok(Chip {
-        id: needed_text(machine, "machineId")?,
+pub fn chip(machine: &Row) -> Chip {
+    let (name, state) = (machine.text("name"), machine.text("state"));
+    Chip {
+        id: machine.text("machineId").into(),
         spoken: format!("{name}, {}", machine_state_text(state)),
         offline: (state == "offline").then(|| machine_state_text(state)),
-        name,
-    })
+        name: name.into(),
+    }
 }
 
 /// The tooltip of the check of a machine that can go off
-pub fn chip_tooltip(machine: &Row) -> Result<String, BadReply> {
-    let report = machine_last_report(machine)?;
-    Ok(if report.is_empty() { machine_state_text(machine.text("state")).into() } else { report })
+pub fn chip_tooltip(machine: &Row) -> String {
+    let report = machine_last_report(machine);
+    if report.is_empty() { machine_state_text(machine.text("state")).into() } else { report }
 }
 
 /// The title of the page for a period with no record
@@ -332,9 +331,9 @@ pub struct RingPlan {
 }
 
 /// `Desk · Codex: $1.00, 50.0% of Desk`
-fn segment_tip(machine: &MachineUsage, app: &str, value: Number, metric: Metric) -> Result<String, BadReply> {
+fn segment_tip(machine: &MachineUsage, app: &str, value: Number, metric: Metric) -> String {
     let (name, share) = (&machine.name, format_share(part_of(value, machine.value)));
-    Ok(format!("{name} · {}: {}, {share} of {name}", activity_app_label(app), metric.show(value)?))
+    format!("{name} · {}: {}, {share} of {name}", activity_app_label(app), metric.show(value))
 }
 
 pub fn ring_plan(
@@ -343,18 +342,18 @@ pub fn ring_plan(
     is_scanning: bool,
     machine_count: usize,
     on_count: usize,
-) -> Result<RingPlan, BadReply> {
+) -> RingPlan {
     let metric = view.metric;
     let (mut arcs, mut apps) = (Vec::new(), Vec::new());
     for arc in usage_round_arcs(view) {
-        let value_text = metric.show(arc.value)?;
+        let value_text = metric.show(arc.value);
         let machine = view.machines.iter().find(|machine| machine.id == arc.machine);
         let (id, color, tip) = match (arc.app, machine) {
             (Some(app), Some(machine)) => {
                 if !apps.contains(&app) {
                     apps.push(app);
                 }
-                let tip = segment_tip(machine, app, arc.value, metric)?;
+                let tip = segment_tip(machine, app, arc.value, metric);
                 (format!("{}/{app}", arc.machine), app_color(palette, app), tip)
             }
             _ => {
@@ -378,19 +377,19 @@ pub fn ring_plan(
             tip,
         });
     }
-    Ok(RingPlan {
+    RingPlan {
         arcs,
-        total: metric.show(view.total)?,
+        total: metric.show(view.total),
         sub: if metric == Metric::Cost { "if paid at API prices" } else { "processed tokens" },
         note: usage_ring_note(view, is_scanning, on_count, machine_count),
         apps,
-    })
+    }
 }
 
 /// The price line, and the models with no price
-pub fn ring_tooltip(view: &UsageView, prices: Option<&Row>) -> Result<String, BadReply> {
-    let (note, prices) = (usage_unpriced_note(view)?, usage_prices_text(prices)?);
-    Ok(if note.is_empty() { prices } else { format!("{prices}\n{note}\n{}", view.unpriced_models.join(", ")) })
+pub fn ring_tooltip(view: &UsageView, prices: Option<&Row>) -> String {
+    let (note, prices) = (usage_unpriced_note(view), usage_prices_text(prices));
+    if note.is_empty() { prices } else { format!("{prices}\n{note}\n{}", view.unpriced_models.join(", ")) }
 }
 
 /// The machine of a row or a cell
@@ -452,16 +451,10 @@ struct RowValue {
 }
 
 impl RowPlan {
-    fn new(
-        id: &str,
-        name: &str,
-        number: RowValue,
-        segments: Vec<BarSegment>,
-        metric: Metric,
-    ) -> Result<Self, BadReply> {
+    fn new(id: &str, name: &str, number: RowValue, segments: Vec<BarSegment>, metric: Metric) -> Self {
         let shown = number.value.filter(|_| number.note.is_none());
         let is_blank = shown.is_none();
-        Ok(Self {
+        Self {
             id: id.into(),
             name: name.into(),
             machine: None,
@@ -470,66 +463,64 @@ impl RowPlan {
             fraction: if is_blank { 0.0 } else { number.share.unwrap_or_default() },
             value: match (number.note, shown) {
                 (Some(note), _) => note.into(),
-                (None, Some(value)) => metric.show(value)?,
+                (None, Some(value)) => metric.show(value),
                 (None, None) => format_cost(None),
             },
             tooltip: number.tooltip,
             is_blank,
             share: if is_blank { String::new() } else { format_share(number.share.unwrap_or_default()) },
-        })
+        }
     }
 }
 
 /// The rows of the machines, the apps, and the providers
-pub fn overview_rows(view: &UsageView, palette: &ActivityPalette) -> Result<[Vec<RowPlan>; 3], BadReply> {
+pub fn overview_rows(view: &UsageView, palette: &ActivityPalette) -> [Vec<RowPlan>; 3] {
     let metric = view.metric;
     let machine_row = |machine: &MachineUsage| {
         let (mut segments, mut split) = (Vec::new(), Vec::new());
         for app in row_apps() {
             let value = machine.app(app).value(metric);
             if value > Number::ZERO {
-                split.push(format!("{} {}", activity_app_label(app), metric.show(value)?));
-                let tip = Some(segment_tip(machine, app, value, metric)?);
+                split.push(format!("{} {}", activity_app_label(app), metric.show(value)));
+                let tip = Some(segment_tip(machine, app, value, metric));
                 segments.push(BarSegment { value, color: app_color(palette, app), tip });
             }
         }
-        let (note, tooltip) = usage_machine_value(machine, view)?;
+        let (note, tooltip) = usage_machine_value(machine, view);
         let number = RowValue { value: Some(machine.value), share: Some(machine.share), note, tooltip };
         let line =
             MachineLine { dot: MachineDot::of(machine), state: machine.state.clone(), description: split.join(", ") };
-        let row = RowPlan::new(&machine.id, &machine.name, number, segments, metric)?;
-        Ok(RowPlan { machine: Some(line), ..row })
+        let row = RowPlan::new(&machine.id, &machine.name, number, segments, metric);
+        RowPlan { machine: Some(line), ..row }
     };
-    let machines = view.machines.iter().map(machine_row).collect::<Result<_, BadReply>>()?;
+    let machines = view.machines.iter().map(machine_row).collect();
     let one = |value: Number, color: String| vec![BarSegment { value, color, tip: None }];
     let apps = view.apps.iter().map(|app| {
-        let (note, tooltip) = usage_app_value(&app.amount, metric)?;
+        let (note, tooltip) = usage_app_value(&app.amount, metric);
         let number = RowValue { value: Some(app.value), share: Some(app.share), note, tooltip };
-        let row = RowPlan::new(app.id, app.label, number, one(app.value, app_color(palette, app.id)), metric)?;
-        Ok(RowPlan { app: Some(app.id), ..row })
+        let row = RowPlan::new(app.id, app.label, number, one(app.value, app_color(palette, app.id)), metric);
+        RowPlan { app: Some(app.id), ..row }
     });
-    let apps = apps.collect::<Result<_, BadReply>>()?;
     let makers = view.makers.iter().map(|maker| {
         let number = RowValue { value: maker.value, share: maker.share, note: None, tooltip: None };
         let segments = one(maker.value.unwrap_or(Number::ZERO), palette.accent.clone());
         RowPlan::new(&maker.id, &maker.id, number, segments, metric)
     });
-    Ok([machines, apps, makers.collect::<Result<_, _>>()?])
+    [machines, apps.collect(), makers.collect()]
 }
 
 /// What a section title gets after it during a scan, in the dim color and the regular weight
 pub const SCAN_NOTE: &str = " (still reading)";
 
 /// `Daily cost`
-pub fn chart_title(unit: &str, metric: Metric) -> Result<String, BadReply> {
+pub fn chart_title(unit: &str, metric: Metric) -> String {
     let interval = match unit {
         "hour" => "Hourly",
-        "day" => "Daily",
         "week" => "Weekly",
         "month" => "Monthly",
-        _ => return Err(BadReply(format!("KeyError: {}", py::repr_text(unit)))),
+        _ => "Daily",
     };
-    Ok(format!("{interval} {}", metric.word()))
+    format!("{interval} {}", metric.word())
 }
 
 /// A change of it moves the lines of the chart to their new places.
@@ -546,11 +537,6 @@ pub struct ChartKey {
 pub struct ShownView {
     pub view: UsageView,
     pub buckets: Buckets,
-}
-
-/// The error of 1.26.0 for a switch of the split after a first reply that it cannot show
-pub fn no_view() -> BadReply {
-    BadReply("TypeError: 'NoneType' object is not subscriptable".into())
 }
 
 pub fn chart_series(view: &UsageView, split: Split, palette: &ActivityPalette) -> Vec<ChartSeries> {
@@ -597,21 +583,21 @@ pub struct BlockPlan {
     pub lines: Vec<(String, String)>,
 }
 
-pub fn totals_plan(view: &UsageView, palette: &ActivityPalette) -> Result<TotalsPlan, BadReply> {
+pub fn totals_plan(view: &UsageView, palette: &ActivityPalette) -> TotalsPlan {
     let ramp = usage_token_ramp(&palette.accent, &palette.win);
     let block = |values: [Number; 4], metric: Metric| {
         let total = sum(values);
         let segment = |(value, color): (Number, &String)| BarSegment { value, color: color.clone(), tip: None };
-        let line = |value: Number| Ok((metric.show(value)?, format_share(part_of(value, total))));
-        Ok::<_, BadReply>(BlockPlan {
+        let line = |value: Number| (metric.show(value), format_share(part_of(value, total)));
+        BlockPlan {
             segments: values.into_iter().zip(&ramp).map(segment).collect(),
-            lines: values.into_iter().map(line).collect::<Result<_, BadReply>>()?,
-        })
+            lines: values.into_iter().map(line).collect(),
+        }
     };
     let cost = |value| Metric::Cost.show(value);
-    Ok(TotalsPlan {
-        figures: [cost(view.cost)?, Metric::Tokens.show(view.tokens)?, cost(view.savings)?],
+    TotalsPlan {
+        figures: [cost(view.cost), Metric::Tokens.show(view.tokens), cost(view.savings)],
         basis: usage_cost_basis(view),
-        blocks: [block(view.parts, Metric::Tokens)?, block(view.cost_parts, Metric::Cost)?],
-    })
+        blocks: [block(view.parts, Metric::Tokens), block(view.cost_parts, Metric::Cost)],
+    }
 }

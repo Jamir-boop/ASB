@@ -4,11 +4,8 @@ use asb_board::logic::activity_text::{self as activity, AxisLayout, Buckets};
 use asb_board::logic::chat_rules::{self as chat, AnswerOutcome, ChatEntry};
 use asb_board::logic::colors::ThemeColors;
 use asb_board::logic::markdown::{self, Alignment, Block, Style};
-use asb_board::logic::row::{BadReply, Row};
+use asb_board::logic::row::Row;
 use asb_board::logic::{machine_text as machine, phone_text as phone, py};
-use asb_board::net::cli;
-#[cfg(unix)]
-use asb_board::net::request;
 use serde_json::{Value, json};
 
 use super::{VALUES, check_rows, row, strings};
@@ -31,11 +28,6 @@ fn size(value: &Value) -> usize {
 
 fn yes(value: &Value) -> bool {
     value.as_bool().unwrap()
-}
-
-/// The result in the form of the generator.
-fn result<T: Into<Value>>(result: Result<T, BadReply>) -> Value {
-    result.map_or_else(|error| json!({ "raised": error.to_string() }), T::into)
 }
 
 fn blocks(items: &[Block]) -> Value {
@@ -136,17 +128,17 @@ fn activity_result(name: &str, args: &[Value]) -> Option<Value> {
     Some(match name {
         "format_count" => activity::format_count(args[0].clone()).into(),
         "format_cost" => activity::format_cost(py::float_of(&args[0])).into(),
-        "format_tokens" => result(activity::format_tokens(float(&args[0]))),
+        "format_tokens" => activity::format_tokens(float(&args[0])).into(),
         "format_share" => activity::format_share(float(&args[0])).into(),
         "machine_state_text" => activity::machine_state_text(args[0]["state"].as_str().unwrap_or("")).into(),
-        "machine_last_report" => result(activity::machine_last_report(&row(args[0].clone()))),
-        "format_clock" => result(activity::format_clock(float(&args[0]))),
-        "format_day" => result(activity::format_day(float(&args[0]))),
-        "day_line" => result(activity::day_line(float(&args[0]), float(&args[1]))),
-        "message_time" => result(activity::message_time(float(&args[0]), float(&args[1]), text(&args[2]))),
-        "usage_partial_first" => result(activity::usage_partial_first(&buckets(&args[0]))),
-        "usage_first_label" => result(activity::usage_first_label(&buckets(&args[0]))),
-        "usage_bucket_progress" => result(activity::usage_bucket_progress(&buckets(&args[0]), py::float_of(&args[1]))),
+        "machine_last_report" => activity::machine_last_report(&row(args[0].clone())).into(),
+        "format_clock" => activity::format_clock(float(&args[0])).into(),
+        "format_day" => activity::format_day(float(&args[0])).into(),
+        "day_line" => activity::day_line(float(&args[0]), float(&args[1])).into(),
+        "message_time" => activity::message_time(float(&args[0]), float(&args[1]), text(&args[2])).into(),
+        "usage_partial_first" => activity::usage_partial_first(&buckets(&args[0])).into(),
+        "usage_first_label" => activity::usage_first_label(&buckets(&args[0])).into(),
+        "usage_bucket_progress" => activity::usage_bucket_progress(&buckets(&args[0]), py::float_of(&args[1])).into(),
         "usage_axis_labels" => {
             let centers: Vec<f64> = list(&args[1]).iter().map(float).collect();
             let layout = AxisLayout {
@@ -159,7 +151,7 @@ fn activity_result(name: &str, args: &[Value]) -> Option<Value> {
             let mut measure = |text: &str| float(&args[4]) * py::char_len(text) as f64;
             let labels = activity::usage_axis_labels(&buckets(&args[0]), &layout, &mut measure);
             let label = |label: activity::AxisLabel| json!([label.index, label.text, label.left]);
-            result(labels.map(|labels| labels.into_iter().map(label).collect::<Value>()))
+            labels.into_iter().map(label).collect()
         }
         "activity_palette" => {
             let color = |key: &str| text(&args[0][key]).to_owned();

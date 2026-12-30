@@ -12,7 +12,6 @@ use super::window::{UsageWindow, call};
 use super::{app_mark, machine_dot, section_heading, silent_text, text};
 use crate::logic::activity_text::{ActivityPalette, activity_app_label};
 use crate::logic::messages::window::px;
-use crate::logic::row::BadReply;
 use crate::logic::usage::number::Number;
 use crate::logic::usage::parts::BarSegment;
 use crate::logic::usage::tables::{
@@ -297,7 +296,7 @@ impl Tables {
     }
 
     /// Each (model, app) row keeps its widgets: a refresh changes their texts and order in place.
-    pub(super) fn render_models(&self, view: &UsageView, look: &Look) -> Result<(), BadReply> {
+    pub(super) fn render_models(&self, view: &UsageView, look: &Look) {
         self.render_model_keys(view, look.scale);
         self.change_model_columns(look);
         let columns = columns(look.metric, look.width);
@@ -309,7 +308,7 @@ impl Tables {
         }
         let mut previous = self.model_heads.borrow().last().cloned();
         for (line, model) in (1..).zip(&view.models) {
-            let (plan, key) = (model_plan(model, view)?, (model.model.clone(), model.app));
+            let (plan, key) = (model_plan(model, view), (model.model.clone(), model.app));
             let known = self.model_rows.borrow().get(&key).cloned();
             let row = known.unwrap_or_else(|| {
                 let row = Rc::new(ModelRow::new(&plan, look));
@@ -342,17 +341,11 @@ impl Tables {
                 previous = Some(widget.clone());
             }
         }
-        Ok(())
     }
 
     /// The top sessions under the machine filter, then the dim Other sessions row. The table is built again only when its numbers, the metric, the
     /// layout, or the colors change.
-    pub(super) fn render_sessions(
-        &self,
-        section: Option<&SessionsSection>,
-        view: &UsageView,
-        look: &Look,
-    ) -> Result<(), BadReply> {
+    pub(super) fn render_sessions(&self, section: Option<&SessionsSection>, view: &UsageView, look: &Look) {
         self.session_section.set_visible(section.is_some());
         for group in &self.column_groups {
             group.widgets().iter().for_each(|widget| group.remove_widget(widget));
@@ -360,12 +353,12 @@ impl Tables {
         let Some(section) = section else {
             self.sessions_key.take();
             self.more_button.take();
-            return Ok(());
+            return;
         };
         let key = Some(SessionsKey::new(section, view, look));
         if *self.sessions_key.borrow() != key {
             self.sessions_key.replace(key);
-            self.build_sessions(section, view, look)?;
+            self.build_sessions(section, view, look);
         }
         // Models keeps its own cells (render_models may add some on each render), so the groups take the current cells each time.
         for grid in [&self.models, &self.sessions] {
@@ -375,17 +368,16 @@ impl Tables {
                 }
             }
         }
-        Ok(())
     }
 
-    fn build_sessions(&self, section: &SessionsSection, view: &UsageView, look: &Look) -> Result<(), BadReply> {
+    fn build_sessions(&self, section: &SessionsSection, view: &UsageView, look: &Look) {
         clear_grid(&self.sessions);
         let columns = columns(look.metric, look.width);
         for (column, cell) in (0..).zip(columns) {
             self.sessions.attach(&table_head(Table::Sessions, *cell, look), column, 0, 1, 1);
         }
         self.more_button.take();
-        for (line, plan) in (1..).zip(session_plans(section, view, look)?) {
+        for (line, plan) in (1..).zip(session_plans(section, view, look)) {
             for (column, cell) in (0..).zip(columns) {
                 let widget = self.session_cell(&plan, *cell, look);
                 if *cell == ranked(look.metric) && !look.width.is_small() {
@@ -395,7 +387,6 @@ impl Tables {
                 self.sessions.attach(&widget, column, line, 1, 1);
             }
         }
-        Ok(())
     }
 
     /// Each row reads as one sentence to a screen reader: only its name has a text for it.
@@ -495,9 +486,10 @@ impl Tables {
             gtk::accessible::Property::Description(c_text(&plan.sentence)),
         ]);
         let weak = button.downgrade();
-        let show = call(&self.this, move |window| match weak.upgrade() {
-            Some(button) => window.more_sessions(&button),
-            None => Ok(()),
+        let show = call(&self.this, move |window| {
+            if let Some(button) = weak.upgrade() {
+                window.more_sessions(&button);
+            }
         });
         button.connect_clicked(move |_| show());
         self.more_button.replace(Some(button.clone()));

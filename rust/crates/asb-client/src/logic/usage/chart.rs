@@ -10,7 +10,6 @@ use crate::logic::activity_text::{
 use crate::logic::curve::{self, Point};
 use crate::logic::py;
 use crate::logic::py::time::local_time;
-use crate::logic::row::BadReply;
 use crate::logic::usage::number::{self, Number};
 use crate::logic::usage::round::NavKey;
 use crate::logic::usage::{Metric, usage_axis, usage_end_label_tops};
@@ -21,13 +20,12 @@ pub const CHART_TOTAL: &str = "asb-total";
 pub const CHART_LABEL: &str = "Usage over time";
 pub const CHART_KEY_WIDTH: f64 = 520.0;
 
-pub fn header_prefix(unit: &str) -> Result<&'static str, BadReply> {
+pub fn header_prefix(unit: &str) -> &'static str {
     match unit {
-        "hour" => Ok("This hour so far"),
-        "day" => Ok("Today so far"),
-        "week" => Ok("This week so far"),
-        "month" => Ok("This month so far"),
-        other => Err(BadReply(format!("KeyError: {}", py::repr_text(other)))),
+        "hour" => "This hour so far",
+        "week" => "This week so far",
+        "month" => "This month so far",
+        _ => "Today so far",
     }
 }
 
@@ -295,31 +293,28 @@ impl ChartState {
         }
     }
 
-    pub fn header(&self) -> Result<String, BadReply> {
-        let progress = usage_bucket_progress(&self.buckets, self.buckets.now_ms)?;
-        let prefix = header_prefix(&self.buckets.unit)?;
-        Ok(if progress.is_empty() { prefix.into() } else { format!("{prefix} · {progress}") })
+    pub fn header(&self) -> String {
+        let progress = usage_bucket_progress(&self.buckets, self.buckets.now_ms);
+        let prefix = header_prefix(&self.buckets.unit);
+        if progress.is_empty() { prefix.into() } else { format!("{prefix} · {progress}") }
     }
 
     pub fn header_lines(
         &self,
         width: f64,
         measure: &mut dyn FnMut(&str, f64, ChartWeight, bool) -> ChartTextSize,
-    ) -> Result<Vec<String>, BadReply> {
-        let text = self.header()?;
+    ) -> Vec<String> {
+        let text = self.header();
         let measured = measure(&text, 11.0 * self.text_scale, ChartWeight::Normal, false).width;
         if f64::from(measured) <= width || !text.contains(" · ") {
-            return Ok(vec![text]);
+            return vec![text];
         }
-        let Some((first, second)) = text.split_once(" · ") else { return Ok(vec![text]) };
-        Ok(vec![first.into(), second.into()])
+        let Some((first, second)) = text.split_once(" · ") else { return vec![text] };
+        vec![first.into(), second.into()]
     }
 
-    pub fn header_width(
-        &self,
-        measure: &mut dyn FnMut(&str, f64, ChartWeight, bool) -> ChartTextSize,
-    ) -> Result<i32, BadReply> {
-        let text = self.header()?;
+    pub fn header_width(&self, measure: &mut dyn FnMut(&str, f64, ChartWeight, bool) -> ChartTextSize) -> i32 {
+        let text = self.header();
         let mut widest = 0;
         for part in text.split(" · ") {
             let width = measure(part, 11.0 * self.text_scale, ChartWeight::Normal, false).width;
@@ -327,16 +322,16 @@ impl ChartState {
                 widest = width;
             }
         }
-        Ok(widest)
+        widest
     }
 
     pub fn set_text_scale(
         &mut self,
         scale: f64,
         viewport: ChartViewport,
-        format: &dyn Fn(f64) -> Result<String, BadReply>,
+        format: &dyn Fn(f64) -> String,
         measure: &mut dyn FnMut(&str, f64, ChartWeight, bool) -> ChartTextSize,
-    ) -> Result<(), BadReply> {
+    ) {
         self.text_scale = scale;
         self.label_height = f64::from(measure("Ag", 11.0 * scale, ChartWeight::Normal, false).height);
         self.top = (self.label_height / 2.0 + CHART_RING).ceil();
@@ -348,9 +343,9 @@ impl ChartState {
     pub fn measure_insets(
         &mut self,
         viewport: ChartViewport,
-        format: &dyn Fn(f64) -> Result<String, BadReply>,
+        format: &dyn Fn(f64) -> String,
         measure: &mut dyn FnMut(&str, f64, ChartWeight, bool) -> ChartTextSize,
-    ) -> Result<(), BadReply> {
+    ) {
         let mut max_axis = 0.0f64;
         for label in &self.axis {
             let width = f64::from(measure(label, 11.0 * self.text_scale, ChartWeight::Normal, false).width);
@@ -365,12 +360,12 @@ impl ChartState {
         if let (Some(last_bar), Some(&last_sum)) = (self.bars.last(), self.sums.last())
             && !self.order.is_empty()
         {
-            let total_text = format(last_sum.float())?;
+            let total_text = format(last_sum.float());
             self.end_texts.push((CHART_TOTAL.into(), format!("Total {total_text}")));
             self.key_values.push((CHART_TOTAL.into(), "Total".into(), total_text));
             for key in &self.order {
                 let label = labels.get(key.as_str()).copied().unwrap_or("");
-                let formatted = format(value_of(last_bar, key).float())?;
+                let formatted = format(value_of(last_bar, key).float());
                 self.end_texts.push((key.clone(), format!("{label} {formatted}")));
                 self.key_values.push((key.clone(), label.into(), formatted));
             }
@@ -384,7 +379,7 @@ impl ChartState {
             })
             .collect();
         if !widths.is_empty() {
-            widths.push(self.header_width(measure)?);
+            widths.push(self.header_width(measure));
         }
         self.right = if let Some(&widest) = widths.iter().max() {
             if self.narrow {
@@ -396,11 +391,7 @@ impl ChartState {
             8.0 * self.text_scale
         };
         self.paths_key = None;
-        self.tip = match self.hover {
-            Some(index) => Some(self.tip_box(index, viewport, format, measure)?),
-            None => None,
-        };
-        Ok(())
+        self.tip = self.hover.and_then(|index| self.tip_box(index, viewport, format, measure));
     }
 
     pub fn key_columns(
@@ -431,36 +422,36 @@ impl ChartState {
         &self,
         width: i32,
         measure: &mut dyn FnMut(&str, f64, ChartWeight, bool) -> ChartTextSize,
-    ) -> Result<f64, BadReply> {
+    ) -> f64 {
         let width_f = f64::from(width);
         if !self.end_texts.is_empty() && width >= 0 && width_f < CHART_KEY_WIDTH * self.text_scale {
             let columns = self.key_columns(width_f, measure);
-            let lines = self.header_lines(width_f - 16.0 * self.text_scale, measure)?.len();
+            let lines = self.header_lines(width_f - 16.0 * self.text_scale, measure).len();
             let rows = self.end_texts.len().div_ceil(columns);
-            return Ok((self.key_top()
+            return (self.key_top()
                 + lines as f64 * self.label_height
                 + 4.0
                 + rows as f64 * self.row_height() as f64
                 + CHART_RING)
-                .ceil());
+                .ceil();
         }
-        Ok(self.height)
+        self.height
     }
 
     /// Handles allocation width change; returns true if `narrow` changed and insets were remeasured.
     pub fn size_allocate(
         &mut self,
         viewport: ChartViewport,
-        format: &dyn Fn(f64) -> Result<String, BadReply>,
+        format: &dyn Fn(f64) -> String,
         measure: &mut dyn FnMut(&str, f64, ChartWeight, bool) -> ChartTextSize,
-    ) -> Result<bool, BadReply> {
+    ) -> bool {
         let narrow = f64::from(viewport.width) < CHART_KEY_WIDTH * self.text_scale;
         if narrow != self.narrow {
             self.narrow = narrow;
-            self.measure_insets(viewport, format, measure)?;
-            Ok(true)
+            self.measure_insets(viewport, format, measure);
+            true
         } else {
-            Ok(false)
+            false
         }
     }
 
@@ -476,9 +467,9 @@ impl ChartState {
         animate: bool,
         has_focus: bool,
         viewport: ChartViewport,
-        format: &dyn Fn(f64) -> Result<String, BadReply>,
+        format: &dyn Fn(f64) -> String,
         measure: &mut dyn FnMut(&str, f64, ChartWeight, bool) -> ChartTextSize,
-    ) -> Result<PendingData, BadReply> {
+    ) -> PendingData {
         let cursor = if has_focus { self.hover } else { None };
         let shown: Option<HashMap<(usize, String), f64>> = if buckets.starts_ms == self.buckets.starts_ms {
             Some(self.targets.keys().map(|(index, key)| ((*index, key.clone()), self.value_y(*index, key))).collect())
@@ -491,7 +482,7 @@ impl ChartState {
         self.sums =
             self.bars.iter().map(|bar| number::sum(self.series.iter().map(|item| value_of(bar, &item.id)))).collect();
         let largest = self.sums.iter().copied().max().unwrap_or(Number::ZERO);
-        let (step, axis) = usage_axis(largest.float(), metric)?;
+        let (step, axis) = usage_axis(largest.float(), metric);
         self.step = step;
         self.axis = axis;
 
@@ -537,8 +528,8 @@ impl ChartState {
         self.order = order;
 
         self.hover = None;
-        self.measure_insets(viewport, format, measure)?;
-        Ok(PendingData { animate, cursor })
+        self.measure_insets(viewport, format, measure);
+        PendingData { animate, cursor }
     }
 
     /// Second half of `set_data`: restores pointer or keyboard hover after the animation has been reset/started.
@@ -546,19 +537,19 @@ impl ChartState {
         &mut self,
         cursor: Option<usize>,
         viewport: ChartViewport,
-        format: &dyn Fn(f64) -> Result<String, BadReply>,
+        format: &dyn Fn(f64) -> String,
         measure: &mut dyn FnMut(&str, f64, ChartWeight, bool) -> ChartTextSize,
-    ) -> Result<bool, BadReply> {
+    ) -> bool {
         if let Some((x, y)) = self.pointer {
             let hit = self.bar_at(x, y, viewport.width);
-            Ok(self.set_hover(hit, viewport, format, measure)?.changed)
+            self.set_hover(hit, viewport, format, measure).changed
         } else if let Some(cursor) = cursor
             && !self.bars.is_empty()
         {
             let target = cursor.min(self.bars.len() - 1);
-            Ok(self.set_hover(Some(target), viewport, format, measure)?.changed)
+            self.set_hover(Some(target), viewport, format, measure).changed
         } else {
-            Ok(false)
+            false
         }
     }
 
@@ -572,14 +563,13 @@ impl ChartState {
         animate: bool,
         has_focus: bool,
         viewport: ChartViewport,
-        format: &dyn Fn(f64) -> Result<String, BadReply>,
+        format: &dyn Fn(f64) -> String,
         measure: &mut dyn FnMut(&str, f64, ChartWeight, bool) -> ChartTextSize,
-    ) -> Result<SetDataOutcome, BadReply> {
-        let pending =
-            self.prepare_data(series, bars, buckets, metric, animate, has_focus, viewport, format, measure)?;
+    ) -> SetDataOutcome {
+        let pending = self.prepare_data(series, bars, buckets, metric, animate, has_focus, viewport, format, measure);
         self.progress = if pending.animate { 0.0 } else { 1.0 };
-        let hover_changed = self.restore_hover(pending.cursor, viewport, format, measure)?;
-        Ok(SetDataOutcome { animate: pending.animate, hover_changed })
+        let hover_changed = self.restore_hover(pending.cursor, viewport, format, measure);
+        SetDataOutcome { animate: pending.animate, hover_changed }
     }
 
     /// Updates `now_ms`. Returns true if the header text changed (and insets were remeasured).
@@ -587,19 +577,19 @@ impl ChartState {
         &mut self,
         now_ms: Option<f64>,
         viewport: ChartViewport,
-        format: &dyn Fn(f64) -> Result<String, BadReply>,
+        format: &dyn Fn(f64) -> String,
         measure: &mut dyn FnMut(&str, f64, ChartWeight, bool) -> ChartTextSize,
-    ) -> Result<bool, BadReply> {
+    ) -> bool {
         if now_ms == self.buckets.now_ms {
-            return Ok(false);
+            return false;
         }
-        let previous = self.header()?;
+        let previous = self.header();
         self.buckets.now_ms = now_ms;
-        if self.header()? != previous {
-            self.measure_insets(viewport, format, measure)?;
-            Ok(true)
+        if self.header() != previous {
+            self.measure_insets(viewport, format, measure);
+            true
         } else {
-            Ok(false)
+            false
         }
     }
 
@@ -630,12 +620,12 @@ impl ChartState {
         width: i32,
         final_pos: bool,
         measure: &mut dyn FnMut(&str, f64, ChartWeight, bool) -> ChartTextSize,
-    ) -> Result<EndLabelTops, BadReply> {
+    ) -> EndLabelTops {
         if self.end_texts.is_empty() || self.narrow {
-            return Ok((Vec::new(), Vec::new(), Vec::new()));
+            return (Vec::new(), Vec::new(), Vec::new());
         }
         let Some(last) = self.bars.len().checked_sub(1) else {
-            return Ok((Vec::new(), Vec::new(), Vec::new()));
+            return (Vec::new(), Vec::new(), Vec::new());
         };
         let keys: Vec<String> = self.end_texts.iter().map(|(key, _)| key.clone()).collect();
         let ends: Vec<f64> = keys
@@ -649,7 +639,7 @@ impl ChartState {
             })
             .collect();
         let height = self.label_height;
-        let header_lines = self.header_lines(self.label_column_width(width), measure)?.len();
+        let header_lines = self.header_lines(self.label_column_width(width), measure).len();
         let top = self.top.max(CHART_RING + header_lines as f64 * height + 4.0);
         let mut tops = usage_end_label_tops(&ends, height, top, self.bottom);
         for (index, &end) in ends.iter().enumerate() {
@@ -664,32 +654,32 @@ impl ChartState {
                 tops[index] = at;
             }
         }
-        Ok((keys, ends, tops))
+        (keys, ends, tops)
     }
 
     pub fn dotted_ends(
         &self,
         width: i32,
         measure: &mut dyn FnMut(&str, f64, ChartWeight, bool) -> ChartTextSize,
-    ) -> Result<bool, BadReply> {
-        let (_keys, ends, tops) = self.end_label_tops(width, true, measure)?;
+    ) -> bool {
+        let (_keys, ends, tops) = self.end_label_tops(width, true, measure);
         let count =
             ends.iter().zip(&tops).filter(|&(&end, &top)| (top + self.label_height / 2.0 - end).abs() >= 6.0).count();
-        Ok(count >= 2)
+        count >= 2
     }
 
     pub fn end_labels(
         &self,
         width: i32,
         measure: &mut dyn FnMut(&str, f64, ChartWeight, bool) -> ChartTextSize,
-    ) -> Result<Vec<EndLabel>, BadReply> {
-        let (keys, _ends, tops) = self.end_label_tops(width, false, measure)?;
+    ) -> Vec<EndLabel> {
+        let (keys, _ends, tops) = self.end_label_tops(width, false, measure);
         if keys.is_empty() {
-            return Ok(Vec::new());
+            return Vec::new();
         }
         let centers = self.centers(width);
         let last_x = centers.last().copied().unwrap_or(0.0);
-        let dotted = self.dotted_ends(width, measure)?;
+        let dotted = self.dotted_ends(width, measure);
         let left = last_x + self.gap() + if dotted { self.dot_room() } else { 0.0 };
         let texts: HashMap<&str, &str> = self.end_texts.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
         let mut out = Vec::with_capacity(keys.len());
@@ -699,24 +689,23 @@ impl ChartState {
             let text_width = measure(text, 11.0 * self.text_scale, weight, false).width;
             out.push(EndLabel { key, text: text.into(), left, top, width: text_width, height: self.label_height });
         }
-        Ok(out)
+        out
     }
 
     pub fn key_entries(
         &self,
         width: i32,
         measure: &mut dyn FnMut(&str, f64, ChartWeight, bool) -> ChartTextSize,
-    ) -> Result<Vec<KeyEntry>, BadReply> {
+    ) -> Vec<KeyEntry> {
         if !self.narrow {
-            return Ok(Vec::new());
+            return Vec::new();
         }
         let inner = self.label_column_width(width);
         let columns = self.key_columns(f64::from(width), measure);
         let row = self.row_height() as f64;
         let entry_width = if columns == 2 { (inner - self.key_gutter()) / 2.0 } else { inner };
-        let top = self.key_top() + self.header_lines(inner, measure)?.len() as f64 * self.label_height + 4.0;
-        let entries = self
-            .key_values
+        let top = self.key_top() + self.header_lines(inner, measure).len() as f64 * self.label_height + 4.0;
+        self.key_values
             .iter()
             .enumerate()
             .map(|(index, (key, name, value))| KeyEntry {
@@ -727,27 +716,26 @@ impl ChartState {
                 top: top + (index / columns) as f64 * row,
                 width: entry_width,
             })
-            .collect();
-        Ok(entries)
+            .collect()
     }
 
     pub fn header_place(
         &self,
         width: i32,
         measure: &mut dyn FnMut(&str, f64, ChartWeight, bool) -> ChartTextSize,
-    ) -> Result<Option<HeaderPlace>, BadReply> {
-        let lines = self.header_lines(self.label_column_width(width), measure)?;
-        let labels = self.end_labels(width, measure)?;
+    ) -> Option<HeaderPlace> {
+        let lines = self.header_lines(self.label_column_width(width), measure);
+        let labels = self.end_labels(width, measure);
         if !labels.is_empty() {
             let min_top = labels.iter().map(|label| label.top).fold(f64::INFINITY, f64::min);
             let last_x = self.centers(width).last().copied().unwrap_or(0.0);
             let top = min_top - 4.0 - lines.len() as f64 * self.label_height;
-            return Ok(Some(HeaderPlace { lines, left: last_x + self.gap(), top }));
+            return Some(HeaderPlace { lines, left: last_x + self.gap(), top });
         }
-        if !self.key_entries(width, measure)?.is_empty() {
-            return Ok(Some(HeaderPlace { lines, left: 8.0 * self.text_scale, top: self.key_top() }));
+        if !self.key_entries(width, measure).is_empty() {
+            return Some(HeaderPlace { lines, left: 8.0 * self.text_scale, top: self.key_top() });
         }
-        Ok(None)
+        None
     }
 
     pub fn bar_at(&self, x: f64, y: f64, width: i32) -> Option<usize> {
@@ -771,17 +759,14 @@ impl ChartState {
         &mut self,
         index: Option<usize>,
         viewport: ChartViewport,
-        format: &dyn Fn(f64) -> Result<String, BadReply>,
+        format: &dyn Fn(f64) -> String,
         measure: &mut dyn FnMut(&str, f64, ChartWeight, bool) -> ChartTextSize,
-    ) -> Result<ChartHoverChange, BadReply> {
+    ) -> ChartHoverChange {
         if index == self.hover {
-            return Ok(ChartHoverChange { changed: false });
+            return ChartHoverChange { changed: false };
         }
         self.hover = index;
-        self.tip = match index {
-            Some(index) => Some(self.tip_box(index, viewport, format, measure)?),
-            None => None,
-        };
+        self.tip = index.and_then(|index| self.tip_box(index, viewport, format, measure));
         self.accessible_label = match &self.tip {
             None => CHART_LABEL.into(),
             Some(tip) => {
@@ -793,7 +778,7 @@ impl ChartState {
                 parts.join(", ")
             }
         };
-        Ok(ChartHoverChange { changed: true })
+        ChartHoverChange { changed: true }
     }
 
     pub fn pointer_motion(
@@ -801,9 +786,9 @@ impl ChartState {
         x: f64,
         y: f64,
         viewport: ChartViewport,
-        format: &dyn Fn(f64) -> Result<String, BadReply>,
+        format: &dyn Fn(f64) -> String,
         measure: &mut dyn FnMut(&str, f64, ChartWeight, bool) -> ChartTextSize,
-    ) -> Result<ChartHoverChange, BadReply> {
+    ) -> ChartHoverChange {
         self.pointer = Some((x, y));
         let hit = self.bar_at(x, y, viewport.width);
         self.set_hover(hit, viewport, format, measure)
@@ -812,9 +797,9 @@ impl ChartState {
     pub fn pointer_leave(
         &mut self,
         viewport: ChartViewport,
-        format: &dyn Fn(f64) -> Result<String, BadReply>,
+        format: &dyn Fn(f64) -> String,
         measure: &mut dyn FnMut(&str, f64, ChartWeight, bool) -> ChartTextSize,
-    ) -> Result<ChartHoverChange, BadReply> {
+    ) -> ChartHoverChange {
         self.pointer = None;
         self.set_hover(None, viewport, format, measure)
     }
@@ -822,13 +807,13 @@ impl ChartState {
     pub fn focus_leave(
         &mut self,
         viewport: ChartViewport,
-        format: &dyn Fn(f64) -> Result<String, BadReply>,
+        format: &dyn Fn(f64) -> String,
         measure: &mut dyn FnMut(&str, f64, ChartWeight, bool) -> ChartTextSize,
-    ) -> Result<ChartHoverChange, BadReply> {
+    ) -> ChartHoverChange {
         if self.pointer.is_none() {
             self.set_hover(None, viewport, format, measure)
         } else {
-            Ok(ChartHoverChange { changed: false })
+            ChartHoverChange { changed: false }
         }
     }
 
@@ -836,12 +821,10 @@ impl ChartState {
         &mut self,
         key: NavKey,
         viewport: ChartViewport,
-        format: &dyn Fn(f64) -> Result<String, BadReply>,
+        format: &dyn Fn(f64) -> String,
         measure: &mut dyn FnMut(&str, f64, ChartWeight, bool) -> ChartTextSize,
-    ) -> Result<Option<ChartHoverChange>, BadReply> {
-        let Some(last) = self.bars.len().checked_sub(1) else {
-            return Ok(None);
-        };
+    ) -> Option<ChartHoverChange> {
+        let last = self.bars.len().checked_sub(1)?;
         let index = match key {
             NavKey::Home => 0,
             NavKey::End => last,
@@ -853,30 +836,29 @@ impl ChartState {
                 }
             }
         };
-        Ok(Some(self.set_hover(Some(index), viewport, format, measure)?))
+        Some(self.set_hover(Some(index), viewport, format, measure))
     }
 
     pub fn tip_box(
         &self,
         index: usize,
         viewport: ChartViewport,
-        format: &dyn Fn(f64) -> Result<String, BadReply>,
+        format: &dyn Fn(f64) -> String,
         measure: &mut dyn FnMut(&str, f64, ChartWeight, bool) -> ChartTextSize,
-    ) -> Result<ChartTip, BadReply> {
-        let bar = self.bars.get(index).ok_or_else(|| BadReply("IndexError: list index out of range".into()))?;
+    ) -> Option<ChartTip> {
+        let bar = self.bars.get(index)?;
         let mut sorted: Vec<&ChartSeries> = self.series.iter().collect();
         sorted.sort_by_key(|item| Reverse(value_of(bar, &item.id)));
         let mut rows: Vec<(String, String, String)> = Vec::with_capacity(sorted.len());
         for item in sorted {
-            let text = format(value_of(bar, &item.id).float())?;
+            let text = format(value_of(bar, &item.id).float());
             rows.push((item.label.clone(), text, item.color.clone()));
         }
-        let full = if index + 1 == self.bars.len() { self.header()? } else { self.full_label(index)? };
+        let full = if index + 1 == self.bars.len() { self.header() } else { self.full_label(index) };
         let size12 = 12.0 * self.text_scale;
         let title_size = measure(&full, size12, ChartWeight::Semibold, false);
-        let total_value =
-            self.sums.get(index).ok_or_else(|| BadReply("IndexError: list index out of range".into()))?.float();
-        let total_text = format(total_value)?;
+        let total_value = self.sums.get(index)?.float();
+        let total_text = format(total_value);
 
         let total_name_w = f64::from(measure("Total", size12, ChartWeight::Normal, false).width);
         let total_val_w = f64::from(measure(&total_text, size12, ChartWeight::Normal, true).width);
@@ -897,7 +879,7 @@ impl ChartState {
             + (self.row_height() * (rows.len() as i64 + 1)) as f64
             + 9.0;
         let centers = self.centers(viewport.width);
-        let x = centers.get(index).copied().ok_or_else(|| BadReply("IndexError: list index out of range".into()))?;
+        let x = *centers.get(index)?;
         let right_side = index + 2 < self.bars.len() && self.plot_right(viewport.width) - x > x - self.left;
         let mut left = if right_side { x + 12.0 } else { x - 12.0 - box_width };
         left = 6.0f64.max(left.min(f64::from(viewport.width) - box_width - 6.0));
@@ -909,7 +891,7 @@ impl ChartState {
         top = py::round_half_even(top * scale) as f64 / scale;
         let box_width = (box_width * scale).ceil() / scale;
         let box_height = (box_height * scale).ceil() / scale;
-        Ok(ChartTip {
+        Some(ChartTip {
             index,
             title: full,
             rows: rows.iter().map(|(label, text, _)| (label.clone(), text.clone())).collect(),
@@ -954,20 +936,19 @@ impl ChartState {
         }
     }
 
-    pub fn full_label(&self, index: usize) -> Result<String, BadReply> {
-        if index == 0 && usage_partial_first(&self.buckets)? {
+    pub fn full_label(&self, index: usize) -> String {
+        if index == 0 && usage_partial_first(&self.buckets) {
             return usage_first_label(&self.buckets);
         }
-        let &ms =
-            self.buckets.starts_ms.get(index).ok_or_else(|| BadReply("IndexError: list index out of range".into()))?;
+        let Some(&ms) = self.buckets.starts_ms.get(index) else { return String::new() };
         match self.buckets.unit.as_str() {
-            "week" => Ok(format!("Week of {}", format_day(ms)?)),
+            "week" => format!("Week of {}", format_day(ms)),
             "month" => {
                 let month = local_time(ms);
                 let name = ACTIVITY_MONTHS.get(month.month as usize).copied().unwrap_or("");
-                Ok(format!("{name} {}", month.year))
+                format!("{name} {}", month.year)
             }
-            "hour" => Ok(format!("{} {}", weekday(ms)?, format_clock(ms)?)),
+            "hour" => format!("{} {}", weekday(ms), format_clock(ms)),
             _ => format_day(ms),
         }
     }
@@ -994,8 +975,8 @@ impl ChartState {
         width: i32,
         accent: &str,
         measure: &mut dyn FnMut(&str, f64, ChartWeight, bool) -> ChartTextSize,
-    ) -> Result<bool, BadReply> {
-        let dotted = self.dotted_ends(width, measure)?;
+    ) -> bool {
+        let dotted = self.dotted_ends(width, measure);
         let key = PathsKey {
             width,
             progress: self.progress,
@@ -1005,13 +986,13 @@ impl ChartState {
             dotted,
         };
         if self.paths_key.as_ref() == Some(&key) {
-            return Ok(false);
+            return false;
         }
         self.paths_key = Some(key);
         self.path_builds += 1;
 
         let centers = self.centers(width);
-        let partial = usage_partial_first(&self.buckets)?;
+        let partial = usage_partial_first(&self.buckets);
         let colors = self.colors(accent);
         let line_keys: Vec<String> = self.lines().into_iter().map(str::to_owned).collect();
 
@@ -1094,7 +1075,7 @@ impl ChartState {
         }
 
         self.cached_paths = ChartPathsPlan { paths, current, first_rings, dots };
-        Ok(true)
+        true
     }
 
     /// Inner edge of the focus ring: plot and drawn label boxes, 6 px out.

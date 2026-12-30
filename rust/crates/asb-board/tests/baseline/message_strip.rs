@@ -18,7 +18,7 @@ fn strip() -> StripState {
     let reply = json!({ "nowMs": FIRST_DAY + 4 * DAY, "messages": messages, "buckets": buckets });
     let mut state = StripState::default();
     state.set_scale(SIZE.text_scale);
-    state.update(&MessagesReply::read(reply.as_object().unwrap()).unwrap()).unwrap();
+    state.update(&MessagesReply::read(reply.as_object().unwrap()));
     state
 }
 
@@ -50,14 +50,14 @@ fn the_cursor_says_its_day_and_how_to_read_its_messages() {
     let mut state = strip();
     // The days stand at 3, 53, and 103 px.
     assert_eq!([0.0, 28.0, 28.1, 106.0].map(|x| state.bucket_at(x, SIZE)), [Some(0), Some(0), Some(1), Some(2)]);
-    assert_eq!(state.tooltip().unwrap(), None);
+    assert_eq!(state.tooltip(), None);
     state.hover = Some(0);
     let tip = "Oct 22: 2 messages, 1 not sent";
-    assert_eq!(state.tooltip().unwrap().unwrap(), format!("{tip}\nClick to read these messages"));
+    assert_eq!(state.tooltip().unwrap(), format!("{tip}\nClick to read these messages"));
     state.is_keyboard = true;
-    assert_eq!(state.tooltip().unwrap().unwrap(), format!("{tip}\nPress Enter to read these messages"));
-    assert_eq!(state.description(0).unwrap(), format!("{tip}. Press Enter to read these messages"));
-    assert_eq!(state.description(1).unwrap(), "Oct 23: 0 messages");
+    assert_eq!(state.tooltip().unwrap(), format!("{tip}\nPress Enter to read these messages"));
+    assert_eq!(state.description(0), format!("{tip}. Press Enter to read these messages"));
+    assert_eq!(state.description(1), "Oct 23: 0 messages");
 }
 
 #[derive(Clone, Debug)]
@@ -79,15 +79,15 @@ impl RowText for Text {
 fn the_name_row_has_the_first_and_the_last_day_and_a_caption_when_it_fits() {
     let (state, make) = (strip(), |text: &str| Text(text.into()));
     let wide = StripSize { width: 400, ..SIZE };
-    let row = state.names(wide, make).unwrap();
+    let row = state.names(wide, make);
     let ends: Vec<_> = row.ends.iter().map(|(text, x)| (text.0.as_str(), *x)).collect();
     assert_eq!(ends, [("Oct 22", 0.0), ("Oct 24", 370.0)]);
     assert_eq!((row.caption[0].0.0.as_str(), row.caption.len(), row.dot_x.is_some()), ("per day", 3, true));
     // The part with the not-sent dot goes first, and then the caption.
-    let row = state.names(StripSize { width: 140, ..SIZE }, make).unwrap();
+    let row = state.names(StripSize { width: 140, ..SIZE }, make);
     assert_eq!((row.caption.len(), row.dot_x), (1, None));
-    assert!(state.names(SIZE, make).unwrap().caption.is_empty());
+    assert!(state.names(SIZE, make).caption.is_empty());
     // The text of the cursor takes the place of the names when it needs it.
-    assert_eq!(state.hover_names(0, wide, make).unwrap().ends.len(), 2);
-    assert!(state.hover_names(0, SIZE, make).unwrap().ends.is_empty());
+    assert_eq!(state.hover_names(0, wide, make).ends.len(), 2);
+    assert!(state.hover_names(0, SIZE, make).ends.is_empty());
 }

@@ -19,7 +19,7 @@ use serde_json::Value;
 use super::activity_text::{ACTIVITY_APPS, ACTIVITY_STATUS_LABELS, ACTIVITY_STATUSES};
 use super::py;
 use super::py::time::local_day;
-use super::row::{BadReply, Row, RowRead};
+use super::row::{Row, RowRead};
 
 pub const MESSAGE_SEATS: usize = 12;
 const MESSAGE_ARRIVAL_MS: f64 = 120_000.0;
@@ -27,35 +27,19 @@ pub const MESSAGE_THREAD_LIMIT: usize = 60;
 /// The start of the ID of the seat for the sessions of a machine that are not cards. The machine ID follows.
 pub const UNKNOWN_SEAT: &str = "unknown:";
 
-pub(super) fn needed<'a, T>(row: &'a Row, key: &str, read: impl FnOnce(&'a Value) -> Option<T>) -> Result<T, BadReply> {
-    let value = row.get(key).ok_or_else(|| BadReply(format!("KeyError: {}", py::repr_text(key))))?;
-    read(value).ok_or_else(|| BadReply(format!("TypeError: {}", py::repr_text(key))))
+/// The text of a key that a row needs. The windows skip a row without it.
+pub(super) fn needed_text(row: &Row, key: &str) -> Option<String> {
+    row.get(key)?.as_str().map(str::to_owned)
 }
 
-pub(super) fn needed_text(row: &Row, key: &str) -> Result<String, BadReply> {
-    needed(row, key, Value::as_str).map(str::to_owned)
-}
-
-pub(super) fn needed_number(row: &Row, key: &str) -> Result<f64, BadReply> {
-    needed(row, key, py::float_of)
-}
-
-/// The objects of a list. A missing or empty value is an empty list.
-pub(super) fn objects(value: Option<&Value>) -> Result<impl Iterator<Item = &Row>, BadReply> {
-    let items = match value {
-        Some(Value::Array(items)) => items.as_slice(),
-        Some(value) if py::truthy(value) => return Err(BadReply("TypeError: not a list".into())),
-        _ => &[],
-    };
-    let objects: Option<Vec<&Row>> = items.iter().map(Value::as_object).collect();
-    objects.map(Vec::into_iter).ok_or_else(|| BadReply("TypeError: not an object".into()))
+/// The objects of a list; another value has none.
+pub(super) fn objects(value: Option<&Value>) -> impl Iterator<Item = &Row> {
+    value.and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_object)
 }
 
 /// The numbers of a list, for example the starts of the buckets.
-pub(super) fn numbers(value: Option<&Value>) -> Result<Vec<f64>, BadReply> {
-    let items = value.and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
-    let numbers: Option<Vec<f64>> = items.iter().map(py::float_of).collect();
-    numbers.ok_or_else(|| BadReply("TypeError: not a number".into()))
+pub(super) fn numbers(value: Option<&Value>) -> Vec<f64> {
+    value.and_then(Value::as_array).into_iter().flatten().filter_map(py::float_of).collect()
 }
 
 /// The group of a message in the reply. The number of a variant is its index in the lists of the states.
@@ -94,8 +78,12 @@ pub struct Machine {
 }
 
 impl Machine {
-    fn read(row: &Row) -> Result<Self, BadReply> {
-        Ok(Self { id: needed_text(row, "machineId")?, name: row.text("name").into(), state: row.text("state").into() })
+    fn read(row: &Row) -> Option<Self> {
+        Some(Self {
+            id: needed_text(row, "machineId")?,
+            name: row.text("name").into(),
+            state: row.text("state").into(),
+        })
     }
 
     pub fn is_offline(&self) -> bool {
@@ -116,13 +104,13 @@ pub struct Seat {
 }
 
 impl Seat {
-    fn read(row: &Row) -> Result<Self, BadReply> {
-        Ok(Self {
+    fn read(row: &Row) -> Option<Self> {
+        Some(Self {
             id: needed_text(row, "id")?,
             title: row.text("title").into(),
             app: row.text("app").into(),
             machine_id: row.get("machineId").and_then(Value::as_str).map(str::to_owned),
-            order: if row.contains_key("order") { needed_number(row, "order")? } else { 0.0 },
+            order: row.millis("order").unwrap_or(0.0),
             labels: Vec::new(),
         })
     }
@@ -147,12 +135,12 @@ pub struct Message {
 }
 
 impl Message {
-    fn read(row: &Row) -> Result<Self, BadReply> {
-        Ok(Self {
+    fn read(row: &Row) -> Option<Self> {
+        Some(Self {
             id: needed_text(row, "id")?,
             from: needed_text(row, "from")?,
             to: needed_text(row, "to")?,
-            at_ms: needed_number(row, "atMs")?,
+            at_ms: row.millis("atMs")?,
             is_int_time: row.get("atMs").is_some_and(py::is_int),
             status: Status::of(row.text("status")),
             reason: row.text("reason").into(),
@@ -163,8 +151,8 @@ impl Message {
     }
 
     /// The messages of a reply of a report or a thread
-    pub fn read_all(reply: &Row) -> Result<Vec<Self>, BadReply> {
-        objects(reply.get("messages"))?.map(Self::read).collect()
+    pub fn read_all(reply: &Row) -> Vec<Self> {
+        objects(reply.get("messages")).filter_map(Self::read).collect()
     }
 
     pub fn is_between(&self, a: &str, b: &str) -> bool {
@@ -186,17 +174,17 @@ pub struct MessagesReply {
 }
 
 impl MessagesReply {
-    pub fn read(reply: &Row) -> Result<Self, BadReply> {
+    pub fn read(reply: &Row) -> Self {
         let empty = Row::new();
         let buckets = reply.get("buckets").and_then(Value::as_object).unwrap_or(&empty);
-        Ok(Self {
+        Self {
             now_ms: reply.millis("nowMs"),
-            machines: objects(reply.get("machines"))?.map(Machine::read).collect::<Result<_, _>>()?,
-            seats: objects(reply.get("seats"))?.map(Seat::read).collect::<Result<_, _>>()?,
-            messages: Message::read_all(reply)?,
+            machines: objects(reply.get("machines")).filter_map(Machine::read).collect(),
+            seats: objects(reply.get("seats")).filter_map(Seat::read).collect(),
+            messages: Message::read_all(reply),
             unit: buckets.get("unit").and_then(Value::as_str).unwrap_or("hour").into(),
-            starts: numbers(buckets.get("startsMs"))?,
-        })
+            starts: numbers(buckets.get("startsMs")),
+        }
     }
 }
 
@@ -491,10 +479,9 @@ pub struct ReplyKey<'a> {
     rest: [Option<&'a Value>; 3],
 }
 
-/// An error for an impossible `nowMs`.
-pub fn message_reply_key(reply: &Row) -> Result<ReplyKey<'_>, BadReply> {
+pub fn message_reply_key(reply: &Row) -> ReplyKey<'_> {
     let machines = reply.get("machines").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
-    Ok(ReplyKey {
+    ReplyKey {
         period: reply.get("period"),
         day: local_day(reply.millis("nowMs").unwrap_or(0.0)),
         machines: machines
@@ -502,7 +489,7 @@ pub fn message_reply_key(reply: &Row) -> Result<ReplyKey<'_>, BadReply> {
             .map(|machine| ["machineId", "name", "state"].map(|key| machine.get(key).filter(|value| !value.is_null())))
             .collect(),
         rest: ["seats", "messages", "truncated"].map(|key| reply.get(key)),
-    })
+    }
 }
 
 /// The messages of `reply` that `previous` did not have and that are at most 120 s old; none for the first reply.

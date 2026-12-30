@@ -3,10 +3,9 @@
 use super::buckets::message_time_name;
 use super::round_table::HighlightState;
 use super::threads::{End, Thread, message_end_title, message_next_period, message_status_label, message_thread};
-use super::window::{no_reply, period_name, seat_title};
+use super::window::{period_name, seat_title};
 use super::{Message, MessagesReply, MessagesView, Pair, Seat, Status, message_app};
 use crate::logic::activity_text::{activity_app_label, format_count, message_time};
-use crate::logic::row::BadReply;
 
 /// A line of the center, from the top
 #[derive(Debug, PartialEq)]
@@ -71,8 +70,7 @@ fn failure(count: usize) -> Option<String> {
 /// What the center reads
 pub struct Center<'a> {
     pub view: &'a MessagesView,
-    /// `None` between a new period and its first reply
-    pub reply: Option<&'a MessagesReply>,
+    pub reply: &'a MessagesReply,
     pub period: &'a str,
     /// The time of this PC
     pub clock_ms: f64,
@@ -82,23 +80,17 @@ pub struct Center<'a> {
 
 impl Center<'_> {
     /// An open thread owns the center. Then come the chord and the seat under the pointer or the keyboard, the newest message, and the empty page.
-    /// An error keeps the lines before it, as in 1.26.0.
-    pub fn add_lines(
-        &self,
-        thread: Option<&Thread>,
-        state: &HighlightState,
-        lines: &mut Vec<Line>,
-    ) -> Result<(), BadReply> {
+    pub fn add_lines(&self, thread: Option<&Thread>, state: &HighlightState, lines: &mut Vec<Line>) {
         let (chord, seat) = match thread {
             Some(Thread::All) => {
-                let head = message_thread(&self.reply()?.messages, &self.view.seats, &Thread::All, None)?;
+                let head = message_thread(&self.reply.messages, &self.view.seats, &Thread::All, None);
                 lines.extend([Line::Head(head.route, None), text(head.counts, "asb-msg-small")]);
-                return Ok(());
+                return;
             }
             Some(Thread::Time(start, end)) => return self.add_time(*start, *end, lines),
             Some(Thread::Status(status)) => {
                 lines.extend(self.status(*status));
-                return Ok(());
+                return;
             }
             Some(Thread::Session(id)) => (None, Some(id)),
             Some(Thread::Pair(key)) => (Some(key), None),
@@ -106,7 +98,7 @@ impl Center<'_> {
         };
         if let Some(pair) = chord.and_then(|key| self.view.pair(key)) {
             lines.extend(self.pair(pair));
-            return Ok(());
+            return;
         }
         if let Some((id, seat)) =
             seat.and_then(|id| Some((id, self.view.seats.get(id)?))).filter(|(id, _)| !id.is_empty())
@@ -115,25 +107,17 @@ impl Center<'_> {
         }
         match self.view.recent.first() {
             Some(message) => self.add_newest(message, lines),
-            None => {
-                lines.extend(self.empty());
-                Ok(())
-            }
+            None => lines.extend(self.empty()),
         }
     }
 
-    fn reply(&self) -> Result<&MessagesReply, BadReply> {
-        self.reply.ok_or_else(no_reply)
-    }
-
-    fn add_time(&self, start: f64, end: f64, lines: &mut Vec<Line>) -> Result<(), BadReply> {
-        let reply = self.reply()?;
+    fn add_time(&self, start: f64, end: f64, lines: &mut Vec<Line>) {
+        let reply = self.reply;
         let is_inside = |message: &&Message| start <= message.at_ms && message.at_ms < end;
         let messages: Vec<Message> = reply.messages.iter().filter(is_inside).cloned().collect();
-        let name = message_time_name((start, end), reply.now_ms, true)?;
-        let counts = message_thread(&messages, &self.view.seats, &Thread::All, None)?.counts;
+        let name = message_time_name((start, end), reply.now_ms, true);
+        let counts = message_thread(&messages, &self.view.seats, &Thread::All, None).counts;
         lines.extend([Line::Head(name, None), text(counts, "asb-msg-small")]);
-        Ok(())
     }
 
     fn status(&self, status: Status) -> Vec<Line> {
@@ -155,14 +139,14 @@ impl Center<'_> {
         lines
     }
 
-    fn add_session(&self, id: &str, seat: &Seat, lines: &mut Vec<Line>) -> Result<(), BadReply> {
+    fn add_session(&self, id: &str, seat: &Seat, lines: &mut Vec<Line>) {
         let view = self.view;
         let machine = view.machines.iter().find(|machine| Some(&machine.id) == seat.machine_id.as_ref());
         let machine = machine.map_or("", |machine| &machine.name);
         let app = activity_app_label(message_app(Some(seat)));
         lines.push(text(seat_title(view, id), "asb-msg-c-name"));
         lines.push(dim_text(format!("{app} · {machine}"), "asb-msg-small"));
-        let messages = &self.reply()?.messages;
+        let messages = &self.reply.messages;
         let not_sent = |end: fn(&Message) -> &String| {
             messages.iter().filter(|message| message.status == Status::NotSent && end(message) == id).count()
         };
@@ -171,22 +155,20 @@ impl Center<'_> {
             figure("Outgoing", counts.sent, not_sent(|message| &message.from)),
             figure("Incoming", counts.received, not_sent(|message| &message.to)),
         ]));
-        Ok(())
     }
 
-    fn add_newest(&self, message: &Message, lines: &mut Vec<Line>) -> Result<(), BadReply> {
+    fn add_newest(&self, message: &Message, lines: &mut Vec<Line>) {
         let view = self.view;
         let title = |end| message_end_title(message, end, &view.seats);
         lines.push(dim_text("Newest message", "asb-msg-tiny"));
         lines.push(Line::Route(format!("{} →\u{a0}{}", title(End::From), title(End::To))));
-        let now_ms = self.reply()?.now_ms.filter(|time| *time != 0.0).unwrap_or(self.clock_ms);
+        let now_ms = self.reply.now_ms.filter(|time| *time != 0.0).unwrap_or(self.clock_ms);
         lines.push(Line::Newest {
-            when: message_time(message.at_ms, now_ms, self.period)?,
+            when: message_time(message.at_ms, now_ms, self.period),
             label: message_status_label(message, &view.seats, &view.machines),
             status: message.status,
         });
         lines.push(Line::Hint);
-        Ok(())
     }
 
     fn empty(&self) -> Vec<Line> {

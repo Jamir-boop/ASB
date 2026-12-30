@@ -3,14 +3,8 @@
 use std::ffi::OsStr;
 
 use asb_board::logic::activity_text::{
-    self, AxisLayout, Buckets, machine_hue, machine_last_report, machine_state_text, usage_axis_labels,
-    usage_bucket_progress, usage_partial_first,
+    self, Buckets, machine_hue, machine_last_report, machine_state_text, usage_bucket_progress,
 };
-use asb_board::logic::cards::times::{local_clock_text, local_end_text};
-use asb_board::logic::messages::buckets::{Bucket, message_bucket_end, message_bucket_name, message_bucket_tip};
-use asb_board::logic::messages::threads::{Thread, message_thread};
-use asb_board::logic::messages::{MessagesReply, message_reply_key};
-use asb_board::logic::py;
 use asb_core::js;
 use serde_json::json;
 
@@ -48,15 +42,15 @@ fn utc(year: i64, month: i64, day: i64, hour: i64, minute: i64) -> f64 {
 }
 
 fn format_clock(ms: f64) -> String {
-    activity_text::format_clock(ms).unwrap()
+    activity_text::format_clock(ms)
 }
 
 fn format_day(ms: f64) -> String {
-    activity_text::format_day(ms).unwrap()
+    activity_text::format_day(ms)
 }
 
 fn day_line(ms: f64, now_ms: f64) -> String {
-    activity_text::day_line(ms, now_ms).unwrap()
+    activity_text::day_line(ms, now_ms)
 }
 
 fn make_buckets(unit: &str, starts_ms: &[f64], first_ms: Option<f64>) -> Buckets {
@@ -91,8 +85,7 @@ fn machines() {
     assert_eq!(states, ["Local", "Connected", "Offline"]);
     in_zone("UTC", "local_time::machines", || {
         let at = utc(2026, 10, 25, 14, 30);
-        let report =
-            |state: &str, at: f64| machine_last_report(&row(json!({ "state": state, "lastReportAtMs": at }))).unwrap();
+        let report = |state: &str, at: f64| machine_last_report(&row(json!({ "state": state, "lastReportAtMs": at })));
         assert_eq!([report("online", at), report("offline", 0.0)], ["", ""]);
         assert_eq!(report("offline", at), "Last report Oct 25, 14:30");
     });
@@ -102,10 +95,10 @@ fn machines() {
 fn message_time() {
     in_zone("UTC", "local_time::message_time", || {
         let now = utc(2026, 10, 26, 16, 40);
-        assert_eq!(activity_text::message_time(utc(2026, 10, 26, 16, 28), now, "24h").unwrap(), "16:28");
-        assert_eq!(activity_text::message_time(utc(2026, 10, 25, 23, 5), now, "24h").unwrap(), "23:05");
+        assert_eq!(activity_text::message_time(utc(2026, 10, 26, 16, 28), now, "24h"), "16:28");
+        assert_eq!(activity_text::message_time(utc(2026, 10, 25, 23, 5), now, "24h"), "23:05");
         for period in ["7d", "30d"] {
-            let time = |day| activity_text::message_time(utc(2026, 10, day, 9, 12), now, period).unwrap();
+            let time = |day| activity_text::message_time(utc(2026, 10, day, 9, 12), now, period);
             assert_eq!([26, 25, 20, 19].map(time), ["09:12", "Sun 09:12", "Tue 09:12", "Oct 19 09:12"]);
         }
     });
@@ -127,19 +120,16 @@ fn the_current_bucket_names_its_running_part() {
             ("month", month, afternoon, "day 26 of 31"),
             ("month", utc(2026, 2, 1, 0, 0), utc(2026, 2, 3, 0, 0), "day 3 of 28"),
         ] {
-            assert_eq!(
-                usage_bucket_progress(&make_buckets(unit, &[start - 1.0, start], None), Some(now)).unwrap(),
-                expected
-            );
+            assert_eq!(usage_bucket_progress(&make_buckets(unit, &[start - 1.0, start], None), Some(now)), expected);
         }
-        assert_eq!(usage_bucket_progress(&make_buckets("week", &[], None), Some(hour)).unwrap(), "");
-        assert_eq!(usage_bucket_progress(&make_buckets("week", &[hour], None), None).unwrap(), "");
+        assert_eq!(usage_bucket_progress(&make_buckets("week", &[], None), Some(hour)), "");
+        assert_eq!(usage_bucket_progress(&make_buckets("week", &[hour], None), None), "");
     });
     // Daylight saving days: 23 hours in spring and 25 in autumn (local time).
     in_zone("CET-1CEST,M3.5.0,M10.5.0/3", NAME, || {
         let progress = |month: i64, day, elapsed: f64| {
             let start = js::local_ms(2026, month - 1, day, 0, 0, 0, 0) as f64;
-            usage_bucket_progress(&make_buckets("day", &[start], None), Some(start + elapsed)).unwrap()
+            usage_bucket_progress(&make_buckets("day", &[start], None), Some(start + elapsed))
         };
         assert_eq!(progress(3, 29, 5.0 * 3_600_000.0), "hour 6 of 23");
         assert_eq!(progress(10, 25, 24.0 * 3_600_000.0 + 1.0), "hour 25 of 25");

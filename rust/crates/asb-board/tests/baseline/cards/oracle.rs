@@ -1,24 +1,19 @@
 //! The card logic against `fixtures/board-cards.json`.
 
-use std::collections::{HashMap, HashSet};
-#[cfg(unix)]
-use std::path::Path;
+use std::collections::HashMap;
 use std::sync::LazyLock;
 
-use asb_board::logic::cards::bridge::{machine_bridge_line, profile_subtitle};
 use asb_board::logic::cards::copy::*;
 use asb_board::logic::cards::ellipsis::{card_title, ellipsis_cut};
 use asb_board::logic::cards::motion::{
     CardMotion, column_moves, glide_epsilon, motion_offsets, number_key, number_key_rows, panel_place, popover_shift,
 };
 use asb_board::logic::cards::source_form::{SourceForm, source_edit_values, source_form_body, source_revision};
-use asb_board::logic::cards::start::{StartClocks, first_cards_ms};
 use asb_board::logic::cards::times::*;
 use asb_board::logic::cards::*;
 use asb_board::logic::colors::*;
 use asb_board::logic::filters::*;
 use asb_board::logic::layout_file::*;
-use asb_board::logic::light::*;
 use asb_board::logic::pets::*;
 use asb_board::logic::py;
 use asb_board::logic::row::Row;

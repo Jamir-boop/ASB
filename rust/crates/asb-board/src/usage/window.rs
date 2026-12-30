@@ -14,13 +14,13 @@ use super::tables::Tables;
 use super::{app_mark, machine_dot, section_heading, silent_text, text};
 use crate::activity::window::{ActivitySpec, ActivityStart, ActivityWindow, ActivityWindowImpl, EscapeCursor};
 use crate::logic::activity_text::{ActivityPalette, Buckets, MACHINE_HUES, USAGE_PERIODS, activity_app_label};
-use crate::logic::messages::window::{breakpoints, no_reply, px};
-use crate::logic::row::{BadReply, Row, RowRead};
+use crate::logic::messages::window::{breakpoints, px};
+use crate::logic::row::{Row, RowRead};
 use crate::logic::usage::window::{
     ChartKey, ChipKey, Look, PageLayout, RowPlan, SCAN_NOTE, ShownView, Split, TotalsPlan, Width, app_class,
     chart_bars, chart_series, chart_title, chip, chip_tooltip, empty_title, has_records, is_same_but_time, machine_ids,
-    machines_on, no_view, open_folds, overview_rows, palette_css, prices_of, reply_machines, ring_plan, ring_tooltip,
-    scan_plan, totals_plan,
+    machines_on, open_folds, overview_rows, palette_css, prices_of, reply_machines, ring_plan, ring_tooltip, scan_plan,
+    totals_plan,
 };
 use crate::logic::usage::{
     Metric, SessionsSection, USAGE_PART_LABELS, USAGE_PARTS, USAGE_SESSION_ROWS, UsageReply, usage_sessions,
@@ -56,18 +56,13 @@ const FIGURES: [(&str, &str); 3] = [
     ),
 ];
 
-/// The work for a callback of a widget, while the window is there. An error only ends this callback.
-pub(super) fn call(
-    this: &Weak<UsageWindow>,
-    work: impl Fn(&UsageWindow) -> Result<(), BadReply> + 'static,
-) -> impl Fn() + 'static {
+/// The work for a callback of a widget, while the window is there
+pub(super) fn call(this: &Weak<UsageWindow>, work: impl Fn(&UsageWindow) + 'static) -> impl Fn() + 'static {
     let this = this.clone();
     move || {
         guard((), || {
-            if let Some(window) = this.upgrade()
-                && let Err(error) = work(&window)
-            {
-                print_error(error);
+            if let Some(window) = this.upgrade() {
+                work(&window);
             }
         });
     }
@@ -213,7 +208,7 @@ fn conditions(scale: f64) -> [adw::BreakpointCondition; 2] {
 fn linked_toggles(
     this: &Weak<UsageWindow>,
     texts: [(&str, &str); 2],
-    choose: fn(&UsageWindow, usize) -> Result<(), BadReply>,
+    choose: fn(&UsageWindow, usize),
 ) -> (LinkedBox, [gtk::ToggleButton; 2]) {
     let linked = LinkedBox::new();
     linked.set_valign(gtk::Align::Center);
@@ -323,7 +318,6 @@ impl EmptyPage {
             if let Err(error) = window.base.set_period("all") {
                 print_error(error);
             }
-            Ok(())
         });
         all_time.connect_clicked(move |_| show());
         root.append(&all_time);
@@ -684,20 +678,17 @@ impl UsageWindow {
 
     fn connect(&self) {
         let base = &self.base;
-        let changed = self.call(|window| {
-            window.state_controls();
-            Ok(())
-        });
+        let changed = self.call(Self::state_controls);
         base.stack.connect_visible_child_name_notify(move |_| changed());
         // Ctrl+T switches Cost and Tokens, Ctrl+B By app and By machine, while their toggles are sensitive.
         let switch = self.call(|window| {
-            window.set_metric(if window.metric.get() == Metric::Cost { Metric::Tokens } else { Metric::Cost })
+            window.set_metric(if window.metric.get() == Metric::Cost { Metric::Tokens } else { Metric::Cost });
         });
         let button = self.toolbar.metrics[0].downgrade();
         let is_sensitive = move || button.upgrade().is_some_and(|button| button.get_sensitive());
         base.add_window_shortcut("<Control>t", switch, Some(Box::new(is_sensitive)));
         let switch = self.call(|window| {
-            window.set_split(if window.split.get() == Split::App { Split::Machine } else { Split::App })
+            window.set_split(if window.split.get() == Split::App { Split::Machine } else { Split::App });
         });
         let this = self.this.clone();
         let has_chart = move || {
@@ -719,7 +710,7 @@ impl UsageWindow {
         base.apply_current_palette();
     }
 
-    fn call(&self, work: impl Fn(&Self) -> Result<(), BadReply> + 'static) -> impl Fn() + 'static {
+    fn call(&self, work: impl Fn(&Self) + 'static) -> impl Fn() + 'static {
         call(&self.this, work)
     }
 
@@ -758,39 +749,39 @@ impl UsageWindow {
         self.toolbar.filter.set_sensitive(is_on);
     }
 
-    pub fn set_metric(&self, metric: Metric) -> Result<(), BadReply> {
+    pub fn set_metric(&self, metric: Metric) {
         if metric == self.metric.replace(metric) {
-            return Ok(());
+            return;
         }
         self.toolbar.metrics[usize::from(metric == Metric::Tokens)].set_active(true);
-        self.render_view()
+        self.render_view();
     }
 
-    pub fn set_split(&self, split: Split) -> Result<(), BadReply> {
+    pub fn set_split(&self, split: Split) {
         if split == self.split.replace(split) {
-            return Ok(());
+            return;
         }
         self.page.splits[usize::from(split == Split::Machine)].set_active(true);
         // Only the chart series change.
-        let Some(data) = self.base.data() else { return Ok(()) };
-        let shown = self.view.borrow().clone().ok_or_else(no_view)?;
-        self.render_chart(&data, &shown)
+        if let (Some(data), Some(shown)) = (self.base.data(), self.shown_view()) {
+            self.render_chart(&data, &shown);
+        }
     }
 
-    fn show_all_machines(&self) -> Result<(), BadReply> {
+    fn show_all_machines(&self) {
         self.machines_off.take();
-        self.render_view()
+        self.render_view();
     }
 
-    fn machines_on(&self, data: &Row) -> Result<BTreeSet<String>, BadReply> {
-        Ok(machines_on(machine_ids(data)?, &self.machines_off.borrow()))
+    fn machines_on(&self, data: &Row) -> BTreeSet<String> {
+        machines_on(machine_ids(data), &self.machines_off.borrow())
     }
 
-    fn toggle_machine(&self, id: &str) -> Result<(), BadReply> {
-        let data = self.base.data().ok_or_else(no_view)?;
-        let on = usage_toggle(&self.machines_on(&data)?, id);
-        self.machines_off.replace(machine_ids(&data)?.difference(&on).cloned().collect());
-        self.render_view()
+    fn toggle_machine(&self, id: &str) {
+        let Some(data) = self.base.data() else { return };
+        let on = usage_toggle(&self.machines_on(&data), id);
+        self.machines_off.replace(machine_ids(&data).difference(&on).cloned().collect());
+        self.render_view();
     }
 
     // Layout.
@@ -806,10 +797,10 @@ impl UsageWindow {
         }
     }
 
-    fn breakpoint_changed(&self) -> Result<(), BadReply> {
+    fn breakpoint_changed(&self) {
         self.width.set(self.breakpoint_name());
         self.layout_content();
-        self.render_view()
+        self.render_view();
     }
 
     fn layout_content(&self) {
@@ -852,18 +843,13 @@ impl UsageWindow {
     }
 
     // Data.
-    fn usage_reply(&self, data: &Row) -> Result<Rc<UsageReply>, BadReply> {
-        if let Some(reply) = &*self.reply.borrow() {
-            return Ok(reply.clone());
-        }
-        let reply = Rc::new(UsageReply::read(data)?);
-        self.reply.replace(Some(reply.clone()));
-        Ok(reply)
+    fn usage_reply(&self, data: &Row) -> Rc<UsageReply> {
+        self.reply.borrow_mut().get_or_insert_with(|| Rc::new(UsageReply::read(data))).clone()
     }
 
-    fn render_chips(&self, data: &Row, on: &BTreeSet<String>) -> Result<(), BadReply> {
+    fn render_chips(&self, data: &Row, on: &BTreeSet<String>) {
         let toolbar = &self.toolbar;
-        let machines = reply_machines(data)?;
+        let machines = reply_machines(data);
         let (total, count) = (machines.len(), on.len());
         let is_filtered = count < total;
         let shown = if is_filtered { format!("Machines: {count} of {total} shown") } else { String::new() };
@@ -880,13 +866,8 @@ impl UsageWindow {
             self.chip_key.replace(key);
             remove_children(&toolbar.chips);
             self.chips.take();
-            let mut checks = Vec::with_capacity(total);
-            let built = machines.iter().enumerate().try_for_each(|(index, machine)| {
-                checks.push(self.new_chip(index, machine)?);
-                Ok(())
-            });
-            self.chips.replace(Rc::new(checks));
-            built?;
+            let checks = machines.iter().enumerate().map(|(index, machine)| self.new_chip(index, machine));
+            self.chips.replace(Rc::new(checks.collect()));
         }
         let checks = self.chips.borrow().clone();
         for chip in checks.iter() {
@@ -899,13 +880,12 @@ impl UsageWindow {
             let tooltip = if is_last { "Keep one machine" } else { &chip.tooltip };
             chip.button.set_tooltip_text(Some(tooltip).filter(|text| !text.is_empty()));
         }
-        Ok(())
     }
 
     /// A check per machine: checked means shown.
-    fn new_chip(&self, index: usize, machine: &Row) -> Result<ChipCheck, BadReply> {
-        let (plan, scale) = (chip(machine)?, self.base.text_scale());
-        let tooltip = chip_tooltip(machine)?;
+    fn new_chip(&self, index: usize, machine: &Row) -> ChipCheck {
+        let (plan, scale) = (chip(machine), self.base.text_scale());
+        let tooltip = chip_tooltip(machine);
         let button = gtk::CheckButton::builder().valign(gtk::Align::Center).halign(gtk::Align::Fill).build();
         button.add_css_class("asb-usage-check");
         let inner = line(px(scale, 6));
@@ -920,10 +900,14 @@ impl UsageWindow {
         set_accessible_label(&button, &plan.spoken);
         let (id, is_ready) = (plan.id.clone(), Rc::new(Cell::new(false)));
         let is_shown = is_ready.clone();
-        let toggle = self.call(move |window| if is_shown.get() { window.toggle_machine(&id) } else { Ok(()) });
+        let toggle = self.call(move |window| {
+            if is_shown.get() {
+                window.toggle_machine(&id);
+            }
+        });
         button.connect_toggled(move |_| toggle());
         self.toolbar.chips.append(&button);
-        Ok(ChipCheck { id: plan.id, button, tooltip, is_ready })
+        ChipCheck { id: plan.id, button, tooltip, is_ready }
     }
 
     /// One key per app of the outer ring, in its order: the app dot and name.
@@ -960,10 +944,10 @@ impl UsageWindow {
         self.key_apps.replace(key);
     }
 
-    fn render_view(&self) -> Result<(), BadReply> {
-        let Some(data) = self.base.data() else { return Ok(()) };
-        let on = self.machines_on(&data)?;
-        self.render_chips(&data, &on)?;
+    fn render_view(&self) {
+        let Some(data) = self.base.data() else { return };
+        let on = self.machines_on(&data);
+        self.render_chips(&data, &on);
         let (page, empty, is_empty) = (&self.page, &self.empty, !has_records(&data));
         page.scroll.set_visible(!is_empty);
         empty.root.set_visible(is_empty);
@@ -972,47 +956,46 @@ impl UsageWindow {
         empty.title.set_label(&empty_title(&period, self.base.spec.periods));
         empty.all_time.set_visible(period != "all");
 
-        let (reply, metric) = (self.usage_reply(&data)?, self.metric.get());
-        let view = usage_view(&reply, &on, metric)?;
+        let (reply, metric) = (self.usage_reply(&data), self.metric.get());
+        let view = usage_view(&reply, &on, metric);
         let palette = self.base.palette();
         let look = self.look(&palette);
         let is_scanning = !scan_plan(&data).text.is_empty();
-        let ring = ring_plan(&view, &palette, is_scanning, reply_machines(&data)?.len(), on.len())?;
+        let ring = ring_plan(&view, &palette, is_scanning, reply_machines(&data).len(), on.len());
         page.round.set_arcs(ring.arcs, ring.total, ring.sub.into(), ring.note);
-        page.round.set_tooltip_text(Some(c_text(&ring_tooltip(&view, prices_of(&data))?)));
+        page.round.set_tooltip_text(Some(c_text(&ring_tooltip(&view, prices_of(&data)))));
         self.render_keys(ring.apps);
-        self.render_rows(&overview_rows(&view, &palette)?, &look);
-        set_title_note(&page.chart_title, &chart_title(&view.unit, metric)?, is_scanning, &palette);
+        self.render_rows(&overview_rows(&view, &palette), &look);
+        set_title_note(&page.chart_title, &chart_title(&view.unit, metric), is_scanning, &palette);
         let buckets = data.get("buckets").and_then(|buckets| buckets.as_object()).map(Buckets::of_reply);
         let shown = Rc::new(ShownView { view, buckets: buckets.unwrap_or_default() });
         self.view.replace(Some(shown.clone()));
-        self.render_chart(&data, &shown)?;
+        self.render_chart(&data, &shown);
         let view = &shown.view;
         set_title_note(&page.totals_title, "Totals", is_scanning, &palette);
-        self.totals.get_or_init(|| Totals::new(page)).show(totals_plan(view, &palette)?, look.scale);
-        self.tables.render_models(view, &look)?;
-        self.render_sessions(&data, &shown)
+        self.totals.get_or_init(|| Totals::new(page)).show(totals_plan(view, &palette), look.scale);
+        self.tables.render_models(view, &look);
+        self.render_sessions(&data, &shown);
     }
 
     fn look<'a>(&self, palette: &'a ActivityPalette) -> Look<'a> {
         Look { palette, scale: self.base.text_scale(), width: self.width.get(), metric: self.metric.get() }
     }
 
-    fn render_chart(&self, data: &Row, shown: &ShownView) -> Result<(), BadReply> {
+    fn render_chart(&self, data: &Row, shown: &ShownView) {
         let (view, split) = (&shown.view, self.split.get());
         let key = ChartKey {
             period: self.base.period(),
             metric: self.metric.get(),
             split,
-            machines_on: self.machines_on(data)?,
+            machines_on: self.machines_on(data),
         };
         let is_moving = self.chart_key.borrow().as_ref().is_some_and(|known| *known != key);
         let series = chart_series(view, split, &self.base.palette());
         // The reply time gives the running part of the current bucket.
         let buckets = Buckets { now_ms: data.millis("nowMs"), ..shown.buckets.clone() };
-        self.page.chart.set_data(series, chart_bars(view, split), buckets, key.metric, is_moving)?;
+        self.page.chart.set_data(series, chart_bars(view, split), buckets, key.metric, is_moving);
         self.chart_key.replace(Some(key));
-        Ok(())
     }
 
     fn render_rows(&self, plans: &[Vec<RowPlan>; 3], look: &Look) {
@@ -1031,31 +1014,30 @@ impl UsageWindow {
         }
     }
 
-    fn sessions(&self, data: &Row, shown: &ShownView) -> Result<Option<SessionsSection>, BadReply> {
-        let reply = self.usage_reply(data)?;
+    fn sessions(&self, data: &Row, shown: &ShownView) -> Option<SessionsSection> {
+        let reply = self.usage_reply(data);
         usage_sessions(&reply, &shown.view, self.metric.get(), USAGE_SESSION_ROWS + self.session_extra.get())
     }
 
-    fn render_sessions(&self, data: &Row, shown: &ShownView) -> Result<(), BadReply> {
+    fn render_sessions(&self, data: &Row, shown: &ShownView) {
         // The rows that the rest row button added stay over a live refresh, not over a new period, metric, or machine filter.
-        let scope = Some((self.base.period(), self.metric.get(), self.machines_on(data)?));
+        let scope = Some((self.base.period(), self.metric.get(), self.machines_on(data)));
         if *self.session_scope.borrow() != scope {
             self.session_scope.replace(scope);
             self.session_extra.set(0);
         }
         let palette = self.base.palette();
-        self.tables.render_sessions(self.sessions(data, shown)?.as_ref(), &shown.view, &self.look(&palette))
+        self.tables.render_sessions(self.sessions(data, shown).as_ref(), &shown.view, &self.look(&palette));
     }
 
     /// The rest row button: the next sessions in rank order. The page keeps its scroll offset and the focus stays on the button; when the button goes
     /// away, the focus moves to the Tab stop before it.
-    pub(super) fn more_sessions(&self, button: &gtk::Button) -> Result<(), BadReply> {
+    pub(super) fn more_sessions(&self, button: &gtk::Button) {
         let (has_focus, offset) = (button.has_focus(), self.page.scroll.vadjustment().value());
         // The rows count also for a click with no reply: they show with the next reply of the same period.
         self.session_extra.set(self.session_extra.get() + USAGE_SESSION_ROWS);
-        let data = self.base.data().ok_or_else(no_reply)?;
-        let shown = self.view.borrow().clone().ok_or_else(no_view)?;
-        let section = self.sessions(&data, &shown)?;
+        let (Some(data), Some(shown)) = (self.base.data(), self.shown_view()) else { return };
+        let section = self.sessions(&data, &shown);
         let has_more = section.is_some_and(|(_, other)| other.is_some_and(|other| other.next > 0));
         if has_focus
             && !has_more
@@ -1063,12 +1045,11 @@ impl UsageWindow {
         {
             stop.grab_focus();
         }
-        self.render_sessions(&data, &shown)?;
+        self.render_sessions(&data, &shown);
         if has_focus && let Some(button) = self.tables.more_button() {
             button.grab_focus();
         }
         self.keep_offset(offset);
-        Ok(())
     }
 
     /// Holds the page at the offset while the next frames lay out the new rows (a focus move would scroll to its widget).
@@ -1133,7 +1114,7 @@ fn set_title_note(title: &gtk::Label, text: &str, is_scanning: bool, palette: &A
 }
 
 impl ActivityWindowImpl for UsageWindow {
-    fn render(&self, data: &Rc<Row>, previous: Option<&Rc<Row>>) -> Result<(), BadReply> {
+    fn render(&self, data: &Rc<Row>, previous: Option<&Rc<Row>>) {
         self.reply.take();
         // A refresh comes after each dashboard event: the same numbers with a new reply time keep the shown view.
         if previous.is_some_and(|previous| is_same_but_time(data, previous)) {
@@ -1147,12 +1128,12 @@ impl ActivityWindowImpl for UsageWindow {
         bar.update_property(&[gtk::accessible::Property::Description(&scan.text)]);
         bar.set_visible(is_scanning);
         self.base.set_poll_seconds(if scan.is_busy { FAST_POLL_SECONDS } else { USAGE_SPEC.poll_seconds });
-        self.render_view()
+        self.render_view();
     }
 
     /// The running part of the current bucket follows the reply time.
-    fn time_changed(&self) -> Result<(), BadReply> {
-        self.page.chart.set_now(self.base.data().and_then(|data| data.millis("nowMs")))
+    fn time_changed(&self) {
+        self.page.chart.set_now(self.base.data().and_then(|data| data.millis("nowMs")));
     }
 
     fn palette_css(&self, palette: &ActivityPalette) -> String {
@@ -1175,9 +1156,7 @@ impl ActivityWindowImpl for UsageWindow {
             breakpoint.set_condition(Some(&condition));
         }
         // The kept Models rows take their share bar color only when they render.
-        if let Err(error) = self.render_view() {
-            print_error(error);
-        }
+        self.render_view();
     }
 
     fn escape_cursors(&self) -> Vec<Box<dyn EscapeCursor>> {

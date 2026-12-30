@@ -4,7 +4,6 @@ use super::window::{Look, MachineDot, Width};
 use super::{Metric, ModelUsage, SessionRow, SessionsSection, UsageView};
 use crate::logic::activity_text::{ActivityPalette, activity_app_label, format_cost, format_share, format_tokens};
 use crate::logic::colors::{contrast_floor, mix_color};
-use crate::logic::row::BadReply;
 use crate::logic::usage::number::Number;
 
 /// What a column shows
@@ -120,20 +119,20 @@ pub struct ModelPlan {
     pub share: Option<ShareCell>,
 }
 
-pub fn model_plan(model: &ModelUsage, view: &UsageView) -> Result<ModelPlan, BadReply> {
+pub fn model_plan(model: &ModelUsage, view: &UsageView) -> ModelPlan {
     let slot = |machine| {
         let dot = MachineDot::of(machine);
         let is_used = model.machines.contains(&dot.id);
         (dot, is_used)
     };
-    Ok(ModelPlan {
+    ModelPlan {
         model: model.model.clone(),
         app: model.app,
         cost: CostCell::new(model.cost),
-        tokens: format_tokens(model.tokens.float())?,
+        tokens: format_tokens(model.tokens.float()),
         slots: view.machines.iter().map(slot).collect(),
         share: model.share.map(|share| ShareCell::new(share, view.metric)),
-    })
+    }
 }
 
 /// Zero-width spaces permit breaks at model separators, never inside the words.
@@ -213,11 +212,11 @@ fn rest_color(palette: &ActivityPalette) -> String {
     contrast_floor(&mix_color(&palette.dim, &palette.track, 0.5), &palette.dim, &palette.win, 3.0)
 }
 
-pub fn session_plans(section: &SessionsSection, view: &UsageView, look: &Look) -> Result<Vec<SessionPlan>, BadReply> {
+pub fn session_plans(section: &SessionsSection, view: &UsageView, look: &Look) -> Vec<SessionPlan> {
     let (palette, metric) = (look.palette, look.metric);
     let sentence = |facts: &[&str], value: Number, share: f64| {
-        let end = [metric.show(value)?, share_text(share, metric)];
-        Ok::<_, BadReply>(facts.iter().copied().chain(end.iter().map(String::as_str)).collect::<Vec<_>>().join(", "))
+        let end = [metric.show(value), share_text(share, metric)];
+        facts.iter().copied().chain(end.iter().map(String::as_str)).collect::<Vec<_>>().join(", ")
     };
     let mut plans = Vec::with_capacity(section.0.len() + 1);
     for row in &section.0 {
@@ -225,30 +224,30 @@ pub fn session_plans(section: &SessionsSection, view: &UsageView, look: &Look) -
         // A session with no priced tokens reads Unpriced, dim, as an unpriced model in the Models table.
         let is_unpriced = row.is_unpriced && row.cost == Number::ZERO;
         plans.push(SessionPlan {
-            sentence: sentence(&[&row.title, activity_app_label(row.app), &machine.name], row.value, row.share)?,
+            sentence: sentence(&[&row.title, activity_app_label(row.app), &machine.name], row.value, row.share),
             title: row.title.clone(),
             tooltip: row.title.clone(),
             place: Some((row.app, machine)),
             share: ShareCell::new(row.share, metric),
             bar_color: palette.accent.clone(),
             cost: CostCell::new((!is_unpriced).then_some(row.cost)),
-            tokens: format_tokens(row.tokens.float())?,
+            tokens: format_tokens(row.tokens.float()),
             more: None,
         });
     }
     if let Some(other) = &section.1 {
         let plural = if other.next == 1 { "" } else { "s" };
         plans.push(SessionPlan {
-            sentence: sentence(&[&other.label], other.value, other.share)?,
+            sentence: sentence(&[&other.label], other.value, other.share),
             title: other.label.clone(),
             tooltip: other.tip.clone(),
             place: None,
             share: ShareCell::new(other.share, metric),
             bar_color: rest_color(palette),
             cost: CostCell::new(Some(other.cost)),
-            tokens: format_tokens(other.tokens.float())?,
+            tokens: format_tokens(other.tokens.float()),
             more: (other.next > 0).then(|| format!("Show {} more session{plural}", other.next)),
         });
     }
-    Ok(plans)
+    plans
 }

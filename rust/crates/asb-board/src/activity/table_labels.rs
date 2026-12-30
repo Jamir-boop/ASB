@@ -15,7 +15,6 @@ use crate::logic::messages::round_table::{
 use crate::logic::messages::table::{Chord, MachineArc, Rect, TableGeometry};
 use crate::logic::messages::threads::Thread;
 use crate::logic::messages::{Machine, MessagesView, PairKey, message_app};
-use crate::ui::callback::print_error;
 
 /// One candidate Pango layout of a seat label and its pixel extents.
 #[derive(Clone)]
@@ -268,10 +267,7 @@ pub(crate) fn build_key_visual(
         &pure_machine_items,
         scale,
         &mut measure,
-    )
-    .map_err(print_error)
-    .ok()
-    .flatten()?;
+    )?;
 
     let get_layout = |text: &str| -> pango::Layout {
         if let Some((layout, _)) = cached.get(text) {

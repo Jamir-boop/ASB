@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use asb_board::logic::py;
 use asb_board::logic::usage::number::{self, Number};
 use asb_board::logic::usage::{
-    Metric, USAGE_PARTS, USAGE_SESSION_ROWS, UsageReply, UsageView, usage_app_value, usage_cost_basis,
+    Metric, USAGE_PARTS, USAGE_SESSION_ROWS, UsageReply, UsageView, usage_app_value, usage_axis, usage_cost_basis,
     usage_machine_value, usage_ring_note, usage_round_arcs, usage_sessions, usage_toggle, usage_unpriced_note,
     usage_view,
 };
@@ -23,7 +23,7 @@ fn set(items: &[&str]) -> BTreeSet<String> {
 }
 
 fn view(reply: &Value, on: &[&str], metric: Metric) -> UsageView {
-    usage_view(&UsageReply::read(row(reply)).unwrap(), &set(on), metric).unwrap()
+    usage_view(&UsageReply::read(row(reply)), &set(on), metric)
 }
 
 fn near(a: f64, b: f64, delta: f64) {
@@ -189,7 +189,7 @@ fn the_opus_cost_follows_the_rate_formula() {
 #[test]
 fn the_unpriced_note() {
     let mut reply = reply("30d");
-    let note = |reply: &Value, on: &[&str], metric| usage_unpriced_note(&view(reply, on, metric)).unwrap();
+    let note = |reply: &Value, on: &[&str], metric| usage_unpriced_note(&view(reply, on, metric));
     assert_eq!(note(&reply, &ALL, Metric::Cost), "1 unpriced model: 144.2M tokens not in the cost.");
     assert_eq!(note(&reply, &ALL, Metric::Tokens), "");
     assert_eq!(note(&reply, &["laptop"], Metric::Cost), "");
@@ -207,7 +207,7 @@ fn the_unpriced_note() {
     // The names keep the order of their first record.
     assert_eq!(view.unpriced_models, order);
     assert_eq!(order.len(), 2);
-    assert_eq!(usage_unpriced_note(&view).unwrap(), "2 unpriced models: 349.3M tokens not in the cost.");
+    assert_eq!(usage_unpriced_note(&view), "2 unpriced models: 349.3M tokens not in the cost.");
     assert_consistent(&view);
 }
 
@@ -226,13 +226,12 @@ fn a_row_with_no_price_or_no_report_says_so() {
         "sessions": [],
     });
     let view = view(&reply, &["desk", "studio"], Metric::Cost);
-    let machine =
-        |id: &str| usage_machine_value(view.machines.iter().find(|row| row.id == id).unwrap(), &view).unwrap();
+    let machine = |id: &str| usage_machine_value(view.machines.iter().find(|row| row.id == id).unwrap(), &view);
     assert_eq!(machine("desk"), (None, Some("Without 1.0M unpriced tokens".into())));
     assert_eq!(machine("studio"), (Some("No data"), Some("No report from studio in this period".into())));
     let app = |id: &str| usage_app_value(&view.apps.iter().find(|row| row.id == id).unwrap().amount, Metric::Cost);
-    assert_eq!(app("codex").unwrap(), (None, None));
-    assert_eq!(app("pi").unwrap(), (Some("Unpriced"), Some("1.0M tokens with no price".into())));
+    assert_eq!(app("codex"), (None, None));
+    assert_eq!(app("pi"), (Some("Unpriced"), Some("1.0M tokens with no price".into())));
     let note = usage_ring_note(&view, true, 1, 2).replace('\u{a0}', " ");
     assert_eq!(note, "still reading · 1 of 2 machines · without 1 unpriced model");
 }
@@ -240,8 +239,7 @@ fn a_row_with_no_price_or_no_report_says_so() {
 type Section = Option<asb_board::logic::usage::SessionsSection>;
 
 fn sessions(reply: &Value, on: &[&str], metric: Metric) -> Section {
-    usage_sessions(&UsageReply::read(row(reply)).unwrap(), &view(reply, on, metric), metric, USAGE_SESSION_ROWS)
-        .unwrap()
+    usage_sessions(&UsageReply::read(row(reply)), &view(reply, on, metric), metric, USAGE_SESSION_ROWS)
 }
 
 /// The sum of the shown rows and the rest
@@ -324,4 +322,31 @@ fn sessions_hide_with_no_session_and_ties_go_to_the_title_then_the_id() {
     let (rows, other) = sessions(&reply, &ALL, Metric::Cost).unwrap();
     assert_eq!(rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(), ["c", "a", "b"]);
     assert_eq!(other, None);
+}
+
+#[test]
+fn a_bad_row_does_not_empty_the_usage_window() {
+    let record = |bucket: Value, tokens: Value| {
+        json!({ "machineId": "desk", "app": "codex", "model": "m", "bucket": bucket, "tokens": tokens,
+            "cost": { "total": 2 } })
+    };
+    let tokens = json!({ "uncached": 5, "output": null });
+    let reply = json!({
+        "machines": [{ "name": "No ID" }, { "machineId": "desk", "name": "Desk" }],
+        "buckets": { "unit": "day", "startsMs": [1000] },
+        "records": [null, record(json!("x"), tokens.clone()), record(json!(9), tokens.clone()),
+            record(json!(-1), tokens.clone()), record(json!(0), Value::Null), record(json!(0), tokens)],
+        "sessions": { "rows": [{ "title": "No ID" }], "counts": { "desk": null }, "none": null },
+    });
+    let view = view(&reply, &["desk"], Metric::Tokens);
+    assert_eq!((view.machines.len(), view.bars.len()), (1, 1));
+    assert_eq!(view.bars[0].apps["codex"], Number::Int(5));
+    assert_eq!(sessions(&reply, &["desk"], Metric::Tokens), None);
+}
+
+#[test]
+fn an_endless_total_has_the_axis_of_0() {
+    for value in [f64::INFINITY, f64::NAN] {
+        assert_eq!(usage_axis(value, Metric::Tokens), usage_axis(0.0, Metric::Tokens));
+    }
 }

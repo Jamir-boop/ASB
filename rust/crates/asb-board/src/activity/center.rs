@@ -14,7 +14,6 @@ use crate::logic::messages::center::{Center, Disc, Figure, Line, broken_route};
 use crate::logic::messages::status_colors::status_text_on;
 use crate::logic::messages::threads::MESSAGE_CENTER_HINT;
 use crate::logic::messages::window::px;
-use crate::logic::row::BadReply;
 use crate::ui::callback::print_error;
 use crate::ui::helpers::{c_text, remove_children, set_accessible_label};
 
@@ -79,11 +78,11 @@ impl Lines<'_> {
 
 impl MessagesWindow {
     /// The state of the table in the center of the table or, in the stacked layout, in the reader under a small table.
-    pub fn render_center(&self) -> Result<(), BadReply> {
-        let Some(view) = self.view() else { return Ok(()) };
+    pub fn render_center(&self) {
+        let (Some(view), Some(reply)) = (self.view(), self.shown_reply()) else { return };
         let (table, scale) = (&self.table, self.base().text_scale());
         let center = table.center();
-        let Some(layout) = center.layout_manager().and_downcast::<CenterLayout>() else { return Ok(()) };
+        let Some(layout) = center.layout_manager().and_downcast::<CenterLayout>() else { return };
         // Only the narrow layout has the reader: there the table height does not depend on it. In the wide layout a shown reader would make the
         // table smaller, and the small table would keep the reader.
         let is_reader = table.small() && table.narrow();
@@ -100,10 +99,9 @@ impl MessagesWindow {
         // A disc of 520 px or more across gets the larger icon and title.
         let is_large = geometry.as_ref().is_some_and(|geometry| 2.0 * geometry.disc_radius >= 520.0 * scale);
         let (period, clock_ms) = (self.base().period(), self.base().now_ms() as f64);
-        let (thread, reply) = (self.open_thread_kind(), self.reply());
-        let state = Center { view: &view, reply: reply.as_deref(), period: &period, clock_ms, is_large };
+        let state = Center { view: &view, reply: &reply, period: &period, clock_ms, is_large };
         let mut shown = Vec::new();
-        let outcome = state.add_lines(thread.as_ref(), &table.state(), &mut shown);
+        state.add_lines(self.open_thread_kind().as_ref(), &table.state(), &mut shown);
         let mut lines = Lines {
             parent: if is_reader { &self.reader } else { &center },
             is_reader,
@@ -115,7 +113,6 @@ impl MessagesWindow {
         for line in shown {
             self.add_center_line(&mut lines, line);
         }
-        outcome?;
         // The disc always has the hint in its tooltip and accessible description, also when the hint does not show.
         table.set_disc_tip(lines.hint.is_some().then(|| MESSAGE_CENTER_HINT.into()));
         if lines.hint.is_some() {
@@ -136,7 +133,6 @@ impl MessagesWindow {
         } else if let Some(geometry) = geometry.filter(|geometry| geometry.has_disc()) {
             fit(&center, &layout, geometry.disc_radius, is_empty, &lines);
         }
-        Ok(())
     }
 
     fn add_center_line(&self, lines: &mut Lines<'_>, line: Line) {

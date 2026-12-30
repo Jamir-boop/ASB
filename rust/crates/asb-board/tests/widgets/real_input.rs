@@ -511,7 +511,7 @@ pub fn round_table_tab_and_arrow_keys() {
     use crate::harness::table::{SceneTableHost, make_rich_reply};
 
     let host = SceneTableHost::new(None, 1.0);
-    let reply = MessagesReply::read(&make_rich_reply(false)).unwrap();
+    let reply = MessagesReply::read(&make_rich_reply(false));
     host.set_messages(reply.messages.clone());
     let before = gtk::Button::with_label("Before");
     let after = gtk::Button::with_label("After");
@@ -569,7 +569,7 @@ pub fn round_table_clicks_pin_chord_and_empty() {
     use crate::harness::table::{SceneTableHost, make_rich_reply};
 
     let host = SceneTableHost::new(None, 1.0);
-    let reply = MessagesReply::read(&make_rich_reply(false)).unwrap();
+    let reply = MessagesReply::read(&make_rich_reply(false));
     host.set_messages(reply.messages.clone());
     let table = RoundTable::new(Rc::downgrade(&host) as _);
     host.window.set_child(Some(&table));
@@ -599,7 +599,7 @@ pub fn round_table_clicks_pin_chord_and_empty() {
 pub fn activity_window_escape_twice_and_held() {
     use asb_board::activity::window::{ActivityApp, ActivitySpec, ActivityStart, ActivityWindow, ActivityWindowImpl};
     use asb_board::logic::activity_text::MESSAGE_PERIODS;
-    use asb_board::logic::row::{BadReply, Row};
+    use asb_board::logic::row::Row;
     use tempfile::TempDir;
 
     const SPEC: ActivitySpec = ActivitySpec {
@@ -624,9 +624,7 @@ pub fn activity_window_escape_twice_and_held() {
         window: std::rc::Weak<ActivityWindow>,
     }
     impl ActivityWindowImpl for Del {
-        fn render(&self, _data: &Rc<Row>, _previous: Option<&Rc<Row>>) -> Result<(), BadReply> {
-            Ok(())
-        }
+        fn render(&self, _data: &Rc<Row>, _previous: Option<&Rc<Row>>) {}
         fn escape_back(&self) -> bool {
             if self.open.get() {
                 self.open.set(false);
@@ -1330,7 +1328,7 @@ pub mod messages_input {
         let (shown, _pointer) = shown();
         shown.open_thread(Thread::All);
         shown.rest();
-        shown.show_session("docs", "").unwrap();
+        shown.show_session("docs", "");
         shown.rest();
         // The seat has the focus now. It takes each arrow key, also with Alt, and moves the focus.
         let focus = || gtk::prelude::GtkWindowExt::focus(&shown.base().window);
@@ -1347,7 +1345,7 @@ pub mod messages_input {
         assert_eq!(shown.kind(), None);
         let buckets = shown.stats.count_strip.state().buckets;
         let full: Vec<usize> = (0..buckets.len()).filter(|index| buckets[*index].count > 0).collect();
-        shown.open_bucket(full[full.len() - 1], false).unwrap();
+        shown.open_bucket(full[full.len() - 1], false);
         shown.rest();
         let newest = shown.kind();
         press("alt+Up");
@@ -1484,7 +1482,7 @@ pub mod usage_input {
 
     pub fn a_held_click_on_cost_closes_the_period_menu_and_sets_cost() {
         let (shown, pointer) = shown();
-        shown.set_metric(Metric::Tokens).unwrap();
+        shown.set_metric(Metric::Tokens);
         run_for(100);
         let menu = all::<gtk::Popover>(&shown.base().period_menu).remove(0);
         pointer.held_click(&shown.base().period_menu);

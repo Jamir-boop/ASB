@@ -6,7 +6,7 @@ use super::window::{MESSAGE_THREAD_MAX, Place};
 use super::{Message, MessagesReply, MessagesView, PairKey, Status, UNKNOWN_SEAT};
 use crate::logic::activity_text::{day_line, format_count};
 use crate::logic::py;
-use crate::logic::row::{BadReply, Row};
+use crate::logic::row::Row;
 use crate::logic::thread_blocks::{BuiltBlocks, fill_thread};
 
 /// All that a list shows. A reply with the same look changes no widget.
@@ -32,30 +32,25 @@ pub struct Block {
     pub text: Option<String>,
 }
 
-pub fn thread_look(
-    thread: &Thread,
-    reply: &Row,
-    view: &MessagesView,
-    now_ms: f64,
-) -> Result<(Look, Vec<Message>), BadReply> {
-    let messages = Message::read_all(reply)?;
+pub fn thread_look(thread: &Thread, reply: &Row, view: &MessagesView, now_ms: f64) -> (Look, Vec<Message>) {
+    let messages = Message::read_all(reply);
     let blocks = messages.iter().map(|message| {
         let (is_left, who) = message_block(thread, message, &view.seats);
         let sender = view.seats.get(&message.from).and_then(|seat| seat.machine_id.as_ref());
-        Ok(Block {
+        Block {
             id: message.id.clone(),
             is_left,
             who,
             machine: view.machines.iter().rposition(|machine| Some(&machine.id) == sender).unwrap_or(0),
-            day: day_line(message.at_ms, now_ms)?,
+            day: day_line(message.at_ms, now_ms),
             status: message.status,
             label: message_status_label(message, &view.seats, &view.machines),
             text: message.text.clone(),
-        })
+        }
     });
-    let blocks = blocks.collect::<Result<_, BadReply>>()?;
+    let blocks = blocks.collect();
     let total = reply.get("total").and_then(py::float_of).unwrap_or_default() as i64;
-    Ok((Look { total, blocks }, messages))
+    (Look { total, blocks }, messages)
 }
 
 /// The place of a message in the grid of the list
@@ -93,26 +88,20 @@ pub enum More {
     Caption { text: String, has_older: bool },
 }
 
-pub fn more(
-    thread: &Thread,
-    look: &Look,
-    messages: &[Message],
-    reply: &MessagesReply,
-    now_ms: f64,
-) -> Result<Option<More>, BadReply> {
+pub fn more(thread: &Thread, look: &Look, messages: &[Message], reply: &MessagesReply, now_ms: f64) -> Option<More> {
     let shown = messages.len();
     if look.total <= shown as i64 {
-        return Ok(None);
+        return None;
     }
     if let (Thread::All, Some(first), true) = (thread, messages.first(), shown >= MESSAGE_THREAD_MAX) {
         let index = reply.starts.partition_point(|start| *start <= first.at_ms).saturating_sub(1);
         let start = reply.starts.get(index).copied().unwrap_or(first.at_ms);
-        let name = message_bucket_name(start, &reply.unit, now_ms)?;
+        let name = message_bucket_name(start, &reply.unit, now_ms);
         let (text, tip) = (format!("Older messages: {name}"), format!("Read the messages of {name}"));
-        return Ok(Some(More::Bucket { index, text, tip }));
+        return Some(More::Bucket { index, text, tip });
     }
     let text = format!("Newest {shown} of {}", format_count(look.total));
-    Ok(Some(More::Caption { text, has_older: shown < MESSAGE_THREAD_MAX }))
+    Some(More::Caption { text, has_older: shown < MESSAGE_THREAD_MAX })
 }
 
 /// The pair of a message in a list of many pairs, and the tooltip of its link
