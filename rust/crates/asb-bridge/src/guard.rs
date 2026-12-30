@@ -1,11 +1,11 @@
 //! The inbound limits that Claude Code documents for peer messages: a burst of 30 messages that gets one back each two seconds, and no equal message
 //! within 30 s. https://code.claude.com/docs/en/cross-session-messaging#limitations
 
-use asb_core::js;
+use std::io;
+
+use asb_core::runtime_text::sqlite_message;
 use indexmap::IndexMap;
-use rusqlite::types::ValueRef;
-use rusqlite::{Connection, OptionalExtension as _, params};
-use serde_json::Value;
+use rusqlite::{Connection, params};
 use sha2::{Digest as _, Sha256};
 
 use crate::platform::hex;
@@ -13,17 +13,11 @@ use crate::platform::hex;
 const BURST: f64 = 30.0;
 const REFILL_MS: f64 = 2000.0;
 const MAX_SENDERS: usize = 256;
-const DUPLICATE_MS: f64 = 30_000.0;
+const DUPLICATE_MS: i64 = 30_000;
 
-/// The tokens since `updated_at`. As with `Math.max`, NaN stays NaN.
-fn gained(updated_at: f64, now_ms: f64) -> f64 {
-    let ms = now_ms - updated_at;
-    if ms < 0.0 { 0.0 } else { ms / REFILL_MS }
-}
-
-/// As with `Math.min`, NaN stays NaN.
-fn capped(tokens: f64) -> f64 {
-    if tokens > BURST { BURST } else { tokens }
+/// The tokens at `now_ms`, with the ones that came back since `updated_at`.
+fn refilled(tokens: f64, updated_at: i64, now_ms: i64) -> f64 {
+    BURST.min(tokens + (now_ms - updated_at).max(0) as f64 / REFILL_MS)
 }
 
 /// The tokens of the last 256 receivers that this process sent to. `now_ms` is `js::now_ms()`.
@@ -36,7 +30,7 @@ pub struct BurstBudget {
 impl BurstBudget {
     fn sender(&mut self, key: &str, now_ms: i64) -> &mut f64 {
         let (tokens, updated_at) = self.senders.shift_remove(key).unwrap_or((BURST, now_ms));
-        self.senders.insert(key.to_owned(), (capped(tokens + gained(updated_at as f64, now_ms as f64)), now_ms));
+        self.senders.insert(key.to_owned(), (refilled(tokens, updated_at, now_ms), now_ms));
         if self.senders.len() > MAX_SENDERS {
             self.senders.shift_remove_index(0);
         }
@@ -66,51 +60,35 @@ impl BurstBudget {
     }
 }
 
-/// The table of `PeerGuard`. A Bridge of 1.26.0 can have the same file open.
-pub fn create_peer_guard(database: &Connection) -> rusqlite::Result<()> {
-    database.execute_batch(
+pub fn create_peer_guard(database: &Connection) -> io::Result<()> {
+    let table = database.execute_batch(
         "CREATE TABLE IF NOT EXISTS peer_guard (
       sender TEXT PRIMARY KEY, tokens REAL NOT NULL, updated_at INTEGER NOT NULL, body TEXT NOT NULL, body_at INTEGER NOT NULL
     )",
-    )
+    );
+    table.map_err(sqlite_err)
 }
 
-/// `database.transaction(work)()` of Bun: a savepoint inside another transaction.
-pub fn transaction<T, E: From<rusqlite::Error>>(
-    database: &Connection,
-    work: impl FnOnce() -> Result<T, E>,
-) -> Result<T, E> {
-    let is_nested = !database.is_autocommit();
-    database.execute_batch(if is_nested { "SAVEPOINT asb_bridge" } else { "BEGIN" })?;
-    let result = work().and_then(|value| {
-        database.execute_batch(if is_nested { "RELEASE asb_bridge" } else { "COMMIT" })?;
-        Ok(value)
-    });
+/// The error with the message of SQLite and without the SQL text.
+pub(crate) fn sqlite_err(error: rusqlite::Error) -> io::Error {
+    io::Error::other(sqlite_message(&error))
+}
+
+/// Runs `work` in a transaction, or as a part of the one that is open. An error takes the changes of `work` back.
+/// It has the write lock from its start, so a change after a read never meets the change of another process.
+pub fn transaction<T>(database: &Connection, work: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
+    let [begin, commit, rollback] = if database.is_autocommit() {
+        ["BEGIN IMMEDIATE", "COMMIT", "ROLLBACK"]
+    } else {
+        ["SAVEPOINT asb_bridge", "RELEASE asb_bridge", "ROLLBACK TO asb_bridge; RELEASE asb_bridge"]
+    };
+    database.execute_batch(begin).map_err(sqlite_err)?;
+    let result = work().and_then(|value| database.execute_batch(commit).map_err(sqlite_err).map(|()| value));
     // SQLite ends the transaction itself after some errors.
     if result.is_err() && !database.is_autocommit() {
-        database.execute_batch(if is_nested { "ROLLBACK TO asb_bridge; RELEASE asb_bridge" } else { "ROLLBACK" })?;
+        let _ = database.execute_batch(rollback);
     }
     result
-}
-
-/// A cell as `bun:sqlite` gives it: each integer is a number, and a BLOB is a list of its bytes.
-fn cell(value: ValueRef<'_>) -> Value {
-    match value {
-        ValueRef::Null => Value::Null,
-        ValueRef::Integer(value) => js::number(value as f64),
-        ValueRef::Real(value) => js::number(value),
-        ValueRef::Text(bytes) => String::from_utf8_lossy(bytes).into(),
-        ValueRef::Blob(bytes) => bytes.into(),
-    }
-}
-
-/// `cell + number` of JavaScript, as a number: a text or a BLOB joins the digits.
-fn plus(cell: &Value, number: f64) -> f64 {
-    if cell.is_string() || cell.is_array() {
-        js::parse_number(&(js::string_of(cell).into_owned() + &js::number_text(number)))
-    } else {
-        js::number_of(cell) + number
-    }
 }
 
 /// The reason to drop a message of `sender`, or `None` to take it. `own_token` is the hop token of this receiver.
@@ -121,7 +99,7 @@ pub fn admit(
     chain: &[String],
     own_token: Option<&str>,
     now_ms: i64,
-) -> rusqlite::Result<Option<&'static str>> {
+) -> io::Result<Option<&'static str>> {
     if chain.len() > 28 {
         return Ok(Some("hop-runaway"));
     }
@@ -130,32 +108,29 @@ pub fn admit(
     }
     transaction(database, || {
         let body = hex(Sha256::digest(text));
-        let now = now_ms as f64;
-        // A damaged file can have a cell of each type. The new row then repairs it.
-        let previous = database
+        // A damaged row counts as none, and the new one takes its place.
+        let previous: Option<(f64, i64, String, i64)> = database
             .query_row("SELECT tokens,updated_at,body,body_at FROM peer_guard WHERE sender=?", [sender], |row| {
-                Ok([cell(row.get_ref(0)?), cell(row.get_ref(1)?), cell(row.get_ref(2)?), cell(row.get_ref(3)?)])
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
             })
-            .optional()?;
+            .ok();
         let is_owner = asb_core::claude::registry::is_phone_name(sender);
-        let is_duplicate =
-            |[_, _, old, at]: &[Value; 4]| *old == *body.as_str() && now - js::number_of(at) < DUPLICATE_MS;
-        if !is_owner && previous.as_ref().is_some_and(is_duplicate) {
+        let is_duplicate = previous.as_ref().is_some_and(|(_, _, old, at)| *old == body && now_ms - at < DUPLICATE_MS);
+        if is_duplicate && !is_owner {
             return Ok(Some("duplicate"));
         }
-        let tokens = previous
-            .map_or(BURST, |[tokens, updated_at, ..]| capped(plus(&tokens, gained(js::number_of(&updated_at), now))));
+        let tokens = previous.map_or(BURST, |(tokens, updated_at, ..)| refilled(tokens, updated_at, now_ms));
         if tokens < 1.0 {
             return Ok(Some("rate-limited"));
         }
-        database.execute(
-            "INSERT OR REPLACE INTO peer_guard VALUES (?,?,?,?,?)",
-            params![sender, tokens - 1.0, now_ms, body, now_ms],
-        )?;
-        database.execute(
-            "DELETE FROM peer_guard WHERE sender IN (SELECT sender FROM peer_guard ORDER BY updated_at DESC,rowid DESC LIMIT -1 OFFSET 256)",
-            [],
-        )?;
+        let row = params![sender, tokens - 1.0, now_ms, body, now_ms];
+        database.execute("INSERT OR REPLACE INTO peer_guard VALUES (?,?,?,?,?)", row).map_err(sqlite_err)?;
+        database
+            .execute(
+                "DELETE FROM peer_guard WHERE sender IN (SELECT sender FROM peer_guard ORDER BY updated_at DESC,rowid DESC LIMIT -1 OFFSET 256)",
+                [],
+            )
+            .map_err(sqlite_err)?;
         Ok(None)
     })
 }

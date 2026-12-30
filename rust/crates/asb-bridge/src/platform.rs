@@ -10,7 +10,7 @@ use std::sync::LazyLock;
 use asb_core::js::{self, Lossless};
 use asb_core::path::{basename, dirname, is_absolute, join};
 use asb_core::platform::{Env, Platform};
-use asb_core::process::random_hex;
+use asb_core::process::{pid_error, random_hex};
 use asb_core::runtime_text::{SystemCall as _, bun, read_text_of, uninterrupted};
 use asb_core::safe_file::{open_no_follow, owned};
 use asb_core::{folder, safe_file};
@@ -127,64 +127,23 @@ pub(crate) fn unverified_process() -> io::Error {
     io::Error::other("Cannot verify receiver process")
 }
 
-/// Checks whether `pid` exists as `process.kill(pid, 0)` does in Bun: rejects values outside signed 32-bit range
-/// with Bun's exact `ERR_INVALID_ARG_TYPE` text, tests signed `i32` (including negative process-group PIDs via
-/// `rustix::process::test_kill_process_group`) with signal 0 on Unix, and returns `Err((code, message))` on failure.
-#[cfg(unix)]
-pub(crate) fn check_pid_i64(pid: i64) -> Result<(), (String, String)> {
-    let Ok(raw) = i32::try_from(pid) else {
-        return Err((
-            "ERR_INVALID_ARG_TYPE".into(),
-            format!("The \"pid\" argument must be of type number. Received type number ({pid})"),
-        ));
-    };
-    let res = match raw {
-        0 => rustix::process::test_kill_current_process_group(),
-        -1 => Ok(()),
-        i32::MIN => return Err(("ESRCH".into(), bun::kill_message("ESRCH"))),
-        n if n > 0 => rustix::process::test_kill_process(rustix::process::Pid::from_raw(n).expect("positive pid")),
-        n => rustix::process::test_kill_process_group(rustix::process::Pid::from_raw(-n).expect("positive pgid")),
-    };
-    res.map_err(|errno| {
-        let code = asb_core::process::error_code(&errno.into());
-        let msg = bun::kill_message(&code);
-        (code, msg)
-    })
+/// The process exists, also when this user may not signal it.
+pub(crate) fn process_exists(pid: u32) -> bool {
+    pid_error(pid).is_none_or(|code| code == "EPERM")
 }
 
-#[cfg(not(unix))]
-pub(crate) fn check_pid_i64(pid: i64) -> Result<(), (String, String)> {
-    let Ok(raw) = i32::try_from(pid) else {
-        return Err((
-            "ERR_INVALID_ARG_TYPE".into(),
-            format!("The \"pid\" argument must be of type number. Received type number ({pid})"),
-        ));
-    };
-    if raw < 0 {
-        return Err(("ESRCH".into(), bun::kill_message("ESRCH")));
-    }
-    match asb_core::process::pid_error(raw as u32) {
-        None => Ok(()),
-        Some(code) => {
-            let msg = bun::kill_message(&code);
-            Err((code, msg))
-        }
-    }
+/// The PID of a database row when its process still runs, and not another one with the same number.
+pub(crate) async fn still_runs(pid: i64, proc_start: &str) -> io::Result<Option<u32>> {
+    let Some(pid) = u32::try_from(pid).ok().filter(|pid| process_exists(*pid)) else { return Ok(None) };
+    Ok((process_start(pid).await? == proc_start).then_some(pid))
 }
 
 /// The start time of a process as Claude records it: field 22 of `/proc/<pid>/stat`, the creation time on Windows, `ps lstart` on macOS. Unlike
 /// `asb_core::process::process_start`, it also reads a process that ended or that another user has.
 pub async fn process_start(pid: u32) -> io::Result<String> {
-    process_start_i64(i64::from(pid)).await
-}
-
-pub(crate) async fn process_start_i64(pid: i64) -> io::Result<String> {
     #[cfg(windows)]
     {
-        let Ok(pid_u32) = u32::try_from(pid) else {
-            return Err(unverified_process());
-        };
-        crate::pipe_proof::process_creation_time(&crate::pipe_proof::System, pid_u32)
+        crate::pipe_proof::process_creation_time(&crate::pipe_proof::System, pid)
     }
     #[cfg(target_os = "linux")]
     {

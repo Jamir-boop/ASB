@@ -9,14 +9,11 @@ use asb_core::process::random_uuid;
 use indexmap::IndexMap;
 use rusqlite::{OptionalExtension as _, params};
 
-use super::db::{
-    MessageRow, cell_opt_text, cell_text, deferred_transaction, immediate_transaction, query_messages, read_message,
-    sqlite_err, unread_count,
-};
+use super::db::{MessageRow, cell_opt_text, cell_text, query_messages, read_message, sqlite_err, unread_count};
 use super::{Bridge, Policy, message_body};
 
 use crate::delivery::{PASTE_UNVERIFIED, peer_header};
-use crate::guard::admit;
+use crate::guard::{admit, transaction};
 use crate::host::{AgyQueue, Delivery, DeliveryError, Inputs};
 use crate::peer::{
     Frame, FrameKind, Peer, account_receipt, find_peer_process, hop_chain, peer_address, peers, sender_mode,
@@ -43,7 +40,7 @@ impl Bridge {
         let inputs = self.0.host.inputs(awaiting).await?;
         let uses_agy = self.uses_agy_queue()?;
         let (delivered, withdrawn) = self.with_db(|db| {
-            deferred_transaction(db, || {
+            transaction(db, || {
                 let mut delivered = Vec::new();
                 for input in &inputs.consumed {
                     if uses_agy {
@@ -380,7 +377,7 @@ impl Bridge {
         let is_message = message.kind == "message";
         let released_from_hold = i64::from(self.uses_agy_queue()? && message.status == "held");
         let claim = self.with_db(|db| {
-            immediate_transaction(db, || {
+            transaction(db, || {
                 let full = is_message && unread_count(db)? >= 50;
                 let status = if full { "dropped" } else { "submitting" };
                 let awaiting = i64::from(!full && is_message);
@@ -418,9 +415,7 @@ impl Bridge {
             );
             let chain = hop_chain(&message.text);
             let own = self.own_hop()?;
-            let reason = self.with_db(|db| {
-                admit(db, &sender_key, &body, &chain, own.as_deref(), js::now_ms()).map_err(sqlite_err)
-            })?;
+            let reason = self.with_db(|db| admit(db, &sender_key, &body, &chain, own.as_deref(), js::now_ms()))?;
             if let Some(reason) = reason {
                 self.run(
                     "UPDATE messages SET status='dropped',drop_reason=?,awaiting_input=0 WHERE id=?",

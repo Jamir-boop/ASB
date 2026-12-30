@@ -46,10 +46,10 @@ fn the_table_keeps_256_senders_and_a_nested_transaction_goes_back() {
     assert_eq!(admit(&database, "s43", "x", &[], None, 2000).unwrap(), None);
     assert_eq!(admit(&database, "s299", "x", &[], None, 2000).unwrap(), Some("duplicate"));
     database.execute("DELETE FROM peer_guard", []).unwrap();
-    let result: rusqlite::Result<()> = transaction(&database, || {
+    let result: std::io::Result<()> = transaction(&database, || {
         admit(&database, "one", "x", &[], None, 1000)?;
         assert_eq!(count(), 1);
-        Err(rusqlite::Error::InvalidQuery)
+        Err(std::io::Error::other("no"))
     });
     assert!(result.is_err());
     assert!(database.is_autocommit());

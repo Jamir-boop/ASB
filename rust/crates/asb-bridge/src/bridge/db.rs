@@ -1,16 +1,17 @@
 //! State database schema, migrations, row types, and SQLite helpers for `Bridge`.
 
 use std::io;
+use std::time::Duration;
 
-use asb_core::js::{self, Lossless};
 use asb_core::path::join;
 use asb_core::platform::Platform;
-use asb_core::runtime_text::{bun, sqlite_message};
+use asb_core::runtime_text::bun;
 use asb_core::safe_file;
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OpenFlags, OptionalExtension as _, Row, RowIndex, params};
 
-use crate::guard::create_peer_guard;
+pub(crate) use crate::guard::sqlite_err;
+use crate::guard::{create_peer_guard, transaction};
 use crate::host::StoredRuntime;
 use crate::platform::private_directory;
 
@@ -22,13 +23,7 @@ pub(crate) fn cell_opt_text<I: RowIndex>(row: &Row<'_>, idx: I) -> Option<String
         Ok(ValueRef::Null) | Err(_) => None,
         Ok(ValueRef::Text(bytes) | ValueRef::Blob(bytes)) => Some(String::from_utf8_lossy(bytes).into_owned()),
         Ok(ValueRef::Integer(n)) => Some(n.to_string()),
-        Ok(ValueRef::Real(n)) => {
-            if n.is_finite() {
-                Some(js::stringify_lossless(&Lossless::Number(n)))
-            } else {
-                Some(n.to_string())
-            }
-        }
+        Ok(ValueRef::Real(n)) => Some(n.to_string()),
     }
 }
 
@@ -43,12 +38,7 @@ pub(crate) fn cell_opt_i64<I: RowIndex>(row: &Row<'_>, idx: I) -> Option<i64> {
         Ok(ValueRef::Null) | Err(_) => None,
         Ok(ValueRef::Integer(n)) => Some(n),
         Ok(ValueRef::Real(n)) => Some(n as i64),
-        Ok(ValueRef::Text(bytes)) => {
-            let text = String::from_utf8_lossy(bytes);
-            let trimmed = text.trim();
-            Some(trimmed.parse::<i64>().or_else(|_| trimmed.parse::<f64>().map(|f| f as i64)).unwrap_or(0))
-        }
-        Ok(ValueRef::Blob(_)) => Some(0),
+        Ok(ValueRef::Text(_) | ValueRef::Blob(_)) => Some(0),
     }
 }
 
@@ -138,68 +128,19 @@ pub struct SessionInfo {
     pub pid: Option<i64>,
 }
 
-/// Converts a SQLite error to `io::Error` containing only SQLite's message (no SQL text or offset).
-pub(crate) fn sqlite_err(error: rusqlite::Error) -> io::Error {
-    io::Error::other(sqlite_message(&error))
-}
-
-/// Runs statements one by one as `bun:sqlite` `Database.exec` does: stops on any `prepare` error,
-/// ignores step errors for every statement except the last, and returns any step error of the last statement.
-fn exec_like_bun(db: &Connection, statements: &[&str]) -> io::Result<()> {
-    let last = statements.len().saturating_sub(1);
-    for (index, sql) in statements.iter().enumerate() {
-        let mut stmt = db.prepare(sql).map_err(sqlite_err)?;
-        let step_res = (|| -> rusqlite::Result<()> {
-            let mut rows = stmt.raw_query();
-            while rows.next()?.is_some() {}
-            Ok(())
-        })();
-        if index == last {
-            step_res.map_err(sqlite_err)?;
+/// Adds the columns that `table` does not have. The result tells if there was one.
+fn add_columns(db: &Connection, table: &str, columns: &[(&str, &str)]) -> io::Result<bool> {
+    let mut has_change = false;
+    for (name, form) in columns {
+        if !db.column_exists(None, table, *name).map_err(sqlite_err)? {
+            db.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {name} {form}")).map_err(sqlite_err)?;
+            has_change = true;
         }
     }
-    Ok(())
+    Ok(has_change)
 }
 
-/// Runs `work` inside a `BEGIN IMMEDIATE` transaction (or a savepoint when already inside a transaction).
-pub(crate) fn immediate_transaction<T>(db: &Connection, work: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
-    let nested = !db.is_autocommit();
-    db.execute_batch(if nested { "SAVEPOINT asb_bridge_imm" } else { "BEGIN IMMEDIATE" }).map_err(sqlite_err)?;
-    let result = work().and_then(|value| {
-        db.execute_batch(if nested { "RELEASE asb_bridge_imm" } else { "COMMIT" }).map_err(sqlite_err)?;
-        Ok(value)
-    });
-    if result.is_err() && !db.is_autocommit() {
-        let _ =
-            db.execute_batch(if nested { "ROLLBACK TO asb_bridge_imm; RELEASE asb_bridge_imm" } else { "ROLLBACK" });
-    }
-    result
-}
-
-/// Runs `work` inside a deferred `BEGIN` transaction (or a savepoint when already inside a transaction).
-pub(crate) fn deferred_transaction<T>(db: &Connection, work: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
-    let nested = !db.is_autocommit();
-    db.execute_batch(if nested { "SAVEPOINT asb_bridge_def" } else { "BEGIN" }).map_err(sqlite_err)?;
-    let result = work().and_then(|value| {
-        db.execute_batch(if nested { "RELEASE asb_bridge_def" } else { "COMMIT" }).map_err(sqlite_err)?;
-        Ok(value)
-    });
-    if result.is_err() && !db.is_autocommit() {
-        let _ =
-            db.execute_batch(if nested { "ROLLBACK TO asb_bridge_def; RELEASE asb_bridge_def" } else { "ROLLBACK" });
-    }
-    result
-}
-
-fn table_columns(db: &Connection, table: &str) -> io::Result<Vec<String>> {
-    let sql = format!("PRAGMA table_info({table})");
-    let mut stmt = db.prepare(&sql).map_err(sqlite_err)?;
-    let rows = stmt.query_map([], |row| Ok(cell_text(row, "name"))).map_err(sqlite_err)?;
-    rows.collect::<Result<Vec<_>, _>>().map_err(sqlite_err)
-}
-
-/// Opens (or creates) `<state_dir>/<thread_id>.sqlite`, enforces mode 0600, sets busy_timeout and WAL,
-/// and applies all backward-compatible table and column migrations in exact order.
+/// Opens (or creates) `<state_dir>/<thread_id>.sqlite` with mode 0600, and adds the tables and columns that an older file does not have.
 pub(crate) fn open_database(state_dir: &str, thread_id: &str) -> io::Result<Connection> {
     bun::create_private_dir(state_dir)?;
     private_directory(state_dir, Platform::CURRENT)?;
@@ -207,92 +148,83 @@ pub(crate) fn open_database(state_dir: &str, thread_id: &str) -> io::Result<Conn
     let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let db = Connection::open_with_flags(&path, flags).map_err(sqlite_err)?;
     safe_file::set_mode(&path, 0o600)?;
-    exec_like_bun(
-        &db,
+    db.busy_timeout(Duration::from_secs(5)).map_err(sqlite_err)?;
+    // When two processes open a new file at the same time, one of them can fail here. The mode of the other one counts for both.
+    let _ = db.execute_batch("PRAGMA journal_mode=WAL");
+    transaction(&db, || add_tables(&db))?;
+    Ok(db)
+}
+
+fn add_tables(db: &Connection) -> io::Result<()> {
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS receiver (
+           singleton INTEGER PRIMARY KEY CHECK(singleton=1), pid INTEGER NOT NULL, proc_start TEXT NOT NULL
+         );
+         CREATE TABLE IF NOT EXISTS lifecycle (
+           singleton INTEGER PRIMARY KEY CHECK(singleton=1), generation TEXT NOT NULL, active INTEGER NOT NULL
+         );
+         CREATE TABLE IF NOT EXISTS transport (
+           singleton INTEGER PRIMARY KEY CHECK(singleton=1), kind TEXT NOT NULL, path TEXT NOT NULL
+         );
+         CREATE TABLE IF NOT EXISTS runtime (
+           singleton INTEGER PRIMARY KEY CHECK(singleton=1), status TEXT NOT NULL, mode TEXT NOT NULL
+         );
+         INSERT OR IGNORE INTO runtime (singleton,status,mode) VALUES (1,'unknown','unknown');
+         CREATE TABLE IF NOT EXISTS inbound_policy (
+           singleton INTEGER PRIMARY KEY CHECK(singleton=1), policy TEXT NOT NULL
+         );
+         INSERT OR IGNORE INTO inbound_policy (singleton,policy) VALUES (1,'default');
+         CREATE TABLE IF NOT EXISTS idle_requests (
+           id TEXT PRIMARY KEY, peer_id TEXT NOT NULL, peer_address TEXT NOT NULL, peer_start TEXT,
+           direction TEXT NOT NULL, status TEXT NOT NULL, expires_at INTEGER NOT NULL,
+           UNIQUE(direction,peer_address)
+         );
+         CREATE TABLE IF NOT EXISTS messages (
+           id TEXT PRIMARY KEY, peer_id TEXT NOT NULL, direction TEXT NOT NULL,
+           text TEXT NOT NULL, status TEXT NOT NULL, turn_id TEXT,
+           created_at INTEGER NOT NULL DEFAULT (unixepoch())
+         )",
+    )
+    .map_err(sqlite_err)?;
+    add_columns(
+        db,
+        "messages",
         &[
-            "PRAGMA busy_timeout=5000",
-            "PRAGMA journal_mode=WAL",
-            "CREATE TABLE IF NOT EXISTS receiver (
-              singleton INTEGER PRIMARY KEY CHECK(singleton=1), pid INTEGER NOT NULL, proc_start TEXT NOT NULL
-            )",
-            "CREATE TABLE IF NOT EXISTS lifecycle (
-              singleton INTEGER PRIMARY KEY CHECK(singleton=1), generation TEXT NOT NULL, active INTEGER NOT NULL
-            )",
-            "CREATE TABLE IF NOT EXISTS transport (
-              singleton INTEGER PRIMARY KEY CHECK(singleton=1), kind TEXT NOT NULL, path TEXT NOT NULL
-            )",
-            "CREATE TABLE IF NOT EXISTS runtime (
-              singleton INTEGER PRIMARY KEY CHECK(singleton=1), status TEXT NOT NULL, mode TEXT NOT NULL
-            )",
-            "INSERT OR IGNORE INTO runtime (singleton,status,mode) VALUES (1,'unknown','unknown')",
-            "CREATE TABLE IF NOT EXISTS inbound_policy (
-              singleton INTEGER PRIMARY KEY CHECK(singleton=1), policy TEXT NOT NULL
-            )",
-            "INSERT OR IGNORE INTO inbound_policy (singleton,policy) VALUES (1,'default')",
-            "CREATE TABLE IF NOT EXISTS idle_requests (
-              id TEXT PRIMARY KEY, peer_id TEXT NOT NULL, peer_address TEXT NOT NULL, peer_start TEXT,
-              direction TEXT NOT NULL, status TEXT NOT NULL, expires_at INTEGER NOT NULL,
-              UNIQUE(direction,peer_address)
-            )",
-            "CREATE TABLE IF NOT EXISTS messages (
-              id TEXT PRIMARY KEY, peer_id TEXT NOT NULL, direction TEXT NOT NULL,
-              text TEXT NOT NULL, status TEXT NOT NULL, turn_id TEXT,
-              created_at INTEGER NOT NULL DEFAULT (unixepoch())
-            )",
+            ("turn_id", "TEXT"),
+            ("peer_address", "TEXT"),
+            ("peer_start", "TEXT"),
+            ("from_mode", "TEXT"),
+            ("expires_at", "INTEGER"),
+            ("kind", "TEXT NOT NULL DEFAULT 'message'"),
+            ("drop_reason", "TEXT"),
+            ("status_reason", "TEXT"),
+            ("awaiting_input", "INTEGER NOT NULL DEFAULT 0"),
+            ("released_from_hold", "INTEGER NOT NULL DEFAULT 0"),
+            ("native_input_id", "TEXT"),
+            ("phone_input", "INTEGER NOT NULL DEFAULT 0"),
         ],
     )?;
-
-    let message_columns = table_columns(&db, "messages")?;
-    for (name, sql) in [
-        ("turn_id", "ALTER TABLE messages ADD COLUMN turn_id TEXT"),
-        ("peer_address", "ALTER TABLE messages ADD COLUMN peer_address TEXT"),
-        ("peer_start", "ALTER TABLE messages ADD COLUMN peer_start TEXT"),
-        ("from_mode", "ALTER TABLE messages ADD COLUMN from_mode TEXT"),
-        ("expires_at", "ALTER TABLE messages ADD COLUMN expires_at INTEGER"),
-        ("kind", "ALTER TABLE messages ADD COLUMN kind TEXT NOT NULL DEFAULT 'message'"),
-        ("drop_reason", "ALTER TABLE messages ADD COLUMN drop_reason TEXT"),
-        ("status_reason", "ALTER TABLE messages ADD COLUMN status_reason TEXT"),
-        ("awaiting_input", "ALTER TABLE messages ADD COLUMN awaiting_input INTEGER NOT NULL DEFAULT 0"),
-        ("released_from_hold", "ALTER TABLE messages ADD COLUMN released_from_hold INTEGER NOT NULL DEFAULT 0"),
-        ("native_input_id", "ALTER TABLE messages ADD COLUMN native_input_id TEXT"),
-        ("phone_input", "ALTER TABLE messages ADD COLUMN phone_input INTEGER NOT NULL DEFAULT 0"),
-    ] {
-        if !message_columns.iter().any(|column| column == name) {
-            db.execute_batch(sql).map_err(sqlite_err)?;
-        }
+    if add_columns(db, "messages", &[("desktop_input_id", "TEXT")])? {
+        db.execute_batch(
+            "UPDATE messages SET desktop_input_id=id \
+             WHERE direction='in' AND status IN ('submitting','started','steered','unknown')",
+        )
+        .map_err(sqlite_err)?;
     }
-    if !message_columns.iter().any(|column| column == "desktop_input_id") {
-        exec_like_bun(
-            &db,
-            &[
-                "ALTER TABLE messages ADD COLUMN desktop_input_id TEXT",
-                "UPDATE messages SET desktop_input_id=id WHERE direction='in' AND status IN ('submitting','started','steered','unknown')",
-            ],
-        )?;
-    }
-
-    let runtime_columns = table_columns(&db, "runtime")?;
-    if !runtime_columns.iter().any(|column| column == "updated_at") {
-        db.execute_batch("ALTER TABLE runtime ADD COLUMN updated_at INTEGER").map_err(sqlite_err)?;
-    }
-    let lifecycle_columns = table_columns(&db, "lifecycle")?;
-    if !lifecycle_columns.iter().any(|column| column == "ended_at") {
-        db.execute_batch("ALTER TABLE lifecycle ADD COLUMN ended_at INTEGER").map_err(sqlite_err)?;
-    }
-    let runtime_columns = table_columns(&db, "runtime")?;
-    for (name, sql) in [
-        ("hop_token", "ALTER TABLE runtime ADD COLUMN hop_token TEXT"),
-        ("approvals", "ALTER TABLE runtime ADD COLUMN approvals INTEGER NOT NULL DEFAULT 0"),
-        ("questions", "ALTER TABLE runtime ADD COLUMN questions INTEGER NOT NULL DEFAULT 0"),
-        ("approval_at", "ALTER TABLE runtime ADD COLUMN approval_at INTEGER"),
-        ("question_at", "ALTER TABLE runtime ADD COLUMN question_at INTEGER"),
-    ] {
-        if !runtime_columns.iter().any(|column| column == name) {
-            db.execute_batch(sql).map_err(sqlite_err)?;
-        }
-    }
-    create_peer_guard(&db).map_err(sqlite_err)?;
-    Ok(db)
+    add_columns(db, "lifecycle", &[("ended_at", "INTEGER")])?;
+    add_columns(
+        db,
+        "runtime",
+        &[
+            ("updated_at", "INTEGER"),
+            ("hop_token", "TEXT"),
+            ("approvals", "INTEGER NOT NULL DEFAULT 0"),
+            ("questions", "INTEGER NOT NULL DEFAULT 0"),
+            ("approval_at", "INTEGER"),
+            ("question_at", "INTEGER"),
+        ],
+    )?;
+    create_peer_guard(db)
 }
 
 pub(crate) fn read_runtime(db: &Connection) -> io::Result<StoredRuntime> {
@@ -352,7 +284,7 @@ pub(crate) fn read_policy_text(db: &Connection) -> io::Result<Option<String>> {
 }
 
 pub(crate) fn begin_session_in_db(db: &Connection, expected: Option<&str>) -> io::Result<Option<String>> {
-    immediate_transaction(db, || {
+    transaction(db, || {
         if let Some(expected) = expected {
             let exists: Option<i64> = db
                 .query_row("SELECT 1 FROM lifecycle WHERE singleton=1 AND generation=?", [expected], |row| row.get(0))

@@ -24,19 +24,19 @@ use tokio::sync::oneshot;
 use tokio::task::{AbortHandle, spawn_local};
 
 use db::{
-    CLEAR_WAITS, begin_session_in_db, cell_i64, cell_opt_i64, cell_opt_text, cell_text, deferred_transaction,
-    open_database, query_messages, query_subscriptions, read_held, read_own_hop, read_receiver, read_runtime,
-    sqlite_err, unread_count,
+    CLEAR_WAITS, begin_session_in_db, cell_i64, cell_opt_i64, cell_opt_text, cell_text, open_database, query_messages,
+    query_subscriptions, read_held, read_own_hop, read_receiver, read_runtime, sqlite_err, unread_count,
 };
 pub use db::{MessageRow, ReceiverRow, SessionInfo, SubscriptionRow};
 
+use crate::guard::transaction;
 use crate::host::{Host, Runtime, StoredRuntime, Target};
 use crate::outbound::{ExactReceipt, OutboundHandlers, OutboundServer, outbound_server};
 use crate::peer::{
     Frame, FrameKind, Inbox, Peer, RegisterIdentity, Registration, SendOptions, codex_name_base, find_peer_process,
     inbox, peer_address, peers, register, send_frames, socket_path,
 };
-use crate::platform::{check_pid_i64, outbox_path, process_start, process_start_i64};
+use crate::platform::{outbox_path, process_start, still_runs};
 use crate::zod::{self, Schema, pattern};
 
 /// 12 hours in milliseconds.
@@ -358,7 +358,7 @@ impl Bridge {
     /// Marks the session inactive, expires outgoing idle requests, and returns the receiver claim row.
     pub fn end_session(&self) -> io::Result<Option<ReceiverRow>> {
         self.with_db(|db| {
-            deferred_transaction(db, || {
+            transaction(db, || {
                 db.execute(
                     "INSERT INTO lifecycle (singleton,generation,active,ended_at) VALUES (1,?,0,?) \
                      ON CONFLICT(singleton) DO UPDATE SET active=0, ended_at=excluded.ended_at",
@@ -396,21 +396,15 @@ impl Bridge {
             return Ok(());
         }
         let old = self.with_db(read_receiver)?;
-        if let Some(old) = &old {
-            let alive = match check_pid_i64(old.pid) {
-                Ok(()) => true,
-                Err((code, _)) if code == "ESRCH" => false,
-                Err((code, _)) if code == "EPERM" => true,
-                Err((_, msg)) => return Err(io::Error::other(msg)),
-            };
-            if alive && process_start_i64(old.pid).await? == old.proc_start {
-                return Err(io::Error::other("Receiver is already starting or running"));
-            }
+        if let Some(old) = &old
+            && still_runs(old.pid, &old.proc_start).await?.is_some()
+        {
+            return Err(io::Error::other("Receiver is already starting or running"));
         }
         let host_pid = self.0.host.pid();
         let proc_start = process_start(host_pid).await?;
         self.with_db(|db| {
-            deferred_transaction(db, || {
+            transaction(db, || {
                 if let Some(generation_id) = generation {
                     let active: Option<i64> = db
                         .query_row(
@@ -558,7 +552,7 @@ impl Bridge {
         }
         let now = js::now_ms();
         self.with_db(|db| {
-            deferred_transaction(db, || {
+            transaction(db, || {
                 db.execute(
                     "UPDATE runtime SET updated_at=CASE WHEN status<>? THEN ? ELSE updated_at END,status=?,mode=? \
                      WHERE singleton=1",

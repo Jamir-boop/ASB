@@ -2349,22 +2349,15 @@ fn r2_damaged_cells_extremes_empty_desktop_input_id_and_signed_pids() {
         f.bridge.flush_idle().await.unwrap();
         f.bridge.close().await.unwrap();
 
-        // 2. Restart over receiver pid = -5 -> ESRCH -> replaces row cleanly.
+        // 2. A start replaces the row of a receiver with a wrong PID.
         let ipc_path = f.bridge.ipc_path().to_owned();
-        let b2 = Bridge::new(&f.thread_id, &f.config_dir, &f.state_dir, &ipc_path, Rc::clone(&f.host) as Rc<dyn Host>)
-            .unwrap();
-        f.db.execute("INSERT OR REPLACE INTO receiver VALUES (1, -5, 'old-start')", []).unwrap();
-        b2.start(&f.sock_dir, &f.root, None).await.unwrap();
-        assert_eq!(b2.session().unwrap().unwrap().pid, Some(i64::from(std::process::id())));
-        b2.close().await.unwrap();
-
-        // 3. Restart over receiver pid > 32 bits -> fails with Bun's exact ERR_INVALID_ARG_TYPE message.
-        let b3 = Bridge::new(&f.thread_id, &f.config_dir, &f.state_dir, &ipc_path, Rc::clone(&f.host) as Rc<dyn Host>)
-            .unwrap();
-        f.db.execute("INSERT OR REPLACE INTO receiver VALUES (1, 99999999999999, 'old-start')", []).unwrap();
-        let err = b3.start(&f.sock_dir, &f.root, None).await.unwrap_err().to_string();
-        assert_eq!(err, "The \"pid\" argument must be of type number. Received type number (99999999999999)");
-        b3.close().await.unwrap();
+        for pid in [-5_i64, 99_999_999_999_999] {
+            let bridge = Bridge::new(&f.thread_id, &f.config_dir, &f.state_dir, &ipc_path, f.host.clone()).unwrap();
+            f.db.execute("INSERT OR REPLACE INTO receiver VALUES (1, ?, 'old-start')", [pid]).unwrap();
+            bridge.start(&f.sock_dir, &f.root, None).await.unwrap();
+            assert_eq!(bridge.session().unwrap().unwrap().pid, Some(i64::from(std::process::id())));
+            bridge.close().await.unwrap();
+        }
         f.peer_inbox.close().await.unwrap();
     });
 }

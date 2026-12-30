@@ -13,7 +13,7 @@ use asb_core::js::{self, Lossless, Units};
 use asb_core::path::join;
 use asb_core::platform::{Env, Platform};
 use asb_core::platform_paths::strip_windows_verbatim_path;
-use asb_core::process::{pid_error, random_hex, random_uuid};
+use asb_core::process::{random_hex, random_uuid};
 use asb_core::program::log_error;
 use asb_core::runtime_text::{bun, uninterrupted};
 use asb_core::safe_file::write_new_file;
@@ -30,7 +30,9 @@ use crate::peer::{
     Frame, Inbox, Peer, inbox, is_connector_name, peer_address, peers, remove_peer_key, socket_path, write_peer_key,
 };
 use crate::placeholder::{placeholder_command, spawn_placeholder};
-use crate::platform::{key_name, owned_json, pid_domain, private_directory, process_start, rename, unlink};
+use crate::platform::{
+    key_name, owned_json, pid_domain, private_directory, process_exists, process_start, rename, unlink,
+};
 use crate::zod::{self, Field, Schema, number_of, pattern, text_of};
 
 const MAX_ROW_BYTES: u64 = 256 * 1024;
@@ -117,11 +119,6 @@ pub fn live_peers(home: &str) -> Vec<Peer> {
     peers(home).unwrap_or_default()
 }
 
-/// Checks if a PID is alive; on Unix `EPERM` counts as alive (BRR-103).
-fn pid_alive_including_eperm(pid: u32) -> bool {
-    pid_error(pid).is_none_or(|code| code == "EPERM")
-}
-
 /// Removes stale `asb-relay` rows left by a previous relay whose placeholder exited (BRR-101..103).
 pub async fn remove_stale_rows(home: &str, platform: Platform) {
     static ROW_FILE: LazyLock<Regex> = LazyLock::new(|| pattern(r"^[1-9][0-9]*\.json$"));
@@ -150,7 +147,7 @@ pub async fn remove_stale_rows(home: &str, platform: Platform) {
         }
         let Some(proc_start) = text_of(&row, "procStart") else { continue };
         let Some(sock) = text_of(&row, "messagingSocketPath") else { continue };
-        if pid_alive_including_eperm(pid) && process_start(pid).await.ok().as_deref() == Some(proc_start.as_str()) {
+        if process_exists(pid) && process_start(pid).await.ok().as_deref() == Some(proc_start.as_str()) {
             continue;
         }
         // Only remove the key file if the row file was actually deleted (matches unlinkSync throwing first in 1.26.0).

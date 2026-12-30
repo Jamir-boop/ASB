@@ -14,7 +14,7 @@ use std::time::Duration;
 use asb_core::js::{self, Lossless, Units};
 use asb_core::path::{dirname, join};
 use asb_core::platform::{Env, Platform, current_env, home_dir};
-use asb_core::process::{error_code, start_with};
+use asb_core::process::{error_code, pid_alive, start_with};
 use asb_core::program::{exit, log_error};
 use asb_core::resume::detach;
 use asb_core::runtime_text::{bun, remove_file};
@@ -32,7 +32,7 @@ use crate::bridge::Bridge;
 use crate::codex::{app_server_socket, discover_target, read_codex_cwd, watch_codex};
 use crate::host::codex_ipc_path;
 use crate::peer::{native_peer, peer_address, peers, remove_receiver_files, remove_stale_receivers};
-use crate::platform::{check_pid_i64, parse_json, private_directory, process_start, process_start_i64, user_id};
+use crate::platform::{parse_json, private_directory, process_start, still_runs, user_id};
 use crate::zod::{self, Field, Schema, TextRule, text_of};
 
 /// Subcommand name for the Codex MCP server (`asb codex-mcp`).
@@ -543,21 +543,9 @@ pub async fn run_hook(event: &HookEvent, env: &Env, platform: Platform) -> io::R
             let Some(owner) = state.end_session()? else {
                 return Ok(());
             };
-            if let Err((code, msg)) = check_pid_i64(owner.pid) {
-                if code == "ESRCH" {
-                    return Ok(());
-                }
-                return Err(io::Error::other(msg));
-            }
-            if process_start_i64(owner.pid).await? != owner.proc_start {
+            let Some(owner_pid) = still_runs(owner.pid, &owner.proc_start).await? else {
                 return Ok(());
-            }
-            let owner_pid = u32::try_from(owner.pid).map_err(|_| {
-                io::Error::other(format!(
-                    "The \"pid\" argument must be of type number. Received type number ({})",
-                    owner.pid
-                ))
-            })?;
+            };
             // Send end notices before SIGTERM (Windows terminates immediately without running receiver close()).
             if let Some(active) = receiver(&paths.config_dir, &event.session_id)? {
                 state.finish_session(&peer_address(&active.messaging_socket_path)).await?;
@@ -610,7 +598,7 @@ async fn start_receiver(
             let deadline = Instant::now() + Duration::from_secs(10);
             while let Some(session) = state.session()? {
                 let other_gen = session.generation != generation;
-                let owner_running = session.pid.is_some_and(|pid| check_pid_i64(pid).is_ok());
+                let owner_running = session.pid.is_some_and(|pid| u32::try_from(pid).is_ok_and(pid_alive));
                 if session.active == 0 || (!other_gen && !owner_running) || Instant::now() >= deadline {
                     break;
                 }

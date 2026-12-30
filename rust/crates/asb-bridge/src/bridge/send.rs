@@ -14,10 +14,11 @@ use asb_core::process::random_uuid;
 use indexmap::IndexMap;
 use rusqlite::{OptionalExtension as _, params};
 
-use super::db::{cell_text, deferred_transaction, sqlite_err};
+use super::db::{cell_text, sqlite_err};
 use super::{Bridge, Policy, SendResult, object};
 
 use crate::engine_client::{EngineRequest, EngineRuntime, RemotePeer, engine_request, engine_runtime, remote_peers};
+use crate::guard::transaction;
 use crate::host::LatestInput;
 use crate::outbound::{
     Binding, BoundCode, ExactReceipt, binding_schema, bound_peer, refuse, send_bound, send_bound_via_receiver,
@@ -518,7 +519,7 @@ impl Bridge {
         let drop_reason = receipt.drop_reason.as_ref().map(Units::to_string_lossy);
         let reason = receipt.reason.as_ref().map(Units::to_string_lossy);
         self.with_db(|db| {
-            deferred_transaction(db, || {
+            transaction(db, || {
                 let mut applied = 0usize;
                 for id in &receipt.msg_ids {
                     applied += db

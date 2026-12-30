@@ -64,6 +64,33 @@ impl Host for DummyHost {
 }
 
 #[test]
+fn a_waiting_message_stays_when_the_database_opens_again() {
+    run(async {
+        let root = temporary("asb-reopen-");
+        let root = text(root.path());
+        let (state_dir, config_dir) = (format!("{root}/state"), format!("{root}/config"));
+        make_dir(&state_dir);
+        make_dir(&config_dir);
+        let thread_id = random_uuid();
+        let open =
+            || Bridge::new(&thread_id, &config_dir, &state_dir, "/tmp/unused.sock", DummyHost::current()).unwrap();
+        open().close().await.unwrap();
+        let db = Connection::open(format!("{state_dir}/{thread_id}.sqlite")).unwrap();
+        let id = random_uuid();
+        db.execute(
+            "INSERT INTO messages (id,peer_id,direction,text,status) VALUES (?,'peer','in','words','held')",
+            [&id],
+        )
+        .unwrap();
+        drop(db);
+        let bridge = open();
+        let held = bridge.held().unwrap();
+        assert_eq!((held.len(), &held[0].id, &*held[0].text), (1, &id, "words"));
+        bridge.close().await.unwrap();
+    });
+}
+
+#[test]
 fn a_new_bridge_waits_for_a_short_lock_on_its_state_database() {
     run(async {
         let root = temporary("asb-lock-short-");

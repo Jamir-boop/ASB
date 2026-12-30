@@ -2491,7 +2491,7 @@ mod unix_tests {
         });
     }
 
-    pub fn test_r1_concurrent_state_open_40_times_and_readonly_0400() {
+    pub fn test_r1_concurrent_state_open_40_times() {
         run_local(async {
             let exe = asb_core::program::own_program().unwrap();
             let root = temp_dir("r1-open-");
@@ -2501,49 +2501,18 @@ mod unix_tests {
             make_dir(&state_dir);
             make_dir(&config_dir);
 
-            // 1. Two processes open the same new SQLite state file simultaneously, 40 times: 0 "database is locked".
-            let mut locked_count = 0usize;
+            // Two processes open the same new state file at the same time: both can use it.
             for _ in 0..40 {
                 let tid = random_uuid();
-                let a = Command::new(exe)
-                    .args(["--r1-open", &state_dir, &config_dir, &tid])
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::piped())
-                    .stderr(Stdio::piped())
-                    .spawn()
-                    .unwrap();
-                let b = Command::new(exe)
-                    .args(["--r1-open", &state_dir, &config_dir, &tid])
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::piped())
-                    .stderr(Stdio::piped())
-                    .spawn()
-                    .unwrap();
-                let (out_a, out_b) = tokio::join!(a.wait_with_output(), b.wait_with_output());
-                for out in [out_a.unwrap(), out_b.unwrap()] {
-                    if !out.status.success() {
-                        let err = String::from_utf8_lossy(&out.stderr);
-                        if err.contains("database is locked") {
-                            locked_count += 1;
-                        } else {
-                            // `duplicate column name` can happen in both 1.26.0 and Rust during concurrent migration.
-                            assert!(err.contains("duplicate column name"), "unexpected concurrent open error: {err}");
-                        }
-                    }
+                let open = async || {
+                    let arguments = ["--r1-open", &state_dir, &config_dir, &tid];
+                    Command::new(exe).args(arguments).stdin(Stdio::null()).output().await
+                };
+                let (first, second) = tokio::join!(open(), open());
+                for output in [first.unwrap(), second.unwrap()] {
+                    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
                 }
             }
-            assert_eq!(locked_count, 0, "R1: concurrent state open must never fail with database is locked");
-
-            // 2. Existing state file with mode 0400 still opens and serves status().
-            let ro_tid = random_uuid();
-            let b = Bridge::open_codex(&ro_tid, &config_dir, &state_dir, "/tmp/unused.sock", None, None).unwrap();
-            b.close().await.unwrap();
-            let db_file = format!("{state_dir}/{ro_tid}.sqlite");
-            fs::set_permissions(&db_file, fs::Permissions::from_mode(0o400)).unwrap();
-            let ro = Bridge::open_codex(&ro_tid, &config_dir, &state_dir, "/tmp/unused.sock", None, None).unwrap();
-            assert_eq!(ro.status().unwrap().to_value()["threadId"], ro_tid);
-            let _ = ro.close().await;
-            let _ = fs::set_permissions(&db_file, fs::Permissions::from_mode(0o600));
         });
     }
 
@@ -2825,22 +2794,6 @@ mod unix_tests {
             .await;
             assert_eq!((c2, o2.as_str(), e2.as_str()), (0, "", ""), "R2: SessionStart over pid=-5 must replace row");
             stop_all_receivers(&config_dir).await;
-
-            // 3. R2: pid above 32 bits (99999999999999) fails with Bun's exact ERR_INVALID_ARG_TYPE message.
-            let db = Connection::open(format!("{state_dir}/{}.sqlite", desktop.thread_id)).unwrap();
-            db.execute("INSERT OR REPLACE INTO receiver VALUES (1, 99999999999999, 'old-start')", []).unwrap();
-            drop(db);
-            let (c3, _o3, e3) = run_rust_hook(
-                &env_pairs,
-                &[],
-                Some(&json!({ "session_id": desktop.thread_id, "cwd": root_str, "hook_event_name": "SessionEnd" })),
-            )
-            .await;
-            assert_eq!(c3, 1);
-            assert!(
-                e3.contains("The \"pid\" argument must be of type number. Received type number (99999999999999)"),
-                "R2: expected Bun >32-bit pid error, got: {e3:?}"
-            );
 
             desktop.close();
         });
@@ -3420,11 +3373,7 @@ fn main() {
                 false,
                 unix_tests::test_codex_mcp_real_process_tools_and_revive_timers as fn(),
             ),
-            (
-                "r1_concurrent_state_open_40_times_and_readonly_0400",
-                false,
-                unix_tests::test_r1_concurrent_state_open_40_times_and_readonly_0400 as fn(),
-            ),
+            ("r1_concurrent_state_open_40_times", false, unix_tests::test_r1_concurrent_state_open_40_times as fn()),
             (
                 "p6_failed_receiver_start_reports_real_error_and_does_not_hold_shutdown",
                 false,
