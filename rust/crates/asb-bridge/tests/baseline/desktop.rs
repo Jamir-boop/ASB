@@ -1052,147 +1052,175 @@ mod unix_tests {
             desktop.close();
         });
     }
+}
 
-    #[test]
-    fn p1_desktop_write_queues_second_frame_while_socket_send_buffer_is_full() {
-        use std::os::unix::fs::PermissionsExt as _;
-        use tokio::io::AsyncReadExt as _;
-        use tokio::net::UnixListener;
+/// Also on Windows, where the connection is the named pipe of the Codex app.
+#[test]
+fn p1_desktop_write_queues_second_frame_while_socket_send_buffer_is_full() {
+    use std::time::Duration;
 
-        fn encode_frame(val: &Value) -> Vec<u8> {
-            let body = js::stringify(val);
-            let mut out = Vec::with_capacity(4 + body.len());
-            out.extend_from_slice(&(body.len() as u32).to_le_bytes());
-            out.extend_from_slice(body.as_bytes());
-            out
-        }
+    use asb_core::js;
+    use asb_core::process::random_uuid;
+    use serde_json::Value;
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    #[cfg(windows)]
+    use tokio::net::windows::named_pipe::{NamedPipeServer as ServerConnection, ServerOptions};
+    #[cfg(unix)]
+    use tokio::net::{UnixListener, UnixStream as ServerConnection};
 
-        async fn read_one_frame(stream: &mut tokio::net::UnixStream, buf: &mut Vec<u8>) -> Value {
-            let mut tmp = [0u8; 65_536];
-            loop {
-                if buf.len() >= 4 {
-                    let len = u32::from_le_bytes(buf[..4].try_into().unwrap()) as usize;
-                    if buf.len() >= 4 + len {
-                        let body = buf[4..4 + len].to_vec();
-                        buf.drain(..4 + len);
-                        return js::parse(&String::from_utf8_lossy(&body)).unwrap();
-                    }
+    use crate::support::run;
+    #[cfg(unix)]
+    use crate::support::{temporary, text};
+
+    fn encode_frame(val: &Value) -> Vec<u8> {
+        let body = js::stringify(val);
+        let mut out = Vec::with_capacity(4 + body.len());
+        out.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        out.extend_from_slice(body.as_bytes());
+        out
+    }
+
+    async fn read_one_frame(stream: &mut ServerConnection, buf: &mut Vec<u8>) -> Value {
+        let mut tmp = [0u8; 65_536];
+        loop {
+            if buf.len() >= 4 {
+                let len = u32::from_le_bytes(buf[..4].try_into().unwrap()) as usize;
+                if buf.len() >= 4 + len {
+                    let body = buf[4..4 + len].to_vec();
+                    buf.drain(..4 + len);
+                    return js::parse(&String::from_utf8_lossy(&body)).unwrap();
                 }
-                let n = stream.read(&mut tmp).await.unwrap();
-                assert!(n > 0, "unexpected EOF waiting for Desktop IPC frame");
-                buf.extend_from_slice(&tmp[..n]);
             }
+            let n = stream.read(&mut tmp).await.unwrap();
+            assert!(n > 0, "unexpected EOF waiting for Desktop IPC frame");
+            buf.extend_from_slice(&tmp[..n]);
         }
+    }
 
-        run(async {
-            let root = temporary("p1-full-sock-");
-            let sock_path = format!("{}/ipc.sock", text(root.path()));
-            let listener = UnixListener::bind(&sock_path).unwrap();
-            fs::set_permissions(&sock_path, fs::Permissions::from_mode(0o600)).unwrap();
-            let thread_id = random_uuid();
-            let msg_id = random_uuid();
-            let turn_id = random_uuid();
+    run(async {
+        #[cfg(unix)]
+        let root = temporary("p1-full-sock-");
+        #[cfg(unix)]
+        let sock_path = format!("{}/ipc.sock", text(root.path()));
+        // ASB accepts only this name.
+        #[cfg(windows)]
+        let sock_path = asb_bridge::platform::CODEX_PIPE.to_owned();
+        #[cfg(unix)]
+        let listener = UnixListener::bind(&sock_path).unwrap();
+        #[cfg(unix)]
+        asb_core::safe_file::set_mode(&sock_path, 0o600).unwrap();
+        #[cfg(windows)]
+        let Ok(pipe) = ServerOptions::new().first_pipe_instance(true).create(&sock_path) else {
+            eprintln!("skipped: a Codex app has the pipe");
+            return;
+        };
+        let thread_id = random_uuid();
+        let msg_id = random_uuid();
+        let turn_id = random_uuid();
 
-            let server_tid = thread_id.clone();
-            let server_turn_id = turn_id.clone();
-            let server = tokio::task::spawn_local(async move {
-                let (mut stream, _) = listener.accept().await.unwrap();
-                let mut buf = Vec::new();
+        let server_tid = thread_id.clone();
+        let server_turn_id = turn_id.clone();
+        let server = tokio::task::spawn_local(async move {
+            #[cfg(unix)]
+            let (mut stream, _) = listener.accept().await.unwrap();
+            #[cfg(windows)]
+            let mut stream = pipe;
+            #[cfg(windows)]
+            stream.connect().await.unwrap();
+            let mut buf = Vec::new();
 
-                // 1. initialize
-                let init = read_one_frame(&mut stream, &mut buf).await;
-                assert_eq!(init["method"], "initialize");
-                stream
-                    .write_all(&encode_frame(&json!({
-                        "type": "response",
-                        "requestId": init["requestId"],
-                        "handledByClientId": "owner-1",
-                        "resultType": "success",
-                        "result": { "clientId": "cli-1" }
-                    })))
-                    .await
-                    .unwrap();
+            // 1. initialize
+            let init = read_one_frame(&mut stream, &mut buf).await;
+            assert_eq!(init["method"], "initialize");
+            stream
+                .write_all(&encode_frame(&json!({
+                    "type": "response",
+                    "requestId": init["requestId"],
+                    "handledByClientId": "owner-1",
+                    "resultType": "success",
+                    "result": { "clientId": "cli-1" }
+                })))
+                .await
+                .unwrap();
 
-                // 2. thread-owner-discovery from client
-                let disc = read_one_frame(&mut stream, &mut buf).await;
-                assert_eq!(disc["method"], "thread-owner-discovery");
-                stream
-                    .write_all(&encode_frame(&json!({
-                        "type": "response",
-                        "requestId": disc["requestId"],
-                        "handledByClientId": "owner-1",
-                        "resultType": "success",
-                        "result": { "supportsUntrustedAppInput": true }
-                    })))
-                    .await
-                    .unwrap();
+            // 2. thread-owner-discovery from client
+            let disc = read_one_frame(&mut stream, &mut buf).await;
+            assert_eq!(disc["method"], "thread-owner-discovery");
+            stream
+                .write_all(&encode_frame(&json!({
+                    "type": "response",
+                    "requestId": disc["requestId"],
+                    "handledByClientId": "owner-1",
+                    "resultType": "success",
+                    "result": { "supportsUntrustedAppInput": true }
+                })))
+                .await
+                .unwrap();
 
-                // 3. following=true -> reply with idle snapshot
-                let follow = read_one_frame(&mut stream, &mut buf).await;
-                assert_eq!(follow["method"], "thread-stream-following-changed");
-                stream
-                    .write_all(&encode_frame(&json!({
-                        "type": "broadcast",
-                        "sourceClientId": "owner-1",
-                        "method": "thread-stream-state-changed",
-                        "version": 11,
-                        "params": {
-                            "conversationId": server_tid,
-                            "change": {
-                                "type": "snapshot",
-                                "conversationState": {
-                                    "cwd": "/tmp",
-                                    "threadRuntimeStatus": { "type": "idle" },
-                                    "currentPermissions": { "approvalPolicy": "on-request" }
-                                }
+            // 3. following=true -> reply with idle snapshot
+            let follow = read_one_frame(&mut stream, &mut buf).await;
+            assert_eq!(follow["method"], "thread-stream-following-changed");
+            stream
+                .write_all(&encode_frame(&json!({
+                    "type": "broadcast",
+                    "sourceClientId": "owner-1",
+                    "method": "thread-stream-state-changed",
+                    "version": 11,
+                    "params": {
+                        "conversationId": server_tid,
+                        "change": {
+                            "type": "snapshot",
+                            "conversationState": {
+                                "cwd": "/tmp",
+                                "threadRuntimeStatus": { "type": "idle" },
+                                "currentPermissions": { "approvalPolicy": "on-request" }
                             }
                         }
-                    })))
-                    .await
-                    .unwrap();
+                    }
+                })))
+                .await
+                .unwrap();
 
-                // 4. Pause reading while client writes a 1.5 MiB submit frame that fills the socket buffer,
-                // then send a client-discovery-request so the client calls write_packet while write_loop waits.
-                tokio::time::sleep(Duration::from_millis(60)).await;
-                let probe_id = "server-disc-1";
-                stream
-                    .write_all(&encode_frame(&json!({
-                        "type": "client-discovery-request",
-                        "requestId": probe_id,
-                        "request": { "method": "ping" }
-                    })))
-                    .await
-                    .unwrap();
-                tokio::time::sleep(Duration::from_millis(40)).await;
+            // 4. Pause reading while client writes a 1.5 MiB submit frame that fills the socket buffer,
+            // then send a client-discovery-request so the client calls write_packet while write_loop waits.
+            tokio::time::sleep(Duration::from_millis(60)).await;
+            let probe_id = "server-disc-1";
+            stream
+                .write_all(&encode_frame(&json!({
+                    "type": "client-discovery-request",
+                    "requestId": probe_id,
+                    "request": { "method": "ping" }
+                })))
+                .await
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(40)).await;
 
-                // 5. Now drain frames: we must receive the full big submit AND the discovery response in order.
-                let f1 = read_one_frame(&mut stream, &mut buf).await;
-                assert_eq!(f1["method"], "thread-follower-start-turn");
-                let f2 = read_one_frame(&mut stream, &mut buf).await;
-                assert_eq!(f2["type"], "client-discovery-response");
-                assert_eq!(f2["requestId"], probe_id);
+            // 5. Now drain frames: we must receive the full big submit AND the discovery response in order.
+            let f1 = read_one_frame(&mut stream, &mut buf).await;
+            assert_eq!(f1["method"], "thread-follower-start-turn");
+            let f2 = read_one_frame(&mut stream, &mut buf).await;
+            assert_eq!(f2["type"], "client-discovery-response");
+            assert_eq!(f2["requestId"], probe_id);
 
-                stream
-                    .write_all(&encode_frame(&json!({
-                        "type": "response",
-                        "requestId": f1["requestId"],
-                        "handledByClientId": "owner-1",
-                        "resultType": "success",
-                        "result": { "result": { "turn": { "id": server_turn_id } } }
-                    })))
-                    .await
-                    .unwrap();
-            });
-
-            let conn =
-                asb_bridge::codex_ipc::DesktopConnection::new(&sock_path, &thread_id, None, Some(5_000)).unwrap();
-            conn.connect().await.unwrap();
-            let big_text = "x".repeat(1_500_000);
-            let delivered = conn.submit(&big_text, &msg_id).await.unwrap();
-            assert_eq!(delivered.status, "started");
-            assert_eq!(delivered.turn_id.as_deref(), Some(turn_id.as_str()));
-            conn.close(false);
-            server.await.unwrap();
+            stream
+                .write_all(&encode_frame(&json!({
+                    "type": "response",
+                    "requestId": f1["requestId"],
+                    "handledByClientId": "owner-1",
+                    "resultType": "success",
+                    "result": { "result": { "turn": { "id": server_turn_id } } }
+                })))
+                .await
+                .unwrap();
         });
-    }
+
+        let conn = asb_bridge::codex_ipc::DesktopConnection::new(&sock_path, &thread_id, None, Some(5_000)).unwrap();
+        conn.connect().await.unwrap();
+        let big_text = "x".repeat(1_500_000);
+        let delivered = conn.submit(&big_text, &msg_id).await.unwrap();
+        assert_eq!(delivered.status, "started");
+        assert_eq!(delivered.turn_id.as_deref(), Some(turn_id.as_str()));
+        conn.close(false);
+        server.await.unwrap();
+    });
 }
