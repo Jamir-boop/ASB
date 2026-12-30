@@ -446,14 +446,15 @@ fn show_uninstall(result: &Uninstalled, options: &BridgeOptions) -> io::Result<i
     Ok(is_refused.into())
 }
 
-/// Runs a Bridge process when these are the arguments of one, and then never returns. Codex starts its server and its hook with a word. agy, mcode, and
-/// Pi start the private copy with the path of their bundle: `asb <folder>/agy.js`.
+/// Runs a Bridge process when these are the arguments of one, and then never returns. Codex starts its server and its hook with a word. agy, mcode, Pi,
+/// and OpenCode start the private copy with the path of their bundle: `asb <folder>/agy.js`. The path of OpenCode names only the folder of its plugin:
+/// there is no such file.
 pub fn run_bridge_process(args: &[String]) {
     let Some((first, rest)) = args.split_first() else { return };
     let name = if path::is_absolute(first) { path::basename(first) } else { first };
     let is_program = match name {
         "codex-mcp" | "codex-hook" => true,
-        "agy.js" | "mcode.js" | "host.js" => path::is_absolute(first),
+        "agy.js" | "mcode.js" | "host.js" | "opencode-host.js" => path::is_absolute(first),
         _ => false,
     };
     if !is_program {
@@ -468,7 +469,7 @@ pub fn run_bridge_process(args: &[String]) {
         match name {
             "agy.js" => asb_bridge::agy::run_agy_cli(first).await,
             "mcode.js" => asb_bridge::mcode::run_mcode_cli(first, rest).await,
-            "host.js" => asb_bridge::app_host::run_app_cli(first).await,
+            "host.js" | "opencode-host.js" => asb_bridge::app_host::run_app_cli(first).await,
             asb_bridge::codex_hook::CODEX_MCP_COMMAND => asb_bridge::codex_server::run_codex_mcp_cli().await,
             _ => asb_bridge::codex_hook::run_codex_hook_cli(rest).await,
         }

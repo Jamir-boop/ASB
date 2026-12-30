@@ -42,6 +42,15 @@ use crate::zod::{self, Schema, pattern};
 /// 12 hours in milliseconds.
 pub const SUBSCRIPTION_LIFETIME_MS: i64 = 12 * 60 * 60 * 1000;
 
+/// The approvals and questions of a session that wait for the user, and the time of the newest one of each kind in ms.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Waits {
+    pub approvals: i64,
+    pub questions: i64,
+    pub approval_at: Option<i64>,
+    pub question_at: Option<i64>,
+}
+
 /// Inbound delivery policy of a task.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Policy {
@@ -585,6 +594,23 @@ impl Bridge {
             return Ok(Some(fut));
         }
         Ok(None)
+    }
+
+    /// Stores the open approvals and questions, which the engine reads for the card.
+    pub fn set_waits(&self, waits: &Waits) -> io::Result<()> {
+        if self.0.closing.get() {
+            return Ok(());
+        }
+        self.run(
+            "UPDATE runtime SET approvals=?,questions=?,approval_at=?,question_at=? WHERE singleton=1",
+            params![
+                waits.approvals,
+                waits.questions,
+                waits.approval_at.filter(|_| waits.approvals > 0),
+                waits.question_at.filter(|_| waits.questions > 0),
+            ],
+        )?;
+        Ok(())
     }
 
     /// Reads the stored runtime row (`status`, `mode`, `updated_at`).

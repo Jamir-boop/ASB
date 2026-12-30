@@ -67,12 +67,12 @@ pub fn remove_receiver_files(config_dir: &str, pid: u32, proc_start: &str) {
     }
 }
 
-/// Deletes the rows of dead receivers of this task whose PID another process has now. That process gets no signal. Only a start time that was read
+/// Deletes the rows of dead receivers of this task (`None`: of each task) whose PID another process has now. That process gets no signal. Only a start time that was read
 /// and differs proves that the receiver is gone: on Windows, the read can fail for a live process.
-pub async fn remove_stale_receivers(config_dir: &str, thread_id: &str, entrypoint: &str) -> io::Result<()> {
+pub async fn remove_stale_receivers(config_dir: &str, thread_id: Option<&str>, entrypoint: &str) -> io::Result<()> {
     for row in peers(config_dir)? {
         let Some(known) = row.proc_start.filter(|start| !start.is_empty()) else { continue };
-        if row.session_id == thread_id
+        if thread_id.is_none_or(|id| row.session_id == id)
             && row.entrypoint.as_deref() == Some(entrypoint)
             && process_start(row.pid).await.is_ok_and(|started| started != known)
         {

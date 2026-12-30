@@ -269,7 +269,7 @@ fn only_a_start_time_that_was_read_and_differs_removes_the_row_of_a_dead_receive
     run(async {
         let f = pair().await;
         let count = || peers(&f.config_dir).unwrap().len();
-        let clean = async || remove_stale_receivers(&f.config_dir, &f.peer_id, "codex-asb-bridge").await.unwrap();
+        let clean = async || remove_stale_receivers(&f.config_dir, Some(&f.peer_id), "codex-asb-bridge").await.unwrap();
         for change in [
             json!({ "entrypoint": "codex-asb-bridge" }),
             json!({ "entrypoint": "codex-asb-bridge", "procStart": "" }),

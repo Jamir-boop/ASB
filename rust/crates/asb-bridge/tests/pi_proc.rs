@@ -12,7 +12,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use asb_bridge::app_host::{create_app_host, run_app_cli};
+use asb_bridge::app_host::{App, create_app_host, run_app_cli};
 use asb_bridge::bridge::Bridge;
 use asb_bridge::peer::{SendOptions, inbox, peers, phone_input_frame, send_frames};
 use asb_bridge::platform::key_name;
@@ -345,8 +345,14 @@ fn test_pi_sidecar_register_deliver_call_shutdown_and_orphan() {
         let sender_socks = join(&[&root_s, "sender-socks"]);
         make_dir(&sender_state);
         make_dir(&sender_socks);
-        let (sender_host, _h) =
-            create_app_host(sender_id.clone(), Some("Sender".into()), std::process::id(), Rc::new(|_| {}), None);
+        let (sender_host, _h) = create_app_host(
+            App::Pi,
+            sender_id.clone(),
+            Some("Sender".into()),
+            std::process::id(),
+            Rc::new(|_| {}),
+            None,
+        );
         let env = test_env(&[("HOME", &root_s), ("XDG_RUNTIME_DIR", &runtime), ("CLAUDE_CONFIG_DIR", &claude)]);
         let sender = Bridge::with_env(&sender_id, &claude, &sender_state, "", Rc::new(sender_host), env).unwrap();
         sender.start(&sender_socks, &root_s, None).await.unwrap();
@@ -374,33 +380,37 @@ fn test_pi_sidecar_register_deliver_call_shutdown_and_orphan() {
     assert!(!Path::new(&sock_path).exists());
 
     // 2. Orphan test: kill stand-in parent with SIGKILL; sidecar sees EOF, unregisters, exits.
-    let mut parent = Command::new(&exe)
-        .args(["--fake-pi-parent", &exe, &host_js, PI_ID_2, &root_s])
-        .env("HOME", &root_s)
-        .env("XDG_RUNTIME_DIR", &runtime)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("spawn fake parent");
-    let p_pipe = LinePipe::attach(parent.stdout.take().unwrap());
-    let child_msg = p_pipe.wait_find(10_000, |v| v.get("t") == Some(&json!("child")));
-    let orphan_pid = child_msg["pid"].as_u64().unwrap() as u32;
-    let st_msg =
-        p_pipe.wait_find(15_000, |v| v.get("t") == Some(&json!("status")) && v.get("receiver") == Some(&json!(true)));
-    assert_eq!(st_msg["receiver"], true);
-    assert_eq!(registry_jsons(&claude), vec![format!("{orphan_pid}.json")]);
+    for (host_js, session_id) in [(host_js, PI_ID_2), (join(&[&ext, "opencode-host.js"]), "ses_asbTestOpenCode01")] {
+        let mut parent = Command::new(&exe)
+            .args(["--fake-pi-parent", &exe, &host_js, session_id, &root_s])
+            .env("HOME", &root_s)
+            .env("XDG_RUNTIME_DIR", &runtime)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn fake parent");
+        let p_pipe = LinePipe::attach(parent.stdout.take().unwrap());
+        let child_msg = p_pipe.wait_find(10_000, |v| v.get("t") == Some(&json!("child")));
+        let orphan_pid = child_msg["pid"].as_u64().unwrap() as u32;
+        let st_msg = p_pipe
+            .wait_find(15_000, |v| v.get("t") == Some(&json!("status")) && v.get("receiver") == Some(&json!(true)));
+        assert_eq!(st_msg["receiver"], true);
+        assert_eq!(registry_jsons(&claude), vec![format!("{orphan_pid}.json")]);
 
-    send_signal(parent.id(), libc::SIGKILL);
-    let _ = parent.wait();
-    let _ = p_pipe.finish();
+        send_signal(parent.id(), libc::SIGKILL);
+        let _ = parent.wait();
+        let _ = p_pipe.finish();
 
-    let dead = wait_until_sync(15_000, || !pid_alive(orphan_pid));
-    if !dead {
-        send_signal(orphan_pid, libc::SIGKILL);
-        panic!("orphan sidecar {orphan_pid} stayed alive after parent SIGKILL");
+        let dead = wait_until_sync(15_000, || !pid_alive(orphan_pid));
+        if !dead {
+            send_signal(orphan_pid, libc::SIGKILL);
+            panic!("orphan sidecar {orphan_pid} stayed alive after parent SIGKILL");
+        }
+        assert!(wait_until_sync(5_000, || registry_jsons(&claude).is_empty()));
+        let sockets = asb_core::folder::read_dir_sorted(Path::new(&sock_path).parent().unwrap()).unwrap();
+        assert!(sockets.is_empty(), "{sockets:?}");
     }
-    assert!(wait_until_sync(5_000, || registry_jsons(&claude).is_empty()));
 }
 
 /// A call that the helper reads directly before the end of Pi still sends its message. With the stop in the same read it does not.
@@ -786,6 +796,7 @@ process.stdout.write(JSON.stringify({{ phase: 'done' }}) + '\n');
             Rc::new(std::cell::RefCell::new(None));
         let ph = Rc::clone(&peer_holder);
         let (peer_host, peer_handle) = create_app_host(
+            App::Pi,
             peer_id.clone(),
             Some("RustPeer".into()),
             std::process::id(),
@@ -793,7 +804,7 @@ process.stdout.write(JSON.stringify({{ phase: 'done' }}) + '\n');
                 if let asb_bridge::app_host::protocol::ToExtension::Deliver { id, text, .. } = msg {
                     rx_log.lock().unwrap().push(text.to_string_lossy());
                     if let Some(ref h) = *ph.borrow() {
-                        h.answer_delivered(Some(&id.to_string_lossy()));
+                        h.answer_delivered(Some(&id.to_string_lossy()), None);
                     }
                 }
             }),

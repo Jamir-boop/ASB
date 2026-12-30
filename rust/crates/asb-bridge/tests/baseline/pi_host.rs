@@ -7,7 +7,7 @@ use std::time::Duration;
 use asb_bridge::app_host::protocol::{
     LineReader, PiKind, PiState, ToExtension, ToHost, encode_to_extension, parse_to_host, unavailable,
 };
-use asb_bridge::app_host::{PI_ANSWER_TIMEOUT, PI_RECEIVER_ERROR, create_app_host, pi_kind};
+use asb_bridge::app_host::{App, PI_RECEIVER_ERROR, create_app_host, pi_kind};
 use asb_bridge::host::{Delivery, DeliveryError, Host as _, Input, LatestInput, Runtime};
 use asb_core::js::{self, Lossless, Units, now_ms};
 use serde_json::json;
@@ -35,8 +35,11 @@ fn the_protocol_one_json_object_per_line_other_lines_skipped_the_unavailable_tex
     let mut lines = reader.push(stream.as_bytes());
     lines.extend(reader.push(b"\n"));
     let id = Units::from(vec![b'a' as u16, 0xD800, b'b' as u16]);
-    let wanted =
-        [ToHost::Call { id, tool: Units::from("status"), args: None }, ToHost::State(PiState::Idle), ToHost::Shutdown];
+    let wanted = [
+        ToHost::Call { id, tool: Units::from("status"), args: None },
+        ToHost::State { state: PiState::Idle, mode: None, title: None },
+        ToHost::Shutdown,
+    ];
     assert_eq!(lines.iter().filter_map(|line| parse_to_host(line)).collect::<Vec<_>>(), wanted);
 
     assert_eq!(unavailable("Bun was not found"), "ASB Bridge is not available: Bun was not found.");
@@ -63,6 +66,7 @@ fn host_delivery_kinds_phone_text_is_plain_peer_keeps_frame_connector_keeps_attr
         let sent_c = Rc::clone(&sent);
         let slot_c = Rc::clone(&handle_slot);
         let (host, handle) = create_app_host(
+            App::Pi,
             ID.into(),
             None,
             std::process::id(),
@@ -72,7 +76,7 @@ fn host_delivery_kinds_phone_text_is_plain_peer_keeps_frame_connector_keeps_attr
                     let slot = Rc::clone(&slot_c);
                     tokio::task::spawn_local(async move {
                         if let Some(h) = slot.borrow().as_ref() {
-                            h.answer_delivered(Some(&id.to_string_lossy()));
+                            h.answer_delivered(Some(&id.to_string_lossy()), None);
                         }
                     });
                 }
@@ -147,6 +151,7 @@ fn host_delivery_kinds_phone_text_is_plain_peer_keeps_frame_connector_keeps_attr
         let ref_slot: Rc<RefCell<Option<asb_bridge::app_host::AppHostHandle>>> = Rc::new(RefCell::new(None));
         let ref_c = Rc::clone(&ref_slot);
         let (refusing, ref_handle) = create_app_host(
+            App::Pi,
             ID.into(),
             None,
             std::process::id(),
@@ -175,16 +180,24 @@ fn host_delivery_kinds_phone_text_is_plain_peer_keeps_frame_connector_keeps_attr
 
         // Timeout yields DeliveryError::Failed (unknown) and late delivered still marks consumed.
         let err2 = refusing.deliver(mk("r2", "x", true)).await.unwrap_err();
-        assert!(matches!(err2, DeliveryError::Failed(ref e) if e.to_string() == PI_ANSWER_TIMEOUT));
-        ref_handle.answer_delivered(Some("r2"));
+        assert!(
+            matches!(err2, DeliveryError::Failed(ref e) if e.to_string() == "The Pi extension did not answer; delivery may be unknown")
+        );
+        ref_handle.answer_delivered(Some("r2"), None);
         assert_eq!(
             refusing.inputs(Vec::new()).await.unwrap().consumed,
             vec![Input { id: "r2".into(), client_id: Some("r2".into()) }]
         );
 
         // Open delivery when close() runs ends as Failed("The Pi session ended."); after close, new ones are Refused.
-        let (closing_host, closing_handle) =
-            create_app_host(ID.into(), None, std::process::id(), Rc::new(|_| {}), Some(Duration::from_secs(5)));
+        let (closing_host, closing_handle) = create_app_host(
+            App::Pi,
+            ID.into(),
+            None,
+            std::process::id(),
+            Rc::new(|_| {}),
+            Some(Duration::from_secs(5)),
+        );
         let ch = closing_handle.clone();
         let open = tokio::task::spawn_local(async move { closing_host.deliver(mk("open1", "x", true)).await });
         tokio::task::yield_now().await;
@@ -206,7 +219,7 @@ mod unix_pi {
     use std::path::Path;
     use std::time::Instant;
 
-    use asb_bridge::app_host::{AppRunConfig, run_app_host_io};
+    use asb_bridge::app_host::{App, AppRunConfig, run_app_host_io};
     use asb_bridge::bridge::Bridge;
     use asb_bridge::peer::{SendOptions, inbox, peers, phone_input_frame, send_frames};
     use asb_core::path::join;
@@ -261,6 +274,7 @@ mod unix_pi {
             let ext_dir = join(&[&root_str, "ext"]);
             fs::create_dir_all(&ext_dir).unwrap();
             let cfg = AppRunConfig {
+                app: App::Pi,
                 folder: ext_dir,
                 env: env.clone(),
                 home: root_str.clone(),
@@ -309,7 +323,7 @@ mod unix_pi {
                 .unwrap();
             let sender_id = random_uuid();
             let (sender_host, _) =
-                create_app_host(sender_id.clone(), Some("Sender".into()), sleeper.id(), Rc::new(|_| {}), None);
+                create_app_host(App::Pi, sender_id.clone(), Some("Sender".into()), sleeper.id(), Rc::new(|_| {}), None);
             let sender = Bridge::with_env(
                 &sender_id,
                 &config_dir,
@@ -366,6 +380,7 @@ mod unix_pi {
             let held: Rc<RefCell<Vec<ToExtension>>> = Rc::new(RefCell::new(Vec::new()));
             let held_c = Rc::clone(&held);
             let (pi_host, handle) = create_app_host(
+                App::Pi,
                 ID.into(),
                 Some("Demo".into()),
                 std::process::id(),
@@ -392,7 +407,7 @@ mod unix_pi {
                 .unwrap();
             let sender_id = random_uuid();
             let (sender_host, _) =
-                create_app_host(sender_id.clone(), Some("Sender".into()), sleeper.id(), Rc::new(|_| {}), None);
+                create_app_host(App::Pi, sender_id.clone(), Some("Sender".into()), sleeper.id(), Rc::new(|_| {}), None);
             let sender = Bridge::with_env(
                 &sender_id,
                 &config_dir,
@@ -427,7 +442,7 @@ mod unix_pi {
                 Some(ToExtension::Deliver { id, .. }) => id.to_string_lossy(),
                 other => panic!("expected deliver, got {other:?}"),
             };
-            handle.answer_delivered(Some(&delivered_id));
+            handle.answer_delivered(Some(&delivered_id), None);
             assert_eq!(pi_host.inputs(Vec::new()).await.unwrap().consumed.len(), 1);
             let sender_out_dropped = sender.status().unwrap().get("messages").is_some_and(|m| match m {
                 Lossless::Array(items) => items.iter().any(|item| {
@@ -452,6 +467,7 @@ mod unix_pi {
             let root_str = root.path().to_str().unwrap().to_owned();
             let env = env_from(&[("HOME", &root_str), ("XDG_RUNTIME_DIR", &root_str)]);
             let cfg = AppRunConfig {
+                app: App::Pi,
                 folder: root_str.clone(),
                 env,
                 home: root_str.clone(),
@@ -516,6 +532,7 @@ mod unix_pi {
                         .unwrap();
                 }
                 let cfg = AppRunConfig {
+                    app: App::Pi,
                     folder: root_str.clone(),
                     env: env_from(&[("HOME", &root_str), ("XDG_RUNTIME_DIR", &root_str)]),
                     home: root_str.clone(),
@@ -597,6 +614,7 @@ mod unix_pi {
 
             let env2 = env_from(&[("HOME", &r2), ("XDG_RUNTIME_DIR", &run_dir)]);
             let cfg2 = AppRunConfig {
+                app: App::Pi,
                 folder: ext2,
                 env: env2,
                 home: r2.clone(),
@@ -686,6 +704,7 @@ mod unix_pi {
             fs::set_permissions(&phone_row, fs::Permissions::from_mode(0o600)).unwrap();
 
             let cfg = AppRunConfig {
+                app: App::Pi,
                 folder: join(&[&r, "ext"]),
                 env,
                 home: r.clone(),

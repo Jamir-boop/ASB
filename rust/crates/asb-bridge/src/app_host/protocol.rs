@@ -1,4 +1,5 @@
-//! Private stdio line protocol between the ASB Pi extension and its sidecar.
+//! Private stdio line protocol between the ASB extension inside Pi or OpenCode and its helper process.
+//! An installed extension can be older than this program, so each part after the first release is optional.
 //!
 //! One JSON object per line. Lines that are not valid JSON objects with a string `t` field are skipped.
 //! Only `\n` ends a line: JSON escapes it in a text, but not U+2028 and U+2029.
@@ -6,7 +7,9 @@
 use asb_core::js::{self, Lossless, Units};
 use indexmap::IndexMap;
 
-/// Delivery kind for Pi's `sendUserMessage`.
+use crate::bridge::Waits;
+
+/// Delivery kind: the extension picks the way into the session by it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PiKind {
     Phone,
@@ -24,7 +27,7 @@ impl PiKind {
     }
 }
 
-/// Turn state reported by the Pi extension.
+/// Turn state reported by the extension.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PiState {
     Idle,
@@ -41,7 +44,7 @@ impl PiState {
     }
 }
 
-/// Parsed message from the Pi extension to the sidecar.
+/// Parsed message from the extension to the helper.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ToHost {
     Hello {
@@ -49,7 +52,18 @@ pub enum ToHost {
         cwd: Option<Units>,
         title: Option<Units>,
     },
-    State(PiState),
+    State {
+        state: PiState,
+        /// `prompting`, `bypass`, or `unknown`.
+        mode: Option<String>,
+        title: Option<Units>,
+    },
+    /// The last input of the session is this one, which no delivery of this process put there.
+    Human {
+        id: String,
+    },
+    /// The questions and approvals that wait for the user.
+    Waits(Waits),
     Call {
         id: Units,
         tool: Units,
@@ -57,16 +71,27 @@ pub enum ToHost {
     },
     Delivered {
         id: Option<String>,
+        /// The ID that the app gave to the input.
+        native_id: Option<String>,
     },
+    /// Nothing reached the session.
     Refused {
         id: Option<String>,
         /// `None` also for an empty text.
         reason: Option<String>,
     },
+    /// The app gave an error, so the message can be in the session.
+    Failed {
+        id: Option<String>,
+    },
+    /// Ends an open call for the phone.
+    Cancel {
+        id: Units,
+    },
     Shutdown,
 }
 
-/// Message from the sidecar to the Pi extension.
+/// Message from the helper to the extension.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ToExtension {
     Ready,
@@ -88,7 +113,7 @@ fn object(entries: impl IntoIterator<Item = (&'static str, Lossless)>) -> Lossle
     Lossless::Object(map)
 }
 
-/// Encodes one sidecar-to-extension message as lossless JSON followed by `\n`.
+/// Encodes one helper-to-extension message as lossless JSON followed by `\n`.
 pub fn encode_to_extension(message: &ToExtension) -> String {
     let value = match message {
         ToExtension::Ready => object([("t", Units::from("ready").into())]),
@@ -125,21 +150,37 @@ pub fn parse_to_host(line: &str) -> Option<ToHost> {
         Some(Lossless::String(u)) => Some(u.clone()),
         _ => None,
     };
+    let lossy = |name: &str| text(name).map(|id| id.to_string_lossy());
+    let filled = |name: &str| lossy(name).filter(|text| !text.is_empty());
+    let count = |name: &str| match field(name) {
+        Some(Lossless::Number(number)) => Some(*number as i64),
+        _ => None,
+    };
     let tag = text("t")?;
     match tag.to_string_lossy().as_str() {
         "hello" => Some(ToHost::Hello {
             // The host then answers that the session ID is wrong.
-            session_id: text("sessionId").map(|id| id.to_string_lossy()).unwrap_or_default(),
+            session_id: lossy("sessionId").unwrap_or_default(),
             cwd: text("cwd"),
             title: text("title"),
         }),
-        "state" => PiState::from_str_exact(&text("state")?.to_string_lossy()).map(ToHost::State),
-        "call" => Some(ToHost::Call { id: text("id")?, tool: text("tool")?, args: field("args").cloned() }),
-        "delivered" => Some(ToHost::Delivered { id: text("id").map(|u| u.to_string_lossy()) }),
-        "refused" => Some(ToHost::Refused {
-            id: text("id").map(|u| u.to_string_lossy()),
-            reason: text("reason").filter(|reason| !reason.is_empty()).map(|reason| reason.to_string_lossy()),
+        "state" => Some(ToHost::State {
+            state: PiState::from_str_exact(&lossy("state")?)?,
+            mode: lossy("mode").filter(|mode| matches!(&**mode, "prompting" | "bypass" | "unknown")),
+            title: text("title"),
         }),
+        "human" => Some(ToHost::Human { id: filled("id")? }),
+        "waits" => Some(ToHost::Waits(Waits {
+            approvals: count("approvals")?,
+            questions: count("questions")?,
+            approval_at: count("approvalAt"),
+            question_at: count("questionAt"),
+        })),
+        "call" => Some(ToHost::Call { id: text("id")?, tool: text("tool")?, args: field("args").cloned() }),
+        "delivered" => Some(ToHost::Delivered { id: lossy("id"), native_id: filled("nativeId") }),
+        "refused" => Some(ToHost::Refused { id: lossy("id"), reason: filled("reason") }),
+        "failed" => Some(ToHost::Failed { id: lossy("id") }),
+        "cancel" => Some(ToHost::Cancel { id: text("id")? }),
         "shutdown" => Some(ToHost::Shutdown),
         _ => None,
     }

@@ -144,7 +144,7 @@ fn receiver(config_dir: &str, thread_id: &str) -> io::Result<Option<crate::peer:
 
 async fn live(config_dir: &str, thread_id: &str) -> bool {
     let step: io::Result<bool> = async {
-        remove_stale_receivers(config_dir, thread_id, "codex-asb-bridge").await?;
+        remove_stale_receivers(config_dir, Some(thread_id), "codex-asb-bridge").await?;
         let Some(active) = receiver(config_dir, thread_id)? else {
             return Ok(false);
         };
@@ -553,7 +553,7 @@ pub async fn run_hook(event: &HookEvent, env: &Env, platform: Platform) -> io::R
             return Ok(());
         }
 
-        remove_stale_receivers(&paths.config_dir, &event.session_id, "codex-asb-bridge").await?;
+        remove_stale_receivers(&paths.config_dir, Some(&event.session_id), "codex-asb-bridge").await?;
         if let Some(active) = receiver(&paths.config_dir, &event.session_id)? {
             let Some(recorded) = active.proc_start.as_deref() else {
                 return Err(io::Error::other("Receiver process identity changed"));

@@ -1,4 +1,4 @@
-//! The ASB Pi extension sidecar host and stdio loop.
+//! The host of one Pi or OpenCode session, and the stdio loop with the ASB extension inside that app.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -10,22 +10,28 @@ use std::time::Duration;
 
 use asb_core::js::{self, Lossless, Units};
 use asb_core::limits::CONNECTOR_LINE;
-use asb_core::path::{current_dir, dirname};
+use asb_core::opencode::rows::open_code_bridge_id;
+use asb_core::path::{basename, current_dir, dirname, join};
 use asb_core::platform::{Env, Platform, current_env, home_dir};
 use asb_core::platform_paths::pi_bridge_state_dir;
 use asb_core::program::{Stream, log_error, write_or_else};
-use indexmap::IndexMap;
+use asb_core::requests::MAX_DISPLAY_TEXT;
+use indexmap::{IndexMap, IndexSet};
+use serde_json::json;
 use tokio::io::{AsyncRead, AsyncReadExt as _};
 use tokio::sync::{Notify, oneshot};
 use tokio::task::{AbortHandle, JoinHandle, spawn_local};
 use tokio::time::sleep;
 
+use crate::abort::{AbortController, AbortSignal};
+use crate::approval::{Decision, RETRY_DELAY, shown, wait_for_decision, wait_for_question};
 use crate::bridge::Bridge;
 use crate::codex_hook::install_once_signals;
 use crate::delivery::DeliveryRefused;
+use crate::engine_client::{EngineRequest, engine_request, engine_runtime};
 use crate::host::{Delivered, Delivery, DeliveryError, Host, Input, Inputs, LatestInput, LocalFuture, Runtime};
 use crate::mcp::StdinReader;
-use crate::peer::{NameBase, bridge_name_base};
+use crate::peer::{NameBase, bridge_name_base, remove_stale_receivers};
 use crate::platform::bridge_socket_directory;
 use crate::plugin_config::read_plugin_config;
 use crate::tools::{LIST_SESSIONS_INPUT, list_sessions, send_message, status_brief};
@@ -36,14 +42,84 @@ use super::protocol::{
 };
 
 pub const PI_RECEIVER_ERROR: &str = "This Pi session has no active ASB receiver. The ASB Pi extension starts it when the session starts. No tool restarts it.";
-/// Not a `DeliveryRefused`: the deliver line is already in the pipe, so Bridge records `unknown`.
-pub const PI_ANSWER_TIMEOUT: &str = "The Pi extension did not answer; delivery may be unknown";
-const DEFAULT_ANSWER_WAIT: Duration = Duration::from_millis(10_000);
+const OPENCODE_RECEIVER_ERROR: &str = "This OpenCode session has no active receiver or has more than one registration. \
+    The receiver starts at the first turn and when OpenCode loads a session that registered before. \
+    If it stays inactive during a turn, ask the user to open the ASB Bridge plugin. No tool restarts it.";
 const LATE_KEPT: usize = 500;
 const READ_CHUNK_BYTES: usize = 64 * 1024;
-/// When a Pi session ends or changes in this time, the waiting messages did not go out, so their senders get a
-/// receipt. Without this pause, the messages would go to a Pi that no longer reads.
+/// When a session ends or changes in this time, the waiting messages did not go out, so their senders get a
+/// receipt. Without this pause, the messages would go to an app that no longer reads.
 const START_PAUSE: Duration = Duration::from_millis(50);
+
+/// The app whose session a helper process serves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum App {
+    Pi,
+    Opencode,
+}
+
+impl App {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Pi => "Pi",
+            Self::Opencode => "OpenCode",
+        }
+    }
+
+    /// The transport of the status, and the start of the row names.
+    const fn transport(self) -> &'static str {
+        match self {
+            Self::Pi => "pi",
+            Self::Opencode => "opencode",
+        }
+    }
+
+    const fn entrypoint(self) -> &'static str {
+        match self {
+            Self::Pi => "pi-asb-bridge",
+            Self::Opencode => "opencode-asb-bridge",
+        }
+    }
+
+    const fn receiver_error(self) -> &'static str {
+        match self {
+            Self::Pi => PI_RECEIVER_ERROR,
+            Self::Opencode => OPENCODE_RECEIVER_ERROR,
+        }
+    }
+
+    /// The keys of the session ID in the registry row and in the status.
+    const fn session_keys(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Pi => ("piSessionId", "piSessionId"),
+            Self::Opencode => ("opencodeSessionId", "openCodeSessionId"),
+        }
+    }
+
+    /// The time for the answer of the extension. Then the message is `unknown`. OpenCode answers after its own write.
+    const fn answer_wait(self) -> Duration {
+        match self {
+            Self::Pi => Duration::from_secs(10),
+            Self::Opencode => Duration::from_secs(60),
+        }
+    }
+
+    /// The session ID in the Bridge.
+    fn thread_id(self, session_id: &str) -> Option<String> {
+        match self {
+            Self::Pi => zod::uuid().fit(&Units::from(session_id).into()).map(|_| session_id.to_owned()),
+            Self::Opencode => Some(open_code_bridge_id(session_id)),
+        }
+    }
+
+    /// The state folder without an `asb-bridge.json`.
+    fn state_dir(self, env: &Env, home: &str, platform: Platform) -> String {
+        match self {
+            Self::Pi => pi_bridge_state_dir(env, home, platform),
+            Self::Opencode => join(&[home, ".local", "state", "asb-bridge"]),
+        }
+    }
+}
 
 /// Classifies a delivery for Pi (`piKind`): non-phone is `peer`, phone with `CONNECTOR_LINE` at the start or
 /// in the last line is `connector`, and other phone input is `phone`.
@@ -67,19 +143,22 @@ pub fn pi_kind(text: &Units, phone: bool) -> PiKind {
 type SendFn = Rc<dyn Fn(ToExtension)>;
 
 struct Waiting {
-    tx: oneshot::Sender<Result<(), DeliveryError>>,
+    tx: oneshot::Sender<Result<Input, DeliveryError>>,
     timer: AbortHandle,
 }
 
 struct AppHostInner {
+    app: App,
     session_id: String,
-    title: Option<String>,
+    title: RefCell<Option<String>>,
+    mode: RefCell<String>,
     pid: u32,
     send: SendFn,
     wait: Duration,
     waiting: RefCell<HashMap<String, Waiting>>,
     consumed: RefCell<Vec<Input>>,
-    late: RefCell<IndexMap<String, Input>>,
+    /// The deliveries whose answer did not come in time.
+    late: RefCell<IndexSet<String>>,
     state: Cell<PiState>,
     latest: RefCell<LatestInput>,
     next_run: RefCell<Option<Input>>,
@@ -90,12 +169,18 @@ struct AppHostInner {
 #[derive(Clone)]
 pub struct AppHostHandle(Rc<AppHostInner>);
 
-/// [`Host`] implementation for one Pi session.
+/// [`Host`] implementation for one session of Pi or OpenCode.
 #[derive(Clone)]
 pub struct AppHost(Rc<AppHostInner>);
 
-/// Creates one Pi host and its controller handle.
+/// Not a `DeliveryRefused`: the deliver line is already in the pipe, so Bridge records `unknown`.
+fn answer_timeout(app: App) -> String {
+    format!("The {} extension did not answer; delivery may be unknown", app.name())
+}
+
+/// Creates one host and its controller handle.
 pub fn create_app_host(
+    app: App,
     session_id: String,
     title: Option<String>,
     pid: u32,
@@ -103,16 +188,22 @@ pub fn create_app_host(
     wait: Option<Duration>,
 ) -> (AppHost, AppHostHandle) {
     let inner = Rc::new(AppHostInner {
+        app,
         session_id,
-        title,
+        title: title.into(),
+        mode: RefCell::new("unknown".into()),
         pid,
         send,
-        wait: wait.unwrap_or(DEFAULT_ANSWER_WAIT),
+        wait: wait.unwrap_or(app.answer_wait()),
         waiting: RefCell::new(HashMap::new()),
         consumed: RefCell::new(Vec::new()),
-        late: RefCell::new(IndexMap::new()),
+        late: RefCell::new(IndexSet::new()),
         state: Cell::new(PiState::Idle),
-        latest: RefCell::new(LatestInput::None),
+        latest: RefCell::new(match app {
+            App::Pi => LatestInput::None,
+            // Until the first `human` or delivery: a send with no known origin could go around in a circle.
+            App::Opencode => LatestInput::Unknown,
+        }),
         next_run: RefCell::new(None),
         closed: Cell::new(false),
     });
@@ -121,35 +212,75 @@ pub fn create_app_host(
 
 impl AppHostHandle {
     pub fn set_state(&self, next: PiState) {
-        if next == PiState::Working {
+        // In OpenCode, the last input is the last one in the order of the lines.
+        if next == PiState::Working && self.0.app == App::Pi {
             let origin = self.0.next_run.borrow_mut().take();
             *self.0.latest.borrow_mut() = origin.map_or(LatestInput::None, LatestInput::Input);
         }
         self.0.state.set(next);
     }
 
-    pub fn answer_delivered(&self, id: Option<&str>) {
+    fn runtime(&self) -> Runtime {
+        let status = if self.0.state.get() == PiState::Working { "busy" } else { "idle" };
+        Runtime::new(status, self.0.mode.borrow().clone())
+    }
+
+    pub fn set_mode(&self, mode: String) {
+        self.0.mode.replace(mode);
+    }
+
+    /// Whether the title is a new one.
+    pub fn set_title(&self, title: String) -> bool {
+        let title = Some(title);
+        self.0.title.replace(title.clone()) != title
+    }
+
+    /// The last input of the session, which no delivery of this process put there.
+    pub fn note_input(&self, id: String) {
+        self.0.latest.replace(LatestInput::Input(Input { id, client_id: None }));
+    }
+
+    /// `native_id` is the ID that the app gave to the input, if it has one.
+    pub fn answer_delivered(&self, id: Option<&str>, native_id: Option<String>) {
         let Some(id) = id else {
             return;
         };
-        if let Some(item) = self.0.waiting.borrow_mut().remove(id) {
-            item.timer.abort();
-            let _ = item.tx.send(Ok(()));
+        let waiting = self.0.waiting.borrow_mut().remove(id);
+        if waiting.is_none() && !self.0.late.borrow_mut().shift_remove(id) {
             return;
         }
-        if let Some(row) = self.0.late.borrow_mut().shift_remove(id) {
-            self.0.consumed.borrow_mut().push(row);
+        // Here and not in `deliver`, which goes on later: a send in the next line needs its origin.
+        let row = Input { id: native_id.unwrap_or_else(|| id.to_owned()), client_id: Some(id.to_owned()) };
+        self.0.consumed.borrow_mut().push(row.clone());
+        if self.0.app == App::Opencode {
+            self.0.latest.replace(LatestInput::Input(row.clone()));
+        }
+        if let Some(item) = waiting {
+            item.timer.abort();
+            let _ = item.tx.send(Ok(row));
         }
     }
 
     pub fn answer_refused(&self, id: Option<&str>, reason: Option<String>) {
+        let reason = reason
+            .filter(|reason| !reason.is_empty())
+            .unwrap_or_else(|| format!("{} refused the message.", self.0.app.name()));
+        self.answer_error(id, DeliveryError::Refused(DeliveryRefused(reason)));
+    }
+
+    /// The app gave an error, so nobody knows if the message is in the session.
+    pub fn answer_failed(&self, id: Option<&str>) {
+        let error = format!("{} failed; delivery may be unknown", self.0.app.name());
+        self.answer_error(id, DeliveryError::Failed(io::Error::other(error)));
+    }
+
+    fn answer_error(&self, id: Option<&str>, error: DeliveryError) {
         let Some(id) = id else {
             return;
         };
         if let Some(item) = self.0.waiting.borrow_mut().remove(id) {
             item.timer.abort();
-            let msg = reason.filter(|r| !r.is_empty()).unwrap_or_else(|| "Pi refused the message.".to_owned());
-            let _ = item.tx.send(Err(DeliveryError::Refused(DeliveryRefused(msg))));
+            let _ = item.tx.send(Err(error));
             return;
         }
         self.0.late.borrow_mut().shift_remove(id);
@@ -161,18 +292,24 @@ impl AppHostHandle {
         for (_, item) in pending {
             item.timer.abort();
             // Open deliveries end as unknown (plain Error), not DeliveryRefused.
-            let _ = item.tx.send(Err(DeliveryError::Failed(io::Error::other("The Pi session ended."))));
+            let _ = item.tx.send(Err(DeliveryError::Failed(io::Error::other(self.0.ended()))));
         }
+    }
+}
+
+impl AppHostInner {
+    fn ended(&self) -> String {
+        format!("The {} session ended.", self.app.name())
     }
 }
 
 impl Host for AppHost {
     fn entrypoint(&self) -> &'static str {
-        "pi-asb-bridge"
+        self.0.app.entrypoint()
     }
 
     fn transport(&self) -> io::Result<String> {
-        Ok("pi".into())
+        Ok(self.0.app.transport().into())
     }
 
     fn remote_agent(&self) -> &'static str {
@@ -184,23 +321,25 @@ impl Host for AppHost {
     }
 
     fn name_base(&self) -> Option<NameBase> {
-        let title = self.0.title.clone();
-        Some(Rc::new(move |cwd: &str, _id: &str| bridge_name_base("pi", title.as_deref(), cwd)))
+        let inner = Rc::clone(&self.0);
+        Some(Rc::new(move |cwd: &str, _id: &str| {
+            bridge_name_base(inner.app.transport(), inner.title.borrow().as_deref(), cwd)
+        }))
     }
 
     fn extra_row(&self) -> IndexMap<Units, Lossless> {
         let mut map = IndexMap::new();
-        map.insert(Units::from("piSessionId"), Units::from(self.0.session_id.as_str()).into());
+        map.insert(Units::from(self.0.app.session_keys().0), Units::from(self.0.session_id.as_str()).into());
         map
     }
 
     fn receiver_error(&self) -> &'static str {
-        PI_RECEIVER_ERROR
+        self.0.app.receiver_error()
     }
 
     fn runtime(&self) -> LocalFuture<'_, io::Result<Runtime>> {
-        let status = if self.0.state.get() == PiState::Working { "busy" } else { "idle" };
-        Box::pin(async move { Ok(Runtime::new(status, "unknown")) })
+        let runtime = AppHostHandle(Rc::clone(&self.0)).runtime();
+        Box::pin(async move { Ok(runtime) })
     }
 
     fn inputs(&self, _awaiting: Vec<String>) -> LocalFuture<'_, io::Result<Inputs>> {
@@ -213,7 +352,7 @@ impl Host for AppHost {
         let inner = Rc::clone(&self.0);
         Box::pin(async move {
             if inner.closed.get() {
-                return Err(DeliveryError::Refused(DeliveryRefused("The Pi session ended.".into())));
+                return Err(DeliveryError::Refused(DeliveryRefused(inner.ended())));
             }
             let kind = pi_kind(&delivery.text, delivery.phone);
             let idle = inner.state.get() != PiState::Working;
@@ -226,7 +365,6 @@ impl Host for AppHost {
             let input_id = delivery.input_id.clone();
             let wait_dur = inner.wait;
             let inner_t = Rc::clone(&inner);
-            let row_t = row.clone();
             let id_t = input_id.clone();
             let timer = spawn_local(async move {
                 sleep(wait_dur).await;
@@ -235,12 +373,12 @@ impl Host for AppHost {
                 };
                 {
                     let mut late = inner_t.late.borrow_mut();
-                    late.insert(id_t, row_t);
+                    late.insert(id_t);
                     if late.len() > LATE_KEPT {
                         let _ = late.shift_remove_index(0);
                     }
                 }
-                let _ = item.tx.send(Err(DeliveryError::Failed(io::Error::other(PI_ANSWER_TIMEOUT))));
+                let _ = item.tx.send(Err(DeliveryError::Failed(io::Error::other(answer_timeout(inner_t.app)))));
             })
             .abort_handle();
 
@@ -251,7 +389,7 @@ impl Host for AppHost {
 
             let outcome = match rx.await {
                 Ok(res) => res,
-                Err(_) => Err(DeliveryError::Failed(io::Error::other("The Pi session ended."))),
+                Err(_) => Err(DeliveryError::Failed(io::Error::other(inner.ended()))),
             };
             if let Err(err) = outcome {
                 let mut next_run = inner.next_run.borrow_mut();
@@ -261,9 +399,8 @@ impl Host for AppHost {
                 return Err(err);
             }
 
-            inner.consumed.borrow_mut().push(row.clone());
             // A steer joins the current run; any other delivery becomes the origin when its run starts.
-            if !idle && kind == PiKind::Phone {
+            if inner.app == App::Pi && !idle && kind == PiKind::Phone {
                 *inner.latest.borrow_mut() = LatestInput::Input(row);
             }
             Ok(Delivered { status: if idle { "started" } else { "steered" }.into(), turn_id: None })
@@ -273,6 +410,7 @@ impl Host for AppHost {
 
 /// Configuration for [`run_app_host_io`].
 pub struct AppRunConfig {
+    pub app: App,
     pub folder: String,
     pub env: Env,
     pub home: String,
@@ -283,8 +421,10 @@ pub struct AppRunConfig {
 }
 
 impl AppRunConfig {
+    /// The file name names the app. The file itself is not read, and OpenCode has none.
     pub fn from_host_path(host_js_path: &str, env: Env, home: String, platform: Platform) -> Self {
         Self {
+            app: if basename(host_js_path) == "opencode-host.js" { App::Opencode } else { App::Pi },
             folder: dirname(host_js_path).to_owned(),
             env,
             home,
@@ -296,7 +436,145 @@ impl AppRunConfig {
     }
 }
 
-/// Runs the Pi sidecar protocol loop over an arbitrary reader and synchronous output callback.
+/// The state of one helper process.
+struct Shared {
+    app: App,
+    config_dir: String,
+    state_dir: String,
+    env: Env,
+    platform: Platform,
+    pid: u32,
+    answer_wait: Option<Duration>,
+    host: RefCell<Option<AppHostHandle>>,
+    bridge: RefCell<Option<Bridge>>,
+    session_id: RefCell<String>,
+    reason: RefCell<String>,
+    /// The open calls, for a `cancel`.
+    calls: RefCell<HashMap<Units, AbortController>>,
+    start_started: Cell<bool>,
+    start_done: Cell<bool>,
+    start_notify: Notify,
+    stopping: Cell<bool>,
+    /// The Bridge is closed, and the process can end.
+    stopped: Notify,
+}
+
+impl Shared {
+    /// Waits for the end of the start, good or bad.
+    async fn started(&self) {
+        if self.start_started.get() && !self.start_done.get() {
+            self.start_notify.notified().await;
+        }
+    }
+
+    async fn start(&self, thread_id: &str, host: AppHost, cwd: Option<Units>) -> io::Result<()> {
+        if self.app == App::Opencode {
+            // Codex and Pi clean up their own rows; a killed OpenCode helper has nobody else.
+            let _ = remove_stale_receivers(&self.config_dir, None, self.app.entrypoint()).await;
+        }
+        let bridge =
+            Bridge::with_env(thread_id, &self.config_dir, &self.state_dir, "", Rc::new(host), self.env.clone())?;
+        let sockets = if self.platform.is_windows() { String::new() } else { bridge_socket_directory(&self.env)? };
+        let cwd = match cwd {
+            Some(cwd) => cwd.to_string_lossy(),
+            None => current_dir()?,
+        };
+        if let Err(error) = bridge.start(&sockets, &cwd, None).await {
+            let _ = bridge.close().await;
+            return Err(error);
+        }
+        self.bridge.replace(Some(bridge));
+        Ok(())
+    }
+
+    /// The text of a tool for the model, or of a phone call for the extension.
+    async fn answer_call(&self, tool: &Units, args: Lossless, signal: &AbortSignal) -> Result<Units, String> {
+        let bridge = self.bridge.borrow().clone().filter(|_| !self.stopping.get());
+        let is_opencode = self.app == App::Opencode && !self.stopping.get();
+        let text = |value: Lossless| Units::from(js::stringify_lossless(&value).as_str());
+        let failed = |error: io::Error| error.to_string();
+        match (tool.to_string_lossy().as_str(), bridge) {
+            (name @ ("phone_check" | "phone_approval" | "phone_question"), _) if is_opencode => {
+                Ok(text(self.ask_phone(name, args, signal).await))
+            }
+            // The list needs no receiver of its own.
+            ("list_sessions", bridge) if bridge.is_some() || is_opencode => {
+                let input = LIST_SESSIONS_INPUT.parse(Some(&args)).map_err(failed)?;
+                let caller = match bridge {
+                    Some(bridge) => bridge.thread_id().to_owned(),
+                    None => open_code_bridge_id(&self.session_id.borrow()),
+                };
+                let rows = list_sessions(&caller, &self.config_dir, units_of(&input, "nameContains"), &self.env).await;
+                Ok(text(Lossless::Array(rows.map_err(failed)?)))
+            }
+            (_, None) => Err(unavailable(&self.reason.borrow())),
+            ("send_message", Some(bridge)) => {
+                let result = send_message(&args, move || Ok(bridge)).await.map_err(|error| error.to_string())?;
+                Ok(text(result.to_lossless()))
+            }
+            ("status", Some(bridge)) => {
+                let mut status = status_brief(&bridge).map_err(failed)?;
+                if let Lossless::Object(status) = &mut status {
+                    let session_id = Units::from(self.session_id.borrow().as_str());
+                    status.insert(self.app.session_keys().1.into(), session_id.into());
+                    status.insert("registered".into(), Lossless::Bool(true));
+                }
+                Ok(text(status))
+            }
+            _ => Err(tool.between("Unknown tool: ", ".").to_string_lossy()),
+        }
+    }
+
+    /// Asks the engine, which has the phones: `phone_check` gives a boolean, and the others give an answer or `null`.
+    async fn ask_phone(&self, tool: &str, args: Lossless, signal: &AbortSignal) -> Lossless {
+        const PROVIDER: &str = "opencode";
+        let engine = engine_runtime(&self.env, self.platform);
+        let session = self.session_id.borrow().clone();
+        match tool {
+            "phone_check" => {
+                let Some(engine) = engine else { return Lossless::Bool(false) };
+                let body = json!({ "provider": PROVIDER, "sessionKey": session, "checkApproval": true }).into();
+                let request = EngineRequest { is_post: true, body: Some(&body), timeout: None, signal: Some(signal) };
+                let reply = engine_request(&engine, "/api/agent/wait", request).await;
+                Lossless::Bool(reply.is_ok_and(|reply| reply.get("wait") == Some(&Lossless::Bool(true))))
+            }
+            "phone_approval" => {
+                let card = shown_card(args);
+                match wait_for_decision(engine.as_ref(), PROVIDER, &session, card, signal, RETRY_DELAY).await {
+                    Some(Decision::Allow) => json!({ "decision": "allow" }).into(),
+                    Some(Decision::AllowAlways) => json!({ "decision": "allow_always" }).into(),
+                    Some(Decision::Deny { note: None }) => json!({ "decision": "deny" }).into(),
+                    Some(Decision::Deny { note: Some(note) }) => Lossless::Object(
+                        [("decision".into(), Units::from("deny").into()), ("note".into(), note.into())].into(),
+                    ),
+                    None => Lossless::Null,
+                }
+            }
+            _ => {
+                let answer = wait_for_question(engine.as_ref(), PROVIDER, &session, args, signal).await;
+                answer.unwrap_or(Lossless::Null)
+            }
+        }
+    }
+}
+
+/// The approval card without the characters that can make a command look like another one.
+fn shown_card(mut card: Lossless) -> Lossless {
+    if let Lossless::Object(card) = &mut card
+        && let Some(Lossless::Array(items)) = card.get_mut(&Units::from("display"))
+    {
+        for item in items {
+            if let Lossless::Object(item) = item
+                && let Some(Lossless::String(text)) = item.get_mut(&Units::from("text"))
+            {
+                *text = shown(text, MAX_DISPLAY_TEXT);
+            }
+        }
+    }
+    card
+}
+
+/// Runs the protocol loop over an arbitrary reader and synchronous output callback.
 /// Exits cleanly (`Ok(0)`) on `shutdown`, stdin EOF, stdout write failure, or first SIGINT/SIGTERM.
 pub async fn run_app_host_io<R>(
     config: AppRunConfig,
@@ -307,42 +585,22 @@ pub async fn run_app_host_io<R>(
 where
     R: AsyncRead + Unpin + 'static,
 {
-    let plugin = read_plugin_config(
-        &config.folder,
-        &pi_bridge_state_dir(&config.env, &config.home, config.platform),
-        &config.env,
-    );
-
-    struct Shared {
-        plugin_claude_dir: String,
-        plugin_state_dir: String,
-        env: Env,
-        platform: Platform,
-        pid: u32,
-        answer_wait: Option<Duration>,
-        app_host: RefCell<Option<(AppHost, AppHostHandle)>>,
-        bridge: RefCell<Option<Bridge>>,
-        session_id: RefCell<String>,
-        reason: RefCell<String>,
-        start_started: Cell<bool>,
-        start_done: Cell<bool>,
-        start_notify: Notify,
-        stopping: Cell<bool>,
-        /// The Bridge is closed, and the process can end.
-        stopped: Notify,
-    }
-
+    let app = config.app;
+    let fallback = app.state_dir(&config.env, &config.home, config.platform);
+    let plugin = read_plugin_config(&config.folder, &fallback, &config.env);
     let shared = Rc::new(Shared {
-        plugin_claude_dir: plugin.claude_config_dir,
-        plugin_state_dir: plugin.state_dir,
+        app,
+        config_dir: plugin.claude_config_dir,
+        state_dir: plugin.state_dir,
         env: config.env,
         platform: config.platform,
         pid: config.pid,
         answer_wait: config.answer_wait,
-        app_host: RefCell::new(None),
+        host: RefCell::new(None),
         bridge: RefCell::new(None),
         session_id: RefCell::new(String::new()),
-        reason: RefCell::new("The Pi session did not start the ASB receiver".into()),
+        reason: RefCell::new(format!("The {} session did not start the ASB receiver", app.name())),
+        calls: RefCell::new(HashMap::new()),
         start_started: Cell::new(false),
         start_done: Cell::new(false),
         start_notify: Notify::new(),
@@ -357,14 +615,12 @@ where
                 return;
             }
             // At once, so an answer in the next line comes too late.
-            if let Some((_, ref h)) = *sh.app_host.borrow() {
+            if let Some(ref h) = *sh.host.borrow() {
                 h.close();
             }
             let sh_task = Rc::clone(&sh);
             spawn_local(async move {
-                if sh_task.start_started.get() && !sh_task.start_done.get() {
-                    sh_task.start_notify.notified().await;
-                }
+                sh_task.started().await;
                 let bridge = sh_task.bridge.borrow_mut().take();
                 if let Some(b) = bridge {
                     let _ = b.close().await;
@@ -393,160 +649,105 @@ where
     let mut buf = vec![0u8; READ_CHUNK_BYTES];
     let mut call_handles: Vec<JoinHandle<()>> = Vec::new();
 
-    let handle_message = |msg: ToHost, started: &mut Vec<LocalFuture<'static, ()>>| match msg {
-        ToHost::Hello { session_id, cwd, title } => {
-            if shared.start_started.replace(true) {
-                return;
-            }
-            let sh = Rc::clone(&shared);
-            let send = Rc::clone(&send_fn);
-            *sh.session_id.borrow_mut() = session_id.clone();
-            // Before the task, so a shutdown in the next line closes this host too, and it refuses each delivery.
-            let app_host = zod::uuid().fit(&Units::from(session_id.as_str()).into()).map(|_| {
-                let title = title.map(|title| title.to_string_lossy());
-                let (app_host, handle) =
-                    create_app_host(session_id.clone(), title, sh.pid, Rc::clone(&send), sh.answer_wait);
-                sh.app_host.replace(Some((app_host.clone(), handle)));
-                app_host
-            });
-            spawn_local(async move {
-                if let Some(app_host) = app_host {
-                    sleep(START_PAUSE).await;
-                    let start_res: io::Result<Bridge> = async {
-                        let bridge = Bridge::with_env(
-                            &session_id,
-                            &sh.plugin_claude_dir,
-                            &sh.plugin_state_dir,
-                            "",
-                            Rc::new(app_host),
-                            sh.env.clone(),
-                        )?;
-                        let sock_dir =
-                            if sh.platform.is_windows() { String::new() } else { bridge_socket_directory(&sh.env)? };
-                        let resolved_cwd = match cwd {
-                            Some(u) => u.to_string_lossy(),
-                            None => current_dir()?,
-                        };
-                        if let Err(err) = bridge.start(&sock_dir, &resolved_cwd, None).await {
-                            let _ = bridge.close().await;
-                            return Err(err);
+    let handle_message = |msg: ToHost, started: &mut Vec<LocalFuture<'static, ()>>| {
+        let host = shared.host.borrow().clone();
+        match (msg, host) {
+            (ToHost::Hello { session_id, cwd, title }, _) => {
+                if shared.start_started.replace(true) {
+                    return;
+                }
+                let sh = Rc::clone(&shared);
+                let send = Rc::clone(&send_fn);
+                *sh.session_id.borrow_mut() = session_id.clone();
+                // Before the task, so a shutdown in the next line closes this host too, and it refuses each delivery.
+                let start = app.thread_id(&session_id).map(|thread_id| {
+                    let title = title.map(|title| title.to_string_lossy());
+                    let (host, handle) =
+                        create_app_host(app, session_id, title, sh.pid, Rc::clone(&send), sh.answer_wait);
+                    sh.host.replace(Some(handle));
+                    (thread_id, host)
+                });
+                spawn_local(async move {
+                    let result = match start {
+                        Some((thread_id, host)) => {
+                            sleep(START_PAUSE).await;
+                            sh.start(&thread_id, host, cwd).await
                         }
-                        Ok(bridge)
+                        None => Err(io::Error::other(format!("This {} session ID is not a UUID", app.name()))),
+                    };
+                    let mut reason = String::new();
+                    if let Err(error) = result {
+                        reason = Some(error.to_string())
+                            .filter(|reason| !reason.is_empty())
+                            .unwrap_or_else(|| app.receiver_error().to_owned());
+                        sh.reason.replace(reason.clone());
                     }
-                    .await;
-                    match start_res {
-                        Ok(b) => {
-                            sh.bridge.replace(Some(b));
-                        }
-                        Err(err) => {
-                            let msg = err.to_string();
-                            *sh.reason.borrow_mut() = if msg.is_empty() { PI_RECEIVER_ERROR.to_owned() } else { msg };
-                        }
-                    }
-                } else {
-                    *sh.reason.borrow_mut() = "This Pi session ID is not a UUID".into();
-                }
-                let ok = sh.bridge.borrow().is_some();
-                let reason = if ok { String::new() } else { sh.reason.borrow().clone() };
-                send(ToExtension::Ready);
-                send(ToExtension::Status { receiver: ok, reason: Units::from(reason.as_str()) });
-                sh.start_done.set(true);
-                sh.start_notify.notify_waiters();
-            });
-        }
-        ToHost::Delivered { id } => {
-            if let Some((_, ref h)) = *shared.app_host.borrow() {
-                h.answer_delivered(id.as_deref());
+                    send(ToExtension::Ready);
+                    send(ToExtension::Status { receiver: reason.is_empty(), reason: Units::from(reason.as_str()) });
+                    sh.start_done.set(true);
+                    sh.start_notify.notify_waiters();
+                });
             }
-        }
-        ToHost::Refused { id, reason } => {
-            if let Some((_, ref h)) = *shared.app_host.borrow() {
-                h.answer_refused(id.as_deref(), reason);
+            (ToHost::Shutdown, _) => trigger_shutdown(),
+            (ToHost::Cancel { id }, _) => {
+                if let Some(call) = shared.calls.borrow_mut().remove(&id) {
+                    call.abort();
+                }
             }
-        }
-        ToHost::Shutdown => {
-            trigger_shutdown();
-        }
-        ToHost::State(state) => {
-            let sh = Rc::clone(&shared);
-            started.push(Box::pin(async move {
-                if sh.start_started.get() && !sh.start_done.get() {
-                    sh.start_notify.notified().await;
+            (ToHost::Call { id, tool, args }, _) => {
+                let sh = Rc::clone(&shared);
+                let send = Rc::clone(&send_fn);
+                let controller = AbortController::default();
+                let signal = controller.signal();
+                shared.calls.borrow_mut().insert(id.clone(), controller);
+                started.push(Box::pin(async move {
+                    sh.started().await;
+                    let args = args
+                        .filter(|args| *args != Lossless::Null)
+                        .unwrap_or_else(|| Lossless::Object(IndexMap::new()));
+                    let (ok, text) = match sh.answer_call(&tool, args, &signal).await {
+                        Ok(text) => (true, text),
+                        Err(text) => (false, Units::from(text.as_str())),
+                    };
+                    sh.calls.borrow_mut().remove(&id);
+                    send(ToExtension::Result { id, ok, text });
+                }));
+            }
+            (_, None) => {}
+            (ToHost::Human { id }, Some(host)) => host.note_input(id),
+            (ToHost::Delivered { id, native_id }, Some(host)) => host.answer_delivered(id.as_deref(), native_id),
+            (ToHost::Refused { id, reason }, Some(host)) => host.answer_refused(id.as_deref(), reason),
+            (ToHost::Failed { id }, Some(host)) => host.answer_failed(id.as_deref()),
+            (ToHost::State { state, mode, title }, Some(host)) => {
+                // At once, so a delivery during the start finds the right state.
+                host.set_state(state);
+                if let Some(mode) = mode {
+                    host.set_mode(mode);
                 }
-                if let Some((_, ref h)) = *sh.app_host.borrow() {
-                    h.set_state(state);
-                }
-                let pair = sh.app_host.borrow().as_ref().map(|(p, _)| p.clone()).zip(sh.bridge.borrow().clone());
-                if let Some((app_host, bridge)) = pair
-                    && !sh.stopping.get()
-                    && let Ok(rt) = app_host.runtime().await
-                    && let Ok(Some(fut)) = bridge.update_runtime(&rt, false)
-                {
-                    fut.await;
-                }
-            }));
-        }
-        ToHost::Call { id, tool, args } => {
-            let sh = Rc::clone(&shared);
-            let send = Rc::clone(&send_fn);
-            started.push(Box::pin(async move {
-                if sh.start_started.get() && !sh.start_done.get() {
-                    sh.start_notify.notified().await;
-                }
-                let active = sh.bridge.borrow().clone();
-                let (ok, text): (bool, Units) = match active {
-                    Some(active) if !sh.stopping.get() => {
-                        let args_val = match args {
-                            None | Some(Lossless::Null) => Lossless::Object(IndexMap::new()),
-                            Some(v) => v,
-                        };
-                        match tool.to_string_lossy().as_str() {
-                            "list_sessions" if tool == Units::from("list_sessions") => {
-                                match LIST_SESSIONS_INPUT.parse(Some(&args_val)) {
-                                    Err(err) => (false, Units::from(err.to_string().as_str())),
-                                    Ok(parsed) => {
-                                        let name_contains = units_of(&parsed, "nameContains");
-                                        match list_sessions(
-                                            active.thread_id(),
-                                            active.config_dir(),
-                                            name_contains,
-                                            &sh.env,
-                                        )
-                                        .await
-                                        {
-                                            Ok(rows) => (
-                                                true,
-                                                Units::from(js::stringify_lossless(&Lossless::Array(rows)).as_str()),
-                                            ),
-                                            Err(err) => (false, Units::from(err.to_string().as_str())),
-                                        }
-                                    }
-                                }
-                            }
-                            "send_message" if tool == Units::from("send_message") => {
-                                let active_c = active.clone();
-                                match send_message(&args_val, move || Ok(active_c)).await {
-                                    Ok(res) => (true, Units::from(js::stringify_lossless(&res.to_lossless()).as_str())),
-                                    Err(err) => (false, Units::from(err.to_string().as_str())),
-                                }
-                            }
-                            "status" if tool == Units::from("status") => match status_brief(&active) {
-                                Ok(Lossless::Object(mut map)) => {
-                                    let sid = sh.session_id.borrow().clone();
-                                    map.insert(Units::from("piSessionId"), Units::from(sid.as_str()).into());
-                                    map.insert(Units::from("registered"), Lossless::Bool(true));
-                                    (true, Units::from(js::stringify_lossless(&Lossless::Object(map)).as_str()))
-                                }
-                                Ok(other) => (true, Units::from(js::stringify_lossless(&other).as_str())),
-                                Err(err) => (false, Units::from(err.to_string().as_str())),
-                            },
-                            _ => (false, tool.between("Unknown tool: ", ".")),
-                        }
+                let is_renamed = title.is_some_and(|title| host.set_title(title.to_string_lossy()));
+                let sh = Rc::clone(&shared);
+                started.push(Box::pin(async move {
+                    sh.started().await;
+                    let bridge = sh.bridge.borrow().clone();
+                    if let Some(bridge) = bridge
+                        && !sh.stopping.get()
+                        && let Ok(Some(update)) = bridge.update_runtime(&host.runtime(), is_renamed)
+                    {
+                        update.await;
                     }
-                    _ => (false, Units::from(unavailable(&sh.reason.borrow()).as_str())),
-                };
-                send(ToExtension::Result { id, ok, text });
-            }));
+                }));
+            }
+            (ToHost::Waits(waits), Some(_)) => {
+                let sh = Rc::clone(&shared);
+                started.push(Box::pin(async move {
+                    sh.started().await;
+                    if let Some(bridge) = sh.bridge.borrow().as_ref()
+                        && bridge.set_waits(&waits).is_err()
+                    {
+                        log_error("The open approvals and questions were not saved.");
+                    }
+                }));
+            }
         }
     };
 
@@ -568,7 +769,7 @@ where
             has_input = false;
             trigger_shutdown();
         }
-        // Before the next read, which can be the end of Pi: a call up to here still sends its message.
+        // Before the next read, which can be the end of the app: a call up to here still sends its message.
         call_handles.retain(|h| !h.is_finished());
         for mut call in started {
             if call.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending() {
@@ -590,8 +791,8 @@ where
     Ok(0)
 }
 
-/// Production CLI entrypoint for the Pi extension helper (`<helper> <folder>/host.js`). End the program with `program::exit` and without
-/// `program::finish`, which waits for a Pi that reads nothing.
+/// Production CLI entrypoint for a helper process (`<helper> <folder>/host.js` for Pi, `<helper> <folder>/opencode-host.js` for OpenCode). End the program with `program::exit` and without
+/// `program::finish`, which waits for an app that reads nothing.
 pub async fn run_app_cli(host_js_path: &str) -> i32 {
     let env = current_env();
     let platform = Platform::CURRENT;

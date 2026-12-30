@@ -18,6 +18,8 @@ mod guard;
 mod manifest;
 mod mcode;
 mod mcp;
+#[cfg(unix)]
+mod opencode_host;
 mod oracle;
 #[cfg(unix)]
 mod outbox;
