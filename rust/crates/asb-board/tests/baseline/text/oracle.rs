@@ -1,4 +1,4 @@
-//! The texts and rules against `fixtures/board-text.json`, which `fixtures/make-board-text.py` made with the baseline board.
+//! The texts and rules against `fixtures/board-text.json`.
 
 use asb_board::logic::activity_text::{self as activity, AxisLayout, Buckets};
 use asb_board::logic::chat_rules::{self as chat, AnswerOutcome, ChatEntry};

@@ -1,4 +1,4 @@
-//! Scene comparison of all P14 usage widgets against `tests/fixtures/make-board-usage-parts-scenes.py`.
+//! Scene comparison of all P14 usage widgets against `board-usage-parts-scenes.json`.
 
 use std::collections::HashMap;
 use std::rc::Rc;

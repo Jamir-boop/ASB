@@ -1,4 +1,4 @@
-//! The Usage window next to 1.26.0: the programs of `tests/fixtures/make-board-usage-window.py`, step by step.
+//! The Usage window next to 1.26.0: the programs of `board-usage-window.json`, step by step.
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;

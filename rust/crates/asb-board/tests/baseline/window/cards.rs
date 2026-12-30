@@ -1,4 +1,4 @@
-//! The corner buttons and the marks of the cards, and the plan of a render, against `tests/fixtures/make-board-cards-window.py`. Set
+//! The corner buttons and the marks of the cards, and the plan of a render, against `board-cards-window.json`. Set
 //! `ASB_BOARD_CARDS_WINDOW=<file>` for a longer check.
 
 use std::collections::BTreeSet;

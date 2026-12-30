@@ -277,7 +277,7 @@ fn make_24_seat_reply() -> Row {
     .clone()
 }
 
-/// Benchmarks 24-seat layout + draw speed next to Python (`make-board-activity-window-scenes.py` stderr).
+/// Benchmarks 24-seat layout + draw speed.
 pub fn round_table_speed_24_seats() {
     let reply_row = make_24_seat_reply();
     let host = SceneTableHost::new(None, 1.0);

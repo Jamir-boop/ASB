@@ -1,5 +1,5 @@
 //! The controls of the board against the baseline: the sizes, the zoom, the saved options, the filters, the wheel, the glide, the keys, the pointer, and
-//! the hold of the order. The steps are the ones of `tests/fixtures/make-board-window-scenes.py`; `window_scenes` has the scene and its lines.
+//! the hold of the order. The steps are the ones of `board-window-scenes.json`; `window_scenes` has the scene and its lines.
 
 use std::fmt::Write;
 use std::io::Write as _;

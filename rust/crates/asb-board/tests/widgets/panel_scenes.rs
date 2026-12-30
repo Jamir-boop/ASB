@@ -1,5 +1,5 @@
 //! The row panel, the actions of a session, the open of a session, and the toast against the baseline. The steps are the ones of
-//! `tests/fixtures/make-board-window-scenes.py`.
+//! `board-window-scenes.json`.
 
 use std::collections::HashSet;
 use std::rc::Rc;

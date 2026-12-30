@@ -1,4 +1,4 @@
-//! The count strip, the status bar, and the layouts of the Messages window against `tests/fixtures/make-board-chat-parts.py`, line by line.
+//! The count strip, the status bar, and the layouts of the Messages window against `board-chat-parts.json`, line by line.
 
 use std::cell::RefCell;
 use std::collections::HashMap;

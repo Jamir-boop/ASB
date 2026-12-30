@@ -1,4 +1,4 @@
-//! The CSS of the Usage window for the palettes of `tests/fixtures/make-board-usage-window.py`. The texts and the states are in
+//! The CSS of the Usage window for the palettes of `board-usage-window.json`. The texts and the states are in
 //! `tests/widgets/usage_window_scenes.rs`.
 
 use asb_board::logic::activity_css::window_palette;

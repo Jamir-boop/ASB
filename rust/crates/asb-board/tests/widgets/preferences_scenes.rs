@@ -1,5 +1,5 @@
 //! The editors of Preferences > Profiles, AI accounts, and Phone against the baseline, with a made-up engine, a made-up `asb connector`, and a made-up
-//! file chooser. The steps are in the file that `tests/fixtures/make-board-preferences-scenes.py` makes, and that program says what a step is.
+//! file chooser. The steps are in the file that `board-preferences-scenes.json` makes, and that program says what a step is.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;

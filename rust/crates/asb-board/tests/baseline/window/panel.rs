@@ -1,4 +1,4 @@
-//! The texts of the cards and of the row panel, the keys on them, and the requests of their actions, against `tests/fixtures/make-board-panel.py`.
+//! The texts of the cards and of the row panel, the keys on them, and the requests of their actions, against `board-panel.json`.
 //! Set `ASB_BOARD_PANEL=<file>` for a longer check.
 
 use std::rc::Rc;

@@ -1,4 +1,4 @@
-//! The chat pane against the baseline: the programs of `tests/fixtures/make-board-chat.py`, line by line. That file says what a state has.
+//! The chat pane against the baseline: the programs of `board-chat.json`, line by line. That file says what a state has.
 
 use std::collections::{HashMap, HashSet};
 use std::process::Command;
@@ -24,7 +24,7 @@ const ROUTE: &str = "/api/threads/m%3Astudio%3Aone";
 const STEP: Duration = Duration::from_secs(3);
 /// A timer of the pane ends in this time after a step, so a run that is slower than this starts again.
 const SLOW: Duration = Duration::from_millis(950);
-/// A turn of the main loop takes nearly no time, so no frame comes between two steps of the idle fill (see `make-board-chat.py`).
+/// A turn of the main loop takes nearly no time, so no frame comes between two steps of the idle fill (see `board-chat.json`).
 const WORK_TIME: Duration = Duration::from_micros(1);
 /// After this time the next change of the window gets its layout at once, before the idle work.
 const FRAME_IS_DUE: Duration = Duration::from_millis(40);

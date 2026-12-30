@@ -1,4 +1,4 @@
-//! The texts of the public address in Preferences > AI accounts, and the file chooser of Preferences > Profiles, against the baseline, from `tests/fixtures/make-board-preferences.py`.
+//! The texts of the public address in Preferences > AI accounts, and the file chooser of Preferences > Profiles, against the baseline, from `board-preferences.json`.
 
 use asb_board::logic::row::Row;
 use asb_board::prefs::connector::{tunnel_origin, tunnel_plan, tunnel_state};

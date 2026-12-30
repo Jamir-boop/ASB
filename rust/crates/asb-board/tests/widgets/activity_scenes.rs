@@ -1,4 +1,4 @@
-//! Scene comparison of P11 `ActivityWindow` and `RoundTable` against `tests/fixtures/make-board-activity-window-scenes.py`.
+//! Scene comparison of P11 `ActivityWindow` and `RoundTable` against `board-activity-window-scenes.json`.
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -137,7 +137,7 @@ fn a11y_desc(widget: &impl IsA<gtk::Widget>) -> Option<String> {
 }
 
 // ---------------------------------------------------------------------------
-// Synthetic reply builders matching make-board-activity-window-scenes.py
+// Synthetic reply builders matching board-activity-window-scenes.json
 // ---------------------------------------------------------------------------
 
 fn starts_ms() -> Vec<Value> {

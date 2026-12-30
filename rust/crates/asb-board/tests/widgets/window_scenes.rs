@@ -1,4 +1,4 @@
-//! The board window against the baseline, with a made-up engine: the same steps as in `tests/fixtures/make-board-window-scenes.py`, line by line.
+//! The board window against the baseline, with a made-up engine: the same steps as in `board-window-scenes.json`, line by line.
 //! That file says what a line has.
 
 use std::cell::RefCell;

@@ -1,4 +1,4 @@
-//! The CSS of the Messages window for the palettes of `tests/fixtures/make-board-messages-window.py`. The texts and the states are in
+//! The CSS of the Messages window for the palettes of `board-messages-window.json`. The texts and the states are in
 //! `tests/widgets/messages_scenes.rs`.
 
 use asb_board::logic::activity_css::window_palette;

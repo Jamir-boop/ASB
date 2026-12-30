@@ -1,4 +1,4 @@
-//! The card logic against `fixtures/board-cards.json`, which `fixtures/make-board-cards.py` made with ASB 1.26.0.
+//! The card logic against `fixtures/board-cards.json`.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 #[cfg(unix)]

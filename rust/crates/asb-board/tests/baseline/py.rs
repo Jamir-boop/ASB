@@ -1,4 +1,4 @@
-//! The Python rules against `fixtures/board-py.json`, which `fixtures/make-board-py.py` made with Python.
+//! The Python rules against `fixtures/board-py.json`.
 
 use std::collections::HashMap;
 use std::ffi::CString;

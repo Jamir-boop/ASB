@@ -741,7 +741,7 @@ pub fn fifty_opens_and_closes_of_the_usage_window_keep_no_memory() {
     assert!(growth < 6000, "{growth} KB");
 }
 
-/// The numbers of 1.26.0 come from `make-board-usage-window.py speed`.
+///
 pub fn a_reply_with_60_models_and_200_sessions_shows_at_once() {
     let (_settings, folder) = (sample_settings(), TempDir::new().unwrap());
     let midnight = NOW_MS - (11 * 60 + 30) * 60_000;

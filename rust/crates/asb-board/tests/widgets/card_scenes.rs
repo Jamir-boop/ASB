@@ -1,5 +1,5 @@
 //! The cards and their columns against the baseline: the content, the hover, the corner buttons, the tooltips, and the order in which the columns
-//! fill. The steps are the ones of `tests/fixtures/make-board-window-scenes.py`, and its file also has the sessions.
+//! fill. The steps are the ones of `board-window-scenes.json`, and its file also has the sessions.
 //! `ASB_SCENE_TREES=<folder>` writes the widgets of each card, here and in that program.
 
 use std::cell::RefCell;

@@ -1,4 +1,4 @@
-//! The CSS of the board window against the baseline: every byte of the main and of the badge provider (`make-board-window.py`).
+//! The CSS of the board window against the baseline: every byte of the main and of the badge provider (`board-window.json`).
 
 use asb_board::logic::board_css::{BoardColors, BoardCss, BoardStyle, badge_class_name, badge_css};
 use asb_board::logic::colors::{ThemeColors, contrast, edge_color, highlight_color, mix_color, validate_theme};

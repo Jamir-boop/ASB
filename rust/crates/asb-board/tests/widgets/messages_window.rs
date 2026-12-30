@@ -1212,7 +1212,7 @@ pub fn fifty_opens_and_closes_keep_no_memory() {
     assert!(growth < 6000, "{growth} KB");
 }
 
-/// The first frame and the whole list of 600 messages. The number of 1.26.0 comes from `make-board-messages-window.py speed`.
+/// The first frame and the whole list of 600 messages.
 pub fn a_thread_of_600_messages_opens_at_once() {
     let (_settings, folder) = (Settings::new(), TempDir::new().unwrap());
     let sample = Sample::new();

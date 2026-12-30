@@ -1,4 +1,4 @@
-//! What the keys, the wheel, the order hold, and the filters of the board do, against the baseline (`controls` of `make-board-window.py`).
+//! What the keys, the wheel, the order hold, and the filters of the board do, against the baseline (`controls` of `board-window.json`).
 
 use std::rc::Rc;
 use std::sync::LazyLock;

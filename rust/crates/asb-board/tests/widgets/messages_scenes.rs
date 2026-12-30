@@ -1,4 +1,4 @@
-//! The Messages window next to 1.26.0: the programs of `tests/fixtures/make-board-messages-window.py`, step by step.
+//! The Messages window next to 1.26.0: the programs of `board-messages-window.json`, step by step.
 
 use std::cell::RefCell;
 use std::path::PathBuf;

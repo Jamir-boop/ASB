@@ -1,4 +1,4 @@
-//! The count strip without widgets against `tests/fixtures/make-board-chat-parts.py`: the places, the steps of the cursor, and the name row with
+//! The count strip without widgets against `board-chat-parts.json`: the places, the steps of the cursor, and the name row with
 //! made-up text widths.
 
 use std::cell::{Cell, RefCell};

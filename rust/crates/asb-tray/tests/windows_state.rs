@@ -1,4 +1,4 @@
-//! The Windows tray against `scripts/asb-tray.ps1` of ASB 1.26.0: `make-board-windows.ps1` runs that script with lists of events. Also the tests of
+//! The Windows tray with lists of events. Also the tests of
 //! `test/asb-windows.test.mjs` and `test/asb-win32-files.test.mjs` that name the tray and its files.
 
 use std::cell::{Cell, RefCell};

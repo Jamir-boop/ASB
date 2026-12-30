@@ -1,4 +1,4 @@
-//! Each result of `fixtures/make-board-activity.py`.
+//! Each result of `board-activity.json`.
 
 use std::collections::{BTreeSet, HashSet};
 

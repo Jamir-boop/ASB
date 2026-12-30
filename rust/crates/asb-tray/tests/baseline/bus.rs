@@ -1,5 +1,4 @@
-//! One tray on its own bus, with its own home and a made-up engine: the Rust form of `Run` in `fixtures/make-board-start-tray.py`, with the same programs and
-//! results. It never uses the bus of the user.
+//! One tray on its own bus, with its own home and a made-up engine. It never uses the bus of the user.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};

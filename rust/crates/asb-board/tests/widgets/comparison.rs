@@ -1,4 +1,4 @@
-//! The comparison with the baseline widgets: the same steps as in `tests/fixtures/make-board-widgets.py`, line by line.
+//! The comparison with the baseline widgets: the same steps as in `board-widgets.json`, line by line.
 
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
