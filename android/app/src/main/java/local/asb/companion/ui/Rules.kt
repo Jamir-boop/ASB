@@ -53,31 +53,6 @@ private val providerPrefix = Regex(
     setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
 )
 
-// Pin Unicode 15.1 so Android and JVM tests use the same desktop case-fold rules.
-private val casefoldMappings by lazy {
-    val stream = checkNotNull(Filter::class.java.getResourceAsStream("/unicode/CaseFolding-15.1.0.txt")) {
-        "The Unicode 15.1 case-fold table is missing."
-    }
-    stream.bufferedReader(Charsets.UTF_8).useLines { lines ->
-        lines.filter { it.isNotBlank() && !it.startsWith("#") }.associate { line ->
-            val fields = line.split(';')
-            fields[0].toInt(16) to buildString {
-                for (codePoint in fields[2].split(' ')) appendCodePoint(codePoint.toInt(16))
-            }
-        }
-    }
-}
-
-/** Reads the case-fold table, so the first letter of a search does not wait for it on the main thread. */
-internal fun loadCasefold() { casefoldMappings }
-
-internal fun casefold(value: String): String = buildString {
-    value.codePoints().forEach { codePoint ->
-        val mapping = casefoldMappings[codePoint]
-        if (mapping == null) appendCodePoint(codePoint) else append(mapping)
-    }
-}
-
 private fun compareIds(left: String, right: String): Int {
     var first = 0
     var second = 0
@@ -162,7 +137,7 @@ fun providerQuery(query: String, app: String = "all"): Pair<String, String> {
         "mcode" -> "mcode"
         else -> "codex"
     }
-    return casefold((match?.groupValues?.get(2) ?: query).trim { pythonSpace.matches(it.toString()) }) to selectedApp
+    return mentionFold((match?.groupValues?.get(2) ?: query).trim { pythonSpace.matches(it.toString()) }) to selectedApp
 }
 
 val APP_FILTERS = listOf("all" to "All", "codex" to "Codex", "claude-desktop-code" to "Claude", "opencode" to "OpenCode", "antigravity" to "Antigravity", "pi" to "Pi", "mcode" to "MiniMax Code")
@@ -207,7 +182,7 @@ private fun rowMatcher(f: Filter): (Thread) -> Boolean {
             (app == "all" || row.provider == app) &&
             (if (workingOrUnread) row.state == "working" || row.pending || row.unread || row.questionAttention
              else row.state in f.states && (!f.pendingOnly || row.pending)) &&
-            (query.isEmpty() || query in casefold(listOf(
+            (query.isEmpty() || query in mentionFold(listOf(
                 row.title, row.projectName, row.cwd, row.providerLabel, row.sourceLabel,
             ).joinToString("\n")))
     }
@@ -331,8 +306,8 @@ fun homePath(path: String): String = homePrefix.replaceFirst(path, "~")
  */
 fun pathMatch(row: Thread, query: String): String {
     val (text, _) = providerQuery(query)
-    if (text.isEmpty() || row.cwd.isEmpty() || text !in casefold(row.cwd)) return ""
-    val shown = casefold(listOf(row.title, row.projectName, row.providerLabel, row.sourceLabel).joinToString("\n"))
+    if (text.isEmpty() || row.cwd.isEmpty() || text !in mentionFold(row.cwd)) return ""
+    val shown = mentionFold(listOf(row.title, row.projectName, row.providerLabel, row.sourceLabel).joinToString("\n"))
     return if (text in shown) "" else homePath(row.cwd)
 }
 

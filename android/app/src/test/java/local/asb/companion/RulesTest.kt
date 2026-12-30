@@ -1,6 +1,5 @@
 package local.asb.companion
 
-import java.security.MessageDigest
 import java.time.ZoneOffset
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -25,7 +24,6 @@ import local.asb.companion.ui.attentionIndicator
 import local.asb.companion.ui.CompactMarkStyle
 import local.asb.companion.ui.CornerControl
 import local.asb.companion.ui.cardIndicator
-import local.asb.companion.ui.casefold
 import local.asb.companion.ui.compactMarkStyle
 import local.asb.companion.ui.copyReference
 import local.asb.companion.ui.cornerControls
@@ -411,40 +409,11 @@ class RulesTest {
         assertEquals(escaped, Json.parseToJsonElement(body).jsonObject.getValue("targetId").jsonPrimitive.content)
     }
 
-    @Test fun unicodeFoldingPreservesExpansionsDotsSigmaCherokeeAndNormalization() {
-        for ((input, expected) in listOf(
-            "Straße STRASSE ẞ" to "strasse strasse ss", "I i ı İ" to "i i ı i\u0307",
-            "Σ σ ς ΟΣ" to "σ σ σ οσ", "\u13A0\uAB70\u13F8" to "\u13A0\u13A0\u13F0",
-            "ﬀ ﬁ ﬂ ﬃ ﬄ ﬅ ﬆ" to "ff fi fl ffi ffl st st", "é e\u0301" to "é e\u0301",
-            "\uD801\uDD70" to "\uD801\uDD97",
-        )) assertEquals(expected, casefold(input))
-        assertEquals(listOf("unicode"), ids(listOf(Thread(id = "unicode", state = "idle", title = "Straße")),
-            Filter(query = "STRASSE")))
-        assertEquals(listOf("unicode"), ids(listOf(Thread(id = "unicode", state = "idle", title = "İ")),
-            Filter(query = "i")))
-        assertEquals(emptyList<String>(), ids(listOf(Thread(id = "unicode", state = "idle", title = "I")),
-            Filter(query = "İ")))
-        assertEquals(emptyList<String>(), ids(listOf(Thread(id = "unicode", state = "idle", title = "ı")),
-            Filter(query = "I")))
-        assertEquals(emptyList<String>(), ids(listOf(Thread(id = "unicode", state = "idle", title = "é")),
-            Filter(query = "e\u0301")))
-    }
-
-    @Test fun everyCodePointMatchesThePythonUnicode151Baseline() {
-        // Generated independently with Python 3.13.5 chr(cp).casefold() for every code point.
-        val digest = MessageDigest.getInstance("SHA-256")
-        var changed = 0
-        for (codePoint in 0..0x10FFFF) {
-            val original = String(Character.toChars(codePoint))
-            val folded = casefold(original)
-            if (folded != original) {
-                changed++
-                digest.update("$codePoint=$folded\n".toByteArray(Charsets.UTF_8))
-            }
-        }
-        assertEquals(1530, changed)
-        assertEquals("50ce3332f4a0e7751952ce4e9ea9e25255d963b068484ef5e911a6af603064b9",
-            digest.digest().joinToString("") { "%02x".format(it) })
+    @Test fun searchIgnoresCaseAndAccentsButDoesNotExpandSharpS() {
+        val rows = listOf(Thread(id = "a", state = "idle", title = "Café Straße"))
+        assertEquals(listOf("a"), ids(rows, Filter(query = "CAFE")))
+        assertEquals(listOf("a"), ids(rows, Filter(query = "stráße")))
+        assertEquals(emptyList<String>(), ids(rows, Filter(query = "STRASSE")))
     }
 
     @Test fun usageLimitRoundsUpUntilTheExactResetWithoutOverflow() {

@@ -486,6 +486,5 @@ internal val TEXT_SCALE_CHOICES = listOf(0.85f to "Small", 1f to "Normal", 1.15f
 private val SettingsLicenses = linkedMapOf(
     "ASB (MIT)" to listOf("licenses/asb-LICENSE.txt"),
     "Sounds: opencode (MIT)" to listOf("licenses/opencode-LICENSE.txt"),
-    "Unicode data (Unicode-3.0)" to listOf("licenses/UNICODE.txt"),
     "Material Icons (Apache-2.0)" to listOf("licenses/material-icons-LICENSE.txt", "licenses/material-icons-NOTICE.txt"),
 )

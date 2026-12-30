@@ -193,11 +193,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.withContext
 import local.asb.companion.R
 import local.asb.companion.data.Message
 import local.asb.companion.data.Provider
@@ -526,8 +524,6 @@ fun SessionsScreen(
             }.filter { it.elapsedMs(frameNanos) < it.durationMs + if (it.receiverOutside == true) 720 else 420 }
         }
     }
-    // The column flow always shows its search field.
-    LaunchedEffect(searching || flow) { if (searching || flow) withContext(Dispatchers.Default) { loadCasefold() } }
     LaunchedEffect(focusSearch) {
         if (focusSearch) {
             searchFocus.requestFocus()
