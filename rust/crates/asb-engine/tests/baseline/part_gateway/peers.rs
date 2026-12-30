@@ -1,5 +1,6 @@
 //! The member routes with a made-up group. The checks of the group itself are tests of the machine group.
 
+use asb_core::local_http::DEFAULT_BODY_LIMIT;
 use asb_core::phone_files::MAX_FILE_BYTES;
 use asb_core::usage::buckets::Period;
 use asb_engine::http::{Address, KeptConnections, MemberCall, request_member};
@@ -419,7 +420,7 @@ fn the_relay_member_routes_need_a_member_certificate_check_methods_and_take_up_t
         let resolve = json!({ "api": 2 });
         f.peer("POST", "v2/resolve-session", MEMBER, Some(resolve.clone())).await;
         assert_eq!(group.calls(), [json!(["resolve", resolve, pin(MEMBER)])]);
-        let too_large = json!({ "text": "x".repeat(70 * 1024) });
+        let too_large = json!({ "text": "x".repeat(DEFAULT_BODY_LIMIT) });
         assert_eq!(f.peer("POST", "v2/resolve-session", MEMBER, Some(too_large)).await.status, 413);
         // A body that is no JSON goes to the relay as such.
         let ask = Ask { method: Some("POST"), member: Some(MEMBER), body: Some(b"{".to_vec()), ..Ask::default() };

@@ -9,7 +9,7 @@ mod answer;
 mod chat;
 mod files;
 mod list;
-mod message;
+pub(crate) mod message;
 mod palette;
 mod panel;
 mod routes;

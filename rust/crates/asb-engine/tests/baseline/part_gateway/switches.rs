@@ -312,7 +312,8 @@ fn the_gateway_proxies_messages_without_text_sharing_and_replaces_both_device_he
         let (id, token) = f.pair("Test phone").await;
         f.save(json!({ "sendText": false, "message": true })).await.unwrap();
         let path = format!("/phone/v1/threads/{local}/message");
-        let body = json!({ "messageId": "a".repeat(32), "text": "Hello." });
+        // The largest message, with 4 bytes for each character.
+        let body = json!({ "messageId": "a".repeat(32), "text": "\u{1fa81}".repeat(32_000) });
         let headers =
             vec![("x-asb-phone-device-id", "ffffffffffff".into()), ("x-asb-phone-device-name", "Fake".into())];
         let ask = |headers| Ask {

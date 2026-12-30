@@ -5,6 +5,7 @@ use std::rc::Rc;
 use asb_core::chat::page::valid_chat_cursor;
 use asb_core::js::{self, Lossless, Units};
 use asb_core::limits::{DRAWER_DURATIONS_MS, MUTE_DURATIONS_MS, is_connector_device};
+use asb_core::local_http::DEFAULT_BODY_LIMIT;
 use asb_core::phone_files::{FILE_IN_FLIGHT, MAX_FILE_BYTES};
 use asb_core::process::random_hex;
 use asb_core::uri::encode_component;
@@ -24,7 +25,6 @@ use super::{
 use crate::http::{BytesError, Request, RequestUrl, Response};
 
 pub(super) const NO_ROUTE: &str = "Route is not available.";
-const BODY_LIMIT: usize = 64 * 1024;
 const TEXT_REPLY_LIMIT: usize = 2 * 1024 * 1024;
 const OLDER_READS: usize = 120;
 const OLDER_READS_WINDOW_MS: i64 = 60_000;
@@ -355,7 +355,7 @@ impl Gateway {
             if exchange.is_over(generation) {
                 return exchange.response.destroy();
             }
-            return match self.read_body(&mut request, BODY_LIMIT).await {
+            return match self.read_body(&mut request, DEFAULT_BODY_LIMIT).await {
                 Ok(body) => self.pair(exchange, json_of(&body), generation).await,
                 Err(fault) => exchange.refuse_body(fault),
             };
@@ -376,7 +376,7 @@ impl Gateway {
         }
         let mut body = None;
         if route.method() == "POST" {
-            match self.read_body(&mut request, BODY_LIMIT).await {
+            match self.read_body(&mut request, DEFAULT_BODY_LIMIT).await {
                 Ok(bytes) => body = Some(bytes),
                 Err(fault) => return exchange.refuse_body(fault),
             }

@@ -4,6 +4,7 @@ use std::rc::Rc;
 
 use asb_core::js::{Lossless, Units};
 use asb_core::limits::BOARD_SYNC_MAX_BYTES;
+use asb_core::local_http::DEFAULT_BODY_LIMIT;
 use asb_core::phone_files::{FILE_IN_FLIGHT, INVALID_FILE, MAX_FILE_BYTES, PhoneFileError};
 use asb_core::usage::buckets::Period;
 use serde_json::{Value, json};
@@ -191,7 +192,7 @@ impl PeerRoute {
             // A relayed message can be 1 MiB of text.
             Self::Deliver | Self::DeliverExact => 2 * 1024 * 1024,
             Self::Board => BOARD_SYNC_MAX_BYTES,
-            _ => 64 * 1024,
+            _ => DEFAULT_BODY_LIMIT,
         }
     }
 }

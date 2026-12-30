@@ -1,5 +1,7 @@
 //! The actions on one row: the marks, the pins, and the open with its `asb-raise` event.
 
+use asb_core::local_http::DEFAULT_BODY_LIMIT;
+
 use super::*;
 
 const OPEN: &str = "/api/threads/one/open";
@@ -249,7 +251,7 @@ fn an_open_takes_an_empty_body_or_a_target_and_one_wayland_token_and_no_other_sh
         }
         assert_eq!(engine.post_with(OPEN, "{", &[]).await.error(), (400, INVALID.to_owned()));
         // The baseline answers a body that is too large with the general error of an open.
-        let large = json!({ "activationToken": "x".repeat(70_000) });
+        let large = json!({ "activationToken": "x".repeat(DEFAULT_BODY_LIMIT) });
         assert_eq!(engine.post(OPEN, &large).await.error(), (500, FAILED.to_owned()));
         assert_eq!(engine.act("missing", "open", "{}").await.status, 404);
         assert_eq!(engine.get(OPEN).await.status, 405);

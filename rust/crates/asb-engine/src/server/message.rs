@@ -52,7 +52,10 @@ const CONNECTOR_END: &str = " through ASB. It is an AI account, not the owner.";
 const CONNECTOR_REPLY: &str = " When you reply, also leave a response for this account in its ASB inbox.]";
 
 /// The messages of one device in `WINDOW_MS`.
-const DEVICE_LIMIT: usize = 120;
+pub(crate) const DEVICE_LIMIT: usize = 120;
+/// The characters of a message, and of one for agy or mcode.
+pub(crate) const MAX_POINTS: usize = 32_000;
+pub(crate) const MAX_TYPED_POINTS: usize = 16_000;
 const WINDOW_MS: i64 = 60_000;
 const MAX_DEVICES: usize = 256;
 /// A phone can ask again for the result of a message in this time.
@@ -250,7 +253,7 @@ impl Message {
         let files = body.get("files").map_or(Some(Vec::new()), file_ids).ok_or_else(invalid)?;
         let text = text.trim();
         let points = point_count(&text);
-        if points > 32_000 {
+        if points > MAX_POINTS {
             return Err(refusal(413, TOO_LONG));
         }
         if points == 0 && files.is_empty() {
@@ -421,7 +424,7 @@ impl Inner {
 
     /// `POST /api/threads/<id>/message`. `thread` keeps its percent codes.
     pub(super) async fn message(&self, exchange: &mut Exchange, thread: &str) -> Answer {
-        let body = match exchange.body_of(64 * 1024).await {
+        let body = match exchange.body().await {
             Ok(body) => body,
             Err(JsonError::Body(BodyError::TooLarge)) => return Answer::error(413, BODY_TOO_LARGE),
             Err(_) => return Answer::error(400, INVALID),
@@ -468,7 +471,7 @@ impl Inner {
         if from.caller == Caller::Member && is_remote {
             return Ok(refusal(409, NOT_ROW));
         }
-        if is_typed_row(&row) && message.points > 16_000 {
+        if is_typed_row(&row) && message.points > MAX_TYPED_POINTS {
             return Ok(refusal(413, TOO_LONG));
         }
         if !takes_messages(&row) {

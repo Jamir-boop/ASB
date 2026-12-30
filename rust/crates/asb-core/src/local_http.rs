@@ -100,7 +100,8 @@ impl fmt::Display for BodyError {
 
 impl std::error::Error for BodyError {}
 
-pub const DEFAULT_BODY_LIMIT: usize = 64 * 1024;
+/// The largest message (32,000 characters) fits, also when each one has 4 bytes.
+pub const DEFAULT_BODY_LIMIT: usize = 256 * 1024;
 
 /// `readJsonBody(request, limit)`: give each chunk to `push`, and stop at an error; then `finish` parses the body.
 pub struct JsonBody {

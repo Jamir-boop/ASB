@@ -1,5 +1,7 @@
 //! Pairing, the token check, the throttle, hello, and revoking.
 
+use asb_core::local_http::DEFAULT_BODY_LIMIT;
+
 use super::*;
 
 #[test]
@@ -161,11 +163,11 @@ fn pairing_validation_and_byte_limits_reject_malformed_requests_before_proxying(
         }
         let token = f.token().await;
         for path in ["/phone/v1/pair", "/phone/v1/threads/x/open"] {
-            let reply = f.post(path, &token, "é".repeat(33_000)).await;
+            let reply = f.post(path, &token, "é".repeat(DEFAULT_BODY_LIMIT / 2 + 1)).await;
             assert_eq!(reply.both(), error(413, "Request body too large."));
         }
-        assert_eq!(f.post("/phone/v1/threads/x/open", &token, vec![b' '; 65_536]).await.status, 200);
-        // The phone's 64 KiB open body is read and then dropped: the engine gets an empty body.
+        assert_eq!(f.post("/phone/v1/threads/x/open", &token, vec![b' '; DEFAULT_BODY_LIMIT]).await.status, 200);
+        // The phone's open body is read and then dropped: the engine gets an empty body.
         assert_eq!(f.seen().iter().map(|record| record.body.len()).collect::<Vec<_>>(), [0]);
         assert_eq!(f.gateway.status().await.unwrap().devices.len(), 1);
     });
