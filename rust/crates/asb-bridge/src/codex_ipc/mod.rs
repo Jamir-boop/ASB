@@ -10,11 +10,10 @@ use std::rc::Rc;
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use asb_core::js::{self, Lossless, Units};
+use asb_core::js;
 use asb_core::platform::Platform;
 use asb_core::process::random_uuid;
-use indexmap::IndexMap;
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, ReadHalf, WriteHalf, split};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::{AbortHandle, spawn_local};
@@ -28,7 +27,7 @@ use crate::sockets::{self, ClientConnection, call_error};
 
 /// Chunk read size for Desktop IPC (512 KiB).
 const DESKTOP_READ_BYTES: usize = 512 * 1024;
-use crate::zod::{self, Field, Schema, TextRule, list_of, text_of};
+use crate::zod::{self, Field, Schema, TextRule, list_of};
 
 /// Maximum framed Desktop IPC payload size (256 MiB).
 pub const MAX_DESKTOP_FRAME_BYTES: usize = 256 * 1024 * 1024;
@@ -112,27 +111,19 @@ fn stream_params_schema() -> &'static Schema {
 }
 
 /// True while the active Codex turn reports `activeFlags` containing `waitingOnApproval`.
-pub fn waiting_on_approval(status: &Lossless) -> bool {
-    if text_of(status, "type").as_deref() != Some("active") {
-        return false;
-    }
-    list_of(status, "activeFlags")
-        .iter()
-        .any(|flag| matches!(flag, Lossless::String(u) if u.to_string_lossy() == "waitingOnApproval"))
+pub fn waiting_on_approval(status: &Value) -> bool {
+    status["type"] == "active" && list_of(status, "activeFlags").iter().any(|flag| flag == "waitingOnApproval")
 }
 
 /// Maps Codex `currentPermissions` (approvalPolicy + sandboxPolicy) to `prompting`, `bypass`, or `unknown`.
-pub fn permission_mode(permissions: Option<&Lossless>) -> &'static str {
+pub fn permission_mode(permissions: Option<&Value>) -> &'static str {
     let Some(permissions) = permissions else {
         return "unknown";
     };
-    let is_never =
-        matches!(permissions.get("approvalPolicy"), Some(Lossless::String(u)) if u.to_string_lossy() == "never");
-    if !is_never {
+    if permissions["approvalPolicy"] != "never" {
         return "prompting";
     }
-    let sandbox = permissions.get("sandboxPolicy").and_then(|s| text_of(s, "type"));
-    match sandbox.as_deref() {
+    match permissions["sandboxPolicy"]["type"].as_str() {
         Some("dangerFullAccess") => "bypass",
         Some("workspaceWrite" | "readOnly" | "externalSandbox") => "prompting",
         _ => "unknown",
@@ -146,8 +137,8 @@ fn clone_error(err: &DeliveryError) -> DeliveryError {
     }
 }
 
-type PendingPacket = oneshot::Sender<Result<Lossless, DeliveryError>>;
-type SnapshotWaiter = oneshot::Sender<Result<Lossless, DeliveryError>>;
+type PendingPacket = oneshot::Sender<Result<Value, DeliveryError>>;
+type SnapshotWaiter = oneshot::Sender<Result<Value, DeliveryError>>;
 
 struct Inner {
     path: String,
@@ -213,8 +204,8 @@ impl Inner {
         });
     }
 
-    fn write_packet(&self, packet: &Lossless) -> Result<(), DeliveryError> {
-        let body = js::stringify_lossless(packet);
+    fn write_packet(&self, packet: &Value) -> Result<(), DeliveryError> {
+        let body = js::stringify(packet);
         let body_bytes = body.as_bytes();
         let len = u32::try_from(body_bytes.len())
             .map_err(|_| DeliveryError::Failed(io::Error::other("Desktop IPC frame too large")))?;
@@ -227,22 +218,18 @@ impl Inner {
     }
 
     fn follow(&self, following: bool) -> Result<(), DeliveryError> {
-        let target_ids = match self.owner_id.borrow().as_ref() {
-            Some(owner) => json!([owner]),
-            None => json!([null]),
-        };
-        let packet = Lossless::from(json!({
+        let packet = json!({
             "type": "broadcast",
             "method": "thread-stream-following-changed",
             "version": 1,
             "sourceClientId": *self.client_id.borrow(),
-            "targetClientIds": target_ids,
+            "targetClientIds": [*self.owner_id.borrow()],
             "params": {
                 "conversationId": self.thread_id,
                 "hostId": "local",
                 "following": following
             }
-        }));
+        });
         self.write_packet(&packet)
     }
 
@@ -315,12 +302,11 @@ impl DesktopConnection {
             return Err(DeliveryError::Failed(io::Error::other("Desktop probe timed out")));
         }
         self.attach_stream(stream);
-        let initialized = self.request("initialize", Lossless::from(json!({ "clientType": "asb-bridge" })), 0).await?;
+        let initialized = self.request("initialize", json!({ "clientType": "asb-bridge" }), 0).await?;
         static CLIENT_ID: LazyLock<Schema> =
             LazyLock::new(|| Schema::Object(vec![("clientId", Field::Needed(Schema::Text(vec![TextRule::Min(1)])))]));
         let parsed = CLIENT_ID.parse(initialized.get("result"))?;
-        let id = text_of(&parsed, "clientId").unwrap_or_default();
-        self.0.client_id.replace(id);
+        self.0.client_id.replace(parsed["clientId"].as_str().unwrap_or_default().to_owned());
         Ok(())
     }
 
@@ -328,19 +314,14 @@ impl DesktopConnection {
     pub async fn connect(&self) -> Result<(), DeliveryError> {
         self.connect_host().await?;
         let owner = self
-            .request(
-                "thread-owner-discovery",
-                Lossless::from(json!({ "hostId": "local", "conversationId": self.0.thread_id })),
-                1,
-            )
+            .request("thread-owner-discovery", json!({ "hostId": "local", "conversationId": self.0.thread_id }), 1)
             .await?;
         static SUPPORTS: LazyLock<Schema> =
             LazyLock::new(|| Schema::Object(vec![("supportsUntrustedAppInput", Field::Needed(zod::literal(true)))]));
         static OWNER_ID: LazyLock<Schema> = LazyLock::new(|| Schema::Text(vec![TextRule::Min(1)]));
         let _ = SUPPORTS.parse(owner.get("result"))?;
         let handled = OWNER_ID.parse(owner.get("handledByClientId"))?;
-        let Lossless::String(owner_units) = handled else { unreachable!("string schema") };
-        self.0.owner_id.replace(Some(owner_units.to_string_lossy()));
+        self.0.owner_id.replace(handled.as_str().map(str::to_owned));
         Ok(())
     }
 
@@ -357,23 +338,23 @@ impl DesktopConnection {
         self.0.read_abort.replace(Some(r_handle));
     }
 
-    async fn request(&self, method: &str, params: Lossless, version: u32) -> Result<Lossless, DeliveryError> {
+    async fn request(&self, method: &str, params: Value, version: u32) -> Result<Value, DeliveryError> {
         let id = random_uuid();
         let (tx, rx) = oneshot::channel();
         self.0.pending.borrow_mut().insert(id.clone(), tx);
 
-        let mut map = IndexMap::new();
-        map.insert("type".into(), Units::from("request").into());
-        map.insert("requestId".into(), Units::from(id.as_str()).into());
-        map.insert("sourceClientId".into(), Units::from(self.0.client_id.borrow().as_str()).into());
-        if let Some(owner) = self.0.owner_id.borrow().as_ref() {
-            map.insert("targetClientId".into(), Units::from(owner.as_str()).into());
+        let mut packet = json!({
+            "type": "request",
+            "requestId": id,
+            "sourceClientId": *self.0.client_id.borrow(),
+            "method": method,
+            "params": params,
+            "version": version,
+            "timeoutMs": self.0.timeout_ms.min(12_000)
+        });
+        if let Some(owner) = self.0.owner_id.borrow().as_deref() {
+            packet["targetClientId"] = owner.into();
         }
-        map.insert("method".into(), Units::from(method).into());
-        map.insert("params".into(), params);
-        map.insert("version".into(), Lossless::Number(f64::from(version)));
-        map.insert("timeoutMs".into(), Lossless::Number(self.0.timeout_ms.min(12_000) as f64));
-        let packet = Lossless::Object(map);
 
         if let Err(err) = self.0.write_packet(&packet) {
             self.0.pending.borrow_mut().remove(&id);
@@ -393,7 +374,7 @@ impl DesktopConnection {
         res
     }
 
-    fn start_snapshot(&self) -> Result<oneshot::Receiver<Result<Lossless, DeliveryError>>, DeliveryError> {
+    fn start_snapshot(&self) -> Result<oneshot::Receiver<Result<Value, DeliveryError>>, DeliveryError> {
         let (tx, rx) = oneshot::channel();
         if let Some(Some(previous)) = self.0.snapshot_result.borrow_mut().replace(Some(tx)) {
             // Keep overwritten sender alive so the earlier waiter ends only by its timer.
@@ -408,8 +389,8 @@ impl DesktopConnection {
 
     async fn finish_snapshot(
         &self,
-        rx: oneshot::Receiver<Result<Lossless, DeliveryError>>,
-    ) -> Result<Lossless, DeliveryError> {
+        rx: oneshot::Receiver<Result<Value, DeliveryError>>,
+    ) -> Result<Value, DeliveryError> {
         let snap_ms = self.0.timeout_ms.min(10_000);
         let res = match timeout(Duration::from_millis(snap_ms), rx).await {
             Ok(Ok(reply)) => reply,
@@ -425,15 +406,14 @@ impl DesktopConnection {
         res
     }
 
-    async fn snapshot(&self) -> Result<Lossless, DeliveryError> {
+    async fn snapshot(&self) -> Result<Value, DeliveryError> {
         let rx = self.start_snapshot()?;
         self.finish_snapshot(rx).await
     }
 
-    fn runtime_from_snapshot(state: &Lossless) -> Runtime {
+    fn runtime_from_snapshot(state: &Value) -> Runtime {
         let raw_status = state.get("threadRuntimeStatus");
-        let status_type = raw_status.and_then(|s| text_of(s, "type"));
-        let status = match status_type.as_deref() {
+        let status = match raw_status.and_then(|s| s["type"].as_str()) {
             Some("idle") => "idle",
             Some("active") => "busy",
             _ => "unknown",
@@ -464,7 +444,7 @@ impl DesktopConnection {
     /// Reads the thread working directory from a snapshot.
     pub async fn cwd(&self) -> Result<String, DeliveryError> {
         let state = self.snapshot().await?;
-        Ok(text_of(&state, "cwd").unwrap_or_default())
+        Ok(state["cwd"].as_str().unwrap_or_default().to_owned())
     }
 
     async fn refresh(&self) -> Result<(), DeliveryError> {
@@ -538,24 +518,23 @@ impl DesktopConnection {
 
     async fn submit_once(&self, text: &str, message_id: &str) -> Result<Delivered, DeliveryError> {
         let state = self.snapshot().await?;
-        let status_type = state.get("threadRuntimeStatus").and_then(|s| text_of(s, "type"));
-        let cwd = text_of(&state, "cwd").unwrap_or_default();
+        let cwd = state["cwd"].as_str().unwrap_or_default();
         let conversation_id = &self.0.thread_id;
         let input = json!([{ "type": "text", "text": text, "text_elements": [] }]);
 
-        let (status, response) = match status_type.as_deref() {
+        let (status, response) = match state["threadRuntimeStatus"]["type"].as_str() {
             Some("idle") => {
-                let params = Lossless::from(json!({
+                let params = json!({
                     "conversationId": conversation_id,
                     "turnStart": {
                         "request": { "threadId": conversation_id, "clientUserMessageId": message_id, "input": input },
                         "context": { "responseItems": [], "inheritThreadSettings": true }
                     }
-                }));
+                });
                 ("started", self.request("thread-follower-start-turn", params, 2).await?)
             }
             Some("active") => {
-                let params = Lossless::from(json!({
+                let params = json!({
                     "conversationId": conversation_id,
                     "clientUserMessageId": message_id,
                     "input": input,
@@ -575,7 +554,7 @@ impl DesktopConnection {
                         },
                         "responsesapiClientMetadata": {}
                     }
-                }));
+                });
                 ("steered", self.request("thread-follower-steer-turn", params, 1).await?)
             }
             _ => return Err(DeliveryRefused("Codex task is neither active nor idle".into()).into()),
@@ -583,7 +562,7 @@ impl DesktopConnection {
 
         let accepted = accepted_schema().parse(response.get("result"))?;
         let inner = accepted.get("result").unwrap();
-        let turn_id = text_of(inner, "turnId").or_else(|| inner.get("turn").and_then(|t| text_of(t, "id")));
+        let turn_id = inner["turnId"].as_str().or_else(|| inner["turn"]["id"].as_str()).map(str::to_owned);
         Ok(Delivered { status: status.into(), turn_id })
     }
 
@@ -591,31 +570,31 @@ impl DesktopConnection {
         let text = String::from_utf8_lossy(body);
         let raw = parse_json(&text)?;
         let packet = packet_schema().parse(Some(&raw))?;
-        let packet_type = text_of(&packet, "type").unwrap_or_default();
+        let packet_type = packet["type"].as_str().unwrap_or_default();
 
         if packet_type == "client-discovery-request"
-            && let Some(req_id) = text_of(&packet, "requestId").filter(|s| !s.is_empty())
+            && let Some(req_id) = packet["requestId"].as_str().filter(|s| !s.is_empty())
         {
-            let reply = Lossless::from(json!({
+            let reply = json!({
                 "type": "client-discovery-response",
                 "requestId": req_id,
                 "response": { "canHandle": false }
-            }));
+            });
             self.0.write_packet(&reply)?;
             return Ok(());
         }
 
         if packet_type == "response"
-            && let Some(req_id) = text_of(&packet, "requestId").filter(|s| !s.is_empty())
+            && let Some(req_id) = packet["requestId"].as_str().filter(|s| !s.is_empty())
         {
-            if let Some(tx) = self.0.pending.borrow_mut().remove(&req_id) {
-                match text_of(&packet, "resultType").as_deref() {
+            if let Some(tx) = self.0.pending.borrow_mut().remove(req_id) {
+                match packet["resultType"].as_str() {
                     Some("success") => {
                         let _ = tx.send(Ok(packet));
                     }
                     Some("error") => {
-                        let msg = text_of(&packet, "error").unwrap_or_else(|| "Desktop request rejected".into());
-                        let _ = tx.send(Err(DeliveryRefused(msg).into()));
+                        let msg = packet["error"].as_str().unwrap_or("Desktop request rejected");
+                        let _ = tx.send(Err(DeliveryRefused(msg.to_owned()).into()));
                     }
                     _ => {
                         let _ = tx
@@ -627,19 +606,19 @@ impl DesktopConnection {
         }
 
         if packet_type == "broadcast"
-            && text_of(&packet, "method").as_deref() == Some("thread-stream-state-changed")
-            && text_of(&packet, "sourceClientId") == *self.0.owner_id.borrow()
+            && packet["method"] == "thread-stream-state-changed"
+            && packet["sourceClientId"].as_str() == self.0.owner_id.borrow().as_deref()
         {
             let params = stream_params_schema().parse(packet.get("params"))?;
             // Thread check runs before stream version check: another thread with version != 11 is ignored.
-            if text_of(&params, "conversationId").as_deref() != Some(self.0.thread_id.as_str()) {
+            if params["conversationId"] != *self.0.thread_id {
                 return Ok(());
             }
-            if packet.get("version") != Some(&Lossless::Number(11.0)) {
+            if packet["version"].as_f64() != Some(11.0) {
                 return Err(DeliveryError::Failed(io::Error::other("Unsupported Desktop stream version")));
             }
             let change = params.get("change").unwrap();
-            let change_type = text_of(change, "type").unwrap_or_default();
+            let change_type = change["type"].as_str().unwrap_or_default();
             if change_type == "snapshot" {
                 // Keep outer slot filled until `snapshot()` clears it, so a second bad snapshot in the same chunk still fails.
                 if self.0.snapshot_result.borrow().is_some() {
@@ -672,7 +651,7 @@ impl DesktopConnection {
                                 let head = path[0].as_path_key();
                                 if head.as_deref() == Some("threadRuntimeStatus") && path.len() == 1 {
                                     let val = patch.get("value").and_then(|v| STATUS_ONLY.fit(v));
-                                    state.status = match val.as_ref().and_then(|v| text_of(v, "type")).as_deref() {
+                                    state.status = match val.as_ref().and_then(|v| v["type"].as_str()) {
                                         Some("idle") => "idle".into(),
                                         Some("active") => "busy".into(),
                                         _ => "unknown".into(),
@@ -731,11 +710,11 @@ trait PathKeyExt {
     fn as_path_key(&self) -> Option<String>;
 }
 
-impl PathKeyExt for Lossless {
+impl PathKeyExt for Value {
     fn as_path_key(&self) -> Option<String> {
         match self {
-            Lossless::String(u) => Some(u.to_string_lossy()),
-            Lossless::Number(_) => Some(js::stringify_lossless(self)),
+            Value::String(text) => Some(text.clone()),
+            Value::Number(_) => Some(js::stringify(self)),
             _ => None,
         }
     }

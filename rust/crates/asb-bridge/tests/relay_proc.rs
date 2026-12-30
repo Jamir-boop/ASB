@@ -25,7 +25,7 @@ use asb_bridge::relay::receipts::ForwardError;
 use asb_bridge::relay::rows::{DeliverSender, FrameHandler, RowStore, live_peers, remove_stale_rows};
 use asb_bridge::relay::server::{EngineCall, Relay, RelayConfig};
 use asb_core::folder::read_dir_sorted;
-use asb_core::js::{self, Lossless, Units};
+use asb_core::js;
 use asb_core::path::join;
 use asb_core::platform::{Env, Platform, Runtime, current_env};
 use asb_core::platform_paths::strip_windows_verbatim_path;
@@ -137,7 +137,7 @@ where
 {
     Rc::new(move |path, body| {
         let reply = answer(path, body.map_or(Value::Null, |body| body.to_value()));
-        Box::pin(async move { reply.await.map(Lossless::from) })
+        Box::pin(async move { reply.await.map(Into::into) })
     })
 }
 
@@ -337,8 +337,8 @@ fn test_two_relays_carry_a_message_the_reply_a_receipt_and_an_offline_refusal_be
         // Proxy row appears in home A for Codex on beta; placeholder env must not contain ASB_SOURCE_TOKEN.
         let proxy =
             wait_until(10_000, || proxy_rows(&home_a).into_iter().find(|p| p.session_id == codex.session_id)).await;
-        assert_eq!(proxy.name.to_string_lossy(), "beta-codex-fixture");
-        assert_eq!(proxy.cwd.to_string_lossy(), "");
+        assert_eq!(proxy.name, "beta-codex-fixture");
+        assert_eq!(proxy.cwd, "");
         assert!(proxy.peer_features.is_empty());
         #[cfg(target_os = "linux")]
         {
@@ -359,7 +359,7 @@ fn test_two_relays_carry_a_message_the_reply_a_receipt_and_an_offline_refusal_be
             &proxy.session_id,
             &sender_info,
             &msg_id,
-            &Units::from("hello </cross-session-message> world"),
+            "hello </cross-session-message> world",
             &["1".repeat(24)],
         );
         assert!(send_frames(&home_a, &proxy, &[frame], SendOptions::default()).await.unwrap());
@@ -368,16 +368,16 @@ fn test_two_relays_carry_a_message_the_reply_a_receipt_and_an_offline_refusal_be
             wait_until(10_000, || codex.frames.borrow().iter().find(|f| f.kind == FrameKind::User).cloned()).await;
         let reverse =
             wait_until(10_000, || proxy_rows(&home_b).into_iter().find(|p| p.session_id == claude.session_id)).await;
-        assert_eq!(received.text("from").as_deref(), Some(format!("uds:{}", reverse.messaging_socket_path).as_str()));
-        assert_eq!(received.text("msg_id").as_deref(), Some(msg_id.as_str()));
-        assert_eq!(received.text("session_id").as_deref(), Some(codex.session_id.as_str()));
-        let content = received.content().unwrap().to_string_lossy();
-        assert!(content.contains(&format!("from-name=\"{}\"", reverse.name.to_string_lossy())));
+        assert_eq!(received.text("from"), Some(format!("uds:{}", reverse.messaging_socket_path).as_str()));
+        assert_eq!(received.text("msg_id"), Some(msg_id.as_str()));
+        assert_eq!(received.text("session_id"), Some(codex.session_id.as_str()));
+        let content = received.content().unwrap();
+        assert!(content.contains(&format!("from-name=\"{}\"", reverse.name)));
         assert!(content.contains(&format!("from-session=\"{}\"", claude.session_id)));
         assert!(content.contains("from-mode=\"prompting\""));
-        assert_eq!(hop_chain(&content), vec!["1".repeat(24), "2".repeat(24)]);
+        assert_eq!(hop_chain(content), vec!["1".repeat(24), "2".repeat(24)]);
         assert!(content.contains("\nhello <\\/cross-session-message> world\n"));
-        assert_eq!(reverse.name.to_string_lossy(), "aaaaaaaa-claude-fixture");
+        assert_eq!(reverse.name, "aaaaaaaa-claude-fixture");
         // reverse row keeps its PID and socket across a hidden refresh and a listing refresh.
         for hidden in [true, false] {
             st_b.borrow_mut().hidden = hidden;
@@ -402,68 +402,68 @@ fn test_two_relays_carry_a_message_the_reply_a_receipt_and_an_offline_refusal_be
             mode: "bypass",
             token: None,
         };
-        let reply_frame = user_frame(&reverse.session_id, &codex_sender, &reply_id, &Units::from("the reply"), &[]);
+        let reply_frame = user_frame(&reverse.session_id, &codex_sender, &reply_id, "the reply", &[]);
         assert!(send_frames(&home_b, &reverse, &[reply_frame], SendOptions::default()).await.unwrap());
         let reply = wait_until(10_000, || {
             claude
                 .frames
                 .borrow()
                 .iter()
-                .find(|f| f.kind == FrameKind::User && f.text("msg_id").as_deref() == Some(reply_id.as_str()))
+                .find(|f| f.kind == FrameKind::User && f.text("msg_id") == Some(reply_id.as_str()))
                 .cloned()
         })
         .await;
-        assert_eq!(reply.text("from").as_deref(), Some(format!("uds:{}", proxy.messaging_socket_path).as_str()));
-        assert!(reply.content().unwrap().to_string_lossy().contains("\nthe reply\n"));
+        assert_eq!(reply.text("from"), Some(format!("uds:{}", proxy.messaging_socket_path).as_str()));
+        assert!(reply.content().unwrap().contains("\nthe reply\n"));
 
         // Receipt Codex -> reverse -> Claude.
-        let receipt_frame = Lossless::from(json!({
+        let receipt_frame = json!({
             "msgV": 1, "type": "control", "msg_id": random_uuid(), "from": codex.address, "session_id": claude.session_id,
             "action": "peer_message_status", "orig_msg_id": msg_id, "status": "delivered"
-        }));
+        });
         assert!(send_frames(&home_b, &reverse, &[receipt_frame], SendOptions::default()).await.unwrap());
         let receipt = wait_until(10_000, || {
             claude
                 .frames
                 .borrow()
                 .iter()
-                .find(|f| {
-                    f.kind == FrameKind::MessageStatus && f.text("orig_msg_id").as_deref() == Some(msg_id.as_str())
-                })
+                .find(|f| f.kind == FrameKind::MessageStatus && f.text("orig_msg_id") == Some(msg_id.as_str()))
                 .cloned()
         })
         .await;
-        assert_eq!(receipt.text("status").as_deref(), Some("delivered"));
+        assert_eq!(receipt.text("status"), Some("delivered"));
 
         // Unknown outcome -> no receipt; offline -> refused receipt with `beta is not reachable.`.
         st_a.borrow_mut().unknown = true;
         let unknown_id = random_uuid();
-        let uf = user_frame(&proxy.session_id, &sender_info, &unknown_id, &Units::from("maybe"), &[]);
+        let uf = user_frame(&proxy.session_id, &sender_info, &unknown_id, "maybe", &[]);
         assert!(send_frames(&home_a, &proxy, &[uf], SendOptions::default()).await.unwrap());
         tokio::time::sleep(Duration::from_millis(200)).await;
         st_a.borrow_mut().unknown = false;
 
         st_a.borrow_mut().offline = true;
         let lost_id = random_uuid();
-        let lf = user_frame(&proxy.session_id, &sender_info, &lost_id, &Units::from("lost"), &[]);
+        let lf = user_frame(&proxy.session_id, &sender_info, &lost_id, "lost", &[]);
         assert!(send_frames(&home_a, &proxy, &[lf], SendOptions::default()).await.unwrap());
         let refusal = wait_until(5_000, || {
             claude
                 .frames
                 .borrow()
                 .iter()
-                .find(|f| {
-                    f.kind == FrameKind::MessageStatus && f.text("orig_msg_id").as_deref() == Some(lost_id.as_str())
-                })
+                .find(|f| f.kind == FrameKind::MessageStatus && f.text("orig_msg_id") == Some(lost_id.as_str()))
                 .cloned()
         })
         .await;
-        assert_eq!(refusal.text("status").as_deref(), Some("expired"));
-        assert_eq!(refusal.text("status_detail").as_deref(), Some("refused"));
-        assert_eq!(refusal.text("reason").as_deref(), Some("beta is not reachable."));
-        assert!(!claude.frames.borrow().iter().any(
-            |f| f.kind == FrameKind::MessageStatus && f.text("orig_msg_id").as_deref() == Some(unknown_id.as_str())
-        ));
+        assert_eq!(refusal.text("status"), Some("expired"));
+        assert_eq!(refusal.text("status_detail"), Some("refused"));
+        assert_eq!(refusal.text("reason"), Some("beta is not reachable."));
+        assert!(
+            !claude
+                .frames
+                .borrow()
+                .iter()
+                .any(|f| f.kind == FrameKind::MessageStatus && f.text("orig_msg_id") == Some(unknown_id.as_str()))
+        );
         st_a.borrow_mut().offline = false;
 
         // Beta hides alpha before shutting down alpha so no /peers call races either shutdown.
@@ -692,14 +692,11 @@ fn test_deliver_bound_writes_one_frame_to_the_bound_record_only_and_receipt_stay
                 wait_until(5_000, || first.frames.borrow().iter().find(|f| f.kind == FrameKind::User).cloned()).await;
             let reverse =
                 wait_until(5_000, || proxy_rows(&home1).into_iter().find(|p| p.session_id == sender_sid)).await;
-            assert_eq!(received.text("msg_id").as_deref(), Some(msg_id.as_str()));
-            assert_eq!(received.text("session_id").as_deref(), Some(first.session_id.as_str()));
-            assert_eq!(
-                received.text("from").as_deref(),
-                Some(format!("uds:{}", reverse.messaging_socket_path).as_str())
-            );
-            let content = received.content().unwrap().to_string_lossy();
-            assert!(content.contains(&format!("from-name=\"{}\"", reverse.name.to_string_lossy())));
+            assert_eq!(received.text("msg_id"), Some(msg_id.as_str()));
+            assert_eq!(received.text("session_id"), Some(first.session_id.as_str()));
+            assert_eq!(received.text("from"), Some(format!("uds:{}", reverse.messaging_socket_path).as_str()));
+            let content = received.content().unwrap();
+            assert!(content.contains(&format!("from-name=\"{}\"", reverse.name)));
             assert!(content.contains("\nexact hello\n"));
             assert_eq!(first.frames.borrow().len(), 1);
             assert!(second.frames.borrow().is_empty());
@@ -720,7 +717,7 @@ fn test_deliver_bound_writes_one_frame_to_the_bound_record_only_and_receipt_stay
                         obj[k] = v;
                     }
                 }
-                Lossless::from(obj)
+                obj
             };
             assert!(
                 send_frames(
@@ -803,8 +800,7 @@ fn test_deliver_bound_writes_one_frame_to_the_bound_record_only_and_receipt_stay
                 mode: "prompting",
                 token: None,
             };
-            let reply_frame =
-                user_frame(&reverse.session_id, &target_sender, &random_uuid(), &Units::from("answer"), &[]);
+            let reply_frame = user_frame(&reverse.session_id, &target_sender, &random_uuid(), "answer", &[]);
             assert!(send_frames(&home1, &reverse, &[reply_frame], SendOptions::default()).await.unwrap());
             wait_until(5_000, || (sends.borrow().len() >= 2).then_some(())).await;
             assert_eq!(sends.borrow()[1]["message"]["text"], json!("answer"));
@@ -823,7 +819,7 @@ fn test_deliver_bound_writes_one_frame_to_the_bound_record_only_and_receipt_stay
                     .frames
                     .borrow()
                     .iter()
-                    .any(|f| f.kind == FrameKind::User && f.text("msg_id").as_deref() == Some(fast_id.as_str()))
+                    .any(|f| f.kind == FrameKind::User && f.text("msg_id") == Some(fast_id.as_str()))
                     .then_some(())
             })
             .await;
@@ -909,14 +905,14 @@ fn test_deliver_bound_from_phone_is_write_only_except_for_exact_agy_drop_receipt
                     .frames
                     .borrow()
                     .iter()
-                    .find(|f| f.kind == FrameKind::User && f.text("msg_id").as_deref() == Some(first_id.as_str()))
+                    .find(|f| f.kind == FrameKind::User && f.text("msg_id") == Some(first_id.as_str()))
                     .cloned()
             })
             .await;
             let first_row =
                 wait_until(5_000, || proxy_rows(&home1).into_iter().find(|p| p.session_id == first_sid)).await;
-            assert_eq!(first_row.name.to_string_lossy(), "user");
-            let content = frame.content().unwrap().to_string_lossy();
+            assert_eq!(first_row.name, "user");
+            let content = frame.content().unwrap();
             assert!(content.contains("from-name=\"user\""));
             assert!(!content.contains("from-mode="));
             assert!(content.contains("\nyes\n"));
@@ -938,17 +934,17 @@ fn test_deliver_bound_from_phone_is_write_only_except_for_exact_agy_drop_receipt
             assert_eq!(res, json!({ "outcome": "submitted" }));
             let second_row =
                 wait_until(5_000, || proxy_rows(&home1).into_iter().find(|p| p.session_id == second_sid)).await;
-            assert_eq!(second_row.name.to_string_lossy(), "user-2");
+            assert_eq!(second_row.name, "user-2");
             let second_frame = wait_until(5_000, || {
                 target
                     .frames
                     .borrow()
                     .iter()
-                    .find(|f| f.kind == FrameKind::User && f.text("msg_id").as_deref() == Some(second_id.as_str()))
+                    .find(|f| f.kind == FrameKind::User && f.text("msg_id") == Some(second_id.as_str()))
                     .cloned()
             })
             .await;
-            assert!(second_frame.content().unwrap().to_string_lossy().contains("from-name=\"user-2\""));
+            assert!(second_frame.content().unwrap().contains("from-name=\"user-2\""));
             let sent_before = sends.borrow().len();
 
             // Connector keeps its name.
@@ -969,7 +965,7 @@ fn test_deliver_bound_from_phone_is_write_only_except_for_exact_agy_drop_receipt
             assert_eq!(res, json!({ "outcome": "submitted" }));
             let conn_row =
                 wait_until(5_000, || proxy_rows(&home1).into_iter().find(|p| p.session_id == conn_sid)).await;
-            assert_eq!(conn_row.name.to_string_lossy(), conn_name);
+            assert_eq!(conn_row.name, conn_name);
 
             // Phone row ignores user frames, delivered receipts, unrelated drops, and (for cli) exact drops.
             let target_sender = Sender {
@@ -979,21 +975,20 @@ fn test_deliver_bound_from_phone_is_write_only_except_for_exact_agy_drop_receipt
                 mode: "prompting",
                 token: None,
             };
-            let reply_frame =
-                user_frame(&first_row.session_id, &target_sender, &random_uuid(), &Units::from("answer"), &[]);
+            let reply_frame = user_frame(&first_row.session_id, &target_sender, &random_uuid(), "answer", &[]);
             assert!(send_frames(&home1, &first_row, &[reply_frame], SendOptions::default()).await.unwrap());
-            let delivered = Lossless::from(json!({
+            let delivered = json!({
                 "msgV": 1, "type": "control", "msg_id": random_uuid(), "from": target.address,
                 "session_id": first_sid, "action": "peer_message_status",
                 "orig_msg_id": first_id, "status": "delivered"
-            }));
+            });
             assert!(send_frames(&home1, &first_row, &[delivered], SendOptions::default()).await.unwrap());
             let drop_frame = |orig: &str, reason: &str| {
-                Lossless::from(json!({
+                json!({
                     "msgV": 1, "type": "control", "msg_id": random_uuid(), "from": target.address,
                     "session_id": first_sid, "action": "peer_message_status",
                     "orig_msg_id": orig, "status": "dropped", "drop_reason": reason
-                }))
+                })
             };
             assert!(
                 send_frames(
@@ -1050,7 +1045,7 @@ fn test_deliver_bound_from_phone_is_write_only_except_for_exact_agy_drop_receipt
             assert_eq!(res, json!({ "outcome": "submitted" }));
             let codex_row =
                 wait_until(5_000, || proxy_rows(&home1).into_iter().find(|p| p.session_id == codex_sid)).await;
-            assert_eq!(codex_row.name.to_string_lossy(), format!("{}-codex-task", &MACHINE_B[..8]));
+            assert_eq!(codex_row.name, format!("{}-codex-task", &MACHINE_B[..8]));
             let fwd_sender = Sender {
                 address: &target.address,
                 name: "cli-one",
@@ -1058,8 +1053,7 @@ fn test_deliver_bound_from_phone_is_write_only_except_for_exact_agy_drop_receipt
                 mode: "bypass",
                 token: None,
             };
-            let fwd_frame =
-                user_frame(&codex_row.session_id, &fwd_sender, &random_uuid(), &Units::from("the reply"), &[]);
+            let fwd_frame = user_frame(&codex_row.session_id, &fwd_sender, &random_uuid(), "the reply", &[]);
             assert!(send_frames(&home1, &codex_row, &[fwd_frame], SendOptions::default()).await.unwrap());
             let forwarded = wait_until(5_000, || {
                 sends.borrow().iter().find(|s| s["message"]["text"] == json!("the reply")).cloned()
@@ -1247,15 +1241,15 @@ fn test_deliver_bound_with_phone_input_sends_phone_input_a_native_line_or_a_peer
                     .frames
                     .borrow()
                     .iter()
-                    .find(|f| f.kind == FrameKind::PhoneInput && f.text("msg_id").as_deref() == Some(msg_id.as_str()))
+                    .find(|f| f.kind == FrameKind::PhoneInput && f.text("msg_id") == Some(msg_id.as_str()))
                     .cloned()
             })
             .await;
-            assert_eq!(frame.value().get("msgV"), Some(&Lossless::Number(1.0)));
-            assert_eq!(frame.text("type").as_deref(), Some("phone-input"));
-            assert_eq!(frame.text("msg_id").as_deref(), Some(msg_id.as_str()));
-            assert_eq!(frame.text("session_id").as_deref(), Some(target.session_id.as_str()));
-            assert_eq!(frame.text("text").as_deref(), Some("raw phone text"));
+            assert_eq!(frame.value().get("msgV"), Some(&js::number(1.0)));
+            assert_eq!(frame.text("type"), Some("phone-input"));
+            assert_eq!(frame.text("msg_id"), Some(msg_id.as_str()));
+            assert_eq!(frame.text("session_id"), Some(target.session_id.as_str()));
+            assert_eq!(frame.text("text"), Some("raw phone text"));
             assert_eq!(target.frames.borrow().len(), 1);
             assert!(frame.value().get("mac").is_none());
             assert!(frame.value().get("expires_at").is_none());
@@ -1266,10 +1260,10 @@ fn test_deliver_bound_with_phone_input_sends_phone_input_a_native_line_or_a_peer
         assert_eq!(reply, json!({ "outcome": "submitted" }));
         let frame = wait_until(5_000, || {
             let frames = claude_unavailable.frames.borrow();
-            frames.iter().find(|frame| frame.text("msg_id").as_deref() == Some(msg_id.as_str())).cloned()
+            frames.iter().find(|frame| frame.text("msg_id") == Some(msg_id.as_str())).cloned()
         })
         .await;
-        let content = frame.content().unwrap().to_string_lossy();
+        let content = frame.content().unwrap();
         assert!(content.contains("from-name=\"user\"") && content.contains("\nraw phone text\n"), "{content}");
         assert!(!content.contains("[Sent from"), "{content}");
         assert_eq!(claude_unavailable.frames.borrow().len(), 1);
@@ -1281,7 +1275,7 @@ fn test_deliver_bound_with_phone_input_sends_phone_input_a_native_line_or_a_peer
             assert_eq!(reply, json!({ "outcome": "submitted" }));
             let mut received = String::new();
             claude_native.child.as_mut().unwrap().stdout.take().unwrap().read_to_string(&mut received).unwrap();
-            assert_eq!(received, claude_input_line(&Units::from("native claude text")));
+            assert_eq!(received, claude_input_line("native claude text"));
             assert!(claude_native.frames.borrow().is_empty());
             claude_native.close().await;
         }
@@ -1335,10 +1329,10 @@ fn test_deliver_bound_with_phone_input_on_windows_mode_sends_unlabeled_peer_mess
             .unwrap();
         assert_eq!(win_res, json!({ "outcome": "submitted" }));
         let wf = wait_until(5_000, || {
-            target.frames.borrow().iter().find(|f| f.text("msg_id").as_deref() == Some(win_id.as_str())).cloned()
+            target.frames.borrow().iter().find(|f| f.text("msg_id") == Some(win_id.as_str())).cloned()
         })
         .await;
-        let wc = wf.content().unwrap().to_string_lossy();
+        let wc = wf.content().unwrap();
         assert!(
             wc.contains("from-name=\"user\"")
                 && wc.contains("\nmade-up owner text\n")
@@ -1362,10 +1356,10 @@ fn test_deliver_bound_with_phone_input_on_windows_mode_sends_unlabeled_peer_mess
             .unwrap();
         assert_eq!(acct_res, json!({ "outcome": "submitted" }));
         let af = wait_until(5_000, || {
-            target.frames.borrow().iter().find(|f| f.text("msg_id").as_deref() == Some(acct_id.as_str())).cloned()
+            target.frames.borrow().iter().find(|f| f.text("msg_id") == Some(acct_id.as_str())).cloned()
         })
         .await;
-        let ac = af.content().unwrap().to_string_lossy();
+        let ac = af.content().unwrap();
         assert!(
             ac.contains("from-name=\"Claude connector (made-up)\"")
                 && ac.contains(acct_text)
@@ -1451,11 +1445,11 @@ fn test_windows_relay_creates_row_and_key_delivers_bound_and_cleans_up_on_stop()
                 .frames
                 .borrow()
                 .iter()
-                .find(|f| f.kind == FrameKind::User && f.text("msg_id").as_deref() == Some(msg_id.as_str()))
+                .find(|f| f.kind == FrameKind::User && f.text("msg_id") == Some(msg_id.as_str()))
                 .cloned()
         })
         .await;
-        assert!(received.content().unwrap().to_string_lossy().contains("\nhello on windows\n"));
+        assert!(received.content().unwrap().contains("\nhello on windows\n"));
 
         let reverse = wait_until(5_000, || proxy_rows(&home1).into_iter().find(|p| p.session_id == sender_sid)).await;
         let reverse_row_file = join(&[&real_sessions, &format!("{}.json", reverse.pid)]);
@@ -1536,12 +1530,12 @@ fn test_notes_1_repairs_leak_try_join_remote_order_bound_error_refusal_rename_an
             let store = RowStore::new(rdir.clone(), Platform::CURRENT, current_env(), Rc::new(Cell::new(false)));
             let peer = RemotePeer {
                 machine_id: MACHINE_B.into(),
-                machine_name: Units::from("beta"),
+                machine_name: "beta".to_owned(),
                 online: true,
                 session_id: random_uuid(),
-                name: Units::from("task"),
+                name: "task".to_owned(),
                 agent: RemoteAgent::Codex,
-                status: Units::from("idle"),
+                status: "idle".to_owned(),
                 remote_control: false,
             };
             let noop: FrameHandler = Rc::new(|_, _| {});
@@ -1561,12 +1555,12 @@ fn test_notes_1_repairs_leak_try_join_remote_order_bound_error_refusal_rename_an
             let sender_sid = random_uuid();
             store.remote.borrow_mut().push(RemotePeer {
                 machine_id: MACHINE_B.into(),
-                machine_name: Units::from("OldMachine"),
+                machine_name: "OldMachine".to_owned(),
                 online: true,
                 session_id: sender_sid.clone(),
-                name: Units::from("old-task"),
+                name: "old-task".to_owned(),
                 agent: RemoteAgent::Codex,
-                status: Units::from("idle"),
+                status: "idle".to_owned(),
                 remote_control: false,
             });
             let guard = store.queue.lock().await;
@@ -1577,7 +1571,7 @@ fn test_notes_1_repairs_leak_try_join_remote_order_bound_error_refusal_rename_an
                 let sender = DeliverSender {
                     machine_id: MACHINE_B.into(),
                     session_id: sid2,
-                    name: Units::from("sender"),
+                    name: "sender".to_owned(),
                     mode: "prompting".into(),
                     agent: RemoteAgent::Codex,
                 };
@@ -1587,17 +1581,17 @@ fn test_notes_1_repairs_leak_try_join_remote_order_bound_error_refusal_rename_an
             tokio::task::yield_now().await;
             store.remote.replace(vec![RemotePeer {
                 machine_id: MACHINE_B.into(),
-                machine_name: Units::from("UpdatedMachine"),
+                machine_name: "UpdatedMachine".to_owned(),
                 online: true,
                 session_id: sender_sid,
-                name: Units::from("new-task"),
+                name: "new-task".to_owned(),
                 agent: RemoteAgent::Codex,
-                status: Units::from("working"),
+                status: "working".to_owned(),
                 remote_control: false,
             }]);
             drop(guard);
             let row = rev_task.await.unwrap().unwrap();
-            assert_eq!(row.borrow().peer.machine_name.to_string_lossy(), "UpdatedMachine");
+            assert_eq!(row.borrow().peer.machine_name, "UpdatedMachine");
             assert_eq!(row.borrow().name, "updatedmachine-new-task");
             let pid = row.borrow().pid;
             assert_eq!((live_peers(&home).len(), pid_gone(pid)), (1, false));
@@ -1646,7 +1640,7 @@ fn test_notes_1_repairs_leak_try_join_remote_order_bound_error_refusal_rename_an
             let sender = |name: &str| DeliverSender {
                 machine_id: MACHINE_B.into(),
                 session_id: random_uuid(),
-                name: Units::from(name),
+                name: name.to_owned(),
                 mode: "prompting".into(),
                 agent: RemoteAgent::Codex,
             };
@@ -1763,18 +1757,13 @@ fn test_notes_1_repairs_leak_try_join_remote_order_bound_error_refusal_rename_an
                 mode: "prompting",
                 token: None,
             };
-            let f = user_frame(&proxy.session_id, &s, &msg_id, &Units::from("ping"), &[]);
+            let f = user_frame(&proxy.session_id, &s, &msg_id, "ping", &[]);
             assert!(send_frames(&home, &proxy, &[f], SendOptions::default()).await.unwrap());
             let refusal = wait_until(30_000, || {
-                agent
-                    .frames
-                    .borrow()
-                    .iter()
-                    .find(|fr| fr.text("orig_msg_id").as_deref() == Some(msg_id.as_str()))
-                    .cloned()
+                agent.frames.borrow().iter().find(|fr| fr.text("orig_msg_id") == Some(msg_id.as_str())).cloned()
             })
             .await;
-            assert_eq!(refusal.text("reason").as_deref(), Some("beta-renamed is not reachable."));
+            assert_eq!(refusal.text("reason"), Some("beta-renamed is not reachable."));
 
             // unreadable `sessions` dir makes `bound_peer` fail: an error, and not `not-sent`.
             let real_sessions = path_str(&fs::canonicalize(&sessions).unwrap());
@@ -1816,13 +1805,13 @@ fn test_deliver_claude_native_real_stream_json_pipe_and_relay_phone_input() {
             .spawn()
             .unwrap();
         let outcome =
-            deliver_claude_native(child.id(), None, Units::from("hello via pipe"), Rc::new(|| Ok(true))).await.unwrap();
+            deliver_claude_native(child.id(), None, "hello via pipe".to_owned(), Rc::new(|| Ok(true))).await.unwrap();
         assert_eq!(outcome, ClaudeNativeOutcome::Sent);
         let mut out = String::new();
         child.stdout.take().unwrap().read_to_string(&mut out).unwrap();
         let _ = child.kill();
         let _ = child.wait();
-        assert_eq!(out, claude_input_line(&Units::from("hello via pipe")));
+        assert_eq!(out, claude_input_line("hello via pipe"));
 
         // End-to-end through the real relay's `/deliver-bound` with `phoneInput`.
         let root = temp_dir("asb-relay-native-pipe-");
@@ -1891,7 +1880,7 @@ fn test_deliver_claude_native_real_stream_json_pipe_and_relay_phone_input() {
 
         let mut received = String::new();
         pipe_child.stdout.take().unwrap().read_to_string(&mut received).unwrap();
-        assert_eq!(received, claude_input_line(&Units::from("native claude text")));
+        assert_eq!(received, claude_input_line("native claude text"));
         assert!(frames.borrow().is_empty());
 
         relay.stop().await;
@@ -1940,7 +1929,7 @@ fn test_deliver_claude_native_real_stream_json_socketpair() {
         let outcome = deliver_claude_native_with_deps(
             child_pid,
             None,
-            Units::from("hello via socket"),
+            "hello via socket".to_owned(),
             Rc::new(|| Ok(true)),
             &deps,
         )
@@ -1952,7 +1941,7 @@ fn test_deliver_claude_native_real_stream_json_socketpair() {
         child.stdout.take().unwrap().read_to_string(&mut out).unwrap();
         let _ = child.kill();
         let _ = child.wait();
-        assert_eq!(out, claude_input_line(&Units::from("hello via socket")));
+        assert_eq!(out, claude_input_line("hello via socket"));
     });
 }
 
@@ -2147,15 +2136,9 @@ os.close(master)
             });
 
             let text = format!("hello via pty\n{}", "w".repeat(5000));
-            let outcome = deliver_claude_native_with_deps(
-                child_pid,
-                None,
-                Units::from(text.as_str()),
-                Rc::new(|| Ok(true)),
-                &deps,
-            )
-            .await
-            .unwrap();
+            let outcome = deliver_claude_native_with_deps(child_pid, None, text.clone(), Rc::new(|| Ok(true)), &deps)
+                .await
+                .unwrap();
             assert_eq!(outcome, ClaudeNativeOutcome::Sent);
 
             let mut hex = String::new();
@@ -2183,7 +2166,7 @@ fn main() {
 
     if args.get(1).map(String::as_str) == Some("--run-native-deliver") {
         let pid: u32 = args[2].parse().unwrap();
-        let text = Units::from(args[3].as_str());
+        let text = args[3].clone();
         let outcome = run_local(deliver_claude_native(pid, None, text, Rc::new(|| Ok(true)))).unwrap();
         let label = match outcome {
             ClaudeNativeOutcome::Sent => "sent",

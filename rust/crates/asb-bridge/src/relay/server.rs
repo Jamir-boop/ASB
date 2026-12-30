@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use asb_core::agy::mailbox::safe_agy_text;
 use asb_core::claude::registry::is_phone_name;
-use asb_core::js::{self, Lossless, Units};
+use asb_core::js::{self, Lossless};
 use asb_core::path::join;
 use asb_core::platform::{Env, Platform};
 use asb_core::platform_paths::strip_windows_verbatim_path;
@@ -19,7 +19,7 @@ use asb_core::program::log_error;
 use asb_core::runtime_text::uninterrupted;
 use asb_core::safe_file::create_private_dir;
 use indexmap::IndexMap;
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::sync::Notify;
 use tokio::task::spawn_local;
 use tokio::time::{sleep, timeout};
@@ -34,7 +34,7 @@ use super::receipts::{
 use super::rows::{
     DeliverSender, FrameHandler, Row, RowStore, find_sender, live_peers, remove_sockets, remove_stale_rows,
 };
-use crate::bridge::{ENVELOPE_BODY, object};
+use crate::bridge::ENVELOPE_BODY;
 use crate::claude_input::{ClaudeNativeOutcome, deliver_claude_native, finish_line, is_claude_target};
 use crate::delivery::peer_header;
 use crate::host::LocalFuture;
@@ -44,7 +44,7 @@ use crate::peer::{
     phone_input_frame, send_frames, sender_mode, serialize_frame, supports_phone_input, user_frame,
 };
 use crate::platform::private_directory;
-use crate::zod::{self, Field, NumberRule, Schema, TextRule, list_of, number_of, pattern, text_of, units_of};
+use crate::zod::{self, Field, NumberRule, Schema, TextRule, list_of, pattern};
 
 const ENGINE_TIMEOUT: Duration = Duration::from_secs(30);
 const STALE_ENGINE_MS: f64 = 30_000.0;
@@ -172,61 +172,56 @@ struct SelfHomes {
     homes: Vec<Home>,
 }
 
-fn parse_homes(value: &Lossless) -> Option<SelfHomes> {
+fn parse_homes(value: &Value) -> Option<SelfHomes> {
     static SCHEMA: LazyLock<Schema> = LazyLock::new(homes_schema);
     let checked = SCHEMA.fit(value)?;
-    let machine_id = text_of(&checked, "machineId")?;
+    let machine_id = checked["machineId"].as_str()?.to_owned();
     let mut homes = Vec::new();
     for item in list_of(&checked, "homes") {
-        let path = text_of(item, "path")?;
-        let rc = RemoteClaude::from_str_exact(&text_of(item, "remoteClaude")?)?;
-        let has_rc = item.get("hasRemoteControl") == Some(&Lossless::Bool(true));
-        homes.push(Home { path, remote_claude: rc, has_remote_control: has_rc });
+        homes.push(Home {
+            path: item["path"].as_str()?.to_owned(),
+            remote_claude: RemoteClaude::from_str_exact(item["remoteClaude"].as_str()?)?,
+            has_remote_control: item["hasRemoteControl"] == true,
+        });
     }
     Some(SelfHomes { machine_id, homes })
 }
 
-fn parse_remote_peers(value: &Lossless) -> Option<Vec<RemotePeer>> {
+fn parse_remote_peers(value: &Value) -> Option<Vec<RemotePeer>> {
     static SCHEMA: LazyLock<Schema> = LazyLock::new(remote_peers_schema);
     let checked = SCHEMA.fit(value)?;
     let mut out = Vec::new();
     for item in list_of(&checked, "peers") {
-        let agent = RemoteAgent::from_str_exact(&text_of(item, "agent")?)?;
+        let agent = RemoteAgent::from_str_exact(item["agent"].as_str()?)?;
         if agent == RemoteAgent::Phone {
             continue;
         }
         out.push(RemotePeer {
-            machine_id: text_of(item, "machineId")?,
-            machine_name: units_of(item, "machineName")?.clone(),
-            online: item.get("online") == Some(&Lossless::Bool(true)),
-            session_id: text_of(item, "sessionId")?,
-            name: units_of(item, "name")?.clone(),
+            machine_id: item["machineId"].as_str()?.to_owned(),
+            machine_name: item["machineName"].as_str()?.to_owned(),
+            online: item["online"] == true,
+            session_id: item["sessionId"].as_str()?.to_owned(),
+            name: item["name"].as_str()?.to_owned(),
             agent,
-            status: units_of(item, "status")?.clone(),
-            remote_control: item.get("remoteControl") == Some(&Lossless::Bool(true)),
+            status: item["status"].as_str()?.to_owned(),
+            remote_control: item["remoteControl"] == true,
         });
     }
     Some(out)
 }
 
-fn parse_deliver_sender(value: &Lossless) -> Option<DeliverSender> {
+fn parse_deliver_sender(value: &Value) -> Option<DeliverSender> {
     Some(DeliverSender {
-        machine_id: text_of(value, "machineId")?,
-        session_id: text_of(value, "sessionId")?,
-        name: units_of(value, "name")?.clone(),
-        mode: text_of(value, "mode")?,
-        agent: RemoteAgent::from_str_exact(&text_of(value, "agent")?)?,
+        machine_id: value["machineId"].as_str()?.to_owned(),
+        session_id: value["sessionId"].as_str()?.to_owned(),
+        name: value["name"].as_str()?.to_owned(),
+        mode: value["mode"].as_str()?.to_owned(),
+        agent: RemoteAgent::from_str_exact(value["agent"].as_str()?)?,
     })
 }
 
-fn parse_hop_chain(value: &Lossless) -> Vec<String> {
-    list_of(value, "hopChain")
-        .iter()
-        .filter_map(|v| match v {
-            Lossless::String(u) => Some(u.to_string_lossy()),
-            _ => None,
-        })
-        .collect()
+fn parse_hop_chain(value: &Value) -> Vec<String> {
+    list_of(value, "hopChain").iter().filter_map(Value::as_str).map(str::to_owned).collect()
 }
 
 fn agent_of(peer: &Peer) -> &'static str {
@@ -234,61 +229,29 @@ fn agent_of(peer: &Peer) -> &'static str {
 }
 
 fn extract_status_frame(frame: &Frame) -> Option<StatusFrameData> {
-    let action = frame.text("action")?;
-    let orig_msg_id = frame.text("orig_msg_id")?;
-    let status = frame.text("status")?;
-    let dropped_msg_ids = match frame.value().get("dropped_msg_ids") {
-        Some(Lossless::Array(items)) => Some(
-            items
-                .iter()
-                .filter_map(|v| match v {
-                    Lossless::String(u) => Some(u.to_string_lossy()),
-                    _ => None,
-                })
-                .collect(),
-        ),
-        _ => None,
-    };
+    let text = |key: &str| frame.text(key).map(str::to_owned);
+    let dropped = frame.value()["dropped_msg_ids"].as_array();
     Some(StatusFrameData {
-        action,
-        orig_msg_id,
-        status,
-        status_detail: frame.units("status_detail").cloned(),
-        reason: frame.units("reason").cloned(),
-        drop_reason: frame.units("drop_reason").cloned(),
-        dropped_msg_ids,
+        action: text("action")?,
+        orig_msg_id: text("orig_msg_id")?,
+        status: text("status")?,
+        status_detail: text("status_detail"),
+        reason: text("reason"),
+        drop_reason: text("drop_reason"),
+        dropped_msg_ids: dropped.map(|ids| ids.iter().filter_map(Value::as_str).map(str::to_owned).collect()),
     })
 }
 
-fn sanitize_sender_name(name: &Units) -> Units {
-    let slice = name.as_slice();
-    let len = slice.len().min(128);
-    if len == 0 {
-        return Units::from("Claude Code");
+fn sanitize_sender_name(name: &str) -> String {
+    if name.is_empty() {
+        return "Claude Code".to_owned();
     }
-    let out: Vec<u16> = slice[..len]
-        .iter()
-        .map(|&u| if u <= 0x1f || (0x7f..=0x9f).contains(&u) { u16::from(b' ') } else { u })
-        .collect();
-    Units::from(out)
+    js::utf16_slice(name, 0, Some(128)).replace(char::is_control, " ")
 }
 
-fn unwrap_envelope(content: &Units) -> Units {
-    let text = content.to_string_lossy();
-    let inner = if let Some(caps) = ENVELOPE_BODY.captures(&text) {
-        let m = caps.get(1).expect("group 1");
-        let prefix_u16 = text[..m.start()].encode_utf16().count();
-        let suffix_u16 = text[m.end()..].encode_utf16().count();
-        let slice = content.as_slice();
-        if prefix_u16 + suffix_u16 <= slice.len() {
-            Units::from(slice[prefix_u16..slice.len() - suffix_u16].to_vec())
-        } else {
-            content.clone()
-        }
-    } else {
-        content.clone()
-    };
-    inner.replace_all(r"<\/cross-session-message", "</cross-session-message")
+fn unwrap_envelope(content: &str) -> String {
+    let inner = ENVELOPE_BODY.captures(content).and_then(|found| found.get(1)).map_or(content, |body| body.as_str());
+    inner.replace(r"<\/cross-session-message", "</cross-session-message")
 }
 
 struct RelayState {
@@ -302,8 +265,9 @@ struct RelayState {
 }
 
 impl RelayState {
-    async fn call_engine(&self, path: &'static str, body: Option<Lossless>) -> Result<Lossless, ForwardError> {
-        timeout(ENGINE_TIMEOUT, (self.engine)(path, body)).await.unwrap_or(Err(ForwardError::Other))
+    async fn call_engine(&self, path: &'static str, body: Option<Value>) -> Result<Value, ForwardError> {
+        let reply = timeout(ENGINE_TIMEOUT, (self.engine)(path, body.map(Lossless::from))).await;
+        Ok(reply.unwrap_or(Err(ForwardError::Other))?.to_value())
     }
 
     fn frame_handler(&self) -> FrameHandler {
@@ -334,14 +298,13 @@ impl RelayState {
                 return Ok(());
             }
             let Some(from_addr) = frame.text("from") else { return Ok(()) };
-            let Some(writer) = find_sender(&row_home, &from_addr).await else { return Ok(()) };
+            let Some(writer) = find_sender(&row_home, from_addr).await else { return Ok(()) };
             let receipt = {
                 let exact = self.store.exact_ids.borrow();
                 agy_phone_drop(&sf, &row_key_s, &writer, &exact, js::now_ms() as f64)
             };
             if let Some(rec) = receipt {
-                let body =
-                    object([("machineId", Units::from(rec.machine_id.as_str()).into()), ("control", rec.control)]);
+                let body = json!({ "machineId": rec.machine_id, "control": rec.control });
                 let _ = self.call_engine("/api/relay/receipt", Some(body)).await;
             }
             return Ok(());
@@ -351,19 +314,14 @@ impl RelayState {
             return Ok(());
         }
         let Some(from_addr) = frame.text("from") else { return Ok(()) };
-        let Some(sender) = find_sender(&row_home, &from_addr).await else { return Ok(()) };
+        let Some(sender) = find_sender(&row_home, from_addr).await else { return Ok(()) };
         let own_machine_id = self.self_homes.borrow().machine_id.clone();
         let sender_name = sanitize_sender_name(&sender.name);
         let sender_agent = agent_of(&sender);
         let build_from = |mode: &str| {
             let m = if matches!(mode, "prompting" | "bypass") { mode } else { "unknown" };
-            object([
-                ("machineId", Units::from(own_machine_id.as_str()).into()),
-                ("sessionId", Units::from(sender.session_id.as_str()).into()),
-                ("agent", Units::from(sender_agent).into()),
-                ("name", sender_name.clone().into()),
-                ("mode", Units::from(m).into()),
-            ])
+            json!({ "machineId": own_machine_id, "sessionId": sender.session_id, "agent": sender_agent,
+                "name": sender_name, "mode": m })
         };
 
         if frame.kind == FrameKind::MessageStatus {
@@ -374,19 +332,14 @@ impl RelayState {
             };
             let exact_fut = async {
                 if let Some(ex) = split.exact {
-                    let body =
-                        object([("machineId", Units::from(ex.machine_id.as_str()).into()), ("control", ex.control)]);
+                    let body = json!({ "machineId": ex.machine_id, "control": ex.control });
                     let _ = self.call_engine("/api/relay/receipt", Some(body)).await;
                 }
             };
             let legacy_fut = async {
                 if let Some(leg) = split.legacy {
-                    let body = object([
-                        ("machineId", Units::from(row_peer.machine_id.as_str()).into()),
-                        ("targetSessionId", Units::from(row_peer.session_id.as_str()).into()),
-                        ("sender", build_from("unknown")),
-                        ("control", leg),
-                    ]);
+                    let body = json!({ "machineId": row_peer.machine_id, "targetSessionId": row_peer.session_id,
+                        "sender": build_from("unknown"), "control": leg });
                     let _ = self.call_engine("/api/relay/send", Some(body)).await;
                 }
             };
@@ -402,24 +355,13 @@ impl RelayState {
         }
         let Some(msg_id) = frame.text("msg_id") else { return Ok(()) };
         let Some(content) = frame.content() else { return Ok(()) };
-        let content_lossy = content.to_string_lossy();
-        let mode = sender_mode(&content_lossy).unwrap_or_else(|| "unknown".into());
-        let hops: Vec<Lossless> =
-            hop_chain(&content_lossy).into_iter().map(|h| Units::from(h.as_str()).into()).collect();
-        let text = unwrap_envelope(content);
-        let send_body = object([
-            ("machineId", Units::from(row_peer.machine_id.as_str()).into()),
-            ("targetSessionId", Units::from(row_peer.session_id.as_str()).into()),
-            ("sender", build_from(&mode)),
-            (
-                "message",
-                object([
-                    ("msgId", Units::from(msg_id.as_str()).into()),
-                    ("text", text.into()),
-                    ("hopChain", Lossless::Array(hops)),
-                ]),
-            ),
-        ]);
+        let mode = sender_mode(content).unwrap_or_else(|| "unknown".into());
+        let send_body = json!({
+            "machineId": row_peer.machine_id,
+            "targetSessionId": row_peer.session_id,
+            "sender": build_from(&mode),
+            "message": { "msgId": msg_id, "text": unwrap_envelope(content), "hopChain": hop_chain(content) }
+        });
         let res = self.call_engine("/api/relay/send", Some(send_body)).await;
         let outcome = forward_outcome(res.as_ref().map_err(|&e| e));
         if outcome == ForwardOutcome::Sent {
@@ -430,29 +372,29 @@ impl RelayState {
             return Ok(());
         }
         // Read machineName from row.peer AFTER the engine call completes (a tick may have updated it).
-        let current_machine_name = row.borrow().peer.machine_name.to_string_lossy();
+        let current_machine_name = row.borrow().peer.machine_name.clone();
         let Some(reason_text) = refusal_reason_text(outcome, &current_machine_name) else {
             return Ok(());
         };
-        let refusal = object([
-            ("msgV", Lossless::Number(1.0)),
-            ("type", Units::from("control").into()),
-            ("msg_id", Units::from(random_uuid().as_str()).into()),
-            ("from", Units::from(row_address.as_str()).into()),
-            ("session_id", Units::from(sender.session_id.as_str()).into()),
-            ("action", Units::from("peer_message_status").into()),
-            ("orig_msg_id", Units::from(msg_id.as_str()).into()),
-            ("status", Units::from("expired").into()),
-            ("status_detail", Units::from("refused").into()),
-            ("reason", Units::from(reason_text.as_str()).into()),
-        ]);
+        let refusal = json!({
+            "msgV": 1,
+            "type": "control",
+            "msg_id": random_uuid(),
+            "from": row_address,
+            "session_id": sender.session_id,
+            "action": "peer_message_status",
+            "orig_msg_id": msg_id,
+            "status": "expired",
+            "status_detail": "refused",
+            "reason": reason_text
+        });
         send_frames(&row_home, &sender, &[refusal], SendOptions::default())
             .await
             .map_err(|e| io::Error::other(e.to_string()))?;
         Ok(())
     }
 
-    fn list_peers(&self) -> Lossless {
+    fn list_peers(&self) -> Value {
         let homes = self.self_homes.borrow().homes.clone();
         let mut seen = HashSet::new();
         let mut out = Vec::new();
@@ -463,19 +405,14 @@ impl RelayState {
                 }
                 let agent = agent_of(&peer);
                 let rc = peer.bridge_session_id.as_deref().is_some_and(|s| !s.is_empty());
-                out.push(object([
-                    ("sessionId", Units::from(peer.session_id.as_str()).into()),
-                    ("name", peer.name.into()),
-                    ("agent", Units::from(agent).into()),
-                    ("status", peer.status.into()),
-                    ("remoteControl", Lossless::Bool(rc)),
-                ]));
+                out.push(json!({ "sessionId": peer.session_id, "name": peer.name, "agent": agent,
+                    "status": peer.status, "remoteControl": rc }));
             }
         }
-        object([("peers", Lossless::Array(out))])
+        json!({ "peers": out })
     }
 
-    async fn handle_deliver(self: &Rc<Self>, body: Option<&Lossless>) -> Option<Lossless> {
+    async fn handle_deliver(self: &Rc<Self>, body: Option<&Value>) -> Option<Value> {
         static SCHEMA: LazyLock<Schema> = LazyLock::new(deliver_schema);
         let parsed = SCHEMA.fit(body?)?;
         let has_msg = parsed.get("message").is_some();
@@ -483,7 +420,7 @@ impl RelayState {
         if has_msg == has_ctrl {
             return None;
         }
-        let target_session_id = text_of(&parsed, "targetSessionId")?;
+        let target_session_id = parsed["targetSessionId"].as_str()?;
         let sender = parse_deliver_sender(parsed.get("sender")?)?;
         if sender.agent == RemoteAgent::Phone {
             return None;
@@ -499,13 +436,13 @@ impl RelayState {
             }
         }
         if found.len() != 1 {
-            return Some(json!({ "ok": false, "reason": "target-unavailable" }).into());
+            return Some(json!({ "ok": false, "reason": "target-unavailable" }));
         }
         let (home, target) = found.into_iter().next().unwrap().1;
 
         let reverse = match self.store.reverse_row(&home, &sender, &self.frame_handler()).await {
             Ok(r) => r,
-            Err(_) => return Some(json!({ "ok": false, "reason": "target-unavailable" }).into()),
+            Err(_) => return Some(json!({ "ok": false, "reason": "target-unavailable" })),
         };
         let (rev_addr, rev_name) = {
             let r = reverse.borrow();
@@ -513,8 +450,8 @@ impl RelayState {
         };
 
         let frame = if let Some(msg) = parsed.get("message") {
-            let msg_id = text_of(msg, "msgId")?;
-            let text = units_of(msg, "text")?;
+            let msg_id = msg["msgId"].as_str()?;
+            let text = msg["text"].as_str()?;
             let hops = parse_hop_chain(msg);
             let s = Sender {
                 address: &rev_addr,
@@ -523,52 +460,42 @@ impl RelayState {
                 mode: &sender.mode,
                 token: None,
             };
-            let f = user_frame(&target.session_id, &s, &msg_id, text, &hops);
+            let f = user_frame(&target.session_id, &s, msg_id, text, &hops);
             if serialize_frame(&f).is_err() {
-                return Some(json!({ "ok": false, "reason": "too-large" }).into());
+                return Some(json!({ "ok": false, "reason": "too-large" }));
             }
             f
         } else {
-            let ctrl = parsed.get("control")?;
-            let mut map = IndexMap::new();
-            map.insert(Units::from("msgV"), Lossless::Number(1.0));
-            map.insert(Units::from("type"), Units::from("control").into());
-            map.insert(Units::from("msg_id"), Units::from(random_uuid().as_str()).into());
-            map.insert(Units::from("from"), Units::from(rev_addr.as_str()).into());
-            map.insert(Units::from("session_id"), Units::from(target.session_id.as_str()).into());
-            if let Lossless::Object(c_map) = ctrl {
-                for (k, v) in c_map {
-                    map.insert(k.clone(), v.clone());
-                }
+            let mut frame = json!({ "msgV": 1, "type": "control", "msg_id": random_uuid(), "from": rev_addr,
+                "session_id": target.session_id });
+            for (key, value) in parsed["control"].as_object()? {
+                frame[key] = value.clone();
             }
-            Lossless::Object(map)
+            frame
         };
 
         match send_frames(&home, &target, &[frame], SendOptions::default()).await {
-            Ok(_) => Some(json!({ "ok": true, "outcome": "socket-written" }).into()),
-            Err(SendError::Refused(_)) => Some(json!({ "ok": false, "reason": "rate-limited" }).into()),
-            Err(_) => Some(json!({ "ok": false, "reason": "target-unavailable" }).into()),
+            Ok(_) => Some(json!({ "ok": true, "outcome": "socket-written" })),
+            Err(SendError::Refused(_)) => Some(json!({ "ok": false, "reason": "rate-limited" })),
+            Err(_) => Some(json!({ "ok": false, "reason": "target-unavailable" })),
         }
     }
 
-    async fn handle_deliver_bound(self: &Rc<Self>, body: Option<&Lossless>) -> io::Result<Option<Lossless>> {
+    async fn handle_deliver_bound(self: &Rc<Self>, body: Option<&Value>) -> io::Result<Option<Value>> {
         static SCHEMA: LazyLock<Schema> = LazyLock::new(deliver_bound_schema);
         let Some(parsed) = body.and_then(|b| SCHEMA.fit(b)) else { return Ok(None) };
         let Some(binding) = parsed.get("binding").and_then(Binding::from_checked) else { return Ok(None) };
         let Some(sender) = parsed.get("sender").and_then(parse_deliver_sender) else { return Ok(None) };
         let Some(msg) = parsed.get("message") else { return Ok(None) };
-        let Some(msg_id) = text_of(msg, "msgId") else { return Ok(None) };
-        let Some(msg_text) = units_of(msg, "text").cloned() else { return Ok(None) };
+        let Some(msg_id) = msg["msgId"].as_str() else { return Ok(None) };
+        let Some(msg_text) = msg["text"].as_str() else { return Ok(None) };
         let hops = parse_hop_chain(msg);
-        let phone_input = units_of(&parsed, "phoneInput").cloned();
+        let phone_input = parsed["phoneInput"].as_str();
 
-        if sender.agent == RemoteAgent::Phone {
-            let sname = sender.name.to_string_lossy();
-            if !is_phone_name(&sname) && !is_connector_name(&sname) {
-                return Ok(None);
-            }
+        if sender.agent == RemoteAgent::Phone && !is_phone_name(&sender.name) && !is_connector_name(&sender.name) {
+            return Ok(None);
         }
-        let not_sent = |reason: &str| Ok(Some(json!({ "outcome": "not-sent", "reason": reason }).into()));
+        let not_sent = |reason: &str| Ok(Some(json!({ "outcome": "not-sent", "reason": reason })));
 
         let homes = self.self_homes.borrow().homes.clone();
         let home = homes.into_iter().find(|item| {
@@ -585,7 +512,7 @@ impl RelayState {
         };
 
         let claude_target = is_claude_target(target.entrypoint.as_deref());
-        if let Some(ref pi) = phone_input {
+        if let Some(pi) = phone_input {
             if sender.agent != RemoteAgent::Phone || (!supports_phone_input(&target) && !claude_target) {
                 return not_sent("target-unavailable");
             }
@@ -602,10 +529,10 @@ impl RelayState {
                 let native = if self.platform.is_windows() {
                     ClaudeNativeOutcome::Fallback
                 } else {
-                    deliver_claude_native(target.pid, target.entrypoint.as_deref(), pi.clone(), recheck).await?
+                    deliver_claude_native(target.pid, target.entrypoint.as_deref(), pi.to_owned(), recheck).await?
                 };
                 if native == ClaudeNativeOutcome::Sent {
-                    return Ok(Some(json!({ "outcome": "submitted" }).into()));
+                    return Ok(Some(json!({ "outcome": "submitted" })));
                 }
                 if native == ClaudeNativeOutcome::TargetChanged {
                     return not_sent("target-changed");
@@ -625,28 +552,21 @@ impl RelayState {
 
         let agy_phone = target.entrypoint.as_deref() == Some("agy-asb-bridge") && sender.agent == RemoteAgent::Phone;
         if agy_phone {
-            let check_text = match &phone_input {
-                Some(pi) => pi.to_string_lossy(),
-                None => {
-                    let rev_name_u = Units::from(rev_name.as_str());
-                    format!(
-                        "{}\n{}",
-                        peer_header(&sender.session_id, Some(&rev_name_u), None),
-                        msg_text.to_string_lossy()
-                    )
-                }
+            let check_text = match phone_input {
+                Some(pi) => pi.to_owned(),
+                None => format!("{}\n{msg_text}", peer_header(&sender.session_id, Some(&rev_name), None)),
             };
             if !safe_agy_text(&check_text) {
                 return not_sent("too-large");
             }
         }
 
-        let frame = if let Some(ref pi) = phone_input
+        let frame = if let Some(pi) = phone_input
             && supports_phone_input(&target)
         {
-            phone_input_frame(&rev_peer, &target.session_id, &msg_id, pi)
+            phone_input_frame(&rev_peer, &target.session_id, msg_id, pi)
         } else {
-            let body_text = phone_input.as_ref().unwrap_or(&msg_text);
+            let body_text = phone_input.unwrap_or(msg_text);
             let s = Sender {
                 address: &rev_addr,
                 name: &rev_name,
@@ -654,7 +574,7 @@ impl RelayState {
                 mode: &sender.mode,
                 token: None,
             };
-            user_frame(&target.session_id, &s, &msg_id, body_text, &hops)
+            user_frame(&target.session_id, &s, msg_id, body_text, &hops)
         };
         if serialize_frame(&frame).is_err() {
             return not_sent("too-large");
@@ -662,7 +582,7 @@ impl RelayState {
 
         let own_machine_id = self.self_homes.borrow().machine_id.clone();
         self.store.keep_exact(
-            msg_id.clone(),
+            msg_id.to_owned(),
             ExactEntry {
                 row_key: rev_key,
                 machine_id: sender.machine_id.clone(),
@@ -678,9 +598,9 @@ impl RelayState {
         let closing = Rc::clone(&self.closing);
         let can_write = move || Ok(!closing.get());
         match send_bound(&home.path, &binding, &[frame], &can_write).await {
-            Ok(_) => Ok(Some(json!({ "outcome": "submitted" }).into())),
+            Ok(_) => Ok(Some(json!({ "outcome": "submitted" }))),
             Err(SendError::Refused(refused)) => {
-                self.store.exact_ids.borrow_mut().shift_remove(&msg_id);
+                self.store.exact_ids.borrow_mut().shift_remove(msg_id);
                 let reason = match refused.code {
                     Some("receiver-stopped") => "relay-unavailable",
                     Some(code) => code,
@@ -688,37 +608,36 @@ impl RelayState {
                 };
                 not_sent(reason)
             }
-            Err(_) => Ok(Some(json!({ "outcome": "unknown" }).into())),
+            Err(_) => Ok(Some(json!({ "outcome": "unknown" }))),
         }
     }
 
-    async fn handle_outbox(self: &Rc<Self>, body: Option<&Lossless>) -> Option<Lossless> {
+    async fn handle_outbox(self: &Rc<Self>, body: Option<&Value>) -> Option<Value> {
         static SCHEMA: LazyLock<Schema> = LazyLock::new(outbox_schema);
         static APPLIED: LazyLock<Schema> = LazyLock::new(applied_schema);
         let parsed = SCHEMA.fit(body?)?;
-        let config_dir = text_of(&parsed, "configDir")?;
-        let messaging_socket_path = text_of(&parsed, "messagingSocketPath")?;
+        let config_dir = parsed["configDir"].as_str()?;
+        let messaging_socket_path = parsed["messagingSocketPath"].as_str()?;
         let request = parsed.get("request")?;
         let exact = request.get("exactReceipt")?;
-        let pid = number_of(exact, "pid")? as u32;
-        let proc_start = text_of(exact, "procStart")?;
+        let pid = exact["pid"].as_f64()? as u32;
+        let proc_start = exact["procStart"].as_str()?;
 
-        let receiver =
-            PeerProcess { pid, proc_start: Some(proc_start.as_str()), messaging_socket_path: &messaging_socket_path };
+        let receiver = PeerProcess { pid, proc_start: Some(proc_start), messaging_socket_path };
         let not_sent_flag = Cell::new(false);
         let unsent = || {
             not_sent_flag.set(true);
             SendError::Failed(io::Error::other("Nothing sent."))
         };
-        let reply = match request_receiver(&config_dir, &receiver, request, Some(&unsent), true).await {
+        let reply = match request_receiver(config_dir, &receiver, request, Some(&unsent), true).await {
             Ok(r) => r,
             Err(_) => {
-                return Some(json!({ "outcome": if not_sent_flag.get() { "not-sent" } else { "unknown" } }).into());
+                return Some(json!({ "outcome": if not_sent_flag.get() { "not-sent" } else { "unknown" } }));
             }
         };
         match APPLIED.fit(&reply) {
             Some(valid) => Some(valid),
-            None => Some(json!({ "outcome": "unknown" }).into()),
+            None => Some(json!({ "outcome": "unknown" })),
         }
     }
 
@@ -874,12 +793,14 @@ impl Relay {
 
     /// One call of the engine. `None`: refused before any write. An error is no proof that nothing went out.
     pub async fn call(&self, path: &str, body: Option<&Lossless>) -> io::Result<Option<Lossless>> {
-        match path {
-            "/peers" => Ok(Some(self.state.list_peers())),
-            "/deliver" => Ok(self.state.handle_deliver(body).await),
-            "/deliver-bound" => self.state.handle_deliver_bound(body).await,
-            "/outbox" => Ok(self.state.handle_outbox(body).await),
-            _ => Ok(None),
-        }
+        let body = body.map(Lossless::to_value);
+        let reply = match path {
+            "/peers" => Some(self.state.list_peers()),
+            "/deliver" => self.state.handle_deliver(body.as_ref()).await,
+            "/deliver-bound" => self.state.handle_deliver_bound(body.as_ref()).await?,
+            "/outbox" => self.state.handle_outbox(body.as_ref()).await,
+            _ => None,
+        };
+        Ok(reply.map(Lossless::from))
     }
 }

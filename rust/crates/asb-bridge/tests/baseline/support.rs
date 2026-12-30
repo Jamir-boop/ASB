@@ -9,7 +9,7 @@ use std::time::Duration;
 use asb_bridge::peer::{
     Frame, Inbox, Peer, RegisterIdentity, Registration, codex_name_base, inbox, peers, register, socket_path,
 };
-use asb_core::js::{self, Lossless};
+use asb_core::js;
 use asb_core::platform::Env;
 use asb_core::process::{random_hex, random_uuid};
 use serde_json::{Value, json};
@@ -132,7 +132,7 @@ pub fn collect(frames: &Frames) -> impl Fn(Frame) -> io::Result<()> + 'static {
 }
 
 pub fn contents(frames: &Frames) -> Vec<String> {
-    frames.borrow().iter().map(|frame| frame.content().unwrap().to_string_lossy()).collect()
+    frames.borrow().iter().map(|frame| frame.content().unwrap().to_owned()).collect()
 }
 
 /// A registered receiver with a token, as the Bridge makes it on Windows.
@@ -168,10 +168,9 @@ impl Receiver {
 }
 
 /// A user frame with no session.
-pub fn frame(content: &str) -> Lossless {
+pub fn frame(content: &str) -> Value {
     json!({ "msgV": 1, "type": "user", "msg_id": random_uuid(), "from": "uds:/dev/null",
         "message": { "role": "user", "content": content } })
-    .into()
 }
 
 /// The answer of the made-up engine.

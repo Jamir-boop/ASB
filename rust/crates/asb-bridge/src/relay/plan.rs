@@ -4,7 +4,6 @@ use std::collections::HashSet;
 
 use asb_core::agy::mailbox::AGY_MAILBOX_TTL_MS;
 use asb_core::claude::registry::is_phone_name;
-use asb_core::js::Units;
 use indexmap::IndexMap;
 
 /// How long a listed sender keeps its reverse row (30 minutes).
@@ -62,12 +61,12 @@ pub struct Home {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RemotePeer {
     pub machine_id: String,
-    pub machine_name: Units,
+    pub machine_name: String,
     pub online: bool,
     pub session_id: String,
-    pub name: Units,
+    pub name: String,
     pub agent: RemoteAgent,
-    pub status: Units,
+    pub status: String,
     pub remote_control: bool,
 }
 

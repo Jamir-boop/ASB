@@ -7,7 +7,7 @@ use std::fs;
 use std::io;
 use std::sync::LazyLock;
 
-use asb_core::js::{self, Lossless};
+use asb_core::js;
 use asb_core::path::{basename, dirname, is_absolute, join};
 use asb_core::platform::{Env, Platform};
 use asb_core::process::{PidState, pid_state, random_hex};
@@ -15,6 +15,7 @@ use asb_core::runtime_text::{SystemCall as _, read_text_of, uninterrupted};
 use asb_core::safe_file::{create_private_dir, open_no_follow, owned};
 use asb_core::{folder, safe_file};
 use regex::Regex;
+use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 
 use crate::zod::pattern;
@@ -27,12 +28,12 @@ static PEER_PIPE: LazyLock<Regex> =
 static OUT_PIPE: LazyLock<Regex> = LazyLock::new(|| pattern(r"^\\\\\.\\pipe\\LOCAL\\asb-out-[0-9a-f]{32}$"));
 pub const CODEX_PIPE: &str = r"\\.\pipe\codex-ipc";
 
-pub fn parse_json(text: &str) -> io::Result<Lossless> {
-    js::parse_lossless(text).map_err(|_| io::Error::other("The text is not valid JSON."))
+pub fn parse_json(text: &str) -> io::Result<Value> {
+    js::parse(text).map_err(|_| io::Error::other("The text is not valid JSON."))
 }
 
 /// The JSON of a regular file of this user with at most `max_bytes`, not through a link.
-pub fn owned_json(path: &str, max_bytes: u64, platform: Platform) -> io::Result<Lossless> {
+pub fn owned_json(path: &str, max_bytes: u64, platform: Platform) -> io::Result<Value> {
     let refused = || Err(io::Error::other("Invalid local metadata file"));
     // Windows has no `O_NOFOLLOW`; a junction is a symbolic link to `lstat`.
     if platform.is_windows() {

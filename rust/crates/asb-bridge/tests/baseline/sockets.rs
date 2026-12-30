@@ -9,7 +9,7 @@ use asb_bridge::outbound::{
     Binding, OutboundHandlers, outbound_server, refresh_receiver, request_receiver, send_bound_via_receiver,
 };
 use asb_bridge::peer::{Frame, MAX_LINE_LENGTH, Peer, SendError, SendOptions, inbox, send_frames};
-use asb_core::js::{self, Lossless};
+use asb_core::js;
 use asb_core::process::random_uuid;
 use serde_json::json;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -19,7 +19,7 @@ use tokio::time::Instant;
 use crate::support::{Frames, collect, contents, frame, pause, run, temporary, text, until};
 
 fn line(content: &str) -> String {
-    js::stringify_lossless(&frame(content)) + "\n"
+    js::stringify(&frame(content)) + "\n"
 }
 
 /// The server ended the connection: the end of the data, or a reset when it did not read all.
@@ -156,7 +156,7 @@ fn a_server_keeps_a_file_at_its_path_and_takes_a_long_path() {
 /// A peer with no start time and this socket.
 fn peer(path: &str) -> Peer {
     let row = json!({ "pid": std::process::id(), "sessionId": random_uuid(), "messagingSocketPath": path, "cwd": "/", "peerProtocol": 1 });
-    Peer::from_row(&row.into()).unwrap()
+    Peer::from_row(&row).unwrap()
 }
 
 #[test]
@@ -387,7 +387,7 @@ fn the_asking_side_has_a_text_for_each_fault_of_the_outbox() {
         let listener = UnixListener::bind(format!("{root}/a.out")).unwrap();
         asb_core::safe_file::set_mode(format!("{root}/a.out"), 0o600).unwrap();
         let peer = peer(&format!("{root}/a.sock"));
-        let request = Lossless::from(json!({ "type": "refresh" }));
+        let request = json!({ "type": "refresh" });
         let ask = async |reply: Option<Vec<u8>>, wait: u64| {
             let answer = async {
                 let (mut stream, _) = listener.accept().await.unwrap();
@@ -402,7 +402,7 @@ fn the_asking_side_has_a_text_for_each_fault_of_the_outbox() {
             let process = peer.process();
             let asked = request_receiver(&root, &process, &request, None, false);
             let (result, ()) = tokio::join!(asked, answer);
-            result.map(|reply| js::stringify_lossless(&reply)).map_err(|error| error.to_string())
+            result.map(|reply| js::stringify(&reply)).map_err(|error| error.to_string())
         };
         assert_eq!(ask(Some(b"{\"a\":1}\nx".to_vec()), 0).await, Ok("{\"a\":1}".into()));
         assert_eq!(ask(Some(b"x\n".to_vec()), 0).await, Err("Invalid local send request".into()));
@@ -420,7 +420,7 @@ fn the_asking_side_has_a_text_for_each_fault_of_the_outbox() {
             let id = random_uuid();
             let binding = json!({ "registryHome": "/a", "runtimeSessionId": id, "pid": 7, "procStart": "1", "messagingSocketPath": "/b",
                 "msgId": id, "expiresAtMs": 1 });
-            let binding = Binding::parse(&binding.into()).unwrap();
+            let binding = Binding::parse(&binding).unwrap();
             let frames = [frame("x")];
             let send = send_bound_via_receiver(&root, &receiver, &binding, &frames);
             let (result, ()) = tokio::join!(send, async { accept_and_end(&stopping, reply) });
@@ -429,7 +429,7 @@ fn the_asking_side_has_a_text_for_each_fault_of_the_outbox() {
         }
         // The 15 s start when the request is out: a receiver that first stands still for 28 s still answers.
         tokio::time::pause();
-        let request = Lossless::from(json!({ "frames": ["x".repeat(1_000_000)] }));
+        let request = json!({ "frames": ["x".repeat(1_000_000)] });
         let process = peer.process();
         let asked = request_receiver(&root, &process, &request, None, false);
         let answer = async {
@@ -442,7 +442,7 @@ fn the_asking_side_has_a_text_for_each_fault_of_the_outbox() {
             stream.write_all(b"{\"written\":true}\n").await.unwrap();
         };
         let (result, ()) = tokio::join!(asked, answer);
-        assert_eq!(js::stringify_lossless(&result.unwrap()), "{\"written\":true}");
+        assert_eq!(js::stringify(&result.unwrap()), "{\"written\":true}");
         // 15 s with no data end the connection.
         let start = Instant::now();
         assert_eq!(ask(None, 16_000).await, Err(ended));

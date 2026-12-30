@@ -9,7 +9,7 @@ use asb_bridge::peer::{
     Peer, SendError, SendOptions, find_peer, find_peer_process, native_peer, peer_address, peers, register, send_frames,
 };
 use asb_bridge::platform::{check_socket, key_name, private_directory, process_start};
-use asb_core::js::{self, Lossless};
+use asb_core::js;
 use asb_core::platform::Platform;
 use asb_core::process::random_uuid;
 use asb_core::runtime_text::is_missing_path;
@@ -33,7 +33,7 @@ struct Fixture {
     socket: String,
     session: String,
     start: String,
-    frame: Lossless,
+    frame: Value,
     /// The lines that the made-up peer got.
     lines: Rc<RefCell<Vec<Value>>>,
     _server: JoinSet<()>,
@@ -140,9 +140,13 @@ fn discovery_drops_a_session_record_with_a_mismatched_registry_filename_or_missi
         for name in ["01.json", "x.json", "7.json.tmp"] {
             std::fs::copy(f.row_path(std::process::id()), format!("{}/{name}", f.sessions)).unwrap();
         }
-        assert_eq!(f.peers()[0].name, "peer- Phone ".into());
+        assert_eq!(f.peers()[0].name, "peer- Phone ");
         f.write(json!({ "name": "Phone", "entrypoint": "asb-relay" }), std::process::id());
-        assert_eq!(f.peers()[0].name, "Phone".into());
+        assert_eq!(f.peers()[0].name, "Phone");
+        // Half an emoji does not lose the row.
+        let row = std::fs::read_to_string(f.row_path(std::process::id())).unwrap();
+        std::fs::write(f.row_path(std::process::id()), row.replace("Phone", r"a\ud83d")).unwrap();
+        assert_eq!(f.peers()[0].name, "a\u{fffd}");
         f.write(json!({ "more": "x".repeat(256 * 1024) }), std::process::id());
         assert_eq!(f.peers(), []);
         assert_eq!(peers("/none/such").unwrap(), []);
@@ -160,7 +164,7 @@ fn only_a_native_claude_row_names_the_folder_of_a_new_receiver_socket() {
         if let Some(entrypoint) = entrypoint {
             row["entrypoint"] = entrypoint.into();
         }
-        Peer::from_row(&row.into()).unwrap()
+        Peer::from_row(&row).unwrap()
     };
     let relay = row("relay", Some("asb-relay"));
     let receiver = row("receiver", Some("codex-asb-bridge"));
@@ -200,14 +204,14 @@ fn profiles_share_one_registry_through_a_sessions_directory_link() {
         registration.update("busy", false).unwrap();
         let updated = find_peer(&linked, &f.session).unwrap();
         let end = |id: &str, length: usize| id[id.len() - length..].to_owned();
-        assert_eq!(updated.status, "busy".into());
-        assert_eq!(updated.name, (&*format!("codex-shared-title-{}", end(&f.session, 2))).into());
+        assert_eq!(updated.status, "busy");
+        assert_eq!(updated.name, format!("codex-shared-title-{}", end(&f.session, 2)));
         assert_eq!(f.peers(), [updated]);
         let other = random_uuid()[..34].to_owned() + &end(&f.session, 2);
         std::fs::write(&index, title(&f.session) + &title(&other)).unwrap();
         let second = join(&linked, &other, std::os::unix::process::parent_id()).await.unwrap();
         let wanted = format!("codex-shared-title-{}", end(&other, 4));
-        assert_eq!(find_peer(&linked, &other).unwrap().name, (&*wanted).into());
+        assert_eq!(find_peer(&linked, &other).unwrap().name, wanted);
         second.close().unwrap();
         let (record, saved) = (f.row_path(own), format!("{}/saved.json", f.root));
         std::fs::rename(&record, &saved).unwrap();
@@ -230,7 +234,7 @@ fn sending_through_a_shared_registry_uses_its_native_authentication_key_and_refu
         write(&f.key_path(), &json!({ "peerToken": TOKEN, "procStart": f.start }));
         let peer = find_peer(&linked, &f.session).unwrap();
         assert!(f.send(&linked, &peer).await.unwrap());
-        assert_eq!(*f.lines.borrow(), [json!({ "type": "auth", "token": TOKEN }), f.frame.to_value()]);
+        assert_eq!(*f.lines.borrow(), [json!({ "type": "auth", "token": TOKEN }), f.frame.clone()]);
         let target = format!("{}/key.json", f.root);
         std::fs::rename(f.key_path(), &target).unwrap();
         symlink(&target, f.key_path()).unwrap();

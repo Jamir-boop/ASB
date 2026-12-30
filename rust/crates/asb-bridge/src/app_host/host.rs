@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::task::{Context, Waker};
 use std::time::Duration;
 
-use asb_core::js::{self, Lossless, Units};
+use asb_core::js;
 use asb_core::limits::CONNECTOR_LINE;
 use asb_core::opencode::rows::open_code_bridge_id;
 use asb_core::path::{basename, current_dir, dirname, join};
@@ -16,8 +16,8 @@ use asb_core::platform::{Env, Platform, current_env, home_dir};
 use asb_core::platform_paths::pi_bridge_state_dir;
 use asb_core::program::{Stream, log_error, write_or_else};
 use asb_core::requests::MAX_DISPLAY_TEXT;
-use indexmap::{IndexMap, IndexSet};
-use serde_json::json;
+use indexmap::IndexSet;
+use serde_json::{Map, Value, json};
 use tokio::io::{AsyncRead, AsyncReadExt as _};
 use tokio::sync::{Notify, oneshot};
 use tokio::task::{AbortHandle, JoinHandle, spawn_local};
@@ -35,7 +35,7 @@ use crate::peer::{NameBase, bridge_name_base, remove_stale_receivers};
 use crate::platform::bridge_socket_directory;
 use crate::plugin_config::read_plugin_config;
 use crate::tools::{LIST_SESSIONS_INPUT, list_sessions, send_message, status_brief};
-use crate::zod::{self, units_of};
+use crate::zod;
 
 use super::protocol::{
     LineReader, PiKind, PiState, ToExtension, ToHost, encode_to_extension, parse_to_host, unavailable,
@@ -107,7 +107,7 @@ impl App {
     /// The session ID in the Bridge.
     fn thread_id(self, session_id: &str) -> Option<String> {
         match self {
-            Self::Pi => zod::uuid().fit(&Units::from(session_id).into()).map(|_| session_id.to_owned()),
+            Self::Pi => zod::uuid().fit(&session_id.into()).map(|_| session_id.to_owned()),
             Self::Opencode => Some(open_code_bridge_id(session_id)),
         }
     }
@@ -123,21 +123,16 @@ impl App {
 
 /// Classifies a delivery for Pi (`piKind`): non-phone is `peer`, phone with `CONNECTOR_LINE` at the start or
 /// in the last line is `connector`, and other phone input is `phone`.
-pub fn pi_kind(text: &Units, phone: bool) -> PiKind {
+pub fn pi_kind(text: &str, phone: bool) -> PiKind {
     if !phone {
         return PiKind::Peer;
     }
-    let marker = Units::from(CONNECTOR_LINE);
-    let needle = marker.as_slice();
-    let units = text.as_slice();
-    if units.starts_with(needle) {
-        return PiKind::Connector;
+    let last_line = text.rsplit('\n').next().unwrap_or(text);
+    if text.starts_with(CONNECTOR_LINE) || last_line.contains(CONNECTOR_LINE) {
+        PiKind::Connector
+    } else {
+        PiKind::Phone
     }
-    let last_line = match units.iter().rposition(|&u| u == b'\n' as u16) {
-        Some(pos) => &units[pos + 1..],
-        None => units,
-    };
-    if last_line.windows(needle.len()).any(|w| w == needle) { PiKind::Connector } else { PiKind::Phone }
 }
 
 type SendFn = Rc<dyn Fn(ToExtension)>;
@@ -327,10 +322,8 @@ impl Host for AppHost {
         }))
     }
 
-    fn extra_row(&self) -> IndexMap<Units, Lossless> {
-        let mut map = IndexMap::new();
-        map.insert(Units::from(self.0.app.session_keys().0), Units::from(self.0.session_id.as_str()).into());
-        map
+    fn extra_row(&self) -> Map<String, Value> {
+        Map::from_iter([(self.0.app.session_keys().0.to_owned(), self.0.session_id.as_str().into())])
     }
 
     fn receiver_error(&self) -> &'static str {
@@ -385,7 +378,7 @@ impl Host for AppHost {
             if let Some(prev) = inner.waiting.borrow_mut().insert(input_id.clone(), Waiting { tx, timer }) {
                 prev.timer.abort();
             }
-            (inner.send)(ToExtension::Deliver { id: Units::from(input_id.as_str()), kind, text: delivery.text });
+            (inner.send)(ToExtension::Deliver { id: input_id.clone(), kind, text: delivery.text });
 
             let outcome = match rx.await {
                 Ok(res) => res,
@@ -450,7 +443,7 @@ struct Shared {
     session_id: RefCell<String>,
     reason: RefCell<String>,
     /// The open calls, for a `cancel`.
-    calls: RefCell<HashMap<Units, AbortController>>,
+    calls: RefCell<HashMap<String, AbortController>>,
     start_started: Cell<bool>,
     start_done: Cell<bool>,
     start_notify: Notify,
@@ -467,7 +460,7 @@ impl Shared {
         }
     }
 
-    async fn start(&self, thread_id: &str, host: AppHost, cwd: Option<Units>) -> io::Result<()> {
+    async fn start(&self, thread_id: &str, host: AppHost, cwd: Option<String>) -> io::Result<()> {
         if self.app == App::Opencode {
             // Codex and Pi clean up their own rows; a killed OpenCode helper has nobody else.
             let _ = remove_stale_receivers(&self.config_dir, None, self.app.entrypoint()).await;
@@ -476,7 +469,7 @@ impl Shared {
             Bridge::with_env(thread_id, &self.config_dir, &self.state_dir, "", Rc::new(host), self.env.clone())?;
         let sockets = if self.platform.is_windows() { String::new() } else { bridge_socket_directory(&self.env)? };
         let cwd = match cwd {
-            Some(cwd) => cwd.to_string_lossy(),
+            Some(cwd) => cwd,
             None => current_dir()?,
         };
         if let Err(error) = bridge.start(&sockets, &cwd, None).await {
@@ -488,12 +481,12 @@ impl Shared {
     }
 
     /// The text of a tool for the model, or of a phone call for the extension.
-    async fn answer_call(&self, tool: &Units, args: Lossless, signal: &AbortSignal) -> Result<Units, String> {
+    async fn answer_call(&self, tool: &str, args: Value, signal: &AbortSignal) -> Result<String, String> {
         let bridge = self.bridge.borrow().clone().filter(|_| !self.stopping.get());
         let is_opencode = self.app == App::Opencode && !self.stopping.get();
-        let text = |value: Lossless| Units::from(js::stringify_lossless(&value).as_str());
+        let text = |value: Value| js::stringify(&value);
         let failed = |error: io::Error| error.to_string();
-        match (tool.to_string_lossy().as_str(), bridge) {
+        match (tool, bridge) {
             (name @ ("phone_check" | "phone_approval" | "phone_question"), _) if is_opencode => {
                 Ok(text(self.ask_phone(name, args, signal).await))
             }
@@ -504,71 +497,60 @@ impl Shared {
                     Some(bridge) => bridge.thread_id().to_owned(),
                     None => open_code_bridge_id(&self.session_id.borrow()),
                 };
-                let rows = list_sessions(&caller, &self.config_dir, units_of(&input, "nameContains"), &self.env).await;
-                Ok(text(Lossless::Array(rows.map_err(failed)?)))
+                let rows = list_sessions(&caller, &self.config_dir, input["nameContains"].as_str(), &self.env).await;
+                Ok(text(Value::Array(rows.map_err(failed)?)))
             }
             (_, None) => Err(unavailable(&self.reason.borrow())),
             ("send_message", Some(bridge)) => {
                 let result = send_message(&args, move || Ok(bridge)).await.map_err(|error| error.to_string())?;
-                Ok(text(result.to_lossless()))
+                Ok(text(result.to_json()))
             }
             ("status", Some(bridge)) => {
                 let mut status = status_brief(&bridge).map_err(failed)?;
-                if let Lossless::Object(status) = &mut status {
-                    let session_id = Units::from(self.session_id.borrow().as_str());
-                    status.insert(self.app.session_keys().1.into(), session_id.into());
-                    status.insert("registered".into(), Lossless::Bool(true));
-                }
+                status[self.app.session_keys().1] = self.session_id.borrow().as_str().into();
+                status["registered"] = true.into();
                 Ok(text(status))
             }
-            _ => Err(tool.between("Unknown tool: ", ".").to_string_lossy()),
+            _ => Err(format!("Unknown tool: {tool}.")),
         }
     }
 
     /// Asks the engine, which has the phones: `phone_check` gives a boolean, and the others give an answer or `null`.
-    async fn ask_phone(&self, tool: &str, args: Lossless, signal: &AbortSignal) -> Lossless {
+    async fn ask_phone(&self, tool: &str, args: Value, signal: &AbortSignal) -> Value {
         const PROVIDER: &str = "opencode";
         let engine = engine_runtime(&self.env, self.platform);
         let session = self.session_id.borrow().clone();
         match tool {
             "phone_check" => {
-                let Some(engine) = engine else { return Lossless::Bool(false) };
-                let body = json!({ "provider": PROVIDER, "sessionKey": session, "checkApproval": true }).into();
+                let Some(engine) = engine else { return Value::Bool(false) };
+                let body = json!({ "provider": PROVIDER, "sessionKey": session, "checkApproval": true });
                 let request = EngineRequest { is_post: true, body: Some(&body), timeout: None, signal: Some(signal) };
                 let reply = engine_request(&engine, "/api/agent/wait", request).await;
-                Lossless::Bool(reply.is_ok_and(|reply| reply.get("wait") == Some(&Lossless::Bool(true))))
+                Value::Bool(reply.is_ok_and(|reply| reply["wait"] == true))
             }
             "phone_approval" => {
                 let card = shown_card(args);
                 match wait_for_decision(engine.as_ref(), PROVIDER, &session, card, signal, RETRY_DELAY).await {
-                    Some(Decision::Allow) => json!({ "decision": "allow" }).into(),
-                    Some(Decision::AllowAlways) => json!({ "decision": "allow_always" }).into(),
-                    Some(Decision::Deny { note: None }) => json!({ "decision": "deny" }).into(),
-                    Some(Decision::Deny { note: Some(note) }) => Lossless::Object(
-                        [("decision".into(), Units::from("deny").into()), ("note".into(), note.into())].into(),
-                    ),
-                    None => Lossless::Null,
+                    Some(Decision::Allow) => json!({ "decision": "allow" }),
+                    Some(Decision::AllowAlways) => json!({ "decision": "allow_always" }),
+                    Some(Decision::Deny { note: None }) => json!({ "decision": "deny" }),
+                    Some(Decision::Deny { note: Some(note) }) => json!({ "decision": "deny", "note": note }),
+                    None => Value::Null,
                 }
             }
             _ => {
                 let answer = wait_for_question(engine.as_ref(), PROVIDER, &session, args, signal).await;
-                answer.unwrap_or(Lossless::Null)
+                answer.unwrap_or(Value::Null)
             }
         }
     }
 }
 
 /// The approval card without the characters that can make a command look like another one.
-fn shown_card(mut card: Lossless) -> Lossless {
-    if let Lossless::Object(card) = &mut card
-        && let Some(Lossless::Array(items)) = card.get_mut(&Units::from("display"))
-    {
-        for item in items {
-            if let Lossless::Object(item) = item
-                && let Some(Lossless::String(text)) = item.get_mut(&Units::from("text"))
-            {
-                *text = shown(text, MAX_DISPLAY_TEXT);
-            }
+fn shown_card(mut card: Value) -> Value {
+    for item in card.get_mut("display").and_then(Value::as_array_mut).into_iter().flatten() {
+        if let Some(Value::String(text)) = item.get_mut("text") {
+            *text = shown(text, MAX_DISPLAY_TEXT);
         }
     }
     card
@@ -661,7 +643,6 @@ where
                 *sh.session_id.borrow_mut() = session_id.clone();
                 // Before the task, so a shutdown in the next line closes this host too, and it refuses each delivery.
                 let start = app.thread_id(&session_id).map(|thread_id| {
-                    let title = title.map(|title| title.to_string_lossy());
                     let (host, handle) =
                         create_app_host(app, session_id, title, sh.pid, Rc::clone(&send), sh.answer_wait);
                     sh.host.replace(Some(handle));
@@ -683,7 +664,7 @@ where
                         sh.reason.replace(reason.clone());
                     }
                     send(ToExtension::Ready);
-                    send(ToExtension::Status { receiver: reason.is_empty(), reason: Units::from(reason.as_str()) });
+                    send(ToExtension::Status { receiver: reason.is_empty(), reason: reason.clone() });
                     sh.start_done.set(true);
                     sh.start_notify.notify_waiters();
                 });
@@ -702,12 +683,10 @@ where
                 shared.calls.borrow_mut().insert(id.clone(), controller);
                 started.push(Box::pin(async move {
                     sh.started().await;
-                    let args = args
-                        .filter(|args| *args != Lossless::Null)
-                        .unwrap_or_else(|| Lossless::Object(IndexMap::new()));
+                    let args = args.filter(|args| !args.is_null()).unwrap_or_else(|| json!({}));
                     let (ok, text) = match sh.answer_call(&tool, args, &signal).await {
                         Ok(text) => (true, text),
-                        Err(text) => (false, Units::from(text.as_str())),
+                        Err(text) => (false, text),
                     };
                     sh.calls.borrow_mut().remove(&id);
                     send(ToExtension::Result { id, ok, text });
@@ -724,7 +703,7 @@ where
                 if let Some(mode) = mode {
                     host.set_mode(mode);
                 }
-                let is_renamed = title.is_some_and(|title| host.set_title(title.to_string_lossy()));
+                let is_renamed = title.is_some_and(|title| host.set_title(title));
                 let sh = Rc::clone(&shared);
                 started.push(Box::pin(async move {
                     sh.started().await;

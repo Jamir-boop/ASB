@@ -2,7 +2,7 @@
 
 use std::sync::LazyLock;
 
-use asb_core::js::Units;
+use asb_core::js;
 use asb_core::text::UNICODE_17;
 use regex::Regex;
 
@@ -26,15 +26,15 @@ impl std::error::Error for DeliveryRefused {}
 
 /// The name when it is safe in the header line, which the model trusts: a comma, a bracket, or a line break could add a false session ID or a second
 /// header.
-pub fn named_peer(name: Option<&Units>) -> Option<String> {
+pub fn named_peer(name: Option<&str>) -> Option<String> {
     static PLAIN: LazyLock<Regex> =
         LazyLock::new(|| pattern(&format!(r"^(?:[^,\[\]\p{{C}}\u{{2028}}\u{{2029}}]|[{UNICODE_17}]){{1,64}}$")));
-    let name = name.filter(|name| name.is_well_formed() && !name.trim().is_empty())?.to_string_lossy();
-    PLAIN.is_match(&name).then_some(name)
+    let name = name.filter(|name| !name.contains('\u{fffd}') && !js::trim(name).is_empty())?;
+    PLAIN.is_match(name).then(|| name.to_owned())
 }
 
 /// `Peer message <input> from <name>, sessionId <session>`
-pub fn peer_header(session_id: &str, name: Option<&Units>, input_id: Option<&str>) -> String {
+pub fn peer_header(session_id: &str, name: Option<&str>, input_id: Option<&str>) -> String {
     let name = named_peer(name).map_or_else(String::new, |name| format!("{name}, "));
     let input_id = input_id.filter(|id| !id.is_empty()).map_or_else(String::new, |id| format!(" {id}"));
     format!("Peer message{input_id} from {name}sessionId {session_id}")

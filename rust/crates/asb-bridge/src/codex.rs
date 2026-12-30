@@ -377,15 +377,7 @@ impl Host for CodexHost {
         let timeout_ms = self.request_timeout_ms;
         Box::pin(async move {
             let target = target?;
-            deliver_to_codex(
-                &target,
-                &tid,
-                &delivery.input_id,
-                &delivery.text.to_string_lossy(),
-                delivery.phone,
-                timeout_ms,
-            )
-            .await
+            deliver_to_codex(&target, &tid, &delivery.input_id, &delivery.text, delivery.phone, timeout_ms).await
         })
     }
 }

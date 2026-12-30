@@ -318,8 +318,8 @@ fn bridge_lifecycle_start_close_sessions_and_targets() {
         second.close().await.unwrap();
 
         // Close still removes the inbox socket even if the registry file was already removed.
-        let reply_addr = bridge.status().unwrap().get("replyAddress").unwrap().to_value();
-        let sock_file = socket_path(reply_addr.as_str().unwrap()).unwrap();
+        let status = bridge.status().unwrap();
+        let sock_file = socket_path(status["replyAddress"].as_str().unwrap()).unwrap();
         assert!(std::path::Path::new(&sock_file).exists());
         std::fs::remove_file(format!("{config_dir}/sessions/{}.json", std::process::id())).unwrap();
 
@@ -370,8 +370,8 @@ fn two_receivers_exchange_messages_on_each_system() {
             pair.push((id, bridge));
         }
         for (from, to) in [(0, 1), (1, 0)] {
-            let sent = pair[from].1.send_message(&pair[to].0, Some(&"hello".into()), false).await.unwrap();
-            assert_eq!(sent.to_lossless().to_value()["status"], "socket-written");
+            let sent = pair[from].1.send_message(&pair[to].0, Some("hello"), false).await.unwrap();
+            assert_eq!(sent.to_json()["status"], "socket-written");
             let db = Connection::open(format!("{state_dir}/{}.sqlite", pair[to].0)).unwrap();
             until(|| {
                 let sql = "SELECT peer_id FROM messages WHERE direction='in' AND status='started'";

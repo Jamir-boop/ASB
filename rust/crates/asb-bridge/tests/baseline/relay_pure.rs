@@ -11,7 +11,7 @@ use asb_bridge::relay::plan::{
 use asb_bridge::relay::receipts::{
     ExactEntry, ForwardError, ForwardOutcome, StatusFrameData, agy_phone_drop, forward_outcome, receipt_parts,
 };
-use asb_core::js::{Lossless, Units};
+
 use asb_core::process::random_uuid;
 use indexmap::IndexMap;
 use serde_json::{Value, json};
@@ -35,9 +35,9 @@ fn make_peer(
         pid,
         session_id,
         messaging_socket_path,
-        name: Units::from("writer"),
-        cwd: Units::from(""),
-        status: Units::from("idle"),
+        name: "writer".to_owned(),
+        cwd: "".to_owned(),
+        status: "idle".to_owned(),
         proc_start,
         entrypoint,
         started_at: None,
@@ -52,12 +52,12 @@ fn make_peer(
 fn make_remote(agent: RemoteAgent, remote_control: bool, session_id: String) -> RemotePeer {
     RemotePeer {
         machine_id: "b".repeat(16),
-        machine_name: Units::from("beta"),
+        machine_name: "beta".to_owned(),
         online: true,
         session_id,
-        name: Units::from(format!("{}-task", agent_str(agent)).as_str()),
+        name: format!("{}-task", agent_str(agent)),
         agent,
-        status: Units::from("idle"),
+        status: "idle".to_owned(),
         remote_control,
     }
 }
@@ -102,7 +102,7 @@ fn reverse_needs_come_first_keep_a_row_30_minutes_while_listed_120s_while_not_an
         agy_phone_until: None,
     };
     let mut old_needed = needed.clone();
-    old_needed.status = Units::from("old");
+    old_needed.status = "old".to_owned();
     let mut all_remote = many.clone();
     all_remote.push(needed.clone());
     let plan = proxy_plan(
@@ -160,7 +160,7 @@ fn a_phone_reverse_row_is_named_user_then_user_2_with_no_machine_prefix() {
 
     let mut phone = make_remote(RemoteAgent::Phone, false, random_uuid());
     phone.machine_id = "a".repeat(16);
-    phone.name = Units::from("user");
+    phone.name = "user".to_owned();
     let mut listed_claude = phone.clone();
     listed_claude.agent = RemoteAgent::Claude;
     let plan = proxy_plan(
@@ -187,10 +187,10 @@ fn forward_outcome_pure_cases() {
         ("rate-limited", ForwardOutcome::RateLimited),
         ("refused", ForwardOutcome::Refused),
     ] {
-        let reply = Lossless::from(json!({ "ok": false, "reason": reason }));
+        let reply = json!({ "ok": false, "reason": reason });
         assert_eq!(forward_outcome(Ok(&reply)), expected);
     }
-    let ok = Lossless::from(json!({ "ok": true, "outcome": "socket-written" }));
+    let ok = json!({ "ok": true, "outcome": "socket-written" });
     assert_eq!(forward_outcome(Ok(&ok)), ForwardOutcome::Sent);
     for reply in [
         json!({ "ok": false, "reason": "unknown" }),
@@ -198,7 +198,7 @@ fn forward_outcome_pure_cases() {
         json!({ "ok": true }),
         Value::Null,
     ] {
-        assert_eq!(forward_outcome(Ok(&Lossless::from(reply))), ForwardOutcome::Unknown);
+        assert_eq!(forward_outcome(Ok(&reply)), ForwardOutcome::Unknown);
     }
     assert_eq!(forward_outcome(Err(ForwardError::HttpStatus(403))), ForwardOutcome::MachineOffline);
     assert_eq!(forward_outcome(Err(ForwardError::HttpStatus(500))), ForwardOutcome::Unknown);
@@ -238,14 +238,14 @@ fn receipt_parts_sends_valid_exact_ids_to_one_sending_machine_keeps_legacy_ids_a
 
     // Valid exact receipt with cuts.
     let mut f = mk_frame(&x, "expired");
-    f.status_detail = Some(Units::from(format!("refused{}", "x".repeat(63)).as_str()));
-    f.reason = Some(Units::from("r".repeat(1200).as_str()));
+    f.status_detail = Some(format!("refused{}", "x".repeat(63)));
+    f.reason = Some("r".repeat(1200));
     let r = receipt_parts(&f, "row", &writer, &exact, now);
     assert_eq!(r.legacy, None);
     let ex = r.exact.unwrap();
     assert_eq!(ex.machine_id, b);
     assert_eq!(
-        ex.control.to_value(),
+        ex.control,
         json!({
             "action": "peer_message_status",
             "orig_msg_id": x,
@@ -258,10 +258,7 @@ fn receipt_parts_sends_valid_exact_ids_to_one_sending_machine_keeps_legacy_ids_a
     // Legacy receipt.
     let r = receipt_parts(&mk_frame(&l1, "delivered"), "row", &writer, &exact, now);
     assert_eq!(r.exact, None);
-    assert_eq!(
-        r.legacy.unwrap().to_value(),
-        json!({ "action": "peer_message_status", "orig_msg_id": l1, "status": "delivered" })
-    );
+    assert_eq!(r.legacy.unwrap(), json!({ "action": "peer_message_status", "orig_msg_id": l1, "status": "delivered" }));
 
     // Invalid row / writer / expired exact ID -> empty (never legacy).
     assert_eq!(receipt_parts(&mk_frame(&x, "delivered"), "other-row", &writer, &exact, now), Default::default());
@@ -281,15 +278,15 @@ fn receipt_parts_sends_valid_exact_ids_to_one_sending_machine_keeps_legacy_ids_a
 
     // Mixed dropped frame.
     let mut f = mk_frame(&x, "dropped");
-    f.drop_reason = Some(Units::from("queue-full"));
+    f.drop_reason = Some("queue-full".to_owned());
     f.dropped_msg_ids = Some(vec![x.clone(), l1.clone(), y.clone(), z.clone(), l2.clone()]);
     let r = receipt_parts(&f, "row", &writer, &exact, now);
     assert_eq!(
-        r.exact.unwrap().control.to_value(),
+        r.exact.unwrap().control,
         json!({ "action": "peer_message_status", "orig_msg_id": x, "status": "dropped", "drop_reason": "queue-full", "dropped_msg_ids": [x, y] })
     );
     assert_eq!(
-        r.legacy.unwrap().to_value(),
+        r.legacy.unwrap(),
         json!({ "action": "peer_message_status", "orig_msg_id": l1, "status": "dropped", "drop_reason": "queue-full", "dropped_msg_ids": [l1, l2] })
     );
 }
@@ -319,7 +316,7 @@ fn only_the_matched_agy_phone_drop_and_its_reverse_row_survive_through_the_mailb
         status: "dropped".into(),
         status_detail: None,
         reason: None,
-        drop_reason: Some(Units::from("receiver-closed")),
+        drop_reason: Some("receiver-closed".to_owned()),
         dropped_msg_ids: Some(vec![orig.clone(), random_uuid()]),
     };
     let mut exact = IndexMap::new();
@@ -328,7 +325,7 @@ fn only_the_matched_agy_phone_drop_and_its_reverse_row_survive_through_the_mailb
     let got = agy_phone_drop(&frame, row_key, &writer, &exact, now).unwrap();
     assert_eq!(got.machine_id, machine_id);
     assert_eq!(
-        got.control.to_value(),
+        got.control,
         json!({ "action": "peer_message_status", "orig_msg_id": orig, "status": "dropped", "drop_reason": "receiver-closed" })
     );
     assert!(agy_phone_drop(&frame, "different-phone-row", &writer, &exact, now).is_none());
@@ -340,7 +337,7 @@ fn only_the_matched_agy_phone_drop_and_its_reverse_row_survive_through_the_mailb
 
     let mut peer = make_remote(RemoteAgent::Phone, false, random_uuid());
     peer.machine_id = machine_id.clone();
-    peer.name = Units::from("user");
+    peer.name = "user".to_owned();
     let need = ReverseNeed {
         home: "/test".into(),
         machine_id,
@@ -377,7 +374,7 @@ fn is_claude_target_distinguishes_claude_targets_from_bridge_hosts_and_relay() {
 
 #[test]
 fn claude_input_line_builds_the_exact_stream_json_user_turn_line() {
-    let line = claude_input_line(&Units::from("hello\nworld"));
+    let line = claude_input_line("hello\nworld");
     assert!(line.ends_with('\n'));
     let parsed: Value = serde_json::from_str(&line).unwrap();
     assert_eq!(

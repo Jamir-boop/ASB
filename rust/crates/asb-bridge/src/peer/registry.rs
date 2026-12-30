@@ -5,29 +5,29 @@ use std::io;
 use std::sync::LazyLock;
 
 use asb_core::claude::registry::is_phone_name;
-use asb_core::js::{self, Lossless, Units};
+use asb_core::js;
 use asb_core::path::{basename, join};
 use asb_core::platform::{Env, Platform, env_text, home_dir};
 use asb_core::process::{PidState, pid_state};
 use asb_core::runtime_text::{SystemCall as _, read_text, uninterrupted};
 use regex::Regex;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::frame::peer_address;
 use crate::platform::{check_peer_socket, owned_json};
-use crate::zod::{self, Field, NumberRule, Schema, list_of, number_of, pattern, text_of, units_of};
+use crate::zod::{self, Field, NumberRule, Schema, list_of, pattern};
 
 pub(crate) const MAX_ROW_BYTES: u64 = 256 * 1024;
 
-/// A row of a live session. The texts that an agent sees keep a lone surrogate.
+/// A row of a live session
 #[derive(Clone, Debug, PartialEq)]
 pub struct Peer {
     pub pid: u32,
     pub session_id: String,
     pub messaging_socket_path: String,
-    pub name: Units,
-    pub cwd: Units,
-    pub status: Units,
+    pub name: String,
+    pub cwd: String,
+    pub status: String,
     pub proc_start: Option<String>,
     pub entrypoint: Option<String>,
     pub started_at: Option<f64>,
@@ -53,14 +53,14 @@ static ROW: LazyLock<Schema> = LazyLock::new(|| {
         ("pid", Field::Needed(zod::positive_int())),
         ("sessionId", Field::Needed(zod::uuid())),
         ("messagingSocketPath", Field::Needed(zod::text())),
-        ("name", Field::Default(zod::text(), Units::from("Claude Code").into())),
+        ("name", Field::Default(zod::text(), "Claude Code".into())),
         ("cwd", Field::Needed(zod::text())),
-        ("status", Field::Default(zod::text(), Units::from("unknown").into())),
+        ("status", Field::Default(zod::text(), "unknown".into())),
         ("peerProtocol", Field::Needed(zod::literal(1))),
         optional("procStart"),
         optional("entrypoint"),
         ("startedAt", Field::Optional(start)),
-        ("peerFeatures", Field::Default(Schema::List(zod::text().into(), None, None), json!([]).into())),
+        ("peerFeatures", Field::Default(Schema::List(zod::text().into(), None, None), json!([]))),
         optional("bridgeSessionId"),
         optional("opencodeSessionId"),
         ("agyConversationId", Field::Optional(zod::uuid())),
@@ -70,28 +70,22 @@ static ROW: LazyLock<Schema> = LazyLock::new(|| {
 
 impl Peer {
     /// The row when it has the form of a session. The text of a refusal is seen nowhere.
-    pub fn from_row(row: &Lossless) -> Option<Self> {
+    pub fn from_row(row: &Value) -> Option<Self> {
         let row = ROW.fit(row)?;
-        let text = |key| text_of(&row, key);
-        let units = |key| units_of(&row, key).cloned();
+        let text = |key: &str| row[key].as_str().map(str::to_owned);
         let features = list_of(&row, "peerFeatures").iter();
         Some(Self {
             // `kill` takes no larger number, so such a process does not live.
-            pid: number_of(&row, "pid").filter(|pid| *pid <= f64::from(i32::MAX))? as u32,
+            pid: row["pid"].as_f64().filter(|pid| *pid <= f64::from(i32::MAX))? as u32,
             session_id: text("sessionId")?,
             messaging_socket_path: text("messagingSocketPath")?,
-            name: units("name")?,
-            cwd: units("cwd")?,
-            status: units("status")?,
+            name: text("name")?,
+            cwd: text("cwd")?,
+            status: text("status")?,
             proc_start: text("procStart"),
             entrypoint: text("entrypoint"),
-            started_at: number_of(&row, "startedAt"),
-            peer_features: features
-                .filter_map(|feature| match feature {
-                    Lossless::String(feature) => Some(feature.to_string_lossy()),
-                    _ => None,
-                })
-                .collect(),
+            started_at: row["startedAt"].as_f64(),
+            peer_features: features.filter_map(Value::as_str).map(str::to_owned).collect(),
             bridge_session_id: text("bridgeSessionId"),
             opencode_session_id: text("opencodeSessionId"),
             agy_conversation_id: text("agyConversationId"),
@@ -139,8 +133,8 @@ pub fn peers(config_dir: &str) -> io::Result<Vec<Peer>> {
             return None;
         }
         check_peer_socket(&peer.messaging_socket_path, Platform::CURRENT).ok()?;
-        if !peer.is_relay() && is_phone_name(&peer.name.trim().to_string_lossy()) {
-            peer.name = peer.name.between("peer-", "");
+        if !peer.is_relay() && is_phone_name(js::trim(&peer.name)) {
+            peer.name.insert_str(0, "peer-");
         }
         Some(peer)
     };
@@ -269,10 +263,10 @@ fn task_title(env: &Env, thread_id: &str) -> Option<String> {
 /// The base name and the last 2, 4, or 8 characters of the session ID, or all of it: a name that no other live session has.
 pub fn unique_name(config_dir: &str, base: &str, session_id: &str) -> io::Result<String> {
     let rows = peers(config_dir)?.into_iter();
-    let taken: HashSet<Units> = rows.filter(|peer| peer.session_id != session_id).map(|peer| peer.name).collect();
+    let taken: HashSet<String> = rows.filter(|peer| peer.session_id != session_id).map(|peer| peer.name).collect();
     let base = if is_phone_name(base) { format!("peer-{base}") } else { base.to_owned() };
     let end = |length: usize| session_id.get(session_id.len().saturating_sub(length)..).unwrap_or(session_id);
     let mut names = [2, 4, 8].into_iter().map(|length| format!("{base}-{}", end(length)));
-    let free = names.find(|name| !taken.contains(&Units::from(&**name)));
+    let free = names.find(|name| !taken.contains(name));
     Ok(free.unwrap_or_else(|| format!("{base}-{session_id}")))
 }

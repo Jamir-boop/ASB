@@ -10,11 +10,11 @@ use std::time::Duration;
 use asb_core::agy::mailbox::agy_mailbox_dir;
 use asb_core::agy::records::{AgyRecord, read_agy_records};
 use asb_core::focus::{ProcessIdentity, agy_process, read_proc};
-use asb_core::js::Lossless;
 use asb_core::path::join;
 use asb_core::platform::{Env, Platform, current_env, home_dir};
 use asb_core::platform_paths::records_dir;
 use asb_core::program::log_error;
+use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::bridge::Bridge;
@@ -48,10 +48,10 @@ pub type ReadRecordsFn = Rc<dyn Fn() -> LocalFuture<'static, io::Result<Vec<AgyR
 pub type InstalledFn = Rc<dyn Fn() -> bool>;
 
 /// Verifies `_meta["antigravity.google/root_conversation_id"]` matches the bound conversation ID (case-insensitive).
-pub fn check_agy_caller(meta: Option<&Lossless>, id: &str) -> io::Result<()> {
-    let caller = meta.and_then(|m| m.get(AGY_META_KEY));
+pub fn check_agy_caller(meta: Option<&Value>, id: &str) -> io::Result<()> {
+    let caller = meta.and_then(|meta| meta[AGY_META_KEY].as_str());
     match caller {
-        Some(Lossless::String(units)) if units.to_lower_case().to_string_lossy() == id => Ok(()),
+        Some(caller) if caller.to_lowercase() == id => Ok(()),
         _ => Err(io::Error::other("The agy MCP caller does not match the bound conversation. Nothing sent.")),
     }
 }
@@ -336,7 +336,7 @@ impl AgyBinding {
     }
 
     /// Returns the currently bound `Bridge` after verifying the agy caller `_meta`.
-    pub fn current(&self, meta: Option<&Lossless>) -> io::Result<BoundBridge> {
+    pub fn current(&self, meta: Option<&Value>) -> io::Result<BoundBridge> {
         let guard = self.0.receiver.borrow();
         let Some(bound) = guard.as_ref() else {
             return Err(io::Error::other(self.0.receiver_error.borrow().clone()));

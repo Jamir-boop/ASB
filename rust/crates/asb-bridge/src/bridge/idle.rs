@@ -5,14 +5,15 @@ use std::io;
 use std::rc::Rc;
 use std::time::Duration;
 
-use asb_core::js::{self, Lossless, Units};
+use asb_core::js;
 use asb_core::process::random_uuid;
 use asb_core::program::log_error;
 use rusqlite::{OptionalExtension as _, params};
+use serde_json::{Value, json};
 use tokio::task::spawn_local;
 
 use super::db::{MessageRow, cell_opt_i64, query_subscriptions, read_held, read_message, read_policy_text, sqlite_err};
-use super::{Bridge, Policy, SUBSCRIPTION_LIFETIME_MS, object};
+use super::{Bridge, Policy, SUBSCRIPTION_LIFETIME_MS};
 
 use crate::outbound::refresh_receiver;
 use crate::peer::{Peer, SendError, find_peer_process, peer_address};
@@ -21,7 +22,7 @@ impl Bridge {
     /// Current inbound policy (`default`, `accept`, `hold`, or `refuse`).
     pub fn policy(&self) -> io::Result<Policy> {
         let text = self.with_db(read_policy_text)?;
-        let value = text.as_deref().map(|t| Lossless::from(Units::from(t)));
+        let value = text.map(Value::from);
         Policy::parse(value.as_ref())
     }
 
@@ -135,18 +136,12 @@ impl Bridge {
                 Some(&subscription.peer_address),
                 subscription.peer_start.as_deref(),
             );
-            let text = js::stringify_lossless(&object([
-                ("event", Units::from("idle_subscription_expired").into()),
-                ("subscriptionId", Units::from(subscription.id.as_str()).into()),
-                ("sessionId", Units::from(session_id.as_str()).into()),
-                (
-                    "message",
-                    Units::from(
-                        "No idle notice arrived before the 12-hour deadline. Do not keep waiting on this subscription.",
-                    )
-                    .into(),
-                ),
-            ]));
+            let text = js::stringify(&json!({
+                "event": "idle_subscription_expired",
+                "subscriptionId": subscription.id,
+                "sessionId": session_id,
+                "message": "No idle notice arrived before the 12-hour deadline. Do not keep waiting on this subscription."
+            }));
             let message = self.with_db(|db| {
                 db.execute(
                     "INSERT INTO messages (id,peer_id,direction,text,status,kind) \
@@ -258,13 +253,10 @@ impl Bridge {
                     subscription.peer_start.as_deref(),
                 )?;
                 let updated_at = self.runtime()?.updated_at;
-                let mut fields = vec![
-                    ("action", Lossless::from(Units::from("peer_idle_notice"))),
-                    ("orig_msg_id", Units::from(subscription.id.as_str()).into()),
-                    ("state", Units::from("idle").into()),
-                ];
+                let mut fields =
+                    json!({ "action": "peer_idle_notice", "orig_msg_id": subscription.id, "state": "idle" });
                 if let Some(finished_at) = updated_at {
-                    fields.push(("finished_at", Lossless::Number(finished_at as f64)));
+                    fields["finished_at"] = finished_at.into();
                 }
                 let check = || self.can_notify_idle();
                 let sent = self.control(&peer, fields, Some(&check)).await?;

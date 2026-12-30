@@ -3,10 +3,10 @@
 use std::collections::HashSet;
 use std::sync::LazyLock;
 
-use asb_core::js::{Lossless, Units};
 use indexmap::IndexMap;
+use serde_json::Value;
 
-use crate::zod::{self, Field, Schema, list_of, text_of, units_of};
+use crate::zod::{self, Field, Schema, list_of};
 
 /// An input that the task has. `client_id` is the ID that the sender gave it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -73,32 +73,32 @@ fn history_schema() -> Schema {
 }
 
 /// The turns in their order, and if the first turn is the start of the task.
-fn all_turns(turns: Option<&Lossless>, turn_history: Option<&Lossless>) -> Option<(Vec<Lossless>, bool)> {
+fn all_turns(turns: Option<&Value>, turn_history: Option<&Value>) -> Option<(Vec<Value>, bool)> {
     static TURNS: LazyLock<Schema> = LazyLock::new(|| Schema::List(turns_schema().into(), None, None));
     static KIND: LazyLock<Schema> = LazyLock::new(|| {
         Schema::Object(vec![("kind", Field::Needed(zod::text())), ("history", Field::Optional(Schema::Unknown))])
     });
     static HISTORY: LazyLock<Schema> = LazyLock::new(history_schema);
-    let Lossless::Array(tail) = TURNS.fit(turns?)? else { return None };
+    let Value::Array(tail) = TURNS.fit(turns?)? else { return None };
     let kind = KIND.fit(turn_history?)?;
-    match text_of(&kind, "kind")?.as_str() {
+    match kind["kind"].as_str()? {
         "legacy" => return Some((tail, true)),
         "canonical" => {}
         _ => return None,
     }
     let history = HISTORY.fit(kind.get("history")?)?;
     let island = list_of(&history, "islands").last()?;
-    let status = |boundary| text_of(island.get(boundary)?, "status");
+    let status = |boundary: &str| island[boundary]["status"].as_str();
     if status("newerBoundary")? != "exhausted" {
         return None;
     }
-    let Some(Lossless::Object(entities)) = history.get("entitiesByKey") else { return None };
-    let turn = |entry: &Lossless| entities.get(units_of(entry, "value")?).cloned();
-    let mut turns = list_of(island, "entries").iter().map(turn).collect::<Option<Vec<Lossless>>>()?;
+    let Some(Value::Object(entities)) = history.get("entitiesByKey") else { return None };
+    let turn = |entry: &Value| entities.get(entry["value"].as_str()?).cloned();
+    let mut turns = list_of(island, "entries").iter().map(turn).collect::<Option<Vec<Value>>>()?;
     // Only the app knows how it joins the items of a turn that is in both lists, so there is no guess of their order.
     // The kind of `turnId` counts too: a missing one is not `null`.
-    fn id_of(turn: &Lossless) -> (bool, Option<&Units>) {
-        (turn.get("turnId").is_some(), units_of(turn, "turnId"))
+    fn id_of(turn: &Value) -> (bool, Option<&str>) {
+        (turn.get("turnId").is_some(), turn["turnId"].as_str())
     }
     let known: HashSet<_> = turns.iter().map(id_of).collect();
     if tail.iter().any(|turn| known.contains(&id_of(turn))) {
@@ -109,33 +109,33 @@ fn all_turns(turns: Option<&Lossless>, turn_history: Option<&Lossless>) -> Optio
 }
 
 /// The inputs in `state.turns` and `state.turnHistory` of a conversation.
-pub fn desktop_inputs(turns: Option<&Lossless>, turn_history: Option<&Lossless>) -> Inputs {
+pub fn desktop_inputs(turns: Option<&Value>, turn_history: Option<&Value>) -> Inputs {
     let Some((turns, is_complete)) = all_turns(turns, turn_history) else { return Inputs::default() };
-    let mut consumed: IndexMap<Units, Input> = IndexMap::new();
-    let kind = |item| text_of(item, "type").unwrap_or_default();
+    let mut consumed: IndexMap<&str, Input> = IndexMap::new();
     for item in turns.iter().flat_map(|turn| list_of(turn, "items")) {
-        let (id, client_id) = match &*kind(item) {
-            "userMessage" => (units_of(item, "id"), text_of(item, "clientId")),
+        let (id, client_id) = match item["type"].as_str().unwrap_or_default() {
+            "userMessage" => (item["id"].as_str(), item["clientId"].as_str()),
             "steeringUserMessage" => {
-                let id = units_of(item, "serverUserMessageId").filter(|id| !id.is_empty());
-                (id, text_of(item, "clientUserMessageId"))
+                let id = item["serverUserMessageId"].as_str().filter(|id| !id.is_empty());
+                (id, item["clientUserMessageId"].as_str())
             }
             _ => continue,
         };
         if let Some(id) = id {
-            consumed.insert(id.clone(), Input { id: id.to_string_lossy(), client_id });
+            consumed.insert(id, Input { id: id.to_owned(), client_id: client_id.map(str::to_owned) });
         }
     }
     let all = || consumed.values().cloned().collect();
     for turn in turns.iter().rev() {
         let items = list_of(turn, "items").iter().rev();
-        if let Some(item) = items.into_iter().find(|item| matches!(&*kind(item), "userMessage" | "steered")) {
-            let input = units_of(item, "id").and_then(|id| consumed.get(id));
+        if let Some(item) =
+            items.into_iter().find(|item| matches!(item["type"].as_str(), Some("userMessage" | "steered")))
+        {
+            let input = item["id"].as_str().and_then(|id| consumed.get(id));
             let latest = input.map_or(LatestInput::Unknown, |input| LatestInput::Input(input.clone()));
             return Inputs { latest, consumed: all(), ..Inputs::default() };
         }
-        let has_oldest = turn.get("itemsPagination").and_then(|pagination| pagination.get("hasLoadedOldest"));
-        if has_oldest == Some(&Lossless::Bool(false)) {
+        if turn["itemsPagination"]["hasLoadedOldest"] == false {
             return Inputs { consumed: all(), ..Inputs::default() };
         }
     }

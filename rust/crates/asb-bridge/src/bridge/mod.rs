@@ -13,13 +13,14 @@ use std::rc::{Rc, Weak};
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use asb_core::js::{self, Lossless, Units};
+use asb_core::js;
 use asb_core::platform::{Env, Platform, current_env};
 use asb_core::process::{random_hex, random_uuid};
 use asb_core::program::log_error;
 use indexmap::IndexMap;
 use regex::Regex;
 use rusqlite::{Connection, OptionalExtension as _, Params, params};
+use serde_json::{Value, json};
 use tokio::sync::oneshot;
 use tokio::task::{AbortHandle, spawn_local};
 
@@ -70,17 +71,13 @@ impl Policy {
         }
     }
 
-    pub fn parse(value: Option<&Lossless>) -> io::Result<Self> {
+    pub fn parse(value: Option<&Value>) -> io::Result<Self> {
         static SCHEMA: LazyLock<Schema> = LazyLock::new(policy_schema);
-        let parsed = SCHEMA.parse(value)?;
-        let Lossless::String(text) = parsed else {
-            return Err(io::Error::other("Invalid policy"));
-        };
-        match text.to_string_lossy().as_str() {
-            "default" => Ok(Self::Default),
-            "accept" => Ok(Self::Accept),
-            "hold" => Ok(Self::Hold),
-            "refuse" => Ok(Self::Refuse),
+        match SCHEMA.parse(value)?.as_str() {
+            Some("default") => Ok(Self::Default),
+            Some("accept") => Ok(Self::Accept),
+            Some("hold") => Ok(Self::Hold),
+            Some("refuse") => Ok(Self::Refuse),
             _ => Err(io::Error::other("Invalid policy")),
         }
     }
@@ -101,12 +98,8 @@ pub struct SendResult {
 
 impl SendResult {
     /// The keys in this order: `messageId`, `subscriptionId`, `status`.
-    pub fn to_lossless(&self) -> Lossless {
-        object([
-            ("messageId", opt_str(self.message_id.as_deref())),
-            ("subscriptionId", opt_str(self.subscription_id.as_deref())),
-            ("status", opt_str(self.status.as_deref())),
-        ])
+    pub fn to_json(&self) -> Value {
+        json!({ "messageId": self.message_id, "subscriptionId": self.subscription_id, "status": self.status })
     }
 }
 
@@ -123,12 +116,14 @@ pub fn message_body(message: &MessageRow) -> &str {
     ENVELOPE_BODY.captures(&message.text).and_then(|c| c.get(1)).map_or(message.text.as_str(), |m| m.as_str())
 }
 
-pub(crate) fn object(entries: impl IntoIterator<Item = (&'static str, Lossless)>) -> Lossless {
-    Lossless::Object(entries.into_iter().map(|(k, v)| (Units::from(k), v)).collect())
-}
-
-pub(super) fn opt_str(value: Option<&str>) -> Lossless {
-    value.map_or(Lossless::Null, |s| Units::from(s).into())
+/// A control frame with the keys of `fields` at its end.
+fn control_frame(address: &str, mode: &str, fields: Value) -> Value {
+    let mut frame =
+        json!({ "msgV": 1, "type": "control", "msg_id": random_uuid(), "from": address, "from_mode": mode });
+    if let (Value::Object(frame), Value::Object(fields)) = (&mut frame, fields) {
+        frame.extend(fields);
+    }
+    frame
 }
 
 /// Decrements `incoming_messages` unconditionally when an incoming frame handler finishes.
@@ -636,14 +631,12 @@ impl Bridge {
     }
 
     /// The full status object.
-    pub fn status(&self) -> io::Result<Lossless> {
+    pub fn status(&self) -> io::Result<Value> {
         let receiver = peers(&self.0.config_dir)?.into_iter().find(|peer| {
             peer.session_id == self.0.thread_id && peer.entrypoint.as_deref() == Some(self.0.host.entrypoint())
         });
-        let name = receiver.as_ref().map_or(Lossless::Null, |r| r.name.clone().into());
-        let reply_address = receiver
-            .as_ref()
-            .map_or(Lossless::Null, |r| Units::from(peer_address(&r.messaging_socket_path).as_str()).into());
+        let name = receiver.as_ref().map(|receiver| &receiver.name);
+        let reply_address = receiver.as_ref().map(|receiver| peer_address(&receiver.messaging_socket_path));
         let transport = self.0.host.transport()?;
         let runtime = self.runtime()?;
         let policy = self.policy()?;
@@ -656,16 +649,8 @@ impl Bridge {
                 .map_err(sqlite_err)?;
             let idle = stmt
                 .query_map([now], |row| {
-                    let id = cell_text(row, 0);
-                    let peer_id = cell_text(row, 1);
-                    let direction = cell_text(row, 2);
-                    let status = cell_text(row, 3);
-                    Ok(object([
-                        ("id", Units::from(id.as_str()).into()),
-                        ("peer_id", Units::from(peer_id.as_str()).into()),
-                        ("direction", Units::from(direction.as_str()).into()),
-                        ("status", Units::from(status.as_str()).into()),
-                    ]))
+                    Ok(json!({ "id": cell_text(row, 0), "peer_id": cell_text(row, 1), "direction": cell_text(row, 2),
+                        "status": cell_text(row, 3) }))
                 })
                 .map_err(sqlite_err)?
                 .collect::<Result<Vec<_>, _>>()
@@ -678,47 +663,27 @@ impl Bridge {
                 .map_err(sqlite_err)?;
             let msgs = msg_stmt
                 .query_map([], |row| {
-                    let id = cell_text(row, 0);
-                    let peer_id = cell_text(row, 1);
-                    let direction = cell_text(row, 2);
-                    let status = cell_text(row, 3);
-                    let turn_id = cell_opt_text(row, 4);
-                    let drop_reason = cell_opt_text(row, 5);
-                    let status_reason = cell_opt_text(row, 6);
-                    Ok(object([
-                        ("id", Units::from(id.as_str()).into()),
-                        ("peer_id", Units::from(peer_id.as_str()).into()),
-                        ("direction", Units::from(direction.as_str()).into()),
-                        ("status", Units::from(status.as_str()).into()),
-                        ("turn_id", opt_str(turn_id.as_deref())),
-                        ("drop_reason", opt_str(drop_reason.as_deref())),
-                        ("status_reason", opt_str(status_reason.as_deref())),
-                    ]))
+                    Ok(json!({ "id": cell_text(row, 0), "peer_id": cell_text(row, 1), "direction": cell_text(row, 2),
+                        "status": cell_text(row, 3), "turn_id": cell_opt_text(row, 4), "drop_reason": cell_opt_text(row, 5),
+                        "status_reason": cell_opt_text(row, 6) }))
                 })
                 .map_err(sqlite_err)?
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(sqlite_err)?;
             Ok((idle, msgs))
         })?;
-        Ok(object([
-            ("threadId", Units::from(self.0.thread_id.as_str()).into()),
-            ("name", name),
-            ("replyAddress", reply_address),
-            ("transport", Units::from(transport.as_str()).into()),
-            (
-                "runtime",
-                object([
-                    ("status", Units::from(runtime.status.as_str()).into()),
-                    ("mode", Units::from(runtime.mode.as_str()).into()),
-                    ("updated_at", runtime.updated_at.map_or(Lossless::Null, |t| Lossless::Number(t as f64))),
-                ]),
-            ),
-            ("inboundPolicy", Units::from(policy.as_str()).into()),
-            ("heldCount", Lossless::Number(held_count as f64)),
-            ("unreadCount", Lossless::Number(unread as f64)),
-            ("idleRequests", Lossless::Array(idle_requests)),
-            ("messages", Lossless::Array(messages)),
-        ]))
+        Ok(json!({
+            "threadId": self.0.thread_id,
+            "name": name,
+            "replyAddress": reply_address,
+            "transport": transport,
+            "runtime": { "status": runtime.status, "mode": runtime.mode, "updated_at": runtime.updated_at },
+            "inboundPolicy": policy.as_str(),
+            "heldCount": held_count,
+            "unreadCount": unread,
+            "idleRequests": idle_requests,
+            "messages": messages
+        }))
     }
 
     /// Shuts down the receiver in this order: clear waits and timer, send end notices (if owner),
@@ -773,11 +738,11 @@ impl Bridge {
         struct OutgoingGroup {
             peer_address: String,
             peer_start: Option<String>,
-            frames: Vec<Lossless>,
+            frames: Vec<Value>,
             subscriptions: Vec<String>,
         }
         let mut outgoing: IndexMap<String, OutgoingGroup> = IndexMap::new();
-        let mut add = |peer_address: Option<&str>, peer_start: Option<&str>, fields: Vec<(&'static str, Lossless)>| {
+        let mut add = |peer_address: Option<&str>, peer_start: Option<&str>, fields: Value| {
             let Some(peer_addr) = peer_address.filter(|a| !a.is_empty()) else { return Ok(()) };
             let mode = self.runtime()?.mode;
             let key = format!("{peer_addr}:{}", peer_start.unwrap_or(""));
@@ -787,29 +752,10 @@ impl Bridge {
                 frames: Vec::new(),
                 subscriptions: Vec::new(),
             });
-            let mut frame = IndexMap::new();
-            frame.insert("msgV".into(), Lossless::Number(1.0));
-            frame.insert("type".into(), Units::from("control").into());
-            frame.insert("msg_id".into(), Units::from(random_uuid().as_str()).into());
-            frame.insert("from".into(), Units::from(address).into());
-            frame.insert("from_mode".into(), Units::from(mode.as_str()).into());
-            let mut is_idle_notice = false;
-            let mut orig_id = None;
-            for (k, v) in fields {
-                if k == "action" && v == Lossless::from(Units::from("peer_idle_notice")) {
-                    is_idle_notice = true;
-                }
-                if k == "orig_msg_id"
-                    && let Lossless::String(text) = &v
-                {
-                    orig_id = Some(text.to_string_lossy());
-                }
-                frame.insert(k.into(), v);
+            if fields["action"] == "peer_idle_notice" {
+                group.subscriptions.extend(fields["orig_msg_id"].as_str().map(str::to_owned));
             }
-            group.frames.push(Lossless::Object(frame));
-            if is_idle_notice && let Some(id) = orig_id {
-                group.subscriptions.push(id);
-            }
+            group.frames.push(control_frame(address, &mode, fields));
             io::Result::Ok(())
         };
 
@@ -820,11 +766,7 @@ impl Bridge {
                 add(
                     message.peer_address.as_deref(),
                     message.peer_start.as_deref(),
-                    vec![
-                        ("action", Units::from("peer_message_status").into()),
-                        ("orig_msg_id", Units::from(message.id.as_str()).into()),
-                        ("status", Units::from("expired").into()),
-                    ],
+                    json!({ "action": "peer_message_status", "orig_msg_id": message.id, "status": "expired" }),
                 )?;
             }
         }
@@ -845,12 +787,8 @@ impl Bridge {
                     add(
                         Some(&subscription.peer_address),
                         subscription.peer_start.as_deref(),
-                        vec![
-                            ("action", Units::from("peer_idle_notice").into()),
-                            ("orig_msg_id", Units::from(subscription.id.as_str()).into()),
-                            ("state", Units::from("exited").into()),
-                            ("finished_at", Lossless::Number(js::now_ms() as f64)),
-                        ],
+                        json!({ "action": "peer_idle_notice", "orig_msg_id": subscription.id, "state": "exited",
+                            "finished_at": js::now_ms() }),
                     )?;
                 }
             }
@@ -903,9 +841,8 @@ impl OutboundHandlers for BridgeOutboxHandlers {
         if bridge.0.closing.get() {
             return Ok(false);
         }
-        let has_idle_notice = frames
-            .iter()
-            .any(|frame| frame.kind == FrameKind::IdleNotice && frame.text("state").as_deref() == Some("idle"));
+        let has_idle_notice =
+            frames.iter().any(|frame| frame.kind == FrameKind::IdleNotice && frame.text("state") == Some("idle"));
         if has_idle_notice { bridge.can_notify_idle() } else { Ok(true) }
     }
 

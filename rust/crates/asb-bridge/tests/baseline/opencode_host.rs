@@ -92,7 +92,7 @@ impl Place {
         let messages = frames.iter().filter(|frame| frame.kind == FrameKind::User);
         messages
             .map(|frame| {
-                let mut hops = hop_chain(&frame.content().unwrap().to_string_lossy());
+                let mut hops = hop_chain(frame.content().unwrap());
                 hops.pop();
                 hops
             })
@@ -231,7 +231,7 @@ fn an_error_of_opencode_gives_unknown_and_a_refusal_drops_the_message_with_a_rec
         }
         until(|| (!place.frames.borrow().is_empty()).then_some(())).await;
         assert_eq!(place.frames.borrow().len(), 1);
-        assert_eq!(place.frames.borrow()[0].text("status").as_deref(), Some("dropped"));
+        assert_eq!(place.frames.borrow()[0].text("status"), Some("dropped"));
         helper.stop().await;
         place.peer_inbox.close().await.unwrap();
     });

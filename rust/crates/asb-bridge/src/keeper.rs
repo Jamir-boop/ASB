@@ -9,7 +9,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use asb_core::agy::screen::session_start;
 use asb_core::focus::ProcessIdentity;
-use asb_core::js::{self, Lossless, Units};
+use asb_core::js;
 use asb_core::mcode::live::McodeProcess;
 use asb_core::path::{join, posix, win32};
 use asb_core::platform::{Env, Platform};
@@ -19,8 +19,7 @@ use asb_core::program::own_program;
 use asb_core::resume::detach;
 use asb_core::runtime_text::{SystemCall as _, remove_file, remove_known_file, uninterrupted};
 use asb_core::safe_file::{self, create_private_dir, write_new_file};
-use indexmap::IndexMap;
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::process::Command;
 use tokio::task::spawn_local;
 use tokio::time::sleep;
@@ -28,7 +27,7 @@ use tokio::time::sleep;
 use crate::codex_hook::kill_pid_term;
 use crate::host::LocalFuture;
 use crate::platform::{owned_json, private_directory, rename, unlink};
-use crate::zod::{self, Field, NumberRule, Schema, TextRule, pattern, text_of};
+use crate::zod::{self, Field, NumberRule, Schema, TextRule, pattern};
 
 const CLAIM_TTL_MS: f64 = 10_000.0;
 const KEEPER_MAX_BYTES: u64 = 256;
@@ -71,19 +70,18 @@ pub struct KeeperIdentity {
 
 impl KeeperIdentity {
     pub fn to_json_string(&self) -> String {
-        let mut map = IndexMap::new();
-        map.insert("agyPid".into(), Lossless::Number(f64::from(self.agy_pid)));
-        map.insert("agyStartTicks".into(), Units::from(self.agy_start_ticks.as_str()).into());
-        if let Some(v) = &self.kitty_pid {
-            map.insert("kittyPid".into(), Units::from(v.as_str()).into());
+        let mut value = json!({ "agyPid": self.agy_pid, "agyStartTicks": self.agy_start_ticks });
+        let kitty = [
+            ("kittyPid", &self.kitty_pid),
+            ("kittyWindowId", &self.kitty_window_id),
+            ("kittyListenOn", &self.kitty_listen_on),
+        ];
+        for (key, text) in kitty {
+            if let Some(text) = text {
+                value[key] = json!(text);
+            }
         }
-        if let Some(v) = &self.kitty_window_id {
-            map.insert("kittyWindowId".into(), Units::from(v.as_str()).into());
-        }
-        if let Some(v) = &self.kitty_listen_on {
-            map.insert("kittyListenOn".into(), Units::from(v.as_str()).into());
-        }
-        js::stringify_lossless(&Lossless::Object(map))
+        js::stringify(&value)
     }
 }
 
@@ -159,18 +157,14 @@ fn keeper_owner_schema() -> &'static Schema {
 }
 
 /// Parses and validates a `--keep` parent identity value.
-pub fn parse_keeper_parent(value: Option<&Lossless>) -> io::Result<KeeperIdentity> {
+pub fn parse_keeper_parent(value: Option<&Value>) -> io::Result<KeeperIdentity> {
     let parsed = keeper_parent_schema().parse(value)?;
-    let agy_pid = match parsed.get("agyPid") {
-        Some(Lossless::Number(n)) => *n as u32,
-        _ => return Err(io::Error::other("Invalid keeper parent")),
-    };
     Ok(KeeperIdentity {
-        agy_pid,
-        agy_start_ticks: text_of(&parsed, "agyStartTicks").unwrap_or_default(),
-        kitty_pid: text_of(&parsed, "kittyPid"),
-        kitty_window_id: text_of(&parsed, "kittyWindowId"),
-        kitty_listen_on: text_of(&parsed, "kittyListenOn"),
+        agy_pid: parsed["agyPid"].as_f64().unwrap_or_default() as u32,
+        agy_start_ticks: parsed["agyStartTicks"].as_str().unwrap_or_default().to_owned(),
+        kitty_pid: parsed["kittyPid"].as_str().map(str::to_owned),
+        kitty_window_id: parsed["kittyWindowId"].as_str().map(str::to_owned),
+        kitty_listen_on: parsed["kittyListenOn"].as_str().map(str::to_owned),
     })
 }
 
@@ -264,13 +258,10 @@ impl KeeperFile {
         let Ok(parsed) = keeper_owner_schema().parse(Some(&json)) else {
             return KeeperRead::None;
         };
-        let Some(Lossless::Number(pid)) = parsed.get("pid") else {
-            return KeeperRead::None;
-        };
-        let Some(start_ticks) = text_of(&parsed, "startTicks") else {
-            return KeeperRead::None;
-        };
-        KeeperRead::Owner(KeeperOwner { pid: *pid as u32, start_ticks })
+        KeeperRead::Owner(KeeperOwner {
+            pid: parsed["pid"].as_f64().unwrap_or_default() as u32,
+            start_ticks: parsed["startTicks"].as_str().unwrap_or_default().to_owned(),
+        })
     }
 
     pub fn matches(&self, owner: &KeeperOwner) -> bool {

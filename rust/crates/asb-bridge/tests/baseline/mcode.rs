@@ -16,7 +16,6 @@ use asb_bridge::terminal_host::screen::{Provider, prompt_zone};
 use asb_bridge::terminal_host::{TerminalHost, TerminalHostConfig, WithdrawnReason};
 use asb_core::agy::records::{AgyRecord, AgyState};
 use asb_core::focus::ProcessIdentity;
-use asb_core::js::Lossless;
 use asb_core::mcode::console::HelperOutcome;
 use asb_core::mcode::live::{mcode_bridge_id, mcode_data_dir, mcode_store_file, read_mcode_wt};
 use asb_core::path::join;
@@ -102,7 +101,7 @@ fn keeper_permits_only_parent_and_terminal_fields_and_a_small_environment() {
     );
 
     let base = json!({ "agyPid": 123, "agyStartTicks": "456" });
-    assert!(parse_keeper_parent(Some(&Lossless::from(base))).is_ok());
+    assert!(parse_keeper_parent(Some(&base)).is_ok());
 
     for bad in [
         json!({ "agyPid": -1, "agyStartTicks": "456" }),
@@ -112,7 +111,7 @@ fn keeper_permits_only_parent_and_terminal_fields_and_a_small_environment() {
         json!({ "agyPid": 123, "agyStartTicks": "456", "kittyListenOn": "tcp:localhost" }),
         json!({ "agyPid": 123, "agyStartTicks": "456", "extra": true }),
     ] {
-        let lossless = Lossless::from(bad);
+        let lossless = bad;
         assert!(keeper_parent_schema().fit(&lossless).is_none());
     }
 }
@@ -675,7 +674,7 @@ mod unix_mcode {
     fn runtime_status(bridge: &asb_bridge::bridge::Bridge) -> String {
         let status = bridge.status().unwrap();
         match status.get("runtime").and_then(|r| r.get("status")) {
-            Some(Lossless::String(u)) => u.to_string_lossy(),
+            Some(Value::String(u)) => u.clone(),
             other => panic!("unexpected runtime status: {other:?}"),
         }
     }
@@ -922,14 +921,14 @@ mod unix_mcode {
             )
             .unwrap();
             let receiver_peer = asb_bridge::peer::find_peer(bridge.config_dir(), bridge.thread_id()).unwrap();
-            let frame = Lossless::from(json!({
+            let frame = json!({
                 "msgV": 1,
                 "type": "phone-input",
                 "msg_id": random_uuid(),
                 "from": format!("uds:{sender_sock}"),
                 "session_id": bridge.thread_id(),
                 "text": "hello"
-            }));
+            });
             assert!(
                 asb_bridge::peer::send_frames(
                     bridge.config_dir(),
@@ -943,7 +942,7 @@ mod unix_mcode {
             // Wait for the receiver inbox task to ingest the frame before polling.
             let mut ingested = false;
             for _ in 0..200 {
-                if matches!(bridge.status().unwrap().get("unreadCount"), Some(Lossless::Number(n)) if *n >= 1.0) {
+                if bridge.status().unwrap()["unreadCount"].as_u64() >= Some(1) {
                     ingested = true;
                     break;
                 }
@@ -1031,11 +1030,7 @@ mod unix_mcode {
             close_res.unwrap();
             let bridge_id = mcode_bridge_id(&session_id);
             let peer = peer_rows.into_iter().find(|p| p.session_id == bridge_id).expect("receiver should bind");
-            assert!(
-                peer.cwd.to_string_lossy().contains("dir-\u{FFFD}-mcode"),
-                "expected lossy U+FFFD cwd, got {:?}",
-                peer.cwd.to_string_lossy()
-            );
+            assert!(peer.cwd.contains("dir-\u{FFFD}-mcode"), "expected lossy U+FFFD cwd, got {:?}", peer.cwd);
         });
     }
 

@@ -4,14 +4,14 @@ use std::io;
 use std::sync::LazyLock;
 
 use asb_core::claude::registry::is_phone_name;
-use asb_core::js::{self, Lossless, Units};
+use asb_core::js;
 use asb_core::uri::decode_component;
 use regex::Regex;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::registry::{Peer, is_connector_name, is_known_mode};
 use super::send::{SendError, SendRefused};
-use crate::zod::{self, Field, NumberRule, Schema, TextRule, pattern, units_of};
+use crate::zod::{self, Field, NumberRule, Schema, TextRule, pattern};
 
 /// The longest line of a frame in UTF-16 units, so also the longest message text.
 pub const MAX_LINE_LENGTH: usize = 1_048_576;
@@ -30,7 +30,7 @@ pub enum FrameKind {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Frame {
     pub kind: FrameKind,
-    value: Lossless,
+    value: Value,
 }
 
 /// `frameSchema`: the first form that fits gives the kind, so the order counts.
@@ -104,28 +104,23 @@ pub fn frame_schema() -> Schema {
 
 impl Frame {
     /// `None` for a value that is no known frame.
-    pub fn parse(value: &Lossless) -> Option<Self> {
+    pub fn parse(value: &Value) -> Option<Self> {
         static FORMS: LazyLock<[(FrameKind, Schema); 5]> = LazyLock::new(forms);
         FORMS.iter().find_map(|(kind, schema)| Some(Self { kind: *kind, value: schema.fit(value)? }))
     }
 
-    pub fn value(&self) -> &Lossless {
+    pub fn value(&self) -> &Value {
         &self.value
     }
 
     /// `frame[key]` of a text; `None` for a missing key.
-    pub fn units(&self, key: &str) -> Option<&Units> {
-        units_of(&self.value, key)
-    }
-
-    /// `units` with U+FFFD for each lone surrogate: enough for an ID, a status, or an address.
-    pub fn text(&self, key: &str) -> Option<String> {
-        self.units(key).map(Units::to_string_lossy)
+    pub fn text(&self, key: &str) -> Option<&str> {
+        self.value[key].as_str()
     }
 
     /// `frame.message.content` of a user frame.
-    pub fn content(&self) -> Option<&Units> {
-        units_of(self.value.get("message")?, "content")
+    pub fn content(&self) -> Option<&str> {
+        self.value["message"]["content"].as_str()
     }
 
     pub fn is_control(&self) -> bool {
@@ -153,22 +148,17 @@ pub fn socket_path(address: &str) -> io::Result<String> {
 }
 
 /// The frame that gives the words of the owner to the session `target_id`.
-pub fn phone_input_frame(sender: &Peer, target_id: &str, id: &str, text: &Units) -> Lossless {
-    let mut frame = Lossless::from(json!({ "msgV": 1, "type": "phone-input", "msg_id": id,
-        "from": peer_address(&sender.messaging_socket_path), "session_id": target_id }));
-    if let Lossless::Object(map) = &mut frame {
-        map.insert("text".into(), text.clone().into());
-    }
-    frame
+pub fn phone_input_frame(sender: &Peer, target_id: &str, id: &str, text: &str) -> Value {
+    json!({ "msgV": 1, "type": "phone-input", "msg_id": id, "from": peer_address(&sender.messaging_socket_path),
+        "session_id": target_id, "text": text })
 }
 
 /// A `phone-input` frame counts only from a relay row with a name of the owner or of an AI account.
 pub fn verify_phone_input(frame: &Frame, sender: &Peer, target_session_id: &str) -> bool {
-    let name = sender.name.to_string_lossy();
     sender.is_relay()
-        && (is_phone_name(&name) || is_connector_name(&name))
-        && frame.units("from") == Some(&(&*peer_address(&sender.messaging_socket_path)).into())
-        && frame.units("session_id") == Some(&target_session_id.into())
+        && (is_phone_name(&sender.name) || is_connector_name(&sender.name))
+        && frame.text("from") == Some(&peer_address(&sender.messaging_socket_path))
+        && frame.text("session_id") == Some(target_session_id)
 }
 
 /// The first tag, when the text starts with it.
@@ -204,33 +194,24 @@ pub struct Sender<'a> {
 }
 
 /// The frame of a peer message for the session `target_id`. `previous` is the hop chain of the message that this one answers.
-pub fn user_frame(target_id: &str, sender: &Sender, id: &str, text: &Units, previous: &[String]) -> Lossless {
+pub fn user_frame(target_id: &str, sender: &Sender, id: &str, text: &str, previous: &[String]) -> Value {
     let Sender { address, name, session_id, mode, token } = *sender;
     let token = token.filter(|token| !token.is_empty());
     let chain: Vec<&str> = previous.iter().map(String::as_str).chain(token).collect();
     let chain = chain[chain.len().saturating_sub(32)..].join(",");
     let chain = if chain.is_empty() { chain } else { format!(" hop-chain=\"{chain}\"") };
     let mode = if is_known_mode(mode) { format!(" from-mode=\"{mode}\"") } else { String::new() };
-    let head = format!(
-        "<cross-session-message from=\"{address}\" from-session=\"{session_id}\"{chain} from-name=\"{name}\"{mode}>\n"
+    let text = text.replace("</cross-session-message", "<\\/cross-session-message");
+    let content = format!(
+        "<cross-session-message from=\"{address}\" from-session=\"{session_id}\"{chain} from-name=\"{name}\"{mode}>\n{text}\n</cross-session-message>"
     );
-    let content = text
-        .replace_all("</cross-session-message", "<\\/cross-session-message")
-        .between(&head, "\n</cross-session-message>");
-    let mut message = Lossless::from(json!({ "role": "user" }));
-    let mut frame =
-        Lossless::from(json!({ "msgV": 1, "msg_id": id, "type": "user", "priority": "next", "from": address,
-        "session_id": target_id }));
-    if let (Lossless::Object(frame), Lossless::Object(fields)) = (&mut frame, &mut message) {
-        fields.insert("content".into(), content.into());
-        frame.insert("message".into(), message);
-    }
-    frame
+    json!({ "msgV": 1, "msg_id": id, "type": "user", "priority": "next", "from": address, "session_id": target_id,
+        "message": { "role": "user", "content": content } })
 }
 
 /// The line of a frame, without its line end.
-pub fn serialize_frame(frame: &Lossless) -> Result<String, SendError> {
-    let line = js::stringify_lossless(frame);
+pub fn serialize_frame(frame: &Value) -> Result<String, SendError> {
+    let line = js::stringify(frame);
     let length = js::utf16_len(&line);
     if length > MAX_LINE_LENGTH {
         return Err(SendRefused::new(format!(

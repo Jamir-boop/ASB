@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use asb_core::agy::records::{AgyRecord, AgyState};
 use asb_core::focus::{ProcessIdentity, read_proc};
-use asb_core::js::{self, Lossless, Units};
+use asb_core::js::{self, Units};
 use asb_core::mcode::console::{
     HELPER_TIMEOUT, HelperOutcome, mcode_message_input, run_console_helper, run_helper_program,
 };
@@ -26,8 +26,8 @@ use asb_core::process::{random_uuid, run_command};
 use asb_core::program::{exit, log_error};
 use asb_core::runtime_text::{remove_file, uninterrupted};
 use asb_core::safe_file::write_new_file;
-use indexmap::IndexMap;
 use rusqlite::{Connection, OpenFlags, OptionalExtension as _};
+use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::Notify;
 use tokio::task::{AbortHandle, spawn_local};
@@ -99,16 +99,14 @@ pub fn write_wt(dir: &str, id: &str, identity: &KeeperIdentity, env: &Env) {
     }
     let file = mcode_wt_file(dir, id);
     let temp = format!("{file}.{}.tmp", random_uuid());
-    let mut obj = IndexMap::new();
-    obj.insert("agyPid".into(), Lossless::Number(f64::from(identity.agy_pid)));
-    obj.insert("agyStartTicks".into(), Units::from(identity.agy_start_ticks.as_str()).into());
-    if let Some(w) = wt_window {
-        obj.insert("wtWindow".into(), Units::from(w).into());
+    let mut record = json!({ "agyPid": identity.agy_pid, "agyStartTicks": identity.agy_start_ticks });
+    if let Some(window) = wt_window {
+        record["wtWindow"] = window.into();
     }
-    if let Some(s) = wt_session {
-        obj.insert("wtSession".into(), Units::from(s).into());
+    if let Some(session) = wt_session {
+        record["wtSession"] = session.into();
     }
-    let body = js::stringify_lossless(&Lossless::Object(obj));
+    let body = js::stringify(&record);
     let _ = write_new_file(&temp, body.as_bytes(), 0o600).and_then(|()| rename(&temp, &file));
     let _ = remove_file(&temp);
 }
@@ -528,7 +526,7 @@ impl McodeBinding {
             .await
     }
 
-    pub fn current(&self, _meta: Option<&Lossless>) -> io::Result<BoundBridge> {
+    pub fn current(&self, _meta: Option<&Value>) -> io::Result<BoundBridge> {
         let guard = self.0.receiver.borrow();
         let Some(bound) = guard.as_ref() else {
             return Err(io::Error::other(self.0.receiver_error.borrow().clone()));

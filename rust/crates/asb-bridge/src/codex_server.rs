@@ -8,12 +8,11 @@ use std::process::Stdio;
 use std::rc::Rc;
 use std::time::Duration;
 
-use asb_core::js::{self, Lossless, Units};
+use asb_core::js;
 use asb_core::platform::{Env, Platform, current_env};
 use asb_core::process::{start_text, start_with};
 use asb_core::program::log_error;
-use indexmap::IndexMap;
-use serde_json::json;
+use serde_json::{Map, Value, json};
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt as _};
 use tokio::process::Command;
 use tokio::task::{AbortHandle, JoinHandle, spawn_local};
@@ -85,7 +84,7 @@ pub fn build_codex_tools(
 ) -> Vec<ToolSpec> {
     let current = Rc::new({
         let bound_bridge = Rc::clone(&bound_bridge);
-        move |meta: Option<&Lossless>| -> io::Result<Bridge> {
+        move |meta: Option<&Value>| -> io::Result<Bridge> {
             let id = caller_thread(meta)?;
             if let Some(existing) = bound_bridge.borrow().as_ref() {
                 if existing.thread_id() != id {
@@ -114,13 +113,7 @@ pub fn build_codex_tools(
                     let start_receiver = Rc::clone(&start_receiver);
                     Box::pin(async move {
                         let thread_id = current(meta.as_ref())?.thread_id().to_owned();
-                        let cwd = args
-                            .get("cwd")
-                            .and_then(|v| match v {
-                                Lossless::String(u) => Some(u.to_string_lossy()),
-                                _ => None,
-                            })
-                            .unwrap_or_default();
+                        let cwd = args["cwd"].as_str().unwrap_or_default().to_owned();
                         start_receiver(thread_id, cwd).await?;
                         Ok(ToolResult::Empty)
                     })
@@ -143,12 +136,8 @@ pub fn build_codex_tools(
                     Box::pin(async move {
                         // list_sessions opens no Bridge; only reads callerThread(meta).
                         let caller = caller_thread(meta.as_ref())?;
-                        let name_contains = args.get("nameContains").and_then(|v| match v {
-                            Lossless::String(u) => Some(u.clone()),
-                            _ => None,
-                        });
-                        let rows = list_sessions(&caller, &config_dir, name_contains.as_ref(), &env).await?;
-                        Ok(ToolResult::Json(Lossless::Array(rows)))
+                        let rows = list_sessions(&caller, &config_dir, args["nameContains"].as_str(), &env).await?;
+                        Ok(ToolResult::Json(Value::Array(rows)))
                     })
                 }
             }),
@@ -169,7 +158,7 @@ pub fn build_codex_tools(
                         let res = send_message(&args, || current(meta.as_ref()))
                             .await
                             .map_err(|err| io::Error::other(err.to_string()))?;
-                        Ok(ToolResult::Json(res.to_lossless()))
+                        Ok(ToolResult::Json(res.to_json()))
                     })
                 }
             }),
@@ -205,14 +194,7 @@ pub fn build_codex_tools(
                     let current = Rc::clone(&current);
                     Box::pin(async move {
                         let bridge = current(meta.as_ref())?;
-                        let view = args
-                            .get("view")
-                            .and_then(|v| match v {
-                                Lossless::String(u) => Some(u.to_string_lossy()),
-                                _ => None,
-                            })
-                            .unwrap_or_default();
-                        if view == "policy" {
+                        if args["view"] == "policy" {
                             let message = format!(
                                 "ASB Bridge. Inbox of this Codex task. Currently: {}. Accept also delivers held messages. Refuse discards them.",
                                 bridge.policy()?.as_str()
@@ -223,28 +205,18 @@ pub fn build_codex_tools(
                                 let parsed = Policy::parse(raw_pol)?;
                                 bridge.set_policy(parsed).await?;
                             }
-                            let short = brief(bridge.status()?);
-                            let mut out = IndexMap::new();
-                            out.insert("action".into(), Units::from(answer.action.as_str()).into());
-                            if let Lossless::Object(fields) = short {
+                            let mut out = Map::from_iter([("action".to_owned(), answer.action.into())]);
+                            if let Value::Object(fields) = brief(bridge.status()?) {
                                 out.extend(fields);
                             }
-                            return Ok(ToolResult::Json(Lossless::Object(out)));
+                            return Ok(ToolResult::Json(out.into()));
                         }
                         let held = bridge.held()?;
                         if held.is_empty() {
-                            return Ok(ToolResult::value(json!({ "heldCount": 0 })));
+                            return Ok(ToolResult::Json(json!({ "heldCount": 0 })));
                         }
-                        let mut out = IndexMap::new();
-                        out.insert("heldCount".into(), Lossless::Number(held.len() as f64));
-                        out.insert(
-                            "instruction".into(),
-                            Units::from(
-                                "Held input only releases after the user changes the policy. Open inbox with view: policy.",
-                            )
-                            .into(),
-                        );
-                        Ok(ToolResult::Json(Lossless::Object(out)))
+                        Ok(ToolResult::Json(json!({ "heldCount": held.len(), "instruction":
+                            "Held input only releases after the user changes the policy. Open inbox with view: policy." })))
                     })
                 }
             }),

@@ -11,11 +11,11 @@ use std::time::Duration;
 use asb_core::agy::mailbox::typed_agy_text;
 use asb_core::focus::{is_digits, is_kitty_listen_on};
 use asb_core::folder::read_dir_sorted;
-use asb_core::js::{self, Lossless, Units};
+use asb_core::js;
 use asb_core::platform::Platform;
 use asb_core::process::random_hex;
-use indexmap::IndexMap;
 use regex::Regex;
+use serde_json::json;
 use tokio::sync::Mutex;
 use tokio::time::{Instant, sleep};
 
@@ -85,7 +85,7 @@ impl ClaudeInputDeps {
     /// Production dependencies for the current OS (owning all opened descriptors inside a private table).
     pub fn default_system() -> Self {
         #[cfg(target_os = "linux")]
-        let table: Rc<RefCell<IndexMap<i32, std::fs::File>>> = Rc::new(RefCell::new(IndexMap::new()));
+        let table: Rc<RefCell<HashMap<i32, std::fs::File>>> = Rc::default();
 
         #[cfg(target_os = "linux")]
         let open_sync: OpenSyncFn = {
@@ -119,7 +119,7 @@ impl ClaudeInputDeps {
         let close_sync: CloseSyncFn = {
             let t = Rc::clone(&table);
             Rc::new(move |fd: i32| {
-                t.borrow_mut().shift_remove(&fd);
+                t.borrow_mut().remove(&fd);
             })
         };
         #[cfg(not(target_os = "linux"))]
@@ -213,27 +213,15 @@ pub fn is_claude_target(entrypoint: Option<&str>) -> bool {
     !entrypoint.is_some_and(|ep| ep.ends_with("-asb-bridge")) && entrypoint != Some("asb-relay")
 }
 
-/// Builds the exact stream-json user turn line (with trailing `\n`, lossless UTF-16 text).
-pub fn claude_input_line(text: &Units) -> String {
-    let mut part = IndexMap::new();
-    part.insert(Units::from("type"), Units::from("text").into());
-    part.insert(Units::from("text"), text.clone().into());
-
-    let mut message = IndexMap::new();
-    message.insert(Units::from("role"), Units::from("user").into());
-    message.insert(Units::from("content"), Lossless::Array(vec![Lossless::Object(part)]));
-
-    let mut origin = IndexMap::new();
-    origin.insert(Units::from("kind"), Units::from("human").into());
-
-    let mut root = IndexMap::new();
-    root.insert(Units::from("type"), Units::from("user").into());
-    root.insert(Units::from("message"), Lossless::Object(message));
-    root.insert(Units::from("parent_tool_use_id"), Lossless::Null);
-    root.insert(Units::from("session_id"), Units::from("").into());
-    root.insert(Units::from("origin"), Lossless::Object(origin));
-
-    let mut line = js::stringify_lossless(&Lossless::Object(root));
+/// Builds the exact stream-json user turn line (with trailing `\n`).
+pub fn claude_input_line(text: &str) -> String {
+    let mut line = js::stringify(&json!({
+        "type": "user",
+        "message": { "role": "user", "content": [{ "type": "text", "text": text }] },
+        "parent_tool_use_id": null,
+        "session_id": "",
+        "origin": { "kind": "human" }
+    }));
     line.push('\n');
     line
 }
@@ -426,7 +414,7 @@ async fn paste_to_pty(fd: i32, text: &str, write: &WriteSyncFn) -> io::Result<Cl
 pub async fn deliver_claude_native_with_deps(
     pid: u32,
     entrypoint: Option<&str>,
-    text: Units,
+    text: String,
     recheck: Rc<dyn Fn() -> io::Result<bool>>,
     deps: &ClaudeInputDeps,
 ) -> io::Result<ClaudeNativeOutcome> {
@@ -495,7 +483,7 @@ pub async fn deliver_claude_native_with_deps(
     }
 
     if fd0.starts_with("/dev/pts/") || fd0.starts_with("/dev/tty") {
-        let clean = typed_agy_text(&text.to_string_lossy(), true);
+        let clean = typed_agy_text(&text, true);
         if clean.is_empty() {
             return Ok(ClaudeNativeOutcome::Fallback);
         }
@@ -634,7 +622,7 @@ pub async fn deliver_claude_native_with_deps(
 pub async fn deliver_claude_native(
     pid: u32,
     entrypoint: Option<&str>,
-    text: Units,
+    text: String,
     recheck: Rc<dyn Fn() -> io::Result<bool>>,
 ) -> io::Result<ClaudeNativeOutcome> {
     let deps = ClaudeInputDeps::default_system();

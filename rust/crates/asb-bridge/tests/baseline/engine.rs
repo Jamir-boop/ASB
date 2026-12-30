@@ -141,8 +141,8 @@ fn engine_requests_send_the_source_token_the_local_host_origin_and_json_on_post_
         let engine = fake_engine(&text(root.path()), move |_| next.borrow().clone()).await;
         let runtime = own_runtime(engine.port);
         let get = |timeout| engine_request(&runtime, GET, EngineRequest { timeout, ..EngineRequest::default() });
-        assert_eq!(get(None).await.unwrap().to_value(), json!({ "peers": [] }));
-        let body = asb_core::js::parse_lossless(r#"{"a":"\ud83d😀"}"#).unwrap();
+        assert_eq!(get(None).await.unwrap(), json!({ "peers": [] }));
+        let body = asb_core::js::parse(r#"{"a":"\ud83d😀"}"#).unwrap();
         let post = EngineRequest { is_post: true, body: Some(&body), ..EngineRequest::default() };
         engine_request(&runtime, "/api/relay/send", post).await.unwrap();
         engine_request(&runtime, GET, EngineRequest { body: None, ..post }).await.unwrap();
@@ -157,10 +157,10 @@ fn engine_requests_send_the_source_token_the_local_host_origin_and_json_on_post_
             ("accept-encoding", "gzip, deflate, br, zstd"),
         ];
         let post = [("content-type", "application/json"), ("origin", &*origin)];
-        let length = asb_core::js::stringify_lossless(&body).len().to_string();
+        let length = asb_core::js::stringify(&body).len().to_string();
         let wanted = [
             ("GET", common.to_vec(), ""),
-            ("POST", [&post[..], &common, &[("content-length", &length)]].concat(), "{\"a\":\"\\ud83d😀\"}"),
+            ("POST", [&post[..], &common, &[("content-length", &length)]].concat(), "{\"a\":\"\u{fffd}😀\"}"),
             ("POST", [&post[..], &common, &[("content-length", "0")]].concat(), ""),
         ];
         for (call, (method, headers, body)) in engine.calls.borrow().iter().zip(wanted) {
@@ -192,7 +192,7 @@ fn engine_requests_send_the_source_token_the_local_host_origin_and_json_on_post_
             assert_eq!(error(reply).await, wanted);
         }
         answer.replace(head("200 OK\r\nTransfer-Encoding: chunked", "4;x=1\r\n\u{feff}{\r\n1\r\n}\r\n0\r\n\r\n"));
-        assert_eq!(get(None).await.unwrap().to_value(), json!({}));
+        assert_eq!(get(None).await.unwrap(), json!({}));
         let gone = own_runtime(1);
         // Windows itself would try for 2 s.
         let start = Instant::now();

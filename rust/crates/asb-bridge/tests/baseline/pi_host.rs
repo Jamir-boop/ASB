@@ -9,7 +9,7 @@ use asb_bridge::app_host::protocol::{
 };
 use asb_bridge::app_host::{App, PI_RECEIVER_ERROR, create_app_host, pi_kind};
 use asb_bridge::host::{Delivery, DeliveryError, Host as _, Input, LatestInput, Runtime};
-use asb_core::js::{self, Lossless, Units, now_ms};
+use asb_core::js::{self, now_ms};
 use serde_json::json;
 
 use crate::support::run;
@@ -23,20 +23,19 @@ const CONNECTOR_SUFFIX: &str = "[Sent from the connector account Duet 2 (Claude 
 fn the_protocol_one_json_object_per_line_other_lines_skipped_the_unavailable_text() {
     // U+2028 and U+2029 are no line ends, also when a chunk cuts them.
     let words = "two\nlines, a\u{2028}b\u{2029}c";
-    let deliver = ToExtension::Deliver { id: Units::from("a"), kind: PiKind::Phone, text: Units::from(words) };
+    let deliver = ToExtension::Deliver { id: "a".to_owned(), kind: PiKind::Phone, text: words.to_owned() };
     let stream = encode_to_extension(&deliver);
     let mut reader = LineReader::default();
     let lines: Vec<String> = stream.as_bytes().chunks(1).flat_map(|chunk| reader.push(chunk)).collect();
     assert_eq!(lines.len(), 1);
     assert_eq!(js::parse(&lines[0]).unwrap(), json!({ "t": "deliver", "id": "a", "kind": "phone", "text": words }));
 
-    // Lone surrogates stay, `\r\n` ends a line too, and other lines are skipped.
+    // Half an emoji is U+FFFD, `\r\n` ends a line too, and other lines are skipped.
     let stream = "{\"t\":\"call\",\"id\":\"a\\ud800b\",\"tool\":\"status\"}\r\nnot json\n[1]\n{\"x\":1}\n{\"t\":\"state\",\"state\":\"idle\"}\n{\"t\":\"shutdown\"}";
     let mut lines = reader.push(stream.as_bytes());
     lines.extend(reader.push(b"\n"));
-    let id = Units::from(vec![b'a' as u16, 0xD800, b'b' as u16]);
     let wanted = [
-        ToHost::Call { id, tool: Units::from("status"), args: None },
+        ToHost::Call { id: "a\u{fffd}b".to_owned(), tool: "status".to_owned(), args: None },
         ToHost::State { state: PiState::Idle, mode: None, title: None },
         ToHost::Shutdown,
     ];
@@ -52,11 +51,11 @@ fn host_delivery_kinds_phone_text_is_plain_peer_keeps_frame_connector_keeps_attr
     run(async {
         assert_eq!(
             [
-                pi_kind(&Units::from("hi"), true),
-                pi_kind(&Units::from(format!("{CONNECTOR}\nhi").as_str()), true),
-                pi_kind(&Units::from(format!("hi\n{CONNECTOR_SUFFIX}").as_str()), true),
-                pi_kind(&Units::from(format!("{CONNECTOR}\nhi").as_str()), false),
-                pi_kind(&Units::from("hi"), false),
+                pi_kind("hi", true),
+                pi_kind(&format!("{CONNECTOR}\nhi"), true),
+                pi_kind(&format!("hi\n{CONNECTOR_SUFFIX}"), true),
+                pi_kind(&format!("{CONNECTOR}\nhi"), false),
+                pi_kind("hi", false),
             ],
             [PiKind::Phone, PiKind::Connector, PiKind::Connector, PiKind::Peer, PiKind::Peer]
         );
@@ -76,7 +75,7 @@ fn host_delivery_kinds_phone_text_is_plain_peer_keeps_frame_connector_keeps_attr
                     let slot = Rc::clone(&slot_c);
                     tokio::task::spawn_local(async move {
                         if let Some(h) = slot.borrow().as_ref() {
-                            h.answer_delivered(Some(&id.to_string_lossy()), None);
+                            h.answer_delivered(Some(&id), None);
                         }
                     });
                 }
@@ -87,7 +86,7 @@ fn host_delivery_kinds_phone_text_is_plain_peer_keeps_frame_connector_keeps_attr
 
         let mk = |id: &str, text: &str, phone: bool| Delivery {
             input_id: id.into(),
-            text: Units::from(text),
+            text: text.to_owned(),
             named_message: true,
             agy_queue: None,
             phone,
@@ -108,19 +107,19 @@ fn host_delivery_kinds_phone_text_is_plain_peer_keeps_frame_connector_keeps_attr
             &sent.borrow()[..3],
             &[
                 ToExtension::Deliver {
-                    id: Units::from("i1"),
+                    id: "i1".to_owned(),
                     kind: PiKind::Phone,
-                    text: Units::from("Hello from the phone."),
+                    text: "Hello from the phone.".to_owned(),
                 },
                 ToExtension::Deliver {
-                    id: Units::from("i2"),
+                    id: "i2".to_owned(),
                     kind: PiKind::Peer,
-                    text: Units::from("Peer message from codex-peer\nhello"),
+                    text: "Peer message from codex-peer\nhello".to_owned(),
                 },
                 ToExtension::Deliver {
-                    id: Units::from("i3"),
+                    id: "i3".to_owned(),
                     kind: PiKind::Connector,
-                    text: Units::from(format!("Run the tests.\n{CONNECTOR_SUFFIX}").as_str()),
+                    text: format!("Run the tests.\n{CONNECTOR_SUFFIX}"),
                 },
             ]
         );
@@ -157,7 +156,7 @@ fn host_delivery_kinds_phone_text_is_plain_peer_keeps_frame_connector_keeps_attr
             std::process::id(),
             Rc::new(move |msg: ToExtension| {
                 if let ToExtension::Deliver { id, .. } = msg {
-                    let id_s = id.to_string_lossy();
+                    let id_s = id.clone();
                     let slot = Rc::clone(&ref_c);
                     if id_s == "r1" || id_s == "r1-empty" {
                         let reason = if id_s == "r1" { Some("Pi is not ready".into()) } else { None };
@@ -296,7 +295,7 @@ mod unix_pi {
             assert_eq!(rows.len(), 1);
             assert_eq!(rows[0].entrypoint.as_deref(), Some("pi-asb-bridge"));
             assert_eq!(rows[0].session_id, ID);
-            assert!(rows[0].name.to_string_lossy().starts_with("pi-demo"));
+            assert!(rows[0].name.starts_with("pi-demo"));
             let raw_row: Value = serde_json::from_str(
                 &fs::read_to_string(join(&[&config_dir, "sessions", &format!("{}.json", std::process::id())])).unwrap(),
             )
@@ -338,7 +337,7 @@ mod unix_pi {
             fs::set_permissions(&socks, fs::Permissions::from_mode(0o700)).unwrap();
             sender.start(&socks, &root_str, None).await.unwrap();
 
-            let msg = Units::from("hello pi");
+            let msg = "hello pi".to_owned();
             let send_fut = sender.send_message(ID, Some(&msg), false);
             let (send_res, deliver_msg) = tokio::join!(send_fut, async {
                 let d = read_json_line(&mut out).await;
@@ -419,36 +418,33 @@ mod unix_pi {
             .unwrap();
             sender.start(&socks, &root_str, None).await.unwrap();
 
-            let _ = sender.send_message(ID, Some(&Units::from("hello pi")), false).await;
+            let _ = sender.send_message(ID, Some("hello pi"), false).await;
             let deadline = Instant::now() + Duration::from_secs(3);
             let inbound_status = loop {
                 let st = receiver.status().unwrap();
                 let found = st.get("messages").and_then(|m| match m {
-                    Lossless::Array(items) => items.iter().find_map(|item| {
-                        (item.get("direction") == Some(&Units::from("in").into()))
-                            .then(|| item.get("status").cloned())
-                            .flatten()
-                    }),
+                    Value::Array(items) => items
+                        .iter()
+                        .find_map(|item| (item["direction"] == "in").then(|| item.get("status").cloned()).flatten()),
                     _ => None,
                 });
-                if found == Some(Units::from("unknown").into()) || Instant::now() >= deadline {
+                if found == Some("unknown".into()) || Instant::now() >= deadline {
                     break found;
                 }
                 tokio::time::sleep(Duration::from_millis(20)).await;
             };
-            assert_eq!(inbound_status, Some(Units::from("unknown").into()));
+            assert_eq!(inbound_status, Some("unknown".into()));
             assert_eq!(held.borrow().len(), 1);
             let delivered_id = match held.borrow().first() {
-                Some(ToExtension::Deliver { id, .. }) => id.to_string_lossy(),
+                Some(ToExtension::Deliver { id, .. }) => id.clone(),
                 other => panic!("expected deliver, got {other:?}"),
             };
             handle.answer_delivered(Some(&delivered_id), None);
             assert_eq!(pi_host.inputs(Vec::new()).await.unwrap().consumed.len(), 1);
             let sender_out_dropped = sender.status().unwrap().get("messages").is_some_and(|m| match m {
-                Lossless::Array(items) => items.iter().any(|item| {
-                    item.get("direction") == Some(&Units::from("out").into())
-                        && item.get("status") == Some(&Units::from("dropped").into())
-                }),
+                Value::Array(items) => {
+                    items.iter().any(|item| item["direction"] == "out" && item["status"] == "dropped")
+                }
                 _ => false,
             });
             assert!(!sender_out_dropped);
@@ -729,7 +725,7 @@ mod unix_pi {
 
             // 1. Start an open delivery (holds Bridge's exclusive queue until answered).
             let msg1 = random_uuid();
-            let f1 = phone_input_frame(&phone_peer, ID, &msg1, &Units::from("first"));
+            let f1 = phone_input_frame(&phone_peer, ID, &msg1, "first");
             assert!(send_frames(&claude, &target, &[f1], SendOptions::default()).await.unwrap());
             let d1 = read_json_line(&mut out).await;
             assert_eq!(d1["t"], "deliver");
@@ -744,7 +740,7 @@ mod unix_pi {
             // 3. Answer delivery 1, then send a second phone delivery. Because `working` was already applied, it must be `steered`.
             in_w.write_all(format!("{{\"t\":\"delivered\",\"id\":\"{d1_id}\"}}\n").as_bytes()).await.unwrap();
             let msg2 = random_uuid();
-            let f2 = phone_input_frame(&phone_peer, ID, &msg2, &Units::from("second"));
+            let f2 = phone_input_frame(&phone_peer, ID, &msg2, "second");
             assert!(send_frames(&claude, &target, &[f2], SendOptions::default()).await.unwrap());
             let d2 = read_json_line(&mut out).await;
             assert_eq!(d2["t"], "deliver");

@@ -6,7 +6,7 @@ use asb_bridge::outbound::{Binding, binding_schema, exact_receipt_schema};
 use asb_bridge::peer::{self, Frame, Sender};
 use asb_bridge::zod::Schema;
 use asb_bridge::{approval, delivery, platform, tools};
-use asb_core::js::{self, Lossless, Units};
+use asb_core::js;
 use asb_core::platform::Platform;
 use serde_json::Value;
 
@@ -36,28 +36,16 @@ fn str(value: &Value) -> &str {
 }
 
 /// The JavaScript value of a JSON text; `None` is `undefined`.
-fn value(text: &Value) -> Option<Lossless> {
-    text.as_str().map(|text| js::parse_lossless(text).unwrap())
+fn value(text: &Value) -> Option<Value> {
+    text.as_str().map(|text| js::parse(text).unwrap())
 }
 
-fn units(text: &Value) -> Option<Units> {
-    value(text).map(|value| match value {
-        Lossless::String(units) => units,
-        value => panic!("{value:?}"),
-    })
+fn parsed_text(text: &Value) -> Option<String> {
+    value(text).map(|value| str(&value).to_owned())
 }
 
-fn json_text(value: Option<Lossless>) -> Value {
-    value.map(|value| js::stringify_lossless(&value)).into()
-}
-
-/// The JSON text for a reader, where a lone surrogate is U+FFFD.
-fn read_text(value: Option<&Value>) -> Value {
-    value.map(js::stringify).into()
-}
-
-fn lossy(text: &Value) -> Value {
-    read_text(value(text).map(|value| value.to_value()).as_ref())
+fn json_text(value: Option<Value>) -> Value {
+    value.map(|value| js::stringify(&value)).into()
 }
 
 fn schema_table(table: &str, schema: &Schema) {
@@ -79,7 +67,7 @@ fn oracle_bindings_and_receipts() {
     // A binding has its texts for a reader; the two sides compare the same form.
     for row in VALUES["bindings"].as_array().unwrap() {
         let binding = Binding::parse(&value(&row[0]).unwrap());
-        assert_eq!(json_text(binding.map(|binding| binding.to_json())), lossy(&row[1]));
+        assert_eq!(json_text(binding.map(|binding| binding.to_json())), json_text(value(&row[1])));
     }
 }
 
@@ -115,11 +103,11 @@ fn oracle_user_frames_and_envelopes() {
             token: row[7].as_str(),
         };
         let previous: Vec<String> = row[8].as_array().unwrap().iter().map(|token| str(token).to_owned()).collect();
-        let frame = peer::user_frame(str(&row[0]), &sender, str(&row[4]), &units(&row[5]).unwrap(), &previous);
+        let frame = peer::user_frame(str(&row[0]), &sender, str(&row[4]), &parsed_text(&row[5]).unwrap(), &previous);
         vec![json_text(Some(frame))]
     });
     each("envelopes", 2, |row| {
-        let text = units(&row[0]).unwrap().to_string_lossy();
+        let text = parsed_text(&row[0]).unwrap();
         vec![peer::sender_mode(&text).into(), peer::hop_chain(&text).into()]
     });
 }
@@ -127,18 +115,18 @@ fn oracle_user_frames_and_envelopes() {
 #[test]
 fn oracle_headers() {
     each("headers", 1, |row| {
-        vec![delivery::peer_header(str(&row[0]), units(&row[1]).as_ref(), row[2].as_str()).into()]
+        vec![delivery::peer_header(str(&row[0]), parsed_text(&row[1]).as_deref(), row[2].as_str()).into()]
     });
-    each("headerInputs", 1, |row| vec![delivery::header_input_id(&units(&row[0]).unwrap().to_string_lossy()).into()]);
+    each("headerInputs", 1, |row| vec![delivery::header_input_id(&parsed_text(&row[0]).unwrap()).into()]);
 }
 
 #[test]
 fn oracle_tools_and_texts() {
     each("briefs", 1, |row| vec![json_text(value(&row[0]).map(tools::brief))]);
     each("shown", 1, |row| {
-        let (text, max) = (units(&row[0]).unwrap(), row[1].as_u64().unwrap() as usize);
+        let (text, max) = (parsed_text(&row[0]).unwrap(), row[1].as_u64().unwrap() as usize);
         vec![json_text(Some(approval::shown(&text, max).into()))]
     });
-    each("lowerCase", 1, |row| vec![json_text(units(&row[0]).map(|text| text.to_lower_case().into()))]);
+    each("lowerCase", 1, |row| vec![json_text(parsed_text(&row[0]).map(|text| text.to_lowercase().into()))]);
     each("labels", 1, |row| vec![tools::agent_label(row[0].as_str()).into()]);
 }

@@ -5,30 +5,31 @@ use std::rc::Rc;
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use asb_core::js::{self, Lossless};
+use asb_core::js;
 use asb_core::platform::Platform;
+use serde_json::Value;
 use tokio::io::AsyncReadExt as _;
 use tokio::time::{Instant, timeout_at};
 
 use super::frame::{Frame, MAX_LINE_LENGTH, peer_address};
 use crate::platform::{inbox_path, private_directory};
 use crate::sockets::{Lines, READ_BYTES, Server, ServerConnection};
-use crate::zod::{self, Field, Schema, text_of};
+use crate::zod::{self, Field, Schema};
 
 /// How long a new connection can wait before its first line.
 const FIRST_LINE: Duration = Duration::from_secs(30);
 
 /// The value is the `auth` line with the token of the receiver.
-pub fn authorized(value: &Lossless, token: &str) -> bool {
+pub fn authorized(value: &Value, token: &str) -> bool {
     static AUTH: LazyLock<Schema> = LazyLock::new(|| {
         Schema::Object(vec![("type", Field::Needed(zod::literal("auth"))), ("token", Field::Needed(zod::text()))])
     });
-    let given = AUTH.fit(value).and_then(|value| text_of(&value, "token"));
-    given.is_some_and(|given| {
-        // It reads all bytes also after a wrong one, so the time tells nothing.
-        given.len() == token.len()
-            && given.bytes().zip(token.bytes()).fold(0, |wrong, (left, right)| wrong | (left ^ right)) == 0
-    })
+    AUTH.fit(value).is_some()
+        && value["token"].as_str().is_some_and(|given| {
+            // It reads all bytes also after a wrong one, so the time tells nothing.
+            given.len() == token.len()
+                && given.bytes().zip(token.bytes()).fold(0, |wrong, (left, right)| wrong | (left ^ right)) == 0
+        })
 }
 
 /// An open inbox. It stays open when this value is gone; only `close` ends it.
@@ -89,7 +90,7 @@ async fn serve(mut connection: ServerConnection, token: Option<Rc<str>>, receive
             if js::utf16_len(&line) > MAX_LINE_LENGTH {
                 return;
             }
-            let value = js::parse_lossless(&line);
+            let value = js::parse(&line);
             if !is_open {
                 is_open = value.is_ok_and(|value| authorized(&value, token.as_deref().unwrap_or_default()));
                 if !is_open {

@@ -4,16 +4,15 @@ use std::io;
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use asb_core::js::{Lossless, Units};
+use asb_core::js;
 use asb_core::requests::is_hidden;
-use indexmap::IndexMap;
 use regex::Regex;
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::time::sleep;
 
 use crate::abort::AbortSignal;
 use crate::engine_client::{EngineRequest, EngineRuntime, HttpStatus, engine_request};
-use crate::zod::{self, Field, Schema, TextRule, pattern, text_of};
+use crate::zod::{self, Field, Schema, TextRule, pattern};
 
 const POLL: Duration = Duration::from_secs(30);
 /// So many polls in a row with no engine end the wait.
@@ -22,17 +21,16 @@ const GONE_POLLS: usize = 3;
 pub const RETRY_DELAY: Duration = Duration::from_secs(1);
 
 /// A text that the phone can show in part: without the hidden characters, and then cut to `max`.
-pub fn shown(value: &Units, max: usize) -> Units {
-    let is_shown = |unit: &u16| !char::from_u32(u32::from(*unit)).is_some_and(is_hidden);
-    let text = Units::from(value.as_slice().iter().copied().filter(is_shown).collect::<Vec<u16>>());
-    if text.len() > max { text.slice(0, Some(max as isize - 1)).between("", "…") } else { text }
+pub fn shown(value: &str, max: usize) -> String {
+    let text: String = value.chars().filter(|char| !is_hidden(*char)).collect();
+    if js::utf16_len(&text) > max { format!("{}…", js::utf16_slice(&text, 0, Some(max as isize - 1))) } else { text }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Decision {
     Allow,
     AllowAlways,
-    Deny { note: Option<Units> },
+    Deny { note: Option<String> },
 }
 
 /// Asks the phone, and gives the answered record; `None` after a refusal, a close, an abort, or the loss of the engine. `request` is `approval` or
@@ -41,22 +39,20 @@ async fn wait_for_answer(
     runtime: Option<&EngineRuntime>,
     provider: &str,
     session_key: &str,
-    request: (&str, Lossless),
+    request: (&str, Value),
     signal: &AbortSignal,
     retry_delay: Duration,
-) -> Option<Lossless> {
+) -> Option<Value> {
     static REQUEST_ID: LazyLock<Regex> = LazyLock::new(|| pattern("^[0-9a-f]{32}$"));
     let runtime = runtime.filter(|_| !signal.is_aborted())?;
-    let mut body = Lossless::from(json!({ "provider": provider, "sessionKey": session_key }));
-    if let Lossless::Object(body) = &mut body {
-        body.insert(request.0.into(), request.1);
-    }
+    let (kind, request) = request;
+    let body = json!({ "provider": provider, "sessionKey": session_key, kind: request });
     let post = EngineRequest { is_post: true, body: Some(&body), timeout: None, signal: Some(signal) };
     let opened = engine_request(runtime, "/api/agent/wait", post).await.ok()?;
-    let is_open = opened.get("wait") == Some(&Lossless::Bool(true));
-    let request_id = text_of(&opened, "requestId").filter(|id| is_open && REQUEST_ID.is_match(id))?;
+    let is_open = opened["wait"] == true;
+    let request_id = opened["requestId"].as_str().filter(|id| is_open && REQUEST_ID.is_match(id))?;
     let route = format!("/api/agent/wait/{request_id}");
-    let empty = Lossless::Object(IndexMap::new());
+    let empty = json!({});
     let poll = EngineRequest { body: Some(&empty), timeout: Some(POLL), ..post };
     let mut gone = 0;
     while !signal.is_aborted() {
@@ -73,7 +69,7 @@ async fn wait_for_answer(
             }
         };
         gone = 0;
-        match text_of(&reply, "state").as_deref() {
+        match reply["state"].as_str() {
             Some("answered") => return (!signal.is_aborted()).then_some(reply),
             Some("open") => {}
             _ => return None,
@@ -91,17 +87,17 @@ pub async fn wait_for_decision(
     runtime: Option<&EngineRuntime>,
     provider: &str,
     session_key: &str,
-    approval: Lossless,
+    approval: Value,
     signal: &AbortSignal,
     retry_delay: Duration,
 ) -> Option<Decision> {
     let request = ("approval", approval);
     let reply = wait_for_answer(runtime, provider, session_key, request, signal, retry_delay).await?;
-    match (text_of(&reply, "decision").as_deref(), reply.get("note")) {
+    match (reply["decision"].as_str(), reply.get("note")) {
         (Some("allow"), _) => Some(Decision::Allow),
         (Some("allow_always"), _) => Some(Decision::AllowAlways),
         (Some("deny"), None) => Some(Decision::Deny { note: None }),
-        (Some("deny"), Some(Lossless::String(note))) => Some(Decision::Deny { note: Some(note.clone()) }),
+        (Some("deny"), Some(Value::String(note))) => Some(Decision::Deny { note: Some(note.clone()) }),
         _ => None,
     }
 }
@@ -111,9 +107,9 @@ pub async fn wait_for_question(
     runtime: Option<&EngineRuntime>,
     provider: &str,
     session_key: &str,
-    questions: Lossless,
+    questions: Value,
     signal: &AbortSignal,
-) -> Option<Lossless> {
+) -> Option<Value> {
     static ITEMS: LazyLock<Schema> = LazyLock::new(|| {
         let other = Schema::Text(vec![TextRule::Min(1), TextRule::Max(2000)]);
         let item = Schema::Object(vec![
@@ -122,7 +118,7 @@ pub async fn wait_for_question(
         ]);
         Schema::List(item.into(), Some(1), Some(4))
     });
-    let request = ("question", Lossless::Object([("questions".into(), questions)].into_iter().collect()));
+    let request = ("question", json!({ "questions": questions }));
     let reply = wait_for_answer(runtime, provider, session_key, request, signal, RETRY_DELAY).await?;
     ITEMS.fit(reply.get("answerItems")?)
 }

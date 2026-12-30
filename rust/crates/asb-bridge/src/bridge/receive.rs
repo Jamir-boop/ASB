@@ -4,10 +4,10 @@
 use std::io;
 use std::rc::Rc;
 
-use asb_core::js::{self, Lossless, Units};
+use asb_core::js;
 use asb_core::process::random_uuid;
-use indexmap::IndexMap;
 use rusqlite::{OptionalExtension as _, params};
+use serde_json::{Value, json};
 
 use super::db::{MessageRow, cell_opt_text, cell_text, query_messages, read_message, sqlite_err, unread_count};
 use super::{Bridge, Policy, message_body};
@@ -125,30 +125,21 @@ impl Bridge {
         match frame.kind {
             FrameKind::PhoneInput => {
                 if verify_phone_input(&frame, &peer, &self.0.thread_id)
-                    && let (Some(msg_id), Some(text)) = (frame.text("msg_id"), frame.units("text"))
+                    && let (Some(msg_id), Some(text)) = (frame.text("msg_id"), frame.text("text"))
                 {
-                    self.accept_incoming(&msg_id, &peer, &text.to_string_lossy(), None, "message", true).await?;
+                    self.accept_incoming(msg_id, &peer, text, None, "message", true).await?;
                 }
             }
             FrameKind::MessageStatus => {
                 let raw_status = frame.text("status").unwrap_or_default();
                 let status_detail = frame.text("status_detail");
-                let status = if raw_status == "expired" && status_detail.as_deref() == Some("refused") {
-                    "refused"
-                } else {
-                    raw_status.as_str()
-                };
-                let mut ids = Vec::new();
-                if let Some(orig) = frame.text("orig_msg_id") {
-                    ids.push(orig);
-                }
+                let status =
+                    if raw_status == "expired" && status_detail == Some("refused") { "refused" } else { raw_status };
+                let mut ids = Vec::from_iter(frame.text("orig_msg_id"));
                 if status == "dropped" {
-                    for item in list_of(frame.value(), "dropped_msg_ids") {
-                        if let Lossless::String(id) = item {
-                            let id = id.to_string_lossy();
-                            if !ids.contains(&id) {
-                                ids.push(id);
-                            }
+                    for id in list_of(frame.value(), "dropped_msg_ids").iter().filter_map(Value::as_str) {
+                        if !ids.contains(&id) {
+                            ids.push(id);
                         }
                     }
                 }
@@ -184,7 +175,7 @@ impl Bridge {
                     return Ok(());
                 }
                 let Some(msg_id) = frame.text("msg_id") else { return Ok(()) };
-                if !self.subscribe(&msg_id, &peer, "in")? {
+                if !self.subscribe(msg_id, &peer, "in")? {
                     return Ok(());
                 }
                 self.flush_idle().await?;
@@ -199,30 +190,24 @@ impl Bridge {
                 if consumed == 0 {
                     return Ok(());
                 }
-                let id = frame.text("msg_id").unwrap_or_else(random_uuid);
-                let state = match frame.text("state").as_deref() {
+                let id = frame.text("msg_id").map_or_else(random_uuid, str::to_owned);
+                let state = match frame.text("state") {
                     Some("idle") => "idle",
                     Some("exited") => "exited",
                     _ => "unavailable",
                 };
-                let mut notice = IndexMap::new();
-                notice.insert("event".into(), Units::from("peer_idle_notice").into());
-                notice.insert("state".into(), Units::from(state).into());
-                notice.insert("subscriptionId".into(), Units::from(orig_id.as_str()).into());
-                if let Some(finished_at) = frame.value().get("finished_at") {
-                    notice.insert("finishedAt".into(), finished_at.clone());
+                let mut notice = json!({ "event": "peer_idle_notice", "state": state, "subscriptionId": orig_id });
+                for (key, name) in [("finished_at", "finishedAt"), ("detail", "detail")] {
+                    if let Some(value) = frame.value().get(key) {
+                        notice[name] = value.clone();
+                    }
                 }
-                if let Some(detail) = frame.value().get("detail") {
-                    notice.insert("detail".into(), detail.clone());
-                }
-                let text = js::stringify_lossless(&Lossless::Object(notice));
-                let from_mode = frame.text("from_mode");
-                self.accept_incoming(&id, &peer, &text, from_mode.as_deref(), "idle-notice", false).await?;
+                let text = js::stringify(&notice);
+                self.accept_incoming(&id, &peer, &text, frame.text("from_mode"), "idle-notice", false).await?;
             }
             FrameKind::User => {
                 let Some(msg_id) = frame.text("msg_id") else { return Ok(()) };
                 let Some(content) = frame.content() else { return Ok(()) };
-                let content_str = content.to_string_lossy();
                 let has_attachments = !list_of(frame.value(), "file_attachments").is_empty();
                 if has_attachments {
                     let stored = self.with_db(|db| {
@@ -234,22 +219,22 @@ impl Bridge {
                                 params![
                                     msg_id,
                                     peer.session_id,
-                                    content_str,
+                                    content,
                                     from,
                                     peer.proc_start,
                                     "File attachments are unsupported; send plain text or a shared filesystem path."
                                 ],
                             )
                             .map_err(sqlite_err)?;
-                        if changes > 0 { read_message(db, &msg_id) } else { Ok(None) }
+                        if changes > 0 { read_message(db, msg_id) } else { Ok(None) }
                     })?;
                     if let Some(message) = stored {
                         self.receipt(&message, "refused", "queue-full", message.status_reason.as_deref()).await;
                     }
                     return Ok(());
                 }
-                let mode = sender_mode(&content_str);
-                self.accept_incoming(&msg_id, &peer, &content_str, mode.as_deref(), "message", false).await?;
+                let mode = sender_mode(content);
+                self.accept_incoming(msg_id, &peer, content, mode.as_deref(), "message", false).await?;
             }
         }
         Ok(())
@@ -328,22 +313,19 @@ impl Bridge {
         }
         let Some(address) = message.peer_address.as_deref() else { return };
         let Ok(peer) = find_peer_process(&self.0.config_dir, address, message.peer_start.as_deref()) else { return };
-        let mut extra = vec![
-            ("action", Lossless::from(Units::from("peer_message_status"))),
-            ("orig_msg_id", Units::from(message.id.as_str()).into()),
-            ("status", Units::from(if status == "refused" { "expired" } else { status }).into()),
-        ];
+        let sent_status = if status == "refused" { "expired" } else { status };
+        let mut fields = json!({ "action": "peer_message_status", "orig_msg_id": message.id, "status": sent_status });
         if status == "refused" {
-            extra.push(("status_detail", Units::from("refused").into()));
+            fields["status_detail"] = "refused".into();
         }
         if let Some(reason) = reason.filter(|r| !r.is_empty()) {
-            extra.push(("reason", Units::from(reason).into()));
+            fields["reason"] = reason.into();
         }
         if status == "dropped" {
-            extra.push(("drop_reason", Units::from(drop_reason).into()));
-            extra.push(("dropped_msg_ids", Lossless::Array(vec![Units::from(message.id.as_str()).into()])));
+            fields["drop_reason"] = drop_reason.into();
+            fields["dropped_msg_ids"] = json!([message.id]);
         }
-        let _ = self.control(&peer, extra, None).await;
+        let _ = self.control(&peer, fields, None).await;
     }
 
     pub(super) fn current_peer(
@@ -351,7 +333,7 @@ impl Bridge {
         peer_id: &str,
         peer_address: Option<&str>,
         peer_start: Option<&str>,
-    ) -> (String, Option<Units>) {
+    ) -> (String, Option<String>) {
         if let Some(address) = peer_address
             && let Ok(peer) = find_peer_process(&self.0.config_dir, address, peer_start)
         {
@@ -432,13 +414,13 @@ impl Bridge {
             let transport = self.0.host.transport()?;
             let uses_agy = matches!(transport.as_str(), "agy" | "mcode");
             let text = if message.phone_input != 0 {
-                Units::from(body)
+                body.to_owned()
             } else {
                 let (session_id, name) =
                     self.current_peer(&message.peer_id, message.peer_address.as_deref(), message.peer_start.as_deref());
                 let embed_input = (transport == "app-server").then_some(input_id);
-                let header = peer_header(&session_id, name.as_ref(), embed_input);
-                Units::from(format!("{header}\n{body}").as_str())
+                let header = peer_header(&session_id, name.as_deref(), embed_input);
+                format!("{header}\n{body}")
             };
             let agy_queue = if uses_agy {
                 let weak = Rc::downgrade(&self.0);

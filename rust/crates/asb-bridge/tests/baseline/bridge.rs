@@ -16,7 +16,7 @@ use asb_bridge::peer::{
 };
 use asb_bridge::platform::{outbox_path, process_start};
 use asb_bridge::tools::status_brief;
-use asb_core::js::{self, Lossless, Units};
+use asb_core::js;
 use asb_core::platform::Platform;
 use asb_core::process::{random_uuid, start_with};
 use rusqlite::{Connection, params};
@@ -197,7 +197,7 @@ impl Host for MockHost {
                 DeliverOutcome::Ok(status, turn_id) => {
                     state.submissions.push(Submission {
                         input_id: delivery.input_id,
-                        text: delivery.text.to_string_lossy(),
+                        text: delivery.text,
                         named_message: delivery.named_message,
                         phone: delivery.phone,
                         agy_expires_at,
@@ -208,7 +208,7 @@ impl Host for MockHost {
                 DeliverOutcome::Failed(msg) => {
                     state.submissions.push(Submission {
                         input_id: delivery.input_id,
-                        text: delivery.text.to_string_lossy(),
+                        text: delivery.text,
                         named_message: delivery.named_message,
                         phone: delivery.phone,
                         agy_expires_at,
@@ -322,7 +322,7 @@ async fn fixture() -> BridgeFixture {
 }
 
 fn reply_addr(bridge: &Bridge) -> String {
-    bridge.status().unwrap().to_value()["replyAddress"].as_str().expect("receiver listening").to_owned()
+    bridge.status().unwrap()["replyAddress"].as_str().expect("receiver listening").to_owned()
 }
 
 impl BridgeFixture {
@@ -377,7 +377,7 @@ impl BridgeFixture {
     }
 
     fn status(&self) -> Value {
-        self.bridge.status().unwrap().to_value()
+        self.bridge.status().unwrap()
     }
 
     fn non_owner(&self) -> Bridge {
@@ -436,7 +436,7 @@ fn status_brief_returns_five_latest_rows_without_null_fields() {
         let bridge2 =
             Bridge::new(&id, &root_str, &format!("{root_str}/state"), &format!("{root_str}/u.sock"), MockHost::new())
                 .unwrap();
-        let brief = status_brief(&bridge2).unwrap().to_value();
+        let brief = status_brief(&bridge2).unwrap();
         let ids: Vec<&str> = brief["messages"].as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap()).collect();
         assert_eq!(ids, ["6", "5", "4", "3", "2"]);
         let first = brief["messages"][0].as_object().unwrap();
@@ -478,10 +478,10 @@ fn registered_peers_initiate_contact_unknown_and_wrong_targets_rejected_and_dupl
         let bridge =
             Bridge::new(&thread_id, &config_dir, &state_dir, &format!("{root_str}/u.sock"), host.clone()).unwrap();
 
-        let err = bridge.send_message(&peer_id, Some(&Units::from("no receiver")), false).await.unwrap_err();
+        let err = bridge.send_message(&peer_id, Some("no receiver"), false).await.unwrap_err();
         assert!(err.to_string().contains("This Codex task has no active receiver"), "{err}");
         assert!(frames.borrow().is_empty());
-        assert!(bridge.status().unwrap().to_value()["messages"].as_array().unwrap().is_empty());
+        assert!(bridge.status().unwrap()["messages"].as_array().unwrap().is_empty());
 
         let gen0 = bridge.begin_session(None).unwrap().unwrap();
         bridge.start(&sock_dir, &root_str, Some(&gen0)).await.unwrap();
@@ -505,11 +505,11 @@ fn registered_peers_initiate_contact_unknown_and_wrong_targets_rejected_and_dupl
         send_raw(peer_address(&peer_path), msg_id.clone(), thread_id.clone(), addr.clone()).await;
 
         until(|| {
-            let st = bridge.status().unwrap().to_value();
+            let st = bridge.status().unwrap();
             (find_msg(&st, &msg_id).and_then(|m| m["status"].as_str()) == Some("dropped")).then_some(())
         })
         .await;
-        assert_eq!(find_msg(&bridge.status().unwrap().to_value(), &msg_id).unwrap()["drop_reason"], "delivery-refused");
+        assert_eq!(find_msg(&bridge.status().unwrap(), &msg_id).unwrap()["drop_reason"], "delivery-refused");
 
         // Duplicate while running, then restart and send duplicate again.
         send_raw(peer_address(&peer_path), msg_id.clone(), thread_id.clone(), addr.clone()).await;
@@ -523,15 +523,15 @@ fn registered_peers_initiate_contact_unknown_and_wrong_targets_rejected_and_dupl
         send_raw(peer_address(&peer_path), msg_id.clone(), thread_id.clone(), addr2).await;
         pause(60).await;
 
-        let st = bridge2.status().unwrap().to_value();
+        let st = bridge2.status().unwrap();
         assert_eq!(st["messages"].as_array().unwrap().len(), 1);
         assert_eq!(st["messages"][0]["id"], msg_id);
         assert_eq!(st["messages"][0]["status"], "dropped");
         assert_eq!(st["messages"][0]["drop_reason"], "delivery-refused");
         assert!(st["messages"][0]["turn_id"].is_null());
         assert_eq!(frames.borrow().len(), 1);
-        assert_eq!(frames.borrow()[0].text("orig_msg_id").as_deref(), Some(msg_id.as_str()));
-        assert_eq!(frames.borrow()[0].text("drop_reason").as_deref(), Some("delivery-refused"));
+        assert_eq!(frames.borrow()[0].text("orig_msg_id"), Some(msg_id.as_str()));
+        assert_eq!(frames.borrow()[0].text("drop_reason"), Some("delivery-refused"));
 
         // Recycled process identity refuses send.
         frames.borrow_mut().clear();
@@ -540,7 +540,7 @@ fn registered_peers_initiate_contact_unknown_and_wrong_targets_rejected_and_dupl
             &json!({ "pid": peer_pid, "sessionId": peer_id, "messagingSocketPath": peer_path, "cwd": root_str,
                 "peerProtocol": 1, "procStart": "a previous process with this PID" }),
         );
-        assert!(bridge2.send_message(&peer_id, Some(&Units::from("recycled")), false).await.is_err());
+        assert!(bridge2.send_message(&peer_id, Some("recycled"), false).await.is_err());
         assert!(frames.borrow().is_empty());
 
         bridge2.close().await.unwrap();
@@ -555,7 +555,7 @@ fn message_to_phone_reverse_row_succeeds_without_delivery_and_refuses_idle() {
         let f = fixture().await;
         let phone_id = random_uuid();
         f.record_peer(json!({ "sessionId": phone_id, "name": "Phone", "entrypoint": "asb-relay" }));
-        let res = f.bridge.send_message(&phone_id, Some(&Units::from("hello phone")), false).await.unwrap();
+        let res = f.bridge.send_message(&phone_id, Some("hello phone"), false).await.unwrap();
         assert_eq!(res.message_id, None);
         assert_eq!(res.subscription_id, None);
         assert_eq!(res.status.as_deref(), Some("recorded"));
@@ -656,18 +656,12 @@ fn socket_addresses_with_spaces_percent_and_unicode_preserve_messages_and_receip
         .await;
         until(|| (f.host.submissions().len() == 1).then_some(())).await;
 
-        let sent = f.bridge.send_message(&f.peer_id, Some(&Units::from("encoded path reply")), false).await.unwrap();
+        let sent = f.bridge.send_message(&f.peer_id, Some("encoded path reply"), false).await.unwrap();
         let msg_id = sent.message_id.unwrap();
         until(|| has_frame(&f.frames, |fr| fr.kind == FrameKind::User).then_some(())).await;
         let user_fr = f.frames.borrow().iter().find(|fr| fr.kind == FrameKind::User).unwrap().clone();
-        assert_eq!(user_fr.text("from").as_deref(), Some(encode(&own.messaging_socket_path).as_str()));
-        assert!(
-            user_fr
-                .content()
-                .unwrap()
-                .to_string_lossy()
-                .contains(&format!("from=\"{}\"", encode(&own.messaging_socket_path)))
-        );
+        assert_eq!(user_fr.text("from"), Some(encode(&own.messaging_socket_path).as_str()));
+        assert!(user_fr.content().unwrap().contains(&format!("from=\"{}\"", encode(&own.messaging_socket_path))));
 
         f.transmit(json!({
             "type": "control", "from": encode(&f.peer_path), "action": "peer_message_status",
@@ -687,7 +681,7 @@ fn receipts_reasons_batch_drops_late_receipts_and_outgoing_held_isolation() {
     run(async {
         let f = fixture().await;
         // Native receipt reasons stay visible; late receipts after final status stay ignored.
-        let sent = f.bridge.send_message(&f.peer_id, Some(&Units::from("receipt detail check")), false).await.unwrap();
+        let sent = f.bridge.send_message(&f.peer_id, Some("receipt detail check"), false).await.unwrap();
         let id = sent.message_id.unwrap();
         f.transmit(json!({
             "type": "control", "action": "peer_message_status", "orig_msg_id": id,
@@ -707,7 +701,7 @@ fn receipts_reasons_batch_drops_late_receipts_and_outgoing_held_isolation() {
         f.transmit(json!({ "type": "control", "action": "notify_when_idle", "msg_id": sub_id })).await;
         until(|| {
             has_frame(&f.frames, |fr| {
-                fr.kind == FrameKind::IdleNotice && fr.text("orig_msg_id").as_deref() == Some(sub_id.as_str())
+                fr.kind == FrameKind::IdleNotice && fr.text("orig_msg_id") == Some(sub_id.as_str())
             })
             .then_some(())
         })
@@ -731,10 +725,8 @@ fn receipts_reasons_batch_drops_late_receipts_and_outgoing_held_isolation() {
         assert_eq!(row["status_reason"], "The receiving user denied this message.");
 
         // Batch drop receipt settles every correlated send and ignores late held.
-        let s1 =
-            f.bridge.send_message(&f.peer_id, Some(&Units::from("batch 1")), false).await.unwrap().message_id.unwrap();
-        let s2 =
-            f.bridge.send_message(&f.peer_id, Some(&Units::from("batch 2")), false).await.unwrap().message_id.unwrap();
+        let s1 = f.bridge.send_message(&f.peer_id, Some("batch 1"), false).await.unwrap().message_id.unwrap();
+        let s2 = f.bridge.send_message(&f.peer_id, Some("batch 2"), false).await.unwrap().message_id.unwrap();
         f.transmit(json!({
             "type": "control", "action": "peer_message_status", "orig_msg_id": s1,
             "status": "dropped", "drop_reason": "queue-full", "dropped_msg_ids": [s1, s2]
@@ -754,13 +746,7 @@ fn receipts_reasons_batch_drops_late_receipts_and_outgoing_held_isolation() {
         assert_eq!(find_msg(&f.status(), &s2).unwrap()["drop_reason"], "queue-full");
 
         // Outgoing held row is untouched by begin_session and close.
-        let s3 = f
-            .bridge
-            .send_message(&f.peer_id, Some(&Units::from("held across close")), false)
-            .await
-            .unwrap()
-            .message_id
-            .unwrap();
+        let s3 = f.bridge.send_message(&f.peer_id, Some("held across close"), false).await.unwrap().message_id.unwrap();
         f.transmit(json!({ "type": "control", "action": "peer_message_status", "orig_msg_id": s3, "status": "held" }))
             .await;
         until(|| (find_msg(&f.status(), &s3).and_then(|m| m["status"].as_str()) == Some("held")).then_some(())).await;
@@ -812,9 +798,9 @@ fn attachments_refused_empty_attachments_delivered_and_held_row_expires_at_begin
         until(|| {
             has_frame(&f.frames, |fr| {
                 fr.kind == FrameKind::MessageStatus
-                    && fr.text("orig_msg_id").as_deref() == Some(att_id.as_str())
-                    && fr.text("status").as_deref() == Some("expired")
-                    && fr.text("status_detail").as_deref() == Some("refused")
+                    && fr.text("orig_msg_id") == Some(att_id.as_str())
+                    && fr.text("status") == Some("expired")
+                    && fr.text("status_detail") == Some("refused")
             })
             .then_some(())
         })
@@ -847,13 +833,13 @@ fn outbound_hops_follow_last_committed_peer_input_and_reset_on_user_input_or_ref
         let submitted_client_id = f.host.submissions()[0].input_id.clone();
 
         // Before consumption: latest is None -> only own hop token.
-        let _ = f.bridge.send_message(&f.peer_id, Some(&Units::from("before consumption")), false).await.unwrap();
+        let _ = f.bridge.send_message(&f.peer_id, Some("before consumption"), false).await.unwrap();
         let outgoing_hops = || -> Vec<Vec<String>> {
             f.frames
                 .borrow()
                 .iter()
                 .filter(|fr| fr.kind == FrameKind::User)
-                .map(|fr| hop_chain(&fr.content().unwrap().to_string_lossy()))
+                .map(|fr| hop_chain(fr.content().unwrap()))
                 .collect()
         };
         until(|| (!outgoing_hops().is_empty()).then_some(())).await;
@@ -868,7 +854,7 @@ fn outbound_hops_follow_last_committed_peer_input_and_reset_on_user_input_or_ref
             lost: Vec::new(),
             withdrawn: Vec::new(),
         });
-        let _ = f.bridge.send_message(&f.peer_id, Some(&Units::from("after consumption")), false).await.unwrap();
+        let _ = f.bridge.send_message(&f.peer_id, Some("after consumption"), false).await.unwrap();
         until(|| (outgoing_hops().len() == 2).then_some(())).await;
         assert_eq!(outgoing_hops().last().unwrap(), &[token.clone(), own_hop.clone()]);
 
@@ -879,7 +865,7 @@ fn outbound_hops_follow_last_committed_peer_input_and_reset_on_user_input_or_ref
             lost: Vec::new(),
             withdrawn: Vec::new(),
         });
-        let _ = f.bridge.send_message(&f.peer_id, Some(&Units::from("after resume")), false).await.unwrap();
+        let _ = f.bridge.send_message(&f.peer_id, Some("after resume"), false).await.unwrap();
         until(|| (outgoing_hops().len() == 3).then_some(())).await;
         assert_eq!(outgoing_hops().last().unwrap(), &[token, own_hop]);
 
@@ -891,7 +877,7 @@ fn outbound_hops_follow_last_committed_peer_input_and_reset_on_user_input_or_ref
             lost: Vec::new(),
             withdrawn: Vec::new(),
         });
-        let _ = f.bridge.send_message(&f.peer_id, Some(&Units::from("new user request")), false).await.unwrap();
+        let _ = f.bridge.send_message(&f.peer_id, Some("new user request"), false).await.unwrap();
         until(|| (outgoing_hops().len() == 4).then_some(())).await;
         assert_eq!(outgoing_hops().last().unwrap().len(), 1);
 
@@ -902,7 +888,7 @@ fn outbound_hops_follow_last_committed_peer_input_and_reset_on_user_input_or_ref
             lost: Vec::new(),
             withdrawn: Vec::new(),
         });
-        let err = f.bridge.send_message(&f.peer_id, Some(&Units::from("unknown origin")), false).await.unwrap_err();
+        let err = f.bridge.send_message(&f.peer_id, Some("unknown origin"), false).await.unwrap_err();
         assert!(err.to_string().contains("input origin"), "{err}");
         assert_eq!(outgoing_hops().len(), 4);
         f.close().await;
@@ -957,7 +943,7 @@ fn fifty_unread_limit_and_delivery_refusal_vs_unknown_and_input_check_failure() 
         let ref_id = f.send_peer_message(Some("prompting"), "refuse me").await;
         until(|| {
             has_frame(&f.frames, |fr| {
-                fr.kind == FrameKind::MessageStatus && fr.text("orig_msg_id").as_deref() == Some(ref_id.as_str())
+                fr.kind == FrameKind::MessageStatus && fr.text("orig_msg_id") == Some(ref_id.as_str())
             })
             .then_some(())
         })
@@ -975,7 +961,7 @@ fn fifty_unread_limit_and_delivery_refusal_vs_unknown_and_input_check_failure() 
         }
         until(|| {
             has_frame(&f.frames, |fr| {
-                fr.kind == FrameKind::IdleNotice && fr.text("orig_msg_id").as_deref() == Some(sub_id.as_str())
+                fr.kind == FrameKind::IdleNotice && fr.text("orig_msg_id") == Some(sub_id.as_str())
             })
             .then_some(())
         })
@@ -995,7 +981,7 @@ fn fifty_unread_limit_and_delivery_refusal_vs_unknown_and_input_check_failure() 
             .unwrap();
         assert_eq!(row, ("unknown".into(), 1, None));
         assert!(!has_frame(&f.frames, |fr| fr.kind == FrameKind::MessageStatus
-            && fr.text("orig_msg_id").as_deref() == Some(unk_id.as_str())));
+            && fr.text("orig_msg_id") == Some(unk_id.as_str())));
         let sub_id = random_uuid();
         f.transmit(json!({ "type": "control", "action": "notify_when_idle", "msg_id": sub_id })).await;
         f.bridge.set_policy(Policy::Default).await.unwrap();
@@ -1016,7 +1002,7 @@ fn fifty_unread_limit_and_delivery_refusal_vs_unknown_and_input_check_failure() 
         let fail_id = f.send_peer_message(Some("prompting"), "input check fails").await;
         until(|| {
             has_frame(&f.frames, |fr| {
-                fr.kind == FrameKind::MessageStatus && fr.text("orig_msg_id").as_deref() == Some(fail_id.as_str())
+                fr.kind == FrameKind::MessageStatus && fr.text("orig_msg_id") == Some(fail_id.as_str())
             })
             .then_some(())
         })
@@ -1045,10 +1031,10 @@ fn client_id_collision_cannot_claim_real_user_input_and_guards_and_hold_capacity
         }))
         .await;
         until(|| (f.host.submissions().len() == 1).then_some(())).await;
-        let _ = f.bridge.send_message(&f.peer_id, Some(&Units::from("still user")), false).await.unwrap();
+        let _ = f.bridge.send_message(&f.peer_id, Some("still user"), false).await.unwrap();
         until(|| has_frame(&f.frames, |fr| fr.kind == FrameKind::User).then_some(())).await;
         let out_fr = f.frames.borrow().iter().find(|fr| fr.kind == FrameKind::User).unwrap().clone();
-        assert_eq!(hop_chain(&out_fr.content().unwrap().to_string_lossy()).len(), 1);
+        assert_eq!(hop_chain(out_fr.content().unwrap()).len(), 1);
         assert_eq!(f.status()["unreadCount"], 1);
         f.close().await;
 
@@ -1061,8 +1047,8 @@ fn client_id_collision_cannot_claim_real_user_input_and_guards_and_hold_capacity
         assert_eq!(f.host.submissions().len(), 1);
         let refused = |fr: &Frame| {
             fr.kind == FrameKind::MessageStatus
-                && fr.text("orig_msg_id").as_deref() == Some(dup.as_str())
-                && fr.text("drop_reason").as_deref() == Some("duplicate")
+                && fr.text("orig_msg_id") == Some(dup.as_str())
+                && fr.text("drop_reason") == Some("duplicate")
         };
         until(|| has_frame(&f.frames, refused).then_some(())).await;
 
@@ -1091,16 +1077,14 @@ fn client_id_collision_cannot_claim_real_user_input_and_guards_and_hold_capacity
         assert_eq!(find_msg(&f.status(), &held_dup).unwrap()["status"], "dropped");
 
         // Hop-loop drop.
-        let own =
-            f.bridge.send_message(&f.peer_id, Some(&Units::from("get hop")), false).await.unwrap().message_id.unwrap();
+        let own = f.bridge.send_message(&f.peer_id, Some("get hop"), false).await.unwrap().message_id.unwrap();
         until(|| {
-            has_frame(&f.frames, |fr| fr.kind == FrameKind::User && fr.text("msg_id").as_deref() == Some(own.as_str()))
+            has_frame(&f.frames, |fr| fr.kind == FrameKind::User && fr.text("msg_id") == Some(own.as_str()))
                 .then_some(())
         })
         .await;
-        let user_fr =
-            f.frames.borrow().iter().find(|fr| fr.text("msg_id").as_deref() == Some(own.as_str())).unwrap().clone();
-        let token = hop_chain(&user_fr.content().unwrap().to_string_lossy())[0].clone();
+        let user_fr = f.frames.borrow().iter().find(|fr| fr.text("msg_id") == Some(own.as_str())).unwrap().clone();
+        let token = hop_chain(user_fr.content().unwrap())[0].clone();
         let loop_id = random_uuid();
         let chain = std::iter::repeat_n(token.as_str(), 10).collect::<Vec<_>>().join(",");
         f.transmit(json!({
@@ -1113,8 +1097,8 @@ fn client_id_collision_cannot_claim_real_user_input_and_guards_and_hold_capacity
         until(|| {
             has_frame(&f.frames, |fr| {
                 fr.kind == FrameKind::MessageStatus
-                    && fr.text("orig_msg_id").as_deref() == Some(loop_id.as_str())
-                    && fr.text("drop_reason").as_deref() == Some("hop-loop")
+                    && fr.text("orig_msg_id") == Some(loop_id.as_str())
+                    && fr.text("drop_reason") == Some("hop-loop")
             })
             .then_some(())
         })
@@ -1140,8 +1124,8 @@ fn client_id_collision_cannot_claim_real_user_input_and_guards_and_hold_capacity
         until(|| {
             has_frame(&f.frames, |fr| {
                 fr.kind == FrameKind::MessageStatus
-                    && fr.text("orig_msg_id").as_deref() == Some(ids[0].as_str())
-                    && fr.text("drop_reason").as_deref() == Some("queue-full")
+                    && fr.text("orig_msg_id") == Some(ids[0].as_str())
+                    && fr.text("drop_reason") == Some("queue-full")
             })
             .then_some(())
         })
@@ -1158,8 +1142,8 @@ fn client_id_collision_cannot_claim_real_user_input_and_guards_and_hold_capacity
         until(|| {
             has_frame(&f.frames, |fr| {
                 fr.kind == FrameKind::MessageStatus
-                    && fr.text("orig_msg_id").as_deref() == Some(refused_id.as_str())
-                    && fr.text("status_detail").as_deref() == Some("refused")
+                    && fr.text("orig_msg_id") == Some(refused_id.as_str())
+                    && fr.text("status_detail") == Some("refused")
             })
             .then_some(())
         })
@@ -1191,7 +1175,7 @@ fn idle_subscriptions_one_shot_expiry_held_notice_and_close_exited() {
         }
         until(|| {
             has_frame(&f.frames, |fr| {
-                fr.kind == FrameKind::IdleNotice && fr.text("orig_msg_id").as_deref() == Some(req_id.as_str())
+                fr.kind == FrameKind::IdleNotice && fr.text("orig_msg_id") == Some(req_id.as_str())
             })
             .then_some(())
         })
@@ -1279,15 +1263,15 @@ fn idle_subscriptions_one_shot_expiry_held_notice_and_close_exited() {
         until(|| {
             has_frame(&f.frames, |fr| {
                 fr.kind == FrameKind::IdleNotice
-                    && fr.text("orig_msg_id").as_deref() == Some(wait_close.as_str())
-                    && fr.text("state").as_deref() == Some("exited")
+                    && fr.text("orig_msg_id") == Some(wait_close.as_str())
+                    && fr.text("state") == Some("exited")
             })
             .then_some(())
         })
         .await;
         assert!(has_frame(&f.frames, |fr| fr.kind == FrameKind::MessageStatus
-            && fr.text("orig_msg_id").as_deref() == Some(held_msg.as_str())
-            && fr.text("status").as_deref() == Some("expired")));
+            && fr.text("orig_msg_id") == Some(held_msg.as_str())
+            && fr.text("status") == Some("expired")));
         f.peer_inbox.close().await.unwrap();
     });
 }
@@ -1299,14 +1283,14 @@ fn self_send_size_limits_burst_exhaustion_control_targeting_and_peer_session_id_
         // Cannot send to self.
         assert!(
             f.bridge
-                .send_message(&f.thread_id, Some(&Units::from("to myself")), false)
+                .send_message(&f.thread_id, Some("to myself"), false)
                 .await
                 .unwrap_err()
                 .to_string()
                 .contains("Cannot send to this task itself")
         );
         // Oversized text fails before sending text or subscription.
-        let big = Units::from("x".repeat(MAX_LINE_LENGTH).as_str());
+        let big = "x".repeat(MAX_LINE_LENGTH);
         assert!(
             f.bridge
                 .send_message(&f.peer_id, Some(&big), true)
@@ -1319,13 +1303,7 @@ fn self_send_size_limits_burst_exhaustion_control_targeting_and_peer_session_id_
         assert!(f.status()["idleRequests"].as_array().unwrap().is_empty());
 
         // Control frames addressed to another session are ignored; matching ones apply.
-        let sent = f
-            .bridge
-            .send_message(&f.peer_id, Some(&Units::from("receipt target")), false)
-            .await
-            .unwrap()
-            .message_id
-            .unwrap();
+        let sent = f.bridge.send_message(&f.peer_id, Some("receipt target"), false).await.unwrap().message_id.unwrap();
         f.transmit(json!({ "type": "control", "action": "peer_message_status", "orig_msg_id": sent, "status": "denied", "session_id": random_uuid() })).await;
         f.transmit(json!({ "type": "control", "action": "notify_when_idle", "msg_id": random_uuid(), "session_id": random_uuid() })).await;
         f.bridge.set_policy(Policy::Default).await.unwrap();
@@ -1336,7 +1314,7 @@ fn self_send_size_limits_burst_exhaustion_control_targeting_and_peer_session_id_
             .await;
 
         // Peer changing sessionId (/clear) keeps receipts, idle notices, and outgoing receipts.
-        let before_clear = f.bridge.send_message(&f.peer_id, Some(&Units::from("before clear")), true).await.unwrap();
+        let before_clear = f.bridge.send_message(&f.peer_id, Some("before clear"), true).await.unwrap();
         let bc_msg = before_clear.message_id.unwrap();
         let bc_sub = before_clear.subscription_id.unwrap();
         f.bridge.set_policy(Policy::Hold).await.unwrap();
@@ -1344,8 +1322,8 @@ fn self_send_size_limits_burst_exhaustion_control_targeting_and_peer_session_id_
         until(|| {
             has_frame(&f.frames, |fr| {
                 fr.kind == FrameKind::MessageStatus
-                    && fr.text("orig_msg_id").as_deref() == Some(held.as_str())
-                    && fr.text("status").as_deref() == Some("held")
+                    && fr.text("orig_msg_id") == Some(held.as_str())
+                    && fr.text("status") == Some("held")
             })
             .then_some(())
         })
@@ -1373,8 +1351,8 @@ fn self_send_size_limits_burst_exhaustion_control_targeting_and_peer_session_id_
         until(|| {
             has_frame(&f.frames, |fr| {
                 fr.kind == FrameKind::MessageStatus
-                    && fr.text("orig_msg_id").as_deref() == Some(held.as_str())
-                    && fr.text("status").as_deref() == Some("delivered")
+                    && fr.text("orig_msg_id") == Some(held.as_str())
+                    && fr.text("status") == Some("delivered")
             })
             .then_some(())
         })
@@ -1387,13 +1365,10 @@ fn self_send_size_limits_burst_exhaustion_control_targeting_and_peer_session_id_
         let addr = reply_addr(&f_burst.bridge);
         let sender =
             Sender { address: &addr, name: "codex", session_id: &f_burst.thread_id, mode: "prompting", token: None };
-        let burst: Vec<Lossless> = (0..30)
-            .map(|i| {
-                user_frame(&f_burst.peer_id, &sender, &random_uuid(), &Units::from(format!("b {i}").as_str()), &[])
-            })
-            .collect();
+        let burst: Vec<Value> =
+            (0..30).map(|i| user_frame(&f_burst.peer_id, &sender, &random_uuid(), &format!("b {i}"), &[])).collect();
         assert!(send_frames(&f_burst.config_dir, &peer, &burst, SendOptions::default()).await.unwrap());
-        let err = f_burst.bridge.send_message(&f_burst.peer_id, Some(&Units::from("blocked")), true).await.unwrap_err();
+        let err = f_burst.bridge.send_message(&f_burst.peer_id, Some("blocked"), true).await.unwrap_err();
         assert!(matches!(err, SendError::Refused(_)), "{err:?}");
         assert!(err.to_string().contains("Nothing sent"));
         assert_eq!(f_burst.status()["messages"][0]["status"], "not-sent");
@@ -1420,17 +1395,10 @@ fn task_name_refreshes_on_status_change_and_matches_outgoing_envelope() {
         }
         let renamed = f.status()["name"].as_str().unwrap().to_owned();
         assert_eq!(renamed, format!("codex-shared-title-{end}"));
-        let _ = f.bridge.send_message(&f.peer_id, Some(&Units::from("named send")), false).await.unwrap();
+        let _ = f.bridge.send_message(&f.peer_id, Some("named send"), false).await.unwrap();
         until(|| has_frame(&f.frames, |fr| fr.kind == FrameKind::User).then_some(())).await;
-        let content = f
-            .frames
-            .borrow()
-            .iter()
-            .find(|fr| fr.kind == FrameKind::User)
-            .unwrap()
-            .content()
-            .unwrap()
-            .to_string_lossy();
+        let content =
+            f.frames.borrow().iter().find(|fr| fr.kind == FrameKind::User).unwrap().content().unwrap().to_owned();
         assert!(content.contains(&format!("from-name=\"{renamed}\"")));
         assert!(content.contains(&format!("from-session=\"{}\"", f.thread_id)));
         f.close().await;
@@ -1461,7 +1429,7 @@ fn remote_sends_proxy_receipts_and_non_owner_held_decisions() {
         })
         .await;
 
-        let sent = f.bridge.send_message(&remote_id, Some(&Units::from("to beta")), false).await.unwrap();
+        let sent = f.bridge.send_message(&remote_id, Some("to beta"), false).await.unwrap();
         assert_eq!(sent.status.as_deref(), Some("socket-written"));
         let msg_id = sent.message_id.unwrap();
         let hop: String = f.db.query_row("SELECT hop_token FROM runtime WHERE singleton=1", [], |r| r.get(0)).unwrap();
@@ -1482,7 +1450,7 @@ fn remote_sends_proxy_receipts_and_non_owner_held_decisions() {
             ("refused", "beta refused the message. Nothing sent."),
         ] {
             *send_reply.borrow_mut() = Reply::Json(json!({ "ok": false, "reason": reason }));
-            let err = f.bridge.send_message(&remote_id, Some(&Units::from("ref")), false).await.unwrap_err();
+            let err = f.bridge.send_message(&remote_id, Some("ref"), false).await.unwrap_err();
             assert_eq!(err.to_string(), expected);
             let sent_id = engine.calls.borrow().last().unwrap().json()["message"]["msgId"].as_str().unwrap().to_owned();
             let row: (String, Option<String>) =
@@ -1500,7 +1468,7 @@ fn remote_sends_proxy_receipts_and_non_owner_held_decisions() {
             Reply::Json(json!({ "ok": true })),
         ] {
             *send_reply.borrow_mut() = unknown_reply;
-            let err = f.bridge.send_message(&remote_id, Some(&Units::from("unk")), false).await.unwrap_err();
+            let err = f.bridge.send_message(&remote_id, Some("unk"), false).await.unwrap_err();
             assert!(err.to_string().contains("Send outcome unknown"), "{err}");
             let sent_id = engine.calls.borrow().last().unwrap().json()["message"]["msgId"].as_str().unwrap().to_owned();
             let st: String =
@@ -1520,7 +1488,7 @@ fn remote_sends_proxy_receipts_and_non_owner_held_decisions() {
         );
         assert!(
             f.bridge
-                .send_message(&remote_id, Some(&Units::from("x".repeat(MAX_LINE_LENGTH).as_str())), false)
+                .send_message(&remote_id, Some(&"x".repeat(MAX_LINE_LENGTH)), false)
                 .await
                 .unwrap_err()
                 .to_string()
@@ -1536,7 +1504,7 @@ fn remote_sends_proxy_receipts_and_non_owner_held_decisions() {
         *listed_reply.borrow_mut() = Reply::Json(json!({ "peers": [remote.clone(), gamma] }));
         assert!(
             f.bridge
-                .send_message(&remote_id, Some(&Units::from("two")), false)
+                .send_message(&remote_id, Some("two"), false)
                 .await
                 .unwrap_err()
                 .to_string()
@@ -1545,7 +1513,7 @@ fn remote_sends_proxy_receipts_and_non_owner_held_decisions() {
         *listed_reply.borrow_mut() = Reply::Status(500);
         assert!(
             f.bridge
-                .send_message(&remote_id, Some(&Units::from("err")), false)
+                .send_message(&remote_id, Some("err"), false)
                 .await
                 .unwrap_err()
                 .to_string()
@@ -1554,7 +1522,7 @@ fn remote_sends_proxy_receipts_and_non_owner_held_decisions() {
         *listed_reply.borrow_mut() = Reply::Json(json!({ "peers": [remote.clone(), remote.clone()] }));
         *send_reply.borrow_mut() = Reply::Json(json!({ "ok": true, "outcome": "socket-written" }));
         assert_eq!(
-            f.bridge.send_message(&remote_id, Some(&Units::from("dup")), false).await.unwrap().status.as_deref(),
+            f.bridge.send_message(&remote_id, Some("dup"), false).await.unwrap().status.as_deref(),
             Some("socket-written")
         );
 
@@ -1577,13 +1545,7 @@ fn remote_sends_proxy_receipts_and_non_owner_held_decisions() {
             &json!({ "pid": proxy_pid, "sessionId": remote_id, "messagingSocketPath": socket_path(&proxy_inbox.address).unwrap(),
                 "cwd": "", "name": "beta-codex-task", "peerProtocol": 1, "entrypoint": "asb-relay", "procStart": proxy_start }),
         );
-        let proxied = f
-            .bridge
-            .send_message(&remote_id, Some(&Units::from("via proxy")), false)
-            .await
-            .unwrap()
-            .message_id
-            .unwrap();
+        let proxied = f.bridge.send_message(&remote_id, Some("via proxy"), false).await.unwrap().message_id.unwrap();
         let stored_addr: String =
             f.db.query_row("SELECT peer_address FROM messages WHERE id=?", [&proxied], |r| r.get(0)).unwrap();
         assert_eq!(stored_addr, proxy_inbox.address);
@@ -1594,7 +1556,7 @@ fn remote_sends_proxy_receipts_and_non_owner_held_decisions() {
         .await;
 
         let second = f.non_owner();
-        let _ = second.send_message(&remote_id, Some(&Units::from("from non-owner")), false).await.unwrap();
+        let _ = second.send_message(&remote_id, Some("from non-owner"), false).await.unwrap();
         assert!(proxy_frames.borrow().is_empty());
 
         // Non-owner set_policy releases/refuses held messages from proxy row through outbox.
@@ -1603,8 +1565,7 @@ fn remote_sends_proxy_receipts_and_non_owner_held_decisions() {
         f.transmit(json!({ "type": "user", "from": proxy_inbox.address, "msg_id": held_acc, "session_id": f.thread_id, "message": { "role": "user", "content": "acc" } })).await;
         until(|| {
             has_frame(&proxy_frames, |fr| {
-                fr.text("orig_msg_id").as_deref() == Some(held_acc.as_str())
-                    && fr.text("status").as_deref() == Some("held")
+                fr.text("orig_msg_id") == Some(held_acc.as_str()) && fr.text("status") == Some("held")
             })
             .then_some(())
         })
@@ -1612,8 +1573,7 @@ fn remote_sends_proxy_receipts_and_non_owner_held_decisions() {
         second.set_policy(Policy::Accept).await.unwrap();
         until(|| {
             has_frame(&proxy_frames, |fr| {
-                fr.text("orig_msg_id").as_deref() == Some(held_acc.as_str())
-                    && fr.text("status").as_deref() == Some("delivered")
+                fr.text("orig_msg_id") == Some(held_acc.as_str()) && fr.text("status") == Some("delivered")
             })
             .then_some(())
         })
@@ -1623,8 +1583,7 @@ fn remote_sends_proxy_receipts_and_non_owner_held_decisions() {
         f.transmit(json!({ "type": "user", "from": proxy_inbox.address, "msg_id": held_ref, "session_id": f.thread_id, "message": { "role": "user", "content": "ref" } })).await;
         until(|| {
             has_frame(&proxy_frames, |fr| {
-                fr.text("orig_msg_id").as_deref() == Some(held_ref.as_str())
-                    && fr.text("status").as_deref() == Some("held")
+                fr.text("orig_msg_id") == Some(held_ref.as_str()) && fr.text("status") == Some("held")
             })
             .then_some(())
         })
@@ -1632,8 +1591,7 @@ fn remote_sends_proxy_receipts_and_non_owner_held_decisions() {
         second.set_policy(Policy::Refuse).await.unwrap();
         until(|| {
             has_frame(&proxy_frames, |fr| {
-                fr.text("orig_msg_id").as_deref() == Some(held_ref.as_str())
-                    && fr.text("status").as_deref() == Some("expired")
+                fr.text("orig_msg_id") == Some(held_ref.as_str()) && fr.text("status") == Some("expired")
             })
             .then_some(())
         })
@@ -1704,16 +1662,16 @@ fn exact_local_and_member_references_and_outbox_exact_receipts() {
         .await;
 
         // B2: exact local send succeeds, binds once, writes frame, keeps receipts.
-        let sent = f.bridge.send_reference(&local_ref, Some(&Units::from("exact hello")), false).await.unwrap();
+        let sent = f.bridge.send_reference(&local_ref, Some("exact hello"), false).await.unwrap();
         let id = sent.message_id.unwrap();
         assert_eq!(sent.status.as_deref(), Some("socket-written"));
-        until(|| has_frame(&f.frames, |fr| fr.text("msg_id").as_deref() == Some(id.as_str())).then_some(())).await;
+        until(|| has_frame(&f.frames, |fr| fr.text("msg_id") == Some(id.as_str())).then_some(())).await;
 
         // B3: /clear before write -> target-changed; receipt after /clear still updates.
         f.record_peer(json!({ "entrypoint": "cli", "sessionId": random_uuid() }));
         assert!(
             f.bridge
-                .send_reference(&local_ref, Some(&Units::from("changed")), false)
+                .send_reference(&local_ref, Some("changed"), false)
                 .await
                 .unwrap_err()
                 .to_string()
@@ -1730,7 +1688,7 @@ fn exact_local_and_member_references_and_outbox_exact_receipts() {
         *resolve_mode.borrow_mut() = "expired".into();
         assert!(
             f.bridge
-                .send_reference(&local_ref, Some(&Units::from("exp")), false)
+                .send_reference(&local_ref, Some("exp"), false)
                 .await
                 .unwrap_err()
                 .to_string()
@@ -1739,7 +1697,7 @@ fn exact_local_and_member_references_and_outbox_exact_receipts() {
         *resolve_mode.borrow_mut() = "wrong-pid".into();
         assert!(
             f.bridge
-                .send_reference(&local_ref, Some(&Units::from("wp")), false)
+                .send_reference(&local_ref, Some("wp"), false)
                 .await
                 .unwrap_err()
                 .to_string()
@@ -1748,7 +1706,7 @@ fn exact_local_and_member_references_and_outbox_exact_receipts() {
         *resolve_mode.borrow_mut() = "remote-err".into();
         assert!(
             f.bridge
-                .send_reference(&local_ref, Some(&Units::from("re")), false)
+                .send_reference(&local_ref, Some("re"), false)
                 .await
                 .unwrap_err()
                 .to_string()
@@ -1757,7 +1715,7 @@ fn exact_local_and_member_references_and_outbox_exact_receipts() {
         *resolve_mode.borrow_mut() = "self".into();
         assert!(
             f.bridge
-                .send_reference(&local_ref, Some(&Units::from("me")), false)
+                .send_reference(&local_ref, Some("me"), false)
                 .await
                 .unwrap_err()
                 .to_string()
@@ -1778,32 +1736,24 @@ fn exact_local_and_member_references_and_outbox_exact_receipts() {
         f.record_peer(json!({ "entrypoint": "cli" }));
         let sub = f.bridge.send_reference(&local_ref, None, true).await.unwrap().subscription_id.unwrap();
         until(|| {
-            has_frame(&f.frames, |fr| {
-                fr.kind == FrameKind::NotifyWhenIdle && fr.text("msg_id").as_deref() == Some(sub.as_str())
-            })
-            .then_some(())
+            has_frame(&f.frames, |fr| fr.kind == FrameKind::NotifyWhenIdle && fr.text("msg_id") == Some(sub.as_str()))
+                .then_some(())
         })
         .await;
 
         // B8: member reference -> send-member submitted / not-sent / unknown / idle refused.
         *resolve_mode.borrow_mut() = "member".into();
-        let m1 = f
-            .bridge
-            .send_reference(&member_ref, Some(&Units::from("member hello")), false)
-            .await
-            .unwrap()
-            .message_id
-            .unwrap();
+        let m1 = f.bridge.send_reference(&member_ref, Some("member hello"), false).await.unwrap().message_id.unwrap();
         assert_eq!(find_msg(&f.status(), &m1).unwrap()["status"], "socket-written");
         *member_mode.borrow_mut() = "not-sent".into();
         assert_eq!(
-            f.bridge.send_reference(&member_ref, Some(&Units::from("offline")), false).await.unwrap_err().to_string(),
+            f.bridge.send_reference(&member_ref, Some("offline"), false).await.unwrap_err().to_string(),
             "Offline. Nothing sent (machine-offline)."
         );
         *member_mode.borrow_mut() = "unknown".into();
         assert!(
             f.bridge
-                .send_reference(&member_ref, Some(&Units::from("maybe")), false)
+                .send_reference(&member_ref, Some("maybe"), false)
                 .await
                 .unwrap_err()
                 .to_string()
@@ -1812,7 +1762,7 @@ fn exact_local_and_member_references_and_outbox_exact_receipts() {
         let maybe_id: String = f.db.query_row("SELECT id FROM messages WHERE text='maybe'", [], |r| r.get(0)).unwrap();
         assert!(
             f.bridge
-                .send_reference(&member_ref, Some(&Units::from("idle")), true)
+                .send_reference(&member_ref, Some("idle"), true)
                 .await
                 .unwrap_err()
                 .to_string()
@@ -1962,8 +1912,8 @@ fn flush_idle_sets_unknown_when_can_notify_idle_errors_and_agy_queue_and_phone_i
         f.bridge.set_policy(Policy::Accept).await.unwrap();
         until(|| (f.host.submissions().len() == 1).then_some(())).await;
         // agy does NOT send delivered receipt on release until sync_inputs sees consumption.
-        assert!(!has_frame(&f.frames, |fr| fr.text("orig_msg_id").as_deref() == Some(held_id.as_str())
-            && fr.text("status").as_deref() == Some("delivered")));
+        assert!(!has_frame(&f.frames, |fr| fr.text("orig_msg_id") == Some(held_id.as_str())
+            && fr.text("status") == Some("delivered")));
         let client_id = f.host.submissions()[0].input_id.clone();
         f.host.set_inputs(Inputs {
             latest: LatestInput::None,
@@ -1976,8 +1926,7 @@ fn flush_idle_sets_unknown_when_can_notify_idle_errors_and_agy_queue_and_phone_i
         }
         until(|| {
             has_frame(&f.frames, |fr| {
-                fr.text("orig_msg_id").as_deref() == Some(held_id.as_str())
-                    && fr.text("status").as_deref() == Some("delivered")
+                fr.text("orig_msg_id") == Some(held_id.as_str()) && fr.text("status") == Some("delivered")
             })
             .then_some(())
         })
@@ -2007,8 +1956,7 @@ fn flush_idle_sets_unknown_when_can_notify_idle_errors_and_agy_queue_and_phone_i
         }
         until(|| {
             has_frame(&f.frames, |fr| {
-                fr.text("orig_msg_id").as_deref() == Some(w_id.as_str())
-                    && fr.text("reason").as_deref() == Some(PASTE_UNVERIFIED)
+                fr.text("orig_msg_id") == Some(w_id.as_str()) && fr.text("reason") == Some(PASTE_UNVERIFIED)
             })
             .then_some(())
         })
@@ -2041,7 +1989,7 @@ fn a_write_that_fails_after_a_send_or_delivery_leaves_the_outcome_unknown() {
              BEGIN SELECT RAISE(ABORT, 'database is locked'); END;",
         )
         .unwrap();
-        let err = f.bridge.send_message(&f.peer_id, Some(&Units::from("after-write fail")), false).await.unwrap_err();
+        let err = f.bridge.send_message(&f.peer_id, Some("after-write fail"), false).await.unwrap_err();
         assert!(err.to_string().starts_with("Send outcome unknown for "), "{err}");
         let st: String =
             f.db.query_row("SELECT status FROM messages WHERE text='after-write fail'", [], |r| r.get(0)).unwrap();
@@ -2138,7 +2086,7 @@ fn oldest_messages_table_without_created_at_default_handles_in_and_out_messages(
         until(|| (host.submissions().len() == 1).then_some(())).await;
 
         // One message out.
-        let out = bridge.send_message(&peer_id, Some(&Units::from("reply old schema")), false).await.unwrap();
+        let out = bridge.send_message(&peer_id, Some("reply old schema"), false).await.unwrap();
         assert_eq!(out.status.as_deref(), Some("socket-written"));
         until(|| has_frame(&frames, |fr| fr.kind == FrameKind::User).then_some(())).await;
 
@@ -2271,22 +2219,16 @@ fn send_local_reads_runtime_mode_before_awaiting_outgoing_hops() {
         f.host.0.borrow_mut().inputs_delay_ms = 60;
         let send_bridge = f.bridge.clone();
         let peer_id = f.peer_id.clone();
-        let send_task = tokio::task::spawn_local(async move {
-            send_bridge.send_message(&peer_id, Some(&Units::from("mode check")), false).await
-        });
+        let send_task =
+            tokio::task::spawn_local(
+                async move { send_bridge.send_message(&peer_id, Some("mode check"), false).await },
+            );
         pause(15).await;
         let _ = f.bridge.update_runtime(&Runtime::new("busy", "bypass"), false).unwrap();
         send_task.await.unwrap().unwrap();
         until(|| has_frame(&f.frames, |fr| fr.kind == FrameKind::User).then_some(())).await;
-        let content = f
-            .frames
-            .borrow()
-            .iter()
-            .find(|fr| fr.kind == FrameKind::User)
-            .unwrap()
-            .content()
-            .unwrap()
-            .to_string_lossy();
+        let content =
+            f.frames.borrow().iter().find(|fr| fr.kind == FrameKind::User).unwrap().content().unwrap().to_owned();
         assert!(content.contains("from-mode=\"prompting\""), "expected prompting read before inputs(), got {content}");
         f.close().await;
     });

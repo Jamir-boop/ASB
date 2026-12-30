@@ -10,7 +10,7 @@ use std::rc::Rc;
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use asb_core::js::{self, Lossless, Units};
+use asb_core::js;
 use asb_core::path::{dirname, join};
 use asb_core::platform::{Env, Platform, current_env, home_dir};
 use asb_core::process::{pid_alive, start_text, start_with};
@@ -18,9 +18,8 @@ use asb_core::program::{exit, log_error};
 use asb_core::resume::detach;
 use asb_core::runtime_text::{SystemCall as _, remove_file};
 use asb_core::safe_file::create_private_dir;
-use indexmap::IndexMap;
 use rusqlite::{Connection, OpenFlags, types::ValueRef};
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::process::Command;
 use tokio::sync::oneshot;
@@ -33,7 +32,7 @@ use crate::codex::{app_server_socket, discover_target, read_codex_cwd, watch_cod
 use crate::host::codex_ipc_path;
 use crate::peer::{native_peer, peer_address, peers, remove_receiver_files, remove_stale_receivers};
 use crate::platform::{parse_json, private_directory, process_start, still_runs, user_id};
-use crate::zod::{self, Field, Schema, TextRule, text_of};
+use crate::zod::{self, Field, Schema, TextRule};
 
 /// Subcommand name for the Codex MCP server (`asb codex-mcp`).
 pub const CODEX_MCP_COMMAND: &str = "codex-mcp";
@@ -83,10 +82,10 @@ pub fn parse_hook_event(raw: &str) -> io::Result<HookEvent> {
     let json = parse_json(raw)?;
     let parsed = event_schema().parse(Some(&json))?;
     Ok(HookEvent {
-        session_id: text_of(&parsed, "session_id").unwrap_or_default(),
-        cwd: text_of(&parsed, "cwd").unwrap_or_default(),
-        hook_event_name: text_of(&parsed, "hook_event_name").unwrap_or_default(),
-        generation: text_of(&parsed, "generation"),
+        session_id: parsed["session_id"].as_str().unwrap_or_default().to_owned(),
+        cwd: parsed["cwd"].as_str().unwrap_or_default().to_owned(),
+        hook_event_name: parsed["hook_event_name"].as_str().unwrap_or_default().to_owned(),
+        generation: parsed["generation"].as_str().map(str::to_owned),
     })
 }
 
@@ -316,8 +315,8 @@ fn detach_receiver_stdio(close_stdin: bool) {
     }
 }
 
-fn write_readiness_line(payload: &Lossless) -> io::Result<()> {
-    let mut line = js::stringify_lossless(payload);
+fn write_readiness_line(payload: &Value) -> io::Result<()> {
+    let mut line = js::stringify(payload);
     line.push('\n');
     let mut out = io::stdout().lock();
     out.write_all(line.as_bytes())?;
@@ -490,7 +489,7 @@ pub async fn run_receiver_process(env: Env, platform: Platform) -> ! {
                 return Err(io::Error::other("Session starter disconnected before readiness"));
             }
             state.ready.set(true);
-            let send_res = write_readiness_line(&Lossless::from(json!({ "ready": true })));
+            let send_res = write_readiness_line(&json!({ "ready": true }));
             detach_receiver_stdio(true);
             state.startup_settled.set(true);
             if send_res.is_err() {
@@ -502,7 +501,7 @@ pub async fn run_receiver_process(env: Env, platform: Platform) -> ! {
 
         if let Err(err) = startup {
             if !state.starter_gone.get() {
-                let _ = write_readiness_line(&Lossless::from(json!({ "error": err.to_string() })));
+                let _ = write_readiness_line(&json!({ "error": err.to_string() }));
                 detach_receiver_stdio(true);
             }
             state.startup_settled.set(true);
@@ -619,12 +618,8 @@ async fn launch_receiver(event: &HookEvent, generation: &str, env: &Env) -> io::
     let mut child_stdin = child.stdin.take().ok_or_else(|| io::Error::other("Missing receiver stdin"))?;
     let child_stdout = child.stdout.take().ok_or_else(|| io::Error::other("Missing receiver stdout"))?;
 
-    let mut payload = IndexMap::new();
-    payload.insert("session_id".into(), Units::from(event.session_id.as_str()).into());
-    payload.insert("cwd".into(), Units::from(event.cwd.as_str()).into());
-    payload.insert("hook_event_name".into(), Units::from(event.hook_event_name.as_str()).into());
-    payload.insert("generation".into(), Units::from(generation).into());
-    let mut line = js::stringify_lossless(&Lossless::Object(payload));
+    let mut line = js::stringify(&json!({ "session_id": event.session_id, "cwd": event.cwd,
+        "hook_event_name": event.hook_event_name, "generation": generation }));
     line.push('\n');
 
     let died = || io::Error::other("Receiver exited before readiness");
@@ -641,8 +636,8 @@ async fn launch_receiver(event: &HookEvent, generation: &str, env: &Env) -> io::
         Ok(Ok(reply)) if reply.is_empty() => Err(died()),
         Ok(Ok(reply)) => match parse_json(&reply).ok().and_then(|raw| readiness_schema().fit(&raw)) {
             None => Err(io::Error::other("Invalid receiver readiness")),
-            Some(message) if message.get("ready") == Some(&Lossless::Bool(true)) => Ok(()),
-            Some(message) => Err(io::Error::other(text_of(&message, "error").unwrap_or_default())),
+            Some(message) if message["ready"] == true => Ok(()),
+            Some(message) => Err(io::Error::other(message["error"].as_str().unwrap_or_default())),
         },
     };
 
@@ -714,13 +709,10 @@ pub async fn revive(probe_timeout_ms: u64, env: &Env, platform: Platform) -> i32
         let Some(stem) = file.strip_suffix(".sqlite") else {
             continue;
         };
-        let Some(Lossless::String(id_units)) = uuid_schema.fit(&Units::from(stem).into()) else {
-            continue;
-        };
-        let thread_id = id_units.to_string_lossy();
-        if file != format!("{thread_id}.sqlite") {
+        if uuid_schema.fit(&stem.into()).is_none() {
             continue;
         }
+        let thread_id = stem.to_owned();
         let db_path = join(&[&paths.state_dir, &file]);
         let inspect: rusqlite::Result<(bool, Option<StateCandidate>)> = (|| {
             let db = Connection::open_with_flags(

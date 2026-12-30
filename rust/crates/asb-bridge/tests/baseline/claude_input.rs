@@ -8,7 +8,6 @@ use std::rc::Rc;
 use asb_bridge::claude_input::{
     ClaudeInputDeps, ClaudeNativeOutcome, DupFds, WriteSyncFn, claude_input_line, deliver_claude_native_with_deps,
 };
-use asb_core::js::Units;
 use asb_core::platform::Platform;
 
 use crate::support::run as run_local;
@@ -68,7 +67,7 @@ fn deliver_claude_native_tty_route_builds_kitty_and_tmux_commands_with_raw_phone
             Box::pin(async { Ok(String::new()) })
         });
         let outcome =
-            deliver_claude_native_with_deps(4242, None, Units::from("/exit\tok"), always_true(), &deps).await.unwrap();
+            deliver_claude_native_with_deps(4242, None, "/exit\tok".to_owned(), always_true(), &deps).await.unwrap();
         assert_eq!(outcome, ClaudeNativeOutcome::Sent);
         assert_eq!(
             *kitty_calls.borrow(),
@@ -122,7 +121,7 @@ fn deliver_claude_native_tty_route_builds_kitty_and_tmux_commands_with_raw_phone
             Box::pin(async { Ok(String::new()) })
         });
         let tmux_outcome =
-            deliver_claude_native_with_deps(4243, None, Units::from("!echo hi"), always_true(), &tdeps).await.unwrap();
+            deliver_claude_native_with_deps(4243, None, "!echo hi".to_owned(), always_true(), &tdeps).await.unwrap();
         assert_eq!(tmux_outcome, ClaudeNativeOutcome::Sent);
         let calls = tmux_calls.borrow();
         let name = &calls[0].1[2];
@@ -172,32 +171,30 @@ fn deliver_claude_native_checks_recheck_before_writing_and_falls_back_on_unsuppo
             Box::pin(async { Ok(String::new()) })
         });
         assert_eq!(
-            deliver_claude_native_with_deps(4242, None, Units::from("hi"), always_false(), &deps).await.unwrap(),
+            deliver_claude_native_with_deps(4242, None, "hi".to_owned(), always_false(), &deps).await.unwrap(),
             ClaudeNativeOutcome::TargetChanged
         );
         assert!(calls.borrow().is_empty());
 
         let mac_deps = stub_deps(Platform::MacOs);
         assert_eq!(
-            deliver_claude_native_with_deps(4242, None, Units::from("hi"), always_true(), &mac_deps).await.unwrap(),
+            deliver_claude_native_with_deps(4242, None, "hi".to_owned(), always_true(), &mac_deps).await.unwrap(),
             ClaudeNativeOutcome::Fallback
         );
         let win_deps = stub_deps(Platform::Windows);
         assert_eq!(
-            deliver_claude_native_with_deps(4242, None, Units::from("hi"), always_true(), &win_deps).await.unwrap(),
+            deliver_claude_native_with_deps(4242, None, "hi".to_owned(), always_true(), &win_deps).await.unwrap(),
             ClaudeNativeOutcome::Fallback
         );
 
         assert_eq!(
-            deliver_claude_native_with_deps(4242, None, Units::from("\x00\x07"), always_true(), &deps).await.unwrap(),
+            deliver_claude_native_with_deps(4242, None, "\x00\x07".to_owned(), always_true(), &deps).await.unwrap(),
             ClaudeNativeOutcome::Fallback
         );
         assert!(calls.borrow().is_empty());
 
         assert_eq!(
-            deliver_claude_native_with_deps(4242, None, Units::from("a".repeat(6001).as_str()), always_true(), &deps)
-                .await
-                .unwrap(),
+            deliver_claude_native_with_deps(4242, None, "a".repeat(6001), always_true(), &deps).await.unwrap(),
             ClaudeNativeOutcome::Sent
         );
         assert!(!calls.borrow().is_empty());
@@ -216,7 +213,7 @@ fn deliver_claude_native_checks_recheck_before_writing_and_falls_back_on_unsuppo
             })
         });
         assert_eq!(
-            deliver_claude_native_with_deps(4242, None, Units::from("hi"), always_true(), &plain_tty).await.unwrap(),
+            deliver_claude_native_with_deps(4242, None, "hi".to_owned(), always_true(), &plain_tty).await.unwrap(),
             ClaudeNativeOutcome::Fallback
         );
 
@@ -239,7 +236,7 @@ fn deliver_claude_native_checks_recheck_before_writing_and_falls_back_on_unsuppo
             Rc::new(|p| Box::pin(async move { Ok(if p == "/proc" { vec!["99".into()] } else { vec!["5".into()] }) }));
         sock_deps.pidfd_get_fd = Rc::new(|_, _| None);
         assert_eq!(
-            deliver_claude_native_with_deps(4242, None, Units::from("hi"), always_true(), &sock_deps).await.unwrap(),
+            deliver_claude_native_with_deps(4242, None, "hi".to_owned(), always_true(), &sock_deps).await.unwrap(),
             ClaudeNativeOutcome::Fallback
         );
         assert_eq!(*ss_calls.borrow(), vec![vec!["ss".to_owned(), "-xH".to_owned()]]);
@@ -265,7 +262,7 @@ fn deliver_claude_native_checks_recheck_before_writing_and_falls_back_on_unsuppo
             })
         });
         assert_eq!(
-            deliver_claude_native_with_deps(4242, None, Units::from("hi"), always_true(), &tmux_err).await.unwrap(),
+            deliver_claude_native_with_deps(4242, None, "hi".to_owned(), always_true(), &tmux_err).await.unwrap(),
             ClaudeNativeOutcome::Fallback
         );
         assert_eq!(*tmux_calls.borrow(), vec!["set-buffer", "paste-buffer", "delete-buffer"]);
@@ -287,15 +284,13 @@ fn deliver_claude_native_writes_the_whole_line_through_short_writes() {
             ch.borrow_mut().push(data[..take].to_vec());
             Ok(take)
         });
-        let outcome = deliver_claude_native_with_deps(4242, None, Units::from(text.as_str()), always_true(), &deps)
-            .await
-            .unwrap();
+        let outcome = deliver_claude_native_with_deps(4242, None, text.to_owned(), always_true(), &deps).await.unwrap();
         assert_eq!(outcome, ClaudeNativeOutcome::Sent);
         let list = chunks.borrow();
         assert!(list.len() > 1);
         assert!(list.iter().map(Vec::len).max().unwrap() <= 1000);
         let joined: Vec<u8> = list.iter().flatten().copied().collect();
-        assert_eq!(String::from_utf8(joined).unwrap(), claude_input_line(&Units::from(text.as_str())));
+        assert_eq!(String::from_utf8(joined).unwrap(), claude_input_line(&text));
     });
 }
 
@@ -319,8 +314,8 @@ fn a_line_waits_for_a_full_input_and_the_line_of_another_message_does_not_come_i
             written.extend_from_slice(&data[..take]);
             Ok(take)
         });
-        let texts = ["a", "b"].map(|text| Units::from(text.repeat(3000).as_str()));
-        let send = |text: &Units| deliver_claude_native_with_deps(4242, None, text.clone(), always_true(), &deps);
+        let texts = ["a", "b"].map(|text| text.repeat(3000));
+        let send = |text: &str| deliver_claude_native_with_deps(4242, None, text.to_owned(), always_true(), &deps);
         let (first, second) = tokio::join!(send(&texts[0]), send(&texts[1]));
         assert_eq!([first.unwrap(), second.unwrap()], [ClaudeNativeOutcome::Sent; 2]);
         assert_eq!(String::from_utf8(written.take()).unwrap(), texts.map(|text| claude_input_line(&text)).concat());
@@ -355,9 +350,9 @@ fn a_desktop_session_gets_its_message_whatever_its_command_line_says() {
                 copy.borrow_mut().extend_from_slice(data);
                 Ok(data.len())
             });
-            let text = Units::from("hi");
+            let text = "hi".to_owned();
             let outcome =
-                deliver_claude_native_with_deps(4242, entrypoint, text.clone(), always_true(), &deps).await.unwrap();
+                deliver_claude_native_with_deps(4242, entrypoint, text.to_owned(), always_true(), &deps).await.unwrap();
             assert_eq!(outcome, wanted, "{command:?} {entrypoint:?}");
             let line = if wanted == ClaudeNativeOutcome::Sent { claude_input_line(&text) } else { String::new() };
             assert_eq!(String::from_utf8(written.take()).unwrap(), line);
@@ -394,11 +389,11 @@ fn deliver_claude_native_never_falls_back_after_the_first_byte_or_command_went_o
         // A desktop session can also run in kitty, with `claude --resume`.
         for entrypoint in [None, Some("cli"), Some("claude-desktop-3p")] {
             let kitty = make_kitty(false);
-            let outcome = deliver_claude_native_with_deps(4242, entrypoint, Units::from("hi"), always_true(), &kitty);
+            let outcome = deliver_claude_native_with_deps(4242, entrypoint, "hi".to_owned(), always_true(), &kitty);
             assert_eq!(outcome.await.unwrap(), ClaudeNativeOutcome::Sent, "{entrypoint:?}");
         }
         assert_eq!(
-            deliver_claude_native_with_deps(4242, None, Units::from("hi"), always_true(), &make_kitty(true))
+            deliver_claude_native_with_deps(4242, None, "hi".to_owned(), always_true(), &make_kitty(true))
                 .await
                 .unwrap(),
             ClaudeNativeOutcome::Fallback
@@ -420,15 +415,7 @@ fn deliver_claude_native_never_falls_back_after_the_first_byte_or_command_went_o
             Ok(data.len().min(1000))
         });
         assert_eq!(
-            deliver_claude_native_with_deps(
-                4242,
-                None,
-                Units::from("y".repeat(3000).as_str()),
-                always_true(),
-                &pipe_after
-            )
-            .await
-            .unwrap(),
+            deliver_claude_native_with_deps(4242, None, "y".repeat(3000), always_true(), &pipe_after).await.unwrap(),
             ClaudeNativeOutcome::Sent
         );
 
@@ -438,7 +425,7 @@ fn deliver_claude_native_never_falls_back_after_the_first_byte_or_command_went_o
         pipe_first.open_sync = Rc::new(|_| Ok(77));
         pipe_first.write_sync = Rc::new(|_, _| Err(io::Error::from(io::ErrorKind::WouldBlock)));
         assert_eq!(
-            deliver_claude_native_with_deps(4242, None, Units::from("hi"), always_true(), &pipe_first).await.unwrap(),
+            deliver_claude_native_with_deps(4242, None, "hi".to_owned(), always_true(), &pipe_first).await.unwrap(),
             ClaudeNativeOutcome::Fallback
         );
 
@@ -463,7 +450,7 @@ fn deliver_claude_native_never_falls_back_after_the_first_byte_or_command_went_o
             })
         });
         assert_eq!(
-            deliver_claude_native_with_deps(4242, None, Units::from("hi"), always_true(), &tmux_enter_fail)
+            deliver_claude_native_with_deps(4242, None, "hi".to_owned(), always_true(), &tmux_enter_fail)
                 .await
                 .unwrap(),
             ClaudeNativeOutcome::Sent
@@ -543,7 +530,7 @@ fn deliver_claude_native_tty_route_pastes_through_the_pty_master_of_any_other_te
     run_local(async {
         let f = pty_fixture(None, None, None, Some(DupFds { pidfd: 50, dup_fd: 51 }), None);
         assert_eq!(
-            deliver_claude_native_with_deps(4242, None, Units::from("line one\r\nline\ttwo"), always_true(), &f.deps)
+            deliver_claude_native_with_deps(4242, None, "line one\r\nline\ttwo".to_owned(), always_true(), &f.deps)
                 .await
                 .unwrap(),
             ClaudeNativeOutcome::Sent
@@ -556,7 +543,7 @@ fn deliver_claude_native_tty_route_pastes_through_the_pty_master_of_any_other_te
 
         let esc = pty_fixture(None, None, None, Some(DupFds { pidfd: 50, dup_fd: 51 }), None);
         assert_eq!(
-            deliver_claude_native_with_deps(4242, None, Units::from("a\x1b[201~b"), always_true(), &esc.deps)
+            deliver_claude_native_with_deps(4242, None, "a\x1b[201~b".to_owned(), always_true(), &esc.deps)
                 .await
                 .unwrap(),
             ClaudeNativeOutcome::Sent
@@ -580,7 +567,7 @@ fn deliver_claude_native_pty_route_writes_nothing_when_it_is_not_possible_or_not
         ];
         for f in cases {
             assert_eq!(
-                deliver_claude_native_with_deps(4242, None, Units::from("hi"), always_true(), &f.deps).await.unwrap(),
+                deliver_claude_native_with_deps(4242, None, "hi".to_owned(), always_true(), &f.deps).await.unwrap(),
                 ClaudeNativeOutcome::Fallback
             );
             assert!(f.writes.borrow().is_empty());
@@ -588,9 +575,7 @@ fn deliver_claude_native_pty_route_writes_nothing_when_it_is_not_possible_or_not
 
         let changed = pty_fixture(None, None, None, ok_fds, None);
         assert_eq!(
-            deliver_claude_native_with_deps(4242, None, Units::from("hi"), always_false(), &changed.deps)
-                .await
-                .unwrap(),
+            deliver_claude_native_with_deps(4242, None, "hi".to_owned(), always_false(), &changed.deps).await.unwrap(),
             ClaudeNativeOutcome::TargetChanged
         );
         assert!(changed.writes.borrow().is_empty());
@@ -624,9 +609,7 @@ fn deliver_claude_native_pty_route_waits_for_a_full_pty_and_never_presses_enter_
         );
         let text = "z".repeat(3000);
         assert_eq!(
-            deliver_claude_native_with_deps(4242, None, Units::from(text.as_str()), always_true(), &waited.deps)
-                .await
-                .unwrap(),
+            deliver_claude_native_with_deps(4242, None, text.to_owned(), always_true(), &waited.deps).await.unwrap(),
             ClaudeNativeOutcome::Sent
         );
         assert_eq!(parts.borrow().join(""), format!("\x1b[200~{text}\x1b[201~\r"));
@@ -649,9 +632,7 @@ fn deliver_claude_native_pty_route_waits_for_a_full_pty_and_never_presses_enter_
             })),
         );
         assert_eq!(
-            deliver_claude_native_with_deps(4242, None, Units::from(text.as_str()), always_true(), &broken.deps)
-                .await
-                .unwrap(),
+            deliver_claude_native_with_deps(4242, None, text.to_owned(), always_true(), &broken.deps).await.unwrap(),
             ClaudeNativeOutcome::Sent
         );
         assert_eq!(
@@ -667,7 +648,7 @@ fn deliver_claude_native_recheck_errors_propagate_outside_try_and_fallback_insid
         let mut pipe = stub_deps(Platform::Linux);
         pipe.readlink = Rc::new(|_| Box::pin(async { Ok("pipe:[1]".to_owned()) }));
         pipe.read_file = Rc::new(|_| Box::pin(async { Ok("claude\0--input-format\0stream-json\0".to_owned()) }));
-        assert!(deliver_claude_native_with_deps(4242, None, Units::from("hi"), always_err(), &pipe).await.is_err());
+        assert!(deliver_claude_native_with_deps(4242, None, "hi".to_owned(), always_err(), &pipe).await.is_err());
 
         let mut kitty = stub_deps(Platform::Linux);
         kitty.readlink = Rc::new(|_| Box::pin(async { Ok("/dev/pts/3".to_owned()) }));
@@ -680,7 +661,7 @@ fn deliver_claude_native_recheck_errors_propagate_outside_try_and_fallback_insid
                 })
             })
         });
-        assert!(deliver_claude_native_with_deps(4242, None, Units::from("hi"), always_err(), &kitty).await.is_err());
+        assert!(deliver_claude_native_with_deps(4242, None, "hi".to_owned(), always_err(), &kitty).await.is_err());
 
         let mut tmux = stub_deps(Platform::Linux);
         tmux.readlink = Rc::new(|_| Box::pin(async { Ok("/dev/pts/4".to_owned()) }));
@@ -693,7 +674,7 @@ fn deliver_claude_native_recheck_errors_propagate_outside_try_and_fallback_insid
                 })
             })
         });
-        assert!(deliver_claude_native_with_deps(4242, None, Units::from("hi"), always_err(), &tmux).await.is_err());
+        assert!(deliver_claude_native_with_deps(4242, None, "hi".to_owned(), always_err(), &tmux).await.is_err());
 
         let closed: Rc<RefCell<Vec<i32>>> = Rc::new(RefCell::new(Vec::new()));
         let cl = Rc::clone(&closed);
@@ -710,14 +691,14 @@ fn deliver_claude_native_recheck_errors_propagate_outside_try_and_fallback_insid
         sock.pidfd_get_fd = Rc::new(|_, _| Some(DupFds { pidfd: 50, dup_fd: 51 }));
         sock.close_sync = Rc::new(move |fd| cl.borrow_mut().push(fd));
         assert_eq!(
-            deliver_claude_native_with_deps(4242, None, Units::from("hi"), always_err(), &sock).await.unwrap(),
+            deliver_claude_native_with_deps(4242, None, "hi".to_owned(), always_err(), &sock).await.unwrap(),
             ClaudeNativeOutcome::Fallback
         );
         assert_eq!(*closed.borrow(), vec![51, 50]);
 
         let pty = pty_fixture(None, None, None, Some(DupFds { pidfd: 50, dup_fd: 51 }), None);
         assert_eq!(
-            deliver_claude_native_with_deps(4242, None, Units::from("hi"), always_err(), &pty.deps).await.unwrap(),
+            deliver_claude_native_with_deps(4242, None, "hi".to_owned(), always_err(), &pty.deps).await.unwrap(),
             ClaudeNativeOutcome::Fallback
         );
         assert!(pty.writes.borrow().is_empty());

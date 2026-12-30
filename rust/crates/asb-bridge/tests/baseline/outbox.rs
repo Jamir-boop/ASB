@@ -14,7 +14,7 @@ use asb_bridge::peer::{
     peers, register, remove_receiver_files, remove_stale_receivers, send_frames, socket_path, user_frame,
 };
 use asb_bridge::platform::{outbox_path, process_start};
-use asb_core::js::{self, Lossless};
+use asb_core::js;
 use asb_core::platform::Platform;
 use asb_core::process::random_uuid;
 use serde_json::{Value, json};
@@ -143,8 +143,7 @@ impl Pair {
     }
 
     async fn ask(&self, request: Value) -> Value {
-        let request = Lossless::from(request);
-        request_receiver(&self.config_dir, &self.receiver.process(), &request, None, false).await.unwrap().to_value()
+        request_receiver(&self.config_dir, &self.receiver.process(), &request, None, false).await.unwrap()
     }
 
     async fn close(&self) {
@@ -167,7 +166,7 @@ fn registered_task_names_follow_the_latest_codex_title_home_prefix_and_folder_fa
         let name = async |home: &str| {
             let identity = identity(std::process::id(), home);
             let registration = register(&root, &id, &own_inbox.address, &root, "idle", None, identity).await.unwrap();
-            let name = find_peer(&root, &id).unwrap().name.to_string_lossy();
+            let name = find_peer(&root, &id).unwrap().name;
             registration.close().unwrap();
             name
         };
@@ -219,9 +218,7 @@ fn a_row_keeps_its_name_while_its_base_holds_and_a_rename_needs_no_new_status() 
         own.name_base = Some(Rc::new(move |_, _| next.borrow().clone()));
         own.entrypoint = Some("pi-asb-bridge".into());
         own.extra =
-            [("opencodeSessionId".into(), Lossless::from(json!("ses_x"))), ("cwd".into(), json!("/other").into())]
-                .into_iter()
-                .collect();
+            [("opencodeSessionId".into(), json!("ses_x")), ("cwd".into(), json!("/other"))].into_iter().collect();
         let id = &f.receiver.session_id;
         let registration = register(&f.config_dir, id, &f.address, &f.root, "idle", None, own).await.unwrap();
         let end = &id[id.len() - 2..];
@@ -241,20 +238,20 @@ fn a_row_keeps_its_name_while_its_base_holds_and_a_rename_needs_no_new_status() 
         f.record(json!({ "name": format!("pi-two-{end}") }));
         base.replace("pi-two".into());
         registration.update("idle", false).unwrap();
-        assert_eq!(row().name, (&*format!("pi-one-{end}")).into());
+        assert_eq!(row().name, format!("pi-one-{end}"));
         registration.update("idle", true).unwrap();
         // The peer has the short name already.
-        assert_eq!(row().name, (&*format!("pi-two-{}", &id[id.len() - 4..])).into());
+        assert_eq!(row().name, format!("pi-two-{}", &id[id.len() - 4..]));
         base.replace("user".into());
         registration.update("busy", false).unwrap();
-        assert_eq!((row().name, row().status), ((&*format!("peer-user-{end}")).into(), "busy".into()));
+        assert_eq!((row().name, row().status), (format!("peer-user-{end}"), "busy".to_owned()));
         // The status that is in the memory after a failed write is not written again.
         let sessions = format!("{}/sessions", f.config_dir);
         asb_core::safe_file::set_mode(&sessions, 0o500).unwrap();
         assert_eq!(registration.update("idle", false).unwrap_err().kind(), std::io::ErrorKind::PermissionDenied);
         asb_core::safe_file::set_mode(&sessions, 0o700).unwrap();
         registration.update("idle", false).unwrap();
-        assert_eq!(row().status, "busy".into());
+        assert_eq!(row().status, "busy");
         write(
             &format!("{sessions}/{}.json", std::process::id()),
             &json!({ "sessionId": random_uuid(), "procStart": "1" }),
@@ -359,7 +356,7 @@ fn desktop_registry_parsing_keeps_host_session_id_and_bindings_accept_only_local
         let host = format!("local_{}", random_uuid());
         f.record(json!({ "entrypoint": "claude-desktop-3p", "hostSessionId": host }));
         assert_eq!(f.peer().host_session_id.as_ref(), Some(&host));
-        let parse = |host: Value| Binding::parse(&f.binding(&random_uuid(), json!({ "hostSessionId": host })).into());
+        let parse = |host: Value| Binding::parse(&f.binding(&random_uuid(), json!({ "hostSessionId": host })));
         assert_eq!(parse(json!(host)).unwrap().host_session_id, Some(host.clone()));
         for wrong in [
             json!(""),
@@ -389,12 +386,11 @@ fn desktop_bound_peer_and_send_bound_reject_another_or_missing_host_id_before_th
         let f = pair().await;
         let host = format!("local_{}", random_uuid());
         let msg_id = random_uuid();
-        let binding = Binding::parse(&f.binding(&msg_id, json!({ "hostSessionId": host })).into()).unwrap();
+        let binding = Binding::parse(&f.binding(&msg_id, json!({ "hostSessionId": host }))).unwrap();
         let sender =
             Sender { address: &f.address, name: "test", session_id: &random_uuid(), mode: "prompting", token: None };
-        let frames = [user_frame(&f.peer_id, &sender, &msg_id, &"host check".into(), &[])];
-        let send =
-            async |frames: &[Lossless], open: bool| send_bound(&f.config_dir, &binding, frames, &|| Ok(open)).await;
+        let frames = [user_frame(&f.peer_id, &sender, &msg_id, "host check", &[])];
+        let send = async |frames: &[Value], open: bool| send_bound(&f.config_dir, &binding, frames, &|| Ok(open)).await;
         let bound = || bound_peer(&f.config_dir, &binding).unwrap();
         f.record(json!({ "entrypoint": "claude-desktop", "hostSessionId": host }));
         assert_eq!(bound().unwrap().host_session_id.as_ref(), Some(&host));
@@ -414,7 +410,7 @@ fn desktop_bound_peer_and_send_bound_reject_another_or_missing_host_id_before_th
         let stopped = "The receiver of this task stopped before the write. Nothing sent (receiver-stopped).";
         assert_eq!(refused(send(&frames, false).await), (stopped.into(), Some("receiver-stopped")));
         // Another message ID, another session, a frame of no known form, and no frame.
-        let with = |change: Value| Lossless::from(merged(frames[0].to_value(), &change));
+        let with = |change: Value| merged(frames[0].clone(), &change);
         for wrong in [
             vec![with(json!({ "msg_id": random_uuid() }))],
             vec![frames[0].clone(), with(json!({ "session_id": random_uuid() }))],
@@ -426,12 +422,12 @@ fn desktop_bound_peer_and_send_bound_reject_another_or_missing_host_id_before_th
         pause(50).await;
         assert_eq!(f.frames.borrow().len(), 1);
         // A binding without the new key keeps the old behavior.
-        let old = Binding::parse(&f.binding(&random_uuid(), json!({})).into()).unwrap();
+        let old = Binding::parse(&f.binding(&random_uuid(), json!({}))).unwrap();
         assert!(bound_peer(&f.config_dir, &old).unwrap().is_some());
         // A phone frame needs a receiver that takes it.
         let msg_id = binding.msg_id.clone();
         let phone = json!({ "msgV": 1, "type": "phone-input", "msg_id": msg_id, "from": f.address, "session_id": f.peer_id, "text": "x" });
-        let phone = [Lossless::from(phone)];
+        let phone = [phone];
         assert_eq!(refused(send(&phone, true).await).1, Some("target-changed"));
         f.record(json!({ "hostSessionId": host, "entrypoint": "codex-asb-bridge", "peerFeatures": ["phone-input"] }));
         assert!(send(&phone, true).await.unwrap());
@@ -469,8 +465,8 @@ fn the_outbox_refuses_a_bound_request_with_any_changed_field_and_applies_an_exac
         assert_eq!(f.frames.borrow().len(), 0);
         assert_eq!(ask(json!({})).await, json!({ "written": true }));
 
-        let binding = Binding::parse(&f.binding(&msg_id, json!({})).into()).unwrap();
-        let frames = [Lossless::from(message.clone())];
+        let binding = Binding::parse(&f.binding(&msg_id, json!({}))).unwrap();
+        let frames = [message.clone()];
         assert!(send_bound_via_receiver(&f.config_dir, &f.receiver, &binding, &frames).await.unwrap());
         assert!(send_via_receiver(&f.config_dir, &f.receiver, &f.peer(), &frames).await.unwrap());
         f.handlers.is_closing.set(true);
@@ -527,8 +523,8 @@ fn an_exhausted_burst_is_a_refusal_with_no_byte_and_a_held_message_gives_its_tok
     run(async {
         let f = pair().await;
         let peer = f.peer();
-        let messages: Vec<Lossless> = (0..30).map(|index| f.message(&format!("message {index}")).into()).collect();
-        let send = async |frames: &[Lossless]| send_frames(&f.config_dir, &peer, frames, SendOptions::default()).await;
+        let messages: Vec<Value> = (0..30).map(|index| f.message(&format!("message {index}"))).collect();
+        let send = async |frames: &[Value]| send_frames(&f.config_dir, &peer, frames, SendOptions::default()).await;
         // One message too many takes no token.
         let many = [&messages[..], &messages[..1]].concat();
         assert!(refused(send(&many).await).0.contains("Nothing sent"));
@@ -544,7 +540,7 @@ fn an_exhausted_burst_is_a_refusal_with_no_byte_and_a_held_message_gives_its_tok
         assert!(send(&messages[..1]).await.is_err());
         // A control frame needs none.
         let notice = json!({ "msgV": 1, "type": "control", "from": f.address, "action": "notify_when_idle", "msg_id": random_uuid() });
-        assert!(send(&[notice.into()]).await.unwrap());
+        assert!(send(&[notice]).await.unwrap());
         until(|| (f.frames.borrow().len() == 32).then_some(())).await;
         // A send that ends before its first byte gives the token back.
         account_receipt(&peer, "held", "socket-written");
@@ -563,7 +559,7 @@ fn can_write_errors_abort_before_first_byte_and_return_budget() {
     run(async {
         let f = pair().await;
         let peer = f.peer();
-        let messages: Vec<Lossless> = (0..30).map(|index| f.message(&format!("burst {index}")).into()).collect();
+        let messages: Vec<Value> = (0..30).map(|index| f.message(&format!("burst {index}"))).collect();
         // Exhaust 30 tokens, return 1 token via a held receipt, then fail can_write 3 times.
         assert!(send_frames(&f.config_dir, &peer, &messages, SendOptions::default()).await.unwrap());
         until(|| (f.frames.borrow().len() == 30).then_some(())).await;
@@ -596,10 +592,10 @@ fn can_write_errors_abort_before_first_byte_and_return_budget() {
         // send_bound refuses with target-changed and writes nothing when can_write fails.
         account_receipt(&peer, "held", "socket-written");
         let msg_id = random_uuid();
-        let binding = Binding::parse(&f.binding(&msg_id, json!({})).into()).unwrap();
+        let binding = Binding::parse(&f.binding(&msg_id, json!({}))).unwrap();
         let sender =
             Sender { address: &f.address, name: "test", session_id: &random_uuid(), mode: "prompting", token: None };
-        let bound_frames = [user_frame(&f.peer_id, &sender, &msg_id, &"bound fail".into(), &[])];
+        let bound_frames = [user_frame(&f.peer_id, &sender, &msg_id, "bound fail", &[])];
         let result =
             send_bound(&f.config_dir, &binding, &bound_frames, &|| Err(io::Error::other("database is locked"))).await;
         assert_eq!(

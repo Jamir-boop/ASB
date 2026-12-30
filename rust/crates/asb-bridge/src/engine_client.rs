@@ -9,7 +9,7 @@ use std::net::Ipv4Addr;
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use asb_core::js::{self, Lossless, Units};
+use asb_core::js;
 use asb_core::path::{is_absolute, join, win32};
 use asb_core::platform::{Env, Platform, env_text};
 use asb_core::process::pid_alive;
@@ -21,7 +21,7 @@ use hyper::client::conn::http1::handshake;
 use hyper::{Method, Request};
 use hyper_util::rt::TokioIo;
 use indexmap::IndexMap;
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::net::TcpSocket;
 use tokio::task::JoinSet;
 use tokio::time::timeout;
@@ -29,7 +29,7 @@ use tokio::time::timeout;
 use crate::abort::{AbortSignal, timed_out};
 use crate::outbound::reference_schema;
 use crate::platform::{owned_json, parse_json, private_directory, user_id};
-use crate::zod::{self, Field, NumberRule, Schema, TextRule, list_of, number_of, pattern, text_of, units_of};
+use crate::zod::{self, Field, NumberRule, Schema, TextRule, list_of, pattern};
 
 const MAX_REPLY_BYTES: usize = 1024 * 1024;
 /// The status of a reply that is not 200. `approval` ends its wait for it.
@@ -75,12 +75,12 @@ fn folder_runtime(folder: &str, platform: Platform) -> Option<EngineRuntime> {
         }
     }
     let runtime = RUNTIME.fit(&owned_json(&file, 4096, platform).ok()?)?;
-    let pid = number_of(&runtime, "pid")? as u32;
+    let pid = runtime["pid"].as_f64()? as u32;
     pid_alive(pid).then_some(())?;
     Some(EngineRuntime {
         pid,
-        port: number_of(&runtime, "port")? as u16,
-        source_token: text_of(&runtime, "sourceToken")?,
+        port: runtime["port"].as_f64()? as u16,
+        source_token: runtime["sourceToken"].as_str()?.to_owned(),
     })
 }
 
@@ -110,14 +110,14 @@ pub fn engine_runtime(env: &Env, platform: Platform) -> Option<EngineRuntime> {
 #[derive(Clone, Copy, Default)]
 pub struct EngineRequest<'a> {
     pub is_post: bool,
-    pub body: Option<&'a Lossless>,
+    pub body: Option<&'a Value>,
     /// The time for the request and the reply; 12 s for a send of the relay, and 2 s for each other one when it is `None`.
     pub timeout: Option<Duration>,
     pub signal: Option<&'a AbortSignal>,
 }
 
 /// The JSON of a 200 reply.
-pub async fn engine_request(runtime: &EngineRuntime, route: &str, request: EngineRequest<'_>) -> io::Result<Lossless> {
+pub async fn engine_request(runtime: &EngineRuntime, route: &str, request: EngineRequest<'_>) -> io::Result<Value> {
     let is_send = request.is_post && route == "/api/relay/send";
     let limit = request.timeout.unwrap_or(Duration::from_secs(if is_send { 12 } else { 2 }));
     let aborted = async {
@@ -157,7 +157,7 @@ async fn exchange(runtime: &EngineRuntime, route: &str, request: &EngineRequest<
     let mut tasks = JoinSet::new();
     tasks.spawn(connection);
     let origin = format!("http://127.0.0.1:{}", runtime.port);
-    let body = request.body.map(js::stringify_lossless).unwrap_or_default();
+    let body = request.body.map(js::stringify).unwrap_or_default();
     // The headers of `fetch` in Bun 1.4.2, in its order.
     let mut head = Request::builder().method(if request.is_post { Method::POST } else { Method::GET }).uri(route);
     if request.is_post {
@@ -197,28 +197,28 @@ pub static REMOTE_PEER: LazyLock<Schema> = LazyLock::new(|| {
     ])
 });
 
-/// A session on another machine of the group. The texts that an agent sees keep a lone surrogate.
+/// A session on another machine of the group
 #[derive(Clone, Debug, PartialEq)]
 pub struct RemotePeer {
     pub machine_id: String,
-    pub machine_name: Units,
+    pub machine_name: String,
     pub session_id: String,
-    pub name: Units,
+    pub name: String,
     /// `claude` or `codex`
     pub agent: String,
-    pub status: Units,
+    pub status: String,
 }
 
 impl RemotePeer {
-    pub fn parse(value: &Lossless) -> Option<Self> {
+    pub fn parse(value: &Value) -> Option<Self> {
         let peer = REMOTE_PEER.fit(value)?;
         Some(Self {
-            machine_id: text_of(&peer, "machineId")?,
-            machine_name: units_of(&peer, "machineName")?.clone(),
-            session_id: text_of(&peer, "sessionId")?,
-            name: units_of(&peer, "name")?.clone(),
-            agent: text_of(&peer, "agent")?,
-            status: units_of(&peer, "status")?.clone(),
+            machine_id: peer["machineId"].as_str()?.to_owned(),
+            machine_name: peer["machineName"].as_str()?.to_owned(),
+            session_id: peer["sessionId"].as_str()?.to_owned(),
+            name: peer["name"].as_str()?.to_owned(),
+            agent: peer["agent"].as_str()?.to_owned(),
+            status: peer["status"].as_str()?.to_owned(),
         })
     }
 }
@@ -286,17 +286,16 @@ pub async fn list_references(
         // The engine binds a Windows target only for a Bridge that proves the pipe server before each write.
         body["pipeProof"] = true.into();
     }
-    let body = body.into();
     let request = EngineRequest { is_post: true, body: Some(&body), ..EngineRequest::default() };
     let mut found = IndexMap::new();
     let reply = engine_request(runtime, "/api/agent/list-references", request).await.ok();
     let Some(reply) = reply.and_then(|reply| REPLY.fit(&reply)) else { return found };
-    if number_of(&reply, "pid") != Some(f64::from(runtime.pid)) {
+    if reply["pid"].as_f64() != Some(f64::from(runtime.pid)) {
         return found;
     }
     for (list, schema) in [("local", &LOCAL_ITEM), ("remote", &REMOTE_ITEM)] {
         for item in list_of(&reply, list).iter().take(256).filter_map(|item| schema.fit(item)) {
-            let text = |key| text_of(&item, key);
+            let text = |key: &str| item[key].as_str().map(str::to_owned);
             let machine = text("machineId").map_or_else(String::new, |machine| format!("{machine}:"));
             let value = match (text("reference"), text("compactReference")) {
                 (Some(full), Some(compact)) => {

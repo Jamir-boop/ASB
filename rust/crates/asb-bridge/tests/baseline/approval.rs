@@ -6,7 +6,6 @@ use std::time::{Duration, Instant};
 use asb_bridge::abort::AbortController;
 use asb_bridge::approval::{Decision, shown, wait_for_decision, wait_for_question};
 use asb_bridge::engine_client::{EngineRuntime, engine_runtime};
-use asb_core::js::{Lossless, Units};
 use asb_core::platform::Platform;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -16,20 +15,19 @@ use crate::support::{ENGINE_TOKEN, FakeEngine, Reply, env, fake_engine, run, tem
 const REQUEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const DELAY: Duration = Duration::from_millis(20);
 
-fn approval() -> Lossless {
+fn approval() -> Value {
     json!({ "kind": "tool", "title": "Allow a shell command?", "display": [{ "label": "Command", "text": "touch a.txt", "mono": true }],
         "note": true })
-    .into()
 }
 
 #[test]
 fn a_shown_text_has_no_hidden_character_and_is_cut_to_its_limit() {
     for mark in ['\u{202e}', '\u{200b}', '\u{85}'] {
         let text = format!("touch a{mark}.txt");
-        assert_eq!(shown(&(&*text).into(), 100), "touch a.txt".into());
+        assert_eq!(shown(&text, 100), "touch a.txt");
     }
-    assert_eq!(shown(&"line one\n\tline two".into(), 100), "line one\n\tline two".into());
-    assert_eq!(shown(&"a".repeat(10).as_str().into(), 5), "aaaa…".into());
+    assert_eq!(shown("line one\n\tline two", 100), "line one\n\tline two");
+    assert_eq!(shown(&"a".repeat(10), 5), "aaaa…");
 }
 
 /// An engine that opens the wait with `opened` and answers the polls from `polls`; then it answers `open`.
@@ -58,7 +56,7 @@ async fn decide(runtime: Option<&EngineRuntime>) -> Option<Decision> {
 #[test]
 fn wait_for_decision_gives_allow_or_deny_only_for_an_answered_record_with_that_decision() {
     run(async {
-        let deny = |note: Option<&str>| Some(Decision::Deny { note: note.map(Units::from) });
+        let deny = |note: Option<&str>| Some(Decision::Deny { note: note.map(str::to_owned) });
         for (reply, wanted) in [
             (json!({ "state": "answered", "decision": "allow" }), Some(Decision::Allow)),
             (json!({ "state": "answered", "decision": "allow_always" }), Some(Decision::AllowAlways)),
@@ -78,7 +76,7 @@ fn wait_for_decision_gives_allow_or_deny_only_for_an_answered_record_with_that_d
             let calls = engine.calls.borrow();
             let seen: Vec<(&str, Value)> = calls.iter().map(|call| (&*call.route, call.json())).collect();
             let poll = format!("/api/agent/wait/{REQUEST}");
-            let first = json!({ "provider": "opencode", "sessionKey": "ses_one", "approval": approval().to_value() });
+            let first = json!({ "provider": "opencode", "sessionKey": "ses_one", "approval": approval() });
             assert_eq!(seen, [("/api/agent/wait", first), (&*poll, json!({})), (&*poll, json!({}))]);
             assert!(calls.iter().all(|call| call.header("x-asb-source-token") == Some(ENGINE_TOKEN)));
         }
@@ -156,10 +154,10 @@ fn wait_for_question_gives_only_a_checked_list_of_answers() {
             let polls = vec![Reply::Json(json!({ "state": "answered", "answerItems": items }))];
             let (_root, engine, runtime) = engine_with(opened(), polls).await;
             let signal = AbortController::default().signal();
-            let result = wait_for_question(Some(&runtime), "codex", "one", json!([5]).into(), &signal).await;
+            let result = wait_for_question(Some(&runtime), "codex", "one", json!([5]), &signal).await;
             let sent = json!({ "provider": "codex", "sessionKey": "one", "question": { "questions": [5] } });
             assert_eq!(engine.calls.borrow()[0].json(), sent);
-            result.map(|items| items.to_value())
+            result
         };
         let good = json!([{ "selected": ["A"], "other": "x" }, { "selected": [] }]);
         assert_eq!(ask(good.clone()).await, Some(good));

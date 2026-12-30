@@ -546,7 +546,7 @@ mod unix_tests {
             assert_eq!(error.to_string(), format!("App-server connection to {path} failed: handshake failed"));
             let client = client();
             client.connect_host().await.unwrap();
-            let error = client.request("turn/start", json!({}).into()).await.unwrap_err();
+            let error = client.request("turn/start", json!({})).await.unwrap_err();
             assert_eq!(error.to_string(), "App-server disconnected; delivery may be unknown");
         });
     }
@@ -576,7 +576,7 @@ mod unix_tests {
             for st in ["idle", "active"] {
                 srv.set_state(st, vec![]);
                 let input_id = random_uuid();
-                let header = peer_header(&random_uuid(), Some(&"asb-general-support".into()), Some(&input_id));
+                let header = peer_header(&random_uuid(), Some("asb-general-support"), Some(&input_id));
                 let body = format!("{header}\npeer update");
                 let res = with_app_server(
                     &srv.path,
@@ -672,7 +672,7 @@ mod unix_tests {
             let user_id = random_uuid();
             let peer_item = json!({
                 "type": "functionCallOutput", "id": native_id, "name": "peer_message", "namespace": "asb_bridge",
-                "output": format!("{}\npeer update", peer_header(&random_uuid(), Some(&"asb-general-support".into()), Some(&input_id)))
+                "output": format!("{}\npeer update", peer_header(&random_uuid(), Some("asb-general-support"), Some(&input_id)))
             });
             let mut items = vec![peer_item.clone()];
             for _ in 0..110 {
@@ -904,7 +904,11 @@ mod unix_tests {
                 }
             })
             .await;
-            let pkt = question_pkt(&srv.thread_id, json!(0), json!([available, free_text, indexed_q]));
+            let pkt = question_pkt(
+                &srv.thread_id,
+                json!(12_345_678_901_234_567_890_u64),
+                json!([available, free_text, indexed_q]),
+            );
             srv.state.borrow_mut().replay = Some(pkt.clone());
             let test_env = env(&[("XDG_RUNTIME_DIR", &run_dir)]);
             let stop = watch_codex(
@@ -920,7 +924,7 @@ mod unix_tests {
             // Repeat before/after resolved, foreign thread, invalid options, secret question -> ignored.
             srv.send(&pkt);
             srv.send(
-                &json!({ "method": "serverRequest/resolved", "params": { "threadId": srv.thread_id, "requestId": 0 } }),
+                &json!({ "method": "serverRequest/resolved", "params": { "threadId": srv.thread_id, "requestId": 12_345_678_901_234_567_890_u64 } }),
             );
             srv.send(&pkt);
             srv.send(&question_pkt(&random_uuid(), json!(1), json!([available])));
@@ -935,7 +939,7 @@ mod unix_tests {
             let raw_resp = js::stringify(&srv.state.borrow().responses[0]);
             assert_eq!(
                 raw_resp,
-                "{\"id\":0,\"result\":{\"answers\":{\"0\":{\"answers\":[\"Z\"]},\"option\":{\"answers\":[\"A, B\"]},\"__proto__\":{\"answers\":[\"Other, text\"]}}}}"
+                "{\"id\":12345678901234567890,\"result\":{\"answers\":{\"option\":{\"answers\":[\"A, B\"]},\"__proto__\":{\"answers\":[\"Other, text\"]},\"0\":{\"answers\":[\"Z\"]}}}}"
             );
             stop();
             drop(engine);
@@ -981,10 +985,7 @@ mod unix_tests {
                 match close_by {
                     "resolved" => {
                         srv.send(&json!({ "method": "serverRequest/resolved", "params": { "threadId": srv.thread_id, "requestId": "unrelated" } }));
-                        let _ = client
-                            .request("thread/read", asb_core::js::Lossless::from(json!({ "threadId": srv.thread_id })))
-                            .await
-                            .unwrap();
+                        let _ = client.request("thread/read", json!({ "threadId": srv.thread_id })).await.unwrap();
                         assert!(!sig_slot.borrow().as_ref().unwrap().is_aborted());
                         srv.send(&json!({ "method": "serverRequest/resolved", "params": { "threadId": srv.thread_id, "requestId": "pending" } }));
                     }
@@ -1082,9 +1083,9 @@ mod unix_tests {
             .await;
 
             // 2. app-server refusal clears unread input, sends dropped receipt, permits idle notice.
-            let addr = bridge.status().unwrap().to_value()["replyAddress"].as_str().unwrap().to_owned();
+            let addr = bridge.status().unwrap()["replyAddress"].as_str().unwrap().to_owned();
             srv.set_state("active", vec![]);
-            until(|| (bridge.status().unwrap().to_value()["runtime"]["status"] == "busy").then_some(())).await;
+            until(|| (bridge.status().unwrap()["runtime"]["status"] == "busy").then_some(())).await;
             srv.state.borrow_mut().refuse_submission = true;
             let ref_id = random_uuid();
             let sub_id = random_uuid();
@@ -1101,21 +1102,17 @@ mod unix_tests {
                 frames
                     .borrow()
                     .iter()
-                    .any(|f| {
-                        f.kind == FrameKind::MessageStatus && f.text("orig_msg_id").as_deref() == Some(ref_id.as_str())
-                    })
+                    .any(|f| f.kind == FrameKind::MessageStatus && f.text("orig_msg_id") == Some(ref_id.as_str()))
                     .then_some(())
             })
             .await;
-            assert_eq!(bridge.status().unwrap().to_value()["unreadCount"], 0);
+            assert_eq!(bridge.status().unwrap()["unreadCount"], 0);
             srv.set_state("idle", vec![]);
             until(|| {
                 frames
                     .borrow()
                     .iter()
-                    .any(|f| {
-                        f.kind == FrameKind::IdleNotice && f.text("orig_msg_id").as_deref() == Some(sub_id.as_str())
-                    })
+                    .any(|f| f.kind == FrameKind::IdleNotice && f.text("orig_msg_id") == Some(sub_id.as_str()))
                     .then_some(())
             })
             .await;
@@ -1141,7 +1138,7 @@ mod unix_tests {
                 (st.as_deref() == Some("unknown")).then_some(())
             })
             .await;
-            assert_eq!(bridge.status().unwrap().to_value()["unreadCount"], 1);
+            assert_eq!(bridge.status().unwrap()["unreadCount"], 1);
 
             // 4. app-server path: peer header with inputId + consumption reduces unreadCount.
             srv.state.borrow_mut().withhold_ack = false;
@@ -1180,27 +1177,21 @@ mod unix_tests {
                 format!("Peer message {input_id} from asb-general-support, sessionId {peer_id}\nhello app-server")
             );
             assert!(delivered_text.len() - "\nhello app-server".len() <= 178);
-            let unread_before = bridge.status().unwrap().to_value()["unreadCount"].as_u64().unwrap();
+            let unread_before = bridge.status().unwrap()["unreadCount"].as_u64().unwrap();
             srv.set_items(vec![json!({
                 "type": "functionCallOutput", "id": random_uuid(), "name": "peer_message",
                 "namespace": "asb_bridge", "output": delivered_text
             })]);
             bridge.update_runtime(&Runtime::new("idle", "prompting"), false).unwrap();
-            until(|| {
-                (bridge.status().unwrap().to_value()["unreadCount"].as_u64().unwrap() == unread_before - 1)
-                    .then_some(())
-            })
-            .await;
+            until(|| (bridge.status().unwrap()["unreadCount"].as_u64().unwrap() == unread_before - 1).then_some(()))
+                .await;
 
             // 5. fail() rejects only waiting requests; a later request waits for its own timeout.
             let c2 = AppServer::new(&srv.path, Some(&srv.thread_id), None, Some(120), Platform::CURRENT).unwrap();
             c2.connect().await.unwrap();
             c2.close();
             pause(20).await;
-            let late_err = c2
-                .request("thread/read", asb_core::js::Lossless::from(json!({ "threadId": srv.thread_id })))
-                .await
-                .unwrap_err();
+            let late_err = c2.request("thread/read", json!({ "threadId": srv.thread_id })).await.unwrap_err();
             assert_eq!(late_err.to_string(), "App-server request timed out; delivery may be unknown");
 
             stop();
@@ -1324,13 +1315,13 @@ mod unix_tests {
                 Some(Decision::Deny { note: None }),
                 Some(Decision::Allow),
                 Some(Decision::AllowAlways),
-                Some(Decision::Deny { note: Some(asb_core::js::Units::from("no")) }),
+                Some(Decision::Deny { note: Some("no".to_owned()) }),
             ])));
             let seen_cards: Rc<RefCell<Vec<Value>>> = Rc::new(RefCell::new(Vec::new()));
             let d_ref = Rc::clone(&decisions);
             let c_ref = Rc::clone(&seen_cards);
             let wait_a: WaitForApproval = Rc::new(move |card, _signal| {
-                c_ref.borrow_mut().push(serde_json::from_str(&js::stringify_lossless(&card)).unwrap());
+                c_ref.borrow_mut().push(serde_json::from_str(&js::stringify(&card)).unwrap());
                 let next = d_ref.borrow_mut().pop_front().flatten();
                 Box::pin(async move { next })
             });

@@ -14,7 +14,6 @@ use asb_bridge::terminal_host::{
 };
 use asb_core::agy::records::{AgyRecord, AgyState};
 use asb_core::focus::{KittyTarget, ProcessIdentity};
-use asb_core::js::Units;
 
 use crate::support::{make_dir, run, temporary, text};
 
@@ -140,7 +139,7 @@ fn screen_edge_cases_mcode_line_zero_same_above_empty_and_f7429168_fold() {
         let input_id = "22222222-3333-4444-8555-666666666666";
         host.deliver(Delivery {
             input_id: input_id.into(),
-            text: Units::from(text_5_lines),
+            text: text_5_lines.to_owned(),
             named_message: true,
             agy_queue: None,
             phone: false,
@@ -223,7 +222,7 @@ fn kitty_verify_log_recovers_from_invalid_utf8_bytes() {
         });
         host.deliver(Delivery {
             input_id: "22222222-3333-4444-8555-666666666666".into(),
-            text: Units::from("hello"),
+            text: "hello".to_owned(),
             named_message: true,
             agy_queue: None,
             phone: false,

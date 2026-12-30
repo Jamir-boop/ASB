@@ -10,13 +10,11 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use asb_core::agy::records::AgyRecord;
-use asb_core::js::{Lossless, Units};
 use asb_core::path::join;
 use asb_core::platform::{Env, Platform};
 use asb_core::program::log_error;
 use asb_core::safe_file::create_private_dir;
-use indexmap::IndexMap;
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::Notify;
 use tokio::task::{AbortHandle, JoinHandle, spawn_local};
@@ -48,7 +46,7 @@ pub struct TerminalToolTexts {
     pub changed_no_policy: &'static str,
 }
 
-pub type CurrentBoundFn = Rc<dyn Fn(Option<&Lossless>) -> io::Result<BoundBridge>>;
+pub type CurrentBoundFn = Rc<dyn Fn(Option<&Value>) -> io::Result<BoundBridge>>;
 pub type TickFn = Rc<dyn Fn() -> LocalFuture<'static, io::Result<bool>>>;
 
 /// Builds the exact four MCP tools (`list_sessions`, `send_message`, `status`, `inbox`) shared by agy and mcode.
@@ -61,7 +59,7 @@ pub fn build_terminal_tools(
     let current = Rc::new({
         let current_bound = Rc::clone(&current_bound);
         let tick = Rc::clone(&tick);
-        move |meta: Option<Lossless>| -> LocalFuture<'static, io::Result<BoundBridge>> {
+        move |meta: Option<Value>| -> LocalFuture<'static, io::Result<BoundBridge>> {
             let current_bound = Rc::clone(&current_bound);
             let tick = Rc::clone(&tick);
             Box::pin(async move {
@@ -92,18 +90,14 @@ pub fn build_terminal_tools(
                     let env = env.clone();
                     Box::pin(async move {
                         let bound = current(meta).await?;
-                        let name_contains = args.get("nameContains").and_then(|v| match v {
-                            Lossless::String(u) => Some(u.clone()),
-                            _ => None,
-                        });
                         let rows = list_sessions(
                             bound.bridge.thread_id(),
                             bound.bridge.config_dir(),
-                            name_contains.as_ref(),
+                            args["nameContains"].as_str(),
                             &env,
                         )
                         .await?;
-                        Ok(ToolResult::Json(Lossless::Array(rows)))
+                        Ok(ToolResult::Json(Value::Array(rows)))
                     })
                 }
             }),
@@ -124,7 +118,7 @@ pub fn build_terminal_tools(
                         let res = send_message(&args, || Ok(bound.bridge))
                             .await
                             .map_err(|err| io::Error::other(err.to_string()))?;
-                        Ok(ToolResult::Json(res.to_lossless()))
+                        Ok(ToolResult::Json(res.to_json()))
                     })
                 }
             }),
@@ -162,16 +156,9 @@ pub fn build_terminal_tools(
                     let current_bound = Rc::clone(&current_bound);
                     Box::pin(async move {
                         let bound = current(meta.clone()).await?;
-                        let view = args
-                            .get("view")
-                            .and_then(|v| match v {
-                                Lossless::String(u) => Some(u.to_string_lossy()),
-                                _ => None,
-                            })
-                            .unwrap_or_default();
-                        if view == "held" {
+                        if args["view"] == "held" {
                             let held_count = bound.bridge.held()?.len();
-                            return Ok(ToolResult::value(json!({ "heldCount": held_count })));
+                            return Ok(ToolResult::Json(json!({ "heldCount": held_count })));
                         }
                         if !ctx.has_elicitation_capability() {
                             return Err(io::Error::other(texts.no_elicitation));
@@ -188,13 +175,11 @@ pub fn build_terminal_tools(
                             let parsed = Policy::parse(raw_pol)?;
                             active.bridge.set_policy(parsed).await?;
                         }
-                        let short = brief(active.bridge.status()?);
-                        let mut out = IndexMap::new();
-                        out.insert("action".into(), Units::from(answer.action.as_str()).into());
-                        if let Lossless::Object(fields) = short {
-                            out.extend(fields);
+                        let mut out = json!({ "action": answer.action });
+                        for (key, value) in brief(active.bridge.status()?).as_object().into_iter().flatten() {
+                            out[key] = value.clone();
                         }
-                        Ok(ToolResult::Json(Lossless::Object(out)))
+                        Ok(ToolResult::Json(out))
                     })
                 }
             }),

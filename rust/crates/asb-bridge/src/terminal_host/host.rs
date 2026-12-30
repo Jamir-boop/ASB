@@ -13,15 +13,14 @@ use asb_core::agy::mailbox::{
 use asb_core::agy::records::{AgyRecord, AgyState};
 use asb_core::focus::{KittyTarget, is_kitty_listen_on};
 use asb_core::folder::read_dir_sorted;
-use asb_core::js::{self, Lossless, Units};
+use asb_core::js::{self, Units};
 use asb_core::kitty_paste::{collapse, typed_as_one};
 use asb_core::mcode::console::{HelperOutcome, mcode_console_text};
 use asb_core::path::join;
 use asb_core::process::random_uuid;
 use asb_core::runtime_text::{read_text, remove_file, uninterrupted};
 use asb_core::safe_file::{TemporaryFile, set_file_time};
-use indexmap::IndexMap;
-use serde_json::json;
+use serde_json::{Map, Value, json};
 use tokio::time::{sleep, timeout};
 
 use crate::delivery::DeliveryRefused;
@@ -896,14 +895,12 @@ impl Host for TerminalHost {
         Some(Rc::new(move |cwd: &str, _id: &str| bridge_name_base(provider, None, cwd)))
     }
 
-    fn extra_row(&self) -> IndexMap<Units, Lossless> {
-        let mut map = IndexMap::new();
+    fn extra_row(&self) -> Map<String, Value> {
         let key = match self.0.provider {
             Provider::Agy => "agyConversationId",
             Provider::Mcode => "mcodeSessionId",
         };
-        map.insert(Units::from(key), Units::from(self.0.id.as_str()).into());
-        map
+        Map::from_iter([(key.to_owned(), self.0.id.as_str().into())])
     }
 
     fn receiver_error(&self) -> &'static str {
@@ -958,7 +955,7 @@ impl Host for TerminalHost {
 
     fn deliver(&self, delivery: Delivery) -> LocalFuture<'_, Result<Delivered, DeliveryError>> {
         Box::pin(async move {
-            let mut clean = typed_agy_text(&delivery.text.to_string_lossy(), delivery.phone);
+            let mut clean = typed_agy_text(&delivery.text, delivery.phone);
             if self.0.closed.get() || !safe_agy_text(&clean) {
                 return Err(DeliveryRefused(format!(
                     "{} accepts at most {} characters and {} lines after control characters are removed.",

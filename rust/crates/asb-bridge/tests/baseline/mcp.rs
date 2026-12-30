@@ -13,7 +13,7 @@ use asb_bridge::mcp::{
     simple_inbox_policy_schema, status_schema_json,
 };
 use asb_bridge::zod;
-use asb_core::js::{self, Units};
+use asb_core::js;
 use asb_core::platform::Env;
 use asb_core::process::random_uuid;
 use rusqlite::{Connection, params};
@@ -65,7 +65,7 @@ impl Host for McpDummyHost {
     }
 
     fn deliver(&self, delivery: Delivery) -> LocalFuture<'_, Result<Delivered, DeliveryError>> {
-        self.submissions.borrow_mut().push(delivery.text.to_string_lossy());
+        self.submissions.borrow_mut().push(delivery.text);
         Box::pin(async { Ok(Delivered { status: "started".into(), turn_id: None }) })
     }
 }
@@ -432,10 +432,10 @@ fn mcp_ignores_batches_and_overflow_while_dialog_waits_fires_on_close_once_with_
         }
 
         // 3. Verify simple_inbox_policy_schema (agy/mcode) has no enumNames and matches expected shape.
-        let simple = simple_inbox_policy_schema().to_value();
+        let simple = simple_inbox_policy_schema();
         assert_eq!(simple["properties"]["policy"]["enum"], json!(["default", "accept", "hold", "refuse"]));
         assert!(simple["properties"]["policy"].get("enumNames").is_none());
-        assert!(zod::uuid().parse(Some(&Units::from(random_uuid().as_str()).into())).is_ok());
+        assert!(zod::uuid().parse(Some(&random_uuid().into())).is_ok());
     });
 }
 
@@ -492,7 +492,7 @@ fn mcp_cancel_while_slow_send_runs_finishes_send_with_no_reply() {
                     Box::pin(async move {
                         pause(80).await;
                         completed.set(true);
-                        Ok(ToolResult::value(json!({ "sent": true })))
+                        Ok(ToolResult::Json(json!({ "sent": true })))
                     })
                 }
             }),

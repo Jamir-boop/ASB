@@ -9,10 +9,10 @@ use std::rc::Rc;
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use asb_core::js::{self, Lossless};
+use asb_core::js;
 use asb_core::path::join;
 use asb_core::platform::Platform;
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt as _;
 use tokio::time::{Instant, sleep, timeout_at};
 
@@ -22,7 +22,7 @@ use crate::abort::timed_out;
 use crate::guard::BurstBudget;
 use crate::platform::{check_peer_socket, key_name, owned_json, process_start};
 use crate::sockets::{call_error, connect, drain};
-use crate::zod::{self, Field, Schema, text_of};
+use crate::zod::{self, Field, Schema};
 
 /// `SendRefused`: the text of a send that proves that nothing went out.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -119,7 +119,7 @@ pub struct SendOptions<'a> {
 pub async fn send_frames(
     config_dir: &str,
     peer: &Peer,
-    frames: &[Lossless],
+    frames: &[Value],
     options: SendOptions<'_>,
 ) -> Result<bool, SendError> {
     let mut lines = String::new();
@@ -127,7 +127,7 @@ pub async fn send_frames(
         lines += &serialize_frame(frame)?;
         lines.push('\n');
     }
-    let is_user = |frame: &&Lossless| Frame::parse(frame).is_some_and(|frame| frame.kind == FrameKind::User);
+    let is_user = |frame: &&Value| Frame::parse(frame).is_some_and(|frame| frame.kind == FrameKind::User);
     let users = frames.iter().filter(is_user).count();
     let mut reservation = Reservation { key: budget_key(peer), count: 0, is_written: false };
     while reservation.count < users {
@@ -229,9 +229,9 @@ pub fn peer_key(config_dir: &str, peer: &PeerProcess) -> io::Result<Option<Strin
         key => KEY.parse(Some(&key?))?,
     };
     // Claude Code 2.1.304 on Windows has the start time as `procStartFt`.
-    let start = text_of(&key, "procStartFt").or_else(|| text_of(&key, "procStart"));
-    if peer.proc_start.is_some_and(|known| !known.is_empty() && start.as_deref() != Some(known)) {
+    let start = key["procStartFt"].as_str().or_else(|| key["procStart"].as_str());
+    if peer.proc_start.is_some_and(|known| !known.is_empty() && start != Some(known)) {
         return Err(io::Error::other("Claude peer key belongs to a different process"));
     }
-    Ok(text_of(&key, "peerToken"))
+    Ok(key["peerToken"].as_str().map(str::to_owned))
 }

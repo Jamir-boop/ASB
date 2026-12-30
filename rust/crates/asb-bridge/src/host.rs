@@ -8,16 +8,15 @@ use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::LazyLock;
 
-use asb_core::js::{Lossless, Units};
 use asb_core::path::join;
 use asb_core::platform::Platform;
-use indexmap::IndexMap;
+use serde_json::{Map, Value, json};
 
 pub use crate::codex_ipc::inputs::{Input, Inputs, LatestInput, WithdrawnInput};
 use crate::delivery::DeliveryRefused;
 use crate::peer::NameBase;
 use crate::platform::CODEX_PIPE;
-use crate::zod::{self, Field, Schema, text_of};
+use crate::zod::{self, Field, Schema};
 
 /// A single-threaded async future used by `Host` methods (runs inside a `tokio::task::LocalSet`).
 pub type LocalFuture<'a, T> = Pin<Box<dyn Future<Output = T> + 'a>>;
@@ -76,21 +75,17 @@ impl Target {
         Self { kind: "app-server".into(), path: path.into() }
     }
 
-    pub fn parse(value: &Lossless) -> io::Result<Self> {
+    pub fn parse(value: &Value) -> io::Result<Self> {
         static SCHEMA: LazyLock<Schema> = LazyLock::new(target_schema);
         let parsed = SCHEMA.parse(Some(value))?;
         Ok(Self {
-            kind: text_of(&parsed, "kind").unwrap_or_default(),
-            path: text_of(&parsed, "path").unwrap_or_default(),
+            kind: parsed["kind"].as_str().unwrap_or_default().to_owned(),
+            path: parsed["path"].as_str().unwrap_or_default().to_owned(),
         })
     }
 
     pub fn validate(&self) -> io::Result<()> {
-        let mut map = IndexMap::new();
-        map.insert("kind".into(), Units::from(self.kind.as_str()).into());
-        map.insert("path".into(), Units::from(self.path.as_str()).into());
-        let _ = Self::parse(&Lossless::Object(map))?;
-        Ok(())
+        Self::parse(&json!({ "kind": self.kind, "path": self.path })).map(drop)
     }
 }
 
@@ -111,7 +106,7 @@ pub struct AgyQueue {
 /// Arguments passed to `Host::deliver`.
 pub struct Delivery {
     pub input_id: String,
-    pub text: Units,
+    pub text: String,
     pub named_message: bool,
     pub agy_queue: Option<AgyQueue>,
     pub phone: bool,
@@ -174,8 +169,8 @@ pub trait Host {
     }
 
     /// Extra registry row fields appended at registration.
-    fn extra_row(&self) -> IndexMap<Units, Lossless> {
-        IndexMap::new()
+    fn extra_row(&self) -> Map<String, Value> {
+        Map::new()
     }
 
     /// Error text shown when the host has no active receiver registration.

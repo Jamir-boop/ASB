@@ -2,13 +2,13 @@
 
 use std::sync::LazyLock;
 
-use asb_core::js::{Lossless, Units};
+use asb_core::js;
 use indexmap::{IndexMap, IndexSet};
+use serde_json::{Value, json};
 
 use super::plan::AGY_PHONE_RECEIPT_MS;
-use crate::bridge::object;
 use crate::peer::Peer;
-use crate::zod::{self, Field, Schema, text_of};
+use crate::zod::{self, Field, Schema};
 
 /// Maximum number of exact message IDs kept by the relay (oldest evicted first).
 pub const EXACT_IDS: usize = 1024;
@@ -36,9 +36,9 @@ pub struct StatusFrameData {
     pub action: String,
     pub orig_msg_id: String,
     pub status: String,
-    pub status_detail: Option<Units>,
-    pub reason: Option<Units>,
-    pub drop_reason: Option<Units>,
+    pub status_detail: Option<String>,
+    pub reason: Option<String>,
+    pub drop_reason: Option<String>,
     pub dropped_msg_ids: Option<Vec<String>>,
 }
 
@@ -46,14 +46,14 @@ pub struct StatusFrameData {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExactReceiptOut {
     pub machine_id: String,
-    pub control: Lossless,
+    pub control: Value,
 }
 
 /// Result of splitting a `peer_message_status` frame into exact and legacy parts.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ReceiptSplit {
     pub exact: Option<ExactReceiptOut>,
-    pub legacy: Option<Lossless>,
+    pub legacy: Option<Value>,
 }
 
 /// Outcome of forwarding a local peer message through `POST /api/relay/send`.
@@ -75,11 +75,6 @@ pub enum ForwardError {
     Other,
 }
 
-fn slice_units(units: &Units, max_len: usize) -> Units {
-    let slice = units.as_slice();
-    Units::from(slice[..slice.len().min(max_len)].to_vec())
-}
-
 /// Validates a `dropped` receipt on a phone reverse row from an `agy-asb-bridge` receiver.
 pub fn agy_phone_drop(
     frame: &StatusFrameData,
@@ -89,11 +84,10 @@ pub fn agy_phone_drop(
     now_ms: f64,
 ) -> Option<ExactReceiptOut> {
     let drop_reason = frame.drop_reason.as_ref()?;
-    let drop_reason_str = drop_reason.to_string_lossy();
     let entry = exact.get(&frame.orig_msg_id)?;
     // A restarted receiver can still withdraw an input for the same agy conversation.
     if frame.status != "dropped"
-        || !AGY_DROP_REASONS.contains(&drop_reason_str.as_str())
+        || !AGY_DROP_REASONS.contains(&drop_reason.as_str())
         || writer.entrypoint.as_deref() != Some("agy-asb-bridge")
         || entry.agy_phone_session.as_deref() != Some(writer.session_id.as_str())
         || entry.row_key != row_key
@@ -101,12 +95,8 @@ pub fn agy_phone_drop(
     {
         return None;
     }
-    let control = object([
-        ("action", Units::from(frame.action.as_str()).into()),
-        ("orig_msg_id", Units::from(frame.orig_msg_id.as_str()).into()),
-        ("status", Units::from(frame.status.as_str()).into()),
-        ("drop_reason", drop_reason.clone().into()),
-    ]);
+    let control = json!({ "action": frame.action, "orig_msg_id": frame.orig_msg_id, "status": frame.status,
+        "drop_reason": drop_reason });
     Some(ExactReceiptOut { machine_id: entry.machine_id.clone(), control })
 }
 
@@ -119,10 +109,6 @@ pub fn receipt_parts(
     exact: &IndexMap<String, ExactEntry>,
     now_ms: f64,
 ) -> ReceiptSplit {
-    let status_detail = frame.status_detail.as_ref().map(|u| slice_units(u, 64));
-    let reason = frame.reason.as_ref().map(|u| slice_units(u, 1000));
-    let drop_reason = frame.drop_reason.as_ref().map(|u| slice_units(u, 64));
-
     let mut ids = IndexSet::new();
     ids.insert(frame.orig_msg_id.clone());
     if frame.status == "dropped"
@@ -143,24 +129,20 @@ pub fn receipt_parts(
     };
 
     let build_control = |orig: &str, dropped_list: Option<&[String]>| {
-        let mut map = IndexMap::new();
-        map.insert(Units::from("action"), Units::from(frame.action.as_str()).into());
-        map.insert(Units::from("orig_msg_id"), Units::from(orig).into());
-        map.insert(Units::from("status"), Units::from(frame.status.as_str()).into());
-        if let Some(ref sd) = status_detail {
-            map.insert(Units::from("status_detail"), sd.clone().into());
-        }
-        if let Some(ref r) = reason {
-            map.insert(Units::from("reason"), r.clone().into());
-        }
-        if let Some(ref dr) = drop_reason {
-            map.insert(Units::from("drop_reason"), dr.clone().into());
+        let mut control = json!({ "action": frame.action, "orig_msg_id": orig, "status": frame.status });
+        for (key, text, limit) in [
+            ("status_detail", &frame.status_detail, 64),
+            ("reason", &frame.reason, 1000),
+            ("drop_reason", &frame.drop_reason, 64),
+        ] {
+            if let Some(text) = text {
+                control[key] = js::utf16_slice(text, 0, Some(limit)).into();
+            }
         }
         if let Some(list) = dropped_list {
-            let arr = list.iter().map(|id| Units::from(id.as_str()).into()).collect();
-            map.insert(Units::from("dropped_msg_ids"), Lossless::Array(arr));
+            control["dropped_msg_ids"] = list.into();
         }
-        Lossless::Object(map)
+        control
     };
 
     let machine_id = ids.iter().find(|id| is_valid(id)).and_then(|id| exact.get(id.as_str())).map(|e| &e.machine_id);
@@ -217,7 +199,7 @@ static SEND_REPLY_SCHEMA: LazyLock<Schema> = LazyLock::new(|| {
 });
 
 /// Classifies the result of `POST /api/relay/send`: only a proved not-sent result yields a refusal receipt.
-pub fn forward_outcome(result: Result<&Lossless, ForwardError>) -> ForwardOutcome {
+pub fn forward_outcome(result: Result<&Value, ForwardError>) -> ForwardOutcome {
     let reply = match result {
         Err(ForwardError::HttpStatus(s)) if (400..500).contains(&s) => return ForwardOutcome::MachineOffline,
         Err(_) => return ForwardOutcome::Unknown,
@@ -226,10 +208,10 @@ pub fn forward_outcome(result: Result<&Lossless, ForwardError>) -> ForwardOutcom
             None => return ForwardOutcome::Unknown,
         },
     };
-    if reply.get("ok") == Some(&Lossless::Bool(true)) {
+    if reply["ok"] == true {
         return ForwardOutcome::Sent;
     }
-    match text_of(&reply, "reason").as_deref() {
+    match reply["reason"].as_str() {
         Some("machine-offline") => ForwardOutcome::MachineOffline,
         Some("too-large") => ForwardOutcome::TooLarge,
         Some("rate-limited") => ForwardOutcome::RateLimited,

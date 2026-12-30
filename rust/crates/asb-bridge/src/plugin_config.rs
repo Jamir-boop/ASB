@@ -7,7 +7,7 @@ use asb_core::platform::{Env, env_text};
 use asb_core::runtime_text::read_text;
 
 use crate::platform::parse_json;
-use crate::zod::{self, Field, Schema, text_of};
+use crate::zod::{self, Field, Schema};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PluginConfig {
@@ -23,8 +23,8 @@ pub fn read_plugin_config(folder: &str, fallback_state_dir: &str, env: &Env) -> 
     let read = || {
         let config = CONFIG.fit(&parse_json(&read_text(join(&[folder, "asb-bridge.json"])).ok()?).ok()?)?;
         Some(PluginConfig {
-            claude_config_dir: text_of(&config, "claudeConfigDir")?,
-            state_dir: text_of(&config, "stateDir")?,
+            claude_config_dir: config["claudeConfigDir"].as_str()?.to_owned(),
+            state_dir: config["stateDir"].as_str()?.to_owned(),
         })
     };
     read().unwrap_or_else(|| PluginConfig {

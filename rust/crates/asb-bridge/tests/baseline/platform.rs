@@ -85,7 +85,7 @@ fn owned_json_and_private_folders_refuse_a_too_large_file_and_a_file_as_a_folder
         if cfg!(windows) && platform == Platform::Linux {
             continue;
         }
-        assert_eq!(owned_json(&file, 4096, platform).unwrap().to_value(), json!({ "a": 1 }));
+        assert_eq!(owned_json(&file, 4096, platform).unwrap(), json!({ "a": 1 }));
         assert_eq!(error_text(owned_json(&file, 4, platform)), "Invalid local metadata file");
         assert!(owned_json(&folder, 4096, platform).is_err());
         private_directory(&folder, platform).unwrap();
@@ -205,7 +205,7 @@ fn a_registered_receiver_with_a_key_file_gets_frames_only_after_the_right_auth_l
         assert!(names.len() == 2 && !names.iter().any(|name| name.contains(".tmp")), "{names:?}");
 
         let line = |value: Value| js::stringify(&value) + "\n";
-        let message = |text: &str| js::stringify_lossless(&frame(text)) + "\n";
+        let message = |text: &str| js::stringify(&frame(text)) + "\n";
         raw_send(&f.path, &message("no auth")).await;
         for token in ["f".repeat(32), f.token[1..].to_owned()] {
             raw_send(&f.path, &(line(json!({ "type": "auth", "token": token })) + &message("wrong token"))).await;
@@ -640,7 +640,6 @@ mod windows_pipes {
     };
     use asb_bridge::peer::{Peer, PeerProcess, SendError, SendOptions, send_frames};
     use asb_bridge::pipe_proof::System;
-    use asb_core::js::Lossless;
     use asb_core::platform_paths::strip_windows_verbatim_path;
     use asb_core::process::{RunOptions, random_uuid, run_command, start_with};
     use tokio::io::{AsyncBufReadExt as _, BufReader, Lines};
@@ -657,10 +656,9 @@ mod windows_pipes {
         letter.repeat(1_040_000)
     }
 
-    fn user_frame(from: &str, session_id: &str, content: &str, id: &str) -> Lossless {
+    fn user_frame(from: &str, session_id: &str, content: &str, id: &str) -> Value {
         json!({ "msgV": 1, "type": "user", "msg_id": id, "from": from, "session_id": session_id,
             "message": { "role": "user", "content": content } })
-        .into()
     }
 
     /// A binding with the real path of the engine.
@@ -754,8 +752,8 @@ mod windows_pipes {
                     "reference": format!("asb:1/{}/x", "b".repeat(16)), "msgIds": [random_uuid()], "status": "delivered" } });
                 let process = PeerProcess { pid, proc_start: Some(start), messaging_socket_path: &f.path };
                 let unsent = || SendError::from(std::io::Error::other("Nothing sent."));
-                let reply = request_receiver(&f.config_dir, &process, &receipt.into(), Some(&unsent), true).await;
-                reply.map(|reply| js::stringify_lossless(&reply)).map_err(|error| error.to_string())
+                let reply = request_receiver(&f.config_dir, &process, &receipt, Some(&unsent), true).await;
+                reply.map(|reply| js::stringify(&reply)).map_err(|error| error.to_string())
             };
             assert_eq!(write_receipt(pid, &start).await, Ok("{\"applied\":1}".into()));
             // Another PID with its own key file: the key file passes, and the proof refuses before any byte.
@@ -831,7 +829,7 @@ mod windows_pipes {
                 let opened: Vec<_> = (0..5).map(|_| open()).collect();
                 let refused = opened.iter().map(Result::is_err).collect::<Vec<_>>();
                 assert_eq!(refused, [false, false, false, false, true], "{round}");
-                let line = js::stringify_lossless(&frame("x")) + "\n";
+                let line = js::stringify(&frame("x")) + "\n";
                 let auth = js::stringify(&json!({ "type": "auth", "token": f.token })) + "\n";
                 for pipe in opened.into_iter().flatten() {
                     pipe.write((auth.clone() + &line).as_bytes(), soon(5000)).await.unwrap();

@@ -4,7 +4,6 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use asb_bridge::codex_ipc::permission_mode;
-use asb_core::js::Lossless;
 use serde_json::json;
 
 #[test]
@@ -19,11 +18,11 @@ fn permission_mode_table_for_every_approval_policy_and_sandbox_type() {
     for approval_policy in [json!("never"), json!("on-request"), json!("untrusted"), json!({ "granular": {} })] {
         let is_never = approval_policy == json!("never");
         for (kind, never_expected) in sandboxes {
-            let perms = Lossless::from(json!({ "approvalPolicy": approval_policy, "sandboxPolicy": { "type": kind } }));
+            let perms = json!({ "approvalPolicy": approval_policy, "sandboxPolicy": { "type": kind } });
             let expected = if is_never { never_expected } else { "prompting" };
             assert_eq!(permission_mode(Some(&perms)), expected);
         }
-        let no_sandbox = Lossless::from(json!({ "approvalPolicy": approval_policy }));
+        let no_sandbox = json!({ "approvalPolicy": approval_policy });
         assert_eq!(permission_mode(Some(&no_sandbox)), if is_never { "unknown" } else { "prompting" });
     }
     assert_eq!(permission_mode(None), "unknown");
@@ -750,7 +749,7 @@ mod unix_tests {
 
             let msg_id = random_uuid();
             let sub_id = random_uuid();
-            let addr = bridge.status().unwrap().to_value()["replyAddress"].as_str().unwrap().to_owned();
+            let addr = bridge.status().unwrap()["replyAddress"].as_str().unwrap().to_owned();
             for frame in [
                 json!({ "msgV": 1, "type": "user", "msg_id": msg_id, "from": peer_inbox.address, "session_id": desktop.thread_id,
                     "message": { "role": "user", "content": "<cross-session-message from-mode=\"prompting\">\nhello\n</cross-session-message>" } }),
@@ -764,23 +763,19 @@ mod unix_tests {
                 frames
                     .borrow()
                     .iter()
-                    .any(|f| {
-                        f.kind == FrameKind::MessageStatus && f.text("orig_msg_id").as_deref() == Some(msg_id.as_str())
-                    })
+                    .any(|f| f.kind == FrameKind::MessageStatus && f.text("orig_msg_id") == Some(msg_id.as_str()))
                     .then_some(())
             })
             .await;
             assert!(desktop.submissions().is_empty());
-            assert_eq!(bridge.status().unwrap().to_value()["unreadCount"], 0);
+            assert_eq!(bridge.status().unwrap()["unreadCount"], 0);
 
             desktop.set_state("idle", None);
             until(|| {
                 frames
                     .borrow()
                     .iter()
-                    .any(|f| {
-                        f.kind == FrameKind::IdleNotice && f.text("orig_msg_id").as_deref() == Some(sub_id.as_str())
-                    })
+                    .any(|f| f.kind == FrameKind::IdleNotice && f.text("orig_msg_id") == Some(sub_id.as_str()))
                     .then_some(())
             })
             .await;
@@ -841,7 +836,7 @@ mod unix_tests {
             let gen0 = bridge.begin_session(None).unwrap().unwrap();
             bridge.start(&sock_dir, &root_str, Some(&gen0)).await.unwrap();
             bridge.update_runtime(&Runtime::new("idle", "prompting"), false).unwrap();
-            let addr = bridge.status().unwrap().to_value()["replyAddress"].as_str().unwrap().to_owned();
+            let addr = bridge.status().unwrap()["replyAddress"].as_str().unwrap().to_owned();
 
             let transmit = |frame: Value| {
                 let addr = addr.clone();
@@ -901,10 +896,10 @@ mod unix_tests {
                     { "type": "userMessage", "id": random_uuid(), "clientId": null }
                 ] }]
             }));
-            let ping_text = asb_core::js::Units::from("large history ping");
+            let ping_text = "large history ping".to_owned();
             let _ = bridge.send_message(&peer_id, Some(&ping_text), false).await.unwrap();
             assert!(frames.borrow().iter().any(|f| f.kind == FrameKind::User
-                && f.content().is_some_and(|c| c.to_string_lossy().contains("large history ping"))));
+                && f.content().is_some_and(|c| c.contains("large history ping"))));
             let before = desktop.submissions().len();
             transmit(json!({
                 "msgV": 1, "type": "user", "msg_id": random_uuid(), "from": peer_inbox.address,
@@ -928,13 +923,11 @@ mod unix_tests {
                 frames
                     .borrow()
                     .iter()
-                    .any(|f| {
-                        f.kind == FrameKind::MessageStatus && f.text("orig_msg_id").as_deref() == Some(ref_id.as_str())
-                    })
+                    .any(|f| f.kind == FrameKind::MessageStatus && f.text("orig_msg_id") == Some(ref_id.as_str()))
                     .then_some(())
             })
             .await;
-            let ref_row = bridge.status().unwrap().to_value()["messages"]
+            let ref_row = bridge.status().unwrap()["messages"]
                 .as_array()
                 .unwrap()
                 .iter()
@@ -952,7 +945,7 @@ mod unix_tests {
                 "message": { "role": "user", "content": "<cross-session-message from-mode=\"prompting\">\nmalformed\n</cross-session-message>" }
             })).await;
             until(|| {
-                bridge.status().unwrap().to_value()["messages"]
+                bridge.status().unwrap()["messages"]
                     .as_array()
                     .unwrap()
                     .iter()
@@ -960,9 +953,12 @@ mod unix_tests {
                     .then_some(())
             })
             .await;
-            assert!(!frames.borrow().iter().any(
-                |f| f.kind == FrameKind::MessageStatus && f.text("orig_msg_id").as_deref() == Some(mal_id.as_str())
-            ));
+            assert!(
+                !frames
+                    .borrow()
+                    .iter()
+                    .any(|f| f.kind == FrameKind::MessageStatus && f.text("orig_msg_id") == Some(mal_id.as_str()))
+            );
             desktop.state.borrow_mut().submission_reply = None;
 
             bridge.close().await.unwrap();
@@ -981,7 +977,7 @@ mod unix_tests {
             let gen1 = bridge_short.begin_session(None).unwrap().unwrap();
             bridge_short.start(&sock_dir, &root_str, Some(&gen1)).await.unwrap();
             bridge_short.update_runtime(&Runtime::new("idle", "prompting"), false).unwrap();
-            let addr2 = bridge_short.status().unwrap().to_value()["replyAddress"].as_str().unwrap().to_owned();
+            let addr2 = bridge_short.status().unwrap()["replyAddress"].as_str().unwrap().to_owned();
             let transmit2 = |frame: Value| {
                 let addr2 = addr2.clone();
                 async move {
@@ -1002,10 +998,7 @@ mod unix_tests {
                 frames
                     .borrow()
                     .iter()
-                    .any(|f| {
-                        f.kind == FrameKind::MessageStatus
-                            && f.text("orig_msg_id").as_deref() == Some(stall_id.as_str())
-                    })
+                    .any(|f| f.kind == FrameKind::MessageStatus && f.text("orig_msg_id") == Some(stall_id.as_str()))
                     .then_some(())
             })
             .await;
@@ -1013,8 +1006,7 @@ mod unix_tests {
                 frames
                     .borrow()
                     .iter()
-                    .filter(|f| f.kind == FrameKind::MessageStatus
-                        && f.text("orig_msg_id").as_deref() == Some(stall_id.as_str()))
+                    .filter(|f| f.kind == FrameKind::MessageStatus && f.text("orig_msg_id") == Some(stall_id.as_str()))
                     .count(),
                 1
             );
@@ -1031,9 +1023,7 @@ mod unix_tests {
                 frames
                     .borrow()
                     .iter()
-                    .any(|f| {
-                        f.kind == FrameKind::MessageStatus && f.text("orig_msg_id").as_deref() == Some(fail_id.as_str())
-                    })
+                    .any(|f| f.kind == FrameKind::MessageStatus && f.text("orig_msg_id") == Some(fail_id.as_str()))
                     .then_some(())
             })
             .await;
@@ -1041,8 +1031,7 @@ mod unix_tests {
                 frames
                     .borrow()
                     .iter()
-                    .filter(|f| f.kind == FrameKind::MessageStatus
-                        && f.text("orig_msg_id").as_deref() == Some(fail_id.as_str()))
+                    .filter(|f| f.kind == FrameKind::MessageStatus && f.text("orig_msg_id") == Some(fail_id.as_str()))
                     .count(),
                 1
             );

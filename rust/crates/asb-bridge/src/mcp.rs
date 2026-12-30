@@ -10,10 +10,9 @@ use std::sync::LazyLock;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
-use asb_core::js::{self, Lossless, Units};
+use asb_core::js;
 use asb_core::program::write_stdout;
-use indexmap::IndexMap;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _, ReadBuf};
 use tokio::sync::{Notify, mpsc, oneshot};
 use tokio::task::spawn_local;
@@ -22,7 +21,7 @@ use crate::host::LocalFuture;
 use crate::peer::MAX_LINE_LENGTH;
 use crate::tools::{LIST_SESSIONS_INPUT, SEND_MESSAGE_INPUT};
 use crate::version::VERSION;
-use crate::zod::{self, Field, Schema, TextRule, text_of};
+use crate::zod::{self, Field, Schema, TextRule, list_of};
 
 /// Maximum input buffer size before the stdio transport closes (10 MiB, matching SDK 1.30.0).
 pub const MAX_BUFFER_BYTES: usize = 10 * 1024 * 1024;
@@ -59,27 +58,16 @@ pub enum CloseReason {
 #[derive(Clone, Debug)]
 pub enum ToolResult {
     /// `{"content":[{"type":"text","text":"<compact JSON>"}]}`
-    Json(Lossless),
+    Json(Value),
     /// `{"content":[]}`
     Empty,
 }
 
 impl ToolResult {
-    /// Builds a `ToolResult::Json` from a `serde_json::Value`.
-    pub fn value(value: Value) -> Self {
-        Self::Json(Lossless::from(value))
-    }
-
-    fn into_lossless(self) -> Lossless {
+    fn into_json(self) -> Value {
         match self {
-            Self::Json(value) => object([(
-                "content",
-                Lossless::Array(vec![object([
-                    ("type", Units::from("text").into()),
-                    ("text", Units::from(js::stringify_lossless(&value).as_str()).into()),
-                ])]),
-            )]),
-            Self::Empty => object([("content", Lossless::Array(Vec::new()))]),
+            Self::Json(value) => json!({ "content": [{ "type": "text", "text": js::stringify(&value) }] }),
+            Self::Empty => json!({ "content": [] }),
         }
     }
 }
@@ -88,39 +76,36 @@ impl ToolResult {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ElicitAnswer {
     pub action: String,
-    pub content: Option<Lossless>,
+    pub content: Option<Value>,
 }
 
 /// Tool call handler function type.
-pub type ToolHandler =
-    Rc<dyn Fn(Lossless, Option<Lossless>, McpContext) -> LocalFuture<'static, io::Result<ToolResult>>>;
+pub type ToolHandler = Rc<dyn Fn(Value, Option<Value>, McpContext) -> LocalFuture<'static, io::Result<ToolResult>>>;
 
 /// One registered MCP tool with its advertised JSON Schema and its check.
 #[derive(Clone)]
 pub struct ToolSpec {
     pub name: &'static str,
     pub description: &'static str,
-    pub input_schema_json: Lossless,
+    pub input_schema_json: Value,
     pub validator: &'static Schema,
-    pub annotations: Option<Lossless>,
-    pub meta: Option<Lossless>,
+    pub annotations: Option<Value>,
+    pub meta: Option<Value>,
     pub handler: ToolHandler,
 }
 
 impl ToolSpec {
-    fn to_listed(&self) -> Lossless {
-        let mut map = IndexMap::new();
-        map.insert("name".into(), Units::from(self.name).into());
-        map.insert("description".into(), Units::from(self.description).into());
-        map.insert("inputSchema".into(), self.input_schema_json.clone());
+    fn to_listed(&self) -> Value {
+        let mut tool =
+            json!({ "name": self.name, "description": self.description, "inputSchema": self.input_schema_json });
         if let Some(annotations) = &self.annotations {
-            map.insert("annotations".into(), annotations.clone());
+            tool["annotations"] = annotations.clone();
         }
-        map.insert("execution".into(), Lossless::from(json!({ "taskSupport": "forbidden" })));
+        tool["execution"] = json!({ "taskSupport": "forbidden" });
         if let Some(meta) = &self.meta {
-            map.insert("_meta".into(), meta.clone());
+            tool["_meta"] = meta.clone();
         }
-        Lossless::Object(map)
+        tool
     }
 }
 
@@ -158,26 +143,26 @@ impl Default for ServerConfig {
 /// 1. `x-codex-turn-metadata` (object or JSON string) with valid UUID `thread_id`.
 /// 2. `_meta.threadId` if present and non-null (a non-UUID fails immediately without fallback).
 /// 3. `_meta.thread_id`.
-pub fn caller_thread(meta: Option<&Lossless>) -> io::Result<String> {
+pub fn caller_thread(meta: Option<&Value>) -> io::Result<String> {
     static TURN: LazyLock<Schema> = LazyLock::new(|| Schema::Object(vec![("thread_id", Field::Needed(zod::uuid()))]));
     let turn = match meta.and_then(|meta| meta.get("x-codex-turn-metadata")) {
-        Some(Lossless::String(text)) => js::parse_lossless(&text.to_string_lossy()).ok(),
+        Some(Value::String(text)) => js::parse(text).ok(),
         turn => turn.cloned(),
     };
-    if let Some(id) = turn.and_then(|turn| text_of(&TURN.fit(&turn)?, "thread_id")) {
-        return Ok(id);
+    if let Some(turn) = turn.and_then(|turn| TURN.fit(&turn)) {
+        return Ok(turn["thread_id"].as_str().unwrap_or_default().to_owned());
     }
     let id = meta.and_then(|meta| match meta.get("threadId") {
-        None | Some(Lossless::Null) => text_of(meta, "thread_id"),
-        Some(_) => text_of(meta, "threadId"),
+        None | Some(Value::Null) => meta["thread_id"].as_str(),
+        Some(_) => meta["threadId"].as_str(),
     });
     let id = id.unwrap_or_default();
-    zod::check_uuid("threadId in the _meta of the call", &id)?;
-    Ok(id)
+    zod::check_uuid("threadId in the _meta of the call", id)?;
+    Ok(id.to_owned())
 }
 
 /// Validates tool arguments against `schema`.
-pub fn validate_tool_args(tool_name: &str, schema: &Schema, arguments: Option<&Lossless>) -> Result<Lossless, String> {
+pub fn validate_tool_args(tool_name: &str, schema: &Schema, arguments: Option<&Value>) -> Result<Value, String> {
     schema.parse(arguments).map_err(|error| {
         format!("MCP error -32602: Input validation error: Invalid arguments for tool {tool_name}: {error}")
     })
@@ -214,27 +199,27 @@ pub fn inbox_validator() -> &'static Schema {
 }
 
 /// Advertised JSON Schema for `session_start`.
-pub fn session_start_schema_json() -> Lossless {
-    Lossless::from(json!({
+pub fn session_start_schema_json() -> Value {
+    json!({
         "$schema": "http://json-schema.org/draft-07/schema#",
         "type": "object",
         "properties": { "cwd": { "type": "string" } },
         "required": ["cwd"]
-    }))
+    })
 }
 
 /// Advertised JSON Schema for `list_sessions`.
-pub fn list_sessions_schema_json() -> Lossless {
-    Lossless::from(json!({
+pub fn list_sessions_schema_json() -> Value {
+    json!({
         "$schema": "http://json-schema.org/draft-07/schema#",
         "type": "object",
         "properties": { "nameContains": { "type": "string", "minLength": 1, "maxLength": 128 } }
-    }))
+    })
 }
 
 /// Advertised JSON Schema for `send_message`.
-pub fn send_message_schema_json() -> Lossless {
-    Lossless::from(json!({
+pub fn send_message_schema_json() -> Value {
+    json!({
         "$schema": "http://json-schema.org/draft-07/schema#",
         "type": "object",
         "properties": {
@@ -243,54 +228,54 @@ pub fn send_message_schema_json() -> Lossless {
             "text": { "type": "string", "minLength": 1, "maxLength": MAX_LINE_LENGTH },
             "notify_when_idle": { "default": false, "type": "boolean" }
         }
-    }))
+    })
 }
 
 /// Advertised JSON Schema for `status`.
-pub fn status_schema_json() -> Lossless {
-    Lossless::from(json!({
+pub fn status_schema_json() -> Value {
+    json!({
         "$schema": "http://json-schema.org/draft-07/schema#",
         "type": "object",
         "properties": {}
-    }))
+    })
 }
 
 /// Advertised JSON Schema for `inbox`.
-pub fn inbox_schema_json() -> Lossless {
-    Lossless::from(json!({
+pub fn inbox_schema_json() -> Value {
+    json!({
         "$schema": "http://json-schema.org/draft-07/schema#",
         "type": "object",
         "properties": {
             "view": { "type": "string", "enum": ["policy", "held"] }
         },
         "required": ["view"]
-    }))
+    })
 }
 
 /// Policy elicitation schema with optional `enumNames`.
-pub fn inbox_policy_schema(enum_names: Option<&[&str]>) -> Lossless {
+pub fn inbox_policy_schema(enum_names: Option<&[&str]>) -> Value {
     let mut policy = json!({
         "type": "string",
         "title": "Inbox",
         "enum": ["default", "accept", "hold", "refuse"]
     });
     if let Some(names) = enum_names {
-        policy.as_object_mut().unwrap().insert("enumNames".into(), json!(names));
+        policy["enumNames"] = json!(names);
     }
-    Lossless::from(json!({
+    json!({
         "type": "object",
         "properties": { "policy": policy },
         "required": ["policy"]
-    }))
+    })
 }
 
 /// Policy elicitation schema used by Codex (includes `enumNames`).
-pub fn codex_inbox_policy_schema() -> Lossless {
+pub fn codex_inbox_policy_schema() -> Value {
     inbox_policy_schema(Some(&CODEX_POLICY_ENUM_NAMES))
 }
 
 /// Policy elicitation schema used by agy and mcode (without `enumNames`).
-pub fn simple_inbox_policy_schema() -> Lossless {
+pub fn simple_inbox_policy_schema() -> Value {
     inbox_policy_schema(None)
 }
 
@@ -311,31 +296,31 @@ pub mod descriptions {
 }
 
 /// Annotations helpers preserving exact SDK key order.
-pub fn annotations_readonly() -> Lossless {
-    Lossless::from(json!({ "readOnlyHint": true, "openWorldHint": false }))
+pub fn annotations_readonly() -> Value {
+    json!({ "readOnlyHint": true, "openWorldHint": false })
 }
 
-pub fn annotations_open_world(open: bool) -> Lossless {
-    Lossless::from(json!({ "openWorldHint": open }))
+pub fn annotations_open_world(open: bool) -> Value {
+    json!({ "openWorldHint": open })
 }
 
-pub fn hidden_ui_meta() -> Lossless {
-    Lossless::from(json!({ "ui": { "visibility": [] } }))
+pub fn hidden_ui_meta() -> Value {
+    json!({ "ui": { "visibility": [] } })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum RequestIdKey {
     Number(i64),
-    Text(Units),
+    Text(String),
 }
 
-type PendingReply = oneshot::Sender<Result<Lossless, (i64, String)>>;
+type PendingReply = oneshot::Sender<Result<Value, (i64, String)>>;
 type InFlightCall = (u64, Rc<Cell<bool>>);
 
 struct ServerState {
     config: ServerConfig,
     tools: Vec<ToolSpec>,
-    client_capabilities: RefCell<Option<Lossless>>,
+    client_capabilities: RefCell<Option<Value>>,
     next_request_id: Cell<i64>,
     pending_requests: RefCell<HashMap<i64, PendingReply>>,
     next_call_seq: Cell<u64>,
@@ -370,33 +355,28 @@ pub struct McpContext(Rc<ServerState>);
 
 impl McpContext {
     /// Returns the `capabilities` object sent by the client in `initialize`, if any.
-    pub fn client_capabilities(&self) -> Option<Lossless> {
+    pub fn client_capabilities(&self) -> Option<Value> {
         self.0.client_capabilities.borrow().clone()
     }
 
     /// True if the client advertised `elicitation` capability (any non-null object).
     pub fn has_elicitation_capability(&self) -> bool {
-        self.0
-            .client_capabilities
-            .borrow()
-            .as_ref()
-            .and_then(|caps| caps.get("elicitation"))
-            .is_some_and(|elicit| matches!(elicit, Lossless::Object(_)))
+        self.0.client_capabilities.borrow().as_ref().is_some_and(|caps| caps["elicitation"].is_object())
     }
 
     /// True if the client supports form elicitation (SDK 1.30.0 rule: `elicitation.form` is an object
     /// or `elicitation` is an empty object `{}`).
     pub fn supports_form_elicitation(&self) -> bool {
         let caps = self.0.client_capabilities.borrow();
-        let Some(Lossless::Object(elicit)) = caps.as_ref().and_then(|c| c.get("elicitation")) else {
+        let Some(Value::Object(elicit)) = caps.as_ref().map(|caps| &caps["elicitation"]) else {
             return false;
         };
-        matches!(elicit.get(&Units::from("form")), Some(Lossless::Object(_))) || elicit.is_empty()
+        elicit.get("form").is_some_and(Value::is_object) || elicit.is_empty()
     }
 
     /// Sends one `elicitation/create` form request, waits up to `config.elicit_timeout` (default 60 s),
     /// validates the reply with `ElicitResultSchema`, and checks `accept` content against `requested_schema`.
-    pub async fn elicit_form(&self, message: &str, requested_schema: Lossless) -> io::Result<ElicitAnswer> {
+    pub async fn elicit_form(&self, message: &str, requested_schema: Value) -> io::Result<ElicitAnswer> {
         if !self.supports_form_elicitation() {
             return Err(io::Error::other("Client does not support form elicitation."));
         }
@@ -405,20 +385,13 @@ impl McpContext {
         let (tx, rx) = oneshot::channel();
         self.0.pending_requests.borrow_mut().insert(id, tx);
 
-        let request = object([
-            ("method", Units::from("elicitation/create").into()),
-            (
-                "params",
-                object([
-                    ("mode", Units::from("form").into()),
-                    ("message", Units::from(message).into()),
-                    ("requestedSchema", requested_schema.clone()),
-                ]),
-            ),
-            ("jsonrpc", Units::from("2.0").into()),
-            ("id", Lossless::Number(id as f64)),
-        ]);
-        self.send_line(&js::stringify_lossless(&request))?;
+        let request = json!({
+            "method": "elicitation/create",
+            "params": { "mode": "form", "message": message, "requestedSchema": requested_schema },
+            "jsonrpc": "2.0",
+            "id": id
+        });
+        self.send_line(&js::stringify(&request))?;
 
         let timeout = self.0.config.elicit_timeout;
         let response = match tokio::time::timeout(timeout, rx).await {
@@ -429,18 +402,12 @@ impl McpContext {
             }
             Err(_) => {
                 self.0.pending_requests.borrow_mut().remove(&id);
-                let cancel = object([
-                    ("jsonrpc", Units::from("2.0").into()),
-                    ("method", Units::from("notifications/cancelled").into()),
-                    (
-                        "params",
-                        object([
-                            ("requestId", Lossless::Number(id as f64)),
-                            ("reason", Units::from("McpError: MCP error -32001: Request timed out").into()),
-                        ]),
-                    ),
-                ]);
-                let _ = self.send_line(&js::stringify_lossless(&cancel));
+                let cancel = json!({
+                    "jsonrpc": "2.0",
+                    "method": "notifications/cancelled",
+                    "params": { "requestId": id, "reason": "McpError: MCP error -32001: Request timed out" }
+                });
+                let _ = self.send_line(&js::stringify(&cancel));
                 return Err(io::Error::other("MCP error -32001: Request timed out"));
             }
         };
@@ -471,7 +438,7 @@ impl McpContext {
 }
 
 /// The action and the content of an `elicitation/create` reply.
-fn parse_elicit_result(result: &Lossless) -> io::Result<(String, Option<Lossless>)> {
+fn parse_elicit_result(result: &Value) -> io::Result<(String, Option<Value>)> {
     static RESULT: LazyLock<Schema> = LazyLock::new(|| {
         let content = Schema::Nullable(Schema::Record(Schema::Unknown.into()).into());
         Schema::Object(vec![
@@ -480,45 +447,39 @@ fn parse_elicit_result(result: &Lossless) -> io::Result<(String, Option<Lossless
         ])
     });
     let result = RESULT.parse(Some(result))?;
-    let content = result.get("content").filter(|content| **content != Lossless::Null).cloned();
-    Ok((text_of(&result, "action").unwrap_or_default(), content))
+    let content = result.get("content").filter(|content| !content.is_null()).cloned();
+    Ok((result["action"].as_str().unwrap_or_default().to_owned(), content))
 }
 
 /// Validates elicitation `accept` content against `requestedSchema` using SDK 1.30.0 (Ajv `allErrors`) wording.
-fn validate_elicitation_content(content: &Lossless, schema: &Lossless) -> io::Result<()> {
-    let Lossless::Object(map) = content else {
+fn validate_elicitation_content(content: &Value, schema: &Value) -> io::Result<()> {
+    let Value::Object(map) = content else {
         return Err(io::Error::other(
             "MCP error -32602: Elicitation response content does not match requested schema: data must be object",
         ));
     };
     let mut errors = Vec::new();
-    if let Some(Lossless::Array(required)) = schema.get("required") {
-        for item in required {
-            if let Lossless::String(req_name) = item
-                && !map.contains_key(req_name)
-            {
-                let name = req_name.to_string_lossy();
-                errors.push(format!("data must have required property '{name}'"));
-            }
+    for name in list_of(schema, "required").iter().filter_map(Value::as_str) {
+        if !map.contains_key(name) {
+            errors.push(format!("data must have required property '{name}'"));
         }
     }
-    if let Some(Lossless::Object(props)) = schema.get("properties") {
-        for (prop_key, prop_schema) in props {
-            let Some(val) = map.get(prop_key) else { continue };
-            let prop_name = prop_key.to_string_lossy();
-            if let Some(expected_type) = text_of(prop_schema, "type") {
-                let type_ok = match expected_type.as_str() {
-                    "string" => matches!(val, Lossless::String(_)),
-                    "boolean" => matches!(val, Lossless::Bool(_)),
-                    "number" => matches!(val, Lossless::Number(_)),
-                    "integer" => matches!(val, Lossless::Number(n) if n.fract() == 0.0),
+    if let Some(Value::Object(props)) = schema.get("properties") {
+        for (prop_name, prop_schema) in props {
+            let Some(val) = map.get(prop_name) else { continue };
+            if let Some(expected_type) = prop_schema["type"].as_str() {
+                let type_ok = match expected_type {
+                    "string" => val.is_string(),
+                    "boolean" => val.is_boolean(),
+                    "number" => val.is_number(),
+                    "integer" => val.as_f64().is_some_and(|number| number.fract() == 0.0),
                     _ => true,
                 };
                 if !type_ok {
                     errors.push(format!("data/{prop_name} must be {expected_type}"));
                 }
             }
-            if let Some(Lossless::Array(allowed)) = prop_schema.get("enum")
+            if let Some(Value::Array(allowed)) = prop_schema.get("enum")
                 && !allowed.contains(val)
             {
                 errors.push(format!("data/{prop_name} must be equal to one of the allowed values"));
@@ -672,7 +633,7 @@ impl McpServer {
         if line.bytes().all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n')) {
             return;
         }
-        let Ok(parsed) = js::parse_lossless(line) else {
+        let Ok(parsed) = js::parse(line) else {
             return;
         };
         let Some(msg) = parse_jsonrpc_message(parsed) else {
@@ -697,7 +658,7 @@ impl McpServer {
             RpcMessage::Notification { method, params } => {
                 if method == "notifications/cancelled"
                     && let Some(params) = &params
-                    && matches!(params.get("reason"), None | Some(Lossless::String(_)))
+                    && matches!(params.get("reason"), None | Some(Value::String(_)))
                     && let Some(req_id) = params.get("requestId")
                     && let Some(key) = cancellable_request_id(req_id)
                     && let Some((_, cancelled)) = self.state.in_flight_calls.borrow().get(&key)
@@ -713,44 +674,39 @@ impl McpServer {
 
     fn dispatch_request(
         &self,
-        id: Lossless,
+        id: Value,
         method: &str,
-        params: Option<Lossless>,
+        params: Option<Value>,
         active_tasks: &mut Vec<tokio::task::JoinHandle<()>>,
     ) {
         match method {
             "initialize" => {
-                let requested = params.as_ref().and_then(|params| text_of(params, "protocolVersion"));
-                let Some((params, requested)) = params.zip(requested) else {
+                let Some((params, requested)) =
+                    params.as_ref().and_then(|params| Some((params, params["protocolVersion"].as_str()?)))
+                else {
                     self.send_error(id, -32602, "Invalid params: initialize needs a protocolVersion text.");
                     return;
                 };
                 if let Some(caps) = params.get("capabilities") {
                     self.state.client_capabilities.replace(Some(caps.clone()));
                 }
-                let negotiated = Some(requested.as_str())
-                    .filter(|v| KNOWN_PROTOCOL_VERSIONS.contains(v))
-                    .unwrap_or(LATEST_PROTOCOL_VERSION);
-                let result = object([
-                    ("protocolVersion", Units::from(negotiated).into()),
-                    ("capabilities", Lossless::from(json!({ "tools": { "listChanged": true } }))),
-                    (
-                        "serverInfo",
-                        object([
-                            ("name", Units::from(self.state.config.name).into()),
-                            ("version", Units::from(self.state.config.version.as_str()).into()),
-                        ]),
-                    ),
-                    ("instructions", Units::from(self.state.config.instructions).into()),
-                ]);
+                let negotiated =
+                    Some(requested).filter(|v| KNOWN_PROTOCOL_VERSIONS.contains(v)).unwrap_or(LATEST_PROTOCOL_VERSION);
+                let config = &self.state.config;
+                let result = json!({
+                    "protocolVersion": negotiated,
+                    "capabilities": { "tools": { "listChanged": true } },
+                    "serverInfo": { "name": config.name, "version": config.version },
+                    "instructions": config.instructions
+                });
                 self.send_result(id, result);
             }
             "ping" => {
-                self.send_result(id, object([]));
+                self.send_result(id, json!({}));
             }
             "tools/list" => {
-                let tools: Vec<Lossless> = self.state.tools.iter().map(ToolSpec::to_listed).collect();
-                self.send_result(id, object([("tools", Lossless::Array(tools))]));
+                let tools: Vec<Value> = self.state.tools.iter().map(ToolSpec::to_listed).collect();
+                self.send_result(id, json!({ "tools": tools }));
             }
             "tools/call" => {
                 static CALL: LazyLock<Schema> = LazyLock::new(|| {
@@ -803,119 +759,91 @@ impl McpServer {
         }
     }
 
-    fn send_result(&self, id: Lossless, result: Lossless) {
+    fn send_result(&self, id: Value, result: Value) {
         if !self.state.closed.get() {
             send_result_with(&self.state, id, result);
         }
     }
 
-    fn send_error(&self, id: Lossless, code: i64, message: &str) {
+    fn send_error(&self, id: Value, code: i64, message: &str) {
         if self.state.closed.get() {
             return;
         }
-        let reply = object([
-            ("jsonrpc", Units::from("2.0").into()),
-            ("id", id),
-            ("error", object([("code", Lossless::Number(code as f64)), ("message", Units::from(message).into())])),
-        ]);
-        let _ = McpContext(Rc::clone(&self.state)).send_line(&js::stringify_lossless(&reply));
+        let reply = json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } });
+        let _ = McpContext(Rc::clone(&self.state)).send_line(&js::stringify(&reply));
     }
 }
 
 enum RpcMessage {
-    Request { id: Lossless, method: String, params: Option<Lossless> },
-    Notification { method: String, params: Option<Lossless> },
-    Response { id: Lossless, result: Lossless },
-    ErrorResponse { id: Option<Lossless>, code: i64, message: String },
+    Request { id: Value, method: String, params: Option<Value> },
+    Notification { method: String, params: Option<Value> },
+    Response { id: Value, result: Value },
+    ErrorResponse { id: Option<Value>, code: i64, message: String },
 }
 
-fn is_safe_int(n: f64) -> Option<i64> {
-    (n.is_finite() && n.fract() == 0.0 && (-MAX_SAFE_INT..=MAX_SAFE_INT).contains(&n)).then_some(n as i64)
+fn safe_int(number: f64) -> Option<i64> {
+    (number.fract() == 0.0 && number.abs() <= MAX_SAFE_INT).then_some(number as i64)
 }
 
-fn is_valid_id(value: &Lossless) -> bool {
+fn is_valid_id(value: &Value) -> bool {
+    request_id_key(value).is_some()
+}
+
+fn request_id_key(value: &Value) -> Option<RequestIdKey> {
     match value {
-        Lossless::String(_) => true,
-        Lossless::Number(n) => is_safe_int(*n).is_some(),
-        _ => false,
-    }
-}
-
-fn request_id_key(value: &Lossless) -> Option<RequestIdKey> {
-    match value {
-        Lossless::Number(n) => is_safe_int(*n).map(RequestIdKey::Number),
-        Lossless::String(u) => Some(RequestIdKey::Text(u.clone())),
+        Value::Number(number) => number.as_f64().and_then(safe_int).map(RequestIdKey::Number),
+        Value::String(text) => Some(RequestIdKey::Text(text.clone())),
         _ => None,
     }
 }
 
 /// SDK 1.30.0 checks `if (!params.requestId) return;` so `0` and `""` do not cancel anything.
-fn cancellable_request_id(value: &Lossless) -> Option<RequestIdKey> {
-    match value {
-        Lossless::Number(n) => is_safe_int(*n).filter(|&i| i != 0).map(RequestIdKey::Number),
-        Lossless::String(u) if !u.is_empty() => Some(RequestIdKey::Text(u.clone())),
-        _ => None,
-    }
+fn cancellable_request_id(value: &Value) -> Option<RequestIdKey> {
+    request_id_key(value).filter(|_| js::truthy(value))
 }
 
 /// JS `Number(id)` coercion used by SDK 1.30.0 when matching server->client response IDs.
-fn response_id_as_i64(id: &Lossless) -> Option<i64> {
+fn response_id_as_i64(id: &Value) -> Option<i64> {
     match id {
-        Lossless::Number(n) => is_safe_int(*n),
-        Lossless::String(u) => {
-            let trimmed = u.to_string_lossy();
-            let trimmed = trimmed.trim();
-            if trimmed.is_empty() {
-                return Some(0);
-            }
-            trimmed.parse::<f64>().ok().and_then(is_safe_int)
-        }
+        Value::Number(_) | Value::String(_) => safe_int(js::number_of(id)),
         _ => None,
     }
 }
 
 /// `params` and `result`: an object whose `_meta` fits `RequestMetaSchema` of SDK 1.30.0.
-fn is_object_with_valid_meta(value: &Lossless) -> bool {
-    let Lossless::Object(_) = value else {
-        return false;
-    };
-    let Some(meta) = value.get("_meta") else {
-        return true;
-    };
-    matches!(meta, Lossless::Object(_))
-        && meta.get("progressToken").is_none_or(is_valid_id)
-        && meta.get("io.modelcontextprotocol/related-task").is_none_or(|task| text_of(task, "taskId").is_some())
+fn is_object_with_valid_meta(value: &Value) -> bool {
+    value.is_object()
+        && value.get("_meta").is_none_or(|meta| {
+            meta.is_object()
+                && meta.get("progressToken").is_none_or(is_valid_id)
+                && meta.get("io.modelcontextprotocol/related-task").is_none_or(|task| task["taskId"].is_string())
+        })
 }
 
-fn keys_only(map: &IndexMap<Units, Lossless>, allowed: &[&str]) -> bool {
-    map.keys().all(|k| {
-        let name = k.to_string_lossy();
-        allowed.contains(&name.as_str())
-    })
+fn keys_only(map: &Map<String, Value>, allowed: &[&str]) -> bool {
+    map.keys().all(|name| allowed.contains(&name.as_str()))
 }
 
 /// Strict parser matching SDK 1.30.0 `JSONRPCMessageSchema`.
-fn parse_jsonrpc_message(value: Lossless) -> Option<RpcMessage> {
-    let Lossless::Object(mut map) = value else {
+fn parse_jsonrpc_message(value: Value) -> Option<RpcMessage> {
+    let Value::Object(mut map) = value else {
         return None;
     };
-    let jsonrpc = map.get(&Units::from("jsonrpc"))?;
-    if !matches!(jsonrpc, Lossless::String(u) if u.to_string_lossy() == "2.0") {
+    if map.get("jsonrpc")? != "2.0" {
         return None;
     }
 
-    if map.contains_key(&Units::from("method")) {
-        let has_id = map.contains_key(&Units::from("id"));
+    if map.contains_key("method") {
+        let has_id = map.contains_key("id");
         let allowed: &[&str] =
             if has_id { &["jsonrpc", "id", "method", "params"] } else { &["jsonrpc", "method", "params"] };
         if !keys_only(&map, allowed) {
             return None;
         }
-        let Lossless::String(method_u) = map.swap_remove(&Units::from("method"))? else {
+        let Value::String(method) = map.shift_remove("method")? else {
             return None;
         };
-        let method = method_u.to_string_lossy();
-        let params = map.swap_remove(&Units::from("params"));
+        let params = map.shift_remove("params");
         // The client gets an error for wrong params of its first request.
         if let Some(p) = &params
             && method != "initialize"
@@ -924,7 +852,7 @@ fn parse_jsonrpc_message(value: Lossless) -> Option<RpcMessage> {
             return None;
         }
         if has_id {
-            let id = map.swap_remove(&Units::from("id"))?;
+            let id = map.shift_remove("id")?;
             if !is_valid_id(&id) {
                 return None;
             }
@@ -933,69 +861,52 @@ fn parse_jsonrpc_message(value: Lossless) -> Option<RpcMessage> {
         return Some(RpcMessage::Notification { method, params });
     }
 
-    if map.contains_key(&Units::from("result")) {
+    if map.contains_key("result") {
         if !keys_only(&map, &["jsonrpc", "id", "result"]) {
             return None;
         }
-        let id = map.swap_remove(&Units::from("id"))?;
+        let id = map.shift_remove("id")?;
         if !is_valid_id(&id) {
             return None;
         }
-        let result = map.swap_remove(&Units::from("result"))?;
+        let result = map.shift_remove("result")?;
         if !is_object_with_valid_meta(&result) {
             return None;
         }
         return Some(RpcMessage::Response { id, result });
     }
 
-    if map.contains_key(&Units::from("error")) {
+    if map.contains_key("error") {
         if !keys_only(&map, &["jsonrpc", "id", "error"]) {
             return None;
         }
-        let id = map.swap_remove(&Units::from("id"));
+        let id = map.shift_remove("id");
         if let Some(id_val) = &id
             && !is_valid_id(id_val)
         {
             return None;
         }
-        let Lossless::Object(err_map) = map.swap_remove(&Units::from("error"))? else {
-            return None;
-        };
-        let code = match err_map.get(&Units::from("code")) {
-            Some(Lossless::Number(n)) => is_safe_int(*n)?,
-            _ => return None,
-        };
-        let message = match err_map.get(&Units::from("message")) {
-            Some(Lossless::String(u)) => u.to_string_lossy(),
-            _ => return None,
-        };
+        let error = map.shift_remove("error")?;
+        let code = error["code"].as_f64().and_then(safe_int)?;
+        let message = error["message"].as_str()?.to_owned();
         return Some(RpcMessage::ErrorResponse { id, code, message });
     }
 
     None
 }
 
-fn send_result_with(state: &Rc<ServerState>, id: Lossless, result: Lossless) {
+fn send_result_with(state: &Rc<ServerState>, id: Value, result: Value) {
     // Exact SDK 1.30.0 key order: result, jsonrpc, id.
-    let reply = object([("result", result), ("jsonrpc", Units::from("2.0").into()), ("id", id)]);
-    let _ = McpContext(Rc::clone(state)).send_line(&js::stringify_lossless(&reply));
+    let reply = json!({ "result": result, "jsonrpc": "2.0", "id": id });
+    let _ = McpContext(Rc::clone(state)).send_line(&js::stringify(&reply));
 }
 
-fn tool_error_result(message: &str) -> Lossless {
-    object([
-        (
-            "content",
-            Lossless::Array(vec![object([
-                ("type", Units::from("text").into()),
-                ("text", Units::from(message).into()),
-            ])]),
-        ),
-        ("isError", Lossless::Bool(true)),
-    ])
+fn tool_error_result(message: &str) -> Value {
+    json!({ "content": [{ "type": "text", "text": message }], "isError": true })
 }
 
-async fn handle_tool_call(state: Rc<ServerState>, params: Lossless) -> Lossless {
-    let tool_name = text_of(&params, "name").unwrap_or_default();
+async fn handle_tool_call(state: Rc<ServerState>, params: Value) -> Value {
+    let tool_name = params["name"].as_str().unwrap_or_default();
     let Some(spec) = state.tools.iter().find(|t| t.name == tool_name).cloned() else {
         return tool_error_result(&format!("MCP error -32602: Tool {tool_name} not found"));
     };
@@ -1007,13 +918,9 @@ async fn handle_tool_call(state: Rc<ServerState>, params: Lossless) -> Lossless 
     let meta = params.get("_meta").cloned();
     let ctx = McpContext(Rc::clone(&state));
     match (spec.handler)(parsed_args, meta, ctx).await {
-        Ok(result) => result.into_lossless(),
+        Ok(result) => result.into_json(),
         Err(err) => tool_error_result(&err.to_string()),
     }
-}
-
-fn object<const N: usize>(entries: [(&str, Lossless); N]) -> Lossless {
-    Lossless::Object(entries.into_iter().map(|(k, v)| (Units::from(k), v)).collect())
 }
 
 /// Async stdin reader shared by stdio MCP servers (Codex, agy, mcode).

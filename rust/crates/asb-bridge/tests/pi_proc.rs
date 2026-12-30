@@ -16,7 +16,6 @@ use asb_bridge::app_host::{App, create_app_host, run_app_cli};
 use asb_bridge::bridge::Bridge;
 use asb_bridge::peer::{SendOptions, inbox, peers, phone_input_frame, send_frames};
 use asb_bridge::platform::key_name;
-use asb_core::js::Units;
 use asb_core::limits::CONNECTOR_LINE;
 use asb_core::path::join;
 use asb_core::platform::{Env, Platform, Runtime};
@@ -356,7 +355,7 @@ fn test_pi_sidecar_register_deliver_call_shutdown_and_orphan() {
         let env = test_env(&[("HOME", &root_s), ("XDG_RUNTIME_DIR", &runtime), ("CLAUDE_CONFIG_DIR", &claude)]);
         let sender = Bridge::with_env(&sender_id, &claude, &sender_state, "", Rc::new(sender_host), env).unwrap();
         sender.start(&sender_socks, &root_s, None).await.unwrap();
-        let msg = Units::from("hello pi");
+        let msg = "hello pi".to_owned();
         // The send ends with the write into the socket. It does not wait for Pi.
         sender.send_message(PI_ID, Some(&msg), false).await.unwrap();
         let deliver = pipe.wait_find(10_000, |v| v.get("t") == Some(&json!("deliver")));
@@ -629,9 +628,9 @@ async fn start_peer(root: &str, id: &str, claude: &str, runtime: &str) -> (Bridg
         std::process::id(),
         Rc::new(move |msg| {
             if let asb_bridge::app_host::protocol::ToExtension::Deliver { id, text, .. } = msg {
-                log.lock().unwrap().push(text.to_string_lossy());
+                log.lock().unwrap().push(text);
                 if let Some(ref h) = *host_holder.borrow() {
-                    h.answer_delivered(Some(&id.to_string_lossy()), None);
+                    h.answer_delivered(Some(&id), None);
                 }
             }
         }),
@@ -883,15 +882,15 @@ process.stdout.write(JSON.stringify({{ phase: 'done' }}) + '\n');
         let all_peers = peers(&claude).unwrap();
         let target = all_peers.iter().find(|p| p.session_id == PI_ID).cloned().expect("pi receiver");
         let phone_peer = all_peers.iter().find(|p| p.pid == phone_pid).cloned().expect("phone relay");
-        let f_phone = phone_input_frame(&phone_peer, PI_ID, &random_uuid(), &Units::from("Phone hello to Pi"));
+        let f_phone = phone_input_frame(&phone_peer, PI_ID, &random_uuid(), "Phone hello to Pi");
         assert!(send_frames(&claude, &target, &[f_phone], SendOptions::default()).await.unwrap());
 
-        let peer_msg = Units::from("Peer hello to Pi");
+        let peer_msg = "Peer hello to Pi".to_owned();
         peer_bridge.send_message(PI_ID, Some(&peer_msg), false).await.unwrap();
 
         let conn_body = format!("Connector task to Pi\n{CONNECTOR_SUFFIX}");
         assert!(conn_body.contains(CONNECTOR_LINE));
-        let f_conn = phone_input_frame(&phone_peer, PI_ID, &random_uuid(), &Units::from(conn_body.as_str()));
+        let f_conn = phone_input_frame(&phone_peer, PI_ID, &random_uuid(), &conn_body.clone());
         assert!(send_frames(&claude, &target, &[f_conn], SendOptions::default()).await.unwrap());
 
         // Wait for Node driver to complete all remaining phases (turn, SIGKILL, session 2, shutdown).
@@ -985,7 +984,7 @@ process.exit(0);
         }
         assert!(received.lock().unwrap()[0].ends_with("\nhello from OpenCode"));
 
-        peer.send_message(BRIDGE_ID, Some(&Units::from("hello OpenCode")), false).await.unwrap();
+        peer.send_message(BRIDGE_ID, Some("hello OpenCode"), false).await.unwrap();
         let got = &line(1).await["got"];
         assert_eq!((&got["sessionID"], &got["delivery"]), (&json!(SESSION), &json!("steer")));
         assert!(got["text"].as_str().unwrap().ends_with("\nhello OpenCode"), "{got}");

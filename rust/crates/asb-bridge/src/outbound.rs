@@ -9,23 +9,22 @@ use std::sync::LazyLock;
 use std::task::Poll;
 use std::time::Duration;
 
-use asb_core::js::{self, Lossless, Units};
+use asb_core::js;
 use asb_core::path::join;
 use asb_core::platform::Platform;
 use asb_core::platform_paths::strip_windows_verbatim_path;
 use asb_core::runtime_text::uninterrupted;
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::time::{Instant, sleep_until, timeout, timeout_at};
 
-use crate::bridge::object;
 use crate::peer::{
     Frame, FrameKind, Peer, PeerProcess, SendError, SendOptions, SendRefused, auth_line, authorized, find_peer_process,
     frame_schema, only_one, peer_address, peer_key, peers, send_frames, supports_phone_input,
 };
 use crate::platform::{check_socket, outbox_path, parse_json};
 use crate::sockets::{Lines, READ_BYTES, Server, ServerConnection, call_error, connect, drain};
-use crate::zod::{self, Field, NumberRule, Schema, TextRule, list_of, number_of, pattern, text_of, units_of};
+use crate::zod::{self, Field, NumberRule, Schema, TextRule, list_of, pattern};
 
 /// A connection with no data for this time ends.
 const IDLE: Duration = Duration::from_secs(15);
@@ -67,33 +66,33 @@ pub fn binding_schema() -> Schema {
 }
 
 impl Binding {
-    pub fn parse(value: &Lossless) -> Option<Self> {
+    pub fn parse(value: &Value) -> Option<Self> {
         static BINDING: LazyLock<Schema> = LazyLock::new(binding_schema);
         Self::from_checked(&BINDING.fit(value)?)
     }
 
     /// The binding in a value that `binding_schema` gave.
-    pub fn from_checked(value: &Lossless) -> Option<Self> {
+    pub fn from_checked(value: &Value) -> Option<Self> {
         Some(Self {
-            registry_home: text_of(value, "registryHome")?,
-            runtime_session_id: text_of(value, "runtimeSessionId")?,
-            pid: number_of(value, "pid")?,
-            proc_start: text_of(value, "procStart")?,
-            messaging_socket_path: text_of(value, "messagingSocketPath")?,
-            msg_id: text_of(value, "msgId")?,
-            expires_at_ms: number_of(value, "expiresAtMs")?,
-            host_session_id: text_of(value, "hostSessionId"),
+            registry_home: value["registryHome"].as_str()?.to_owned(),
+            runtime_session_id: value["runtimeSessionId"].as_str()?.to_owned(),
+            pid: value["pid"].as_f64()?,
+            proc_start: value["procStart"].as_str()?.to_owned(),
+            messaging_socket_path: value["messagingSocketPath"].as_str()?.to_owned(),
+            msg_id: value["msgId"].as_str()?.to_owned(),
+            expires_at_ms: value["expiresAtMs"].as_f64()?,
+            host_session_id: value["hostSessionId"].as_str().map(str::to_owned),
         })
     }
 
-    pub fn to_json(&self) -> Lossless {
+    pub fn to_json(&self) -> Value {
         let mut value = json!({ "registryHome": self.registry_home, "runtimeSessionId": self.runtime_session_id,
             "pid": js::number(self.pid), "procStart": self.proc_start, "messagingSocketPath": self.messaging_socket_path,
             "msgId": self.msg_id, "expiresAtMs": js::number(self.expires_at_ms) });
         if let Some(host) = &self.host_session_id {
             value["hostSessionId"] = host.as_str().into();
         }
-        value.into()
+        value
     }
 }
 
@@ -106,9 +105,9 @@ pub struct ExactReceipt {
     pub reference: String,
     pub msg_ids: Vec<String>,
     pub status: String,
-    pub status_detail: Option<Units>,
-    pub reason: Option<Units>,
-    pub drop_reason: Option<Units>,
+    pub status_detail: Option<String>,
+    pub reason: Option<String>,
+    pub drop_reason: Option<String>,
 }
 
 /// `exactReceiptSchema`
@@ -134,22 +133,18 @@ pub(crate) fn reference_schema() -> Schema {
 
 impl ExactReceipt {
     /// The receipt in a value that `exact_receipt_schema` gave.
-    pub fn from_checked(value: &Lossless) -> Option<Self> {
-        let texts = |item: &Lossless| match item {
-            Lossless::String(text) => Some(text.to_string_lossy()),
-            _ => None,
-        };
-        let units = |key| units_of(value, key).cloned();
+    pub fn from_checked(value: &Value) -> Option<Self> {
+        let text = |key: &str| value[key].as_str().map(str::to_owned);
         Some(Self {
-            runtime_session_id: text_of(value, "runtimeSessionId")?,
-            pid: number_of(value, "pid")?,
-            proc_start: text_of(value, "procStart")?,
-            reference: text_of(value, "reference")?,
-            msg_ids: list_of(value, "msgIds").iter().filter_map(texts).collect(),
-            status: text_of(value, "status")?,
-            status_detail: units("status_detail"),
-            reason: units("reason"),
-            drop_reason: units("drop_reason"),
+            runtime_session_id: value["runtimeSessionId"].as_str()?.to_owned(),
+            pid: value["pid"].as_f64()?,
+            proc_start: value["procStart"].as_str()?.to_owned(),
+            reference: value["reference"].as_str()?.to_owned(),
+            msg_ids: list_of(value, "msgIds").iter().filter_map(Value::as_str).map(str::to_owned).collect(),
+            status: value["status"].as_str()?.to_owned(),
+            status_detail: text("status_detail"),
+            reason: text("reason"),
+            drop_reason: text("drop_reason"),
         })
     }
 }
@@ -174,12 +169,12 @@ pub fn refuse(code: BoundCode) -> SendRefused {
 
 /// The first frame has the message ID of the binding, and each frame for a session names the bound one.
 fn are_bound_frames(binding: &Binding, frames: &[Option<Frame>]) -> bool {
-    let is = |frame: &Frame, key, text: &str| frame.units(key) == Some(&text.into());
+    let is = |frame: &Frame, key, text: &str| frame.text(key) == Some(text);
     frames.first().is_some_and(|first| first.as_ref().is_some_and(|first| is(first, "msg_id", &binding.msg_id)))
         && frames.iter().all(|frame| {
             frame.as_ref().is_some_and(|frame| {
                 is(frame, "session_id", &binding.runtime_session_id)
-                    || (frame.is_control() && frame.units("session_id").is_none())
+                    || (frame.is_control() && frame.text("session_id").is_none())
             })
         })
 }
@@ -205,7 +200,7 @@ pub fn bound_peer(config_dir: &str, binding: &Binding) -> io::Result<Option<Peer
 pub async fn send_bound(
     config_dir: &str,
     binding: &Binding,
-    frames: &[Lossless],
+    frames: &[Value],
     can_write: &dyn Fn() -> io::Result<bool>,
 ) -> Result<bool, SendError> {
     let is_expired = || js::now_ms() as f64 >= binding.expires_at_ms;
@@ -356,7 +351,7 @@ async fn serve(connection: ServerConnection, outbox: Rc<Outbox>) {
     }
 }
 
-async fn answer(outbox: Rc<Outbox>, request: io::Result<Lossless>) -> serde_json::Value {
+async fn answer(outbox: Rc<Outbox>, request: io::Result<Value>) -> Value {
     let answer = match request {
         Ok(request) => outbox.answer(&request).await,
         Err(error) => Err(error.into()),
@@ -369,7 +364,7 @@ async fn answer(outbox: Rc<Outbox>, request: io::Result<Lossless>) -> serde_json
 }
 
 impl Outbox {
-    async fn answer(&self, request: &Lossless) -> Result<serde_json::Value, SendError> {
+    async fn answer(&self, request: &Value) -> Result<Value, SendError> {
         // `requestSchema`: the first form that fits.
         static REQUESTS: LazyLock<[Schema; 4]> = LazyLock::new(|| {
             let frames = || Field::Needed(Schema::List(frame_schema().into(), Some(1), Some(200)));
@@ -398,8 +393,7 @@ impl Outbox {
         }
         let values = list_of(&request, "frames");
         let frames = values.iter().filter_map(Frame::parse).collect::<Vec<_>>();
-        let from = Units::from(&*self.address);
-        if frames.iter().any(|frame| frame.kind == FrameKind::PhoneInput || frame.units("from") != Some(&from)) {
+        if frames.iter().any(|frame| frame.kind == FrameKind::PhoneInput || frame.text("from") != Some(&self.address)) {
             return Err(failed("Wrong sending task"));
         }
         let can_write = || self.handlers.can_write(&frames);
@@ -409,9 +403,9 @@ impl Outbox {
             return Ok(json!({ "written": written }));
         }
         // By socket and start time, as the owner finds the target of its own writes: `find_peer` skips the relay rows, which a receipt must reach.
-        let address = peer_address(&text_of(&request, "socketPath").unwrap_or_default());
-        let peer = find_peer_process(&self.config_dir, &address, text_of(&request, "procStart").as_deref())?;
-        if units_of(&request, "sessionId") != Some(&(&*peer.session_id).into()) {
+        let address = peer_address(request["socketPath"].as_str().unwrap_or_default());
+        let peer = find_peer_process(&self.config_dir, &address, request["procStart"].as_str())?;
+        if request["sessionId"] != peer.session_id {
             return Err(failed("Target process changed"));
         }
         // A message to another machine goes through the engine, never to a relay row.
@@ -427,7 +421,7 @@ impl Outbox {
 }
 
 /// The outcome of a send through the outbox of the receiver.
-fn sent(reply: &Lossless) -> Result<bool, SendError> {
+fn sent(reply: &Value) -> Result<bool, SendError> {
     static REPLY: LazyLock<Schema> = LazyLock::new(|| {
         Schema::Union(vec![
             Schema::Object(vec![("written", Field::Needed(Schema::Bool))]),
@@ -435,9 +429,9 @@ fn sent(reply: &Lossless) -> Result<bool, SendError> {
         ])
     });
     let reply = REPLY.parse(Some(reply))?;
-    match text_of(&reply, "refused") {
+    match reply["refused"].as_str() {
         Some(refused) => Err(SendRefused::new(refused).into()),
-        None => Ok(reply.get("written") == Some(&Lossless::Bool(true))),
+        None => Ok(reply["written"] == true),
     }
 }
 
@@ -446,15 +440,10 @@ pub async fn send_via_receiver(
     config_dir: &str,
     receiver: &Peer,
     peer: &Peer,
-    frames: &[Lossless],
+    frames: &[Value],
 ) -> Result<bool, SendError> {
-    let text = |text: &str| Lossless::from(Units::from(text));
-    let request = object([
-        ("sessionId", text(&peer.session_id)),
-        ("socketPath", text(&peer.messaging_socket_path)),
-        ("procStart", peer.proc_start.as_deref().map_or(Lossless::Null, text)),
-        ("frames", Lossless::Array(frames.to_vec())),
-    ]);
+    let request = json!({ "sessionId": peer.session_id, "socketPath": peer.messaging_socket_path,
+        "procStart": peer.proc_start, "frames": frames });
     sent(&request_receiver(config_dir, &receiver.process(), &request, None, false).await?)
 }
 
@@ -463,9 +452,9 @@ pub async fn send_bound_via_receiver(
     config_dir: &str,
     receiver: &Peer,
     binding: &Binding,
-    frames: &[Lossless],
+    frames: &[Value],
 ) -> Result<bool, SendError> {
-    let request = object([("binding", binding.to_json()), ("frames", Lossless::Array(frames.to_vec()))]);
+    let request = json!({ "binding": binding.to_json(), "frames": frames });
     let unsent = || refuse(BoundCode::ReceiverStopped).into();
     sent(&request_receiver(config_dir, &receiver.process(), &request, Some(&unsent), true).await?)
 }
@@ -474,7 +463,7 @@ pub async fn send_bound_via_receiver(
 pub async fn refresh_receiver(config_dir: &str, receiver: &Peer) -> Result<(), SendError> {
     static REPLY: LazyLock<Schema> =
         LazyLock::new(|| Schema::Object(vec![("refreshed", Field::Needed(zod::literal(true)))]));
-    let request = json!({ "type": "refresh" }).into();
+    let request = json!({ "type": "refresh" });
     let reply = request_receiver(config_dir, &receiver.process(), &request, None, false).await?;
     REPLY.parse(Some(&reply))?;
     Ok(())
@@ -487,13 +476,13 @@ pub async fn refresh_receiver(config_dir: &str, receiver: &Peer) -> Result<(), S
 pub async fn request_receiver(
     config_dir: &str,
     receiver: &PeerProcess<'_>,
-    request: &Lossless,
+    request: &Value,
     unsent: Option<&dyn Fn() -> SendError>,
     prove: bool,
-) -> Result<Lossless, SendError> {
+) -> Result<Value, SendError> {
     let before = |error: io::Error| unsent.map_or_else(|| error.into(), |unsent| unsent());
     let path = outbox_path(receiver.messaging_socket_path, Platform::CURRENT).map_err(before)?;
-    let mut text = format!("{}\n", js::stringify_lossless(request));
+    let mut text = format!("{}\n", js::stringify(request));
     if cfg!(windows) {
         if let Some(token) = peer_key(config_dir, receiver).map_err(before)? {
             text = format!("{}\n{text}", auth_line(&token));

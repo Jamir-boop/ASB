@@ -9,7 +9,7 @@ use std::sync::LazyLock;
 use std::task::{Context, Poll, Waker};
 
 use asb_core::folder::read_dir_sorted;
-use asb_core::js::{self, Lossless, Units};
+use asb_core::js;
 use asb_core::path::join;
 use asb_core::platform::{Env, Platform};
 use asb_core::platform_paths::strip_windows_verbatim_path;
@@ -19,6 +19,7 @@ use asb_core::runtime_text::uninterrupted;
 use asb_core::safe_file::{create_private_dir, write_new_file};
 use indexmap::IndexMap;
 use regex::Regex;
+use serde_json::json;
 use tokio::process::{Child, ChildStdin};
 use tokio::sync::Mutex;
 use tokio::task::{spawn_local, yield_now};
@@ -33,7 +34,7 @@ use crate::placeholder::{placeholder_command, spawn_placeholder};
 use crate::platform::{
     key_name, owned_json, pid_domain, private_directory, process_exists, process_start, rename, unlink,
 };
-use crate::zod::{self, Field, Schema, number_of, pattern, text_of};
+use crate::zod::{self, Field, Schema, pattern};
 
 const MAX_ROW_BYTES: u64 = 256 * 1024;
 const MAX_UNIX_SOCKET_BYTES: usize = 103;
@@ -43,7 +44,7 @@ const MAX_UNIX_SOCKET_BYTES: usize = 103;
 pub struct DeliverSender {
     pub machine_id: String,
     pub session_id: String,
-    pub name: Units,
+    pub name: String,
     pub mode: String,
     pub agent: RemoteAgent,
 }
@@ -61,7 +62,7 @@ pub struct Row {
     pub pid: u32,
     pub proc_start: String,
     pub name: String,
-    pub status: Units,
+    pub status: String,
     pub session_id: String,
     pub messaging_socket_path: String,
     pub started_at: f64,
@@ -75,8 +76,8 @@ impl Row {
             pid: self.pid,
             session_id: self.session_id.clone(),
             messaging_socket_path: self.messaging_socket_path.clone(),
-            name: Units::from(self.name.as_str()),
-            cwd: Units::from(""),
+            name: self.name.clone(),
+            cwd: String::new(),
             status: self.status.clone(),
             proc_start: Some(self.proc_start.clone()),
             entrypoint: Some("asb-relay".into()),
@@ -90,24 +91,25 @@ impl Row {
     }
 
     fn record_json(&self, status_updated_at: f64) -> String {
-        let mut map = IndexMap::new();
-        map.insert(Units::from("pid"), Lossless::Number(f64::from(self.pid)));
-        map.insert(Units::from("sessionId"), Units::from(self.session_id.as_str()).into());
-        map.insert(Units::from("cwd"), Units::from("").into());
-        map.insert(Units::from("name"), Units::from(self.name.as_str()).into());
-        map.insert(Units::from("startedAt"), Lossless::Number(self.started_at));
-        map.insert(Units::from("procStart"), Units::from(self.proc_start.as_str()).into());
-        map.insert(Units::from("peerProtocol"), Lossless::Number(1.0));
-        if let Some(ref d) = self.pid_domain {
-            map.insert(Units::from("pidDomain"), Units::from(d.as_str()).into());
+        let mut record = json!({
+            "pid": self.pid,
+            "sessionId": self.session_id,
+            "cwd": "",
+            "name": self.name,
+            "startedAt": js::number(self.started_at),
+            "procStart": self.proc_start,
+            "peerProtocol": 1,
+            "kind": "interactive",
+            "entrypoint": "asb-relay",
+            "messagingSocketPath": self.messaging_socket_path,
+            "status": self.status,
+            "statusUpdatedAt": js::number(status_updated_at),
+            "peerFeatures": []
+        });
+        if let Some(domain) = &self.pid_domain {
+            record["pidDomain"] = domain.as_str().into();
         }
-        map.insert(Units::from("kind"), Units::from("interactive").into());
-        map.insert(Units::from("entrypoint"), Units::from("asb-relay").into());
-        map.insert(Units::from("messagingSocketPath"), Units::from(self.messaging_socket_path.as_str()).into());
-        map.insert(Units::from("status"), self.status.clone().into());
-        map.insert(Units::from("statusUpdatedAt"), Lossless::Number(status_updated_at));
-        map.insert(Units::from("peerFeatures"), Lossless::Array(Vec::new()));
-        js::stringify_lossless(&Lossless::Object(map))
+        js::stringify(&record)
     }
 }
 
@@ -140,19 +142,19 @@ pub async fn remove_stale_rows(home: &str, platform: Platform) {
         let path = join(&[&directory, &file]);
         let Ok(raw) = owned_json(&path, MAX_ROW_BYTES, platform) else { continue };
         let Some(row) = STALE_SCHEMA.fit(&raw) else { continue };
-        let Some(pid_f) = number_of(&row, "pid") else { continue };
+        let Some(pid_f) = row["pid"].as_f64() else { continue };
         let pid = pid_f as u32;
         if file != format!("{pid}.json") {
             continue;
         }
-        let Some(proc_start) = text_of(&row, "procStart") else { continue };
-        let Some(sock) = text_of(&row, "messagingSocketPath") else { continue };
-        if process_exists(pid) && process_start(pid).await.ok().as_deref() == Some(proc_start.as_str()) {
+        let Some(proc_start) = row["procStart"].as_str() else { continue };
+        let Some(sock) = row["messagingSocketPath"].as_str() else { continue };
+        if process_exists(pid) && process_start(pid).await.ok().as_deref() == Some(proc_start) {
             continue;
         }
         // Only remove the key file if the row file was actually deleted.
         if unlink(&path).is_ok() {
-            remove_peer_key(&join(&[&directory, &key_name(pid, &sock)]), &proc_start);
+            remove_peer_key(&join(&[&directory, &key_name(pid, sock)]), proc_start);
         }
     }
 }
@@ -298,14 +300,11 @@ impl RowStore {
             let now = js::now_ms() as f64;
             let domain = pid_domain(self.platform);
             let existing_peers = live_peers(home);
-            let taken: Vec<String> = existing_peers.iter().map(|p| p.name.to_string_lossy()).collect();
-            let taken_refs: Vec<&str> = taken.iter().map(String::as_str).collect();
+            let taken = existing_peers.iter().map(|p| p.name.as_str());
             let name = if peer.agent == RemoteAgent::Phone {
-                let raw_name = peer.name.to_string_lossy();
-                let base = if is_connector_name(&raw_name) { raw_name.as_str() } else { "user" };
-                phone_name(taken_refs, base)
+                phone_name(taken, if is_connector_name(&peer.name) { &peer.name } else { "user" })
             } else {
-                proxy_name(&peer.machine_name.to_string_lossy(), &peer.name.to_string_lossy(), taken_refs)
+                proxy_name(&peer.machine_name, &peer.name, taken)
             };
             let path = join(&[&real, &format!("{pid}.json")]);
             let key = row_key(home, &peer.machine_id, &peer.session_id);
@@ -381,8 +380,8 @@ impl RowStore {
         }
         if let Ok(raw) = owned_json(&path, MAX_ROW_BYTES, self.platform)
             && let Some(cur) = CHECK.fit(&raw)
-            && number_of(&cur, "pid") == Some(f64::from(pid))
-            && text_of(&cur, "procStart").as_deref() == Some(proc_start.as_str())
+            && cur["pid"].as_f64() == Some(f64::from(pid))
+            && cur["procStart"].as_str() == Some(proc_start.as_str())
         {
             let _ = unlink(&path);
         }
@@ -419,7 +418,7 @@ impl RowStore {
     }
 
     /// Updates a row's status in memory first, then atomically rewrites its file.
-    pub fn set_status(&self, row: &Rc<RefCell<Row>>, status: Units) -> io::Result<()> {
+    pub fn set_status(&self, row: &Rc<RefCell<Row>>, status: String) -> io::Result<()> {
         let now = js::now_ms() as f64;
         let (path, body) = {
             let mut r = row.borrow_mut();
@@ -486,10 +485,7 @@ impl RowStore {
                 .iter()
                 .find(|p| p.machine_id == sender.machine_id)
                 .map(|p| p.machine_name.clone())
-                .unwrap_or_else(|| {
-                    let prefix = &sender.machine_id[..sender.machine_id.len().min(8)];
-                    Units::from(prefix)
-                });
+                .unwrap_or_else(|| sender.machine_id[..sender.machine_id.len().min(8)].to_owned());
             match listed {
                 Some(p) if sender.agent == RemoteAgent::Phone => {
                     RemotePeer { name: sender.name.clone(), agent: RemoteAgent::Phone, ..p.clone() }
@@ -502,7 +498,7 @@ impl RowStore {
                     session_id: sender.session_id.clone(),
                     name: sender.name.clone(),
                     agent: sender.agent,
-                    status: Units::from("idle"),
+                    status: "idle".to_owned(),
                     remote_control: false,
                 },
             }

@@ -17,7 +17,7 @@ use asb_bridge::mcp::{StdinReader, StdoutWriter};
 use asb_bridge::peer::peers;
 use asb_core::agy::mailbox::{StopHook, take_agy_mailbox};
 use asb_core::agy::screen::session_start;
-use asb_core::js::{self, Lossless};
+use asb_core::js;
 use asb_core::mcode::live::{mcode_bridge_id, mcode_records_dir};
 use asb_core::mcode::mailbox::take_mcode_mailbox;
 use asb_core::path::join;
@@ -289,11 +289,11 @@ fn test_mcode_handover_all_four_modes() {
                     .await
                     .unwrap();
                 let bridge = sender.current(None).unwrap().bridge;
-                let err = bridge.send_message(&bridge_id, Some(&"retry me".into()), false).await.unwrap_err();
+                let err = bridge.send_message(&bridge_id, Some("retry me"), false).await.unwrap_err();
                 assert!(err.to_string().contains("unavailable"), "expected unavailable: {err}");
                 let status = bridge.status().unwrap();
                 let msgs = match status.get("messages") {
-                    Some(Lossless::Array(v)) => v,
+                    Some(Value::Array(v)) => v,
                     other => panic!("expected messages array, got {other:?}"),
                 };
                 assert_eq!(msgs.len(), 0);
@@ -302,7 +302,7 @@ fn test_mcode_handover_all_four_modes() {
             if end == "parent" {
                 sender.tick().await.unwrap();
                 let bridge = sender.current(None).unwrap().bridge;
-                let sent = bridge.send_message(&bridge_id, Some(&"keeper delivery".into()), false).await.unwrap();
+                let sent = bridge.send_message(&bridge_id, Some("keeper delivery"), false).await.unwrap();
                 let mailbox = join(&[&root_str, "asb-mcode-mailbox", &session]);
                 let msg_path = format!("{mailbox}.msg");
                 wait_until(4_000, || Path::new(&msg_path).exists()).await;
@@ -346,10 +346,10 @@ fn test_mcode_handover_all_four_modes() {
                 );
                 wait_until(4_000, || {
                     let Ok(status) = bridge.status() else { return false };
-                    let Some(Lossless::Array(msgs)) = status.get("messages") else { return false };
+                    let Some(Value::Array(msgs)) = status.get("messages") else { return false };
                     matches!(
                         msgs.first().and_then(|m| m.get("status")),
-                        Some(Lossless::String(u)) if u.to_string_lossy() == "delivered"
+                        Some(Value::String(u)) if u == "delivered"
                     )
                 })
                 .await;
@@ -361,9 +361,9 @@ fn test_mcode_handover_all_four_modes() {
                 .await;
             if end == "bundle" {
                 let bridge = sender.current(None).unwrap().bridge;
-                bridge.send_message(&bridge_id, Some(&"retry me".into()), false).await.unwrap();
+                bridge.send_message(&bridge_id, Some("retry me"), false).await.unwrap();
                 let status = bridge.status().unwrap();
-                let Some(Lossless::Array(msgs)) = status.get("messages") else { panic!("expected messages array") };
+                let Some(Value::Array(msgs)) = status.get("messages") else { panic!("expected messages array") };
                 assert_eq!(msgs.len(), 1);
             }
 
@@ -374,7 +374,7 @@ fn test_mcode_handover_all_four_modes() {
             if end == "parent" {
                 let bridge = sender.current(None).unwrap().bridge;
                 let status = bridge.status().unwrap();
-                let Some(Lossless::Array(msgs)) = status.get("messages") else { panic!("expected messages array") };
+                let Some(Value::Array(msgs)) = status.get("messages") else { panic!("expected messages array") };
                 assert_eq!(msgs.len(), 1);
                 assert!(!Path::new(&join(&[&root_str, "asb-mcode-mailbox", &format!("{session}.msg")])).exists());
                 let _ = parent.kill();
@@ -834,14 +834,14 @@ fn test_fake_kitty_on_path_delivers_peer_message_end_to_end() {
         )
         .await
         .unwrap();
-        let frame = Lossless::from(json!({
+        let frame = json!({
             "msgV": 1,
             "type": "user",
             "msg_id": random_uuid(),
             "from": sender_inbox.address,
             "session_id": conv_id,
             "message": { "role": "user", "content": "hello-fake-kitty" }
-        }));
+        });
         assert!(
             asb_bridge::peer::send_frames(&config, &receiver, &[frame], asb_bridge::peer::SendOptions::default(),)
                 .await

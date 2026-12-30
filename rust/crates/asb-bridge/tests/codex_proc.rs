@@ -754,7 +754,7 @@ mod unix_tests {
             .await;
             assert_eq!((c, o.as_str(), e.as_str()), (0, "", ""));
             let first = live_of(&thread_id).pop().expect("first receiver");
-            assert_eq!(first.cwd.to_string_lossy(), root_str);
+            assert_eq!(first.cwd, root_str);
             let uid = rustix::process::getuid().as_raw();
             assert!(first.messaging_socket_path.starts_with(&format!("/tmp/cc-socks-{uid}/")));
 
@@ -1050,17 +1050,17 @@ mod unix_tests {
                 let waiting_idle: Vec<_> =
                     agents[1].0.borrow().iter().filter(|f| f.kind == FrameKind::IdleNotice).cloned().collect();
                 assert_eq!(waiting_idle.len(), 1);
-                assert_eq!(waiting_idle[0].text("orig_msg_id").as_deref(), Some(sub_id.as_str()));
-                assert_eq!(waiting_idle[0].text("state").as_deref(), Some("exited"));
+                assert_eq!(waiting_idle[0].text("orig_msg_id"), Some(sub_id.as_str()));
+                assert_eq!(waiting_idle[0].text("state"), Some("exited"));
 
                 let held_statuses: Vec<_> = agents[0]
                     .0
                     .borrow()
                     .iter()
                     .filter(|f| f.kind == FrameKind::MessageStatus)
-                    .map(|f| (f.text("orig_msg_id").unwrap(), f.text("status").unwrap()))
+                    .map(|f| [f.text("orig_msg_id").unwrap().to_owned(), f.text("status").unwrap().to_owned()])
                     .collect();
-                assert_eq!(held_statuses, vec![(msg_id.clone(), "held".into()), (msg_id, "expired".into())]);
+                assert_eq!(held_statuses, [[&*msg_id, "held"], [&*msg_id, "expired"]]);
                 assert!(agents[0].0.borrow().iter().all(|f| f.kind != FrameKind::IdleNotice));
                 assert!(agents[1].0.borrow().iter().all(|f| f.kind != FrameKind::MessageStatus));
 
@@ -1292,8 +1292,7 @@ mod unix_tests {
 
             let (c, o, e) = run_rust_hook(&env_pairs, &[CODEX_HOOK_REVIVE_FLAG], None).await;
             assert_eq!((c, o.as_str(), e.as_str()), (0, "", ""));
-            let revived: Vec<_> =
-                peers(&config_dir).unwrap().into_iter().map(|p| (p.session_id, p.cwd.to_string_lossy())).collect();
+            let revived: Vec<_> = peers(&config_dir).unwrap().into_iter().map(|p| (p.session_id, p.cwd)).collect();
             assert_eq!(revived, vec![(srv.thread_id.clone(), root_str.clone())]);
 
             stop_all_receivers(&config_dir).await;
@@ -1955,10 +1954,7 @@ mod unix_tests {
                 peer_frames
                     .borrow()
                     .iter()
-                    .any(|f| {
-                        f.kind == FrameKind::User
-                            && f.content().is_some_and(|c| c.to_string_lossy().contains("mcp ping"))
-                    })
+                    .any(|f| f.kind == FrameKind::User && f.content().is_some_and(|c| c.contains("mcp ping")))
                     .then_some(())
             })
             .await;

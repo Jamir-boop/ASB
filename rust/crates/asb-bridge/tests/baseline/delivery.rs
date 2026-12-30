@@ -2,14 +2,13 @@
 
 use asb_bridge::delivery::{header_input_id, peer_header};
 use asb_bridge::peer::{Frame, Peer, phone_input_frame, verify_phone_input};
-use asb_core::js::{Lossless, Units};
 use serde_json::json;
 
 const SESSION: &str = "7568b073-35bf-47a4-95d8-15ad095c4b31";
 const INPUT: &str = "95357a4f-b3db-42cc-b098-98b89ea95f19";
 
 fn header(name: &str, input: Option<&str>) -> String {
-    peer_header(SESSION, Some(&name.into()), input)
+    peer_header(SESSION, Some(name), input)
 }
 
 #[test]
@@ -62,12 +61,10 @@ fn the_name_is_left_out_of_the_header() {
         "   ",
         "\u{3000}",
     ];
-    let names = names.map(Units::from).into_iter().map(Some);
-    let lone = Units::from(vec![0x61, 0xd800, 0x62]);
-    for name in names.chain([Some(lone), None]) {
-        assert_eq!(peer_header(SESSION, name.as_ref(), None), format!("Peer message from sessionId {SESSION}"));
+    for name in names.into_iter().chain(["a\u{fffd}b"]).map(Some).chain([None]) {
+        assert_eq!(peer_header(SESSION, name, None), format!("Peer message from sessionId {SESSION}"));
         let wanted = format!("Peer message {INPUT} from sessionId {SESSION}");
-        assert_eq!(peer_header(SESSION, name.as_ref(), Some(INPUT)), wanted);
+        assert_eq!(peer_header(SESSION, name, Some(INPUT)), wanted);
     }
 }
 
@@ -77,7 +74,7 @@ fn the_header_line_gives_its_input_only_at_the_start_of_the_output() {
     assert_eq!(header_input_id(&format!("{header}\nbody")).as_deref(), Some(INPUT));
     let second = peer_header(SESSION, None, Some(SESSION));
     assert_eq!(header_input_id(&format!("{header}\n{second}")).as_deref(), Some(INPUT));
-    let plain = peer_header(SESSION, Some(&"asb-general-support".into()), None);
+    let plain = peer_header(SESSION, Some("asb-general-support"), None);
     let value = json!({ "inputId": INPUT, "content": "x" }).to_string();
     for output in [format!(" {header}"), format!("body\n{header}"), plain, value] {
         assert_eq!(header_input_id(&output), None, "{output}");
@@ -89,19 +86,18 @@ fn phone_input_frames_have_no_mac_or_expiry_and_verify_only_relay_sender_from_an
     let relay = Peer::from_row(
         &json!({ "pid": std::process::id(), "sessionId": "11111111-1111-4111-8111-111111111111",
             "messagingSocketPath": "/tmp/asb-test-relay.sock", "name": "Phone", "cwd": "/tmp", "status": "idle", "peerProtocol": 1,
-            "entrypoint": "asb-relay" })
-        .into(),
+            "entrypoint": "asb-relay" }),
     )
     .unwrap();
-    let value = phone_input_frame(&relay, SESSION, INPUT, &"raw phone message".into());
+    let value = phone_input_frame(&relay, SESSION, INPUT, "raw phone message");
     let wanted = json!({ "msgV": 1, "type": "phone-input", "msg_id": INPUT, "from": "uds:/tmp/asb-test-relay.sock",
         "session_id": SESSION, "text": "raw phone message" });
-    assert_eq!(value.to_value(), wanted);
+    assert_eq!(value, wanted);
     let frame = Frame::parse(&value).unwrap();
     for (key, more) in [("mac", json!("0".repeat(64))), ("expires_at", json!(1_766_400_000_123_i64))] {
         let mut value = wanted.clone();
         value[key] = more;
-        assert_eq!(Frame::parse(&Lossless::from(value)), None);
+        assert_eq!(Frame::parse(&value), None);
     }
     let with = |change: &dyn Fn(&mut Peer)| {
         let mut peer = relay.clone();

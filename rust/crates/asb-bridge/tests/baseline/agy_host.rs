@@ -144,7 +144,7 @@ mod unix_agy {
     };
     use asb_core::agy::records::{AgyRecord, AgyState};
     use asb_core::focus::{KittyTarget, ProcessIdentity, agy_process};
-    use asb_core::js::{self, Lossless, Units, to_iso_string};
+    use asb_core::js::{self, to_iso_string};
     use asb_core::kitty_paste::typed_as_one;
     use asb_core::path::join;
     use asb_core::platform::{Env, Platform};
@@ -161,8 +161,8 @@ mod unix_agy {
 
     const BODY: &str = "[ASB Bridge peer message from Fixture.]\nNext    line";
 
-    fn meta(id: &str) -> Lossless {
-        Lossless::from(json!({ "antigravity.google/root_conversation_id": id }))
+    fn meta(id: &str) -> Value {
+        json!({ "antigravity.google/root_conversation_id": id })
     }
 
     fn identity() -> ProcessIdentity {
@@ -484,7 +484,7 @@ mod unix_agy {
         fn run_stop(&self) -> Option<String> {
             take_agy_mailbox(&StopHook { conversation_id: &self.id, continuation_active: false }, &self.env)
                 .unwrap()
-                .map(|u| u.to_string_lossy())
+                .map(|text| text.to_string_lossy())
         }
 
         fn call_actions(&self) -> Vec<String> {
@@ -588,7 +588,7 @@ mod unix_agy {
             let id = random_uuid();
             let status = bridge.status().unwrap();
             let reply_addr = match status.get("replyAddress") {
-                Some(Lossless::String(u)) => u.to_string_lossy(),
+                Some(Value::String(u)) => u.clone(),
                 other => panic!("missing replyAddress: {other:?}"),
             };
             let sock_path = reply_addr.strip_prefix("uds:").unwrap();
@@ -647,45 +647,18 @@ mod unix_agy {
 
     fn msg_status(bridge: &Bridge, id: &str) -> Option<String> {
         let status = bridge.status().ok()?;
-        let Lossless::Array(msgs) = status.get("messages")? else { return None };
-        msgs.iter().find_map(|row| {
-            let rid = match row.get("id") {
-                Some(Lossless::String(u)) => u.to_string_lossy(),
-                _ => return None,
-            };
-            if rid != id {
-                return None;
-            }
-            match row.get("status") {
-                Some(Lossless::String(u)) => Some(u.to_string_lossy()),
-                _ => None,
-            }
-        })
+        let Value::Array(msgs) = status.get("messages")? else { return None };
+        msgs.iter().find_map(|row| (row["id"] == id).then(|| row["status"].as_str().map(str::to_owned)).flatten())
     }
 
     fn msg_drop_reason(bridge: &Bridge, id: &str) -> Option<String> {
         let status = bridge.status().ok()?;
-        let Lossless::Array(msgs) = status.get("messages")? else { return None };
-        msgs.iter().find_map(|row| {
-            let rid = match row.get("id") {
-                Some(Lossless::String(u)) => u.to_string_lossy(),
-                _ => return None,
-            };
-            if rid != id {
-                return None;
-            }
-            match row.get("drop_reason") {
-                Some(Lossless::String(u)) => Some(u.to_string_lossy()),
-                _ => None,
-            }
-        })
+        let Value::Array(msgs) = status.get("messages")? else { return None };
+        msgs.iter().find_map(|row| (row["id"] == id).then(|| row["drop_reason"].as_str().map(str::to_owned)).flatten())
     }
 
     fn unread_count(bridge: &Bridge) -> usize {
-        match bridge.status().unwrap().get("unreadCount") {
-            Some(Lossless::Number(n)) => *n as usize,
-            other => panic!("unexpected unreadCount: {other:?}"),
-        }
+        bridge.status().unwrap()["unreadCount"].as_u64().unwrap() as usize
     }
 
     #[test]
@@ -753,12 +726,12 @@ mod unix_agy {
 
             binding.tick().await.unwrap();
             let bound = binding.current(Some(&meta(&f.id.to_uppercase()))).unwrap();
-            assert_eq!(bound.bridge.status().unwrap().get("transport"), Some(&Lossless::from(Units::from("agy"))));
+            assert_eq!(bound.bridge.status().unwrap()["transport"], "agy");
             let config = f.env.get("CLAUDE_CONFIG_DIR").unwrap();
             let peer_list = peers(config).unwrap();
             assert_eq!(peer_list[0].entrypoint.as_deref(), Some("agy-asb-bridge"));
             assert_eq!(peer_list[0].agy_conversation_id.as_deref(), Some(f.id.as_str()));
-            assert!(peer_list[0].name.to_string_lossy().starts_with("agy-"));
+            assert!(peer_list[0].name.starts_with("agy-"));
             let state_mode = fs::metadata(join(&[&f.root_str, ".local", "state", "asb-bridge", "agy"])).unwrap().mode();
             assert_eq!(state_mode & 0o777, 0o700);
             let remaining = asb_core::folder::read_dir_sorted(&f.mailbox).unwrap();
@@ -767,7 +740,7 @@ mod unix_agy {
             assert!(binding.current(Some(&meta(&wrong))).err().unwrap().to_string().contains("does not match"));
             assert!(check_agy_caller(None, &f.id).unwrap_err().to_string().contains("does not match"));
             assert!(
-                check_agy_caller(Some(&Lossless::from(json!({ "conversation_id": f.id }))), &f.id)
+                check_agy_caller(Some(&json!({ "conversation_id": f.id })), &f.id)
                     .unwrap_err()
                     .to_string()
                     .contains("does not match")
@@ -822,9 +795,9 @@ mod unix_agy {
             rows.replace(vec![f.update(|r| r.state_at_ms = now)]);
             binding.tick().await.unwrap();
             let status = binding.current(Some(&meta(&f.id))).unwrap().bridge.status().unwrap();
-            assert_eq!(status.get("threadId"), Some(&Lossless::from(Units::from(f.id.as_str()))));
-            assert_eq!(status.get("transport"), Some(&Lossless::from(Units::from("agy"))));
-            assert!(matches!(status.get("replyAddress"), Some(Lossless::String(_))));
+            assert_eq!(status["threadId"], f.id);
+            assert_eq!(status["transport"], "agy");
+            assert!(matches!(status.get("replyAddress"), Some(Value::String(_))));
             assert_eq!(
                 peers(config).unwrap().into_iter().map(|p| p.session_id).collect::<Vec<_>>(),
                 vec![f.id.clone()]
@@ -2976,7 +2949,7 @@ mod unix_agy {
             let bound = binding.current(Some(&meta(&id))).unwrap();
             let peer = find_peer(&config, &id).unwrap();
             assert_eq!(peer.agy_conversation_id.as_deref(), Some(id.as_str()));
-            assert!(peer.name.to_string_lossy().ends_with(&id[id.len() - 2..]));
+            assert!(peer.name.ends_with(&id[id.len() - 2..]));
             let sock = peer.messaging_socket_path.clone();
             let inode = fs::metadata(&sock).unwrap().ino();
             let claim = bound.bridge.session().unwrap();
@@ -3017,14 +2990,14 @@ mod unix_agy {
 
                 let msg_id = random_uuid();
                 let text = format!("Fixture message {i}");
-                let frame = Lossless::from(json!({
+                let frame = json!({
                     "msgV": 1,
                     "type": "user",
                     "msg_id": msg_id,
                     "from": sender_inbox.address,
                     "session_id": id,
                     "message": { "role": "user", "content": text }
-                }));
+                });
                 assert!(send_frames(&config, &peer, &[frame.clone(), frame], SendOptions::default()).await.unwrap());
                 let deadline = std::time::Instant::now() + Duration::from_secs(2);
                 while std::time::Instant::now() < deadline

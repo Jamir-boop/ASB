@@ -7,15 +7,14 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use asb_core::claude::registry::is_phone_name;
-use asb_core::js::{Lossless, Units};
 use asb_core::path::resolve_here;
 use asb_core::platform::Platform;
 use asb_core::process::random_uuid;
-use indexmap::IndexMap;
 use rusqlite::{OptionalExtension as _, params};
+use serde_json::{Value, json};
 
 use super::db::{cell_text, sqlite_err};
-use super::{Bridge, Policy, SendResult, object};
+use super::{Bridge, Policy, SendResult, control_frame};
 
 use crate::engine_client::{EngineRequest, EngineRuntime, RemotePeer, engine_request, engine_runtime, remote_peers};
 use crate::guard::transaction;
@@ -28,7 +27,7 @@ use crate::peer::{
     Peer, SendError, SendOptions, SendRefused, Sender, find_peer, hop_chain, is_connector_name, is_known_mode,
     peer_address, peers, send_frames, serialize_frame, user_frame,
 };
-use crate::zod::{self, Field, Schema, TextRule, number_of, text_of};
+use crate::zod::{self, Field, Schema, TextRule};
 
 fn engine_unavailable() -> SendRefused {
     SendRefused::new("The local ASB engine did not answer. Nothing sent (engine-unavailable).")
@@ -106,11 +105,7 @@ fn member_reply_schema() -> Schema {
 /// True when `session_id` belongs to a write-only phone or AI-account relay row in `config_dir`.
 fn is_phone_row(config_dir: &str, session_id: &str) -> io::Result<bool> {
     Ok(peers(config_dir)?.into_iter().any(|peer| {
-        if peer.session_id != session_id || !peer.is_relay() {
-            return false;
-        }
-        let name = peer.name.to_string_lossy();
-        is_phone_name(&name) || is_connector_name(&name)
+        peer.session_id == session_id && peer.is_relay() && (is_phone_name(&peer.name) || is_connector_name(&peer.name))
     }))
 }
 
@@ -119,20 +114,20 @@ impl Bridge {
     pub async fn send_message(
         &self,
         session_id: &str,
-        text: Option<&Units>,
+        text: Option<&str>,
         notify_when_idle: bool,
     ) -> Result<SendResult, SendError> {
         let bridge = self.clone();
         let session_id = session_id.to_owned();
-        let text = text.filter(|t| !t.is_empty()).cloned();
-        self.exclusive(async move { bridge.send_message_locked(&session_id, text.as_ref(), notify_when_idle).await })
+        let text = text.filter(|t| !t.is_empty()).map(str::to_owned);
+        self.exclusive(async move { bridge.send_message_locked(&session_id, text.as_deref(), notify_when_idle).await })
             .await
     }
 
     async fn send_message_locked(
         &self,
         session_id: &str,
-        text: Option<&Units>,
+        text: Option<&str>,
         notify_when_idle: bool,
     ) -> Result<SendResult, SendError> {
         self.expire_subscriptions().await?;
@@ -171,20 +166,20 @@ impl Bridge {
     pub async fn send_reference(
         &self,
         reference: &str,
-        text: Option<&Units>,
+        text: Option<&str>,
         notify_when_idle: bool,
     ) -> Result<SendResult, SendError> {
         let bridge = self.clone();
         let reference = reference.to_owned();
-        let text = text.filter(|t| !t.is_empty()).cloned();
-        self.exclusive(async move { bridge.send_reference_locked(&reference, text.as_ref(), notify_when_idle).await })
+        let text = text.filter(|t| !t.is_empty()).map(str::to_owned);
+        self.exclusive(async move { bridge.send_reference_locked(&reference, text.as_deref(), notify_when_idle).await })
             .await
     }
 
     async fn send_reference_locked(
         &self,
         reference: &str,
-        text: Option<&Units>,
+        text: Option<&str>,
         notify_when_idle: bool,
     ) -> Result<SendResult, SendError> {
         static BOUND_REPLY: LazyLock<Schema> = LazyLock::new(bound_reply_schema);
@@ -193,24 +188,17 @@ impl Bridge {
             return Err(io::Error::other("A message or notify_when_idle is required").into());
         }
         let _ = self.receiver()?;
-        let id = text.as_ref().map(|_| random_uuid());
+        let id = text.map(|_| random_uuid());
         let subscription_id = notify_when_idle.then(random_uuid);
         let msg_id = id.as_deref().or(subscription_id.as_deref()).unwrap_or_default().to_owned();
         let runtime = engine_runtime(&self.active_env(), Platform::CURRENT).ok_or_else(engine_unavailable)?;
         let config_dir = resolve_here(&self.0.config_dir).map_err(|_| engine_unavailable())?;
-        let mut caller = IndexMap::new();
-        caller.insert("runtimeSessionId".into(), Units::from(self.0.thread_id.as_str()).into());
-        caller.insert("configDir".into(), Units::from(config_dir.as_str()).into());
-        let mut body = IndexMap::new();
-        body.insert("reference".into(), Units::from(reference).into());
-        body.insert("caller".into(), Lossless::Object(caller));
-        body.insert("msgId".into(), Units::from(msg_id.as_str()).into());
-        body.insert("remainingMs".into(), Lossless::Number(10_000.0));
-        body.insert("hostCheck".into(), Lossless::Bool(true));
+        let caller = json!({ "runtimeSessionId": self.0.thread_id, "configDir": config_dir });
+        let mut body = json!({ "reference": reference, "caller": caller, "msgId": msg_id, "remainingMs": 10_000,
+            "hostCheck": true });
         if cfg!(windows) {
-            body.insert("pipeProof".into(), Lossless::Bool(true));
+            body["pipeProof"] = true.into();
         }
-        let body = Lossless::Object(body);
         let request =
             EngineRequest { is_post: true, body: Some(&body), timeout: Some(Duration::from_secs(5)), signal: None };
         let reply = engine_request(&runtime, "/api/agent/resolve-bound", request)
@@ -218,9 +206,9 @@ impl Bridge {
             .ok()
             .and_then(|value| BOUND_REPLY.fit(&value))
             .ok_or_else(engine_unavailable)?;
-        if reply.get("ok") == Some(&Lossless::Bool(false)) {
-            let code = text_of(&reply, "code").unwrap_or_default();
-            let message = text_of(&reply, "message").unwrap_or_default();
+        if reply["ok"] == false {
+            let code = reply["code"].as_str().unwrap_or_default();
+            let message = reply["message"].as_str().unwrap_or_default();
             if code == "member-target" {
                 if notify_when_idle {
                     return Err(SendRefused::new(
@@ -235,7 +223,7 @@ impl Bridge {
             }
             return Err(SendRefused::new(format!("{message} Nothing sent ({code}).")).into());
         }
-        let pid = number_of(&reply, "pid").unwrap_or(0.0);
+        let pid = reply["pid"].as_f64().unwrap_or(0.0);
         let binding = reply.get("binding").and_then(Binding::from_checked).ok_or_else(engine_unavailable)?;
         if pid != f64::from(runtime.pid) || binding.msg_id != msg_id {
             return Err(engine_unavailable().into());
@@ -254,7 +242,7 @@ impl Bridge {
         &self,
         peer: &Peer,
         session_id: &str,
-        text: Option<&Units>,
+        text: Option<&str>,
         notify_when_idle: bool,
         binding: Option<&Binding>,
         ids: Option<(Option<String>, Option<String>)>,
@@ -274,17 +262,16 @@ impl Bridge {
         }
         let receiver = self.receiver()?;
         let address = peer_address(&receiver.messaging_socket_path);
-        let mut frames: Vec<Lossless> = Vec::new();
+        let mut frames: Vec<Value> = Vec::new();
         let message_frame = match (&id, text) {
             (Some(id), Some(text)) => {
                 // Read mode and hop token before awaiting outgoing_hops() so that a concurrent update_runtime does not change them.
                 let mode = self.runtime()?.mode;
                 let hop_token = self.own_hop()?;
                 let hops = self.outgoing_hops().await?;
-                let name = receiver.name.to_string_lossy();
                 let sender = Sender {
                     address: &address,
-                    name: &name,
+                    name: &receiver.name,
                     session_id: &self.0.thread_id,
                     mode: &mode,
                     token: hop_token.as_deref(),
@@ -300,24 +287,17 @@ impl Bridge {
         }
         if let (Some(id), Some(text), Some(frame)) = (&id, text, message_frame) {
             let peer_addr = peer_address(&peer.messaging_socket_path);
-            let stored_text = text.to_string_lossy();
             self.run(
                 "INSERT INTO messages (id,peer_id,direction,text,status,peer_address,peer_start) \
                  VALUES (?,?,'out',?,'submitting',?,?)",
-                params![id, session_id, stored_text, peer_addr, peer.proc_start],
+                params![id, session_id, text, peer_addr, peer.proc_start],
             )?;
             frames.push(frame);
         }
         if let Some(sub_id) = &subscription_id {
             let mode = self.runtime()?.mode;
-            frames.push(object([
-                ("msgV", Lossless::Number(1.0)),
-                ("type", Units::from("control").into()),
-                ("action", Units::from("notify_when_idle").into()),
-                ("msg_id", Units::from(sub_id.as_str()).into()),
-                ("from", Units::from(address.as_str()).into()),
-                ("from_mode", Units::from(mode.as_str()).into()),
-            ]));
+            frames.push(json!({ "msgV": 1, "type": "control", "action": "notify_when_idle", "msg_id": sub_id,
+                "from": address, "from_mode": mode }));
         }
         // Keep the post-send UPDATE inside the same Result block as the write so a DB error after
         // the write transitions to `unknown` rather than leaking a raw SQLite error.
@@ -396,7 +376,7 @@ impl Bridge {
         &self,
         session_id: &str,
         id: &str,
-        text: &Units,
+        text: &str,
     ) -> Result<(Peer, Vec<String>, String), SendError> {
         let receiver = self.receiver()?;
         let address = peer_address(&receiver.messaging_socket_path);
@@ -408,8 +388,8 @@ impl Bridge {
         if hops.len() > 32 {
             hops.drain(0..hops.len() - 32);
         }
-        let name = receiver.name.to_string_lossy();
-        let sender = Sender { address: &address, name: &name, session_id: &self.0.thread_id, mode: &mode, token: None };
+        let sender =
+            Sender { address: &address, name: &receiver.name, session_id: &self.0.thread_id, mode: &mode, token: None };
         let _ = serialize_frame(&user_frame(session_id, &sender, id, text, &hops))?;
         let wire_mode = if is_known_mode(&mode) { mode } else { "unknown".into() };
         Ok((receiver, hops, wire_mode))
@@ -430,41 +410,24 @@ impl Bridge {
         runtime: &EngineRuntime,
         reference: &str,
         id: &str,
-        text: &Units,
+        text: &str,
     ) -> Result<SendResult, SendError> {
         static MEMBER_REPLY: LazyLock<Schema> = LazyLock::new(member_reply_schema);
         let (_, hops, mode) = self.remote_start(&random_uuid(), id, text).await?;
-        let stored_text = text.to_string_lossy();
         self.run(
             "INSERT INTO messages (id,peer_id,direction,text,status,peer_address,peer_start) \
              VALUES (?,?,'out',?,'submitting',NULL,NULL)",
-            params![id, reference, stored_text],
+            params![id, reference, text],
         )?;
-        let reply: Option<Lossless> = async {
+        let reply: Option<Value> = async {
             let config_dir = resolve_here(&self.0.config_dir).ok()?;
-            let body = object([
-                ("reference", Units::from(reference).into()),
-                (
-                    "caller",
-                    object([
-                        ("runtimeSessionId", Units::from(self.0.thread_id.as_str()).into()),
-                        ("configDir", Units::from(config_dir.as_str()).into()),
-                    ]),
-                ),
-                ("mode", Units::from(mode.as_str()).into()),
-                (
-                    "message",
-                    object([
-                        ("msgId", Units::from(id).into()),
-                        ("text", text.clone().into()),
-                        (
-                            "hopChain",
-                            Lossless::Array(hops.into_iter().map(|h| Units::from(h.as_str()).into()).collect()),
-                        ),
-                    ]),
-                ),
-                ("remainingMs", Lossless::Number(10_000.0)),
-            ]);
+            let body = json!({
+                "reference": reference,
+                "caller": { "runtimeSessionId": self.0.thread_id, "configDir": config_dir },
+                "mode": mode,
+                "message": { "msgId": id, "text": text, "hopChain": hops },
+                "remainingMs": 10_000
+            });
             let request = EngineRequest {
                 is_post: true,
                 body: Some(&body),
@@ -473,16 +436,15 @@ impl Bridge {
             };
             let value = engine_request(runtime, "/api/agent/send-member", request).await.ok()?;
             let checked = MEMBER_REPLY.fit(&value)?;
-            (number_of(&checked, "pid") == Some(f64::from(runtime.pid))
-                && text_of(&checked, "msgId").as_deref() == Some(id))
-            .then_some(checked)
+            (checked["pid"].as_f64() == Some(f64::from(runtime.pid)) && checked["msgId"].as_str() == Some(id))
+                .then_some(checked)
         }
         .await;
-        match reply.as_ref().and_then(|r| text_of(r, "outcome")).as_deref() {
+        match reply.as_ref().and_then(|r| r["outcome"].as_str()) {
             Some("not-sent") => {
                 let r = reply.as_ref().expect("matched Some");
-                let code = text_of(r, "code").unwrap_or_default();
-                let message = text_of(r, "message").unwrap_or_default();
+                let code = r["code"].as_str().unwrap_or_default();
+                let message = r["message"].as_str().unwrap_or_default();
                 let reason = format!("{message} Nothing sent ({code}).");
                 self.run(
                     "UPDATE messages SET status='not-sent',status_reason=? WHERE id=? AND status='submitting'",
@@ -509,15 +471,11 @@ impl Bridge {
         {
             return Ok(0);
         }
-        let status = if receipt.status == "expired"
-            && receipt.status_detail.as_ref().map(Units::to_string_lossy).as_deref() == Some("refused")
-        {
+        let status = if receipt.status == "expired" && receipt.status_detail.as_deref() == Some("refused") {
             "refused"
         } else {
             receipt.status.as_str()
         };
-        let drop_reason = receipt.drop_reason.as_ref().map(Units::to_string_lossy);
-        let reason = receipt.reason.as_ref().map(Units::to_string_lossy);
         self.with_db(|db| {
             transaction(db, || {
                 let mut applied = 0usize;
@@ -527,7 +485,7 @@ impl Bridge {
                             "UPDATE messages SET status=?,drop_reason=?,status_reason=? \
                              WHERE id=? AND peer_id=? AND peer_address IS NULL AND direction='out' \
                              AND status IN ('submitting','socket-written','unknown','held')",
-                            params![status, drop_reason, reason, id, receipt.reference],
+                            params![status, receipt.drop_reason, receipt.reason, id, receipt.reference],
                         )
                         .map_err(sqlite_err)?;
                 }
@@ -540,7 +498,7 @@ impl Bridge {
         &self,
         runtime: &EngineRuntime,
         target: &RemotePeer,
-        text: Option<&Units>,
+        text: Option<&str>,
         notify_when_idle: bool,
     ) -> Result<SendResult, SendError> {
         static HOMES: LazyLock<Schema> =
@@ -556,47 +514,31 @@ impl Bridge {
             .await
             .ok()
             .and_then(|value| HOMES.fit(&value))
-            .and_then(|value| text_of(&value, "machineId"))
+            .and_then(|value| value["machineId"].as_str().map(str::to_owned))
             .ok_or_else(|| SendRefused::new("The local ASB engine did not answer. Nothing sent."))?;
         let proxy =
             peers(&self.0.config_dir)?.into_iter().find(|peer| peer.is_relay() && peer.session_id == target.session_id);
         let proxy_address = proxy.as_ref().map(|p| peer_address(&p.messaging_socket_path));
         let proxy_start = proxy.as_ref().and_then(|p| p.proc_start.clone());
-        let stored_text = text.to_string_lossy();
         self.run(
             "INSERT INTO messages (id,peer_id,direction,text,status,peer_address,peer_start) \
              VALUES (?,?,'out',?,'submitting',?,?)",
-            params![id, target.session_id, stored_text, proxy_address, proxy_start],
+            params![id, target.session_id, text, proxy_address, proxy_start],
         )?;
-        let body = object([
-            ("machineId", Units::from(target.machine_id.as_str()).into()),
-            ("targetSessionId", Units::from(target.session_id.as_str()).into()),
-            (
-                "sender",
-                object([
-                    ("machineId", Units::from(machine_id.as_str()).into()),
-                    ("sessionId", Units::from(self.0.thread_id.as_str()).into()),
-                    ("name", receiver.name.clone().into()),
-                    ("mode", Units::from(mode.as_str()).into()),
-                    ("agent", Units::from(self.0.host.remote_agent()).into()),
-                ]),
-            ),
-            (
-                "message",
-                object([
-                    ("msgId", Units::from(id.as_str()).into()),
-                    ("text", text.clone().into()),
-                    ("hopChain", Lossless::Array(hops.into_iter().map(|h| Units::from(h.as_str()).into()).collect())),
-                ]),
-            ),
-        ]);
+        let body = json!({
+            "machineId": target.machine_id,
+            "targetSessionId": target.session_id,
+            "sender": { "machineId": machine_id, "sessionId": self.0.thread_id, "name": receiver.name, "mode": mode,
+                "agent": self.0.host.remote_agent() },
+            "message": { "msgId": id, "text": text, "hopChain": hops }
+        });
         let request = EngineRequest { is_post: true, body: Some(&body), timeout: None, signal: None };
         let reply =
             engine_request(runtime, "/api/relay/send", request).await.ok().and_then(|value| RELAY_REPLY.fit(&value));
-        if reply.as_ref().and_then(|r| r.get("ok")) == Some(&Lossless::Bool(true)) {
+        if reply.as_ref().is_some_and(|reply| reply["ok"] == true) {
             return Ok(self.remote_written(&id)?);
         }
-        let reason_code = reply.as_ref().and_then(|r| text_of(r, "reason")).unwrap_or_else(|| "unknown".into());
+        let reason_code = reply.as_ref().and_then(|r| r["reason"].as_str()).unwrap_or("unknown");
         if reason_code == "unknown" || reason_code == "target-unavailable" {
             self.run("UPDATE messages SET status='unknown' WHERE id=? AND status='submitting'", [&id])?;
             return Err(io::Error::other(format!(
@@ -604,7 +546,7 @@ impl Bridge {
             ))
             .into());
         }
-        let reason = remote_refusal(&reason_code, &target.machine_name.to_string_lossy());
+        let reason = remote_refusal(reason_code, &target.machine_name);
         self.run(
             "UPDATE messages SET status='not-sent',status_reason=? WHERE id=? AND status='submitting'",
             params![reason, id],
@@ -615,28 +557,19 @@ impl Bridge {
     pub(super) async fn control(
         &self,
         peer: &Peer,
-        fields: Vec<(&'static str, Lossless)>,
+        fields: Value,
         can_write: Option<&dyn Fn() -> io::Result<bool>>,
     ) -> Result<bool, SendError> {
         let receiver = self.receiver()?;
         let address = peer_address(&receiver.messaging_socket_path);
         let mode = self.runtime()?.mode;
-        let mut frame = IndexMap::new();
-        frame.insert("msgV".into(), Lossless::Number(1.0));
-        frame.insert("type".into(), Units::from("control").into());
-        frame.insert("msg_id".into(), Units::from(random_uuid().as_str()).into());
-        frame.insert("from".into(), Units::from(address.as_str()).into());
-        frame.insert("from_mode".into(), Units::from(mode.as_str()).into());
-        for (key, value) in fields {
-            frame.insert(key.into(), value);
-        }
-        self.write_peer(peer, &[Lossless::Object(frame)], can_write).await
+        self.write_peer(peer, &[control_frame(&address, &mode, fields)], can_write).await
     }
 
     pub(super) async fn write_peer(
         &self,
         peer: &Peer,
-        frames: &[Lossless],
+        frames: &[Value],
         can_write: Option<&dyn Fn() -> io::Result<bool>>,
     ) -> Result<bool, SendError> {
         if self.0.owns_receiver.get() {
@@ -647,7 +580,7 @@ impl Bridge {
         send_via_receiver(&self.0.config_dir, &receiver, peer, frames).await
     }
 
-    async fn write_bound(&self, binding: &Binding, frames: &[Lossless]) -> Result<bool, SendError> {
+    async fn write_bound(&self, binding: &Binding, frames: &[Value]) -> Result<bool, SendError> {
         if self.0.owns_receiver.get() {
             return send_bound(&self.0.config_dir, binding, frames, &|| Ok(!self.0.closing.get())).await;
         }

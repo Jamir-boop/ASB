@@ -2,7 +2,7 @@
 
 use asb_bridge::peer::inbox;
 use asb_bridge::tools::{SendMessage, SendTarget, list_sessions, send_message_input};
-use asb_core::js::{self, Lossless};
+use asb_core::js;
 use asb_core::process::random_uuid;
 use serde_json::{Value, json};
 
@@ -42,7 +42,7 @@ fn list_sessions_shows_compact_reference_and_full_reference() {
             ("HOME", &root),
         ]);
         let listed = list_sessions(&caller, &config_dir, None, &env).await.unwrap();
-        let listed = js::stringify_lossless(&Lossless::Array(listed));
+        let listed = js::stringify(&Value::Array(listed));
         // The second remote entry has a local session ID and no reference, so nothing can reach it.
         let wanted = json!([
             { "sessionId": local, "name": "codex-local-aa", "agent": "codex", "cwd": "/tmp", "status": "idle", "reference": "asb:aaaa/abcdefgh",
@@ -58,23 +58,19 @@ fn list_sessions_shows_compact_reference_and_full_reference() {
         let caller_body = json!({ "runtimeSessionId": caller, "configDir": config_dir });
         assert_eq!(call, json!({ "caller": caller_body, "hostCheck": true, "compact": true }));
         for (part, count) in [("BETA-t", 1), ("codex", 1), ("", 2), ("zzz", 0)] {
-            assert_eq!(
-                list_sessions(&caller, &config_dir, Some(&part.into()), &env).await.unwrap().len(),
-                count,
-                "{part}"
-            );
+            assert_eq!(list_sessions(&caller, &config_dir, Some(part), &env).await.unwrap().len(), count, "{part}");
         }
         inbox.close().await.unwrap();
     });
 }
 
 fn refusal(arguments: Value) -> String {
-    send_message_input(&arguments.into()).unwrap_err().to_string()
+    send_message_input(&arguments).unwrap_err().to_string()
 }
 
 #[test]
 fn send_message_accepts_a_compact_reference_and_rejects_a_malformed_reference() {
-    let input = send_message_input(&json!({ "reference": "asb:0123/abcdefgh", "text": "hello" }).into()).unwrap();
+    let input = send_message_input(&json!({ "reference": "asb:0123/abcdefgh", "text": "hello" })).unwrap();
     let target = SendTarget::Reference("asb:0123/abcdefgh".into());
     assert_eq!(input, SendMessage { target, text: Some("hello".into()), notify_when_idle: false });
     for bad in ["not-a-ref", "asb:0123/abcd ef", &format!("asb:{}", "x".repeat(381))] {
@@ -136,9 +132,8 @@ fn list_sessions_formats_orders_and_filters_local_sessions_and_excludes_the_call
             put(late, json!({ "name": "late", "startedAt": 1_700_000_000_999_i64 }));
             let early = put(early, json!({ "startedAt": 1_700_000_000_001_i64, "entrypoint": "cli" }));
             let list = async |part: Option<&str>| {
-                let part = part.map(Into::into);
-                let listed = list_sessions(&caller, &config_dir, part.as_ref(), &env).await.unwrap();
-                listed.iter().map(js::stringify_lossless).collect::<Vec<String>>()
+                let listed = list_sessions(&caller, &config_dir, part, &env).await.unwrap();
+                listed.iter().map(js::stringify).collect::<Vec<String>>()
             };
             let listed = list(None).await;
             assert_eq!(listed.len(), 3);

@@ -192,9 +192,8 @@ async fn session_reply(engine: &Engine<'_>, command: &str, body: &Lossless) -> R
 
 /// `/[\p{C}\p{Zl}\p{Zp}]/u`. The header of a peer message has the same rule, and refuses `,`, `[`, and `]` too.
 fn has_hidden_letter(name: &Units) -> bool {
-    let is_hidden = |letter: char| {
-        !matches!(letter, ',' | '[' | ']') && named_peer(Some(&Units::from(&*format!("x{letter}")))).is_none()
-    };
+    let is_hidden =
+        |letter: char| !matches!(letter, ',' | '[' | ']') && named_peer(Some(&format!("x{letter}"))).is_none();
     !name.is_well_formed() || name.to_string_lossy().chars().any(is_hidden)
 }
 

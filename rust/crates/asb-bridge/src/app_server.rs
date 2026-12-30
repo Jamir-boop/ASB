@@ -10,11 +10,10 @@ use std::rc::Rc;
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use asb_core::js::{self, Lossless, Units};
+use asb_core::js;
 use asb_core::platform::Platform;
 use asb_core::process::random_uuid;
-use indexmap::IndexMap;
-use serde_json::json;
+use serde_json::{Map, Value, json};
 use tokio::sync::{Notify, mpsc, oneshot};
 use tokio::task::{AbortHandle, spawn_local};
 use tokio::time::timeout;
@@ -25,7 +24,7 @@ use crate::delivery::{DeliveryRefused, header_input_id};
 use crate::host::{Delivered, DeliveryError, Input, Inputs, LatestInput, LocalFuture, Runtime};
 use crate::platform::{check_socket_file, parse_json};
 use crate::version::VERSION;
-use crate::zod::{self, Field, Schema, TextRule, list_of, text_of};
+use crate::zod::{self, Field, Schema, TextRule, list_of};
 
 /// Maximum WebSocket message and frame payload size (128 MiB, no compression).
 pub const MAX_APP_SERVER_PAYLOAD: usize = 128 * 1024 * 1024;
@@ -36,10 +35,10 @@ pub const DEFAULT_APP_SERVER_TIMEOUT_MS: u64 = 10_000;
 pub const WINDOWS_APP_SERVER_ERROR: &str = "ASB does not connect to the Codex app-server on Windows";
 
 /// Callback used by `AppServer::observe` to wait for a phone answer to a Codex question card.
-pub type WaitForQuestion = Rc<dyn Fn(Lossless, AbortSignal) -> LocalFuture<'static, Option<Lossless>>>;
+pub type WaitForQuestion = Rc<dyn Fn(Value, AbortSignal) -> LocalFuture<'static, Option<Value>>>;
 
 /// Callback used by `AppServer` to wait for an owner decision on a Codex approval request.
-pub type WaitForApproval = Rc<dyn Fn(Lossless, AbortSignal) -> LocalFuture<'static, Option<crate::approval::Decision>>>;
+pub type WaitForApproval = Rc<dyn Fn(Value, AbortSignal) -> LocalFuture<'static, Option<crate::approval::Decision>>>;
 
 /// Typed error surface for app-server operations (`ThreadUnavailable`, `AppServerDisconnected`, `DeliveryRefused`).
 #[derive(Debug)]
@@ -193,53 +192,49 @@ fn peer_input_id(output: &str) -> Option<String> {
         Schema::Object(vec![("inputId", Field::Needed(zod::uuid())), ("content", Field::Needed(zod::text()))])
     });
     if let Some(id) = header_input_id(output)
-        && let Some(Lossless::String(u)) = UUID.fit(&Units::from(id.as_str()).into())
+        && UUID.fit(&id.as_str().into()).is_some()
     {
-        return Some(u.to_string_lossy());
+        return Some(id);
     }
-    let parsed = js::parse_lossless(output).ok()?;
+    let parsed = js::parse(output).ok()?;
     let checked = MARKER.fit(&parsed)?;
-    text_of(&checked, "inputId")
+    checked["inputId"].as_str().map(str::to_owned)
 }
 
 /// Preserves JS Map key identity for `requestId`: number `1` and string `"1"` are distinct keys.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum QuestionId {
-    Text(Units),
-    Number(u64),
+    Text(String),
+    Number(serde_json::Number),
 }
 
 impl QuestionId {
-    fn from_lossless(v: &Lossless) -> Option<Self> {
+    fn from_json(v: &Value) -> Option<Self> {
         match v {
-            Lossless::String(u) => Some(Self::Text(u.clone())),
-            Lossless::Number(n) => {
-                let normalized = if *n == 0.0 { 0.0 } else { *n };
-                Some(Self::Number(normalized.to_bits()))
-            }
+            Value::String(text) => Some(Self::Text(text.clone())),
+            Value::Number(number) => Some(Self::Number(number.clone())),
             _ => None,
         }
     }
 
-    fn to_lossless(&self) -> Lossless {
+    fn to_json(&self) -> Value {
         match self {
-            Self::Text(u) => Lossless::String(u.clone()),
-            Self::Number(bits) => Lossless::Number(f64::from_bits(*bits)),
+            Self::Text(text) => text.as_str().into(),
+            Self::Number(number) => number.clone().into(),
         }
     }
 }
 
 /// Formats `String(id)` as JavaScript does for pending request correlation.
-fn string_of_id(id: Option<&Lossless>) -> String {
+fn string_of_id(id: Option<&Value>) -> String {
     match id {
         None => "undefined".into(),
-        Some(Lossless::String(u)) => u.to_string_lossy(),
-        Some(Lossless::Number(_)) => js::stringify_lossless(id.unwrap()),
-        Some(other) => js::stringify_lossless(other),
+        Some(Value::String(text)) => text.clone(),
+        Some(other) => js::stringify(other),
     }
 }
 
-type PendingResult = oneshot::Sender<Result<Option<Lossless>, AppServerError>>;
+type PendingResult = oneshot::Sender<Result<Option<Value>, AppServerError>>;
 type DisconnectCallback = Rc<dyn Fn(AppServerError)>;
 
 struct QuestionSlot {
@@ -331,9 +326,9 @@ impl Inner {
         }
     }
 
-    fn send_json(&self, packet: &Lossless) {
+    fn send_json(&self, packet: &Value) {
         if let Some(tx) = self.out_tx.borrow().as_ref() {
-            let _ = tx.send(js::stringify_lossless(packet));
+            let _ = tx.send(js::stringify(packet));
         }
     }
 }
@@ -396,12 +391,12 @@ impl AppServer {
     /// Connects the WebSocket (5 s deadline) and performs `initialize` + `initialized`.
     pub async fn connect_host(&self) -> Result<(), AppServerError> {
         self.open_transport().await?;
-        let init_params = Lossless::from(json!({
+        let init_params = json!({
             "clientInfo": { "name": "asb-bridge", "version": VERSION.as_str() },
             "capabilities": { "experimentalApi": true }
-        }));
+        });
         let _ = self.request("initialize", init_params).await?;
-        self.0.send_json(&Lossless::from(json!({ "method": "initialized" })));
+        self.0.send_json(&json!({ "method": "initialized" }));
         Ok(())
     }
 
@@ -413,18 +408,13 @@ impl AppServer {
     }
 
     /// Sends one JSON-RPC request and awaits its reply up to `timeout_ms` (default 10 s).
-    pub async fn request(&self, method: &str, params: Lossless) -> Result<Option<Lossless>, AppServerError> {
+    pub async fn request(&self, method: &str, params: Value) -> Result<Option<Value>, AppServerError> {
         let id = random_uuid();
         let (tx, rx) = oneshot::channel();
         self.0.pending.borrow_mut().insert(id.clone(), tx);
 
-        let mut req_map = IndexMap::new();
-        req_map.insert("id".into(), Units::from(id.as_str()).into());
-        req_map.insert("method".into(), Units::from(method).into());
-        req_map.insert("params".into(), params);
-
         // A closed socket gives no error here: a request started after fail/close waits for its timeout.
-        self.0.send_json(&Lossless::Object(req_map));
+        self.0.send_json(&json!({ "id": id, "method": method, "params": params }));
 
         let res = match timeout(Duration::from_millis(self.0.timeout_ms), rx).await {
             Ok(Ok(reply)) => reply,
@@ -441,16 +431,16 @@ impl AppServer {
         self.0.thread_id.as_deref().ok_or_else(|| AppServerError::Io(io::Error::other("Missing threadId")))
     }
 
-    async fn input_thread(&self) -> Result<Lossless, AppServerError> {
+    async fn input_thread(&self) -> Result<Value, AppServerError> {
         let tid = self.thread_id_str()?;
-        let reply = self.request("thread/read", Lossless::from(json!({ "threadId": tid }))).await?;
+        let reply = self.request("thread/read", json!({ "threadId": tid })).await?;
         static WRAP: LazyLock<Schema> =
             LazyLock::new(|| Schema::Object(vec![("thread", Field::Needed(thread_schema()))]));
         let parsed = WRAP.parse(reply.as_ref())?;
         let thread = parsed.get("thread").unwrap().clone();
-        let status_type = thread.get("status").and_then(|s| text_of(s, "type"));
-        let can_input = thread.get("canAcceptDirectInput") != Some(&Lossless::Bool(false));
-        if text_of(&thread, "id").as_deref() != Some(tid) || status_type.as_deref() == Some("notLoaded") || !can_input {
+        let status_type = thread["status"]["type"].as_str();
+        let can_input = thread["canAcceptDirectInput"] != false;
+        if thread["id"] != tid || status_type == Some("notLoaded") || !can_input {
             return Err(AppServerError::ThreadUnavailable(
                 "This app-server does not own a reachable live thread".into(),
             ));
@@ -461,23 +451,23 @@ impl AppServer {
     /// Reads the live runtime status, permission mode, and approval wait flag.
     pub async fn runtime(&self) -> Result<Runtime, AppServerError> {
         let tid = self.thread_id_str()?;
-        let reply = self.request("thread/read", Lossless::from(json!({ "threadId": tid }))).await?;
+        let reply = self.request("thread/read", json!({ "threadId": tid })).await?;
         static WRAP: LazyLock<Schema> =
             LazyLock::new(|| Schema::Object(vec![("thread", Field::Needed(thread_schema()))]));
         let parsed = WRAP.parse(reply.as_ref())?;
         let thread = parsed.get("thread").unwrap();
         let raw_status = thread.get("status").unwrap();
-        let status_type = text_of(raw_status, "type");
-        if text_of(thread, "id").as_deref() != Some(tid) || status_type.as_deref() == Some("notLoaded") {
+        let status_type = raw_status["type"].as_str();
+        if thread["id"] != tid || status_type == Some("notLoaded") {
             return Err(AppServerError::ThreadUnavailable("The thread is no longer loaded".into()));
         }
-        let mut status = match status_type.as_deref() {
+        let mut status = match status_type {
             Some("idle") => "idle",
             Some("active") => "busy",
             _ => "unknown",
         };
         if status == "idle" {
-            let q = self.request("thread/queue/list", Lossless::from(json!({ "threadId": tid, "limit": 1 }))).await?;
+            let q = self.request("thread/queue/list", json!({ "threadId": tid, "limit": 1 })).await?;
             static QUEUE: LazyLock<Schema> = LazyLock::new(|| {
                 Schema::Object(vec![("data", Field::Needed(Schema::List(Schema::Unknown.into(), None, None)))])
             });
@@ -492,12 +482,12 @@ impl AppServer {
     /// Reads the thread working directory.
     pub async fn cwd(&self) -> Result<String, AppServerError> {
         let tid = self.thread_id_str()?;
-        let reply = self.request("thread/read", Lossless::from(json!({ "threadId": tid }))).await?;
+        let reply = self.request("thread/read", json!({ "threadId": tid })).await?;
         static WRAP: LazyLock<Schema> = LazyLock::new(|| {
             Schema::Object(vec![("thread", Field::Needed(Schema::Object(vec![("cwd", Field::Needed(zod::text()))])))])
         });
         let parsed = WRAP.parse(reply.as_ref())?;
-        Ok(parsed.get("thread").and_then(|t| text_of(t, "cwd")).unwrap_or_default())
+        Ok(parsed["thread"]["cwd"].as_str().unwrap_or_default().to_owned())
     }
 
     /// Registers an optional callback for Codex approval requests (`item/commandExecution/requestApproval` and `item/fileChange/requestApproval`).
@@ -514,8 +504,7 @@ impl AppServer {
         let tid = self.thread_id_str()?;
         // Codex can replay an open question as soon as we subscribe.
         self.0.wait_for_question.replace(wait_for_question);
-        let reply =
-            self.request("thread/resume", Lossless::from(json!({ "threadId": tid, "excludeTurns": true }))).await?;
+        let reply = self.request("thread/resume", json!({ "threadId": tid, "excludeTurns": true })).await?;
         static SNAP: LazyLock<Schema> = LazyLock::new(|| {
             Schema::Object(vec![
                 ("thread", Field::Needed(thread_schema())),
@@ -528,16 +517,14 @@ impl AppServer {
         });
         let snapshot = SNAP.parse(reply.as_ref())?;
         let thread = snapshot.get("thread").unwrap();
-        let status_type = thread.get("status").and_then(|s| text_of(s, "type"));
-        let can_input = thread.get("canAcceptDirectInput") != Some(&Lossless::Bool(false));
-        if text_of(thread, "id").as_deref() != Some(tid) || status_type.as_deref() == Some("notLoaded") || !can_input {
+        let status_type = thread["status"]["type"].as_str();
+        let can_input = thread["canAcceptDirectInput"] != false;
+        if thread["id"] != tid || status_type == Some("notLoaded") || !can_input {
             return Err(AppServerError::ThreadUnavailable("The resumed thread does not accept direct input".into()));
         }
         if !self.0.settings_received.get() {
-            let mut perms = IndexMap::new();
-            perms.insert("approvalPolicy".into(), snapshot.get("approvalPolicy").unwrap().clone());
-            perms.insert("sandboxPolicy".into(), snapshot.get("sandbox").unwrap().clone());
-            self.0.mode.replace(permission_mode(Some(&Lossless::Object(perms))));
+            let perms = json!({ "approvalPolicy": snapshot["approvalPolicy"], "sandboxPolicy": snapshot["sandbox"] });
+            self.0.mode.replace(permission_mode(Some(&perms)));
         }
         self.0.on_state.replace(Some(on_state));
         self.refresh().await
@@ -575,34 +562,30 @@ impl AppServer {
         let mut seen = HashSet::new();
 
         loop {
-            let req = Lossless::from(json!({
+            let req = json!({
                 "threadId": tid,
                 "cursor": cursor,
                 "limit": 100,
                 "sortDirection": "desc"
-            }));
+            });
             let raw_page = self.request("thread/items/list", req).await?;
             let page = page_schema().parse(raw_page.as_ref())?;
             for entry in list_of(&page, "data") {
                 let item = entry.get("item").unwrap();
-                let item_type = text_of(item, "type").unwrap_or_default();
-                let id = text_of(item, "id").unwrap_or_default();
+                let item_type = item["type"].as_str().unwrap_or_default();
+                let id = item["id"].as_str().unwrap_or_default().to_owned();
                 let mut input: Option<Input> = None;
                 if item_type == "userMessage" {
-                    input = Some(Input { id: id.clone(), client_id: text_of(item, "clientId") });
+                    input = Some(Input { id: id.clone(), client_id: item["clientId"].as_str().map(str::to_owned) });
                 }
                 if item_type == "functionCallOutput" {
                     input = Some(Input { id: id.clone(), client_id: None });
                 }
                 if item_type == "functionCallOutput"
-                    && text_of(item, "name").as_deref() == Some("peer_message")
-                    && text_of(item, "namespace").as_deref() == Some("asb_bridge")
+                    && item["name"] == "peer_message"
+                    && item["namespace"] == "asb_bridge"
                 {
-                    let client_id = match item.get("output") {
-                        Some(Lossless::String(u)) => peer_input_id(&u.to_string_lossy()),
-                        _ => None,
-                    };
-                    let Some(client_id) = client_id else {
+                    let Some(client_id) = item["output"].as_str().and_then(peer_input_id) else {
                         return Err(AppServerError::Io(io::Error::other("Invalid peer input correlation")));
                     };
                     input = Some(Input { id, client_id: Some(client_id) });
@@ -621,7 +604,7 @@ impl AppServer {
             if latest.is_some() && pending.is_empty() {
                 break;
             }
-            cursor = text_of(&page, "nextCursor").filter(|c| !c.is_empty());
+            cursor = page["nextCursor"].as_str().filter(|c| !c.is_empty()).map(str::to_owned);
             match &cursor {
                 None => break,
                 Some(c) => {
@@ -646,31 +629,30 @@ impl AppServer {
             return self.submit_phone(input_id, text).await;
         }
         let tid = self.thread_id_str()?;
-        let params = Lossless::from(json!({
+        let params = json!({
             "threadId": tid,
             "input": [],
             "toolOutput": { "name": "peer_message", "namespace": "asb_bridge", "output": text }
-        }));
+        });
         let reply = self.request("turn/start", params).await?;
         static TURN: LazyLock<Schema> = LazyLock::new(|| {
             Schema::Object(vec![("turn", Field::Needed(Schema::Object(vec![("id", Field::Needed(zod::uuid()))])))])
         });
         let parsed = TURN.parse(reply.as_ref())?;
-        let turn_id = parsed.get("turn").and_then(|t| text_of(t, "id"));
+        let turn_id = parsed["turn"]["id"].as_str().map(str::to_owned);
         Ok(Delivered { status: "accepted".into(), turn_id })
     }
 
     async fn submit_phone(&self, input_id: &str, text: &str) -> Result<Delivered, AppServerError> {
         let tid = self.thread_id_str()?;
-        let params = Lossless::from(json!({
+        let params = json!({
             "threadId": tid,
             "input": [{ "type": "text", "text": text, "text_elements": [] }],
             "clientUserMessageId": input_id
-        }));
+        });
         let mut thread = self.input_thread().await?;
-        if thread.get("status").and_then(|s| text_of(s, "type")).as_deref() == Some("active") {
-            let turns_reply =
-                self.request("thread/turns/list", Lossless::from(json!({ "threadId": tid, "limit": 1 }))).await?;
+        if thread["status"]["type"] == "active" {
+            let turns_reply = self.request("thread/turns/list", json!({ "threadId": tid, "limit": 1 })).await?;
             static TURNS: LazyLock<Schema> = LazyLock::new(|| {
                 let turn =
                     Schema::Object(vec![("id", Field::Needed(zod::uuid())), ("status", Field::Needed(zod::text()))]);
@@ -678,20 +660,17 @@ impl AppServer {
             });
             let parsed_turns = TURNS.parse(turns_reply.as_ref())?;
             if let Some(turn) = list_of(&parsed_turns, "data").first()
-                && text_of(turn, "status").as_deref() == Some("inProgress")
-                && let Some(turn_id) = text_of(turn, "id")
+                && turn["status"] == "inProgress"
             {
-                let mut steer_params = match &params {
-                    Lossless::Object(map) => map.clone(),
-                    _ => unreachable!(),
-                };
-                steer_params.insert("expectedTurnId".into(), Units::from(turn_id.as_str()).into());
-                match self.request("turn/steer", Lossless::Object(steer_params)).await {
+                let mut steer_params = params.clone();
+                steer_params["expectedTurnId"] = turn["id"].clone();
+                match self.request("turn/steer", steer_params).await {
                     Ok(reply) => {
                         static STEER: LazyLock<Schema> =
                             LazyLock::new(|| Schema::Object(vec![("turnId", Field::Needed(zod::uuid()))]));
                         let parsed = STEER.parse(reply.as_ref())?;
-                        return Ok(Delivered { status: "steered".into(), turn_id: text_of(&parsed, "turnId") });
+                        let turn_id = parsed["turnId"].as_str().map(str::to_owned);
+                        return Ok(Delivered { status: "steered".into(), turn_id });
                     }
                     Err(AppServerError::Refused(ref r)) if r.0 == "App-server -32600: no active turn to steer" => {}
                     Err(err) => return Err(err),
@@ -699,7 +678,7 @@ impl AppServer {
             }
             thread = self.input_thread().await?;
         }
-        if thread.get("status").and_then(|s| text_of(s, "type")).as_deref() != Some("idle") {
+        if thread["status"]["type"] != "idle" {
             return Err(DeliveryRefused("Codex task is not ready for direct input".into()).into());
         }
         let reply = self.request("turn/start", params).await?;
@@ -707,7 +686,7 @@ impl AppServer {
             Schema::Object(vec![("turn", Field::Needed(Schema::Object(vec![("id", Field::Needed(zod::uuid()))])))])
         });
         let parsed = TURN.parse(reply.as_ref())?;
-        let turn_id = parsed.get("turn").and_then(|t| text_of(t, "id"));
+        let turn_id = parsed["turn"]["id"].as_str().map(str::to_owned);
         Ok(Delivered { status: "accepted".into(), turn_id })
     }
 
@@ -722,25 +701,25 @@ impl AppServer {
         }
     }
 
-    fn read_packet(&self, packet: &Lossless) -> Result<(), AppServerError> {
-        if let Some(method) = text_of(packet, "method").filter(|m| !m.is_empty()) {
+    fn read_packet(&self, packet: &Value) -> Result<(), AppServerError> {
+        if let Some(method) = packet["method"].as_str().filter(|m| !m.is_empty()) {
             static THREAD_FIELD: LazyLock<Schema> =
                 LazyLock::new(|| Schema::Object(vec![("threadId", Field::Needed(zod::text()))]));
             let Some(thread_obj) = packet.get("params").and_then(|p| THREAD_FIELD.fit(p)) else {
                 return Ok(());
             };
-            if text_of(&thread_obj, "threadId").as_deref() != self.0.thread_id.as_deref() {
+            if thread_obj["threadId"].as_str() != self.0.thread_id.as_deref() {
                 return Ok(());
             }
             if let Some(id_val) = packet.get("id") {
-                if let Some(qid) = QuestionId::from_lossless(id_val) {
+                if let Some(qid) = QuestionId::from_json(id_val) {
                     if method == "item/tool/requestUserInput" {
                         self.on_question(qid, packet.get("params"));
                     } else if matches!(
-                        method.as_str(),
+                        method,
                         "item/commandExecution/requestApproval" | "item/fileChange/requestApproval"
                     ) {
-                        self.on_approval(&method, qid, packet.get("params"));
+                        self.on_approval(method, qid, packet.get("params"));
                     }
                 }
                 return Ok(());
@@ -751,7 +730,7 @@ impl AppServer {
                 static RESOLVED: LazyLock<Schema> =
                     LazyLock::new(|| Schema::Object(vec![("requestId", Field::Needed(request_id_schema()))]));
                 if let Some(res) = packet.get("params").and_then(|p| RESOLVED.fit(p))
-                    && let Some(qid) = res.get("requestId").and_then(QuestionId::from_lossless)
+                    && let Some(qid) = res.get("requestId").and_then(QuestionId::from_json)
                 {
                     let mut map = self.0.question_waits.borrow_mut();
                     if let Some(Some(slot)) = map.get(&qid) {
@@ -774,7 +753,7 @@ impl AppServer {
             }
             if self.0.on_state.borrow().is_some()
                 && matches!(
-                    method.as_str(),
+                    method,
                     "thread/status/changed" | "thread/settings/updated" | "thread/queue/changed" | "item/completed"
                 )
             {
@@ -795,8 +774,8 @@ impl AppServer {
         let key = string_of_id(packet.get("id"));
         if let Some(tx) = self.0.pending.borrow_mut().remove(&key) {
             if let Some(err) = packet.get("error") {
-                let code = err.get("code").map(js::stringify_lossless).unwrap_or_default();
-                let msg = text_of(err, "message").unwrap_or_default();
+                let code = err.get("code").map(js::stringify).unwrap_or_default();
+                let msg = err["message"].as_str().unwrap_or_default();
                 let _ = tx.send(Err(DeliveryRefused(format!("App-server {code}: {msg}")).into()));
             } else {
                 let _ = tx.send(Ok(packet.get("result").cloned()));
@@ -805,7 +784,7 @@ impl AppServer {
         Ok(())
     }
 
-    fn on_question(&self, qid: QuestionId, params: Option<&Lossless>) {
+    fn on_question(&self, qid: QuestionId, params: Option<&Value>) {
         let Some(wait_fn) = self.0.wait_for_question.borrow().clone() else {
             return;
         };
@@ -818,7 +797,7 @@ impl AppServer {
         let questions = list_of(&parsed, "questions").to_vec();
         let mut seen_ids = HashSet::with_capacity(questions.len());
         for q in &questions {
-            if !seen_ids.insert(text_of(q, "id").unwrap_or_default()) {
+            if !seen_ids.insert(q["id"].as_str().unwrap_or_default()) {
                 return;
             }
         }
@@ -828,42 +807,40 @@ impl AppServer {
         let signal = controller.signal();
         self.0.question_waits.borrow_mut().insert(qid.clone(), Some(QuestionSlot { token, controller }));
 
-        let card_items: Vec<Lossless> = questions
+        let card = questions
             .iter()
             .map(|q| {
-                let mut m = IndexMap::new();
-                m.insert("header".into(), q.get("header").unwrap().clone());
-                m.insert("question".into(), q.get("question").unwrap().clone());
-                m.insert("options".into(), q.get("options").unwrap().clone());
-                m.insert("allowOther".into(), q.get("isOther").unwrap().clone());
-                m.insert("multiSelect".into(), Lossless::Bool(false));
-                Lossless::Object(m)
+                json!({
+                    "header": q["header"],
+                    "question": q["question"],
+                    "options": q["options"],
+                    "allowOther": q["isOther"],
+                    "multiSelect": false
+                })
             })
             .collect();
-        let card = Lossless::Array(card_items);
 
         let srv = self.clone();
         spawn_local(async move {
             let reply = wait_fn(card, signal.clone()).await;
             if !signal.is_aborted()
                 && srv.0.open_now.get()
-                && let Some(Lossless::Array(items)) = reply
+                && let Some(Value::Array(items)) = reply
                 && items.len() == questions.len()
             {
-                let mut answer_entries: Vec<(Units, Lossless)> = Vec::with_capacity(questions.len());
+                let mut answers = Map::new();
                 let mut all_valid = true;
                 for (q, item) in questions.iter().zip(items.iter()) {
-                    let is_other = q.get("isOther") == Some(&Lossless::Bool(true));
+                    let is_other = q["isOther"] == true;
                     let options = list_of(q, "options");
                     let selected = list_of(item, "selected");
                     let other = item.get("other");
-                    let bad_selected =
-                        selected.iter().any(|sel| !options.iter().any(|opt| opt.get("label") == Some(sel)));
+                    let bad_selected = selected.iter().any(|sel| !options.iter().any(|opt| opt["label"] == *sel));
                     if bad_selected || (other.is_some() && !is_other) {
                         all_valid = false;
                         break;
                     }
-                    let mut values: Vec<Lossless> = selected.to_vec();
+                    let mut values: Vec<Value> = selected.to_vec();
                     if let Some(other_val) = other {
                         values.push(other_val.clone());
                     }
@@ -871,28 +848,10 @@ impl AppServer {
                         all_valid = false;
                         break;
                     }
-                    let key = match q.get("id") {
-                        Some(Lossless::String(u)) => u.clone(),
-                        _ => {
-                            all_valid = false;
-                            break;
-                        }
-                    };
-                    let mut ans_obj = IndexMap::new();
-                    ans_obj.insert("answers".into(), Lossless::Array(values));
-                    answer_entries.push((key, Lossless::Object(ans_obj)));
+                    answers.insert(q["id"].as_str().unwrap_or_default().to_owned(), json!({ "answers": values }));
                 }
                 if all_valid {
-                    let mut answers_map = IndexMap::with_capacity(answer_entries.len());
-                    for (k, v) in answer_entries {
-                        answers_map.insert(k, v);
-                    }
-                    let mut res_obj = IndexMap::new();
-                    res_obj.insert("answers".into(), Lossless::Object(answers_map));
-                    let mut frame = IndexMap::new();
-                    frame.insert("id".into(), qid.to_lossless());
-                    frame.insert("result".into(), Lossless::Object(res_obj));
-                    srv.0.send_json(&Lossless::Object(frame));
+                    srv.0.send_json(&json!({ "id": qid.to_json(), "result": { "answers": answers } }));
                 }
             }
             // Replace with null sentinel if this slot is still the active controller for qid.
@@ -903,66 +862,57 @@ impl AppServer {
         });
     }
 
-    fn on_approval(&self, method: &str, qid: QuestionId, params: Option<&Lossless>) {
+    fn on_approval(&self, method: &str, qid: QuestionId, params: Option<&Value>) {
         let Some(wait_fn) = self.0.wait_for_approval.borrow().clone() else {
             return;
         };
         if self.0.question_waits.borrow().contains_key(&qid) {
             return;
         }
-        let Some(params) = params.filter(|p| matches!(p, Lossless::Object(_))) else {
+        let Some(params) = params.filter(|p| p.is_object()) else {
             return;
         };
         let is_command = method == "item/commandExecution/requestApproval";
-        let display_item = |label: &str, value: &Units, mono: bool| {
-            let mut m = IndexMap::new();
-            m.insert("label".into(), Units::from(label).into());
-            m.insert("text".into(), crate::approval::shown(value, asb_core::requests::MAX_DISPLAY_TEXT).into());
-            m.insert("mono".into(), Lossless::Bool(mono));
-            Lossless::Object(m)
+        let display_item = |label: &str, value: &str, mono: bool| {
+            let text = crate::approval::shown(value, asb_core::requests::MAX_DISPLAY_TEXT);
+            json!({ "label": label, "text": text, "mono": mono })
         };
         let mut display = Vec::new();
         if is_command {
-            if let Some(Lossless::String(cmd)) = params.get("command")
+            if let Some(Value::String(cmd)) = params.get("command")
                 && !cmd.is_empty()
             {
                 display.push(display_item("Command", cmd, true));
             }
-            if let Some(Lossless::String(cwd)) = params.get("cwd")
+            if let Some(Value::String(cwd)) = params.get("cwd")
                 && !cwd.is_empty()
             {
                 display.push(display_item("Folder", cwd, true));
             }
-        } else if let Some(Lossless::String(root)) = params.get("grantRoot")
+        } else if let Some(Value::String(root)) = params.get("grantRoot")
             && !root.is_empty()
         {
             display.push(display_item("Folder", root, true));
         }
-        if let Some(Lossless::String(reason)) = params.get("reason")
+        if let Some(Value::String(reason)) = params.get("reason")
             && !reason.is_empty()
         {
             display.push(display_item("Reason", reason, false));
         }
         if display.is_empty() {
-            display.push(display_item(
-                "Action",
-                &Units::from(if is_command { "Shell command" } else { "File change" }),
-                false,
-            ));
+            display.push(display_item("Action", if is_command { "Shell command" } else { "File change" }, false));
         }
         let amendment = params
             .get("proposedExecpolicyAmendment")
-            .filter(|v| matches!(v, Lossless::Array(items) if !items.is_empty()))
+            .filter(|v| matches!(v, Value::Array(items) if !items.is_empty()))
             .cloned();
-        let mut card = IndexMap::new();
-        card.insert("kind".into(), Units::from("tool").into());
-        card.insert(
-            "title".into(),
-            Units::from(if is_command { "Allow a shell command?" } else { "Allow file changes?" }).into(),
-        );
-        card.insert("display".into(), Lossless::Array(display));
-        card.insert("note".into(), Lossless::Bool(false));
-        card.insert("allowAlwaysLabel".into(), Units::from("Always allow").into());
+        let card = json!({
+            "kind": "tool",
+            "title": if is_command { "Allow a shell command?" } else { "Allow file changes?" },
+            "display": display,
+            "note": false,
+            "allowAlwaysLabel": "Always allow"
+        });
 
         let token = self.0.next_question_token.get();
         self.0.next_question_token.set(token + 1);
@@ -972,32 +922,22 @@ impl AppServer {
 
         let srv = self.clone();
         spawn_local(async move {
-            let reply = wait_fn(Lossless::Object(card), signal.clone()).await;
+            let reply = wait_fn(card, signal.clone()).await;
             if !signal.is_aborted()
                 && srv.0.open_now.get()
                 && let Some(decided) = reply
             {
-                let decision_val = match decided {
-                    crate::approval::Decision::Allow => Units::from("accept").into(),
-                    crate::approval::Decision::AllowAlways => {
-                        if let Some(amendment) = amendment {
-                            let mut inner = IndexMap::new();
-                            inner.insert("execpolicy_amendment".into(), amendment);
-                            let mut outer = IndexMap::new();
-                            outer.insert("acceptWithExecpolicyAmendment".into(), Lossless::Object(inner));
-                            Lossless::Object(outer)
-                        } else {
-                            Units::from("acceptForSession").into()
+                let decision = match decided {
+                    crate::approval::Decision::Allow => "accept".into(),
+                    crate::approval::Decision::AllowAlways => match amendment {
+                        Some(amendment) => {
+                            json!({ "acceptWithExecpolicyAmendment": { "execpolicy_amendment": amendment } })
                         }
-                    }
-                    crate::approval::Decision::Deny { .. } => Units::from("decline").into(),
+                        None => "acceptForSession".into(),
+                    },
+                    crate::approval::Decision::Deny { .. } => "decline".into(),
                 };
-                let mut res_obj = IndexMap::new();
-                res_obj.insert("decision".into(), decision_val);
-                let mut frame = IndexMap::new();
-                frame.insert("id".into(), qid.to_lossless());
-                frame.insert("result".into(), Lossless::Object(res_obj));
-                srv.0.send_json(&Lossless::Object(frame));
+                srv.0.send_json(&json!({ "id": qid.to_json(), "result": { "decision": decision } }));
             }
             let mut map = srv.0.question_waits.borrow_mut();
             if map.get(&qid).and_then(|s| s.as_ref()).is_some_and(|s| s.token == token) {
@@ -1042,7 +982,7 @@ pub async fn loaded_app_server_threads(path: &str, platform: Platform) -> Result
     let server = AppServer::new(path, None, None, None, platform)?;
     let result = async {
         server.connect_host().await?;
-        let raw = server.request("thread/loaded/list", Lossless::Object(IndexMap::new())).await?;
+        let raw = server.request("thread/loaded/list", json!({})).await?;
         static PAGE: LazyLock<Schema> = LazyLock::new(|| {
             Schema::Object(vec![
                 ("data", Field::Needed(Schema::List(zod::uuid().into(), None, None))),
@@ -1050,16 +990,10 @@ pub async fn loaded_app_server_threads(path: &str, platform: Platform) -> Result
             ])
         });
         let page = PAGE.parse(raw.as_ref())?;
-        if text_of(&page, "nextCursor").is_some_and(|c| !c.is_empty()) {
+        if page["nextCursor"].as_str().is_some_and(|c| !c.is_empty()) {
             return Err(AppServerError::Io(io::Error::other("App-server returned a partial loaded-thread list")));
         }
-        let ids = list_of(&page, "data")
-            .iter()
-            .filter_map(|v| match v {
-                Lossless::String(u) => Some(u.to_string_lossy()),
-                _ => None,
-            })
-            .collect();
+        let ids = list_of(&page, "data").iter().filter_map(|id| id.as_str().map(str::to_owned)).collect();
         Ok(ids)
     }
     .await;
