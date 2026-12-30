@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readFileSync} from 'node:fs';
 import * as model from '../gnome-shell/model.js';
-import {runtimeDir} from '../src/platform-paths.mjs';
+import {runtimeDir} from './platform-paths.mjs';
 
 const row = (extra = {}) => ({id: 'sample/1', title: 'Sample task', app: 'Example', provider: 'codex',
   kind: 'question', machine: 0, atMs: 60000, canOpen: true, ...extra});

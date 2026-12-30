@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdir, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { cacheDir, configDir, runtimeDir, stateDir } from '../src/platform-paths.mjs';
+import { cacheDir, configDir, runtimeDir, stateDir } from './platform-paths.mjs';
 
 // npm test runs the tests through test/run.mjs, with a temp home in ASB_TEST_HOME: then the default paths never reach the real
 // files. Without ASB_TEST_HOME this test fails before it writes anything: a skip

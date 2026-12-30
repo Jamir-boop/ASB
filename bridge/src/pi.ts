@@ -8,8 +8,8 @@ import { chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import { AGY_LISTEN_ON, agyProcessStart, windowsProcessStart } from '../../src/antigravity-data.mjs';
-import { PI_SESSION_ID, PI_WT_SESSION, PI_WT_WINDOW, piRecordsDir } from '../../src/pi-data.mjs';
+import { AGY_LISTEN_ON, agyProcessStart, windowsProcessStart,
+  PI_SESSION_ID, PI_WT_SESSION, PI_WT_WINDOW, piRecordsDir } from './pi-parts';
 import { encode, readLines, unavailable, type PiKind, type PiState, type ToExtension, type ToHost } from './pi-protocol';
 import { listSessionsInput, pluginToolDescriptions, sendMessageInput } from './tool-inputs';
 

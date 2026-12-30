@@ -14,7 +14,7 @@ const remotePeerSchema = z.object({ machineId: z.string().regex(/^[a-f0-9]{16}$/
 export type RemotePeer = z.infer<typeof remotePeerSchema>;
 
 // The same rules as readServiceRuntime in scripts/asb-instance.mjs: a private folder, an owned 0600 file, exact keys, a live PID.
-// Windows has no modes: <LOCALAPPDATA>\asb\run\service.json, with no links (src/platform-paths.mjs runtimeDir).
+// Windows has no modes: <LOCALAPPDATA>\asb\run\service.json, with no links (asb-core platform_paths runtimeDir).
 function folderRuntime(folder: string, platform: string): EngineRuntime | null {
   const file = join(folder, 'service.json');
   try {
